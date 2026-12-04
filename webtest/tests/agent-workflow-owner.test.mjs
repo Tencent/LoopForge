@@ -142,3 +142,140 @@ test('the owner label ignores roles filtered out by the shared scope', async (t)
   // Nothing is owned here, so the list is empty and nothing claims an owner.
   assert.equal(app.document.querySelectorAll('#agentList .agent-row[data-agent-id]').length, 0);
 });
+
+// One LOOP binds two roles that share a name to different nodes. The LOOP name
+// alone reads alike, so every list adds the nodes that use each role.
+const sameLoopSeed = `${seed}
+  state.data.agents.push({ id: 'atlas-dev-api', projectId: 'project-1', name: '开发实现',
+    description: 'api', prompt: '', rules: [], skills: [], mcpServers: [], artifactOutputs: [], verification: [] });
+  state.data.workflows[0].nodes.push({ id: 'backend-node-api', type: 'agent', name: '更新 API', agentId: 'atlas-dev-api',
+    position: { x: 600, y: 100 }, config: {} });
+  state.data.workflows[0].nodes[0].name = '更新 UI';
+`;
+
+test('same-named roles in one LOOP are told apart by the nodes that use them', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${sameLoopSeed}state.workflow = state.data.workflows[0];
+    state.selectedNode = 'backend-node-api'; renderProperties()`);
+
+  const select = app.document.querySelector('#properties select[data-p="agentId"]');
+  const label = (id) => [...select.options].find((option) => option.value === id)?.textContent.trim();
+  assert.equal(label('atlas-dev-delivery'), '开发实现 · 后端交付 LOOP / 更新 UI');
+  assert.equal(label('atlas-dev-api'), '开发实现 · 后端交付 LOOP / 更新 API');
+  // A LOOP-level label that is already unique stays short.
+  assert.equal(label('atlas-dev-fix'), '开发实现 · Issue 修复 LOOP');
+  assert.equal(select.value, 'atlas-dev-api');
+
+  app.evaluate('flowPalette.render()');
+  const desc = (id) => app.document.querySelector(`#flowPaletteRoles [data-agent-id="${id}"] small`).textContent;
+  // The palette truncates the description, so the distinguishing owner comes first.
+  assert.match(desc('atlas-dev-delivery'), /^后端交付 LOOP \/ 更新 UI · /);
+  assert.match(desc('atlas-dev-api'), /^后端交付 LOOP \/ 更新 API · /);
+  const tip = (id) => app.document.querySelector(`#flowPaletteRoles [data-agent-id="${id}"]`).dataset.tip;
+  assert.match(tip('atlas-dev-api'), /^开发实现 · 后端交付 LOOP \/ 更新 API · /);
+  assert.equal(tip('atlas-verify'), '测试验证');
+});
+
+test('role catalog keeps same-named roles of one LOOP apart, including on a narrow list', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${sameLoopSeed}switchView('agents');renderAgents()`);
+
+  const rowOf = (id) => app.document.querySelector(`#agentList .agent-row[data-agent-id="${id}"]`);
+  const uses = (id) => rowOf(id).querySelector('.agent-row-uses').textContent.trim();
+  assert.match(uses('atlas-dev-delivery'), /后端交付 LOOP \/ 更新 UI/);
+  assert.match(uses('atlas-dev-api'), /后端交付 LOOP \/ 更新 API/);
+  // The narrow layout hides the 引用 column; the same references sit under the name.
+  const owner = (id) => rowOf(id).querySelector('.agent-row-who .agent-row-owner')?.textContent.trim();
+  assert.equal(owner('atlas-dev-delivery'), '1 个节点 · 后端交付 LOOP / 更新 UI');
+  assert.equal(owner('atlas-dev-api'), '1 个节点 · 后端交付 LOOP / 更新 API');
+  assert.equal(owner('atlas-dev-fix'), '1 个节点 · Issue 修复 LOOP');
+  assert.equal(rowOf('atlas-dev-api').querySelector('.agent-owner-tag'), null);
+});
+
+test('same-named roles no node references fall back to the role ID', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${seed}
+    for (const id of ['atlas-review-a', 'atlas-review-b']) state.data.agents.push({ id, projectId: 'project-1', name: '代码审查',
+      description: id, prompt: '', rules: [], skills: [], mcpServers: [], artifactOutputs: [], verification: [] });
+    state.workflow = state.data.workflows[0];
+    state.selectedNode = state.workflow.nodes[0].id; renderProperties()`);
+
+  const select = app.document.querySelector('#properties select[data-p="agentId"]');
+  const label = (id) => [...select.options].find((option) => option.value === id)?.textContent.trim();
+  assert.equal(label('atlas-review-a'), '代码审查 · atlas-review-a / 未被 LOOP 引用');
+  assert.equal(label('atlas-review-b'), '代码审查 · atlas-review-b / 未被 LOOP 引用');
+
+  app.evaluate(`switchView('agents');renderAgents()`);
+  const badge = (id) => app.document.querySelector(`#agentList .agent-row[data-agent-id="${id}"] .agent-owner-tag`).textContent.trim();
+  assert.equal(badge('atlas-review-a'), 'atlas-review-a / 未被 LOOP 引用');
+  assert.equal(badge('atlas-review-b'), 'atlas-review-b / 未被 LOOP 引用');
+  const owner = (id) => app.document.querySelector(`#agentList .agent-row[data-agent-id="${id}"] .agent-row-owner`);
+  assert.equal(owner('atlas-review-a'), null, 'the badge already says the role is unreferenced');
+});
+
+test('a narrow role list keeps the references of every role, not only same-named ones', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${seed}switchView('agents');renderAgents()`);
+
+  const rowOf = (id) => app.document.querySelector(`#agentList .agent-row[data-agent-id="${id}"]`);
+  const owner = (id) => rowOf(id).querySelector('.agent-row-who .agent-row-owner')?.textContent.trim();
+  // Each line mirrors the 引用 column it replaces.
+  assert.equal(owner('atlas-dev-delivery'), '1 个节点 · 后端交付 LOOP');
+  assert.equal(owner('atlas-verify'), '未使用');
+  app.evaluate(`state.data.workflows[0].nodes.push({ id: 'backend-node-verify', type: 'agent', name: '发布验收', agentId: 'atlas-verify',
+    position: { x: 600, y: 100 }, config: {} });renderAgents()`);
+  assert.equal(owner('atlas-verify'), '1 个节点 · 后端交付 LOOP');
+  assert.equal(rowOf('atlas-verify').querySelector('.agent-row-uses').textContent.trim(), '1 个节点后端交付 LOOP');
+});
+
+// Project A shares two same-named roles; one LOOP in project B binds each to its own node.
+const sharedSeed = `
+  state.projectFilter = 'project-b';
+  state.data.projects = [{ id: 'project-a', name: '项目 A' }, { id: 'project-b', name: '项目 B' }];
+  state.data.executors = [];
+  state.data.agents = ['qa-api', 'qa-ui'].map(id => ({ id, projectId: 'project-a', shared: true, name: '质量验证', model: 'deepseek-v4',
+    description: id, prompt: '', rules: [], skills: [], mcpServers: [], artifactOutputs: [], verification: [] }));
+  state.data.workflows = [{ id: 'joint-acceptance', projectId: 'project-b', name: '联合验收 LOOP', edges: [], nodes: [
+    { id: 'verify-api', type: 'agent', name: '验证接口', agentId: 'qa-api', position: { x: 120, y: 100 }, config: {} },
+    { id: 'verify-ui', type: 'agent', name: '验证界面', agentId: 'qa-ui', position: { x: 340, y: 100 }, config: {} },
+  ] }];
+  state.workflow = state.data.workflows[0];
+`;
+
+test('flow palette tells shared same-named roles apart and finds them by node', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${sharedSeed}flowPalette.render()`);
+
+  const item = (id) => app.document.querySelector(`#flowPaletteRoles [data-agent-id="${id}"]`);
+  assert.equal(item('qa-api').querySelector('small').textContent, '联合验收 LOOP / 验证接口 · deepseek-v4 · 共享自 项目 A');
+  assert.equal(item('qa-ui').querySelector('small').textContent, '联合验收 LOOP / 验证界面 · deepseek-v4 · 共享自 项目 A');
+  assert.notEqual(item('qa-api').dataset.tip, item('qa-ui').dataset.tip);
+
+  app.evaluate(`document.getElementById('flowPaletteQ').value = '验证接口'; flowPalette.render()`);
+  const found = [...app.document.querySelectorAll('#flowPaletteRoles .fd-pal-item')].map((el) => el.dataset.agentId);
+  assert.deepEqual(found, ['qa-api']);
+});
+
+test('the role ID leads when it is all that tells two roles apart', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${seed}
+    for (const id of ['qa-same-node-a', 'qa-same-node-b']) state.data.agents.push({ id, projectId: 'project-1', name: '阶段审查',
+      description: id, prompt: '', rules: [], skills: [], mcpServers: [], artifactOutputs: [], verification: [] });
+    state.data.workflows[0].nodes.push(
+      { id: 'review-a', type: 'agent', name: '审查', agentId: 'qa-same-node-a', position: { x: 600, y: 100 }, config: {} },
+      { id: 'review-b', type: 'agent', name: '审查', agentId: 'qa-same-node-b', position: { x: 820, y: 100 }, config: {} });
+    state.workflow = state.data.workflows[0];
+    state.selectedNode = 'review-b'; renderProperties()`);
+
+  const select = app.document.querySelector('#properties select[data-p="agentId"]');
+  const label = (id) => [...select.options].find((option) => option.value === id)?.textContent.trim();
+  // The picker cuts long labels at the end, so the ID sits right after the name.
+  assert.equal(label('qa-same-node-a'), '阶段审查 · qa-same-node-a / 后端交付 LOOP / 审查');
+  assert.equal(label('qa-same-node-b'), '阶段审查 · qa-same-node-b / 后端交付 LOOP / 审查');
+});

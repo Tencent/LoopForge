@@ -227,6 +227,8 @@
           if (glyph) label.prepend(icon(glyph, 'hui-select-option-brand is-glyph'));
         }
         button.appendChild(label);
+        button.huiLabel = label;
+        button.huiText = option.text;
         const meta = el('span', 'hui-select-option-meta', optionMeta(option));
         if (i === index) meta.appendChild(icon('check', 'hui-select-check'));
         button.appendChild(meta);
@@ -240,11 +242,16 @@
       applyFilter();
       hydrate(panel);
       if (!open) return;
+      titleClipped();
       if (focused >= 0) { (buttons[focused] || buttons.find(b => b.huiIndex === index))?.focus(); return; }
       // Focus outside the panel (or on a search box that just got hidden)
       // would leave Escape and the arrow keys without a target.
       const current = doc.activeElement;
       if (!panel.contains(current) || (current === search && searchBar.hidden)) focusOption();
+    }
+    // A label that overflows ends in an ellipsis; its title lets hover show all of it.
+    function titleClipped() {
+      buttons.forEach(button => { button.title = button.huiLabel.scrollWidth > button.huiLabel.clientWidth ? button.huiText : ''; });
     }
     function focusOption() {
       (buttons.find(b => b.huiIndex === selectedIndex() && !b.disabled && !b.hidden) || visibleButtons()[0])?.focus();
@@ -272,6 +279,7 @@
       anchor.setAttribute('aria-expanded', 'true');
       anchor.setAttribute('aria-controls', panel.id);
       place(anchor, panel, {align: select.getAttribute('data-align'), minWidth: Number(select.getAttribute('data-min-width')) || undefined});
+      titleClipped();
       if (mode === 'inline') {
         watcher = new MutationObserver(() => {
           if (select.disabled || !connected(select)) close(false);

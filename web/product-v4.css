@@ -3005,7 +3005,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-search:focus-within{border-color:var(--hu-accent);box-shadow:0 0 0 3px var(--hu-accent-soft)}
 
 /* --- 角色定义页：单行列表 --- */
-#agentsView .agent-list-table{display:block;width:100%;margin:4px 0 0}
+#agentsView .agent-list-table{display:block;width:100%;margin:4px 0 0;container:agent-list / inline-size}
 #agentsView .agent-row{
   display:grid;grid-template-columns:minmax(0,1fr) 180px 180px 200px 32px;align-items:center;gap:16px;
   height:72px;padding:0 14px;border-radius:var(--hu-r);color:var(--hu-text);font-size:14px;cursor:pointer;outline:0;
@@ -3056,9 +3056,19 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-row-menu hr{margin:4px 0;border:0;border-top:1px solid var(--hu-border)}
 #agentsView .agent-row-menu small{display:block;padding:2px 10px 6px;color:var(--hu-faint);font-size:12px;line-height:1.45;white-space:normal}
 @media (max-width:960px){
-  #agentsView .agent-row{grid-template-columns:minmax(0,1fr) 150px 32px}
-  #agentsView .agent-row>.agent-col-config,#agentsView .agent-row>.agent-col-uses{display:none}
   #agentsView .agent-search{width:180px}
+}
+/* The settings sidebar narrows the list without changing the viewport, so the
+   columns follow the list width. */
+#agentsView .agent-row-owner{display:none}
+@container agent-list (max-width:880px){
+  #agentsView .agent-row{grid-template-columns:minmax(0,1fr) 150px 140px 32px}
+  #agentsView .agent-row>.agent-col-config{display:none}
+}
+@container agent-list (max-width:600px){
+  #agentsView .agent-row{grid-template-columns:minmax(0,1fr) 150px 32px}
+  #agentsView .agent-row>.agent-col-uses{display:none}
+  #agentsView .agent-row-owner{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--hu-faint);font-size:12px;line-height:16px}
 }
 
 /* --- 角色弹窗：外框、标题、导航、底栏 --- */
