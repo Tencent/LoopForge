@@ -4557,7 +4557,7 @@
       "kind": "skill",
       "source": "capability/skills/lf-tdd/SKILL.md",
       "pointer": null,
-      "sourceBlob": "29d3599265da88795e59cc439fcc19097593c0ea",
+      "sourceBlob": "fe278bde36b9eafc96a8635843356bfd55958214",
       "reviewDomains": [
         "agent-systems",
         "QA",
