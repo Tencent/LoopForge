@@ -588,17 +588,17 @@ func cursorCatalogEqual(a, b []domain.CLIModel) bool {
 // /v1) and {base}/v1/models for Anthropic ones. Gateways answer both with
 // {"data":[{"id":…,"display_name"|"name":…}]}.
 func discoverAssistantEngineModels(ctx context.Context, engine string, anthropic bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
-	bearerOnly := false
+	var authMode string
 	if engine == assistantEngineClaude {
-		apiKey, bearerOnly = domain.SplitClaudeCodeCredential(apiKey)
-		if bearerOnly && apiKey == "" {
-			return nil, errors.New(errInvalidClaudeCodeBearerCredential)
+		apiKey, authMode = domain.SplitClaudeCodeCredential(apiKey)
+		if authMode == domain.ClaudeCodeAuthBearer && apiKey == "" {
+			return nil, domain.ErrInvalidClaudeCodeBearerCredential
 		}
 	}
-	return discoverAssistantEngineModelsWithClient(ctx, http.DefaultClient, anthropic, bearerOnly, apiKey, baseURL)
+	return discoverAssistantEngineModelsWithClient(ctx, http.DefaultClient, anthropic, authMode, apiKey, baseURL)
 }
 
-func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.Client, anthropic, bearerOnly bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
+func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.Client, anthropic bool, authMode, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -616,12 +616,11 @@ func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.C
 		return nil, fmt.Errorf("Base URL 必须以 http:// 或 https:// 开头")
 	}
 	schemes := []string{"bearer"}
-	if anthropic && !bearerOnly {
-		if strings.TrimRight(baseURL, "/") == assistantAnthropicAPIBase {
-			schemes = []string{"x-api-key"}
-		} else {
-			schemes = append(schemes, "x-api-key")
-		}
+	switch {
+	case authMode == domain.ClaudeCodeAuthAPIKey || authMode == "" && anthropic && strings.TrimRight(baseURL, "/") == assistantAnthropicAPIBase:
+		schemes = []string{"x-api-key"}
+	case authMode == "" && anthropic:
+		schemes = append(schemes, "x-api-key")
 	}
 	var lastErr error
 	for _, scheme := range schemes {
@@ -707,12 +706,12 @@ func discoverApprovalReviewAPIModels(ctx context.Context, protocol, apiKey, base
 		if baseURL == "" {
 			baseURL = assistantAnthropicAPIBase
 		}
-		return discoverAssistantEngineModelsWithClient(ctx, client, true, false, apiKey, baseURL)
+		return discoverAssistantEngineModelsWithClient(ctx, client, true, "", apiKey, baseURL)
 	case runtime.AgentCLIProtocolChat, runtime.AgentCLIProtocolResponses:
 		if baseURL == "" {
 			baseURL = "https://api.openai.com/v1"
 		}
-		return discoverAssistantEngineModelsWithClient(ctx, client, false, false, apiKey, baseURL)
+		return discoverAssistantEngineModelsWithClient(ctx, client, false, "", apiKey, baseURL)
 	case runtime.AgentCLIProtocolGemini:
 		if baseURL == "" {
 			baseURL = "https://generativelanguage.googleapis.com"

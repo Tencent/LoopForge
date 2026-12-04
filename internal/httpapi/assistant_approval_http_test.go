@@ -75,25 +75,32 @@ func TestResolveApprovalHTTPTargetCoversAllFourProtocols(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeBearerApprovalUsesOneAuthScheme(t *testing.T) {
+func TestClaudeCodeApprovalUsesOnlyConfiguredAuthScheme(t *testing.T) {
 	t.Setenv(approvalEgressAllowCIDRsEnv, "127.0.0.1/32,::1/128")
-	var attempts atomic.Int32
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts.Add(1)
-		if r.URL.Path != "/v1/messages" || r.Header.Get("Authorization") != "Bearer fixture-gateway-token" ||
-			r.Header.Get("X-Api-Key") != "" || r.Header.Get("anthropic-version") == "" {
-			t.Error("approval did not use only the configured Bearer token")
-		}
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer gateway.Close()
-	user := domain.User{ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: gateway.URL}
-	target, ok := resolveApprovalHTTPTarget(user, "claude-code:gateway-model")
-	if !ok {
-		t.Fatal("Claude approval target did not resolve")
-	}
-	if _, status, err := postApprovalHTTP(t.Context(), target, map[string]any{"model": target.Model}); status != http.StatusUnauthorized || err == nil || attempts.Load() != 1 {
-		t.Fatalf("approval retried with another auth scheme: attempts=%d status=%d err=%v", attempts.Load(), status, err)
+	for _, tc := range []struct{ name, credential, authorization, apiKey string }{
+		{"bearer", "Bearer fixture-gateway-token", "Bearer fixture-gateway-token", ""},
+		{"api-key", "fixture-gateway-token", "", "fixture-gateway-token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				if r.URL.Path != "/v1/messages" || r.Header.Get("Authorization") != tc.authorization ||
+					r.Header.Get("X-Api-Key") != tc.apiKey || r.Header.Get("anthropic-version") == "" {
+					t.Error("approval did not use only the configured credential header")
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer gateway.Close()
+			user := domain.User{ClaudeCodeAPIKey: tc.credential, ClaudeCodeBaseURL: gateway.URL}
+			target, ok := resolveApprovalHTTPTarget(user, "claude-code:gateway-model")
+			if !ok {
+				t.Fatal("Claude approval target did not resolve")
+			}
+			if _, status, err := postApprovalHTTP(t.Context(), target, map[string]any{"model": target.Model}); status != http.StatusUnauthorized || err == nil || attempts.Load() != 1 {
+				t.Fatalf("unexpected approval result: attempts=%d status=%d err=%v", attempts.Load(), status, err)
+			}
+		})
 	}
 }
 

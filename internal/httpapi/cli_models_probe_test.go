@@ -56,18 +56,25 @@ func TestProbeCLIModelsUsesOfficialEndpointWithoutBaseURL(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeBearerCredentialDiscoversModels(t *testing.T) {
+func TestClaudeCodeCredentialModeDiscoversModels(t *testing.T) {
 	h, owner := workbenchFixture(t)
 	var requests atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		if r.URL.Path != "/anthropic/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-gateway-token" ||
-			r.Header.Get("anthropic-version") == "" || r.Header.Get("X-Api-Key") != "" {
-			t.Error("gateway did not receive only the expected Bearer credential")
-			w.WriteHeader(http.StatusUnauthorized)
+		if r.URL.Path != "/anthropic/v1/models" || r.Header.Get("anthropic-version") == "" {
+			t.Error("gateway did not receive an Anthropic model discovery request")
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"gateway-model"}]}`)
+		switch {
+		case r.Header.Get("Authorization") == "Bearer fixture-gateway-token" && r.Header.Get("X-Api-Key") == "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"bearer-model"}]}`)
+		case r.Header.Get("X-Api-Key") == "fixture-gateway-token" && r.Header.Get("Authorization") == "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"api-key-model"}]}`)
+		default:
+			t.Error("gateway received unexpected credential headers")
+			w.WriteHeader(http.StatusUnauthorized)
+		}
 	}))
 	defer gateway.Close()
 	baseURL := gateway.URL + "/anthropic"
@@ -78,15 +85,24 @@ func TestClaudeCodeBearerCredentialDiscoversModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(user) })
-	body := bytes.NewBufferString(`{"engine":"claude-code"}`)
-	c, response := workbenchContext(owner, http.MethodPost, "/", body)
-	c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
-	(&usersHandlers{deps: h.deps}).probeCLIModels(c)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"gateway-model"`) {
-		t.Fatalf("saved credential probe did not discover the model: %d %s", response.Code, response.Body.String())
+	for _, tc := range []struct{ request, model string }{
+		{`{"engine":"claude-code"}`, `"id":"bearer-model"`},
+		{`{"engine":"claude-code","claudeCodeAuthMode":"api-key"}`, `"id":"api-key-model"`},
+		{`{"engine":"claude-code","claudeCodeAuthMode":"bearer","apiKey":"fixture-gateway-token"}`, `"id":"bearer-model"`},
+	} {
+		c, response := workbenchContext(owner, http.MethodPost, "/", bytes.NewBufferString(tc.request))
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		(&usersHandlers{deps: h.deps}).probeCLIModels(c)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), tc.model) {
+			t.Fatalf("probe did not discover %s: %d %s", tc.model, response.Code, response.Body.String())
+		}
 	}
-	models, _ := assistantDiscoveredModelsFor(t.Context(), user, assistantEngineClaude)
-	if len(models) != 1 || models[0].ID != "gateway-model" || requests.Load() != 2 {
+	stored, _ := h.repo.User(owner.ID)
+	if stored.ClaudeCodeAPIKey != user.ClaudeCodeAPIKey {
+		t.Fatal("a credential probe changed the saved token")
+	}
+	models, _ := assistantDiscoveredModelsFor(t.Context(), stored, assistantEngineClaude)
+	if len(models) != 1 || models[0].ID != "bearer-model" || requests.Load() != 4 {
 		t.Fatal("composer discovery did not use the saved token exactly once")
 	}
 }

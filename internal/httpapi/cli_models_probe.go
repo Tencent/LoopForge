@@ -34,7 +34,7 @@ type cliModelProbeResult struct {
 const assistantAnthropicAPIBase = "https://api.anthropic.com"
 
 // probeCLIModels backs 「获取可用模型」 for a personal model catalog.
-// The form's unsaved API Key, Base URL and protocol win over the stored ones
+// The form's unsaved credential and connection settings win over the stored ones
 // so a user can probe before saving; nothing is stored. Like
 // verifyGitToken it answers 200 with a structured result.
 func (h *usersHandlers) probeCLIModels(c *gin.Context) {
@@ -55,9 +55,10 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		// while "" means the official endpoint.
 		BaseURL *string `json:"baseUrl"`
 		// Protocol is the agent CLI's form value; null keeps the stored one.
-		Protocol    *string `json:"protocol"`
-		Environment *string `json:"environment"`
-		ConnectOnly bool    `json:"connectOnly"`
+		Protocol           *string `json:"protocol"`
+		Environment        *string `json:"environment"`
+		ConnectOnly        bool    `json:"connectOnly"`
+		ClaudeCodeAuthMode string  `json:"claudeCodeAuthMode"`
 	}
 	if !decode(c, &req) {
 		return
@@ -90,6 +91,13 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		protocol = runtime.AgentCLIProtocol(engine, *req.Protocol)
 	}
 	c.Header("Cache-Control", "private, no-store")
+	if engine == assistantEngineClaude && req.ClaudeCodeAuthMode != "" {
+		apiKey, err = domain.NormalizeClaudeCodeCredential(apiKey, req.ClaudeCodeAuthMode)
+		if err != nil {
+			c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
+			return
+		}
+	}
 	if engine == assistantEngineCodeBuddy && req.Environment != nil {
 		var ok bool
 		environment, ok = domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)

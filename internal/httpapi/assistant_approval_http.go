@@ -179,11 +179,11 @@ type errApprovalHTTPFatal struct {
 func (e errApprovalHTTPFatal) Error() string { return e.msg }
 
 type approvalHTTPTarget struct {
-	Protocol   string
-	Endpoint   string
-	APIKey     string
-	Model      string
-	bearerOnly bool
+	Protocol string
+	Endpoint string
+	APIKey   string
+	Model    string
+	authMode string
 }
 
 func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarget, bool) {
@@ -202,10 +202,10 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 		}
 	}
 	var protocol, baseURL, apiKey string
-	var bearerOnly bool
+	var authMode string
 	switch engine {
 	case assistantEngineClaude:
-		apiKey, bearerOnly = domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
+		apiKey, authMode = domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
 		baseURL = strings.TrimSpace(user.ClaudeCodeBaseURL)
 		protocol = runtime.AgentCLIProtocolMessages
 	case assistantEngineCodex:
@@ -236,7 +236,7 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 	}
 	target, ok := buildApprovalHTTPTarget(protocol, baseURL, apiKey, modelID)
 	if ok {
-		target.bearerOnly = bearerOnly
+		target.authMode = authMode
 	}
 	return target, ok
 }
@@ -453,7 +453,10 @@ func postApprovalHTTP(ctx context.Context, target approvalHTTPTarget, payload ma
 		return nil, 0, err
 	}
 	schemes := []string{"bearer"}
-	if !target.bearerOnly {
+	switch target.authMode {
+	case domain.ClaudeCodeAuthAPIKey:
+		schemes = []string{"x-api-key"}
+	case "":
 		switch target.Protocol {
 		case runtime.AgentCLIProtocolMessages:
 			schemes = []string{"x-api-key", "bearer"}
