@@ -4,8 +4,8 @@ Trạng thái: **runbook/preflight, chưa triển khai live**. Đây là đườ
 
 ## Các điều kiện dừng bắt buộc
 
-- Checkout branch `main` sạch; binary candidate chứa `vcs.revision` đúng HEAD. Có rollback binary độc lập.
-- Backend được quản lý bằng systemd user service và có ingress proxy/traffic-switch service hoạt động. Việc có file unit hoặc lắng nghe trực tiếp trên Tailscale **không đủ**.
+- Checkout nhánh `main` sạch và Git status phải kiểm tra thành công. Candidate mang `vcs.revision` đúng HEAD; cả candidate và rollback binary phải có dấu Git build sạch (`vcs.modified=false`), với hai revision khác nhau.
+- Backend, Runner và ingress proxy/traffic-switch do ba systemd user service chính danh, khác nhau quản lý và đều phải hoạt động. PID đã khai báo của backend và Runner phải khác nhau và khớp với `MainPID` của từng service. Việc có file unit hoặc lắng nghe trực tiếp trên Tailscale **không đủ**.
 - Backend và Runner còn sống, đều nhận đúng supplementary group của Docker socket.
 - Có backup database không rỗng và **đã restore thực tế trên MySQL thử nghiệm cô lập**, khớp SHA-256 của backup. Receipt chỉ ghi nhận xác nhận của người vận hành, **không thay thế kiểm tra restore**.
 - Có xác nhận drain mới trong 10 phút, `active_runs=0`; đồng thời phải kiểm tra connections/in-flight requests và dừng nhận công việc mới ngoài script.
@@ -36,13 +36,14 @@ bash scripts/deploy/host-native-preflight.sh \
   --rollback /path/to/agentflow-previous \
   --backend-pid <backend-pid> --runner-pid <runner-pid> \
   --backend-service loopforge-backend.service \
+  --runner-service loopforge-runner.service \
   --proxy-service loopforge-ingress.service \
   --backup /private/backup/loopforge.sql \
   --restore-receipt /private/backup/restore.receipt \
   --drain-receipt /private/backup/drain.receipt
 ```
 
-`exit 0` chỉ nói rằng các bằng chứng khai báo vượt qua kiểm tra tĩnh tại thời điểm chạy. `exit 2` là **BLOCKED**. Không coi `PRECHECK PASS` là deploy thành công hoặc certification.
+Chỉ chấp nhận preflight khi lệnh trả mã `0` **và** dòng cuối chính xác là `PRECHECK PASS (read-only evidence check, not a deploy or certification)`. `--help` cũng trả `0` nhưng không kiểm tra bằng chứng, và dòng PASS của fixture không tính. Mã khác `0` là không đạt (mã `2` đi kèm `BLOCKED`). PASS chỉ xác nhận kiểm tra bằng chứng khai báo tại thời điểm chạy, không phải deploy hay certification.
 
 ## Cutover và rollback (ngoài phạm vi script)
 
@@ -61,4 +62,4 @@ node --test webtest/tests/host-native-preflight.test.mjs
 bash -n scripts/deploy/host-native-preflight.sh
 ```
 
-Fixture test giả lập binary/service/`proc` và Docker group không có quyền truy cập production. Chế độ fixture chỉ mở bằng `LOOPFORGE_PREFLIGHT_TEST_MODE=1` và luôn in `TEST FIXTURE ONLY`; **không thể dùng kết quả này làm bằng chứng triển khai thật**.
+Fixture test giả lập Git, binary, service và `proc` và Docker group không có quyền truy cập production. Chế độ fixture chỉ mở bằng `LOOPFORGE_PREFLIGHT_TEST_MODE=1` và luôn in `TEST FIXTURE ONLY`; **không thể dùng kết quả này làm bằng chứng triển khai thật**.
