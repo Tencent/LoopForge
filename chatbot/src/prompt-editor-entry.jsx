@@ -79,6 +79,7 @@ export function mountPromptEditor(host, { value, onChange, onError }) {
     container = document.createElement("div");
   style.textContent = inputStyles + mentionStyles + iconStyles + styles;
   shadow.append(style, container);
+  window.lfTranslateRoot?.(shadow);
   const root = createRoot(container);
   let current = value,
     revision = 0,

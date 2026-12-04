@@ -86,6 +86,8 @@ const clarificationNeedsConfirm = () => false;
 const conversationWorkspaceIssue = () => false;
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const cachedRun = () => null;
+let projectWritable = true;
+const issueProjectWritable = () => projectWritable;
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -119,6 +121,13 @@ assert.ok(!failed.includes('data-resume-run') && !failed.includes('data-pass-nod
 const waiting = issueActionButtons({id:'issue-1',run:{...run,status:'waiting'},stage:'waiting'});
 assert.ok(waiting.includes('去确认'));
 assert.equal((waiting.match(/class="issue-act /g)||[]).length, 1);
+projectWritable = false;
+const readonly = issueActionButtons({id:'issue-1',run,stage:'failed'});
+assert.ok(readonly.includes('data-open-issue="issue-1"'));
+assert.equal((readonly.match(/<button/g)||[]).length, 1);
+assert.ok(!readonly.includes('issue-act-more'));
+assert.ok(!readonly.includes('data-rerun-from-here') && !readonly.includes('data-retrigger-issue') && !readonly.includes('data-trigger-issue'));
+projectWritable = true;
 state.data.workflows = [{id:'wf',version:2,revision:1}];
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{}}), '');
 assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 LOOP'));
@@ -1880,6 +1889,7 @@ global.window = {
   innerWidth: 1200,
   innerHeight: 800
 };
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.document = {
   hidden: false,
@@ -1937,6 +1947,15 @@ if (!readyPaneHtml.includes('data-dispatch-issue="iss-test-2"')) {
 if (!readyPaneHtml.includes('触发需求')) {
   console.error('clarifyPane ready does not contain 触发需求:', readyPaneHtml);
   process.exit(1);
+}
+const chatIssue = {...succeededIssue, sopMode: 'none'};
+const chatPaneHtml = clarifyPane(chatIssue, null);
+if (!chatPaneHtml.includes('data-chat-issue="iss-test-2"') || chatPaneHtml.includes('data-dispatch-issue') || chatPaneHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Clarification must continue in the linked chat for an issue without a LOOP');
+}
+const pendingChatHtml = clarifyPane({...pendingIssue, sopMode: 'none'}, null);
+if (!pendingChatHtml.includes('data-retry-clarify') || pendingChatHtml.includes('data-chat-issue') || pendingChatHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Write-back confirmation must precede the chat handoff');
 }
 // 4. Dispatched task active state handling
 const dispatchedIssue = {
@@ -2629,19 +2648,19 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal("#platformRail must sit before .platform-sidebar in DOM")
 	}
 
-	// 2. 流程模板、运行记录和其他日常页面可以从左侧小栏直达。
-	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "sops", "runs", "settings"} {
+	// 2. 日常页面从左侧小栏直达；流程模板、运行记录和定时任务只在设置导航里。
+	for _, view := range []string{"collaboration", "observability", "issues", "approvals", "settings"} {
 		needle := `data-view="` + view + `"`
 		sub := page[railIdx:sidebarIdx]
 		if !strings.Contains(sub, needle) {
 			t.Fatalf("#platformRail must contain %s nav button", needle)
 		}
 	}
-	if strings.Contains(page[railIdx:sidebarIdx], `data-view="aiSchedules"`) || !strings.Contains(page[sidebarIdx:], `data-view="aiSchedules"`) {
-		t.Fatal("scheduled tasks must remain reachable from the settings navigation")
-	}
-	if !strings.Contains(page[railIdx:sidebarIdx], `data-view="sops" data-nav-match="flow"`) {
-		t.Fatal("workflow designer must keep the workflow rail entry selected")
+	for _, view := range []string{"sops", "runs", "aiSchedules"} {
+		needle := `data-view="` + view + `"`
+		if strings.Contains(page[railIdx:sidebarIdx], needle) || !strings.Contains(page[sidebarIdx:], needle) {
+			t.Fatalf("%s must be reachable from the settings navigation only", needle)
+		}
 	}
 	// 图标栏第 2 位仍是统计；需求列表紧跟其后，两者都是日常工作入口。
 	railNav := page[railIdx:sidebarIdx]

@@ -202,7 +202,7 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 	}
 	switch kind {
 	case AgentCLIOpenCode:
-		argv = []string{binary, "run", "--format", "json", "--thinking"}
+		argv = append([]string{binary}, openCodeRunArgs...)
 		if model != "" {
 			argv = append(argv, "-m", "agentflow/"+model)
 		}
