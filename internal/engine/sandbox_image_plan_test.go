@@ -61,22 +61,41 @@ func TestDockerImagePlanDistinguishesPreloadedRuntimeImage(t *testing.T) {
 	}
 }
 
-func TestBindDockerWorkspaceExplainsMissingPreloadedImage(t *testing.T) {
+type bindingSandbox struct {
+	runtime.Sandbox
+	err   error
+	binds int
+}
+
+func (s *bindingSandbox) BindWorkspace(context.Context) error {
+	s.binds++
+	return s.err
+}
+
+// The sandbox decides whether the preloaded image matters: a running container
+// keeps serving later nodes after the tag is removed, and only a container that
+// must be created reports the missing image.
+func TestBindDockerWorkspaceLeavesPreloadedImageToSandbox(t *testing.T) {
 	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
 	fakeDocker(t)
 
 	e, id := checkpointFixture(t)
-	err := e.bindDockerWorkspace(context.Background(), id, "clarify", isolatedSnapshot(), &runEnvironment{})
-	if err == nil {
-		t.Fatal("binding to a missing preloaded image must fail")
+	running := &bindingSandbox{}
+	if err := e.bindDockerWorkspace(context.Background(), id, "clarify", isolatedSnapshot(), &runEnvironment{sandbox: running}); err != nil {
+		t.Fatalf("running sandbox stopped at the missing image tag: %v", err)
 	}
-	if !strings.Contains(err.Error(), "loopforge-platform:tested") || !strings.Contains(err.Error(), "AGENTFLOW_ISOLATED_IMAGE") {
+	if running.binds != 1 {
+		t.Fatalf("running sandbox was bound %d times", running.binds)
+	}
+
+	creating := &bindingSandbox{err: runtime.RuntimeImageMissingError("loopforge-platform:tested")}
+	err := e.bindDockerWorkspace(context.Background(), id, "review", isolatedSnapshot(), &runEnvironment{sandbox: creating})
+	if err == nil || !strings.Contains(err.Error(), "loopforge-platform:tested") || !strings.Contains(err.Error(), "AGENTFLOW_ISOLATED_IMAGE") {
 		t.Fatalf("error does not name the image and its setting: %v", err)
 	}
-	t.Logf("operator-facing error: %v", err)
 	for _, taken := range e.takePendingObservations(id) {
 		if taken.event.Name == "sandbox.image.building" {
-			t.Fatal("a missing preloaded image must not be announced as a build")
+			t.Fatal("a preloaded image must not be announced as a build")
 		}
 	}
 }

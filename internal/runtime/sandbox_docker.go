@@ -817,13 +817,6 @@ func dropEphemeralDockerImage(image string) {
 	_ = exec.Command("docker", "rmi", "-f", image).Run()
 }
 
-// DockerImageExists reports whether the daemon already holds this image. It is
-// false without a reachable daemon, so callers must treat it as "not ready"
-// rather than "must build".
-func DockerImageExists(ctx context.Context, image string) bool {
-	return dockerImageExists(ctx, image)
-}
-
 func dockerImageExists(ctx context.Context, image string) bool {
 	if strings.TrimSpace(image) == "" || !dockerAvailable() {
 		return false

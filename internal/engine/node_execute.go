@@ -436,14 +436,10 @@ func formatElapsedCN(d time.Duration) string {
 	return fmt.Sprintf("%d 分 %d 秒", min, rem)
 }
 
+// A missing preloaded image only matters when the sandbox has to create its
+// container; the runtime reports it there, so a sandbox that is already running
+// keeps serving the following nodes.
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
-	// A built-in recipe owns no build of its own; fail with the operator hint
-	// before this node looks like it started a minutes-long image build.
-	if snap != nil && snap.Dockerfile != nil && runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) {
-		if image := runtime.IsolatedRuntimeImage(); image != "" && !runtime.DockerImageExists(ctx, image) {
-			return runtime.RuntimeImageMissingError(image)
-		}
-	}
 	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
