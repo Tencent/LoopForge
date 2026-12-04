@@ -18,6 +18,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -587,7 +588,8 @@ func TestWorkspaceMoreEditAuthorizationAndErrors(t *testing.T) {
 func TestWorkspaceDeletedFileCancelledSearchAndTimeout(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	run := domain.Run{ID: "cvb-r2-workspace-edge", Status: "succeeded",
-		ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}, Nodes: map[string]*domain.NodeRun{}}
+		ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}, Nodes: map[string]*domain.NodeRun{},
+		WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: repo.TestNativeSandboxID}}
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
