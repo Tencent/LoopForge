@@ -95,11 +95,13 @@ assert.ok(viewerGeneric.includes('aria-label="查看通用模板：通用研发�
 assert.ok(!viewerGeneric.includes('data-adopt-generic') && !viewerGeneric.includes('data-sop-menu'), viewerGeneric);
 const viewerCopy = ctx.genericSOPCard(wf('gen2'));
 assert.ok(viewerCopy.includes('data-open-sop="copy"'), viewerCopy);
-assert.match(ctx.projectSOPEmptyMessage(false, true), /可以查看上方默认 LOOP/);
-assert.doesNotMatch(ctx.projectSOPEmptyMessage(false, true), /可以.*复制/);
-assert.doesNotMatch(ctx.projectSOPEmptyMessage(false, false), /新建|复制/);
-assert.match(ctx.projectSOPEmptyMessage(true, true), /可以复制一个模板/);
-assert.match(ctx.projectSOPEmptyMessage(true, false), /可以新建/);
+assert.match(ctx.sopCatalogEmptyMessage('project', false, true), /可以查看上方默认 LOOP/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, true), /可以.*复制/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, false), /新建|复制/);
+assert.match(ctx.sopCatalogEmptyMessage('project', true, true), /可以复制一个模板/);
+assert.match(ctx.sopCatalogEmptyMessage('project', true, false), /可以新建/);
+assert.match(ctx.sopCatalogEmptyMessage('shared', false, true), /其他项目共享的模板会显示在这里/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('shared', false, true), /把本项目模板设为共享/);
 ctx.state = initialState;
 
 // ---------- ⋯ menu items ----------
