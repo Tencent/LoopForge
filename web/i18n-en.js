@@ -4411,7 +4411,16 @@ window.LF_I18N_API_ERRORS_EN = {
   "只有平台管理员可以检查内置模板的未保存草稿": "Only platform administrators can check unsaved drafts of built-in templates.",
   "所选运行沙箱在当前项目不可用，请重新选择": "The selected runtime sandbox is unavailable in this project. Choose another one.",
   "workspace Git executor is unavailable": "Workspace Git executor is unavailable.",
-  "workspace Git sandbox is unavailable": "Workspace Git sandbox is unavailable."
+  "workspace Git sandbox is unavailable": "Workspace Git sandbox is unavailable.",
+  "执行机器暂未连接，请稍后重试": "Execution machine is not connected yet. Please try again later.",
+  "执行机器离线，请启动 Runner 后重试": "Execution machine is offline. Start Runner and try again.",
+  "请先为该 CLI 启用账号登录": "Enable account login for this CLI first.",
+  "该角色仍被共享 LOOP 引用，不能取消共享": "This role is still referenced by a shared LOOP and cannot be unshared.",
+  "该技能仍被共享角色或共享任务引用，不能取消共享": "This skill is still referenced by shared roles or tasks and cannot be unshared.",
+  "通用模板为只读，请先复制到本项目再修改": "Generic templates are read-only. Copy to this project before editing.",
+  "该 LOOP 还有进行中的运行，请先终止后再删除": "This LOOP has active runs. Stop them before deleting the LOOP.",
+  "当前项目没有可用沙箱，请先在「沙箱管理」创建或共享一个沙箱": "This project has no available sandbox. Create or share one in Sandbox management.",
+  "所选运行沙箱已不可用，请刷新后重新选择。": "The selected execution sandbox is no longer available. Refresh and select again."
 };
 Object.assign(window.LF_I18N_API_ERRORS_EN, {
   "当前无法读取 Git 变更和历史，工作区文件仍可浏览。": "Git changes and history cannot be read right now, but workspace files remain browsable.",
