@@ -318,7 +318,7 @@ func TestFeatureDefaultModelUsesTheGatewayCatalog(t *testing.T) {
 		},
 	}
 	for engine, cred := range user.AgentCLICredentials {
-		key := assistantDiscoveryKey(assistantEngineProtocol(user, engine), cred.APIKey, cred.BaseURL)
+		key := assistantDiscoveryKey(engine, assistantEngineProtocol(user, engine), cred.APIKey, cred.BaseURL)
 		assistantDiscoveryCache.Delete(key)
 		t.Cleanup(func() { assistantDiscoveryCache.Delete(key) })
 	}
