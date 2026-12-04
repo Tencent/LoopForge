@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -46,6 +47,65 @@ func (s *cvRBlockingRunnerSandbox) Exec(ctx context.Context, _ flowruntime.Comma
 	close(s.started)
 	<-ctx.Done()
 	return "", ctx.Err()
+}
+
+type cvRImmediateCanceledSandbox struct {
+	workspace string
+	cancel    context.CancelFunc
+	returned  chan struct{}
+}
+
+func (s *cvRImmediateCanceledSandbox) ID() string                  { return "immediate-cancel" }
+func (s *cvRImmediateCanceledSandbox) Workspace() string           { return s.workspace }
+func (s *cvRImmediateCanceledSandbox) Close(context.Context) error { return nil }
+func (s *cvRImmediateCanceledSandbox) Exec(ctx context.Context, _ flowruntime.CommandSpec, _ flowruntime.EventSink) (string, error) {
+	s.cancel()
+	close(s.returned)
+	return "", ctx.Err()
+}
+
+func TestExecuteSandboxCancellationWhenCompletionWins(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer server.Close()
+	d := &Daemon{
+		cfg:             Config{DefaultWorkspaceRoot: t.TempDir()},
+		client:          NewClient(server.URL),
+		controls:        map[string]chan string{},
+		pendingControls: map[string]string{},
+	}
+	workspace := t.TempDir()
+	for attempt := 0; attempt < 64; attempt++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		sandbox := &cvRImmediateCanceledSandbox{workspace: workspace, cancel: cancel, returned: make(chan struct{})}
+		// Hold the runner before it enters select so both cancellation and
+		// the sandbox completion are ready. This reproduces the CI race.
+		d.controlMu.Lock()
+		resultCh := make(chan execResult, 1)
+		go func() {
+			resultCh <- d.executeSandboxProcess(ctx, domain.RunnerTask{ID: "cancel-race"}, sandbox, flowruntime.CommandSpec{Argv: []string{"x"}})
+		}()
+		select {
+		case <-sandbox.returned:
+		case <-time.After(5 * time.Second):
+			d.controlMu.Unlock()
+			cancel()
+			t.Fatal("sandbox did not run")
+		}
+		for i := 0; i < 8; i++ {
+			runtime.Gosched()
+		}
+		d.controlMu.Unlock()
+		result := <-resultCh
+		cancel()
+		if result.status != domain.RunnerTaskCanceled {
+			t.Fatalf("parent cancellation must win completed sandbox error (attempt %d): %+v", attempt, result)
+		}
+	}
+	result := d.executeSandboxProcess(context.Background(), domain.RunnerTask{ID: "internal-error"},
+		&cvRRunnerSandbox{workspace: workspace, err: context.Canceled}, flowruntime.CommandSpec{Argv: []string{"x"}})
+	if result.status != domain.RunnerTaskFailed {
+		t.Fatalf("sandbox-local canceled error without parent cancellation must remain failed: %+v", result)
+	}
 }
 
 func TestExecuteProcessAndSandboxOutcomes(t *testing.T) {
