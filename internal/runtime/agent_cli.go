@@ -66,9 +66,15 @@ func AgentCLINeedsBaseURL(kind, protocol string) bool {
 	return false
 }
 
-// agentCLIModelOptional reports whether a CLI picks its own model when
-// neither the executor nor the chat names one: Cursor and Antigravity always
-// can, DeepSeek Harness on the official endpoint.
+// AgentCLIRequiresExplicitModel reports whether an agent CLI needs a model
+// even when its credential uses the default endpoint.
+func AgentCLIRequiresExplicitModel(kind string) bool {
+	return IsAgentCLI(kind) && !agentCLIModelOptional(kind, "")
+}
+
+// agentCLIModelOptional reports whether a CLI can select a model when the
+// invocation omits one. For Antigravity and DeepSeek Harness this depends on
+// using the default endpoint.
 func agentCLIModelOptional(kind, baseURL string) bool {
 	switch kind {
 	case AgentCLICursor, AgentCLIZCode:
