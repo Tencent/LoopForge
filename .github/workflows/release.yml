@@ -57,11 +57,20 @@ jobs:
             exit 1
           fi
           version="${TAG#v}"
-          if [[ "$(grep -cF "/loopforge:${version}}" compose.yaml)" != 2 ]]; then
-            echo "compose.yaml must pin loopforge:${version} (platform image and AGENTFLOW_ISOLATED_IMAGE) before tagging ${TAG}" >&2
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          platform_pin="    image: \${LOOPFORGE_IMAGE:-${image}:${version}}"
+          sandbox_pin="      AGENTFLOW_ISOLATED_IMAGE: \${LOOPFORGE_IMAGE:-${image}:${version}}"
+          platform_block="$(awk '
+            /^  platform:$/ { in_platform=1; next }
+            in_platform && (/^[^[:space:]]/ || /^  [^[:space:]][^:]*:/) { exit }
+            in_platform { print }
+          ' compose.yaml)"
+          if [[ "$(grep -xcF '  platform:' compose.yaml)" != 1 ||
+                "$(grep -xcF "$platform_pin" <<< "$platform_block")" != 1 ||
+                "$(grep -xcF "$sandbox_pin" <<< "$platform_block")" != 1 ]]; then
+            echo "compose.yaml must pin ${image}:${version} in both platform and isolated image defaults before tagging ${TAG}" >&2
             exit 1
           fi
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
           prerelease=false
           [[ "${version}" == *-* ]] && prerelease=true
           {
