@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -150,39 +152,41 @@ func TestBackgroundSavePublishesAfterTransientRunnerBusy(t *testing.T) {
 // re-upload the workspace ten times a second for five minutes. The save stops,
 // records the failure and lets the existing retry backoff own the next attempt.
 func TestBackgroundSaveStopsRetryingWhileRunnerStaysBusy(t *testing.T) {
-	e, id := remoteConversationFixture(t)
-	archive, err := runtime.CreateWorkspaceCheckpoint(e.RunWorkspace(id))
-	if err != nil {
-		t.Fatal(err)
-	}
-	transport := &remoteCheckpointTransport{archive: archive, busy: func(int64) bool { return true }}
-	e.WorkspaceCheckpointTransport = transport.serve
-	use, err := e.BeginConversationWorkspaceUse(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done, err := e.EndConversationWorkspaceUseAsync(context.Background(), id, use)
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err = <-done:
-		if err == nil {
-			t.Fatal("busy save reported success")
+	// Advance the retry timers on virtual time and wait for the actual save result.
+	synctest.Test(t, func(t *testing.T) {
+		e, id := remoteConversationFixture(t)
+		transport := &remoteCheckpointTransport{busy: func(int64) bool { return true }}
+		e.WorkspaceCheckpointTransport = transport.serve
+		use, err := e.BeginConversationWorkspaceUse(id)
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(6 * time.Second):
-		t.Fatalf("save kept retrying a persistent busy gate (%d exports)", transport.exports.Load())
-	}
-	if n := transport.exports.Load(); n > 40 {
-		t.Fatalf("save retried %d times before giving up", n)
-	}
-	meta, _ := e.repo.WorkspaceCheckpoint(id)
-	if meta.Error == "" || meta.SaveRetryAt == nil || meta.LeaseToken != "" {
-		t.Fatalf("persistent busy was not recorded for backoff: %+v", meta)
-	}
-	if _, err = os.Stat(filepath.Join(e.RunWorkspace(id), "README.md")); err != nil {
-		t.Fatal("failed save lost workspace files", err)
-	}
+		done, err := e.EndConversationWorkspaceUseAsync(t.Context(), id, use)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = <-done; !errors.Is(err, repo.ErrWorkspaceInUse) {
+			t.Fatalf("persistent busy save returned %v, want %v", err, repo.ErrWorkspaceInUse)
+		}
+		const wantExports = 1 + 10 // initial export plus the full busy retry budget
+		if got := transport.exports.Load(); got != wantExports {
+			t.Fatalf("persistent busy used %d exports, want %d", got, wantExports)
+		}
+		meta, ok := e.repo.WorkspaceCheckpoint(id)
+		if !ok {
+			t.Fatal("checkpoint metadata missing after the failed save")
+		}
+		if meta.Error != repo.ErrWorkspaceInUse.Error() || meta.SaveFailures != 1 || meta.SaveRetryAt == nil || !meta.SaveRetryAt.After(time.Now()) {
+			t.Fatalf("persistent busy was not recorded for backoff: %+v", meta)
+		}
+		if meta.LeaseToken != "" || meta.LeaseUntil != nil || meta.SavedAt != nil {
+			t.Fatalf("persistent busy left a lease or published a checkpoint: %+v", meta)
+		}
+		content, err := os.ReadFile(filepath.Join(e.RunWorkspace(id), "README.md"))
+		if err != nil || string(content) != "uncommitted" {
+			t.Fatalf("failed save did not preserve workspace contents: %q, %v", content, err)
+		}
+	})
 }
 
 // The chunked archive path writes every 4 MiB chunk before the manifest CAS,
