@@ -847,10 +847,8 @@ describe("App", () => {
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "查看交付示例" }));
-    expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(chat.send).not.toHaveBeenCalled();
+    // The home delivery example entry point is gone, so the starter grid is the only hint row.
+    expect(screen.queryByRole("button", { name: "查看交付示例" })).not.toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });

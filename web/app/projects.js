@@ -4,7 +4,7 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
@@ -252,7 +252,7 @@ function projectMembersPanelHTML(d,saved){
 function projectAdminFormHTML(d,ctx){
   const {creating,custom,repos,saved}=ctx;
   const defaultRepo=repos.some(r=>r.id===d.defaultRepositoryId)?d.defaultRepositoryId:'';
-  const repoOptions=repos.map(r=>`<option value="${escapeHTML(r.id)}" ${r.id===defaultRepo?'selected':''}>${escapeHTML(r.name||r.gongfengProjectId||r.id)}</option>`).join('');
+  const repoOptions=repos.map(r=>`<option value="${escapeHTML(r.id)}" ${r.id===defaultRepo?'selected':''} data-i18n-skip>${escapeHTML(r.name||r.gongfengProjectId||r.id)}</option>`).join('');
   const repoDesc=creating?'保存项目后，在「代码仓库」中添加。':repos.length?'只能从「代码仓库」中已绑定的仓库里选。':'还没有仓库，可在「代码仓库」中添加。';
   const basic=paSection('项目身份','项目在工作台、需求和通知里的显示方式。',`<div class="pa-rows">
       ${paRow('项目名称','显示在项目列表与工作台顶部。',`<input class="pa-input" name="name" value="${escapeHTML(d.name||'')}" required maxlength="80" placeholder="例如 Web Console">`,{required:true})}
@@ -596,7 +596,7 @@ async function loadProjectJoinRequests(force){
     const previousApproved=new Set(previous.filter(r=>r.status==='approved').map(r=>r.id)),approved=new Set();
     for(const r of requests){
       const p=projects.get(r.projectId);
-      if(r.status==='approved'&&Number(r.userId)===uid&&(!p||!previousApproved.has(r.id)||!projectHasUser(p,uid)))approved.add(r.projectId);
+      if(r.status==='approved'&&r.viewerIsProjectMember!==false&&Number(r.userId)===uid&&(!p||!previousApproved.has(r.id)||!projectHasUser(p,uid)))approved.add(r.projectId);
     }
     // Fetch the authoritative roster: an old approval must not re-add a user who was later removed.
     await Promise.all([...approved].map(id=>refreshProjectJoinMembers(id,{allowAdd:true})));
@@ -755,7 +755,7 @@ function projectDefaultSOPField(project){
   const current=String(project.workflowId||(!project.id?'generic-backend-delivery':'')).trim();
   const choices=(state.data.workflows||[]).filter(w=>w.generic||!w.projectId||w.projectId===project.id||w.shared);
   const missing=current&&!choices.some(w=>w.id===current);
-  const options=choices.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''}>${w.generic?'通用 · ':''}${escapeHTML(w.name)}</option>`).join('');
+  const options=choices.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''} data-i18n-skip>${w.generic?lfT('通用 · ','General · '):''}${escapeHTML(w.name)}</option>`).join('');
   return `<select name="workflowId" class="select" required><option value="">请选择默认 LOOP</option>${missing?`<option value="${escapeHTML(current)}" selected disabled>已失效：${escapeHTML(current)}（请重新选择）</option>`:''}${options}</select>`;
 }
 function applyProjectDefaultSOP(project,workflowId){
@@ -805,7 +805,8 @@ function storeSavedProject(result,value){
 async function persistProject(value,method='PUT'){
   const before=(state.data.projects||[]).find(p=>p.id===value.id),snapshot=JSON.stringify(before);
   const revision=projectCacheRevisions.get(value.id)||0;
-  const result=await api('/api/projects',{method,body:JSON.stringify(value)});
+  const body=method==='POST'?{...value,createOnly:true}:value;
+  const result=await api('/api/projects',{method,body:JSON.stringify(body)});
   const current=(state.data.projects||[]).find(p=>p.id===value.id);
   // A save response describes the write's snapshot. A roster refresh or
   // another write may already have installed a newer project while it waited.

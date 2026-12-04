@@ -620,7 +620,7 @@ function fillScheduleJobForm(job={}){
   const sops=runnableWorkflowOptions();
   const preferred=job.workflowId||defaultSOPForIssue({source:'tapd',projectId:state.projectFilter})||'';
   const chosen=sops.some(w=>w.id===preferred)?preferred:(sops[0]&&sops[0].id)||'';
-  f.elements.workflowId.innerHTML=(sops.length?'':`<option value="">请选择默认 LOOP</option>`)+sops.map(w=>`<option value="${escapeHTML(w.id)}"${w.id===chosen?' selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  f.elements.workflowId.innerHTML=(sops.length?'':`<option value="">请选择默认 LOOP</option>`)+sops.map(w=>`<option value="${escapeHTML(w.id)}"${w.id===chosen?' selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   f.elements.workflowId.value=chosen;
   syncScheduleJobTiming();
   syncScheduleJobKind();

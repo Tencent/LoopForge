@@ -166,7 +166,7 @@ const flowPalette=(()=>{
       return `<div class="fd-pop-gh">${escapeHTML(g.title)}</div>`+items.map(w=>{
         const status=workflowStatus(w),current=w.id===cur,name=w.name||'未命名 LOOP';
         const meta=[status.label,workflowVersionLabel(w),`${(w.nodes||[]).length} 步`].filter(Boolean).join(' · ');
-        return `<button type="button" class="fd-pop-item ${current?'cur':''}" role="option" aria-selected="${current}" data-switch-workflow="${escapeHTML(w.id)}"><span class="fd-sd ${status.cls}"></span><span class="fd-pop-text"><span class="fd-pop-title"><b>${escapeHTML(name)}</b><span class="fd-pop-copy" role="button" tabindex="0" data-copy-sop-name="${escapeHTML(name)}" aria-label="复制 LOOP 名称" title="复制 LOOP 名称">${icon('copy',14,1.7)}</span></span><small>${escapeHTML(meta)}</small></span>${current?`<span class="fd-ck">${icon('check',15,2.2)}</span>`:''}</button>`;
+        return `<button type="button" class="fd-pop-item ${current?'cur':''}" role="option" aria-selected="${current}" data-switch-workflow="${escapeHTML(w.id)}"><span class="fd-sd ${status.cls}"></span><span class="fd-pop-text"><span class="fd-pop-title"><b${w.name?' data-i18n-skip':''}>${escapeHTML(name)}</b><span class="fd-pop-copy" role="button" tabindex="0" data-copy-sop-name="${escapeHTML(name)}" aria-label="复制 LOOP 名称" title="复制 LOOP 名称">${icon('copy',14,1.7)}</span></span><small>${escapeHTML(meta)}</small></span>${current?`<span class="fd-ck">${icon('check',15,2.2)}</span>`:''}</button>`;
       }).join('');
     }).join('')||`<div class="fd-pal-empty">没有匹配的 LOOP</div>`;
   }

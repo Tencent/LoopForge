@@ -710,6 +710,7 @@ export default function SopRunPanel({
             options={runs.map((item) => ({
               value: item.id,
               label: item.workflowSnapshot?.name || item.id,
+              asTyped: true,
             }))}
           />
         ) : null}
