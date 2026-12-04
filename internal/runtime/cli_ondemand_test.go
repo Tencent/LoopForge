@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,37 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestInstallCommandErrorKeepsFinalCause(t *testing.T) {
+	const cause = "下载失败：连接已关闭"
+	output := strings.Repeat("### 19.6%\r", 90) + cause
+	got := installCommandError(context.Background(), errors.New("exit status 1"), []byte(output))
+	if len([]rune(got)) != installErrorLimit || !strings.HasSuffix(got, cause) {
+		t.Fatalf("long installer output lost its final error: %q", got)
+	}
+}
+
+// npm puts the failure reason first ("npm error code", the fetch error) and
+// ends with proxy hints plus a debug log path, so a tail-only excerpt hides
+// the cause from the user.
+func TestInstallCommandErrorShowsNPMCauseNotJustLogPath(t *testing.T) {
+	var output strings.Builder
+	output.WriteString("npm error code ECONNREFUSED\nnpm error syscall connect\n")
+	output.WriteString("npm error FetchError: request to http://127.0.0.1:18691/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:18691\n")
+	output.WriteString("npm error\n")
+	output.WriteString("npm error For a full report see:\nnpm error /root/.npm/_logs/2026-12-01T19_22_05_971Z-debug-0.log\n")
+	output.WriteString("npm notice If you need help configuring a proxy, see: 'npm help config'\n")
+	output.WriteString("npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-01T19_22_05_971Z-debug-0.log\n")
+	got := installCommandError(context.Background(), errors.New("exit status 1"), []byte(output.String()))
+	if len([]rune(got)) != installErrorLimit {
+		t.Fatalf("length %d: %q", len([]rune(got)), got)
+	}
+	for _, want := range []string{"npm error code ECONNREFUSED", "reason: connect ECONNREFUSED"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("npm failure cause %q missing from %q", want, got)
+		}
+	}
+}
 
 const genericFakeNPM = `#!/bin/sh
 printf '%s\n' "$*" >> "$NPM_TEST_LOG"

@@ -106,11 +106,13 @@ func TestWorkspaceCleanupHelpersAndDeleteValidation(t *testing.T) {
 		run  domain.Run
 		idle bool
 	}{
-		{run: domain.Run{Status: "failed", UpdatedAt: now.Add(-idleFailedRunContainerTTL - time.Minute), Nodes: map[string]*domain.NodeRun{}}, idle: true},
+		{run: domain.Run{Status: "failed", UpdatedAt: now.Add(-idleTerminalRunContainerTTL - time.Minute), Nodes: map[string]*domain.NodeRun{}}, idle: true},
 		{run: domain.Run{Status: "failed", UpdatedAt: now, Nodes: map[string]*domain.NodeRun{}}, idle: false},
 		{run: domain.Run{Status: "waiting", UpdatedAt: now.Add(-idleWaitingRunContainerTTL - time.Minute), Nodes: map[string]*domain.NodeRun{}}, idle: true},
 		{run: domain.Run{Status: "waiting", UpdatedAt: now.Add(-idleWaitingRunContainerTTL - time.Minute), Nodes: map[string]*domain.NodeRun{"node": {Status: "running"}}}, idle: false},
-		{run: domain.Run{Status: "succeeded", UpdatedAt: now.Add(-24 * time.Hour), Nodes: map[string]*domain.NodeRun{}}, idle: false},
+		{run: domain.Run{Status: "succeeded", UpdatedAt: now.Add(-24 * time.Hour), Nodes: map[string]*domain.NodeRun{}}, idle: true},
+		{run: domain.Run{Status: "succeeded", UpdatedAt: now.Add(-24 * time.Hour), WorkspaceCleanupNotBefore: now.Add(time.Minute)}, idle: false},
+		{run: domain.Run{Status: "cancelled", UpdatedAt: now.Add(-24 * time.Hour)}, idle: true},
 		{run: domain.Run{Status: "failed", WorkspaceCleanedAt: now, UpdatedAt: now.Add(-24 * time.Hour), Nodes: map[string]*domain.NodeRun{}}, idle: false},
 	} {
 		if got := runContainerIdle(tc.run, now); got != tc.idle {
