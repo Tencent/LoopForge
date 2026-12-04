@@ -53,6 +53,32 @@ func appendEnvironment(base []string, overlays ...map[string]string) []string {
 	return out
 }
 
+// Native sandboxes may see the host root read-only. A Git repository selector
+// inherited from the host, SandboxProfile, or command environment bypasses
+// GIT_CEILING_DIRECTORIES entirely, so keep Git repository selection tied to
+// the command's working directory and explicit arguments instead.
+func stripNativeGitRepositorySelectors(env []string) []string {
+	unsafe := map[string]bool{
+		"GIT_DIR":                          true,
+		"GIT_WORK_TREE":                    true,
+		"GIT_COMMON_DIR":                   true,
+		"GIT_INDEX_FILE":                   true,
+		"GIT_OBJECT_DIRECTORY":             true,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+		"GIT_NAMESPACE":                    true,
+		"GIT_PREFIX":                       true,
+	}
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && unsafe[key] {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
+}
+
 func controlledBaseEnvironment(base []string) []string {
 	blocked := []string{
 		"CODEBUDDY_API_KEY=", "CODEBUDDY_BASE_URL=",
@@ -264,7 +290,7 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 		return nil, fmt.Errorf("unsupported process sandbox %q", s.driver)
 	}
 	cmd.Dir = s.workspace
-	cmd.Env = appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv)
+	cmd.Env = stripNativeGitRepositorySelectors(appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv))
 	// Native sandboxes expose the host filesystem read-only; Git must never
 	// discover a repository above the run workspace by walking its ancestors.
 	cmd.Env = upsertEnv(cmd.Env, "GIT_CEILING_DIRECTORIES", filepath.Dir(s.workspace))
