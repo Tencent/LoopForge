@@ -619,9 +619,12 @@ describe("App", () => {
     }
   });
 
-  test("create-and-clarify handoff pre-fills a clarify prompt and cleans mentionIntent", async () => {
+  test("create-and-clarify drafts offer both execution choices before the first message", async () => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
+    const selectMachine = vi.fn();
+    const selectSandbox = vi.fn();
+    const runner = { id: "mac", name: "开发 Mac", status: "online" };
     const issues = {
       i1: { id: "i1", title: "导出 CSV", projectId: "p1" },
       i2: { id: "i2", title: "筛选条件", projectId: "p1" },
@@ -631,8 +634,14 @@ describe("App", () => {
       status: 200,
       json: async () => ({ issue: issues[decodeURIComponent(String(path).split("/").pop())] }),
     }));
-    Object.assign(chat, { projectId: "p1", startProjectDraft: vi.fn() });
+    Object.assign(chat, {
+      projectId: "p1", startProjectDraft: vi.fn(),
+      machinesReady: true, defaultRunnerId: "", machines: [runner],
+      availableMachines: [runner], selectMachine, refreshMachines: vi.fn(),
+      sandboxProfileId: "", sandboxes: [{ id: "dev", name: "项目沙箱", driver: "docker", projectId: "p1" }], selectSandbox,
+    });
     history.replaceState({}, "", "/?projectId=p1&mentionIssue=i1&mentionIntent=clarify");
+    const user = userEvent.setup();
     let view;
     try {
       view = render(<App />);
@@ -640,6 +649,7 @@ describe("App", () => {
       await waitFor(() => expect(box.value).toBe("@导出 CSV 帮我澄清这个需求"));
       expect(new URLSearchParams(location.search).has("mentionIssue")).toBe(false);
       expect(new URLSearchParams(location.search).has("mentionIntent")).toBe(false);
+      expect(screen.getByRole("button", { name: /^运行环境/ })).toBeEnabled();
 
       window.dispatchEvent(new MessageEvent("message", {
         data: { type: "agentflow-chat-mention-issue", issueId: "i2", projectId: "p1", intent: "clarify" },
@@ -647,11 +657,26 @@ describe("App", () => {
         source: window.parent,
       }));
       await waitFor(() => expect(box.value).toBe("@筛选条件 帮我澄清这个需求"));
+      const machine = screen.getByRole("button", { name: /^执行机器/ });
+      const sandbox = screen.getByRole("button", { name: /^运行环境/ });
+      for (const picker of [machine, sandbox]) {
+        picker.getBoundingClientRect = () => ({ top: 500, bottom: 528, left: 200, right: 400, width: 200, height: 28 });
+      }
+      await user.click(machine);
+      await user.click(screen.getByRole("option", { name: /开发 Mac/ }));
+      await user.click(sandbox);
+      await user.click(screen.getByRole("option", { name: /项目沙箱/ }));
+      expect(selectMachine).toHaveBeenCalledWith("mac");
+      expect(selectSandbox).toHaveBeenCalledWith("dev");
+      expect(chat.send).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(window, { key: "O", ctrlKey: true, shiftKey: true });
+      expect(screen.queryByRole("button", { name: /^运行环境/ })).not.toBeInTheDocument();
     } finally {
       view?.unmount();
       globalThis.fetch = originalFetch;
+      for (const key of Object.keys(chat)) if (!(key in previous)) delete chat[key];
       Object.assign(chat, previous);
-      delete chat.startProjectDraft;
       localStorage.clear();
     }
   });

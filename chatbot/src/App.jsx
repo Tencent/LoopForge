@@ -510,6 +510,8 @@ export default function App() {
     [environmentVisibility, setEnvironmentVisibility] = useState(() => readJSON(environmentVisibilityKey, {}));
   const environmentPreferenceOwner = String(chat.user?.id || "guest");
   const showEnvironmentPicker = environmentVisibility[environmentPreferenceOwner] === true;
+  const showDraftEnvironmentPicker = showEnvironmentPicker ||
+    (issueDraft?.intent === "clarify" && issueDraft.projectId === chat.projectId);
   function changeEnvironmentVisibility(visible) {
     const next = { ...readJSON(environmentVisibilityKey, {}), [environmentPreferenceOwner]: visible };
     setEnvironmentVisibility(next);
@@ -891,8 +893,9 @@ export default function App() {
       const intent = String(event.data.intent || "");
       if (!issueId || !projectId) return;
       chat.startProjectDraft(projectId);
-      setIssueDraft({ issueId, projectId });
-      setIssueMention({ issueId, projectId, ...(intent ? { intent } : {}) });
+      const handedOffIssue = { issueId, projectId, ...(intent ? { intent } : {}) };
+      setIssueDraft(handedOffIssue);
+      setIssueMention(handedOffIssue);
     };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
@@ -2761,9 +2764,9 @@ export default function App() {
                       actions={projectActions}
                     />
                   </div>
-                  {showEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
+                  {showDraftEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
                   {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
-              {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
+                  {showDraftEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
                 </div>
                 ) : null}
                 <QueuedMessages
