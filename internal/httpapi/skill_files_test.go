@@ -519,6 +519,34 @@ func TestSkillFileConditionalPut(t *testing.T) {
 	})
 }
 
+// An orphaned private skill must not become writable when its project is gone.
+// A known content digest is a concurrency precondition, not authorization.
+func TestSkillFileConditionalPutOrphanProjectDenied(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutUser(domain.User{LoginName: "orphan-outsider"}); err != nil {
+		t.Fatal(err)
+	}
+	outsider, _ := f.s.UserByLoginName("orphan-outsider")
+	original := []byte("private orphan content")
+	const id = "orphan-private-skill"
+	if err := f.s.PutSkillSnapshot(domain.SkillDefinition{ID: id, Name: "Orphan", ProjectID: "deleted-private-project"}, []repo.SkillFileInput{{Path: "SKILL.md", Content: original}}, true); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/"+id+"/files/SKILL.md", bytes.NewReader([]byte("overwrite")))
+	req.Header.Set("If-Match", fmt.Sprintf("\"%x\"", sha256.Sum256(original)))
+	req = authedRequest(t, req, outsider)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("orphan private PUT status %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	got, ok := f.s.SkillFileContent(id, "SKILL.md")
+	if !ok || !bytes.Equal(got, original) {
+		t.Fatalf("orphan private file changed: present=%v content=%q", ok, got)
+	}
+}
+
 func TestSkillFileConditionalPutACL(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	f := cvBNewHTTPFixture(t)

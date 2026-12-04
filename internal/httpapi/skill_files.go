@@ -218,7 +218,7 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 			if !h.requirePlatformAdmin(c) {
 				return
 			}
-		} else if !h.requireProjectWriter(c, skill.ProjectID) {
+		} else if !h.requireCatalogReader(c, skill.ProjectID) || !h.requireProjectWriter(c, skill.ProjectID) {
 			return
 		}
 		if rejectSourcedSkillWrite(c, skill) {
