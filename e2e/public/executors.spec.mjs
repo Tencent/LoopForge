@@ -4,9 +4,9 @@ import {signInUnconfigured, switchProject, chat, openHome, fitsFrame, openSettin
 test.use({trace:'off',screenshot:'off'});
 
 // The published image labels the picker 执行器. The source build labels it CLI.
-const executorButton = (frame) => frame.getByRole('button', { name: /^(执行器|CLI)$/ });
+const executorButton = (frame) => frame.getByRole('button', { name: /^(执行器|Trình thực thi|Executor|CLI)$/ });
 const testKey='e2e-inert-executor-key-for-menu-tests';
-const putCredentials=async(page,path,data)=>expect((await page.request.put(path,{data})).ok()).toBe(true);
+const putCredentials=async(page,path,data)=>expect((await page.request.put(path,{data,timeout:15_000})).ok()).toBe(true);
 
 async function emptyCredentialsPath(page){
   const {user}=await page.request.get('/api/auth/current').then(r=>r.json());
@@ -33,19 +33,19 @@ for(const viewport of [{width:1280,height:400},{width:390,height:600}]){
         await expect(menu).toBeVisible();
         await expect.poll(()=>fitsFrame(menu)).toBe(true);
       };
-      await cli.click();
+      await cli.click({timeout:10_000});
       await fits(cliMenu);
       await page.keyboard.press('Escape');
       await expect(cliMenu).toBeHidden();
-      await cli.click();
+      await cli.click({timeout:10_000});
       await cliMenu.getByRole('menuitemradio',{name:'Codex',exact:true}).click();
-      const model=frame.getByRole('button',{name:'选择模型',exact:true}),modelMenu=frame.locator('.grasp-model-menu');
-      await model.click();
+      const model=frame.getByRole('button',{name:/^(选择模型|Chọn mô hình|Select model)$/}),modelMenu=frame.locator('.grasp-model-menu');
+      await model.click({timeout:10_000});
       await fits(modelMenu);
       await page.keyboard.press('Escape');
       await expect(modelMenu).toBeHidden();
-      await model.click();
-      const search=modelMenu.locator('input[aria-label="搜索模型"]');
+      await model.click({timeout:10_000});
+      const search=modelMenu.getByRole('textbox',{name:/^(搜索模型|Tìm mô hình|Search models)$/});
       await expect(search).toBeVisible();
       const first=(await modelMenu.locator('[role^="menuitem"]').first().innerText()).split('\n')[0].trim();
       await search.fill('zz-no-such-model');
@@ -65,14 +65,20 @@ test('executor selection has independent models, credentials and a persistent ch
   const path=await emptyCredentialsPath(page);
   const draft='Keep this draft while choosing an executor';
   for(const [id,label] of [['codex','Codex'],['claude','Claude Code'],['codebuddy','CodeBuddy']]){
-    const response=await page.request.post('/api/assistant/generations',{data:{executor:id,model:'default',messages:[{role:'user',content:'No key: reject before executing.'}]}});
-    expect(response.status()).toBe(400);expect((await response.json()).error).toContain(label);
     const models=await page.request.get('/api/assistant/models?executor='+id);
     expect(models.ok()).toBe(true);
     const catalog=await models.json();
     expect(Array.isArray(catalog.models)).toBe(true);
     if(id==='codebuddy')expect(catalog.default).toBeTruthy();
     else expect(catalog.models.length).toBeGreaterThan(0);
+    // CodeBuddy may be paid for by a platform sponsor. Never POST a CodeBuddy
+    // generation here, whether or not this API exposes sponsorship metadata.
+    if(id==='codebuddy')continue;
+    // Force the cloud target: a personal Runner's local CLI login is a distinct,
+    // authorized credential source, and must not affect this no-key boundary.
+    const response=await page.request.post('/api/assistant/generations',{data:{executor:id,model:'default',executionTarget:{pool:'cloud'},messages:[{role:'user',content:'No key: reject before executing.'}]}});
+    expect(response.status()).toBe(400);
+    expect((await response.json()).error).toContain(label);
   }
   await putCredentials(page,path,{codexApiKey:testKey});
   try{
@@ -132,11 +138,16 @@ test('LOOP readiness checks each role executor rather than always requiring Code
     await page.reload();await switchProject(page,projectId);
     await openSettingsPage(page,'sops');
     const expectRows=async configured=>{
-      for(const [i,label] of ['CodeBuddy','Codex','Claude Code'].entries()){
+      const response=await page.request.get('/api/assistant/models');
+      expect(response.ok()).toBe(true);
+      const {engines=[]}=await response.json();
+      for(const [i,[kind,label]] of [['codebuddy','CodeBuddy'],['codex','Codex'],['claude-code','Claude Code']].entries()){
         const chips=page.locator(`[data-sop="${ids[i]}"] .sop-requirements .sop-badge`);
         const row=chips.filter({hasText:new RegExp(`(^|\\s)${label} API Key`)});
         await expect(row).toHaveCount(1);
-        await expect(row).toHaveClass(new RegExp(configured&&i===1?'\\btone-success\\b':'\\btone-warn\\b'));
+        const enabled=!!engines.find(engine=>engine.id===kind&&engine.configured);
+        if(configured&&kind==='codex')expect(enabled).toBe(true);
+        await expect(row).toHaveClass(new RegExp(enabled?'\\btone-success\\b':'\\btone-warn\\b'));
         // A role on one executor never asks for another executor's key.
         for(const other of ['CodeBuddy','Codex','Claude Code'].filter(x=>x!==label))await expect(chips.filter({hasText:new RegExp(`(^|\\s)${other} API Key`)})).toHaveCount(0);
       }

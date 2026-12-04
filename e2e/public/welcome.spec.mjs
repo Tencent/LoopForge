@@ -71,16 +71,17 @@ test('home starters prepare a question or open quick access without calling a mo
     await starter.click();
     await expect(project).toHaveAttribute('aria-expanded','true');
     await expect(input).toHaveValue('');
-    await frame.getByRole('listbox',{name:'项目'}).getByRole('option',{name:/LoopForge 体验项目/}).click();
+    await frame.getByRole('listbox',{name:/^(?:项目|Dự án|Project)$/})
+      .getByRole('option',{name:/^(?:LoopForge 体验项目|Dự án demo LoopForge)(?:\s|$)/}).click();
     await expect(project).not.toHaveClass(/is-unset/);
   }
   await starter.click();
-  await expect(input).toHaveValue(/LOOP|交付流程/);
+  await expect(input).toHaveValue(/^(?:结合当前项目|Dựa trên dự án hiện tại)/);
   await expect(input).toBeFocused();
   await expect(frame.locator('.home-starter-guidance')).toHaveCount(0);
   await input.fill('');
-  await frame.locator('.home-starter').filter({hasText:'快速接入'}).click();
-  const wizard=frame.getByRole('dialog',{name:'快速接入'});
+  await frame.locator('[data-starter="quick-access"]').click();
+  const wizard=frame.getByRole('dialog',{name:/^(?:快速接入|Kết nối nhanh)$/});
   await expect(wizard).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(wizard).toBeHidden();
