@@ -319,11 +319,13 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	e.updateRun(runID, func(r *domain.Run) {
+	superseded := false
+	updated := e.updateRunAt(runID, false, func(r *domain.Run) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)) {
 			return
 		}
 		now := time.Now().UTC()
+		parked := false
 		for nodeID, nr := range r.Nodes {
 			if nr == nil || (nr.Status != "running" && nr.Status != "pending_input") {
 				continue
@@ -340,12 +342,25 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 			}
 			nr.FinishedAt = now
 			e.event(r, nodeID, "node.paused", "执行已暂停，等待人工补充信息")
+			parked = true
+		}
+		// The pause landed after the run had already settled at an ordinary
+		// human gate: there is no active step left to interrupt, and leaving
+		// the flag set would block the gate decision itself. Settle at the
+		// gate and drop the stale flag so the decision stays available.
+		if !parked && parkedAtOrdinaryGate(*r) {
+			superseded = true
+			r.Status = "waiting"
+			return
 		}
 		r.Status = "waiting"
 		r.CancelRequested = false
 		r.PauseRequested = true
 		e.event(r, "", "run.paused", message)
 	})
+	if updated && superseded {
+		_ = e.repo.ClearRunControl(runID)
+	}
 }
 
 func (e *Engine) finish(id, status, msg string) {

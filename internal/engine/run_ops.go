@@ -113,6 +113,12 @@ func (e *Engine) Cancel(runID string) error {
 // its workspace. The worker settles at a human decision point where an
 // operator can add context and continue the interrupted node.
 func (e *Engine) Pause(runID string) error {
+	// A pause that lands after the run settled at an ordinary human gate has
+	// nothing to interrupt: the gate already stops the run at a human decision.
+	// Rejecting it keeps the stale flag from blocking the decision itself.
+	if current, ok := e.repo.RunState(runID); ok && current.Status == "waiting" && parkedAtOrdinaryGate(current) {
+		return fmt.Errorf("运行正在等待人工确认，无需暂停")
+	}
 	r, err := e.repo.RequestRunPause(runID)
 	if err != nil {
 		return err
@@ -167,7 +173,7 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		return err
 	}
 	n := r.Nodes[nodeID]
-	if !r.AcceptsApproval() || n == nil || n.Status != "waiting_approval" {
+	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
 		return fmt.Errorf("node is not waiting for approval")
 	}
 	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
@@ -809,27 +815,18 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	if len(activeRunnerTasks) > 0 {
 		return fmt.Errorf("执行机器仍在停止当前任务，请等待远端进程退出后再继续")
 	}
-	paused := make([]string, 0)
-	for id, nr := range r.Nodes {
-		if isUserPausedNode(nr) {
-			paused = append(paused, id)
-		}
-	}
-	// Returning from group mode deliberately leaves a pending LOOP node, rather
-	// than an interrupted worker. Recognize that explicit checkpoint, including
-	// records created before this fix, without approving ordinary human gates.
-	if len(paused) == 0 && !r.IsWorkspace() {
-		for i := len(r.Events) - 1; i >= 0; i-- {
-			ev := r.Events[i]
-			if ev.Type == "group.sop_restored" {
-				if nr := r.Nodes[ev.NodeID]; nr != nil && nr.Status == "pending" && nr.Activity == "切回 SOP，等待继续" && replayUpstreamSucceeded(r, ev.NodeID) {
-					paused = append(paused, ev.NodeID)
-				}
-				break
-			}
-		}
-	}
+	paused := pauseCheckpoints(r)
 	if len(paused) == 0 {
+		// A pause flag left on a run parked at an ordinary human gate is stale:
+		// the pause raced with the gate (or outlived a crash window), and the
+		// gate already stops the run at a human decision. Drop the flag so the
+		// decision becomes available again — resume must not approve the gate.
+		if parkedAtOrdinaryGate(r) {
+			r.PauseRequested = false
+			e.event(&r, "", "run.resumed", "已解除暂停：运行仍在等待人工确认")
+			appendControlTelemetry(&r, "", "run.resumed", "已解除暂停：运行仍在等待人工确认")
+			return e.persistControlDecision(runID, r, expected...)
+		}
 		// Pause can land after the active step has already finished: the last
 		// node succeeded and the scheduler exited, or group collaboration was
 		// already idle. The pause flag is set, but no node is parked at
@@ -1038,6 +1035,59 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 
 func isUserPausedNode(nr *domain.NodeRun) bool {
 	return nr != nil && nr.Status == "waiting_approval" && strings.Contains(nr.Activity, "用户暂停")
+}
+
+// pauseCheckpoints lists the nodes the resume flow treats as pause landing
+// points: nodes parked by a user pause, plus a pending restored-SOP
+// checkpoint. Ordinary human gates are deliberately absent — a gate is a
+// decision point, not a pause checkpoint.
+func pauseCheckpoints(r domain.Run) []string {
+	paused := make([]string, 0)
+	for id, nr := range r.Nodes {
+		if isUserPausedNode(nr) {
+			paused = append(paused, id)
+		}
+	}
+	// Returning from group mode deliberately leaves a pending LOOP node,
+	// rather than an interrupted worker. Recognize that explicit checkpoint,
+	// including records created before this fix, without treating ordinary
+	// human gates as checkpoints.
+	if len(paused) == 0 && !r.IsWorkspace() {
+		for i := len(r.Events) - 1; i >= 0; i-- {
+			ev := r.Events[i]
+			if ev.Type == "group.sop_restored" {
+				if nr := r.Nodes[ev.NodeID]; nr != nil && nr.Status == "pending" && nr.Activity == "切回 SOP，等待继续" && replayUpstreamSucceeded(r, ev.NodeID) {
+					paused = append(paused, ev.NodeID)
+				}
+				break
+			}
+		}
+	}
+	return paused
+}
+
+// parkedAtOrdinaryGate reports whether the run is stopped at a waiting human
+// decision that is not a pause checkpoint: an ordinary gate (or a similar
+// waiting_approval node) with nothing a pause could still interrupt. A pause
+// landing in that state is superseded by the gate — keeping the flag set would
+// block the very decision the gate is waiting for.
+func parkedAtOrdinaryGate(r domain.Run) bool {
+	return hasWaiting(r.WorkflowSnapshot, r) && len(pauseCheckpoints(r)) == 0
+}
+
+// stalePauseAtGate reports whether a pending pause flag must not block
+// approving node n. A pause that parked a checkpoint anywhere keeps the gate
+// closed: resume (or Pass for scripts) is that checkpoint's designated
+// continuation. A flag with no checkpoint left behind only raced with the
+// gate; the approval must go through and clear it, mirroring Reject.
+func stalePauseAtGate(r domain.Run, n *domain.NodeRun) bool {
+	if !r.PauseRequested || r.CancelRequested {
+		return false
+	}
+	if r.Status != "running" && r.Status != "waiting" {
+		return false
+	}
+	return !isUserPausedNode(n) && len(pauseCheckpoints(r)) == 0
 }
 
 // resumeUnpausedGraph clears a pause that did not interrupt a node.

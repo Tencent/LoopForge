@@ -75,7 +75,7 @@ func TestParkRunForApprovalRejectsSnapshotBeforeRework(t *testing.T) {
 	if err := s.PutRun(reset); err != nil {
 		t.Fatal(err)
 	}
-	if parked, err := s.ParkRunForApproval(beforeRework); err != nil || parked {
+	if parked, err := s.ParkRunForApproval(beforeRework, false); err != nil || parked {
 		t.Fatalf("parking the pre-rework snapshot = %v, %v", parked, err)
 	}
 	current, _ := s.RunState(run.ID)

@@ -254,7 +254,11 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					continue
 				}
 				e.stateMu.Lock()
-				parked, err := e.repo.ParkRunForApproval(r)
+				// A pause flag set just before this park (between the tick's
+				// pause check and here) is superseded by the gate when no
+				// pause checkpoint exists: clear it in the same guarded update
+				// instead of leaving it to block the gate decision.
+				parked, err := e.repo.ParkRunForApproval(r, len(pauseCheckpoints(r)) == 0)
 				e.stateMu.Unlock()
 				if err != nil {
 					log.Printf("park run %s for approval: %v", runID, err)

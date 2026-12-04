@@ -1474,16 +1474,23 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 
 // ParkRunForApproval applies a scheduler's waiting decision only to the
 // snapshot that still owns the lease and has not changed since the check.
-func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+// clearPause drops a pause flag that raced with the gate: with no pause
+// checkpoint parked anywhere, the gate supersedes the pause, and leaving the
+// flag set would block the very decision the gate is waiting for.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run, clearPause bool) (bool, error) {
 	now := time.Now().UTC()
+	updates := map[string]any{
+		"status":     "waiting",
+		"revision":   gorm.Expr("revision + 1"),
+		"updated_at": now,
+	}
+	if clearPause {
+		updates["pause_requested"] = false
+	}
 	res := r.DB.Model(&runRow{}).
 		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
 			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
-		Updates(map[string]any{
-			"status":     "waiting",
-			"revision":   gorm.Expr("revision + 1"),
-			"updated_at": now,
-		})
+		Updates(updates)
 	return res.RowsAffected == 1, res.Error
 }
 
