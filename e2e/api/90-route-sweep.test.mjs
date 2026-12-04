@@ -99,6 +99,15 @@ test('unknown bots, rooms and spaces answer 404', async () => {
   for (const sub of ['decisions', 'flows', 'sops']) await status('POST', `/api/spaces/${MISSING}/${sub}`, {}, [404]);
 });
 
+test('schedule cron preview and shared-schedule publish/version edges answer cleanly', async () => {
+  const preview = await status('GET', '/api/schedule-jobs/cron-preview?cron=0+9+*+*+1-5', undefined, [200]);
+  assert.ok(Array.isArray(preview.data?.next) && preview.data.next.length > 0, `cron-preview: ${JSON.stringify(preview.data)}`);
+  await status('GET', '/api/schedule-jobs/cron-preview?cron=invalid', undefined, [400]);
+  await status('GET', `/api/schedule-jobs/${MISSING}/publish-preview`, undefined, [404]);
+  await status('POST', `/api/schedule-jobs/${MISSING}/publish`, {}, [404]);
+  await status('GET', `/api/shared-schedule-tasks/${MISSING}/versions`, undefined, [404]);
+});
+
 test('read-only status endpoints answer for a signed-in user', async () => {
   const install = await get('/api/assistant/cli-install?engine=codex');
   assert.ok(['installed', 'missing', 'installing', 'failed'].includes(install.status), install.status);

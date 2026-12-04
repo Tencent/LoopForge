@@ -318,7 +318,7 @@ function bindAccessTokenSetup(panel,base,token,selectedId){
   return { syncPromptState, tokenSelect };
 }
 function renderAccessTokens(openCreate=false){
-  const body=$('#accessBody'),user=state.currentUser,isGuest=!user||user.isGuest,tokens=Array.isArray(state.accessTokens)?state.accessTokens:[];
+  const body=$('#accessBody'),user=state.currentUser,isGuest=!user||user.isGuest;
   if(isGuest){
     state.revealedToken='';state.revealedTokenId='';state.selectedMcpTokenId='';resetAccessViewDraft();
     body.innerHTML=`<div class="access-card access-tokens"><div class="token-empty"><b>请先登录</b><p>访问密钥必须绑定到登录用户。</p><button type="button" class="button primary" data-access-login>登录后申请</button></div></div>`;
@@ -347,7 +347,8 @@ function renderAccessTokens(openCreate=false){
     : '';
   const base = getPublicBaseURL();
   const now = Date.now();
-  const activeTokens = tokens.filter(t => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now));
+  const tokens = (Array.isArray(state.accessTokens) ? state.accessTokens : []).filter(t => !t.revokedAt);
+  const activeTokens = tokens.filter(t => !t.expiresAt || Date.parse(t.expiresAt) > now);
   const selectableTokens = activeTokens.filter(isAccessTokenSelectable);
   let selectedId = state.selectedMcpTokenId || '';
   if(!selectableTokens.some(t => t.id === selectedId)){
@@ -357,15 +358,14 @@ function renderAccessTokens(openCreate=false){
   }
   state.selectedMcpTokenId = selectedId;
   const rows = tokens.map(t => {
-    const revoked = !!t.revokedAt;
     const expired = t.expiresAt && Date.parse(t.expiresAt) <= now;
     const expiry = t.expiresAt ? `有效至 ${new Date(t.expiresAt).toLocaleDateString()}` : '长期有效';
-    const canCopyRow = !revoked && !expired && isAccessTokenSelectable(t);
-    return `<div class="token-row${revoked || expired ? ' revoked' : ''}">
+    const canCopyRow = !expired && isAccessTokenSelectable(t);
+    return `<div class="token-row${expired ? ' revoked' : ''}">
       <span class="token-row-icon">${huiIcon('key')}</span>
       <div class="token-row-main"><b>${escapeHTML(t.name)}</b><code>${escapeHTML(t.prefix)}••••••••</code></div>
-      <div class="token-meta">创建 ${relativeTime(t.createdAt)} · ${t.lastUsedAt ? `最近使用 ${relativeTime(t.lastUsedAt)}` : '尚未使用'} · ${revoked ? '已撤销' : expired ? '已过期' : expiry}</div>
-      ${revoked || expired ? '' : `<div class="token-row-actions">
+      <div class="token-meta">创建 ${relativeTime(t.createdAt)} · ${t.lastUsedAt ? `最近使用 ${relativeTime(t.lastUsedAt)}` : '尚未使用'} · ${expired ? '已过期' : expiry}</div>
+      ${expired ? '' : `<div class="token-row-actions">
         ${canCopyRow ? `<button type="button" class="button ghost small" data-copy-token-prompt="${escapeHTML(t.id)}">${huiIcon('copy')}<span>复制提示词</span></button>` : ''}
         <button type="button" class="button danger-outline small" data-revoke-token="${escapeHTML(t.id)}">撤销</button>
       </div>`}
@@ -468,13 +468,19 @@ async function commandInProject(projectId,action){
   }
   return action();
 }
+function openCommandIssue(issue){
+  return commandInProject(issue.projectId,async()=>{
+    if(state.currentView!=='issues')await switchView('issues');
+    await openIssueDetail(issue.id);
+  });
+}
 function commandCatalog(){
   const pages=[['collaboration','AI 工作台','和 AI 对话，派发与跟进任务'],['issues','需求列表','查看进度，触发或重试'],['approvals','待我确认','批准或退回卡住的需求'],['observability','统计','用量分析 · Token 与质量'],['settings','个人配置','账号、模型与执行凭据'],['projects','项目配置','项目、成员和仓库'],['bots','通道管理','企业微信、飞书、钉钉机器人通道'],['sops','流程模板','Issue 修复与需求开发'],['runs','运行记录','查看节点日志和产物'],['aiSchedules','定时任务','提示词任务、LOOP 触发与共享任务'],['agents','角色定义','管理角色和能力资产'],['evolution','RSI工作台','诊断问题、运行记录与修复提案'],['mcp','能力资产 · MCP','添加项目级或个人 MCP'],['rules','能力资产 · 规则','当前项目的行为与执行约束'],['skills','能力资产 · 技能','当前项目的技能和附加文件'],['runners','执行机器','用自己的电脑或 CVM 跑任务'],['sandboxes','沙箱管理','隔离方式、Dockerfile 与环境变量'],['guide','访问密钥','创建和撤销访问密钥']].map(([view,title,meta])=>({kind:'页面',title,meta,workflowShortcut:view==='sops',action:()=>switchView(view)}));
   const projects=new Map((state.data.projects||[]).map(project=>[project.id,project]));
   const projectName=id=>projects.get(id)?.name||(id?lfT('共享来源项目','Shared source project'):lfT('平台','Platform'));
   const currentOnly=$('#commandScopeFilter')?.value==='project'&&!!state.projectFilter;
   const ownProject=id=>currentOnly?id===state.projectFilter:!id||Boolean(projects.has(id)&&!projects.get(id).restricted);
-  const issues=(state.data.issues||[]).filter(i=>ownProject(i.projectId)).map(i=>({kind:'需求',title:i.title,id:i.id,key:issueKeyFor(i,projects.get(i.projectId)),project:projectName(i.projectId),meta:issueStatusText(i),match:q=>issueMatchesQuery(i,projects.get(i.projectId),q),action:()=>commandInProject(i.projectId,()=>openIssueDetail(i.id))}));
+  const issues=(state.data.issues||[]).filter(i=>ownProject(i.projectId)).map(i=>({kind:'需求',title:i.title,id:i.id,key:issueKeyFor(i,projects.get(i.projectId)),project:projectName(i.projectId),meta:issueStatusText(i),match:q=>issueMatchesQuery(i,projects.get(i.projectId),q),action:()=>openCommandIssue(i)}));
   const runs=sopRuns(state.data.runs).filter(r=>ownProject(runProjectId(r))).map(r=>({kind:'运行',title:runIssueTitle(r),id:r.id,key:r.id,project:projectName(runProjectId(r)),meta:`${runDisplayStatus(r)} · ${r.workflowSnapshot?.name||r.workflowId}`,action:()=>commandInProject(runProjectId(r),()=>openRunFromId(r.id,{forceRuns:true}))}));
   const sops=(state.data.workflows||[])
     .filter(w=>catalogGeneric(w)||ownProject(w.projectId)||w.status!=='archived'&&catalogShared(w.projectId,w.shared))
@@ -498,7 +504,7 @@ function commandCatalog(){
 let commandOpener,commandLoad;
 function loadCommandScope(){
   if(commandLoad)return;
-  commandLoad=refreshIssues().finally(()=>{commandLoad=null;if(!$('#commandPalette').hidden)renderCommandResults()});
+  commandLoad=refreshIssues().finally(()=>{commandLoad=null;if(!$('#commandPalette').hidden)renderCommandResults(true)});
 }
 function openCommandPalette(){
   if(!state.data)return;
@@ -522,7 +528,8 @@ function highlightCommandSelection(){
     if(i===commandSelectedIndex)el.scrollIntoView({block:'nearest'});
   });
 }
-function renderCommandResults(){
+function renderCommandResults(keepSelection=false){
+  const previous=keepSelection===true?commandMatches[commandSelectedIndex]:null;
   const q=$('#commandSearch').value.normalize('NFKC').trim().toLocaleLowerCase();
   const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);
   const scope=$('#commandScope');
@@ -548,11 +555,11 @@ function renderCommandResults(){
     groups.get(item.kind).push(item);
   }
   commandMatches=[...groups.values()].flat();
-  commandSelectedIndex=0;
+  commandSelectedIndex=previous?Math.max(0,commandMatches.findIndex(x=>x.kind===previous.kind&&x.id===previous.id&&x.title===previous.title)):0;
   let index=0;
   const buttons=[...groups.entries()].map(([kind,items])=>`<h3 class="command-group" data-i18n-skip>${labels[kind]}</h3>`+items.map(x=>{
     const i=index++;
-    return `<button data-command-index="${i}" type="button" class="${i===0?'selected':''}"><span class="command-kind">${escapeHTML(x.kind)}</span><span><b${x.id?' data-i18n-data':''}>${escapeHTML(x.title)}</b><small>${[x.key,x.project,x.meta].filter(Boolean).map((value,at)=>`<span${x.id&&at<2?' data-i18n-skip':''}>${escapeHTML(value)}</span>`).join(' · ')}</small></span><em aria-hidden="true">↵</em></button>`;
+    return `<button data-command-index="${i}" type="button" class="${i===commandSelectedIndex?'selected':''}"><span class="command-kind">${escapeHTML(x.kind)}</span><span><b${x.id?' data-i18n-data':''}>${escapeHTML(x.title)}</b><small>${[x.key,x.project,x.meta].filter(Boolean).map((value,at)=>`<span${x.id&&at<2?' data-i18n-skip':''}>${escapeHTML(value)}</span>`).join(' · ')}</small></span><em aria-hidden="true">↵</em></button>`;
   }).join('')).join('');
   const status=commandLoad
     ?`<p class="command-result-status" role="status" data-i18n-skip>${lfT('正在加载当前范围内的需求与运行…','Loading requirements and runs in this scope…')}</p>`

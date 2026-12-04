@@ -88,7 +88,7 @@ func (e *Engine) workflowSupportsIsolatedCommandGate(wf domain.WorkflowDefinitio
 	if e == nil || e.repo == nil {
 		return false
 	}
-	profile, ok := e.repo.Sandbox(id)
+	profile, ok := e.repo.WorkflowSandbox(id)
 	if !ok {
 		return false
 	}

@@ -282,17 +282,17 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	note := botChannelName(bot) + "操作，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
 	switch item.Action {
 	case "approve":
-		err = h.engine.ApproveAs(delivery.RunID, delivery.NodeID, note, user.ID, expected)
+		err = h.engine.Approve(delivery.RunID, delivery.NodeID, note, expected)
 	case "retry":
-		err = h.engine.RetryAsContext(ctx, delivery.RunID, delivery.NodeID, note, note, user.ID, expected)
+		err = h.engine.Retry(delivery.RunID, delivery.NodeID, note, note, expected)
 	case "pass":
 		err = h.engine.Pass(delivery.RunID, delivery.NodeID, note, expected)
 	case "decline":
-		err = h.engine.DeclineRetryAs(delivery.RunID, delivery.NodeID, user.ID, expected)
+		err = h.engine.DeclineRetry(delivery.RunID, delivery.NodeID, expected)
 	case "resume":
 		err = h.engine.ResumePaused(delivery.RunID, note, expected)
 	case "reject":
-		err = h.engine.RejectAs(delivery.RunID, domain.RejectRequest{NodeID: delivery.NodeID, Reason: note}, user.ID, expected)
+		err = h.engine.Reject(delivery.RunID, domain.RejectRequest{NodeID: delivery.NodeID, Reason: note}, expected)
 	default:
 		return "此按钮已处理，请查看最新消息。", nil
 	}

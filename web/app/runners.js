@@ -254,17 +254,65 @@ function runnerLastSeen(value){
   if(seconds<3600)return lfT(`${Math.floor(seconds/60)} 分钟前`,`${Math.floor(seconds/60)} min ago`);
   return new Date(value).toLocaleString();
 }
-function runnerCopyCommand(btn,text,message){
+function runnerFallbackCopyText(text,trigger){
+  if(typeof document.execCommand!=='function')return false;
+  const field=document.createElement('textarea');
+  field.value=text;
+  field.readOnly=true;
+  field.tabIndex=-1;
+  field.setAttribute('aria-hidden','true');
+  field.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;font-size:16px';
+  const previousFocus=document.activeElement;
+  const container=trigger?.closest?.('dialog[open]')||trigger?.parentNode||document.body;
+  container.appendChild(field);
+  try{
+    field.focus({preventScroll:true});
+    field.select();
+    field.setSelectionRange?.(0,field.value.length);
+    return !!document.execCommand('copy');
+  }catch{
+    return false;
+  }finally{
+    field.remove();
+    const restore=trigger?.isConnected?trigger:previousFocus;
+    restore?.focus?.({preventScroll:true});
+  }
+}
+function runnerSelectCommand(el){
+  if(!el||!window.getSelection||!document.createRange)return;
+  try{
+    const range=document.createRange();
+    range.selectNodeContents(el);
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }catch{}
+}
+function runnerCopyCommand(btn,text,message,sourceEl){
   const done=()=>{
     toast(message,'ok');
-    if(!btn.dataset.label)btn.dataset.label=btn.textContent;
+    if(!btn.classList.contains('copied'))btn.dataset.label=btn.textContent;
     btn.textContent=lfT('已复制','Copied');btn.classList.add('copied');
     clearTimeout(btn._copiedTimer);
-    btn._copiedTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.classList.remove('copied')},1400);
+    btn._copiedTimer=setTimeout(()=>{
+      if(btn.dataset.label!==undefined){btn.textContent=btn.dataset.label;delete btn.dataset.label}
+      btn.classList.remove('copied');
+    },1400);
   };
-  const failed=()=>toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
-  if(!navigator.clipboard){failed();return}
-  navigator.clipboard.writeText(text).then(done).catch(failed);
+  const failed=()=>{
+    runnerSelectCommand(sourceEl);
+    toast(lfT('复制失败，请手动选择复制','Copy failed; select the text and copy it manually'));
+  };
+  const fallback=()=>{
+    if(runnerFallbackCopyText(text,btn)){done();return}
+    failed();
+  };
+  if(!text){failed();return}
+  if(window.isSecureContext&&navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
+    return;
+  }
+  fallback();
 }
 function runnerWorkspacePathValid(path){
   return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
@@ -273,32 +321,6 @@ function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
   return !!(userId>0&&project&&!project.archivedAt&&(Number(project.ownerId)===userId||
     project.members?.some(m=>Number(m.userId)===userId&&String(m.role||'').trim().toLowerCase()!=='viewer')));
-}
-async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel){
-  if(!select)return;
-  const request=Symbol();
-  select.runnerOptionsRequest=request;
-  const render=(runners,value,unavailable)=>{
-    const options=[new Option(inheritedLabel,'')];
-    for(const runner of runners){
-      if(!runner.canUseInProject)continue;
-      const suffix=runner.status==='online'?'':lfT(' · 离线',' · Offline');
-      options.push(new Option((runner.name||runner.id)+suffix,runner.id));
-    }
-    if(value&&!options.some(option=>option.value===value))options.push(new Option(unavailable,value));
-    select.replaceChildren(...options);
-    select.value=value;
-  };
-  render([],selected,lfT('正在加载已绑定的机器…','Loading the bound machine…'));
-  if(!projectId)return;
-  try{
-    const runners=await api(`/api/runners?projectId=${encodeURIComponent(projectId)}`,{silent:true})||[];
-    if(select.isConnected&&select.runnerOptionsRequest===request)
-      render(runners,select.value,lfT('已绑定的机器不可用','Bound machine unavailable'));
-  }catch(_err){
-    if(select.isConnected&&select.runnerOptionsRequest===request)
-      render([],select.value,lfT('无法加载已绑定的机器','Could not load the bound machine'));
-  }
 }
 // The server always names the platform runner domain.PlatformRunnerName; show it in the page language.
 function platformRunnerLabel(){
@@ -350,15 +372,17 @@ function renderRunnersView(){
     syncWorkspaceArg();
   }
   if(copyBtn)copyBtn.onclick=()=>{
-    const text=$('#bindCliCommand')?.textContent||'';
-    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'));
+    const pre=$('#bindCliCommand');
+    const text=(pre?.textContent||'').trim();
+    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'),pre);
   };
   const uninstallInstallURL=$('#uninstallInstallURL');
   if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;
   const copyUnBtn=$('#copyUninstallCommand');
   if(copyUnBtn)copyUnBtn.onclick=()=>{
-    const text=$('#uninstallCliCommand')?.textContent||'';
-    runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'));
+    const pre=$('#uninstallCliCommand');
+    const text=(pre?.textContent||'').trim();
+    runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'),pre);
   };
   const project=currentProject();
   const projectId=project?.id||'';
@@ -439,9 +463,6 @@ function renderRunnersView(){
     const shared=!own(r);
     const isPersonalDefault=r.id===personalDefaultId;
     const isProjectDefault=r.id===projectDefaultId;
-    const sharingLabel=shared||r.canUseInProject
-      ?lfT('项目共享','Shared with project')
-      :canSetMode?lfT('未共享到本项目','Private in this project'):'';
     const canSetProjectDefault=projectLoaded&&projectId&&r.canUseInProject&&!isProjectDefault;
     const cliRows=discoveredCLIs.map(rt=>runnerRuntimeHTML(r,rt,shared)).join('');
     const cliSection=cliRows||`<div class="runner-runtime-empty">${lfT('未发现支持的 Agent CLI','No supported Agent CLI found')}</div>`;
@@ -467,7 +488,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${sharingLabel?`<span class="runner-tag">${sharingLabel}</span>`:''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}" data-i18n-data>${escapeHTML(r.name||r.id)}</b>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -483,10 +504,7 @@ function renderRunnersView(){
       </div>
     </article>`;
   }).join('');
-  const emptyHelp=canSetMode
-    ?lfT('连接自己的机器，或请机器绑定人在「共享项目」中选择本项目。','Connect your own machine, or ask the machine owner to select this project under Shared projects.')
-    :lfT('执行上方命令后自动出现','Runners appear here after you run the command above');
-  list.innerHTML=runnerCards||`<div class="runner-empty"><b>${lfT('还没有机器','No runners yet')}</b><span>${emptyHelp}</span></div>`;
+  list.innerHTML=runnerCards||`<div class="runner-empty"><b>${lfT('还没有机器','No runners yet')}</b><span>${lfT('执行上方命令后自动出现','Runners appear here after you run the command above')}</span></div>`;
   const platformDefault=platformHost?.querySelector('[data-runner-platform-default]');
   if(platformDefault){
     platformDefault.onclick=()=>setDefaultRunner('',projectId,projectMode==='platform'?'':'platform');
@@ -557,17 +575,14 @@ async function editRunnerWorkspaceRoot(runnerId){
   runnerWorkspaceRootPending.add(runnerId);
   const endpoint=`/api/runners/${encodeURIComponent(runnerId)}/workspace-root`;
   try{
-    const {path:current,allowedRoots=[]}=await api(endpoint,{silent:true});
+    const {path:current}=await api(endpoint,{silent:true});
     let value=current;
     let message=lfT('保存后，新建工作区使用此目录。已有工作区沿用各自的路径。','New workspaces use this folder after saving. Existing workspaces keep their paths.');
-    const allowedHint=allowedRoots.length
-      ?`\n${lfT('请从执行机器配置的允许目录中选择路径。','Choose a path under one of the roots configured on the runner.')}\n${allowedRoots.join('\n')}`
-      :'';
     for(;;){
       value=await afPrompt({
         title:lfT('更改工作区根目录','Change workspace root'),
         label:lfT('执行机器上的绝对路径','Absolute path on the execution machine'),
-        message:message+allowedHint,defaultValue:value,confirmText:lfT('保存','Save')
+        message,defaultValue:value,confirmText:lfT('保存','Save')
       });
       if(value===null||value===current)return;
       if(!runnerWorkspacePathValid(value)){
