@@ -162,6 +162,18 @@ Docker LOOP nodes using a standard CLI executor first look for the CLI on the sa
 
 Access to the Docker socket is equivalent to root on the host. Two safeguards follow from that: there is no unisolated sandbox type, so every task the platform runs itself is in a sandbox (the `AGENTFLOW_LOCAL_SANDBOX` setting is gone), and only platform administrators can point a repository at a host source path. Even so, anyone who can run LOOPs can execute code in containers on this host, so only give accounts to people you trust and do not expose the service to untrusted networks. Agent CLIs also apply a bound repository's own configuration as their native rules define, including unattended LOOP runs: `AGENTS.md`/`CLAUDE.md` instructions, `.codebuddy/`, `.claude/settings.json` (hooks and environment) and `.mcp.json` can start commands or MCP servers inside the sandbox. Bind only repositories whose contents you trust. To run without the socket, remove the `docker.sock` volume from `compose.yaml`, then connect a separate Docker-capable worker or execution machine for LOOPs, including the welcome LOOP, which now runs in `generic-docker`.
 
+#### Docker image cache compatibility
+
+Platform cache tags are scoped to the workspace root and database. API and worker processes sharing the same Docker daemon and cache namespace must share the workspace filesystem and its file locks. Use separate Docker daemons for hosts with independent workspace filesystems.
+
+During an upgrade, LoopForge can reuse an image under `agentflow-img-*` by adding a scoped tag. The legacy tag stays available to older Engines and Runners and keeps the image on disk even after the scoped tag is reclaimed. After upgrading all Engines and Runners that use the daemon and letting their old work finish, list the legacy tags on that daemon.
+
+```bash
+docker image ls --filter 'reference=agentflow-img-*:latest' --format '{{.Repository}}:{{.Tag}}'
+```
+
+For each tag to retire, set `image` to the full tag from the list. Run `docker ps -a --filter "ancestor=$image"`. After the check succeeds and shows no containers, run `docker image rm "$image"` to remove the tag. Docker keeps any layers still referenced by a scoped tag or another image.
+
 ### Privileged Docker sandboxes
 
 Sandbox editors can request privileged mode for an individual Docker profile under **Advanced settings**. In **Settings → Execution machines**, administrators can change **Allow privileged Docker sandboxes** for platform Workers and cloud pool machines. Owners can change it for their own connected Runner. The setting defaults to off. The saved choice applies to subsequent starts immediately, including after an upgrade from a deployment that used a startup variable.
@@ -204,36 +216,6 @@ driver or file system lacks quota support or when Docker uses the containerd
 image store. Other creation errors are reported normally.
 
 Image builds and browser sidecars run separately from the workspace container.
-
-`AGENTFLOW_DOCKER_SANDBOX_MAX_COUNT` caps the number of workspace and isolated
-verification containers on a Docker daemon. The count includes created, running
-and paused containers, including workspaces retained for a failed run. Stopped
-containers do not count. Existing containers can be reused at capacity. A new
-allocation fails the step with a message that the machine is full; retry it after
-other runs finish or release their workspaces. Leave the setting empty or set it to `0` to
-disable the cap. Configure the same cap and `AGENTFLOW_DOCKER_SANDBOX_LOCK_DIR`
-for each LoopForge process that uses the daemon. The lock directory must be
-shared by those processes. Native installs default to `loopforge-docker` under
-the system temporary directory. Compose defaults to `workspaces/.locks` under
-the shared data directory.
-
-### Run artifact storage
-
-Set `AGENTFLOW_ARTIFACT_S3_BUCKET` and `AWS_REGION` to store new run artifacts
-over 1 MiB in a private S3 bucket. Set `AGENTFLOW_ARTIFACT_S3_ENDPOINT` for an
-S3-compatible service that uses path-style addressing, such as MinIO.
-`AGENTFLOW_ARTIFACT_S3_PREFIX` defaults to `loopforge-artifacts`. The SDK uses
-its standard credentials chain. With Compose, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` can be supplied in the deployment
-environment. Grant the platform permission to put, get and delete objects under
-the configured prefix.
-
-Configure the same bucket and prefix for all processes using the same database.
-Run permissions still govern uploads and downloads. MySQL keeps each file's
-metadata, previously saved files and new files up to 1 MiB. The run's existing
-per-file size limit remains in effect. When a run is deleted, LoopForge records
-its objects for asynchronous cleanup. Keep the bucket configuration available
-until any stored files and outstanding cleanup records have been migrated.
 
 ### Slow networks: clone and image build limits
 
@@ -331,8 +313,6 @@ In **Execution machines → Connect a new machine**, enter an absolute workspace
 
 With Runner 0.13.3 or later, open **Workspace root** on a connected personal machine's card to change the default for new LOOP and conversation workspaces. The Runner checks that it can write there and saves the setting locally. The saved setting takes effect when the next workspace is allocated and survives restarts. Existing workspaces keep their assigned paths for execution, editing, and snapshot restoration. Both Native and Docker workspaces use these settings. The Native workspace IDE shows the execution machine and lets its owner copy the host path while the workspace is available.
 
-To restrict the Runner's workspace paths, create `allowlist.json` in the directory named by appending `.workspaces` to its state file path. For a default installation this is `~/.agentflow-runner/state.json.workspaces/allowlist.json`. Save a JSON array of absolute directory paths, for example `["/mnt/loopforge-workspaces", "/mnt/loopforge-archive"]`, then restart the Runner. Include the current default and any older workspace roots that people still need to access. The **Workspace root** dialog displays the allowed roots to the machine owner. The allowlist controls the location of Runner-managed workspaces. The selected sandbox controls filesystem access for Agent commands.
-
 SOP deliverables support up to 20 MiB per file. Runner 0.13.0 and later transfer
 declared files separately from the task completion report, so several files
 can be handed off together. Installations with automatic Runner updates
@@ -340,8 +320,6 @@ enabled receive the bundled version after the platform release. Older Runners
 keep their 1 MiB inline upload limit until they update.
 
 The machine owner can select a compatible personal machine for a personal conversation or for a project conversation where they have write access. They can grant other users access through **Settings → Execution machines → Shared projects** for projects where they have write access. Members with write access can select a compatible machine shared with the project. **Use in this project** sets a default for that user and project. Each new turn on another member's machine requires a current grant and project write access for both the machine owner and the sender. Removing a grant clears the saved project defaults that pointed to the machine.
-
-Roles and executable LOOP steps can bind a machine shared with their project. A step's binding overrides its role's, and applies when running in the project that configured it. A LOOP and its nested LOOPs share one workspace, so all effective bindings must agree with each other and with any existing conversation workspace. An explicit machine takes precedence over project defaults and automatic assignment. Preflight reports conflicts and machines that are offline or no longer shared.
 
 Docker workspaces on macOS use a Linux Runner executable for Git credentials and MCP calls. The installer chooses the architecture of the installed macOS Runner, including Intel binaries running under Rosetta. For a universal Runner on Apple Silicon it installs the arm64 helpers and adds the amd64 helpers when available. Foreground starts and the command printed by `--no-start` select the native arm64 slice, including from a Rosetta shell. On Intel Macs the installer installs the amd64 helpers. By default, it places the helpers next to the host binary. A Runner-side `AGENTFLOW_RUNNER_BINARY` template with `{os}` selects the installation and runtime path. To install both helpers, use `{arch}` and give each architecture a distinct destination. The installer saves the template for upgrades and includes it in launchd and in the startup command printed by `--no-start`. Helper paths must resolve to files separate from the macOS Runner.
 
