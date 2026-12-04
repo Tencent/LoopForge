@@ -306,11 +306,14 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
   }
   status.textContent=lfT('正在检查当前配置…','Checking current configuration…');
   try{
-    const payload={workflowId:workflow.id,projectId,repositoryId};
-    if(options.draft)payload.draft=workflow;
-    const check=options.loadCheck
-      ?await options.loadCheck()
-      :await api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify(payload)});
+    let check;
+    if(options.loadCheck){
+      check=await options.loadCheck();
+    }else{
+      const payload={workflowId:workflow.id,projectId,repositoryId};
+      if(options.draft)payload.draft=workflow;
+      check=await api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify(payload)});
+    }
     if(!current())return;
     const selected=options.draft?workflow:(state.data?.workflows||[]).find(w=>w.id===check.workflowId)||workflow;
     const stepList=host.querySelector('[data-preflight-steps]');
@@ -604,7 +607,21 @@ function restoreSOPCatalogFocus(root,focus){
 }
 function liveSOPCards(root){return [...root.querySelectorAll('.sop-card:not(.is-leaving)')]}
 function openSOPDesigner(id,missing='LOOP 不存在或已删除'){
-  return openWorkflowInDesigner(id,missing);
+  const wf=(state.data.workflows||[]).find(x=>x.id===id);
+  if(!wf){toast(missing);return false}
+  if(state.workflow?.id!==id){
+    if(state.workflowDirty)return switchFlowWorkflow(id).then(switched=>{
+      if(switched)switchView('flow');
+      return switched;
+    });
+    state.workflow=clone(wf);
+    state.selectedNode=null;
+    if(typeof markWorkflowClean==='function')markWorkflowClean();
+    if(typeof flowHistory!=='undefined')flowHistory.clear();
+  }
+  switchView('flow');
+  if(!state.workflowDirty&&typeof syncWorkflowFromServer==='function')void syncWorkflowFromServer(id);
+  return true;
 }
 function activateSOPCard(card){
   if(card.dataset.genericId)openGenericTemplateModal(card.dataset.genericId);
