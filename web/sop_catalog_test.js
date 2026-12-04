@@ -25,6 +25,7 @@ const ctx = {
   workflowPreviewExecutor: wf => wf?.preview?.executorId || 'codebuddy',
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
   isPlatformAdmin: () => ctx.admin,
+  projectMemberRole: role => role,
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
@@ -41,7 +42,7 @@ vm.runInContext(metricHealthSrc, ctx);
 ctx.state = {
   projectFilter: 'p1',
   data: {
-    projects: [{ id: 'p1', name: '本项目' }, { id: 'p2', name: '平台基础设施' }],
+    projects: [{ id: 'p1', name: '本项目', ownerId: 1, members: [{ userId: 2, role: 'viewer' }] }, { id: 'p2', name: '平台基础设施' }],
     workflows: [
       { id: 'own', name: '研发交付', projectId: 'p1', shared: false, status: 'published', owner: 'example-owner', version: 7 },
       { id: 'own-shared', name: '已共享', projectId: 'p1', shared: true, status: 'draft' },
@@ -86,6 +87,15 @@ assert.ok(!/data-(run|edit)-generic/.test(generic), 'run / edit live in the ⋯ 
 const adopted = ctx.genericSOPCard(wf('gen2'));
 assert.ok(adopted.includes('data-open-sop="copy"') && adopted.includes('查看项目副本'), adopted);
 assert.ok(!adopted.includes('data-adopt-generic'), adopted);
+const initialState = ctx.state;
+ctx.state = { ...initialState, authRequired: true, currentUser: { id: 2 } };
+const viewerGeneric = ctx.genericSOPCard(wf('gen'));
+assert.ok(viewerGeneric.includes('data-view-generic="gen"') && viewerGeneric.includes('查看模板'), viewerGeneric);
+assert.ok(viewerGeneric.includes('aria-label="查看通用模板：通用研发交付"'), viewerGeneric);
+assert.ok(!viewerGeneric.includes('data-adopt-generic') && !viewerGeneric.includes('data-sop-menu'), viewerGeneric);
+const viewerCopy = ctx.genericSOPCard(wf('gen2'));
+assert.ok(viewerCopy.includes('data-open-sop="copy"'), viewerCopy);
+ctx.state = initialState;
 
 // ---------- ⋯ menu items ----------
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
