@@ -397,3 +397,38 @@ test('renaming one connection is an edit on its own and keeps the other connecti
   ]);
   assert.equal('apiKey' in body.agentCliConnections.dsh[1], false, 'the stored key is not resent or cleared');
 });
+
+test('deleting a connection says which conversations still name it', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.data.users[0].id=1;
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,
+      agentCliConnections:{dsh:[
+        {id:'api.deepseek.com',name:'api.deepseek.com',default:true,apiKeyConfigured:true,protocol:'chat',models:[]},
+        {id:'备份 Key',name:'备份 Key',apiKeyConfigured:true,protocol:'chat',models:[]}
+      ]},
+      agentCliCredentials:{dsh:{apiKeyConfigured:true,protocol:'chat',models:[]}}};
+    state.data.users[0]=state.currentUser;
+  `);
+  // The server answers the delete with what it left behind: two conversations
+  // still name the connection, which keeps the delete allowed.
+  app.router.put('/api/users/1/credentials', ({ body }) => ({
+    id: 1, ...body,
+    connectionWarnings: ['还有 2 个对话在用连接「备份 Key」，下次在那里发消息会提示重新选择模型'],
+  }));
+  app.evaluate(`renderPersonalSettings();toggleCredentialRow('agentCli.dsh',true)`);
+  await settle();
+  app.document.querySelector('[data-credential-row="agentCli.dsh"] [data-credential-connection="备份 Key"]').click();
+  await settle(4);
+  const row = app.document.querySelector('[data-credential-row="agentCli.dsh"]');
+  row.querySelector('[data-credential-act="delete"]').click();
+  await settle(2);
+  app.document.querySelector('[data-credential-row="agentCli.dsh"] [data-credential-act="confirm-delete"]').click();
+  await settle(6);
+  const body = app.router.calls.find((call) => call.method === 'PUT').body;
+  assert.deepEqual(body.agentCliConnections.dsh.map((entry) => entry.name), ['api.deepseek.com']);
+  const messages = [...app.document.querySelectorAll('#toastContainer .toast-item-msg')].map((item) => item.textContent);
+  assert.ok(messages.some((text) => /2 个对话/.test(text) && /备份 Key/.test(text)),
+    `the delete should report the conversations it leaves behind: ${messages.join(' | ')}`);
+});

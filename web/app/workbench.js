@@ -197,6 +197,11 @@ async function submitCredentialConnections(kind,payload){
   const saved=await api(`/api/users/${credentialUser().id}/credentials`,{method:'PUT',body:JSON.stringify(payload)});
   storeCredentialUser(saved);
   notifyCredentialsChanged();
+  // A delete leaves conversations naming a connection that no longer exists.
+  // Say it here, while the user is looking at the connection, instead of on the
+  // next send in one of those conversations.
+  const warnings=Array.isArray(saved?.connectionWarnings)?saved.connectionWarnings:[];
+  if(warnings.length)toast(warnings.join('；'),'warn',6000,{data:true});
   return saved;
 }
 function credentialDeleteConnectionPayload(kind,user=credentialUser()){

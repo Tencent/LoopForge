@@ -31,6 +31,10 @@ type User struct {
 	// its own key, protocol and model catalog. Responses carry it through
 	// PublicUser, which strips the keys.
 	AgentCLIConnections map[string][]AgentCLIConnection `json:"agentCliConnections,omitempty"`
+	// ConnectionWarnings reports what a credential save left behind, e.g. the
+	// conversations still naming a connection that save deleted. It answers one
+	// save and is never stored, so a later read of the user does not repeat it.
+	ConnectionWarnings []string `json:"connectionWarnings,omitempty"`
 	ID                  int64                           `json:"id"`
 	StaffID             int                             `json:"staffId"`
 	LoginName           string                          `json:"loginName"`

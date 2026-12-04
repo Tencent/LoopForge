@@ -341,23 +341,99 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 	return user, nil
 }
 
-// assertConnectionsNotInUse refuses to drop a connection one of the same user's
-// machines still points at. The machine stores a connection id, so a silent
-// delete would move that machine onto another key the user did not pick.
-func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[string][]domain.AgentCLIConnection, renamed []connectionRename) error {
+// connectionReferences is everything in one user's data that names a
+// connection, keyed "kind/id or kind/name", so a delete can see what it breaks
+// before anything is written.
+type connectionReferences struct {
+	machines map[string][]string
+	jobs     map[string][]string
+	sessions map[string]int
+}
+
+// forConnection reads both keys of one connection: connections created before
+// names became the identity are addressed by id, newer ones by name, and the
+// references written at the time may hold either.
+func (refs connectionReferences) forConnection(kind, id, name string) connectionReference {
+	var out connectionReference
+	seen := make(map[string]bool, 2)
+	for _, key := range []string{kind + "/" + id, kind + "/" + name} {
+		if strings.HasSuffix(key, "/") || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out.machines = append(out.machines, refs.machines[key]...)
+		out.jobs = append(out.jobs, refs.jobs[key]...)
+		out.sessions += refs.sessions[key]
+	}
+	return out
+}
+
+// connectionReference says who still names one connection a save drops.
+type connectionReference struct {
+	machines []string
+	jobs     []string
+	sessions int
+}
+
+// assertConnectionsNotInUse refuses a delete that a machine or a scheduled job
+// still depends on, and reports what conversations keep the deleted name.
+//
+// Machines refuse the delete because they fall back to whatever the list
+// offers on their next run, moving work onto a key nobody picked. Scheduled
+// jobs refuse for the same reason and with less chance of being noticed: they
+// run at night, and nobody chooses a model when they do. Conversations are only
+// reported, not refused: a conversation spends nothing until someone types in
+// it, and that turn already stops on the deleted name and asks for another
+// model. Blocking the delete instead would make a connection permanent just
+// because it was used once.
+func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[string][]domain.AgentCLIConnection, renamed []connectionRename) ([]string, error) {
 	dropped := droppedConnections(before, after)
 	if len(dropped) == 0 {
-		return nil
+		return nil, nil
 	}
 	renameSet := make(map[string]bool, len(renamed))
 	for _, rename := range renamed {
 		renameSet[rename.kind+"/"+rename.from] = true
 	}
+	refs, err := r.connectionReferences(userID)
+	if err != nil {
+		return nil, err
+	}
+	var warnings []string
+	for _, conn := range dropped {
+		if renameSet[conn.kind+"/"+conn.id] {
+			continue
+		}
+		ref := refs.forConnection(conn.kind, conn.id, conn.name)
+		var holders []string
+		if len(ref.machines) > 0 {
+			holders = append(holders, "执行机器 "+strings.Join(ref.machines, "、"))
+		}
+		if len(ref.jobs) > 0 {
+			holders = append(holders, "定时任务「"+strings.Join(ref.jobs, "、")+"」")
+		}
+		if len(holders) > 0 {
+			return nil, fmt.Errorf("连接「%s」正在被%s 使用，先换成别的连接再删", conn.name, strings.Join(holders, "、"))
+		}
+		if ref.sessions > 0 {
+			warnings = append(warnings, fmt.Sprintf("还有 %d 个对话在用连接「%s」，下次在那里发消息会提示重新选择模型", ref.sessions, conn.name))
+		}
+	}
+	return warnings, nil
+}
+
+// connectionReferences reads the machines, scheduled jobs and conversations
+// that name a connection of this user's CLI lists.
+func (r *UsersRepo) connectionReferences(userID int64) (connectionReferences, error) {
+	refs := connectionReferences{
+		machines: make(map[string][]string),
+		jobs:     make(map[string][]string),
+		sessions: make(map[string]int),
+	}
 	var rows []runnerRow
 	if err := r.DB.Where("owner_user_id = ?", userID).Find(&rows).Error; err != nil {
-		return err
+		return refs, err
 	}
-	running := make(map[string][]string, len(dropped))
 	for _, row := range rows {
 		var runtimes []domain.RunnerRuntime
 		if json.Unmarshal(row.Runtimes, &runtimes) != nil {
@@ -369,20 +445,52 @@ func (r *UsersRepo) assertConnectionsNotInUse(userID int64, before, after map[st
 				continue
 			}
 			key := runtime.Provider + "/" + runtime.ConnectionID
-			if !slices.Contains(running[key], row.Name) {
-				running[key] = append(running[key], row.Name)
+			if !slices.Contains(refs.machines[key], row.Name) {
+				refs.machines[key] = append(refs.machines[key], row.Name)
 			}
 		}
 	}
-	for _, conn := range dropped {
-		if renameSet[conn.kind+"/"+conn.id] {
+	// Jobs and conversations keep the connection outside their indexed
+	// columns, so the two fields are projected out of the payload and counted
+	// here rather than guessed with a LIKE over the whole document.
+	connection := "COALESCE(" + r.sqlPayloadJSONText("connection") + ", '')"
+	var jobs []struct{ Name, Model, Connection string }
+	jobQuery := "name AS name, COALESCE(" + r.sqlPayloadJSONText("model") + ", '') AS model, " + connection + " AS connection"
+	if err := r.DB.Table("assistant_tasks").Select(jobQuery).Where("user_id = ?", userID).Scan(&jobs).Error; err != nil {
+		return refs, err
+	}
+	for _, job := range jobs {
+		// A job on no connection follows the CLI's default, which the save
+		// leaves alone.
+		engine := job.Model
+		if at := strings.Index(engine, ":"); at > 0 {
+			engine = engine[:at]
+		} else {
 			continue
 		}
-		if names := running[conn.kind+"/"+conn.id]; len(names) > 0 {
-			return fmt.Errorf("连接「%s」正在被执行机器 %s 使用，先在那台机器上换一条连接再删", conn.name, strings.Join(names, "、"))
+		if job.Connection == "" {
+			continue
 		}
+		refs.jobs[engine+"/"+job.Connection] = append(refs.jobs[engine+"/"+job.Connection], job.Name)
 	}
-	return nil
+	executor := "COALESCE(" + r.sqlPayloadJSONText("executor") + ", '')"
+	var sessions []struct {
+		Kind  string
+		Name  string
+		Total int
+	}
+	sessionQuery := executor + " AS kind, " + connection + " AS name, COUNT(*) AS total"
+	if err := r.DB.Table("assistant_sessions").Select(sessionQuery).Where("user_id = ?", userID).
+		Group(executor + ", " + connection).Scan(&sessions).Error; err != nil {
+		return refs, err
+	}
+	for _, session := range sessions {
+		if session.Kind == "" || session.Name == "" {
+			continue
+		}
+		refs.sessions[session.Kind+"/"+session.Name] = session.Total
+	}
+	return refs, nil
 }
 
 // renameRunnerConnections moves the machines that pointed at a renamed
@@ -502,7 +610,8 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	if err := r.renameRunnerConnections(id, renames); err != nil {
 		return domain.User{}, err
 	}
-	if err := r.assertConnectionsNotInUse(id, beforeConns, user.AgentCLIConnections, renames); err != nil {
+	warnings, err := r.assertConnectionsNotInUse(id, beforeConns, user.AgentCLIConnections, renames)
+	if err != nil {
 		return domain.User{}, err
 	}
 	if err := applyAgentCLICredentialUpdates(&user, update.AgentCLICredentials); err != nil {
@@ -531,6 +640,9 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 			return domain.User{}, err
 		}
 	}
+	// Response-only: what the save left the conversations pointing at. There is
+	// no user_configs column for it, so writing the user drops it.
+	user.ConnectionWarnings = warnings
 	return user, nil
 }
 
