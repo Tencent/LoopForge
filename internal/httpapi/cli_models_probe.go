@@ -164,7 +164,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else if baseURL != "" {
-		models, err = assistantEngineDiscover(ctx, anthropic, apiKey, baseURL)
+		models, err = assistantEngineDiscover(ctx, engine, anthropic, apiKey, baseURL)
 	} else {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先在个人配置中填写模型服务的 Base URL"})
 		return

@@ -350,7 +350,7 @@ func assistantDiscoveredModelsFor(ctx context.Context, user domain.User, engine 
 		if assistantEngineAnthropicModels(engine, protocol) {
 			protocol = runtime.AgentCLIProtocolMessages
 		}
-		listed = cachedAssistantEngineDiscovery(ctx, protocol, key, baseURL)
+		listed = cachedAssistantEngineDiscovery(ctx, engine, protocol, key, baseURL)
 	}
 	if engine == runtime.AgentCLICursor && key != "" && !user.AgentCLICredentials[engine].ModelsCustomized {
 		fresh, pending := cachedCursorModels(key)
@@ -459,8 +459,8 @@ var (
 	assistantEngineDiscover = discoverAssistantEngineModels
 )
 
-func assistantDiscoveryKey(protocol, apiKey, baseURL string) string {
-	sum := sha256.Sum256([]byte(protocol + "\x00" + baseURL + "\x00" + apiKey))
+func assistantDiscoveryKey(engine, protocol, apiKey, baseURL string) string {
+	sum := sha256.Sum256([]byte(engine + "\x00" + protocol + "\x00" + baseURL + "\x00" + apiKey))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -474,12 +474,12 @@ func invalidateAssistantEngineDiscoveryCache(user domain.User) {
 		if assistantEngineAnthropicModels(engine, protocol) {
 			protocol = runtime.AgentCLIProtocolMessages
 		}
-		assistantDiscoveryCache.Delete(assistantDiscoveryKey(protocol, key, baseURL))
+		assistantDiscoveryCache.Delete(assistantDiscoveryKey(engine, protocol, key, baseURL))
 	}
 }
 
-func cachedAssistantEngineDiscovery(ctx context.Context, protocol, apiKey, baseURL string) []assistantDiscoveredModel {
-	cacheKey := assistantDiscoveryKey(protocol, apiKey, baseURL)
+func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) []assistantDiscoveredModel {
+	cacheKey := assistantDiscoveryKey(engine, protocol, apiKey, baseURL)
 	now := time.Now()
 	if cached, ok := assistantDiscoveryCache.Load(cacheKey); ok {
 		if entry := cached.(assistantDiscoveryEntry); now.Before(entry.expires) {
@@ -493,7 +493,7 @@ func cachedAssistantEngineDiscovery(ctx context.Context, protocol, apiKey, baseU
 	if protocol == runtime.AgentCLIProtocolGemini {
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else {
-		models, err = assistantEngineDiscover(ctx, protocol == runtime.AgentCLIProtocolMessages, apiKey, baseURL)
+		models, err = assistantEngineDiscover(ctx, engine, protocol == runtime.AgentCLIProtocolMessages, apiKey, baseURL)
 	}
 	ttl := assistantDiscoveryTTL
 	if err != nil || len(models) == 0 {
@@ -587,11 +587,18 @@ func cursorCatalogEqual(a, b []domain.CLIModel) bool {
 // Base URL: {base}/models for OpenAI-style Base URLs (which already end in
 // /v1) and {base}/v1/models for Anthropic ones. Gateways answer both with
 // {"data":[{"id":…,"display_name"|"name":…}]}.
-func discoverAssistantEngineModels(ctx context.Context, anthropic bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
-	return discoverAssistantEngineModelsWithClient(ctx, http.DefaultClient, anthropic, apiKey, baseURL)
+func discoverAssistantEngineModels(ctx context.Context, engine string, anthropic bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
+	bearerOnly := false
+	if engine == assistantEngineClaude {
+		apiKey, bearerOnly = domain.SplitClaudeCodeCredential(apiKey)
+		if bearerOnly && apiKey == "" {
+			return nil, errors.New(errInvalidClaudeCodeBearerCredential)
+		}
+	}
+	return discoverAssistantEngineModelsWithClient(ctx, http.DefaultClient, anthropic, bearerOnly, apiKey, baseURL)
 }
 
-func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.Client, anthropic bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
+func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.Client, anthropic, bearerOnly bool, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -609,7 +616,7 @@ func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.C
 		return nil, fmt.Errorf("Base URL 必须以 http:// 或 https:// 开头")
 	}
 	schemes := []string{"bearer"}
-	if anthropic {
+	if anthropic && !bearerOnly {
 		if strings.TrimRight(baseURL, "/") == assistantAnthropicAPIBase {
 			schemes = []string{"x-api-key"}
 		} else {
@@ -700,12 +707,12 @@ func discoverApprovalReviewAPIModels(ctx context.Context, protocol, apiKey, base
 		if baseURL == "" {
 			baseURL = assistantAnthropicAPIBase
 		}
-		return discoverAssistantEngineModelsWithClient(ctx, client, true, apiKey, baseURL)
+		return discoverAssistantEngineModelsWithClient(ctx, client, true, false, apiKey, baseURL)
 	case runtime.AgentCLIProtocolChat, runtime.AgentCLIProtocolResponses:
 		if baseURL == "" {
 			baseURL = "https://api.openai.com/v1"
 		}
-		return discoverAssistantEngineModelsWithClient(ctx, client, false, apiKey, baseURL)
+		return discoverAssistantEngineModelsWithClient(ctx, client, false, false, apiKey, baseURL)
 	case runtime.AgentCLIProtocolGemini:
 		if baseURL == "" {
 			baseURL = "https://generativelanguage.googleapis.com"

@@ -73,6 +73,34 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   assert.ok(app.router.calls.some((call) => call.path === '/api/users/1/credentials'));
 });
 
+test('Claude Code credentials explain, validate and save an explicit gateway Bearer token', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings();openCredentialWizard('claudeCodeApiKey')");
+  const url = 'https://gateway.example/anthropic';
+  app.router.put('/api/users/1/credentials', { id: 1, claudeCodeApiKeyConfigured: true, claudeCodeBaseUrl: url });
+  const wizard = app.document.querySelector('#credentialWizard');
+  const hint = wizard.querySelector('[data-credential-hint="secret"]');
+  assert.match(hint.textContent, /Bearer <token>/);
+  const secret = wizard.querySelector('input[name="secret"]');
+  const endpoint = wizard.querySelector('input[name="extra"]');
+  const save = wizard.querySelector('[data-wizard-next]');
+  const enter = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  enter(endpoint, url);
+  enter(secret, 'Bearer ');
+  assert.equal(save.disabled, true);
+  assert.equal(hint.className, 'is-err');
+  enter(secret, 'Bearer fixture-gateway-token');
+  assert.equal(save.disabled, false);
+  save.click();
+  await settle(6);
+  const saved = app.router.calls.find((call) => call.method === 'PUT' && call.path === '/api/users/1/credentials');
+  assert.deepEqual(saved?.body, { claudeCodeApiKey: 'Bearer fixture-gateway-token', claudeCodeBaseUrl: url });
+});
+
 test('credential wizard focuses the first field on its own but never pulls focus from a field the user picked', async (t) => {
   const app = await loadApp();
   t.after(app.close);

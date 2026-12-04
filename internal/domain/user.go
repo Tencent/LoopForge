@@ -55,6 +55,21 @@ type User struct {
 // Disabled reports whether the account has been 停用.
 func (u User) Disabled() bool { return u.DisabledAt != nil && !u.DisabledAt.IsZero() }
 
+// SplitClaudeCodeCredential interprets an explicit Bearer prefix on a saved
+// Claude Code credential. A malformed Bearer value has no usable secret.
+func SplitClaudeCodeCredential(value string) (secret string, bearer bool) {
+	value = strings.TrimSpace(value)
+	scheme, token, _ := strings.Cut(value, " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return value, false
+	}
+	token = strings.TrimSpace(token)
+	if strings.ContainsAny(token, " \t\r\n\x00") {
+		return "", true
+	}
+	return token, true
+}
+
 // HasExecutorCredential reports whether the user has their own key for a CLI.
 func (u User) HasExecutorCredential(kind string) bool {
 	var key string

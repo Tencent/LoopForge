@@ -64,6 +64,10 @@ func (h *usersHandlers) user(c *gin.Context) {
 			return
 		}
 	}
+	if secret, bearer := domain.SplitClaudeCodeCredential(body.ClaudeCodeAPIKey); !body.ClaudeCodeAPIKeyClear && bearer && secret == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": errInvalidClaudeCodeBearerCredential})
+		return
+	}
 	baseURLs := []*string{body.CodeBuddyBaseURL, body.CodexBaseURL, body.ClaudeCodeBaseURL}
 	for _, cred := range body.AgentCLICredentials {
 		baseURLs = append(baseURLs, cred.BaseURL)
@@ -114,7 +118,10 @@ func (h *usersHandlers) user(c *gin.Context) {
 	c.JSON(http.StatusOK, domain.PublicUser(saved))
 }
 
-const errInvalidCLIBaseURL = "Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段"
+const (
+	errInvalidCLIBaseURL                 = "Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段"
+	errInvalidClaudeCodeBearerCredential = "Claude Code Bearer 凭据应填写为 Bearer <token>"
+)
 
 // validCLIBaseURL accepts an empty value (the CLI's official endpoint) or a
 // plain HTTP(S) service address.

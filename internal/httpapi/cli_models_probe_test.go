@@ -11,9 +11,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -35,9 +37,9 @@ func TestProbeCLIModelsUsesOfficialEndpointWithoutBaseURL(t *testing.T) {
 	} {
 		t.Run(check.engine, func(t *testing.T) {
 			called := false
-			assistantEngineDiscover = func(_ context.Context, anthropic bool, key, endpoint string) ([]assistantDiscoveredModel, error) {
+			assistantEngineDiscover = func(_ context.Context, engine string, anthropic bool, key, endpoint string) ([]assistantDiscoveredModel, error) {
 				called = true
-				if anthropic != check.anthropic || endpoint != check.url || key != "fixture-key" {
+				if engine != check.engine || anthropic != check.anthropic || endpoint != check.url || key != "fixture-key" {
 					t.Fatalf("unexpected probe: Anthropic=%v endpoint=%s", anthropic, endpoint)
 				}
 				return []assistantDiscoveredModel{{ID: "official-model"}}, nil
@@ -51,6 +53,41 @@ func TestProbeCLIModelsUsesOfficialEndpointWithoutBaseURL(t *testing.T) {
 				t.Fatalf("result %d %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestClaudeCodeBearerCredentialDiscoversModels(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	var requests atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/anthropic/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-gateway-token" ||
+			r.Header.Get("anthropic-version") == "" || r.Header.Get("X-Api-Key") != "" {
+			t.Error("gateway did not receive only the expected Bearer credential")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"gateway-model"}]}`)
+	}))
+	defer gateway.Close()
+	baseURL := gateway.URL + "/anthropic"
+	user, err := h.repo.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{
+		ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: &baseURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(user) })
+	body := bytes.NewBufferString(`{"engine":"claude-code"}`)
+	c, response := workbenchContext(owner, http.MethodPost, "/", body)
+	c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+	(&usersHandlers{deps: h.deps}).probeCLIModels(c)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"gateway-model"`) {
+		t.Fatalf("saved credential probe did not discover the model: %d %s", response.Code, response.Body.String())
+	}
+	models, _ := assistantDiscoveredModelsFor(t.Context(), user, assistantEngineClaude)
+	if len(models) != 1 || models[0].ID != "gateway-model" || requests.Load() != 2 {
+		t.Fatal("composer discovery did not use the saved token exactly once")
 	}
 }
 

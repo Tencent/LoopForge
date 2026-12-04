@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,6 +72,28 @@ func TestResolveApprovalHTTPTargetCoversAllFourProtocols(t *testing.T) {
 	got, ok := resolveApprovalHTTPTarget(officialGem, "agy:gemini-2.5-flash")
 	if !ok || got.Endpoint != "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent" {
 		t.Fatalf("official gemini target = %+v ok=%v", got, ok)
+	}
+}
+
+func TestClaudeCodeBearerApprovalUsesOneAuthScheme(t *testing.T) {
+	t.Setenv(approvalEgressAllowCIDRsEnv, "127.0.0.1/32,::1/128")
+	var attempts atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if r.URL.Path != "/v1/messages" || r.Header.Get("Authorization") != "Bearer fixture-gateway-token" ||
+			r.Header.Get("X-Api-Key") != "" || r.Header.Get("anthropic-version") == "" {
+			t.Error("approval did not use only the configured Bearer token")
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer gateway.Close()
+	user := domain.User{ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: gateway.URL}
+	target, ok := resolveApprovalHTTPTarget(user, "claude-code:gateway-model")
+	if !ok {
+		t.Fatal("Claude approval target did not resolve")
+	}
+	if _, status, err := postApprovalHTTP(t.Context(), target, map[string]any{"model": target.Model}); status != http.StatusUnauthorized || err == nil || attempts.Load() != 1 {
+		t.Fatalf("approval retried with another auth scheme: attempts=%d status=%d err=%v", attempts.Load(), status, err)
 	}
 }
 

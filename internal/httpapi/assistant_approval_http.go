@@ -179,10 +179,11 @@ type errApprovalHTTPFatal struct {
 func (e errApprovalHTTPFatal) Error() string { return e.msg }
 
 type approvalHTTPTarget struct {
-	Protocol string
-	Endpoint string
-	APIKey   string
-	Model    string
+	Protocol   string
+	Endpoint   string
+	APIKey     string
+	Model      string
+	bearerOnly bool
 }
 
 func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarget, bool) {
@@ -201,9 +202,10 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 		}
 	}
 	var protocol, baseURL, apiKey string
+	var bearerOnly bool
 	switch engine {
 	case assistantEngineClaude:
-		apiKey = strings.TrimSpace(user.ClaudeCodeAPIKey)
+		apiKey, bearerOnly = domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
 		baseURL = strings.TrimSpace(user.ClaudeCodeBaseURL)
 		protocol = runtime.AgentCLIProtocolMessages
 	case assistantEngineCodex:
@@ -232,7 +234,11 @@ func resolveApprovalHTTPTarget(user domain.User, model string) (approvalHTTPTarg
 			}
 		}
 	}
-	return buildApprovalHTTPTarget(protocol, baseURL, apiKey, modelID)
+	target, ok := buildApprovalHTTPTarget(protocol, baseURL, apiKey, modelID)
+	if ok {
+		target.bearerOnly = bearerOnly
+	}
+	return target, ok
 }
 
 func resolveApprovalCustomAPITarget(cfg domain.ApprovalReviewAPIConfig) (approvalHTTPTarget, bool) {
@@ -447,11 +453,13 @@ func postApprovalHTTP(ctx context.Context, target approvalHTTPTarget, payload ma
 		return nil, 0, err
 	}
 	schemes := []string{"bearer"}
-	switch target.Protocol {
-	case runtime.AgentCLIProtocolMessages:
-		schemes = []string{"x-api-key", "bearer"}
-	case runtime.AgentCLIProtocolGemini:
-		schemes = []string{"x-goog-api-key", "bearer"}
+	if !target.bearerOnly {
+		switch target.Protocol {
+		case runtime.AgentCLIProtocolMessages:
+			schemes = []string{"x-api-key", "bearer"}
+		case runtime.AgentCLIProtocolGemini:
+			schemes = []string{"x-goog-api-key", "bearer"}
+		}
 	}
 	var lastStatus int
 	var lastErr error

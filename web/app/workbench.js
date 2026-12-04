@@ -90,6 +90,7 @@ const CREDENTIAL_KINDS=[
     description:'AI 对话切换到 Claude Code 后可选用模型目录里的模型，LOOP 在执行机器上以 Claude Code 运行的节点也使用它。目录为空时，未填 Base URL 使用 Claude Code 自带模型，填写后跟随服务发布的模型；也可以自己挑选、排序和命名。',
     guide:[['在模型服务商控制台创建 API Key'],['如走代理或私有网关，记下服务地址'],['粘贴 Key，按需填写 Base URL；保存后可在模型目录里挑选 AI 对话的模型']],
     placeholder:'请输入 Claude Code API Key',
+    get hint(){return lfT('网关使用 Bearer 认证时，填写 Bearer <token> 和网关的 Base URL。','For gateways that use Bearer authentication, enter Bearer <token> and the gateway Base URL.')},
     extra:{name:'claudeCodeBaseUrl',label:'Base URL',placeholder:'https://api.anthropic.com',url:true,clearWithKey:true},
     models:{name:'claudeCodeModels',engine:'claude-code',endpoint:'/v1/models'},
     impact:'以 Claude Code 运行的 LOOP 节点将无法执行，Base URL 与模型目录一并清空。'},
@@ -543,6 +544,11 @@ function credentialLogo(kind,cls=''){
 }
 function hydrateCredentialIcons(root){if(root)window.AgentFlowHarnessIcons?.hydrate?.(root)}
 function credentialSecretError(kind,value){
+  if(kind?.key==='claudeCodeApiKey'){
+    const text=String(value||'').trim();
+    if(/^Bearer(?: |$)/i.test(text)&&!/^Bearer +[^\s\0]+$/i.test(text))
+      return lfT('Claude Code Bearer 凭据应填写为 Bearer <token>','Enter the Claude Code Bearer credential as Bearer <token>.');
+  }
   return '';
 }
 // Advisory only: a third-party model key is accepted here but CodeBuddy answers it with 401.

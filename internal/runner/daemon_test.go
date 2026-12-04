@@ -53,8 +53,27 @@ func TestBindInvocationCredentials(t *testing.T) {
 	t.Run("personal claude injects key and base URL", func(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: "https://claude.example"}
 		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"})
-		if err != nil || env["ANTHROPIC_API_KEY"] != "claude-secret" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
-			t.Fatalf("env=%v err=%v", env, err)
+		if err != nil || env["ANTHROPIC_API_KEY"] != "claude-secret" || env["ANTHROPIC_AUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
+			t.Fatalf("unexpected Claude API Key binding: %v", err)
+		}
+	})
+	t.Run("personal claude uses only the gateway token and local login stays independent", func(t *testing.T) {
+		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: "https://gateway.example/anthropic"}
+		bindings := []runtime.CredentialBinding{runtime.BindClaudeCode}
+		argv := []string{"claude", "-p", "prompt"}
+		_, env, err := bindInvocationCredentials(inv, bindings, argv)
+		if err != nil || env["ANTHROPIC_AUTH_TOKEN"] != "fixture-gateway-token" || env["ANTHROPIC_BASE_URL"] != inv.ClaudeCodeBaseURL {
+			t.Fatalf("unexpected Claude Bearer binding: %v", err)
+		}
+		for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
+			if value, found := env[name]; !found || value != "" {
+				t.Fatalf("personal mode must override %s", name)
+			}
+		}
+		inv.CredentialSource = domain.RuntimeAuthLocal
+		_, env, err = bindInvocationCredentials(inv, bindings, argv)
+		if err != nil || len(env) != 0 {
+			t.Fatalf("local mode changed its environment: %v", err)
 		}
 	})
 }
