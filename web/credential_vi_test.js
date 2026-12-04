@@ -5,6 +5,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const ctx = { window: { lfLang: () => 'vi' }, console, escapeHTML: x => String(x) };
+// In the browser window.lfT is also a global; the isolated VM must model that binding.
+ctx.lfT = (zh, en, vi) => ctx.window.lfLang() === 'vi' ? (vi ?? en ?? zh) : ctx.window.lfLang() === 'en' ? (en ?? zh) : zh;
+ctx.window.lfT = ctx.lfT;
 vm.createContext(ctx);
 vm.runInContext(src, ctx);
 const dsh = vm.runInContext("CREDENTIAL_KINDS.find(k => k.agentCli === 'dsh')", ctx);

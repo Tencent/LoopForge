@@ -172,7 +172,7 @@ function assertFooterLayout(step){
   assert.equal(W().step,"repos");assert.equal(W().projectId,"web-console");
   assert.ok(projects.some(p=>p.id==="web-console"),"project list includes the new project");
   assert.match(html(),/第 2 步，共 4 步/);
-  assert.match(html(),/项目「Web Console」已创建/);
+  assert.match(html(),/项目「<span data-i18n-skip>Web Console<\/span>」已创建/);
   assert.match(html(),/pw-step is-done"><span class="pw-step-mark"><svg/);
   assertFooterLayout("repos");
 
@@ -274,9 +274,9 @@ function assertFooterLayout(step){
   assert.equal(requests[0].body.tapdWorkspaceId,"20375341");
   assert.equal(W().step,"done");
   const done=html();
-  assert.match(done,/项目「Web Console」已创建/);
-  assert.match(done,/data-pw-summary="project">[^]*Web Console · <code>web-console<\/code> · <code>WC<\/code>/);
-  assert.match(done,/is-ok" data-pw-summary="repos">[^]*2 个，默认 web-console/);
+  assert.match(done,/项目「<span data-i18n-skip>Web Console<\/span>」已创建/);
+  assert.match(done,/data-pw-summary="project">[^]*<span data-i18n-skip>Web Console<\/span> · <code>web-console<\/code> · <code>WC<\/code>/);
+  assert.match(done,/is-ok" data-pw-summary="repos">[^]*2 个，默认 <span data-i18n-skip>web-console<\/span>/);
   assert.match(done,/is-ok" data-pw-summary="members">[^]*3 位（含 Owner）/);
   assert.match(done,/is-ok" data-pw-summary="tapd">[^]*20375341/);
   assert.match(done,/开始第一条需求[^]*进入项目设置/);

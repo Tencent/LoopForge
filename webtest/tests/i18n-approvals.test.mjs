@@ -265,9 +265,9 @@ test('bulk bar reads in English and keeps the count in sync', async (t) => {
   assert.equal(host.querySelector('[data-ap-batch-count]').textContent, '2 selected');
 });
 
-// The failure summary is marked as user data (it quotes LOOP names), so the server's
-// Chinese error has to be translated before it is joined in, or English mode shows it raw.
-test('bulk approve failures keep the LOOP name and translate the server error in English', async (t) => {
+// The summary is localized platform copy; the LOOP name and server error are
+// untrusted data and must be displayed byte-exact regardless of locale.
+test('bulk approve failures keep both the LOOP name and raw server error in English', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
   app.router.post('/api/runs/run-a/approve', { ok: true });
@@ -285,7 +285,7 @@ test('bulk approve failures keep the LOOP name and translate the server error in
   await approve;
   await new Promise(r => setTimeout(r, 50));
   const last = [...app.document.querySelectorAll('.toast-item-msg')].pop();
-  assert.equal(last.textContent, `Approved 1, 1 failed: ${LOOP_NAME}: Work item is delivered. Reopen it before triggering a LOOP`);
+  assert.equal(last.textContent, `Approved 1, 1 failed: ${LOOP_NAME}: 工作项已交付闭环，请先重新打开后再触发 LOOP`);
   assert.ok(last.hasAttribute('data-i18n-data'));
 });
 

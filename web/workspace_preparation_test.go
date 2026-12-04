@@ -54,7 +54,7 @@ func TestIDEStartupReusesPreparedEnvironment(t *testing.T) {
 const assert = require('node:assert/strict');
 const { createDOM } = require('./hui_fake_dom.js');
 
-async function openIDE({ status, readOnly = false, preparation, language, editorReady, restore = false }) {
+async function openIDE({ status, readOnly = false, preparation, language = 'zh', editorReady, restore = false }) {
   const dom = createDOM();
   const { document, window } = dom;
   window.lfT = (zh, en, vi) => language === 'en' ? en : language === 'vi' ? (vi ?? en) : zh;
@@ -123,7 +123,7 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   }
   assert.equal(typeof startWorkbench, 'function', 'the workbench should load in parallel with preparation');
   return {
-    terminal: document.querySelector(language === 'en' ? 'button[aria-label="New terminal"]' : 'button[aria-label="新建终端"]'),
+    terminal: document.querySelector(language === 'zh' ? 'button[aria-label="新建终端"]' : 'button[aria-label="New terminal"]'),
     status: document.querySelector('.vscode-toolbar-status'),
     preparationMethods, restoreMethods, commands, startWorkbench, settle: dom.settle, document
   };
@@ -138,6 +138,10 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   assert.equal(warm.terminal.disabled, false);
   warm.terminal.onclick();
   assert.deepEqual(warm.commands, ['agentflow.newTerminal']);
+  // Exercise the new Vietnamese boot path separately from legacy Chinese assertions.
+  const vietnamese = await openIDE({ status: 'ready', language: 'vi' });
+  assert.equal(vietnamese.document.documentElement.lang, 'vi');
+  assert.equal(vietnamese.terminal.disabled, true, 'Vietnamese boot still exposes the terminal action');
 
   let finishPreparation;
   const preparation = new Promise(resolve => { finishPreparation = resolve; });

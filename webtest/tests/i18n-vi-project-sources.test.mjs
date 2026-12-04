@@ -20,7 +20,18 @@ function wizardCases(load, assert){
     ['Vietnamese wizard step and footer templates',async()=>{const f=fixture('vi');assert(f.wizard.rail(f.w).includes('Tên và LOOP mặc định'),'rail desc');assert(f.wizard.rail(f.w).includes('Liên kết kho mã Git'),'repo desc');assert(f.wizard.rail(f.w).includes('Tích hợp TAPD'),'TAPD');assert(f.wizard.footer(f.w).includes('Tạo và tiếp tục'),'create');f.w.saving=true;assert(f.wizard.footer(f.w).includes('Đang lưu…'),'loading');f.w.saving=false;f.w.step='members';assert(f.wizard.footer(f.w).includes('Quay lại'),'back');}],
     ['Vietnamese summary preserves names and localizes quantities',async()=>{const f=fixture('vi'),p=f.state.data.projects[0];const entries=f.wizard.summary(p,[{id:'r',name}]);assert(entries[0].value.includes(esc(name)), 'escaped name');assert(entries[0].value.includes('data-i18n-skip'),'protected name');assert(entries[2].value.includes('1 kho mã'),'repo quantity');assert(entries[3].value.includes('2 người'),'member quantity');}],
     ['Vietnamese soft-delete confirm and toast preserve user content',async()=>{const f=fixture('vi');await f.del(id);assert(f.requests.length===0,'cancel must not delete');assert(f.dialog.message.includes(name),'name');assert(f.dialog.message.includes('có thể khôi phục'),'recoverable');assert(f.dialog.message.includes(id),'ID');assert(f.dialog.messageLocalized===true,'protected dialog');f.confirm();await f.del(id);assert(f.requests.length===1&&f.requests[0][0]==='/api/projects/'+id&&f.requests[0][1].method==='DELETE','API contract');assert(f.notice[0]==='Đã xóa dự án “'+name+'”'&&f.notice[3]===true,'protected toast');}],
-    ['Chinese and English source paths remain unchanged',async()=>{for(const lang of ['zh','en']){const f=fixture(lang);assert(f.wizard.rail(f.w).includes('名称与默认 LOOP'),'non-VI rail');assert(f.wizard.footer(f.w).includes('创建并继续'),'non-VI footer');await f.del(id);assert(f.dialog.message.startsWith('确定删除项目'),'non-VI dialog');assert(!f.dialog.messageLocalized,'non-VI observer');}}]
+    ['Chinese and English source copy preserves locale and custom names',async()=>{
+      for(const lang of ['zh','en']){
+        const f=fixture(lang),rail=f.wizard.rail(f.w);
+        assert(rail.includes(lang==='zh'?'名称与默认 LOOP':'Project name and default LOOP'),lang+' rail copy');
+        const summary=f.wizard.summary(f.state.data.projects[0],[{id:'r',name}]);
+        assert(summary[0].value.includes(esc(name))&&summary[0].value.includes('data-i18n-skip'),lang+' raw project name');
+        assert(f.wizard.footer(f.w).includes('创建并继续'),'non-VI footer');
+        await f.del(id);
+        assert(f.dialog.message.startsWith('确定删除项目'),'non-VI dialog');
+        assert(!f.dialog.messageLocalized,'non-VI observer');
+      }
+    }]
   ];
 }
 

@@ -1095,7 +1095,6 @@
   function callerPillLabel(label, kind) {
     const text = String(label || '').trim();
     if (!text || (kind !== 'sop' && text === (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat))) return formatUsageCallerKindLabel(kind);
-    if (kind === 'sop' && text === 'SOP 运行') return lfT('SOP 运行', 'SOP run');
     return text;
   }
 

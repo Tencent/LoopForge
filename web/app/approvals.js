@@ -105,7 +105,7 @@ function approvalArtifactLinksHTML(run,node) {
 function approvalReviewLinksHTML(run,node){
   const artifacts=approvalArtifactLinksHTML(run,node);
   const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
-  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes')}</button>`:'';
+  const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes','Xem thay đổi mã đã commit')}</button>`:'';
   return artifacts||diff?`<div class="approval-review-links">${artifacts}${diff}</div>`:'';
 }
 function bindReviewArtifactActions(root,run) {
@@ -391,8 +391,8 @@ function canRecoverScript(run,node){
 }
 function advancedScriptRecoveryHTML(run,node){
   if(!canRecoverScript(run,node))return '';
-  const label=run.pauseRequested?lfT('跳过已暂停的脚本','Skip paused script'):lfT('跳过失败脚本','Skip failed script');
-  return `<details class="run-advanced-recovery"><summary data-i18n-data>${lfT('高级恢复','Advanced recovery')}</summary><p data-i18n-data>${lfT('仅在你已独立核对脚本要求的结果时使用。此操作会记录一次人工跳过，并立即继续下游步骤。','Use this only after independently verifying the script’s required results. The override is recorded and downstream steps continue immediately.')}</p><button type="button" class="button danger-outline small" data-pass-node="${escapeHTML(run.id)}" data-node="${escapeHTML(node.id)}" data-i18n-data>${label}</button></details>`;
+  const label=run.pauseRequested?lfT('跳过已暂停的脚本','Skip paused script','Bỏ qua script đã tạm dừng'):lfT('跳过失败脚本','Skip failed script','Bỏ qua script thất bại');
+  return `<details class="run-advanced-recovery"><summary data-i18n-data>${lfT('高级恢复','Advanced recovery','Khôi phục nâng cao')}</summary><p data-i18n-data>${lfT('仅在你已独立核对脚本要求的结果时使用。此操作会记录一次人工跳过，并立即继续下游步骤。','Use this only after independently verifying the script’s required results. The override is recorded and downstream steps continue immediately.','Chỉ dùng sau khi bạn đã tự kiểm tra kết quả bắt buộc của script. Hành động này ghi nhận một lần bỏ qua thủ công và tiếp tục ngay các bước phía sau.')}</p><button type="button" class="button danger-outline small" data-pass-node="${escapeHTML(run.id)}" data-node="${escapeHTML(node.id)}" data-i18n-data>${label}</button></details>`;
 }
 function runAcceptsApproval(run){
   return !run||(['running','waiting'].includes(run.status)&&!run.pauseRequested&&!run.cancelRequested);
@@ -424,7 +424,7 @@ function runRecoveryGuidance(result){
   }
 }
 function failureDiagnosticsHTML(reason){
-  return reason?`<details class="run-failure-diagnostics"><summary data-i18n-data>${lfT('技术诊断','Technical diagnostics')}</summary><pre class="callout-error-pre" data-i18n-data>${escapeHTML(reason)}</pre></details>`:'';
+  return reason?`<details class="run-failure-diagnostics"><summary data-i18n-data>${lfT('技术诊断','Technical diagnostics','Chẩn đoán kỹ thuật')}</summary><pre class="callout-error-pre" data-i18n-data>${escapeHTML(reason)}</pre></details>`:'';
 }
 function restartWithCurrentConfigButtonHTML(run){
   const issueId=run.executionContext?.issueId||issueIdForRun(run.id);
@@ -752,11 +752,11 @@ function approvalBatchBarHTML(items){
   return `<label class="ap-batch-check ap-batch-all"><input type="checkbox" data-ap-select-all${all?' checked':''}>${lfT(`全选可审批的 ${selectable.length} 条`,`Select all ${selectable.length} approvable`,`Chọn tất cả ${selectable.length} lượt đang chờ phê duyệt`)}</label><span class="ap-batch-count" data-ap-batch-count>${approvalBatchCountText(chosen.length)}</span><span class="ap-batch-tip">${lfT('逐条执行原有审批，结果会汇总','Each run is approved in turn; results are summed up','Phê duyệt lần lượt; kết quả được tổng hợp')}</span><span class="ap-batch-actions"><button type="button" class="button ghost small" data-ap-batch-reject${disabled}>${lfT('批量退回上游','Send back upstream','Trả lại bước trước')}</button><button type="button" class="button primary small" data-ap-batch-approve${disabled}>${lfT('批量通过','Approve selected','Phê duyệt các mục đã chọn')}</button></span>`;
 }
 function approvalBatchCountText(n){return lfT(`已选 ${n} 条`,`${n} selected`,`Đã chọn ${n} mục`)}
-// A bulk failure line pairs the LOOP name (user data, kept as typed) with the server error. The
-// summary toast is marked as user data, so in English the error is translated here on its own.
+// Only the separator is platform copy. LOOP names and server/provider errors are opaque
+// data: translating an arbitrary message would corrupt a user's exact error text.
 function approvalFailureLine(run,err){
   const name=run?.workflowSnapshot?.name||run?.id||'',msg=String(err?.message||err||'');
-  return lfT(`${name}：${msg}`,`${name}: ${typeof window.lfTranslate==='function'?window.lfTranslate(msg):msg}`,`${name}: ${typeof window.lfTranslate==='function'?window.lfTranslate(msg):msg}`);
+  return lfT(`${name}：${msg}`,`${name}: ${msg}`,`${name}: ${msg}`);
 }
 function refreshApprovalBatchUI(){
   const items=state.approvalItems||[],chosen=approvalSelectedRuns(items),selectable=items.filter(approvalSelectable);

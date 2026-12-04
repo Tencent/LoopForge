@@ -47,7 +47,7 @@
         if (current === 'en') {
           const chinese = btn.dataset.langValue === 'zh';
           if (chinese && btn.textContent.trim() === '中') btn.textContent = 'ZH';
-          btn.setAttribute('aria-label', chinese ? 'Chinese' : 'English');
+          btn.setAttribute('aria-label', chinese ? 'Chinese' : btn.dataset.langValue === 'vi' ? 'Vietnamese' : 'English');
         }
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-checked', String(on));

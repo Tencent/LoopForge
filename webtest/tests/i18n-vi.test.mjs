@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import {auditCatalogs, DEFERRED_EXACT_EN} from '../scripts/check-i18n-vi.mjs';
 
 const load = file => readFileSync(new URL('../../web/' + file, import.meta.url), 'utf8');
 function fixture(locale) {
@@ -43,13 +44,40 @@ test('existing English and Chinese preferences still work', () => {
   assert.equal(zh.window.lfT('登录', 'Sign in'), '登录');
   assert.equal(fixture('invalid').root.lang, 'vi-VN');
 });
-test('Vietnamese catalogue only contains real source keys and nonempty translations', () => {
+test('Vietnamese normal and trusted exact catalogues cover English UI keys without translating deferred identifiers', () => {
   const { window } = fixture('vi');
   for (const [key, value] of Object.entries(window.LF_I18N_VI)) {
     assert.ok(Object.hasOwn(window.LF_I18N_EN, key), key);
     assert.ok(value.trim(), key);
   }
-  assert.deepEqual(Object.keys(window.LF_I18N_VI).sort(), Object.keys(window.LF_I18N_EN).sort());
+  for (const [key, value] of Object.entries(window.LF_I18N_EXACT_VI)) {
+    assert.ok(Object.hasOwn(window.LF_I18N_EXACT_EN, key) || Object.hasOwn(window.LF_I18N_EN, key), key);
+    assert.ok(value.trim(), key);
+  }
+  const audit = auditCatalogs({
+    normalEnglish: window.LF_I18N_EN,
+    normalVietnamese: window.LF_I18N_VI,
+    exactEnglish: window.LF_I18N_EXACT_EN,
+    exactVietnamese: window.LF_I18N_EXACT_VI,
+    runtimeSource: load('i18n.js'),
+  });
+  assert.equal(audit.exactRuntimeTrusted, true, 'runtime must keep source-owned exact keys separate from opaque data');
+  assert.equal(audit.rawNormalMissing, 13, 'the reviewed 13 normal keys are represented in exact Vietnamese');
+  assert.equal(audit.exactBridgedNormal, 13);
+  for (const key of audit.rawNormalMissingKeys) {
+    assert.ok(Object.hasOwn(window.LF_I18N_EXACT_VI, key), 'trusted exact translation missing: ' + key);
+    assert.equal(window.lfTranslate(key), window.LF_I18N_EXACT_VI[key], key);
+  }
+  assert.equal(audit.exactDeferred, 11, 'command identifiers and ambiguous fragments remain deferred');
+  assert.deepEqual(audit.exactDeferredKeys.sort(), Object.keys(DEFERRED_EXACT_EN).sort());
+  for (const key of audit.exactDeferredKeys) {
+    assert.equal(Object.hasOwn(window.LF_I18N_EXACT_VI, key), false, key);
+  }
+  assert.equal(audit.missing, 0);
+  assert.equal(audit.exactMissing, 0);
+  assert.equal(audit.unknown, 0);
+  assert.equal(audit.tokenMismatches, 0);
+  assert.equal(audit.eligibleTranslated, audit.eligibleTotal, 'do not silently lower translation coverage');
 });
 
 test('new conversation-outline upstream keys are fully mapped in English and Vietnamese', () => {
