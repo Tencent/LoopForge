@@ -1,5 +1,5 @@
 import React, { createRef } from "react";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, expect, test, vi } from "vitest";
@@ -9,6 +9,7 @@ import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
+import { approvalWaitReason } from "../src/runs.js";
 
 // Each name and message below is also a dictionary key, so only the chat's
 // markup keeps it as typed.
@@ -75,6 +76,76 @@ test("the artifact panel translates its own controls but keeps file names and co
   expect(container.querySelector(".artifact-preview-file-name").textContent.trim()).toBe("保存");
   expect(container.querySelector("pre.artifact-source").textContent).toBe("取消");
   expect(container.querySelector('[aria-label="下载文件"]')).toBeNull();
+});
+
+function artifactPanel(overrides = {}) {
+  const chat = { session: { id: "s1", projectId: "p1", messages: [] }, projectId: "p1", projects: [] };
+  return (
+    <ArtifactPanel
+      artifacts={[]}
+      runs={[]}
+      selected={null}
+      setSelected={vi.fn()}
+      chat={chat}
+      onClose={vi.fn()}
+      {...overrides}
+    />
+  );
+}
+
+test("the English artifacts panel explains an empty conversation and disables unavailable workspace tabs", async () => {
+  render(artifactPanel());
+  const panel = await screen.findByRole("complementary", { name: "Conversation artifacts" });
+  const inside = within(panel);
+  expect(inside.getByText("No artifacts yet.")).toBeInTheDocument();
+  expect(inside.getByText("Documents, images, code files, and LOOP deliverables from this conversation will appear here.")).toBeInTheDocument();
+  expect(inside.getByRole("tab", { name: "Artifacts 0" })).toHaveAttribute("aria-selected", "true");
+  for (const name of ["Changes 0", "Browser", "IDE"]) {
+    expect(inside.getByRole("tab", { name })).toBeDisabled();
+    expect(inside.getByRole("tab", { name })).toHaveAttribute("title", "This conversation does not have a workspace yet");
+  }
+  expect(panel.textContent).not.toMatch(HAN);
+});
+
+test("artifact search matches English category labels and uses a distinct empty result", async () => {
+  const file = { id: "f1", kind: "file", name: "保存", content: "取消", source: "会话附件" };
+  render(artifactPanel({ artifacts: [file] }));
+  const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
+  fireEvent.change(search, { target: { value: "Files" } });
+  expect(screen.getByText("保存")).toBeInTheDocument();
+  expect(screen.getByText("1 result")).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "missing artifact" } });
+  expect(screen.getByText("No matching artifacts.")).toBeInTheDocument();
+  expect(screen.getByText("0 results")).toBeInTheDocument();
+  expect(screen.queryByText("No artifacts yet.")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Clear artifact search" }));
+  expect(search).toHaveValue("");
+  expect(screen.getByText("保存")).toBeInTheDocument();
+});
+
+test.each([
+  ["changes", "This conversation has no workspace yet."],
+  ["browser", "Ask the assistant to open a workspace or a web page to view and interact with its browser here."],
+  ["ide", "Ask the assistant to open a workspace to browse and edit its code in VS Code here."],
+])("the English %s panel explains an unavailable workspace", async (view, description) => {
+  const { container } = render(artifactPanel({ view }));
+  expect(await screen.findByText(description)).toBeInTheDocument();
+  expect(container.querySelector("#conversation-artifacts").textContent).not.toMatch(HAN);
+});
+
+test("the English LOOP approval explains the gate without translating supplied names or instructions", () => {
+  const workflowSnapshot = {
+    name: "退款确认",
+    nodes: [
+      { id: "report", name: "保存" },
+      { id: "gate", rejectTo: "report", taskPrompt: "请检查金额" },
+      { id: "finish", name: "发布" },
+    ],
+  };
+  const run = { workflowSnapshot, nodes: { report: { status: "succeeded" } } };
+  expect(approvalWaitReason(run, "gate")).toBe(
+    "The LOOP “退款确认” is waiting for approval at this step. Review the results from “保存”. Approving continues to “发布”. Send the work back to “保存” if it needs changes. Approval requirements: 请检查金额",
+  );
 });
 
 test("a conversation still called 新对话 is product copy, a title someone gave it is not", async () => {
