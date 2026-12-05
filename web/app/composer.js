@@ -281,7 +281,9 @@ function renderReqFooter(){
   if(create){
     create.disabled=creating||!!reason;
     create.title=reason;
-    create.innerHTML=creating==='issue'?'<span class="req-spin" aria-hidden="true"></span>正在创建…':'创建需求';
+    create.innerHTML=creating==='issue'
+      ? `<span class="req-spin" aria-hidden="true"></span>${lfT('正在创建…','Creating…')}`
+      : lfT('创建需求','Create requirement');
   }
   if(chat){
     chat.disabled=creating||!!reason;

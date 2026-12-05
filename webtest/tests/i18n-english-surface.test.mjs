@@ -445,6 +445,21 @@ test('the model picker rows and trigger keep custom display names as entered', a
   window.close();
 });
 
+test('English requirement actions and the fallback model use product copy', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate('renderReqFooter()');
+  assert.equal(app.document.querySelector('#reqCreate').textContent, 'Create requirement');
+  assert.equal(app.window.lfTranslate('帮我澄清这个需求'), 'Help me clarify this requirement.');
+  const modelLabel = app.evaluate(`(() => {
+    const button = document.createElement('button');
+    button.innerHTML = '<span data-model-label></span>';
+    window.AgentFlowAssistantModels.paint(button, window.AgentFlowAssistantModels.DEFAULT);
+    return button.textContent;
+  })()`);
+  assert.equal(modelLabel, 'Default');
+});
+
 test('the trial-send toast keeps the recipient name as saved', async (t) => {
   // The saved name reaches the toast through lfT, so the DOM pass must not translate it again.
   const app = await loadApp({ lang: 'en' });

@@ -944,7 +944,7 @@ export default function App() {
         };
         const value = insertMention("", { start: 0, end: 0 }, ref);
         const initialText = issueMention.intent === "clarify"
-          ? `${value.text}帮我澄清这个需求`
+          ? `${value.text}${displayCopy("帮我澄清这个需求")}`
           : value.text;
         const initialCaret = initialText.length;
         setText(initialText);

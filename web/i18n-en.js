@@ -2939,6 +2939,11 @@ Object.assign(window.LF_I18N_EN, {
 });
 // Exact visible copy contributed in PR #1748.
 window.LF_I18N_EXACT_EN = {
+  "帮我澄清这个需求": "Help me clarify this requirement.",
+  "会话主需求": "Primary requirement",
+  "查看完整操作参数": "View full operation parameters",
+  "本次会话还没有工作区": "This conversation does not have a workspace yet",
+  "服务端生成已中断，请检查已执行操作后重试": "The server interrupted this reply. Check which actions ran before retrying.",
   "重新校验": "Verify again",
   "选择我的 GitHub 仓库": "Choose one of my GitHub repositories",
   "个人对话": "Personal conversation",

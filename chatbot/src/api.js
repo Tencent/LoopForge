@@ -1,6 +1,7 @@
 import { mergeActivity } from "./activity.js";
 import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
 import { actionName, draftName } from "./platform.js";
+import { displayCopy, uiText } from "./display-copy.js";
 export async function api(path, options = {}) {
   const headers = { accept: "application/json", ...options.headers };
   if (options.body && !(options.body instanceof FormData))
@@ -479,5 +480,9 @@ export function confirmationCaption(message, previous) {
     !parseReply(previous).drafts?.some((d) => d.saved && d.tool === match[1])
   )
     return "";
-  return `已确认${actionName(match[1])}，继续处理`;
+  const action = actionName(match[1]);
+  return uiText(
+    `已确认${action}，继续处理`,
+    `Confirmed “${displayCopy(action)}”. Continuing.`,
+  );
 }
