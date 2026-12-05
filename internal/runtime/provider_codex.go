@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -55,6 +56,11 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		// "sandbox_apply: Operation not permitted".
 		argv = withCodexSandboxMode(argv, "danger-full-access")
 	}
+	shellArgs, shellNames, err := codexShellEnvironmentArgs(in.Options.codexIsolationEnv, in.Options.ProjectCredentialNames)
+	if err != nil {
+		return CommandSpec{}, err
+	}
+	argv = append(argv, shellArgs...)
 	if sessionID := strings.TrimSpace(in.Options.ResumeSessionID); sessionID != "" {
 		// `resume` is a subcommand of `codex exec`; all exec options must precede it.
 		argv = append(argv, "resume", sessionID)
@@ -66,9 +72,16 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		PrivateHome:        true,
 		environment:        in.Compiled.codexMCPHeaderEnv,
 		credentialEnvKeys:  slices.Sorted(maps.Keys(in.Compiled.codexMCPHeaderEnv)),
+		codexShellNames:    shellNames,
 	}
 	if in.Driver == "seatbelt" && in.SOP {
-		return prepareCodexSOP(command, in.Options.ResumeSessionID)
+		command, err = prepareCodexSOP(command, in.Options.ResumeSessionID)
+		if err != nil {
+			return CommandSpec{}, err
+		}
+	}
+	if !command.NetworkIsolated {
+		command.Argv = withCodexProjectCredentialNames(command.Argv, in.Options.ProjectCredentialNames)
 	}
 	return command, nil
 }
@@ -128,37 +141,34 @@ func codexHasReasoningEffort(argv []string) bool {
 	return false
 }
 
-// withCodexIsolationEnv copies sandbox settings such as ZDOTDIR into Codex
-// tool subprocesses through explicit set overrides.
-func withCodexIsolationEnv(argv []string, overlay map[string]string) []string {
-	if len(argv) == 0 || len(overlay) == 0 {
-		return argv
-	}
-	keys := make([]string, 0, len(overlay))
-	for key, value := range overlay {
-		if !codexIsolationEnvKey(key) || strings.TrimSpace(value) == "" {
-			continue
+// Keep the exact bound names for removing case aliases from the parent environment.
+// Isolation settings become explicit overrides. Credential values stay out of CLI args.
+func codexShellEnvironmentArgs(overlay map[string]string, credentialNames []string) (args, extraNames []string, err error) {
+	for _, key := range slices.Sorted(maps.Keys(overlay)) {
+		if codexIsolationEnvKey(key) && strings.TrimSpace(overlay[key]) != "" {
+			args = append(args, "-c", "shell_environment_policy.set."+key+"="+strconv.Quote(overlay[key]))
+			extraNames = append(extraNames, key)
 		}
-		keys = append(keys, key)
 	}
-	if len(keys) == 0 {
-		return argv
+	if len(credentialNames) == 0 {
+		return args, nil, nil
 	}
-	sort.Strings(keys)
-	extra := make([]string, 0, len(keys)*2)
-	for _, key := range keys {
-		extra = append(extra, "-c", "shell_environment_policy.set."+key+"="+strconv.Quote(overlay[key]))
+	for _, name := range credentialNames {
+		if err := domain.ValidateProjectCredentialVariable(name); err != nil {
+			return nil, nil, err
+		}
+		extraNames = append(extraNames, name)
 	}
-	out := make([]string, 0, len(argv)+len(extra))
-	out = append(out, argv[:len(argv)-1]...)
-	out = append(out, extra...)
-	return append(out, argv[len(argv)-1])
+	return args, extraNames, nil
 }
 
 // Codex applies include_only after inheritance and set. Match the Unix core
 // environment and retain the settings already forwarded explicitly. The extra
 // config contains variable names only; values stay in the process environment.
-func withCodexProjectCredentialEnv(argv []string, env map[string]string) []string {
+func withCodexProjectCredentialNames(argv, names []string) []string {
+	if len(names) == 0 {
+		return argv
+	}
 	// Match UNIX_CORE_ENV_VARS in the Codex protocol crate.
 	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
 	const setOverride = "shell_environment_policy.set"
@@ -184,7 +194,8 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 		key = strings.TrimSpace(key)
 		// An executor can supply its own allow rules. Keep that policy,
 		// including the representation Codex uses for its filters.
-		if key == "shell_environment_policy" || key == "shell_environment_policy.include_only" ||
+		if key == "shell_environment_policy.ignore_default_excludes" || (key == "shell_environment_policy.inherit" && override != codexCoreShellEnvironment) ||
+			key == "shell_environment_policy" || key == "shell_environment_policy.include_only" ||
 			key == "shell_environment_policy.filters" || strings.HasPrefix(key, "shell_environment_policy.filters.") {
 			return argv
 		}
@@ -217,17 +228,37 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 			keys = append(keys, name)
 		}
 	}
-	keys = append(keys, slices.Collect(maps.Keys(env))...)
+	keys = append(keys, names...)
 	slices.Sort(keys)
 	allowlist, _ := json.Marshal(slices.Compact(keys))
 	out := append([]string(nil), argv[:core]...)
-	out = append(out, `shell_environment_policy.inherit="all"`, "-c", "shell_environment_policy.include_only="+string(allowlist))
+	out = append(out, `shell_environment_policy.inherit="all"`, "-c", "shell_environment_policy.ignore_default_excludes=true", "-c", "shell_environment_policy.include_only="+string(allowlist))
 	return append(out, argv[core+1:]...)
 }
 
+// Codex's allowlist is case-insensitive. Remove ambient case variants on
+// Unix before Codex starts so a selected name cannot import another value.
+func (c CommandSpec) codexShellAlias(name string) bool {
+	return !slices.Contains(c.codexShellNames, name) && slices.ContainsFunc(c.codexShellNames, func(allowed string) bool {
+		return strings.EqualFold(allowed, name)
+	})
+}
+
+func (c CommandSpec) codexParentEnvironment(env []string) []string {
+	if len(c.codexShellNames) == 0 {
+		return env
+	}
+	return slices.DeleteFunc(env, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return c.codexShellAlias(name)
+	})
+}
+
+// A shell variable is also a literal Codex filter, never a wildcard pattern.
+var codexShellVariableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func codexIsolationEnvKey(key string) bool {
-	key = strings.TrimSpace(key)
-	if key == "" {
+	if !codexShellVariableName.MatchString(key) {
 		return false
 	}
 	upper := strings.ToUpper(key)

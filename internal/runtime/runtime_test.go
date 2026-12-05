@@ -343,33 +343,38 @@ func TestCreateDockerRequiresDockerfile(t *testing.T) {
 	}
 }
 
-func TestWithCodexIsolationEnvInsertsSetBeforePrompt(t *testing.T) {
-	argv := []string{"codex", "exec", "-c", `shell_environment_policy.inherit="core"`, "do work"}
-	got := withCodexIsolationEnv(argv, map[string]string{
-		"ZDOTDIR":                 "/tmp/zdot",
-		"PREFIX":                  "/tmp/prefix",
-		"AGENTFLOW_GIT_TOKEN":     "secret",
-		"CODEBUDDY_API_KEY":       "ck",
-		"GIT_CEILING_DIRECTORIES": "/tmp/workspaces",
+func TestCodexIsolationEnvInsertsSetBeforePrompt(t *testing.T) {
+	cmd, err := (codexProvider{}).Prepare(providerInvocation{
+		Executor: domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{"exec"}},
+		Compiled: compiledConfig{Args: []string{"-c", `shell_environment_policy.inherit="core"`}},
+		Prompt:   "do work",
+		Options: InvocationOptions{codexIsolationEnv: map[string]string{
+			"ZDOTDIR": "/tmp/zdot", "PREFIX": "/tmp/prefix",
+			"AGENTFLOW_GIT_TOKEN": "secret", "CODEBUDDY_API_KEY": "ck",
+			"GIT_CEILING_DIRECTORIES": "/tmp/workspaces",
+		}},
 	})
-	if !containsArgPair(got, "-c", `shell_environment_policy.inherit="core"`) {
-		t.Fatalf("inherit=core must stay: %v", got)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !containsArgPair(got, "-c", `shell_environment_policy.set.ZDOTDIR="/tmp/zdot"`) {
-		t.Fatalf("ZDOTDIR was not injected: %v", got)
+	if !containsArgPair(cmd.Argv, "-c", `shell_environment_policy.inherit="core"`) {
+		t.Fatalf("inherit=core must stay: %v", cmd.Argv)
 	}
-	if !containsArgPair(got, "-c", `shell_environment_policy.set.PREFIX="/tmp/prefix"`) {
-		t.Fatalf("PREFIX was not injected: %v", got)
+	if !containsArgPair(cmd.Argv, "-c", `shell_environment_policy.set.ZDOTDIR="/tmp/zdot"`) {
+		t.Fatalf("ZDOTDIR was not injected: %v", cmd.Argv)
 	}
-	joined := strings.Join(got, " ")
-	if !containsArgPair(got, "-c", `shell_environment_policy.set.GIT_CEILING_DIRECTORIES="/tmp/workspaces"`) {
+	if !containsArgPair(cmd.Argv, "-c", `shell_environment_policy.set.PREFIX="/tmp/prefix"`) {
+		t.Fatalf("PREFIX was not injected: %v", cmd.Argv)
+	}
+	joined := strings.Join(cmd.Argv, " ")
+	if !containsArgPair(cmd.Argv, "-c", `shell_environment_policy.set.GIT_CEILING_DIRECTORIES="/tmp/workspaces"`) {
 		t.Fatal("Codex tool shells lost the workspace git boundary")
 	}
 	if strings.Contains(joined, "AGENTFLOW_GIT_TOKEN") || strings.Contains(joined, "CODEBUDDY_API_KEY") {
-		t.Fatalf("secrets must not be copied into Codex set: %v", got)
+		t.Fatalf("secrets must not be copied into Codex set: %v", cmd.Argv)
 	}
-	if got[len(got)-1] != "do work" {
-		t.Fatalf("prompt must remain last: %v", got)
+	if cmd.Argv[len(cmd.Argv)-1] != "do work" {
+		t.Fatalf("prompt must remain last: %v", cmd.Argv)
 	}
 }
 

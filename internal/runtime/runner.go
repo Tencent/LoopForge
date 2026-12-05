@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -93,6 +94,14 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			return "", err
 		}
 	}
+	if provider.Kind() == "codex" {
+		options.codexIsolationEnv = mergeEnvironmentMaps(sandboxIsolationEnv(sb))
+		if driver == "local" {
+			options.codexIsolationEnv["GIT_CEILING_DIRECTORIES"] = filepath.Dir(sb.Workspace())
+		}
+		projectEnv, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+		options.ProjectCredentialNames = slices.Sorted(maps.Keys(projectEnv))
+	}
 	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options, SOP: true})
 	if err != nil {
 		return "", err
@@ -100,16 +109,6 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	command = withBwrapManagedCLI(command, driver)
 	if cliLease != nil {
 		command = WithCommandEnvironment(command, managedcli.AutoUpdateEnvironment(command.Provider))
-	}
-	if strings.EqualFold(command.Provider, "codex") {
-		overlay := map[string]string{}
-		for key, value := range sandboxIsolationEnv(sb) {
-			overlay[key] = value
-		}
-		if driver == "local" {
-			overlay["GIT_CEILING_DIRECTORIES"] = filepath.Dir(sb.Workspace())
-		}
-		command.Argv = withCodexIsolationEnv(command.Argv, overlay)
 	}
 	if compiled.HookOutput != "" {
 		command.HookOutput = compiled.HookOutput

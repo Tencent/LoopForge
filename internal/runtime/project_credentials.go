@@ -58,7 +58,7 @@ func projectCommandEnvironment(ctx context.Context, command CommandSpec, profile
 	}
 	command.projectCredentialEnv = env
 	if command.Provider == "codex" && !command.NetworkIsolated {
-		command.Argv = withCodexProjectCredentialEnv(command.Argv, env)
+		command.Argv = withCodexProjectCredentialNames(command.Argv, slices.Sorted(maps.Keys(env)))
 	}
 	if command.environment["OTEL_LOG_TOOL_DETAILS"] != "" {
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{"OTEL_LOG_TOOL_DETAILS": "0"})

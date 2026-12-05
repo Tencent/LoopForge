@@ -38,6 +38,9 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 	t.Run("local gate with hooks disabled", func(t *testing.T) {
 		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{disableHooks: true})
 	})
+	t.Run("local gate with a selected project credential", func(t *testing.T) {
+		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{disableHooks: true, projectCredential: true})
+	})
 	t.Run("local gate without project trust", func(t *testing.T) {
 		runCodexSeatbeltApprovalFixture(t, binary, codexSeatbeltFixture{})
 	})
@@ -81,6 +84,7 @@ func TestCodexSeatbeltNodePreservesMCPApprovals(t *testing.T) {
 type codexSeatbeltFixture struct {
 	useDaemon, disableHooks, linkedWorktree   bool
 	workspaceInsideWorktree, workspaceSymlink bool
+	projectCredential                         bool
 	worktreeAsWorkspace                       bool
 	trust                                     string
 }
@@ -109,6 +113,12 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 
 	type action struct{ namespace, name, args string }
 	write := "printf seatbelt-ok > " + workspaceFile
+	var projectEnv map[string]string
+	if fixture.projectCredential {
+		t.Setenv("project_test_token", "ambient-fixture")
+		projectEnv = map[string]string{"PROJECT_TEST_TOKEN": "selected-fixture"}
+		write = `test "$PROJECT_TEST_TOKEN" = selected-fixture && test -z "${project_test_token+x}" && ` + write
+	}
 	if useDaemon {
 		write = `test "$LOOPFORGE_PROFILE_FIXTURE" = inherited && ` + write
 	}
@@ -209,6 +219,7 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
+	ctx = flowruntime.WithProjectCredentialEnv(ctx, projectEnv)
 	workspace := t.TempDir()
 	main := workspace
 	if fixture.linkedWorktree {
