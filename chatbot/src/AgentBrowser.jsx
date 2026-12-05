@@ -680,7 +680,10 @@ function ScreencastBrowser({
         tabs: next.tabs || [],
       });
       setStatus(
-        `${next.kind === "docker" ? "沙箱浏览器" : "本机 Chromium"}${Date.now() - lastInput < 4000 ? " · 你正在操作" : " · 实时"}`,
+        [
+          next.kind === "docker" ? uiText("沙箱浏览器", "Sandbox browser") : uiText("本机 Chromium", "Local Chromium"),
+          Date.now() - lastInput < 4000 ? uiText("你正在操作", "You have control") : uiText("实时", "Live"),
+        ].join(" · "),
       );
       if (pendingNavigate) {
         const url = pendingNavigate;
@@ -1087,7 +1090,7 @@ function ScreencastBrowser({
             <AnnotateButton picking={pick.picking} disabled={!page.available} onClick={pick.toggle} />
           ) : null}
         </form>
-        {navButton("plus", "新标签页", "newTab")}
+        {navButton("plus", uiText("新标签页", "New tab"), "newTab")}
         {devServerTarget(address) ? (
           <button
             type="button"
@@ -1115,7 +1118,9 @@ function ScreencastBrowser({
                 disabled={denied}
                 onClick={() => controller.current?.command({ operation: "activate", targetId: tab.id })}
               >
-                {tab.title || tab.url || "新标签页"}
+                {tab.title || tab.url ? (
+                  <span data-i18n-skip="">{tab.title || tab.url}</span>
+                ) : uiText("新标签页", "New tab")}
               </button>
               <button
                 type="button"

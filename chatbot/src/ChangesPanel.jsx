@@ -72,7 +72,7 @@ function BranchEntry({ repository }) {
   return (
     <>
       <small className="changes-branch">
-        工作分支 <code data-i18n-skip="">{repository.workBranch}</code>
+        {uiText("工作分支 ", "Work branch ")}<code data-i18n-skip="">{repository.workBranch}</code>
         {repository.baseBranch && repository.baseBranch !== repository.workBranch ? (
           <>
             {uiText("，基线 ", ", base ")}<code data-i18n-skip="">{repository.baseBranch}</code>

@@ -5,6 +5,7 @@ import path from "node:path";
 import { beforeAll, expect, test, vi } from "vitest";
 import MessageHistory from "../src/MessageHistory.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
+import ChangesPanel from "../src/ChangesPanel.jsx";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
@@ -131,6 +132,23 @@ test.each([
   const { container } = render(artifactPanel({ view }));
   expect(await screen.findByText(description)).toBeInTheDocument();
   expect(container.querySelector("#conversation-artifacts").textContent).not.toMatch(HAN);
+});
+
+test("the English changes panel explains when the server cannot read Git", async () => {
+  render(<ChangesPanel changes={{
+    status: "ready",
+    gitUnavailable: true,
+    warning: "当前无法读取 Git 变更和历史，工作区文件仍可浏览。",
+  }} />);
+  await settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("Git changes and history are unavailable. You can still browse workspace files.");
+  expect(screen.queryByText("No uncommitted workspace changes.")).toBeNull();
+});
+
+test("the English browser translates the complete offline reason sent by the runtime", () => {
+  expect(window.lfTranslate("Agent 浏览器尚未启动：Agent 用到时会自动启动，也可以现在手动启动")).toBe(
+    "The agent browser starts automatically when needed. You can also start it now.",
+  );
 });
 
 test("the English LOOP approval explains the gate without translating supplied names or instructions", () => {
