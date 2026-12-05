@@ -24,6 +24,30 @@ test('the English overview localizes missing TAPD and branch defaults and keeps 
   assert.ok(facts().some(text => text.includes('TAPD-123')));
 });
 
+test('the overview joins multiple bound repositories with the language separator', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const facts = () => Array.from(app.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  app.evaluate(`{
+    state.data.repositories.push({id:'repo-2',projectId:state.data.projects[0].id,name:'atlas-api',provider:'gongfeng',defaultBranch:'main'});
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', repositoryIds:['repo-1','repo-2']};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('atlas-web, atlas-api')), facts().join(' | '));
+  assert.ok(facts().every(text => !text.includes('、')), facts().join(' | '));
+  const zh = await loadApp();
+  t.after(zh.close);
+  const zhFacts = () => Array.from(zh.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  zh.evaluate(`{
+    state.data.repositories.push({id:'repo-2',projectId:state.data.projects[0].id,name:'atlas-api',provider:'gongfeng',defaultBranch:'main'});
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', repositoryIds:['repo-1','repo-2']};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(zhFacts().some(text => text.includes('atlas-web、atlas-api')), zhFacts().join(' | '));
+});
+
 test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
   const app = await loadApp();
   t.after(app.close);
