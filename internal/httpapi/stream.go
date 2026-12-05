@@ -761,21 +761,17 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		emit(event, payload)
 	}
 	turnOpts := clarifyTurnOpts{Native: true, MCPConfig: toolFiles.MCPConfig, Settings: toolFiles.Settings}
+	thoughts := clarifyThoughtStream{user: responsible, emit: emit, lang: lang}
 	runTurn := func(prompt string, resume bool) (string, string, error) {
 		if useCodeBuddy {
 			_, raw, captured, err := h.runClarifyTurn(modelCtx, workDir, bin, model, prompt, clarifyID, sessionID, homeDir, resume, credentials, emitModelThought, turnOpts)
 			return raw, captured, err
 		}
+		defer thoughts.Finish()
 		return runAssistantCLI(modelCtx, assistantCLIRequest{
 			Prompt: prompt, SystemPrompt: systemPrompt, Model: modelID, UserID: responsible.ID,
 			SessionRoot: invocationRoot, SessionID: sessionID, Resume: resume, Native: true, MCPConfig: toolFiles.MCPConfig,
-		}, responsible, func(event assistantStreamEvent) {
-			if event.Kind == "tool" && event.Tool != "" {
-				emit("thought", map[string]string{"kind": "tool", "tool": event.Tool, "text": lang.Text("正在调用 ", "Calling ") + event.Tool})
-			} else if event.Kind == "thinking" && event.Text != "" {
-				emitModelThought("thought", map[string]string{"kind": "thinking", "text": redactAssistantSecrets(event.Text, responsible)})
-			}
-		})
+		}, responsible, thoughts.handle)
 	}
 	jsonRetries := 0
 	var recoveredParsed any
