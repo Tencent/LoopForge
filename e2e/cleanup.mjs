@@ -5,7 +5,7 @@
 //   AGENTFLOW_E2E_RUN_TAG=<tag> node cleanup.mjs  delete this invocation
 //   node cleanup.mjs --all       sweep the dedicated test project (no concurrent suites)
 //   node cleanup.mjs --dry-run  only list them
-import { api, get, del, post, list } from './lib/api.mjs';
+import { api, get, del, post, list, waitFor } from './lib/api.mjs';
 import { cfg, requireToken } from './lib/env.mjs';
 
 requireToken();
@@ -40,8 +40,16 @@ const LIVE = new Set(['queued', 'pending', 'running', 'waiting', 'waiting_approv
 const runs = list(await get(`/api/runs?projectId=${encodeURIComponent(cfg.projectId)}&limit=500`))
   .filter(ours);
 await sweep('run', runs, async run => {
-  if (LIVE.has(run.status)) await post(`/api/runs/${run.id}/cancel`, {}, { expect: [200, 202, 400, 409] });
-  await api('DELETE', `/api/runs/${run.id}`, undefined, { expect: [200, 204, 400, 404, 409] });
+  const path = `/api/runs/${encodeURIComponent(run.id)}`;
+  if (LIVE.has(run.status)) await post(path + '/cancel', {}, { expect: [200, 202, 400, 404, 409] });
+  let lastResponse;
+  await waitFor(`remove run ${run.id}`, async () => {
+    lastResponse = await del(path, { raw: true, expect: [200, 204, 400, 404, 409] });
+    const current = await get(path, { raw: true, expect: [200, 404] });
+    return current.status === 404;
+  }, { timeoutMs: 20_000, intervalMs: 300 }).catch(error => {
+    throw new Error(`${error.message}; last DELETE: HTTP ${lastResponse?.status} ${lastResponse?.text?.slice(0, 200) || ''}`, { cause: error });
+  });
 });
 
 // Open issues keep their LOOP binding and block the workflow delete.

@@ -70,7 +70,7 @@ button:disabled {
 }
 button:focus-visible,
 a:focus-visible {
-  outline: 2px solid #7795c4;
+  outline: 2px solid var(--focus, var(--home-blue, #7b61ff));
   outline-offset: 2px;
 }
 input,
@@ -396,7 +396,7 @@ small {
   color: var(--text);
 }
 .conversation-project:focus-visible {
-  outline: 2px solid var(--focus, #5273dc);
+  outline: 2px solid var(--focus, var(--home-blue, #7b61ff));
   outline-offset: 1px;
 }
 .header-actions {
@@ -1290,7 +1290,7 @@ small {
   background: var(--hover);
 }
 .message-image-retry:focus-visible {
-  outline: 2px solid #7795c4;
+  outline: 2px solid var(--focus, var(--home-blue, #7b61ff));
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1755,9 +1755,17 @@ small {
   line-height: 1.5;
 }
 [data-theme="dark"] :is(.credential-notice, .runtime-cli-notice) {
-  border-color: #5a4a22;
-  background: #2b2513;
-  color: #e8cf8c;
+  border-color: rgba(245, 194, 107, 0.28);
+  background: rgba(245, 194, 107, 0.08);
+  color: #f3d58d;
+}
+[data-theme="dark"] :is(.credential-notice, .runtime-cli-notice) button {
+  border-color: #3a3a42;
+  background: #232329;
+  color: #ededf0;
+}
+[data-theme="dark"] :is(.credential-notice, .runtime-cli-notice) button:hover {
+  background: #2c2c34;
 }
 :is(.credential-notice, .runtime-cli-notice) > svg {
   flex: none;

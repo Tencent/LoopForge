@@ -1,18 +1,18 @@
 /* AgentFlow 设计系统 v2 —— 基础层
    统一令牌 + 亮/暗双主题。platform/observability/sops/sync/artifacts 均引用本层变量。
-   - 暗色（默认）：深邃靛蓝底 + 霓虹强调
-   - 亮色：雾白底 + 品牌蓝强调，对比度满足 WCAG AA */
+   - 暗色（默认）：中性炭灰底 + Harness 强调紫
+   - 亮色：净白微灰底 + Harness 强调紫，对比度满足 WCAG AA */
 :root{
   /* —— 品牌与语义色 —— */
-  --blue:#5b8cff; --blue-soft:rgba(91,140,255,.16); --blue-dim:#3b6fd6;
-  --green:#34d399; --amber:#fbbf24; --red:#f87171; --purple:#8b5cf6; --cyan:#22d3ee;
+  --blue:#a08aff; --blue-soft:#242033; --blue-dim:#b2a0ff;
+  --green:#34d399; --amber:#f2c46d; --red:#f0899a; --purple:#a08aff; --cyan:#22d3ee;
   /* —— 暗色基底（默认） —— */
-  --bg:#0a0e16; --bg-soft:#0f1521; --panel:#131a29; --panel-2:#19223a; --panel-3:#222d48;
-  --line:rgba(148,163,184,.13); --line-strong:rgba(148,163,184,.25);
-  --text:#e8edf6; --text-strong:#ffffff; --muted:#94a3bd; --muted-2:#5b6b85;
-  --hover:rgba(91,140,255,.09);
-  --shadow:0 8px 30px rgba(2,6,23,.55); --shadow-sm:0 2px 12px rgba(2,6,23,.4);
-  --glow-blue:0 0 0 3px rgba(91,140,255,.18);
+  --bg:#111114; --bg-soft:#18181d; --panel:#141417; --panel-2:#1c1c21; --panel-3:#24242b;
+  --line:#26262b; --line-strong:#393940;
+  --text:#ededf0; --text-strong:#ffffff; --muted:#a1a1ac; --muted-2:#6e6e78;
+  --hover:rgba(255,255,255,.05);
+  --shadow:0 12px 32px rgba(0,0,0,.45); --shadow-sm:0 2px 10px rgba(0,0,0,.32);
+  --glow-blue:0 0 0 3px rgba(160,138,255,.22);
   /* —— 几何令牌 —— */
   --radius:14px; --radius-sm:9px; --radius-xs:6px; --radius-pill:999px;
   --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-7:32px;
@@ -21,20 +21,22 @@
   --fs-xs:10px; --fs-sm:11px; --fs-base:12.5px; --fs-md:13.5px; --fs-lg:16px; --fs-xl:22px; --fs-2xl:28px;
   /* —— 动效 —— */
   --ease:.18s cubic-bezier(.4,0,.2,1); --ease-spring:.32s cubic-bezier(.34,1.56,.64,1);
-  --accent-gradient:linear-gradient(135deg,#5b8cff 0%,#8b5cf6 100%);
-  --accent-gradient-soft:linear-gradient(135deg,rgba(91,140,255,.18),rgba(139,92,246,.14));
+  --accent-gradient:#a08aff;
+  --accent-gradient-soft:#242033;
 }
 
 /* —— 亮色主题 —— */
 [data-theme="light"]{
-  --bg:#f5f7fb; --bg-soft:#eef1f7; --panel:#ffffff; --panel-2:#f3f5fa; --panel-3:#e8ecf4;
-  --line:rgba(30,41,59,.10); --line-strong:rgba(30,41,59,.18);
-  --text:#0f172a; --text-strong:#090d16; --muted:#475569; --muted-2:#94a3b8;
-  --hover:rgba(91,140,255,.08);
-  --shadow:0 8px 30px rgba(15,23,42,.10); --shadow-sm:0 2px 10px rgba(15,23,42,.06);
-  --blue-soft:rgba(91,140,255,.12);
-  --red:#c63c4b;
-  --accent-gradient-soft:linear-gradient(135deg,rgba(91,140,255,.10),rgba(139,92,246,.08));
+  --blue:#7b61ff; --blue-dim:#684ce9; --blue-soft:#f0edff;
+  --green:#338768; --amber:#b7791f; --red:#c15161; --purple:#7b61ff;
+  --bg:#fafafb; --bg-soft:#f5f6f7; --panel:#ffffff; --panel-2:#f5f6f7; --panel-3:#eae9ee;
+  --line:#eae9ee; --line-strong:#dcdbe3;
+  --text:#252529; --text-strong:#18181b; --muted:#62626c; --muted-2:#9a9aa4;
+  --hover:rgba(24,24,27,.04);
+  --shadow:0 8px 28px rgba(0,0,0,.08); --shadow-sm:0 1px 4px rgba(0,0,0,.05);
+  --glow-blue:0 0 0 3px rgba(123,97,255,.16);
+  --accent-gradient:#7b61ff;
+  --accent-gradient-soft:#f0edff;
 }
 
 *{box-sizing:border-box}
@@ -48,7 +50,7 @@ body{
 button,input,textarea,select{font:inherit;color:inherit}
 a{color:var(--blue);text-decoration:none}
 code,.mono{font-family:var(--mono)}
-::selection{background:rgba(91,140,255,.30)}
+::selection{background:color-mix(in srgb,var(--blue) 26%,transparent)}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:rgba(148,163,184,.22);border-radius:10px;border:2px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,.38);background-clip:padding-box}
@@ -60,21 +62,22 @@ code,.mono{font-family:var(--mono)}
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   border:1px solid transparent;border-radius:var(--radius-sm);padding:8px 14px;
   cursor:pointer;font-weight:600;font-size:var(--fs-base);line-height:1.3;
-  background:transparent;color:var(--text);transition:all var(--ease);white-space:nowrap;
+  background:transparent;color:var(--text);transition:background-color var(--ease),border-color var(--ease),color var(--ease),box-shadow var(--ease);white-space:nowrap;
 }
-.button:hover{transform:translateY(-1px)}
+.button:hover{transform:none}
 .button:active{transform:none}
 .button.primary{
-  background:var(--accent-gradient);color:#fff;
-  box-shadow:0 4px 14px rgba(91,140,255,.32);
+  background:var(--accent-gradient);color:#141417;
+  box-shadow:none;
 }
-.button.primary:hover{box-shadow:0 6px 20px rgba(91,140,255,.45)}
+[data-theme="light"] .button.primary{color:#fff}
+.button.primary:hover{background:var(--blue-dim);box-shadow:none}
 .button.dark{background:var(--panel-3);color:var(--text);border-color:var(--line-strong)}
 .button.dark:hover{background:var(--panel-2)}
 .button.ghost{background:var(--panel);border-color:var(--line-strong);color:var(--text)}
-.button.ghost:hover{border-color:rgba(91,140,255,.45);background:var(--hover)}
-.button.danger-outline{border-color:rgba(248,113,113,.5);background:var(--panel);color:var(--red)}
-.button.danger-outline:hover{background:rgba(248,113,113,.12);border-color:var(--red)}
+.button.ghost:hover{border-color:color-mix(in srgb,var(--blue) 45%,var(--line-strong));background:var(--hover)}
+.button.danger-outline{border-color:color-mix(in srgb,var(--red) 45%,transparent);background:var(--panel);color:var(--red)}
+.button.danger-outline:hover{background:color-mix(in srgb,var(--red) 10%,transparent);border-color:var(--red)}
 .button.small{padding:5px 10px;font-size:var(--fs-sm);border-radius:var(--radius-xs)}
 .button:disabled,button:disabled{cursor:not-allowed;opacity:.45;transform:none!important;box-shadow:none!important}
 
@@ -91,7 +94,7 @@ code,.mono{font-family:var(--mono)}
 .textarea.small{min-height:64px}
 .select.small,.input.small{padding:5px 8px;font-size:var(--fs-sm)}
 input[type="color"]{background:var(--bg-soft);border:1px solid var(--line-strong);border-radius:var(--radius-sm);height:36px;padding:3px}
-input::placeholder,textarea::placeholder{color:var(--muted-2)}
+input::placeholder,textarea::placeholder{color:var(--placeholder,var(--muted-2))}
 
 /* ---------- 通用卡片（更立体、悬停微抬升） ---------- */
 .sh-card{

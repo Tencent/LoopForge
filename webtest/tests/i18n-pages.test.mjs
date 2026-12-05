@@ -90,6 +90,12 @@ test('English mode pluralises the counts these pages render', async (t) => {
   assert.equal(window.lfTranslate('共 3 个任务'), '3 tasks');
   assert.equal(window.lfTranslate('共 1 个任务'), '1 task');
   assert.equal(window.lfTranslate('共 2 个模型'), '2 models');
+  // The LOOP stats count must not go through the 「条 LOOP」 fragment, which
+  // always pluralises: "1 条 LOOP" (web/app/sops.js) reads "1 LOOP", not "1 LOOPs".
+  assert.equal(window.lfTranslate('1 条 LOOP'), '1 LOOP');
+  assert.equal(window.lfTranslate('0 条 LOOP'), '0 LOOPs');
+  assert.equal(window.lfTranslate('5 条 LOOP'), '5 LOOPs');
+  assert.equal(window.lfTranslate('共 2 条 LOOP'), '2 LOOPs');
 });
 
 // Names people type (projects, LOOPs, bots) can hold the same counted phrases.

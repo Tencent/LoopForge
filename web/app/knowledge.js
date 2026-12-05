@@ -1023,7 +1023,7 @@
                   <p class="kb-muted">${kbEsc(t.description || '')}</p>
                 </div>
               </div>
-              <button type="button" class="kb-btn xs" data-kb-add-type="${kbEsc(t.type)}">接入此类型</button>
+              <button type="button" class="kb-btn xs soft" data-kb-add-type="${kbEsc(t.type)}">接入此类型</button>
             </div>
           `).join('')}
         </div>

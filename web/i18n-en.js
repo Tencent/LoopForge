@@ -1781,6 +1781,10 @@ Object.assign(window.LF_I18N_EN, {
   "搜索项目": "Search projects",
   "搜索项目名称、标识、Key 或仓库": "Search by project name, ID, key or repository",
   "项目筛选": "Project filter",
+  "显示密码": "Show password",
+  "隐藏密码": "Hide password",
+  "深色模式": "Dark mode",
+  "浅色模式": "Light mode",
 });
 // AI 定时任务页静态文案：触发说明、执行记录筛选与概览、共享任务市场搜索、发布共享版本对话框。
 // 由脚本拼出来的文案（概览数字、分页、市场卡片、订阅版本对比）在各自的 JS 里按语言直接取。
