@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, elapsedSeconds, formatElapsed, formatFileSize } from "./api.js";
 import HarnessIcon from "./HarnessIcon";
+import { uiText } from "./display-copy.js";
 
 const installPath = "/api/assistant/cli-install";
 const installNoticeSuffix = " 已安装，请重新发送。";
+const installNoticeSuffixEn = " installed. Send your message again.";
 const statusMessages = {
   checking: "正在检查安装状态…",
   submitting: "正在提交安装…",
@@ -23,11 +25,12 @@ export function cliInstallHint(text) {
 }
 
 export function cliInstallNotice(label) {
-  return label + installNoticeSuffix;
+  return uiText(label + installNoticeSuffix, label + installNoticeSuffixEn);
 }
 
 export function isCLIInstallNotice(text) {
-  return String(text || "").endsWith(installNoticeSuffix);
+  const value = String(text || "");
+  return value.endsWith(installNoticeSuffix) || value.endsWith(installNoticeSuffixEn);
 }
 
 function installMemory(engine) {
@@ -206,7 +209,7 @@ function CLIInstallControl({ engine, label, onResult }) {
       {status === "missing" || failed || unavailable ? (
         <button type="button" onClick={() => follow(!unavailable)}>
           <HarnessIcon name={unavailable ? "refresh" : "download"} size={13} />
-          {unavailable ? "重新检查" : failed ? "重试安装" : `安装 ${label}`}
+          {unavailable ? "重新检查" : failed ? "重试安装" : uiText(`安装 ${label}`, `Install ${label}`)}
         </button>
       ) : null}
       {status === "installing" ? (
@@ -218,14 +221,15 @@ function CLIInstallControl({ engine, label, onResult }) {
 }
 
 const installStages = ["准备", "下载与安装", "验证"];
+const installStagesEn = ["Prepare", "Download and install", "Verify"];
 
 function phaseDescription(phase, label) {
   switch (phase) {
     case "waiting": return [0, "正在等待安装…"];
     case "preparing": return [0, "正在准备安装…"];
     case "downloading": return [1, "正在下载安装脚本…"];
-    case "verifying": return [2, `正在验证 ${label}…`];
-    default: return [1, `正在下载和安装 ${label}…`];
+    case "verifying": return [2, uiText(`正在验证 ${label}…`, `Verifying ${label}…`)];
+    default: return [1, uiText(`正在下载和安装 ${label}…`, `Downloading and installing ${label}…`)];
   }
 }
 
@@ -243,12 +247,12 @@ function CLIInstallProgress({ label, view }) {
   const downloaded = view.downloadedBytes || 0;
   const size = total
     ? `${formatFileSize(downloaded)} / ${formatFileSize(total)}`
-    : downloaded ? `已下载 ${formatFileSize(downloaded)}` : "";
+    : downloaded ? uiText(`已下载 ${formatFileSize(downloaded)}`, `Downloaded ${formatFileSize(downloaded)}`) : "";
   return (
     <div className="cli-install-progress">
       <div className="cli-install-progress-heading">
-        <strong role="status">{failed ? `${installStages[step]}失败` : description}</strong>
-        {elapsed !== null ? <small>已用时 {formatElapsed(elapsed)}</small> : null}
+        <strong role="status">{failed ? uiText(`${installStages[step]}失败`, `${installStagesEn[step]} failed`) : description}</strong>
+        {elapsed !== null ? <small>{uiText(`已用时 ${formatElapsed(elapsed)}`, `Elapsed ${formatElapsed(elapsed)}`)}</small> : null}
       </div>
       <ol className="cli-install-stages" aria-label="安装阶段">
         {installStages.map((name, index) => (
