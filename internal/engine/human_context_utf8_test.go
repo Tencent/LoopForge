@@ -195,3 +195,83 @@ func TestRepeatedLongHumanContextStaysWithinColumn(t *testing.T) {
 		})
 	}
 }
+
+// The web folds the supplementary context into the reason of a rejection, so
+// the raw reason can exceed run_events.message (a MySQL TEXT column) and fail
+// the whole reject. The gate.rejected event and its telemetry carry the
+// bounded note instead, like the retry event already does.
+func TestRejectEventMessageStaysWithinTheTextColumn(t *testing.T) {
+	for _, backend := range []string{"sqlite", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			var st *repo.Store
+			var err error
+			if backend == "mysql" {
+				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+				}
+				st, err = repo.Open(dsn)
+			} else {
+				st, err = repo.OpenTest()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			e := New(st, nil)
+			e.mu.Lock()
+			e.executeRuns = false
+			e.mu.Unlock()
+
+			// 2,450 × 27 bytes = 66,150 bytes: past the 65,535-byte TEXT
+			// column when an event message used the raw folded reason.
+			ctx := strings.Repeat("评审结论补充测试用例", 2450)
+			id := fmt.Sprintf("reject-event-bound-%d", time.Now().UnixNano())
+			run := domain.Run{
+				ID: id, Status: "waiting",
+				WorkflowSnapshot: domain.WorkflowDefinition{
+					ID:    "reject-event-bound-workflow",
+					Nodes: []domain.WorkflowNode{{ID: "work", Type: "script"}, {ID: "gate", Type: "approval", RejectTo: "work", MaxReworks: 2}},
+					Edges: []domain.WorkflowEdge{{Source: "work", Target: "gate"}},
+				},
+				Nodes: map[string]*domain.NodeRun{
+					"work": {NodeID: "work", Status: "succeeded", Attempt: 1},
+					"gate": {NodeID: "gate", Status: "waiting_approval", Attempt: 1},
+				},
+			}
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Reject(id, domain.RejectRequest{NodeID: "gate", TargetID: "work", Reason: "返工\n\n人工补充上下文：\n" + ctx, Context: ctx}); err != nil {
+				t.Fatalf("reject with a long folded reason failed: %v", err)
+			}
+			stored, ok := st.RunState(id)
+			if !ok {
+				t.Fatal("run disappeared")
+			}
+			if !utf8.ValidString(stored.HumanContext) || stored.HumanContext == "" || len(stored.HumanContext) > maxHumanContextBytes {
+				t.Fatalf("stored context %d bytes, valid=%v", len(stored.HumanContext), utf8.ValidString(stored.HumanContext))
+			}
+			bound := 2*maxHumanContextBytes + len("打回到 work：")
+			rejected := false
+			for _, event := range stored.Events {
+				if event.Type != "gate.rejected" {
+					continue
+				}
+				rejected = true
+				if len(event.Message) > bound || !utf8.ValidString(event.Message) {
+					t.Fatalf("gate.rejected message is %d bytes (valid=%v), bound %d", len(event.Message), utf8.ValidString(event.Message), bound)
+				}
+				if !strings.Contains(event.Message, "人工补充上下文：") {
+					t.Fatalf("gate.rejected message lost the note: %q", event.Message[:min(120, len(event.Message))])
+				}
+			}
+			if !rejected {
+				t.Fatal("gate.rejected event missing")
+			}
+			if nr := stored.Nodes["work"]; nr == nil || nr.ReworkCount != 1 || nr.Feedback == "" || len(nr.Feedback) > bound {
+				t.Fatalf("rework feedback not the bounded note: %+v", nr)
+			}
+		})
+	}
+}
