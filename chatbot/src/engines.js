@@ -4,7 +4,7 @@ export const defaultEngine = "codebuddy";
 
 // Main Bot can run on any configured agent CLI.
 export const EXECUTORS = [
-  { id: "codebuddy", icon: "sparkles", label: "CodeBuddy", detail: "使用 CodeBuddy 模型与个人 API Key。" },
+  { id: "codebuddy", icon: "sparkles", label: "CodeBuddy", detail: "可使用平台启用的共享模型，或配置自己的 CodeBuddy API Key。" },
   { id: "codex", icon: "terminal", label: "Codex", detail: "使用 Codex CLI 与个人 Codex API Key。" },
   { id: "claude-code", icon: "brain", label: "Claude Code", detail: "使用 Claude Code CLI 与个人 Claude Code API Key。" },
   { id: "opencode", icon: "terminal", label: "OpenCode", detail: "使用 OpenCode 与个人 API Key。" },

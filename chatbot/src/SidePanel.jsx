@@ -5,6 +5,8 @@ import HarnessSelect from "./HarnessSelect";
 import { api, write, collectArtifacts } from "./api";
 import { ArtifactPreview, download } from "./RichContent";
 import { IconButton } from "./ui";
+import { loopRunStatusLabel } from "./runs.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import {
   actionName,
   definitionTarget,
@@ -248,7 +250,8 @@ export function DraftCard({
       >
         <Icon size={17} />
         <span>
-          <strong>{artifact.name}</strong>
+          {/* A name the draft supplied stays as written; a generated action heading is product copy. */}
+          <strong data-i18n-skip={artifact.name === actionName(draft.tool) ? undefined : ""}>{artifact.name}</strong>
           <small>
             {artifact.name !== actionName(draft.tool)
               ? `${actionName(draft.tool)} · `
@@ -326,7 +329,7 @@ export function DraftCard({
                     else setSelectedRepositories(next);
                   }}
                 />
-                <span>{repository.name || repository.id}</span>
+                <span data-i18n-skip="">{repository.name || repository.id}</span>
               </label>
             ))}
             {!repositories.length ? (
@@ -415,7 +418,7 @@ export function DraftCard({
           ) : draft.proposal ? (
             draft.tool === "issues_save" ? "建需求并走 LOOP" : "走 LOOP"
           ) : (
-            `确认${summary.title}`
+            uiText(`确认${summary.title}`, displayCopy(summary.title))
           )}
         </button>
       ) : null}
@@ -490,7 +493,7 @@ export default function SidePanel({
     }
     try {
       const [w, r] = await Promise.all([
-        api(`/api/workflows?projectId=${encodeURIComponent(projectId)}`),
+        api(`/api/workflows?projectId=${encodeURIComponent(projectId)}&includeShared=true`),
         api(`/api/runs?projectId=${encodeURIComponent(projectId)}`),
       ]);
       setWorkflows(w || []);
@@ -576,16 +579,6 @@ export default function SidePanel({
       setBusy(false);
     }
   }
-  const status = {
-    succeeded: "已完成",
-    running: "进行中",
-    waiting: "等待审批",
-    pending: "排队中",
-    queued: "排队中",
-    failed: "失败",
-    canceled: "已取消",
-    cancelled: "已取消",
-  };
   async function selectRun(run) {
     try {
       const stored = await api(`/api/runs/${encodeURIComponent(run.id)}`);
@@ -681,7 +674,7 @@ export default function SidePanel({
                       <File size={19} />
                     )}
                     <span>
-                      <strong>{artifact.name}</strong>
+                      <strong data-i18n-skip="">{artifact.name}</strong>
                       <small>
                         {artifact.source}
                         {artifact.size
@@ -734,7 +727,7 @@ export default function SidePanel({
                 value={workflowId}
                 ariaLabel="流程模板"
                 onChange={(e) => setWorkflowId(e.target.value)}
-                options={workflows.map((w) => ({ value: w.id, label: w.name }))}
+                options={workflows.map((w) => ({ value: w.id, label: w.name, asTyped: true }))}
               />
             </label>
             {workflowId ? (
@@ -818,7 +811,7 @@ export default function SidePanel({
                       run.workflowId}
                   </span>
                   <small className={`run-status ${run.status}`}>
-                    {status[run.status] || run.status}
+                    {loopRunStatusLabel(run)}
                   </small>
                 </button>
               ))}
@@ -828,14 +821,14 @@ export default function SidePanel({
             </section>
             {openRun ? (
               <section className="panel-section">
-                <h3>{openRun.workflowSnapshot?.name || openRun.id}</h3>
+                <h3 data-i18n-skip="">{openRun.workflowSnapshot?.name || openRun.id}</h3>
                 <p className="muted">{openRun.input}</p>
                 {Object.entries(openRun.nodes || {}).map(([id, node]) => (
                   <details key={id}>
                     <summary>
                       {openRun.workflowSnapshot?.nodes?.find((n) => n.id === id)
                         ?.name || id}
-                      <small>{status[node.status] || node.status}</small>
+                      <small>{loopRunStatusLabel(node, { step: true })}</small>
                     </summary>
                     <pre>{node.output || "暂无输出"}</pre>
                   </details>

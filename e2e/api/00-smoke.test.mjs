@@ -88,8 +88,16 @@ for (const [path, check] of readOnly) {
 
 test('GET /api/knowledge/sources answers 503 with a reason when the knowledge base is not connected', async () => {
   const res = await api('GET', '/api/knowledge/sources', undefined, { expect: [200, 503], raw: true });
-  if (res.status === 503) assert.match(res.data.error, /知识库/);
-  else assert.ok(res.data);
+  if (res.status === 200) {
+    assert.ok(res.data);
+    return;
+  }
+  assert.match(res.data.error, /知识库/);
+  const english = await api('GET', '/api/knowledge/sources', undefined, {
+    expect: 503, raw: true, headers: { 'Accept-Language': 'en-US' },
+  });
+  assert.equal(english.headers.get('content-language'), 'en');
+  assert.match(english.data.error, /knowledge base is disconnected.*Connection Settings/);
 });
 
 test('GET /api/deployment-metrics is not served', async () => {

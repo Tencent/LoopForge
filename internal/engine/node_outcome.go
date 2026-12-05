@@ -18,6 +18,7 @@ func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string
 	e.updateRun(runID, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		nr.Status = "waiting_approval"
+		nr.RecoveryState = domain.RunRecoveryNone
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "gate.waiting", msg)
 	})
@@ -61,6 +62,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		}
 		previousStatus := nr.Status
 		nr.Error = err.Error()
+		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
@@ -77,6 +79,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			// the node on a human gate instead: approve accepts the current
 			// upstream output and continues; anything else stays a human call.
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Activity = "返工预算耗尽，等待人工决策"
 			nr.Error = fmt.Sprintf("上游节点 %s 返工次数已用尽（MaxReworks=%d），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：%s", node.RejectTo, max(1, node.MaxReworks), err.Error())
 			e.event(r, node.ID, "gate.waiting", "返工预算耗尽，等待人工决策："+err.Error())
@@ -170,7 +173,7 @@ func isMaxTurnsErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, runtime.ErrMaxTurns) {
+	if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) == domain.RunRecoveryRetryDecision {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
@@ -238,6 +241,7 @@ func (e *Engine) nodeCancelled(runID string, node domain.WorkflowNode) {
 		nr := r.Nodes[node.ID]
 		if r.PauseRequested {
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Error = ""
 			nr.Activity = "已由用户暂停，等待补充信息"
 			if isScriptNode(node) {
@@ -315,7 +319,32 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	e.updateRun(runID, func(r *domain.Run) {
+	_, _ = e.updateRunAfterCheck(runID, false, func(r domain.Run) (bool, bool, error) {
+		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(r)) {
+			return false, false, nil
+		}
+		if !r.PauseRequested || r.CancelRequested || !isLiveStatus(r.Status) {
+			return true, false, nil
+		}
+		if !parkedAtOrdinaryGate(r) {
+			if !r.HasActiveNode() {
+				// A decision between the header and node reads can make a
+				// gate disappear from this snapshot. Skip that obsolete pause.
+				revision, ok := e.repo.RunRevision(runID)
+				if !ok || revision != r.Revision {
+					return true, false, nil
+				}
+			}
+			return false, false, nil
+		}
+		// The ordinary gate already stops the run. Settle only this snapshot
+		// so an approval or cancellation from another instance wins the race.
+		settled, err := e.repo.SettleRunPauseAtGate(r)
+		if err != nil {
+			log.Printf("settle superseded pause for run %s: %v", runID, err)
+		}
+		return true, settled, err
+	}, func(r *domain.Run) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)) {
 			return
 		}
@@ -325,6 +354,7 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 				continue
 			}
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Error = ""
 			nr.Activity = "已由用户暂停，等待补充信息"
 			for _, node := range r.WorkflowSnapshot.Nodes {

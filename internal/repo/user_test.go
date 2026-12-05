@@ -245,3 +245,47 @@ func TestMySQLUserOwnershipRelations(t *testing.T) {
 		t.Fatalf("relation rows: members=%d assigned=%d", memberRows, assignedRows)
 	}
 }
+
+// 停用 only flips the status columns. Doing it again keeps the first time and
+// the administrator who did it; 启用 clears them and the password stays.
+func TestSetUserDisabledKeepsDataAndTheFirstTimestamp(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if _, err := st.SetUserDisabled(99, true, "admin"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("missing account: %v", err)
+	}
+	created, err := st.CreateLocalAccount("ada", "ada-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := st.SetUserDisabled(created.ID, true, "root")
+	if err != nil || !disabled.Disabled() || disabled.DisabledBy != "root" || disabled.DisabledAt == nil {
+		t.Fatalf("disable: %+v %v", disabled, err)
+	}
+	again, err := st.SetUserDisabled(created.ID, true, "someone-else")
+	if err != nil || again.DisabledBy != "root" || again.DisabledAt == nil || !again.DisabledAt.Equal(*disabled.DisabledAt) {
+		t.Fatalf("re-disable moved the stamp: %+v %v", again, err)
+	}
+	if !st.CheckLocalPassword(created.ID, "ada-password") {
+		t.Fatal("停用 removed the password")
+	}
+	enabled, err := st.SetUserDisabled(created.ID, false, "root")
+	if err != nil || enabled.Disabled() || enabled.DisabledBy != "" {
+		t.Fatalf("enable: %+v %v", enabled, err)
+	}
+	if !st.CheckLocalPassword(created.ID, "ada-password") {
+		t.Fatal("启用 removed the password")
+	}
+	accounts, err := st.ListPlatformAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range accounts {
+		if account.LoginName == "ada" && (account.Disabled || account.DisabledAt != nil || account.DisabledBy != "") {
+			t.Fatalf("listed account still disabled: %+v", account)
+		}
+	}
+}

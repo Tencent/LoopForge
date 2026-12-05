@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // Each update replaces the previous text of the same block. A subscriber can
@@ -22,6 +23,7 @@ const clarifyThoughtInterval = 200 * time.Millisecond
 type clarifyThoughtStream struct {
 	user domain.User
 	emit func(string, any)
+	lang locale.Language
 
 	// mu guards the fields below: the trailing flush runs on a timer.
 	mu        sync.Mutex
@@ -42,7 +44,7 @@ func (s *clarifyThoughtStream) handle(event assistantStreamEvent) {
 	case "tool":
 		s.finishBlock()
 		if event.Tool != "" {
-			s.emit("thought", map[string]string{"kind": "tool", "tool": event.Tool, "text": "正在调用 " + event.Tool})
+			s.emit("thought", map[string]string{"kind": "tool", "tool": event.Tool, "text": s.lang.Text("正在调用 ", "Calling ") + event.Tool})
 		}
 	case "thinking":
 		if event.Text == "" {
@@ -92,9 +94,15 @@ func (s *clarifyThoughtStream) publish() {
 	if s.text.Len() == s.sentBytes {
 		return
 	}
-	s.emit("thought", clarifyThinkingBlock{Kind: "thinking", BlockID: s.blockID, Text: redactAssistantSecrets(s.text.String(), s.user)})
+	text := redactAssistantSecrets(s.text.String(), s.user)
 	s.sentBytes = s.text.Len()
 	s.lastSent = time.Now()
+	// English mode drops whole thinking blocks that carry Han text, the same
+	// way the unbuffered stream handler filters streamed thinking events.
+	if s.lang == locale.English && locale.ContainsHan(text) {
+		return
+	}
+	s.emit("thought", clarifyThinkingBlock{Kind: "thinking", BlockID: s.blockID, Text: text})
 }
 
 func (s *clarifyThoughtStream) finishBlock() {
