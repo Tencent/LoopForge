@@ -185,6 +185,7 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 		} `json:"message"`
 		Event struct {
 			Type         string `json:"type"`
+			BlockID      string `json:"block_id"`
 			ContentBlock struct {
 				Type  string          `json:"type"`
 				ID    string          `json:"id"`
@@ -220,7 +221,7 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 				}
 			case "text":
 				text := strings.TrimSpace(block.Text)
-				if text == "" || strings.HasPrefix(text, "{") || assistantCLINoticeText(text) {
+				if text == "" || (!subAgent && strings.HasPrefix(text, "{")) || assistantCLINoticeText(text) {
 					continue
 				}
 				if subAgent {
@@ -267,8 +268,10 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 				return []assistantStreamEvent{{Kind: "draftDelta", Detail: evt.Event.Delta.PartialJSON}}
 			}
 		case "text_delta":
-			// 最终回答按 token 增量流式输出（kind=answer）。
-			if evt.Event.Delta.Text != "" && !subAgent {
+			if evt.Event.Delta.Text != "" {
+				if subAgent {
+					return []assistantStreamEvent{{Kind: "agentText", ID: evt.Event.BlockID, Text: evt.Event.Delta.Text}}
+				}
 				return []assistantStreamEvent{{Kind: "answer", Text: evt.Event.Delta.Text}}
 			}
 		}

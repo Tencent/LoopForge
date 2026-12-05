@@ -63,9 +63,22 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 		return
 	}
 	if event.Kind == "agentText" {
-		for _, existing := range l.events {
-			if existing.Kind == "agentText" && existing.Parent == event.Parent && existing.Text == event.Text {
+		if len(l.events) > 0 && !event.Full {
+			last := &l.events[len(l.events)-1]
+			if last.Kind == event.Kind && last.Parent == event.Parent && last.ID == event.ID && !last.Full {
+				if !l.complete && (len(last.Text)+len(event.Text) > 32000 || l.bytes+len(event.Text) > assistantActivityByteLimit) {
+					l.truncated = true
+					return
+				}
+				l.appendActivityTextLocked(last, event.Text)
 				return
+			}
+		}
+		if event.Full {
+			for _, existing := range l.events {
+				if existing.Kind == "agentText" && existing.Parent == event.Parent && existing.Text == event.Text {
+					return
+				}
 			}
 		}
 	}
@@ -91,7 +104,9 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 			}
 		}
 	}
-	event.Full = false
+	if event.Kind != "agentText" {
+		event.Full = false
+	}
 	size := assistantActivityDetailBytes(event)
 	if !l.complete && l.bytes+size > assistantActivityByteLimit {
 		l.truncated = true

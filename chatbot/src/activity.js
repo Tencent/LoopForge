@@ -132,7 +132,7 @@ export function mergeActivity(previous = [], events = []) {
     if (event.kind === "toolDone") {
       const step = steps.find((step) => step.id === event.id);
       if (step) {
-        step.finishedAt = at || "done";
+        step.finishedAt ||= at || "done";
         step.failed = !!event.failed;
         if (event.outcome) step.outcome = event.outcome;
         if (event.agentId) step.agentId = event.agentId;
@@ -271,7 +271,9 @@ function visibleBlocks(steps, live) {
 // processBlocks lists a subagent's whole process, its report included: unlike
 // Main Bot's trace, no paragraph is lifted out as the answer.
 export function processBlocks(steps = [], { live = false } = {}) {
-  return visibleBlocks(steps, live);
+  const blocks = visibleBlocks(steps, live);
+  if (live && blocks.at(-1)?.type === "activity") blocks.at(-1).active = true;
+  return blocks;
 }
 export const isDispatch = (step) =>
   step?.kind === "tool" && /^(task|agent)$/i.test(step.tool || "");

@@ -266,7 +266,8 @@ const v1=async()=>{
   // Read the same native bus from inside the workspace instance.
   const observeWorkspace=process.env.AGENTFLOW_OPENCODE_WORKSPACE_EVENTS==="1";
   let sessionID="";
-  const textParts=new Set();
+  const sessions=new Set();
+  const deltaTypes=new Map();
   function emit(type, payload={}) {
     process.stdout.write(JSON.stringify({type,sessionID,loopforge_native:true,...payload})+"\n");
   }
@@ -276,33 +277,46 @@ const v1=async()=>{
       if(!sessionID) reportTaskStart(input.tool,input.callID,input.sessionID,output.args);
     },
     event:async({event})=>{
-      if(!observeWorkspace) return;
       const {type,properties={}}=event;
       if(!sessionID && type==="message.updated" && properties.info?.role==="user") {
         sessionID=properties.info.sessionID||properties.sessionID||"";
-        if(sessionID) emit("loopforge_opencode_observer");
+        if(sessionID) {
+          sessions.add(sessionID);
+          if(observeWorkspace) emit("loopforge_opencode_observer");
+        }
       }
       if(!sessionID) return;
+      if(type==="session.created" && sessions.has(properties.info?.parentID)) {
+        sessions.add(properties.info.id);
+      }
       if(type==="message.part.updated") {
         const part=properties.part;
-        if(part?.sessionID!==sessionID) return;
+        if(!sessions.has(part?.sessionID)) return;
+        if(!observeWorkspace && part.sessionID===sessionID && part.tool!=="task") return;
+        const origin={part,sessionID:part.sessionID};
         switch(part.type) {
           case "tool":
-            if(part.state.status!=="pending") emit("tool_use",{part});
+            if(part.tool==="task" && part.state.metadata?.sessionId) sessions.add(part.state.metadata.sessionId);
+            if(part.state.status!=="pending") emit("tool_use",origin);
             break;
           case "text":
-            textParts.add(part.id);
-            if(part.time?.end) emit("text",{part});
-            break;
           case "reasoning":
-            if(part.time?.end) emit("reasoning",{part});
+            if(part.time?.end) {
+              deltaTypes.delete(part.id);
+              emit(part.type,origin);
+            } else {
+              deltaTypes.set(part.id,part.type);
+            }
             break;
-          case "step-finish": emit("step_finish",{part}); break;
+          case "step-finish":
+            if(part.sessionID===sessionID) emit("step_finish",origin);
+            break;
         }
-      } else if(properties.sessionID===sessionID) {
-        if(type==="message.part.delta" && properties.field==="text" && textParts.has(properties.partID)) {
-          emit("text_delta",{part:{id:properties.partID,text:properties.delta}});
-        } else if(type==="session.error" && properties.error) {
+      } else if(type==="message.part.delta" && properties.field==="text" && sessions.has(properties.sessionID)) {
+        const kind=deltaTypes.get(properties.partID);
+        if(kind) emit(kind+"_delta",{sessionID:properties.sessionID,part:{id:properties.partID,text:properties.delta}});
+      } else if(observeWorkspace && properties.sessionID===sessionID) {
+        if(type==="session.error" && properties.error) {
           emit("error",{error:properties.error});
         } else if(type==="session.status" && properties.status?.type==="idle") {
           emit("result");
@@ -325,7 +339,7 @@ export default process.env.` + openCodeApprovalVersionEnv + `==="2"?v2:v1;
 const conversationDSHSubagentEvents = `
   ctx.on("subagent/end",info=>{
     const summary=(info.lastAssistantMessage??[]).filter(block=>block.type==="text").map(block=>block.text).join("\n");
-    process.stdout.write(JSON.stringify({type:"loopforge_subagent_end",taskId:info.id,reason:info.stopReason,summary:summary.slice(0,8000)})+"\n");
+    process.stdout.write(JSON.stringify({type:"loopforge_subagent_end",taskId:info.id,reason:info.stopReason,summary})+"\n");
   });
 `
 const conversationDSHObserver = "export function apply(ctx) {\n" + conversationDSHSubagentEvents + "}\n"

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 )
 
 func antigravitySubagents(s *ClaudeStream, step map[string]any, index int64) []string {
@@ -32,8 +31,6 @@ func antigravitySubagents(s *ClaudeStream, step map[string]any, index int64) []s
 	}
 	return out
 }
-
-var antigravityConversationID = regexp.MustCompile(`^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 const antigravitySubagentTranscriptTail = 256 << 10
 
@@ -66,12 +63,12 @@ func (o *antigravitySubagentObserver) observe(line string) []string {
 		switch frame.Step.Kind {
 		case "subagent":
 			parent := frame.Step.ConversationID
-			if !antigravityConversationID.MatchString(parent) {
+			if !nativeConversationUUID.MatchString(parent) {
 				return nil
 			}
 			for _, child := range frame.Step.Info.Subagents {
 				id := child.ConversationID
-				if id != parent && antigravityConversationID.MatchString(id) {
+				if id != parent && nativeConversationUUID.MatchString(id) {
 					if o.children == nil {
 						o.children = make(map[string]string)
 					}

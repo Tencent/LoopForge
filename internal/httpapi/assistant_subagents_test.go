@@ -489,6 +489,10 @@ func TestBackgroundSubagentsFinishOnNativeTaskOutcome(t *testing.T) {
 	if duplicate := consume(`{"type":"system","subtype":"task_notification","task_id":"agent-aa","tool_use_id":"cb","status":"completed"}`); len(duplicate) != 0 {
 		t.Fatalf("duplicate terminal notification: %+v", duplicate)
 	}
+	report := consume(`{"type":"system","subtype":"task_notification","task_id":"agent-aa","tool_use_id":"cb","status":"completed","summary":"Verified the file."}`)
+	if len(report) != 1 || report[0].ID != "cb" || report[0].Outcome != "completed" || report[0].Output != "Verified the file." {
+		t.Fatalf("report after terminal status was lost: %+v", report)
+	}
 	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TaskStop","id":"stop-cc","input":{"task_id":"ae2a"}}]}}`)
 	stopReceipt := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"stop-cc","content":"Stop requested."}]}}`)
 	if len(stopReceipt) != 1 || stopReceipt[0].ID != "stop-cc" || !session.dispatchRunning() {

@@ -874,11 +874,25 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		if command.Provider == AgentCLIAntigravity {
 			agySubagents = &antigravitySubagentObserver{home: filepath.Join(root, "home")}
 		}
+		var cursorSubagents *cursorSubagentObserver
+		if command.Provider == AgentCLICursor {
+			cursorSubagents = &cursorSubagentObserver{
+				home: filepath.Join(root, "home"),
+				publish: func(line string) {
+					proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+				},
+			}
+			defer cursorSubagents.watch(procCtx)()
+		}
 		sink := func(ev domain.TelemetryEvent) {
 			if ev.Name != "process.stdout" && ev.Name != "process.stderr" {
 				return
 			}
-			proc.appendEvent(ev)
+			if ev.Name == "process.stdout" && cursorSubagents != nil {
+				cursorSubagents.forward(ev.Message, func() { proc.appendEvent(ev) })
+			} else {
+				proc.appendEvent(ev)
+			}
 			if ev.Name == "process.stdout" {
 				if agySubagents != nil {
 					for _, outcome := range agySubagents.observe(ev.Message) {

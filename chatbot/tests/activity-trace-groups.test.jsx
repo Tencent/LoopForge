@@ -1,7 +1,7 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import ActivityTrace, { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { SubagentSession } from "../src/SubagentSession.jsx";
 import { collectSubagents, mergeActivity } from "../src/activity.js";
@@ -19,8 +19,18 @@ const tool = (id, detail, extra = {}) => ({
 });
 
 describe("Codex-style activity trace", () => {
-  test("loads deferred steps only when opened and lets a failed read retry", async () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("loads deferred steps on open and as the reader approaches the end of a page", async () => {
     const user = userEvent.setup();
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    let nextPage;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback) { nextPage = callback; }
+      observe = observe;
+      disconnect = disconnect;
+    });
     const child = { kind: "tool", tool: "Agent", id: "agent" };
     const completed = { kind: "toolDone", id: "agent", outcome: "completed" };
     const loadActivity = vi.fn()
@@ -36,12 +46,14 @@ describe("Codex-style activity trace", () => {
     await user.click(screen.getByRole("button", { name: "重试" }));
     expect(loadActivity).toHaveBeenCalledTimes(2);
     expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved", 0, undefined);
-    const more = await screen.findByRole("button", { name: "加载更多执行过程" });
-    expect(screen.getByText("first command")).toBeInTheDocument();
+    expect(await screen.findByText("first command")).toBeInTheDocument();
+    expect(observe).toHaveBeenCalledTimes(1);
+    act(() => nextPage([{ isIntersecting: false }]));
+    expect(loadActivity).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("second command")).toBeNull();
     expect(screen.getByText("已完成", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("已中断", { exact: true })).toBeNull();
-    await user.click(more);
+    act(() => nextPage([{ isIntersecting: true }]));
     expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved", 1, undefined);
     expect(await screen.findByText("second command")).toBeInTheDocument();
     expect(screen.getByText("first command")).toBeInTheDocument();
@@ -49,7 +61,7 @@ describe("Codex-style activity trace", () => {
   });
 
   test("a subagent loads only its dispatch pages and shows the archived report", async () => {
-    const user = userEvent.setup();
+    vi.stubGlobal("IntersectionObserver", undefined);
     const child = { kind: "tool", tool: "Agent", id: "agent", detail: "Assignment" };
     const completed = { kind: "toolDone", id: "agent", outcome: "completed" };
     const [agent] = collectSubagents([{role: "assistant", activityRef: "r", activity: [child, completed]}]);
@@ -58,10 +70,8 @@ describe("Codex-style activity trace", () => {
       .mockResolvedValueOnce({ events: [{ ...completed, output: "Full archived report" }] });
     render(<SubagentSession agent={agent} sessionId="s" loadActivity={loadActivity} />);
     expect(await screen.findByText("Assignment")).toBeInTheDocument();
-    expect(loadActivity).toHaveBeenLastCalledWith("s", 0, "r", 0, "agent");
-    await user.click(screen.getByRole("button", { name: "加载更多执行过程" }));
-    expect(loadActivity).toHaveBeenLastCalledWith("s", 0, "r", 5, "agent");
     expect(await screen.findByText("Full archived report")).toBeInTheDocument();
+    expect(loadActivity.mock.calls).toEqual([["s", 0, "r", 0, "agent"], ["s", 0, "r", 5, "agent"]]);
   });
 
   test("Docker build progress updates one visible row and settles on completion", () => {

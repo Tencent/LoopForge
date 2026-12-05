@@ -17,7 +17,24 @@ type assistantBackgroundTasks struct {
 type assistantBackgroundTask struct {
 	parent     string
 	background bool
-	done       bool
+	terminal   assistantStreamEvent
+}
+
+// Some CLIs send the terminal status before the report. Preserve the first
+// outcome and allow a later frame for the same task to supply the report.
+func (t *assistantBackgroundTask) finish(event assistantStreamEvent) (assistantStreamEvent, bool) {
+	if previous := t.terminal; previous.Kind != "" {
+		if previous.Failed != event.Failed || previous.Output != "" || event.Output == "" {
+			return assistantStreamEvent{}, false
+		}
+		previous.Output = event.Output
+		if previous.AgentID == "" {
+			previous.AgentID = event.AgentID
+		}
+		event = previous
+	}
+	t.terminal = event
+	return event, true
 }
 
 type assistantTaskEvent struct {
@@ -62,9 +79,6 @@ func (s *assistantBackgroundTasks) result(event assistantStreamEvent, text strin
 		return event, true
 	}
 	task := s.dispatches[event.ID]
-	if task.done {
-		return event, false
-	}
 	var native assistantDispatchResult
 	_ = json.Unmarshal(metadata, &native)
 	if !event.Failed {
@@ -88,11 +102,12 @@ func (s *assistantBackgroundTasks) result(event assistantStreamEvent, text strin
 		}
 		if native.AgentID != "" {
 			event.AgentID = native.AgentID
-			event.Output = assistantAgentReport(text)
 		}
 	}
-	task.done = true
-	return event, true
+	if event.Output == "" {
+		event.Output = assistantAgentReport(text)
+	}
+	return task.finish(event)
 }
 
 func backgroundReceiptTaskID(text string) string {
@@ -129,12 +144,9 @@ func (s *assistantBackgroundTasks) notification(event assistantTaskEvent) (assis
 		callID = s.taskCalls[taskID]
 	}
 	task := s.dispatches[callID]
-	if task != nil && task.done {
-		return assistantStreamEvent{}, false
-	}
 	switch event.Subtype {
 	case "task_started":
-		if task != nil {
+		if task != nil && task.terminal.Kind == "" {
 			if event.IsBackgrounded != nil && *event.IsBackgrounded {
 				task.background = true
 			}
@@ -147,20 +159,24 @@ func (s *assistantBackgroundTasks) notification(event assistantTaskEvent) (assis
 			if task == nil {
 				// CodeBuddy may finish a fast worker before returning its
 				// launch receipt, the first frame that relates task and call IDs.
-				s.unbound[taskID] = event
+				if prior, ok := s.unbound[taskID]; !ok {
+					s.unbound[taskID] = event
+				} else if prior.Summary == "" && firstNonEmpty(prior.Status, prior.Patch.Status) == status {
+					prior.Summary = event.Summary
+					s.unbound[taskID] = prior
+				}
 				break
 			}
-			task.done = true
 			switch status {
 			case "killed":
 				status = "stopped"
 			case "canceled":
 				status = "cancelled"
 			}
-			return assistantStreamEvent{
+			return task.finish(assistantStreamEvent{
 				Kind: "toolDone", ID: callID, Parent: task.parent, AgentID: taskID,
 				Failed: status != "completed", Outcome: status, Output: event.Summary,
-			}, true
+			})
 		}
 	}
 	return assistantStreamEvent{}, false

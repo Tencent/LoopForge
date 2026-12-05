@@ -3,7 +3,7 @@ import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import ActivityTrace, { DeferredActivity } from "./ActivityTrace";
 import { RichContent } from "./RichContent";
-import { mergeActivity, resumeMissed, subagentDispatchStatus } from "./activity";
+import { mergeActivity, processBlocks, resumeMissed, subagentDispatchStatus } from "./activity";
 
 export function subagentStatus(agent, live) {
   return subagentDispatchStatus(agent.dispatches.at(-1), live);
@@ -15,8 +15,8 @@ export function subagentName(agent) {
 
 // The subagent's last paragraph is its report, which also comes back as the
 // Agent result; it is shown once, as the reply.
-function processSteps(step) {
-  const report = (step.output || "").replace(/\s+/g, "");
+function processSteps(step, output) {
+  const report = (output || "").replace(/\s+/g, "");
   return (step.children || []).filter(
     (child) =>
       !(
@@ -30,7 +30,9 @@ function processSteps(step) {
 function SubagentDispatch({ step, model, live }) {
   const status = subagentDispatchStatus(step, live);
   const running = status.tone === "running";
-  const steps = processSteps(step);
+  const last = step.children?.at(-1);
+  const report = step.output || (status.tone === "done" && last?.kind === "text" ? last.text : "");
+  const steps = processSteps(step, report);
   return (
     <>
       {step.input || step.detail ? (
@@ -52,11 +54,12 @@ function SubagentDispatch({ step, model, live }) {
           finishedAt={step.finishedAt !== "done" ? step.finishedAt : null}
           live={running}
           interrupted={status.tone === "interrupted" && !step.finishedAt}
+          narration={processBlocks(steps, { live: running })}
         />
       ) : null}
-      {step.output ? (
+      {report ? (
         <article className="node-message node-message-assistant node-result" aria-label="子 Agent 汇报">
-          <RichContent message={step.output} />
+          <RichContent message={report} />
         </article>
       ) : status.tone === "failed" ? <p className="error">这次派发失败了。</p> : null}
     </>

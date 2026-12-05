@@ -136,8 +136,20 @@ func TestOpenCodeWorkspaceNativeEventsSettleTaskBeforeTurnEnds(t *testing.T) {
 	if duplicate := consume(`{"type":"tool_use","sessionID":"parent","part":{"callID":"task-1","tool":"task","state":{"status":"completed"}}}`); len(duplicate) != 0 {
 		t.Fatalf("stock stdout duplicated the observer stream: %+v", duplicate)
 	}
-	end := consume(`{"type":"tool_use","sessionID":"parent","loopforge_native":true,"part":{"callID":"task-1","tool":"task","state":{"status":"completed","output":"Verified."}}}`)
-	if len(end) != 1 || end[0].Kind != "toolDone" || end[0].ID != start[0].ID || end[0].Failed {
+	if child := consume(`{"type":"tool_use","sessionID":"child","loopforge_native":true,"part":{"callID":"read-1","tool":"read","state":{"status":"running"}}}`); len(child) != 0 {
+		t.Fatalf("child emitted before its dispatch was identified: %+v", child)
+	}
+	bound := consume(`{"type":"tool_use","sessionID":"parent","loopforge_native":true,"part":{"callID":"task-1","tool":"task","state":{"status":"running","metadata":{"sessionId":"child"}}}}`)
+	if len(bound) != 1 || bound[0].ID != "read-1" || bound[0].Parent != "task-1" {
+		t.Fatalf("child steps were not replayed under their dispatch: %+v", bound)
+	}
+	childReply := consume(`{"type":"text_delta","sessionID":"child","loopforge_native":true,"part":{"id":"text-1","text":"Veri"}}`)
+	if len(childReply) != 1 || childReply[0].Kind != "agentText" || childReply[0].Parent != "task-1" || childReply[0].Text != "Veri" {
+		t.Fatalf("child reply did not stream under its dispatch: %+v", childReply)
+	}
+	consume(`{"type":"text","sessionID":"child","loopforge_native":true,"part":{"id":"text-1","text":"Verified."}}`)
+	end := consume(`{"type":"tool_use","sessionID":"parent","loopforge_native":true,"part":{"callID":"task-1","tool":"task","state":{"status":"completed","metadata":{"sessionId":"child"},"output":"Wrapper with a report"}}}`)
+	if len(end) != 1 || end[0].Kind != "toolDone" || end[0].ID != start[0].ID || end[0].Failed || end[0].Output != "Verified." {
 		t.Fatalf("end = %+v", end)
 	}
 	if delta := consume(`{"type":"text_delta","sessionID":"parent","loopforge_native":true,"part":{"id":"text-1","text":"Verified."}}`); len(delta) == 0 {

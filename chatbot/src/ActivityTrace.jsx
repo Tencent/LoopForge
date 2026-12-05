@@ -367,6 +367,7 @@ function ActivityPages({ sessionId, index, activityRef, dispatch, loadActivity, 
   const [page, setPage] = useState({ events: [], next: null, loaded: false, loading: true, error: "" });
   const [cursor, setCursor] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const nextPage = useRef(null);
   useEffect(() => {
     let current = true;
     setPage(previous => ({ ...previous, loading: true, error: "" }));
@@ -379,6 +380,21 @@ function ActivityPages({ sessionId, index, activityRef, dispatch, loadActivity, 
     });
     return () => { current = false; };
   }, [sessionId, index, activityRef, dispatch, loadActivity, cursor, attempt]);
+  useEffect(() => {
+    if (page.loading || page.error || page.next == null || !nextPage.current) return;
+    if (typeof IntersectionObserver !== "function") {
+      setCursor(page.next);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setCursor(page.next);
+      }
+    }, { rootMargin: "0px 0px 240px" });
+    observer.observe(nextPage.current);
+    return () => observer.disconnect();
+  }, [page.loading, page.error, page.next]);
   return (
     <>
       {page.loaded ? children(page.events, page.next != null) : null}
@@ -389,9 +405,7 @@ function ActivityPages({ sessionId, index, activityRef, dispatch, loadActivity, 
       ) : page.loading ? (
         <p role="status" className="execution-empty">正在读取执行过程…</p>
       ) : page.next != null ? (
-        <p className="execution-empty">
-          <button type="button" onClick={() => setCursor(page.next)}>加载更多执行过程</button>
-        </p>
+        <div ref={nextPage} aria-hidden="true" />
       ) : null}
     </>
   );
