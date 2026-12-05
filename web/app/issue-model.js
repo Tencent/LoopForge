@@ -61,6 +61,38 @@ function latestIssueTask(i){
   }
   return (state.data.tasks||[]).find(x=>x.id===i.latestTaskId)||null;
 }
+// 「重新运行」是按 LOOP 判定的：只有目标 LOOP 自己跑过，才谈得上重跑；
+// 同一条需求跑过的其他 LOOP（失败或成功）不能替它做这个决定。
+// 没有绑定 LOOP 时退回最新任务，保持原有行为。
+// 与服务端 IssueHasTaskForWorkflow 同一口径：旧 Task 可能没有 workflowId，
+// 服务端把它当作「这条需求已经跑过」处理；前端若按精确匹配漏掉它，会发 rerun:false
+// 被服务端 409「该需求的这条 LOOP 已经跑过」拒绝，抽屉又卡死。
+function issueTaskForWorkflow(i, workflowId){
+  const want=String(workflowId||'').trim();
+  if(!want)return latestIssueTask(i);
+  const tasks=(state.data.tasks||[]).filter(t=>{
+    if(t.issueId!==i.id)return false;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
+  if(!tasks.length)return null;
+  tasks.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)||String(b.id).localeCompare(String(a.id)));
+  return tasks[0];
+}
+// 重跑提示按「这条 LOOP 是否真的跑出过一条运行」判定，而不是只看最新一条任务：
+// 目标 LOOP 最新一条任务可能在引擎启动失败时落成 runId=""（internal/httpapi/dispatch.go
+// 的失败路径），而它之前有带 runId 的旧任务；若只看最新一条，会误报「尚未运行过」，
+// 还会丢掉「要从失败节点继续，请使用「重试」」的指引。口径与 issueTaskForWorkflow
+// 相同：空 workflowId 的旧任务按这条需求自己处理。
+function issueLaneRan(i, workflowId){
+  const want=String(workflowId||'').trim();
+  return (state.data.tasks||[]).some(t=>{
+    if(t.issueId!==i.id||!t.runId)return false;
+    if(!want)return true;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
+}
 function latestIssueRun(i, task){
   const runs=state.data.runs||[];
   if(task){
@@ -510,7 +542,7 @@ function issueActionButtons(i){
   if(health==='active'||health==='attention')return `<button type="button" class="issue-act" data-view-run="${escapeHTML(run?.id||'')}">查看</button>${more}`;
   if(health==='closed')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
-  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" title="${i.workflowId?'整条 LOOP 从头执行':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
+  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" data-trigger-workflow="${escapeHTML(i.workflowId||'')}" title="${i.workflowId?'整条 LOOP 从头执行':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
 }
 function setIssueRunFilter(value,toggle=true){
   const next=toggle&&state.issueRunFilter===value?'':(value||'');
