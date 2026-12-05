@@ -14,10 +14,9 @@ var openCodeRunArgs = []string{"run", "--format", "json", "--thinking"}
 
 const openCodeApprovalVersionEnv = "AGENTFLOW_OPENCODE_APPROVAL_VERSION"
 
-// Keep building the V1 variant flag so older runners can launch the command.
-// The executing machine adapts it after selecting the actual OpenCode binary.
-// The version is resolved for every 2.x-capable run, including the ones that
-// carry no reasoning effort, because the configuration documents depend on it.
+// The command keeps the V1 variant flag so older runners can still launch it.
+// The executing machine rewrites argv and the generated configuration once it
+// knows which binary will run, and that lookup now happens on every run.
 func prepareOpenCodeCommand(command CommandSpec, version func() string) (CommandSpec, error) {
 	if command.Provider != AgentCLIOpenCode || len(command.Argv) < 2 || command.Argv[1] != "run" {
 		return command, nil
@@ -27,10 +26,8 @@ func prepareOpenCodeCommand(command CommandSpec, version func() string) (Command
 	number, err := strconv.Atoi(major)
 	if err != nil {
 		if approval {
-			// The approval plugin exports one shape per generation, and 2.x
-			// ignores the V1 export without a word. Running a 2.x binary with
-			// no hook would execute tools unapproved, so an unresolved version
-			// stops the turn instead of guessing.
+			// 2.x drops the V1 plugin export without a word, and a run with no
+			// hook executes tools unapproved. An unknown version stops the turn.
 			return command, fmt.Errorf("无法确认 OpenCode 版本，审批钩子形状未知，已拒绝启动")
 		}
 		return command, nil
