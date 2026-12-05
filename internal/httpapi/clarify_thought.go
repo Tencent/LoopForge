@@ -50,6 +50,13 @@ func (s *clarifyThoughtStream) handle(event assistantStreamEvent) {
 		if event.Text == "" {
 			return
 		}
+		// English mode drops Han-carrying thinking fragments exactly like
+		// the unbuffered stream's emitModelThought, so the Han-free text
+		// before and after a Chinese quote keeps streaming instead of the
+		// block freezing at its last Han-free snapshot.
+		if s.lang == locale.English && locale.ContainsHan(event.Text) {
+			return
+		}
 		// Some CLIs send the complete block after a prefix has streamed;
 		// others send independent complete blocks without a start marker.
 		if event.Parent != s.parent || (event.Full && !strings.HasPrefix(strings.TrimSpace(event.Text), strings.TrimSpace(s.text.String()))) {
@@ -97,11 +104,6 @@ func (s *clarifyThoughtStream) publish() {
 	text := redactAssistantSecrets(s.text.String(), s.user)
 	s.sentBytes = s.text.Len()
 	s.lastSent = time.Now()
-	// English mode drops whole thinking blocks that carry Han text, the same
-	// way the unbuffered stream handler filters streamed thinking events.
-	if s.lang == locale.English && locale.ContainsHan(text) {
-		return
-	}
 	s.emit("thought", clarifyThinkingBlock{Kind: "thinking", BlockID: s.blockID, Text: text})
 }
 

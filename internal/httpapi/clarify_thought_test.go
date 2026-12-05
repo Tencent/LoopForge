@@ -7,6 +7,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"agentflow/internal/locale"
 )
 
 func TestClarifyThoughtStreamKeepsBlockBoundaries(t *testing.T) {
@@ -114,6 +116,38 @@ func TestClarifyThoughtReplayRetainsLatestSnapshot(t *testing.T) {
 		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "fresh"})
 		if got := <-ch; got.Seq != updates+2 || got.Payload != (clarifyThinkingBlock{"thinking", 2, "fresh"}) {
 			t.Fatalf("live event after replay = %#v", got)
+		}
+	})
+}
+
+// English mode drops Han-carrying thinking fragments per event, the same way
+// the unbuffered stream drops them: the Han-free text around a mid-block
+// Chinese quote keeps streaming instead of the block freezing at its last
+// Han-free snapshot, and a Han-only block never opens a row.
+func TestClarifyThoughtStreamEnglishModeKeepsStreamingAroundHanFragments(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var emitted []any
+		stream := clarifyThoughtStream{lang: locale.English, emit: func(event string, payload any) {
+			if event != "thought" {
+				t.Fatalf("unexpected event %q", event)
+			}
+			emitted = append(emitted, payload)
+		}}
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Reading the work item "})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "titled 登录页 "})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "and then I will check the API handler and decide on 3 questions."})
+		stream.Finish()
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "需求分析开始"})
+		stream.handle(assistantStreamEvent{Kind: "thinking", Text: "Next English block."})
+		stream.Finish()
+
+		want := []any{
+			clarifyThinkingBlock{"thinking", 1, "Reading the work item "},
+			clarifyThinkingBlock{"thinking", 1, "Reading the work item and then I will check the API handler and decide on 3 questions."},
+			clarifyThinkingBlock{"thinking", 2, "Next English block."},
+		}
+		if !reflect.DeepEqual(emitted, want) {
+			t.Fatalf("thought stream = %#v, want %#v", emitted, want)
 		}
 	})
 }
