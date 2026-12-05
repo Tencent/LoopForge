@@ -21,9 +21,9 @@ type GitHTTPCredentialStore interface {
 	GitHTTPCredentialForHost(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool)
 }
 
-// refreshExternalDelivery refreshes a GitHub Enterprise PR or GitLab MR with
-// the Git HTTP credential of the user who registered it. Without one the row
-// is left as is: ok is false and there is no error.
+// refreshExternalDelivery refreshes a GitHub Enterprise PR, GitLab MR or Gitea
+// PR with the Git HTTP credential of the user who registered it. Without one
+// the row is left as is: ok is false and there is no error.
 func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDeliveryState) (ok bool, err error) {
 	platform, host, path, valid := domain.ExternalMRProject(row.MRProject)
 	if strings.HasPrefix(row.MRProject, "github:") {
@@ -47,7 +47,13 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	}
 	var state, target string
 	var mergedAt time.Time
-	if platform == domain.GitPlatformGitLab {
+	switch platform {
+	case domain.GitPlatformGitea:
+		var err error
+		if state, target, mergedAt, err = s.refreshGiteaDelivery(ctx, store.PlatformGitHTTPSAddresses, cred, row.MRProject, path, row.MRIID); err != nil {
+			return false, err
+		}
+	case domain.GitPlatformGitLab:
 		var mr struct {
 			State        string     `json:"state"`
 			TargetBranch string     `json:"target_branch"`
@@ -63,7 +69,7 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 		if mr.MergedAt != nil && state == "merged" {
 			mergedAt = mr.MergedAt.UTC()
 		}
-	} else {
+	default:
 		var p githubPull
 		if err := s.gitHostGet(ctx, store.PlatformGitHTTPSAddresses, cred, "/repos/"+path+"/pulls/"+strconv.Itoa(row.MRIID), &p); err != nil {
 			return false, err

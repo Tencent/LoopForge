@@ -63,6 +63,12 @@ type Engine struct {
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
 	FindBranchMRsInto func(domain.BranchMRQuery) ([]domain.DeliveryMR, error)
 
+	// ExternalMRProject names the MR project of an HTTPS repository without a
+	// hosting adapter (a "gitea:" key) when the platform can look up its pull
+	// requests with userID's credential for its host, else "". Nil leaves such
+	// repositories to a person, as before.
+	ExternalMRProject func(cloneURL string, userID int64) string
+
 	// knowledgeExecutor resolves user-owned Connectors and builds L0 catalogs.
 	knowledge *knowledge.Executor
 

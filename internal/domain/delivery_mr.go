@@ -49,8 +49,11 @@ func GongfengMRURL(project string, iid int) string {
 		return fmt.Sprintf("https://github.com/%s/pull/%d", strings.TrimPrefix(project, "github:"), iid)
 	}
 	if platform, host, path, ok := ExternalMRProject(project); ok {
-		if platform == GitPlatformGitHub {
+		switch platform {
+		case GitPlatformGitHub:
 			return fmt.Sprintf("https://%s/%s/pull/%d", host, path, iid)
+		case GitPlatformGitea:
+			return fmt.Sprintf("https://%s/%s/pulls/%d", host, path, iid)
 		}
 		return fmt.Sprintf("https://%s/%s/-/merge_requests/%d", host, path, iid)
 	}
