@@ -199,6 +199,7 @@ else
     LOOPFORGE_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
     export LOOPFORGE_COMMIT
   fi
+  export LOOPFORGE_BUILD_DATE="${LOOPFORGE_BUILD_DATE:-$(git log -1 --format=%cs 2>/dev/null || true)}"
   # Download MySQL while the platform image builds instead of afterwards.
   docker_access compose pull --quiet --policy missing mysql >/dev/null 2>&1 &
   mysql_pull=$!

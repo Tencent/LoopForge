@@ -1,0 +1,15 @@
+[
+  {"tag":"v0.4.3","date":"2026-11-26","notes":"项目对话可以复用执行机器和 Git 工作区。LOOP 支持 Docker 与原生沙箱，RSI 工作台支持回放、灰度发布和回滚。","notesEn":"Reuse execution machines and Git workspaces in project conversations. LOOPs support Docker and native sandboxes. The RSI workbench adds replays, canary releases and rollbacks."},
+  {"tag":"v0.4.2","date":"2026-11-23","notes":"改进对话恢复，新增辅助审批，减少等待人工处理的中断。","notesEn":"Improved conversation recovery and added assisted approvals."},
+  {"tag":"v0.4.1","date":"2026-11-23","notes":"支持按主机管理 Git 凭据，改进 MCP 凭据、LOOP 编排和对话工作区。","notesEn":"Manage Git credentials per host, with updates to MCP credentials, LOOP orchestration and conversation workspaces."},
+  {"tag":"v0.4.0","date":"2026-11-17","notes":"可查看定时任务运行记录。内置交付 LOOP 新增发起合并请求节点，对话工作区支持更多 Agent CLI。","notesEn":"Inspect scheduled task history, open merge requests from delivery LOOPs and use additional agent CLIs in conversation workspaces."},
+  {"tag":"v0.3.8","date":"2026-11-12","notes":"加强代理请求头登录校验，支持通过镜像站拉取 GHCR 镜像。","notesEn":"Hardened header-based sign-in and added a mirror option for GHCR images."},
+  {"tag":"v0.3.7","date":"2026-11-12","notes":"发布腾讯云镜像，改进运行中节点的状态展示和审批后的队列刷新。","notesEn":"Added a Tencent Cloud image mirror and improved the running-node and approval queue displays."},
+  {"tag":"v0.3.6","date":"2026-11-11","notes":"空资源目录可使用默认沙箱，新建 LOOP 时可保留并重新选择沙箱。","notesEn":"Provided a default sandbox for empty catalogs and preserved sandbox choices in the new LOOP wizard."},
+  {"tag":"v0.3.5","date":"2026-11-11","notes":"新增 Agent CLI 和个人模型目录，支持并行运行就绪的 LOOP 分支，精简设置导航。","notesEn":"Added agent CLIs and personal model catalogs, parallelized ready LOOP branches and simplified Settings navigation."},
+  {"tag":"v0.3.4","date":"2026-11-09","notes":"发布 ARM64 平台镜像，支持平台共享 CodeBuddy 密钥和管理员账号管理。","notesEn":"Published ARM64 images and added shared CodeBuddy keys and administrator account management."},
+  {"tag":"v0.3.3","date":"2026-11-06","notes":"修复 Codex 和 Claude Code 角色在 Docker 沙箱中执行工具的问题。","notesEn":"Fixed tool execution for Codex and Claude Code roles in Docker sandboxes."},
+  {"tag":"v0.3.2","date":"2026-11-06","notes":"Claude Code 改为首次使用时安装，改进已有安装的网络监听配置。","notesEn":"Install Claude Code on first use and improve network binding for existing installations."},
+  {"tag":"v0.3.1","date":"2026-11-06","notes":"默认从固定版本的 GHCR 镜像启动，新增源码构建与发布镜像切换命令。","notesEn":"Start from a pinned GHCR image by default and switch between source builds and published images."},
+  {"tag":"v0.3.0","date":"2026-11-06","notes":"推出自托管平台，提供工作区、LOOP 执行、账号和 GitHub 集成。","notesEn":"Introduced the self-hosted platform with workspaces, LOOP execution, accounts and GitHub integration."}
+]

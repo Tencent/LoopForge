@@ -168,6 +168,7 @@ html[data-theme="dark"] {
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal) .button.small { height: 28px; min-height: 28px; padding: 0 10px; font-size: 12.5px; }
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal) .button.hui-icon-button { width: 32px; padding: 0; }
 
+#updatesView .button,
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, #settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #customMcpModal, #requirementModal, .pw-root) .button,
 :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-btn {
   border: 1px solid var(--hui-border-strong);
@@ -179,6 +180,7 @@ html[data-theme="dark"] {
   transform: none;
   transition: background-color .18s var(--hui-ease-flow), color .18s var(--hui-ease-flow), border-color .18s var(--hui-ease-flow);
 }
+#updatesView .button:hover:not(:disabled),
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, #settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #customMcpModal, #requirementModal, .pw-root) .button:hover:not(:disabled),
 :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-btn:hover:not(:disabled) {
   border-color: var(--hui-border-strong);
@@ -187,16 +189,19 @@ html[data-theme="dark"] {
   box-shadow: none;
   transform: none;
 }
+#updatesView .button:focus-visible,
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, #settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #customMcpModal, #requirementModal, .pw-root) .button:focus-visible,
 :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-btn:focus-visible,
 .credential-btn:focus-visible {
   outline: 2px solid var(--hui-focus-ring);
   outline-offset: 1px;
 }
+#updatesView .button:disabled,
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, #settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #customMcpModal, #requirementModal, .pw-root) .button:disabled,
 :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-btn:disabled { opacity: .45; cursor: not-allowed; }
 
 /* 实心强调：每页只有一个页面级主操作（弹窗/抽屉内另计） */
+#updatesView :is(.button.primary, .button.dark),
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, #settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #customMcpModal, #requirementModal, .pw-root) :is(.button.primary, .button.dark),
 :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-btn.primary,
 #issuesView #newIssue,
@@ -205,6 +210,7 @@ html[data-theme="dark"] {
   background: var(--hui-accent);
   color: var(--hui-on-accent);
 }
+#updatesView :is(.button.primary, .button.dark):hover:not(:disabled),
 :is(#issuesView, #assetsView, #approvalsView, #mcpView, #botsView, #assistantView, #aiSchedulesView, #projectCredentialsView, #scheduleModal, #sharedSchedulePublishModal, #sharedScheduleVersionModal, #settingsView, #projectsView, #runnersView, #agentsView, #metricsView, #businessDomainsView, #guideView, #platformView, #businessDomainManagementView, #agentModal, #customMcpModal, #requirementModal, .pw-root) :is(.button.primary, .button.dark):hover:not(:disabled),
 :is(#evolutionView, #knowledgeView, #kbDrawer, #kbConnDrawer) .kb-btn.primary:hover:not(:disabled),
 #issuesView #newIssue:hover,

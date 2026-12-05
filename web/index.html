@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="/chat-codex.css?v=20261031drawer">
   <link rel="stylesheet" href="/app/harness-icons.css">
   <link rel="stylesheet" href="/app/navigation.css">
+  <link rel="stylesheet" href="/app/platform-updates.css">
   <link rel="stylesheet" href="/app/hover-ink.css">
   <link rel="stylesheet" href="/app/harness-motion.css">
   <link rel="stylesheet" href="/app/sliding-tabs.css">
@@ -118,6 +119,9 @@
       </div>
 
       <!-- 设置 -->
+      <button class="rail-btn nav" id="railVersionNotice" type="button" data-view="updates" data-tooltip="有新版本，查看更新" aria-label="有新版本，查看更新" hidden>
+        <svg class="agent-icon harness-icon" data-icon="download" width="18" height="18" aria-hidden="true"></svg>
+      </button>
       <button class="rail-btn nav" id="railSettingsEntry" data-view="settings" data-tooltip="设置" aria-label="设置" aria-controls="settingsSidebar" aria-expanded="false">
         <svg class="agent-icon harness-icon" data-icon="settings" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path class="gear" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span class="rail-label">设置</span>
@@ -167,6 +171,7 @@
       <button class="nav" data-view="runners"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="server" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01"/><path d="M7 17.5h.01"/></svg></span><span class="nav-label">执行机器</span></button>
       <button class="nav" data-view="sandboxes" data-nav-icon="layers"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="layers" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></span><span class="nav-label">沙箱管理</span></button>
       <p>开放与平台</p>
+      <button class="nav" data-view="updates"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="history" width="15" height="15" aria-hidden="true"></svg></span><span class="nav-label">版本与更新</span><span id="versionNavBadge" class="hui-badge" data-tone="accent" data-size="sm" hidden>新版本</span></button>
       <button class="nav" data-view="guide"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="key" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3"/><path d="M16 7l3 3"/><path d="M18 5l2 2"/></svg></span><span class="nav-label">访问密钥</span></button>
       <div id="platformNavGroup" hidden><button class="nav" data-view="platform"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="gate" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path class="gate-shield" d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path class="gate-check agent-check-draw" pathLength="1" d="m9 12 2 2 4-4"/></svg></span><span class="nav-label">平台管理</span></button></div>
       </div>
@@ -221,6 +226,25 @@
         <div><p class="eyebrow">平台</p><h1>平台管理</h1><p>跨项目生效的平台级设置，只有平台管理员可见。</p></div>
       </div>
       <div id="platformAdminPanel" class="platform-admin-panel"></div>
+    </section>
+    <section id="updatesView" class="view page-view">
+      <div class="updates-page">
+        <header class="page-heading"><h1>版本与更新</h1></header>
+        <section class="update-card" aria-labelledby="installedLabel">
+          <div class="update-summary">
+            <img src="/images/loopforge-logo.png" width="48" height="48" loading="lazy" alt="">
+            <div><h2 id="installedLabel">当前版本</h2><strong id="installedVersion">LoopForge</strong><div id="installedMeta" class="update-meta"></div></div>
+          </div>
+          <div class="update-controls">
+            <div><p id="versionStatus" role="status" aria-live="polite"></p><small id="versionChecked" class="update-meta"></small></div>
+            <div class="update-actions"><button type="button" class="button" id="checkVersion">检查更新</button><button type="button" class="button primary" id="installVersion" hidden>立即升级</button></div>
+          </div>
+          <div id="versionHelp" class="update-help" hidden></div>
+        </section>
+        <div class="update-history-heading"><h2>版本记录</h2><a href="https://github.com/Tencent/LoopForge/releases" target="_blank" rel="noopener noreferrer">GitHub Releases ↗</a></div>
+        <ol id="versionHistory" class="update-history"></ol>
+        <button type="button" class="button" id="moreVersions" hidden>查看更早版本</button>
+      </div>
     </section>
     <!-- 工作台 -->
     <section id="dashboardView" class="view page-view">
@@ -1528,6 +1552,7 @@
   <script src="/app/platform-ssh-hosts.js"></script>
   <script src="/app/platform-https-hosts.js"></script>
   <script src="/app/platform-public-url.js"></script>
+  <script src="/app/platform-updates.js"></script>
   <script src="/app/workbench.js?v=20261121settingsrows"></script>
   <script src="/app/git-ssh-keys.js?v=20261121settings"></script>
   <script src="/app/git-http-credentials.js?v=20261121settings"></script>

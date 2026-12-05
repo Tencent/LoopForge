@@ -94,6 +94,8 @@ Open the address printed by the installer and create your account; the first one
 
 For GitLab, Gitea, Gogs and other Git hosts, [set up Git SSH](docs/deployment.md#git-repositories-over-ssh) to check out and push branches with a personal key. PR/MR and Issue automation requires a hosting API token or a separately configured MCP.
 
+In **Settings → Version and updates**, check the installed version, read what changed and check for a new stable release. A platform administrator can upgrade a compatible official Compose installation directly from this page. [Deployment and upgrade instructions](docs/deployment.md#container-installation)
+
 ### Try it without an API key
 
 New accounts join the **LoopForge demo project**, which includes a LOOP made only of a script and a human gate:

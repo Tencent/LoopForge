@@ -13,9 +13,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-)
 
-var studioReleaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+	"agentflow/internal/platformupdate"
+)
 
 var studioAssetRef = regexp.MustCompile(`((?:href|src)=")(/[^"]+\.(?:js|css))(\?v=[^"]*)?(")`)
 
@@ -47,7 +47,7 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 		tag := fmt.Sprintf(`<meta name="agentflow-app-domain" content="%s"></head>`, htmlpkg.EscapeString(domain))
 		html = strings.Replace(html, "</head>", tag, 1)
 	}
-	if version := studioVersion(); version != "" {
+	if version := studioVersion(); platformupdate.ValidTag(version) {
 		meta := fmt.Sprintf(`<meta name="loopforge-release-version" content="%s"></head>`, version)
 		html = strings.Replace(html, "</head>", meta, 1)
 	}
@@ -60,7 +60,7 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 }
 
 func studioVersion() string {
-	if version := strings.TrimSpace(os.Getenv("LOOPFORGE_RELEASE_VERSION")); studioReleaseVersion.MatchString(version) {
+	if version := strings.TrimSpace(os.Getenv("LOOPFORGE_RELEASE_VERSION")); platformupdate.ValidTag(version) {
 		return version
 	}
 	return ""

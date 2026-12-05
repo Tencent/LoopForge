@@ -1172,5 +1172,66 @@ class ComposeDownloadTests(unittest.TestCase):
                 compose_download.download(Path(root) / 'docker-compose', 'unknown', lambda *a, **kw: self.fail('unexpected download'))
 
 
+class WebUpgradeTests(unittest.TestCase):
+    def test_worker_uses_official_history_and_keeps_installation_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+            tag = 'v1.2.3+20261201'
+            image = 'ghcr.io/tencent/loopforge:1.2.3_20261201'
+            git('init', '-q')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@localhost')
+            (root / 'compose.yaml').write_text('old')
+            git('add', 'compose.yaml')
+            git('commit', '-qm', 'installed release')
+            installed = git('rev-parse', 'HEAD')
+            (root / 'compose.yaml').write_text('main after release')
+            git('commit', '-qam', 'clean clone on main')
+            baseline = git('rev-parse', 'HEAD')
+            (root / 'compose.yaml').write_text('target')
+            (root / 'start.sh').write_text(
+                'test "$1" = pull && python3 -c \'import os,fcntl; assert os.path.samestat(os.fstat(9),os.stat(".local/compose-upgrade.lock")); fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)\'\n')
+            git('add', 'compose.yaml', 'start.sh')
+            git('commit', '-qm', 'target')
+            git('tag', tag)
+            remote = root / '.git' / 'release.git'
+            subprocess.run(['git','clone','--quiet','--bare',str(root),str(remote)],check=True)
+            git('config','url.'+str(remote)+'.insteadOf','https://github.com/Tencent/LoopForge.git')
+            git('checkout', '--quiet', '--detach', baseline)
+            (root / '.env').write_text('installation settings')
+            docker = root / 'docker'
+            docker.write_text('#!/bin/sh\ncase "$*" in\n'
+                              ' *"ps -q platform") echo current-container ;;\n'
+                              ' inspect*) printf \'{"Config":{"Env":["KEY=value"]},"Mounts":[],"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"%s","HostPort":"8090"}]}}}\' "$BIND" ;;\n'
+                              ' *"config --format json") if [ "$(cat)" = old ]; then\n'
+                              '  echo \'{"services":{"platform":{"environment":{"KEY":"value"},"ports":[{"target":8080,"published":"8090","protocol":"tcp","host_ip":"127.0.0.1"}]}}}\'; exit 0; fi\n'
+                              '  printf \'{"services":{"platform":{"image":"%s","environment":{"AGENTFLOW_ISOLATED_IMAGE":"%s"}}}}\' "$PIN" "$PIN" ;;\n'
+                              ' *) exit 1 ;;\nesac\n')
+            docker.chmod(0o755)
+            def worker(pin=image, bind='127.0.0.1'):
+                return subprocess.run([sys.executable, str(ROOT / 'scripts/upgrade-platform.py'),
+                                       installed, tag, 'current-container'],cwd=root,
+                                      env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],PIN=pin,BIND=bind),
+                                      capture_output=True,text=True)
+            (root / 'compose.yaml').write_text('local edit')
+            self.assertEqual(worker().returncode,12)
+            git('restore','compose.yaml')
+            self.assertEqual(worker(bind='0.0.0.0').returncode,10)
+            self.assertEqual(worker('custom-image').returncode,10)
+            self.assertEqual(git('rev-parse','HEAD'),baseline)
+            (root / 'local-change').write_text('work')
+            git('add','local-change')
+            git('commit','-qm','private commit')
+            self.assertEqual(worker().returncode,12)
+            git('checkout','--quiet','--detach',baseline)
+            result = worker()
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(git('rev-parse','HEAD'),git('rev-parse',tag))
+            self.assertEqual((root / '.env').read_text(),'installation settings')
+            self.assertEqual(worker().returncode,0)
+
+
 if __name__ == '__main__':
     unittest.main()

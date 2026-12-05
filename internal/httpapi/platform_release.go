@@ -1,12 +1,12 @@
 package httpapi
 
 import (
-	"cmp"
+	"agentflow/internal/platformupdate"
 	"encoding/json"
+	"golang.org/x/mod/semver"
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -116,25 +116,9 @@ func fetchPlatformRelease(client *http.Client, endpoint string) platformRelease 
 }
 
 func isStablePlatformRelease(version string) bool {
-	return studioReleaseVersion.MatchString(version) && !strings.Contains(version, "-")
+	return platformupdate.ValidTag(version) && semver.Prerelease(version) == ""
 }
 
 func platformReleaseIsNewer(current, latest string) bool {
-	if !studioReleaseVersion.MatchString(current) || !isStablePlatformRelease(latest) {
-		return false
-	}
-	base, _, prerelease := strings.Cut(current, "-")
-	currentParts := strings.Split(base[1:], ".")
-	latestParts := strings.Split(latest[1:], ".")
-	for i, currentPart := range currentParts {
-		a := strings.TrimLeft(latestParts[i], "0")
-		b := strings.TrimLeft(currentPart, "0")
-		if order := cmp.Compare(len(a), len(b)); order != 0 {
-			return order > 0
-		}
-		if a != b {
-			return a > b
-		}
-	}
-	return prerelease
+	return platformupdate.ValidTag(current) && isStablePlatformRelease(latest) && semver.Compare(latest, current) > 0
 }

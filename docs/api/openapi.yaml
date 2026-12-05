@@ -1363,6 +1363,41 @@ paths:
                 $ref: "#/components/schemas/User"
         "403":
           $ref: "#/components/responses/Unauthorized"
+  /api/platform/updates:
+    get:
+      tags: [System]
+      operationId: getPlatformUpdates
+      summary: Read installed build, stable release history and upgrade status
+      parameters:
+        - name: check
+          in: query
+          description: Use auto for the shared cached check or 1 to refresh. Omit to read local state.
+          schema: {type: string, enum: ["auto", "1"]}
+      responses:
+        "200":
+          description: Current build, release history, last successful check and deployment mode. Administrators can also see the upgrade job.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OpenObject"}
+    post:
+      tags: [System]
+      operationId: upgradePlatform
+      summary: Apply the verified stable release to this Compose installation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target: {type: string, description: Exact Git tag offered by the stable release channel}
+      responses:
+        "202": {description: The detached upgrade worker owns the accepted job}
+        "400": {description: Invalid version}
+        "403": {description: Platform administrator access and same-origin browser request required}
+        "409": {description: The target or installation is ineligible}
+        "503": {description: The upgrade worker could not be read or started}
   /api/platform/accounts:
     get:
       tags: [Users]

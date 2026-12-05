@@ -2443,13 +2443,11 @@ function renderUserProfilePopover() {
   const isGuest = !user || user.isGuest;
   const displayName = user?.chineseName || user?.loginName || '访客';
   const initial = (displayName[0] || '访').toUpperCase();
-  const version = document.querySelector('meta[name="loopforge-release-version"]')?.content;
+  const version = state.platformVersion?.current?.version || document.querySelector('meta[name="loopforge-release-version"]')?.content;
   const buildDate = document.querySelector('meta[name="loopforge-build-date"]')?.content;
   const build = $('.loopforge-build');
   const buildLabel = [version, buildDate, build?.textContent].filter(Boolean).join(' · ');
-  const versionRow = buildLabel ? `<div class="upp-build" title="${escapeHTML(build?.title||'')}">
-    <span>${version?'版本':'构建'}</span><code>${escapeHTML(buildLabel)}</code>
-  </div><div class="upp-release" data-platform-release hidden></div>` : '';
+  const versionRow = `<a class="upp-build" href="#/updates"><span>版本与更新</span><code data-profile-version>${escapeHTML(buildLabel||'dev')}</code></a><div class="upp-release" data-platform-release hidden></div>`;
   let authErr = null;
   try { authErr = sessionStorage.getItem('agentflow_auth_err'); } catch (_) {}
 
@@ -2546,6 +2544,10 @@ function renderUserProfilePopover() {
     }
   }
   bindThemeSegment(popover);
+  popover.querySelector('.upp-build').onclick = () => {
+    $('#userProfileWrap').classList.remove('is-open');
+    $('#userBadge').setAttribute('aria-expanded','false');
+  };
   if (version && isPlatformAdmin()) renderAvailablePlatformRelease(popover);
 }
 
