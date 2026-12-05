@@ -430,7 +430,7 @@ function renderMarkdown(md, options={}){
   const copyButton=options.copyCode===false?'':'<button type="button" class="md-code-copy">复制</button>';
   const lines=text.split('\n');
   const out=[];
-  let inCode=false, codeLang='', codeLines=[];
+  let inCode=false, codeLang='', codeLines=[], codeFence='';
   let inList=false, listType='', listItems=[];
   let inTable=false, tableRows=[];
 
@@ -458,7 +458,9 @@ function renderMarkdown(md, options={}){
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
 
-    if(line.trim().startsWith('```')){
+    const fence=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    const closesCode=inCode&&fence&&fence[1][0]===codeFence[0]&&fence[1].length>=codeFence.length&&!fence[2].trim();
+    if(closesCode||!inCode&&fence){
       if(inCode){
         const rawCode=codeLines.join('\n');
         const highlighted=highlightCode(rawCode, codeLang);
@@ -468,7 +470,8 @@ function renderMarkdown(md, options={}){
         flushList();
         flushTable();
         inCode=true;
-        codeLang=line.trim().slice(3).trim();
+        codeFence=fence[1];
+        codeLang=fence[2].trim();
         codeLines=[];
       }
       continue;
