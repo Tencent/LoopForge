@@ -15,23 +15,28 @@ const openCodeApprovalVersionEnv = "AGENTFLOW_OPENCODE_APPROVAL_VERSION"
 
 // Keep building the V1 variant flag so older runners can launch the command.
 // The executing machine adapts it after selecting the actual OpenCode binary.
+// The version is resolved for every 2.x-capable run, including the ones that
+// carry no reasoning effort, because the configuration documents depend on it.
 func prepareOpenCodeCommand(command CommandSpec, version func() string) CommandSpec {
+	if command.Provider != AgentCLIOpenCode || len(command.Argv) < 2 || command.Argv[1] != "run" {
+		return command
+	}
 	_, approval := command.environment[openCodeApprovalVersionEnv]
-	if command.Provider != AgentCLIOpenCode || len(command.Argv) < 2 || command.Argv[1] != "run" || (command.AgentCLI.Effort == "" && !approval) {
-		return command
-	}
 	major, _, _ := strings.Cut(version(), ".")
-	if number, err := strconv.Atoi(major); err != nil || number < 2 {
+	number, err := strconv.Atoi(major)
+	if err != nil || number < 2 {
 		return command
 	}
-	command.Argv = openCodeV2VariantArgv(command)
+	if command.AgentCLI.Effort != "" {
+		command.Argv = openCodeV2VariantArgv(command)
+	}
 	if approval {
 		// Keep the current turn's approval hook and gateway environment in
 		// the same server, instead of attaching to an earlier turn's daemon.
 		command.Argv = slices.Insert(slices.Clone(command.Argv), 2, "--standalone")
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{openCodeApprovalVersionEnv: "2"})
 	}
-	return command
+	return openCodeV2Config(command)
 }
 
 func openCodeV2VariantArgv(command CommandSpec) []string {

@@ -59,9 +59,11 @@ printf '%%s\n' "$@"
 			if got := strings.Split(strings.TrimSpace(output), "\n"); !slices.Equal(got, want) {
 				t.Fatalf("argv = %q, want %q", got, want)
 			}
+			// Every run resolves the version: the V2 document conversion needs
+			// it even when no effort is requested.
 			_, err = os.Stat(versionMarker)
-			if probed := err == nil; probed != (tc.effort != "") {
-				t.Fatalf("version probed = %v for effort %q, stat error = %v", probed, tc.effort, err)
+			if err != nil {
+				t.Fatalf("version not probed for effort %q: %v", tc.effort, err)
 			}
 		})
 	}
