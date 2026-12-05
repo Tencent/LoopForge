@@ -1,5 +1,4 @@
 {
-  "该用户名已被使用": "This username is already in use.",
   "AI 助手任务": "AI assistant task",
   "API 地址已跨源变更，请重新填写自定义审查 API Key": "The API origin changed. Enter the review API key again.",
   "Agent 浏览器": "Agent browser",
@@ -130,6 +129,7 @@
   "独立评审": "Independent review",
   "环境安装脚本": "Environment setup scripts",
   "用户名需 2–64 位，以字母或数字开头，只能包含字母、数字、_ . -": "Enter 2 to 64 characters. Start with a letter or number and use only letters, numbers, underscores, periods, or hyphens.",
+  "该用户名已被使用": "This username is already in use.",
   "省 Token": "Fewer tokens",
   "等待人工确认": "Awaiting human approval",
   "管理员已确认收到": "An admin confirmed receipt",
