@@ -797,6 +797,8 @@ function obsInsights(view,kind){
   if(kind==='delivery'){
     const d=a.delivery||{},summary=a.summary||{};
     if(d.issues){
+      const funnel=obsFunnelStats(obsDeliveryStages()),worst=funnel.stages[funnel.worst];
+      const prevName=worst?funnel.stages[funnel.worst-1]?.name:'';
       const ratio=`<b>${d.delivered||0} / ${d.issues}</b>`;
       const active=(a.deliveries||[]).filter(obsDeliveryInProgress);
       const waiting=active.filter(obsDeliveryAwaitsApproval).length;
@@ -807,6 +809,7 @@ function obsInsights(view,kind){
       ].filter(Boolean);
       items.push({text:[lfT(`${ratio} 单已交付`,`${ratio} delivered`),...statuses].join(' · '),
         action:`data-obs-funnel="${waiting?'waiting':running?'in-progress':'all'}"`,label:lfT('查看','View')});
+      if(worst)items.push({text:lfT(`阶段降幅最大的是「${escapeHTML(prevName)} → ${escapeHTML(worst.name)}」（${worst.lost} 单）`,`The biggest drop is “${escapeHTML(prevName)} → ${escapeHTML(worst.name)}” (${worst.lost}).`),action:`data-obs-funnel="${worst.key}"`,label:lfT('查看','View')});
     }
     // 端到端按需求平均、执行按运行平均，分母不同，只能并列，不能写成「其中」
     if(d.averageDurationMs&&d.averageExecutionDurationMs){
@@ -1600,7 +1603,7 @@ function obsFunnelCard(){
     fallback:()=>{const max=Math.max(1,...stages.map(s=>s.value));return `<div class="obs-funnel-fallback">${stages.map(s=>`<button type="button" data-obs-funnel="${s.key}"><span>${escapeHTML(s.name)}</span>${obsMeter(s.value*100/max)}<b>${s.value}</b></button>`).join('')}</div>`},
     on:{click:p=>obsSetDeliveryFilter(stages[p.dataIndex]?.key||'all',true)}
   },210);
-  return obsCard('funnel',lfT('交付阶段','Delivery stages'),lfT('选择阶段以筛选下方需求','Select a stage to filter the requirements below'),filter!=='all'?`<button type="button" class="obs-btn ghost" data-obs-delivery="all">${lfT('清除筛选','Clear filter')}</button>`:'',chart,{expand:true});
+  return obsCard('funnel',lfT('交付阶段','Delivery stages'),lfT('各阶段数量包含进行中的需求。点击阶段可筛选明细。','Stage counts include work in progress. Click a stage to filter the details below.'),filter!=='all'?`<button type="button" class="obs-btn ghost" data-obs-delivery="all">${lfT('清除筛选','Clear filter')}</button>`:'',chart,{expand:true});
 }
 function obsOwnerRows(){
   const bag=new Map();

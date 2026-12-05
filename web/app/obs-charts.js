@@ -227,18 +227,37 @@ function obsHeatOption(cells,metric,opts){
 }
 
 // ---------- 交付漏斗 / 按负责人 ----------
+function obsFunnelStats(stages){
+  const list=(stages||[]).map(s=>({name:String(s.name||''),value:Number(s.value)||0,key:s.key}));
+  let worst=-1,worstRatio=Infinity;
+  list.forEach((s,i)=>{
+    if(!i){s.conv=null;return}
+    const prev=list[i-1].value;
+    s.conv=prev?s.value*100/prev:null;
+    s.drop=s.conv==null?null:Math.max(0,100-s.conv);
+    if(prev&&s.value/prev<worstRatio&&s.value<prev){worstRatio=s.value/prev;worst=i}
+  });
+  list.forEach((s,i)=>{s.worst=i===worst;s.lost=i?Math.max(0,list[i-1].value-s.value):0});
+  return {stages:list,worst};
+}
 function obsFunnelOption(stages,opts){
   const o=obsChartOpts(opts),t=o.theme;
-  const list=stages||[];
+  const list=obsFunnelStats(stages).stages;
   const active=opts&&opts.active!=null?opts.active:-1;
   const max=Math.max(1,...list.map(s=>s.value));
   return obsChartBase(o,{
-    grid:{left:6,right:42,top:4,bottom:4,containLabel:true},
-    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>{const s=list[p.dataIndex];return obsTooltipRows(s.name,[[obsL('需求数','Requirements'),String(s.value)]],obsL('点击筛选明细','Click to filter the details'))}},
+    grid:{left:6,right:118,top:4,bottom:4,containLabel:true},
+    tooltip:{...obsTooltipBase(t),trigger:'item',formatter:p=>{const s=list[p.dataIndex];return obsTooltipRows(s.name,[[obsL('需求数','Requirements'),String(s.value)],[obsL('与上阶段数量比','Relative to previous stage'),s.conv==null?'—':Math.round(s.conv)+'%']],s.worst?obsL('最大阶段降幅','Biggest drop'):obsL('点击筛选明细','Click to filter the details'))}},
     xAxis:{type:'value',max,show:false},
     yAxis:{type:'category',inverse:true,data:list.map(s=>s.name),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:t.muted,fontSize:12,formatter:(v,i)=>i===active?`{a|${v}}`:v,rich:{a:{color:t.text,fontWeight:600,fontSize:12}}}},
     series:[{type:'bar',barWidth:18,showBackground:true,backgroundStyle:{color:t.panel2,borderRadius:4},itemStyle:{borderRadius:4},
-      label:{show:true,position:'right',distance:8,color:t.text,fontWeight:600,fontSize:14,formatter:p=>String(list[p.dataIndex].value)},
+      label:{show:true,position:'right',distance:8,formatter:p=>{
+        const stage = list[p.dataIndex];
+        if (!(stage.drop > 0)) return String(stage.value);
+        const style = stage.worst ? 'w' : 'c';
+        const note = stage.worst ? ' · ' + obsL('最大阶段降幅','biggest drop') : '';
+        return `{v|${stage.value}}  {${style}|↓ ${Math.round(stage.drop)}%${note}}`;
+      },rich:{v:{color:t.text,fontWeight:600,fontSize:14},c:{color:t.muted2,fontSize:10.5},w:{color:t.red,fontSize:10.5,fontWeight:500}}},
       data:list.map((s,i)=>({value:s.value,itemStyle:{color:i===list.length-1||i===active?t.c1:t.c2}})),
       animationDelay:obsBarDelay(o,90)}],
   });
