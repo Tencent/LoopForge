@@ -25,12 +25,18 @@ export function cliInstallHint(text) {
 }
 
 export function cliInstallNotice(label) {
-  return uiText(label + installNoticeSuffix, label + installNoticeSuffixEn);
+  return label + installNoticeSuffix;
 }
 
 export function isCLIInstallNotice(text) {
   const value = String(text || "");
   return value.endsWith(installNoticeSuffix) || value.endsWith(installNoticeSuffixEn);
+}
+
+export function displayCLIInstallNotice(text) {
+  if (!String(text || "").endsWith(installNoticeSuffix)) return text;
+  const label = text.slice(0, -installNoticeSuffix.length);
+  return uiText(text, `${label} is installed. Send your message again.`);
 }
 
 function installMemory(engine) {
@@ -199,7 +205,7 @@ function CLIInstallControl({ engine, label, onResult }) {
         </span>
       ) : null}
       {status === "installed" ? (
-        <span className="cli-install-status" role="status">{cliInstallNotice(label)}</span>
+        <span className="cli-install-status" role="status">{displayCLIInstallNotice(cliInstallNotice(label))}</span>
       ) : null}
       {failed || unavailable ? (
         <small className="cli-install-error" role="alert">

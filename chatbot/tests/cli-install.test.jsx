@@ -3,7 +3,7 @@ import path from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { CLIInstallAction, cliInstallHint, isCLIInstallNotice } from "../src/cli-install.jsx";
+import { CLIInstallAction, cliInstallHint, displayCLIInstallNotice, isCLIInstallNotice } from "../src/cli-install.jsx";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -221,11 +221,13 @@ test("the install action and its notice are English in English mode", async () =
       startedAt: new Date(Date.now() - 8000).toISOString(),
     }, 202));
     await waitFor(() => expect(done).toHaveBeenCalledWith(
-      "OpenCode installed. Send your message again.", "opencode",
+      "OpenCode 已安装，请重新发送。", "opencode",
     ), { timeout: 2500 });
     expect(screen.queryByRole("button", { name: "安装 OpenCode" })).toBeNull();
     expect(isCLIInstallNotice("OpenCode installed. Send your message again.")).toBe(true);
     expect(isCLIInstallNotice("OpenCode 已安装，请重新发送。")).toBe(true);
+    expect(displayCLIInstallNotice("OpenCode 已安装，请重新发送。")).toBe("OpenCode is installed. Send your message again.");
+    expect(displayCLIInstallNotice("OpenCode installed. Send your message again.")).toBe("OpenCode installed. Send your message again.");
     expect(isCLIInstallNotice("Something else went wrong.")).toBe(false);
   } finally {
     view.unmount();
