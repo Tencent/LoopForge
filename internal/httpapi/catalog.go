@@ -1283,6 +1283,12 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			// A cycle or an edge to a missing node makes every run fail at
+			// preparation; refuse the save while the author is still editing.
+			if err := engine.ValidateWorkflowEdgeGraph(v); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 			// The built-in baseline-align LOOP reworks its resolver in place.
 			if v.ID != engine.BaselineAlignWorkflowID {
 				if err := domain.ValidateWorkflowRejectTargets(v); err != nil {
@@ -1473,6 +1479,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if !h.validateWorkflowProjectCredentials(c, restored) {
 			return
 		}
+		// Older revisions predate the save-time check; restoring one must not
+		// bring back a graph whose every run fails at preparation.
+		if err := engine.ValidateWorkflowEdgeGraph(restored); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		if v.Shared && !restored.Shared && h.blockSharedScheduleUnshare(c, "sop", id, "该 LOOP 仍被共享任务引用，不能取消共享") {
 			return
 		}
@@ -1555,6 +1567,13 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 				return
 			}
 		}
+		// A LOOP stored before the save-time check (old data, or a clone made by
+		// an older build) can still be cyclic: publishing it would make every
+		// run and requirement dispatch fail at preparation.
+		if err := engine.ValidateWorkflowEdgeGraph(v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		if v.Generic {
 			if !h.isPlatformAdmin(c.Request) {
 				c.JSON(http.StatusConflict, map[string]string{"error": "通用模板为只读，请先复制到本项目再修改"})
@@ -1616,6 +1635,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			v.AutoSelectSandbox, v.SandboxProfileID = false, profile.ID
 		} else if v.Generic && !v.AutoSelectSandbox {
 			v.SandboxProfileID = h.genericTemplateSandbox(v.SandboxProfileID, req.ProjectID)
+		}
+		// Copying an unrunnable graph would hand the author a LOOP whose every
+		// run fails at preparation; refuse it like save and publish do.
+		if err := engine.ValidateWorkflowEdgeGraph(v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
 		}
 		if v.Generic {
 			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID, locale.Request(c.Request))

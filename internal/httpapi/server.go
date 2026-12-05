@@ -203,6 +203,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	if syncSvc != nil {
 		e.MergeIntoBranch = syncSvc.EnsureAndMergeBranchMR
 		e.FindBranchMR = syncSvc.FindBranchMR
+		e.FindBranchMRAsRun = syncSvc.FindBranchMRAsRun
 		e.FindBranchMRsInto = syncSvc.FindBranchMRsInto
 	}
 	// Wake long-polling CLI runners the moment the engine queues a task.

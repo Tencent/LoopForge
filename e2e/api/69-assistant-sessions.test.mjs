@@ -140,6 +140,8 @@ test('generation endpoints answer for an idle conversation', async () => {
   assert.deepEqual((await get(path)).messages, session.messages);
   // No native CLI approvals are pending without a generation.
   assert.deepEqual(list(await get(`${path}/native-approvals`)), []);
+  // Deciding an approval that was never requested answers 404.
+  await post(`${path}/native-approvals/${newId('missing-approval')}`, { decision: 'approve' }, { expect: 404 });
 });
 
 test('workspace sandbox selection persists and can return to the project default', async () => {
