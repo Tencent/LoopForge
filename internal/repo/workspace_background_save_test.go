@@ -23,7 +23,8 @@ func TestWorkspaceBackgroundSavePreemptionFencesOldPublisher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	save, err := s.HandoffWorkspaceUseToSave(id, use, now)
+	handoffAt := now.Add(workspaceUseTerm - time.Second)
+	save, err := s.HandoffWorkspaceUseToSave(id, use, handoffAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,10 +32,14 @@ func TestWorkspaceBackgroundSavePreemptionFencesOldPublisher(t *testing.T) {
 	if meta.SaveRetryAt == nil || meta.Error != "" {
 		t.Fatalf("pending save is not durable: %+v", meta)
 	}
-	if _, err = s.BeginWorkspaceCheckpointSave(id, now); !errors.Is(err, ErrWorkspaceInUse) {
+	if meta.LeaseUntil == nil || !meta.LeaseUntil.Equal(handoffAt.Add(workspaceUseTerm)) || meta.LeaseRenewedAt == nil || !meta.LeaseRenewedAt.Equal(handoffAt) {
+		t.Fatalf("handoff did not renew the lease: %+v", meta)
+	}
+	nextAt := now.Add(workspaceUseTerm + time.Second)
+	if _, err = s.BeginWorkspaceCheckpointSave(id, nextAt); !errors.Is(err, ErrWorkspaceInUse) {
 		t.Fatal("maintenance stole live background save", err)
 	}
-	next, previous, err := s.BeginWorkspaceUsePreemptingSave(id, now.Add(time.Millisecond))
+	next, previous, err := s.BeginWorkspaceUsePreemptingSave(id, nextAt)
 	if err != nil || previous != save || next == save {
 		t.Fatal("foreground did not preempt archive", err)
 	}
@@ -54,7 +59,7 @@ func TestWorkspaceBackgroundSavePreemptionFencesOldPublisher(t *testing.T) {
 	if err = s.FinishWorkspaceUse(id, next, now, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	maintenance, err := s.BeginWorkspaceCheckpointSave(id, now)
+	maintenance, err := s.BeginWorkspaceCheckpointSave(id, nextAt)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -420,6 +420,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if sharesWorkspace(run) {
 		return false, false, nil, nil
 	}
+	idleTimeout := ConversationWorkspaceIdleTimeout()
 	sopIdleReclaim := idleSOPStatus(run)
 	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim {
 		return true, false, nil, nil
@@ -436,13 +437,13 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if exists && meta.LastUsedAt.After(idleSinceBeforeLease) {
 		idleSinceBeforeLease = meta.LastUsedAt
 	}
-	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) ||
+	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(idleTimeout)) || now.Before(run.WorkspaceCleanupNotBefore)) ||
 		meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
 		return true, false, nil, nil
 	}
 	released := exists && meta.Released()
 	retryDue := meta.SaveRetryAt != nil
-	if exists && meta.FollowUp && !retryDue && !released && now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) {
+	if exists && meta.FollowUp && !retryDue && !released && now.Before(idleSinceBeforeLease.Add(idleTimeout)) {
 		return true, false, nil, nil
 	}
 	if run.IsWorkspace() {
@@ -455,7 +456,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return true, false, nil, nil
 	}
 	cleanupHeld := now.Before(run.WorkspaceCleanupNotBefore)
-	if cleanupHeld && !heldWorkspaceCheckpointNeedsSave(meta, idleSinceBeforeLease, now) {
+	if cleanupHeld && !heldWorkspaceCheckpointNeedsSave(meta, idleSinceBeforeLease, now, idleTimeout) {
 		return true, false, nil, nil
 	}
 	token, err := e.repo.BeginWorkspaceCheckpointSave(run.ID, now)
@@ -495,14 +496,14 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if sopIdleReclaim {
 		current, err := e.repo.RunWithNodes(run.ID)
 		if err != nil || current.ID == "" || current.Revision != run.Revision || !current.WorkspaceCleanedAt.IsZero() ||
-			now.Before(idleSince.Add(ConversationWorkspaceIdleTimeout())) || !e.conversationWorkspaceIdle(current) {
+			now.Before(idleSince.Add(idleTimeout)) || !e.conversationWorkspaceIdle(current) {
 			return true, false, nil, nil
 		}
 	}
-	readyToReclaim := !cleanupHeld && (!meta.FollowUp || released || !now.Before(idleSince.Add(ConversationWorkspaceIdleTimeout())))
+	readyToReclaim := !cleanupHeld && (!meta.FollowUp || released || !now.Before(idleSince.Add(idleTimeout)))
 	needsSave := readyToReclaim || workspaceCheckpointNeedsSave(meta, run.UpdatedAt, now)
 	if cleanupHeld {
-		needsSave = heldWorkspaceCheckpointNeedsSave(meta, idleSince, now)
+		needsSave = heldWorkspaceCheckpointNeedsSave(meta, idleSince, now, idleTimeout)
 	}
 	if needsSave {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -511,6 +512,9 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		captureErr := e.saveConversationWorkspace(ctx, run, token)
 		if captureErr != nil {
 			saveError = captureErr.Error()
+			if readyToReclaim {
+				e.pruneBuildCachesAfterCheckpointFailure(run, token, now, idleTimeout)
+			}
 			return true, false, nil, captureErr
 		}
 	}
@@ -521,7 +525,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return true, false, nil, nil
 	}
 	// Revision and node checks serialize the deletion claim against LOOP or group dispatch.
-	claimed, err = e.repo.ClaimCheckpointWorkspaceCleanup(run.ID, token, run.Revision, now)
+	claimed, err = e.repo.ClaimCheckpointWorkspaceCleanup(run.ID, token, run.Revision, now, idleTimeout)
 	if claimed {
 		release = finish
 	}
@@ -530,12 +534,12 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 
 // Preserve the first checkpoint after release or idle expiry, even while
 // reclamation is held. Subsequent sweeps can reuse that checkpoint.
-func heldWorkspaceCheckpointNeedsSave(meta repo.WorkspaceCheckpoint, idleSince, now time.Time) bool {
+func heldWorkspaceCheckpointNeedsSave(meta repo.WorkspaceCheckpoint, idleSince, now time.Time, idleTimeout time.Duration) bool {
 	if meta.Released() {
 		if meta.ReleasedAt.After(idleSince) {
 			idleSince = *meta.ReleasedAt
 		}
-	} else if deadline := idleSince.Add(ConversationWorkspaceIdleTimeout()); !now.Before(deadline) {
+	} else if deadline := idleSince.Add(idleTimeout); !now.Before(deadline) {
 		idleSince = deadline
 	}
 	return workspaceCheckpointNeedsSave(meta, idleSince, now)

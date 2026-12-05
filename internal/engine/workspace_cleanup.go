@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 	"context"
 	"errors"
 	"fmt"
@@ -82,11 +83,19 @@ func (e *Engine) ReleaseWorkspace(runID string) {
 func (e *Engine) sandboxSweep(ctx context.Context) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
+	archives := time.NewTicker(15 * time.Minute)
+	defer archives.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			e.checkpointTransfers.Close()
 			return
+		case now := <-archives.C:
+			pruneCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if err := e.repo.PruneRunStorageFiles(pruneCtx, now); err != nil && ctx.Err() == nil {
+				log.Printf("prune run storage files: %v", err)
+			}
+			cancel()
 		case <-ticker.C:
 			e.checkpointTransfers.Sweep(time.Now())
 			if e.preview != nil {
@@ -181,6 +190,52 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 	e.cleanupWorkspace(run, time.Now().UTC())
 }
 
+// The checkpoint lease still protects the retained checkout. Trim only
+// disposable caches when this run would otherwise be eligible for removal.
+func (e *Engine) pruneBuildCachesAfterCheckpointFailure(run domain.Run, token string, now time.Time, idleTimeout time.Duration) {
+	if e.sandboxes == nil || run.IsWorkspace() || run.Status != "succeeded" && run.Status != "cancelled" ||
+		e.defaultExecutionRunner(run) != "" || e.foreignWorkspaceBind(run) {
+		return
+	}
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	current, err := e.repo.RunWithNodes(run.ID)
+	// Terminal bookkeeping can change Revision while the checkpoint is
+	// streaming. Re-read the run and require the same execution and owner.
+	if err != nil || current.ID == "" || current.Generation != run.Generation || current.Status != run.Status ||
+		!current.WorkspaceCleanedAt.IsZero() || e.defaultExecutionRunner(current) != "" || e.foreignWorkspaceBind(current) ||
+		now.Before(current.WorkspaceCleanupNotBefore) || !e.conversationWorkspaceIdle(current) || e.conversationGenerationRunning(current) {
+		return
+	}
+	meta, ok := e.repo.WorkspaceCheckpoint(run.ID)
+	if !ok || meta.LeaseToken != token || meta.LeaseUntil == nil || !meta.LeaseUntil.After(time.Now().UTC()) ||
+		meta.FollowUp && !meta.Released() && now.Before(meta.LastUsedAt.Add(idleTimeout)) {
+		return
+	}
+	checkouts := []string{}
+	for _, rc := range current.RepositoryContexts() {
+		if rc.WorkspaceDir != "" {
+			checkouts = append(checkouts, rc.WorkspaceDir)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	e.runEnvMu.Lock()
+	env := e.runEnvs[run.ID]
+	e.runEnvMu.Unlock()
+	if env == nil {
+		err = e.sandboxes.PruneRunBuildCaches(ctx, run.ID, checkouts)
+	} else if env.nodeMu.TryLock() {
+		defer env.nodeMu.Unlock()
+		if !env.preparing.Load() && env.activeExecutions.Load() == 0 {
+			err = runtime.PruneWorkspaceBuildCaches(ctx, env.Workspace(), checkouts)
+		}
+	}
+	if err != nil {
+		log.Printf("prune retained workspace caches %s: %v", run.ID, err)
+	}
+}
+
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "running" || run.Status == "queued" {
 		return
@@ -213,11 +268,12 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		return
 	}
 	if borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
+		idleTimeout := ConversationWorkspaceIdleTimeout()
 		if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
-			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
+			now.Before(run.UpdatedAt.Add(idleTimeout)) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
 			return
 		}
-		released, err := e.repo.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now)
+		released, err := e.repo.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now, idleTimeout)
 		if err != nil {
 			log.Printf("release borrowed LOOP admission %s: %v", run.ID, err)
 		} else if released {
@@ -291,6 +347,9 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		message = "工作区已达到空闲时限，已归档回收并释放运行名额"
 	}
 	e.releaseCleanedRunAdmission(run, message)
+	if run.Status == "succeeded" || run.Status == "cancelled" {
+		e.observe(run.ID, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
+	}
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
@@ -417,12 +476,9 @@ func (e *Engine) liveSandboxRunIDs() []string {
 			seen[run.ID] = true
 		}
 	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
+	for _, id := range e.repo.LiveCheckpointWorkspaceRunIDs() {
 		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
-				ids = append(ids, id)
-				seen[id] = true
-			}
+			ids = append(ids, id)
 		}
 	}
 	return ids

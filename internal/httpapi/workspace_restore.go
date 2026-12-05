@@ -43,7 +43,7 @@ func (h *runsHandlers) workspaceRestore(c *gin.Context) {
 		if h.prepareWorkspaceRestore(c, owner.ID) {
 			return
 		}
-		c.JSON(200, gin.H{"restored": true, "idleTimeoutSeconds": 3600})
+		c.JSON(200, gin.H{"restored": true, "idleTimeoutSeconds": int(engine.ConversationWorkspaceIdleTimeout().Seconds())})
 		return
 	}
 	token, err := h.engine.BeginConversationWorkspaceUse(owner.ID)
@@ -60,7 +60,7 @@ func (h *runsHandlers) workspaceRestore(c *gin.Context) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"restored": true, "idleTimeoutSeconds": 3600})
+	c.JSON(200, gin.H{"restored": true, "idleTimeoutSeconds": int(engine.ConversationWorkspaceIdleTimeout().Seconds())})
 }
 
 func (h *runsHandlers) prepareRunActivationWorkspace(c *gin.Context, id string) bool {
@@ -126,7 +126,8 @@ func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
 }
 
 func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, payload map[string]any, allowRestore bool) {
-	payload["idleTimeoutSeconds"] = int(engine.ConversationWorkspaceIdleTimeout().Seconds())
+	idleTimeout := engine.ConversationWorkspaceIdleTimeout()
+	payload["idleTimeoutSeconds"] = int(idleTimeout.Seconds())
 	meta, ok := h.engine.ConversationWorkspaceStatus(run.ID)
 	if !ok {
 		return
@@ -144,7 +145,11 @@ func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, pa
 		}
 	}
 	if meta.FollowUp {
-		payload["idleExpiresAt"] = meta.LastUsedAt.Add(engine.ConversationWorkspaceIdleTimeout())
+		lastUsed := meta.LastUsedAt
+		if run.UpdatedAt.After(lastUsed) {
+			lastUsed = run.UpdatedAt
+		}
+		payload["idleExpiresAt"] = lastUsed.Add(idleTimeout)
 	}
 	if meta.Error != "" {
 		payload["checkpointWarning"] = "工作区保存未完成，暂缓回收：" + meta.Error
@@ -180,5 +185,5 @@ func (h *runsHandlers) workspaceActivity(c *gin.Context) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"idleTimeoutSeconds": 3600})
+	c.JSON(200, gin.H{"idleTimeoutSeconds": int(engine.ConversationWorkspaceIdleTimeout().Seconds())})
 }

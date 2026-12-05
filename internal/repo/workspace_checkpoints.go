@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,7 +18,7 @@ import (
 )
 
 type WorkspaceCheckpoint struct {
-	ArchiveID      string     `gorm:"size:64" json:"-"`
+	ArchiveID      string     `gorm:"size:64;index:idx_workspace_checkpoints_archive_id" json:"-"`
 	ArchiveBytes   int64      `json:"-"`
 	ArchiveChunks  int        `json:"-"`
 	SaveFailures   int        `json:"-"`
@@ -65,6 +66,16 @@ func (r *RunsRepo) WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool)
 	err := r.DB.Omit("archive").Where("run_id = ?", runID).Take(&item).Error
 	return item, err == nil
 }
+
+func (r *RunsRepo) OwnsWorkspaceLease(ctx context.Context, runID, token string) (bool, error) {
+	var item WorkspaceCheckpoint
+	err := r.DB.WithContext(ctx).Select("run_id").Where("run_id = ? AND lease_token = ?", runID, token).Take(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (r *RunsRepo) WorkspaceCheckpointArchive(runID string) ([]byte, error) {
 	source, err := r.OpenWorkspaceCheckpointArchive(runID)
 	if err != nil {
@@ -108,6 +119,7 @@ func (r *RunsRepo) HandoffWorkspaceUseToSave(runID, token string, now time.Time)
 		}
 		result := tx.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, now).Updates(map[string]any{
 			"lease_token": saveToken, "lease_handoff_id": "", "last_used_at": now, "save_retry_at": now,
+			"lease_until": now.Add(workspaceUseTerm), "lease_renewed_at": r.leaseRenewalClock(now),
 		})
 		if result.Error != nil {
 			return result.Error
@@ -269,7 +281,7 @@ func (r *RunsRepo) finishWorkspaceUse(runID, token string, now, attemptedAt time
 		return nil
 	})
 }
-func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
+func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time, idleTimeout time.Duration) (bool, error) {
 	claimed := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -294,7 +306,7 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 		}
 		if row.Kind != domain.RunKindWorkspace && (row.Status == "failed" || row.Status == "waiting") {
 			run := runFromRow(row)
-			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now) {
+			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now, idleTimeout) {
 				return nil
 			}
 			active, err := r.hasActiveSOPTree(tx, run)
@@ -302,7 +314,7 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 				return err
 			}
 		} else {
-			if checkpoint.FollowUp && !checkpoint.Released() && now.Before(checkpoint.LastUsedAt.Add(time.Hour)) {
+			if checkpoint.FollowUp && !checkpoint.Released() && now.Before(checkpoint.LastUsedAt.Add(idleTimeout)) {
 				return nil
 			}
 			var count int64
@@ -317,12 +329,12 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 	return claimed, err
 }
 
-func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time) bool {
+func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time, idleTimeout time.Duration) bool {
 	idleSince := run.UpdatedAt
 	if checkpoint.LastUsedAt.After(idleSince) {
 		idleSince = checkpoint.LastUsedAt
 	}
-	return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
+	return !idleSince.IsZero() && !now.Before(idleSince.Add(idleTimeout))
 }
 
 // Recheck the node tree under the top-level row lock. Child activation takes
@@ -387,6 +399,14 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
 	var ids []string
 	r.DB.Model(&WorkspaceCheckpoint{}).Pluck("run_id", &ids)
+	return ids
+}
+
+func (r *RunsRepo) LiveCheckpointWorkspaceRunIDs() []string {
+	var ids []string
+	r.DB.Model(&runRow{}).
+		Joins("JOIN run_workspace_checkpoints ON run_workspace_checkpoints.run_id = runs.id").
+		Where("runs.workspace_cleaned_at IS NULL").Pluck("runs.id", &ids)
 	return ids
 }
 

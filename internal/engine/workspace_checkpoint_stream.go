@@ -18,52 +18,45 @@ import (
 )
 
 func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, token string) error {
-	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
-	if err != nil {
-		return err
-	}
-	defer func() { file.Close(); os.Remove(file.Name()) }()
+	return e.repo.SaveCapturedWorkspaceCheckpoint(ctx, run.ID, token, func(file *os.File) error {
+		return e.captureConversationWorkspace(ctx, run, file)
+	})
+}
+
+func (e *Engine) captureConversationWorkspace(ctx context.Context, run domain.Run, file *os.File) error {
 	if e.defaultExecutionRunner(run) != "" || e.foreignWorkspaceBind(run) {
-		if err = e.downloadConversationCheckpoint(ctx, run, file); err != nil {
+		if err := e.downloadConversationCheckpoint(ctx, run, file); err != nil {
 			return err
 		}
-		if _, err = file.Seek(0, io.SeekStart); err != nil {
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		if err = runtime.ValidateWorkspaceCheckpointFrom(workspaceCheckpointContextReader{ctx, file}); err != nil {
-			return err
-		}
-	} else {
-		root, reason := e.LocalRunWorkspace(run)
-		if reason != "" {
-			return fmt.Errorf("%s", reason)
-		}
-		err = runtime.CreateWorkspaceCheckpointToContext(ctx, root, workspaceCheckpointContextWriter{ctx, file})
-		if os.IsNotExist(err) && run.WorkspaceHost == "" {
-			// A missing file inside an existing checkout does not make an
-			// empty archive safe to use in its place.
-			if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
-				return err
-			}
-			if meta, _ := e.repo.WorkspaceCheckpoint(run.ID); idleSOPStatus(run) && meta.SavedAt != nil {
-				return err
-			}
-			if err = file.Truncate(0); err != nil {
-				return err
-			}
-			if _, err = file.Seek(0, io.SeekStart); err != nil {
-				return err
-			}
-			_, err = file.Write(runtime.EmptyWorkspaceCheckpoint())
-		}
-		if err != nil {
-			return err
-		}
+		return runtime.ValidateWorkspaceCheckpointFrom(workspaceCheckpointContextReader{ctx, file})
 	}
-	if _, err = file.Seek(0, io.SeekStart); err != nil {
+	root, reason := e.LocalRunWorkspace(run)
+	if reason != "" {
+		return fmt.Errorf("%s", reason)
+	}
+	err := runtime.CreateWorkspaceCheckpointToContext(ctx, root, workspaceCheckpointContextWriter{ctx, file})
+	if !os.IsNotExist(err) || run.WorkspaceHost != "" {
 		return err
 	}
-	return e.repo.SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
+	// A missing file inside an existing checkout does not make an empty
+	// archive safe to use in its place.
+	if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
+		return err
+	}
+	if meta, _ := e.repo.WorkspaceCheckpoint(run.ID); idleSOPStatus(run) && meta.SavedAt != nil {
+		return err
+	}
+	if err := file.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err = file.Write(runtime.EmptyWorkspaceCheckpoint())
+	return err
 }
 
 func (e *Engine) closeCheckpointTransfer(ctx context.Context, run domain.Run, id string) {
@@ -82,6 +75,8 @@ func (e *Engine) closeCheckpointTransfer(ctx context.Context, run domain.Run, id
 // legacyCheckpointTerminalActive is the message runners sent before checkpoint
 // responses carried WorkspaceErrorTerminalActive.
 const legacyCheckpointTerminalActive = "workspace terminal is still active"
+
+var errCheckpointExportBusy = fmt.Errorf("runner checkpoint export: %w", repo.ErrWorkspaceInUse)
 
 func workspaceCheckpointResponseError(response domain.RunnerWorkspaceResponse) error {
 	if response.Error == "" && response.Status < 400 {
@@ -135,6 +130,9 @@ func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.
 		return err
 	}
 	if err = workspaceCheckpointResponseError(response); err != nil {
+		if errors.Is(err, repo.ErrWorkspaceInUse) {
+			return errCheckpointExportBusy
+		}
 		if errors.Is(err, os.ErrNotExist) && idleSOPStatus(run) && e.defaultExecutionRunner(run) != "" {
 			// Export may also report a missing file inside the checkout. Only
 			// the Runner's direct probe can confirm that the root is absent.

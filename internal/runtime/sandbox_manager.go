@@ -493,6 +493,11 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 	}
 	defer cleanup()
 	defer scrubRunGitCredentials(ctx, s.Sandbox, s.workspace, bound, credentials)
+	if bound.Provider == "script" {
+		var cleanupTemp func()
+		bound, cleanupTemp = WithScriptTemporaryDirectory(s.workspace, s.Sandbox, bound)
+		defer cleanupTemp()
+	}
 	out, err := s.Sandbox.Exec(ctx, bound, runGitEventSink(sink, credentials))
 	return redactRunGitSecrets(out, credentials), err
 }

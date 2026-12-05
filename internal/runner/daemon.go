@@ -911,6 +911,8 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 	}
 	var result execResult
+	command, cleanupTemp := runtime.WithScriptTemporaryDirectory(workspace, sandbox, command)
+	defer cleanupTemp()
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {

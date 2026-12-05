@@ -163,6 +163,45 @@ func TestSOPIdleReclaimReleasesSlotsAtOneHour(t *testing.T) {
 	}
 }
 
+func TestSOPReclaimsAtConfiguredIdleTimeout(t *testing.T) {
+	t.Setenv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", "5m")
+	for _, status := range []string{"failed", "succeeded"} {
+		t.Run(status, func(t *testing.T) {
+			e, store := newRecoveryEngine(t)
+			run := stoppedSOPForReclaim(t, store, domain.TelemetryContext{ProjectID: "short-idle"}, "failed", false)
+			if status == "succeeded" {
+				run.Status = status
+				for _, node := range run.Nodes {
+					node.Status = status
+				}
+				if err := store.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := e.RunWorkspace(run.ID)
+			writeSOPIdleFile(t, root)
+			now := time.Now().UTC()
+			run = setSOPIdleTime(t, store, run, now.Add(-5*time.Minute))
+			if err := store.TouchWorkspaceUse(run.ID, run.UpdatedAt); err != nil {
+				t.Fatal(err)
+			}
+			e.cleanupWorkspace(run, now.Add(-time.Second))
+			if _, err := os.Stat(root); err != nil {
+				t.Fatalf("not yet idle: %v", err)
+			}
+			e.cleanupWorkspace(run, now)
+			got, _ := store.RunState(run.ID)
+			meta, _ := store.WorkspaceCheckpoint(run.ID)
+			if got.Status != status || got.WorkspaceCleanedAt.IsZero() || meta.SavedAt == nil || meta.Error != "" {
+				t.Fatalf("configured idle deadline did not reclaim the workspace: status=%s cleaned=%s checkpoint=%+v", got.Status, got.WorkspaceCleanedAt, meta)
+			}
+			if _, err := os.Stat(root); !os.IsNotExist(err) {
+				t.Fatalf("physical workspace was not reclaimed: %v", err)
+			}
+		})
+	}
+}
+
 func TestSOPIdleReclaimTouchAndDescendantActivity(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)

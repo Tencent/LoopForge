@@ -433,7 +433,6 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 	// cancelled runs release their workspace immediately to keep control-plane
 	// and low-capacity Runner disks bounded.
 	if status == "succeeded" || status == "cancelled" {
-		e.observe(id, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
 		if status == "succeeded" && e.preview != nil {
 			if current, ok := e.repo.RunState(id); ok && e.preview.BeginFinalization(current) {
 				return

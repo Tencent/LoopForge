@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -110,6 +111,72 @@ func TestBackgroundWorkspaceSaveFailurePreservesFiles(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(e.RunWorkspace(id), "README.md")); err != nil {
 		t.Fatal("failure deleted original files", err)
+	}
+}
+
+func TestBackgroundWorkspaceSaveBoundsBusyExports(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		staysBusy   bool
+		wantExports int
+	}{
+		{"gate releases", false, 2},
+		{"gate stays busy", true, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, id := checkpointFixture(t)
+			run, _ := e.repo.RunState(id)
+			run.ExecutionContext.ExecutionMode = domain.ExecutionModeRunner
+			run.ExecutionContext.ExecutionRunnerID = "test-remote"
+			if err := e.repo.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			var exports int
+			e.WorkspaceCheckpointTransport = func(_ context.Context, _ domain.Run, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+				switch request.Operation {
+				case domain.RunnerWorkspaceOperationCheckpointStatus:
+					return domain.RunnerWorkspaceResponse{Status: 200}, nil
+				case domain.RunnerWorkspaceOperationCheckpointExport:
+					exports++
+					if exports == 1 || tc.staysBusy {
+						return domain.RunnerWorkspaceResponse{Status: 409, Code: domain.WorkspaceErrorBusy}, nil
+					}
+					return domain.RunnerWorkspaceResponse{Status: 400, Error: "unsupported"}, nil
+				case domain.RunnerWorkspaceOperationCheckpoint:
+					payload, err := json.Marshal(map[string][]byte{"checkpoint": runtime.EmptyWorkspaceCheckpoint()})
+					return domain.RunnerWorkspaceResponse{Status: 200, Payload: payload}, err
+				default:
+					return domain.RunnerWorkspaceResponse{}, errors.New("unexpected checkpoint operation")
+				}
+			}
+			token, err := e.BeginConversationWorkspaceUse(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, err := e.EndConversationWorkspaceUseAsync(context.Background(), id, token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err = <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("background save did not finish after bounded attempts")
+			}
+			if exports != tc.wantExports || errors.Is(err, repo.ErrWorkspaceInUse) != tc.staysBusy || !tc.staysBusy && err != nil {
+				t.Fatalf("got %d exports and error %v", exports, err)
+			}
+			meta, _ := e.repo.WorkspaceCheckpoint(id)
+			if meta.LeaseToken != "" {
+				t.Fatal("background lease was not released")
+			}
+			if tc.staysBusy {
+				if meta.Error == "" || meta.SaveFailures != 1 || meta.SaveRetryAt == nil || !meta.SaveRetryAt.After(time.Now()) {
+					t.Fatalf("busy export did not schedule a durable retry: %+v", meta)
+				}
+			} else if meta.SavedAt == nil || meta.SaveRetryAt != nil {
+				t.Fatalf("checkpoint was not published after the gate released: %+v", meta)
+			}
+		})
 	}
 }
 
