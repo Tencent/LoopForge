@@ -12,6 +12,9 @@ import (
 )
 
 func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevision bool) error {
+	// Applying a decision on a paused run must not clear a later cancel or a
+	// concurrent decision between reading the gate and saving the result.
+	guardRevision = guardRevision || (r.PauseRequested && r.Status == "running")
 	if r.Status == "running" {
 		r.CancelRequested = false
 		r.PauseRequested = false
@@ -338,6 +341,14 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
+	}
+	// The guard below only fences human gate decisions on a waiting_approval
+	// node. The engine's own failure auto-reject (nodeFailedAt) targets a node
+	// that just failed while the pause flag was still pending — its configured
+	// rework must route on and let pauseAt park the rerun, instead of being
+	// swallowed by the guard.
+	if n := r.Nodes[req.NodeID]; r.PauseRequested && n != nil && n.Status == "waiting_approval" && !stalePauseAtGate(r, n) {
+		return fmt.Errorf("node is not waiting for approval")
 	}
 	wf := workflowForRun(e.repo, r)
 	target := req.TargetID
