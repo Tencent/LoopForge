@@ -2367,12 +2367,17 @@ function switchView(name){
       switchView(name);
     });
   }
+  // Settings remember where they were entered from. 统计 or 待我确认 return to
+  // the workbench in the project shown there, never in one kept from an
+  // earlier visit to settings.
   if(isSettingsManagementView(name)&&!settingsRouteApplying){
-    if(previous==='collaboration'){
+    if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    else if(previous&&!isSettingsManagementView(previous)){
       workbenchReturnProjectId=nativeChatProjectId();
       issueListSettingsReturn=undefined;
-    }else if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    }
   }else if(!isSettingsManagementView(name)&&isSettingsManagementView(previous)){
+    workbenchReturnProjectId=undefined;
     issueListSettingsReturn=undefined;
   }
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();
