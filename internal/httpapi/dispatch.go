@@ -351,6 +351,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		})
 		return domain.Task{}, err
 	}
+	markIssueRunActive(d, issue.ID, stored.ID)
 	if exec.BotOriginID != "" {
 		origin.RunID = run.ID
 		if err := d.repo.RecordBotChatOrigin(*origin); err != nil {
