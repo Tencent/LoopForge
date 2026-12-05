@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -90,18 +91,20 @@ func evoDurationEnv(name string, fallback time.Duration) time.Duration {
 
 // findingForAsset reuses the asset's open finding, or diagnoses the window
 // for this asset alone and stores the result.
-func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (domain.EvoFinding, bool) {
+func (h *evolutionHandlers) findingForAsset(lang locale.Language, projectID string, asset evoAsset) (domain.EvoFinding, bool) {
 	if f, ok := h.repo.ActiveEvoFindingForAsset(projectID, asset.Kind, asset.ID); ok {
 		return f, true
 	}
 	days := evoDefaultWindowDays
 	runs := h.loadWindowRuns(projectID, days, evoMaxDiagnoseRuns)
-	found := evolution.Diagnose(h.diagnoseInput(projectID, days, runs, func(kind, id string) int {
+	input := h.diagnoseInput(projectID, days, runs, func(kind, id string) int {
 		if kind == asset.Kind && id == asset.ID {
 			return domain.EvoLevelPropose
 		}
 		return h.repo.EvoLevel(kind, id)
-	}))
+	})
+	input.Language = lang
+	found := evolution.Diagnose(input)
 	for _, f := range found {
 		if f.AssetKind == asset.Kind && f.AssetID == asset.ID {
 			f.ID = "evf-" + randomID()
@@ -126,8 +129,12 @@ func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
 	p = current
 	p.Status = domain.EvoProposalFailed
 	p.Error = msg
-	if strings.HasPrefix(p.Title, "正在生成") {
-		p.Title = "提案生成失败"
+	lang := locale.Language(p.Language)
+	if lang == locale.English && locale.ContainsHan(msg) {
+		p.Error = englishErrorMessage(msg, http.StatusInternalServerError)
+	}
+	if p.CandidateContent == "" {
+		p.Title = lang.Text("提案生成失败", "Proposal generation failed")
 	}
 	if err := h.repo.PutEvoProposal(p); err != nil {
 		log.Printf("evolution proposal %s fail persist: %v", p.ID, err)
@@ -139,7 +146,8 @@ func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
 }
 
 func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {
-	ctx, cancel := context.WithTimeout(context.Background(), evoProposalJobTimeout)
+	lang := locale.Language(p.Language)
+	ctx, cancel := context.WithTimeout(locale.WithContext(context.Background(), lang), evoProposalJobTimeout)
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
@@ -182,7 +190,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		h.failProposal(p, "没有可回放的样本（样本运行可能已删除、仍在运行，或不属于可回放的 LOOP）")
 		return
 	}
-	system, prompt := evolution.BuildImproverPrompt(asset.Kind, asset.Name, asset.Content, finding, evidence, h.experienceLines(p))
+	system, prompt := evolution.BuildImproverPrompt(lang, asset.Kind, asset.Name, asset.Content, finding, evidence, h.experienceLines(p))
 	raw, err := currentEvoImprove()(ctx, p, system, prompt, user)
 	if err != nil {
 		h.failProposal(p, "改进器调用失败："+err.Error())
@@ -327,12 +335,13 @@ func (h *evolutionHandlers) assetNodeIDs(run domain.Run, asset evoAsset) map[str
 // negative lessons of the same asset kind so the improver reuses proven edits
 // and avoids repeating unsuccessful ideas.
 func (h *evolutionHandlers) experienceLines(p domain.EvoProposal) []string {
+	lang := locale.Language(p.Language)
 	lines := []string{}
 	for _, prior := range h.repo.EvoProposals(p.ProjectID, 30, domain.EvoProposalReleased) {
 		if prior.AssetKind != p.AssetKind || prior.ID == p.ID {
 			continue
 		}
-		lines = append(lines, "[有效经验] "+prior.Title+"："+domain.TrimEvoText(prior.Rationale, 180))
+		lines = append(lines, lang.Text("[有效经验] ", "[Released change] ")+prior.Title+lang.Text("：", ": ")+domain.TrimEvoText(prior.Rationale, 180))
 		if len(lines) >= 4 {
 			break
 		}
@@ -340,14 +349,14 @@ func (h *evolutionHandlers) experienceLines(p domain.EvoProposal) []string {
 	negCount := 0
 	addNegative := func(prior domain.EvoProposal) bool {
 		reason := firstNonEmpty(prior.DecisionNote, prior.Summary.Verdict, prior.Error)
-		if strings.TrimSpace(reason) == "" || strings.TrimSpace(prior.Title) == "" || strings.HasPrefix(prior.Title, "提案生成失败") {
+		if strings.TrimSpace(reason) == "" || strings.TrimSpace(prior.Title) == "" || prior.CandidateContent == "" {
 			return false
 		}
 		body := prior.Title
 		if r := strings.TrimSpace(prior.Rationale); r != "" {
-			body += "（" + domain.TrimEvoText(r, 90) + "）"
+			body += fmt.Sprintf(lang.Text("（%s）", " (%s)"), domain.TrimEvoText(r, 90))
 		}
-		lines = append(lines, "[避免重复失败] "+body+" -> 未通过/被打回原因："+domain.TrimEvoText(reason, 120))
+		lines = append(lines, lang.Text("[避免重复失败] ", "[Failed change] ")+body+lang.Text(" -> 未通过/被打回原因：", ". Failure or rejection reason: ")+domain.TrimEvoText(reason, 120))
 		negCount++
 		return negCount >= 3
 	}
@@ -423,7 +432,8 @@ func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.Use
 // diagnosis-only replay tool traces, and aggregate hidden-set stats back to the
 // improver, then re-validates on the exact same replay sample plans.
 func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays []domain.EvoReplay, user domain.User) {
-	ctx, cancel := context.WithTimeout(context.Background(), evoProposalJobTimeout)
+	lang := locale.Language(p.Language)
+	ctx, cancel := context.WithTimeout(locale.WithContext(context.Background(), lang), evoProposalJobTimeout)
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
@@ -549,12 +559,12 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 
 	hiddenNote := ""
 	if hiddenTotal > 0 {
-		hiddenNote = fmt.Sprintf("隐藏留出/回归集共 %d 条：修好 %d，回归 %d", hiddenTotal, hiddenFixed, hiddenRegressed)
+		hiddenNote = fmt.Sprintf(lang.Text("隐藏留出/回归集共 %d 条：修好 %d，回归 %d", "Holdout and regression samples: %d total, %d fixed, %d regressed"), hiddenTotal, hiddenFixed, hiddenRegressed)
 		if hiddenTokCount > 0 && hiddenBeforeTok > 0 {
 			deltaPct := (float64(hiddenAfterTok-hiddenBeforeTok) / float64(hiddenBeforeTok)) * 100.0
-			hiddenNote += fmt.Sprintf("，平均 Token 变化 %+.1f%%", deltaPct)
+			hiddenNote += fmt.Sprintf(lang.Text("，平均 Token 变化 %+.1f%%", ", average token change %+.1f%%"), deltaPct)
 		}
-		hiddenNote += "。"
+		hiddenNote += lang.Text("。", ".")
 	}
 
 	prevCandidate := p.CandidateContent
@@ -563,7 +573,7 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		prevVerdict = p.RefineHistory[n-1].Verdict
 	}
 	system, prompt := evolution.BuildRefinePrompt(
-		asset.Kind, asset.Name, asset.Content, prevCandidate,
+		lang, asset.Kind, asset.Name, asset.Content, prevCandidate,
 		finding, h.proposalPreferences(p), prevVerdict,
 		critiques, hiddenNote, h.experienceLines(p),
 	)
@@ -638,6 +648,7 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 	}
 	exec := domain.TelemetryContext{
 		ProjectID:         p.ProjectID,
+		Language:          p.Language,
 		ResponsibleUserID: user.ID,
 		Purpose:           domain.RunPurposeEvolutionReplay,
 		EvolutionReplayID: replay.ID,
@@ -781,7 +792,8 @@ func (h *evolutionHandlers) autoApproveReplayGates(r *domain.EvoReplay, run doma
 		if src := source.Nodes[id]; src == nil || src.Status != "succeeded" {
 			continue
 		}
-		note := "进化回放自动确认：原运行在此节点已继续执行。请沿用需求中的信息和常规默认做法继续，不要再等待人工补充。"
+		note := locale.Language(run.ExecutionContext.Language).Text("进化回放自动确认：原运行在此节点已继续执行。请沿用需求中的信息和常规默认做法继续，不要再等待人工补充。",
+			"Replay auto-approval: the source run passed this node. Continue using the work item and standard defaults.")
 		if err := h.engine.Approve(run.ID, id, note); err != nil {
 			log.Printf("evolution replay %s auto-approve %s: %v", r.ID, id, err)
 			continue
@@ -927,7 +939,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			}
 		}
 	}
-	summary := evolution.SummarizeWithPreferences(replays, h.proposalPreferences(p))
+	summary := evolution.SummarizeWithPreferences(locale.Language(p.Language), replays, h.proposalPreferences(p))
 	changed := summary != p.Summary
 	p.Summary = summary
 	launchRefine := false

@@ -4,14 +4,13 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  // Project names are user data, except the built-in demo project whose name is product copy.
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}"${p.id==='welcome'?'':' data-i18n-data'} ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
   const projects=state.data.projects||[],project=projects.find(p=>p.id===state.projectFilter);renderProjectSwitcher();
   $('#projectContextMark').textContent=(project?.key||project?.name||'P').slice(0,2).toUpperCase();$('#projectContextMark').style.background=safeColor(project?.color);
-  $('#projectContextName').textContent=project?.name||'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
+  $('#projectContextName').textContent=project?projectDisplayName(project):'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active')).length,attention=projectIssues.filter(issueNeedsMe).length,pendingMRs=projectIssues.reduce((n,i)=>n+pendingDeliveryMRCount(i),0),repo=(state.data.repositories||[]).find(r=>r.id===project?.defaultRepositoryId);
   const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
   const count=value=>ready?value:'—';
@@ -497,7 +496,7 @@ function syncProjectAdminRouteState(){
 async function confirmDiscardProjectDraft(){
   if(!projectAdminDirty())return true;
   const name=String(state.projectDraft?.name||'').trim()||'新项目';
-  return afConfirm({title:lfT('放弃未保存的修改？','Discard unsaved changes?'),message:lfT(`「${name}」有未保存的修改，离开后这些修改会丢失。`,`"${name}" has unsaved changes that will be lost if you leave.`),messageData:true,danger:true,confirmText:'放弃修改',cancelText:'继续编辑'});
+  return afConfirm({title:'放弃未保存的修改？',message:`「${name}」有未保存的修改，离开后这些修改会丢失。`,danger:true,confirmText:'放弃修改',cancelText:'继续编辑'});
 }
 let projectAdminListScroll=0;
 function openProjectAdminDetail(id,tab='basic'){
@@ -625,7 +624,10 @@ async function loadProjectJoinRequests(force){
 }
 async function applyProjectJoin(projectId){
   const p=(state.projectDirectory||[]).find(x=>x.id===projectId)||(state.data.projects||[]).find(x=>x.id===projectId);if(!p)return;
-  const reason=await afPrompt({title:`申请加入「${p.name||p.id}」`,message:'项目 Owner 或维护者通过后，你会以成员身份加入，可以查看和推进项目内的需求。',label:'申请理由（可选）',multiline:true,placeholder:'例如：负责登录模块的前端开发',confirmText:'提交申请'});
+  const name=projectDisplayName(p);
+  const title=lfT(`申请加入「${name}」`,`Request to join “${name}”`);
+  const message=lfT('申请通过后，你将按审批人授予的角色访问该项目。','After approval, you’ll have the project access granted by the reviewer.');
+  const reason=await afPrompt({title,titleData:true,message,label:'申请理由（可选）',multiline:true,placeholder:'例如：负责登录模块的前端开发',confirmText:'提交申请'});
   if(reason==null)return;
   try{
     const created=await api('/api/projects/'+encodeURIComponent(p.id)+'/join-requests',{method:'POST',body:JSON.stringify({reason:String(reason).trim()})});
@@ -700,7 +702,9 @@ async function reviewProjectJoin(id,approve,role){
     if(approve)await refreshProjectJoinMembers(updated.projectId);
     syncProjectJoinBox();
     const u=userById(updated.userId);
-    toast(approve?`已通过，${u?userDisplay(u):'申请人'}已加入项目`:'已拒绝该申请','ok');
+    const name=u?userDisplay(u):lfT('申请人','The applicant');
+    const message=approve?lfT(`已通过，${name}已加入项目`,`${name} has joined the project.`):lfT('已拒绝该申请','The request was declined.');
+    toast(message,'ok',2600,{data:true});
   }catch(err){toast(err.message,'err');loadProjectJoinRequests(true)}
 }
 function canManageProjectSettings(project){
@@ -715,7 +719,7 @@ function projectDeleteRow(project){
 }
 async function deleteProjectAdmin(projectId){
   const project=(state.data.projects||[]).find(p=>p.id===projectId);if(!project)return;
-  const ok=await afConfirm({title:lfT('删除项目','Delete project'),message:lfT(`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,`Delete project "${project.name||project.id}"?\n\nThe project is removed from the list; its requirements, runs and settings are kept and can be restored. The ID ${project.id} stays reserved.`),messageData:true,danger:true,confirmText:'确定删除'});
+  const ok=await afConfirm({title:'删除项目',message:`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,danger:true,confirmText:'确定删除'});
   if(!ok)return;
   try{
     await api('/api/projects/'+encodeURIComponent(project.id),{method:'DELETE'});
@@ -734,7 +738,7 @@ async function deleteProjectAdmin(projectId){
 async function deleteProjectRepository(repoId){
   const repo=(state.data.repositories||[]).find(r=>r.id===repoId);if(!repo)return;
   const project=(state.data.projects||[]).find(p=>p.id===repo.projectId),isDefault=project?.defaultRepositoryId===repo.id;
-  const ok=await afConfirm({title:lfT('删除关联仓库','Delete repository'),message:lfT(`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,`Delete repository "${repo.name||repo.gongfengProjectId||repo.id}"? Running LOOPs are unaffected. This can't be undone.${isDefault?'\n\nThis is the current default repository; after deletion the default becomes "not bound".':''}`),messageData:true,danger:true,confirmText:'确定删除'});
+  const ok=await afConfirm({title:'删除关联仓库',message:`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,danger:true,confirmText:'确定删除'});
   if(!ok)return;
   try{
     captureProjectAdminForm();
@@ -759,12 +763,26 @@ function projectAdminAfterSave(projectId,creating){
   state.projectAdminDetailId=projectId;state.projectAdminTab='repos';
   if(activeViewName()==='projects')history.replaceState(history.state,'',projectAdminHash(projectId,'repos'));
 }
+function workflowDisplayName(workflow){
+  const name=workflow.name||workflow.id;
+  return workflow.id==='welcome-workflow'&&name==='平台验收 · 脚本与审批'?lfT(name,'Platform check · script & approval'):name;
+}
+function workflowStepDisplayName(workflow,node){
+  const name=node?.name||node?.id||'';
+  if(workflow?.id!=='welcome-workflow')return name;
+  const [builtinName,englishName]=({
+    prepare:['生成验收报告','Generate acceptance report'],
+    approve:['请确认验收报告','Please confirm the acceptance report'],
+    finish:['完成验收','Finish acceptance'],
+  })[node?.id]||[];
+  return name===builtinName?lfT(name,englishName):name;
+}
 function projectDefaultSOPField(project){
   const current=String(project.workflowId||(!project.id?'generic-backend-delivery':'')).trim();
   const choices=(state.data.workflows||[]).filter(w=>w.generic||!w.projectId||w.projectId===project.id||w.shared);
   const missing=current&&!choices.some(w=>w.id===current);
   const options=choices.map(w=>{
-    const name=w.id==='welcome-workflow'&&w.name==='平台验收 · 脚本与审批'?lfT(w.name,'Platform check · script & approval'):w.name;
+    const name=workflowDisplayName(w);
     return `<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''} data-i18n-skip>${w.generic?lfT('通用 · ','General · '):''}${escapeHTML(name)}</option>`;
   }).join('');
   return `<select name="workflowId" class="select" required><option value="">请选择默认 LOOP</option>${missing?`<option value="${escapeHTML(current)}" selected disabled>已失效：${escapeHTML(current)}（请重新选择）</option>`:''}${options}</select>`;

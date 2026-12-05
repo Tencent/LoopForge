@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const (
@@ -107,7 +108,30 @@ func applyGateResult(result *domain.GateResult, rejectTarget string) (error, str
 	}
 }
 
-func appendSubmitGateInstruction(prompt, rejectTarget string, retry bool) string {
+func appendSubmitGateInstruction(lang locale.Language, prompt, rejectTarget string, retry bool) string {
+	if lang == locale.English {
+		const tool = "Call submit_gate_result from the agentflow-gate MCP server. The tool may be listed as mcp__agentflow-gate__submit_gate_result, agentflow-gate_submit_gate_result, or agentflow-gate-submit_gate_result. If necessary, list the server's tools to locate it. Some CLIs load MCP configuration from HOME."
+		if retry {
+			return "The node has no valid terminal result. Resume only to submit the result. " + tool +
+				" Submit pass, rework, fail, or human with a specific reason in English. For human, also describe the required decision in actionRequired. For pass or human, include route labels if applicable. The node completes when the call succeeds."
+		}
+		rework := "- rework: unavailable because this node has no rework target. Choose fail if the run must stop."
+		if strings.TrimSpace(rejectTarget) != "" {
+			rework = fmt.Sprintf("- rework: an upstream problem requires changes in %q. The platform reruns that node.", rejectTarget)
+		}
+		return strings.TrimRight(prompt, "\n") + fmt.Sprintf(`
+
+# Submit the node result
+
+%s Submit exactly one terminal decision:
+- pass: the task completed successfully. Include a route when applicable.
+%s
+- fail: the task cannot be completed or encountered an unrecoverable error. The run stops without upstream rework.
+- human: a person must make a decision or verify the result. State what they need to confirm in actionRequired. An optional route takes effect after approval and is discarded if the task is sent back for rework.
+
+Base the decision on what actually happened. Provide a factual reason in English. For rework, use actionRequired to describe the required changes. Include findings and evidence where relevant. A successful tool call is required even when you also provide a report. If there is no custom deliverable file and the result cites the knowledge base, give the full conclusion with its [[knowledge:<id>]] citations in the final reply.
+`, tool, rework)
+	}
 	if retry {
 		return "刚才没有收到有效的节点终态。不要重复执行任务，也不要只输出文字；请立刻调用 MCP 服务 agentflow-gate 的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result、agentflow-gate_submit_gate_result 或 Cursor 中的 agentflow-gate-submit_gate_result），提交 pass、rework、fail 或 human 之一以及具体 reason。选择 pass 或 human 时可在 route 中提交路由标签。选择 human 时还必须填写 actionRequired，明确需要人工确认什么。工具列表里没直接看到时，先列出 MCP 服务 agentflow-gate 的工具再调用；不要根据进程命令行有没有 --mcp-config 判断工具是否存在，部分 CLI 从 HOME 下的配置文件加载 MCP。只有工具调用成功才算完成本节点。"
 	}

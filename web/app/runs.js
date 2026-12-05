@@ -957,14 +957,16 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
   return out;
 }
 function runKBDocMetaText(doc,useCitedLocators=false){
+  const tr=window.lfT||(zh=>zh);
   const src=doc.sourceName||doc.sourceId;
   const locs=useCitedLocators?(doc.citedLocators?.length?doc.citedLocators:doc.locators):doc.locators;
   const parts=[];
-  if(src&&src!==doc.label)parts.push(`知识库：${src}`);
-  if(locs?.length)parts.push(`片段：${locs.join('、')}`);
+  if(src&&src!==doc.label)parts.push(tr(`知识库：${src}`,`Knowledge base: ${src}`));
+  if(locs?.length)parts.push(tr(`片段：${locs.join('、')}`,`Excerpts: ${locs.join(', ')}`));
   return parts.join(' · ');
 }
 function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
+  const tr=window.lfT||(zh=>zh);
   const reads=nodeKnowledgeReadsForAttempt(nr);
   if(!reads.length)return '';
   const summary=precomputedSummary||summarizeRunKnowledgeReads(reads,[displayNodeOutput(nr?.output||'')],nodeArtifacts,{live:nr?.status==='running'});
@@ -978,12 +980,12 @@ function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
   const refsHTML=referencedDocs.length?`<div class="run-kb-section"><div class="run-kb-label"><span>本轮检索/读取文档</span> (${referencedDocs.length})</div><ul class="run-kb-list">${referencedDocs.map((doc,idx)=>{
     const meta=runKBDocMetaText(doc,false);
     const tone=doc.used?'success':doc.readFull?'info':'neutral';
-    const badge=doc.used?`[${doc.citeIndex}] 已用于回答`:doc.readFull?'已读正文 · 未引用':'仅检索未采用';
+    const badge=doc.used?tr(`[${doc.citeIndex}] 已用于回答`,`[${doc.citeIndex}] Cited in the reply`):doc.readFull?'已读正文 · 未引用':'仅检索未采用';
     return `<li class="run-kb-item${idx>=limit?' is-extra':''}"${idx>=limit?' hidden':''}><div class="run-kb-doc"><strong data-i18n-data title="${escapeHTML(doc.label)}">${escapeHTML(doc.label)}</strong>${meta?`<small data-i18n-data title="${escapeHTML(meta)}">${escapeHTML(meta)}</small>`:''}</div><span class="hui-badge" data-size="sm" data-tone="${tone}">${escapeHTML(badge)}</span></li>`;
-  }).join('')}</ul>${hiddenCount?`<button type="button" class="run-kb-more" data-kb-toggle-refs="0" data-kb-hidden-count="${hiddenCount}"><span>展开其余</span> ${hiddenCount} 篇</button>`:''}</div>`:'';
-  const traceHTML=`<details class="run-kb-trace"><summary>检索调用明细 · ${reads.length}</summary>${reads.map(read=>{
+  }).join('')}</ul>${hiddenCount?`<button type="button" class="run-kb-more" data-kb-toggle-refs="0" data-kb-hidden-count="${hiddenCount}">${tr(`展开其余 ${hiddenCount} 篇`,`Show ${hiddenCount} more documents`)}</button>`:''}</div>`:'';
+  const traceHTML=`<details class="run-kb-trace"><summary>${tr(`检索调用明细 · ${reads.length}`,`Search calls (${reads.length})`)}</summary>${reads.map(read=>{
     const citedEvs=(read.evidences||[]).filter(ev=>ev?.cited);
-    const evPart=citedEvs.length?`<span>引用</span> ${citedEvs.length} 条`:read.evidences?.length?`<span>命中</span> ${read.evidences.length} 条`:read.targets?.length?`<span>命中：</span><span data-i18n-data>${escapeHTML(read.targets.join('、'))}</span>`:'';
+    const evPart=citedEvs.length?tr(`引用 ${citedEvs.length} 条`,`Cited: ${citedEvs.length}`):read.evidences?.length?tr(`命中 ${read.evidences.length} 条`,`Matches: ${read.evidences.length}`):read.targets?.length?`${tr("命中：","Matches: ")}<span data-i18n-data>${escapeHTML(read.targets.join(tr("、",", ")))}</span>`:'';
     const head=[read.serverId,read.query?`${read.tool} ("${read.query}")`:read.tool].filter(Boolean).join(' · ');
     const segs=[`<span data-i18n-data>${escapeHTML(head)}</span>`];
     if(evPart)segs.push(evPart);
@@ -992,16 +994,17 @@ function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
     if(read.warning)segs.push(`<span data-i18n-data>${escapeHTML(read.warning)}</span>`);
     return `<p>${segs.join(' · ')}</p>`;
   }).join('')}</details>`;
-  return `<section class="run-kb-card" aria-label="知识库来源"><header class="run-kb-head"><b>知识库来源</b><span>实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇</span></header><div class="run-kb-section"><div class="run-kb-label">实际用于回答/产出</div>${usedHTML}</div>${refsHTML}${traceHTML}</section>`;
+  return `<section class="run-kb-card" aria-label="知识库来源"><header class="run-kb-head"><b>知识库来源</b><span>${tr(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`)}</span></header><div class="run-kb-section"><div class="run-kb-label">实际用于回答/产出</div>${usedHTML}</div>${refsHTML}${traceHTML}</section>`;
 }
 function artifactKnowledgeFooterHTML(reads,summary){
+  const tr=window.lfT||(zh=>zh);
   if(!reads?.length)return '';
   const {usedDocs,referencedDocs,allContentFailed,hasUnstructuredOnly}=summary;
   const body=usedDocs.length?`<ol class="run-kb-list">${usedDocs.map(doc=>{
     const meta=runKBDocMetaText(doc,true);
     return `<li class="run-kb-item is-used-row" data-kb-doc-index="${doc.citeIndex}"><span class="run-kb-index">[${doc.citeIndex}]</span><div class="run-kb-doc"><strong data-i18n-data>${escapeHTML(doc.label)}</strong>${meta?`<small data-i18n-data>${escapeHTML(meta)}</small>`:''}</div></li>`;
-  }).join('')}</ol>`:`<p class="run-kb-empty">${allContentFailed?'知识库检索调用失败，未能获取可用文档':referencedDocs.length?`本产物未显式标注引用标记 · 本轮共检索 ${referencedDocs.length} 篇`:hasUnstructuredOnly?'已检索到非结构化内容，未显式标注引用文档':'本轮检索未命中可用文档'}</p>`;
-  return `<section class="run-kb-artifact-cites" aria-label="产物引用来源"><header class="run-kb-head"><b>知识库引用来源</b><span>实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇</span></header>${body}</section>`;
+  }).join('')}</ol>`:`<p class="run-kb-empty">${allContentFailed?'知识库检索调用失败，未能获取可用文档':referencedDocs.length?tr(`本产物未显式标注引用标记 · 本轮共检索 ${referencedDocs.length} 篇`,`This artifact has no explicit citations. Retrieved documents: ${referencedDocs.length}.`):hasUnstructuredOnly?'已检索到非结构化内容，未显式标注引用文档':'本轮检索未命中可用文档'}</p>`;
+  return `<section class="run-kb-artifact-cites" aria-label="产物引用来源"><header class="run-kb-head"><b>知识库引用来源</b><span>${tr(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`)}</span></header>${body}</section>`;
 }
 function bindKnowledgeCiteInteractions(host){
   if(!host)return;
@@ -1026,7 +1029,7 @@ function bindKnowledgeCiteInteractions(host){
       const sec=btn.closest('.run-kb-section');
       sec?.querySelectorAll('.run-kb-item.is-extra').forEach(el=>{el.hidden=!next});
       const cnt=btn.dataset.kbHiddenCount||'0';
-      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more docs`);
+      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more documents`);
     };
   });
 }

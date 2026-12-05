@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +34,45 @@ type cliInstallResponse struct {
 	runtime.CLIInstallProgress
 }
 
+var cliInstallHTTPFailure = regexp.MustCompile(`安装脚本下载失败（HTTP ([0-9]+)）`)
+
+var englishCLIInstallDetails = strings.NewReplacer(
+	"安装脚本下载必须使用 HTTPS", "The installation script must be downloaded over HTTPS",
+	"服务器上没有 bash，无法安装", "The server needs bash to install this CLI",
+	"服务器上没有 npm，无法安装", "The server needs npm to install this CLI",
+	"没有配置 CLI 安装目录", "No CLI installation directory is configured",
+	"无法确定安装用户的主目录", "Could not locate the installer user's home directory",
+	"准备安装目录失败：", "Could not prepare the installation directory: ",
+	"下载官方安装脚本失败：", "Could not download the official installation script: ",
+	"安装后没有找到可执行文件 ", "Executable not found after installation: ",
+	"启用安装结果失败：", "Could not activate the installation: ",
+	"等待安装超时或已取消：", "Waiting for installation timed out or was canceled: ",
+	"安装超时或已取消", "Installation timed out or was canceled",
+)
+
+// The same server install may be viewed by clients using different languages.
+func (state cliInstallResponse) localized(lang locale.Language) cliInstallResponse {
+	if lang != locale.English || !locale.ContainsHan(state.Error) {
+		return state
+	}
+	message := state.Error
+	if tail, ok := strings.CutPrefix(message, "安装 "); ok {
+		if engine, cause, ok := strings.Cut(tail, " 失败："); ok {
+			message = "Could not install " + engine + ": " + cause
+		}
+	}
+	if tail, ok := strings.CutPrefix(message, "安装结束后，会话仍无法找到 "); ok {
+		message = "The executable is still unavailable after installation: " + strings.TrimSuffix(tail, " 可执行文件")
+	}
+	message = englishCLIInstallDetails.Replace(message)
+	message = cliInstallHTTPFailure.ReplaceAllString(message, "Could not download the installation script (HTTP $1)")
+	if locale.ContainsHan(message) {
+		message = "The CLI could not be installed. Try again or ask your administrator to review the installation log."
+	}
+	state.Error = message
+	return state
+}
+
 var (
 	// The lock protects the job registry and the snapshots served to clients.
 	cliInstallJobsMu sync.Mutex
@@ -41,8 +82,9 @@ var (
 // installCLI downloads one allowlisted CLI onto this server after a conversation
 // failed because it was missing. The body selects an engine id, not a package.
 func (h *assistantHandlers) installCLI(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	if _, ok := h.requestUser(c.Request, true); !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后再安装 CLI"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": lang.Text("请先登录后再安装 CLI", "Sign in to install a CLI.")})
 		return
 	}
 	var body struct {
@@ -53,7 +95,7 @@ func (h *assistantHandlers) installCLI(c *gin.Context) {
 	}
 	engine := assistantInstallEngine(body.Engine)
 	if !runtime.OnDemandInstallable(engine) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "这个 CLI 不能从对话里安装"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("这个 CLI 不能从对话里安装", "This CLI cannot be installed from a conversation.")})
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
@@ -66,7 +108,7 @@ func (h *assistantHandlers) installCLI(c *gin.Context) {
 			cliInstallJobsMu.Lock()
 			state := job.state
 			cliInstallJobsMu.Unlock()
-			c.JSON(http.StatusAccepted, state)
+			c.JSON(http.StatusAccepted, state.localized(lang))
 		}
 		return
 	}
@@ -76,7 +118,7 @@ func (h *assistantHandlers) installCLI(c *gin.Context) {
 		select {
 		case <-job.done:
 			if job.state.Error != "" {
-				c.JSON(http.StatusBadGateway, gin.H{"error": job.state.Error})
+				c.JSON(http.StatusBadGateway, gin.H{"error": job.state.localized(lang).Error})
 				return
 			}
 		case <-c.Request.Context().Done():
@@ -89,17 +131,18 @@ func (h *assistantHandlers) installCLI(c *gin.Context) {
 // cliInstallStatus reports an install that continues after the page is closed
 // or reloaded. The button reads this instead of remembering the click locally.
 func (h *assistantHandlers) cliInstallStatus(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	if _, ok := h.requestUser(c.Request, true); !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后再安装 CLI"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": lang.Text("请先登录后再安装 CLI", "Sign in to check CLI installation status.")})
 		return
 	}
 	engine := assistantInstallEngine(c.Query("engine"))
 	if !runtime.OnDemandInstallable(engine) && engine != runtime.AgentCLIZCode {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "这个 CLI 不能从对话里安装"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("这个 CLI 不能从对话里安装", "This CLI cannot be installed from a conversation.")})
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(http.StatusOK, h.cliInstallState(engine))
+	c.JSON(http.StatusOK, h.cliInstallState(engine).localized(lang))
 }
 
 // cliInstallState is what a reloaded page should show for engine.
