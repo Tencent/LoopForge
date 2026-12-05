@@ -232,7 +232,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		var repositoryID string
 		if req.RepositoryID != nil {
 			repositoryID = strings.TrimSpace(*req.RepositoryID)
-		} else if workflow.Generic {
+		} else if workflowFound && req.ProjectID != "" {
 			repositoryID = strings.TrimSpace(project.DefaultRepositoryID)
 		}
 		if repositoryID != "" {
