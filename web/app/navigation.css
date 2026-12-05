@@ -336,11 +336,14 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
     box-shadow: 0 24px 64px rgba(0, 0, 0, .55);
   }
 
+  /* Below the 56px topbar (z-index 40, incl. the language switch it hosts)
+     and the drawer (z-index 45), but above page content (max z-index 30):
+     the topbar stays clickable while the settings drawer is open. */
   body.management-mode.sidebar-open .shell-main::after {
     content: "";
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: 35;
     background: var(--hui-scrim);
     cursor: pointer;
   }
