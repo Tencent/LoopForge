@@ -242,7 +242,11 @@ func (s *dockerSandbox) ensureDockerCLI(ctx context.Context, provider, home stri
 	setupArgs := []string{"exec", "--user", "0:0", "--workdir", "/"}
 	// Preparation uses a separate Docker exec as root. Carry the sandbox's
 	// configured network settings into that exec as well as normal CLI turns.
-	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+	for _, key := range []string{
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+		"http_proxy", "https_proxy", "all_proxy", "no_proxy",
+		"NPM_CONFIG_REGISTRY", "npm_config_registry",
+	} {
 		if value, ok := s.profile.Environment[key]; ok {
 			setupArgs = append(setupArgs, "-e", key+"="+value)
 		}
