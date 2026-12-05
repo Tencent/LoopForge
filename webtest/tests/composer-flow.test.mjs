@@ -51,7 +51,7 @@ test('new requirements preview Markdown and retain pasted images until saved', a
   assert.match($('#toastContainer').textContent, /Try again/);
 
   app.router.post('/api/issues', (call) => {
-    assert.equal(call.options.headers, undefined, 'the browser supplies the multipart boundary');
+    assert.equal(call.options.headers?.['Content-Type'], undefined, 'the browser supplies the multipart boundary');
     const issue = JSON.parse(call.body.get('issue'));
     assert.equal(issue.title, 'Checkout');
     assert.equal(issue.description, markdown);
@@ -79,7 +79,7 @@ test('the composer gates on the description and creates an undispatched issue wi
   assert.equal($('#reqSteps'), null, 'there is no step bar any more');
   assert.equal($('#reqCreate').disabled, true);
   assert.equal($('#reqCreateChat').disabled, true);
-  assert.equal($('#reqCreate').title, '先写一句需求');
+  assert.equal($('#reqCreate').title, '请填写标题或描述');
   assert.match($('#reqRepoChipLabel').textContent, /仓库 atlas-web/);
   assert.ok(!$('#reqRepository').textContent.includes('已全部选择'));
   assert.equal($('#reqTargetTAPDHint').textContent, '未配置');

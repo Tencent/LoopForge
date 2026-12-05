@@ -2,6 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp } from '../lib/load-app.mjs';
 
+test('failed script cards show bounded, escaped output next to the exit code', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const card = (node, type) => app.evaluate(`gateResultCardHTML(${JSON.stringify(node)}, ${JSON.stringify(type)})`);
+  const node = {status: 'failed', error: 'Run: exit status 17', output: 'start\n' + '发'.repeat(710) + '\nmissing <currency>'};
+  const html = card(node, 'script');
+  assert.match(html, /exit status 17/);
+  assert.match(html, /missing &lt;currency&gt;/);
+  assert.doesNotMatch(html, /start|<currency>|发{601}/);
+  assert.match(card({...node, error: ''}, 'command'), /missing &lt;currency&gt;/);
+  const projected = card({...node, output: 'build started…', outputTail: 'long build\nERROR: missing <invoice>'}, 'script');
+  assert.match(projected, /…long build\nERROR: missing &lt;invoice&gt;/);
+  assert.doesNotMatch(projected, /build started/);
+  assert.match(card({status: 'failed'}, 'script'), /Worker/);
+  const silent = card({status: 'failed', error: 'Run: exit status 9', output: '# 脚本执行结果\n\n- 语言：Shell\n- 状态：失败\n- 耗时：3 ms\n- 标准输出：无\n'}, 'script');
+  assert.match(silent, /exit status 9/);
+  assert.doesNotMatch(silent, /脚本末尾输出|Last script output|标准输出/);
+  assert.doesNotMatch(card(node, 'agent'), /missing/);
+  assert.doesNotMatch(card({...node, error: 'artifact contract: missing invoice'}, 'script'), /currency/);
+  assert.equal(card({...node, status: 'succeeded'}, 'script'), '');
+  const retry = app.evaluate(`(() => {
+    state.activeRun = {id:'run-retry', nodes:{step:{attempt:1, status:'failed', error:'exit status 17', output:'old failure', outputTail:'old tail'}}};
+    return mergeLiveRun('run-retry', {nodes:{step:{attempt:2, status:'failed', error:'exit status 42'}}}, {}).nodes.step;
+  })()`);
+  assert.equal(retry.error, 'exit status 42');
+  assert.equal(retry.output, undefined);
+  assert.equal(retry.outputTail, undefined);
+});
+
 test('run helpers merge streams and format timing, output, logs, telemetry, preview, and workspace states', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -238,6 +267,21 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`editPreviewBackend(state.activeRun)`);
   assert.equal(app.evaluate(`state.runPreview.backendUrl`), 'https://new-api.example');
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('https://preview.example/probe')`), 'https://preview.example/probe');
+  // One TCP port serves one protocol, but only the panel's own origin is
+  // known to speak this page's protocol: another port on this host may still
+  // serve TLS, so the flip stays worth probing here. (The panel's own :8090
+  // origin skips the probe — see the dedicated test below.)
+  const callsBeforeProbe = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'https://127.0.0.1:8090/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  // Port 80 flips to 443, the one probe that can succeed; it stays speculative.
+  const httpsProbe = await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:80/preview/token/')`);
+  assert.equal(httpsProbe, 'https://127.0.0.1/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
 
   app.router.get('/api/runs/run-x', { ...app.evaluate('structuredClone(state.activeRun)'), status: 'cancelled' });
   app.router.post('/api/runs/run-x/cancel', { ok: true });
@@ -272,7 +316,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(child.focus.node.id, 'approve');
   assert.match(child.graph.text, /子 LOOP/);
   assert.match(child.panel, /Child Flow/);
-  assert.match(child.callout, /人工审批/);
+  assert.match(child.callout, /待人工确认/);
   assert.deepEqual(child.ids, ['child-1']);
   app.evaluate(`
     state.activeRun={id:'run-live',status:'running',nodes:{},telemetry:[]};state.selectedRun='run-live';state.selectedRunNode='';
@@ -312,6 +356,28 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   `);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(app.evaluate(`state.activeRun.id`), 'run-select');
+});
+
+test('preview session URL probing skips only the panel\'s own origin', async (t) => {
+  const app = await loadApp({ origin: 'http://127.0.0.1:8090' });
+  t.after(app.close);
+  // The e2e panel serves plain http on its own :8090, so a protocol flip on
+  // that exact origin can never answer: resolve directly, no probe at all.
+  const before = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'http://127.0.0.1:8090/preview/token/');
+  assert.equal(app.router.calls.length, before);
+  // A cross-host public URL that kept its port may serve only TLS — the
+  // AGENTFLOW_PREVIEW_PUBLIC_URL=https://host:port deployment: probing is the
+  // only signal, and it must resolve to the https address.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://preview.example.com:8090/preview/token/')`),
+    'https://preview.example.com:8090/preview/token/');
+  assert.ok(app.router.calls.length > before);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+  // Another port on this host may serve TLS too: keep probing it as well.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:9443/preview/token/')`),
+    'https://127.0.0.1:9443/preview/token/');
+  assert.ok(app.router.calls.length > before);
 });
 
 test('run activation waits for workspace restoration, deduplicates intent, and freezes expected node state', async (t) => {

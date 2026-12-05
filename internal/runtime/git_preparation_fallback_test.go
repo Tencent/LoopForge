@@ -9,6 +9,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 )
 
 func TestGitPreparationFallbackVerifiesTheFrozenCheckout(t *testing.T) {
@@ -51,7 +52,9 @@ func TestGitPreparationFallbackVerifiesTheFrozenCheckout(t *testing.T) {
 	git("commit", "--allow-empty", "-m", "new branch work")
 	verify(false)
 	git("remote", "set-url", "origin", "https://unfamiliar.example.org/team/other")
-	verify(true)
+	if err := VerifyGitPreparation(ctx, root, repositories); domain.RunRecoveryForError(err) != domain.RunRecoveryRepositoryMismatch {
+		t.Fatalf("wrong origin did not produce a repository recovery state: %v", err)
+	}
 	git("remote", "set-url", "origin", repositories[0].CloneURL)
 	repositories[0].RequireExistingWorkBranch = true
 	verify(true)
@@ -70,7 +73,7 @@ func TestGitPreparationFallbackVerifiesTheFrozenCheckout(t *testing.T) {
 }
 
 func TestGitPreparationFallbackPromptCarriesTheFailureAndFrozenRequirements(t *testing.T) {
-	text := GitPreparationFallbackPrompt([]domain.RepositoryContext{{CloneURL: "https://unfamiliar.example.org/team/code", WorkspaceDir: "code", BaseBranch: "release", WorkBranch: "feature/frozen", RequireExistingWorkBranch: true}}, "authentication mechanism is unsupported")
+	text := GitPreparationFallbackPrompt(locale.Chinese, []domain.RepositoryContext{{CloneURL: "https://unfamiliar.example.org/team/code", WorkspaceDir: "code", BaseBranch: "release", WorkBranch: "feature/frozen", RequireExistingWorkBranch: true}}, "authentication mechanism is unsupported")
 	for _, required := range []string{"authentication mechanism is unsupported", "https://unfamiliar.example.org/team/code", "release", "feature/frozen", "git credential fill", "禁止打印", "以 fail 结束", "必须继续已有远端分支: true"} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("fallback omitted requirement %q", required)

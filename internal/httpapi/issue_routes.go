@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"errors"
@@ -29,14 +30,28 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
 	var v domain.IssueComment
-	if decode(c, &v) && v.Body != "" {
-		v.ID = fmt.Sprintf("comment-%d", time.Now().UnixNano())
-		v.IssueID = issue.ID
-		if v.AuthorType == "" {
-			v.AuthorType = "member"
-		}
-		respond(c, h.repo.PutComment(v))
+	if !decode(c, &v) {
+		return
 	}
+	v.Body = strings.TrimSpace(v.Body)
+	if v.Body == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写评论"})
+		return
+	}
+	v.ID = "comment-" + randomID()
+	v.IssueID = issue.ID
+	v.CreatedAt = time.Now().UTC()
+	if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 {
+		v.AuthorType = "member"
+		v.AuthorID, _ = actorLabel(user)
+	} else if v.AuthorType == "" {
+		v.AuthorType = "member"
+	}
+	if err := h.repo.PutComment(v); err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "comment": v})
 }
 
 func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
@@ -52,7 +67,7 @@ func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
 			issueRuns = append(issueRuns, r)
 		}
 	}
-	c.JSON(200, runSummaries(issueRuns))
+	c.JSON(200, runSummaries(issueRuns, locale.Request(c.Request)))
 }
 
 // clarificationSubmission is the clarify panel's save payload: a draft
@@ -70,6 +85,8 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 	if !decode(c, &request) {
 		return
 	}
+	lang := locale.Request(c.Request)
+	issue.Clarification.Language = string(lang)
 	issue, err := applyClarificationSubmission(issue, request)
 	if err != nil {
 		respond(c, err)
@@ -88,6 +105,9 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			if err := h.sync.WriteBackClarification(h.repo, issue, body); err != nil {
 				assessment.WriteBackStatus = "failed"
 				assessment.WriteBackError = err.Error()
+				if lang == locale.English {
+					assessment.WriteBackError = englishErrorMessage(err.Error(), http.StatusBadGateway)
+				}
 			} else {
 				assessment.WriteBackStatus = "succeeded"
 				assessment.WriteBackError = ""
@@ -146,7 +166,7 @@ func applyClarificationSubmission(issue domain.Issue, request clarificationSubmi
 	}
 	issue.Clarification = assessment
 	if request.Ready || request.Retry {
-		issue.Description = appendClarificationDescription(issue.Description, assessment.Summary)
+		issue.Description = appendClarificationDescription(locale.Language(assessment.Language), issue.Description, assessment.Summary)
 	}
 	return issue, nil
 }
@@ -311,10 +331,16 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
-		Rerun      bool   `json:"rerun"`
-		WorkflowID string `json:"workflowId"`
+		Rerun         bool   `json:"rerun"`
+		WorkflowID    string `json:"workflowId"`
+		Reopen        bool   `json:"reopen"`
+		Clarification string `json:"clarification"`
 	}
 	if !decodeOptional(c, &request) {
+		return
+	}
+	if len(strings.TrimSpace(request.Clarification)) > maxDispatchClarificationBytes {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("clarification 不能超过 %d 字节，请只保留确认的结论和答复", maxDispatchClarificationBytes)})
 		return
 	}
 	var triggerUserID int64
@@ -322,8 +348,29 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		triggerUserID = current.ID
 	}
 	req := dispatchRequest{
-		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Language: string(locale.Request(c.Request)),
+		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Clarification:  request.Clarification,
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+	}
+	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		plan, err := planIssueDispatch(h.deps, req, issue, responsibleUserID)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		check, err := h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
+		if err != nil {
+			check.Blocker = err.Error()
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, check)
+		return
 	}
 	if origin, ok := botStartOriginFrom(c.Request.Context()); ok {
 		req.ChatOrigin = &origin

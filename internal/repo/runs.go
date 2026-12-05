@@ -2,7 +2,9 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -138,13 +141,17 @@ func (r *RunsRepo) RunSummariesWithEventsFor(filter domain.AnalyticsFilter, issu
 }
 
 func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
-	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 {
+	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 && filter.PersonalOwnerID <= 0 {
 		return []domain.Run{}, nil, nil
 	}
 	q := r.DB
 	if filter.ProjectIDs != nil {
 		expr := r.sqlExecutionContextJSONText("projectId")
-		q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		if len(filter.ProjectIDs) == 0 {
+			q = q.Where(expr + " IS NULL OR " + expr + " = ''")
+		} else {
+			q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		}
 	}
 	if filter.WorkflowID != "" {
 		q = q.Where("workflow_id = ?", filter.WorkflowID)
@@ -202,8 +209,8 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		candidates = append(candidates, run)
 	}
 	candidates = r.FilterRunsByProject(candidates, filter.ProjectID)
-	if filter.ProjectIDs != nil {
-		candidates = r.filterRunsByProjects(candidates, filter.ProjectIDs)
+	if filter.ProjectIDs != nil || filter.PersonalOwnerID != 0 {
+		candidates = r.filterRunsByScope(candidates, filter)
 	}
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
@@ -415,6 +422,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 	if err := r.loadArtifactMeta(&run); err != nil {
 		return domain.Run{}, false
 	}
+	run.MarkStaleArtifacts()
 	events, err := r.runTimingEvents([]string{run.ID})
 	if err != nil {
 		return domain.Run{}, false
@@ -544,43 +552,55 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 // before the restoration can clear the cleanup marker.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
 	var ids []string
-	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
-	if err := r.DB.Model(&runRow{}).Select("id").Where("workspace_cleaned_at IS NULL OR id IN (?)", leased).Pluck("id", &ids).Error; err != nil {
+	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
 	return ids
 }
 
+func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
+	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
+	return r.DB.Model(&runRow{}).Where("(workspace_cleaned_at IS NULL OR id IN (?))", leased)
+}
+
 // LiveSandboxDockerfiles returns the Dockerfiles frozen into runs that still
 // own a workspace. Their images must outlive catalog edits: once an idle
 // container is discarded, the retry recreates it from the same image.
-func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
-	expr := "json_extract(snapshot, '$.sandboxSnapshot.dockerfile')"
+func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	// SQLite's json_extract unquotes strings. Preserve the JSON type so an
+	// invalid string recipe cannot be mistaken for an object or null.
+	expr := "snapshot -> '$.sandboxSnapshot.dockerfile'"
 	if r.isMySQL() {
 		expr = "JSON_EXTRACT(snapshot, '$.sandboxSnapshot.dockerfile')"
 	}
-	var raws []string
-	if err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
-		Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
-		return nil
+	var rows []struct {
+		ID         string
+		Dockerfile []byte
 	}
-	out := make([]domain.DockerfileDefinition, 0, len(raws))
-	for _, raw := range raws {
-		var dockerfile domain.DockerfileDefinition
-		if json.Unmarshal([]byte(raw), &dockerfile) == nil && strings.TrimSpace(dockerfile.Content) != "" {
-			out = append(out, dockerfile)
+	if err := r.liveSandboxRuns().Select("id, " + expr + " AS dockerfile").Where(expr + " IS NOT NULL").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.DockerfileDefinition, 0, len(rows))
+	for _, row := range rows {
+		var d domain.SandboxDockerfile
+		if err := json.Unmarshal(row.Dockerfile, &d); err != nil {
+			return nil, fmt.Errorf("decode frozen Dockerfile for run %q: %w", row.ID, err)
+		}
+		if strings.TrimSpace(d.Content) != "" {
+			out = append(out, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
 		}
 	}
-	return out
+	return out, nil
 }
 
-// IdleSandboxRunIDs returns runs that keep their workspace for a retry or a
-// human decision but have not changed since the given cutoffs.
-func (r *RunsRepo) IdleSandboxRunIDs(failedBefore, waitingBefore time.Time) []string {
+// IdleSandboxRunIDs returns runs that may still have an idle sandbox even
+// though their workspace has not been reclaimed.
+func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []string {
 	var ids []string
 	if err := r.DB.Model(&runRow{}).
 		Where("workspace_cleaned_at IS NULL").
-		Where("(status = ? AND updated_at < ?) OR (status = ? AND updated_at < ?)", "failed", failedBefore, "waiting", waitingBefore).
+		Where("(status IN ? AND updated_at <= ?) OR (status = ? AND updated_at <= ?)",
+			[]string{"failed", "succeeded", "cancelled"}, terminalBefore, "waiting", waitingBefore).
 		Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
@@ -682,7 +702,7 @@ func (r *RunsRepo) loadRunNodes(run *domain.Run) error {
 	return r.loadRunNodesFrom(r.DB, run)
 }
 
-// Keep one extra character beyond each HTTP byte limit so the existing
+// Keep one extra character beyond each HTTP character limit so the existing
 // clipRunText still decides whether to append an ellipsis, including UTF-8.
 // Engine state reads retain the complete payload through loadRunNodes.
 func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
@@ -690,7 +710,7 @@ func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 	for _, field := range []struct {
 		name  string
 		limit int
-	}{{"output", 2501}, {"error", 1201}, {"feedback", 801}, {"activity", 301}} {
+	}{{"output", domain.RunOutputPreviewChars + 1}, {"error", 1201}, {"feedback", 801}, {"activity", 301}} {
 		path := "'$." + field.name + "'"
 		extract := "JSON_EXTRACT(payload, " + path + ")"
 		text := extract
@@ -700,6 +720,11 @@ func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 		parts = append(parts, path, fmt.Sprintf("CASE WHEN JSON_TYPE(%s) = 'STRING' THEN SUBSTR(%s, 1, %d) ELSE %s END", extract, text, field.limit, extract))
 		if !r.isMySQL() {
 			parts[len(parts)-1] = fmt.Sprintf("CASE WHEN JSON_TYPE(payload, %s) = 'text' THEN SUBSTR(%s, 1, %d) ELSE %s END", path, text, field.limit, extract)
+		}
+		if field.name == "output" {
+			// Read the suffix from the stored payload before clipping its prefix.
+			tail := fmt.Sprintf("CASE WHEN status = 'failed' AND SUBSTR(%s, %d, 1) <> '' THEN SUBSTR(%s, -%d) END", text, field.limit, text, domain.RunFailureTailChars)
+			parts = append(parts, "'$.outputTail'", tail)
 		}
 	}
 	return r.DB.Select("run_id, node_id, JSON_SET(" + strings.Join(parts, ", ") + ") AS payload")
@@ -729,6 +754,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
 		'provider', JSON_EXTRACT(payload, '$.provider'),
 		'model', JSON_EXTRACT(payload, '$.model'),
+		'recoveryState', JSON_EXTRACT(payload, '$.recoveryState'),
 		'childRunId', JSON_EXTRACT(payload, '$.childRunId'),
 		'usage', JSON_EXTRACT(payload, '$.usage'),
 		'toolCalls', JSON_EXTRACT(payload, '$.toolCalls'),
@@ -765,7 +791,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) domain.NodeRun {
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
-		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model,
+		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
 		ChildRunID: node.ChildRunID,
 		Usage:      node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
@@ -996,11 +1022,10 @@ func (r *RunsRepo) FilterRunsByProject(runs []domain.Run, projectID string) []do
 }
 
 func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) []domain.Run {
-	allowed := make(map[string]bool, len(projectIDs))
-	for _, id := range projectIDs {
-		allowed[id] = true
-	}
+	return r.filterRunsByScope(runs, domain.AnalyticsFilter{ProjectIDs: projectIDs})
+}
 
+func (r *RunsRepo) filterRunsByScope(runs []domain.Run, filter domain.AnalyticsFilter) []domain.Run {
 	issueIDs := map[string]struct{}{}
 	for _, run := range runs {
 		if strings.TrimSpace(run.ExecutionContext.ProjectID) == "" && run.ExecutionContext.IssueID != "" {
@@ -1021,7 +1046,8 @@ func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) 
 	}
 	out := make([]domain.Run, 0, len(runs))
 	for _, run := range runs {
-		if allowed[domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])] {
+		projectID := domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])
+		if filter.MatchesPersonalRun(projectID, run.IsWorkspace(), run.ExecutionContext.ResponsibleUserID) {
 			out = append(out, run)
 		}
 	}
@@ -1151,7 +1177,10 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return ErrRunDecisionStale
 			}
 			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
-				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{"cancel_requested": false, "pause_requested": false}).Error; err != nil {
+				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
+					"cancel_requested": false, "pause_requested": false,
+					"workspace_editor_id": 0, "workspace_edit_until": nil,
+				}).Error; err != nil {
 					return err
 				}
 			}
@@ -1270,34 +1299,70 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 		stored[id] = true
 	}
 	for _, art := range run.Artifacts {
-		id := art.ID
-		if id == "" {
-			id = fmt.Sprintf("%s-%s-%d-%s", run.ID, art.NodeID, art.Attempt, art.Name)
-		}
+		id := normalizeArtifactID(art.ID, run.ID, art.NodeID, art.Attempt, art.Name)
 		if stored[id] {
 			continue
 		}
-		if art.BlobID == "" && (len(art.Content) > domain.MaxInlineRunnerArtifactBytes || !utf8.ValidString(art.Content)) {
-			blob, err := saveArtifactBlob(tx, run.ID, id, strings.NewReader(art.Content))
-			if err != nil {
-				return fmt.Errorf("save artifact %s: %w", art.Name, err)
-			}
-			art.BlobID, art.Size, art.SHA256 = blob.ID, blob.Size, blob.SHA256
-		}
-		if art.BlobID != "" {
-			art.Content = ""
-		}
-		if err := upsert(tx, "run_artifacts", map[string]any{
-			"id": id, "run_id": run.ID, "node_id": art.NodeID, "attempt": art.Attempt,
-			"name": art.Name, "path": art.Path, "media_type": art.MediaType,
-			"size_bytes": art.Size, "sha256": art.SHA256, "repository_dir": art.RepositoryDir,
-			"content": art.Content, "blob_id": art.BlobID, "created_at": timePtr(art.CreatedAt),
-		}); err != nil {
+		if err := writeRunArtifact(tx, run.ID, id, art); err != nil {
 			return err
 		}
 		stored[id] = true
 	}
 	return nil
+}
+
+func writeRunArtifact(tx *gorm.DB, runID, id string, art domain.Artifact) error {
+	values := map[string]any{
+		"id": id, "run_id": runID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
+		"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
+		"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
+		"content": "", "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
+	}
+	if art.BlobID != "" {
+		return upsert(tx, "run_artifacts", values)
+	}
+	if len(art.Content) <= domain.MaxInlineRunnerArtifactBytes && utf8.ValidString(art.Content) {
+		values["content"] = art.Content
+		err := upsert(tx, "run_artifacts", values)
+		const mysqlDataTooLong = 1406
+		var sqlErr *mysql.MySQLError
+		if art.Content == "" || !errors.As(err, &sqlErr) || sqlErr.Number != mysqlDataTooLong ||
+			!strings.Contains(sqlErr.Message, "'content'") {
+			return err
+		}
+		// Old MySQL TEXT columns reject inline bodies over 65,535 bytes.
+		// The failed statement leaves the transaction usable for chunk storage.
+		values["content"] = ""
+	}
+	blob, err := saveArtifactBlob(tx, runID, id, strings.NewReader(art.Content))
+	if err != nil {
+		return fmt.Errorf("save artifact %s: %w", art.Name, err)
+	}
+	values["blob_id"], values["size_bytes"], values["sha256"] = blob.ID, blob.Size, blob.SHA256
+	return upsert(tx, "run_artifacts", values)
+}
+
+func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		id = fmt.Sprintf("%s-%s-%d-%s", runID, nodeID, attempt, name)
+	}
+	if len(id) <= 64 {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "art-" + hex.EncodeToString(sum[:20])
+}
+
+func clipUTF8Column(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,
@@ -1405,6 +1470,28 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 		return ErrRunLeaseLost
 	}
 	return nil
+}
+
+// ParkRunForApproval applies a scheduler's waiting decision only to the
+// snapshot that still owns the lease and has not changed since the check.
+// clearPause drops a pause flag that raced with the gate: with no pause
+// checkpoint parked anywhere, the gate supersedes the pause, and leaving the
+// flag set would block the very decision the gate is waiting for.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run, clearPause bool) (bool, error) {
+	now := time.Now().UTC()
+	updates := map[string]any{
+		"status":     "waiting",
+		"revision":   gorm.Expr("revision + 1"),
+		"updated_at": now,
+	}
+	if clearPause {
+		updates["pause_requested"] = false
+	}
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
+			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
+		Updates(updates)
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *RunsRepo) BindRunWorkspace(runID, instanceID string, generation int, host, root string) (bool, error) {
@@ -2138,6 +2225,23 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 			"workspace_editor_id": 0, "workspace_edit_until": nil,
 		}).Error
 	})
+}
+
+// SettleRunPauseAtGate drops a superseded pause without rewriting any nodes.
+// A newer decision, cancellation or execution owner takes precedence.
+func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status IN ('running', 'waiting') AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
+			run.ID, run.Generation, run.Revision, true, false).
+		Where("COALESCE(owner_instance_id, '') = ? AND (COALESCE(owner_instance_id, '') = '' OR lease_until > ?)", run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":          "waiting",
+			"pause_requested": false,
+			"revision":        gorm.Expr("revision + 1"),
+			"updated_at":      now,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {

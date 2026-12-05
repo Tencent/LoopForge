@@ -25,12 +25,16 @@ type TelemetrySource struct {
 
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
+	// Language is pinned when the run starts so retries and child runs use the same language.
+	Language        string `json:"language,omitempty"`
 	ExecutionPinned bool   `json:"executionPinned,omitempty"`
 	ProjectID       string `json:"projectId,omitempty"`
 	IssueID         string `json:"issueId,omitempty"`
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
-	ResponsibleUserID int64 `json:"responsibleUserId,omitempty"`
+	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// ClarificationInput records which conclusion was included when dispatch froze the run input.
+	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
 	// KnowledgeRefs optionally pins the running user's connector bindings for
 	// this SOP Run (nil = follow node KnowledgeRefs / role toggle).
 	KnowledgeRefs *[]KnowledgeRef `json:"knowledgeRefs,omitempty"`
@@ -87,6 +91,14 @@ type TelemetryContext struct {
 	EvolutionCanaryIDs []string `json:"evolutionCanaryIds,omitempty"`
 }
 
+type ClarificationInput struct {
+	Status   string `json:"status"` // included, not_ready, missing
+	Revision string `json:"revision,omitempty"`
+	// Source is "conversation" when the dispatch carried a clarification
+	// agreed in an AI workspace conversation.
+	Source string `json:"source,omitempty"`
+}
+
 type MetricPoint struct {
 	Name       string            `json:"name"`
 	Value      float64           `json:"value"`
@@ -97,6 +109,7 @@ type MetricPoint struct {
 
 type ToolObservation struct {
 	Name       string `json:"name"`
+	Command    string `json:"command,omitempty"` // Shell command detail, when available.
 	Operation  string `json:"operation,omitempty"`
 	CallID     string `json:"callId,omitempty"`
 	Success    *bool  `json:"success,omitempty"`

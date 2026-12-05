@@ -505,9 +505,9 @@ function evoAssetsHTML(){
 
 // ---------- 回归样本 ----------
 function evoSamplesHTML(){
-  const rows=(evo.samples||[]).map(s=>kbRow(kbText(evoRunLink(s.runId,s.runId),escapeHTML(s.note||'无备注')+(s.workflowId?` · ${escapeHTML(s.workflowId)}`:'')),`${kbValue(relativeTime(s.createdAt))}<button type="button" class="kb-btn small" data-evo-unpin="${escapeHTML(s.runId)}">移除</button>`));
-  const note=kbCaption('钉选样本每次提案都会回放，用来守住已知的好结果。在运行详情页点「钉为回归样本」添加。');
-  return kbPanel(kbPanelTitle('回归样本',`${rows.length} 个`),note+(rows.join('')||'<div class="kb-empty">还没有钉选样本</div>'),{label:'回归样本'});
+  const rows=(evo.samples||[]).map(s=>kbRow(kbText(evoRunLink(s.runId,s.runId),escapeHTML(s.note||lfT('无备注','No note'))+(s.workflowId?` · ${escapeHTML(s.workflowId)}`:'')),`${kbValue(relativeTime(s.createdAt))}<button type="button" class="kb-btn small" data-evo-unpin="${escapeHTML(s.runId)}">${lfT('移除','Remove')}</button>`));
+  const note=kbCaption(lfT('钉选样本每次提案都会回放，用来守住已知的好结果。在运行详情页点「钉为回归样本」添加。','Pinned samples replay on every proposal to guard known good results. Add one from a run detail page with "Pin as regression sample".'));
+  return kbPanel(kbPanelTitle(lfT('回归样本','Regression samples'),lfT(`${rows.length} 个`,`${rows.length}`)),note+(rows.join('')||`<div class="kb-empty">${lfT('还没有钉选样本','No pinned samples yet')}</div>`),{label:lfT('回归样本','Regression samples')});
 }
 
 // ---------- 抽屉 ----------
@@ -736,9 +736,15 @@ function evoEffectSummaryHTML(p){
   return `${counts}${comparison}${progress}${p.error?`<p class="evo-bad">${escapeHTML(p.error)}</p>`:''}<details class="evo-detail-more"><summary>验证明细</summary>${evoValidationSummary(p)}<button type="button" class="kb-btn small" data-evo-process="${escapeHTML(p.id)}">查看运行与判定</button></details>`;
 }
 function evoDetailSection(n,title,body){return `<section class="evo-detail-section"><h3><span>${n}</span>${title}</h3>${body}</section>`}
+function evoDismissButtonHTML(f){
+  const queued=(evo.overview?.queue||[]).some(item=>item.findingId===f.id&&item.status==='queued');
+  const reason=queued?lfT('该问题已排入后续改进，请先在改进任务里取消排队','Cancel the queued improvement before dismissing this finding.')
+    :f.status!=='open'?lfT('已进入改进流程或已关闭的问题不能忽略','Findings under improvement or already closed cannot be dismissed.'):'';
+  return `<button type="button" class="kb-btn quiet small" data-evo-dismiss="${escapeHTML(f.id)}"${reason?` disabled title="${escapeHTML(reason)}"`:''}>忽略</button>`;
+}
 function evoProblemHTML(r,p=null){
   const f=r?.f,c=r?.c;
-  const records=r?`<div id="evoRunPreview" class="evo-run-preview"></div><details class="evo-detail-more" id="evoRunDetails"><summary>全部运行记录</summary><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<p>处理范围：${escapeHTML(f.assetName||f.assetId)} 的全部问题。</p><div class="evo-finding-actions">${evoIssueState(f)==='done'?`<span>${escapeHTML(f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(f.id)}" data-days="${evoSnoozed(f)?0:EVO_SNOOZE_DAYS}"${f.status!=='open'?' disabled':''}>${evoSnoozed(f)?'取消暂缓':'暂缓 7 天'}</button><button type="button" class="kb-btn quiet small" data-evo-dismiss="${escapeHTML(f.id)}">忽略</button>${!f.triage?'<button type="button" class="kb-btn small" data-evo-rediagnose>重新检查</button>':''}`}</div></details>`:'';
+  const records=r?`<div id="evoRunPreview" class="evo-run-preview"></div><details class="evo-detail-more" id="evoRunDetails"><summary>全部运行记录</summary><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<p>处理范围：${escapeHTML(f.assetName||f.assetId)} 的全部问题。</p><div class="evo-finding-actions">${evoIssueState(f)==='done'?`<span>${escapeHTML(f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(f.id)}" data-days="${evoSnoozed(f)?0:EVO_SNOOZE_DAYS}"${f.status!=='open'?' disabled':''}>${evoSnoozed(f)?'取消暂缓':'暂缓 7 天'}</button>${evoDismissButtonHTML(f)}${!f.triage?'<button type="button" class="kb-btn small" data-evo-rediagnose>重新检查</button>':''}`}</div></details>`:'';
   const t=f?.triage,judgment=t?({fix:'建议处理',watch:'继续观察',noise:'可能偶发'}[t.verdict]||'待判断'):'依据不足';
   const estimate=t&&Number.isFinite(t.score)?`预计每周额外 ${evoNum(t.score)} 次问题运行`:'暂无影响估计';
   return `<h2>问题判断${r?`<span class="evo-muted">${c.runs||0} 次运行受影响</span>`:''}</h2><div class="evo-judgment-summary"><strong class="v-${escapeHTML(t?.verdict||'unknown')}">${escapeHTML(judgment)}</strong><span>${estimate}</span></div><p class="evo-judgment-scope">原问题判定针对整个${escapeHTML(evoKindLabel(f?.assetKind))}，不是本类问题的独立评分。</p>${p?.rationale?`<p class="evo-problem-lead">${escapeHTML(evoProblemText(c?.label||f?.title||p.title))}</p><details class="evo-detail-more evo-cause" id="evoRationaleDetails"><summary>修改理由 · 模型建议，待验证</summary><p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(p.rationale)}</p></details>`:`<p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(evoProblemText(f?.summary||c?.label||p?.title||'关联问题未载入'))}</p>`}${records}`;
@@ -1006,7 +1012,7 @@ function evoRenderEvidence(m,data){
     m.evidenceNode=chosen?.id||'';
     const reused=chosen?.reused;
     const before=source.run?.nodes?.[chosen?.id],after=candidate.run?.nodes?.[chosen?.id];
-    host.innerHTML=`<div class="evo-evidence-context"><h3>历史验证判定与运行记录</h3><div>${evoStatusBadge(EVO_OUTCOMES,replay.outcome)}<span>${escapeHTML(EVO_GROUPS[replay.group]?.[0]||'历史样本')} · 仅限本样本</span></div></div>${evoReplayJudgmentHTML(replay,source)}<div class="evo-evidence-links">${evoEvidenceRunLink(replay.sourceRunId,'原运行最新记录 ↗')}${evoEvidenceRunLink(replay.runId,'修改稿回放记录 ↗')}</div>${comparison.input?`<details class="evo-detail-more"><summary>验证使用的输入 · 摘要</summary><pre class="evo-output-excerpt">${escapeHTML(comparison.input)}</pre></details>`:''}${replay.error?`<p class="evo-bad">${escapeHTML(replay.error)}</p>`:''}<label class="evo-evidence-node-label">查看节点记录<select class="kb-input" data-evo-evidence-node>${nodes.map(n=>`<option value="${escapeHTML(n.id)}"${n.id===chosen?.id?' selected':''}>${escapeHTML(n.name||n.id)}${n.reused?' · 沿用':n.shaped?' · 受修改稿影响':''}</option>`).join('')}</select></label><div class="evo-output-pair"><section><h4>原运行最新记录</h4><small class="evo-muted">不是验证时的历史快照</small>${source.error?`<p class="evo-muted">原输出不可用：${escapeHTML(source.error)}</p>`:evoNodeExcerpt(before)}</section><section><h4>${reused?'回放保存的沿用产出':'修改稿回放记录'}</h4>${reused?'<small class="evo-muted">此节点未重跑，产出从原运行复制</small>':''}${candidate.error?`<p class="evo-muted">回放输出不可用：${escapeHTML(candidate.error)}</p>`:reused&&!after?'<p class="evo-muted">回放未保存该节点的沿用产出，不以原运行最新输出补齐。</p>':evoNodeExcerpt(after)}</section></div>${chosen?.source?.reason||chosen?.replay?.reason?`<details class="evo-detail-more"><summary>当前记录中的节点判定理由</summary>${chosen.source?.reason?`<p>原运行当前记录：${escapeHTML(chosen.source.reason)}</p>`:''}${chosen.replay?.reason?`<p>回放当前记录：${escapeHTML(chosen.replay.reason)}</p>`:''}</details>`:''}`;
+    host.innerHTML=`<div class="evo-evidence-context"><h3>历史验证判定与运行记录</h3><div>${evoStatusBadge(EVO_OUTCOMES,replay.outcome)}<span>${escapeHTML(EVO_GROUPS[replay.group]?.[0]||'历史样本')} · 仅限本样本</span></div></div>${evoReplayJudgmentHTML(replay,source)}<div class="evo-evidence-links">${evoEvidenceRunLink(replay.sourceRunId,'原运行最新记录 ↗')}${evoEvidenceRunLink(replay.runId,'修改稿回放记录 ↗')}</div>${comparison.input?`<details class="evo-detail-more"><summary>验证使用的输入 · 摘要</summary><pre class="evo-output-excerpt">${escapeHTML(comparison.input)}</pre></details>`:''}${replay.error?`<p class="evo-bad">${escapeHTML(replay.error)}</p>`:''}<label class="evo-evidence-node-label">查看节点记录<select class="kb-input" data-evo-evidence-node>${nodes.map(n=>`<option value="${escapeHTML(n.id)}"${n.id===chosen?.id?' selected':''} data-i18n-skip>${escapeHTML(n.name||n.id)}${n.reused?lfT(' · 沿用',' · Reused'):n.shaped?lfT(' · 受修改稿影响',' · Affected by the draft'):''}</option>`).join('')}</select></label><div class="evo-output-pair"><section><h4>原运行最新记录</h4><small class="evo-muted">不是验证时的历史快照</small>${source.error?`<p class="evo-muted">原输出不可用：${escapeHTML(source.error)}</p>`:evoNodeExcerpt(before)}</section><section><h4>${reused?'回放保存的沿用产出':'修改稿回放记录'}</h4>${reused?'<small class="evo-muted">此节点未重跑，产出从原运行复制</small>':''}${candidate.error?`<p class="evo-muted">回放输出不可用：${escapeHTML(candidate.error)}</p>`:reused&&!after?'<p class="evo-muted">回放未保存该节点的沿用产出，不以原运行最新输出补齐。</p>':evoNodeExcerpt(after)}</section></div>${chosen?.source?.reason||chosen?.replay?.reason?`<details class="evo-detail-more"><summary>当前记录中的节点判定理由</summary>${chosen.source?.reason?`<p>原运行当前记录：${escapeHTML(chosen.source.reason)}</p>`:''}${chosen.replay?.reason?`<p>回放当前记录：${escapeHTML(chosen.replay.reason)}</p>`:''}</details>`:''}`;
   }
 }
 
@@ -1428,24 +1434,35 @@ async function evoSetLevel(kind,id,level){
 
 async function evoUnpin(runId,btn){
   if(btn)btn.disabled=true;
-  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast('已移除样本','ok');await evoAfterChange()}
-  catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
+  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast(lfT('已移除样本','Sample removed'),'ok');await evoAfterChange()}
+  catch(err){toast(evoPinError(err),'err');if(btn)btn.disabled=false}
+}
+
+// The pin-sample API answers in Chinese; show the two known reasons in English.
+const EVO_PIN_ERRORS={
+  '该运行没有所属项目':'This run does not belong to a project',
+  '只能把成功的业务运行设为回归样本':'Only successful business runs (not evolution replays) can be pinned as regression samples',
+};
+function evoPinError(err){
+  const message=String(err?.message||'');
+  const en=EVO_PIN_ERRORS[message];
+  return en?lfT(message,en):message;
 }
 
 // ---------- 运行详情：反馈、钉为样本、回放标记 ----------
 function evoDecorateRunDetail(host,r){
   if(!host||!r)return;
   if(r.executionContext?.purpose==='evolution_replay'){
-    host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin','<span class="run-meta-chip evo-replay-chip" title="修改稿正文的回放运行：不交付需求、不发通知、不计入统计">进化回放</span>');
+    host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin',`<span class="run-meta-chip evo-replay-chip" title="${lfT('修改稿正文的回放运行：不交付需求、不发通知、不计入统计','A replay run of the revised prompt: it delivers no requirement, sends no notifications and is not counted in metrics.')}">${lfT('进化回放','Evolution replay')}</span>`);
     return;
   }
-  if((r.executionContext?.evolutionCanaryIds||[]).length)host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin','<span class="run-meta-chip evo-replay-chip" title="本次运行参与进化试用：受试资产使用修改稿正文，结果计入试用对比">进化试用</span>');
+  if((r.executionContext?.evolutionCanaryIds||[]).length)host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin',`<span class="run-meta-chip evo-replay-chip" title="${lfT('本次运行参与进化试用：受试资产使用修改稿正文，结果计入试用对比','This run joined an evolution trial: candidate assets ran the revised prompt and its result counts toward the trial comparison.')}">${lfT('进化试用','Evolution trial')}</span>`);
   if(!['succeeded','failed','cancelled'].includes(r.status)||!r.executionContext?.projectId)return;
   const actions=host.querySelector('.run-header-actions');if(!actions)return;
-  actions.insertAdjacentHTML('afterbegin',`<button class="button ghost small" data-evo-feedback="${escapeHTML(r.id)}" title="把问题反馈给RSI工作台，参与角色与规则的诊断">反馈问题</button><button class="button ghost small" data-evo-pin="${escapeHTML(r.id)}" title="每次进化提案都会回放这次运行">钉为回归样本</button>`);
+  actions.insertAdjacentHTML('afterbegin',`<button class="button ghost small" data-evo-feedback="${escapeHTML(r.id)}" title="${lfT('把问题反馈给RSI工作台，参与角色与规则的诊断','Report the problem to the RSI workbench to help diagnose roles and rules.')}">${lfT('反馈问题','Report an issue')}</button><button class="button ghost small" data-evo-pin="${escapeHTML(r.id)}" title="${lfT('每次进化提案都会回放这次运行','Every evolution proposal replays this run.')}">${lfT('钉为回归样本','Pin as regression sample')}</button>`);
   actions.querySelector('[data-evo-feedback]')?.addEventListener('click',async ev=>{
     const btn=ev.currentTarget,nodeId=state.selectedRunNode||'';
-    const detail=await afPrompt({title:'反馈问题',message:'请写清预期结果、实际结果和需要改进的地方。提交后会整理为关联角色的问题。',defaultValue:'',multiline:true});
+    const detail=await afPrompt({title:lfT('反馈问题','Report an issue'),message:lfT('请写清预期结果、实际结果和需要改进的地方。提交后会整理为关联角色的问题。','Describe the expected result, the actual result and what should improve. It is filed as an issue on the related role.'),defaultValue:'',multiline:true});
     if(!detail||!String(detail).trim())return;
     btn.disabled=true;
     try{
@@ -1454,20 +1471,20 @@ function evoDecorateRunDetail(host,r){
       if(btn.isConnected){
         host.querySelector('.evo-feedback-result')?.remove();
         const notice=document.createElement('div');notice.className='evo-feedback-result';notice.setAttribute('role','status');
-        notice.innerHTML=`<span>${escapeHTML(result.message||'反馈已保存，请在RSI工作台检查最近运行后查看。')}</span>${result.findingId?'<button type="button">查看问题 ↗</button>':''}`;
+        notice.innerHTML=`<span>${escapeHTML(result.message||lfT('反馈已保存，请在RSI工作台检查最近运行后查看。','Feedback saved; check the RSI workbench after the recent runs.'))}</span>${result.findingId?`<button type="button">${lfT('查看问题 ↗','View issue ↗')}</button>`:''}`;
         notice.querySelector('button')?.addEventListener('click',()=>evoOpenFeedbackFinding(result));host.prepend(notice);
       }
-      toast(result.findingId?'反馈已加入RSI工作台':'反馈已保存，详见提示','ok');
+      toast(result.findingId?lfT('反馈已加入RSI工作台','Feedback filed in the RSI workbench'):lfT('反馈已保存，详见提示','Feedback saved; see the notice above'),'ok');
     }catch(err){toast(err.message,'err')}
     finally{btn.disabled=false}
   });
   actions.querySelector('[data-evo-pin]')?.addEventListener('click',async ev=>{
     const btn=ev.currentTarget;
-    const note=await afPrompt({title:'钉为回归样本',message:'备注（可选），说明这次运行为什么值得守住：',defaultValue:''});
+    const note=await afPrompt({title:lfT('钉为回归样本','Pin as regression sample'),message:lfT('备注（可选），说明这次运行为什么值得守住：','Note (optional): why this run is worth keeping:'),defaultValue:''});
     if(note===null||note===undefined)return;
     btn.disabled=true;
-    try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast('已钉为回归样本','ok')}
-    catch(err){toast(err.message,'err')}
+    try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast(lfT('已钉为回归样本','Pinned as a regression sample'),'ok')}
+    catch(err){toast(evoPinError(err),'err')}
     finally{btn.disabled=false}
   });
 }
@@ -1476,7 +1493,7 @@ async function evoOpenFeedbackFinding(result){
   const pid=result.projectId;
   if(state.projectFilter!==pid){
     const picker=$('#projectSwitcher');
-    if(!picker?.onchange||![...picker.options].some(o=>o.value===pid))return toast('请先选择该运行所属项目，再打开RSI工作台','warn');
+    if(!picker?.onchange||![...picker.options].some(o=>o.value===pid))return toast(lfT('请先选择该运行所属项目，再打开RSI工作台','Switch to the run\'s project first, then open the RSI workbench'),'warn');
     await picker.onchange({target:{value:pid}});
     if(state.projectFilter!==pid)return;
   }

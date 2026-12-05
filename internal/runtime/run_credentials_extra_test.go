@@ -103,6 +103,22 @@ func TestCompactCommandRedactsCredentialEnvKeysByOrigin(t *testing.T) {
 	}
 }
 
+func TestDockerExecPassesCredentialEnvironmentByName(t *testing.T) {
+	useFakeCommands(t, map[string]string{"docker": `#!/bin/sh
+test "$BOUND_HEADER" = "fixture-header-value" || exit 1
+printf '%s\n' "$@"
+`})
+	sb := &dockerSandbox{name: "fixture", workspace: t.TempDir()}
+	command := CommandSpec{
+		Argv: []string{"true"}, environment: map[string]string{"BOUND_HEADER": "fixture-header-value"},
+		credentialEnvKeys: []string{"BOUND_HEADER"},
+	}
+	args, err := sb.execOnce(t.Context(), command, nil)
+	if err != nil || !strings.Contains(args, "-e\nBOUND_HEADER\n") || strings.Contains(args, "fixture-header-value") {
+		t.Fatalf("Docker must receive the bound value through its environment and only the name on argv: %v", err)
+	}
+}
+
 func TestBindExtraMarksCredentialEnvKeysForRedaction(t *testing.T) {
 	sb := &localSandbox{id: "extra-cred-redact", workspace: t.TempDir()}
 	command := CommandSpec{

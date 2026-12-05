@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 //go:embed browser_assets/Dockerfile browser_assets/entrypoint.sh browser_assets/cdp-relay.mjs
@@ -128,9 +129,12 @@ func unwrapSandbox(sb Sandbox) Sandbox {
 	return nil
 }
 
-func browserUsageHint(servers []domain.MCPServerDefinition) string {
+func browserUsageHint(servers []domain.MCPServerDefinition, lang locale.Language) string {
 	for _, m := range servers {
 		if m.ID == BrowserMCPServerID {
+			if lang == locale.English {
+				return "\n### Agent browser\nThis run has a shared Chromium browser (mcp__" + BrowserMCPServerID + "__* via Playwright). Use it to open pages, click, fill forms, and take screenshots. The user can watch and take control from the run panel. Use a fresh snapshot if they change the page. Put screenshots and related output in `.agentflow/browser/`.\n"
+			}
 			return "\n### Agent 浏览器\n本运行自带一个真实 Chromium（mcp__" + BrowserMCPServerID + "__*，Playwright MCP）。打开网页、点击、填表、截图都用它，不要自己安装或启动浏览器。用户能在任务面板实时看到并接管同一个浏览器；看到页面被用户改动时以当前快照为准。截图等输出写在 `.agentflow/browser/`。\n"
 		}
 	}
@@ -151,10 +155,15 @@ func BrowserDeviceScale() string {
 
 func dockerBrowserContainerName(base string) string { return base + "-browser" }
 
-var browserImageMu sync.Mutex
+func configuredBrowserImage() string {
+	if image := strings.TrimSpace(os.Getenv("AGENTFLOW_BROWSER_IMAGE")); image != "" {
+		return image
+	}
+	return strings.TrimSpace(os.Getenv("LOOPFORGE_BROWSER_RELEASE_IMAGE"))
+}
 
 func browserImageName() (string, error) {
-	if image := strings.TrimSpace(os.Getenv("AGENTFLOW_BROWSER_IMAGE")); image != "" {
+	if image := configuredBrowserImage(); image != "" {
 		return image, nil
 	}
 	h := sha256.New()
@@ -176,19 +185,28 @@ func browserImageName() (string, error) {
 	return "agentflow-browser-" + hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
-// EnsureBrowserImage builds the sidecar image once per content hash. It is
-// exported for ensure-chromium style pre-warming.
+// EnsureBrowserImage pulls the release sidecar or builds a source checkout's
+// bundled sidecar once per content hash.
 func EnsureBrowserImage(ctx context.Context) (string, error) {
 	image, err := browserImageName()
 	if err != nil {
 		return "", err
 	}
-	browserImageMu.Lock()
-	defer browserImageMu.Unlock()
 	if dockerImageExists(ctx, image) {
 		return image, nil
 	}
-	if os.Getenv("AGENTFLOW_BROWSER_IMAGE") != "" {
+	unlock, err := lockDockerImage(ctx, image)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if dockerImageExists(ctx, image) {
+		return image, nil
+	}
+	if os.Getenv("LOOPFORGE_OFFLINE") == "1" {
+		return "", fmt.Errorf("browser image %q is missing from the offline Docker daemon", image)
+	}
+	if configuredBrowserImage() != "" {
 		if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("docker pull %s: %w: %s", image, err, tailOutput(out))
 		}

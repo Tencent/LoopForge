@@ -47,3 +47,89 @@ test('recorded-only feedback explains why instead of promising a generated probl
   assert.equal(result.querySelector('img'),null);
   assert.equal(result.querySelector('button'),null);
 });
+
+test('queued findings explain why dismiss is disabled until the queue entry is removed', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  const result = app.evaluate(`(() => {
+    const f={id:'queued-finding',status:'open',assetKind:'agent',assetId:'writer',sampleRunIds:[]};
+    const row={f,title:'Finding',key:'queued-finding',c:{count:1,runs:1},runs:[]};
+    evo.overview={queue:[{findingId:f.id,status:'queued'}],findings:[f],proposals:[]};
+    const button=()=>{const host=document.createElement('div');host.innerHTML=evoProblemHTML(row);return host.querySelector('[data-evo-dismiss]')};
+    const queued=button();
+    evo.overview.queue=[];
+    return [queued.disabled,queued.title,button().disabled];
+  })()`);
+  assert.equal(result[0],true);
+  assert.match(result[1],/取消排队/);
+  assert.equal(result[2],false);
+});
+
+test('English mode renders the run detail feedback and pin controls in English', async (t) => {
+  const app = await loadApp({ lang: 'en' }); t.after(app.close);
+  const isEn = app.evaluate(`document.documentElement.dataset.lang==='en' && window.lfT('中文','English')==='English'`);
+  assert.equal(isEn, true, 'the app must boot in English mode for this test');
+  const labels = app.evaluate(`(() => {
+    const host=document.createElement('div');
+    host.innerHTML='<div class="run-header-actions"></div><div class="run-header-meta"></div>';
+    evoDecorateRunDetail(host,{id:'i18n-run',status:'succeeded',executionContext:{projectId:'project-1'}});
+    const buttons=[...host.querySelectorAll('[data-evo-feedback],[data-evo-pin]')].map(b=>({label:b.textContent.trim(),title:b.title}));
+    evoDecorateRunDetail(host,{id:'i18n-replay',status:'succeeded',executionContext:{purpose:'evolution_replay',projectId:'project-1'}});
+    const chip=host.querySelector('.evo-replay-chip');
+    return {buttons,chip:{label:chip?.textContent.trim(),title:chip?.title}};
+  })()`);
+  const HAN = /[㐀-鿿]/;
+  for (const b of labels.buttons) {
+    assert.doesNotMatch(b.label, HAN);
+    assert.doesNotMatch(b.title, HAN);
+  }
+  assert.match(labels.buttons[0].label, /Report an issue/);
+  assert.match(labels.buttons[1].label, /Pin as regression sample/);
+  assert.doesNotMatch(labels.chip.label, HAN);
+  assert.doesNotMatch(labels.chip.title, HAN);
+});
+
+test('English mode unpins a regression sample with an English toast', async (t) => {
+  const app = await loadApp({ lang: 'en' }); t.after(app.close);
+  app.evaluate(`
+    window.__unpinToasts=[];
+    window.__origToast=window.toast;
+    window.toast=(msg,kind)=>{window.__unpinToasts.push(String(msg));return window.__origToast(msg,kind);};
+    window.evoAfterChange=async()=>{};
+    const view=document.createElement('div');
+    view.id='evolutionView';
+    const btn=document.createElement('button');
+    btn.dataset.evoUnpin='en-unpin-run';
+    view.appendChild(btn);
+    document.body.appendChild(view);
+    btn.click();
+  `);
+  await settle(6);
+  const toasts = app.evaluate(`(()=>{window.toast=window.__origToast;return window.__unpinToasts})()`);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0], 'Sample removed');
+});
+
+test('English mode localizes the server reasons when pinning a regression sample fails', async (t) => {
+  const app = await loadApp({ lang: 'en', routes: [
+    { method: 'POST', path: '/api/runs/pin-fail-run/pin-sample', status: 409, body: { error: '只能把成功的业务运行设为回归样本' } },
+  ] }); t.after(app.close);
+  app.evaluate(`
+    window.__pinToasts=[];
+    window.__origToast=window.toast;
+    window.toast=(msg,kind)=>{window.__pinToasts.push(String(msg));return window.__origToast(msg,kind);};
+    window.afPrompt=async()=>'';
+    const view=document.createElement('div');
+    view.id='evolutionView';
+    document.body.appendChild(view);
+    const host=document.createElement('div');
+    host.innerHTML='<div class="run-header-actions"></div><div class="run-header-meta"></div>';
+    document.body.appendChild(host);
+    evoDecorateRunDetail(host,{id:'pin-fail-run',status:'succeeded',executionContext:{projectId:'project-1'}});
+    host.querySelector('[data-evo-pin]').click();
+  `);
+  await settle(8);
+  const toasts = app.evaluate('window.__pinToasts');
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0], /Only successful business runs .* can be pinned as regression samples/);
+  assert.doesNotMatch(toasts[0], /[\u3400-\u9fff]/);
+});

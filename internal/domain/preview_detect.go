@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -113,7 +115,7 @@ type npmPackageJSON struct {
 // DetectFrontendProject reports whether workspace looks like a frontend (or
 // already-built static site). Non-frontend repos should skip preview instead
 // of inventing a page or failing the LOOP.
-func DetectFrontendProject(root string) (bool, string) {
+func DetectFrontendProject(root string, excludedDirs ...string) (bool, string) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return false, "工作区为空"
@@ -140,7 +142,7 @@ func DetectFrontendProject(root string) (bool, string) {
 			return nil
 		}
 		if d.IsDir() {
-			if previewDetectSkipDir(d.Name(), rel) {
+			if previewDetectSkipDir(d.Name(), rel) || slices.Contains(excludedDirs, path) {
 				return fs.SkipDir
 			}
 			return nil
@@ -148,6 +150,9 @@ func DetectFrontendProject(root string) (bool, string) {
 		files++
 		if files > maxPreviewDetectFiles {
 			return fs.SkipAll
+		}
+		if !d.Type().IsRegular() {
+			return nil
 		}
 		if hit, why := frontendFileEvidence(path, rel, d.Name()); hit {
 			found = true
@@ -207,9 +212,12 @@ func packageJSONFrontend(path string) (bool, string) {
 		}
 	}
 	for _, cmd := range pkg.Scripts {
-		lower := strings.ToLower(cmd)
+		words := strings.FieldsFunc(strings.ToLower(cmd), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.'
+		})
+		script := " " + strings.Join(words, " ") + " "
 		for _, token := range frontendScriptTokens {
-			if strings.Contains(lower, token) {
+			if strings.Contains(script, " "+token+" ") {
 				return true, "scripts:" + token
 			}
 		}

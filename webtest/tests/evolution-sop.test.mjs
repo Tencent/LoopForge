@@ -453,11 +453,21 @@ test('SOP workbench detail: canvas trend, versions rollback labels, gray publish
   await settle(4);
   assert.equal($('#evoSopDetailPage'), null);
   $('[data-evo-budget-open]').click();
-  $('#evoBudgetDaily').value = '100000';
-  $('#evoBudgetMonthly').value = '500000';
+  assert.match($('#evoBudgetDailyUsed').textContent, /今日已用 0$/);
+  // Budgets are plain token counts: values between the old 10k/100k steps must pass browser validation.
+  $('#evoBudgetDaily').value = '25000';
+  $('#evoBudgetMonthly').value = '150000';
+  assert.equal($('#evoBudgetDaily').validity.stepMismatch, false, 'daily budget 25000 must not be blocked by step validation');
+  assert.equal($('#evoBudgetMonthly').validity.stepMismatch, false, 'monthly budget 150000 must not be blocked by step validation');
+  assert.equal($('#evoBudgetForm').checkValidity(), true);
+  app.router.put('/api/evolution/budget?projectId=project-1', () => ({ dailyTokenLimit: 25000, monthlyTokenLimit: 150000, dailyUsedTokens: 0, monthlyUsedTokens: 0 }));
   $('#evoBudgetForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(4);
-  assert.ok(app.router.calls.some(c => c.method === 'PUT' && c.path === '/api/evolution/budget' && c.body?.dailyTokenLimit === 100000));
+  assert.ok(app.router.calls.some(c => c.method === 'PUT' && c.path === '/api/evolution/budget' && c.body?.dailyTokenLimit === 25000 && c.body?.monthlyTokenLimit === 150000));
+  // Nothing used yet reads 0, not the "no data" dash.
+  const budgetButton = $('[data-evo-budget-open]');
+  assert.equal(budgetButton.textContent, '日预算 0/25.0k');
+  assert.match(budgetButton.title, /^今日 0 \/ 25\.0k；本月 0 \/ 150\.0k$/);
 });
 
 test('evolution SOP: three-layer scorer trace, semantic judge, auto-release guard, and one-sentence assertion dialog', async (t) => {
@@ -575,6 +585,15 @@ test('evolution SOP: three-layer scorer trace, semantic judge, auto-release guar
   await settle(1);
   assert.equal($('#evoSopAssertCount').textContent, '1');
   assert.match($('#evoSopAssertFootStatus').textContent, /支持自动发布/);
+
+  // Enter that commits an IME candidate (pinyin) must not send the half-typed sentence.
+  const generateCalls = () => app.router.calls.filter(c => c.method === 'POST' && c.path === '/api/evolution/sops/wf-bug/assertions/generate').length;
+  const before = generateCalls();
+  $('#evoSopAssertPrompt').value = '必须生成';
+  $('#evoSopAssertPrompt').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+  $('#evoSopAssertPrompt').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  await settle(4);
+  assert.equal(generateCalls(), before, 'IME composition Enter must not trigger generation');
 
   // Enter key triggers generation; empty candidates & error response both surface errors cleanly.
   app.router.post('/api/evolution/sops/wf-bug/assertions/generate', () => ({ source: 'rule', candidates: [] }));
