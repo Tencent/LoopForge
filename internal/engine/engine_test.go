@@ -1037,6 +1037,34 @@ func TestPrepareRepositoryResumeKeepsLocalCommitsWhenRemoteWorkBranchExists(t *t
 	}
 }
 
+func TestPrepareRepositoryTracksPushedWorkBranch(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	source, remote, workspace := filepath.Join(root, "source"), filepath.Join(root, "remote.git"), filepath.Join(root, "workspace")
+	writeGitRepoWithWorkBranch(t, source, remote, "feature/fix-issue-18")
+	ctx := domain.RepositoryContext{RepositoryID: "skillhub", CloneURL: remote, BaseBranch: "master", WorkBranch: "feature/fix-issue-19", CreateNewWorkBranch: true}
+	if err := prepareRepository(context.Background(), workspace, ctx); err != nil {
+		t.Fatal(err)
+	}
+	// An agent commits on the work branch and publishes it the way a CLI agent
+	// does. gh pr create resolves the current branch through the remote-tracking
+	// ref that git push -u must write; a --single-branch clone skips it because
+	// the pushed branch does not match remote.origin.fetch.
+	if err := os.WriteFile(filepath.Join(workspace, "work.txt"), []byte("work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, workspace, "config", "user.email", "test@example.com")
+	mustGit(t, workspace, "config", "user.name", "Test")
+	mustGit(t, workspace, "add", ".")
+	mustGit(t, workspace, "commit", "-m", "work on the branch")
+	if output, err := exec.Command("git", "-C", workspace, "push", "-u", "origin", ctx.WorkBranch).CombinedOutput(); err != nil {
+		t.Fatalf("push -u origin %s: %v: %s", ctx.WorkBranch, err, output)
+	}
+	if output, err := exec.Command("git", "-C", workspace, "rev-parse", "--verify", "refs/remotes/origin/"+ctx.WorkBranch).CombinedOutput(); err != nil {
+		t.Fatalf("push -u did not create the remote-tracking ref that gh pr create needs: %v: %s", err, output)
+	}
+}
+
 func writeGitRepoWithWorkBranch(t *testing.T, source, remote, workBranch string) {
 	t.Helper()
 	if err := os.MkdirAll(source, 0o700); err != nil {

@@ -286,6 +286,15 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return fmt.Errorf("set origin url: %w", err)
 		}
 	}
+	// A --single-branch clone (fresh or from the repository cache) narrows
+	// remote.origin.fetch to the base branch. git then skips the remote-tracking
+	// ref when `git push -u origin <work branch>` creates a new branch, and
+	// `gh pr create` refuses to run because it cannot resolve the current
+	// branch. Widen the refspec like a full clone would have; this only
+	// rewrites the remote's config and fetches nothing extra.
+	if _, err := gitC(ctx, workspace, "remote", "set-branches", "origin", "*"); err != nil {
+		return fmt.Errorf("widen origin fetch refspec: %w", err)
+	}
 	// Clone and the authorized object cache already fetched this branch. The
 	// seed/fallback path may have cloned a different branch, so fetch the exact
 	// baseline refspec when its tracking ref is missing.
