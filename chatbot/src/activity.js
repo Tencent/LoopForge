@@ -281,7 +281,7 @@ export function subagentDispatchStatus(step, live) {
   if (step?.outcome === "interrupted") return { label: "已中断", tone: "interrupted" };
   if (step?.failed) return { label: "失败", tone: "failed" };
   if (step?.finishedAt) return { label: "已完成", tone: "done" };
-  return live
+  return live && step?.messageIndex == null
     ? { label: "运行中", tone: "running" }
     : { label: "已中断", tone: "interrupted" };
 }
@@ -316,7 +316,7 @@ export function collectSubagents(messages = [], liveSteps = [], liveModel = "", 
     const model = String(step.ranModel || step.model || replyModel || "").trim();
     if (model) agent.models[step.id] = model;
     agent.model = model || agent.model;
-    agent.dispatches.push(step);
+    agent.dispatches.push(messageIndex == null ? step : { ...step, messageIndex });
     if (activityRef && !agent.deferredActivity) agent.deferredActivity = { index: messageIndex, activityRef };
     // What it published, and the role deliverables the platform collected
     // when it finished (a required one it did not write is marked missing).

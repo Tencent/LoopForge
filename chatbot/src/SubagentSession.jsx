@@ -107,7 +107,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                       startedAt={step.startedAt}
                       finishedAt={step.finishedAt !== "done" ? step.finishedAt : null}
                       live={running}
-                      interrupted={!live && !step.finishedAt}
+                      interrupted={status.tone === "interrupted" && !step.finishedAt}
                     />
                   ) : null}
                   {step.output ? (
