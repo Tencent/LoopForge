@@ -151,6 +151,21 @@ test('project switcher keeps user project names but translates the built-in demo
   const options = [...host.querySelectorAll('option')].map((o) => o.textContent);
   assert.ok(options.includes('LF · LoopForge demo project'), 'the demo project name is product copy');
   assert.ok(options.includes(`P1 · ${NAME}`), 'a user project name is not rewritten fragment by fragment');
+
+  // A renamed welcome project is user data again: only the built-in name is
+  // product copy, so the renamed name must survive the English fragment pass.
+  app.evaluate(`
+    state.data.projects=[{id:'welcome',key:'LF',name:${JSON.stringify(NAME)}},{id:'p1',key:'P1',name:${JSON.stringify(NAME)}}];
+    state.projectFilter='p1';
+    renderProjectSwitcher();
+  `);
+  const renamedHtml = app.evaluate(`document.getElementById('projectSwitcher').innerHTML`);
+  const renamedWindow = await englishPage();
+  t.after(() => renamedWindow.close());
+  const renamedHost = await rendered(renamedWindow, `<select>${renamedHtml}</select>`);
+  const renamedOptions = [...renamedHost.querySelectorAll('option')].map((o) => o.textContent);
+  assert.ok(renamedOptions.includes(`LF · ${NAME}`),
+    `a renamed demo project keeps the user-typed name: ${JSON.stringify(renamedOptions)}`);
 });
 
 test('switching projects with unsaved LOOP edits asks in English without leaking Chinese', async (t) => {

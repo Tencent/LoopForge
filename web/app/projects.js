@@ -4,8 +4,11 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  // Project names are user data, except the built-in demo project whose name is product copy.
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}"${p.id==='welcome'?'':' data-i18n-data'} ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
+  // Project names are user data. The built-in demo project's name is product
+  // copy only while it is still the built-in name — once renamed it is user
+  // data again, so the i18n-data guard must come back (projectDisplayName
+  // uses the same check when deciding whether to translate it at render time).
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}"${p.id==='welcome'&&(p.name||p.id)==='LoopForge 体验项目'?'':' data-i18n-data'} ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
