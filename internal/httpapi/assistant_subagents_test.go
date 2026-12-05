@@ -619,6 +619,84 @@ func TestRoleSubagentCannotSubmitTheReply(t *testing.T) {
 	}
 }
 
+func TestConversationNativeRoleAssetsReachRunner(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	role := roleSubagent{
+		Role:   domain.AgentDefinition{ID: "review", Name: "Review", Prompt: "Follow the role's review checklist."},
+		Rules:  []domain.RuleDefinition{{ID: "rule", Content: "Return the review verdict."}},
+		Skills: []domain.SkillDefinition{{ID: "review-guide", Content: "Review guide"}},
+	}
+	for _, tc := range []struct {
+		provider, path, metadata string
+	}{
+		{runtime.AgentCLICursor, "home/.cursor/loopforge-roles/agents/role-review.md", "name: role-review"},
+		{runtime.AgentCLIOpenCode, "home/.config/opencode/agents/role-review.md", "mode: subagent\npermission:"},
+		{runtime.AgentCLIAntigravity, "home/.gemini/config/agents/role-review.md", "subagent: true\nmainAgent: false"},
+		{runtime.AgentCLIKimi, "home/.kimi-code/agents/role-review.md", "name: role-review"},
+		{runtime.AgentCLIZCode, "home/.zcode/agents/role-review.md", "name: role-review"},
+		{runtime.AgentCLIDeepSeek, "home/.dsh/loopforge-roles/patch.json", `"allowedAgentPresets":["loopforge-default","role-review"]`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			source, runner := t.TempDir(), t.TempDir()
+			req := assistantRequest{Model: tc.provider + ":test", roles: []roleSubagent{role}, workspaceMode: true}
+			if err := h.writeConversationAssets(source, req, nil); err != nil {
+				t.Fatal(err)
+			}
+			files, err := conversationInputFiles(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool := &runtime.ConversationProcessPool{}
+			prepared, err := pool.Handle(t.Context(), runner, "", nil, runtime.ConversationProcessRequest{Operation: "prepare"}, nil)
+			if err != nil || !prepared.RoleProfileFiles {
+				t.Fatalf("runner did not advertise role profile support: %v", err)
+			}
+			request := runtime.ConversationProcessRequest{Operation: "sync", SourceRoot: source, Files: files}
+			if _, err := pool.Handle(t.Context(), runner, "", nil, request, nil); err != nil {
+				t.Fatal(err)
+			}
+			profile, err := os.ReadFile(filepath.Join(runner, tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{tc.metadata, role.Role.Prompt, role.Rules[0].Content, role.Skills[0].ID} {
+				if !strings.Contains(string(profile), want) {
+					t.Fatalf("missing %q in %s:\n%s", want, tc.path, profile)
+				}
+			}
+			if tc.provider != runtime.AgentCLIDeepSeek && !strings.Contains(string(profile), "workbench_platform_mode") {
+				t.Fatalf("role profile is missing the platform-mode tool restriction: %s", tc.path)
+			}
+			if tc.provider == runtime.AgentCLICursor {
+				manifest := filepath.Join(runner, runtime.ConversationCursorRolePlugin, ".cursor-plugin", "plugin.json")
+				if _, err := os.Stat(manifest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req.roles = nil
+			if err := h.writeConversationAssets(source, req, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(source, tc.path)); !os.IsNotExist(err) {
+				t.Fatalf("previous role file was retained: %v", err)
+			}
+			if _, err := pool.Handle(t.Context(), runner, "", nil, runtime.ConversationProcessRequest{Operation: "resetAssets"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(runner, tc.path)); !os.IsNotExist(err) {
+				t.Fatalf("runner kept a removed role file: %v", err)
+			}
+		})
+	}
+}
+
+func TestOpenCodeTaskKeepsNativeRoleIdentity(t *testing.T) {
+	event, ok := assistantToolStreamEvent("call", "task", json.RawMessage(`{"description":"Review","subagent_type":"role-review","prompt":"Check changes"}`))
+	if !ok || event.Subagent != "role-review" || event.Detail != "Review" {
+		t.Fatalf("OpenCode role was lost in the tool event: %+v", event)
+	}
+}
+
 // Only Main Bot picks the workspace: while a dispatch runs, opening or
 // switching one is refused whoever calls it, built-in subagents included.
 func TestWorkspaceStaysWhileADispatchRuns(t *testing.T) {

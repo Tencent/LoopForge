@@ -104,6 +104,43 @@ func conversationPoll(t *testing.T, p *ConversationProcessPool, ctx context.Cont
 		}
 	}
 }
+
+func TestCursorConversationLoadsSyncedRolePlugin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	pool := &ConversationProcessPool{}
+	manifest := ConversationCursorRolePlugin + "/.cursor-plugin/plugin.json"
+	if _, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+		Operation: "sync",
+		Files:     []ConversationFile{{Path: manifest, Data: []byte(`{"name":"loopforge-roles"}`), Mode: 0o644}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "cursor-agent")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '[%s]' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if !want {
+			if _, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "resetAssets"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+			Operation: "start",
+			Command:   &ConversationCommand{Provider: AgentCLICursor, Argv: []string{binary, "-p", "Review."}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := conversationPoll(t, pool, ctx, root, result.ID)
+		if strings.Contains(out, "[--plugin-dir]["+filepath.Join(root, ConversationCursorRolePlugin)+"]") != want {
+			t.Fatalf("Cursor plugin arguments with role assets %t: %q", want, out)
+		}
+	}
+}
+
 func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

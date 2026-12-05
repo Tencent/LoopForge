@@ -334,7 +334,7 @@ func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistant
 		text += " · " + detail
 	}
 	event := assistantStreamEvent{Kind: "tool", Tool: tool, Detail: detail, Text: text, ID: strings.TrimSpace(id)}
-	if name == "Agent" || name == "Task" {
+	if strings.EqualFold(name, "Agent") || strings.EqualFold(name, "Task") {
 		var dispatch struct {
 			SubagentType string `json:"subagent_type"`
 			Prompt       string `json:"prompt"`
@@ -461,7 +461,7 @@ func assistantToolDisplay(name string, input json.RawMessage) (string, string) {
 		return ""
 	}
 	switch name {
-	case "Agent", "Task":
+	case "Agent", "Task", "agent", "task":
 		return name, truncateRunes(str("description"), 160)
 	case "workbench_publish_artifact":
 		if title := str("title"); title != "" {

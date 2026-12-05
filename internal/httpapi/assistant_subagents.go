@@ -86,10 +86,10 @@ var roleSubagentUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 // with the subagent name, description and the role's skills (already written
 // to the CLI home), then the role's brief followed by its rules.
 func roleAgentFile(item roleSubagent) string {
-	return renderRoleAgentFile(item, false)
+	return renderConversationRoleMarkdown(item, false, "")
 }
 
-func renderRoleAgentFile(item roleSubagent, workspace bool) string {
+func renderConversationRoleMarkdown(item roleSubagent, workspace bool, provider string) string {
 	role := item.Role
 	quote := func(v string) string {
 		raw, _ := json.Marshal(v)
@@ -98,16 +98,27 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + roleSubagentName(role.ID) + "\n")
 	b.WriteString("description: " + quote(roleAgentDescription(role)) + "\n")
+	if provider == runtime.AgentCLIAntigravity {
+		b.WriteString("subagent: true\nmainAgent: false\n")
+	}
 	// Submitting the reply ends Main Bot's whole turn with the subagent's
 	// text; a write that needs the user's confirmation goes back to Main Bot.
-	b.WriteString("disallowedTools:\n")
+	if provider == runtime.AgentCLIOpenCode {
+		b.WriteString("mode: subagent\npermission:\n")
+	} else {
+		b.WriteString("disallowedTools:\n")
+	}
 	for _, tool := range subagentBlockedTools {
 		if !workspace && tool == subagentPlatformModeTool {
 			continue
 		}
-		b.WriteString("  - " + tool + "\n")
+		if provider == runtime.AgentCLIOpenCode {
+			b.WriteString("  '*" + strings.TrimPrefix(tool, "mcp__agentflow_session__") + "': deny\n")
+		} else {
+			b.WriteString("  - " + tool + "\n")
+		}
 	}
-	if len(item.Skills) > 0 {
+	if provider == "" && len(item.Skills) > 0 {
 		b.WriteString("skills:\n")
 		for _, skill := range item.Skills {
 			b.WriteString("  - " + runtime.SkillName(skill.ID) + "\n")
@@ -115,6 +126,9 @@ func renderRoleAgentFile(item roleSubagent, workspace bool) string {
 	}
 	b.WriteString("---\n")
 	b.WriteString(roleAgentInstructions(item, workspace))
+	if provider != "" {
+		b.WriteString(roleSkillInstructions(item.Skills))
+	}
 	// The body is rendered by the CLI on the control plane like a skill.
 	if workspace {
 		return b.String()
@@ -140,17 +154,21 @@ func roleAgentInstructions(item roleSubagent, workspace bool) string {
 		notes + subagentRolePrompt(role.Prompt) + subagentRules(item.Rules) + "\n"
 }
 
+func roleSkillInstructions(skills []domain.SkillDefinition) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(skills))
+	for _, skill := range skills {
+		names = append(names, runtime.SkillName(skill.ID))
+	}
+	return "\n按任务需要，用原生技能机制加载角色绑定的技能：" + strings.Join(names, "、") + "。\n"
+}
+
 // Codex discovers TOML profiles in CODEX_HOME/agents. Skills are already
 // staged in the same home and can be loaded on demand by the child.
 func codexRoleAgentFile(item roleSubagent, workspace bool) ([]byte, error) {
-	instructions := roleAgentInstructions(item, workspace)
-	if len(item.Skills) > 0 {
-		var skills []string
-		for _, skill := range item.Skills {
-			skills = append(skills, runtime.SkillName(skill.ID))
-		}
-		instructions += "\n按任务需要，用原生技能机制加载角色绑定的技能：" + strings.Join(skills, "、") + "。\n"
-	}
+	instructions := roleAgentInstructions(item, workspace) + roleSkillInstructions(item.Skills)
 	return toml.Marshal(map[string]string{
 		"name":                   roleSubagentName(item.Role.ID),
 		"description":            roleAgentDescription(item.Role),
@@ -331,14 +349,35 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 		return err
 	}
 	agents := filepath.Join(home, "agents")
-	if err := os.RemoveAll(agents); err != nil {
+	roleProvider := ""
+	if rel := runtime.AgentCLIConversationRoleDirectory(engine); rel != "" {
+		agents = filepath.Join(root, rel)
+		roleProvider = engine
+	}
+	roleRoot := agents
+	if engine == runtime.AgentCLICursor {
+		roleRoot = filepath.Join(root, runtime.ConversationCursorRolePlugin)
+	}
+	if err := os.RemoveAll(roleRoot); err != nil {
 		return err
+	}
+	if engine == runtime.AgentCLIDeepSeek {
+		return writeDeepSeekConversationRolePatch(root, req.roles, req.workspaceMode)
 	}
 	if len(req.roles) == 0 {
 		return nil
 	}
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
+	}
+	if engine == runtime.AgentCLICursor {
+		manifest := filepath.Join(roleRoot, ".cursor-plugin", "plugin.json")
+		if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(manifest, []byte(`{"name":"loopforge-roles","description":"Conversation roles from LoopForge"}`), 0o644); err != nil {
+			return err
+		}
 	}
 	for _, role := range req.roles {
 		name := roleSubagentName(role.Role.ID)
@@ -351,13 +390,57 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 				return err
 			}
 		} else {
-			body = []byte(conversationRoleAgentFile(role, req.workspaceMode))
+			body = []byte(renderConversationRoleMarkdown(role, req.workspaceMode, roleProvider))
 		}
 		if err := os.WriteFile(filepath.Join(agents, filename), body, 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func writeDeepSeekConversationRolePatch(root string, roles []roleSubagent, workspace bool) error {
+	target := filepath.Join(root, runtime.ConversationDeepSeekRolePatch)
+	if len(roles) == 0 {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	const defaultPreset = "loopforge-default"
+	allowed := []string{defaultPreset}
+	presets := []map[string]any{
+		{"id": "agent-preset-registry", "name": "@deepseek-ai/dsh-agent-preset-registry", "config": map[string]string{"default": defaultPreset}},
+		{"id": "loopforge-default-preset", "name": "@deepseek-ai/dsh-agent-preset", "config": map[string]any{"id": defaultPreset, "plugins": []any{}}},
+	}
+	for _, role := range roles {
+		name := roleSubagentName(role.Role.ID)
+		allowed = append(allowed, name)
+		// The preset persona treats double braces as template variables.
+		// LOOP placeholders have no value inside a conversation.
+		instructions := subagentRolePrompt(roleAgentInstructions(role, workspace) + roleSkillInstructions(role.Skills))
+		if !workspace {
+			instructions = runtime.InertCLIText(instructions)
+		}
+		persona := map[string]any{"name": "@deepseek-ai/dsh-persona", "config": map[string]string{"prefix": instructions}}
+		presets = append(presets, map[string]any{
+			"id": "preset-" + name, "name": "@deepseek-ai/dsh-agent-preset",
+			"config": map[string]any{"id": name, "name": role.Role.Name, "description": roleAgentDescription(role.Role), "plugins": []any{persona}},
+		})
+	}
+	patch, err := json.Marshal([]map[string]any{
+		{"insert": presets},
+		{"id": "tool-subagent", "config": map[string]any{
+			"provider": "spawn", "toolName": "subagent", "agentPreset": defaultPreset, "allowedAgentPresets": allowed,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(target, patch, 0o600)
 }
 
 type roleDeliverableKey struct{}
@@ -407,5 +490,5 @@ func (h *assistantHandlers) collectRoleDeliverables(ctx context.Context, s *Agen
 }
 
 func conversationRoleAgentFile(role roleSubagent, workspace bool) string {
-	return renderRoleAgentFile(role, workspace)
+	return renderConversationRoleMarkdown(role, workspace, "")
 }

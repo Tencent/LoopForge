@@ -84,6 +84,7 @@ type ConversationProcessResult struct {
 	Root             string                  `json:"root,omitempty"`
 	WorkingDir       string                  `json:"workingDir,omitempty"`
 	PromptInputFiles bool                    `json:"promptInputFiles,omitempty"`
+	RoleProfileFiles bool                    `json:"roleProfileFiles,omitempty"`
 	ID               string                  `json:"id,omitempty"`
 	Events           []domain.TelemetryEvent `json:"events,omitempty"`
 	Sequence         int64                   `json:"sequence,omitempty"`
@@ -231,7 +232,7 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 		}
 	}
 	if req.Operation == "prepare" {
-		return ConversationProcessResult{Root: root, PromptInputFiles: true, RemovedSkillLinks: removedSkillLinks}, nil
+		return ConversationProcessResult{Root: root, PromptInputFiles: true, RoleProfileFiles: true, RemovedSkillLinks: removedSkillLinks}, nil
 	}
 	if req.Operation == "resetAssets" {
 		for _, dir := range conversationAssetTrees {
@@ -639,6 +640,14 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	command := CommandSpec{Argv: append([]string(nil), req.Command.Argv...), Provider: req.Command.Provider, CredentialBindings: req.Command.Bindings, ExtraCredentialEnv: req.Command.ExtraCredentialEnv, AgentCLI: req.Command.AgentCLI}
 	for i, arg := range command.Argv {
 		command.Argv[i] = conversationRemap(arg, req.SourceRoot, root)
+	}
+	if command.Provider == AgentCLICursor {
+		plugin := filepath.Join(root, ConversationCursorRolePlugin)
+		if _, err := os.Stat(filepath.Join(plugin, ".cursor-plugin", "plugin.json")); err == nil {
+			command.Argv = slices.Insert(command.Argv, 1, "--plugin-dir", plugin)
+		} else if !os.IsNotExist(err) {
+			return ConversationProcessResult{}, err
+		}
 	}
 	env := map[string]string{}
 	for key, value := range req.Command.Environment {

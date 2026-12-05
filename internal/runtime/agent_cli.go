@@ -718,10 +718,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = root.Stat(filepath.Join(".dsh", "agentflow-mcp.json"))
-	root.Close()
-	if err == nil {
-		patches = append(patches, "--patch", homeEnv+"/.dsh/agentflow-mcp.json")
+	defer root.Close()
+	for _, rel := range []string{".dsh/agentflow-mcp.json", strings.TrimPrefix(ConversationDeepSeekRolePatch, "home/")} {
+		if _, err := root.Stat(rel); err == nil {
+			patches = append(patches, "--patch", homeEnv+"/"+rel)
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
 	}
 	head := append([]string{}, argv[:3]...)
 	argv = append(append(head, patches...), argv[3:]...)
