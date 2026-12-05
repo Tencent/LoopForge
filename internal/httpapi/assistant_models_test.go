@@ -320,3 +320,43 @@ func TestCodeBuddyModelDiscoveryRetriesFailuresSoon(t *testing.T) {
 		t.Fatalf("failed refresh is cached for %s, want at most %s", window, cliModelRetryTTL)
 	}
 }
+
+func TestCodeBuddyModelDiscoveryCanceledDoesNotPoisonAndTurnRetriesEmpty(t *testing.T) {
+	stubCLIModelDiscovery(t)
+	h, user := workbenchFixture(t)
+	user.CodeBuddyAPIKey = "cb-test-key"
+	user.CodeBuddyInternetEnvironment = "ioa"
+
+	calls := 0
+	discoverCLIModels = func(ctx context.Context, _, _ string) []string {
+		calls++
+		if ctx.Err() != nil {
+			return nil
+		}
+		if calls == 2 {
+			return nil
+		}
+		return []string{"deepseek-v4.1-flash"}
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	refreshCLIModels(canceled, "ioa", "cb-test-key")
+	if calls != 1 {
+		t.Fatalf("expected 1 canceled probe, got %d", calls)
+	}
+
+	// Next probe hits a real transient failure (calls==2) and caches an empty
+	// negative entry.
+	refreshCLIModels(context.Background(), "ioa", "cb-test-key")
+	if calls != 2 {
+		t.Fatalf("canceled probe must not have cached a negative entry: calls=%d", calls)
+	}
+
+	// turnCatalog on a model miss must retry past the empty negative cache so
+	// the user's selected model is not rejected once the CLI becomes reachable.
+	catalog := h.turnCatalog(context.Background(), user, "deepseek-v4.1-flash")
+	if calls != 3 || !assistantCatalogLists(catalog, "deepseek-v4.1-flash") {
+		t.Fatalf("turnCatalog did not recover from empty negative cache: calls=%d catalog=%+v", calls, catalog)
+	}
+}

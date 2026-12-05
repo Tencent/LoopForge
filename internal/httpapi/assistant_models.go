@@ -139,16 +139,25 @@ func parseCodeBuddyModels(help string) []string {
 // cliModelRetryTTL, so neither a CLI installed later nor a transient failure
 // hides the catalog for a full cliModelTTL.
 func refreshCLIModels(ctx context.Context, environment, apiKey string) {
+	refreshCLIModelsWithOptions(ctx, environment, apiKey, false)
+}
+
+func refreshCLIModelsWithOptions(ctx context.Context, environment, apiKey string, retryEmpty bool) {
 	environment = strings.TrimSpace(environment)
 	cacheKey := cliModelCacheKey(environment, apiKey)
 	cliModelMu.Lock()
 	entry, ok := cliModelCache[cacheKey]
 	generation := cliModelGeneration
 	cliModelMu.Unlock()
-	if ok && time.Now().Before(entry.expires) {
+	if ok && time.Now().Before(entry.expires) && (!retryEmpty || len(entry.models) > 0) {
 		return
 	}
 	models := discoverCLIModels(ctx, environment, apiKey)
+	if models == nil && ctx.Err() != nil {
+		// Caller canceled the request while probing; do not poison the shared
+		// cache with an empty negative entry.
+		return
+	}
 	cliModelMu.Lock()
 	defer cliModelMu.Unlock()
 	if generation != cliModelGeneration {
@@ -181,6 +190,12 @@ func forgetCLIModels() {
 func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
 	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
 		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
+	}
+}
+
+func refreshOfficialCodeBuddyModelsRetryEmpty(ctx context.Context, user domain.User) {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
+		refreshCLIModelsWithOptions(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey, true)
 	}
 }
 

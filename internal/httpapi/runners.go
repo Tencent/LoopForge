@@ -956,6 +956,10 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
 	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+		if errors.Is(err, repo.ErrRunnerNotFound) {
+			c.JSON(http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
