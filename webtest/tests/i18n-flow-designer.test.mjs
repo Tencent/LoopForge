@@ -114,8 +114,8 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
   t.after(app.close);
   const window = await englishPage();
   t.after(() => window.close());
-  const name = '项目模板 · AI 验证';
-  const description = '项目自己的步骤 · AI 验证并回归';
+  const name = '设置';
+  const description = '刷新';
   const starterDescription = 'Take backend requirements from clarification through independent review and delivery.';
   app.evaluate(`
     state.data.workflows = [
@@ -130,6 +130,8 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
     document.querySelector('#sopCreateForm').elements.name.value = '交付 · AI 验证';
     setSOPWizardStep(2);
   `);
+  assert.notEqual(window.lfTranslate(name), name);
+  assert.notEqual(window.lfTranslate(description), description);
   const wizard = app.document.querySelector('#sopCreateModal');
   window.document.body.innerHTML = wizard.outerHTML;
   await settle();

@@ -1622,8 +1622,8 @@ function openSOPWizard(){
     <input type="radio" name="template" value="${escapeHTML(w.id)}" ${index===0?'checked':''}>
     <span class="template-icon">${catalogGeneric(w)?'通':w.id.includes('issue')?'修':w.id.includes('requirement')?'需':'▤'}</span>
     <div>
-      <b data-i18n-data>${escapeHTML(w.name)}</b>
-      <p data-i18n-data>${escapeHTML(w.description||'复制生产模板')}</p>
+      <b ${catalogGeneric(w)?'data-i18n-data':'data-i18n-skip'}>${escapeHTML(w.name)}</b>
+      <p ${catalogGeneric(w)?'data-i18n-data':'data-i18n-skip'}>${escapeHTML(w.description||lfT('复制生产模板','Copy the production template'))}</p>
       <small>${catalogGeneric(w)?'通用 · 所有项目可用 · ':''}推荐 · ${w.nodes?.length||0} 个节点</small>
     </div>
   </label>`).join('')+`<label class="template-choice ${choices.length?'':'active'}"><input type="radio" name="template" value="blank" ${choices.length?'':'checked'}><span class="template-icon blank">＋</span><div><b>从空白开始</b><p>仅适合需要完全自定义的流程</p><small>高级方式 · 0 个节点</small></div></label>`;
@@ -1645,8 +1645,9 @@ function setSOPWizardStep(step){
   if(state.sopWizardStep!==3)return;
   const template=state.data.workflows.find(w=>w.id===state.sopTemplate);
   const sandbox=sopSandboxOptions().find(s=>s.id===f.elements.sandboxProfileId.value);
+  const templateName=catalogGeneric(template)?window.lfTranslateExact?.(template.name)??template.name:template?.name;
   const source=template
-    ?lfT(`基于「${template.name}」`,`Based on “${window.lfTranslateExact?.(template.name)??template.name}”`)
+    ?lfT(`基于「${template.name}」`,`Based on “${templateName}”`)
     :lfT('空白流程','Blank LOOP');
   $('#sopCreateSummary').innerHTML=`
     <div><span>流程名称</span><b data-i18n-skip>${escapeHTML(f.elements.name.value)}</b></div>
