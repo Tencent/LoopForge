@@ -2288,6 +2288,8 @@ Object.assign(window.LF_I18N_EN, {
   "搜索项目": "Search projects",
   "搜索会话执行机器": "Search runners",
   "搜索沙箱": "Search sandboxes",
+  "会话名称": "Conversation name",
+  "保存会话名称失败": "Could not save the conversation name",
   "默认自动使用项目配置的环境，无需选择。以下设置只影响你的界面。": "The project environment is used automatically. These settings only change your view.",
   "显示运行环境选择": "Show the runtime picker",
   "高级环境选项": "Advanced runtime options",
