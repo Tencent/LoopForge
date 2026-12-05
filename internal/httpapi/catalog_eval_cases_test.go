@@ -779,8 +779,13 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 	}
 	server := &Server{deps: d}
 	rec := cvBDirectHandlerRequest(t, f, http.MethodGet, "/bootstrap", nil, server.bootstrap, nil, true)
-	if rec.Code != http.StatusBadRequest {
+	// The bootstrap handler answers repository failures with a sanitized 503
+	// instead of echoing the underlying storage error.
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("closed bootstrap = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "服务暂时不可用") || strings.Contains(body, "closed") {
+		t.Errorf("closed bootstrap body not sanitized: %s", body)
 	}
 }
 

@@ -64,7 +64,7 @@ fetch('/api/auth/setup')
   .then(state => {
     if (!state || state.unavailable) {
       $('loginContact').hidden = true;
-      $('loginError').textContent = state?.error || (en() ? 'Service temporarily unavailable. Please try again later.' : '服务暂时不可用，请稍后重试。');
+      $('loginError').textContent = state?.error || t('服务暂时不可用，请稍后重试。', 'Service temporarily unavailable. Please try again later.');
       return;
     }
     signup = !!state.signupEnabled;
