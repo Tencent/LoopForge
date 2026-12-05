@@ -69,7 +69,7 @@ func ObserveCLIVersion(ctx context.Context, sandbox Sandbox, provider, binary st
 			version = sandbox.probeCLIVersion(ctx, provider, binary)
 		case *processSandbox, nil:
 			native, _ := sandbox.(*processSandbox)
-			version = probeHostCLIVersion(ctx, native, provider, binary)
+			version = probeHostCLIVersion(ctx, native, CommandSpec{Provider: provider, Argv: []string{binary}})
 		}
 		if version != "" && ctx.Err() == nil {
 			report(version, "version_probe")
@@ -133,7 +133,7 @@ func cliVersionFromOutput(provider, output string) string {
 	return ""
 }
 
-func probeHostCLIVersion(ctx context.Context, sandbox *processSandbox, provider, binary string) string {
+func probeHostCLIVersion(ctx context.Context, sandbox *processSandbox, command CommandSpec) string {
 	ctx, cancel := context.WithTimeout(ctx, cliVersionTimeout)
 	defer cancel()
 	home, err := os.MkdirTemp("", "loopforge-cli-version-")
@@ -141,7 +141,8 @@ func probeHostCLIVersion(ctx context.Context, sandbox *processSandbox, provider,
 		return ""
 	}
 	defer os.RemoveAll(home)
-	command := CommandSpec{Argv: []string{binary, "--version"}, WorkingDir: home, OwnProcessGroup: true}
+	command.Argv = []string{command.Argv[0], "--version"}
+	command.WorkingDir, command.OwnProcessGroup = home, true
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home}
 	var cmd *exec.Cmd
 	if sandbox == nil {
@@ -157,7 +158,7 @@ func probeHostCLIVersion(ctx context.Context, sandbox *processSandbox, provider,
 	// The sandbox profile and normal command can supply credentials and
 	// config paths. The version process only needs PATH and its scratch HOME.
 	cmd.Env = upsertEnv(env, "PATH", lookupEnvSlice(cmd.Env, "PATH"))
-	return cliVersionFromOutput(provider, runCLIVersionProbe(cmd))
+	return cliVersionFromOutput(command.Provider, runCLIVersionProbe(cmd))
 }
 
 type cliVersionOutput struct{ buffer bytes.Buffer }

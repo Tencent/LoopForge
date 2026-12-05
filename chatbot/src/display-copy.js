@@ -6,3 +6,7 @@ export function displayCopy(text) {
   if (typeof window.lfTranslate !== "function" || !text) return text;
   return String(text).split("\n").map((line) => window.lfTranslate(line)).join("\n");
 }
+
+export function displayProjectName(id, name) {
+  return id === "welcome" && name === "LoopForge 体验项目" ? displayCopy(name) : name;
+}
