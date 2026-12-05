@@ -170,7 +170,7 @@ test('Chinese 执行机器 page keeps its Chinese copy', async (t) => {
 // Several connections for one CLI turn the auth cell into two groups; a CLI that
 // can only take a key gets one group, and a single connection keeps the flat list.
 test('执行机器 auth cell groups connections when a CLI has more than one', async (t) => {
-  const app = await runnersPage('', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
+  const app = await runnersPage('zh', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
   t.after(app.close);
   const { document } = app;
   app.evaluate(`
