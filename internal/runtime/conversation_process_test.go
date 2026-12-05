@@ -63,6 +63,26 @@ func TestConversationRelayKeepsPendingToolCallOpen(t *testing.T) {
 	}
 }
 
+func TestKimiApprovedSubagentStreamsBeforeBufferedToolResult(t *testing.T) {
+	request := json.RawMessage(`{"method":"agentflow/nativeApproval","params":{"name":"Agent","toolCallId":"kimi-call","input":{"subagent_type":"coder"}}}`)
+	if line := kimiApprovedSubagent(request, json.RawMessage(`{"result":{"pending":true}}`)); line != "" {
+		t.Fatalf("pending approval emitted a tool start: %s", line)
+	}
+	line := kimiApprovedSubagent(request, json.RawMessage(`{"result":{"allow":true}}`))
+	translate := NewAgentCLITranslator(AgentCLIKimi)
+	opened := strings.Join(translate(line), "\n")
+	if !strings.Contains(opened, `"name":"Agent"`) || !strings.Contains(opened, `"id":"kimi-call"`) {
+		t.Fatalf("approval did not open the native dispatch: %s", opened)
+	}
+	if duplicate := translate(line); len(duplicate) != 0 {
+		t.Fatalf("duplicate tool call emitted another start: %v", duplicate)
+	}
+	result := strings.Join(translate(`{"role":"tool","tool_call_id":"kimi-call","content":"agent_id: child\nstatus: completed\n\nDone"}`), "\n")
+	if !strings.Contains(result, `"tool_use_id":"kimi-call"`) || !strings.Contains(result, `"status":"completed"`) {
+		t.Fatalf("native result did not close the same dispatch: %s", result)
+	}
+}
+
 func TestConversationStdinRemapsQuotedCodexWorkspace(t *testing.T) {
 	source, root := `/api/state "chat"`, `/runner/state "chat"\one`
 	workspace := `/runner/workspaces "project"\two`

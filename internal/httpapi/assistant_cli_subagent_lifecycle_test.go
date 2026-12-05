@@ -118,3 +118,32 @@ func TestCursorACPTaskReportsErrorOnCompletedToolCall(t *testing.T) {
 		t.Fatalf("terminal = %+v", events)
 	}
 }
+
+func TestOpenCodeWorkspaceNativeEventsSettleTaskBeforeTurnEnds(t *testing.T) {
+	translate := runtime.NewAgentCLITranslator(runtime.AgentCLIOpenCode)
+	var tasks assistantBackgroundTasks
+	consume := func(line string) (events []assistantStreamEvent) {
+		for _, normalized := range translate(line) {
+			events = append(events, assistantStreamEventsWithTasks(normalized, &tasks)...)
+		}
+		return
+	}
+	consume(`{"type":"loopforge_opencode_observer","sessionID":"parent","loopforge_native":true}`)
+	start := consume(`{"type":"tool_use","sessionID":"parent","loopforge_native":true,"part":{"callID":"task-1","tool":"task","state":{"status":"running"}}}`)
+	if len(start) != 1 || start[0].Kind != "tool" || start[0].ID != "task-1" {
+		t.Fatalf("start = %+v", start)
+	}
+	if duplicate := consume(`{"type":"tool_use","sessionID":"parent","part":{"callID":"task-1","tool":"task","state":{"status":"completed"}}}`); len(duplicate) != 0 {
+		t.Fatalf("stock stdout duplicated the observer stream: %+v", duplicate)
+	}
+	end := consume(`{"type":"tool_use","sessionID":"parent","loopforge_native":true,"part":{"callID":"task-1","tool":"task","state":{"status":"completed","output":"Verified."}}}`)
+	if len(end) != 1 || end[0].Kind != "toolDone" || end[0].ID != start[0].ID || end[0].Failed {
+		t.Fatalf("end = %+v", end)
+	}
+	if delta := consume(`{"type":"text_delta","sessionID":"parent","loopforge_native":true,"part":{"id":"text-1","text":"Verified."}}`); len(delta) == 0 {
+		t.Fatal("native live answer was dropped")
+	}
+	if frames := translate(`{"type":"result","sessionID":"parent","loopforge_native":true}`); len(frames) == 0 {
+		t.Fatal("native idle event did not close the turn")
+	}
+}

@@ -84,7 +84,7 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 	case AgentCLIKimi:
 		// Kimi blocks only on exit code 2 and allows any other exit,
 		// including an interpreter that is missing or crashed.
-		command.AgentCLI.ApprovalCommand = launch + " || exit 2"
+		command.AgentCLI.ApprovalCommand = launch + " kimi || exit 2"
 	case AgentCLIPi:
 		if err := writeAgentCLIFile(home, ".pi/agent/extensions/loopforge-approval.ts", []byte(conversationPiApproval)); err != nil {
 			return command, err
@@ -94,6 +94,9 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 			return command, err
 		}
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{openCodeApprovalVersionEnv: "1"})
+		if !command.AgentCLI.ReadOnly {
+			command.environment["AGENTFLOW_OPENCODE_WORKSPACE_EVENTS"] = "1"
+		}
 	case AgentCLICursor:
 		// Cursor's preToolUse hook covers native reads, edits and shell alike.
 		data, _ := json.Marshal(map[string]any{"version": 1, "hooks": map[string]any{"preToolUse": []any{map[string]any{"command": launch + " cursor", "timeout": conversationApprovalHookWatchdog, "failClosed": true}}}})
@@ -163,6 +166,8 @@ try:
     params={"id":uuid.uuid4().hex,"name":name,"input":arguments}
     if len(sys.argv)>1 and sys.argv[1]=="codex":
         params["subagent"]=bool(event.get("agent_id") or event.get("agent_type"))
+    elif len(sys.argv)>1 and sys.argv[1]=="kimi" and name=="Agent":
+        params["toolCallId"]=event.get("tool_call_id") or event.get("toolCallId","")
     payload={"jsonrpc":"2.0","id":1,"method":"agentflow/nativeApproval","params":params}
     url=os.environ["AGENTFLOW_NATIVE_APPROVAL_URL"]
     while True:
@@ -256,10 +261,56 @@ function reportTaskStart(tool, id, sessionID, input) {
   }})+"\n");
 }
 // Early V1 releases require a function, while V2 loads a setup object.
-const v1=async()=>({"tool.execute.before":async(input,output)=>{
-  await approve(input.tool,output.args);
-  reportTaskStart(input.tool,input.callID,input.sessionID,output.args);
-}});
+const v1=async()=>{
+  // The headless V1 subscriber can miss events in a conversation workspace.
+  // Read the same native bus from inside the workspace instance.
+  const observeWorkspace=process.env.AGENTFLOW_OPENCODE_WORKSPACE_EVENTS==="1";
+  let sessionID="";
+  const textParts=new Set();
+  function emit(type, payload={}) {
+    process.stdout.write(JSON.stringify({type,sessionID,loopforge_native:true,...payload})+"\n");
+  }
+  return {
+    "tool.execute.before":async(input,output)=>{
+      await approve(input.tool,output.args);
+      if(!sessionID) reportTaskStart(input.tool,input.callID,input.sessionID,output.args);
+    },
+    event:async({event})=>{
+      if(!observeWorkspace) return;
+      const {type,properties={}}=event;
+      if(!sessionID && type==="message.updated" && properties.info?.role==="user") {
+        sessionID=properties.info.sessionID||properties.sessionID||"";
+        if(sessionID) emit("loopforge_opencode_observer");
+      }
+      if(!sessionID) return;
+      if(type==="message.part.updated") {
+        const part=properties.part;
+        if(part?.sessionID!==sessionID) return;
+        switch(part.type) {
+          case "tool":
+            if(part.state.status!=="pending") emit("tool_use",{part});
+            break;
+          case "text":
+            textParts.add(part.id);
+            if(part.time?.end) emit("text",{part});
+            break;
+          case "reasoning":
+            if(part.time?.end) emit("reasoning",{part});
+            break;
+          case "step-finish": emit("step_finish",{part}); break;
+        }
+      } else if(properties.sessionID===sessionID) {
+        if(type==="message.part.delta" && properties.field==="text" && textParts.has(properties.partID)) {
+          emit("text_delta",{part:{id:properties.partID,text:properties.delta}});
+        } else if(type==="session.error" && properties.error) {
+          emit("error",{error:properties.error});
+        } else if(type==="session.status" && properties.status?.type==="idle") {
+          emit("result");
+        }
+      }
+    },
+  };
+};
 const v2={
   id:"loopforge.approval",
   async setup(ctx) {

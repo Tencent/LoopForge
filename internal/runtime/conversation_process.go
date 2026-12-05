@@ -186,6 +186,26 @@ type conversationProcess struct {
 	gitScrubbed []string
 }
 
+func (p *conversationProcess) appendEvent(event domain.TelemetryEvent) {
+	p.mu.Lock()
+	if p.done {
+		p.mu.Unlock()
+		return
+	}
+	if p.bytes+len(event.Message) <= 8<<20 && len(p.events) < 32768 {
+		p.events = append(p.events, event)
+		p.bytes += len(event.Message)
+	} else {
+		p.err = "原生进程输出超过缓冲限制"
+		p.cancel()
+	}
+	p.mu.Unlock()
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Handle owns the stable native HOME on the executing machine. Only generated
 // configuration/assets are synchronized; CLI history stays on that machine.
 func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace string, sandbox *domain.RunnerSandboxSpec, req ConversationProcessRequest, forward ConversationToolForward, factories ...ConversationSandboxFactory) (ConversationProcessResult, error) {
@@ -684,6 +704,18 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		command.Argv[0] = conversationBinary(command.Provider)
 	}
 	if forward != nil && req.Token != "" {
+		if command.Provider == AgentCLIKimi {
+			forwardApproval := forward
+			forward = func(ctx context.Context, token string, body json.RawMessage) (json.RawMessage, error) {
+				result, err := forwardApproval(ctx, token, body)
+				if err == nil {
+					if line := kimiApprovedSubagent(body, result); line != "" {
+						proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+					}
+				}
+				return result, err
+			}
+		}
 		url, closeRelay, err := startConversationRelay(procCtx, req.Token, forward, spec != nil && spec.Profile.Driver == domain.SandboxDriverDocker)
 		if err != nil {
 			return ConversationProcessResult{}, err
@@ -838,21 +870,6 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				cancel()
 			}
 		}()
-		appendEvent := func(ev domain.TelemetryEvent) {
-			proc.mu.Lock()
-			if proc.bytes+len(ev.Message) <= 8<<20 && len(proc.events) < 32768 {
-				proc.events = append(proc.events, ev)
-				proc.bytes += len(ev.Message)
-			} else {
-				proc.err = "原生进程输出超过缓冲限制"
-				cancel()
-			}
-			proc.mu.Unlock()
-			select {
-			case proc.wake <- struct{}{}:
-			default:
-			}
-		}
 		var agySubagents *antigravitySubagentObserver
 		if command.Provider == AgentCLIAntigravity {
 			agySubagents = &antigravitySubagentObserver{home: filepath.Join(root, "home")}
@@ -861,13 +878,13 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			if ev.Name != "process.stdout" && ev.Name != "process.stderr" {
 				return
 			}
-			appendEvent(ev)
+			proc.appendEvent(ev)
 			if ev.Name == "process.stdout" {
 				if agySubagents != nil {
 					for _, outcome := range agySubagents.observe(ev.Message) {
 						update := ev
 						update.Message = outcome
-						appendEvent(update)
+						proc.appendEvent(update)
 					}
 				}
 				if background != nil {
@@ -897,7 +914,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		}
 		if agySubagents != nil {
 			for _, outcome := range agySubagents.outcomes() {
-				appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: outcome})
+				proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: outcome})
 			}
 		}
 	}()

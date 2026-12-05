@@ -269,10 +269,19 @@ func errorText(value any) string {
 // openCodeStream: `opencode run --format json` reports finished parts.
 type openCodeStream struct {
 	started bool
+	native  bool
 	failure string
 }
 
 func (o *openCodeStream) translate(s *ClaudeStream, raw map[string]any) []string {
+	kind := stringValue(raw["type"])
+	observed, _ := raw["loopforge_native"].(bool)
+	if kind == "loopforge_opencode_observer" && observed {
+		o.native = true
+	}
+	if o.native && !observed {
+		return nil
+	}
 	var out []string
 	if !o.started {
 		if session := stringValue(raw["sessionID"]); session != "" {
@@ -281,11 +290,13 @@ func (o *openCodeStream) translate(s *ClaudeStream, raw map[string]any) []string
 		}
 	}
 	part, _ := raw["part"].(map[string]any)
-	switch stringValue(raw["type"]) {
+	switch kind {
 	case "reasoning":
 		out = append(out, s.Thinking(stringValue(part["text"]))...)
 	case "text":
 		out = append(out, s.Text(stringValue(part["text"]))...)
+	case "text_delta":
+		out = append(out, s.Delta(stringValue(part["id"]), "text", stringValue(part["text"]))...)
 	case "tool_use":
 		if session := stringValue(raw["sessionID"]); session != "" && s.SessionID != "" && session != s.SessionID {
 			// The hook also observes calls made inside child sessions; this
@@ -305,7 +316,11 @@ func (o *openCodeStream) translate(s *ClaudeStream, raw map[string]any) []string
 		tokens, _ := part["tokens"].(map[string]any)
 		cache, _ := tokens["cache"].(map[string]any)
 		s.AddUsage(int64Value(tokens["input"]), int64Value(tokens["output"]), int64Value(cache["read"]), int64Value(cache["write"]), int64Value(tokens["reasoning"]))
-		if reason := stringValue(part["reason"]); reason != "tool-calls" && reason != "" {
+		if reason := stringValue(part["reason"]); !o.native && reason != "tool-calls" && reason != "" {
+			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
+		}
+	case "result":
+		if o.native {
 			out = append(out, s.Result("", o.failure != "" && s.LastText == "")...)
 		}
 	case "error":
