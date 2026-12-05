@@ -16,6 +16,7 @@ import KnowledgeSources from "./KnowledgeSources";
 import SlidingTabs from "./SlidingTabs";
 import { attachmentURL, attachmentThumbnailURL, visibleText } from "./api";
 import { definitionTarget } from "./platform.js";
+import { uiText } from "./display-copy.js";
 import {
   AgentBrowserLinks,
   agentBrowserTarget,
@@ -811,7 +812,7 @@ function looksBinary(content) {
   return (head.match(/\uFFFD/g) || []).length > head.length * 0.1;
 }
 export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState("preview");
   const [highlightedCite, setHighlightedCite] = useState(null);
@@ -840,7 +841,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
       : artifact?.kind;
   useEffect(() => {
     let current = true;
-    setText("");
+    setText(null);
     setError("");
     setMode("preview");
     if (
@@ -881,7 +882,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   }, [artifact?.id, artifact?.url, artifact?.localDataUrl, readable, oversized]);
   if (!artifact) return null;
   const source = artifact.url ? text : (artifact.content ?? text);
-  const binary = Boolean(artifact.url) && looksBinary(text);
+  const binary = Boolean(artifact.url && text) && looksBinary(text);
   const hasSource =
     typeof source === "string" && source.length > 0 && !error && !binary;
   const isMarkdown =
@@ -1005,8 +1006,12 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           />
         ) : oversized ? (
           <p className="muted">文件较大，不在页面内预览，可通过右上角下载查看。</p>
-        ) : binary ? (
+        ) : binary || (artifact.url && !readable) ? (
           <p className="muted">此类型文件可通过右上角下载查看。</p>
+        ) : source === null && (artifact.url || artifact.localDataUrl) ? (
+          <p className="muted" role="status">{uiText("正在加载预览…", "Loading preview…")}</p>
+        ) : !hasSource ? (
+          <p className="muted">{uiText("此文件为空。", "This file is empty.")}</p>
         ) : mode === "source" && canPreview ? (
           <pre className="artifact-source" data-i18n-skip="">
             <code>{source}</code>
@@ -1035,8 +1040,6 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           />
         ) : ["slides", "ppt"].includes(artifact.kind) ? (
           <Slides source={source} />
-        ) : artifact.url && !readable ? (
-          <p className="muted">此类型文件可通过右上角下载查看。</p>
         ) : isMarkdown ? (
           <>
             <RichContent
@@ -1057,7 +1060,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             ) : null}
           </>
         ) : (
-          <pre className="artifact-source" data-i18n-skip={source ? "" : undefined}>{source || "正在加载…"}</pre>
+          <pre className="artifact-source" data-i18n-skip="">{source}</pre>
         )}
       </div>
     </article>

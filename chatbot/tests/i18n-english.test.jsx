@@ -7,7 +7,7 @@ import MessageHistory from "../src/MessageHistory.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import ChangesPanel from "../src/ChangesPanel.jsx";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
-import { RichContent } from "../src/RichContent.jsx";
+import { ArtifactPreview, RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
 import { approvalWaitReason } from "../src/runs.js";
@@ -122,6 +122,21 @@ test("artifact search matches English category labels and uses a distinct empty 
   fireEvent.click(await screen.findByRole("button", { name: "Clear artifact search" }));
   expect(search).toHaveValue("");
   expect(screen.getByText("保存")).toBeInTheDocument();
+});
+
+test("an English artifact preview distinguishes a pending download from a loaded empty file", async () => {
+  let complete;
+  const response = new Promise((resolve) => { complete = resolve; });
+  vi.stubGlobal("fetch", vi.fn(() => response));
+  try {
+    render(<ArtifactPreview artifact={{ id: "empty", name: "empty.csv", mimeType: "text/csv", url: "/empty.csv" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading preview…");
+    complete({ ok: true, text: async () => "" });
+    expect(await screen.findByText("This file is empty.")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test.each([
