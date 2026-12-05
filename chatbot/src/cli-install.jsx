@@ -5,6 +5,7 @@ import { uiText } from "./display-copy.js";
 
 const installPath = "/api/assistant/cli-install";
 const installNoticeSuffix = " 已安装，请重新发送。";
+const installNoticeSuffixEn = " installed. Send your message again.";
 const statusMessages = {
   checking: ["正在检查安装状态…", "Checking installation status…"],
   submitting: ["正在提交安装…", "Starting installation…"],
@@ -28,11 +29,12 @@ export function cliInstallNotice(label) {
 }
 
 export function isCLIInstallNotice(text) {
-  return String(text || "").endsWith(installNoticeSuffix);
+  const value = String(text || "");
+  return value.endsWith(installNoticeSuffix) || value.endsWith(installNoticeSuffixEn);
 }
 
 export function displayCLIInstallNotice(text) {
-  if (!isCLIInstallNotice(text)) return text;
+  if (!String(text || "").endsWith(installNoticeSuffix)) return text;
   const label = text.slice(0, -installNoticeSuffix.length);
   return uiText(text, `${label} is installed. Send your message again.`);
 }

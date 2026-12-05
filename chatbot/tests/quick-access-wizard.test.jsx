@@ -1,6 +1,8 @@
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
 const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
@@ -550,5 +552,54 @@ describe("QuickAccessWizard repository permission (#122)", () => {
     expect(await screen.findByText("快速接入已完成")).toBeInTheDocument();
     expect(writeMock.mock.calls.some(([path]) => path === "/api/repositories")).toBe(false);
     apiMock.mockReset();
+  });
+});
+
+describe("QuickAccessWizard demo project name in English (#1851)", () => {
+  test("the built-in demo project shows its English display name", async () => {
+    const previousLang = document.documentElement.dataset.lang;
+    document.documentElement.dataset.lang = "en";
+    window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n-en.js"), "utf8"));
+    window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n.js"), "utf8"));
+    const welcome = {
+      id: "welcome", key: "WELCOME", name: "LoopForge 体验项目", ownerId: 99,
+      members: [{ userId: 1, role: "member" }], workflowId: "generic-backend-delivery",
+    };
+    const member = { ...user, isPlatformAdmin: false };
+    const userAction = userEvent.setup();
+    let view;
+    try {
+      apiMock.mockImplementation(async (path) => {
+        if (path === "/api/projects") return [welcome];
+        if (path === "/api/users") return [member];
+        return [];
+      });
+      view = render(
+        <QuickAccessWizard
+          open
+          user={member}
+          projects={[welcome]}
+          projectId="welcome"
+          sponsoredModel="m1"
+          onClose={vi.fn()}
+          onCompleted={vi.fn()}
+          onOpenView={vi.fn()}
+        />,
+      );
+      await screen.findByRole("dialog");
+      await userAction.click(screen.getByRole("button", { name: /下一步|Next/ }));
+      await screen.findByText(/项目与仓库|Projects & repositories/, { selector: "h3" });
+      // The preselected welcome project shows its English display name.
+      await waitFor(() => expect(screen.getByText("LoopForge demo project")).toBeInTheDocument());
+      // Any leftover raw demo name must be in a data-i18n-skip span (a name
+      // shown as typed), never in a DOM-pass-translatable position.
+      for (const node of screen.queryAllByText("LoopForge 体验项目")) {
+        expect(node.closest("[data-i18n-skip]")).not.toBeNull();
+      }
+    } finally {
+      view?.unmount();
+      document.documentElement.dataset.lang = previousLang || "";
+      apiMock.mockReset();
+    }
   });
 });

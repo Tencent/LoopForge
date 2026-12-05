@@ -11,7 +11,8 @@ import {
 import { elapsedSeconds, formatElapsed } from "./api";
 import { RichContent } from "./RichContent";
 import { CredentialAction } from "./ui";
-import { displayCopy, isEnglishUI, uiText } from "./display-copy.js";
+import { localizedSummary } from "./NativeApprovalPanel";
+import { isEnglishUI, uiText } from "./display-copy.js";
 
 const Brain = (props) => <HarnessIcon name="brain" {...props} />;
 const Terminal = (props) => <HarnessIcon name="terminal" {...props} />;
@@ -146,7 +147,8 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
               <span
                 className="execution-step-badge"
                 data-approval="waiting"
-                title={waitingItems.map((item) => displayCopy(item.summary)).filter(Boolean).join(uiText("、", ", "))}
+                data-i18n-skip-attrs="title"
+                title={waitingItems.map((item) => localizedSummary(item.summary)).filter(Boolean).join(uiText("、", ", "))}
               >
                 {badge}
               </span>
@@ -170,7 +172,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
               ) : (
                 <div className="execution-item-body">
                   {step.tool ? (
-                    <div className="execution-tool-name">{step.tool}</div>
+                    <div className="execution-tool-name" data-i18n-skip="">{step.tool}</div>
                   ) : null}
                   <pre className="execution-detail" data-i18n-skip={step.detail || step.text ? "" : undefined}>
                     {step.detail || step.text || uiText("未返回更多详情", "No additional details")}
@@ -468,7 +470,7 @@ export default function ActivityTrace({
       : waiting
       ? `待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`
       : `正在处理${elapsed}`;
-    const approvalSummary = (item) => displayCopy(item.summary) || uiText("外部写入", "External write");
+    const approvalSummary = (item) => localizedSummary(item.summary) || uiText("外部写入", "External write");
     const waitingLine = waiting
       ? uiText(
           `待审批：${approvalSummary(approvals[0])}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`,
@@ -501,7 +503,7 @@ export default function ActivityTrace({
                     motion="idle"
                     aria-hidden="true"
                   />
-                  <span>{uiText("待审批：", "Awaiting approval: ")}{approvalSummary(item)}</span>
+                  <span data-i18n-skip="">{uiText("待审批：", "Awaiting approval: ")}{approvalSummary(item)}</span>
                 </div>
               ))}
             </>
@@ -514,7 +516,7 @@ export default function ActivityTrace({
                 motion="idle"
                 aria-hidden="true"
               />
-              <span className="execution-current-text">{waitingLine}</span>
+              <span className="execution-current-text" data-i18n-skip="">{waitingLine}</span>
             </span>
           ) : (
             <span className="execution-current" data-kind="status">

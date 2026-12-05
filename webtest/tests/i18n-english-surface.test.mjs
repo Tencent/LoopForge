@@ -11,6 +11,27 @@ const HAN = /[㐀-鿿]/;
 const CJK = /[㐀-鿿\u3000-\u303f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/;
 const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip', 'alt'];
 
+test('built-in project names and new role presets render in English before editing', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.projects=[{id:'welcome',key:'LOOP',name:'LoopForge 体验项目'},{id:'custom',key:'QA',name:'交班项目'}];
+    state.projectFilter='welcome';
+    renderProjectSwitcher();
+    openAgentWizard();
+  `);
+  const options = [...app.document.querySelectorAll('#projectSwitcher option')];
+  assert.equal(options[0].textContent, 'LOOP · LoopForge demo project');
+  assert.equal(options[1].textContent, 'QA · 交班项目');
+  const grid = app.document.querySelector('#agentPresetHost');
+  assert.doesNotMatch(grid.textContent, HAN);
+  grid.querySelector('[data-agent-preset="coordinator"]').click();
+  const form = app.document.querySelector('#agentForm');
+  assert.equal(form.elements.name.value, 'Delivery coordinator');
+  assert.match(form.elements.description.value, /Checks the pull request/);
+  assert.match(app.evaluate('state.agentDraft.prompt'), /Verify the pull request/);
+});
+
 async function englishWindow() {
   const dom = new JSDOM('<!doctype html><html data-lang="en"><body></body></html>', {
     runScripts: 'outside-only', url: 'http://127.0.0.1/',
@@ -443,6 +464,54 @@ test('the model picker rows and trigger keep custom display names as entered', a
   assert.deepEqual([...host.querySelectorAll('.ai-model-name')].map((n) => n.textContent), ['需求名称', 'Requirement name']);
   assert.equal(host.querySelector('[data-model-label]').textContent, '需求名称');
   window.close();
+});
+
+test('English requirement actions and the fallback model use product copy', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate('renderReqFooter()');
+  assert.equal(app.document.querySelector('#reqCreate').textContent, 'Create requirement');
+  assert.equal(app.window.lfTranslate('帮我澄清这个需求'), 'Help me clarify this requirement.');
+  const modelLabel = app.evaluate(`(() => {
+    const button = document.createElement('button');
+    button.innerHTML = '<span data-model-label></span>';
+    window.AgentFlowAssistantModels.paint(button, window.AgentFlowAssistantModels.DEFAULT);
+    return button.textContent;
+  })()`);
+  assert.equal(modelLabel, 'Default');
+});
+
+test('English approval cards translate every action name, effect, and state', async (t) => {
+  // Chat drafts pre-build English copy through lfTranslate (displayCopy), so every
+  // action name, effect sentence, and card state must resolve without Chinese left.
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = app.window.lfTranslate;
+  const actions = [
+    ['启动 LOOP', 'Start LOOP'], ['批准节点', 'Approve step'], ['退回节点', 'Send back step'],
+    ['重试节点', 'Retry step'], ['取消运行', 'Cancel run'], ['暂停运行', 'Pause run'],
+    ['继续运行', 'Resume run'], ['派发 LOOP', 'Dispatch LOOP'], ['保存需求', 'Save requirement'],
+    ['导入 TAPD 需求', 'Import TAPD Requirements'], ['发起 AI 需求澄清', 'Start AI requirement clarification'],
+    ['保存并回写需求澄清', 'Save and write back the clarification'], ['删除需求', 'Delete requirement'],
+    ['添加需求评论', 'Add requirement comment'], ['重新打开需求', 'Reopen requirement'],
+    ['保存 LOOP', 'Save LOOP'], ['复制 LOOP', 'Copy LOOP'], ['发布 LOOP', 'Publish LOOP'],
+    ['保存角色', 'Save role'], ['保存定时任务', 'Save job'],
+  ];
+  for (const [zh, en] of actions) assert.equal(translate(zh), en, zh);
+  const effects = [
+    '从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。',
+    '为这条需求派发 LOOP，创建新的运行。',
+    '启动一次新的 LOOP 运行。',
+    '批准此节点，流程将继续执行后续节点。',
+    '退回此节点，流程将按 LOOP 的退回路径继续。',
+    '保存澄清结果，并回写需求的外部来源。',
+    '修改这个项目的设置。',
+    '新建一个独立项目，不归属当前对话所在的项目。',
+  ];
+  for (const zh of effects) assert.ok(!/[一-鿿]/.test(translate(zh)), `${zh} => ${translate(zh)}`);
+  const states = ['未采纳', '未采纳，本会话不再建议', '已超时', 'AI 已拒绝', '继承的历史记录', 'AI 助手的建议', '未指定操作', '建需求并走 LOOP', '走 LOOP', '澄清结论', '目标'];
+  for (const zh of states) assert.ok(!/[一-鿿]/.test(translate(zh)), `${zh} => ${translate(zh)}`);
+  assert.equal(translate('批准此节点，流程将继续执行后续节点。'), 'Approves this step; the flow continues with the following steps.');
 });
 
 test('the trial-send toast keeps the recipient name as saved', async (t) => {

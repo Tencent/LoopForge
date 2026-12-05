@@ -4,13 +4,13 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
   const projects=state.data.projects||[],project=projects.find(p=>p.id===state.projectFilter);renderProjectSwitcher();
   $('#projectContextMark').textContent=(project?.key||project?.name||'P').slice(0,2).toUpperCase();$('#projectContextMark').style.background=safeColor(project?.color);
-  $('#projectContextName').textContent=project?.name||'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
+  $('#projectContextName').textContent=project?projectDisplayName(project):'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active')).length,attention=projectIssues.filter(issueNeedsMe).length,pendingMRs=projectIssues.reduce((n,i)=>n+pendingDeliveryMRCount(i),0),repo=(state.data.repositories||[]).find(r=>r.id===project?.defaultRepositoryId);
   const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
   const count=value=>ready?value:'—';
@@ -624,7 +624,10 @@ async function loadProjectJoinRequests(force){
 }
 async function applyProjectJoin(projectId){
   const p=(state.projectDirectory||[]).find(x=>x.id===projectId)||(state.data.projects||[]).find(x=>x.id===projectId);if(!p)return;
-  const reason=await afPrompt({title:`申请加入「${p.name||p.id}」`,message:'项目 Owner 或维护者通过后，你会以成员身份加入，可以查看和推进项目内的需求。',label:'申请理由（可选）',multiline:true,placeholder:'例如：负责登录模块的前端开发',confirmText:'提交申请'});
+  const name=projectDisplayName(p);
+  const title=lfT(`申请加入「${name}」`,`Request to join “${name}”`);
+  const message=lfT('申请通过后，你将按审批人授予的角色访问该项目。','After approval, you’ll have the project access granted by the reviewer.');
+  const reason=await afPrompt({title,titleData:true,message,label:'申请理由（可选）',multiline:true,placeholder:'例如：负责登录模块的前端开发',confirmText:'提交申请'});
   if(reason==null)return;
   try{
     const created=await api('/api/projects/'+encodeURIComponent(p.id)+'/join-requests',{method:'POST',body:JSON.stringify({reason:String(reason).trim()})});
@@ -699,7 +702,9 @@ async function reviewProjectJoin(id,approve,role){
     if(approve)await refreshProjectJoinMembers(updated.projectId);
     syncProjectJoinBox();
     const u=userById(updated.userId);
-    toast(approve?`已通过，${u?userDisplay(u):'申请人'}已加入项目`:'已拒绝该申请','ok');
+    const name=u?userDisplay(u):lfT('申请人','The applicant');
+    const message=approve?lfT(`已通过，${name}已加入项目`,`${name} has joined the project.`):lfT('已拒绝该申请','The request was declined.');
+    toast(message,'ok',2600,{data:true});
   }catch(err){toast(err.message,'err');loadProjectJoinRequests(true)}
 }
 function canManageProjectSettings(project){

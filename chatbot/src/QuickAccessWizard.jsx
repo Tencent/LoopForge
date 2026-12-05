@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { displayProjectName } from "./display-copy.js";
 import { createPortal } from "react-dom";
 import "../../web/app/git-ssh.js";
 import HarnessIcon from "./HarnessIcon";
@@ -803,7 +804,7 @@ export default function QuickAccessWizard({
     () =>
       editableProjects.map((project) => ({
         value: project.id,
-        label: project.name,
+        label: displayProjectName(project.id, project.name),
         asTyped: true,
         hint: project.key || project.id,
       })),
@@ -1434,7 +1435,10 @@ export default function QuickAccessWizard({
         );
 
       setCompletedSummary({
-        project: targetProject,
+        project: targetProject && {
+          ...targetProject,
+          name: displayProjectName(targetProject.id, targetProject.name),
+        },
         repository: boundRepo,
         workflow: provisionedWorkflow || activeWorkflow,
         roles: roles.map(({ id, name }) => ({ id, name })),

@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { CLIInstallAction, cliInstallHint, displayCLIInstallNotice } from "../src/cli-install.jsx";
+import { CLIInstallAction, cliInstallHint, displayCLIInstallNotice, isCLIInstallNotice } from "../src/cli-install.jsx";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -218,4 +220,48 @@ test("a failed status request offers another check before it offers installation
   await userEvent.click(await screen.findByRole("button", { name: "重新检查" }));
   expect(await screen.findByRole("button", { name: "安装 Pi" })).toBeEnabled();
   expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+});
+
+test("the install action and its notice are English in English mode", async () => {
+  const previousLang = document.documentElement.dataset.lang;
+  document.documentElement.dataset.lang = "en";
+  window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n-en.js"), "utf8"));
+  window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n.js"), "utf8"));
+  let acknowledge;
+  const submission = new Promise((resolve) => { acknowledge = resolve; });
+  let started = false;
+  vi.stubGlobal("fetch", vi.fn(async (_url, options) => {
+    if (options?.method === "POST") {
+      started = true;
+      return submission;
+    }
+    return jsonResponse({ engine: "opencode", status: started ? "installed" : "missing" });
+  }));
+  const done = vi.fn();
+  const view = render(
+    <CLIInstallAction
+      text="OpenCode（opencode）没有安装在当前服务器上。安装后即可在对话里使用。"
+      onResult={done}
+    />,
+  );
+  try {
+    const install = await screen.findByRole("button", { name: "Install OpenCode" });
+    await userEvent.click(install);
+    acknowledge(jsonResponse({
+      engine: "opencode", status: "installing", phase: "installing",
+      startedAt: new Date(Date.now() - 8000).toISOString(),
+    }, 202));
+    await waitFor(() => expect(done).toHaveBeenCalledWith(
+      "OpenCode 已安装，请重新发送。", "opencode",
+    ), { timeout: 2500 });
+    expect(screen.queryByRole("button", { name: "安装 OpenCode" })).toBeNull();
+    expect(isCLIInstallNotice("OpenCode installed. Send your message again.")).toBe(true);
+    expect(isCLIInstallNotice("OpenCode 已安装，请重新发送。")).toBe(true);
+    expect(displayCLIInstallNotice("OpenCode 已安装，请重新发送。")).toBe("OpenCode is installed. Send your message again.");
+    expect(displayCLIInstallNotice("OpenCode installed. Send your message again.")).toBe("OpenCode installed. Send your message again.");
+    expect(isCLIInstallNotice("Something else went wrong.")).toBe(false);
+  } finally {
+    view.unmount();
+    document.documentElement.dataset.lang = previousLang || "";
+  }
 });
