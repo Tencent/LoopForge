@@ -21,8 +21,15 @@ var containerIDPattern = regexp.MustCompile(`(?:docker/containers/|containers/|d
 func conversationDockerAccess(ctx context.Context) (string, string, error) {
 	host := strings.TrimSpace(os.Getenv("AGENTFLOW_CONVERSATION_RELAY_HOST"))
 	network := strings.TrimSpace(os.Getenv("AGENTFLOW_CONVERSATION_DOCKER_NETWORK"))
+	// AGENTFLOW_DOCKER_NETWORK configures the platform container's network
+	// (regular Docker LOOP sandboxes). When it points at a network this
+	// container does not join, e.g. a sandbox-only network, it must stay a
+	// preference: auto-detect the reachable network like an unset value
+	// instead of failing the conversation workspace self-check.
+	networkPreferred := false
 	if network == "" {
 		network = strings.TrimSpace(os.Getenv("AGENTFLOW_DOCKER_NETWORK"))
+		networkPreferred = network != ""
 	}
 	if strings.ContainsAny(host, "/\\\r\n\x00") || strings.ContainsAny(network, "\r\n\x00") {
 		return "", "", fmt.Errorf("invalid conversation network configuration")
@@ -77,7 +84,14 @@ func conversationDockerAccess(ctx context.Context) (string, string, error) {
 		if stdout.Len() == 0 {
 			return "", ""
 		}
-		return matchConversationNetwork(stdout.String(), addresses, network)
+		ip, name := matchConversationNetwork(stdout.String(), addresses, network)
+		if ip == "" && networkPreferred {
+			// The platform network hint does not match (e.g. it is a
+			// sandbox-only network this container does not join); fall back
+			// to auto-detecting the reachable network.
+			ip, name = matchConversationNetwork(stdout.String(), addresses, "")
+		}
+		return ip, name
 	}
 	var ip, selected string
 	if selfID := currentContainerID(); selfID != "" {

@@ -360,3 +360,45 @@ func TestCodeBuddyModelDiscoveryCanceledDoesNotPoisonAndTurnRetriesEmpty(t *test
 		t.Fatalf("turnCatalog did not recover from empty negative cache: calls=%d catalog=%+v", calls, catalog)
 	}
 }
+
+// A CodeBuddy CLI that keeps failing must not be probed synchronously on
+// every turn that misses the catalog: the retryEmpty miss gets one probe per
+// retry window, then waits for the negative cache to lapse like any read.
+// Review repro of 2026-12-05: five consecutive turnCatalog misses on head
+// probed five times (5×200ms stub), base probed once.
+func TestTurnCatalogRetriesEmptyCatalogOncePerWindow(t *testing.T) {
+	stubCLIModelDiscovery(t)
+	h, user := workbenchFixture(t)
+	user.CodeBuddyAPIKey = "cb-test-key"
+	user.CodeBuddyInternetEnvironment = "ioa"
+
+	calls := 0
+	discoverCLIModels = func(context.Context, string, string) []string {
+		calls++
+		return nil
+	}
+
+	// The CLI is down: the first miss caches an empty negative entry and the
+	// turns that follow must not re-probe it synchronously.
+	for i := 0; i < 5; i++ {
+		catalog := h.turnCatalog(context.Background(), user, "deepseek-v4.1-flash")
+		if assistantCatalogLists(catalog, "deepseek-v4.1-flash") {
+			t.Fatal("a failed discovery must not list the model")
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("consecutive turn misses probed %d times, want 1", calls)
+	}
+
+	// Once the negative window lapses, the next miss probes again.
+	cliModelMu.Lock()
+	entry := cliModelCache[cliModelCacheKey("ioa", "cb-test-key")]
+	entry.expires = time.Now().Add(-time.Second)
+	entry.retriedEmptyAt = time.Now().Add(-cliModelRetryTTL)
+	cliModelCache[cliModelCacheKey("ioa", "cb-test-key")] = entry
+	cliModelMu.Unlock()
+	h.turnCatalog(context.Background(), user, "deepseek-v4.1-flash")
+	if calls != 2 {
+		t.Fatalf("turn miss after the retry window probed %d times, want 2", calls)
+	}
+}

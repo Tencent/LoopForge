@@ -79,6 +79,11 @@ type cliModelEntry struct {
 	// expires is when the next read runs discovery again: cliModelTTL after a
 	// successful discovery, cliModelRetryTTL after a failed one.
 	expires time.Time
+	// retriedEmptyAt is when a retryEmpty miss last probed this entry. An
+	// empty catalog gets one extra chance per retry window so a user's turn
+	// is not silently dropped, but a CLI that keeps failing must not be
+	// probed synchronously on every turn either.
+	retriedEmptyAt time.Time
 }
 
 // cliModelCacheKey separates accounts within one environment: without a key
@@ -149,7 +154,9 @@ func refreshCLIModelsWithOptions(ctx context.Context, environment, apiKey string
 	entry, ok := cliModelCache[cacheKey]
 	generation := cliModelGeneration
 	cliModelMu.Unlock()
-	if ok && time.Now().Before(entry.expires) && (!retryEmpty || len(entry.models) > 0) {
+	now := time.Now()
+	if ok && now.Before(entry.expires) &&
+		(!retryEmpty || len(entry.models) > 0 || now.Before(entry.retriedEmptyAt.Add(cliModelRetryTTL))) {
 		return
 	}
 	models := discoverCLIModels(ctx, environment, apiKey)
@@ -164,15 +171,24 @@ func refreshCLIModelsWithOptions(ctx context.Context, environment, apiKey string
 		return
 	}
 	entry = cliModelCache[cacheKey]
-	now := time.Now()
+	now = time.Now()
 	entry.environment = environment
 	if models != nil {
 		entry.models = models
 		entry.expires = now.Add(cliModelTTL)
 	} else if now.Before(entry.expires) {
+		// A concurrent discovery already re-cached this entry; only record
+		// that this window's retry miss already probed.
+		if retryEmpty {
+			entry.retriedEmptyAt = now
+			cliModelCache[cacheKey] = entry
+		}
 		return
 	} else {
 		entry.expires = now.Add(cliModelRetryTTL)
+		if retryEmpty {
+			entry.retriedEmptyAt = now
+		}
 	}
 	cliModelCache[cacheKey] = entry
 }
