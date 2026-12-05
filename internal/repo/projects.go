@@ -2,6 +2,7 @@ package repo
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -23,11 +24,6 @@ func projectMembersVersion(ownerID int64, members []domain.ProjectMember) string
 	for _, member := range ordered {
 		role, _ := domain.NormalizeProjectMemberRole(member.Role)
 		fmt.Fprintf(h, "%d:%s\n", member.UserID, role)
-		if len(member.Duties) > 0 {
-			duties := append([]string(nil), member.Duties...)
-			sort.Strings(duties)
-			fmt.Fprintf(h, "%q\n", duties)
-		}
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
@@ -49,7 +45,7 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 	if len(rows) > 0 {
 		_ = r.DB.Order("user_id").Find(&memberRows).Error
 		for _, member := range memberRows {
-			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role, Duties: member.Duties})
+			members[member.ProjectID] = append(members[member.ProjectID], domain.ProjectMember{UserID: member.UserID, Role: member.Role})
 		}
 	}
 	out := make([]domain.Project, 0, len(rows))
@@ -148,7 +144,7 @@ func (r *ProjectsRepo) projectMembersInTx(tx *gorm.DB, projectID string) ([]doma
 	}
 	members := make([]domain.ProjectMember, 0, len(rows))
 	for _, row := range rows {
-		members = append(members, domain.ProjectMember{UserID: row.UserID, Role: row.Role, Duties: row.Duties})
+		members = append(members, domain.ProjectMember{UserID: row.UserID, Role: row.Role})
 	}
 	return members, nil
 }
@@ -181,15 +177,27 @@ func (r *ProjectsRepo) SetProjectArchived(id string, at *time.Time, by int64) er
 // PutProject preserves members when omitted. Replacing an existing roster
 // requires the MembersVersion returned by Project or Projects.
 func (r *ProjectsRepo) PutProject(v domain.Project) error {
-	return r.writeProject(v)
+	return r.writeProject(v, false)
 }
 
-func (r *ProjectsRepo) writeProject(v domain.Project) error {
+// CreateProject retries a rolled-back create and never replaces an existing ID.
+func (r *ProjectsRepo) CreateProject(v domain.Project) error {
+	return RetryDeadlock(func() error { return r.writeProject(v, true) })
+}
+
+func projectIDConflict() error {
+	return apperr.New(apperr.Conflict, "项目标识已被占用，请换一个").With("code", "project_id_conflict")
+}
+
+func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var current projectRow
 		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
+		}
+		if createOnly && err == nil {
+			return projectIDConflict()
 		}
 		now := time.Now().UTC()
 		v.CreatedAt, v.UpdatedAt = now, now
@@ -210,16 +218,6 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 			}
 			if v.Members == nil {
 				v.Members = members
-			} else {
-				previousDuties := make(map[int64][]string, len(members))
-				for _, member := range members {
-					previousDuties[member.UserID] = member.Duties
-				}
-				for i := range v.Members {
-					if v.Members[i].Duties == nil {
-						v.Members[i].Duties = previousDuties[v.Members[i].UserID]
-					}
-				}
 			}
 			if current.Created != nil {
 				v.CreatedAt = *current.Created
@@ -247,10 +245,20 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 		// Only SetProjectBusinessDomain owns the assignment, even for stale project payloads.
 		v.BusinessDomainID = current.BusinessDomainID
 		payload.BusinessDomainID = current.BusinessDomainID
-		if err := upsert(tx, "projects", map[string]any{
+		values := map[string]any{
 			"id": v.ID, "business_domain_id": v.BusinessDomainID, "project_key": v.Key, "name": v.Name, "owner_user_id": owner,
 			"payload": mustJSON(payload), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
-		}); err != nil {
+		}
+		if createOnly {
+			// Two concurrent transactions can both observe an unused ID.
+			err = tx.Table("projects").Create(values).Error
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return projectIDConflict()
+			}
+		} else {
+			err = upsert(tx, "projects", values)
+		}
+		if err != nil {
 			return err
 		}
 		if err := tx.Where("project_id = ?", v.ID).Delete(&projectMemberRow{}).Error; err != nil {
@@ -260,15 +268,12 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 			if member.UserID <= 0 {
 				continue
 			}
-			if err := domain.ValidateApprovalDuties(member.Duties); err != nil {
-				return apperr.New(apperr.Invalid, err.Error())
-			}
 			role := strings.TrimSpace(member.Role)
 			if role == "" {
 				role = "member"
 			}
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&projectMemberRow{
-				ProjectID: v.ID, UserID: member.UserID, Role: role, Duties: member.Duties, Created: timePtr(time.Now().UTC()),
+				ProjectID: v.ID, UserID: member.UserID, Role: role, Created: timePtr(time.Now().UTC()),
 			}).Error; err != nil {
 				return err
 			}

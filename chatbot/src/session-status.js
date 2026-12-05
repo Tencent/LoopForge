@@ -1,3 +1,5 @@
+import { uiText } from "./display-copy.js";
+
 const states = {
   running: { state: "running", label: "正在回复", icon: "arc-spinner", busy: true },
   // An external write is paused until the speaker answers: a still clock, not
@@ -55,16 +57,18 @@ export function runSessionState(session) {
 // The title someone gave the conversation, or "" while it still carries the
 // default 新对话 the server stores on creation. Only a given title is user text.
 export function sessionName(session) {
-  if (session?.displayTitle) return session.displayTitle;
-  const title = session?.title || "";
-  return title === "新对话" && !session?.titleEdited ? "" : title;
+  const title = session?.displayTitle || session?.title || "";
+  if (session?.parentSessionId && !session.titleEdited && title.startsWith("分支 · ")) {
+    return `${uiText("分支", "Branch")}${title.slice("分支".length)}`;
+  }
+  return title === "新对话" && !session?.displayTitle && !session?.titleEdited ? "" : title;
 }
 
 // The hover text of a history row. A run conversation's title says what the
 // run does, so its LOOP and run state are named here instead of in the row.
 export function sessionTooltip(session, { projectName = "", replyLabel = "" } = {}) {
   const run = Boolean(session?.shared && session?.runId);
-  const title = session?.displayTitle || session?.title || "新对话";
+  const title = sessionName(session) || "新对话";
   const sop = run && session.sopName && !title.includes(session.sopName) ? session.sopName : "";
   return [title, projectName, sop, run ? session.runStatusLabel || replyLabel : replyLabel]
     .filter(Boolean)

@@ -37,7 +37,6 @@ type gitHTTPCredentialInput struct {
 	Platform string `json:"platform"`
 	Username string `json:"username"`
 	Token    string `json:"token"`
-	Active   bool   `json:"active"`
 }
 
 func (h *usersHandlers) gitHTTPCredentials(c *gin.Context) {
@@ -57,11 +56,6 @@ func (h *usersHandlers) gitHTTPCredentials(c *gin.Context) {
 			return
 		}
 		if err := h.repo.SaveGitHTTPCredential(id, input.ID, cred); err != nil {
-			respondGitHTTPCredentialError(c, err)
-			return
-		}
-	case http.MethodPost:
-		if err := h.repo.ActivateGitHTTPCredential(id, c.Param("credID")); err != nil {
 			respondGitHTTPCredentialError(c, err)
 			return
 		}
@@ -97,6 +91,8 @@ func respondGitHTTPCredentialError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, repo.ErrGitHTTPTokenRequired), errors.Is(err, repo.ErrGitHTTPCredentialManaged):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, repo.ErrGitHTTPCredentialExists):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, repo.ErrGitHTTPHostUnauthorized):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -138,7 +134,7 @@ func (h *usersHandlers) gitHTTPCredentialFromInput(ctx context.Context, userID i
 	}
 	return domain.GitHTTPCredentialSecret{
 		GitHTTPCredential: domain.GitHTTPCredential{
-			Name: name, Platform: platform, Host: host, Username: username, Active: input.Active},
+			Name: name, Platform: platform, Host: host, Username: username},
 		Token: token,
 	}, nil
 }

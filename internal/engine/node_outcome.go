@@ -18,7 +18,6 @@ func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string
 	e.updateRun(runID, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		nr.Status = "waiting_approval"
-		nr.Approval = node.Approval
 		nr.RecoveryState = domain.RunRecoveryNone
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "gate.waiting", msg)
@@ -320,7 +319,32 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	e.updateRun(runID, func(r *domain.Run) {
+	_, _ = e.updateRunAfterCheck(runID, false, func(r domain.Run) (bool, bool, error) {
+		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(r)) {
+			return false, false, nil
+		}
+		if !r.PauseRequested || r.CancelRequested || !isLiveStatus(r.Status) {
+			return true, false, nil
+		}
+		if !parkedAtOrdinaryGate(r) {
+			if !r.HasActiveNode() {
+				// A decision between the header and node reads can make a
+				// gate disappear from this snapshot. Skip that obsolete pause.
+				revision, ok := e.repo.RunRevision(runID)
+				if !ok || revision != r.Revision {
+					return true, false, nil
+				}
+			}
+			return false, false, nil
+		}
+		// The ordinary gate already stops the run. Settle only this snapshot
+		// so an approval or cancellation from another instance wins the race.
+		settled, err := e.repo.SettleRunPauseAtGate(r)
+		if err != nil {
+			log.Printf("settle superseded pause for run %s: %v", runID, err)
+		}
+		return true, settled, err
+	}, func(r *domain.Run) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)) {
 			return
 		}

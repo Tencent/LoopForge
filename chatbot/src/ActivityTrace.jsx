@@ -11,6 +11,8 @@ import {
 import { elapsedSeconds, formatElapsed } from "./api";
 import { RichContent } from "./RichContent";
 import { CredentialAction } from "./ui";
+import { localizedSummary } from "./NativeApprovalPanel";
+import { isEnglishUI, uiText } from "./display-copy.js";
 
 const Brain = (props) => <HarnessIcon name="brain" {...props} />;
 const Terminal = (props) => <HarnessIcon name="terminal" {...props} />;
@@ -86,19 +88,21 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
   const duration = elapsedSeconds(step.startedAt, step.finishedAt);
   const stopped = interrupted && !step.finishedAt;
   const waiting = pending && !stopped && !step.failed && waitingItems.length > 0;
-  const badge =
-    waitingItems.length > 1 ? `待审批 ${waitingItems.length} 项` : "待审批";
+  const approvalLabel = uiText("待审批", "Awaiting approval");
+  const badge = waitingItems.length > 1
+    ? uiText(`待审批 ${waitingItems.length} 项`, `${waitingItems.length} awaiting approval`)
+    : approvalLabel;
   // Like Codex, a command that took a while says so in its row.
   const label = step.failed
-    ? "执行失败"
+    ? uiText("执行失败", "Action failed")
     : stopped
-      ? "已中断"
+      ? uiText("已中断", "Interrupted")
       : waiting
-        ? "待审批"
+        ? approvalLabel
         : pending
           ? face.busy
           : face.kind === "command" && duration >= 1
-            ? `已在${formatElapsed(duration)}内运行`
+            ? uiText(`已在${formatElapsed(duration)}内运行`, `Ran in ${formatElapsed(duration)}`)
             : face.done;
   return (
     <div
@@ -143,19 +147,20 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
               <span
                 className="execution-step-badge"
                 data-approval="waiting"
-                title={waitingItems.map((item) => item.summary).filter(Boolean).join("、")}
+                data-i18n-skip-attrs="title"
+                title={waitingItems.map((item) => localizedSummary(item.summary)).filter(Boolean).join(uiText("、", ", "))}
               >
                 {badge}
               </span>
             ) : null}
-            {step.failed ? <AlertCircle size={13} aria-label="失败" /> : null}
+            {step.failed ? <AlertCircle size={13} aria-label={uiText("失败", "Failed")} /> : null}
             <ChevronRight className="execution-item-chevron" size={13} />
           </summary>
           {expanded ? (
             <div className="execution-item-expanded">
               {duration !== null ? (
                 <small className="execution-duration">
-                  耗时 {formatElapsed(duration)}
+                  {uiText(`耗时 ${formatElapsed(duration)}`, `Duration: ${formatElapsed(duration)}`)}
                 </small>
               ) : null}
               {step.kind === "thinking" && step.text ? (
@@ -167,10 +172,10 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
               ) : (
                 <div className="execution-item-body">
                   {step.tool ? (
-                    <div className="execution-tool-name">{step.tool}</div>
+                    <div className="execution-tool-name" data-i18n-skip="">{step.tool}</div>
                   ) : null}
                   <pre className="execution-detail" data-i18n-skip={step.detail || step.text ? "" : undefined}>
-                    {step.detail || step.text || "未返回更多详情"}
+                    {step.detail || step.text || uiText("未返回更多详情", "No additional details")}
                   </pre>
                   {step.output ? (
                     <pre className="execution-detail execution-output" data-i18n-skip="">
@@ -196,7 +201,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
 export function SubagentProcess({ step, live = false, interrupted = false }) {
   const blocks = processBlocks(step.children || [], { live });
   if (!blocks.length)
-    return <p className="execution-empty">子 Agent 还没有产生过程。</p>;
+    return <p className="execution-empty">{uiText("子 Agent 还没有产生过程。", "The subagent has no activity yet.")}</p>;
   return (
     <div className="execution-subagent">
       <Narration blocks={blocks} live={live} interrupted={interrupted} expandAll={!live} />
@@ -310,7 +315,7 @@ function ActivityGroup({ block, live, interrupted, expandAll, badges }) {
           </span>
           {failed.length ? (
             <span className="execution-group-failed-count">
-              {failed.length} 步失败
+              {uiText(`${failed.length} 步失败`, `${failed.length} ${failed.length === 1 ? "step" : "steps"} failed`)}
             </span>
           ) : null}
           <ChevronRight className="execution-group-chevron" size={13} />
@@ -363,15 +368,15 @@ export function DeferredActivity({ sessionId, index, activityRef, loadActivity }
     let current = true;
     setError("");
     loadActivity(sessionId, index, activityRef).catch((e) => {
-      if (current) setError(e.message || "执行过程加载失败");
+      if (current) setError(e.message || uiText("执行过程加载失败", "Could not load the activity trace."));
     });
     return () => { current = false; };
   }, [sessionId, index, activityRef, loadActivity, attempt]);
   return error ? (
     <p role="alert" className="execution-empty">
-      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button>
+      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>{uiText("重试", "Retry")}</button>
     </p>
-  ) : <p role="status" className="execution-empty">正在读取执行过程…</p>;
+  ) : <p role="status" className="execution-empty">{uiText("正在读取执行过程…", "Loading activity…")}</p>;
 }
 
 export function ReplyTimeline({
@@ -429,6 +434,7 @@ export default function ActivityTrace({
   narration = null,
   citationProps = null,
 }) {
+  const english = isEnglishUI();
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now);
   // Fold the trace once its turn finishes (a LOOP node keeps this instance).
@@ -447,20 +453,29 @@ export default function ActivityTrace({
   );
   const elapsed = seconds !== null ? ` ${formatElapsed(seconds)}` : "";
   const blocks = narration || traceBlocks(steps, { live });
+  const processLabel = uiText("执行过程", "Activity");
   const divider = (
-    <span className="reply-divider" role="separator" aria-label="回复正文分隔线" />
+    <span className="reply-divider" role="separator" aria-label={uiText("回复正文分隔线", "Reply divider")} />
   );
   if (live) {
-    const status = steps.filter((step) => step.kind === "status").at(-1)?.text;
+    const status = steps.findLast((step) => step.kind === "status");
     // A pending external write pauses the turn: the header says who is being
     // waited on instead of claiming the model is still working.
     const waiting = approvals.length;
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
-    const waitingTitle = waiting
+    const waitingTitle = english
+      ? waiting
+        ? `Awaiting approval${waiting > 1 ? ` · ${waiting} actions` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`
+        : `Processing${elapsed}`
+      : waiting
       ? `待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`
       : `正在处理${elapsed}`;
+    const approvalSummary = (item) => localizedSummary(item.summary) || uiText("外部写入", "External write");
     const waitingLine = waiting
-      ? `待审批：${approvals[0].summary || "外部写入"}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`
+      ? uiText(
+          `待审批：${approvalSummary(approvals[0])}${waiting > 1 ? ` 等 ${waiting} 项` : ""}`,
+          `Awaiting approval: ${approvalSummary(approvals[0])}${waiting > 1 ? ` and ${waiting - 1} more` : ""}`,
+        )
       : "";
     return (
       <div className="reply-timing execution-trace is-live">
@@ -468,7 +483,7 @@ export default function ActivityTrace({
           <span className="live-elapsed">{waitingTitle}</span>
         </div>
         {divider}
-        <div className="execution-body" aria-label="执行过程">
+        <div className="execution-body" aria-label={processLabel}>
           {blocks.length ? (
             <>
               <Narration
@@ -488,7 +503,7 @@ export default function ActivityTrace({
                     motion="idle"
                     aria-hidden="true"
                   />
-                  <span>待审批：{item.summary || "外部写入"}</span>
+                  <span data-i18n-skip="">{uiText("待审批：", "Awaiting approval: ")}{approvalSummary(item)}</span>
                 </div>
               ))}
             </>
@@ -501,13 +516,13 @@ export default function ActivityTrace({
                 motion="idle"
                 aria-hidden="true"
               />
-              <span className="execution-current-text">{waitingLine}</span>
+              <span className="execution-current-text" data-i18n-skip="">{waitingLine}</span>
             </span>
           ) : (
             <span className="execution-current" data-kind="status">
               <LoaderCircle size={15} strokeWidth={1.7} aria-hidden="true" />
               <span className="execution-current-text">
-                {status || "正在处理…"}
+                {status ? activityFace(status, english).busy : uiText("正在处理…", "Processing…")}
               </span>
             </span>
           )}
@@ -516,24 +531,24 @@ export default function ActivityTrace({
     );
   }
   const outcomeLabel = {
-    completed: "回复已完成",
-    failed: "回复失败",
-    cancelled: "回复已停止",
-    interrupted: "回复未完成",
-    unfinished: "回复未完成",
+    completed: uiText("回复已完成", "Reply completed"),
+    failed: uiText("回复失败", "Reply failed"),
+    cancelled: uiText("回复已停止", "Reply stopped"),
+    interrupted: uiText("回复未完成", "Reply unfinished"),
+    unfinished: uiText("回复未完成", "Reply unfinished"),
   }[outcome];
   const total = (
     <span className="execution-total">
       {outcomeLabel ? <strong data-outcome={outcome}>{outcomeLabel}</strong> : null}
       {outcomeLabel && elapsed ? " · " : ""}
-      {elapsed ? `已处理${elapsed}` : ""}
+      {elapsed ? (english ? `Processed in${elapsed}` : `已处理${elapsed}`) : ""}
     </span>
   );
   if (!deferredActivity && !blocks.length) return (
     <div className="reply-timing execution-trace">
       <span className="execution-summary-row">
         {total}
-        <span className="execution-empty">未保存执行过程</span>
+        <span className="execution-empty">{uiText("未保存执行过程", "No saved activity")}</span>
       </span>
       {divider}
     </div>
@@ -554,7 +569,7 @@ export default function ActivityTrace({
         {divider}
       </summary>
       {expanded ? (
-        <div className="execution-body" aria-label="执行过程">
+        <div className="execution-body" aria-label={processLabel}>
           {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
             <Narration
               blocks={blocks}

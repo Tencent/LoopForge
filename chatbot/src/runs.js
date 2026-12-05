@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, parseReply } from "./api.js";
+import { isEnglishUI, uiText } from "./display-copy.js";
 
 export const loopRunStatus = {
   succeeded: "已完成", running: "运行中", waiting: "待确认",
@@ -29,26 +30,11 @@ export function openLoopRun(runId) {
 export function runFailureGuidance(node) {
   if (!["failed", "waiting_approval"].includes(node?.status)) return null;
   const error = node.error || "";
-  let kind = node.recoveryState || node.failureKind;
-  if (kind === "verification_failed" && node.status !== "failed") return null;
-  if (!kind) {
-    if (/origin differs from the frozen clone url/i.test(error)) kind = "repository_snapshot_mismatch";
-    else if (!node.gateResult && /clear submit_gate_result:/i.test(error)) kind = "node_result_storage";
-    else if (!node.gateResult && /(未收到 |未调用 )submit_gate_result|without a terminal result/i.test(error)) kind = "missing_node_result";
-    else if (!node.gateResult && /submit_gate_result /i.test(error)) kind = "invalid_node_result";
-    else if (/artifact contract:/i.test(error)) kind = "artifact_contract";
-    else if (node.status === "failed" && /verification /i.test(error)) kind = "verification_failed";
-  }
-  const checks = {
-    invalid_node_result: ["节点提交的结果未通过校验。", "请检查节点门禁配置和执行日志，修正后重试。"],
-    node_result_storage: ["工作区无法保存或更新节点结果。", "请检查工作区是否可写、执行机器是否有可用磁盘空间，修复后重试。"],
-    artifact_contract: ["节点产物没有满足流程要求。", "请对照流程的产物配置，补齐或修正产物后重试。"],
-    verification_failed: ["节点未通过自动校验。", "请查看门禁的执行日志，修复失败项后重试。"],
-  };
-  if (Object.hasOwn(checks, kind)) {
-    const [reason, next] = checks[kind];
-    return { kind, reason, next };
-  }
+  const kind = node.recoveryState || node.failureKind || (/origin differs from the frozen clone url/i.test(error)
+    ? "repository_snapshot_mismatch"
+    : !node.gateResult && /(未收到 |未调用 |clear |^)submit_gate_result|without a terminal result/i.test(error)
+      ? "missing_node_result"
+      : "");
   if (kind === "repository_snapshot_mismatch") return {
     kind,
     reason: "工作区连接的仓库地址与本次运行发起时保存的地址不同。",
@@ -135,33 +121,47 @@ export function approvalWaitReason(run, nodeId) {
   const nodes = wf.nodes || [];
   const edges = wf.edges || [];
   const index = nodes.findIndex((n) => n.id === nodeId);
-  if (index < 0) return "等待人工确认";
+  if (index < 0) return uiText("等待人工确认", "Waiting for human approval");
   const node = nodes[index];
-  const name = (id) => `「${nodes.find((n) => n.id === id)?.name || id}」`;
+  const name = (id) => nodes.find((n) => n.id === id)?.name || id;
   let upstream = edges
     .filter((e) => e.target === nodeId && e.source)
     .map((e) => e.source);
   let downstream = edges
     .filter((e) => e.source === nodeId && e.target)
-    .map((e) => name(e.target));
+    .map((e) => e.target);
   if (!edges.length) {
     upstream = index > 0 ? [nodes[index - 1].id] : [];
-    downstream = index + 1 < nodes.length ? [name(nodes[index + 1].id)] : [];
+    downstream = index + 1 < nodes.length ? [nodes[index + 1].id] : [];
   }
   const completedUpstream = upstream
-    .filter((id) => run?.nodes?.[id]?.status === "succeeded")
-    .map(name);
-  const sop = (wf.name || "").trim() ? `LOOP「${wf.name.trim()}」` : "该 LOOP";
+    .filter((id) => run?.nodes?.[id]?.status === "succeeded");
+  const title = (wf.name || "").trim();
+  const instructions = (node.taskPrompt || "").trim();
+  if (isEnglishUI()) {
+    const quote = (id) => `“${name(id)}”`;
+    const workflow = title ? `The LOOP “${title}”` : "This LOOP";
+    const ready = completedUpstream.length
+      ? ` Review the results from ${completedUpstream.map(quote).join(", ")}.`
+      : "";
+    const next = downstream.length
+      ? ` Approving continues to ${downstream.map(quote).join(", ")}.`
+      : " Approving completes the run.";
+    const rework = node.rejectTo ? ` Send the work back to ${quote(node.rejectTo)} if it needs changes.` : "";
+    const requirements = instructions ? ` Approval requirements: ${instructions}` : "";
+    return `${workflow} is waiting for approval at this step.${ready}${next}${rework}${requirements}`;
+  }
+  const quote = (id) => `「${name(id)}」`;
+  const sop = title ? `LOOP「${title}」` : "该 LOOP";
   let text = `${sop}在这一步设置了人工门禁`;
   text += completedUpstream.length
-    ? `：${completedUpstream.join("、")}已完成，需要有权限的成员检查结果后确认`
+    ? `：${completedUpstream.map(quote).join("、")}已完成，需要有权限的成员检查结果后确认`
     : "，需要有权限的成员确认";
   text += downstream.length
-    ? `，确认后继续${downstream.join("、")}`
+    ? `，确认后继续${downstream.map(quote).join("、")}`
     : "，确认后运行结束";
-  if (node.rejectTo) text += `；不通过可打回到${name(node.rejectTo)}重做`;
+  if (node.rejectTo) text += `；不通过可打回到${quote(node.rejectTo)}重做`;
   text += "。";
-  const instructions = (node.taskPrompt || "").trim();
   if (instructions) text += `确认要求：${instructions}`;
   return text;
 }

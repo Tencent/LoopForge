@@ -98,6 +98,7 @@ test('run detail loads logs, telemetry, preview, workspace, evaluation, and chil
   }
   assert.match(app.document.querySelector('#runsView').textContent, /Implemented|Strong result|Report|2400|2\.4k/i);
   assert.match(app.document.querySelector('.run-clarification-evidence').textContent,/本次运行已携带澄清结论.*clarification-0123/s);
+  assert.match(app.evaluate(`clarificationEvidenceHTML({executionContext:{clarificationInput:{status:'included',source:'conversation',revision:'r1'}}},'run')`),/本次运行已携带对话中确认的澄清结论与答复.*r1/s);
 });
 
 for (const entry of ['showRunDetail', 'applyRunPayload']) {
@@ -455,12 +456,25 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.ok(lane('api-dev') < lane('design') && lane('design') < lane('web-dev'));
   assert.equal(lane('design'), lane('integrate'));
   const shortcut=graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]').getAttribute('d');
-  const points=shortcut.split(' ').slice(0,10).filter(token=>token!=='M'&&token!=='C').map(Number);
-  const [,startY,,controlY1,,controlY2,,endY]=points;
-  const curveY=(startY+3*controlY1+3*controlY2+endY)/8;
-  assert.equal((shortcut.match(/ C /g)||[]).length,1,'the clear connection is a single curve');
-  assert.ok(curveY>lane('api-review')+Number.parseFloat(card('api-review').style.height)&&curveY<lane('web-review'),
+  assert.doesNotMatch(shortcut,/ C | Q /,'the unobstructed straight shortcut uses a straight horizontal rail');
+  const [,startX,startY,,endX,endY]=shortcut.split(' ').map(Number);
+  assert.equal(startY,endY,'the shortcut stays horizontal through the corridor');
+  assert.ok(startX<endX,'the shortcut progresses left to right');
+  assert.ok(startY>lane('api-review')+Number.parseFloat(card('api-review').style.height)&&startY<lane('web-review'),
     'the shortcut uses the gap between the branches');
+  assert.ok(endX<Number.parseFloat(card('integrate').style.left),'the arrow stops just shy of the target border');
+  const webLong=graph.querySelector('[data-run-edge-source="web-test"][data-run-edge-target="integrate"]').getAttribute('d');
+  assert.match(webLong,/ Q /,'branch merges use rounded orthogonal turns');
+  const mergeArrows=[...graph.querySelectorAll('[data-run-edge-target="integrate"]')].filter(p=>p.getAttribute('marker-end'));
+  assert.equal(mergeArrows.length,1,'merged target edges share one idle terminal arrow');
+  assert.equal(graph.querySelectorAll('.run-graph-junction').length,2,'fan-out and fan-in rails render branch and merge junctions');
+  const webNode=card('web-test');
+  webNode.dispatchEvent(new app.window.MouseEvent('mouseover',{bubbles:true}));
+  assert.ok(graph.querySelector('[data-run-edge-source="web-test"]').classList.contains('is-highlighted'));
+  assert.ok(graph.querySelector('[data-run-edge-source="design"][data-run-edge-target="integrate"]').classList.contains('is-dimmed'));
+  webNode.dispatchEvent(new app.window.MouseEvent('mouseout',{bubbles:true}));
+  assert.deepEqual([...graph.querySelectorAll('[data-run-edge-source]')].map(path =>
+    [path.dataset.runEdgeSource, path.dataset.runEdgeTarget]), edges,'hover cleanup preserves edge order');
   assert.doesNotMatch(graph.textContent, /阶段|并行 2/);
   const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   const start=clock.format(new Date(nodes['api-review'].startedAt));
@@ -468,12 +482,14 @@ test('run topology keeps independent branches on their own dependency paths', as
   assert.equal(card('api-review').querySelector('.graph-node-time').textContent, start + ' → ' + end);
   card('web-review').click();
   assert.equal(app.document.querySelector('#runDetail .node-inspector h3').textContent, 'web-review');
+  const patchHTML=app.evaluate(`nodeArtifactCardHTML({id:'art-patch',name:'repository-patch.patch',path:'repository-patch.patch',attempt:1,size:512},true)`);
+  assert.match(patchHTML,/<span class="artifact-file-icon"[^>]*>PATCH<\/span>/);
 });
 
-test('cross-column connectors use a clear branch lane and curve around occupied cards', async (t) => {
+test('cross-column connectors use clear horizontal tracks and detour without crossing', async (t) => {
   const app=await loadApp();
   t.after(app.close);
-  const result=app.evaluate(`(() => {
+  const result=JSON.parse(app.evaluate(`JSON.stringify((() => {
     const positions=new Map([
       ['design',{column:0,left:0,top:46}],
       ['backend',{column:1,left:238,top:0}],
@@ -487,11 +503,95 @@ test('cross-column connectors use a clear branch lane and curve around occupied 
       {index:1,source:'design',target:'integrate'},
       {index:2,source:'backend',target:'integrate'},
     ];
-    return [...runGraphLongEdges(edges,positions,192,76).values()];
-  })()`);
-  assert.equal(result[0].bow,0,'the short branch can curve directly to the merge');
-  assert.notEqual(result[1].bow,0,'the shortcut has a shallow curve in the middle gap');
-  assert.ok(result[2].lane>=81&&result[2].lane<=84,'the obstructed upper link turns into the nearest clear lane');
+    return Object.fromEntries(runGraphLongEdges(edges,positions,192,76));
+  })())`));
+  assert.deepEqual(result[0],{lane:130,direct:true},'the unobstructed lower branch stays level until the merge');
+  assert.deepEqual(result[1],{lane:84,direct:true},'the shortcut keeps the clear center corridor');
+  assert.equal(result[2].direct,false);
+  assert.ok(result[2].lane<0,'the obstructed upper link detours above intermediate cards without crossing the center spine');
+});
+
+test('column-gap vertical rails keep >=10px clearance across diamonds, dense fan-outs, and cycles', async (t) => {
+  const app=await loadApp();
+  t.after(app.close);
+  const report=JSON.parse(app.evaluate(`JSON.stringify((() => {
+    function renderProbe(nodeIds, edgePairs) {
+      const wf={id:'w',name:'w',nodes:nodeIds.map(id=>({id,name:id,type:'agent'})),
+        edges:edgePairs.map(([source,target])=>({source,target,when:'success'}))};
+      const run={id:'r',status:'succeeded',workflowSnapshot:wf,
+        nodes:Object.fromEntries(nodeIds.map(id=>[id,{status:'succeeded',attempt:1}]))};
+      const host=document.createElement('div');
+      host.innerHTML=nodeIds.map(id=>'<button class="graph-node" data-run-node="'+id+'"><span class="node-icon"></span><div><b>'+id+'</b><small></small></div></button>').join('');
+      renderRunTopology(host,run,wf,wf.nodes);
+      const segs=[];
+      for(const p of host.querySelectorAll('.run-graph-edge')){
+        const tokens=p.getAttribute('d').split(' ');
+        let cx=0,cy=0;
+        for(let i=0;i<tokens.length;){
+          const cmd=tokens[i];
+          if(cmd==='M'||cmd==='L'){
+            const nx=Number(tokens[i+1]),ny=Number(tokens[i+2]);
+            if(cmd==='L'&&Math.abs(nx-cx)<0.2&&Math.abs(ny-cy)>0.5){
+              segs.push({src:p.dataset.runEdgeSource,tgt:p.dataset.runEdgeTarget,x:nx,y1:Math.min(cy,ny),y2:Math.max(cy,ny)});
+            }
+            cx=nx;cy=ny;i+=3;
+          }else if(cmd==='Q'){
+            cx=Number(tokens[i+3]);cy=Number(tokens[i+4]);i+=5;
+          }else{i++;}
+        }
+      }
+      const hits=[];
+      for(let i=0;i<segs.length;i++)for(let j=i+1;j<segs.length;j++){
+        const a=segs[i],b=segs[j];
+        if(a.src===b.src&&Math.abs(a.x-b.x)<0.5)continue;
+        if(a.tgt===b.tgt&&Math.abs(a.x-b.x)<0.5)continue;
+        if(Math.abs(a.x-b.x)<10&&Math.min(a.y2,b.y2)-Math.max(a.y1,b.y1)>0.5){
+          hits.push([a.src+'->'+a.tgt+'@'+a.x,b.src+'->'+b.tgt+'@'+b.x]);
+        }
+      }
+      return {host,segs,hits};
+    }
+    const diamond=renderProbe(['A','B','C','D'],[['A','C'],['A','D'],['B','C'],['B','D']]);
+    const fanout3=renderProbe(['A','B','C','D','E','F'],[['A','D'],['A','E'],['B','D'],['B','F'],['C','E'],['C','F']]);
+    let seed=42,randomHits=0;
+    const rnd=()=>(seed=(seed*1664525+1013904223)>>>0)/4294967296;
+    for(let g=0;g<45;g++){
+      const cols=3+Math.floor(rnd()*3),layers=[],nodes=[];
+      for(let c=0;c<cols;c++){
+        const k=1+Math.floor(rnd()*3),arr=[];
+        for(let i=0;i<k;i++){const id='n'+c+'_'+i;arr.push(id);nodes.push(id);}
+        layers.push(arr);
+      }
+      const edges=[];
+      for(let c=0;c<cols-1;c++)for(const s of layers[c])for(let tc=c+1;tc<cols;tc++)for(const t of layers[tc]){
+        if(rnd()<(tc===c+1?0.5:0.25))edges.push([s,t]);
+      }
+      if(edges.length)randomHits+=renderProbe(nodes,edges).hits.length;
+    }
+    const cyclic=renderProbe(['A','B','C'],[['A','B'],['B','C'],['B','A'],['C','A']]);
+    const vb=cyclic.host.querySelector('svg').getAttribute('viewBox').split(' ').map(Number);
+    let outOfBounds=0;
+    for(const p of cyclic.host.querySelectorAll('.run-graph-edge')){
+      const nums=p.getAttribute('d').split(' ').filter(t=>!['M','L','Q'].includes(t)).map(Number);
+      for(let i=0;i<nums.length;i+=2){
+        if(nums[i]<vb[0]||nums[i]>vb[0]+vb[2]||nums[i+1]<vb[1]||nums[i+1]>vb[1]+vb[3])outOfBounds++;
+      }
+    }
+    return {
+      diamondHits:diamond.hits.length,
+      diamondGap:Math.abs(diamond.segs[0].x-diamond.segs[1].x),
+      fanout3Hits:fanout3.hits.length,
+      randomHits,
+      cyclicHits:cyclic.hits.length,
+      outOfBounds,
+    };
+  })())`));
+  assert.equal(report.diamondHits,0);
+  assert.ok(report.diamondGap>=12,'2x2 diamond crossing vertical rails keep generous clearance');
+  assert.equal(report.fanout3Hits,0,'3 branching sources in one column separate cleanly');
+  assert.equal(report.randomHits,0,'random multi-column DAGs have zero vertical rail collisions');
+  assert.equal(report.cyclicHits,0,'multiple back-edges stagger without colliding');
+  assert.equal(report.outOfBounds,0,'column-0 back-edges expand the SVG viewBox left bound cleanly');
 });
 
 test('a graph node that has not started or finished hides the zero default time', async (t) => {
@@ -529,9 +629,9 @@ function renderActivityFixture(app) {
   `);
 }
 
-/** 同时检查活动文字与节点状态的动态反馈。 */
+/** 同时检查活动文字、节点状态与拓扑卡片的动态呼吸反馈。 */
 function assertInspectorMotion(app, active, message) {
-  for (const selector of ['.node-activity-inline', '.node-inspector-status']) {
+  for (const selector of ['.node-activity-inline', '.node-inspector-status', '[data-run-node="node-1"]']) {
     const element = app.document.querySelector(`#runDetail ${selector}`);
     assert.ok(element, selector);
     assert.equal(element.classList.contains('is-running'), active, `${message}: ${selector}`);
@@ -561,6 +661,7 @@ test('running node activity keeps its DOM and motion across streamed text update
     'node-1': { status: 'succeeded' }, 'node-2': { status: 'running' },
   } } }, 'run');
   assertInspectorMotion(app, false, 'selected completed node while another node runs');
+  assert.equal(app.document.querySelector('#runDetail [data-run-node="node-2"]').classList.contains('is-running'), true, 'non-selected running node keeps breathing across patchRunLive');
   assert.equal(activity.querySelector('b').textContent, next, 'completed activity remains readable');
 });
 

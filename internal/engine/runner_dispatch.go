@@ -227,6 +227,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		RunID:                         run.ID,
 		NodeID:                        node.ID,
 		InvocationID:                  invocationID,
+		Language:                      run.ExecutionContext.Language,
 		ResumeSessionID:               resumeSessionID,
 		Executor:                      ex,
 		Agent:                         agent,
@@ -787,7 +788,7 @@ func (e *Engine) gateCommandInvocation(run domain.Run, nodeID string) *domain.Ru
 		RunID: run.ID, NodeID: nodeID, Assets: assets, MCPCallServers: assets.MCPServers}
 	var creds map[string]domain.GitHTTPExecutionCredential
 	if e.repo != nil && run.ExecutionContext.ResponsibleUserID > 0 {
-		creds = RunGitHTTPCredentials(context.Background(), e.repo, run, run.ExecutionContext.ResponsibleUserID)
+		creds = e.repo.GitHTTPCredentialSecrets(context.Background(), run.ExecutionContext.ResponsibleUserID)
 	}
 	identity := e.resolveGitIdentityForRun(run, creds)
 	bindRunnerRepositories(invocation, run, identity.name, identity.email)

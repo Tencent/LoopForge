@@ -72,6 +72,7 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   const commands = [];
   let startWorkbench;
   window.URLSearchParams = URLSearchParams;
+  window.navigator = { language: 'zh-CN' };
   window.localStorage = { getItem: () => language };
   window.location = new URL('https://ide.test/vscode.html?run=test&embed=1');
   window.require = (_modules, start) => {
@@ -112,6 +113,7 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
         throw new Error('Unexpected request ' + method + ' ' + url);
     }
   };
+  dom.load('boot.js');
   dom.load('vscode.js');
   await dom.settle();
   if (restore) {
