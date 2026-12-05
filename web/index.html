@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="/sync.css?v=20261021schedule1">
   <link rel="stylesheet" href="/access.css?v=20261031v1">
   <link rel="stylesheet" href="/product-v3.css?v=20261030runs1">
-  <link rel="stylesheet" href="/product-v4.css?v=20261205runnercopy">
+  <link rel="stylesheet" href="/product-v4.css?v=20261205xterm1">
   <link rel="stylesheet" href="/app/harness-ui.css?v=20261031req1">
   <link rel="stylesheet" href="/app/project-credentials.css">
   <link rel="stylesheet" href="/assistant-models.css">
@@ -1145,7 +1145,17 @@
     </div>
     <p id="runnerCliLoginNotice" class="modal-hint runner-cli-login-notice" data-i18n-skip></p>
     <div id="runnerCliLoginUrls" class="runner-cli-login-urls" hidden data-i18n-skip></div>
-    <pre id="runnerCliLoginOutput" class="runner-cli-login-output" aria-live="polite" data-i18n-skip></pre>
+    <div class="runner-cli-terminal-shell" data-i18n-skip>
+      <div class="runner-cli-terminal-bar">
+        <div class="runner-cli-terminal-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+        <span id="runnerCliLoginTermMeta" class="runner-cli-terminal-meta">xterm-256color</span>
+        <div class="runner-cli-terminal-bar-actions">
+          <button id="runnerCliLoginPasteBtn" type="button" class="runner-cli-bar-btn"></button>
+          <button id="runnerCliLoginRestartBtn" type="button" class="runner-cli-bar-btn"></button>
+        </div>
+      </div>
+      <div id="runnerCliLoginOutput" class="runner-cli-login-terminal" role="region" aria-label="CLI Terminal"></div>
+    </div>
     <div id="runnerCliLoginKeys" class="runner-cli-login-keys"></div>
     <form id="runnerCliLoginForm" class="runner-cli-login-form" autocomplete="off">
       <input id="runnerCliLoginInput" type="text" autocomplete="off" spellcheck="false" data-i18n-skip>
@@ -1574,7 +1584,7 @@
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>
   <script src="/app/skillhub.js"></script>
-  <script src="/app/runners.js"></script>
+  <script src="/app/runners.js?v=20261205xterm1"></script>
   <script src="/app/runs.js"></script>
   <script src="/app/run-activation.js"></script>
   <script src="/app/platform-ssh-hosts.js"></script>

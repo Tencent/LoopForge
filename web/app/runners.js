@@ -1090,9 +1090,46 @@ function extractRunnerTerminalOSC8URLs(raw){
   }
   return found;
 }
+let runnerXtermPromise=null;
+function ensureRunnerXterm(){
+  if(window.Terminal)return Promise.resolve(window.Terminal);
+  if(runnerXtermPromise)return runnerXtermPromise;
+  runnerXtermPromise=new Promise(resolve=>{
+    if(!document.querySelector('link[data-runner-xterm-css]')){
+      const link=document.createElement('link');
+      link.rel='stylesheet';
+      link.href='/vscode-web/node_modules/@xterm/xterm/css/xterm.css';
+      link.setAttribute('data-runner-xterm-css','1');
+      document.head.appendChild(link);
+    }
+    const existing=document.querySelector('script[data-runner-xterm-js]');
+    if(existing){
+      existing.addEventListener('load',()=>resolve(window.Terminal||null),{once:true});
+      existing.addEventListener('error',()=>{runnerXtermPromise=null;resolve(null)},{once:true});
+      return;
+    }
+    const script=document.createElement('script');
+    script.src='/vscode-web/node_modules/@xterm/xterm/lib/xterm.js';
+    script.setAttribute('data-runner-xterm-js','1');
+    script.onload=()=>resolve(window.Terminal||null);
+    script.onerror=()=>{runnerXtermPromise=null;resolve(null)};
+    document.head.appendChild(script);
+  });
+  return runnerXtermPromise;
+}
+function isRunnerLoginUtilityURL(raw){
+  try{
+    const u=new URL(raw);
+    const host=u.hostname.toLowerCase();
+    const path=u.pathname.replace(/\/+$/,'')||'/';
+    if(host==='antigravity.google'&&(path==='/terms'||path==='/privacy'))return true;
+    if(host==='policies.google.com'&&(path==='/privacy'||path==='/terms'))return true;
+  }catch{}
+  return false;
+}
 function mergeRunnerLoginURL(list,candidate){
   const url=String(candidate||'').replace(/[.,;!?]+$/,'');
-  if(url.length<=12)return false;
+  if(url.length<=12||isRunnerLoginUtilityURL(url))return false;
   for(let i=0;i<list.length;i++){
     if(list[i]===url)return false;
     if(list[i].startsWith(url))return false;
@@ -1109,6 +1146,11 @@ function closeRunnerCLILogin(){
   if(session){
     session.closed=true;
     clearTimeout(session.timer);
+    clearTimeout(session.resizeTimer);
+    session.resizeObserver?.disconnect();
+    session.resizeObserver=null;
+    try{session.term?.dispose()}catch{}
+    session.term=null;
     if(session.onKeyDown){
       document.removeEventListener('keydown',session.onKeyDown);
       session.onKeyDown=null;
@@ -1135,23 +1177,32 @@ async function openRunnerCLILogin(runner,runtime){
   const outputEl=$('#runnerCliLoginOutput'),keysEl=$('#runnerCliLoginKeys'),form=$('#runnerCliLoginForm');
   const inputEl=$('#runnerCliLoginInput'),sendBtn=$('#runnerCliLoginSend');
   const closeBtn=$('#runnerCliLoginClose'),doneBtn=$('#runnerCliLoginDone');
+  const termMetaEl=$('#runnerCliLoginTermMeta'),pasteBtn=$('#runnerCliLoginPasteBtn'),restartBtn=$('#runnerCliLoginRestartBtn');
   if(!modal||!outputEl)return;
 
   const label=runnerCLILabels[runtime.provider]||runtime.provider;
   const runnerLabel=runner.name||runner.id;
-  const session={runnerId:runner.id,provider:runtime.provider,id:'',closed:false,exited:false,timer:null,rawBuffer:'',buffer:'',urls:[],decoder:new TextDecoder('utf-8',{stream:true})};
+  const session={
+    runnerId:runner.id,provider:runtime.provider,id:'',closed:false,exited:false,
+    timer:null,resizeTimer:null,resizeObserver:null,term:null,fallbackEl:null,
+    cols:96,rows:26,inputQueue:[],flushingInput:false,
+    rawBuffer:'',buffer:'',urls:[],decoder:new TextDecoder('utf-8',{stream:true})
+  };
   activeRunnerCliLogin=session;
 
   title.textContent=lfT(`${label} 网页登录`,`${label} Web Login`,`Đăng nhập ${label} trên web`);
   sub.textContent=`${runnerLabel} (${runner.id})${runtime.binaryPath?' · '+runtime.binaryPath:''}`;
   notice.textContent=lfT(
-    '仅运行白名单允许的 CLI 官方登录流程并绑定该执行机器自己的账户目录（不开放任意主机 Shell）。若终端输出登录链接，请点击链接完成认证，再按需要粘贴回调链接/授权码并发送。',
-    'Runs only the whitelisted CLI sign-in command inside this Runner profile HOME (no arbitrary host shell). Open any OAuth URL shown below to authenticate, then paste the callback URL or code if prompted.',
-    'Chỉ chạy lệnh đăng nhập CLI chính thức trong danh sách cho phép gắn đúng thư mục hồ sơ của máy thực thi này (không mở Shell host tự do). Hãy mở liên kết OAuth bên dưới nếu xuất hiện, rồi dán URL callback hoặc mã xác nhận nếu được hỏi.'
+    '仅运行白名单允许的 CLI 官方登录流程并绑定该执行机器自己的账户目录（不开放任意主机 Shell）。可直接点击终端窗口使用方向键 / Tab / Space / Enter 交互，或打开下方授权链接后再粘贴回调地址或授权码。',
+    'Runs only the whitelisted CLI sign-in command inside this Runner profile HOME. Click the terminal below to interact directly (Arrows, Tab, Space, Enter), or open an OAuth URL below and paste the callback URL or code.',
+    'Chỉ chạy lệnh đăng nhập CLI chính thức trong hồ sơ máy thực thi này. Có thể nhấp trực tiếp vào màn hình terminal bên dưới để điều hướng (Mũi tên, Tab, Space, Enter), hoặc mở liên kết OAuth rồi dán URL callback / mã xác nhận.'
   );
-  inputEl.placeholder=lfT('输入回调 URL、授权码或命令后回车发送（如 /exit）…','Enter callback URL, auth code, or command (e.g. /exit)…','Nhập URL callback, mã xác nhận hoặc lệnh (vd /exit) rồi gửi…');
+  inputEl.placeholder=lfT('输入回调 URL、授权码或文本并回车发送…','Paste callback URL, auth code, or text and press Enter…','Dán URL callback, mã xác nhận hoặc lệnh rồi nhấn Enter để gửi…');
   sendBtn.textContent=lfT('发送','Send','Gửi');
   doneBtn.textContent=lfT('关闭','Close','Đóng');
+  if(pasteBtn)pasteBtn.textContent=lfT('粘贴','Paste','Dán');
+  if(restartBtn)restartBtn.textContent=lfT('重启会话','Restart','Khởi động lại');
+  if(termMetaEl)termMetaEl.textContent='xterm-256color';
 
   const setStatus=(mode,text)=>{
     statusEl.className='runner-cli-login-status'+(mode?' is-'+mode:'');
@@ -1162,17 +1213,15 @@ async function openRunnerCLILogin(runner,runtime){
     urlsHost.hidden=false;
     urlsHost.innerHTML=session.urls.map((url,idx)=>`<div class="runner-cli-login-url-row"><a class="runner-cli-login-url-text" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(url)}">${escapeHTML(url)}</a><span class="runner-cli-login-url-actions"><a class="button primary small" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(lfT('打开链接','Open link','Mở liên kết'))}</a><button type="button" class="button ghost small" data-cli-login-copy="${idx}">${escapeHTML(lfT('复制','Copy','Sao chép'))}</button></span></div>`).join('');
   };
-  const appendOutput=(rawChunk,cleanText)=>{
-    if(!rawChunk&&!cleanText)return;
+  const extractUrls=(rawChunk)=>{
     if(rawChunk){
       session.rawBuffer+=rawChunk;
       if(session.rawBuffer.length>120000)session.rawBuffer=session.rawBuffer.slice(-100000);
-    }
-    if(cleanText){
-      session.buffer+=cleanText;
-      if(session.buffer.length>120000)session.buffer=session.buffer.slice(-100000);
-      outputEl.textContent=session.buffer;
-      outputEl.scrollTop=outputEl.scrollHeight;
+      const clean=sanitizeRunnerTerminalChunk(rawChunk);
+      if(clean){
+        session.buffer+=clean;
+        if(session.buffer.length>120000)session.buffer=session.buffer.slice(-100000);
+      }
     }
     let changed=false;
     for(const oscUrl of extractRunnerTerminalOSC8URLs(session.rawBuffer)){
@@ -1184,18 +1233,89 @@ async function openRunnerCLILogin(runner,runtime){
     }
     if(changed)renderUrls();
   };
-  const sendInput=async(data)=>{
-    if(session.closed||!session.id)return;
+  const writeTerminal=(rawChunk)=>{
+    if(!rawChunk)return;
+    if(session.term){
+      session.term.write(rawChunk);
+    }else if(session.fallbackEl){
+      session.fallbackEl.textContent+=sanitizeRunnerTerminalChunk(rawChunk);
+      session.fallbackEl.scrollTop=session.fallbackEl.scrollHeight;
+    }
+    extractUrls(rawChunk);
+  };
+  const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+  const computeTerminalSize=()=>{
+    const rect=outputEl.getBoundingClientRect();
+    const cs=getComputedStyle(outputEl);
+    const padX=(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0);
+    const padY=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0);
+    let cellW=7.8,cellH=17;
+    const xtermCell=session.term?._core?._renderService?.dimensions?.css?.cell;
+    if(xtermCell?.width>2&&xtermCell?.height>4){
+      cellW=xtermCell.width;
+      cellH=xtermCell.height;
+    }else{
+      const probe=document.createElement('span');
+      probe.className='runner-cli-term-probe';
+      probe.style.position='absolute';
+      probe.style.visibility='hidden';
+      probe.style.pointerEvents='none';
+      probe.style.whiteSpace='pre';
+      probe.style.font='13px/1.25 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace';
+      probe.textContent='MMMMMMMMMM\nMMMMMMMMMM';
+      outputEl.appendChild(probe);
+      const pr=probe.getBoundingClientRect();
+      probe.remove();
+      if(pr.width>20)cellW=pr.width/10;
+      if(pr.height>10)cellH=pr.height/2;
+    }
+    const usableW=Math.max(320,(rect.width||760)-padX-14);
+    const usableH=Math.max(200,(rect.height||380)-padY);
+    return {
+      cols:clamp(Math.floor(usableW/cellW),44,180),
+      rows:clamp(Math.floor(usableH/cellH),16,46)
+    };
+  };
+  const updateTermMeta=(cols,rows)=>{
+    if(termMetaEl)termMetaEl.textContent=`xterm-256color · ${cols}×${rows}`;
+  };
+
+  let poll=()=>{};
+  const schedulePoll=(delayMs)=>{
+    if(session.closed||activeRunnerCliLogin!==session||session.exited||!session.id)return;
+    clearTimeout(session.timer);
+    session.timer=setTimeout(poll,delayMs);
+  };
+  const flushInputs=async()=>{
+    if(session.flushingInput)return;
+    session.flushingInput=true;
     try{
-      await api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
-        method:'POST',silent:true,
-        body:JSON.stringify({provider:session.provider,operation:'input',id:session.id,data})
-      });
+      while(session.inputQueue.length&&!session.closed&&session.id&&activeRunnerCliLogin===session){
+        const batch=session.inputQueue.splice(0).join('');
+        if(!batch)continue;
+        await api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
+          method:'POST',silent:true,
+          body:JSON.stringify({provider:session.provider,operation:'input',id:session.id,data:batch})
+        });
+      }
+      if(!session.closed&&session.id&&activeRunnerCliLogin===session&&!session.exited){
+        schedulePoll(60);
+      }
     }catch(err){
-      toast(err.message,'err',4000);
+      if(!session.closed&&activeRunnerCliLogin===session)toast(err.message,'err',4000);
+    }finally{
+      session.flushingInput=false;
+      if(session.inputQueue.length&&!session.closed&&session.id&&activeRunnerCliLogin===session){
+        flushInputs();
+      }
     }
   };
-  const poll=async()=>{
+  const enqueueInput=(data)=>{
+    if(session.closed||!session.id||session.exited||!data)return;
+    session.inputQueue.push(data);
+    flushInputs();
+  };
+  poll=async()=>{
     if(session.closed||!session.id||activeRunnerCliLogin!==session)return;
     try{
       const res=await api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
@@ -1204,42 +1324,47 @@ async function openRunnerCLILogin(runner,runtime){
       });
       if(session.closed||activeRunnerCliLogin!==session)return;
       const rawChunk=decodeRunnerTerminalBytes(res.data,session.decoder);
-      const chunk=sanitizeRunnerTerminalChunk(rawChunk);
-      appendOutput(rawChunk,chunk);
+      writeTerminal(rawChunk);
       if(res.exited){
         session.exited=true;
-        const tail=sanitizeRunnerTerminalChunk(session.decoder.decode());
-        appendOutput('',tail);
+        const tail=session.decoder.decode();
+        if(tail)writeTerminal(tail);
         setStatus('exited',lfT('已退出（可执行“检查/刷新”）','Exited (credentials saved if completed)','Đã thoát (nếu hoàn tất OAuth, phiên đã được lưu)'));
         refreshRunners(true);
         return;
       }
-      session.timer=setTimeout(poll,450);
+      schedulePoll(rawChunk?140:320);
     }catch(err){
       if(session.closed||activeRunnerCliLogin!==session)return;
       setStatus('error',lfT('连接中断','Disconnected','Mất kết nối'));
-      appendOutput('',`\n[Error: ${err.message}]\n`);
+      writeTerminal(`\r\n[Error: ${err.message}]\r\n`);
     }
   };
 
   session.rawBuffer='';session.buffer='';session.urls=[];session.exited=false;
-  outputEl.textContent=lfT('正在执行机器上启动登录会话…','Starting login session on the Runner…','Đang khởi tạo phiên đăng nhập trên máy thực thi…');
+  outputEl.innerHTML=`<pre class="runner-cli-login-fallback">${escapeHTML(lfT('正在加载终端引擎并连接执行机器…','Loading terminal and connecting to Runner…','Đang khởi tạo terminal và kết nối tới máy thực thi…'))}</pre>`;
+  session.fallbackEl=outputEl.querySelector('.runner-cli-login-fallback');
   renderUrls();
   setStatus('running',lfT('正在启动…','Starting…','Đang khởi động…'));
 
   const keyDefs=[
-    {id:'enter',label:'Enter',data:'\r'},
+    {id:'space',label:'Space',data:' '},
+    {id:'tab',label:'Tab',data:'\t'},
+    {id:'left',label:'←',data:'\x1b[D'},
     {id:'up',label:'↑',data:'\x1b[A'},
     {id:'down',label:'↓',data:'\x1b[B'},
-    {id:'ctrlc',label:'Ctrl+C',data:'\x03'},
-    {id:'restart',label:lfT('重新启动','Restart','Khởi động lại')}
+    {id:'right',label:'→',data:'\x1b[C'},
+    {id:'enter',label:'Enter',data:'\r'},
+    {id:'esc',label:'Esc',data:'\x1b'},
+    {id:'ctrlc',label:'Ctrl+C',data:'\x03'}
   ];
-  keysEl.innerHTML=keyDefs.map(k=>`<button type="button" class="button ghost small" data-cli-key="${k.id}">${escapeHTML(k.label)}</button>`).join('');
+  keysEl.innerHTML=keyDefs.map(k=>`<button type="button" class="runner-cli-keycap" data-cli-key="${k.id}">${escapeHTML(k.label)}</button>`).join('')
+    +`<span class="runner-cli-key-hint">${escapeHTML(lfT('点击终端直接输入键盘','Click terminal to type directly','Nhấp terminal để gõ phím trực tiếp'))}</span>`;
 
   closeBtn.onclick=doneBtn.onclick=()=>closeRunnerCLILogin();
   modal.onclick=e=>{if(e.target===modal)closeRunnerCLILogin()};
   session.onKeyDown=e=>{
-    if(e.key==='Escape'&&activeRunnerCliLogin===session){
+    if(e.key==='Escape'&&activeRunnerCliLogin===session&&!outputEl.contains(document.activeElement)){
       e.preventDefault();
       closeRunnerCLILogin();
     }
@@ -1248,7 +1373,7 @@ async function openRunnerCLILogin(runner,runtime){
   inputEl.onkeydown=e=>{
     if((e.key==='ArrowUp'||e.key==='ArrowDown')&&!inputEl.value){
       e.preventDefault();
-      sendInput(e.key==='ArrowUp'?'\x1b[A':'\x1b[B');
+      enqueueInput(e.key==='ArrowUp'?'\x1b[A':'\x1b[B');
     }
   };
   urlsHost.onclick=e=>{
@@ -1262,24 +1387,113 @@ async function openRunnerCLILogin(runner,runtime){
     if(!btn)return;
     const def=keyDefs.find(k=>k.id===btn.dataset.cliKey);
     if(!def)return;
-    if(def.id==='restart'){openRunnerCLILogin(runner,runtime);return}
-    sendInput(def.data);
+    enqueueInput(def.data);
+    session.term?.focus();
   };
-  form.onsubmit=async e=>{
+  if(pasteBtn){
+    pasteBtn.onclick=async()=>{
+      try{
+        const text=await navigator.clipboard?.readText?.();
+        if(text){
+          enqueueInput(text);
+          toast(lfT('已粘贴到终端','Pasted to terminal','Đã dán vào terminal'),'ok');
+        }
+        session.term?.focus();
+      }catch{
+        inputEl.focus({preventScroll:true});
+        toast(lfT('浏览器限制自动读取剪贴板，请在下方输入框按 Ctrl+V 发送','Clipboard access blocked; paste below with Ctrl+V','Trình duyệt chặn đọc clipboard trực tiếp; hãy dán vào ô bên dưới'),'info',4000);
+      }
+    };
+  }
+  if(restartBtn){
+    restartBtn.onclick=()=>openRunnerCLILogin(runner,runtime);
+  }
+  form.onsubmit=e=>{
     e.preventDefault();
     const val=inputEl.value;
     inputEl.value='';
-    await sendInput(val+'\r');
+    enqueueInput(val+'\r');
+    session.term?.focus();
   };
 
   modal.classList.add('open');
   modal.removeAttribute('aria-hidden');
-  inputEl.focus({preventScroll:true});
+
+  const XTerm=await ensureRunnerXterm();
+  if(session.closed||activeRunnerCliLogin!==session)return;
+  if(!outputEl.clientWidth)await new Promise(r=>requestAnimationFrame(()=>r()));
+  if(session.closed||activeRunnerCliLogin!==session)return;
+
+  let size=computeTerminalSize();
+  session.cols=size.cols;session.rows=size.rows;
+  if(XTerm){
+    outputEl.innerHTML='';
+    session.fallbackEl=null;
+    const term=new XTerm({
+      cols:size.cols,rows:size.rows,cursorBlink:true,cursorStyle:'block',scrollback:2000,
+      fontSize:13,lineHeight:1.25,
+      fontFamily:'ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace',
+      linkHandler:{
+        activate:(_ev,uri)=>{if(/^https?:\/\//i.test(uri))window.open(uri,'_blank','noopener,noreferrer')}
+      },
+      theme:{
+        background:'#0d1117',foreground:'#e6edf3',cursor:'#58a6ff',cursorAccent:'#0d1117',
+        selectionBackground:'rgba(88,166,255,0.32)',
+        black:'#484f58',red:'#ff7b72',green:'#3fb950',yellow:'#d29922',
+        blue:'#58a6ff',magenta:'#bc8cff',cyan:'#39c5cf',white:'#b1bac4',
+        brightBlack:'#6e7681',brightRed:'#ffa198',brightGreen:'#56d364',brightYellow:'#e3b341',
+        brightBlue:'#79c0ff',brightMagenta:'#d2a8ff',brightCyan:'#56d4dd',brightWhite:'#f0f6fc'
+      }
+    });
+    session.term=term;
+    term.open(outputEl);
+    size=computeTerminalSize();
+    if(size.cols!==session.cols||size.rows!==session.rows){
+      session.cols=size.cols;session.rows=size.rows;
+      term.resize(size.cols,size.rows);
+    }
+    term.attachCustomKeyEventHandler(ev=>{
+      if(ev.type!=='keydown')return true;
+      if((ev.ctrlKey||ev.metaKey)&&!ev.altKey&&ev.key.toLowerCase()==='c'){
+        if(term.hasSelection()){
+          navigator.clipboard?.writeText(term.getSelection()).then(()=>toast(lfT('已复制选中文本','Selection copied','Đã sao chép văn bản đã chọn'),'ok')).catch(()=>{});
+          ev.preventDefault();
+          return false;
+        }
+      }
+      return true;
+    });
+    term.onData(data=>enqueueInput(data));
+    outputEl.onclick=()=>{if(!term.hasSelection())term.focus()};
+    if(typeof ResizeObserver==='function'){
+      session.resizeObserver=new ResizeObserver(()=>{
+        clearTimeout(session.resizeTimer);
+        session.resizeTimer=setTimeout(()=>{
+          if(session.closed||!session.term||activeRunnerCliLogin!==session)return;
+          const next=computeTerminalSize();
+          if(next.cols===session.cols&&next.rows===session.rows)return;
+          session.cols=next.cols;session.rows=next.rows;
+          session.term.resize(next.cols,next.rows);
+          updateTermMeta(next.cols,next.rows);
+          if(session.id&&!session.exited){
+            api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
+              method:'POST',silent:true,
+              body:JSON.stringify({provider:session.provider,operation:'resize',id:session.id,cols:next.cols,rows:next.rows})
+            }).catch(()=>{});
+          }
+        },160);
+      });
+      session.resizeObserver.observe(outputEl);
+    }
+  }else if(session.fallbackEl){
+    session.fallbackEl.textContent='';
+  }
+  updateTermMeta(session.cols,session.rows);
 
   try{
     const opened=await api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
       method:'POST',silent:true,
-      body:JSON.stringify({provider:session.provider,operation:'open',cols:100,rows:30})
+      body:JSON.stringify({provider:session.provider,operation:'open',cols:session.cols,rows:session.rows})
     });
     if(session.closed||activeRunnerCliLogin!==session){
       if(opened?.id){
@@ -1291,22 +1505,13 @@ async function openRunnerCLILogin(runner,runtime){
       return;
     }
     session.id=opened.id;
-    session.buffer='';
-    outputEl.textContent='';
     setStatus('running',lfT('会话运行中','Session active','Phiên đang chạy'));
-    session.timer=setTimeout(poll,150);
+    session.term?.focus();
+    schedulePoll(80);
   }catch(err){
-    if(session.closed||activeRunnerCliLogin!==session){
-      if(opened?.id){
-        api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
-          method:'POST',silent:true,
-          body:JSON.stringify({provider:session.provider,operation:'close',id:opened.id})
-        }).catch(()=>{});
-      }
-      return;
-    }
+    if(session.closed||activeRunnerCliLogin!==session)return;
     setStatus('error',lfT('启动失败','Failed to start','Khởi động thất bại'));
-    outputEl.textContent=`[Error: ${err.message}]`;
+    writeTerminal(`\r\n[Error: ${err.message}]\r\n`);
     toast(err.message,'err',5000);
   }
 }
