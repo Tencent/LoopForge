@@ -120,7 +120,7 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
   app.evaluate(`
     state.data.workflows = [
       { id: 'generic-backend-delivery', generic: true, name: 'Backend delivery LOOP', description: ${JSON.stringify(starterDescription)} },
-      { id: 'project-template', status: 'published', name: ${JSON.stringify(name)}, description: ${JSON.stringify(description)}, sandboxProfileId: 'generic-docker' },
+      { id: 'project-template', status: 'published', name: ${JSON.stringify(name)}, description: ${JSON.stringify(description)}, sandboxProfileId: 'generic-docker', nodes: [{ id: 'verify' }] },
     ];
     state.data.sandboxes = [
       { id: 'generic-docker', projectId: 'platform', shared: true, name: '通用后端容器沙箱' },
@@ -139,6 +139,7 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
   assert.equal(card('generic-backend-delivery').querySelector('p').textContent, starterDescription);
   assert.equal(card('project-template').querySelector('b').textContent, name);
   assert.equal(card('project-template').querySelector('p').textContent, description);
+  assert.equal(card('project-template').querySelector('small').textContent, 'Recommended · 1 step');
   const option = (id) => window.document.querySelector(`#sopCreateSandbox option[value="${id}"]`).textContent;
   assert.equal(option('generic-docker'), 'Docker sandbox · Shared');
   assert.equal(option('project-sandbox'), 'Docker 验证');
@@ -151,4 +152,5 @@ test('the LOOP wizard localizes built-in sandbox labels and keeps project copy i
   assert.equal(loopName.textContent, '交付 · AI 验证');
   assert.equal(source.textContent, `Based on “${name}”`);
   assert.equal(sandbox.textContent, 'Docker sandbox');
+  assert.equal(summary.lastElementChild.querySelector('b').textContent, '1 step · 0 dependencies');
 });
