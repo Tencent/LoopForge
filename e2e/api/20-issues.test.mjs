@@ -52,18 +52,26 @@ test('list supports project filter, search and pagination', async () => {
 
 const detailOf = async id => get(`/api/issues/${id}`);
 
-test('creates a Markdown requirement and serves its attached image to authenticated users', async () => {
+test('serves the attached image and original document of a Markdown requirement', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQc/8PAAIbAXVXkdKiAAAAAElFTkSuQmCC', 'base64');
   const description = '## Reproduction\n\nSee the **attached image**.';
   const form = new FormData();
   form.set('issue', JSON.stringify({ projectId: P, kind: 'requirement', title: `E2E requirement image ${cfg.runTag}`, description }));
   form.append('images', new Blob([png], { type: 'image/png' }), 'reproduction.png');
+  const notes = 'Expected result: keep the selected milestone.\n';
+  form.append('attachments', new Blob([notes], { type: 'text/markdown' }), 'acceptance.md');
 
   const created = await post('/api/issues', form);
   removeLater(created.id);
   const detail = await detailOf(created.id);
   assert.equal(detail.issue.description, description);
   assert.equal(detail.images.length, 1);
+  const attachment = detail.attachments.find(item => item.name === 'acceptance.md');
+  assert.ok(attachment?.id, 'missing requirement document');
+  const download = await get(`/api/issues/${created.id}/attachments/${attachment.id}`, { raw: true });
+  assert.equal(download.headers.get('content-disposition'), 'attachment; filename=acceptance.md');
+  assert.equal(download.text, notes);
+
   const [image] = detail.images;
   assert.ok(image.id);
   assert.equal(image.name, 'reproduction.png');

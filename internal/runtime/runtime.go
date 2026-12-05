@@ -103,6 +103,8 @@ type InvocationOptions struct {
 	Repositories          []domain.RepositoryContext
 	RunnerLogin           bool
 	CodexContextWindow    int64
+	// ImagePaths are staged, workspace-relative inputs for this invocation.
+	ImagePaths []string
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.

@@ -1434,6 +1434,11 @@ function bind(){
   $('#reqTitle').addEventListener('input',onReqTitleInput);
   $('#chatInput').addEventListener('input',onReqDescriptionInput);
   $('#chatInput').addEventListener('paste',onReqDescriptionPaste);
+  $('#reqAttach').onclick=()=>$('#reqFiles').click();
+  $('#reqFiles').onchange=event=>{
+    addReqAttachments(event.target.files);
+    event.target.value='';
+  };
   $('#reqPreviewToggle').onclick=()=>setReqPreview($('#reqMarkdownPreview').hidden);
   window.addEventListener('beforeunload',()=>persistRequirementComposer());
   window.addEventListener('beforeunload',event=>{if(projectAdminDirty()){event.preventDefault();event.returnValue=''}});

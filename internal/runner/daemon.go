@@ -1030,6 +1030,12 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if !inv.DisableBrowser && runtime.BrowserWantedForExecutor(executor.Kind) {
 		browserMCP = runtime.EnsureSandboxBrowser(ctx, sandbox, workspace, inv.RunID, nil)
 	}
+	var imagePaths []string
+	for _, input := range inv.Inputs {
+		if input.Image {
+			imagePaths = append(imagePaths, input.Path)
+		}
+	}
 	prepared, err := d.executor.PrepareRemote(workspace, runtime.RemoteInvocation{
 		InvocationID: inv.InvocationID,
 		Executor:     executor,
@@ -1043,6 +1049,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			BrowserMCP: browserMCP, RunnerLogin: inv.CredentialSource == domain.RuntimeAuthLocal,
 			DisableBrowser:     inv.DisableBrowser,
 			CodexContextWindow: inv.CodexContextWindow,
+			ImagePaths:         imagePaths,
 		},
 		Driver: driver,
 	})

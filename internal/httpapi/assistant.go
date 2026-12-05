@@ -90,12 +90,14 @@ type assistantRequest struct {
 	roles []roleSubagent
 	// skills are skills mentioned in the conversation, written to the CLI
 	// home with the project's skills even when they are shared.
-	skills           []domain.SkillDefinition
-	attachmentIDs    map[string]bool
-	attachmentOwners map[string]int64
-	workspaceMode    bool
-	MCPServerIDs     []string           `json:"mcpServerIds,omitempty"`
-	Messages         []assistantMessage `json:"messages"`
+	skills []domain.SkillDefinition
+
+	attachmentIDs      map[string]bool
+	attachmentOwners   map[string]int64
+	issueAttachments   []conversationIssueAttachment
+	workspaceMode      bool
+	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
+	Messages           []assistantMessage `json:"messages"`
 }
 type assistantHandlers struct {
 	runnerControls        *runnerControlHub

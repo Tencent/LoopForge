@@ -332,17 +332,22 @@ test('notification Bot options take the chat type and state from the data', asyn
   ]);
 });
 
-test('each image removal button announces its own file name', async (t) => {
+test('each attachment removal button announces its own file name', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
-  app.evaluate(`reqImages.push({file:{name:'分支.png'},url:'blob:a'},{file:{name:'Branch.png'},url:'blob:b'});renderReqImages()`);
-  const markup = app.document.getElementById('reqImages').innerHTML;
+  app.evaluate(`reqAttachments.push({file:{name:'运行.md'},url:'blob:a'},{file:{name:'需求.txt'},url:''});renderReqAttachments()`);
+  const markup = app.document.getElementById('reqAttachments').innerHTML;
   const window = await englishWindow();
   const list = window.document.createElement('ul');
   list.innerHTML = markup;
   window.document.body.append(list);
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual([...list.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')), ['Remove image 分支.png', 'Remove image Branch.png']);
+  assert.deepEqual([...list.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')), ['Remove attachment 运行.md', 'Remove attachment 需求.txt']);
+  // A non-image attachment shows the file name as typed, tooltip included.
+  const span = list.querySelector('.req-attachment-name');
+  assert.ok(span, 'the non-image attachment renders its name');
+  assert.equal(span.textContent, '需求.txt');
+  assert.equal(span.getAttribute('title'), '需求.txt');
   window.close();
 });
 

@@ -259,12 +259,14 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
 	var context strings.Builder
+	linkedIssueID := ""
 	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && !s.Shared && req.RunID == "" {
 		_, data, err := h.workbenchReference(domain.AssistantReference{Type: "issue", ID: s.IssueID}, req.ProjectID, req.language)
 		if err != nil {
 			req.issueUnavailable = true
 			context.WriteString(req.language.Text("原关联主需求当前不可用。可根据会话历史继续对话；用户要求操作原需求时，先说明其不可用，由用户指定有效目标。\n", "The linked primary requirement is unavailable. Continue using the conversation history. If the user requests work on that requirement, explain that it is unavailable and ask for a valid target.\n"))
 		} else {
+			linkedIssueID = s.IssueID
 			context.WriteString(req.language.Text("当前会话关联的主需求（每轮从平台读取的最新数据）：", "Primary requirement linked to this conversation (fresh platform data): ") + data + req.language.Text("\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n", "\nThis is ongoing context. Other mentioned requirements are references for the current message. Linking does not start or dispatch a run or change who can see the conversation.\n"))
 		}
 	}
@@ -283,6 +285,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		if !h.projectWriterAllowed(c, domain.RunProjectID(r, ""), user.ID) {
 			return fmt.Errorf("只读成员不能在任务会话中执行 Agent 或修改工作区")
 		}
+		linkedIssueID = r.ExecutionContext.IssueID
 		context.WriteString(req.language.Text("当前 LOOP 运行：", "Current LOOP run: ") + text + req.language.Text("\nLOOP 推进沿用既有暂停、审批、拒绝和重试接口。工作区工具用于停止后的修改与验证。\n", "\nUse the existing pause, approval, rejection, and retry APIs to advance the LOOP. Use workspace tools for changes and verification once it stops.\n"))
 	}
 	var mentioned []domain.AgentDefinition
@@ -469,6 +472,15 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		if sops.Len() > 0 {
 			context.WriteString(req.language.Text("用户本轮 @ 的需求已绑定 SOP：", "The mentioned requirements already have these LOOPs: ") + sops.String() + req.language.Text("若用户要求执行、派发或推进该需求，必须通过 issues_dispatch（非完全权限模式先用 workbench_tool_schema 查参数后放入 submit_assistant_reply 的 drafts）发起真实 SOP 运行，严禁在当前对话内直接代跑 SOP（门禁与产物契约仅在 SOP 运行时装配与强制校验）。", "To execute or advance the requirement, start a real run with issues_dispatch. In confirmation mode, read the schema and use submit_assistant_reply. Only the platform run enforces gates and deliverable contracts. ") + clarificationDispatchPrompt(req.language) + req.language.Text("若用户只是围绕该需求提问、讨论，或希望结合关联知识库做概述与判断，该 SOP 节点/角色关联的个人知识库工具已自动挂载到本对话，先调用知识库检索/读取工具查阅真实文档后再回答。\n", "To discuss the requirement or evaluate its linked knowledge, use the attached knowledge search and read tools first.\n"))
 		}
+	}
+	req.issueAttachments = nil
+	if req.ProjectID != "" {
+		issues := turnIssues(h.deps, req.ProjectID, linkedIssueID, lastMessageReferences(req.Messages))
+		files, err := readConversationIssueAttachments(h.repo.IssuesRepo, issues)
+		if err != nil {
+			return err
+		}
+		req.issueAttachments = files
 	}
 	if req.RunID == "" {
 		context.WriteString(req.language.Text("用户要求交付 SOP 时，先说明将交付可预览的文件还是平台 LOOP 草稿。明确要求存为 LOOP 草稿时，只使用用户指定的附件、已确认的对话内容或在已授权工作区中核实过的文件。保留步骤、人工门禁和交付产物，并核对项目、角色和依赖。文件不可读或有多份来源时先请用户提供或选择，不猜路径；按当前项目提交待确认的 workflows_save 草稿，不直接发布或运行。\n", "When delivering a SOP, clarify the intended deliverable format if needed: a previewable file or a LOOP draft. When asked for a LOOP draft, use only the user's specified attachments, confirmed conversation content, or a verified file in an authorized workspace. Preserve steps, human gates, and artifacts. Check the project, roles, and prerequisites. Ask for the file or choice when there is no accessible source or several candidates. Submit a confirmation-required workflows_save draft for the current project.\n"))

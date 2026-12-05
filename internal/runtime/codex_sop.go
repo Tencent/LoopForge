@@ -29,12 +29,17 @@ func prepareCodexSOP(command CommandSpec, resume string) (CommandSpec, error) {
 		thread: map[string]any{},
 	}
 	options := argv[1 : len(argv)-1]
-	if sop.resume != "" {
-		options = options[:len(options)-2] // Prepare appended "resume", session ID.
-	}
 	args := []string{argv[0], "app-server"}
+	resumed := false
 	for i := 0; i < len(options); i++ {
 		raw := options[i]
+		if raw == "resume" && sop.resume != "" && !resumed && i+1 < len(options) && options[i+1] == sop.resume {
+			// Prepare appends "resume <session ID>" after the exec options;
+			// subcommand options such as --image=<FILE> may follow it.
+			resumed = true
+			i++
+			continue
+		}
 		flag, value, hasValue := strings.Cut(raw, "=")
 		if len(flag) > 2 {
 			switch flag[:2] {
@@ -101,6 +106,9 @@ func prepareCodexSOP(command CommandSpec, resume string) (CommandSpec, error) {
 		case "-o", "--output-last-message":
 			sop.outputLast = value
 		}
+	}
+	if sop.resume != "" && !resumed {
+		return CommandSpec{}, fmt.Errorf("Codex resume session %s is missing from the command", sop.resume)
 	}
 	command.Argv = append(args, "--stdio")
 	command.codexSOP = sop
