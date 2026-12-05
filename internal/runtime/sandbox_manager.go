@@ -393,11 +393,31 @@ func sandboxIsolationEnv(sb Sandbox) map[string]string {
 	return nil
 }
 
+// gitCeilingSource exposes the git discovery ceiling a sandbox enforces, so
+// providers that scrub their tool shells' environment can forward it.
+type gitCeilingSource interface {
+	GitDiscoveryCeiling() string
+}
+
+func sandboxGitCeiling(sb Sandbox) string {
+	if src, ok := sb.(gitCeilingSource); ok {
+		return src.GitDiscoveryCeiling()
+	}
+	return ""
+}
+
 func (s *managedSandbox) IsolationEnv() map[string]string {
 	if src, ok := s.Sandbox.(isolationEnvSource); ok {
 		return src.IsolationEnv()
 	}
 	return nil
+}
+
+func (s *managedSandbox) GitDiscoveryCeiling() string {
+	if src, ok := s.Sandbox.(gitCeilingSource); ok {
+		return src.GitDiscoveryCeiling()
+	}
+	return ""
 }
 
 func (s *processSandbox) IsolationEnv() map[string]string { return s.profile.Environment }
