@@ -557,7 +557,14 @@ function isRunPausedForAgent(run){
 function pausedPanelApplies(run){
   if(!run?.pauseRequested)return false;
   if(pausedWorkflowNodes(run).length)return true;
-  return !waitingNodeId(run);
+  const waiting=waitingNodeId(run);
+  if(!waiting)return true;
+  // A retry-decision gate (turns exhausted) cannot be decided while the run
+  // is paused — runAcceptsApproval keeps returning false for it — so without
+  // the paused panel there would be no way forward except cancelling. The
+  // panel's 直接继续 resumes the run parked back at the gate, and the retry
+  // / no-retry buttons return once the pause flag clears.
+  return turnsExhausted(run.nodes?.[waiting]);
 }
 function refreshRunSOPButtonHTML(run){
   if(!run||!['waiting','failed','cancelled','succeeded'].includes(run.status)||

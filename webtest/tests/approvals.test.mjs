@@ -394,3 +394,38 @@ test('a refreshed paused approval card uses the current target and attempt even 
     target: 'amount-check', expected: { status: 'waiting_approval', attempt: 2, reworkCount: 1 },
   });
 });
+
+test('a pause parked on a retry-decision gate resumes instead of dead-ending', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      const wf={id:'flow-retry',name:'交付 LOOP',version:1,revision:1,nodes:[
+        {id:'implement',name:'开发实现',type:'agent'},{id:'accept',name:'人工验收',type:'approval',rejectTo:'implement'},{id:'deliver',name:'交付',type:'agent'}],
+        edges:[{source:'implement',target:'accept'},{source:'accept',target:'deliver'}]};
+      const base={id:'paused-retry-gate',status:'waiting',workflowId:'flow-retry',workflowSnapshot:wf,
+        executionContext:{responsibleUserId:7,projectId:'project-1'},
+        nodes:{implement:{status:'succeeded'},accept:{status:'waiting_approval',attempt:2,reworkCount:1,recoveryState:'retry_decision_required',error:'已达最大对话轮次，等待人工确认是否重试'}}};
+      state.currentUser={id:7,loginName:'reviewer'};
+      state.data.projects=[{id:'project-1',key:'PRJ',name:'项目'}];
+      state.data.tasks=[{id:'task-1',runId:'paused-retry-gate',issueId:'issue-1'}];
+      state.data.issues=[{id:'issue-1',projectId:'project-1',number:4,title:'暂停在重试决策的需求'}];
+      const paused={...base,pauseRequested:true};
+      state.data.runs=[paused];state.data.workflows=[wf];
+      return {
+        applies:pausedPanelApplies(paused),
+        card:approvalCardHTML(paused),
+        buttons:humanDecisionPanelHTML('paused-retry-gate','accept',paused.nodes.accept,wf.nodes.find(n=>n.id==='accept'),wf.nodes,paused),
+      };
+    })()
+  `);
+  // The run is paused with its waiting node parked on a retry-decision gate:
+  // that gate cannot be decided while paused (runAcceptsApproval stays false),
+  // so the paused panel must take over and offer 直接继续. The server parks
+  // the run back at the gate and the retry / no-retry buttons return.
+  assert.equal(result.applies, true);
+  assert.match(result.card, /data-resume-paused="paused-retry-gate"/);
+  assert.equal(result.card.includes('data-retry-node'), false, 'the gate panel must not offer retry buttons while paused');
+  const bareActions=result.buttons.match(/data-(retry-node|decline-retry|approve|reject|resume-paused|resume-run)/g)||[];
+  assert.deepEqual(bareActions, [], 'the gate panel alone would render without any action button');
+});
