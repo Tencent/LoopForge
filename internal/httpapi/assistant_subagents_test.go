@@ -34,8 +34,10 @@ func TestPersonalConversationRunsInItsOwnRootWithProjectSkills(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "codebuddy")
 	homeFile := filepath.Join(root, "home")
+	// The CLI version probe runs this same binary as `<bin> --version` with a
+	// scratch HOME; only a real turn records its home.
 	script := `#!/bin/sh
-printf '%s' "$HOME" > '` + homeFile + `'
+if [ "$1" != "--version" ]; then printf '%s' "$HOME" > '` + homeFile + `'; fi
 printf '%s\n' '{"type":"result","result":"好"}'
 `
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
@@ -53,7 +55,9 @@ printf '%s\n' '{"type":"result","result":"好"}'
 		return string(home)
 	}
 	home := send("workbench", "personal-a")
-	if home != filepath.Join(assistantConversationRoot(u.ID, "personal-a"), "home") {
+	// A project conversation is shared with its project from the first turn,
+	// so its CLI home is the session-scoped shared root like every later turn.
+	if home != filepath.Join(assistantSharedSessionRoot("personal-a"), "home") {
 		t.Fatalf("home=%s", home)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".codebuddy", "skills", "notes", "SKILL.md")); err != nil {
