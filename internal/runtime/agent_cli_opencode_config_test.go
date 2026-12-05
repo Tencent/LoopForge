@@ -96,6 +96,24 @@ func TestOpenCodeV2FileDocumentKeepsReadOnlyDeny(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2FileDocumentMapsWriteAndPatch(t *testing.T) {
+	v1 := map[string]any{"permission": map[string]any{"write": "deny", "patch": "deny"}}
+	converted, ok := openCodeV2FileDocument(encodeOpenCodeDocument(t, v1))
+	if !ok {
+		t.Fatal("document reported unchanged")
+	}
+	rules, _ := decodeOpenCodeDocument(t, converted)["permissions"].([]any)
+	if len(rules) != 2 {
+		t.Fatalf("rules %v", rules)
+	}
+	for _, raw := range rules {
+		rule, _ := raw.(map[string]any)
+		if rule["action"] != "edit" || rule["effect"] != "deny" {
+			t.Fatalf("rule %v", rule)
+		}
+	}
+}
+
 // The inline credential document carries the provider and model capability
 // fields; V2 reads neither `provider` nor `attachment`.
 func TestOpenCodeV2ProviderDocumentConvertsProviderAndCapabilities(t *testing.T) {

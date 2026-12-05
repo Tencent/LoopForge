@@ -9,12 +9,10 @@ import (
 
 const openCodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
 
-// OpenCode reads two documents we generate: the inline provider credential
-// (OPENCODE_CONFIG_CONTENT) and the MCP document under HOME. Both are written
-// before the binary is resolved, because the credential binding happens while
-// the command is built. The shape they take depends on the major version, so
-// the conversion happens here, where prepareOpenCodeCommand has already
-// resolved the version that will actually run.
+// OpenCode reads two documents we generate: the inline credential in
+// OPENCODE_CONFIG_CONTENT and the MCP document under HOME. Both change shape
+// between major versions, so they are converted here, where the version that
+// will actually run is already known.
 func openCodeV2Config(command CommandSpec) CommandSpec {
 	if content := command.environment[openCodeConfigContentEnv]; content != "" {
 		if upgraded, ok := openCodeV2ProviderDocument([]byte(content)); ok {
@@ -36,6 +34,11 @@ func openCodeV2Config(command CommandSpec) CommandSpec {
 	}
 	return command
 }
+
+// openCodeV2ActionOrder fixes the emitted rule order. V2 applies the last
+// matching rule, so overlapping V1 names (edit, write, patch) must not land in
+// a random order.
+var openCodeV2ActionOrder = []string{"edit", "write", "patch", "bash", "webfetch", "websearch", "external_directory", "task"}
 
 // openCodeV2Actions maps the V1 per-tool permission names to the V2 action
 // names. doom_loop has no V2 counterpart, so a V1 document that names it keeps
@@ -76,7 +79,7 @@ func openCodeV2FileDocument(data []byte) ([]byte, bool) {
 	}
 	if permission, ok := document["permission"].(map[string]any); ok {
 		rules := make([]any, 0, len(permission))
-		for _, action := range []string{"edit", "bash", "webfetch", "websearch", "external_directory", "task"} {
+		for _, action := range openCodeV2ActionOrder {
 			effect, ok := permission[action].(string)
 			if !ok {
 				continue
