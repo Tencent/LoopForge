@@ -12,6 +12,32 @@ test.afterAll(cleanup);
 const stamp = () => `${cfg.runTag}-${Date.now() % 100000}`;
 const userById = async id => list(await get('/api/users')).find(u => u.id === id);
 
+for (const [layout, width] of [['desktop', 1440], ['narrow', 390]]) {
+  test(`AI workbench: language is selectable from the ${layout} navigation`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openView(page, 'collaboration');
+
+    const languages = page.locator('#workbenchLangToggle');
+    const workbench = page.frameLocator('#chatNextFrame');
+    await expect(languages).toBeVisible();
+    await expect(page.locator('#langToggle')).toBeHidden();
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'zh-CN');
+
+    const english = languages.getByRole('radio', { name: 'English', exact: true });
+    await english.click();
+    await expect(page).toHaveURL(/#\/collaboration$/);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(english).toHaveAttribute('aria-checked', 'true');
+    await expect(languages.getByRole('radio', { name: 'Chinese', exact: true })).toHaveText('ZH');
+
+    await english.press('ArrowLeft');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await expect(languages.getByRole('radio', { name: '中文', exact: true })).toHaveAttribute('aria-checked', 'true');
+  });
+}
+
 async function createBot(name, extra = {}) {
   const bot = await post('/api/notification-bots', { projectId: P, name, botId: uid('ui-bot'), secret: `e2e-${cfg.runTag}`, enabled: false, ...extra });
   track(`notification bot ${bot.id}`, () => del(`/api/notification-bots/${bot.id}`));

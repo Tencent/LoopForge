@@ -35,8 +35,7 @@ html[data-lang="en"] .topbar-project-label { white-space:nowrap }
   color: var(--text);
   box-shadow: 0 1px 2px rgba(24, 24, 27, .08);
 }
-#langToggle.sliding-tabs[data-sliding-tabs],
-#loginLang.sliding-tabs[data-sliding-tabs] {
+:is(#langToggle, #loginLang, #workbenchLangToggle).sliding-tabs[data-sliding-tabs] {
   height: 34px !important;
   min-height: 34px !important;
   padding: 3px !important;
@@ -45,8 +44,7 @@ html[data-lang="en"] .topbar-project-label { white-space:nowrap }
   background: var(--bg-soft) !important;
   box-shadow: none !important;
 }
-#langToggle.sliding-tabs[data-sliding-tabs] > [data-sliding-tab],
-#loginLang.sliding-tabs[data-sliding-tabs] > [data-sliding-tab] {
+:is(#langToggle, #loginLang, #workbenchLangToggle).sliding-tabs[data-sliding-tabs] > [data-sliding-tab] {
   height: 26px !important;
   min-height: 26px !important;
   min-width: 36px;
@@ -56,14 +54,34 @@ html[data-lang="en"] .topbar-project-label { white-space:nowrap }
   font-weight: 650 !important;
   line-height: 26px !important;
 }
-#langToggle.sliding-tabs[data-sliding-tabs] > [data-sliding-indicator],
-#loginLang.sliding-tabs[data-sliding-tabs] > [data-sliding-indicator] {
+:is(#langToggle, #loginLang, #workbenchLangToggle).sliding-tabs[data-sliding-tabs] > [data-sliding-indicator] {
   border-radius: 7px;
 }
-html[data-theme="dark"] :is(#langToggle, #loginLang).sliding-tabs[data-sliding-tabs] > [data-sliding-indicator] {
+html[data-theme="dark"] :is(#langToggle, #loginLang, #workbenchLangToggle).sliding-tabs[data-sliding-tabs] > [data-sliding-indicator] {
   background: color-mix(in srgb, var(--text) 14%, var(--panel));
   border-color: color-mix(in srgb, var(--text) 8%, transparent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+/* The embedded workbench hides the top bar. Fit the same control in its icon rail. */
+body:not(.chat-next-active) #workbenchLangToggle {
+  display: none !important;
+}
+#workbenchLangToggle,
+#workbenchLangToggle.sliding-tabs[data-sliding-tabs] {
+  width: 52px;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 2px 1px !important;
+}
+#workbenchLangToggle > button,
+#workbenchLangToggle.sliding-tabs[data-sliding-tabs] > [data-sliding-tab] {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+  font-size: 11px !important;
+  line-height: 24px !important;
 }
 html.lang-leaving :is(.platform-rail, .platform-sidebar, .shell-main > main, .page-context, .command-trigger, .topbar-spacer, .topbar-project, #themeToggle, #saveState, #runButton),
 html.lang-leaving .login-card > :not(.login-preferences),
