@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -122,6 +123,27 @@ func TestExternalClosedIssueKeepsStatusDuringDelivery(t *testing.T) {
 	}
 	if _, err := s.ReopenDeliveredIssue(issue.ID); err == nil {
 		t.Fatal("externally closed issue must be reopened in its tracker first")
+	}
+}
+
+func TestReopenAfterExternalIssueAlreadyReopened(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	issue := domain.Issue{ID: "reopened-issue", ProjectID: "platform", Source: "github", Status: "closed", CloseSource: "external",
+		ExternalRef: &domain.ExternalRef{Source: "github", ExternalState: "open"}}
+	if err := s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := s.Issue(issue.ID)
+	if reason := stored.ExecutionBlockedReason(); !strings.Contains(reason, "在平台重新打开") {
+		t.Errorf("wrong reopen instruction: %q", reason)
+	}
+	reopened, err := s.ReopenDeliveredIssue(issue.ID)
+	if err != nil || reopened.Status != "todo" || reopened.CloseSource != "" || reopened.ExecutionBlockedReason() != "" {
+		t.Fatalf("local reopen did not unlock dispatch: %+v, %v", reopened, err)
 	}
 }
 
