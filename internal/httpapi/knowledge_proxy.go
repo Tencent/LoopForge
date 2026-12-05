@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -72,8 +74,17 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 	}
 	run, ok := h.repo.RunState(claims.RunID)
 	nr := run.Nodes[claims.NodeID]
-	if !ok || nr == nil || nr.Status != "running" || nr.Attempt != claims.Attempt || run.ExecutionContext.ProjectID != claims.ProjectID || run.ExecutionContext.ResponsibleUserID != claims.UserID {
+	exec := run.ExecutionContext
+	if !ok || nr == nil || nr.Status != "running" || nr.Attempt != claims.Attempt ||
+		exec.ProjectID != claims.ProjectID || exec.KnowledgeUserID != claims.UserID || !exec.AllowsPersonalKnowledge() {
 		c.JSON(http.StatusForbidden, gin.H{"error": "节点执行身份已失效"})
+		return
+	}
+	// The token is minted for whichever refs the node mounts; a run started
+	// without the executor's consent mounts none, so refuse here even if an
+	// asset bundle still carries an earlier connector (replay, retry, stale).
+	if claims.Ref != nil && !h.runMountedPersonalKnowledge(run, claims.NodeID, claims.UserID, *claims.Ref) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "本次运行未获执行人的个人知识库授权"})
 		return
 	}
 	if c.Request.Method != http.MethodPost {
@@ -94,6 +105,64 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+// runMountedPersonalKnowledge reports whether this connector was actually
+// selected for the run and node, i.e. the same decision resolveNodeAssets made
+// while building the node's asset bundle. A run-level override is re-checked
+// here (it wins exclusively on both sides); without one the node's own
+// references plus, for a role whose knowledge base is on, every enabled
+// connector the executor owns are mounted, and a token minted for anything
+// else is refused.
+func (h *knowledgeHandlers) runMountedPersonalKnowledge(run domain.Run, nodeID string, userID int64, ref domain.KnowledgeRef) bool {
+	id := strings.TrimSpace(ref.ConnectorID)
+	if id == "" || h == nil || h.deps == nil {
+		return false
+	}
+	if run.ExecutionContext.KnowledgeRefs != nil {
+		// An explicit run-level override wins exclusively in resolveNodeAssets,
+		// so a node-level reference is not mounted for this run.
+		for _, mounted := range *run.ExecutionContext.KnowledgeRefs {
+			if strings.TrimSpace(mounted.ConnectorID) == id {
+				return true
+			}
+		}
+		return false
+	}
+	wf := engine.WorkflowForRun(h.deps.repo, run)
+	for _, node := range wf.Nodes {
+		if node.ID != nodeID {
+			continue
+		}
+		for _, mounted := range node.KnowledgeRefs {
+			if strings.TrimSpace(mounted.ConnectorID) == id {
+				return true
+			}
+		}
+		if !nodeRoleKnowledge(h.deps.repo, wf, node) {
+			continue
+		}
+		executor := h.executor()
+		if executor == nil || executor.Service() == nil {
+			continue
+		}
+		for _, conn := range executor.Service().ListConnectors(userID) {
+			if conn.Enabled && conn.ID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nodeRoleKnowledge reports whether a role node turns on its role's knowledge
+// base, which mounts every enabled connector the executor owns.
+func nodeRoleKnowledge(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode) bool {
+	if node.Type != "agent" || st == nil {
+		return false
+	}
+	agent, ok := engine.WorkflowAgent(st, wf, node.AgentID)
+	return ok && agent.KnowledgeBase
 }
 
 func (h *knowledgeHandlers) handleProxyRPC(ctx context.Context, claims knowledge.ProxyClaims, request agentToolRPCRequest) *agentToolRPCResponse {
