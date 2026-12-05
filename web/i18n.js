@@ -1,7 +1,7 @@
 // Runtime UI translation. The app renders Chinese copy directly; in English
 // mode this layer rewrites text nodes and a few attributes as they appear,
 // using the zh→en dictionary in i18n-en.js. Chinese mode is a no-op.
-(() => {
+(async () => {
   const root = document.documentElement;
   const lang = root.dataset.lang === 'en' ? 'en' : 'zh';
   window.lfLang = () => lang;
@@ -92,8 +92,18 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLangMotion, { once: true });
   else startLangMotion();
 
-  if (lang !== 'en') return;
+  // Tells app.js the mask may be lifted; English mode waits for the rewrite.
+  const markReady = () => {
+    if (window.lfI18nReady) return;
+    window.lfI18nReady = true;
+    window.dispatchEvent(new Event('lf-i18n-ready'));
+  };
+  if (lang !== 'en') { markReady(); return; }
 
+  const dictionaryURL = document.currentScript?.dataset.dictionarySrc;
+  if (!window.LF_I18N_EN && dictionaryURL) {
+    try { await import(dictionaryURL); } catch { /* Explicit bilingual labels still work. */ }
+  }
   const fragmentsDict = window.LF_I18N_EN || {};
   const dict = {...window.LF_I18N_EXACT_EN, ...fragmentsDict};
   const HAN = /[\u3400-\u9fff\u300c\u300d\uff0c\u3002\uff1a\uff08\uff09\u3001\uff1b\uff01\uff1f]/;
@@ -368,6 +378,7 @@
   }
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, {once: true});
+  markReady();
 
   const nativeConfirm = window.confirm.bind(window);
   const nativeAlert = window.alert.bind(window);

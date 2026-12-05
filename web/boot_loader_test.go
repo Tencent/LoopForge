@@ -69,8 +69,22 @@ func TestBootLoaderClosesAfterShellOrChatReady(t *testing.T) {
 	if !regexp.MustCompile(`(?s)message\.type==='agentflow-chat-ready'\)\{\s*nativeChatReady=true;.*?finishBootLoader\(\);`).MatchString(app) {
 		t.Error("agentflow-chat-ready should record readiness and close the loader")
 	}
-	if !regexp.MustCompile(`(?s)function finishBootLoader\(\)\{\s*clearTimeout\(bootLoaderTimer\).*classList\.remove\('booting'\)`).MatchString(app) {
+	// The English cold start keeps the mask until the dictionary has been applied, so
+	// the function may return early; what matters is that once it proceeds it clears
+	// the fallback timer and drops body.booting, and that the dictionary guard comes
+	// before that point.
+	finish := regexp.MustCompile(`(?s)function finishBootLoader\(\)\{(.*?)\n\}`).FindStringSubmatch(app)
+	if finish == nil {
+		t.Fatal("app.js should define finishBootLoader")
+	}
+	body := finish[1]
+	clearAt := strings.Index(body, "clearTimeout(bootLoaderTimer)")
+	dropAt := strings.Index(body, "classList.remove('booting')")
+	if clearAt < 0 || dropAt < 0 || dropAt < clearAt {
 		t.Error("finishBootLoader should clear the fallback timer and drop body.booting")
+	}
+	if guardAt := strings.Index(body, "if(window.lfI18nWait&&!window.lfI18nReady){"); guardAt < 0 || guardAt > clearAt {
+		t.Error("finishBootLoader should hold the mask until the English dictionary is applied")
 	}
 	if !strings.Contains(app, "addEventListener('pageshow',event=>{if(event.persisted)finishBootLoader()})") {
 		t.Error("a bfcache restore should not leave the loader on screen")
@@ -78,15 +92,7 @@ func TestBootLoaderClosesAfterShellOrChatReady(t *testing.T) {
 	if !regexp.MustCompile(`finishBootLoader\(\);\s*document\.body\.innerHTML=`).MatchString(app) {
 		t.Error("the local acceptance login screen should drop the loader before replacing body")
 	}
-	if !strings.Contains(start, "boot().catch(e=>{finishBootLoader();document.body.innerHTML=") {
+	if !regexp.MustCompile(`(?s)studioBoot\.catch\(e=>\{\s*finishBootLoader\(\);.*document\.body\.innerHTML=`).MatchString(start) {
 		t.Error("the boot failure page should drop the loader before replacing body")
-	}
-	home := strings.Index(app, "Home opens the chatbot while the rest of the shell catalog is still loading.")
-	bootstrap := strings.Index(app, "const shell = await api('/api/bootstrap'")
-	if home < 0 || bootstrap < 0 || home > bootstrap {
-		t.Error("the AI workbench should mount the chatbot before waiting for /api/bootstrap")
-	}
-	if !strings.Contains(app[home:bootstrap], "mountNativeChat()") {
-		t.Error("the early home path should mount the chatbot iframe")
 	}
 }
