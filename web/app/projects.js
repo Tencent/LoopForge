@@ -129,8 +129,8 @@ function projectCounts(projectId,issues,runs){
   };
 }
 function projectCountsHTML(counts,projectId=''){
-  const requirementsHint=lfT('本项目可见的工作项，包括平台需求和已同步的 Issue','Visible work items in this project, including local requirements and synced issues');
-  const runsHint=lfT('包含从流程设计或 API 直接启动的运行','Includes runs started directly from the designer or API');
+  const requirementsHint=lfT('本项目可见的工作项，包括平台需求和已同步的 Issue','Visible work items in this project, including local requirements and synced issues', 'Các hạng mục công việc hiển thị trong dự án này, gồm yêu cầu nền tảng và Issue đã đồng bộ');
+  const runsHint=lfT('包含从流程设计或 API 直接启动的运行','Includes runs started directly from the designer or API', 'Bao gồm các lượt chạy khởi tạo trực tiếp từ trình thiết kế hoặc API');
   const metric=(view,value,label,hint)=>{
     const content=`<b>${value}</b> ${label}`;
     return projectId
@@ -138,13 +138,13 @@ function projectCountsHTML(counts,projectId=''){
       :`<span title="${escapeHTML(hint)}" data-i18n-skip>${content}</span>`;
   };
   return metric('issues',counts.requirements,lfT('个需求',counts.requirements===1?'requirement':'requirements'),requirementsHint)
-    +metric('runs',counts.runs,lfT('次 LOOP 运行',counts.runs===1?'LOOP run':'LOOP runs'),runsHint)
-    +(counts.active>0?`<span class="pa-live" data-i18n-skip><i></i><b>${counts.active}</b> ${lfT('个需求推进中',counts.active===1?'requirement in progress':'requirements in progress')}</span>`:'');
+    +metric('runs',counts.runs,lfT('次 LOOP 运行',counts.runs===1?'LOOP run':'LOOP runs', 'lượt chạy LOOP'),runsHint)
+    +(counts.active>0?`<span class="pa-live" data-i18n-skip><i></i><b>${counts.active}</b> ${lfT('个需求推进中',counts.active===1?'requirement in progress':'requirements in progress', 'yêu cầu đang xử lý')}</span>`:'');
 }
 
 function projectDisplayName(project){
   const name=project.name||project.id;
-  return project.id==='welcome'&&name==='LoopForge 体验项目'?lfT(name,'LoopForge demo project'):name;
+  return project.id==='welcome'&&name==='LoopForge 体验项目'?lfT(name,'LoopForge demo project', 'Dự án mẫu LoopForge'):name;
 }
 
 function projectCardHTML(p,ctx={}){
@@ -204,7 +204,7 @@ function renderProjectList(){
   if(shortcut){
     shortcut.hidden=!current;
     shortcut.setAttribute('data-i18n-skip','');
-    shortcut.textContent=current?lfT('配置当前项目 · ','Configure current project · ')+projectDisplayName(current):'';
+    shortcut.textContent=current?lfT('配置当前项目 · ','Configure current project · ', 'Cấu hình dự án hiện tại · ')+projectDisplayName(current):'';
     shortcut.onclick=()=>{if(current)openProjectAdminDetail(current.id)};
   }
   const list=filterAdminProjects(projects,repos,query,filter,state.currentUser?.id);
@@ -287,8 +287,8 @@ function renderProjectAdminHead(){
   const crumb=$('#projectAdminCrumb');if(crumb){crumb.textContent=creating?'新建项目':name;crumb.title=crumb.textContent}
   const head=$('#projectAdminHead');if(!head)return;
   const counts=projectCounts(state.projectAdminDetailId,state.issueSnapshotReady?state.data.issues:undefined,state.issueSnapshotReady?state.data.runs:undefined),sop=projectWorkflowName(d.workflowId),members=projectPeopleIds(d).length;
-  const permission=canManageProjectSettings(saved)?lfT('可修改项目配置','Can edit project settings'):lfT('项目配置只读','Read-only project settings');
-  head.innerHTML=`<span class="pa-mark lg" style="background:${safeColor(d.color)}">${escapeHTML((key||(creating?'NEW':name)||'P').slice(0,2).toUpperCase())}</span><div class="pa-dhd-m"><h1><span title="${escapeHTML(name)}">${escapeHTML(name)}</span>${key?`<span class="pa-chip">${escapeHTML(key)}</span>`:''}${!creating&&saved?.id===state.projectFilter?'<span class="pa-chip cur">当前工作台项目</span>':''}${creating?'':`<span class="pa-chip" data-i18n-skip>${permission}</span>`}</h1><p>${escapeHTML(creating?'填写项目名称并创建，之后即可绑定代码仓库、邀请成员。':(d.description||''))}</p>${creating?'':`<div class="pa-dmeta"><span data-i18n-skip>${paIcon('user',12)}<b>${members}</b> ${lfT('位成员',members===1?'member':'members')}</span>${projectCountsHTML(counts,saved?.id)}${sop?`<span>${paIcon('flow',12)}${escapeHTML(sop)}</span>`:''}</div><p class="pa-count-scope" data-i18n-skip>${lfT('需求包含可见的平台需求和已同步的 Issue。LOOP 运行也包含从流程设计或 API 直接启动的记录。','Requirements include visible local work items and synced issues. LOOP runs include those started directly from the designer or API.')}</p>`}</div>`;
+  const permission=canManageProjectSettings(saved)?lfT('可修改项目配置','Can edit project settings', 'Có thể sửa cấu hình dự án'):lfT('项目配置只读','Read-only project settings', 'Cấu hình dự án chỉ đọc');
+  head.innerHTML=`<span class="pa-mark lg" style="background:${safeColor(d.color)}">${escapeHTML((key||(creating?'NEW':name)||'P').slice(0,2).toUpperCase())}</span><div class="pa-dhd-m"><h1><span title="${escapeHTML(name)}">${escapeHTML(name)}</span>${key?`<span class="pa-chip">${escapeHTML(key)}</span>`:''}${!creating&&saved?.id===state.projectFilter?'<span class="pa-chip cur">当前工作台项目</span>':''}${creating?'':`<span class="pa-chip" data-i18n-skip>${permission}</span>`}</h1><p>${escapeHTML(creating?'填写项目名称并创建，之后即可绑定代码仓库、邀请成员。':(d.description||''))}</p>${creating?'':`<div class="pa-dmeta"><span data-i18n-skip>${paIcon('user',12)}<b>${members}</b> ${lfT('位成员',members===1?'member':'members')}</span>${projectCountsHTML(counts,saved?.id)}${sop?`<span>${paIcon('flow',12)}${escapeHTML(sop)}</span>`:''}</div><p class="pa-count-scope" data-i18n-skip>${lfT('需求包含可见的平台需求和已同步的 Issue。LOOP 运行也包含从流程设计或 API 直接启动的记录。','Requirements include visible local work items and synced issues. LOOP runs include those started directly from the designer or API.', 'Yêu cầu gồm các hạng mục trên nền tảng và Issue đã đồng bộ. Lượt chạy LOOP cũng bao gồm các lượt khởi tạo trực tiếp từ trình thiết kế hoặc API.')}</p>`}</div>`;
   head.querySelectorAll('[data-project-metric]').forEach(link=>link.onclick=event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     event.preventDefault();
@@ -766,7 +766,7 @@ function projectDefaultSOPField(project){
   const choices=(state.data.workflows||[]).filter(w=>w.generic||!w.projectId||w.projectId===project.id||w.shared);
   const missing=current&&!choices.some(w=>w.id===current);
   const options=choices.map(w=>{
-    const name=w.id==='welcome-workflow'&&w.name==='平台验收 · 脚本与审批'?lfT(w.name,'Platform check · script & approval'):w.name;
+    const name=w.id==='welcome-workflow'&&w.name==='平台验收 · 脚本与审批'?lfT(w.name,'Platform check · script & approval', 'Kiểm thử nền tảng · script & phê duyệt'):w.name;
     return `<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''} data-i18n-skip>${w.generic?lfT('通用 · ','General · ','Chung · '):''}${escapeHTML(name)}</option>`;
   }).join('');
   return `<select name="workflowId" class="select" required><option value="">请选择默认 LOOP</option>${missing?`<option value="${escapeHTML(current)}" selected disabled>已失效：${escapeHTML(current)}（请重新选择）</option>`:''}${options}</select>`;
@@ -835,7 +835,7 @@ async function saveProjectAdmin(e){
   e.preventDefault();
   const f=e.currentTarget,el=f.elements,projects=state.data.projects||[],creating=state.projectAdminDetailId==='new';
   const projectId=String(el.id?.value||'').trim(),saved=projects.find(p=>p.id===projectId);
-  if(!creating&&!canManageProjectSettings(saved))return toast(lfT('项目配置只读','Project settings are read-only'),'warn');
+  if(!creating&&!canManageProjectSettings(saved))return toast(lfT('项目配置只读','Project settings are read-only', 'Cấu hình dự án ở chế độ chỉ đọc'),'warn');
   const base=clone(state.projectDraft||saved||{});
   const value=buildProjectPayload(base,{id:projectId,key:el.key?.value||'',name:el.name?.value||'',description:el.description?.value,color:el.color?.value,ownerId:el.ownerId?el.ownerId.value:undefined,workflowId:el.workflowId?.value,defaultRepositoryId:el.defaultRepositoryId?.value||'',tapdWorkspaceId:el.tapdWorkspaceId?.value,tapdIterationId:el.tapdIterationId?.value,tapdClear:!!el.tapdClear?.checked});
   const invalid=validateProjectPayload(value,{creating,projects,workflows:state.data.workflows||[],saved});

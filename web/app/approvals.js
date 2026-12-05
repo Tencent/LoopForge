@@ -33,7 +33,7 @@ function waitingActionButtons(runId,nodeId,nr,node,nodes,run=cachedRun(runId),sm
   const size=small?' small':'';
   if(turnsExhausted(nr))return `<button class="button primary${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">重试本节点</button><button class="button danger-outline${size}" data-decline-retry="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">不重试</button>`;
   const target=reworkTarget(node,nodes);
-  const rework=target?`<button class="button ghost${size}" data-reject="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}" data-i18n-data>${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream')}</button>`:'';
+  const rework=target?`<button class="button ghost${size}" data-reject="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}" data-target="${escapeHTML(target.id)}" data-target-name="${escapeHTML(target.name)}" data-i18n-data>${lfT('退回上游「'+escapeHTML(target.name)+'」并重跑后续','Send back to “'+escapeHTML(target.name)+'” and rerun downstream', 'Trả về bước trước “'+escapeHTML(target.name)+'” và chạy lại các bước sau')}</button>`:'';
   const retryLabel=isScriptWorkflowNode(node)?'重试当前节点':'补充信息，重跑当前节点';
   return `<button class="button primary${size}" data-approve="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">确认通过，继续下游</button><button class="button ghost${size}" data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(nodeId)}">${retryLabel}</button>${rework}`;
 }
@@ -225,9 +225,9 @@ function waitingSince(run,nodeId){
 }
 function waitingForText(run,nodeId){
   const since=Date.parse(waitingSince(run,nodeId));
-  if(!(since>0))return lfT('未记录等待开始时间','Waiting start time unavailable');
+  if(!(since>0))return lfT('未记录等待开始时间','Waiting start time unavailable', 'Chưa ghi nhận thời điểm bắt đầu chờ');
   const seconds=Math.max(0,Math.floor((Date.now()-since)/1000));
-  if(seconds<60)return lfT('刚刚进入等待','Just started waiting');
+  if(seconds<60)return lfT('刚刚进入等待','Just started waiting', 'Vừa bắt đầu chờ');
   const plural=(n,one,many)=>`${n} ${n===1?one:many}`;
   if(seconds<3600){const n=Math.floor(seconds/60);return lfT(`已等待 ${n} 分钟`,`Waiting ${n} min`, `Đã chờ ${n} phút`)}
   if(seconds<86400){const n=Math.floor(seconds/3600);return lfT(`已等待 ${n} 小时`,`Waiting ${plural(n,'hour','hours')}`, `Đã chờ ${n} giờ`)}
@@ -278,10 +278,10 @@ async function checkApprovalReminders(){
     }
     if(newlyPending||overdue){
       const lines=[
-        newlyPending?lfT(`${newlyPending} 条运行需要你确认。`,`${newlyPending} runs need your decision.`):'',
-        overdue?lfT(`${overdue} 条运行已等待至少 1 小时。`,`${overdue} runs have been waiting for at least an hour.`):'',
+        newlyPending?lfT(`${newlyPending} 条运行需要你确认。`,`${newlyPending} runs need your decision.`, `${newlyPending} lượt chạy đang chờ bạn xác nhận.`):'',
+        overdue?lfT(`${overdue} 条运行已等待至少 1 小时。`,`${overdue} runs have been waiting for at least an hour.`, `${overdue} lượt chạy đã chờ ít nhất 1 giờ.`):'',
       ];
-      const notification=new window.Notification(lfT('LOOP 等待确认','LOOP awaiting approval'),{body:lines.filter(Boolean).join(' '),tag:key});
+      const notification=new window.Notification(lfT('LOOP 等待确认','LOOP awaiting approval', 'LOOP đang chờ xác nhận'),{body:lines.filter(Boolean).join(' '),tag:key});
       notification.onclick=()=>{
         window.focus();
         switchView('approvals');
@@ -306,13 +306,13 @@ function paintApprovalReminderButton(){
     button.after(channel);
   }
   channel.hidden=!approvalReminderPreferenceKey();
-  channel.textContent=lfT('配置通道提醒','Set up channel reminders');
-  channel.title=lfT('为 LOOP 选择已绑定会话的 Bot。节点待确认满 1 小时，关闭页面也会收到再次提醒。','Select a Bot with a linked chat for the LOOP. If the step is still waiting after one hour, the chat gets another reminder even with this page closed.');
+  channel.textContent=lfT('配置通道提醒','Set up channel reminders', 'Thiết lập nhắc qua kênh');
+  channel.title=lfT('为 LOOP 选择已绑定会话的 Bot。节点待确认满 1 小时，关闭页面也会收到再次提醒。','Select a Bot with a linked chat for the LOOP. If the step is still waiting after one hour, the chat gets another reminder even with this page closed.', 'Chọn Bot đã gắn hội thoại cho LOOP. Nếu bước vẫn chờ sau 1 giờ, kênh chat sẽ nhận nhắc lại ngay cả khi đã đóng trang.');
   button.hidden=typeof window.Notification?.requestPermission!=='function'||!approvalReminderPreferenceKey();
   if(button.hidden)return;
   const enabled=approvalRemindersEnabled();
-  button.textContent=enabled?lfT('关闭浏览器提醒','Turn off browser reminders'):lfT('开启浏览器提醒','Enable browser reminders');
-  button.title=lfT('页面开启时，提醒分派给我的待确认运行，并在等待 1 小时后再次提醒。','While this page is open, get notified of assigned approvals and reminded after one hour.');
+  button.textContent=enabled?lfT('关闭浏览器提醒','Turn off browser reminders', 'Tắt thông báo trình duyệt'):lfT('开启浏览器提醒','Enable browser reminders', 'Bật thông báo trình duyệt');
+  button.title=lfT('页面开启时，提醒分派给我的待确认运行，并在等待 1 小时后再次提醒。','While this page is open, get notified of assigned approvals and reminded after one hour.', 'Khi mở trang này, nhắc các lượt chờ bạn phê duyệt và nhắc lại sau 1 giờ.');
   button.setAttribute('aria-pressed',String(enabled));
 }
 function bindApprovalReminders(){
@@ -329,7 +329,7 @@ function bindApprovalReminders(){
         return;
       }
       if(await window.Notification.requestPermission()!=='granted'){
-        toast(lfT('请在浏览器的网站权限中允许通知。','Allow notifications in your browser’s site permissions.'));
+        toast(lfT('请在浏览器的网站权限中允许通知。','Allow notifications in your browser’s site permissions.', 'Hãy cho phép quyền thông báo trong cài đặt trang web của trình duyệt.'));
         return;
       }
       if(key!==approvalReminderPreferenceKey())return;
@@ -337,7 +337,7 @@ function bindApprovalReminders(){
       paintApprovalReminderButton();
       void checkApprovalReminders();
     }catch{
-      toast(lfT('浏览器无法保存提醒设置。','Could not save the browser reminder preference.'),'err');
+      toast(lfT('浏览器无法保存提醒设置。','Could not save the browser reminder preference.', 'Không lưu được tùy chọn nhắc nhở trên trình duyệt.'),'err');
     }
   };
   window.addEventListener('focus',()=>void checkApprovalReminders());
@@ -410,13 +410,13 @@ function runRecoveryGuidance(result){
   switch(runRecoveryKind(result)){
     case 'missing_node_result':
       return {
-        reason:lfT('执行器退出前没有提交可验证的节点结果，流程停在这里。','The executor exited before submitting a result that this step could verify.'),
-        next:lfT('先核对本次产物和 Worker 日志，再重试当前节点。反复发生时请检查角色与门禁配置。','Check this attempt’s deliverables and Worker logs, then retry the step. If it happens again, check the role and gate configuration.')
+        reason:lfT('执行器退出前没有提交可验证的节点结果，流程停在这里。','The executor exited before submitting a result that this step could verify.', 'Bộ thực thi đã thoát trước khi gửi kết quả hợp lệ để bước này kiểm tra.'),
+        next:lfT('先核对本次产物和 Worker 日志，再重试当前节点。反复发生时请检查角色与门禁配置。','Check this attempt’s deliverables and Worker logs, then retry the step. If it happens again, check the role and gate configuration.', 'Kiểm tra sản phẩm và nhật ký worker của lần chạy này rồi thử lại bước hiện tại. Nếu lặp lại, hãy kiểm tra cấu hình vai trò và cổng kiểm duyệt.')
       };
     case 'repository_snapshot_mismatch':
       return {
-        reason:lfT('工作区连接的仓库地址与本次运行发起时保存的地址不同。','The repository in the workspace points to a different remote than the address saved when this run started.'),
-        next:lfT('如果项目已更换仓库或地址，请按当前绑定新发起一次运行。原运行重试或更新 LOOP 定义仍沿用发起时保存的仓库。若绑定没变，请修复工作区后再重试原运行。','If the project changed repositories or remotes, start a new run with the current binding. Retrying or updating the LOOP definition keeps the repository saved with this run. If the binding is still correct, repair the workspace before retrying this run.'),
+        reason:lfT('工作区连接的仓库地址与本次运行发起时保存的地址不同。','The repository in the workspace points to a different remote than the address saved when this run started.', 'Kho mã trong không gian làm việc đang trỏ tới địa chỉ remote khác với địa chỉ đã lưu khi bắt đầu lượt chạy này.'),
+        next:lfT('如果项目已更换仓库或地址，请按当前绑定新发起一次运行。原运行重试或更新 LOOP 定义仍沿用发起时保存的仓库。若绑定没变，请修复工作区后再重试原运行。','If the project changed repositories or remotes, start a new run with the current binding. Retrying or updating the LOOP definition keeps the repository saved with this run. If the binding is still correct, repair the workspace before retrying this run.', 'Nếu dự án đã đổi kho mã hoặc remote, hãy khởi chạy lượt mới theo liên kết hiện tại. Thử lại lượt cũ hoặc cập nhật định nghĩa LOOP vẫn dùng kho mã đã lưu của lượt này. Nếu liên kết vẫn đúng, hãy sửa không gian làm việc trước khi thử lại.'),
         newRun:true
       };
     default:
@@ -429,19 +429,19 @@ function failureDiagnosticsHTML(reason){
 function restartWithCurrentConfigButtonHTML(run){
   const issueId=run.executionContext?.issueId||issueIdForRun(run.id);
   const inIssue=issueId&&state.drawerOpen&&state.issueDetailData?.issue?.id===issueId;
-  const text=issueId?(inIssue?lfT('按当前配置重新派发','Dispatch again with current settings'):lfT('打开需求并重新派发','Open requirement and dispatch again')):lfT('按当前配置发起新运行','Start a new run with current settings');
+  const text=issueId?(inIssue?lfT('按当前配置重新派发','Dispatch again with current settings', 'Khởi chạy lại theo cấu hình hiện tại'):lfT('打开需求并重新派发','Open requirement and dispatch again', 'Mở yêu cầu và khởi chạy lại')):lfT('按当前配置发起新运行','Start a new run with current settings', 'Tạo lượt chạy mới theo cấu hình hiện tại');
   return `<button type="button" class="button primary small" data-run-recovery-new="${escapeHTML(run.id)}" data-i18n-data>${text}</button>`;
 }
 function restartWithCurrentConfig(runId){
   const run=cachedRun(runId);
-  if(!run)return toast(lfT('请刷新运行详情后重试','Refresh the run details and try again'),'err');
+  if(!run)return toast(lfT('请刷新运行详情后重试','Refresh the run details and try again', 'Hãy làm mới chi tiết lượt chạy rồi thử lại'),'err');
   const issueId=run.executionContext?.issueId||issueIdForRun(run.id);
   if(issueId){
     if(state.drawerOpen&&state.issueDetailData?.issue?.id===issueId)return triggerIssue(issueId);
     return openIssueDetail(issueId,'sop');
   }
   const projectId=run.executionContext?.projectId||state.projectFilter||'';
-  if(!runnableWorkflowOptions().some(workflow=>workflow.id===run.workflowId))return toast(lfT('当前项目无法运行原 LOOP。请先在流程列表选择可用流程。','The original LOOP is unavailable in this project. Choose an available workflow first.'),'err');
+  if(!runnableWorkflowOptions().some(workflow=>workflow.id===run.workflowId))return toast(lfT('当前项目无法运行原 LOOP。请先在流程列表选择可用流程。','The original LOOP is unavailable in this project. Choose an available workflow first.', 'LOOP gốc không khả dụng trong dự án này. Hãy chọn quy trình khả dụng trong danh sách trước.'),'err');
   return openRunModal(run.workflowId,{projectId});
 }
 function failedResumePanelHTML(run){
@@ -482,13 +482,13 @@ function failedNodeRecoveryCalloutHTML(runId,node,nr,{run=cachedRun(runId),advan
   }
   const isScript=isScriptWorkflowNode(node),waiting=nr?.status==='waiting_approval';
   if(!recovery){
-    const hint=nodeNeedsRoutingDecision(run,node)?lfT('该步骤负责选择下游分支，重试后才能生成有效路由。','This step selects a downstream branch. Retry it to generate a valid route.')
-      :lfT('重试从当前节点开始，已完成的上游步骤会保留。','Retry starts with this step and keeps completed upstream steps.');
+    const hint=nodeNeedsRoutingDecision(run,node)?lfT('该步骤负责选择下游分支，重试后才能生成有效路由。','This step selects a downstream branch. Retry it to generate a valid route.', 'Bước này chọn nhánh tiếp theo; hãy thử lại để tạo đường đi hợp lệ.')
+      :lfT('重试从当前节点开始，已完成的上游步骤会保留。','Retry starts with this step and keeps completed upstream steps.', 'Thử lại từ bước hiện tại; các bước trước đã hoàn tất vẫn được giữ nguyên.');
     sections.push(`<p class="callout-hint" data-i18n-data>${hint}</p>`);
   }
   const field=isScript?'':humanContextFieldHTML();
   const retryAction=`data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(node?.id||'')}"`;
-  const retryLabel=recovery?.newRun?lfT('修复后重试原运行','Retry this run after repair'):lfT('重试当前节点','Retry this step');
+  const retryLabel=recovery?.newRun?lfT('修复后重试原运行','Retry this run after repair', 'Thử lại lượt chạy sau khi sửa'):lfT('重试当前节点','Retry this step');
   const retry=`<button type="button" class="button ${recovery?.newRun?'ghost':'primary'} small" ${retryAction} data-i18n-data>${retryLabel}</button>`;
   const issue=(state.data.issues||[]).find(item=>item.id===(run?.executionContext?.issueId||issueIdForRun(runId)));
   const allowed=canDecideRun(run)&&!run?.cancelRequested&&!issueExecutionBlocked(issue);
@@ -507,17 +507,17 @@ async function passFailedNode(runId,nodeId,fromEl){
   // actually carries workflowSnapshot.nodes instead of trusting list order.
   const run=cachedRun(runId);
   const node=run?.workflowSnapshot?.nodes?.find(n=>n.id===nodeId);
-  if(!canRecoverScript(run,node))return toast(lfT('此节点当前无法跳过，请刷新后检查恢复选项。','This step cannot be skipped in its current state. Refresh to check recovery options.'),'err');
+  if(!canRecoverScript(run,node))return toast(lfT('此节点当前无法跳过，请刷新后检查恢复选项。','This step cannot be skipped in its current state. Refresh to check recovery options.', 'Hiện không thể bỏ qua bước này. Hãy làm mới để xem các tùy chọn khôi phục.'),'err');
   const result=run.nodes[nodeId];
   const expected={status:result.status,attempt:result.attempt||0,reworkCount:result.reworkCount||0};
   const name=node.name||nodeId;
   if(fromEl)fromEl.disabled=true;
   try{
-    if(!await afConfirm({title:lfT('确认跳过脚本','Confirm script override'),
-      message:lfT(`请先确认「${name}」要求的结果已独立核对。继续会把脚本记为人工跳过，并立即执行下游步骤。`,`Verify the required results for “${name}” before proceeding. This records an override and immediately continues downstream.`),
-      messageData:true,confirmText:lfT('跳过脚本并继续','Skip script and continue'),isDanger:true}))return;
+    if(!await afConfirm({title:lfT('确认跳过脚本','Confirm script override', 'Xác nhận bỏ qua script'),
+      message:lfT(`请先确认「${name}」要求的结果已独立核对。继续会把脚本记为人工跳过，并立即执行下游步骤。`,`Verify the required results for “${name}” before proceeding. This records an override and immediately continues downstream.`, `Hãy xác nhận các kết quả yêu cầu của “${name}” đã được kiểm tra độc lập. Tiếp tục sẽ ghi nhận bỏ qua thủ công và chạy ngay các bước sau.`),
+      messageData:true,confirmText:lfT('跳过脚本并继续','Skip script and continue', 'Bỏ qua script và tiếp tục'),isDanger:true}))return;
     await api(`/api/runs/${encodeURIComponent(runId)}/pass`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,expected,context:readHumanContext(fromEl)}))});
-    toast(lfT('已记录人工跳过，流程继续','Override recorded. The run continues.'),'ok');
+    toast(lfT('已记录人工跳过，流程继续','Override recorded. The run continues.', 'Đã ghi nhận bỏ qua thủ công; quy trình tiếp tục.'),'ok');
     startLiveRun(runId);
     Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});
     renderApprovals(true);
@@ -703,7 +703,7 @@ async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}
 }
-async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
+async function approveRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const run=cachedRun(runId),node=run?.nodes?.[nodeId];if(!runAcceptsApproval(run)||(node&&(node.status!=='waiting_approval'||runRecoveryKind(node)||turnsExhausted(node))))return toast(lfT('当前节点需要恢复或已经处理。请刷新运行。','This step needs recovery or has already been handled. Refresh the run.', 'Bước này cần khôi phục hoặc đã được xử lý. Hãy làm mới lượt chạy.'),'err');try{await api(`/api/runs/${encodeURIComponent(runId)}/approve`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,context:readHumanContext(fromEl)}))});toast('已批准，流程继续','ok');await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 async function rejectRun(runId,nodeId,fromEl){if(queuedRunActionBlocked(runId))return;const target=String(fromEl?.dataset?.target||'').trim(),targetName=String(fromEl?.dataset?.targetName||target).trim();if(!target)return toast(lfT('当前节点没有配置上游返工目标','This step has no upstream step to send work back to'),'err');const reason=await afPrompt({title:lfT(`退回上游「${targetName}」重做`,`Send work back to “${targetName}”`,`Trả về bước “${targetName}” để làm lại`),titleData:true,message:lfT(`将重置「${targetName}」及其全部下游节点。请输入返工原因：`,`This resets “${targetName}” and everything after it. Enter the reason:`,`Sẽ đặt lại bước “${targetName}” và tất cả bước sau. Nhập lý do làm lại:`),messageData:true,defaultValue:lfT('验证未通过，请上游修复后重新提交','Verification failed — fix it upstream and resubmit','Xác minh chưa đạt; vui lòng sửa ở bước trước rồi gửi lại')});if(reason===null||reason===undefined)return;try{await api(`/api/runs/${runId}/reject`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,targetId:target,reason,context:readHumanContext(fromEl)}))});toast(lfT(`已退回「${targetName}」，开始重跑后续流程`,`Sent back to “${targetName}”. Rerunning downstream`,`Đã trả về bước “${targetName}”, bắt đầu chạy lại các bước sau`),'ok',undefined,{data:true});await renderApprovals();if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 function approvalStatusBadgeHTML(paused){
   const [tone,icon,label]=paused?['neutral','pause','已暂停']:['warn','pending-review','待确认'];
@@ -897,7 +897,7 @@ async function renderApprovals(background=false){
   updateApprovalBadge();
   paintApprovalReminderButton();
   const overdue=items.filter(run=>approvalOverdue(run)).length;
-  $('#approvalStats').innerHTML=`<span class="issue-stat"><b>${items.length}</b> 条待确认</span>${overdue?`<span class="issue-stat approval-overdue" data-i18n-data>${lfT(`${overdue} 条等待超过 1 小时`,`${overdue} waiting at least an hour`)}</span>`:''}`;
+  $('#approvalStats').innerHTML=`<span class="issue-stat"><b>${items.length}</b> 条待确认</span>${overdue?`<span class="issue-stat approval-overdue" data-i18n-data>${lfT(`${overdue} 条等待超过 1 小时`,`${overdue} waiting at least an hour`, `${overdue} lượt đã chờ hơn 1 giờ`)}</span>`:''}`;
   state.approvalItems=items;pruneApprovalSelection(items);
   const batch=$('#approvalBatch');
   if(batch){batch.innerHTML=approvalBatchBarHTML(items);batch.hidden=!batch.innerHTML;bindApprovalBatch()}

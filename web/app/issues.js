@@ -183,11 +183,11 @@ function filteredIssues(){
 }
 function issueListEmptyState({noProjects,filtered}){
   if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。'];
-  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.')];
+  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search', 'Không tìm thấy yêu cầu phù hợp'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.', 'Kiểm tra mã hoặc từ khóa, hoặc xóa bộ lọc rồi thử lại.')];
   if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。'];
   if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。'];
-  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.')];
-  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.')];
+  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters', 'Không có yêu cầu nào khớp bộ lọc'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.', 'Điều chỉnh hoặc xóa bộ lọc rồi thử lại.')];
+  return [lfT('当前项目还没有需求','This project has no requirements yet', 'Dự án hiện tại chưa có yêu cầu nào'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.', 'Tạo yêu cầu mới hoặc đồng bộ kho GitHub đã kết nối.')];
 }
 
 function renderIssues(){
@@ -208,8 +208,8 @@ function renderIssues(){
     const error=Boolean(state.issueSnapshotError);
     loadStatus.hidden=state.issueSnapshotReady&&!error&&!refreshIssuesPending;
     loadStatus.querySelector('[data-issue-load-message]').textContent=error
-      ? state.issueSnapshotReady?lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.'):lfT('无法加载需求。','Could not load requirements.')
-      : state.issueSnapshotReady?lfT('正在刷新需求…','Refreshing requirements…'):lfT('正在加载需求…','Loading requirements…');
+      ? state.issueSnapshotReady?lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.', 'Làm mới thất bại; đang hiển thị danh sách yêu cầu đã tải lần trước.'):lfT('无法加载需求。','Could not load requirements.', 'Không tải được danh sách yêu cầu.')
+      : state.issueSnapshotReady?lfT('正在刷新需求…','Refreshing requirements…', 'Đang làm mới yêu cầu…'):lfT('正在加载需求…','Loading requirements…', 'Đang tải yêu cầu…');
     const retry=loadStatus.querySelector('[data-issue-retry]');
     retry.hidden=!error;
     retry.onclick=()=>refreshIssues();
@@ -506,14 +506,14 @@ function refreshIssues(){
   refreshIssuesPending=Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)])
     .then(results=>{
       const [issues,tasks,runs]=results.map(result=>result===null?[]:result);
-      if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
+      if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data', 'Định dạng dữ liệu yêu cầu không hợp lệ'));
       Object.assign(state.data,{issues,tasks,runs});
       state.issueSnapshotReady=true;
       updateApprovalBadge();
       refreshOpenIssue(issues,runs,opt);
     })
     .catch(error=>{
-      state.issueSnapshotError=error.message||lfT('无法加载需求','Could not load requirements');
+      state.issueSnapshotError=error.message||lfT('无法加载需求','Could not load requirements', 'Không tải được danh sách yêu cầu');
       if(activeViewName()!=='issues')toast(state.issueSnapshotError,'err');
     })
     .finally(()=>{refreshIssuesPending=null;renderIssues()});
@@ -619,7 +619,7 @@ function returnFromIssueEdit(id,saved=false){
 // The close button, Escape and the backdrop all cancel the editor the same way.
 function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
 function openIssue(issue=null){
-  if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing'),'warn');
+  if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing', 'Hãy mở lại yêu cầu trước khi chỉnh sửa'),'warn');
   state.issueEditReturn=null;
   state.selectedIssue=issue?.id||null;
   const f=$('#issueForm'),projects=state.data.projects||[];
@@ -866,8 +866,8 @@ async function dispatchIssue(){
     form.elements.id.value=issue.id;
     const workflowId=issue.workflowId||defaultSOPForIssue(issue);
     const rerun=(state.data.tasks||[]).some(task=>task.issueId===issue.id&&task.workflowId===workflowId);
-    const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
-      lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
+    const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.', 'Đã lưu yêu cầu. Xác nhận để bắt đầu lượt chạy mới từ bước đầu tiên.'):
+      lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.', 'Đã lưu yêu cầu. Xác nhận để bắt đầu lượt chạy.');
     if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
     if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
@@ -985,8 +985,8 @@ async function triggerIssue(issueId,workflowId){
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
-  const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
-    laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
+  const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.', 'LOOP này đang có tác vụ chạy. Xác nhận để khởi chạy thêm một lượt mới.'):
+    laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.', 'Bắt đầu lượt chạy mới từ đầu. Để tiếp tục từ bước lỗi, hãy dùng Thử lại.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;
   try{
     await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);
@@ -1000,12 +1000,12 @@ async function confirmIssueDispatch(issue,{workflowId,rerun=false,reopen=false,m
     return await afOpenDialog(modal=>{
       const workflow=(state.data?.workflows||[]).find(w=>w.id===workflowId);
       const start=$('#confirmOkBtn'),cancel=$('#confirmCancelBtn');
-      $('#confirmTitle').textContent=rerun?lfT('重新运行 LOOP','Run LOOP again'):lfT('启动 LOOP','Start LOOP');
+      $('#confirmTitle').textContent=rerun?lfT('重新运行 LOOP','Run LOOP again', 'Chạy lại LOOP'):lfT('启动 LOOP','Start LOOP');
       $('#confirmMessage').setAttribute('data-i18n-data','');
       $('#confirmMessage').textContent=[workflow?.name,message].filter(Boolean).join(' · ')||issue.title;
       setConfirmIcon('info','workflow');
       start.className='button primary';
-      start.textContent=lfT('确认启动','Start run');
+      start.textContent=lfT('确认启动','Start run', 'Xác nhận chạy');
       start.disabled=true;
       cancel.textContent=lfT('取消','Cancel');
       const host=document.createElement('section');
@@ -1087,8 +1087,8 @@ async function retriggerIssue(issueId,workflowId){
   const wf=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const ran=!!(state.data.tasks||[]).some(t=>t.issueId===issue.id&&t.workflowId===wf);
   const reopen=deliveryLocked(issue);
-  const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
-    lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
+  const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.', 'Sẽ mở lại yêu cầu và khởi chạy một lượt LOOP mới từ bước đầu tiên.'):
+    lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.', 'Các bước đã hoàn tất sẽ chạy lại; lịch sử lượt chạy cũ vẫn được giữ nguyên.');
   if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message}))return;
   try{
     let target=issue;

@@ -59,8 +59,8 @@ func TestSDLCRoleContractsResolveAfterImport(t *testing.T) {
 	capRoot := filepath.Join(root, "capability")
 	entries := map[string]string{"manifest.json": string(read(filepath.Join(capRoot, "manifest.json")))}
 	files, err := filepath.Glob(filepath.Join(capRoot, "skills", "*", "SKILL.md"))
-	if err != nil || len(files) != 18 {
-		t.Fatalf("expected 18 skill files, got %d: %v", len(files), err)
+	if err != nil || len(files) != 20 {
+		t.Fatalf("expected 20 skill files, got %d: %v", len(files), err)
 	}
 	for _, path := range files {
 		rel, err := filepath.Rel(capRoot, path)

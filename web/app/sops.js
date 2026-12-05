@@ -29,16 +29,16 @@ async function toggleShare(kind,id,targetShared){
   const list=kind==='workflow'?state.data.workflows:state.data.agents;
   const item=list.find(x=>x.id===id);
   if(!item||!catalogOwned(item.projectId))return toast('只能共享本项目的内容');
-  if(kind==='workflow'&&state.workflow?.id===id&&state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first'));
+  if(kind==='workflow'&&state.workflow?.id===id&&state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first', 'Hãy lưu hoặc hủy các thay đổi trên sơ đồ trước'));
   try{
     const full=await catalogItemFull(kind,id);
     if(!catalogOwned(full.projectId))return toast('只能共享本项目的内容');
     if(targetShared!==undefined&&targetShared===Boolean(full.shared))return;
     if(kind==='workflow'&&!(await afConfirm({
-      title:full.shared?lfT('撤回共享 LOOP','Unshare LOOP'):lfT('共享 LOOP','Share LOOP'),
+      title:full.shared?lfT('撤回共享 LOOP','Unshare LOOP', 'Ngừng chia sẻ LOOP'):lfT('共享 LOOP','Share LOOP', 'Chia sẻ LOOP'),
       message:full.shared
-        ?lfT('其他项目将不能再从团队共享里选择这条 LOOP。已经复制的版本由各自项目独立维护。','Other projects will lose access through Team shared. Existing copies remain independent.')
-        :lfT('平台内其他项目将能在「流程模板 → 团队共享」查看、运行和复制这条 LOOP。你可以从本项目撤回共享，已经复制的版本由各自项目独立维护。','Other projects on this platform can find, run, and copy this LOOP under LOOP templates → Team shared. You can unshare it from this project. Existing copies remain independent.'),
+        ?lfT('其他项目将不能再从团队共享里选择这条 LOOP。已经复制的版本由各自项目独立维护。','Other projects will lose access through Team shared. Existing copies remain independent.', 'Các dự án khác sẽ không thể chọn LOOP này từ mục Chia sẻ nhóm nữa. Các bản đã sao chép vẫn được từng dự án bảo trì độc lập.')
+        :lfT('平台内其他项目将能在「流程模板 → 团队共享」查看、运行和复制这条 LOOP。你可以从本项目撤回共享，已经复制的版本由各自项目独立维护。','Other projects on this platform can find, run, and copy this LOOP under LOOP templates → Team shared. You can unshare it from this project. Existing copies remain independent.', 'Các dự án khác trên nền tảng có thể xem, chạy và sao chép LOOP này tại Mẫu SOP → Chia sẻ nhóm. Bạn có thể ngừng chia sẻ từ dự án này; các bản đã sao chép vẫn độc lập.'),
       confirmText:full.shared?lfT('取消共享','Unshare'):lfT('共享','Share')
     })))return;
     if(kind==='agent'&&!full.shared&&(full.skills||[]).length)state.data.skills=await api('/api/skills',{silent:true});
@@ -49,9 +49,9 @@ async function toggleShare(kind,id,targetShared){
     if(kind==='workflow'&&saved.shared){const roleIDs=new Set((saved.nodes||[]).filter(n=>n.type==='agent'&&n.agentId).map(n=>n.agentId));(state.data.agents||[]).forEach(agent=>{if(!roleIDs.has(agent.id)||agent.projectId!==saved.projectId)return;agent.shared=true;(state.data.rules||[]).forEach(item=>{if((agent.rules||[]).includes(item.id)&&item.projectId===agent.projectId)item.shared=true});(state.data.skills||[]).forEach(item=>{if((agent.skills||[]).includes(item.id)&&item.projectId===agent.projectId)item.shared=true})})}
     kind==='workflow'?renderSOPCatalog():renderAgents();
     if(kind==='workflow'&&saved.shared){
-      toast(lfT(`「${saved.name}」已共享。其他项目可在「流程模板 → 团队共享」中找到。`,`“${saved.name}” is available to other projects under LOOP templates → Team shared.`),'ok',10000,{data:true,action:{label:lfT('撤回共享','Unshare'),run:()=>toggleShare('workflow',id,false)}});
+      toast(lfT(`「${saved.name}」已共享。其他项目可在「流程模板 → 团队共享」中找到。`,`“${saved.name}” is available to other projects under LOOP templates → Team shared.`, `Đã chia sẻ “${saved.name}”. Các dự án khác có thể tìm thấy tại Mẫu SOP → Chia sẻ nhóm.`),'ok',10000,{data:true,action:{label:lfT('撤回共享','Unshare', 'Ngừng chia sẻ'),run:()=>toggleShare('workflow',id,false)}});
     }else{
-      toast(saved.shared?'已共享，其他项目可在共享页看到':lfT('已撤回共享','Unshared'));
+      toast(saved.shared?'已共享，其他项目可在共享页看到':lfT('已撤回共享','Unshared', 'Đã ngừng chia sẻ'));
     }
   }catch(e){toast(e.message)}
 }
@@ -66,10 +66,10 @@ const GENERIC_REQUIREMENT_CHECKS={
 };
 function genericRequirementEffect(key){
   switch(key){
-    case 'gongfeng-git-token':return lfT('没有目标主机的访问凭证时，私有仓库检出和推送会受阻。','Checkout of private repositories and pushes require a credential for the target host.');
-    case 'gongfeng-mcp':return lfT('未安装时无法通过工蜂 MCP 创建 MR。复制后可安装并在交付角色中绑定。','The Gongfeng MCP cannot create an MR until it is installed. Bind it to the delivery role in your project copy.');
-    case 'tapd-mcp':return lfT('流程可继续运行。验收结论保留为产物，由人工回写 TAPD。','The run can continue with an acceptance artifact for manual write-back to TAPD.');
-    default:return lfT('请在试运行前核对依赖，具体影响由使用它的步骤决定。','Verify this dependency before starting. The effect depends on the step that uses it.');
+    case 'gongfeng-git-token':return lfT('没有目标主机的访问凭证时，私有仓库检出和推送会受阻。','Checkout of private repositories and pushes require a credential for the target host.', 'Thiếu thông tin xác thực cho máy chủ đích sẽ không thể checkout kho mã riêng tư hoặc push mã.');
+    case 'gongfeng-mcp':return lfT('未安装时无法通过工蜂 MCP 创建 MR。复制后可安装并在交付角色中绑定。','The Gongfeng MCP cannot create an MR until it is installed. Bind it to the delivery role in your project copy.', 'Khi chưa cài đặt, không thể tạo MR qua Gongfeng MCP. Sau khi sao chép, bạn có thể cài và gắn vào vai trò bàn giao.');
+    case 'tapd-mcp':return lfT('流程可继续运行。验收结论保留为产物，由人工回写 TAPD。','The run can continue with an acceptance artifact for manual write-back to TAPD.', 'Quy trình vẫn chạy tiếp. Kết luận nghiệm thu được lưu làm sản phẩm bàn giao để cập nhật thủ công lên TAPD.');
+    default:return lfT('请在试运行前核对依赖，具体影响由使用它的步骤决定。','Verify this dependency before starting. The effect depends on the step that uses it.', 'Hãy kiểm tra điều kiện phụ thuộc này trước khi chạy thử; mức ảnh hưởng tùy thuộc vào bước sử dụng nó.');
   }
 }
 function gongfengMarketItem(){
@@ -191,7 +191,8 @@ function sopBadge(label,tone,icon,title){
 function sopHealthBadge(health){
   const {tone,icon}=sopHealthTone(health);
   const english={'运行中':'Running','待确认':'Awaiting confirmation','已闭环':'Completed','有阻塞':'Blocked','未闭环':'Incomplete','从未运行':'Never run'};
-  return sopBadge(lfT(health.label,english[health.label]||health.label),tone,icon);
+  const vietnamese={'运行中':'Đang chạy','待确认':'Chờ xác nhận','已闭环':'Đã hoàn tất','有阻塞':'Bị chặn','未闭环':'Chưa khép kín','从未运行':'Chưa từng chạy'};
+  return sopBadge(lfT(health.label,english[health.label]||health.label,vietnamese[health.label]||english[health.label]||health.label),tone,icon);
 }
 function workflowVersionLabel(w){
   return w.publishedRevision||w.status==='published' ? `v${w.version||1}` : '';
@@ -248,7 +249,7 @@ function workflowStepGroups(w){
   return groups;
 }
 function workflowStepLabel(node,workflow){
-  const name=(typeof sopSeedNodeDisplayName==='function'?sopSeedNodeDisplayName(node,workflow):node.name)||node.id||lfT('未命名步骤','Unnamed step');
+  const name=(typeof sopSeedNodeDisplayName==='function'?sopSeedNodeDisplayName(node,workflow):node.name)||node.id||lfT('未命名步骤','Unnamed step', 'Bước chưa đặt tên');
   return node.type==='approval'?`${name} (${lfT('人工确认','human confirmation','xác nhận thủ công')})`:name;
 }
 function sopStepPreview(w){
@@ -260,19 +261,19 @@ function sopStepPreview(w){
 function workflowStepsHTML(workflow){
   const groups=workflowStepGroups(workflow);
   if(!groups.length)return `<p>${lfT('还没有步骤','No steps yet')}</p>`;
-  return `<ol class="sop-readiness-steps">${groups.map(group=>`<li data-i18n-skip>${escapeHTML(group.map(node=>workflowStepLabel(node,workflow)).join(lfT('、',', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage')}</small>`:''}</li>`).join('')}</ol>`;
+  return `<ol class="sop-readiness-steps">${groups.map(group=>`<li data-i18n-skip>${escapeHTML(group.map(node=>workflowStepLabel(node,workflow)).join(lfT('、',', ', ', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage', 'cùng giai đoạn')}</small>`:''}</li>`).join('')}</ol>`;
 }
 function workflowReadinessDetails(workflow,check){
-  const target={automatic:lfT('项目自动分配','Project automatic assignment'),runner:check.machine,cloud:lfT('平台端','Platform server'),cloud_pool:lfT('平台执行机器池','Platform execution machine pool')}[check.target];
+  const target={automatic:lfT('项目自动分配','Project automatic assignment', 'Tự phân bổ theo dự án'),runner:check.machine,cloud:lfT('平台端','Platform server', 'Máy chủ nền tảng'),cloud_pool:lfT('平台执行机器池','Platform execution machine pool', 'Nhóm máy thực thi nền tảng')}[check.target];
   const location=check.machine&&['automatic','cloud_pool'].includes(check.target)
-    ?lfT(`${target} · 本次核验 ${check.machine}`,`${target} · Checked on ${check.machine}`):target;
+    ?lfT(`${target} · 本次核验 ${check.machine}`,`${target} · Checked on ${check.machine}`, `${target} · Lần kiểm tra này: ${check.machine}`):target;
   const repositories=Array.isArray(check.repositories)
-    ?check.repositories.join(lfT('、',', '))||lfT('无绑定仓库，使用任务工作区','No repository bound. Uses the task workspace.')
+    ?check.repositories.join(lfT('、',', ', ', '))||lfT('无绑定仓库，使用任务工作区','No repository bound. Uses the task workspace.', 'Chưa gắn kho mã, dùng không gian làm việc của tác vụ.')
     :'';
-  const sandbox=check.autoSandbox?lfT(`运行时自动选择，当前可用沙箱为「${check.sandbox}」`,`The run selects a sandbox automatically. ${check.sandbox} is currently available.`):check.sandbox;
+  const sandbox=check.autoSandbox?lfT(`运行时自动选择，当前可用沙箱为「${check.sandbox}」`,`The run selects a sandbox automatically. ${check.sandbox} is currently available.`, `Tự động chọn khi chạy; sandbox khả dụng hiện tại là “${check.sandbox}”.`):check.sandbox;
   const rows=[
-    [lfT('凭据核验身份','Credentials checked for'),check.responsibleUser||lfT('身份待核验','Identity to verify')],
-    [lfT('执行位置','Execution location'),location],
+    [lfT('凭据核验身份','Credentials checked for', 'Danh tính kiểm tra thông tin xác thực'),check.responsibleUser||lfT('身份待核验','Identity to verify', 'Danh tính chờ xác minh')],
+    [lfT('执行位置','Execution location', 'Vị trí thực thi'),location],
     [lfT('运行沙箱','Run sandbox'),sandbox],
     [lfT('代码仓库','Repository'),repositories]
   ].filter(([,value])=>value);
@@ -280,16 +281,16 @@ function workflowReadinessDetails(workflow,check){
   const requirementKey=row=>`${row.key}:${row.nodeId||''}`;
   const statusByRequirement=new Map((check.requirementChecks||[]).map(row=>[requirementKey(row),row.status]));
   const requirements=genericRequirementRows(workflow).map(row=>({...row,status:statusByRequirement.get(requirementKey(row))||'pending'}));
-  const configuredText=lfT('已配置','Configured'),missingText=lfT('未配置','Missing'),pendingText=lfT('待核验','To verify');
+  const configuredText=lfT('已配置','Configured'),missingText=lfT('未配置','Missing'),pendingText=lfT('待核验','To verify', 'Chờ xác minh');
   const credentialLabel=ex=>({
     personal:lfT('个人凭据','Personal credentials'),
-    platform_shared:lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key'),
-    runner_login:lfT('Runner 本机登录','Runner account sign-in')
+    platform_shared:lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key', 'CodeBuddy Key dùng chung nền tảng'),
+    runner_login:lfT('Runner 本机登录','Runner account sign-in', 'Đăng nhập trên máy Runner')
   })[ex?.credentialSource]||'';
   const settingsButton=(key,label)=>`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(key)}">${escapeHTML(label)}</button>`;
   const executors=(check.executors||[]).map(ex=>{
-    const name=ex.name||ex.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
-    return `<li class="req-row"><div><b>${escapeHTML(lfT(`执行器 · ${name}`,`Executor · ${name}`))}</b>${credentialLabel(ex)?`<p>${credentialLabel(ex)}</p>`:''}</div><span>${ex.configured?configuredText:missingText}</span> ${ex.configured?'':settingsButton('run-executor',lfT('配置执行器','Configure executor'))}</li>`;
+    const name=ex.name||ex.kind||lfT('责任人的默认执行器','Responsible user’s default executor', 'Bộ thực thi mặc định của người phụ trách');
+    return `<li class="req-row"><div><b>${escapeHTML(lfT(`执行器 · ${name}`,`Executor · ${name}`, `Bộ thực thi · ${name}`))}</b>${credentialLabel(ex)?`<p>${credentialLabel(ex)}</p>`:''}</div><span>${ex.configured?configuredText:missingText}</span> ${ex.configured?'':settingsButton('run-executor',lfT('配置执行器','Configure executor'))}</li>`;
   });
   const declared=requirements.map(row=>{
     const step=row.nodeId&&workflowNodeName(workflow,row.nodeId);
@@ -298,16 +299,16 @@ function workflowReadinessDetails(workflow,check){
     return `<li class="req-row"><div><b>${escapeHTML(row.label)}${step?` · ${escapeHTML(step)}`:''}</b>${row.hint?`<p>${escapeHTML(row.hint)}</p>`:''}${effect?`<p>${escapeHTML(effect)}</p>`:''}</div><span>${status}</span>${row.status!=='configured'&&row.fix?settingsButton(row.key,row.fixLabel):''}</li>`;
   });
   const stepDetails=(check.steps||[]).filter(step=>step.type==='agent').map(step=>{
-    const executor=step.executor?.name||step.executor?.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
+    const executor=step.executor?.name||step.executor?.kind||lfT('责任人的默认执行器','Responsible user’s default executor', 'Bộ thực thi mặc định của người phụ trách');
     const status=step.executor?(step.executor.configured?configuredText:missingText):pendingText;
     return `<li data-i18n-skip>${escapeHTML([workflowStepLabel(step,workflow),step.role,executor,status,credentialLabel(step.executor)].filter(Boolean).join(' · '))}</li>`;
   });
   const pending=warnings.length||requirements.some(row=>row.status!=='configured')||!check.responsibleUser;
-  return `${check.blocker?`<p class="sop-readiness-blocker"><b>${lfT('无法启动','Cannot start')}</b> ${escapeHTML(check.blocker)}</p>`:`<p><b>${pending?lfT('可以发起，仍有条件待核对','Can start with conditions to verify'):lfT('已通过运行前配置检查','Pre-run configuration check passed')}</b></p>`}
+  return `${check.blocker?`<p class="sop-readiness-blocker"><b>${lfT('无法启动','Cannot start', 'Không thể khởi chạy')}</b> ${escapeHTML(check.blocker)}</p>`:`<p><b>${pending?lfT('可以发起，仍有条件待核对','Can start with conditions to verify', 'Có thể khởi chạy, nhưng còn điều kiện cần xác minh'):lfT('已通过运行前配置检查','Pre-run configuration check passed', 'Đã vượt qua kiểm tra cấu hình trước khi chạy')}</b></p>`}
     <dl>${rows.map(([label,value])=>`<div><dt>${escapeHTML(label)}</dt><dd data-i18n-skip>${escapeHTML(value)}</dd></div>`).join('')}</dl>
     ${[...executors,...declared].length?`<ul class="sop-readiness-dependencies">${[...executors,...declared].join('')}</ul>`:''}
     ${warnings.length?`<ul>${warnings.map(warning=>`<li>${escapeHTML(warning)}</li>`).join('')}</ul>`:''}
-    ${stepDetails.length?`<details class="sop-readiness-roles"><summary>${lfT('各步骤的角色与执行器','Roles and executors by step')}</summary><ul>${stepDetails.join('')}</ul></details>`:''}`;
+    ${stepDetails.length?`<details class="sop-readiness-roles"><summary>${lfT('各步骤的角色与执行器','Roles and executors by step', 'Vai trò và bộ thực thi theo từng bước')}</summary><ul>${stepDetails.join('')}</ul></details>`:''}`;
 }
 async function renderWorkflowStartPreflight(host,workflow,options={}){
   if(!host)return;
@@ -317,7 +318,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
   const project=(state.data?.projects||[]).find(p=>p.id===projectId);
   const repositoryId=options.repositoryId??project?.defaultRepositoryId??'';
   const steps=options.hideSteps?'':`<details class="sop-readiness-graph" ${options.showSteps?'open':''}><summary>${lfT('流程步骤','Workflow steps')}</summary><div data-preflight-steps>${workflowStepsHTML(workflow)}</div></details>`;
-  host.innerHTML=`<h2>${escapeHTML(options.heading||lfT('本次运行条件','Run requirements'))}</h2><div data-preflight-result></div>${steps}`;
+  host.innerHTML=`<h2>${escapeHTML(options.heading||lfT('本次运行条件','Run requirements', 'Điều kiện chạy lần này'))}</h2><div data-preflight-result></div>${steps}`;
   const result=host.querySelector('[data-preflight-result]');
   const current=()=>host.isConnected&&host.workflowPreflightRequest===request;
   options.onResult?.(false);
@@ -325,7 +326,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
   status.className='sop-readiness-status';
   result.append(status);
   if(options.draft){
-    result.insertAdjacentHTML('afterbegin',`<p>${lfT('正在核对未保存的画布，检查不会保存草稿。','This check uses the unsaved canvas without saving it.')}</p>${options.onSaved?`<button type="button" class="button ghost small" data-check-save>${lfT('保存草稿后准备运行','Save draft to prepare a run')}</button>`:''}`);
+    result.insertAdjacentHTML('afterbegin',`<p>${lfT('正在核对未保存的画布，检查不会保存草稿。','This check uses the unsaved canvas without saving it.', 'Đang kiểm tra trên sơ đồ chưa lưu; bước này không lưu bản nháp.')}</p>${options.onSaved?`<button type="button" class="button ghost small" data-check-save>${lfT('保存草稿后准备运行','Save draft to prepare a run', 'Lưu bản nháp để sẵn sàng chạy')}</button>`:''}`);
     const save=result.querySelector('[data-check-save]');
     if(save)save.onclick=async()=>{
       save.disabled=true;
@@ -337,7 +338,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
       }
     };
   }
-  status.textContent=lfT('正在检查当前配置…','Checking current configuration…');
+  status.textContent=lfT('正在检查当前配置…','Checking current configuration…', 'Đang kiểm tra cấu hình hiện tại…');
   try{
     let check;
     if(options.loadCheck){
@@ -369,7 +370,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
 }
 function sopRunCardBody(w,m,counts){
   const health=metricHealth(m,counts.active,counts.waiting);
-  const hint=m.totalRuns&&!['active','waiting'].includes(health.key)?lfT(`${percent(m.successRate)} 成功率`,`${percent(m.successRate)} success rate`):health.hint;
+  const hint=m.totalRuns&&!['active','waiting'].includes(health.key)?lfT(`${percent(m.successRate)} 成功率`,`${percent(m.successRate)} success rate`, `Tỷ lệ thành công ${percent(m.successRate)}`):health.hint;
   const description=w.description?sopCatalogDescription(w):lfT('暂无流程说明','No workflow description');
   return `${sopCardHead(sopHealthBadge(health),hint,sopStatusBadge(w))}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(description)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${sopRunKpis(w,m,counts)}`;
 }
@@ -422,7 +423,7 @@ function projectSOPCard(w,m={},counts={active:0,waiting:0}){
   const recent=formatTimestamp(m.lastRunAt);
   const meta=[w.owner||'未分配负责人',workflowVersionLabel(w),recent?`最近 ${recent}`:'尚未运行'].filter(Boolean).join(' · ');
   const copied=(w.tags||[]).some(tag=>tag.startsWith('generic-source:'));
-  const recovery=copied?`<button type="button" class="sop-status-link sop-dependency-link" data-workflow-dependencies="${escapeHTML(w.id)}">${lfT('查看运行依赖','View run dependencies')}</button>`:'';
+  const recovery=copied?`<button type="button" class="sop-status-link sop-dependency-link" data-workflow-dependencies="${escapeHTML(w.id)}">${lfT('查看运行依赖','View run dependencies', 'Xem phụ thuộc khi chạy')}</button>`:'';
   const shared=w.shared&&issueProjectWritable(w.projectId)?`<button type="button" class="sop-status-link sop-dependency-link" data-revoke-sop-share="${escapeHTML(w.id)}" data-i18n-data>${lfT('已共享 · 撤回','Shared · Unshare','Đã chia sẻ · Thu hồi')}</button>`:'';
   return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${sopCardAriaLabel(w)}">${sopRunCardBody(w,m,counts)}${recovery}${shared}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${sopCardPrimary('data-open-sop',w.id,'打开')}${sopCardMoreButton(w)}</div></article>`;
 }
@@ -440,12 +441,12 @@ function sharedSOPCard(w,m={},counts={active:0,waiting:0}){
 function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
 function genericVersionComparison(w,copy=genericProjectCopy(w)){
   const platform=`v${w.version||1}`;
-  const labels=[lfT(`平台版 ${platform}`,`Platform ${platform}`)];
+  const labels=[lfT(`平台版 ${platform}`,`Platform ${platform}`, `Bản nền tảng ${platform}`)];
   if(copy){
     const version=workflowVersionLabel(copy);
-    labels.push(version?lfT(`项目副本 ${version}`,`Project copy ${version}`):lfT('项目副本草稿','Project copy draft'));
-    if(copy.sourceTemplateVersion>0)labels.push(lfT(`复制自平台 v${copy.sourceTemplateVersion}`,`Copied from platform v${copy.sourceTemplateVersion}`));
-  }else labels.push(lfT('尚无项目副本','No project copy'));
+    labels.push(version?lfT(`项目副本 ${version}`,`Project copy ${version}`, `Bản sao dự án ${version}`):lfT('项目副本草稿','Project copy draft', 'Bản nháp bản sao dự án'));
+    if(copy.sourceTemplateVersion>0)labels.push(lfT(`复制自平台 v${copy.sourceTemplateVersion}`,`Copied from platform v${copy.sourceTemplateVersion}`, `Sao chép từ bản nền tảng v${copy.sourceTemplateVersion}`));
+  }else labels.push(lfT('尚无项目副本','No project copy', 'Chưa có bản sao dự án'));
   return labels.join(' · ');
 }
 function genericSOPCard(w,m={},counts={active:0,waiting:0}){
@@ -488,31 +489,31 @@ function sopCardMenuItems(w){
     return [{action:'run',label:'直接运行',icon:'play'},...(isPlatformAdmin()?[{action:'edit',label:'编辑模板',icon:'edit'}]:[])];
   }
   if(!catalogOwned(w.projectId))return [];
-  const actions=[{action:'dependencies',label:lfT('查看运行依赖','View run dependencies'),icon:'check'}];
+  const actions=[{action:'dependencies',label:lfT('查看运行依赖','View run dependencies', 'Xem phụ thuộc khi chạy'),icon:'check'}];
   if(!issueProjectWritable(w.projectId))return actions;
-  if(w.status==='archived')actions.push({action:'restore',label:lfT('恢复为草稿','Restore as draft'),icon:'refresh'});
+  if(w.status==='archived')actions.push({action:'restore',label:lfT('恢复为草稿','Restore as draft', 'Khôi phục thành bản nháp'),icon:'refresh'});
   else actions.push(
     {action:'share',label:w.shared?'取消共享':'共享给其他项目',icon:w.shared?'close':'arrow-up'},
     {action:'archive',label:lfT('归档','Archive'),icon:'layers'});
   return [...actions,'-',{action:'delete',label:'删除',icon:'trash',danger:true}];
 }
 async function changeWorkflowArchive(id,archive){
-  if(state.workflow?.id===id&&state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first'));
+  if(state.workflow?.id===id&&state.workflowDirty)return toast(lfT('请先保存或放弃画布修改','Save or discard your canvas changes first', 'Hãy lưu hoặc hủy các thay đổi trên sơ đồ trước'));
   try{
     const workflow=await catalogItemFull('workflow',id);
     if(!catalogOwned(workflow.projectId)||(workflow.status==='archived')===archive)return;
     if(!(await afConfirm({
-      title:archive?lfT('归档 LOOP','Archive LOOP'):lfT('恢复 LOOP','Restore LOOP'),
+      title:archive?lfT('归档 LOOP','Archive LOOP', 'Lưu trữ LOOP'):lfT('恢复 LOOP','Restore LOOP', 'Khôi phục LOOP'),
       message:archive
-        ?lfT('归档后将停止接受新运行，历史运行会保留。可以在「已归档」中恢复。','Archiving prevents new runs and keeps run history. You can restore this LOOP from Archived.')
-        :lfT('恢复为草稿后可以继续编辑和运行。','Restore this LOOP as a draft to edit or run it again.'),
-      confirmText:archive?lfT('归档','Archive'):lfT('恢复','Restore')
+        ?lfT('归档后将停止接受新运行，历史运行会保留。可以在「已归档」中恢复。','Archiving prevents new runs and keeps run history. You can restore this LOOP from Archived.', 'Sau khi lưu trữ, LOOP sẽ ngừng nhận lượt chạy mới và vẫn giữ lịch sử chạy. Có thể khôi phục tại mục Đã lưu trữ.')
+        :lfT('恢复为草稿后可以继续编辑和运行。','Restore this LOOP as a draft to edit or run it again.', 'Sau khi khôi phục thành bản nháp, bạn có thể tiếp tục chỉnh sửa và chạy.'),
+      confirmText:archive?lfT('归档','Archive'):lfT('恢复','Restore', 'Khôi phục')
     })))return;
     const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify({...workflow,status:archive?'archived':'draft'})});
     replaceCatalogItem('workflow',saved);
     if(state.workflow?.id===id){markWorkflowClean();renderWorkflowMeta();renderCanvas();renderProperties()}
     renderSOPCatalog();
-    toast(archive?lfT('LOOP 已归档','LOOP archived'):lfT('LOOP 已恢复为草稿','LOOP restored as a draft'));
+    toast(archive?lfT('LOOP 已归档','LOOP archived', 'Đã lưu trữ LOOP'):lfT('LOOP 已恢复为草稿','LOOP restored as a draft', 'Đã khôi phục LOOP thành bản nháp'));
   }catch(error){toast(error.message)}
 }
 function sopCardMenuHTML(w){
@@ -769,7 +770,7 @@ async function openGenericTemplateModal(id){
   const nodes=w.nodes||[],agentCount=nodes.filter(n=>n.type==='agent').length,gates=nodes.filter(n=>n.type==='approval').length;
   $('#genericTemplateStructure').innerHTML=`<span>${escapeHTML(genericVersionComparison(w))}</span><span>${nodes.length} ${lfT('个节点','steps','bước')}</span><span>${agentCount} ${lfT('个角色节点','role nodes','bước vai trò')}</span><span>${gates} ${lfT('个人工门禁','approval gates','cổng phê duyệt')}</span>${nodes.some(n=>n.id==='mr')?`<span class="highlight">${lfT('含「发起 MR」节点','Includes a “Create Merge Request” step','Có bước “Tạo Merge Request”')}</span>`:''}`;
   $('#genericTemplateModal').classList.add('open');
-  await renderWorkflowStartPreflight($('#genericTemplateRequirements'),w,{heading:lfT('直接运行的条件','Requirements for running the template')});
+  await renderWorkflowStartPreflight($('#genericTemplateRequirements'),w,{heading:lfT('直接运行的条件','Requirements for running the template', 'Điều kiện để chạy trực tiếp mẫu này')});
 }
 function openGenericRequirementTarget(key){
   if(key==='run-executor'){
@@ -832,9 +833,10 @@ function renderSOPCatalog(){
   const [scopeZh,scopeEn,scopeVi]=scopeLabels[state.sopScope]||scopeLabels.project;
   const scopeCount=workflows.length;
   const scopeSummary=lfT(`${scopeCount} 条${scopeZh} LOOP`,`${scopeCount} ${scopeEn} ${scopeCount===1?'LOOP':'LOOPs'}`,`${scopeCount} LOOP ${scopeVi}`);
-  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>${lfT('本项目运行','Project runs','Lượt thực thi dự án')}</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>${lfT('已闭环','Completed','Đã hoàn tất')}</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):lfT('暂无运行','No runs','Chưa có lượt thực thi')}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0?' is-bad':''}"><span>${lfT('失败运行','Failed runs','Lượt thực thi thất bại')}</span><b>${failed}</b><small>${totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>${lfT('Token 消耗','Token usage','Token đã dùng')}</span><b>${formatTokens(tokens)}</b><small>${lfT('当前项目累计','Current project total','Tổng của dự án hiện tại')}</small></div>`;
+  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>${lfT('本项目运行','Project runs','Lượt thực thi dự án')}</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>${lfT('已闭环','Completed','Đã hoàn tất')}</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):lfT('暂无运行','No runs','Chưa có lượt thực thi')}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation', 'Xem các lượt chạy chờ xác nhận')}</button>`:''}</div><div class="overview-metric danger${failed>0?' is-bad':''}"><span>${lfT('失败运行','Failed runs','Lượt thực thi thất bại')}</span><b>${failed}</b><small>${totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>${lfT('Token 消耗','Token usage','Token đã dùng')}</span><b>${formatTokens(tokens)}</b><small>${lfT('当前项目累计','Current project total','Tổng của dự án hiện tại')}</small></div>`;
   const waitingLink=$('#sopOverview [data-project-waiting]');
   if(waitingLink)waitingLink.onclick=()=>openScopedRunList('waiting');
+  ['#sopHealthFilter','#sopSort'].forEach(sel=>window.enhanceSelect?.($(sel))?.refresh?.());
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
   if(filter!=='all')workflows=workflows.filter(w=>{
     const counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
@@ -842,13 +844,13 @@ function renderSOPCatalog(){
     return metricHealth(metrics.get(w.id),counts.active,counts.waiting).key===filter;
   });
   workflows.sort((a,b)=>{const x=metrics.get(a.id)||{},y=metrics.get(b.id)||{};if(sort==='runs')return (y.totalRuns||0)-(x.totalRuns||0);if(sort==='closure')return (y.closureRate||0)-(x.closureRate||0);if(sort==='failures')return (y.failedRuns||0)-(x.failedRuns||0);return new Date(y.lastRunAt||0)-new Date(x.lastRunAt||0)});
-  $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} LOOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} ${lfT('已发布','published','đã phát hành')}</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} ${lfT('负责人','owners','người phụ trách')}</span>`;
+  $('#sopStats').innerHTML=`<span class="issue-stat">${lfT(`${workflows.length} 条 LOOP`,`${workflows.length} ${workflows.length===1?'LOOP':'LOOPs'}`,`${workflows.length} LOOP`)}</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} ${lfT('已发布','published','đã phát hành')}</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} ${lfT('负责人','owners','người phụ trách')}</span>`;
   const defaultHost=$('#sopProjectDefault');
   const project=(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
   const projectDefault=(state.data?.workflows||[]).find(w=>w.id===project?.workflowId);
   if(defaultHost){
     defaultHost.hidden=!projectDefault;
-    defaultHost.textContent=projectDefault?lfT(`项目默认 LOOP · ${projectDefault.name}`,`Project default LOOP · ${projectDefault.name}`):'';
+    defaultHost.textContent=projectDefault?lfT(`项目默认 LOOP · ${projectDefault.name}`,`Project default LOOP · ${projectDefault.name}`, `LOOP mặc định dự án · ${projectDefault.name}`):'';
     defaultHost.onclick=()=>catalogGeneric(projectDefault)?openGenericTemplateModal(projectDefault.id):openSOPDesigner(projectDefault.id);
   }
   const empty=sopCatalogEmptyMessage(state.sopScope, writable, !!projectDefault);

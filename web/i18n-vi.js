@@ -8842,6 +8842,15 @@ Object.assign(window.LF_I18N_VI, {
   "技能分类": "Danh mục kỹ năng",
   "技能排序": "Sắp xếp kỹ năng",
 });
+Object.assign(window.LF_I18N_VI, {
+  "请先登录后测试执行机器": "Vui lòng đăng nhập trước khi kiểm thử máy thực thi.",
+  "不支持的 CLI": "CLI không được hỗ trợ.",
+  "只能测试自己绑定的执行机器": "Bạn chỉ có thể kiểm thử máy thực thi do chính mình liên kết.",
+  "该 CLI 未安装或已停用": "CLI này chưa được cài đặt hoặc đã bị tắt.",
+  "CLI 测试超时，请检查执行机器和模型服务的连接": "Kiểm thử CLI quá thời gian. Hãy kiểm tra máy thực thi và kết nối tới dịch vụ mô hình.",
+  "执行机器未安装该 CLI": "Máy thực thi chưa cài đặt CLI này.",
+  "CLI 测试失败，请检查执行机器上的 CLI、认证和模型服务配置": "Kiểm thử CLI thất bại. Hãy kiểm tra CLI, trạng thái đăng nhập/xác thực và cấu hình mô hình trên máy thực thi."
+});
 // Exact Tencent wave4 platform copy. Keep this separate from fragment-based UI
 // translations so dynamic user/provider data can remain opaque at render boundaries.
 window.LF_I18N_EXACT_VI = {

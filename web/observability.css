@@ -122,8 +122,9 @@
 .graph-node div{min-width:0}
 .graph-node b,.graph-node small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .graph-node b{font-size:11px}
+.graph-node:has(em) b{padding-right:48px}
 .graph-node small{margin-top:3px;color:var(--muted-2);font-size:9px}
-.graph-node em{position:absolute;right:7px;top:5px;padding:1px 5px;border-radius:5px;background:var(--panel-2);color:var(--muted-2);font-size:8px;font-style:normal}
+.graph-node em{position:absolute;right:7px;top:5px;padding:1px 5px;border-radius:5px;background:var(--panel-2);color:var(--muted-2);font-size:8px;font-style:normal;line-height:1.25;pointer-events:none}
 .graph-node>.run-step-done{position:absolute;right:7px;bottom:5px}
 
 .node-workspace,.node-drilldown{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(260px,.75fr);gap:16px;border-bottom:1px solid var(--line)}

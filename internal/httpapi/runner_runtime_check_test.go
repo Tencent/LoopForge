@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,71 @@ func TestRunnerCLITestUsesOwnerLoginAndCleansUp(t *testing.T) {
 	<-done
 	if !started || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
 		t.Fatalf("probe failed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRunnerCLITestAntigravityOmitsDefaultModel(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	runner := domain.Runner{ID: "agy-laptop", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline,
+		RunnerVersion: domain.RunnerVersionCLISettings, Runtimes: []domain.RunnerRuntime{{Provider: "agy", AuthMode: domain.RuntimeAuthLocal}}}
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	h.runnerControls = quietRunnerHub()
+	conn := testRunnerConn(runner.ID)
+	registerTestConn(h.runnerControls, conn)
+	t.Cleanup(conn.close)
+	runners := &runnersHandlers{deps: h.deps, assistant: h}
+	body := `{"runnerId":"agy-laptop","provider":"agy"}`
+
+	c, rec := workbenchContext(owner, http.MethodPost, "/api/runners/runtimes/test", bytes.NewBufferString(body))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runners.runnerRuntimeTest(c)
+	}()
+	var started bool
+	var discarded bool
+	for !discarded {
+		select {
+		case msg := <-conn.send:
+			var req runtime.ConversationProcessRequest
+			if msg.WorkspaceRequest == nil || json.Unmarshal(msg.WorkspaceRequest.Conversation, &req) != nil ||
+				!req.Transient || msg.WorkspaceRequest.RunID != "" {
+				t.Fatalf("probe requested an ordinary workspace: %+v", msg)
+			}
+			result := runtime.ConversationProcessResult{ID: req.ID}
+			switch req.Operation {
+			case "start":
+				if req.Command == nil || !req.Command.RunnerLogin {
+					t.Fatal("probe failed to select runner login")
+				}
+				if slices.Contains(req.Command.Argv, "--model") || slices.Contains(req.Command.Argv, "default") {
+					t.Fatalf("agy probe must omit --model default: %v", req.Command.Argv)
+				}
+				started = true
+			case "poll":
+				result.Events = []domain.TelemetryEvent{{Name: "process.stdout", Message: `{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"OK"}}`}}
+				result.Sequence, result.Done = 1, true
+			case "stop":
+				result.Done = true
+			case "discard":
+				discarded = true
+			case "prepare", "resetAssets", "sync":
+			default:
+				t.Fatalf("unexpected runner operation %q", req.Operation)
+			}
+			raw, _ := json.Marshal(result)
+			h.runnerControls.resolveWorkspace(conn, msg.RequestID, domain.RunnerWorkspaceResponse{Status: 200, Payload: raw})
+		case <-done:
+			t.Fatalf("test ended before runner cleanup: %d %s", rec.Code, rec.Body)
+		case <-time.After(5 * time.Second):
+			t.Fatal("probe stopped making progress")
+		}
+	}
+	<-done
+	if !started || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("agy probe failed: %d %s", rec.Code, rec.Body)
 	}
 }
 

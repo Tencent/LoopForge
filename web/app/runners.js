@@ -514,8 +514,8 @@ function renderRunnersView(){
       runnerPrivilegedSandboxHTML(r,!shared)
     ].filter(Boolean).join('');
     const toolButtons=[
-      shared?'':`<button class="button ghost small" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${huiIcon('folder')}<span>${lfT('工作区目录','Workspace root')}</span></button>`,
-      shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</span></button>`,
+      shared?'':`<button class="button ghost small" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${huiIcon('folder')}<span>${lfT('工作区目录','Workspace root','Thư mục workspace')}</span></button>`,
+      shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects','Dự án dùng chung')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`,` (${r.sharedProjectIds.length})`):''}</span></button>`,
       shared||r.status==='online'?'':`<button class="button danger-outline small" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">${huiIcon('trash')}<span>移除</span></button>`
     ].filter(Boolean).join('');
     const defaultButtons=[
@@ -585,9 +585,12 @@ function renderRunnersView(){
       if(input.dataset.runnerPrivilegedSandbox===focusedPrivilege&&!input.disabled)input.focus({preventScroll:true});
     });
   }
-  list.querySelectorAll('[data-runner-auth]').forEach(select=>select.onchange=()=>{
-    const [runnerId,provider]=select.dataset.runnerAuth.split('|');
-    setRunnerRuntimeAuth(runnerId,provider,select.value);
+  list.querySelectorAll('[data-runner-auth]').forEach(select=>{
+    select.onchange=()=>{
+      const [runnerId,provider]=select.dataset.runnerAuth.split('|');
+      setRunnerRuntimeAuth(runnerId,provider,select.value);
+    };
+    window.enhanceSelect?.(select)?.refresh?.();
   });
   list.querySelectorAll('[data-runner-auth-help]').forEach(btn=>btn.onclick=()=>afAlert({
     title:lfT('模型认证方式','Model authentication'),
@@ -611,7 +614,7 @@ function renderRunnersView(){
   });
   [platformHost,list].forEach(el=>el&&window.AgentFlowHarnessIcons?.hydrate?.(el));
   if(!runnerRefreshTimer)runnerRefreshTimer=setInterval(()=>{
-    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!$('#runnerCliLoginModal.open')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
+    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!$('#runnerCliLoginModal.open')&&!$('.hui-select-trigger[aria-expanded="true"]')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help],#runnersView .hui-select-trigger'))refreshRunners(true);
   },15000);
 }
 async function editRunnerName(runner){
@@ -645,11 +648,11 @@ async function editRunnerWorkspaceRoot(runnerId){
   try{
     const {path:current}=await api(endpoint,{silent:true});
     let value=current;
-    let message=lfT('保存后，新建工作区使用此目录。已有工作区沿用各自的路径。','New workspaces use this folder after saving. Existing workspaces keep their paths.');
+    let message=lfT('保存后，新建工作区使用此目录。已有工作区沿用各自的路径。','New workspaces use this folder after saving. Existing workspaces keep their paths.','Sau khi lưu, workspace mới sẽ dùng thư mục này. Các workspace hiện có vẫn giữ đường dẫn cũ.');
     for(;;){
       value=await afPrompt({
-        title:lfT('更改工作区根目录','Change workspace root'),
-        label:lfT('执行机器上的绝对路径','Absolute path on the execution machine'),
+        title:lfT('更改工作区根目录','Change workspace root','Đổi thư mục gốc workspace'),
+        label:lfT('执行机器上的绝对路径','Absolute path on the execution machine','Đường dẫn tuyệt đối trên máy thực thi'),
         message,defaultValue:value,confirmText:lfT('保存','Save')
       });
       if(value===null||value===current)return;
@@ -659,13 +662,13 @@ async function editRunnerWorkspaceRoot(runnerId){
       }
       try{
         await api(endpoint,{method:'PUT',body:JSON.stringify({path:value}),silent:true});
-        toast(lfT('工作区根目录已更新','Workspace root updated'),'ok');
+        toast(lfT('工作区根目录已更新','Workspace root updated','Đã cập nhật thư mục gốc workspace'),'ok');
         return;
       }catch(err){message=err.message}
     }
   }catch(err){
     toast(err.code==='runner_workspace_root_upgrade_required'
-      ?lfT('请先更新 Runner，再在线修改工作区根目录','Update the Runner to change its workspace root online')
+      ?lfT('请先更新 Runner，再在线修改工作区根目录','Update the Runner to change its workspace root online','Hãy cập nhật Runner trước khi đổi thư mục gốc workspace trực tuyến')
       :err.message,'err');
   }finally{
     runnerWorkspaceRootPending.delete(runnerId);
@@ -818,7 +821,7 @@ async function testRunnerRuntime(runnerId,provider){
   try{
     await api('/api/runners/runtimes/test',{method:'POST',silent:true,body:JSON.stringify({runnerId,provider})});
     toast(lfT(`${runnerCLILabels[provider]} 测试通过`,`${runnerCLILabels[provider]} test passed`, `${runnerCLILabels[provider]} kiểm thử thành công`),'ok');
-  }catch(err){toast(`${runnerCLILabels[provider]}：${err.message}`,'err',5000)}
+  }catch(err){toast(`${runnerCLILabels[provider]}${lfT('：',': ',': ')}${lfServerErrorText(err.message)}`,'err',5000)}
   finally{
     runnerRuntimeTests.delete(key);
     renderRunnersView();
@@ -886,7 +889,7 @@ function showRunnerRuntimeMenu(trigger,last=false){
     }
   };
   window.HuiPopover?.claim(closeRunnerRuntimeMenu,target=>menu.contains(target)||trigger.contains(target));
-  window.HuiPopover?.place(trigger,menu,{width:grok?210:166,align:'end'});
+  window.HuiPopover?.place(trigger,menu,{width:grok?228:220,align:'end'});
   window.AgentFlowHarnessIcons?.hydrate?.(menu);
   (last?enabled.at(-1):enabled[0])?.focus({preventScroll:true});
 }
@@ -1278,14 +1281,30 @@ async function openRunnerCLILogin(runner,runtime){
       method:'POST',silent:true,
       body:JSON.stringify({provider:session.provider,operation:'open',cols:100,rows:30})
     });
-    if(session.closed||activeRunnerCliLogin!==session)return;
+    if(session.closed||activeRunnerCliLogin!==session){
+      if(opened?.id){
+        api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
+          method:'POST',silent:true,
+          body:JSON.stringify({provider:session.provider,operation:'close',id:opened.id})
+        }).catch(()=>{});
+      }
+      return;
+    }
     session.id=opened.id;
     session.buffer='';
     outputEl.textContent='';
     setStatus('running',lfT('会话运行中','Session active','Phiên đang chạy'));
     session.timer=setTimeout(poll,150);
   }catch(err){
-    if(session.closed||activeRunnerCliLogin!==session)return;
+    if(session.closed||activeRunnerCliLogin!==session){
+      if(opened?.id){
+        api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
+          method:'POST',silent:true,
+          body:JSON.stringify({provider:session.provider,operation:'close',id:opened.id})
+        }).catch(()=>{});
+      }
+      return;
+    }
     setStatus('error',lfT('启动失败','Failed to start','Khởi động thất bại'));
     outputEl.textContent=`[Error: ${err.message}]`;
     toast(err.message,'err',5000);

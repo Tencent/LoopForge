@@ -1756,7 +1756,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			req.RunnerLogin = runnerLogin
 		}
 	}
-	if engineModel == "default" && (engine == assistantEngineCodex || engine == assistantEngineClaude) {
+	if engineModel == "default" && (engine == assistantEngineCodex || engine == assistantEngineClaude || engine == runtime.AgentCLIAntigravity) {
 		engineModel = ""
 	}
 	attempt := assistantDiagnosticsFrom(ctx).begin(engine, engineModel, req.Resume, user)

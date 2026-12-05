@@ -4986,6 +4986,16 @@ Object.assign(window.LF_I18N_EN, {
   "技能分类": "Skill categories",
   "技能排序": "Sort Skills",
 });
+// Runner runtime check server errors.
+Object.assign(window.LF_I18N_EN, {
+  "请先登录后测试执行机器": "Sign in before testing an execution machine.",
+  "不支持的 CLI": "Unsupported CLI.",
+  "只能测试自己绑定的执行机器": "You can only test execution machines bound to your account.",
+  "该 CLI 未安装或已停用": "This CLI is not installed or has been disabled.",
+  "CLI 测试超时，请检查执行机器和模型服务的连接": "CLI test timed out. Check the execution machine and model service connection.",
+  "执行机器未安装该 CLI": "This CLI is not installed on the execution machine.",
+  "CLI 测试失败，请检查执行机器上的 CLI、认证和模型服务配置": "CLI test failed. Check the CLI installation, authentication, and model configuration on the execution machine."
+});
 window.LF_I18N_EXACT_EN = {
   "重新校验": "Verify again",
   "选择我的 GitHub 仓库": "Choose one of my GitHub repositories",

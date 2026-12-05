@@ -36,7 +36,9 @@
     setTimeout(finish, 560);
   };
   // Runtime values may supply Vietnamese explicitly rather than falling back to English.
-  window.lfT = (zh, en, vi) => lang === 'vi' ? (vi ?? window.LF_I18N_VI?.[zh] ?? en ?? zh) : (lang === 'en' ? en : zh);
+  window.lfT = (zh, en, vi) => lang === 'vi'
+    ? (vi ?? (Object.hasOwn(window.LF_I18N_VI || {}, zh) ? window.LF_I18N_VI[zh] : undefined) ?? (Object.hasOwn(window.LF_I18N_EXACT_VI || {}, zh) ? window.LF_I18N_EXACT_VI[zh] : undefined) ?? en ?? zh)
+    : (lang === 'en' ? en : zh);
 
   function bindLangSwitch() {
     const current = ['zh', 'en', 'vi'].includes(root.dataset.lang) ? root.dataset.lang : 'vi';

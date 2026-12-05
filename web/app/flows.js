@@ -181,7 +181,7 @@ async function reloadCopiedWorkflowRoles(workflow){
 function notifyWorkflowCopy(loaded,workflow){
   const project=workflow&&(state.data.projects||[]).find(item=>item.id===workflow.projectId);
   const destination=project&&(project.name||project.id);
-  const saved=destination?lfT(`副本已保存到「${destination}」。`,`Copy saved to “${destination}”.`)
+  const saved=destination?lfT(`副本已保存到「${destination}」。`,`Copy saved to “${destination}”.`, `Đã lưu bản sao vào “${destination}”.`)
     :loaded?lfT('副本已创建。','Copy created.'):lfT('副本已保留。','The copy is saved.');
   const next=loaded?lfT('可在配置检查中查看运行依赖。','Check run requirements in Configuration check.')
     :lfT('请在设计器中重新加载角色。','Reload its roles in the designer.');
@@ -204,7 +204,7 @@ function renderFlowHeader(){
     if(!wf)meta.innerHTML='<span>还没有打开流程</span>';
     else{
       const p=flowStatusPill(wf),version=workflowVersionLabel(wf);
-      const published=version?lfT(`已发布版本 ${version}`,`Published release ${version}`):'';
+      const published=version?lfT(`已发布版本 ${version}`,`Published release ${version}`, `Đã phát hành phiên bản ${version}`):'';
       meta.innerHTML=`<span class="fd-pill ${p.cls}"><span class="dot"></span>${escapeHTML(p.label)}</span>${published?`<span>${escapeHTML(published)}</span><span class="fd-dotsep"></span>`:''}<span class="v-step">${(wf.nodes||[]).length} 步</span><span class="fd-dotsep v-step-sep"></span>`;
     }
   }
@@ -212,9 +212,9 @@ function renderFlowHeader(){
   if(roleNotice){
     roleNotice.hidden=!roles;
     if(roles){
-      const loading=roles.status==='loading',missing=roles.missing?.join(lfT('、',', '));
+      const loading=roles.status==='loading',missing=roles.missing?.join(lfT('、',', ', ', '));
       const summary=loading?lfT('正在读取副本角色…','Loading copied roles…')
-        :missing?lfT(`副本已保留，需检查或重新绑定角色的步骤：${missing}`,`Copy saved. Steps with roles to check or rebind: ${missing}`)
+        :missing?lfT(`副本已保留，需检查或重新绑定角色的步骤：${missing}`,`Copy saved. Steps with roles to check or rebind: ${missing}`, `Đã giữ bản sao. Các bước cần kiểm tra hoặc gắn lại vai trò: ${missing}`)
           :lfT('副本已保留，角色目录加载失败','Copy saved. Could not load the role catalog.');
       roleNotice.innerHTML=`<span data-copy-role-status role="status">${escapeHTML(summary)}</span>${loading?'':`<button type="button" class="fd-btn sm ghost" data-reload-copy-roles>${lfT('重新加载角色','Reload roles')}</button>`}`;
       const retry=roleNotice.querySelector('[data-reload-copy-roles]');
@@ -594,7 +594,7 @@ function bindNodeRename(input){
 
 function flowGateConnections(gate,nodes=state.workflow?.nodes||[],edges=state.workflow?.edges||[]){
   const nodeLabel=id=>nodes.find(node=>node.id===id)?.name||id;
-  const connectionNames=(connections,key)=>connections.map(edge=>nodeLabel(edge[key])+(edge.condition?lfT('（有条件）',' (conditional)'):'')).join(lfT('、',', '));
+  const connectionNames=(connections,key)=>connections.map(edge=>nodeLabel(edge[key])+(edge.condition?lfT('（有条件）',' (conditional)'):'')).join(lfT('、',', ', ', '));
   const upstream=connectionNames(edges.filter(edge=>edge.target===gate.id),'source');
   const downstream=connectionNames(edges.filter(edge=>edge.source===gate.id),'target');
   const connections=[
@@ -614,8 +614,8 @@ function flowDiagnostics(){
   const entryNames=starts.map(n=>flowMessageNodeName(n,state.workflow)).join(lfT('、', ', ', ', '));
   const entryDetail=!nodes.length?lfT('至少添加一个节点','Add at least one step')
     :!starts.length?lfT('没有可启动的入口，请检查循环连接','No entry found. Check for circular dependencies.')
-    :starts.length===1?lfT(`从「${entryNames}」开始`,`Starts with ${entryNames}`)
-    :lfT(`流程从 ${entryNames} 并行启动，共 ${starts.length} 个入口。`,`Starts in parallel from ${entryNames} (${starts.length} entries).`);
+    :starts.length===1?lfT(`从「${entryNames}」开始`,`Starts with ${entryNames}`, `Bắt đầu từ “${entryNames}”`)
+    :lfT(`流程从 ${entryNames} 并行启动，共 ${starts.length} 个入口。`,`Starts in parallel from ${entryNames} (${starts.length} entries).`, `Quy trình khởi chạy song song từ ${entryNames} (${starts.length} điểm bắt đầu).`);
   items.push({level:!starts.length?'error':starts.length===1?'ok':'warn',title:lfT('流程入口','Workflow entry'),detail:entryDetail});
   const autoSandbox=state.workflow.autoSelectSandbox,sandboxID=state.workflow.sandboxProfileId;
   items.push({level:autoSandbox||state.data.sandboxes?.some(s=>s.id===sandboxID)?'ok':'error',title:lfT('运行沙箱','Execution sandbox','Sandbox thực thi'),detail:autoSandbox?lfT('运行时按项目和任务选择沙箱','Choose sandbox from project and task at run time','Chọn sandbox theo dự án và tác vụ khi chạy'):sandboxID?lfT(`整条流程使用 ${sandboxID}`,`Whole workflow uses ${sandboxID}`,`Toàn bộ quy trình dùng ${sandboxID}`):lfT('尚未选择运行沙箱','No execution sandbox selected','Chưa chọn sandbox thực thi')});
@@ -1779,7 +1779,7 @@ async function cloneWorkflow(id){
   const destination=project?.name||projectId;
   const name=await afPrompt({
     title:lfT('复制 LOOP','Copy LOOP'),
-    message:lfT(`副本将保存到「${destination}」，仅该项目可见，可以独立编辑。请输入副本名称。`,`This creates an independently editable copy visible to the “${destination}” project. Enter a name for the copy.`),
+    message:lfT(`副本将保存到「${destination}」，仅该项目可见，可以独立编辑。请输入副本名称。`,`This creates an independently editable copy visible to the “${destination}” project. Enter a name for the copy.`, `Bản sao sẽ được lưu vào “${destination}”, chỉ hiển thị trong dự án này và có thể chỉnh sửa độc lập. Nhập tên bản sao.`),
     messageData:true,
     defaultValue:`${src.name} - ${lfT('副本','copy')}`
   });

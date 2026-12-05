@@ -2141,7 +2141,7 @@ function setSettingsSidebarExpanded(expanded,focusToggle=false){
   document.body.classList.toggle('settings-sidebar-entering',animateEntry);
   document.body.classList.toggle('settings-sidebar-hidden',managing&&!open);
   document.body.classList.toggle('sidebar-open',open&&matchMedia('(max-width:1000px)').matches);
-  const returnLabel=issueListSettingsReturn?lfT('返回需求列表','Back to requirements'):lfT('返回工作台','Back to workbench');
+  const returnLabel=issueListSettingsReturn?lfT('返回需求列表','Back to requirements','Quay lại danh sách yêu cầu'):lfT('返回工作台','Back to workbench','Quay lại workspace');
   const settingsBack=$('.management-back .nav-label');
   if(settingsBack&&managing)settingsBack.textContent=returnLabel;
   const settingsEntry=$('#railSettingsEntry');
