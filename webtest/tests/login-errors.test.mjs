@@ -129,3 +129,26 @@ test('an SSO sign-in of a disabled account keeps the reason from the exchange', 
   assert.ok(!paths.includes('/api/bootstrap'), 'the workbench stops at the login redirect');
   assert.equal(app.window.sessionStorage.getItem('agentflow_auth_err'), null, 'a disabled account is not an SSO failure');
 });
+
+// A sign-in started from another page (?return=, e.g. the chat account
+// binding page) goes back there; anything that is not a path on this site
+// goes to the workbench.
+test('after signing in the page returns only to a path on this site', async () => {
+  const cases = {
+    '?return=%2Fbot-bind.html': '/bot-bind.html',
+    '?return=%2Fbot-approve.html%3Fx%3D1%23d': '/bot-approve.html?x=1#d',
+    '?return=%2F%23%2Fruns%2Fr1': '/#/runs/r1',
+    '': '/',
+    '?return=https%3A%2F%2Fevil.example%2F': '/',
+    '?return=%2F%2Fevil.example%2Fx': '/',
+    '?return=%2F%5Cevil.example': '/',
+    '?return=javascript%3Aalert(1)': '/',
+    '?return=%2Flogin.html%3Freturn%3D%2F': '/',
+  };
+  for (const [search, want] of Object.entries(cases)) {
+    const window = await loginPage({ status: 200, search });
+    for (let i = 0; i < 3; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 0));
+    assert.equal(window.loginReturnTarget(), want, search);
+    window.close();
+  }
+});

@@ -160,11 +160,12 @@ func FallbackGuestUser() *User {
 	}
 }
 
-// LoginURL 返回跳转至企业 SSO 登录页的完整 URL；未配置 SSO 时返回本地登录页。
+// LoginURL 返回跳转至企业 SSO 登录页的完整 URL；未配置 SSO 时返回本地登录页，
+// 并把 returnURL 的站内路径带在 return 参数里，登录后回到原页面。
 func (c *Client) LoginURL(returnURL string) string {
 	loginURL := strings.TrimSpace(c.cfg.LoginURL)
 	if c.cfg.AppToken == "" || loginURL == "" {
-		return "/login.html"
+		return localLoginURL(returnURL)
 	}
 	returnURL = strings.TrimSpace(returnURL)
 	if returnURL == "" {
@@ -180,6 +181,27 @@ func (c *Client) LoginURL(returnURL string) string {
 	}
 	return fmt.Sprintf("%s%soauth=true&appkey=%s&url=%s", loginURL, sep,
 		url.QueryEscape(appKey), url.QueryEscape(returnURL))
+}
+
+// localLoginURL 是密码登录页地址。returnURL 由调用方校验过属于本站，这里只
+// 保留路径、查询和片段，不带主机，登录页只会回到本站；站点根路径不必回跳。
+func localLoginURL(returnURL string) string {
+	u, err := url.Parse(strings.TrimSpace(returnURL))
+	if err != nil {
+		return "/login.html"
+	}
+	target := u.EscapedPath()
+	if u.RawQuery != "" {
+		target += "?" + u.RawQuery
+	}
+	if u.Fragment != "" {
+		target += "#" + u.EscapedFragment()
+	}
+	if target == "" || target == "/" || !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") ||
+		strings.HasPrefix(target, "/login.html") || strings.ContainsAny(target, "\\\r\n\t") {
+		return "/login.html"
+	}
+	return "/login.html?return=" + url.QueryEscape(target)
 }
 
 // GenerateRIOHeaders 根据时间戳与随机数计算 RIO 网关认证签名头部。

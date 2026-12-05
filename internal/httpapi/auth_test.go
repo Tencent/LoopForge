@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -387,8 +388,34 @@ func TestAuthCurrent_FallbackWithLoginURL(t *testing.T) {
 	if body.LoginURL == "" {
 		t.Errorf("expected non-empty loginUrl")
 	}
-	if body.LoginURL != "/login.html" {
-		t.Errorf("unconfigured SSO must fall back to the local login page, got %s", body.LoginURL)
+	if body.LoginURL != "/login.html?return=%2F%23%2Fdashboard" {
+		t.Errorf("unconfigured SSO must fall back to the local login page with the page to return to, got %s", body.LoginURL)
+	}
+}
+
+// Without SSO the password login page returns to the page that asked for it
+// (the chat account binding page), never to another site.
+func TestAuthCurrent_LocalLoginReturnsToSitePage(t *testing.T) {
+	handler, _ := newTestAuthServer(t, auth.NewClient(auth.Config{AppDomain: "loopforge.example.com"}))
+	for returnURL, want := range map[string]string{
+		"http://10.0.0.1:8090/bot-bind.html":       "/login.html?return=%2Fbot-bind.html",
+		"http://10.0.0.1:8090/bot-approve.html":    "/login.html?return=%2Fbot-approve.html",
+		"/bot-bind.html":                           "/login.html?return=%2Fbot-bind.html",
+		"https://evil.example/bot-bind.html":       "/login.html",
+		"//evil.example/bot-bind.html":             "/login.html",
+		"http://10.0.0.1:8090/":                    "/login.html",
+		"http://10.0.0.1:8090/login.html?return=/": "/login.html",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/current?return_url="+url.QueryEscape(returnURL), nil)
+		req.Host = "10.0.0.1:8090"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var body struct {
+			LoginURL string `json:"loginUrl"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.LoginURL != want {
+			t.Errorf("return_url %q: loginUrl = %q, want %q (%v)", returnURL, body.LoginURL, want, err)
+		}
 	}
 }
 
