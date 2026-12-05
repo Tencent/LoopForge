@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -677,6 +678,48 @@ func TestRoleSubagentCannotSubmitTheReply(t *testing.T) {
 	}
 	if !strings.Contains(file, "不要自己提交回复或草稿") {
 		t.Fatalf("notes lack the hand-back rule:\n%s", file)
+	}
+}
+
+func TestDeepSeekConversationStagesSubagentToolPolicy(t *testing.T) {
+	for _, mode := range []string{domain.AssistantModePlatform, domain.AssistantModeWorkspace} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			config := filepath.Join(root, "mcp.json")
+			if err := os.WriteFile(config, []byte(`{"mcpServers":{"agentflow_session":{"url":"http://127.0.0.1:1/mcp"}}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			inv, err := prepareAssistantAgentCLIInvocation(runtime.AgentCLIDeepSeek, assistantEngineInvocationOpts{
+				Bin: "dsh", Root: root, Config: config, Prompt: "fixture", Workspace: mode == domain.AssistantModeWorkspace,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer inv.finish(false)
+			rel := "home/.dsh/agentflow-mcp.json"
+			patch, err := os.ReadFile(filepath.Join(root, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var staged []struct {
+				Insert []struct {
+					ID     string
+					Name   string
+					Config struct{ SubagentBlockedTools []string }
+				}
+			}
+			if err := json.Unmarshal(patch, &staged); err != nil || len(staged) != 1 || len(staged[0].Insert) != 2 {
+				t.Fatalf("invalid DeepSeek MCP patch: %s (%v)", patch, err)
+			}
+			policy := staged[0].Insert[1]
+			if policy.ID != "loopforge-subagent-tool-policy" || !strings.HasPrefix(policy.Name, "data:text/javascript;base64,") ||
+				!slices.Equal(policy.Config.SubagentBlockedTools, subagentBlockedTools) {
+				t.Fatalf("unexpected DeepSeek policy insert: %s", patch)
+			}
+			if allowed, _ := runtime.ConversationAsset(rel); !allowed || runtime.ConversationAgentCLIRoleAsset(rel) {
+				t.Fatal("DeepSeek tool policy must reach runners even without role profile sync")
+			}
+		})
 	}
 }
 
