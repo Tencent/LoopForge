@@ -16,6 +16,7 @@ import { AgentBrowserLinks } from "../src/agent-browser-links.js";
 import { approvalWaitReason } from "../src/runs.js";
 import { EXECUTORS } from "../src/engines.js";
 import { api, projectPickerOptions, restoreStream, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
+import { activityFace } from "../src/activity.js";
 
 // Each name and message below is also a dictionary key, so only the chat's
 // markup keeps it as typed.
@@ -142,14 +143,19 @@ test.each([
   ["部分执行记录超过保存上限，已省略。", "Some activity details were omitted because they exceeded the storage limit."],
   ["正在调整为要求的 1 页…", "Adjusting to the requested 1 page…"],
   ["正在调整为要求的 3 页…", "Adjusting to the requested 3 pages…"],
-])("restoring a live reply localizes %s", (text, english) => {
+])("restoring a live reply localizes the status %s", async (text, english) => {
   const startedAt = "2026-01-01T00:00:00Z";
   const { activity } = restoreStream({ activity: [{ kind: "status", text, at: startedAt }] });
 
-  render(<ReplyTimeline steps={activity} startedAt={startedAt} live />);
+  render(<>
+    <h1 id="issueDetailTitle">{text}</h1>
+    <ReplyTimeline steps={activity} startedAt={startedAt} live />
+  </>);
+  await settle();
 
   expect(screen.getByText(english)).toBeInTheDocument();
-  expect(screen.queryByText(text)).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(text);
+  expect(activityFace(activity[0], false).busy).toBe(text);
 });
 
 test("the artifact panel translates its own controls but keeps file names and content", async () => {
