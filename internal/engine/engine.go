@@ -155,7 +155,7 @@ func (e *Engine) StartMaintenance(ctx context.Context) {
 	}
 	e.maintenanceOnce.Do(func() {
 		go e.reclaimSandboxes()
-		go e.sandboxSweep(ctx)
+		go e.sandboxSweep(ctx, 20*time.Second)
 		go e.observationFlushLoop(ctx)
 	})
 }

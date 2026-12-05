@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -79,8 +80,16 @@ func (e *Engine) ReleaseWorkspace(runID string) {
 	e.cleanupRunWorkspace(runID)
 }
 
-func (e *Engine) sandboxSweep(ctx context.Context) {
-	ticker := time.NewTicker(20 * time.Second)
+func (e *Engine) sandboxSweep(ctx context.Context, interval time.Duration) {
+	// Archiving can block on a workspace or a remote worker. Keep the
+	// container-only sweep running while those files wait for a checkpoint.
+	var idle sync.WaitGroup
+	if e.executes() && e.sandboxes != nil {
+		idle.Go(func() { e.sweepIdleRunContainers(ctx, interval) })
+	}
+	defer idle.Wait()
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -588,9 +597,6 @@ func (e *Engine) reclaimSandboxes() {
 	if containers > 0 {
 		log.Printf("reclaimed %d finished sandbox container(s)", containers)
 	}
-	if idle := e.discardIdleRunContainers(context.Background(), time.Now().UTC()); idle > 0 {
-		log.Printf("discarded %d idle run environment(s)", idle)
-	}
 	liveDockerfiles, err := e.repo.LiveSandboxDockerfiles()
 	if err != nil {
 		log.Printf("skip cached docker image cleanup: load run Dockerfiles: %v", err)
@@ -607,6 +613,21 @@ func (e *Engine) reclaimSandboxes() {
 	}
 	if images > 0 {
 		log.Printf("reclaimed %d unused docker image cache tag(s)", images)
+	}
+}
+
+func (e *Engine) sweepIdleRunContainers(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if n := e.discardIdleRunContainers(ctx, time.Now().UTC()); n > 0 {
+			log.Printf("discarded %d idle run environment(s)", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -667,6 +688,9 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 	// Retry and Approve take this lock before resuming a run.
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
 	run, err := e.repo.RunWithNodes(runID)
 	if err != nil || run.ID == "" || !runContainerIdle(run, now) || e.foreignWorkspaceBind(run) {
 		return false
