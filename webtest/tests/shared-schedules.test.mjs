@@ -218,3 +218,21 @@ test('publish modal surfaces unshareable blockers upfront and disables publishin
  assert.equal(form.querySelector('[type=submit]').disabled,true);
  assert.equal(app.document.querySelector('#sharedScheduleConfirmAutoShare'),null);
 });
+
+
+test('Vietnamese market labels preserve literal user names containing markup',async t=>{
+ const app=await loadApp({lang:'vi'});t.after(app.close);
+ const name='研发 <b>QA</b> & test';
+ const v={...definition(2),name};
+ app.router.get('/api/shared-schedule-tasks',[v]);
+ app.evaluate(`currentProject().name=${JSON.stringify(name)};state.data.scheduleJobs=[{id:'local-vi',projectId:'project-1',skipDispatch:true,sharedTaskId:'shared-inspect',sharedTaskVersion:1}]`);
+ await app.evaluate("selectAIScheduleTab('market')");await settle(5);
+ const hint=app.document.querySelector('#sharedScheduleMarketHint');
+ const card=app.document.querySelector('#sharedScheduleLibrary .mcp-market-card');
+ assert.match(hint.textContent,/Đăng ký sẽ được thêm vào dự án/);
+ assert.equal(hint.querySelector('[data-i18n-skip]').textContent,name);
+ assert.equal(card.querySelector('h3').textContent,name);
+ assert.equal(card.querySelector('h3 b'),null);
+ assert.match(card.textContent,/Dự án này có 1 lượt đăng ký/);
+ assert.match(card.textContent,/2 tham số/);
+});
