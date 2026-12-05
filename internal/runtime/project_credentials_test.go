@@ -88,6 +88,56 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 	}
 }
 
+// A SOP node with a Git binding builds the shell allowlist before the sandbox
+// applies project credentials. Codex keeps only the last include_only, so both
+// sets of names must end up in that one list.
+func TestCodexProjectCredentialsWithGitBinding(t *testing.T) {
+	const secret = "fixture-project-credential"
+	argv := []string{"codex", "exec", "-c", codexCoreShellEnvironment, "prompt"}
+	gitEnv := map[string]string{SessionGatewayEnv: "fixture-relay", GitHostsEnv: "git.example.com=other", "GIT_CONFIG_COUNT": "0"}
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": secret})
+	command := CommandSpec{Provider: "codex", Argv: argv}
+
+	command.Argv = CodexRunGitArgv(command.Argv, gitEnv, "", CodexProjectCredentialNames(ctx, command))
+	bound, err := projectCommandEnvironment(ctx, command, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lists [][]string
+	for _, arg := range bound.Argv {
+		if raw, ok := strings.CutPrefix(arg, "shell_environment_policy.include_only="); ok {
+			var names []string
+			if err := json.Unmarshal([]byte(raw), &names); err != nil {
+				t.Fatal(err)
+			}
+			lists = append(lists, names)
+		}
+	}
+	if len(lists) != 1 {
+		t.Fatalf("want one shell allowlist, got %q", bound.Argv)
+	}
+	for _, name := range []string{SessionGatewayEnv, GitHostsEnv, "GIT_CONFIG_COUNT", "PROJECT_TEST_TOKEN", "PATH"} {
+		if !slices.Contains(lists[0], name) {
+			t.Errorf("allowlist misses %s: %q", name, lists[0])
+		}
+	}
+	if strings.Contains(strings.Join(bound.Argv, " "), secret) {
+		t.Fatal("credential value was copied into argv")
+	}
+
+	for _, other := range []CommandSpec{
+		{Provider: "codex", Argv: argv, NetworkIsolated: true},
+		{Provider: "claude", Argv: argv},
+	} {
+		if names := CodexProjectCredentialNames(ctx, other); names != nil {
+			t.Errorf("%s network-isolated=%v forwarded %q", other.Provider, other.NetworkIsolated, names)
+		}
+	}
+	if names := CodexProjectCredentialNames(t.Context(), command); names != nil {
+		t.Errorf("unbound execution forwarded %q", names)
+	}
+}
+
 func TestCodexProjectCredentialShellWithCustomEndpoint(t *testing.T) {
 	const baseURL = "https://gateway.example/v1"
 	for _, tc := range []struct {

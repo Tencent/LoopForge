@@ -25,6 +25,17 @@ func WithProjectCredentialEnv(ctx context.Context, env map[string]string) contex
 	return context.WithValue(ctx, projectCredentialEnvKey{}, env)
 }
 
+// CodexProjectCredentialNames returns the project credential names a Codex
+// tool shell may inherit, for allowlists built before the sandbox applies
+// the credentials (CodexRunGitArgv). Values never enter argv.
+func CodexProjectCredentialNames(ctx context.Context, command CommandSpec) []string {
+	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+	if command.Provider != "codex" || command.NetworkIsolated || len(env) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(env))
+}
+
 func projectCommandEnvironment(ctx context.Context, command CommandSpec, profile map[string]string) (CommandSpec, error) {
 	env, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
 	if command.Provider == AgentCLIDeepSeek {
