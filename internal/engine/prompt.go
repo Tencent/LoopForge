@@ -97,8 +97,9 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 	if current := run.Nodes[node.ID]; current != nil {
 		feedback = current.Feedback
 	}
-	replacements = append(replacements, "{{feedback}}", feedback)
 	humanNote := strings.TrimSpace(run.HumanContext)
+	feedback = feedbackWithoutHumanContext(feedback, humanNote)
+	replacements = append(replacements, "{{feedback}}", feedback)
 	replacements = append(replacements, "{{humanContext}}", humanNote)
 	if humanNote != "" {
 		prompt += lang.Text("\n\n## 人工补充上下文\n\n操作员在审核或重试时补充了以下信息，请优先采信并据此行动：\n\n{{humanContext}}\n", "\n\n## Human context\n\nThe operator added the following context during review or retry. Prioritize it when taking action:\n\n{{humanContext}}\n")
