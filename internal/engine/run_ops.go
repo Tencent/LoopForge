@@ -624,6 +624,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			return err
 		}
 		r, _ = e.repo.RunState(runID)
+		// The reload above restores the pre-rewind snapshot from storage, so
+		// the squad rewind done before the restore is lost. RewindSquad is
+		// idempotent; re-apply it so the replay still drops the later squad
+		// rounds and the kept round's decision.
+		rewindSquad(&r, nodeID)
 		if err := e.repo.ResetRunWorkspaceCleanup(runID); err != nil {
 			return err
 		}

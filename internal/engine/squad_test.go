@@ -3,6 +3,7 @@ package engine
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -189,4 +190,52 @@ func TestSquadRejectKeepsHumanContextOnSurvivingTurn(t *testing.T) {
 		}
 	}
 	t.Fatalf("human-context.md was not attached to the surviving turn %s: %+v", first.ID, saved.Artifacts)
+}
+
+// Replaying a squad round on a run whose workspace was reclaimed must keep the
+// rewind: the cleanup path reloads the run from storage after the rewind, so
+// without re-applying it the stale later rounds and the kept round decision
+// come back and the next handoff hits the turn limit.
+func TestSquadReplayAfterWorkspaceCleanupKeepsTheRewoundPrefix(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	e.executeRuns = false
+	r := newSquadTestRun()
+	r.ID = "squad-replay-cleaned"
+	r.Status = "failed"
+	r.WorkflowSnapshot.Squad.MaxTurns = 2
+	first := r.WorkflowSnapshot.Nodes[0]
+	if err := e.commitSquadDecision(&r, first, `Work is ready.
+LOOPFORGE_SQUAD {"action":"handoff","to":"reviewer","summary":"Check receipt 317"}`); err != nil {
+		t.Fatal(err)
+	}
+	second := r.WorkflowSnapshot.Nodes[1]
+	r.Nodes[first.ID].Status = "succeeded"
+	if err := e.commitSquadDecision(&r, second, `LOOPFORGE_SQUAD {"action":"finish","summary":"Receipt fixed"}`); err != nil {
+		t.Fatal(err)
+	}
+	r.Nodes[second.ID].Status = "succeeded"
+	r.WorkspaceCleanedAt = time.Now().UTC()
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Retry(r.ID, first.ID, "重跑", "请独立复核收据"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RunState(r.ID)
+	if len(got.WorkflowSnapshot.Nodes) != 1 || len(got.WorkflowSnapshot.Edges) != 0 ||
+		got.Nodes[first.ID].SquadDecision != nil || got.Nodes[second.ID] != nil {
+		t.Fatalf("cleanup reload dropped the squad rewind: nodes=%d edges=%d firstDecision=%v staleSecond=%v",
+			len(got.WorkflowSnapshot.Nodes), len(got.WorkflowSnapshot.Edges), got.Nodes[first.ID].SquadDecision, got.Nodes[second.ID])
+	}
+	if got.Status != "running" || got.Nodes[first.ID].Status != "pending" || !got.WorkspaceCleanedAt.IsZero() {
+		t.Fatalf("replayed run = %+v", got)
+	}
+	// The surviving round hands off again within the turn limit; the stale
+	// round must no longer count against it.
+	if err := e.commitSquadDecision(&got, got.WorkflowSnapshot.Nodes[0], `LOOPFORGE_SQUAD {"action":"handoff","to":"reviewer","summary":"Independently verify"}`); err != nil {
+		t.Fatalf("handoff after replay: %v", err)
+	}
+	if fresh := got.WorkflowSnapshot.Nodes[1]; len(got.WorkflowSnapshot.Nodes) != 2 || fresh.ID == second.ID || fresh.AgentID != "reviewer" {
+		t.Fatalf("replay did not get a fresh round: %#v", got.WorkflowSnapshot.Nodes)
+	}
 }
