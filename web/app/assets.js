@@ -76,7 +76,7 @@ function renderAssetListChrome(){
   const scope=state[assetScopeKey(state.assetType)],copy=assetPageCopy();
   if($('#assetPageEyebrow'))$('#assetPageEyebrow').textContent=copy.group;
   if($('#assetPageTitle'))$('#assetPageTitle').textContent=copy.page;
-  if($('#assetPageDescription'))$('#assetPageDescription').textContent=scope==='skillhub'?'从 SkillHub 搜索公开技能，查看质量评测与安全认证后安装到本项目。':scope==='shared'?assetSharedDescription():copy.desc;
+  if($('#assetPageDescription'))$('#assetPageDescription').textContent=scope==='skillhub'?lfT('从 SkillHub 搜索公开技能，查看质量评测与安全认证后安装到本项目。','Find public skills on SkillHub and review their quality and safety checks before installing them in this project.'):scope==='shared'?assetSharedDescription():copy.desc;
   if($('#newAssetLabel'))$('#newAssetLabel').textContent=copy.create;
   if($('#newAsset'))$('#newAsset').hidden=scope!=='project';
   if(typeof skillhubSyncChrome==='function')skillhubSyncChrome();

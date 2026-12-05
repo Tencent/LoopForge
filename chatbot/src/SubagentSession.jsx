@@ -4,13 +4,14 @@ import SlidingTabs from "./SlidingTabs";
 import ActivityTrace, { DeferredActivity } from "./ActivityTrace";
 import { RichContent } from "./RichContent";
 import { mergeActivity, processBlocks, resumeMissed, subagentDispatchStatus } from "./activity";
+import { uiText } from "./display-copy.js";
 
 export function subagentStatus(agent, live) {
   return subagentDispatchStatus(agent.dispatches.at(-1), live);
 }
 
 export function subagentName(agent) {
-  return agent.role || agent.subagent || "子 Agent";
+  return agent.role || agent.subagent || uiText("子 Agent", "Subagent");
 }
 
 // The subagent's last paragraph is its report, which also comes back as the
@@ -41,10 +42,14 @@ function SubagentDispatch({ step, model, live }) {
           <RichContent message={step.input || step.detail} />
         </article>
       ) : null}
-      {model ? <p className="muted subagent-model" aria-label="运行模型">模型 · {model}</p> : null}
+      {model ? (
+        <p className="muted subagent-model" data-i18n-skip="" aria-label={uiText("运行模型", "Model")}>
+          {uiText("模型", "Model")} · {model}
+        </p>
+      ) : null}
       {resumeMissed(step) ? (
-        <p className="muted subagent-resume-missed" role="note">
-          复用未生效：没有接着 {step.resumed} 做，已新开子 Agent。
+        <p className="muted subagent-resume-missed" data-i18n-skip="" role="note">
+          {uiText(`复用未生效：没有接着 ${step.resumed} 做，已新开子 Agent。`, `Could not resume ${step.resumed}. A new subagent started.`)}
         </p>
       ) : null}
       {steps.length || running ? (

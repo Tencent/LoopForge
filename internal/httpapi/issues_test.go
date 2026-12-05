@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -1529,11 +1530,11 @@ func TestReadyClarificationCanDispatch(t *testing.T) {
 }
 
 func TestAppendClarificationDescriptionReplacesPreviousBlock(t *testing.T) {
-	got := appendClarificationDescription("原描述", "第一轮结论")
+	got := appendClarificationDescription(locale.Chinese, "原描述", "第一轮结论")
 	if !strings.Contains(got, "原描述") || !strings.Contains(got, "第一轮结论") {
 		t.Fatalf("got %q", got)
 	}
-	got = appendClarificationDescription(got, "第二轮结论")
+	got = appendClarificationDescription(locale.Chinese, got, "第二轮结论")
 	if strings.Count(got, "## LoopForge 澄清结论") != 1 || strings.Contains(got, "第一轮结论") || !strings.Contains(got, "第二轮结论") {
 		t.Fatalf("replace failed: %q", got)
 	}
