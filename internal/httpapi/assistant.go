@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"agentflow/internal/application"
 	"agentflow/internal/domain"
@@ -854,6 +857,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			fail(504, "生成已取消或超时，请重试")
 			return
 		}
+		activity.startRound()
 		raw, err := generate(modelCtx, turn, user)
 		if err == nil && modelCtx.Err() != nil {
 			err = modelCtx.Err()
@@ -925,7 +929,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				continue
 			}
 		}
-		if len(reply.Drafts) == 0 && assistantProgressOnly(reply.Message, req.Messages) {
+		if len(reply.Drafts) == 0 && assistantProgressOnly(assistantProgressText(reply.Message, activity.roundEvents()), req.Messages) {
 			if progressRetries >= 2 {
 				fail(502, "模型连续只返回进度说明，尚未完成请求；执行记录已保留，请核对后继续。")
 				return
@@ -1178,9 +1182,273 @@ func assistantNativeRetryPrompt() string {
 	return "本轮尚未完成，请沿当前上下文继续，核对已执行操作，避免重复写入。需要待确认的平台操作时通过 mcp__agentflow_session__submit_assistant_reply 提交完整草稿；普通问答和已实际完成的操作用自然语言总结结果；若工具参数校验失败，修正字段后再提交。不要提交空草稿或进度占位回复。"
 }
 
+// assistantProgressText is the part of a reply that tells whether the turn
+// stopped at a progress note. Most CLIs report only the text written after
+// their last tool call as the result, but Cursor joins every paragraph of the
+// turn, so a reply that opened with "我先…" before calling tools still starts
+// with that plan after the answer followed. Judge Main Bot's text after its
+// last tool call, as the other CLIs report it; without a tool call, the text
+// Main Bot wrote in events is judged, and without any such text the whole
+// reply is. events are those of the current CLI run: a continuation that
+// answers without tools must not be read together with the plan the previous
+// run ended with, which a streamed reply still carries.
+func assistantProgressText(message string, events []domain.AssistantActivityEvent) string {
+	last := -1
+	for i, event := range events {
+		if event.Kind == "tool" && event.Parent == "" {
+			last = i
+		}
+	}
+	var parts []string
+	for _, event := range events[last+1:] {
+		if event.Kind != "text" || event.Parent != "" {
+			continue
+		}
+		if text := strings.TrimSpace(event.Text); text != "" && !assistantCLINoticeText(text) {
+			parts = append(parts, text)
+		}
+	}
+	if len(parts) == 0 {
+		return message
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// In an imperative, "failed" may describe the tests to rerun. The exception
+// is preserved only for a standalone instruction or its next planned step.
+// A trailing outcome ("重跑失败的用例后还是报错") must be delivered.
+var assistantRerunFailedTarget = regexp.MustCompile(`(?m)^([ \t]*(?:(?:然后|接着|随后|先|再)[ \t]*)?(?:重跑|重试|重新运行|重新执行))[ \t]*(?:有失败的|失败的)[ \t]*(测试用例|用例|测试|任务|检查)([ \t]*[。.!！]?[ \t]*$|(?:后[，,]?|[，,])[ \t]*(再|然后|接着|随后)?)`)
+
+// stripAssistantRerunFailedTarget drops "失败的" from a rerun instruction so
+// the blocker list does not read it as a failure report. It does so only when
+// what follows is clearly the next step ("重跑失败的用例，再查看日志。"); any
+// other continuation ("重跑失败的测试，再次超时。", "…，然后定位到超时配置太
+// 短。") keeps 失败, so the reply is delivered as main did. A standalone
+// instruction keeps the exception only when it ends the reply or the next
+// line is itself a step: "重跑失败的测试。\n还是红。" reports the outcome.
+func stripAssistantRerunFailedTarget(text string) string {
+	matches := assistantRerunFailedTarget.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		// The instruction either ends its line or goes on after 后 or a
+		// comma, with or without a connector: "重跑失败的测试，然后整理为
+		// 表格", "重跑失败的测试，整理为表格".
+		if tail := text[m[6]:m[7]]; strings.ContainsAny(tail, "，,") || strings.Contains(tail, "后") {
+			rest, after := text[m[7]:], ""
+			if loc := assistantRerunSentenceEnd.FindStringIndex(rest); loc != nil {
+				after = rest[loc[1]:]
+				rest = rest[:loc[0]]
+			}
+			rest = strings.TrimSpace(rest)
+			connector := ""
+			if m[8] >= 0 {
+				connector = text[m[8]:m[9]]
+			}
+			// A step on this clause does not make the rerun a plan when the
+			// next line already reports the outcome ("…再查看日志。\n端口被占用。").
+			if !assistantRerunConnectsStep(connector, rest) || !assistantRerunStandaloneStep(after) {
+				continue
+			}
+		} else if !assistantRerunStandaloneStep(text[m[1]:]) {
+			continue
+		}
+		b.WriteString(text[last:m[0]])
+		b.WriteString(text[m[2]:m[3]])
+		b.WriteString(text[m[4]:m[5]])
+		b.WriteString(text[m[6]:m[7]])
+		last = m[1]
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// assistantRerunStandaloneStep reports whether what follows a rerun
+// instruction is still the plan: no text at all, or every further line names
+// the next step. "重跑失败的测试。\n然后查看日志。" stays a plan;
+// "重跑失败的测试。\n然后查看日志。\n还是红。" reports the outcome.
+func assistantRerunStandaloneStep(after string) bool {
+	for line := range strings.SplitSeq(after, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if rest, ok := cutAssistantListMarker(line); ok {
+			line = rest
+		}
+		line = strings.TrimRight(line, "。.!！；;")
+		if !assistantRerunPlanClauses(line) {
+			return false
+		}
+	}
+	return true
+}
+
+// assistantRerunOutcome opens what follows a connector when it reports how
+// the rerun went rather than naming the next step: "再次超时", "然后又卡住",
+// "接着发现还是报错".
+var assistantRerunOutcome = regexp.MustCompile(`^(?:次|一次|又|也|还|仍|依然|依旧|照样|同样|发现|结果|就|却|竟|全部|都)`)
+
+// assistantRerunSentenceEnd ends the clause after a connector that
+// assistantRerunConnectsStep judges.
+var assistantRerunSentenceEnd = regexp.MustCompile(`[。.!！；;\n]`)
+
+// assistantRerunOutcomeWord reports how the rerun went wherever it appears
+// in the clause: "再跑还是红", "再查日志发现是端口冲突".
+var assistantRerunOutcomeWord = []string{"还是", "仍", "依然", "依旧", "照样", "又", "再次", "发现", "表明", "原来", "变绿", "变红"}
+
+// assistantRerunPlanVerb opens a clause that names the next step after a
+// rerun. Anything else after a connector ("再跑一遍也报错", "然后全绿",
+// "然后报错消失") is read as the outcome.
+var assistantRerunPlanVerb = regexp.MustCompile(`^(?:查看|查一下|查查|查|检查|核对|核查|对比|比对|比较|修复|修改|修正|修|定位|排查|整理|分析|汇总|收集|读取|阅读|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查|记录|更新|调整|补充|补上|重跑|重试|重新运行|重新执行)`)
+
+// assistantRerunVerdictWord states a result unless the clause asks about it
+// ("然后确认是否全部通过"): "然后确认是端口冲突", "再检查一遍全部正常".
+var assistantRerunVerdictWord = []string{"是", "全部", "都", "正常", "成功", "没问题", "一样", "相同", "通过", "失败", "报错", "超时", "被"}
+
+// assistantRerunQuestion asks what the next step looks for ("再查一下原因是
+// 什么", "再看看日志是否正常"), so a verdict word in it is not a result.
+var assistantRerunQuestion = regexp.MustCompile(`是否|是不是|有没有|能否|能不能|会不会|吗|什么|哪[个些里]|为什么|为何|怎么|多少`)
+
+// assistantRerunStepConnector opens a later clause of the same plan step.
+var assistantRerunStepConnector = regexp.MustCompile(`^(?:然后|接着|随后|之后|再|并且|并|同时)\s*`)
+
+// assistantRerunClauseSep splits a continuation into its comma clauses. The
+// enumeration comma 、 does not open a clause of its own: it joins parallel
+// steps of the same plan ("然后查看日志、对比配置") or lists the parts a
+// colon already announced ("检查现在的配置：端口、超时、并发"). What 、
+// joins is judged part by part within its clause instead, so the list's bare
+// names never reach the clause verb check as clause fragments.
+var assistantRerunClauseSep = regexp.MustCompile(`[，,]`)
+
+// assistantRerunPlanClauses reports whether every comma clause of rest names
+// a next step: it opens with a step verb, has no result complement, and
+// states no verdict except one it asks about.
+func assistantRerunPlanClauses(rest string) bool {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return false
+	}
+	for _, clause := range assistantRerunClauseSep.Split(rest, -1) {
+		clause = strings.TrimSpace(clause)
+		clause = assistantRerunStepConnector.ReplaceAllString(clause, "")
+		if clause == "" {
+			continue
+		}
+		if !assistantRerunPlanClause(clause) {
+			return false
+		}
+	}
+	return true
+}
+
+// assistantRerunPlanClause recognizes a step followed by further actions or
+// a list of objects. A finding such as "查看日志、端口冲突" ends the plan.
+func assistantRerunPlanClause(clause string) bool {
+	loc := assistantRerunPlanVerb.FindStringIndex(clause)
+	if loc == nil {
+		return false
+	}
+	if assistantRerunOutcome.MatchString(clause) {
+		return false
+	}
+	for _, word := range assistantRerunOutcomeWord {
+		if strings.Contains(clause, word) {
+			return false
+		}
+	}
+	if assistantRerunQuestion.MatchString(clause) {
+		return true
+	}
+	// The step's own object may name what failed ("修复报错", "定位超时原
+	// 因"); only a finding or a verdict after the object is a result.
+	if assistantStepReportsOutcome(clause) {
+		return false
+	}
+	object := clause[loc[1]:]
+	// The parts a colon lists were already vetted as bare names ("查看现在
+	// 的配置：端口和超时").
+	if i := strings.IndexAny(object, "：:"); i >= 0 {
+		_, size := utf8.DecodeRuneInString(object[i:])
+		if assistantStepColonLists(object[:i], object[i+size:]) {
+			object = object[:i]
+		}
+	}
+	for i, part := range strings.Split(object, "、") {
+		part = strings.TrimSpace(part)
+		part = assistantRerunStepConnector.ReplaceAllString(part, "")
+		if part == "" {
+			continue
+		}
+		if i == 0 {
+			for _, word := range assistantRerunVerdictWord {
+				if strings.Contains(part, word) && !assistantRerunObjectNoun(part, word) {
+					return false
+				}
+			}
+			continue
+		}
+		if assistantRerunPlanVerb.MatchString(part) {
+			if !assistantRerunPlanClause(part) {
+				return false
+			}
+		} else if !assistantStepListName(part, false) {
+			return false
+		}
+	}
+	return true
+}
+
+// assistantRerunObjectNoun reports whether word is the head of the step's
+// object ("修复报错", "定位超时原因", "确认失败的用例", "查看日志里已有的报
+// 错") rather than a finding ("看一下日志，端口被占用", "检查一遍全部正常").
+func assistantRerunObjectNoun(object, word string) bool {
+	switch word {
+	case "报错", "超时", "失败":
+		trimmed := strings.TrimLeft(object, " \t一下遍次")
+		return strings.HasPrefix(trimmed, word) || strings.Contains(object, "的"+word)
+	}
+	return false
+}
+
+func assistantRerunReportsOutcome(rest string) bool {
+	if assistantRerunOutcome.MatchString(rest) {
+		return true
+	}
+	for _, word := range assistantRerunOutcomeWord {
+		if strings.Contains(rest, word) {
+			return true
+		}
+	}
+	return !assistantRerunPlanClauses(rest)
+}
+
+// assistantRerunConnectsStep reports whether the clause after a rerun
+// instruction names the next step. A clause without a connector
+// ("重跑失败的测试，整理为表格") is read as if it had one.
+func assistantRerunConnectsStep(connector, rest string) bool {
+	if rest == "" || assistantRerunReportsOutcome(rest) {
+		return false
+	}
+	if connector == "" {
+		connector = "然后"
+	}
+	// "在 Windows 上的" only places the step's object ("修复在 Windows 上的
+	// 路径问题"); its 在 is not a statement that something is somewhere.
+	step := assistantStepPlaceAttr.ReplaceAllString(rest, "")
+	return assistantPlanStep(connector+rest) && (assistantPlanProse(step) || assistantPlanBareStep(step))
+}
+
+// assistantStepPlaceAttr is a place that qualifies a step's object:
+// "在 Windows 上的", "在 main 分支上的", "在日志里的".
+var assistantStepPlaceAttr = regexp.MustCompile(`在[^，,、。；;：:！!？?]{1,20}?(?:上|里|中|内|下)的`)
+
 func assistantProgressOnly(message string, messages []assistantMessage) bool {
 	text := strings.TrimSpace(message)
-	if len([]rune(text)) > 600 || strings.Contains(text, "```") {
+	if text == "" || len([]rune(text)) > 600 || strings.Contains(text, "```") {
 		return false
 	}
 	if len(messages) > 0 {
@@ -1191,17 +1459,1058 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			}
 		}
 	}
+	text = stripAssistantRerunFailedTarget(text)
 	for _, blocker := range []string{"无法", "不能", "失败", "缺少", "不可用", "需要你", "请提供", "请确认", "请选择", "？", "?", "已完成", "已生成", "已创建", "已启动", "已保存", "run-"} {
 		if strings.Contains(text, blocker) {
 			return false
 		}
 	}
+	// A progress note opens with a plan and only continues it: more plan
+	// sentences, "然后…" steps, the list of steps it is about to take, or
+	// plain prose steps ("先确认分支，再读取提交记录。"). A line carrying a
+	// result (perfective 了, counts, dates, 结论/结果…) is an answer, and an
+	// opening that reports work already done ("我先查了…，结论如下。") is the
+	// start of an answer, not a plan.
+	opened, announced, firm := false, false, false
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !opened {
+			if !assistantProgressSentence(line) {
+				return false
+			}
+			opened, announced = true, assistantAnnouncesAnswer(line)
+			firm = announced && assistantAnswerFirm.MatchString(line)
+			// "我先说结论：可以合并。" carries the answer on its opening line;
+			// "我先说结论，再展开原因。" only announces it and goes on planning.
+			if firm && assistantAnnouncementRest(line) != "" && !assistantAnnouncementPlansAhead(line) {
+				return false
+			}
+			continue
+		}
+		if announced {
+			// "我先说结论：" or "我先总结一下：" followed by more lines opens
+			// the answer.
+			if firm {
+				return false
+			}
+			// "我先说一下：" opens a list of steps as readily as an answer:
+			// a list item continues the plan only when it names a step to
+			// take, and any other line is judged as after a plan opening.
+			if rest, ok := cutAssistantListMarker(line); ok {
+				if !assistantPlanStep(line) || !(assistantPlanProse(rest) || assistantPlanBareStep(rest)) {
+					return false
+				}
+				continue
+			}
+		}
+		if !assistantProgressSentence(line) && !assistantPlanStep(line) && !assistantPlanProse(line) && !assistantPlanBareStep(line) {
+			return false
+		}
+	}
+	return opened
+}
+
+// assistantAnswerFirm names the answer in an opening that introduces it
+// ("我先说结论：", "我先总结一下："); "我先说一下：" or "我先讲一下："
+// introduce a plan as readily as an answer.
+var assistantAnswerFirm = regexp.MustCompile(`结论|结果|答案|现状|总结|概括|报告|汇报|回答`)
+
+// assistantAnnouncementRest is what follows the announcement on its own
+// line, as "可以合并。" in "我先说结论：可以合并。".
+func assistantAnnouncementRest(line string) string {
+	loc := assistantAnnouncementBreak.FindStringIndex(line)
+	if loc == nil {
+		return ""
+	}
+	return strings.TrimSpace(line[loc[1]:])
+}
+
+var assistantAnnouncementBreak = regexp.MustCompile(`[：:，,。]`)
+
+// assistantAnnouncementPlansAhead reports whether what follows the answer
+// announcement on its line is only the next steps, as "再展开原因。" in
+// "我先说结论，再展开原因。" or "然后继续排查日志。" in "我先说一下结论，然后
+// 继续排查日志。": the answer itself has not been written yet. A colon
+// introduces the answer ("我先说结论：再等等就好。"), and every clause must
+// be such a step, so "我先说结论，再说原因：缓存过期。" carries the answer.
+func assistantAnnouncementPlansAhead(line string) bool {
+	loc := assistantAnnouncementBreak.FindStringIndex(line)
+	if loc == nil {
+		return false
+	}
+	if brk := line[loc[0]:loc[1]]; brk == "：" || brk == ":" {
+		return false
+	}
+	rest := strings.TrimSpace(line[loc[1]:])
+	for rest != "" {
+		clause, next := rest, ""
+		if loc := assistantAnnouncementBreak.FindStringIndex(rest); loc != nil {
+			clause, next = rest[:loc[0]], rest[loc[1]:]
+		}
+		clause, next = strings.TrimSpace(clause), strings.TrimSpace(next)
+		if clause != "" {
+			if _, listed := cutAssistantListMarker(clause); listed || !assistantPlanStep(clause) {
+				return false
+			}
+		}
+		rest = next
+	}
+	return true
+}
+
+// assistantProgressSentence reports whether a line announces what the model
+// is about to do. "我先查了…" reports what it did and is not a plan.
+func assistantProgressSentence(text string) bool {
+	text = strings.TrimSpace(text)
 	for _, prefix := range []string{"稍等", "请稍等", "好的，我先", "我先", "让我先", "接下来我会", "接下来我将", "我会先", "I'll first", "Let me first"} {
-		if strings.HasPrefix(text, prefix) {
+		if rest, ok := strings.CutPrefix(text, prefix); ok {
+			return !assistantReportsDoneWork(rest)
+		}
+	}
+	return false
+}
+
+// assistantAnswerOpening follows "我先" in a line that introduces the answer
+// written below it, as in "我先说结论：" or "我先总结一下：".
+var assistantAnswerOpening = regexp.MustCompile(`^(?:我先|让我先|我会先)?(?:说|讲|给|报告|汇报|总结|概括|回答|简单说)(?:一下)?(?:结论|结果|答案|现状)?\s*[：:，,。]?\s*$|^(?:我先|让我先)(?:说|讲|给出?|汇报)(?:一下)?(?:结论|结果|答案)`)
+
+func assistantAnnouncesAnswer(line string) bool {
+	// Identify the announcement independently of the inline answer after it.
+	if loc := assistantAnnouncementBreak.FindStringIndex(line); loc != nil {
+		line = line[:loc[0]]
+	}
+	for _, prefix := range []string{"好的，我先", "我先", "让我先", "我会先"} {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			return assistantAnswerOpening.MatchString(rest) || assistantAnswerOpening.MatchString(line)
+		}
+	}
+	return false
+}
+
+// assistantPlanStep reports whether a line after a plan opening continues
+// it: a "然后…" step or a list item naming a step still to take.
+func assistantPlanStep(line string) bool {
+	if rest, ok := cutAssistantListMarker(line); ok {
+		return rest != "" && !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest)
+	}
+	for _, prefix := range []string{"然后", "接着", "随后", "之后", "再", "Then", "Next"} {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			return !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest)
+		}
+	}
+	return false
+}
+
+// assistantStepOpener opens the clause of a step that follows a connector,
+// as in "然后确认为端口冲突" or "再查看日志：端口冲突".
+var assistantStepOpener = regexp.MustCompile(`^(?:重新)?(?:查看|查一下|查查|查|检查|核对|核查|对比|比对|比较|修复|修改|修正|修|定位|排查|整理|分析|汇总|收集|读取|阅读|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查|记录|更新|调整|补充|补上|重跑|重试|重新运行|重新执行)`)
+
+// assistantStepQuestion asks about a state ("然后确认是否全部通过"), so
+// what follows the question verb is not a finding.
+var assistantStepQuestion = regexp.MustCompile(`是否|有没有|能否|能不能|会不会|吗|什么|哪[个些里]?|为什么|为何|怎么|多少|谁|了没`)
+
+// assistantStepComplement turns a step verb into a finding: "定位到",
+// "排查出", "查了". It must follow the verb directly, and 出/完 inside a
+// noun ("检查输出", "查看完整日志", "查看完成情况") is part of the object.
+var assistantStepComplement = regexp.MustCompile(`^(?:到|下来|了|出[^输错]|完[^整成])`)
+
+// assistantStepJudgeVerb opens a step that judges what it looks at, so a
+// 为 right after it states the verdict ("确认为端口冲突", "定位为超时",
+// "排查为缓存问题"). After a step verb that transforms its object 为 names
+// the target ("整理为表格", "修改为异步调用", "更新为最新版本").
+var assistantStepJudgeVerb = regexp.MustCompile(`^(?:重新)?(?:查看|查一下|查查|查|检查|核对|核查|定位|排查|看看|看下|看一下|看|确认|验证|复查|复核|调查|追查)$`)
+
+// assistantStepAnalyseVerb takes 为 either way: "分析为三大类" and "对比为
+// 表格" name the form the step produces, "分析为端口冲突导致" states what
+// the analysis found. Only a cause (assistantStepCause) makes it a verdict.
+var assistantStepAnalyseVerb = regexp.MustCompile(`^(?:重新)?(?:分析|对比|比对|比较)$`)
+
+// assistantStepCause closes a verdict that names what caused the outcome:
+// "分析为端口冲突导致", "分析为端口冲突导致的超时", "分析为配置错误所致".
+var assistantStepCause = regexp.MustCompile(`导致|引起|造成|所致|引发|致使`)
+
+// assistantStepFindingSubject names what a finding is about, so 为 or 在
+// after it states the finding ("定位原因为端口冲突", "确认问题在配置文件").
+// Without such a subject 在 opens a place in the step's own object
+// ("记录在文档里", "修复在 Windows 上的路径问题").
+var assistantStepFindingSubject = regexp.MustCompile(`(?:原因|根因|问题|结果|结论|故障|错误|报错|异常|症结|瓶颈|bug|Bug|BUG)(?:出|就|应该|应当|主要)?(?:为|在)`)
+
+// assistantStepStateWord states a state when it is the predicate of the
+// clause ("检查日志没有异常", "检查端口已释放", "检查日志已无明显的异常").
+// 无法 is not a state, and 并无 is matched as 无.
+var assistantStepStateWord = regexp.MustCompile(`没有|已经|已|无`)
+
+// assistantStepObjectLead may open a step's object before a state word that
+// qualifies it, any number of times: "检查一下已有的测试用例", "核对所有这些
+// 没有提交的改动", "检查一遍所有已有的测试用例".
+var assistantStepObjectLead = regexp.MustCompile(`^(?:一下|一遍|一次|下|遍|所有|全部|这些|那些|这个|那个|各个|每个|\s)*$`)
+
+// assistantStepObjectPlace is a place in front of the state word ("项目里",
+// "日志里", "仓库中", "main 分支上"). It may open an object qualified by
+// 已/已经 ("检查项目里已有的配置", "查看日志里已经存在的错误"), but before
+// 没有/无 it makes an existential finding ("检查日志里没有新的异常").
+var assistantStepObjectPlace = regexp.MustCompile(`^(?:一下|一遍|一次|下|遍|所有|全部|这些|那些|各个|每个|\s)*(?:在\s*)?[^，,、。；;：:！!？?\s]+(?:\s+[^，,、。；;：:！!？?\s]+)*?(?:里面|里|中|上|内)(?:一下|一遍|所有|全部|这些|那些|各个|每个|\s)*$`)
+
+// assistantStepQualifierSpan is how far, in runes, the 的 of an attribute
+// may follow its state word: "已有的", "无用的", "没有提交的", "已经存在的".
+const assistantStepQualifierSpan = 3
+
+// assistantStepStateQualifies reports whether the state word at
+// object[start:end] only qualifies the step's object ("检查已有的测试用例",
+// "检查无用的依赖", "核对所有这些没有提交的改动", "检查项目里已有的配置").
+// It does so only when a 的 closes a short attribute right after it, and
+// what comes before it is a quantifier or demonstrative
+// (assistantStepObjectLead) or, for 已/已经, a place (assistantStepObjectPlace).
+// With a subject in front ("检查日志已无明显的异常", "检查日志没有新的异常"),
+// an existential after a place ("检查日志里没有新的异常"), another state word
+// before 的 ("确认日志里已经没有之前的异常") or a verb phrase ("检查日志已经
+// 有新的报错") it is the predicate and states the finding.
+func assistantStepStateQualifies(object string, start, end int) bool {
+	lead, word := strings.TrimSpace(object[:start]), object[start:end]
+	if !assistantStepObjectLead.MatchString(lead) {
+		if !strings.HasPrefix(word, "已") || assistantStepStateWord.MatchString(lead) || !assistantStepObjectPlace.MatchString(lead) {
+			return false
+		}
+	}
+	attr, _, ok := strings.Cut(object[end:], "的")
+	if !ok || attr == "" || utf8.RuneCountInString(attr) > assistantStepQualifierSpan {
+		return false
+	}
+	// "已有的" qualifies; "已经有新的报错" states what is there now.
+	if strings.HasPrefix(attr, "有") && attr != "有" {
+		return false
+	}
+	return !strings.ContainsFunc(attr, unicode.IsSpace) && !strings.ContainsAny(attr, "，,、。；;：:") && !assistantStepStateWord.MatchString(attr)
+}
+
+// assistantStepThen opens the next step after a completed action in the same
+// clause: "检查完依赖再升级" names an order, not what the check found.
+var assistantStepThen = regexp.MustCompile(`再|然后|接着|随后|之后`)
+
+// assistantStepReportsOutcome reports whether a clause after a rerun
+// instruction names a step to take ("然后修复报错", "再查看日志") or states
+// its outcome ("然后确认为端口冲突", "再查看日志：端口冲突"). It only decides
+// whether a rerun keeps 失败: an outcome keeps it, so the reply is delivered
+// as main did. Ordinary "然后…" plan steps do not go through it; there the
+// same markers are as often part of the step ("然后整理为表格", "然后检查已有
+// 的测试用例").
+func assistantStepReportsOutcome(rest string) bool {
+	rest = strings.TrimSpace(rest)
+	rest = assistantRerunStepConnector.ReplaceAllString(rest, "")
+	if rest == "" {
+		return false
+	}
+	loc := assistantStepOpener.FindStringIndex(rest)
+	if loc == nil {
+		return false
+	}
+	if assistantStepQuestion.MatchString(rest) {
+		return false
+	}
+	object := rest[loc[1]:]
+	if object == "" {
+		return false
+	}
+	// "修到测试全部通过为止" names the state a step runs until, and
+	// "查到对应提交后回滚" names a precondition for the next step.
+	if strings.Contains(rest, "为止") {
+		return false
+	}
+	if plan, matched := assistantPlanStatesPrecondition(rest); matched && plan {
+		return false
+	}
+	if assistantStepComplement.MatchString(object) {
+		return !assistantStepThen.MatchString(object)
+	}
+	return assistantStepFindingIn(rest[:loc[1]], object)
+}
+
+// assistantStepGoalStart follows a perfective 后 that opens a precondition
+// the next step is to reach ("修改后确保接口没问题"), not a finding.
+var assistantStepGoalStart = []string{"确保", "保证", "验证", "确认", "检查", "再", "继续", "然后", "接着", "随后"}
+
+// assistantStepScopeNoun closes an object whose parts a colon goes on to
+// list: "查看现在的配置：端口和超时", "核对这些参数：并发和重试次数",
+// "查看日志：端口、超时".
+var assistantStepScopeNoun = regexp.MustCompile(`(?:配置|设置|参数|选项|字段|范围|内容|重点|几项|几点|方面|指标|日志)$`)
+
+// assistantStepListSep joins the parts of such a list.
+var assistantStepListSep = regexp.MustCompile(`\s*(?:以及|和|及|与|跟|、)\s*`)
+
+// assistantStepListPartState names the state a thing is in ("端口冲突",
+// "端口占用") rather than an aspect of the object, so a part carrying it
+// states a finding even behind a scope noun that also opens bare names
+// ("查看日志：端口冲突" vs "查看日志：端口、超时").
+var assistantStepListPartState = regexp.MustCompile(`冲突|异常|占用|死锁|崩溃|挂掉|泄露|泄漏`)
+
+// assistantStepColonLists reports whether a colon after a step's object
+// lists the parts the step covers rather than stating what it found: the
+// object ends in a scope noun and the colon is followed by two or more bare
+// names ("查看现在的配置：端口和超时", "检查现在的配置：端口、超时、并发",
+// "查看日志：端口、超时"). "再查看日志：端口冲突", "查看现在
+// 的配置：超时太短" and a list of bare state names only ("查看日志：报
+// 错、超时") state a finding: names that all state how the run turned out
+// report it, while a list that names an aspect besides a state
+// ("核对参数：并发、超时") lists what the step goes on to check.
+func assistantStepColonLists(object, list string) bool {
+	if !assistantStepScopeNoun.MatchString(strings.TrimSpace(object)) {
+		return false
+	}
+	parts := assistantStepListSep.Split(strings.TrimSpace(list), -1)
+	if len(parts) < 2 {
+		return false
+	}
+	bareStates := 0
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if !assistantStepListName(part, true) {
+			return false
+		}
+		if assistantStepBareStateName(part) {
+			bareStates++
+		}
+	}
+	return bareStates < len(parts)
+}
+
+// assistantStepBareStateName reports whether part is a bare state word
+// ("报错", "超时", "失败") rather than an aspect of the object a colon
+// list names ("端口", "并发", "重试次数").
+func assistantStepBareStateName(part string) bool {
+	for _, word := range assistantRerunVerdictWord {
+		if part == word && assistantRerunObjectNoun(word, word) {
 			return true
 		}
 	}
 	return false
+}
+
+func assistantStepListName(part string, allowVerdictNoun bool) bool {
+	if part == "" || utf8.RuneCountInString(part) > assistantStepListPartMax ||
+		assistantStepStateWord.MatchString(part) || assistantRerunOutcome.MatchString(part) ||
+		strings.ContainsAny(part, "，,。；;：:") || assistantPlanStatement.MatchString(part) ||
+		assistantStepListPartState.MatchString(part) {
+		return false
+	}
+	for _, word := range assistantRerunVerdictWord {
+		if strings.Contains(part, word) && !(allowVerdictNoun && strings.HasSuffix(part, word) && assistantRerunObjectNoun(word, word)) {
+			return false
+		}
+	}
+	for _, word := range assistantRerunOutcomeWord {
+		if strings.Contains(part, word) {
+			return false
+		}
+	}
+	return true
+}
+
+// assistantStepListPartMax bounds, in runes, one name in such a list.
+const assistantStepListPartMax = 8
+
+// assistantStepFindingIn reports whether a step's object states how things
+// turned out: "确认为端口冲突", "定位原因为端口冲突", "排查原因：端口冲突",
+// "检查日志没有异常", "检查端口已释放", "修复后全绿", "确认问题在配置文件".
+// verb is the step verb the object follows. Each marker counts only where it
+// states a finding: 为 after a judging verb, after an analysing verb when it
+// names a cause, or after a finding subject, 在 after a finding subject, 没有/无/已 as the
+// predicate rather than opening a short attribute of the object
+// (assistantStepStateQualifies). "整理为表格", "记录在文档里", "检查已有的
+// 测试用例" and "检查无用的依赖" are still steps. A colon, half or full
+// width, that opens a plan header ("检查范围：配置文件和测试") or lists the
+// parts of the object ("查看现在的配置：端口和超时") is part of the step.
+func assistantStepFindingIn(verb, object string) bool {
+	i := strings.IndexAny(object, "：:")
+	if i >= 0 {
+		before := object[:i]
+		header := false
+		for _, lead := range assistantPlanLeadIn {
+			if strings.HasPrefix(strings.TrimSpace(before), lead) {
+				header = true
+				break
+			}
+		}
+		_, size := utf8.DecodeRuneInString(object[i:])
+		if !header && !assistantStepColonLists(before, object[i+size:]) {
+			return true
+		}
+		object = object[i+size:]
+	}
+	if strings.HasPrefix(object, "后") {
+		tail := strings.TrimSpace(object[len("后"):])
+		for _, goal := range assistantStepGoalStart {
+			if strings.HasPrefix(tail, goal) {
+				return false
+			}
+		}
+		return true
+	}
+	if strings.Contains(object, "确实") {
+		return true
+	}
+	if strings.HasPrefix(object, "为") && (assistantStepJudgeVerb.MatchString(verb) ||
+		assistantStepAnalyseVerb.MatchString(verb) && assistantStepCause.MatchString(object)) {
+		return true
+	}
+	if assistantStepFindingSubject.MatchString(object) {
+		return true
+	}
+	for _, loc := range assistantStepStateWord.FindAllStringIndex(object, -1) {
+		if object[loc[0]:loc[1]] == "无" && strings.HasPrefix(object[loc[1]:], "法") {
+			continue
+		}
+		if !assistantStepStateQualifies(object, loc[0], loc[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+var assistantListMarker = regexp.MustCompile(`^(?:[-*•·]|\d{1,2}[.、)）]|[(（]\d{1,2}[)）]|[①-⑳]|[一二三四五六七八九十]{1,3}、)\s*`)
+
+// assistantPlanLeadIn opens a line that names a step of the plan in prose
+// rather than as a list item, as in "首先读取配置文件和测试。" or
+// "检查范围：配置文件和测试。".
+var assistantPlanLeadIn = []string{"首先", "先", "第一步", "第二步", "第三步", "最后", "具体步骤", "步骤", "计划", "检查范围", "检查", "目标", "范围", "First", "first", "Step"}
+
+// assistantPlanVerb is an action a plan step is made of, without the
+// perfective 了 ("先确认分支" plans the check; "先确认了分支" reports it).
+// 测试 is left out: as a noun it opens reports ("测试失败 3 个", "测试挂在
+// 网络超时"), and a step that runs tests names 跑/运行 as well.
+var assistantPlanVerb = []string{"读", "看", "查", "搜", "跑", "运行", "执行", "检查", "确认", "汇总", "整理", "对比", "分析", "验证", "修改", "实现", "记录", "列出", "定位", "复现", "关注", "核对", "排查", "梳理"}
+
+// assistantPlanVerbEN is the English counterpart of assistantPlanVerb, matched
+// as whole words: "It reads the config on start." describes the code, it does
+// not plan a read.
+var assistantPlanVerbEN = regexp.MustCompile(`(?i)\b(?:review|read|check|run|test)\b`)
+
+// assistantPlanVerdictMark states how things are ("测试全过", "接口没问题", "lint 干净").
+// A plan names such a state only as something still to be verified, so a line
+// carrying it without a check intent is an answer.
+var assistantPlanVerdictMark = []string{"全过", "都过", "通过", "没问题", "没有问题", "无异常", "没有异常", "干净"}
+
+// assistantPlanCheckIntent marks a verdict as still to be verified or
+// reached, as in "确认测试都通过", "看看有没有异常", "改代码，让测试通过" or
+// "跑测试直到全部通过".
+var assistantPlanCheckIntent = []string{"确认", "检查", "验证", "看看", "看下", "看一下", "是否", "有没有", "能否", "会不会", "让", "确保", "保证", "直到", "使得", "使其"}
+
+// assistantPlanPassSubject is what 通过 can be a verdict about. "再通过 API
+// 拉取提交记录" uses 通过 as "via" and stays a step.
+var assistantPlanPassSubject = []string{"测试", "单测", "用例", "构建", "CI", "ci", "门禁", "lint"}
+
+// assistantPlanPassActSubject is a check that can also be the verb before a
+// "via" 通过: "检查通过，工作区干净。" states the verdict, "检查通过 API 拿到
+// 的数据" plans a check. It is the verdict's subject only when 通过 closes
+// the clause.
+var assistantPlanPassActSubject = []string{"检查", "审核", "校验"}
+
+// assistantPlanCleanupVerb precedes 干净 in a step ("把临时目录清理干净")
+// rather than describing a state ("lint 也干净").
+var assistantPlanCleanupVerb = []string{"清理", "清空", "清除", "删除", "删掉", "擦", "洗", "扫", "收拾"}
+
+// assistantPlanCleanComplement is a verb that takes 干净 as its result
+// complement right after it ("清干净", "整理干净", "改干净"): the step makes
+// something clean. A state is stated with an adverb or a subject instead
+// ("工作区已经干净", "lint 也干净").
+var assistantPlanCleanComplement = []string{"清", "理", "扫", "弄", "搞", "洗", "擦", "删", "改", "收拾", "打扫"}
+
+// assistantPlanCleanGoal reports whether the 干净 at i is the result a step
+// is to reach: a complement right after its verb, or the end of a 把
+// construction ("把分支整理干净", "把环境弄得干净").
+func assistantPlanCleanGoal(line string, i int) bool {
+	before := strings.TrimSuffix(line[:i], "得")
+	for _, verb := range assistantPlanCleanComplement {
+		if strings.HasSuffix(before, verb) {
+			return true
+		}
+	}
+	clause := before
+	if loc := assistantPlanClause.FindAllStringIndex(clause, -1); len(loc) > 0 {
+		clause = clause[loc[len(loc)-1][1]:]
+	}
+	return strings.Contains(clause, "把")
+}
+
+// assistantPlanTargetIn reports whether line names the state a step runs
+// until, as in "修到测试全部通过为止". "到目前为止" dates a report instead.
+func assistantPlanTargetIn(line string) bool {
+	for _, since := range []string{"目前为止", "现在为止", "今为止", "此为止"} {
+		line = strings.ReplaceAll(line, since, "")
+	}
+	return strings.Contains(line, "为止")
+}
+
+func assistantPlanStatesVerdict(line string) bool {
+	if assistantPlanTargetIn(line) {
+		return false
+	}
+	if strings.Contains(line, "通过") {
+		// The verdict's own subject is not a check intent: "检查通过" states
+		// the result, "确认检查通过" still plans to verify it.
+		rest, ok := assistantPlanPassVerdict(line)
+		return ok && !assistantPlanCheckIntentIn(rest)
+	}
+	if i := strings.Index(line, "干净"); i >= 0 && !assistantPlanCheckIntentIn(line) {
+		for _, verb := range assistantPlanCleanupVerb {
+			if strings.Contains(line[:i], verb) {
+				return false
+			}
+		}
+		return !assistantPlanCleanGoal(line, i)
+	}
+	if strings.Contains(line, "干净") {
+		return false
+	}
+	if assistantPlanCheckIntentIn(line) {
+		return false
+	}
+	for _, mark := range assistantPlanVerdictMark {
+		if strings.Contains(line, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+func assistantPlanCheckIntentIn(line string) bool {
+	for _, intent := range assistantPlanCheckIntent {
+		if strings.Contains(line, intent) {
+			return true
+		}
+	}
+	return false
+}
+
+// assistantPlanPassVerdict reports whether 通过 is a verdict: it follows a
+// subject it passes ("测试通过", "单测都通过") or closes a clause
+// ("测试都通过，可以合并。"). It also returns the line without that verdict
+// so the caller can look for a check intent around it.
+func assistantPlanPassVerdict(line string) (string, bool) {
+	for i := 0; ; {
+		j := strings.Index(line[i:], "通过")
+		if j < 0 {
+			return line, false
+		}
+		j += i
+		before := line[:j]
+		for _, skip := range []string{"全部", "都", "均", "也", "已经", "已"} {
+			for strings.HasSuffix(before, skip) {
+				before = strings.TrimSuffix(before, skip)
+			}
+		}
+		after := line[j+len("通过"):]
+		rest := strings.TrimSpace(after)
+		next, _ := utf8.DecodeRuneInString(rest)
+		closes := rest == "" || strings.ContainsRune("，,。.；;！!、", next)
+		for _, subject := range assistantPlanPassSubject {
+			if strings.HasSuffix(before, subject) {
+				return strings.TrimSuffix(before, subject) + after, true
+			}
+		}
+		for _, subject := range assistantPlanPassActSubject {
+			if closes && strings.HasSuffix(before, subject) {
+				return strings.TrimSuffix(before, subject) + after, true
+			}
+		}
+		if closes {
+			return line[:j] + after, true
+		}
+		i = j + len("通过")
+	}
+}
+
+// assistantPlanResultMark is a word a plan line does not carry: it reports
+// what was found (conclusions) instead of what is next.
+var assistantPlanResultMark = []string{"结论", "结果", "如下", "共", "只有", "一致", "返回", "显示", "分别", "已经", "完成", "失败", "正常"}
+
+var assistantPlanListRange = regexp.MustCompile(`^(?:显示|返回)(?:最近|最新|最早|前|最后)(?:的)?\s*(?:\d+|[一二两三四五六七八九十]+)\s*[条次个项行名份]`)
+
+// assistantPlanResultNoun is a noun that contains a result mark without
+// reporting anything ("把返回值和文档核对" plans a check).
+var assistantPlanResultNoun = []string{"返回值"}
+
+// assistantPlanFound matches a verb with the completive 到 that reports
+// what a step turned up, as in "查到 3 个失败用例", "找到两个仓库" or
+// "读取到的配置是 v2".
+var assistantPlanFound = regexp.MustCompile(`\p{Han}?(?:查|找|看|搜|拿|读|取|收|得)到`)
+
+// assistantPlanReportHeader opens a report under a header such as
+// "检查结果：" or "最后结论：", which no plan step uses.
+var assistantPlanReportHeader = regexp.MustCompile(`(?:结论|结果|如下)\s*[：:]`)
+
+// assistantPlanCJKNumber matches counts written as Chinese numerals, as in
+// "项目里有两个 LOOP".
+var assistantPlanCJKNumber = regexp.MustCompile(`[一二两三四五六七八九十][个条位项次]`)
+
+// assistantPlanDigitsOrDate matches numbers, dates and versions.
+// 月/日/号 count only after a numeral: "日志" and "号码" are plain words.
+var assistantPlanDigitsOrDate = regexp.MustCompile(`\d|[一二三四五六七八九十][月日号]`)
+
+// assistantPlanPerfective matches the perfective 了 that reports a step as
+// done. 了解/除了/为了 are plain words, not completions.
+var assistantPlanPerfective = regexp.MustCompile(`了`)
+
+// assistantPlanQuestion opens an embedded question whose 了 belongs to what
+// is being looked into, as in "看看为什么测试挂了" or "看看改了哪些文件".
+var assistantPlanQuestion = []string{"为什么", "为何", "怎么", "哪", "什么", "是否", "有没有", "多少", "谁", "了没", "吗"}
+
+func assistantPlanHasPerfective(line string) bool {
+	for _, word := range []string{"了解", "除了", "为了"} {
+		line = strings.ReplaceAll(line, word, "")
+	}
+	for _, clause := range assistantPlanClause.Split(line, -1) {
+		if !assistantPlanPerfective.MatchString(clause) {
+			continue
+		}
+		question := false
+		for _, word := range assistantPlanQuestion {
+			if strings.Contains(clause, word) {
+				question = true
+				break
+			}
+		}
+		if !question {
+			return true
+		}
+	}
+	return false
+}
+
+var assistantPlanClause = regexp.MustCompile(`[，,。；;！!]`)
+
+// These imperatives can follow a project, branch or object before the verb.
+// Digits in that scope (such as "在 v2 分支上") are part of the target.
+// A line opening with 对比 starts with the verb itself, not with 对 and a
+// scope ("对比两次运行的结果" is not 对 + "比两次运行").
+var assistantPlanCommand = regexp.MustCompile(`^(?:(?:(?:在|把)[^，,。；;：:！？!?\n]+?|对[^比，,。；;：:！？!?\n][^，,。；;：:！？!?\n]*?)(?:跑|运行|执行|检查|验证|核对|列出|对比|比较|拉取|打开|编译)|(?:比较|对比|拉取|打开|编译))`)
+
+// 比较 also modifies adjectives ("比较稳定" describes a result).
+var assistantPlanComparisonDegree = regexp.MustCompile(`^(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)(?:[，,。；;！!]|$)`)
+
+// An action used as a noun or followed by a measured outcome reports a result.
+var assistantPlanCommandReport = regexp.MustCompile(`^(?:的|了|器|状态|速度|时间)|(?:耗时|用时|发现|得到|结果(?:是|为))`)
+
+// assistantPlanProse reports whether a line after a plan opening continues
+// the plan in prose: it opens with a plan lead-in or names a step to take,
+// and it carries no result of work already done.
+func assistantPlanProse(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return false
+	}
+	if assistantReportsDoneWork(strings.TrimSpace(line)) || assistantPlanHasPerfective(line) || assistantPlanStatesVerdict(line) || assistantPlanReportHeader.MatchString(line) {
+		return false
+	}
+	// A goal ("确保 lint 干净", "保证构建通过") names the state a step is to
+	// reach, not one already found.
+	for _, goal := range assistantPlanGoal {
+		if strings.HasPrefix(line, goal) {
+			return true
+		}
+	}
+	if assistantPlanTargetIn(line) {
+		return true
+	}
+	// "拿到 token 后调用接口", "扫描到本地目录后比较差异" or "等拿到权限再
+	// 部署" names what a step waits for: the 到 is a precondition, not
+	// something found. "部署完成后接口返回 200" turns out to report what
+	// followed, so it is no plan either.
+	if plan, matched := assistantPlanStatesPrecondition(line); matched {
+		if !plan {
+			return false
+		}
+		return !assistantPlanStatesTotal(line) && !assistantPlanStatesStatus(line)
+	}
+	// A plan lead-in ("先…", "最后…", "第一步：…", "Step 1: …") opens a step
+	// unless the line is one of the forms that report what was found: a
+	// report header, a stated total, a status that closes a clause, a
+	// verdict or work already done. Its action may come after a count or a
+	// result word, as in "先拉取最新的 5 条记录" or "最后给出结论。".
+	for _, lead := range assistantPlanLeadIn {
+		if strings.HasPrefix(line, lead) {
+			return !assistantPlanStatesTotal(line) && !assistantPlanStatesStatus(line)
+		}
+	}
+	if command := assistantPlanCommand.FindString(line); command != "" {
+		object := strings.TrimSpace(line[len(command):])
+		if strings.HasSuffix(command, "比较") && assistantPlanComparisonDegree.MatchString(object) {
+			return false
+		}
+		return !assistantPlanCommandReport.MatchString(object) &&
+			!assistantPlanStatesTotal(line) && !assistantPlanStatesStatus(line) &&
+			assistantPlanResultStart(line, false) == len(line)
+	}
+	// An action word names a step only before any result it might be
+	// reporting ("接口看着正常" reports the state 正常). A line with a count
+	// or date is a step only when it opens with the action, as in "重点关注
+	// 最近 3 次提交" or "读一下 v2 的配置"; "项目里有 4 个 LOOP，都在运
+	// 行。" reports what was found.
+	if assistantPlanCJKNumber.MatchString(line) || assistantPlanDigitsOrDate.MatchString(line) {
+		// A count can limit the requested list rather than report a result.
+		if loc := assistantPlanListRange.FindStringIndex(line); loc != nil {
+			object := line[loc[1]:]
+			return !assistantPlanStatement.MatchString(object) && !assistantPlanStatesStatus(object) &&
+				assistantPlanResultStart(object, false) == len(object)
+		}
+		return assistantPlanOpensWithAction(line) && assistantPlanNamesAction(line[:assistantPlanResultStart(line, true)])
+	}
+	return assistantPlanNamesAction(line[:assistantPlanResultStart(line, false)])
+}
+
+// assistantPlanBareStep reports whether a line after a plan opening that
+// names no known action or lead-in still continues the plan. Steps take
+// open-ended verbs ("重启服务", "部署到测试环境", "统计各成员的提交数"), so
+// instead of listing them all, such a line is a step unless it states
+// something: work already done, a verdict, a total or status, a result word,
+// or a statement such as "配置没改过", "负责人是 bob" or "这个连接比较慢".
+// List items and "然后…" steps are judged by assistantPlanStep alone.
+func assistantPlanBareStep(line string) bool {
+	line = strings.TrimSpace(line)
+	first, _ := utf8.DecodeRuneInString(line)
+	if !unicode.Is(unicode.Han, first) || utf8.RuneCountInString(line) > assistantPlanBareStepMax {
+		return assistantPlanBareStepEN(line)
+	}
+	if _, ok := cutAssistantListMarker(line); ok {
+		return false
+	}
+	if assistantReportsDoneWork(line) || assistantPlanHasPerfective(line) || assistantPlanStatesVerdict(line) ||
+		assistantPlanReportHeader.MatchString(line) || assistantPlanStatesTotal(line) || assistantPlanStatesStatus(line) {
+		return false
+	}
+	// assistantPlanProse already accepts a precondition that plans a step;
+	// the rest report what followed it.
+	if _, matched := assistantPlanStatesPrecondition(line); matched {
+		return false
+	}
+	// Digits, dates and versions report what was found ("拉取最新代码耗时 5
+	// 秒"); a step that names one is accepted by assistantPlanProse when it
+	// opens with a known action or scope ("在 v2 分支上跑测试"). A count in
+	// words after the verb ("合并两个分支", "回滚最近一次提交") names the
+	// object; one that opens the line ("两个服务都在线") is its subject.
+	if assistantPlanResultStart(line, false) < len(line) || assistantPlanDigitsOrDate.MatchString(line) {
+		return false
+	}
+	if loc := assistantPlanCJKNumber.FindStringIndex(line); loc != nil && loc[0] == 0 {
+		return false
+	}
+	line = assistantPlanStatementNoise.Replace(line)
+	line = assistantPlanAttributive.ReplaceAllString(line, "$1")
+	return !assistantPlanStatement.MatchString(line)
+}
+
+// assistantPlanBareStepMax bounds a bare step: a longer line without a known
+// action is more likely an explanation than a step.
+const assistantPlanBareStepMax = 40
+
+// assistantPlanStatement marks a line that states how things are rather than
+// a step to take: a subject such as 这个/当前 opening it, a copula, an
+// existence or negation, a location (配置文件在…), a degree adverb before a
+// quality, a judgement (应该/可能/看起来/建议), a finding, a need or
+// possibility (需要/可以/即可), who owns it (由 bob 负责), an ongoing state
+// (运行中/还在排队), an outcome to expect (重启就能恢复, 会自动重启), or a
+// comparison or state word. 问题 and 最新 alone are what a step acts on
+// ("排查问题根因", "拉取最新代码").
+var assistantPlanStatement = regexp.MustCompile(`^(?:这|那|该|它|其|当前|目前|现在|大部分|大多数|每|总体|整体|全部|都)|是|有|没|不是|不在|不会|不用|不需要|已|正在|\p{Han}在|很|非常|挺|太|比较(?:快|慢|好|差|高|低|多|少|简单|复杂|稳定|清晰|方便)|应该|可能|看起来|看着|似乎|估计|大概|建议|推荐|因为|所以|^说明|说明了|出在|落后|领先|在线|离线|才能|一样|相同|发现|得到|耗时|用时|找到|^问题|需要|只需|无需|不必|即可|可以|只能|能够|导致|仍|还在|暂|为空|就能|就可以|就行|就好|就会|会自动|会恢复|会生效|记得|别忘|位于|开着|关着|不够|^由|^归[^档类纳并还零]|负责[。.!！]?$|中[。.!！]?$`)
+
+// assistantPlanAttributive matches 有/没有 inside a modifier after a word,
+// as in "合并有冲突的分支" or "补齐没有测试的模块": it describes the
+// object and states nothing. "接口有问题。" has no 的 modifier and stays a
+// statement; "项目里有冲突的文件。" is read as a step and continued, which
+// is what main did for every line after a plan opening.
+var assistantPlanAttributive = regexp.MustCompile(`(\p{Han})(?:没有|有)[^，,。；;！!：:的\s]{1,8}的`)
+
+// assistantPlanStatementNoise holds words that contain a statement mark
+// without stating anything: "所有", an embedded yes/no question ("是否",
+// "有没有", "改了没有") or a filter ("已合并的 PR").
+var assistantPlanStatementNoise = strings.NewReplacer("所有", "", "是否", "", "是不是", "", "还是", "", "有没有", "", "有无", "", "了没有", "", "了没", "", "已合并", "", "已关闭", "")
+
+// assistantPlanBareStepVerbEN opens an English imperative step: "Open the
+// config file." plans, "It reads the config on start." describes the code.
+var assistantPlanBareStepVerbEN = regexp.MustCompile(`^(?:Open|Compare|Pull|Fetch|Build|Compile|List|Update|Restart|Deploy|Install|Inspect|Search|Find|Verify|Confirm|Look|Rerun|Re-run|Diff|Sync|Merge|Rebase|Grep)\b`)
+
+func assistantPlanBareStepEN(line string) bool {
+	if !assistantPlanBareStepVerbEN.MatchString(line) || utf8.RuneCountInString(line) > assistantPlanBareStepMax*2 {
+		return false
+	}
+	return !assistantPlanDigitsOrDate.MatchString(line) && !assistantPlanStatementEN.MatchString(line)
+}
+
+var assistantPlanStatementEN = regexp.MustCompile(`(?i)\b(?:is|are|was|were|found|returned|passed|failed)\b`)
+
+// assistantPlanGoal opens a line that names the state the work is to reach.
+var assistantPlanGoal = []string{"确保", "保证", "务必", "Make sure", "make sure", "Ensure", "ensure"}
+
+// assistantPlanTotal states how many there are: "共 3 个提交", "范围只有
+// internal/httpapi 一个包", "仓库有两个分支".
+var assistantPlanTotal = regexp.MustCompile(`(?:共|只有|仅有|有)[^，,。；;]*?(?:\d+|[一二两三四五六七八九十]+)\s*[个条位项次处份家包件种组台]`)
+
+// assistantPlanStatus is a state that closes a clause, as in "最近一次成功。"
+// or "接口看着正常".
+var assistantPlanStatus = regexp.MustCompile(`(?:成功|正常|失败|异常|报错|超时)(?:了)?(?:[，,。；;！!]|$)`)
+
+// assistantPlanStatesTotal reports whether line states a total. "看看有没有
+// 3 个以上的失败" still checks for one.
+func assistantPlanStatesTotal(line string) bool {
+	return assistantPlanTotal.MatchString(strings.ReplaceAll(line, "有没有", "")) && !assistantPlanCheckIntentIn(line)
+}
+
+// assistantPlanStatesStatus reports whether line states a status rather than
+// one still to be checked ("先确认服务是否正常") or the object of a step
+// ("先修复报错", "最后排查异常").
+func assistantPlanStatesStatus(line string) bool {
+	if assistantPlanCheckIntentIn(line) {
+		return false
+	}
+	for _, loc := range assistantPlanStatus.FindAllStringIndex(line, -1) {
+		if !assistantPlanStatusIsObject(line[:loc[0]], line[loc[0]:loc[1]]) {
+			return true
+		}
+	}
+	return false
+}
+
+// assistantPlanStatusNoun is a status that is also a noun a step can act on
+// ("修复报错", "处理超时"). 成功/失败/正常 after a verb state its outcome
+// ("部署失败", "运行成功"), so they are left out.
+var assistantPlanStatusNoun = []string{"报错", "异常", "超时"}
+
+// assistantPlanStatusVerb is an action that takes such a noun as its object.
+var assistantPlanStatusVerb = []string{"修复", "修", "排查", "定位", "复现", "分析", "处理", "解决", "查看", "检查", "调查", "跟进", "诊断", "避免", "规避", "消除", "捕获", "收集", "统计", "汇总", "记录", "忽略", "屏蔽", "查", "看", "找"}
+
+// assistantPlanStatusModifier may stand between the verb and its object, as
+// in "定位这个报错" or "处理相关的超时".
+var assistantPlanStatusModifier = []string{"的", "这个", "这些", "那个", "那些", "该", "此", "相关", "所有", "全部", "最新", "最近", "新增"}
+
+func assistantPlanStatusIsObject(before, status string) bool {
+	noun := false
+	for _, word := range assistantPlanStatusNoun {
+		if strings.HasPrefix(status, word) {
+			noun = true
+			break
+		}
+	}
+	if !noun {
+		return false
+	}
+	before = strings.TrimSpace(before)
+	for trimmed := true; trimmed; {
+		trimmed = false
+		for _, modifier := range assistantPlanStatusModifier {
+			if rest, ok := strings.CutSuffix(before, modifier); ok {
+				before, trimmed = strings.TrimSpace(rest), true
+			}
+		}
+	}
+	for _, verb := range assistantPlanStatusVerb {
+		if strings.HasSuffix(before, verb) {
+			return true
+		}
+	}
+	return false
+}
+
+// assistantPlanPrecondition matches a condition the next step waits for, as in
+// "拿到 token 后调用接口", "扫描到本地目录后比较差异", "部署完成后验证接口是否
+// 正常" or "等拿到权限再部署". It is any verb with the completive 到 or a
+// completion (完成/结束/完毕) followed by a temporal 后/再/才.
+var assistantPlanPrecondition = regexp.MustCompile(`(?:\p{Han}到|完成|结束|完毕)[^，,。；;！!：:]*?(?:之后|以后|后|再|才)`)
+
+// assistantPlanEventStart is a past-tense event: "检查到一半后报错" reports
+// what happened, it does not plan a step after the 报错.
+var assistantPlanEventStart = []string{"报错", "崩溃", "挂掉", "挂了", "中断", "退出", "卡住", "卡死"}
+
+// assistantPlanFinding follows a precondition in a report of what it turned
+// up: "查到原因后发现是配置错误".
+var assistantPlanFinding = []string{"发现", "显示", "表明", "原因是", "结论", "确认是", "原来"}
+
+// assistantPlanCheckTarget is an interrogative tail: it asks about the state
+// the step checks ("验证接口是否正常") instead of reporting it.
+var assistantPlanCheckTarget = []string{"是否", "有没有", "能否", "会不会"}
+
+func assistantPlanCheckTargetIn(line string) bool {
+	for _, target := range assistantPlanCheckTarget {
+		if strings.Contains(line, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// assistantPlanStatesPrecondition reports whether line plans a step after a
+// precondition it waits for. matched reports whether the line names such a
+// precondition at all, so a caller can rule the line out instead of judging it
+// by its action word. Words that start with 后 (后端, 后续…) do not close one.
+func assistantPlanStatesPrecondition(line string) (plan, matched bool) {
+	masked := line
+	for _, word := range []string{"后端", "后台", "后续", "后面", "后者", "后缀", "后果", "后门", "后来", "再次"} {
+		masked = strings.ReplaceAll(masked, word, strings.Repeat("·", utf8.RuneCountInString(word)))
+	}
+	loc := assistantPlanPrecondition.FindStringIndex(masked)
+	if loc == nil {
+		return false, false
+	}
+	rest := masked[loc[1]:]
+	// "部署完成后验证接口是否正常" still asks rather than reports; "查到对
+	// 应提交后，确认是 abc123 引入的" reports what the check found.
+	if assistantPlanCheckTargetIn(rest) {
+		return true, true
+	}
+	for _, event := range assistantPlanEventStart {
+		if strings.HasPrefix(strings.TrimSpace(rest), event) {
+			return false, true
+		}
+	}
+	for _, finding := range assistantPlanFinding {
+		if strings.Contains(rest, finding) {
+			return false, true
+		}
+	}
+	// "拿到 token 后接口返回 200" reports what followed.
+	return assistantPlanResultStart(rest, true) == len(rest), true
+}
+
+// assistantPlanResultStart returns where the first result word of line
+// starts, or len(line) if it has none. With counts set, a count or date
+// ("3 次", "两个") also starts a result.
+func assistantPlanResultStart(line string, counts bool) int {
+	limit := len(line)
+	for _, mark := range assistantPlanResultMark {
+		for from := 0; from < limit; {
+			i := strings.Index(line[from:], mark)
+			if i < 0 {
+				break
+			}
+			i += from
+			if !assistantPlanResultNounAt(line, i) {
+				if i < limit {
+					limit = i
+				}
+				break
+			}
+			from = i + len(mark)
+		}
+	}
+	if loc := assistantPlanFound.FindStringIndex(line); loc != nil && loc[0] < limit {
+		limit = loc[0]
+	}
+	if counts {
+		for _, re := range []*regexp.Regexp{assistantPlanCJKNumber, assistantPlanDigitsOrDate} {
+			if loc := re.FindStringIndex(line); loc != nil && loc[0] < limit {
+				limit = loc[0]
+			}
+		}
+	}
+	return limit
+}
+
+// assistantPlanOpensWithAction reports whether line starts with an action,
+// after an adverb such as 重点 or 逐项.
+func assistantPlanOpensWithAction(line string) bool {
+	for _, adverb := range []string{"重点", "逐项", "逐个", "分别", "也", "还要", "需要"} {
+		line = strings.TrimPrefix(line, adverb)
+	}
+	for _, verb := range assistantPlanVerb {
+		if strings.HasPrefix(line, verb) {
+			return true
+		}
+	}
+	return false
+}
+
+func assistantPlanResultNounAt(line string, i int) bool {
+	for _, noun := range assistantPlanResultNoun {
+		if strings.HasPrefix(line[i:], noun) {
+			return true
+		}
+	}
+	clause := line[:i]
+	if loc := assistantPlanClause.FindAllStringIndex(clause, -1); len(loc) > 0 {
+		clause = clause[loc[len(loc)-1][1]:]
+	}
+	clause = strings.TrimSpace(clause)
+	switch {
+	case strings.HasPrefix(line[i:], "结果") || strings.HasPrefix(line[i:], "结论"):
+		// "把结果整理成表格。" or "把结论写进文档。" acts on the result: 把
+		// puts it before the verb as the object of the step.
+		if strings.Contains(clause, "把") {
+			return true
+		}
+		// "等待 CI 结果。", "查看构建结果。" or "输出最终结果。" waits for,
+		// reads or writes the result that closes the line; it reports none.
+		// "导出结果到 CSV。" or "把结果发给你。" names where the result goes.
+		end := strings.TrimSpace(line[i+len("结果"):])
+		return (end == "" || assistantPlanClauseEnd.MatchString(end) || assistantPlanResultDestination.MatchString(end)) &&
+			assistantPlanActOnResult.MatchString(clause)
+	case strings.HasPrefix(line[i:], "显示"), strings.HasPrefix(line[i:], "返回"):
+		// "显示所有成员。" or "返回结果。" opens with the imperative; "日志
+		// 显示…" or "接口返回…" reports what something shows or returns.
+		return i == 0
+	case strings.HasPrefix(line[i:], "完成"):
+		// "等构建完成。" or "等待 CI 完成。" waits for the completion.
+		return assistantPlanAwaitStart.MatchString(clause)
+	}
+	return false
+}
+
+// assistantPlanClauseEnd is the punctuation that may close a clause.
+var assistantPlanClauseEnd = regexp.MustCompile(`^[。.!！]$`)
+
+// assistantPlanActOnResult opens a clause whose action takes the result that
+// closes it as its object.
+var assistantPlanActOnResult = regexp.MustCompile(`^(?:(?:稍后|随后|接着|然后|再)\s*)*(?:等待?|等一下|查看|看看|看一下|拿|获取|收集|输出|给出|发出?|发送|展示|贴出|列出|对比|比较|整理|汇总|核对|分析|记录|写出|写入|汇报|报告|告诉你?|导出|保存|存下?|上传|下载|打印|回复|返回|提交|同步|推送|转发|附上|粘贴|复制|反馈|分享|公布|呈现)`)
+
+// assistantPlanResultDestination follows a result a step sends somewhere,
+// as "到 CSV" in "导出结果到 CSV。"; "结果是…" or "结果为空" report it.
+var assistantPlanResultDestination = regexp.MustCompile(`^(?:到|至|给|进|入)`)
+
+// assistantPlanAwaitStart opens a clause that waits for something to happen
+// ("等构建完成"); "等了很久才完成" reports the wait and carries 了.
+var assistantPlanAwaitStart = regexp.MustCompile(`^(?:等待?|等到|等一下)[^了]*$`)
+
+// assistantPlanNamesAction reports whether text names a step to take.
+func assistantPlanNamesAction(text string) bool {
+	for _, verb := range assistantPlanVerb {
+		if strings.Contains(text, verb) {
+			return true
+		}
+	}
+	return assistantPlanVerbEN.MatchString(text)
+}
+
+func cutAssistantListMarker(line string) (string, bool) {
+	marker := assistantListMarker.FindString(line)
+	if marker == "" {
+		return "", false
+	}
+	return strings.TrimSpace(line[len(marker):]), true
+}
+
+// assistantDoneWork matches a clause that opens with a short verb carrying the
+// perfective 了, as in "查了本项目的代码仓库", "检查了配置", "看了一下". A
+// sentence-final 了 further on ("看看为什么测试挂了") is not matched.
+var assistantDoneWork = regexp.MustCompile(`^[^，,。.：:；;！!\s]{1,3}了`)
+
+func assistantReportsDoneWork(rest string) bool {
+	rest = strings.TrimLeft(rest, "，,、 ")
+	for _, prefix := range []string{"我先", "我会先", "让我先"} {
+		rest = strings.TrimPrefix(rest, prefix)
+	}
+	done := assistantDoneWork.FindString(strings.ReplaceAll(rest, "了解", "理解"))
+	if done == "" {
+		return false
+	}
+	// "看看改了哪些文件" looks into what changed; "检查了配置" and "检查完了"
+	// report a check.
+	verb := strings.TrimSuffix(done, "了")
+	for _, intent := range []string{"看看", "看下", "查看", "确认", "检查"} {
+		if rest, ok := strings.CutPrefix(verb, intent); ok && rest != "" && !strings.ContainsAny(rest, "完好过到掉") {
+			return false
+		}
+	}
+	return true
 }
 
 func recoverNativeAssistantReply(raw, projectID string) (assistantReply, bool) {

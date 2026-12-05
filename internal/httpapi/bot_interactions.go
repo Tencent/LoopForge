@@ -162,6 +162,9 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		}
 		full = h.turnPrompt(req, h.resolvedSourceRoot(), false) + "\nThis is a " + botChannelName(bot) + " chat (" + conv.ChatType + "). The current sender is linked to platform account " + user.LoginName + ". Use this account's access and credentials and the current project. Previous senders' permissions do not authorize this request. " + policy
 	}
+	// activity records Main Bot's text and tool calls so a progress note that
+	// preceded the tools is not mistaken for the whole reply.
+	var activity assistantActivityLog
 	generate := h.generate
 	if generate == nil {
 		cliSessionID := newAssistantSessionID()
@@ -173,6 +176,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 				return "", err
 			}
 			raw, nativeID, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: lang.Text(assistantSystemPromptForMode(approval), assistantEnglishSystemPrompt(approval))}, u, func(ev assistantStreamEvent) {
+				activity.add(ev)
 				switch ev.Kind {
 				case "tool":
 					if strings.Contains(ev.Tool, "submit_assistant_reply") {
@@ -198,6 +202,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			botinteraction.ReportProgress(ctx, lang.Text("正在提交回复", "Submitting the reply"))
 			session.SetTerminalOnly()
 		}
+		activity.startRound()
 		raw, cliErr := generate(modelCtx, prompt, user)
 		final, ok := session.takeFinal()
 		if !ok || final.Assistant == nil {
@@ -206,7 +211,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			// from a successful run is accepted: output carrying protocol
 			// JSON (a draft attempt, possibly filtered during parsing) and
 			// progress-only text still go through the terminal retry.
-			if cand, recovered := recoverNativeAssistantReply(raw, bot.ProjectID); cliErr == nil && recovered && !assistantProtocolJSONPresent(raw) && len(cand.Drafts) == 0 && !assistantProgressOnly(cand.Message, messages) {
+			if cand, recovered := recoverNativeAssistantReply(raw, bot.ProjectID); cliErr == nil && recovered && !assistantProtocolJSONPresent(raw) && len(cand.Drafts) == 0 && !assistantProgressOnly(assistantProgressText(cand.Message, activity.roundEvents()), messages) {
 				final, ok = AgentTerminalResult{Kind: AgentTerminalAssistant, Assistant: &cand}, true
 			}
 		}
