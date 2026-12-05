@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const maxSOPNesting = 6
@@ -30,9 +31,10 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(fmt.Errorf("parent run disappeared"))
 		return
 	}
+	lang := locale.Language(parent.ExecutionContext.Language)
 	childID := strings.TrimSpace(node.SOPWorkflowID)
 	if childID == "" {
-		fail(fmt.Errorf("LOOP 节点未选择要跑的流程"))
+		fail(errors.New(lang.Text("LOOP 节点未选择要跑的流程", "Select a child LOOP for this node.")))
 		return
 	}
 	if err := e.guardSOPCycle(parent, childID); err != nil {
@@ -40,7 +42,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	if _, found := e.repo.Workflow(childID); !found {
-		fail(fmt.Errorf("LOOP 流程 %q 不存在", childID))
+		fail(fmt.Errorf(lang.Text("LOOP 流程 %q 不存在", "Child LOOP %q was not found."), childID))
 		return
 	}
 	// A LOOP node does not acquire a sandbox itself. Restore the checkout
@@ -88,37 +90,37 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		exec.TraceID = parent.ExecutionContext.TraceID
 		started, err := e.StartWithRepositories(ctx, childID, childInput, parent.RepositoryContexts(), exec)
 		if err != nil {
-			fail(fmt.Errorf("启动子 LOOP：%w", err))
+			fail(fmt.Errorf(lang.Text("启动子 LOOP：%w", "Start the child LOOP: %w"), err))
 			return
 		}
 		child = started
 		e.updateRun(runID, func(r *domain.Run) {
 			if nr := r.Nodes[node.ID]; nr != nil {
 				nr.ChildRunID = child.ID
-				nr.Activity = "正在执行子 LOOP " + childID
+				nr.Activity = lang.Text("正在执行子 LOOP ", "Running child LOOP ") + childID
 			}
-			e.event(r, node.ID, "sop.started", node.Name+" 启动子流程 "+childID)
+			e.event(r, node.ID, "sop.started", node.Name+lang.Text(" 启动子流程 ", " started child LOOP ")+childID)
 		})
 		e.observe(runID, node.ID, domain.TelemetryEvent{
 			Category: "orchestration", Name: "sop.child.started", Phase: "start",
-			Message:    "子 LOOP 已启动",
+			Message:    lang.Text("子 LOOP 已启动", "Child LOOP started."),
 			Attributes: map[string]any{"childRunId": child.ID, "sopWorkflowId": childID},
 		})
 	} else {
 		if nr := parent.Nodes[node.ID]; nr != nil && isResumePausedChildActivity(nr.Activity) && child.Status == "waiting" && child.PauseRequested {
 			if err := e.ResumePausedContext(ctx, child.ID, nr.Feedback); err != nil {
-				fail(fmt.Errorf("继续子 LOOP %s：%w", child.ID, err))
+				fail(fmt.Errorf(lang.Text("继续子 LOOP %s：%w", "Resume child LOOP %s: %w"), child.ID, err))
 				return
 			}
 		}
 		e.updateRun(runID, func(r *domain.Run) {
 			if nr := r.Nodes[node.ID]; nr != nil {
-				nr.Activity = "正在执行子 LOOP " + childID
+				nr.Activity = lang.Text("正在执行子 LOOP ", "Running child LOOP ") + childID
 			}
 		})
 		e.observe(runID, node.ID, domain.TelemetryEvent{
 			Category: "orchestration", Name: "sop.child.reattached", Phase: "start",
-			Message:    "重新接上仍在运行的子 LOOP",
+			Message:    lang.Text("重新接上仍在运行的子 LOOP", "Reattached to the running child LOOP."),
 			Attributes: map[string]any{"childRunId": child.ID, "sopWorkflowId": childID},
 		})
 	}
@@ -128,7 +130,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	if finished.Status != "succeeded" {
-		fail(fmt.Errorf("子 LOOP %s %s", childID, finished.Status))
+		fail(fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status))
 		return
 	}
 	imported, err := importChildArtifacts(parent.ID, node, attempt, finished)
@@ -145,11 +147,11 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		applied = true
 		nr.ChildRunID = finished.ID
 		r.Artifacts = append(r.Artifacts, imported...)
-		nr.Output = fmt.Sprintf("子 LOOP %s 已完成，交接 %d 个产物", childID, len(imported))
+		nr.Output = fmt.Sprintf(lang.Text("子 LOOP %s 已完成，交接 %d 个产物", "Child LOOP %s completed and handed off %d artifacts."), childID, len(imported))
 		nr.Error = ""
 		nr.Status = "succeeded"
 		nr.FinishedAt = time.Now().UTC()
-		e.event(r, node.ID, "node.succeeded", node.Name+" 已完成")
+		e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已完成", " completed"))
 	})
 	if !applied {
 		return

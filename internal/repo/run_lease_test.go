@@ -75,7 +75,7 @@ func TestParkRunForApprovalRejectsSnapshotBeforeRework(t *testing.T) {
 	if err := s.PutRun(reset); err != nil {
 		t.Fatal(err)
 	}
-	if parked, err := s.ParkRunForApproval(beforeRework); err != nil || parked {
+	if parked, err := s.ParkRunForApproval(beforeRework, false); err != nil || parked {
 		t.Fatalf("parking the pre-rework snapshot = %v, %v", parked, err)
 	}
 	current, _ := s.RunState(run.ID)
@@ -270,5 +270,34 @@ func TestWaitingRunCanBeExplicitlyPaused(t *testing.T) {
 	full, _ := s.RunState(r.ID)
 	if err != nil || !paused.PauseRequested || paused.Status != "waiting" || full.Nodes["gate"] == nil || full.Nodes["gate"].Status != "waiting_approval" {
 		t.Fatal("pause changed pending approval", paused.Status, err)
+	}
+}
+
+func TestSettleRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "run-gate-cancel")
+	run.Status = "waiting"
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := s.RequestRunPause(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := s.RequestRunCancel(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := s.SettleRunPauseAtGate(paused)
+	if err != nil || cleared {
+		t.Fatalf("an older gate cleared a newer cancellation: %v, %v", cleared, err)
+	}
+	current, ok := s.RunState(run.ID)
+	if !ok || !current.CancelRequested || current.Revision != cancelled.Revision {
+		t.Fatalf("cancel state changed: %+v", current)
 	}
 }

@@ -111,6 +111,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if executionContext.Language == "" && locale.FromContext(ctx) == locale.English {
 		executionContext.Language = string(locale.English)
 	}
+	if wf.ID == BaselineAlignWorkflowID {
+		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
+	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {

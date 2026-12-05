@@ -48,27 +48,58 @@ func TestPausedHumanGateDecisions(t *testing.T) {
 	}
 }
 
+// TestPausedHumanGateDecisionEligibility pins which paused runs still accept a
+// direct gate decision. After the merge with main's stalePauseAtGate (#1846),
+// eligibility lives in the approve/reject guards: a pause that parked a
+// checkpoint (an interrupted worker) or that rides a cancel, a recovery, or a
+// non-waiting run keeps the gate closed, while a stale flag on a run parked at
+// an ordinary gate goes through regardless of run kind — main supersedes the
+// helper's old workspace/legacy-group exclusions.
 func TestPausedHumanGateDecisionEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		change func(*domain.Run)
+		name    string
+		change  func(*domain.Run)
+		allowed bool
 	}{
-		{"workspace", func(r *domain.Run) { r.Kind = domain.RunKindWorkspace }},
-		{"legacy group", func(r *domain.Run) { r.WorkflowSnapshot.CollaborationMode = "group" }},
-		{"cancel", func(r *domain.Run) { r.CancelRequested = true }},
-		{"technical recovery", func(r *domain.Run) { r.Nodes["check"].RecoveryState = domain.RunRecoveryMissingResult }},
-		{"retry decision", func(r *domain.Run) { r.Nodes["check"].RecoveryState = domain.RunRecoveryRetryDecision }},
+		{"workspace", func(r *domain.Run) { r.Kind = domain.RunKindWorkspace }, true},
+		{"legacy group", func(r *domain.Run) { r.WorkflowSnapshot.CollaborationMode = "group" }, true},
+		{"cancel", func(r *domain.Run) { r.CancelRequested = true }, false},
+		{"technical recovery", func(r *domain.Run) { r.Nodes["check"].RecoveryState = domain.RunRecoveryMissingResult }, false},
+		{"retry decision", func(r *domain.Run) { r.Nodes["check"].RecoveryState = domain.RunRecoveryRetryDecision }, false},
 		{"interrupted worker", func(r *domain.Run) {
-			r.Nodes["other"] = &domain.NodeRun{Status: "waiting_approval", Activity: "用户暂停"}
-		}},
-		{"worker still stopping", func(r *domain.Run) { r.Nodes["other"] = &domain.NodeRun{Status: "running"} }},
-		{"ended", func(r *domain.Run) { r.Status = "succeeded" }},
+			r.Nodes["other"] = &domain.NodeRun{NodeID: "other", Status: "waiting_approval", Activity: "用户暂停"}
+		}, false},
+		{"worker still stopping", func(r *domain.Run) { r.Nodes["other"] = &domain.NodeRun{NodeID: "other", Status: "running"} }, false},
+		{"ended", func(r *domain.Run) { r.Status = "succeeded" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := domain.Run{Status: "waiting", PauseRequested: true, Nodes: map[string]*domain.NodeRun{"check": {Status: "waiting_approval"}}}
+			e, store := newRecoveryEngine(t)
+			e.executeRuns = false
+			workflow := domain.WorkflowDefinition{ID: "review", Name: "Review", Nodes: []domain.WorkflowNode{
+				{ID: "draft", Type: "approval"}, {ID: "check", Type: "approval", RejectTo: "draft"}, {ID: "ship", Type: "approval"},
+			}, Edges: []domain.WorkflowEdge{{Source: "draft", Target: "check"}, {Source: "check", Target: "ship"}}}
+			if err := store.PutWorkflow(workflow); err != nil {
+				t.Fatal(err)
+			}
+			run := domain.Run{ID: "gate-" + tc.name, WorkflowID: workflow.ID, WorkflowSnapshot: workflow, Status: "waiting", PauseRequested: true,
+				Nodes: map[string]*domain.NodeRun{"draft": {NodeID: "draft", Status: "succeeded"}, "check": {NodeID: "check", Status: "waiting_approval", Attempt: 1}, "ship": {NodeID: "ship", Status: "pending"}}}
 			tc.change(&run)
-			if pausedHumanGate(run, run.Nodes["check"]) {
+			if err := store.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			err := e.Approve(run.ID, "check", "请复核金额", NodeExpectation{NodeID: "check", Status: "waiting_approval", Attempt: 1})
+			if tc.allowed && err != nil {
+				t.Fatalf("expected the gate decision to go through, got %v", err)
+			}
+			if !tc.allowed && err == nil {
 				t.Fatal("expected a blocked gate decision")
+			}
+			if !tc.allowed {
+				return
+			}
+			got, _ := store.RunState(run.ID)
+			if got.PauseRequested || got.Status != "running" {
+				t.Fatalf("gate decision left control: status=%s paused=%t", got.Status, got.PauseRequested)
 			}
 		})
 	}
