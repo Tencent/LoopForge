@@ -464,6 +464,110 @@ func TestDeleteConnectionClearsTheConversationsOnIt(t *testing.T) {
 	}
 }
 
+// A role keeps the connection name on a project asset, so the delete does not
+// rewrite it: for every other member that name may resolve to their own
+// connection. The author still has to hear that their own role now points at
+// nothing, which is what the save reports.
+func TestDeleteConnectionNamesTheRolesThatStillUseIt(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-role-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-role-owner")
+	url := "https://api.example.com"
+	if _, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		"opencode": {
+			{ID: "官方", Name: "官方", APIKey: "sk-a", BaseURL: &url, Default: true},
+			{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-b", BaseURL: &url},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// One project this user can write, one they only read.
+	if err := store.PutProject(domain.Project{ID: "p-mine", Name: "我的项目", OwnerID: user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutProject(domain.Project{ID: "p-theirs", Name: "别人的项目", OwnerID: user.ID + 1,
+		Members: []domain.ProjectMember{{UserID: user.ID, Role: domain.ProjectRoleViewer}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAgent(domain.AgentDefinition{ID: "role-mine", Name: "需求分析师", ProjectID: "p-mine",
+		ExecutorID: "opencode", Model: "mock-model-b", Connection: "备份 Key"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAgent(domain.AgentDefinition{ID: "role-theirs", Name: "别人的角色", ProjectID: "p-theirs",
+		ExecutorID: "opencode", Model: "mock-model-b", Connection: "备份 Key"}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, saved, err := connectionDrop(t, store, user.ID, "opencode", []string{"官方", "备份 Key"}, "备份 Key")
+	if err != nil {
+		t.Fatalf("delete refused although only roles named it: %v", err)
+	}
+	joined := strings.Join(saved.ConnectionWarnings, "；")
+	if !strings.Contains(joined, "1 个角色") || !strings.Contains(joined, "需求分析师") {
+		t.Fatalf("the role in a writable project was not reported: %+v", saved.ConnectionWarnings)
+	}
+	if strings.Contains(joined, "别人的角色") {
+		t.Fatalf("a read-only project's role was reported: %+v", saved.ConnectionWarnings)
+	}
+	// The role keeps its name: the next run resolves it against the person
+	// running the step, and the preflight reports it there.
+	role, ok := store.Agent("role-mine")
+	if !ok || role.Connection != "备份 Key" {
+		t.Fatalf("the delete rewrote a shared role: %+v", role)
+	}
+}
+
+// A rename moves the session and job names but leaves roles alone, so the save
+// has to say which roles the author still has to fix.
+func TestRenameConnectionNamesTheRolesStillOnTheOldName(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutUser(domain.User{LoginName: "conn-role-rename"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.UserByLoginName("conn-role-rename")
+	url := "https://api.example.com"
+	save := func(entry AgentCLIConnectionUpdate) (domain.User, error) {
+		return store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+			"opencode": {entry},
+		}})
+	}
+	if _, err := save(AgentCLIConnectionUpdate{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-a", BaseURL: &url, Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutProject(domain.Project{ID: "p-rename", Name: "改名项目", OwnerID: user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAgent(domain.AgentDefinition{ID: "role-rename", Name: "后端实现", ProjectID: "p-rename",
+		ExecutorID: "opencode", Model: "mock-model-b", Connection: "备份 Key"}); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := save(AgentCLIConnectionUpdate{ID: "备份 Key", Name: "公司网关", Default: true})
+	if err != nil {
+		t.Fatalf("rename refused: %v", err)
+	}
+	joined := strings.Join(saved.ConnectionWarnings, "；")
+	if !strings.Contains(joined, "已改名为") || !strings.Contains(joined, "后端实现") {
+		t.Fatalf("the role left on the old name was not reported: %+v", saved.ConnectionWarnings)
+	}
+	// The role is not rewritten: the old name still resolves for whoever owns a
+	// connection by it.
+	role, ok := store.Agent("role-rename")
+	if !ok || role.Connection != "备份 Key" {
+		t.Fatalf("the rename rewrote a shared role: %+v", role)
+	}
+}
+
 // The older whole-credential delete removes the connection the row shows, so the
 // conversations naming it have to be cleared in that save too.
 func TestDeletingTheWholeCredentialClearsTheConversations(t *testing.T) {
