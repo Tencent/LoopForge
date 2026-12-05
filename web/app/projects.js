@@ -758,12 +758,16 @@ function projectAdminAfterSave(projectId,creating){
   state.projectAdminDetailId=projectId;state.projectAdminTab='repos';
   if(activeViewName()==='projects')history.replaceState(history.state,'',projectAdminHash(projectId,'repos'));
 }
+function workflowDisplayName(workflow){
+  const name=workflow.name||workflow.id;
+  return workflow.id==='welcome-workflow'&&name==='平台验收 · 脚本与审批'?lfT(name,'Platform check · script & approval'):name;
+}
 function projectDefaultSOPField(project){
   const current=String(project.workflowId||(!project.id?'generic-backend-delivery':'')).trim();
   const choices=(state.data.workflows||[]).filter(w=>w.generic||!w.projectId||w.projectId===project.id||w.shared);
   const missing=current&&!choices.some(w=>w.id===current);
   const options=choices.map(w=>{
-    const name=w.id==='welcome-workflow'&&w.name==='平台验收 · 脚本与审批'?lfT(w.name,'Platform check · script & approval'):w.name;
+    const name=workflowDisplayName(w);
     return `<option value="${escapeHTML(w.id)}" ${w.id===current?'selected':''} data-i18n-skip>${w.generic?lfT('通用 · ','General · '):''}${escapeHTML(name)}</option>`;
   }).join('');
   return `<select name="workflowId" class="select" required><option value="">请选择默认 LOOP</option>${missing?`<option value="${escapeHTML(current)}" selected disabled>已失效：${escapeHTML(current)}（请重新选择）</option>`:''}${options}</select>`;
