@@ -789,10 +789,13 @@ function genericMCPChecked(id,selected){
   return (selected||[]).some(s=>s===item.id||(item.aliases||[]).includes(s));
 }
 function assetVisible(item){return !item?.projectId||item.projectId===state.projectFilter}
-function catalogWorkflows(){return (state.data?.workflows||[]).filter(w=>!catalogGeneric(w)&&catalogVisible(w.projectId,w.shared))}
+// projectId defaults to the current project; the requirement editor passes the
+// project the requirement is being saved to, so moving it lists that project's LOOPs.
+function workflowVisibleIn(w,projectId){return !w.projectId||(!!projectId&&w.projectId===projectId)||!!w.shared}
+function catalogWorkflows(projectId=state.projectFilter){return (state.data?.workflows||[]).filter(w=>!catalogGeneric(w)&&workflowVisibleIn(w,projectId))}
 // Runnable options = stored LOOPs + platform generic templates (run by reference).
-function runnableWorkflowOptions(){
-  return catalogWorkflows().filter(w=>w.status!=='archived').concat((state.data?.workflows||[]).filter(w=>catalogGeneric(w)&&w.status!=='archived').map(w=>({...w,name:`${lfT('通用','Built-in')} · ${w.name}`})));
+function runnableWorkflowOptions(projectId=state.projectFilter){
+  return catalogWorkflows(projectId).filter(w=>w.status!=='archived').concat((state.data?.workflows||[]).filter(w=>catalogGeneric(w)&&w.status!=='archived').map(w=>({...w,name:`${lfT('通用','Built-in')} · ${w.name}`})));
 }
 function scopedWorkflows(){
   const all=state.data?.workflows||[];

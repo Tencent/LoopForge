@@ -2381,6 +2381,10 @@ Object.assign(window.LF_I18N_EN, {
   "运行时指定仓库": "Repository chosen at run time"
 });
 
+// 账号密码长度按字节计（bcrypt 最多 72 字节），服务端报错原样展示。
+Object.assign(window.LF_I18N_EN, {
+  "密码需 6–72 个字节（一个汉字占 3 个字节）": "Passwords must be 6–72 bytes (a Chinese character takes 3 bytes)",
+});
 Object.assign(window.LF_I18N_EN,{
   "在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。": "In the LOOP editor, add a “Preview” step from the left “Steps” panel and connect it where needed to build and archive a static site automatically.",
   "预览构建失败": "Preview build failed",
