@@ -615,7 +615,9 @@ function parseInlineMarkdown(text, allowImages=false){
   s=s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![\w])/g, '$1<em>$2</em>');
   s=s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   s=s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url)=>{
-    const cleanUrl=safeURL(url.trim());
+    const destination=document.createElement('textarea');
+    destination.innerHTML=url.trim();
+    const cleanUrl=safeURL(destination.value);
     return `<a href="${escapeHTML(cleanUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
   return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
