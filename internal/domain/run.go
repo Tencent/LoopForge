@@ -160,6 +160,7 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	SquadDecision   *SquadDecision  `json:"squadDecision,omitempty"`
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`

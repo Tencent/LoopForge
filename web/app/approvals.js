@@ -20,9 +20,13 @@ function withHumanContext(payload){
   return {...payload, context, reason:reason?`${reason}\n\n人工补充上下文：\n${context}`:context};
 }
 function reworkTarget(node,nodes,workflow){
-  const id=String(node?.rejectTo||'').trim();
+  // Accept either the run or its workflow snapshot; a squad node without an
+  // explicit rejectTo falls back to its upstream edge.
+  const wf=workflow?.workflowSnapshot||workflow;
+  const previous=wf?.squad?(wf.edges||[]).find(edge=>edge.target===node?.id)?.source:'';
+  const id=String(node?.rejectTo||previous||'').trim();
   if(!id)return null;
-  return {id,name:workflowStepDisplayName(workflow,(nodes||[]).find(n=>n.id===id))||id};
+  return {id,name:workflowStepDisplayName(wf,(nodes||[]).find(n=>n.id===id))||id};
 }
 function queuedRunActionBlocked(runId){if(cachedRun(runId)?.status!=='queued')return false;toast(lfT('运行正在排队，请先取消排队','This run is queued — cancel the queue first'),'err');return true}
 function waitingActionButtons(runId,nodeId,nr,node,nodes,run=cachedRun(runId),small=true){
