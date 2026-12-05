@@ -1143,7 +1143,17 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 	// draft on top of the latest release, so publishing it must not reuse a
 	// version number that already names different content.
 	wf.Version = max(wf.Version, current.Version)
-	return wf, r.PutWorkflow(wf)
+	if err := r.PutWorkflow(wf); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
+	// Return the stored row like publish does: saving advances the revision
+	// and recomputes status/publishedRevision, and editors send that revision
+	// back on their next save.
+	stored, ok := r.storedWorkflow(wf.ID)
+	if !ok {
+		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
+	}
+	return stored, nil
 }
 
 func (r *CatalogRepo) RestoreAgentRevision(id string) (domain.AgentDefinition, error) {
@@ -1158,7 +1168,14 @@ func (r *CatalogRepo) RestoreAgentRevision(id string) (domain.AgentDefinition, e
 	if current, found := r.Agent(agent.ID); found {
 		agent.Version = current.Version + 1
 	}
-	return agent, r.PutAgent(agent)
+	if err := r.PutAgent(agent); err != nil {
+		return domain.AgentDefinition{}, err
+	}
+	stored, ok := r.Agent(agent.ID)
+	if !ok {
+		return domain.AgentDefinition{}, fmt.Errorf("agent %s not found", agent.ID)
+	}
+	return stored, nil
 }
 
 // ---------- Production LOOP ids ----------

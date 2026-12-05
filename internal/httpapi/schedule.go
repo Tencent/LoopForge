@@ -76,6 +76,9 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		} else if !h.requireScheduleProject(c, job.ProjectID, true) {
 			return
 		}
+		if job.Enabled && h.rejectDeletedProjectSchedule(c, job.ProjectID) {
+			return
+		}
 		if !h.bindSharedSchedule(c, &job, existingJob) {
 			return
 		}
@@ -435,12 +438,26 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 	if !h.requireScheduleJob(c, job, true) {
 		return
 	}
+	if *body.Enabled && h.rejectDeletedProjectSchedule(c, job.ProjectID) {
+		return
+	}
 	saved, err := h.repo.SetScheduleJobEnabled(job.ID, *body.Enabled)
 	if err != nil {
 		respond(c, err)
 		return
 	}
 	c.JSON(200, withScheduleNextRun(saved))
+}
+
+// rejectDeletedProjectSchedule refuses to turn on a job of a deleted
+// (archived) project. Deleting requires its jobs to be off and the scheduler
+// skips them until the project is restored; disabling stays allowed.
+func (h *scheduleHandlers) rejectDeletedProjectSchedule(c *gin.Context, projectID string) bool {
+	if p, ok := h.repo.Project(projectID); ok && p.ArchivedAt != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "所属项目已删除，恢复项目后才能启用该定时任务"})
+		return true
+	}
+	return false
 }
 
 // scheduleJobRun starts a scheduled job on the server and returns 202 with
@@ -460,7 +477,7 @@ func (h *scheduleHandlers) scheduleJobRun(c *gin.Context) {
 		return
 	}
 	job, err := h.schedule.StartNow(c.Param("id"))
-	if errors.Is(err, schedule.ErrAlreadyRunning) {
+	if errors.Is(err, schedule.ErrAlreadyRunning) || errors.Is(err, schedule.ErrProjectDeleted) {
 		c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}

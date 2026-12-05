@@ -377,6 +377,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 - 当前实例 `AGENTFLOW_SCHEDULER_ENABLED=false` 时返回 `409`。
 - 已有定时任务正在本实例运行时返回 `409`。
+- 任务所属项目已删除（未恢复）时返回 `409`；定时器同样跳过这类任务，恢复项目后照常运行。
 - job 不存在时通常 `400`。
 - 启动后的失败写在 job 的 `lastStatus` / `lastError`，不通过这次 POST 的 HTTP 状态码返回。
 
@@ -387,7 +388,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 ### `POST /api/schedule-jobs/{id}/enabled`
 
-启用或停用 job 的定时调度，请求体 `{"enabled": true|false}`，`200` 返回更新后的 `ScheduleJob`。只改 `enabled`：提示词、执行身份（`runAsUserId`）和会话模式保持不变；正在运行的那次执行不会被中断。需要该项目的写权限（只读成员 `403`），job 不存在 `404`，缺少 `enabled` 时 `400`。
+启用或停用 job 的定时调度，请求体 `{"enabled": true|false}`，`200` 返回更新后的 `ScheduleJob`。只改 `enabled`：提示词、执行身份（`runAsUserId`）和会话模式保持不变；正在运行的那次执行不会被中断。需要该项目的写权限（只读成员 `403`），job 不存在 `404`，缺少 `enabled` 时 `400`。所属项目已删除时不能启用（`409`，停用和编辑不受影响），恢复项目后再启用；按 id 保存 `enabled: true` 同样返回 `409`。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST -H 'Content-Type: application/json' \

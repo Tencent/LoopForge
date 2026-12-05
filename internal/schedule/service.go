@@ -19,6 +19,11 @@ import (
 // still executing on this instance. Different jobs run concurrently.
 var ErrAlreadyRunning = errors.New("该定时任务正在运行")
 
+// ErrProjectDeleted is returned when a job of a deleted (archived) project is
+// started. Deleting a project stops everything acting on it; restoring the
+// project lets its jobs run again.
+var ErrProjectDeleted = errors.New("所属项目已删除，恢复项目后才能运行该定时任务")
+
 var errNotDue = errors.New("schedule job is not due")
 
 type Dispatcher func(domain.ScheduleJob, domain.Issue, string) error
@@ -177,7 +182,7 @@ func (s *Service) runDueJobs() {
 func (s *Service) runDueJobsAt(now time.Time) {
 	for _, job := range s.repo.ScheduleJobs() {
 		claimed, err := s.claimJob(job.ID, now)
-		if errors.Is(err, ErrAlreadyRunning) || errors.Is(err, errNotDue) {
+		if errors.Is(err, ErrAlreadyRunning) || errors.Is(err, errNotDue) || errors.Is(err, ErrProjectDeleted) {
 			continue
 		}
 		if err != nil {
@@ -325,6 +330,10 @@ func (s *Service) claimJob(id string, dueAt time.Time) (domain.ScheduleJob, erro
 		if !jobDue(candidate, dueAt) {
 			return job, errNotDue
 		}
+	}
+	// Checked after the due test so idle ticks do not read every project.
+	if p, found := s.repo.Project(job.ProjectID); found && p.ArchivedAt != nil {
+		return job, ErrProjectDeleted
 	}
 	s.running[id] = true
 	job.LastRunAt = time.Now().UTC()
