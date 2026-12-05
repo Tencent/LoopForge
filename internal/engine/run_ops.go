@@ -821,11 +821,15 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		// the pause raced with the gate (or outlived a crash window), and the
 		// gate already stops the run at a human decision. Drop the flag so the
 		// decision becomes available again — resume must not approve the gate.
-		if parkedAtOrdinaryGate(r) {
+		if !r.CancelRequested && parkedAtOrdinaryGate(r) {
 			r.PauseRequested = false
 			e.event(&r, "", "run.resumed", "已解除暂停：运行仍在等待人工确认")
 			appendControlTelemetry(&r, "", "run.resumed", "已解除暂停：运行仍在等待人工确认")
-			return e.persistControlDecision(runID, r, expected...)
+			if err := e.repo.PutRunAtRevision(r, r.Revision); err != nil {
+				return err
+			}
+			e.publish(runID)
+			return nil
 		}
 		// Pause can land after the active step has already finished: the last
 		// node succeeded and the scheduler exited, or group collaboration was
@@ -1072,7 +1076,7 @@ func pauseCheckpoints(r domain.Run) []string {
 // landing in that state is superseded by the gate — keeping the flag set would
 // block the very decision the gate is waiting for.
 func parkedAtOrdinaryGate(r domain.Run) bool {
-	return hasWaiting(r.WorkflowSnapshot, r) && len(pauseCheckpoints(r)) == 0
+	return !r.HasActiveNode() && hasWaiting(r.WorkflowSnapshot, r) && len(pauseCheckpoints(r)) == 0
 }
 
 // stalePauseAtGate reports whether a pending pause flag must not block
@@ -1087,7 +1091,7 @@ func stalePauseAtGate(r domain.Run, n *domain.NodeRun) bool {
 	if r.Status != "running" && r.Status != "waiting" {
 		return false
 	}
-	return !isUserPausedNode(n) && len(pauseCheckpoints(r)) == 0
+	return !isUserPausedNode(n) && parkedAtOrdinaryGate(r)
 }
 
 // resumeUnpausedGraph clears a pause that did not interrupt a node.

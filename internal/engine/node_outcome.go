@@ -319,7 +319,7 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	superseded := false
+	var gateRevision int
 	updated := e.updateRunAt(runID, false, func(r *domain.Run) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)) {
 			return
@@ -349,7 +349,8 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 		// the flag set would block the gate decision itself. Settle at the
 		// gate and drop the stale flag so the decision stays available.
 		if !parked && parkedAtOrdinaryGate(*r) {
-			superseded = true
+			// updateRunAt stores this snapshot with the next revision.
+			gateRevision = r.Revision + 1
 			r.Status = "waiting"
 			return
 		}
@@ -358,8 +359,14 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 		r.PauseRequested = true
 		e.event(r, "", "run.paused", message)
 	})
-	if updated && superseded {
-		_ = e.repo.ClearRunControl(runID)
+	if updated && gateRevision > 0 {
+		cleared, err := e.repo.ClearRunPauseAtGate(runID, generation, gateRevision)
+		if err != nil {
+			log.Printf("clear superseded pause for run %s: %v", runID, err)
+		}
+		if cleared {
+			e.publish(runID)
+		}
 	}
 }
 

@@ -2227,6 +2227,20 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 	})
 }
 
+// ClearRunPauseAtGate clears the pause of the exact settled gate snapshot.
+// A cancellation, another command or a new execution owner takes precedence.
+func (r *RunsRepo) ClearRunPauseAtGate(id string, generation, revision int) (bool, error) {
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status = ? AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
+			id, "waiting", generation, revision, true, false).
+		Updates(map[string]any{
+			"pause_requested": false,
+			"revision":        gorm.Expr("revision + 1"),
+			"updated_at":      time.Now().UTC(),
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
 	now := time.Now().UTC()
 	allowed := "status IN ('running', 'waiting')"

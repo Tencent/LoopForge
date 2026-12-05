@@ -223,3 +223,25 @@ func TestApproveStaysBlockedWhenPauseParkedCheckpoint(t *testing.T) {
 		t.Fatalf("resume did not continue the paused script: status=%s work=%s", got.Status, got.Nodes["work"].Status)
 	}
 }
+
+func TestParallelGateCannotConsumePauseBeforeSiblingParks(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	e.executeRuns = false
+	run := gateRaceRun("run-gate-with-live-sibling", "running", true)
+	run.WorkflowSnapshot.Nodes = append(run.WorkflowSnapshot.Nodes, domain.WorkflowNode{ID: "parallel", Type: "agent"})
+	run.Nodes["parallel"] = &domain.NodeRun{NodeID: "parallel", Status: "running", Attempt: 1}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestRunPause(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Approve(run.ID, "accept", "too early"); err == nil {
+		t.Fatal("approval consumed a pause while a parallel step was still running")
+	}
+	current, ok := s.RunState(run.ID)
+	if !ok || !current.PauseRequested || current.Nodes["accept"].Status != "waiting_approval" {
+		t.Fatalf("approval changed a pending pause: %+v", current)
+	}
+}

@@ -272,3 +272,32 @@ func TestWaitingRunCanBeExplicitlyPaused(t *testing.T) {
 		t.Fatal("pause changed pending approval", paused.Status, err)
 	}
 }
+
+func TestClearRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "run-gate-cancel")
+	run.Status = "waiting"
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := s.RequestRunPause(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := s.RequestRunCancel(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := s.ClearRunPauseAtGate(run.ID, paused.Generation, paused.Revision)
+	if err != nil || cleared {
+		t.Fatalf("an older gate cleared a newer cancellation: %v, %v", cleared, err)
+	}
+	current, ok := s.RunState(run.ID)
+	if !ok || !current.CancelRequested || current.Revision != cancelled.Revision {
+		t.Fatalf("cancel state changed: %+v", current)
+	}
+}
