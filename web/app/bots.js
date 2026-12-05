@@ -436,8 +436,9 @@ function bindBotEditor(host){
    if(missing.length){
     botShake(missing);
     const c=botChannelInfo(bot);
+    const credentials=dingtalk?`${c.app}, ${c.secret}, and the organization’s CorpId`:`${c.app}, and ${c.secret}`;
     const message=creating
-     ?lfT(`请填写名称、${c.app}、${c.secret}${dingtalk?' 和企业 CorpId':''}`,`Enter a credential name, ${c.app}, and ${c.secret}${dingtalk?' and the organization’s CorpId':''}.`)
+     ?lfT(`请填写名称、${c.app}、${c.secret}${dingtalk?' 和企业 CorpId':''}`,`Enter a credential name, ${credentials}.`)
      :lfT(`请填写名称和 ${c.app}`,`Enter a credential name and ${c.app}.`);
     toast(message,'warn');
     return;

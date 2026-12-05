@@ -4,13 +4,13 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(p.name)}</option>`).join('')||'<option value="">暂无项目</option>';
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
   const projects=state.data.projects||[],project=projects.find(p=>p.id===state.projectFilter);renderProjectSwitcher();
   $('#projectContextMark').textContent=(project?.key||project?.name||'P').slice(0,2).toUpperCase();$('#projectContextMark').style.background=safeColor(project?.color);
-  $('#projectContextName').textContent=project?.name||'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
+  $('#projectContextName').textContent=project?projectDisplayName(project):'暂无项目';$('#projectContextDescription').textContent=project?.description||'工作台数据会按项目整体切换';
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active')).length,attention=projectIssues.filter(issueNeedsMe).length,pendingMRs=projectIssues.reduce((n,i)=>n+pendingDeliveryMRCount(i),0),repo=(state.data.repositories||[]).find(r=>r.id===project?.defaultRepositoryId);
   const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
   const count=value=>ready?value:'—';

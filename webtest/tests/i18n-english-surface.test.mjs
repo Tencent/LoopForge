@@ -11,6 +11,27 @@ const HAN = /[㐀-鿿]/;
 const CJK = /[㐀-鿿\u3000-\u303f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/;
 const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip', 'alt'];
 
+test('built-in project names and new role presets render in English before editing', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.projects=[{id:'welcome',key:'LOOP',name:'LoopForge 体验项目'},{id:'custom',key:'QA',name:'交班项目'}];
+    state.projectFilter='welcome';
+    renderProjectSwitcher();
+    openAgentWizard();
+  `);
+  const options = [...app.document.querySelectorAll('#projectSwitcher option')];
+  assert.equal(options[0].textContent, 'LOOP · LoopForge demo project');
+  assert.equal(options[1].textContent, 'QA · 交班项目');
+  const grid = app.document.querySelector('#agentPresetHost');
+  assert.doesNotMatch(grid.textContent, HAN);
+  grid.querySelector('[data-agent-preset="coordinator"]').click();
+  const form = app.document.querySelector('#agentForm');
+  assert.equal(form.elements.name.value, 'Delivery coordinator');
+  assert.match(form.elements.description.value, /Checks the pull request/);
+  assert.match(app.evaluate('state.agentDraft.prompt'), /Verify the pull request/);
+});
+
 async function englishWindow() {
   const dom = new JSDOM('<!doctype html><html data-lang="en"><body></body></html>', {
     runScripts: 'outside-only', url: 'http://127.0.0.1/',

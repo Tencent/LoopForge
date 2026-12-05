@@ -1,4 +1,5 @@
 {
+  "该用户名已被使用": "This username is already in use.",
   "AI 助手任务": "AI assistant task",
   "API 地址已跨源变更，请重新填写自定义审查 API Key": "The API origin changed. Enter the review API key again.",
   "Agent 浏览器": "Agent browser",
