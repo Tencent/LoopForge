@@ -2478,9 +2478,7 @@ function switchView(name){
   if(name==='platform')renderPlatformAdminPanel();
   if(name==='projects'){
     renderProjectAdmin();
-    if(!staying)refreshIssues().then(()=>{
-      if(activeViewName()==='projects'&&!state.projectAdminDetailId)renderProjectList();
-    });
+    if(!staying)refreshProjectAdminStats();
   }
   if(name==='projectCredentials')loadProjectCredentialsPage();
   if(assetViews.includes(name)){
