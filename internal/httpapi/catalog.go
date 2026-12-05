@@ -1279,7 +1279,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				return
 			}
 			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
-			if err := engine.ValidateWorkflowRoutingWithStore(h.repo, v); err != nil {
+			if err := engine.ValidateWorkflowForSave(h.repo, v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
