@@ -311,6 +311,8 @@ func (i Issue) IdentityBlockFor(lang locale.Language) string {
 		b.WriteString("TAPD")
 	case "gongfeng":
 		b.WriteString(lang.Text("工蜂", "Gongfeng"))
+	case "github":
+		b.WriteString("GitHub")
 	default:
 		b.WriteString(lang.Text("本地", "Local"))
 	}
