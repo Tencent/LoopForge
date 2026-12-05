@@ -477,6 +477,18 @@ export function activityForReply(message, generation, liveSteps = []) {
     return liveSteps;
   return [];
 }
+
+// Status events retain their original text when saved. Translate them here so
+// the same text in a user-authored title stays outside the status translations.
+const englishActivityStatuses = new Map([
+  ["已连接模型，开始思考…", "Connected to the model. Thinking…"],
+  ["正在提交回答…", "Submitting the reply…"],
+  ["继续执行尚未完成的步骤…", "Continuing the remaining steps…"],
+  ["工作区启动失败，已回到平台模式，继续本轮对话。", "The workspace failed to start. This reply is continuing in platform mode."],
+  ["对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。", "The conversation is nearing its context limit. Earlier messages were condensed and the session restarted so the reply can continue."],
+  ["部分执行记录超过保存上限，已省略。", "Some activity details were omitted because they exceeded the storage limit."],
+]);
+
 export function activityFace(step, english = isEnglishUI()) {
   const face = (kind, busy, done, englishBusy, englishDone) => ({
     kind,
@@ -486,7 +498,13 @@ export function activityFace(step, english = isEnglishUI()) {
   if (step.kind === "thinking")
     return face("thinking", "正在思考", "已思考", "Thinking", "Thought");
   if (step.kind === "status") {
-    const label = english ? displayCopy(step.text) : step.text;
+    let label = step.text;
+    if (english) {
+      const pageCount = label?.match(/^正在调整为要求的 (\d+) 页…$/)?.[1];
+      label = pageCount
+        ? `Adjusting to the requested ${pageCount} ${pageCount === "1" ? "page" : "pages"}…`
+        : englishActivityStatuses.get(label) ?? displayCopy(label);
+    }
     return { kind: "status", busy: label, done: label };
   }
   const tool = (step.tool || "")
