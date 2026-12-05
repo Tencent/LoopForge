@@ -55,6 +55,39 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     agentReferenceWorkflows: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
+    // Mirrors the role-owner helpers app.js defines since #1799: the palette
+    // and the bind card call them to label same-named roles with their owner.
+    agentReferenceWorkflows: () => {
+      const map = new Map();
+      for (const w of workflows) {
+        if (w.generic) continue;
+        for (const n of w.nodes || []) {
+          if (!n.agentId) continue;
+          const list = map.get(n.agentId) || [];
+          if (!list.some(x => x.id === w.id)) list.push(w);
+          map.set(n.agentId, list);
+        }
+      }
+      return map;
+    },
+    agentsNeedingOwnerLabel: list => {
+      const seen = new Map();
+      for (const a of list || []) {
+        const key = String(a.name || '').trim().toLowerCase();
+        seen.set(key, (seen.get(key) || 0) + 1);
+      }
+      return new Set([...seen].filter(([, count]) => count > 1).map(([key]) => key));
+    },
+    normalizeRoleName: name => String(name || '').trim().toLowerCase(),
+    // Same signature as app.js (excludeWorkflowId/includeSelf); callers in
+    // flow-palette.js pass (a, referenced, null, true) and flows.js passes
+    // (x, referenced), both of which resolve to the full owner list here.
+    agentOwnerLabel: (agent, referenced, excludeWorkflowId, includeSelf) => {
+      if (!agent) return '';
+      const all = (referenced || new Map()).get(agent.id) || [];
+      const owners = includeSelf ? all : all.filter(w => w.id !== excludeWorkflowId);
+      return owners.length ? owners.map(w => w.name || w.id).join(' / ') : '未被 LOOP 引用';
+    },
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
     workflowVersionLabel: w => (w.publishedRevision || w.status === 'published' ? `v${w.version || 1}` : ''),
     rememberOpenWorkflow: () => {},
@@ -265,6 +298,29 @@ test('the node library search filters roles and built-in items and shows an empt
   assert.match(roles.innerHTML, /role="button" tabindex="0"/, 'library items are keyboard focusable');
   assert.equal(empty.hidden, true);
   assert.deepEqual([...control, ...collab].map(i => i.hidden), [false, false, false, false]);
+});
+
+test('the node library labels same-named roles with the owning LOOP', () => {
+  const q = fakeEl(), roles = fakeEl(), count = fakeEl(), empty = fakeEl({ hidden: true });
+  const workflows = [
+    { id: 'wf-a', name: '交付 A', projectId: 'p1', nodes: [{ id: 'n1', agentId: 'dev-a' }] },
+    { id: 'wf-b', name: '交付 B', projectId: 'p1', nodes: [] },
+  ];
+  const agents = [
+    { id: 'dev-a', name: '开发实现', projectId: 'p1' },
+    { id: 'dev-b', name: '开发实现', projectId: 'p1' },
+    { id: 'qa', name: '测试验证', projectId: 'p1' },
+  ];
+  const { ctx, run } = load({ workflows, agents, elements: { flowPaletteQ: q, flowPaletteRoles: roles, flowPaletteRoleCount: count, flowPaletteEmpty: empty, flowPalette: fakeEl() } });
+  ctx.state.workflow = workflows[0];
+
+  q.value = '';
+  run('flowPalette.render()');
+  // Same-named roles get the owning LOOP (or the explicit unreferenced
+  // marker); the unique name stays unlabeled (#1799).
+  assert.match(roles.innerHTML, /data-agent-id="dev-a"[\s\S]*?未选模型 · 交付 A</);
+  assert.match(roles.innerHTML, /data-agent-id="dev-b"[\s\S]*?未选模型 · 未被 LOOP 引用</);
+  assert.match(roles.innerHTML, /data-agent-id="qa"[\s\S]*?未选模型 · 本项目</);
 });
 
 test('the LOOP switcher query filters by name or id and reports no match', () => {
