@@ -945,9 +945,9 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	}
 	// A route decision refers to edges in the frozen snapshot. Replacing that
 	// graph while preserving completed nodes could activate the wrong branch.
-	for _, nr := range r.Nodes {
-		if nr != nil && nr.RouteDecision != nil {
-			return fmt.Errorf("cannot refresh SOP after a routing decision; start a new run")
+	for _, node := range r.WorkflowSnapshot.Nodes {
+		if nr := r.Nodes[node.ID]; nr != nil && nr.RouteDecision != nil {
+			return fmt.Errorf("节点 %s 已做出路由决策，不能刷新 SOP；请重新开始运行", node.ID)
 		}
 	}
 	// An Agent can be waiting for approval after it has submitted a route value

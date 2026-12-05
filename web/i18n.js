@@ -203,6 +203,11 @@
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
+    // Node identifiers in LOOP refresh errors are user data.
+    [/节点 (.+?) 已做出路由决策，不能刷新 SOP；请重新开始运行$/, (_, id) => 'Step ' + id + ' already made a routing decision. Start a new run to update the LOOP.'],
+    [/节点 (.+?) 存在待处理的路由决策，不能刷新 SOP；请先审批原 SOP 或重新开始运行$/, (_, id) => 'Step ' + id + ' has a pending routing decision. Approve the original LOOP or start a new run.'],
+    [/节点 (.+?) 正在等待人工确认，但新版 SOP 为它新增了条件分支；请先按原版 SOP 审批，或重新开始运行$/, (_, id) => 'Step ' + id + ' is waiting for approval and the new LOOP adds a conditional branch. Approve the original LOOP or start a new run.'],
+    [/无法刷新 SOP：已完成的节点「(.+?)」在新版 SOP 中需要路由决策，请创建新 Run 或调整 SOP$/, (_, id) => 'Completed step ' + id + ' needs a routing decision in the new LOOP. Start a new run or edit the LOOP.'],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],

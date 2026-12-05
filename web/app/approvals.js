@@ -540,6 +540,9 @@ function isRunPausedForAgent(run){
 function refreshRunSOPButtonHTML(run){
   if(!run||!['waiting','failed','cancelled','succeeded'].includes(run.status)||
     Object.values(run.nodes||{}).some(n=>['running','pending_input'].includes(n?.status)))return '';
+  // A route decision names edges of the frozen graph; the server refuses to
+  // swap that graph, so offering the update would only end in an error.
+  if(Object.values(run.nodes||{}).some(n=>n?.routeDecision))return '';
   const latest=(state.data.workflows||[]).find(w=>w.id===run.workflowId);
   if(!latest)return '';
   const snapshot=run.workflowSnapshot?.id?run.workflowSnapshot:cachedRun(run.id)?.workflowSnapshot;
@@ -548,6 +551,18 @@ function refreshRunSOPButtonHTML(run){
   const same=
     (Number(latest.version||0)===Number(current.version||0)&&Number(latest.revision||0)===Number(current.revision||0));
   if(same)return '';
+  // A gate waiting with a submitted route value is refused the same way; so
+  // is one whose new LOOP would add a branch it was never asked to pick.
+  // Operator pauses re-run the node, so they keep the update available.
+  const edges=current.edges||cachedRun(run.id)?.workflowSnapshot?.edges||[];
+  const routes=(list,id)=>(list||[]).some(e=>e.source===id&&e.condition);
+  const pendingRoute=Object.entries(run.nodes||{}).some(([id,n])=>{
+    // A finished step that never routed cannot answer branches added later.
+    if(n?.status==='succeeded'&&!n.routeDecision)return routes(latest.edges,id);
+    if(n?.status!=='waiting_approval'||n.routeDecision||String(n.activity||'').includes('用户暂停'))return false;
+    return n.gateResult?.route?.length?routes(edges,id)||routes(latest.edges,id):routes(latest.edges,id);
+  });
+  if(pendingRoute)return '';
   const version=`v${latest.version||1} #${latest.revision||0}`;
   return `<button class="button ghost small" data-refresh-run-sop="${escapeHTML(run.id)}">更新为最新 LOOP（${escapeHTML(version)}）</button>`;
 }
@@ -655,7 +670,7 @@ async function refreshRunSOP(runId){
     if($('#approvalsView')?.classList.contains('active'))await renderApprovals(true);
     if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop');
     toast('已更新为最新 LOOP','ok');
-  }catch(e){toast(e.message,'err')}
+  }catch(e){toast(window.lfTranslate?.(e.message) ?? e.message,'err',2600,{data:true})}
 }
 function bindWaitingActions(root){
   if(!root)return;
@@ -862,9 +877,11 @@ async function renderApprovals(background=false){
   if(!background){try{const [runs,tasks,issues]=await Promise.all([api('/api/runs'),api('/api/tasks'),api('/api/issues')]);state.data.runs=runs;state.data.tasks=tasks;state.data.issues=issues}catch(e){toast(e.message,'err')}}
   const items=(await Promise.all(approvalItems().map(async summary=>{
     const cached=cachedRun(summary.id);
-    if(cached?.workflowSnapshot?.id && (cached.artifacts?.length||0)===(summary.artifactCount||0) &&
-      (!summary.artifactCount || cached.updatedAt===summary.updatedAt)){
-      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,artifacts:cached.artifacts};
+    // A list summary omits node activity and routing decisions. Use current
+    // detail for the approval actions, including when the artifact count is zero.
+    if(cached?.workflowSnapshot?.nodes?.length && cached.updatedAt===summary.updatedAt &&
+      cached.revision===summary.revision && (cached.artifacts?.length||0)===(summary.artifactCount||0)){
+      return {...cached,...summary,workflowSnapshot:cached.workflowSnapshot,nodes:cached.nodes,artifacts:cached.artifacts};
     }
     try{
       const full=await api(`/api/runs/${encodeURIComponent(summary.id)}`,{silent:true});
