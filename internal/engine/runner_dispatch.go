@@ -227,6 +227,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		RunID:                         run.ID,
 		NodeID:                        node.ID,
 		InvocationID:                  invocationID,
+		Language:                      run.ExecutionContext.Language,
 		ResumeSessionID:               resumeSessionID,
 		Executor:                      ex,
 		Agent:                         agent,

@@ -110,7 +110,7 @@ function rememberSubmittedClarifyDraft(issue,msg){
     questionKey:clarifyQuestionKey(questions),
     questions:captured?.questions||[],
     extra:captured?.extra||'',
-    reply:CLARIFY_AUTO_PROMPTS.includes(reply)?'':reply
+    reply:isClarifyAutoPrompt(reply)?'':reply
   };
 }
 function clarifyAnswerDraft(issue){
@@ -126,14 +126,14 @@ function clarifyAnswerDraft(issue){
 }
 function clarifySubmittedHTML(reply){
   const text=String(reply||'').trim();
-  if(!text||CLARIFY_AUTO_PROMPTS.includes(text))return '';
-  return `<div class="clarify-submitted"><b>本轮回答已提交</b><p>${escapeHTML(text)}</p></div>`;
+  if(!text||isClarifyAutoPrompt(text))return '';
+  return `<div class="clarify-submitted"><b>本轮回答已提交</b><p data-i18n-skip>${escapeHTML(text)}</p></div>`;
 }
 function clarifyQuestionCardsHTML(questions,saved){
   return (questions||[]).map((q,i)=>{
     const picked=saved?.questions?.[i];
-    const options=clarifyQuestionOptions(q).map((opt,j)=>`<button type="button" class="issue-clarify-option${picked?.selected?.[j]?' selected':''}" data-multi="${!!q.multiSelect}">${escapeHTML(opt)}</button>`).join('');
-    return `<div class="issue-clarify-question"><b>${i+1}. ${escapeHTML(q.question)}</b><div class="issue-clarify-options">${options}</div><input class="issue-clarify-other" data-question="${i}" placeholder="其他：自己填写" value="${escapeHTML(picked?.other||'')}"></div>`;
+    const options=clarifyQuestionOptions(q).map((opt,j)=>`<button type="button" class="issue-clarify-option${picked?.selected?.[j]?' selected':''}" data-multi="${!!q.multiSelect}" data-i18n-skip>${escapeHTML(opt)}</button>`).join('');
+    return `<div class="issue-clarify-question"><b data-i18n-skip>${i+1}. ${escapeHTML(q.question)}</b><div class="issue-clarify-options">${options}</div><input class="issue-clarify-other" data-question="${i}" placeholder="其他：自己填写" value="${escapeHTML(picked?.other||'')}"></div>`;
   }).join('');
 }
 function captureIssueClarifyDraft(host){
@@ -294,7 +294,12 @@ function setIssueClarifyTab(){
   state.issueDetailTab='clarify';
   $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab==='clarify'));
 }
-const CLARIFY_AUTO_PROMPTS=['请先检查这张工作项的描述和相关代码，告诉我还缺哪些关键信息。','请基于已有澄清结论继续检查，还有哪些重要信息需要补充？'];
+const CLARIFY_AUTO_PROMPTS=[
+  ['请先检查这张工作项的描述和相关代码，告诉我还缺哪些关键信息。',"Review the work item's description and relevant code, then identify the key information still missing."],
+  ['请基于已有澄清结论继续检查，还有哪些重要信息需要补充？','Review the existing clarification and identify any important information still missing.']
+];
+function clarifyAutoPrompt(index){return lfT(...CLARIFY_AUTO_PROMPTS[index]);}
+function isClarifyAutoPrompt(text){return CLARIFY_AUTO_PROMPTS.some(prompt=>prompt.includes(text));}
 function clarifyKickoffPending(issue){
   const c=issue?.clarification||{};
   if(c.status==='ready'||c.status==='in_progress')return false;
@@ -315,8 +320,8 @@ function openIssueClarification(autoStart=false,restart=false){
   }
   renderIssueDetailTab();
   if(autoStart&&issue.clarification.status==='analyzing')attachIssueClarifyStream(issue.id);
-  else if(autoStart&&clarifyKickoffPending(issue))void sendIssueClarification(CLARIFY_AUTO_PROMPTS[0]);
-  else if(restart)void sendIssueClarification(CLARIFY_AUTO_PROMPTS[1]);
+  else if(autoStart&&clarifyKickoffPending(issue))void sendIssueClarification(clarifyAutoPrompt(0));
+  else if(restart)void sendIssueClarification(clarifyAutoPrompt(1));
 }
 function collectIssueClarifyReply(){
   const parts=[];
@@ -325,7 +330,7 @@ function collectIssueClarifyReply(){
     const selected=[...row.querySelectorAll('.issue-clarify-option.selected')].map(x=>x.textContent.trim());
     const other=row.querySelector('.issue-clarify-other')?.value.trim();
     const answers=[...selected,...(other?[other]:[])];
-    if(answers.length)parts.push(`${question} ${answers.join('、')}`);
+    if(answers.length)parts.push(`${question} ${answers.join(lfT('、',', '))}`);
   });
   const extra=$('#issueClarifyInput')?.value.trim();
   if(extra)parts.push(extra);
@@ -334,7 +339,7 @@ function collectIssueClarifyReply(){
 function retryIssueClarifyTurn(){
   const issue=state.issueDetailData?.issue;if(!issue)return;
   const last=(issue.clarification?.history||[]).filter(h=>h.role==='user').pop();
-  sendIssueClarification(last?.content||CLARIFY_AUTO_PROMPTS[0]);
+  sendIssueClarification(last?.content||clarifyAutoPrompt(0));
 }
 function issueClarifyThinking(ev,issueId){
   const job=issueId?issueClarifyJobs.get(issueId):null;
@@ -378,7 +383,7 @@ async function attachIssueClarifyStream(issueId){
   issueClarifyJobs.set(issueId,{...job});
   renderIssues();
   try{
-    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{headers:{Accept:'text/event-stream'},signal:abort.signal});
+    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{headers:{Accept:'text/event-stream','X-LoopForge-Language':lfLang()},signal:abort.signal});
     if(resp.status===404){
       issueClarifyJobs.delete(issueId);
       return;
@@ -474,7 +479,7 @@ async function sendIssueClarification(initialMessage=''){
   renderIssueDetailTab();
   renderIssues();
   try{
-    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({message:msg,history,model}),signal:abort.signal});
+    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream','X-LoopForge-Language':lfLang()},body:JSON.stringify({message:msg,history,model}),signal:abort.signal});
     if(!resp.ok){let em=`HTTP ${resp.status}`;try{const d=await resp.json();em=d.error||em}catch{}throw new Error(em)}
     const data=(resp.headers.get('Content-Type')||'').includes('text/event-stream')?await consumeIssueClarifyStream(resp,issueId):await resp.json();
     await applyIssueClarifyDone(issueId,data);
@@ -598,7 +603,7 @@ function overviewPane(issue,data){
   const actionRegion=`<div class="issue-outcome-actions" role="group" aria-label="${lfT('需求操作','Requirement actions')}">${actions}</div>`;
   const banner=ch?`<div class="issue-outcome conv-outcome ${escapeHTML(ch.tone)}"><span class="conv-outcome-kicker">对话交付</span><b>${escapeHTML(ch.label)}</b><p>${escapeHTML(ch.hint||'')}</p>${actionRegion}</div>`
     :`<div class="issue-outcome ${out.key}"><b>${escapeHTML(out.title)}</b><p>${escapeHTML(out.body)}</p>${actionRegion}</div>`;
-  const facts=`<h3>${lfT('需求信息','Requirement information')}</h3><div class="detail-grid">${drawerFact('责任人',escapeHTML(issueAssigneeName(issue)||'未指定'))}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact('统计关联 TAPD',escapeHTML(issue.tapdId||'未绑定（仍参与统计）')):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?'无 · 对话里直接改代码':(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||'自动新建'))}</div>`;
+  const facts=`<h3>${lfT('需求信息','Requirement information')}</h3><div class="detail-grid">${drawerFact('责任人',escapeHTML(issueAssigneeName(issue)||'未指定'))}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact(lfT('统计关联 TAPD','TAPD reporting link'),escapeHTML(issue.tapdId||lfT('未绑定（仍参与统计）','Unbound (still counted)'))):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?'无 · 对话里直接改代码':(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||lfT('自动新建','Create a new branch')))}</div>`;
   const description=issue.description?`<div class="markdown-body">${renderRequirementMarkdown(issue.description)}</div>`:'';
   const images=(data.images||[]).map(image=>{
     const url=`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`;
@@ -618,7 +623,7 @@ function clarifyHistoryHTML(c){
       let parsed={};try{parsed=JSON.parse(content)}catch{}
       const questions=(parsed.questions||[]).map(q=>`<li>${escapeHTML(q.question||'')}</li>`).join('');
       if(questions)rows.push(`<div class="clarify-turn ai"><span>问</span><ul>${questions}</ul></div>`);
-    }else if(!CLARIFY_AUTO_PROMPTS.includes(content)){
+    }else if(!isClarifyAutoPrompt(content)){
       rows.push(`<div class="clarify-turn me"><span>答</span><p>${escapeHTML(content)}</p></div>`);
     }
   });
@@ -653,7 +658,7 @@ function clarifyPane(issue,project){
   const submittedHTML=analyzing?clarifySubmittedHTML(saved?.reply):'';
   if(c.status!=='in_progress'&&!analyzing){
     const intro=`<div class="clarify-orb">?</div><h3>描述不够清楚？一起问明白</h3><p>${chatOnly?lfT('分析师会根据这张需求和项目代码提出需要确认的问题。','The analyst uses this issue and project code to identify questions that need a decision.'):'可选步骤。分析师只围绕这张单本身，结合本项目代码问清阻塞开工的细节；不澄清也可以直接触发 LOOP。'}</p>`;
-    return `<div class="clarify-workspace clarify-empty">${intro}<div class="clarify-start-row">${clarifyModelPickerHTML(false)}<button class="button primary" data-start-clarify>开始澄清</button></div></div>`;
+    return `<div class="clarify-workspace clarify-empty">${intro}<div class="clarify-start-row">${clarifyModelPickerHTML(false)}<button class="button primary" data-start-clarify>${lfT('开始澄清','Start clarification')}</button></div></div>`;
   }
   const lastError=(!analyzing&&c.lastError)?`<div class="clarify-error req-clarify-retry"><span>${escapeHTML(c.lastError)}</span><button type="button" class="button primary small" data-retry-clarify-turn>重新分析</button></div>`:'';
   const rounds=(c.history||[]).filter(m=>m.role==='assistant').length;
@@ -661,7 +666,9 @@ function clarifyPane(issue,project){
   const roundNote=(!analyzing&&!c.lastError)?`已澄清 ${rounds||0} 轮。`:'';
   const nextHint=analyzing?'正在后台分析，关闭详情不会中断':(c.lastError?'上次分析未完成，可重新分析':chatOnly?lfT('回答后点「继续澄清」查看结论。','Answer the questions and select Continue clarification to see the conclusion.'):'回答后点「继续澄清」。分析师确认够用后会给出结论；也可以随时直接触发 LOOP。');
   const composerInput=analyzing?'':`<textarea id="issueClarifyInput" rows="3" placeholder="${questions.length?'点选上面的答案，或补充说明':'补充你认为重要的信息'}">${escapeHTML(saved?.extra||'')}</textarea>`;
-  return `<div class="clarify-workspace"><div class="clarify-intro"><span>AI</span><div><b>${analyzing?'正在分析这张':'继续完善这张'}${issue.source==='gongfeng'?' Issue':'需求'}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact">${escapeHTML(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div><div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div></div>`;
+  const [issueZh,issueEn]=issue.source==='gongfeng'?[' Issue','issue']:['需求','requirement'];
+  const clarifyHeading=analyzing?lfT(`正在分析这张${issueZh}`,`Analyzing this ${issueEn}`):lfT(`继续完善这张${issueZh}`,`Continue refining this ${issueEn}`);
+  return `<div class="clarify-workspace"><div class="clarify-intro"><span>AI</span><div><b>${clarifyHeading}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact">${escapeHTML(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div><div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div></div>`;
 }
 function latestClarifyParsed(c){
   const rows=[...(c?.history||[])].reverse();
@@ -835,7 +842,7 @@ function noSOPPaneHTML(issue){
   const opts=runnableWorkflowOptions();
   const blocked=issueExecutionBlocked(issue);
   const picker=opts.length
-    ?`<div class="no-sop-switch"><select class="select" data-no-sop-workflow aria-label="选择 LOOP">${opts.map(w=>`<option value="${escapeHTML(w.id)}">${escapeHTML(w.name)}</option>`).join('')}</select><button class="button ghost small" data-no-sop-bind="${escapeHTML(issue.id)}">只绑定</button>${blocked?'':`<button class="button ghost small" data-no-sop-run="${escapeHTML(issue.id)}">绑定并触发</button>`}</div>`
+    ?`<div class="no-sop-switch"><select class="select" data-no-sop-workflow aria-label="选择 LOOP">${opts.map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')}</select><button class="button ghost small" data-no-sop-bind="${escapeHTML(issue.id)}">只绑定</button>${blocked?'':`<button class="button ghost small" data-no-sop-run="${escapeHTML(issue.id)}">绑定并触发</button>`}</div>`
     :'<p class="muted">当前项目还没有可运行的 LOOP。</p>';
   return `<div class="detail-section"><div class="issue-outcome conv-outcome"><span class="conv-outcome-kicker">不使用 LOOP</span><b>这条需求不走 LOOP</b><p>在对话里澄清需求、直接改代码；定时任务不会自动认领它。</p><div class="issue-outcome-actions"><button class="button primary small" data-chat-issue="${escapeHTML(issue.id)}">去对话处理</button></div></div></div><div class="detail-section"><h3>改为按 LOOP 交付<span class="sub">绑定后这条需求按 LOOP 跟进，也会参与定时触发</span></h3>${picker}</div>`;
 }
@@ -1002,7 +1009,7 @@ function issueOperationLabel(action){
 function issueOperationOrigin(op){
   const sender=(op?.actorSender||'').trim();
   if(!sender)return '';
-  const channel={wecom:'企业微信',feishu:'飞书',dingtalk:'钉钉'}[op.actorChannel]||op.actorChannel||'聊天';
+  const channel={wecom:lfT('企业微信','WeCom'),feishu:lfT('飞书','Feishu'),dingtalk:lfT('钉钉','DingTalk')}[op.actorChannel]||op.actorChannel||'聊天';
   const named=(op.actorSenderName||'').trim();
   return `${channel} ${named?`${named}（${sender}）`:sender}`;
 }

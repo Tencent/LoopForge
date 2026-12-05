@@ -14,6 +14,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/locale"
 	"agentflow/internal/mcpserver"
 
 	"github.com/gin-gonic/gin"
@@ -165,16 +166,16 @@ func agentToolProtocolVersion(params json.RawMessage) string {
 	}
 }
 
-func agentToolInstructions(mode AgentToolMode) string {
+func agentToolInstructions(mode AgentToolMode, lang locale.Language) string {
 	switch mode {
 	case AgentToolReport:
-		return "只能基于提供的资料汇总本次 LOOP，完成后调用 submit_notification_report。普通文本不算提交。"
+		return lang.Text("只能基于提供的资料汇总本次 LOOP，完成后调用 submit_notification_report。普通文本不算提交。", "Summarize the LOOP from the supplied materials and call submit_notification_report to submit it.")
 	case AgentToolClarify:
-		return "只读查询 LoopForge 及当前项目已安装的外部 MCP。本轮结束时调用 submit_clarification。"
+		return lang.Text("只读查询 LoopForge 及当前项目已安装的外部 MCP。本轮结束时调用 submit_clarification。", "Read LoopForge and installed project MCP data only. Submit with submit_clarification.")
 	case AgentToolAssistant:
-		return "查询平台和当前项目已安装的外部 MCP。平台写入可通过 submit_assistant_reply 提交草稿。外部 MCP 写入直接调用，由网关按本轮审批模式处理。普通问答和只读查询直接用自然语言回复，无需调用提交工具。"
+		return lang.Text("查询平台和当前项目已安装的外部 MCP。平台写入可通过 submit_assistant_reply 提交草稿。外部 MCP 写入直接调用，由网关按本轮审批模式处理。普通问答和只读查询直接用自然语言回复，无需调用提交工具。", "Use the platform and project MCP tools. Submit confirmation-required platform writes as drafts. The gateway applies the current approval mode to external operations. Answer ordinary questions and read-only requests directly.")
 	case AgentToolScheduled:
-		return "使用当前项目和个人已安装的 MCP 以及 agentflow__* 直接读写，写入立即生效。完成后用自然语言汇报。"
+		return lang.Text("使用当前项目和个人已安装的 MCP 以及 agentflow__* 直接读写，写入立即生效。完成后用自然语言汇报。", "Use installed project and personal MCP and agentflow__* tools. Writes take effect immediately. Report actual results in ordinary text.")
 	default:
 		return "LoopForge session MCP"
 	}
@@ -184,6 +185,7 @@ func (h *agentToolGateway) toolList(ctx context.Context, session *AgentToolSessi
 	catalog := h.buildCatalog(ctx, session)
 	out := make([]map[string]any, 0, len(catalog))
 	for _, tool := range catalog {
+		tool = localizeSessionTool(session, tool)
 		item := map[string]any{
 			"name":        tool.Name,
 			"description": tool.Description,
@@ -215,7 +217,7 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 		stop := context.AfterFunc(session.ctx, cancel)
 		defer stop()
 		defer cancel()
-		ctx = callCtx
+		ctx = locale.WithContext(callCtx, locale.FromContext(session.ctx))
 	}
 	var params struct {
 		Name      string          `json:"name"`
@@ -244,7 +246,7 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 		diag.toolEnd("gateway", diagToolID, attemptID, errMsg, failed, nil, session.User)
 	}()
 	if session.requestedMode() != "" {
-		return mcpToolTextResult(assistantHandoffNotice, true), nil
+		return mcpToolTextResult(handoffNotice(locale.FromContext(ctx)), true), nil
 	}
 	if session.RuntimeMode == domain.AssistantModeWorkspace {
 		if _, ok := lookupAgentTool(h.buildCatalog(ctx, session), name); !ok {
@@ -371,7 +373,8 @@ func (h *agentToolGateway) callTerminal(session *AgentToolSession, name string, 
 		}
 		return mcpToolTextResult("报告提交成功，本轮结束。", false), nil
 	case name == submitClarificationTool && session.Mode == AgentToolClarify:
-		result, err := parseSubmitClarificationArgs(raw)
+		lang := sessionLanguage(session)
+		result, err := parseSubmitClarificationArgs(lang, raw)
 		if err != nil {
 			logAgentToolEvent("terminal-invalid", "mode="+string(session.Mode), "tool="+name, "err="+truncateRunes(err.Error(), 160))
 			return mcpToolTextResult(err.Error(), true), nil
@@ -379,7 +382,7 @@ func (h *agentToolGateway) callTerminal(session *AgentToolSession, name string, 
 		if err := session.commitFinal(AgentTerminalResult{Kind: AgentTerminalClarification, Clarification: &result}); err != nil {
 			return nil, err
 		}
-		return mcpToolTextResult("提交成功，本轮结束。", false), nil
+		return mcpToolTextResult(lang.Text("提交成功，本轮结束。", "Clarification submitted. This round is complete."), false), nil
 	case name == submitAssistantReplyTool && session.Mode == AgentToolAssistant:
 		if session.ExecMode.ReviewWrites && !session.sopDesigner() {
 			return mcpToolTextResult("当前为「帮我批准」模式，不需要人工审批草稿。请直接调用对应的平台写入工具（由 AI 独立审查并直接决定放行或拒绝），或用自然语言直接回复用户说明执行结果或被拒原因。", true), nil

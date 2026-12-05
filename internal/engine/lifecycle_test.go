@@ -570,7 +570,14 @@ func TestResumePausedAfterLastStepWithoutInterruptedNode(t *testing.T) {
 	if err := s.PutRun(gated); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.ResumePaused(gated.ID, ""); err == nil || !strings.Contains(err.Error(), "paused node not found") {
-		t.Fatalf("human gate resume err = %v", err)
+	// A pause flag left on a run parked at an ordinary gate is stale: resume
+	// drops the flag so the gate decision becomes available again, without
+	// approving the gate itself.
+	if err := e.ResumePaused(gated.ID, ""); err != nil {
+		t.Fatalf("stale pause at gate resume err = %v", err)
+	}
+	gotGate, _ := s.Run(gated.ID)
+	if gotGate.PauseRequested || gotGate.Status != "waiting" || gotGate.Nodes["close"].Status != "waiting_approval" {
+		t.Fatalf("stale pause at gate not dropped: status=%s pause=%v node=%s", gotGate.Status, gotGate.PauseRequested, gotGate.Nodes["close"].Status)
 	}
 }
