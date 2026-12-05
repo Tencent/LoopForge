@@ -1118,6 +1118,7 @@ describe("App", () => {
       return screen.findByRole("menu", { name: "会话操作" });
     };
     await user.click(within(await openSessionMenu()).getByRole("menuitem", { name: "置顶" }));
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "会话操作" })).not.toBeInTheDocument());
     await user.click(within(await openSessionMenu()).getByRole("menuitem", { name: "归档" }));
     expect(chat.archive).toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("menu", { name: "会话操作" })).not.toBeInTheDocument());

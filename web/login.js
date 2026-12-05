@@ -55,12 +55,16 @@ try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null'); sessionSt
 if (draft && typeof draft.login === 'string') $('loginForm').elements.login.value = draft.login.slice(0, 64);
 
 fetch('/api/auth/setup')
-  .then(response => response.ok ? response.json() : null)
-  .catch(() => null)
+  .then(async response => {
+    const body = await response.json().catch(() => null);
+    if (!response.ok) return { unavailable: true, error: body?.error || '' };
+    return body || { unavailable: true, error: '' };
+  })
+  .catch(() => ({ unavailable: true, error: '' }))
   .then(state => {
-    if (!state) {
-      $('loginContact').hidden = false;
-      showDisabledNotice();
+    if (!state || state.unavailable) {
+      $('loginContact').hidden = true;
+      $('loginError').textContent = state?.error || t('服务暂时不可用，请稍后重试。', 'Service temporarily unavailable. Please try again later.');
       return;
     }
     signup = !!state.signupEnabled;

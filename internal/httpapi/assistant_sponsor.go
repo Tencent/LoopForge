@@ -88,7 +88,7 @@ func (h *assistantHandlers) turnCatalog(ctx context.Context, user domain.User, m
 	if model == "" || assistantCatalogLists(catalog, model) {
 		return catalog
 	}
-	refreshOfficialCodeBuddyModels(ctx, user)
+	refreshOfficialCodeBuddyModelsRetryEmpty(ctx, user)
 	catalog = h.chatCatalog(ctx, user)
 	if !assistantCatalogLists(catalog, model) {
 		log.Printf("assistant model %q is not offered to user %d after catalog refresh", model, user.ID)
