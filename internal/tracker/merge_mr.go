@@ -158,9 +158,73 @@ func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR,
 	if err != nil {
 		return domain.DeliveryMR{}, false, fmt.Errorf("search MR for %s: %w", src, err)
 	}
+	mr, ok := gongfengBranchMR(raw, project, src)
+	return mr, ok, nil
+}
+
+// FindRunBranchMR is FindBranchMR read with the run's credentials, the way
+// FindBranchMRsInto reads: GitHub uses the token the run pushed with, else the
+// Owner of the run's project; Gongfeng uses the MCP binding of the run's
+// project. TargetBranch is ignored, so an MR into any target counts. Errors
+// that a retry cannot fix (no binding, no credential, access refused) wrap
+// domain.ErrMRLookupUnavailable.
+func (s *Service) FindRunBranchMR(q domain.BranchMRQuery) (domain.DeliveryMR, bool, error) {
+	project := strings.TrimSpace(q.RemoteProject)
+	src := strings.TrimSpace(q.SourceBranch)
+	if project == "" || src == "" {
+		return domain.DeliveryMR{}, false, nil
+	}
+	if strings.HasPrefix(project, "github:") {
+		g, identity, err := s.githubClientForRun(project, q.ProjectID, q.GitToken)
+		if err != nil {
+			return domain.DeliveryMR{}, false, mrLookupUnavailable{err}
+		}
+		p, ok, err := g.findPull(src, "")
+		if err != nil {
+			err = fmt.Errorf("以%s查询 GitHub 失败：%w", identity, err)
+			var status githubStatusError
+			if errors.As(err, &status) && status.identityRefused() {
+				err = mrLookupUnavailable{err}
+			}
+			return domain.DeliveryMR{}, false, err
+		}
+		if !ok {
+			return domain.DeliveryMR{}, false, nil
+		}
+		return p.delivery(project), true, nil
+	}
+	client, source, err := s.gongfengClientForRun(project, q)
+	if err != nil {
+		return domain.DeliveryMR{}, false, mrLookupUnavailable{err}
+	}
+	raw, err := client.Clone(15*time.Second).CallTool("search_merge_request", map[string]any{
+		"project_id":    project,
+		"source_branch": src,
+		"per_page":      20,
+	})
+	if err != nil {
+		return domain.DeliveryMR{}, false, fmt.Errorf("以 %s 查询工蜂 MR %s 失败：%w", source, src, err)
+	}
+	mr, ok := gongfengBranchMR(raw, project, src)
+	return mr, ok, nil
+}
+
+// mrLookupUnavailable keeps the cause's message and marks it
+// domain.ErrMRLookupUnavailable.
+type mrLookupUnavailable struct{ err error }
+
+func (u mrLookupUnavailable) Error() string { return u.err.Error() }
+
+func (u mrLookupUnavailable) Unwrap() []error {
+	return []error{u.err, domain.ErrMRLookupUnavailable}
+}
+
+// gongfengBranchMR picks the delivery MR of sourceBranch from a
+// search_merge_request response.
+func gongfengBranchMR(raw, project, src string) (domain.DeliveryMR, bool) {
 	item, ok := pickBranchMR(parseGongfengMRRecords(raw), src)
 	if !ok {
-		return domain.DeliveryMR{}, false, nil
+		return domain.DeliveryMR{}, false
 	}
 	url := strings.TrimSpace(item.WebURL)
 	if _, _, parsed, ok := domain.ParseGongfengMR(url); ok {
@@ -174,7 +238,7 @@ func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR,
 		URL:           url,
 		TargetBranch:  item.TargetBranch,
 		GongfengState: normalizeMRState(item.State),
-	}, true, nil
+	}, true
 }
 
 // FindBranchMRsInto lists every MR from the query's source branch into its

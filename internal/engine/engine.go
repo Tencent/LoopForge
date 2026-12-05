@@ -33,6 +33,10 @@ type Engine struct {
 	// workspaceFacts are the latest facts an execution machine reported
 	// per run, read where the engine used to inspect its own workspace copy.
 	workspaceFacts map[string]domain.RunnerWorkspaceFacts
+	// cancelledBranches holds the cancelled runs whose work branch review
+	// lookup is retried by the sweep.
+	cancelledBranches cancelledBranchRetries
+
 	cloudPool      CloudRunnerPool
 	execLocks      keyedLocks
 	nodeExecMu     sync.Mutex
@@ -58,6 +62,11 @@ type Engine struct {
 	// FindBranchMR resolves the Gongfeng MR whose source is a run repository's
 	// work branch. Nil (local/dev) falls back to MR links in run artifacts.
 	FindBranchMR func(projectID, sourceBranch string) (domain.DeliveryMR, bool, error)
+
+	// FindRunBranchMR is FindBranchMR read with the run's credentials (see
+	// BranchMRQuery); TargetBranch is ignored. Errors that retrying cannot
+	// fix wrap domain.ErrMRLookupUnavailable. Nil falls back to FindBranchMR.
+	FindRunBranchMR func(domain.BranchMRQuery) (domain.DeliveryMR, bool, error)
 
 	// FindBranchMRsInto lists the MRs from a work branch into one target
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.

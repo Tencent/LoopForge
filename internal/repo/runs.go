@@ -548,6 +548,22 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 	return ids
 }
 
+// CancelledRunIDsAwaitingEvent lists the cancelled runs whose workspace
+// cleanup was claimed at or after since and that have an awaiting event with
+// no closing event after it. The cancelled-status index bounds the runs read;
+// each run's events are reached through the (run_id, seq) primary key.
+func (r *RunsRepo) CancelledRunIDsAwaitingEvent(since time.Time, awaiting string, closing ...string) ([]string, error) {
+	later := r.DB.Table("run_events AS closing").Select("1").
+		Where("closing.run_id = awaiting.run_id AND closing.seq > awaiting.seq AND closing.type IN ?", closing)
+	open := r.DB.Table("run_events AS awaiting").Select("1").
+		Where("awaiting.run_id = runs.id AND awaiting.type = ?", awaiting).
+		Where("NOT EXISTS (?)", later)
+	var ids []string
+	err := r.DB.Model(&runRow{}).Where("runs.status = ? AND runs.workspace_cleaned_at >= ?", "cancelled", since.UTC()).
+		Where("EXISTS (?)", open).Order("runs.workspace_cleaned_at").Pluck("runs.id", &ids).Error
+	return ids, err
+}
+
 // LiveSandboxRunIDs protects existing workspaces and those being restored
 // before the restoration can clear the cleanup marker.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {

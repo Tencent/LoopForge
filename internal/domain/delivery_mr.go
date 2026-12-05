@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -24,6 +25,12 @@ type DeliveryMR struct {
 	// response carries none.
 	HeadSHA string `json:"-"`
 }
+
+// ErrMRLookupUnavailable marks a branch MR lookup that cannot succeed until
+// someone changes the configuration or access: the repository's project has
+// no tracker binding or credential, or the code host refuses the identity.
+// Retrying the same lookup does not help.
+var ErrMRLookupUnavailable = errors.New("MR lookup unavailable")
 
 // BranchMRQuery asks the host for the MRs from one work branch into one target
 // branch, in a run's execution context: ProjectID is the run's project and
