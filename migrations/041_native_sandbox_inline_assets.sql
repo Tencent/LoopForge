@@ -107,7 +107,7 @@ SET payload = JSON_SET(payload, '$.content', 'FROM node:22-bookworm\nRUN apt-get
 WHERE id = 'generic-backend'
   AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.content')) = 'FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends git python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\nRUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\nWORKDIR /workspace\n';
 
--- 1. Copy referenced Dockerfiles into their sandboxes.
+-- 1. Copy referenced Dockerfiles when the inline field is absent or JSON null.
 UPDATE sandboxes s
 JOIN dockerfiles d
   ON d.id = JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.dockerfileId')) COLLATE utf8mb4_unicode_ci
@@ -115,7 +115,7 @@ SET s.payload = JSON_SET(s.payload, '$.dockerfile', JSON_MERGE_PATCH(
   JSON_OBJECT('content', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(d.payload, '$.content')), '')),
   JSON_OBJECT('files', JSON_EXTRACT(d.payload, '$.files'))))
 WHERE JSON_UNQUOTE(JSON_EXTRACT(s.payload, '$.driver')) = 'docker'
-  AND JSON_EXTRACT(s.payload, '$.dockerfile') IS NULL;
+  AND COALESCE(JSON_TYPE(JSON_EXTRACT(s.payload, '$.dockerfile')), 'NULL') = 'NULL';
 
 -- 2. Wrap unused Dockerfiles as sandboxes of their own.
 INSERT INTO sandboxes (`id`, `name`, `payload`)

@@ -382,6 +382,8 @@ For external MySQL deployments, stop the platform processes, back up the databas
 
 The migration copies Dockerfiles into sandboxes, converts local sandboxes to native, drops the legacy Dockerfile and environment tables and includes the built-in Dockerfile fix from `031_generic_backend_openssh.sql`. Fresh installations seed the new sandbox format directly.
 
+If `generic-docker` reports `has no Dockerfile` after the legacy tables have been dropped, inspect a separate copy of the pre-041 backup. Use the sandbox's original `dockerfileId` to find its `dockerfiles` row. A platform administrator can restore that row's `content` and `files` as the existing sandbox's `dockerfile` with `PUT /api/sandboxes`, preserving the rest of the profile. Then rerun the original requirement.
+
 ## Updating existing public LOOPs
 
 Repository binding is optional for all built-in generic LOOPs. To update the original catalog instructions on an existing installation, explicitly apply:
