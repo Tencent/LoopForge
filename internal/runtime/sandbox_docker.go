@@ -1368,6 +1368,28 @@ func isolatedRuntimeImage(dockerfile domain.DockerfileDefinition) string {
 	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
 }
 
+// DockerfileReusesRuntimeImage reports whether this recipe runs on the platform
+// image (AGENTFLOW_ISOLATED_IMAGE) instead of building its own. Such a recipe
+// is never built: when the image is absent from the daemon the sandbox cannot
+// start at all, so the engine reports a configuration error instead of
+// announcing a first build that will not happen.
+func DockerfileReusesRuntimeImage(content string) bool {
+	return isBuiltInIsolatedDockerfile(domain.DockerfileDefinition{Content: content})
+}
+
+// IsolatedRuntimeImage is the platform image built-in recipes run on. It is
+// empty when the deployment did not preload one and the recipe is built.
+func IsolatedRuntimeImage() string {
+	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
+}
+
+// RuntimeImageMissingError tells the operator which image the deployment
+// promised and how to provide it, instead of reporting a failed start.
+func RuntimeImageMissingError(image string) error {
+	return fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon. "+
+		"该镜像由 AGENTFLOW_ISOLATED_IMAGE 指定，需先在沙箱所在主机的 Docker 中 pull 或 load（./start.sh export-images / load-images）后再重试", image)
+}
+
 const (
 	isolatedDockerfileHeader     = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends "
 	isolatedDockerfilePackages   = "git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
