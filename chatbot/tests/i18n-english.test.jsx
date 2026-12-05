@@ -11,6 +11,8 @@ import { RichContent } from "../src/RichContent.jsx";
 import { api } from "../src/api.js";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
+import { EXECUTORS } from "../src/engines.js";
+import { projectPickerOptions, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
 
 // Each name and message below is also a dictionary key, so only the chat's
 // markup keeps it as typed.
@@ -178,4 +180,73 @@ test("a picker keeps a LOOP name as typed while its fixed hint is translated", a
   const labels = [...document.querySelectorAll(".harness-select-option-label")].map((node) => node.textContent);
   expect(labels).toEqual(["保存", "Save"]);
   expect(document.querySelector(".harness-select-option-meta").textContent).toBe("Cancel");
+});
+
+test("the composer pickers translate the CLI, model and project copy", async () => {
+  // The CLI picker renders every engine's static detail; English mode must
+  // translate each of them, including the runner-login and empty-catalog copy.
+  for (const executor of EXECUTORS) {
+    const detail = window.lfTranslate(executor.detail);
+    expect(detail, executor.detail).not.toMatch(HAN);
+    expect(detail).not.toBe(executor.detail);
+  }
+  for (const copy of ["使用执行机器上的本机登录态。", "暂无可用模型"]) {
+    expect(window.lfTranslate(copy), copy).not.toMatch(HAN);
+  }
+  // The model picker's credential actions and hints.
+  for (const copy of [
+    "管理个人 CodeBuddy Key",
+    "配置个人 CodeBuddy Key",
+    "当前可使用平台启用的共享模型。添加个人 Key 可使用个人账号的模型。",
+    "管理执行机器模型",
+    "去添加模型",
+    "本机账号尚未提供具体模型。请检查 CLI 登录与账号模型目录。",
+    "凭据尚未提供具体模型。可以输入模型 ID，或在个人配置中添加模型。",
+    "该执行器尚未提供具体模型。请在个人配置检查凭据和模型目录。",
+    "可使用平台共享模型",
+    "使用平台共享模型",
+    "当前 CLI 暂无可用模型，请在个人配置中获取或添加模型。",
+  ]) {
+    expect(window.lfTranslate(copy), copy).not.toMatch(HAN);
+  }
+  // The project picker's own option copy; project names stay as typed.
+  const projects = [
+    { id: "p1", name: "保存", ownerId: 7 },
+    { id: "p2", name: "取消", ownerId: 7 },
+  ];
+  const options = projectPickerOptions(projects, { id: 7 }, { projectId: "p1" }, "p1");
+  const personal = options.find((option) => option.id === "");
+  expect(personal.label).toBe("个人对话");
+  expect(window.lfTranslate(personal.description)).not.toMatch(HAN);
+  expect(window.lfTranslate(options.find((option) => option.id === "p2").description)).not.toMatch(HAN);
+  expect(window.lfTranslate(UNJOINED_PROJECTS_SECTION)).not.toMatch(HAN);
+  await settle();
+});
+
+test("HarnessSelect translates its placeholder and search label", async () => {
+  const { container } = render(
+    <HarnessSelect value="" searchable options={[{ value: "w-zh", label: "保存", asTyped: true }]} onChange={() => {}} />,
+  );
+  await settle();
+  expect(container.querySelector(".harness-select-value").textContent).toBe("Select…");
+  container.querySelector(".harness-select").click();
+  await settle();
+  const search = document.querySelector('input[type="search"]');
+  expect(search.getAttribute("aria-label")).toBe("Search options");
+  expect(search.getAttribute("placeholder")).toBe("Search…");
+});
+
+test("the SOP designer composer hint translates its no-models and draft states", async () => {
+  // The hint row under the SOP composer already translated "去添加模型", so
+  // its neighbouring copy must translate too or English mode renders the
+  // no-models state half Chinese and half English.
+  for (const copy of [
+    "当前没有可用模型。",
+    "刷新模型",
+    "仅生成草稿，确认后在画布上保存",
+    "配置执行器",
+  ]) {
+    expect(window.lfTranslate(copy), copy).not.toMatch(HAN);
+  }
+  await settle();
 });

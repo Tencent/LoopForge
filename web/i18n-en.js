@@ -2937,6 +2937,51 @@ Object.assign(window.LF_I18N_EN, {
   "LOOP 名称": "LOOP name",
   "＋ LOOP 名称": "+ LOOP name"
 });
+// Chatbot composer pickers: the CLI and model pickers, the project picker,
+// HarnessSelect and the SOP designer's composer hint row left this product
+// copy in Chinese in English mode.
+Object.assign(window.LF_I18N_EN, {
+  "可使用平台启用的共享模型，或配置自己的 CodeBuddy API Key。": "Runs on the shared models the platform enables, or configure your own CodeBuddy API key.",
+  "使用 Codex CLI 与个人 Codex API Key。": "Uses the Codex CLI with your personal Codex API key.",
+  "使用 Claude Code CLI 与个人 Claude Code API Key。": "Uses the Claude Code CLI with your personal Claude Code API key.",
+  "使用 OpenCode 与个人 API Key。": "Uses OpenCode with your personal API key.",
+  "使用 Cursor CLI 与个人 API Key。": "Uses the Cursor CLI with your personal API key.",
+  "使用 Antigravity 与个人 API Key。": "Uses Antigravity with your personal API key.",
+  "使用 Kimi Code 与个人 API Key。": "Uses Kimi Code with your personal API key.",
+  "使用 Pi 与个人 API Key。": "Uses Pi with your personal API key.",
+  "使用 DeepSeek Harness 与个人 API Key。": "Uses DeepSeek Harness with your personal API key.",
+  "使用 ZCode 与个人 API Key。": "Uses ZCode with your personal API key.",
+  "使用执行机器上的本机登录态。": "Uses the local sign-in on the runner.",
+  "暂无可用模型": "No models available",
+  "管理个人 CodeBuddy Key": "Manage your personal CodeBuddy key",
+  "配置个人 CodeBuddy Key": "Set up a personal CodeBuddy key",
+  "当前可使用平台启用的共享模型。添加个人 Key 可使用个人账号的模型。": "Shared models enabled by the platform are available. Add a personal key to use your own account's models.",
+  "管理执行机器模型": "Manage runner models",
+  "去添加模型": "Add a model",
+  "本机账号尚未提供具体模型。请检查 CLI 登录与账号模型目录。": "The local account offers no concrete models yet. Check the CLI sign-in and the account's model catalog.",
+  "凭据尚未提供具体模型。可以输入模型 ID，或在个人配置中添加模型。": "Your credentials offer no concrete models yet. Enter a model ID, or add models in Personal settings.",
+  "该执行器尚未提供具体模型。请在个人配置检查凭据和模型目录。": "This executor offers no concrete models yet. Check your credentials and model catalog in Personal settings.",
+  "平台共享模型": "Platform shared models",
+  "执行机器本机登录": "Runner local sign-in",
+  "可使用平台共享模型": "A shared model is available",
+  "使用平台共享模型": "Using a shared model",
+  "平台共享模型可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。": "You can continue with a shared model. Add Git credentials here if you need access to private repositories.",
+  "当前 CLI 暂无可用模型，请在个人配置中获取或添加模型。": "The current CLI offers no models yet. Get or add models in Personal settings.",
+  "请选择可用的执行器与模型，或在个人配置中添加模型。": "Choose an available CLI and model, or add models in Personal settings.",
+  "不绑定项目": "Not bound to a project",
+  "绑定当前会话到此项目": "Bind this conversation to the project",
+  "在此项目新开对话": "Start a new conversation in this project",
+  "未加入的项目": "Projects you haven't joined",
+  "请选择": "Select…",
+  "搜索选项": "Search options",
+  // The SOP designer's composer hint row: "去添加模型" above already
+  // translates, so the row's remaining copy must follow or English mode
+  // renders the no-models state half-translated.
+  "当前没有可用模型。": "No models are available yet.",
+  "刷新模型": "Refresh models",
+  "仅生成草稿，确认后在画布上保存": "Generates a draft only; save it on the canvas to confirm.",
+  "配置执行器": "Configure CLIs"
+});
 // Exact visible copy contributed in PR #1748.
 window.LF_I18N_EXACT_EN = {
   "重新校验": "Verify again",
