@@ -3120,7 +3120,7 @@ function nodeArtifactsHTML(artifacts,node){
   if(!artifacts.length)return `<div class="empty-inline"><p>${lfT('此节点还没有登记交付物','This step has no deliverables yet')}</p></div>`;
   const {current,history,retrospectives}=nodeArtifactGroups(artifacts,node);
   const disclosure=(group,label,items)=>items.length?`<details class="node-artifact-history" data-artifact-group="${group}"><summary data-i18n-data>${label} · ${items.length}</summary><div class="node-artifact-list">${items.map(artifact=>nodeArtifactCardHTML(artifact)).join('')}</div></details>`:'';
-  const deliverables=current.length?`<div class="node-artifact-list" data-artifact-group="current">${current.map(artifact=>nodeArtifactCardHTML(artifact,node.status==='succeeded')).join('')}</div>`:'';
+  const deliverables=current.length?`<div class="node-artifact-group-label" data-i18n-data>${lfT('交付文档','Deliverables')}</div><div class="node-artifact-list" data-artifact-group="current">${current.map(artifact=>nodeArtifactCardHTML(artifact,node.status==='succeeded')).join('')}</div>`:'';
   return deliverables+disclosure('history',lfT('历史快照','Historical snapshots'),history)+disclosure('retrospectives',lfT('执行复盘','Execution retrospectives'),retrospectives);
 }
 function renderNodeArtifactList(list,run,nodeId){
