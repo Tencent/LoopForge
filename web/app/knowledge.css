@@ -704,7 +704,6 @@ html[data-theme="dark"] #knowledgeView .kb-vendor-icon[data-brand="siyuan"] {
   color: var(--hui-error);
 }
 
-/* ---------- 连接器编辑抽屉（#kbConnDrawer） ---------- */
 #kbConnDrawer {
   position: fixed;
   top: 0;
@@ -799,6 +798,148 @@ html[data-theme="dark"] #knowledgeView .kb-vendor-icon[data-brand="siyuan"] {
 
 #kbConnDrawer .kb-drawer-spacer {
   flex: 1;
+}
+
+#knowledgeView .kb-vendor-section {
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#knowledgeView .kb-vendor-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#knowledgeView .kb-vendor-section-head h2 {
+  margin: 0 0 4px;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--hui-text);
+}
+
+#knowledgeView .kb-vendor-section-head p {
+  margin: 0;
+}
+
+#knowledgeView .kb-vendor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 760px) {
+  #knowledgeView .kb-vendor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+#knowledgeView .kb-vendor-card {
+  border: 1px solid var(--hui-border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--hui-surface);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  transition: border-color .18s var(--hui-ease-out), background-color .18s var(--hui-ease-out), filter .18s var(--hui-ease-out), opacity .18s var(--hui-ease-out);
+}
+
+#knowledgeView .kb-vendor-card.is-unauthorized {
+  background: var(--hui-surface-subtle, rgba(15, 23, 42, .02));
+  border-color: var(--hui-border);
+}
+
+#knowledgeView .kb-vendor-card.is-unauthorized .kb-vendor-icon {
+  filter: grayscale(1);
+  opacity: .56;
+  background: color-mix(in srgb, var(--hui-secondary) 14%, var(--hui-surface));
+  color: var(--hui-secondary);
+}
+
+#knowledgeView .kb-vendor-card.is-unauthorized .kb-vendor-name {
+  color: var(--hui-secondary);
+}
+
+#knowledgeView .kb-vendor-card.is-authorized {
+  border-color: color-mix(in srgb, var(--hui-success) 38%, var(--hui-border));
+  background: color-mix(in srgb, var(--hui-success) 4%, var(--hui-surface));
+}
+
+#knowledgeView .kb-vendor-card.is-expired {
+  border-color: color-mix(in srgb, var(--hui-error) 38%, var(--hui-border));
+  background: color-mix(in srgb, var(--hui-error) 4%, var(--hui-surface));
+}
+
+#knowledgeView .kb-vendor-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+#knowledgeView .kb-vendor-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hui-accent-soft);
+  color: var(--hui-accent);
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="obsidian"] {
+  background: color-mix(in srgb, #7c3aed 14%, var(--hui-surface));
+  color: #7c3aed;
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="notion"] {
+  background: color-mix(in srgb, var(--hui-text) 10%, var(--hui-surface));
+  color: var(--hui-text);
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="siyuan"] {
+  background: color-mix(in srgb, #dc2626 13%, var(--hui-surface));
+  color: #dc2626;
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="ragflow"] {
+  background: color-mix(in srgb, var(--hui-warn, #d97706) 14%, var(--hui-surface));
+  color: var(--hui-warn, #d97706);
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="lexiang"] {
+  background: color-mix(in srgb, var(--hui-info) 14%, var(--hui-surface));
+  color: var(--hui-info);
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="feishu"] {
+  background: color-mix(in srgb, var(--hui-success) 15%, var(--hui-surface));
+  color: var(--hui-success);
+}
+
+#knowledgeView .kb-vendor-icon[data-brand="weknora"] {
+  background: color-mix(in srgb, var(--hui-accent) 14%, var(--hui-surface));
+  color: var(--hui-accent);
+}
+
+html[data-theme="dark"] #knowledgeView .kb-vendor-icon[data-brand="weknora"] svg path[fill="#112233"] {
+  fill: #e4e4e7;
+}
+
+#knowledgeView .kb-vendor-card:hover,
+#knowledgeView .kb-type-card:hover {
+  border-color: var(--hui-border-strong);
+  box-shadow: var(--hui-card-shadow);
 }
 
 #kbConnDrawer .kb-vendor-guide {
