@@ -75,6 +75,17 @@ func TestOpenCodeTranslatorV2TextSample(t *testing.T) {
 	}
 }
 
+// 2.4.4 prints the same id layout as 2.4.3. The sample is a real capture, so
+// the translated stream has to keep the call id and the tool output.
+func TestOpenCodeTranslatorV244ToolSample(t *testing.T) {
+	text := openCodeEventText(t, replayOpenCode(t, "opencode-2.4.4-tool-sample.ndjson"))
+	for _, want := range []string{`"tool_use"`, "call_stub_1", "hello from container", "你好"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in translated stream: %s", want, text)
+		}
+	}
+}
+
 // 1.x keeps the call id in callID; the fallback must not break it.
 func TestOpenCodeTranslatorKeepsV1CallID(t *testing.T) {
 	stream := &ClaudeStream{}
