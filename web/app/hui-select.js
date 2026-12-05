@@ -240,7 +240,12 @@
       applyFilter();
       hydrate(panel);
       if (!open) return;
-      if (focused >= 0) { (buttons[focused] || buttons.find(b => b.huiIndex === index))?.focus(); return; }
+      if (focused >= 0) {
+        const replacement = buttons[focused];
+        if (replacement && !replacement.disabled && !replacement.hidden) replacement.focus();
+        else focusOption();
+        return;
+      }
       // Focus outside the panel (or on a search box that just got hidden)
       // would leave Escape and the arrow keys without a target.
       const current = doc.activeElement;
