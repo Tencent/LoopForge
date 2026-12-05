@@ -19,8 +19,10 @@ function withHumanContext(payload){
   const reason=String(payload.reason||'').trim();
   return {...payload, context, reason:reason?`${reason}\n\n人工补充上下文：\n${context}`:context};
 }
-function reworkTarget(node,nodes){
-  const id=String(node?.rejectTo||'').trim();
+function reworkTarget(node,nodes,run){
+  const wf=run?.workflowSnapshot;
+  const previous=wf?.squad?(wf.edges||[]).find(edge=>edge.target===node?.id)?.source:'';
+  const id=String(node?.rejectTo||previous||'').trim();
   if(!id)return null;
   return {id,name:(nodes||[]).find(n=>n.id===id)?.name||id};
 }
@@ -775,7 +777,7 @@ async function batchRejectApprovals(){
   const items=approvalSelectedRuns(state.approvalItems||[]);
   if(!items.length)return toast(lfT('请先勾选要批量退回的条目','Select the runs to send back first'),'err');
   const nodesOf=r=>r.workflowSnapshot?.nodes||[];
-  const withTarget=items.map(r=>({run:r,target:reworkTarget(approvalNodeDef(r),nodesOf(r))})).filter(x=>x.target);
+  const withTarget=items.map(r=>({run:r,target:reworkTarget(approvalNodeDef(r),nodesOf(r),r)})).filter(x=>x.target);
   if(!withTarget.length)return toast(lfT('选中的运行都没有配置上游返工目标，只能逐条处理','None of the selected runs has an upstream step to send work back to — handle them one by one'),'err');
   const reason=await afPrompt({title:lfT(`批量退回 ${withTarget.length} 条`,`Send back ${withTarget.length} ${withTarget.length===1?'run':'runs'}`),message:lfT(`将把这些运行分别退回到各自配置的上游节点重做，并重置其下游；未配置返工目标的 ${items.length-withTarget.length} 条会跳过。请输入统一的返工原因：`,`Each run goes back to its own upstream step and has its downstream reset; ${items.length-withTarget.length} without a rework target will be skipped. Enter one reason for all of them:`),messageData:true,defaultValue:lfT('验证未通过，请上游修复后重新提交','Verification failed — fix it upstream and resubmit'),multiline:true,confirmText:lfT('批量退回','Send back')});
   if(reason===null||reason===undefined||!String(reason).trim())return;
