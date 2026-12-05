@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func TestBetaCDFAndQuantile(t *testing.T) {
@@ -34,23 +35,23 @@ func TestEvalTriageSeparatesCostlyFromNoisy(t *testing.T) {
 	stat := func(runs int, problems float64) triageStats {
 		return triageStats{n: float64(runs), k: problems, runs: runs, problem: problems, windowDays: 14}
 	}
-	bad := evalTriage(stat(42, 9), p0)
+	bad := evalTriage(locale.Chinese, stat(42, 9), p0)
 	if bad.Verdict != domain.EvoVerdictFix || bad.ProbWorse < 0.95 || bad.WeeklyExcess < 2 || bad.RateLow > bad.Rate || bad.RateHigh < bad.Rate {
 		t.Fatalf("42 runs / 9 problems should be worth fixing: %+v", bad)
 	}
-	nearBaseline := evalTriage(stat(100, 10), p0)
+	nearBaseline := evalTriage(locale.Chinese, stat(100, 10), p0)
 	if nearBaseline.Verdict == domain.EvoVerdictFix {
 		t.Fatalf("10%% vs 8%% baseline is not conclusive: %+v", nearBaseline)
 	}
-	rare := evalTriage(stat(3, 3), p0)
+	rare := evalTriage(locale.Chinese, stat(3, 3), p0)
 	if rare.Verdict != domain.EvoVerdictWatch || rare.ProbWorse < TriageFixProb || rare.WeeklyExcess >= TriageMinWeeklyExcess {
 		t.Fatalf("3/3 failures on a rarely used asset is likely bad but cheap: %+v", rare)
 	}
-	fine := evalTriage(stat(50, 3), p0)
+	fine := evalTriage(locale.Chinese, stat(50, 3), p0)
 	if fine.Verdict != domain.EvoVerdictNoise {
 		t.Fatalf("6%% vs 8%% baseline is noise: %+v", fine)
 	}
-	unsure := evalTriage(stat(8, 2), p0)
+	unsure := evalTriage(locale.Chinese, stat(8, 2), p0)
 	if unsure.Verdict != domain.EvoVerdictWatch || unsure.RunsToDecide <= 0 {
 		t.Fatalf("2/8 should ask for more runs: %+v", unsure)
 	}
