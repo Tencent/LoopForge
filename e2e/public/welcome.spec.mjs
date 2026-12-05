@@ -193,7 +193,17 @@ for(const variant of [
         const credentials=page.locator('#gitHTTPCredentialDialog');
         await expect(credentials).toBeVisible();
         await credentials.locator('[data-http-cred-add]').click();
-        await expect(credentials.locator('input[name="host"]')).toBeFocused();
+        // A deployment whose administrator registered Git instances focuses
+        // the instance select first and keeps the manual host fields hidden
+        // until one is chosen; manual entry reaches the same host field.
+        const instance=credentials.locator('select[name="instance"]');
+        if(await instance.isVisible()) {
+          await expect(instance).toBeFocused();
+          await instance.selectOption('@manual');
+          await expect(credentials.locator('input[name="host"]')).toBeVisible();
+        } else {
+          await expect(credentials.locator('input[name="host"]')).toBeFocused();
+        }
         await expect(credentials.locator('input[name="token"]')).toBeVisible();
         await expect(credentials.locator('[name="exposeToWorkspace"]')).toHaveCount(0);
         await expect(credentials.locator('#gitHTTPCredentialPlatformHint')).toContainText(variant.lang==='en'?'merge status':'合并状态');
