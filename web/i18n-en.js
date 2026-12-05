@@ -2937,8 +2937,9 @@ Object.assign(window.LF_I18N_EN, {
   "LOOP 名称": "LOOP name",
   "＋ LOOP 名称": "+ LOOP name"
 });
-// Chatbot composer pickers: the CLI and model pickers, the project picker and
-// HarnessSelect left this product copy in Chinese in English mode.
+// Chatbot composer pickers: the CLI and model pickers, the project picker,
+// HarnessSelect and the SOP designer's composer hint row left this product
+// copy in Chinese in English mode.
 Object.assign(window.LF_I18N_EN, {
   "可使用平台启用的共享模型，或配置自己的 CodeBuddy API Key。": "Runs on the shared models the platform enables, or configure your own CodeBuddy API key.",
   "使用 Codex CLI 与个人 Codex API Key。": "Uses the Codex CLI with your personal Codex API key.",
@@ -2972,7 +2973,14 @@ Object.assign(window.LF_I18N_EN, {
   "在此项目新开对话": "Start a new conversation in this project",
   "未加入的项目": "Projects you haven't joined",
   "请选择": "Select…",
-  "搜索选项": "Search options"
+  "搜索选项": "Search options",
+  // The SOP designer's composer hint row: "去添加模型" above already
+  // translates, so the row's remaining copy must follow or English mode
+  // renders the no-models state half-translated.
+  "当前没有可用模型。": "No models are available yet.",
+  "刷新模型": "Refresh models",
+  "仅生成草稿，确认后在画布上保存": "Generates a draft only; save it on the canvas to confirm.",
+  "配置执行器": "Configure CLIs"
 });
 // Exact visible copy contributed in PR #1748.
 window.LF_I18N_EXACT_EN = {

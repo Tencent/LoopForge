@@ -192,3 +192,18 @@ test("HarnessSelect translates its placeholder and search label", async () => {
   expect(search.getAttribute("aria-label")).toBe("Search options");
   expect(search.getAttribute("placeholder")).toBe("Search…");
 });
+
+test("the SOP designer composer hint translates its no-models and draft states", async () => {
+  // The hint row under the SOP composer already translated "去添加模型", so
+  // its neighbouring copy must translate too or English mode renders the
+  // no-models state half Chinese and half English.
+  for (const copy of [
+    "当前没有可用模型。",
+    "刷新模型",
+    "仅生成草稿，确认后在画布上保存",
+    "配置执行器",
+  ]) {
+    expect(window.lfTranslate(copy), copy).not.toMatch(HAN);
+  }
+  await settle();
+});
