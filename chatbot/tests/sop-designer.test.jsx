@@ -165,6 +165,27 @@ describe("SopDesigner", () => {
     expect(send.mock.calls[0][1]).toMatchObject({ model: "codex:local-model", executionTarget: target, approvalMode: "confirm" });
   });
 
+  test("a null session refresh preserves the optimistic message while the generation runs", async () => {
+    const common = read.getMockImplementation();
+    let resolveRefresh;
+    read.mockImplementation((path) => {
+      if (path.startsWith("/api/assistant/sessions/") && !path.includes("/generation")) {
+        return new Promise((resolve) => { resolveRefresh = resolve; });
+      }
+      return common(path);
+    });
+    send.mockResolvedValue({ id: "pending-generation", status: "running" });
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    const message = "等待会话持久化";
+    fireEvent.change(await screen.findByLabelText("描述要编排的流程"), { target: { value: message } });
+    fireEvent.click(screen.getByLabelText("发送编排要求"));
+    await screen.findByText(message);
+    await waitFor(() => expect(resolveRefresh).toBeTypeOf("function"));
+    await act(async () => resolveRefresh(null));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("a turn asks the canvas for its graph, streams the draft to it and hands over the reply", async () => {
     send.mockImplementation(async (path, body) => {
       expect(path).toBe("/api/assistant/generations");
