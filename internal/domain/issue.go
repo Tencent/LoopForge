@@ -219,6 +219,14 @@ type ExternalRef struct {
 	Imported bool `json:"imported,omitempty"`
 }
 
+// TrackerNumbered reports whether Number holds the tracker's own iid (工蜂 /
+// GitHub issues, shown as #iid) instead of the project's platform sequence
+// (shown as <project key>-<number>).
+func (i Issue) TrackerNumbered() bool {
+	source := strings.ToLower(strings.TrimSpace(i.Source))
+	return (source == "gongfeng" || source == "github") && i.ExternalRef != nil && i.ExternalRef.ExternalIID > 0
+}
+
 // GongfengClosed reports whether this item is a Gongfeng issue already closed on Gongfeng.
 // Local status can lag after a failed sync, so dispatch must use ExternalState, not Status.
 func (i Issue) GongfengClosed() bool {
