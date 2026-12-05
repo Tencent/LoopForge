@@ -399,9 +399,6 @@ export function useChat() {
         const recovered = connectionError;
         setError((old) => (old === recovered ? "" : old));
         setReady(true);
-        // The history list fills the sidebar. It must not sit in front of the
-        // open conversation or the signal that the workbench can be shown.
-        void refreshSessions().catch(() => {});
       } catch (e) {
         if (!current) return;
         const retry = !e.status || e.status >= 500;
@@ -415,7 +412,7 @@ export function useChat() {
       current = false;
       clearTimeout(timer);
     };
-  }, [applyModelCatalog, refreshSessions]);
+  }, [applyModelCatalog]);
   const identityKnown = !!identity;
   useEffect(() => {
     if (!identityKnown || !activeId) return;
@@ -472,13 +469,13 @@ export function useChat() {
     };
   }, [activeId, identityKnown, readSession, syncProject]);
   useEffect(() => {
-    if (!ready) return;
-    const timer = setInterval(
-      () => void refreshSessions().catch(() => {}),
-      10000,
-    );
+    if (!identityKnown) return;
+    // Listing this user's conversations does not need the model or sandbox catalog.
+    const refresh = () => void refreshSessions().catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 10000);
     return () => clearInterval(timer);
-  }, [ready, refreshSessions]);
+  }, [identityKnown, refreshSessions]);
   const titlePrompt = (session?.messages || []).find((message) => message.role === "user")?.content || "";
   useEffect(() => {
     if (!ready || !session?.id || session.titleEdited || session.titleGenerated) return;

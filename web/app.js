@@ -954,9 +954,39 @@ function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, logi
   return !!(isGuest && isOAHost(hostname) && !bypassAutoAuth && !authErr && loginUrl && !accountDisabled);
 }
 
+// Keep the original CSS cascade and classic-script execution order when enabling platform views.
+let platformAssets;
+function loadPlatformAssets(){
+  if(platformAssets)return platformAssets;
+  const scripts=$('#platformScripts').content.querySelectorAll('script[src]');
+  const loads=[];
+  for(const group of $$('template.platform-styles')){
+    for(const sheet of group.content.children){
+      loads.push(new Promise(resolve=>{sheet.onload=sheet.onerror=resolve}));
+    }
+    group.replaceWith(group.content);
+  }
+  for(const source of scripts){
+    const script=document.createElement('script');
+    script.async=false;
+    loads.push(new Promise((resolve,reject)=>{
+      script.onload=resolve;
+      script.onerror=()=>reject(new Error(source.getAttribute('src')));
+    }));
+    script.src=source.getAttribute('src');
+    document.head.append(script);
+  }
+  platformAssets=Promise.all(loads);
+  return platformAssets;
+}
+
+let releaseChatEntry;
+let platformStarted=false;
 async function boot(){
   state.data = {runs:[],issues:[],tasks:[],workflowMetrics:[],syncLogs:[],agents:[],workflows:[],projects:[],repositories:[],users:[],rules:[],skills:[],mcpServers:[],executors:[],sandboxes:[]};
-  bind(); renderProjectSwitcher(); updateApprovalBadge();
+
+  bindPlatformNavigation();
+  if(restoredView()!=='collaboration')loadPlatformAssets().catch(()=>{});
 
   // 1. 检查 URL 中是否有 SSO 回调的 code
   const urlParams = new URLSearchParams(window.location.search);
@@ -988,7 +1018,9 @@ async function boot(){
   if (!state.currentUser) {
     try {
       const returnUrl = encodeURIComponent(window.location.href);
-      const curRes = await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
+      const early = window.lfChatEntryAuth;
+      const current = early?.href === window.location.href ? await early.response : null;
+      const curRes = current || await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
       state.currentUser = curRes.user || null;
       state.accountDisabled = !!curRes.accountDisabled;
       state.loginUrl = curRes.loginUrl || '';
@@ -1021,19 +1053,33 @@ async function boot(){
   }
   if(isGuest&&state.accountDisabled){location.replace('/login.html?reason=disabled');return}
   if(isGuest&&state.authRequired){location.replace('/login.html');return}
-  renderUserBadge();
 
   // Home opens the chatbot while the rest of the shell catalog is still loading.
   if(restoredView()==='collaboration'){
     const earlyProject=urlParams.get('projectId')||localStorage.getItem('agentflow.activeProject')||'';
     if(earlyProject)state.projectFilter=earlyProject;
+    if(!isGuest){
+      const name=state.currentUser.chineseName||state.currentUser.loginName||'用户';
+      $('#userName').textContent=name;
+      $('#userAvatarText').textContent=name.charAt(0).toUpperCase();
+    }
     document.body.classList.add('chat-next-active');
     $$('.view').forEach(view=>view.classList.remove('active'));
     $('#collaborationView')?.classList.add('active');
     state.currentView='collaboration';
     mountNativeChat();
+    if(!platformAssets){
+      const chatVisible=new Promise(resolve=>{releaseChatEntry=resolve});
+      window.addEventListener('hashchange',releaseChatEntry,{once:true});
+      settleBootLoader();
+      await chatVisible;
+      window.removeEventListener('hashchange',releaseChatEntry);
+      releaseChatEntry=null;
+    }
   }
 
+  await loadPlatformAssets();
+  bind(); renderUserBadge(); renderProjectSwitcher(); updateApprovalBadge();
   const shell = await api('/api/bootstrap', {silent: restoredView()==='runs'});
   state.data = Object.assign(state.data, shell);
   if(Array.isArray(shell.issues))state.issueSnapshotReady=true;
@@ -1118,12 +1164,14 @@ async function boot(){
   settleBootLoader();
   if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();
   restoreRequirementComposer();
+  platformStarted=true;
 }
 const BOOT_LOADER_CHAT_TIMEOUT_MS=8000;
 let nativeChatReady=false,bootLoaderTimer=0;
 function finishBootLoader(){
   clearTimeout(bootLoaderTimer);bootLoaderTimer=0;
   document.body.classList.remove('booting');
+  releaseChatEntry?.();
   const loader=document.getElementById('bootLoader');
   if(!loader?.isConnected||loader.classList.contains('leaving'))return;
   loader.setAttribute('aria-busy','false');
@@ -1151,10 +1199,15 @@ applyTheme();
 themeMedia.addEventListener('change',()=>applyTheme());
 window.addEventListener('storage',event=>{if(!event.key||event.key===THEME_KEY)applyTheme()});
 
-function bind(){
-	prepareMCPFormHints();
-  $('#returnToQuickAccess')?.addEventListener('click',returnToQuickAccess);
+function platformControlsReady(){
+  loadPlatformAssets().catch(()=>{});
+  releaseChatEntry?.();
+  return studioReady;
+}
+
+function bindPlatformNavigation(){
   $$('.nav[data-view]').forEach(btn=>btn.onclick=async()=>{
+    if(!platformStarted && !(await platformControlsReady()))return;
     if(!(await confirmAssetLeave()))return;
     if(btn.dataset.view==='projects'&&state.projectAdminDetailId){
       if(!(await confirmDiscardProjectDraft()))return;
@@ -1169,6 +1222,46 @@ function bind(){
       switchView(btn.dataset.view);
     }
   });
+  const profileWrap = $('#userProfileWrap');
+  const userBadge = $('#userBadge');
+  const credentialsButton = $('#userCredentialsButton');
+  if (userBadge && profileWrap) {
+    // The card's visibility transition still reports hidden on its first frame, so wait until the switcher can be measured.
+    const snapThemeSegment=(tries=12)=>requestAnimationFrame(()=>{if(typeof renderThemeSegment!=='function')return;const active=$('#userProfilePopover .upp-theme-seg .active');if(active&&getComputedStyle(active).visibility==='hidden'&&tries>0)return snapThemeSegment(tries-1);renderThemeSegment({snap:true})});
+    profileWrap.addEventListener('mouseenter',()=>snapThemeSegment());
+    const toggleProfile=async()=>{if(!platformStarted && !(await platformControlsReady()))return;profileWrap.classList.toggle('is-open');userBadge.setAttribute('aria-expanded',String(profileWrap.classList.contains('is-open')));if(profileWrap.classList.contains('is-open'))snapThemeSegment()};
+    userBadge.onclick = (e) => {
+      e.stopPropagation();
+      toggleProfile();
+    };
+    if(credentialsButton)credentialsButton.onclick=e=>{e.stopPropagation();profileWrap.classList.add('is-open');userBadge.setAttribute('aria-expanded','true');setTimeout(()=>$('#credentialAddButton')?.focus(),0)};
+    userBadge.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleProfile();
+      }
+    };
+    const popover = $('#userProfilePopover');
+    if (popover) {
+      popover.onclick = (e) => e.stopPropagation();
+    }
+    document.addEventListener('click', (e) => {
+      if (!profileWrap.contains(e.target)) {
+        profileWrap.classList.remove('is-open');
+        userBadge.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        profileWrap.classList.remove('is-open');
+        userBadge.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+}
+function bind(){
+	prepareMCPFormHints();
+  $('#returnToQuickAccess')?.addEventListener('click',returnToQuickAccess);
   $('#settingsSidebarToggle')?.addEventListener('click',()=>{cancelSettingsRouteTransition();setSettingsSidebarExpanded(!settingsSidebarExpanded())});
   $('#settingsSidebarExpand')?.addEventListener('click',()=>{
     cancelSettingsRouteTransition();
@@ -1227,42 +1320,6 @@ function bind(){
   $$('.canvas-view-toggle [data-flow-view]').forEach(btn=>btn.onclick=()=>setFlowView(btn.dataset.flowView));
   const refreshRunnersBtn=$('#refreshRunners');if(refreshRunnersBtn)refreshRunnersBtn.onclick=()=>refreshRunners();
   $('#themeToggle').onclick=toggleTheme;renderThemeToggle();
-  const profileWrap = $('#userProfileWrap');
-  const userBadge = $('#userBadge');
-  const credentialsButton = $('#userCredentialsButton');
-  if (userBadge && profileWrap) {
-    // The card's visibility transition still reports hidden on its first frame, so wait until the switcher can be measured.
-    const snapThemeSegment=(tries=12)=>requestAnimationFrame(()=>{const active=$('#userProfilePopover .upp-theme-seg .active');if(active&&getComputedStyle(active).visibility==='hidden'&&tries>0)return snapThemeSegment(tries-1);renderThemeSegment({snap:true})});
-    profileWrap.addEventListener('mouseenter',()=>snapThemeSegment());
-    const toggleProfile=()=>{profileWrap.classList.toggle('is-open');userBadge.setAttribute('aria-expanded',String(profileWrap.classList.contains('is-open')));if(profileWrap.classList.contains('is-open'))snapThemeSegment()};
-    userBadge.onclick = (e) => {
-      e.stopPropagation();
-      toggleProfile();
-    };
-    if(credentialsButton)credentialsButton.onclick=e=>{e.stopPropagation();profileWrap.classList.add('is-open');userBadge.setAttribute('aria-expanded','true');setTimeout(()=>$('#credentialAddButton')?.focus(),0)};
-    userBadge.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        toggleProfile();
-      }
-    };
-    const popover = $('#userProfilePopover');
-    if (popover) {
-      popover.onclick = (e) => e.stopPropagation();
-    }
-    document.addEventListener('click', (e) => {
-      if (!profileWrap.contains(e.target)) {
-        profileWrap.classList.remove('is-open');
-        userBadge.setAttribute('aria-expanded', 'false');
-      }
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        profileWrap.classList.remove('is-open');
-        userBadge.setAttribute('aria-expanded', 'false');
-      }
-    });
-  }
   $('#commandPaletteTrigger').onclick=openCommandPalette;
   $('#commandScopeFilter').onchange=renderCommandResults;
   $('#commandPalette').onclick=e=>{if(e.target===$('#commandPalette'))closeCommandPalette()};
@@ -1803,7 +1860,7 @@ function mountNativeChat(){
   if(!frame.dataset.nativeBridge){
     frame.dataset.nativeBridge='1';
     frame.addEventListener('load',()=>postNativeChatProject(frame));
-    window.addEventListener('message',event=>{
+    window.addEventListener('message',async event=>{
       if(event.origin!==location.origin||event.source!==frame.contentWindow)return;
       const message=event.data||{};
       if(message.type==='agentflow-chat-visible'&&document.body.classList.contains('chat-next-active'))finishBootLoader();
@@ -1828,6 +1885,8 @@ function mountNativeChat(){
         if(activeViewName()==='collaboration'&&restoredView()==='collaboration')url.hash=id?'#/collaboration/'+encodeURIComponent(id):'#/collaboration';
         history.replaceState({},'',url);
       }
+      if(!['agentflow-chat-project','agentflow-projects-changed','agentflow-credentials-changed','agentflow-quick-access-completed','agentflow-chat-open-view'].includes(message.type))return;
+      if(!platformStarted && !(await (message.type==='agentflow-chat-open-view'?platformControlsReady():studioReady)))return;
       if(message.type==='agentflow-chat-project'){
         const projectId=typeof message.projectId==='string'?message.projectId:'';
         const known=()=>!projectId||(state.data.projects||[]).some(project=>project.id===projectId);
