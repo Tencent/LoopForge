@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -174,14 +175,25 @@ func classifyAssistantFailureParts(f domain.AssistantFailure, err error) (domain
 
 // assistantQuotaWording names an exhausted balance or quota in the
 // provider's own words.
-var assistantQuotaWording = []string{"insufficient_quota", "quota exceeded", "credit balance", "insufficient balance", "insufficient credits", "insufficient account balance", "insufficient_balance", "billing", "额度不足", "余额不足"}
+var assistantQuotaWording = []string{"insufficient_quota", "insufficient quota", "配额不足", "quota exceeded", "credit balance", "insufficient balance", "insufficient credits", "insufficient account balance", "insufficient_balance", "billing", "额度不足", "余额不足"}
 
 func assistantQuotaExceeded(f domain.AssistantFailure) domain.AssistantFailure {
 	f.Code, f.Phase, f.Message, f.Suggestion = "QUOTA_EXCEEDED", "provider", "模型服务额度不足，无法继续生成", "请检查模型服务的余额或额度。"
 	return f
 }
 
-var assistantModelMissingRe = regexp.MustCompile("(?i)\\bmodel\\s+[`'\"]?[^\\s`'\"]*[`'\"]?\\s*(?:does not exist|not found|is not available)")
+// Short Chinese wordings such as 服务不可用 or 连接超时 also appear in platform
+// and tool errors, so they only name a model-service failure right after the
+// provider's HTTP status (`502 服务暂时不可用`, `504 连接超时`).
+var (
+	assistantProviderUpstreamStatusRe = regexp.MustCompile(`(?:^|[\s=])5[0-9]{2}\s+(?:服务暂时不可用|服务不可用|服务繁忙)`)
+	assistantProviderNetworkStatusRe  = regexp.MustCompile(`(?:^|[\s=])[45][0-9]{2}\s+(?:连接超时|连接失败)`)
+)
+
+// CodeBuddy reports an unknown model as `400 model [id] service info not found`
+// and OpenAI-compatible providers as `The model `x` does not exist ...`, so the
+// pattern accepts a bracketed, quoted or bare ID plus the provider's wording.
+var assistantModelMissingRe = regexp.MustCompile("(?i)\\bmodel\\s*[`'\"]?(?:\\[[^\\]]+\\]|[^\\s`'\"]*)[`'\"]?\\s*(?:does not exist|not found|is not available|service info not found)")
 
 func classifyAssistantFailureText(f domain.AssistantFailure, err error, text string) domain.AssistantFailure {
 	var credential assistantCredentialError
@@ -226,7 +238,7 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		// Quota wording outranks the status it arrives with: OpenAI reports
 		// an exhausted quota as HTTP 429 insufficient_quota.
 		f = assistantQuotaExceeded(f)
-	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429"):
+	case has("rate limit", "rate_limit", "too many requests", "http 429", "status 429", "status code 429", "status=429", "请求过于频繁", "请求太频繁", "频率超限", "触发限流"):
 		f.Code, f.Phase, f.Message, f.Suggestion = "RATE_LIMITED", "provider", "模型服务请求过于频繁（429）", "请稍后再试，或检查模型服务的限流配置。"
 	case status == http.StatusForbidden:
 		f.Code, f.Phase, f.Message, f.Suggestion = "PERMISSION_DENIED", "provider", "模型服务拒绝访问（HTTP 403）", "请检查 API Key 的权限及模型访问范围。"
@@ -246,9 +258,9 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase, f.Message, f.Suggestion = "CONTEXT_LIMIT_EXCEEDED", "provider", "对话内容超过模型的上下文上限", "请缩短输入、开启新对话，或使用上下文更大的模型。"
 	case has("model_not_found", "model not found", "unknown model", "model does not exist") || assistantModelMissingRe.MatchString(text):
 		f.Code, f.Phase, f.Message, f.Suggestion = "MODEL_UNAVAILABLE", "provider", "所选模型不存在或当前账号无权使用", "请检查模型名称和访问权限，或切换模型。"
-	case has("upstream unavailable", "service unavailable", "bad gateway", "gateway timeout", "http 502", "http 503", "http 504", "status 502", "status 503", "status 504", "status code 502", "status code 503", "status code 504", "overloaded", "servers are currently busy"):
+	case has("upstream unavailable", "service unavailable", "bad gateway", "gateway timeout", "http 502", "http 503", "http 504", "status 502", "status 503", "status 504", "status code 502", "status code 503", "status code 504", "overloaded", "servers are currently busy", "at capacity", "capacity exceeded", "服务器繁忙", "网关超时", "网关错误") || assistantProviderUpstreamStatusRe.MatchString(text):
 		f.Code, f.Phase, f.Message, f.Suggestion = "UPSTREAM_UNAVAILABLE", "provider", "模型服务暂时不可用", "请稍后再试，或切换模型服务。"
-	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "unexpected eof"):
+	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "etimedout", "enotfound", "eai_again", "getaddrinfo", "unexpected eof", "连接被拒绝") || assistantProviderNetworkStatusRe.MatchString(text):
 		f.Code, f.Phase, f.Message, f.Suggestion = "NETWORK_ERROR", "connection", "CLI 与模型服务连接失败或连接中断", "请检查模型服务地址、网络与代理配置。"
 	default:
 		var exit *exec.ExitError
@@ -272,3 +284,92 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 // that was missing is reported separately, and a finished install replaces
 // both that report and this generic text.
 const assistantGenerationFailedMessage = "AI 助手生成失败，请稍后重试"
+
+// assistantProviderStatusRe matches the HTTP status CodeBuddy puts in front of
+// a failed model request, e.g. `400 model [x] service info not found` or
+// `502 连接被拒绝 … (connect ECONNREFUSED …)` when the network or proxy is down.
+var assistantProviderStatusRe = regexp.MustCompile(`^[45][0-9]{2}\s`)
+
+// A status prefix alone does not tell a failed request from an answer that
+// explains one ("502 Bad Gateway 通常表示…", "429 次请求里…"). Beyond the
+// 400/403 rejections, a provider failure names the failing socket call
+// (`connect ECONNREFUSED 127.0.0.1:9`) or its first line is a status line: an
+// HTTP reason phrase or a provider's own failure wording (`rate limit
+// exceeded`, `overloaded`, `连接被拒绝`, `请求过于频繁`) that ends the line or
+// is followed by a separator (`429 rate limit exceeded, please retry later`,
+// `503 Service Unavailable: upstream overloaded`). Prose that runs on after
+// the phrase stays narration.
+var (
+	assistantStatusExplanationRe   = regexp.MustCompile(`(?i)^(?:也就是|即是|即(?:[^将]|$)|意思是|就是|表示|指的?是|说明|通常|一般|往往|多半|因为|这(?:意味|表示|说明)|(?:which|that|this) (?:means|indicates|is)\b|meaning\b|because\b|usually\b|typically\b|i\.e\.)`)
+	assistantProviderSocketErrorRe = regexp.MustCompile(`\b(?:connect|getaddrinfo|read|write|socket)\s+E[A-Z]{3,}\b`)
+	assistantProviderStatusLineRe  = regexp.MustCompile(`(?i)^[45][0-9]{2}\s+(?:` +
+		`bad gateway|service unavailable|service temporarily unavailable|temporarily unavailable|gateway time-?out|internal server error|` +
+		`too many requests|request time-?out|not found|unauthorized|forbidden|payload too large|unprocessable entity|` +
+		`rate[ _-]?limit(?:ed|[ _]exceeded|[ _]reached)?|quota[ _]exceeded|insufficient[ _]quota|` +
+		`(?:server|service|model|engine|upstream)?\s*overloaded|(?:model |server |service )?at capacity|capacity exceeded|` +
+		`upstream (?:error|unavailable|time-?out|connect error)|connection (?:refused|reset|timed out)|network error|` +
+		`连接被拒绝|连接超时|连接失败|请求过于频繁|请求太频繁|频率超限|触发限流|服务暂时不可用|服务不可用|服务器?繁忙|网关超时|网关错误|额度不足|余额不足|配额不足` +
+		`)\s*(?:[:：,，;；(（]|$)`)
+)
+
+// assistantStatusRetryHintRe is the retry instruction a provider appends to a
+// failure (`please retry later`, `, try again in a minute`, `请稍后重试`,
+// `Retry-After: 30`). Narration does not tell the reader to retry, so such an
+// instruction keeps the line a failure even when the detail opens like an
+// explanation (`this is a rate limit error, please retry later`,
+// `因为当前账号并发已达上限，请稍后重试`). Only the imperative counts: a bare
+// `please` (`please check its logs`) or a retry mentioned inside a sentence
+// (`稍后重试就好`, `you should retry later`) is part of an explanation, and the
+// 请 of a noun (`请求太多…再试`, `申请`, `邀请`) is not an instruction.
+var assistantStatusRetryHintRe = regexp.MustCompile(`(?i)` +
+	`请(?:稍后|稍等|等待)|(?:^|[^申邀])请(?:[^求，。；,;.!！?？][^，。；,;.!！?？]{0,15}?)?(?:重试|再试)|` +
+	`\bplease\s+(?:retry|try\s+(?:it\s+)?again|wait)\b|` +
+	`(?:^|[,;:.!?，。；：！？]\s*)(?:retry|try\s+(?:it\s+)?again|wait)\b|` +
+	`\bretry[- ]after\s*[:=]?\s*\d`)
+
+// assistantStatusDefinitionRe is an opening that defines the status rather
+// than detailing it (`也就是…`, `this means …`, `usually means …`). Unlike the
+// broader explanation openers it also reads as narration after a colon or
+// bracket, where a provider puts its own detail (`429 quota exceeded: usually
+// resets at 00:00 UTC`, `503 Service Unavailable (usually temporary)`).
+var assistantStatusDefinitionRe = regexp.MustCompile(`(?i)^(?:也就是|即是|意思是|意味着|指的?是|换句话说|简单(?:来)?说|这(?:意味着?|表示|说明)|(?:this|that|which|it) (?:means|indicates)\b|(?:usually|typically|generally|often|basically|normally) means\b|meaning\b|in other words\b|i\.e\.)`)
+
+// assistantStatusLineFailure decides a status line whose reason phrase ends at
+// head. A retry instruction marks a failure. A colon or bracket introduces the
+// provider's own detail unless what follows defines the status; after a comma,
+// any explanation opening is narration (`429 Too Many Requests，通常是因为请求太快。`).
+func assistantStatusLineFailure(head, rest string) bool {
+	if rest == "" || assistantStatusRetryHintRe.MatchString(rest) {
+		return true
+	}
+	if assistantStatusDefinitionRe.MatchString(rest) {
+		return false
+	}
+	sep, _ := utf8.DecodeLastRuneInString(strings.TrimSpace(head))
+	switch sep {
+	case ':', '：', '(', '（':
+		return true
+	}
+	return !assistantStatusExplanationRe.MatchString(rest)
+}
+
+// assistantProviderRejectionText reports whether an assistant text block is a
+// provider rejection or transport failure rather than narration, so only those
+// are carried into the missing-result error.
+func assistantProviderRejectionText(text string) bool {
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "400 ") || strings.HasPrefix(text, "403 ") {
+		return true
+	}
+	if assistantProviderStatusRe.MatchString(text) {
+		firstLine, _, _ := strings.Cut(text, "\n")
+		if assistantProviderSocketErrorRe.MatchString(text) {
+			return true
+		}
+		line := strings.TrimSpace(firstLine)
+		if end := assistantProviderStatusLineRe.FindStringIndex(line); end != nil {
+			return assistantStatusLineFailure(line[:end[1]], strings.TrimSpace(line[end[1]:]))
+		}
+	}
+	return assistantModelMissingRe.MatchString(text) || assistantAuthFailureText(text)
+}
