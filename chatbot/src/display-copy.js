@@ -13,7 +13,7 @@ export function uiText(chinese, english) {
 // Text that joins a typed name with product copy is built the same way, so the
 // name can be excluded from the DOM pass.
 export function displayCopy(text) {
-  if (typeof window.lfTranslate !== "function" || !text) return text;
+  if (typeof globalThis.window?.lfTranslate !== "function" || !text) return text;
   return String(text).split("\n").map((line) => window.lfTranslate(line)).join("\n");
 }
 
