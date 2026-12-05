@@ -762,6 +762,16 @@ function workflowDisplayName(workflow){
   const name=workflow.name||workflow.id;
   return workflow.id==='welcome-workflow'&&name==='平台验收 · 脚本与审批'?lfT(name,'Platform check · script & approval'):name;
 }
+function workflowStepDisplayName(workflow,node){
+  const name=node?.name||node?.id||'';
+  if(workflow?.id!=='welcome-workflow')return name;
+  const [builtinName,englishName]=({
+    prepare:['生成验收报告','Generate acceptance report'],
+    approve:['请确认验收报告','Please confirm the acceptance report'],
+    finish:['完成验收','Finish acceptance'],
+  })[node?.id]||[];
+  return name===builtinName?lfT(name,englishName):name;
+}
 function projectDefaultSOPField(project){
   const current=String(project.workflowId||(!project.id?'generic-backend-delivery':'')).trim();
   const choices=(state.data.workflows||[]).filter(w=>w.generic||!w.projectId||w.projectId===project.id||w.shared);
