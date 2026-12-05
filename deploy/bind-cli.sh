@@ -984,6 +984,7 @@ if [[ "$NO_START" == "1" ]]; then
   info "常驻方式：追加 --service 重新执行本脚本；卸载：追加 --uninstall（--purge 删除全部配置）"
 elif [[ "$INSTALL_SERVICE" == "1" ]]; then
   if [[ "$OS" == "darwin" ]]; then
+    mkdir -p "$(dirname "$PLIST")"
     cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
