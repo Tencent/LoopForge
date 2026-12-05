@@ -41,7 +41,7 @@ export function localizedSummary(summary) {
   const text = String(summary || "").trim();
   const note = text.match(hiddenFieldsNote);
   const body = note ? text.slice(0, note.index) : text;
-  const prefix = Object.keys(summaryLabels).find((key) => body.startsWith(key));
+  const prefix = body.includes(" · ") ? undefined : Object.keys(summaryLabels).find((key) => body.startsWith(key));
   const count = note ? Number(note[1]) : 0;
   const translated = (prefix ? summaryLabels[prefix] + body.slice(prefix.length) : body)
     + (note ? ` (${count} hidden field${count === 1 ? "" : "s"}: ${note[2].split("、").join(", ")})` : "");
@@ -53,6 +53,8 @@ export function localizedSummary(summary) {
 export function approvalKind(summary) {
   const text = String(summary || "").trim();
   const display = localizedSummary(text);
+  if (text.includes(" · "))
+    return { kind: uiText("外部 MCP 写入", "External MCP write"), risk: uiText("会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。", "Writes to a third-party system through the platform gateway.") };
   if (text.startsWith("git push"))
     return { kind: "git push", risk: uiText("会把本地提交推送到远端仓库，推送后无法在平台侧撤销。", "Pushes the local commits to the remote repository. LoopForge cannot undo the push.") };
   if (Object.keys(repoWrites).some((prefix) => text.startsWith(prefix)))
@@ -67,8 +69,6 @@ export function approvalKind(summary) {
     return { kind: display, summary: display, risk: uiText("会把产物发布到外部仓库或镜像库，通常不可回收。", "Publishes the artifact to an external package or container registry.") };
   if (text.startsWith("集群或基础设施变更"))
     return { kind: display, summary: display, risk: uiText("会改动外部集群或基础设施资源。", "Changes resources in an external cluster or infrastructure service.") };
-  if (text.includes(" · "))
-    return { kind: uiText("外部 MCP 写入", "External MCP write"), risk: uiText("会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。", "Writes to a third-party system through the platform gateway.") };
   return { kind: uiText("外部写入", "External write"), risk: uiText("会写入本会话沙箱之外的系统。", "Writes to a system outside this conversation's sandbox.") };
 }
 
@@ -114,11 +114,11 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
           <div className="native-approval" key={item.id} data-approval-id={item.id} data-tool={item.tool}>
             <div className="native-approval-head">
               <span className="native-approval-badge">{uiText("待审批", "Awaiting approval")}</span>
-              <strong className="native-approval-summary">{summary || localizedSummary(item.summary) || uiText("外部写入", "External write")}</strong>
-              <span className="native-approval-kind">{kind}</span>
+              <strong className="native-approval-summary" data-i18n-skip="">{summary || localizedSummary(item.summary) || uiText("外部写入", "External write")}</strong>
+              <span className="native-approval-kind" data-i18n-skip="">{kind}</span>
             </div>
             <div className="native-approval-meta">
-              <span className="native-approval-tool" title={item.tool}>
+              <span className="native-approval-tool" data-i18n-skip="" title={item.tool}>
                 {item.tool}
               </span>
               {waited !== null ? (

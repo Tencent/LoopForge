@@ -8,6 +8,7 @@ import MessageHistory from "../src/MessageHistory.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import ChangesPanel from "../src/ChangesPanel.jsx";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
+import NativeApprovalPanel from "../src/NativeApprovalPanel.jsx";
 import { ArtifactPreview, RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
@@ -43,6 +44,35 @@ test("API requests and gateway errors use the workbench language", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("English approvals keep configured names in the card, trace and tooltip", async () => {
+  const startedAt = "2026-01-01T00:00:00Z";
+  const item = {
+    id: "approval-1",
+    tool: "新对话",
+    summary: "HTTP 写请求设置 · 新对话（1 个字段已隐藏：token）",
+    input: { arguments: { token: "[redacted]" } },
+    createdAt: startedAt,
+  };
+  const step = { id: "tool-1", kind: "tool", tool: item.tool, startedAt };
+  const expected = "HTTP 写请求设置 · 新对话 (1 hidden field: token)";
+  const { container } = render(
+    <>
+      <NativeApprovalPanel approvals={{ items: [item] }} />
+      <ReplyTimeline steps={[step]} approvals={[item]} startedAt={startedAt} live />
+      <ReplyTimeline steps={[{ ...step, tool: "other" }]} approvals={[item]} startedAt={startedAt} live />
+      <ReplyTimeline steps={[]} approvals={[item]} startedAt={startedAt} live />
+    </>,
+  );
+  await settle();
+  expect(window.lfTranslate(expected)).not.toBe(expected);
+  expect(container.querySelector(".native-approval-summary")).toHaveTextContent(expected);
+  expect(container.querySelector(".native-approval-kind")).toHaveTextContent("External MCP write");
+  expect(container.querySelector(".native-approval-tool")).toHaveAttribute("title", item.tool);
+  expect(container.querySelector(".execution-step-badge")).toHaveAttribute("title", expected);
+  expect(container.querySelector(".execution-waiting")).toHaveTextContent(`Awaiting approval: ${expected}`);
+  expect(container.querySelector(".execution-current-text")).toHaveTextContent(`Awaiting approval: ${expected}`);
 });
 
 test("the message list translates reply status but keeps what people and the model wrote", async () => {
