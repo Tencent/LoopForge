@@ -1,3 +1,11 @@
+// generic-source:<template id> is provenance the server writes when a generic template is
+// adopted (domain.GenericSourceTagPrefix), not a user label: editors only show and replace
+// the user's tags and always carry the marker along.
+const GENERIC_SOURCE_TAG='generic-source:';
+function isGenericSourceTag(tag){return String(tag||'').startsWith(GENERIC_SOURCE_TAG)}
+function workflowGenericSource(w){const tag=(w?.tags||[]).find(isGenericSourceTag);return tag?String(tag).slice(GENERIC_SOURCE_TAG.length):''}
+function workflowUserTags(tags){return (tags||[]).filter(tag=>!isGenericSourceTag(tag))}
+function withGenericSourceTags(userTags,current){return [...workflowUserTags(userTags),...(current||[]).filter(isGenericSourceTag)]}
 function renderCatalogScopes(){
   const workflows=state.data?.workflows||[],agents=state.data?.agents||[];
   const owned=workflows.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId));
@@ -108,7 +116,7 @@ function genericRequirementChips(w){
 function sopResourceRequirements(w){
   const project=(state.data?.projects||[]).find(p=>p.id===(w?.projectId||state.projectFilter))||(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
   const driver=((state.data?.sandboxes||[]).find(sb=>sb.id===w?.sandboxProfileId)||{}).driver||(/docker/i.test(w?.sandboxProfileId||'')?'docker':'');
-  const usesRepo=(catalogGeneric(w)||(w?.tags||[]).some(t=>String(t).startsWith('generic-source:')))&&!!project?.defaultRepositoryId;
+  const usesRepo=(catalogGeneric(w)||!!workflowGenericSource(w))&&!!project?.defaultRepositoryId;
   const rows=[];
   if(usesRepo)rows.push({key:'run-repo',label:'GitHub 仓库（已绑定）',ok:true,hint:'使用项目已绑定的仓库。访问私有仓库或推送代码时需要在个人配置中配置 GitHub Token；未绑定仓库时可在任务工作区直接运行。'});
   if(w?.autoSelectSandbox)rows.push({key:'run-sandbox',label:'由 Agent 选择沙箱',ok:true,hint:'启动时按项目和任务选择运行沙箱。'});
@@ -118,7 +126,7 @@ function sopResourceRequirements(w){
 function sopRunRequirements(w){
   const nodes=w?.nodes||[],user=userById(state.currentUser?.id)||{};
   const resources=sopResourceRequirements(w);
-  if(catalogGeneric(w)||(w?.tags||[]).some(tag=>tag.startsWith('generic-source:')))return resources;
+  if(catalogGeneric(w)||workflowGenericSource(w))return resources;
   const rows=[];
   const executorIds=nodes.filter(n=>n.type==='agent'&&!isPreviewBuildNode(n.id)).map(node=>{
     const role=(state.data?.agents||[]).find(a=>a.id===node.agentId);
@@ -358,7 +366,7 @@ function sharedSOPCard(w,m={},counts={active:0,waiting:0}){
   const meta=[maintainer,workflowVersionLabel(w),updated&&lfT(`更新于 ${updated}`,`Updated ${updated}`)].filter(Boolean).join(' · ');
   return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-skip-attrs="aria-label" aria-label="${sopDesignerLabel(w)}">${sopRunCardBody(w,m,counts)}<div class="sop-share-provenance" data-i18n-data>${escapeHTML(provenance)}</div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${issueProjectWritable(state.projectFilter)?sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy'):''}</div></article>`;
 }
-function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
+function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&workflowGenericSource(x)===w.id)}
 function genericVersionComparison(w,copy=genericProjectCopy(w)){
   const platform=`v${w.version||1}`;
   const labels=[lfT(`平台版 ${platform}`,`Platform ${platform}`)];
@@ -381,7 +389,7 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0}){
   const label=writable
     ?lfT(`使用通用模板：${w.name}`,`Use built-in template: ${w.name}`)
     :lfT(`查看通用模板：${w.name}`,`View built-in template: ${w.name}`);
-  const tags=(w.tags||[]).filter(t=>!t.startsWith('generic-source:')).join(' · ')||'通用模板';
+  const tags=workflowUserTags(w.tags).join(' · ')||'通用模板';
   const versions=genericVersionComparison(w,copy);
   const maintainer=w.owner||lfT('平台维护','Platform maintained');
   const description=w.description||lfT('平台提供的通用流程模板','Built-in workflow template');

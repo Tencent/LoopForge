@@ -837,6 +837,17 @@ async function persistIssue(issue){
   rememberIssue(saved, id);
   return saved;
 }
+function legacyIssueDispatchConfirmation(task){
+  if(!task||String(task.workflowId||'').trim())return null;
+  const active=['queued','dispatched','running'].includes(task.status);
+  return {
+    title:lfT('启动所选 LOOP','Start the selected LOOP'),
+    message:active
+      ?lfT('此需求有一条进行中的旧任务，未记录 LOOP。仍要启动所选 LOOP 吗？','An older task is still in progress and its LOOP was not recorded. Start the selected LOOP?')
+      :lfT('此需求的旧任务未记录 LOOP。要启动所选 LOOP 吗？','An older task does not identify its LOOP. Start the selected LOOP?'),
+    confirmText:lfT('确认启动','Start LOOP'),
+  };
+}
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
@@ -862,10 +873,10 @@ async function dispatchIssue(){
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;
     const workflowId=issue.workflowId||defaultSOPForIssue(issue);
-    const rerun=(state.data.tasks||[]).some(task=>task.issueId===issue.id&&task.workflowId===workflowId);
+    const laneTask=issueTaskForWorkflow(issue,workflowId),rerun=!!laneTask;
     const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
       lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
-    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
+    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
     if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
@@ -980,11 +991,11 @@ async function triggerIssue(issueId,workflowId){
   if(clarificationNeedsConfirm(issue)){openIssueDetail(issueId,'clarify');return toast('请先确认澄清结论后再触发 LOOP')}
   if(issueWithoutSOP(issue)&&!String(workflowId||'').trim()){openIssueDetail(issueId,'sop');return toast('这条需求不使用 LOOP，请先选择要运行的 LOOP')}
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
-  const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
+  const laneTask=issueTaskForWorkflow(issue,targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
-    laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
-  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;
+    laneTask?.runId?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
+  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
   try{
     await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);
   }catch(err){toast(err.message)}
@@ -1082,11 +1093,11 @@ async function retriggerIssue(issueId,workflowId){
     return toast('请先确认澄清结论再重新触发');
   }
   const wf=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
-  const ran=!!(state.data.tasks||[]).some(t=>t.issueId===issue.id&&t.workflowId===wf);
+  const laneTask=issueTaskForWorkflow(issue,wf),ran=!!laneTask;
   const reopen=deliveryLocked(issue);
   const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
     lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
-  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message}))return;
+  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
   try{
     let target=issue;
     if(reopen)target=await reopenDeliveredIssueSilent(target.id);
