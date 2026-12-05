@@ -618,6 +618,28 @@ test('a graph node that has not started or finished hides the zero default time'
   assert.ok(times.every(text => !text.includes('0001')), times.join(' | '));
 });
 
+test('a skipped node explains the skip with the upstream step name and its own name', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
+  const [first, second] = workflow.nodes;
+  first.name = '收集证据';
+  second.name = '放大分支';
+  const run = {
+    ...app.evaluate('structuredClone(state.data.runs[0])'), status: 'succeeded', artifacts: [],
+    workflowSnapshot: workflow,
+    nodes: {
+      [first.id]: { status: 'succeeded', attempt: 1 },
+      [second.id]: { status: 'skipped', attempt: 0, skipReason: `${first.id} 路由 [large] 未选择此分支` },
+    },
+  };
+  app.evaluate(`state.activeRun=${JSON.stringify(run)};state.selectedRun=state.activeRun.id;
+    state.selectedRunNode=${JSON.stringify(second.id)};renderRunDetail(state.activeRun)`);
+  const reason = app.document.querySelector('#runDetail .node-skip-reason p');
+  assert.ok(reason, 'skipped node shows its reason');
+  assert.equal(reason.textContent, '上游收集证据 路由 [large] 未选择此分支，因此跳过 放大分支');
+});
+
 /** 渲染正在执行的节点，保留真实详情页与实时更新入口。 */
 function renderActivityFixture(app) {
   app.evaluate(`
@@ -994,4 +1016,33 @@ test('run detail knowledge citations handle stripped artifacts, attempt isolatio
   assert.match(enCard.textContent, /1 doc/);
   assert.match(enCard.textContent, /部署规范\.md/, 'document title in data-i18n-data must stay intact');
   assert.match(enCard.textContent, /Used in answer/);
+});
+
+test('run detail keeps the observation scope in both the trace and the logs pane', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const workflow = app.evaluate('structuredClone(state.data.workflows[0])');
+  const run = {
+    id: 'run-1', workflowId: workflow.id, workflowSnapshot: workflow, status: 'waiting',
+    createdAt: '2026-12-02T06:00:00Z',
+    // The waiting approval node is auto-selected, and its scope still opens on
+    // the whole run, so both panes offer the observation scope with value
+    // "all" (the browser e2e asserted the logs pane and caught it missing).
+    nodes: Object.fromEntries(workflow.nodes.map(({ id, type }) => [id,
+      { nodeId: id, status: type === 'approval' ? 'waiting_approval' : 'succeeded', attempt: 1 }])),
+  };
+  app.router.get('/api/runs/run-1', run);
+  app.router.get(/^\/api\/runs\/run-1\/logs\?/, { logs: [], hasMore: false });
+  app.router.get(/^\/api\/runs\/run-1\/telemetry\?/, { events: [], hasMore: false });
+  app.evaluate(`state.data.runs=[${JSON.stringify({ ...run, workflowSnapshot: { id: workflow.id, name: workflow.name, nodes: null } })}];switchView('runs');showRunDetail('run-1')`);
+  await settle(8);
+  await app.evaluate(`loadRunLogs('run-1')`);
+  await app.evaluate(`loadRunTelemetry('run-1')`);
+  app.evaluate(`renderRunDetail(state.activeRun)`);
+  await settle(2);
+  for (const pane of ['trace', 'logs']) {
+    const scope = app.document.querySelector(`#runDetail [data-run-pane="${pane}"] [data-run-observation-scope]`);
+    assert.ok(scope, `${pane} pane renders the observation scope`);
+    assert.equal(scope.value, 'all');
+  }
 });

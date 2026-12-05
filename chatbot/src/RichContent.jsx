@@ -23,6 +23,7 @@ import {
   remarkWorkspaceLinks,
   reservedExampleAddress,
 } from "./agent-browser-links.js";
+import { ArtifactLinks, matchArtifactForPath } from "./artifact-links.js";
 import {
   buildKnowledgeSummary,
   collapseAdjacentDuplicateCitations,
@@ -385,6 +386,7 @@ const markdownComponents = {
   code: ({ node, className, children }) => {
     const { assets, projectId } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
+    const artifactLinks = useContext(ArtifactLinks);
     const insideLink = useContext(InsideLink);
     const raw = String(children).replace(/\n$/, "");
     const source = raw.replace(/^(?:[ \t]*\r?\n)+(?=[ \t]*\S)/, "");
@@ -407,6 +409,24 @@ const markdownComponents = {
         <AgentBrowserLink target={browserTarget} open={openInBrowser}>
           <code>{source}</code>
         </AgentBrowserLink>
+      );
+    const linkedArtifact =
+      artifactLinks && !insideLink && !hasFenceInfo && !source.includes("\n")
+        ? matchArtifactForPath(source, artifactLinks.artifacts)
+        : null;
+    if (linkedArtifact)
+      return (
+        <InsideLink.Provider value>
+          <button
+            type="button"
+            className="sop-inline-artifact-link"
+            title={`在产物栏预览 ${linkedArtifact.path || linkedArtifact.name}`}
+            onClick={() => artifactLinks.open?.(linkedArtifact)}
+          >
+            <FileText size={12} aria-hidden="true" />
+            <code>{source}</code>
+          </button>
+        </InsideLink.Provider>
       );
     if (!insideLink && !hasFenceInfo && !source.includes("\n") && /^file:\/\//i.test(source))
       return <code title={uiText("请在对话产物里打开已发布的文件", "Open published files in conversation artifacts")}>{source}</code>;
@@ -451,6 +471,7 @@ const markdownComponents = {
       onCitationClick,
     } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
+    const artifactLinks = useContext(ArtifactLinks);
     if (!href) return <span>{children}</span>;
     if (citationsEnabled && String(href || "").startsWith(knowledgeCitePrefix)) {
       const citeId = href.slice(knowledgeCitePrefix.length);
@@ -507,6 +528,25 @@ const markdownComponents = {
         </AgentBrowserLink>
       );
     if (reservedExampleAddress(href)) return <ExampleAddress>{children}</ExampleAddress>;
+    const linkedArtifact =
+      artifactLinks && !/^(https?:|mailto:)/i.test(String(href || ""))
+        ? matchArtifactForPath(href, artifactLinks.artifacts)
+        : null;
+    if (linkedArtifact)
+      return (
+        <InsideLink.Provider value>
+          <button
+            type="button"
+            className="sop-inline-artifact-link"
+            title={`在产物栏预览 ${linkedArtifact.path || linkedArtifact.name}`}
+            onClick={() => artifactLinks.open?.(linkedArtifact)}
+          >
+            <FileText size={12} aria-hidden="true" />
+            <span>{children}</span>
+          </button>
+        </InsideLink.Provider>
+      );
+    if (/^file:/i.test(href || "")) return <span>{children}</span>;
     if (/^file:/i.test(href || ""))
       return <span title={uiText("请在对话产物里打开已发布的文件", "Open published files in conversation artifacts")}>{children}</span>;
     return (
@@ -830,7 +870,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   };
   const readable =
     !artifact?.mimeType ||
-    /^(text\/|application\/(json|javascript|xml))/.test(artifact.mimeType);
+    /^(text\/|application\/(json|javascript|xml)|image\/svg\+xml)/i.test(artifact.mimeType);
   const oversized =
     Boolean(artifact?.url) && (artifact?.size || 0) > PREVIEW_MAX_BYTES;
   // An attached HTML file (e.g. a demo from the workspace) previews in the same
@@ -889,10 +929,19 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   const isMarkdown =
     artifact.mimeType?.startsWith("text/markdown") ||
     ["markdown", "md"].includes(artifact.language?.toLowerCase()) ||
-    /\.mdx?$/i.test(artifact.name || "");
+    /\.(mdx?|markdown)$/i.test(artifact.name || "");
+  const isDelimited =
+    /\.(csv|tsv)$/i.test(artifact.name || "") ||
+    /^(text\/csv|text\/tab-separated-values)/i.test(artifact.mimeType || "");
+  const isJSON =
+    /\.json$/i.test(artifact.name || "") ||
+    /^application\/json/i.test(artifact.mimeType || "");
   const canPreview =
     hasSource &&
-    (["svg", "mermaid", "html", "slides", "ppt"].includes(kind) || isMarkdown);
+    (["svg", "mermaid", "html", "slides", "ppt"].includes(kind) ||
+      isMarkdown ||
+      isDelimited ||
+      isJSON);
   const filteredReads = useMemo(
     () =>
       filterKnowledgeReadsForAttempt(
@@ -1060,10 +1109,111 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
               />
             ) : null}
           </>
+        ) : hasSource && isDelimited ? (
+          <DelimitedArtifact
+            source={source}
+            label={artifact.name}
+            separator={
+              /\.tsv$/i.test(artifact.name || "") ||
+              artifact.mimeType?.startsWith("text/tab-separated-values")
+                ? "\t"
+                : ","
+            }
+          />
+        ) : hasSource && isJSON ? (
+          <pre className="artifact-source" data-i18n-skip="">
+            <code>{formattedArtifactJSON(source)}</code>
+          </pre>
         ) : (
           <pre className="artifact-source" data-i18n-skip="">{source}</pre>
         )}
       </div>
     </article>
+  );
+}
+
+function formattedArtifactJSON(source) {
+  try {
+    return JSON.stringify(JSON.parse(source), null, 2);
+  } catch {
+    return source;
+  }
+}
+
+function DelimitedArtifact({ source, label, separator }) {
+  const rowLimit = 101;
+  const columnLimit = 30;
+  const rows = [];
+  let row = [],
+    field = "",
+    quoted = false,
+    truncated = false;
+  const pushField = () => {
+    if (row.length < columnLimit) row.push(field);
+    else truncated = true;
+    field = "";
+  };
+  let end = source.length;
+  while (end && (source[end - 1] === "\n" || source[end - 1] === "\r")) end--;
+  for (let i = source.charCodeAt(0) === 0xfeff ? 1 : 0; i < end; i++) {
+    const char = source[i];
+    if (char === '"') {
+      if (quoted && source[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && char === separator) {
+      pushField();
+    } else if (!quoted && (char === "\n" || char === "\r")) {
+      pushField();
+      rows.push(row);
+      row = [];
+      if (char === "\r" && source[i + 1] === "\n") i++;
+      if (rows.length >= rowLimit) {
+        truncated ||= i + 1 < end;
+        break;
+      }
+    } else {
+      field += char;
+    }
+  }
+  if (row.length || field) {
+    pushField();
+    rows.push(row);
+  }
+  if (!rows.length) return <p className="muted">表格为空</p>;
+  const width = Math.max(...rows.map((cells) => cells.length));
+  const cells = (values) =>
+    Array.from({ length: width }, (_, index) => values[index] ?? "");
+  return (
+    <div className="artifact-table-wrap">
+      <table aria-label={label} data-i18n-skip="">
+        <thead>
+          <tr>
+            {cells(rows[0]).map((name, index) => (
+              <th key={index} scope="col">
+                {name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(1).map((values, index) => (
+            <tr key={index}>
+              {cells(values).map((value, column) => (
+                <td key={column}>{value}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {truncated ? (
+        <p className="muted">
+          预览最多显示 100 行、30 列，可下载查看完整数据。
+        </p>
+      ) : null}
+    </div>
   );
 }
