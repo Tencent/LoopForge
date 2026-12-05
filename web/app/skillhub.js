@@ -3,7 +3,7 @@
  * 这里不接触 SkillHub 的 Key 和带签名的下载地址。视觉复用 assets-harness.css 与 Harness 组件类。
  */
 const SKILLHUB_PAGE_SIZE=24;
-const SKILLHUB_SORTS=[['downloads','按下载量'],['score','按综合评分'],['updated_at','最近更新']];
+const SKILLHUB_SORTS=[['downloads','按下载量','Most downloaded'],['score','按综合评分','Top rated'],['updated_at','最近更新','Recently updated']];
 const SKILLHUB_TRACE=[['trust','可信度','Trust'],['reliability','可靠性','Reliability'],['adaptability','适应性','Adaptability'],['convention','规范性','Convention'],['effectiveness','有效性','Effectiveness']];
 const SKILLHUB_TRACE_ITEMS={scan:'安全扫描',domestic:'国内可用',stability:'稳定性',func:'功能',errorHandling:'错误处理',boundary:'边界',trigger:'触发',progressive:'渐进披露',structure:'结构',docQuality:'文档质量',antiPatternFaq:'反模式 / FAQ',accuracy:'准确性',completeness:'完整性',usability:'易用性',creativity:'创造性'};
 const SKILLHUB_ID_PATTERN=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -153,6 +153,7 @@ function renderSkillHubMarket(){
   ensureSkillhubCategories();
   const kw=$('#skillhubKeyword');if(kw&&document.activeElement!==kw&&kw.value!==s.keyword)kw.value=s.keyword;
   const sort=$('#skillhubSort');if(sort&&sort.value!==s.sortBy)sort.value=s.sortBy;
+  $('#skillhubCategory')?.setAttribute('aria-label',lfT('分类','Category'));$('#skillhubSort')?.setAttribute('aria-label',lfT('排序','Sort'));
   ['#skillhubCategory','#skillhubSort'].forEach(id=>{const el=$(id);if(el)window.enhanceSelect?.(el)});
   if(!s.loaded&&!s.loading&&!s.error)return loadSkillhubMarket();
   renderSkillhubGrid();
@@ -160,13 +161,14 @@ function renderSkillHubMarket(){
 function renderSkillhubGrid(){
   const s=skillhubState(),grid=$('#skillhubGrid');if(!grid)return;
   const count=$('#skillhubCount');
-  const sortName=(SKILLHUB_SORTS.find(x=>x[0]===s.sortBy)||SKILLHUB_SORTS[0])[1];
-  const scopeName=s.keyword?`搜索「${s.keyword}」`:(s.category?skillhubCategoryName(s.category):'全部分类');
-  if(count)count.innerHTML=s.loading&&!s.loaded?'正在加载 SkillHub 技能…':`${escapeHTML(scopeName)} · ${escapeHTML(sortName)}<b>${escapeHTML((Number(s.total)||0).toLocaleString('zh-CN'))}</b>`;
+  const [,sortZH,sortEN]=SKILLHUB_SORTS.find(x=>x[0]===s.sortBy)||SKILLHUB_SORTS[0];
+  const sortName=lfT(sortZH,sortEN);
+  const scopeName=s.keyword?lfT(`搜索「${s.keyword}」`,`Search for “${s.keyword}”`):(s.category?skillhubCategoryName(s.category):lfT('全部分类','All categories'));
+  if(count)count.innerHTML=s.loading&&!s.loaded?lfT('正在加载 SkillHub 技能…','Loading skills from SkillHub…'):`${escapeHTML(scopeName)} · ${escapeHTML(sortName)}<b>${escapeHTML((Number(s.total)||0).toLocaleString(lfT('zh-CN','en')))}</b>`;
   grid.setAttribute('aria-busy',String(!!s.loading));
   if(s.loading)grid.innerHTML=Array.from({length:6},()=>'<div class="skillhub-skel" aria-hidden="true"></div>').join('');
-  else if(s.error)grid.innerHTML=`<div class="asset-empty"><b>SkillHub 暂时无法访问</b><p>${escapeHTML(s.error)}</p><button type="button" class="button" data-skillhub-retry>${huiIcon('refresh')}重试</button></div>`;
-  else if(!s.items.length)grid.innerHTML=`<div class="asset-empty"><b>${s.keyword?`没有找到与「${escapeHTML(s.keyword)}」相关的技能`:'该分类下暂无技能'}</b><p>换个关键词或分类试试。</p></div>`;
+  else if(s.error)grid.innerHTML=`<div class="asset-empty"><b>${lfT('SkillHub 暂时无法访问','SkillHub is temporarily unavailable')}</b><p>${escapeHTML(s.error)}</p><button type="button" class="button" data-skillhub-retry>${huiIcon('refresh')}${lfT('重试','Retry')}</button></div>`;
+  else if(!s.items.length)grid.innerHTML=`<div class="asset-empty"><b>${escapeHTML(s.keyword?lfT(`没有找到与「${s.keyword}」相关的技能`,`No skills found for “${s.keyword}”.`):lfT('该分类下暂无技能','No skills in this category.'))}</b><p>${lfT('换个关键词或分类试试。','Try another keyword or category.')}</p></div>`;
   else grid.innerHTML=s.items.map((item,i)=>skillhubCardHTML(item,i)).join('');
   renderSkillhubPager();
 }

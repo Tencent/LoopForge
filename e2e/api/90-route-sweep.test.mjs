@@ -121,6 +121,8 @@ test('OTLP ingest accepts an empty export', async () => {
 test('platform admins and repository registration validate required fields', async () => {
   await status('PUT', '/api/platform/admins', {}, [400, 403]);
   assert.match((await status('PUT', '/api/repositories', {}, [400])).data.error, /projectId/);
+  const english = await status('PUT', '/api/repositories', {}, [400], { headers: { 'Accept-Language': 'en-US' } });
+  assert.match(english.data.error, /Enter projectId and the GitHub repository URL \(repoUrl\)/);
 });
 
 test('run sub-resources of an unknown run answer 404 (or 400 for body-validated actions)', async () => {

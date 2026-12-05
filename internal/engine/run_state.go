@@ -32,6 +32,12 @@ func (e *Engine) updateRunAt(id string, allowExpiredLease bool, mutate func(*dom
 // rejected the write, that error. A skipped update (missing run or a lease
 // held elsewhere) is not an error.
 func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*domain.Run)) (bool, error) {
+	return e.updateRunAfterCheck(id, allowExpiredLease, nil, mutate)
+}
+
+// updateRunAfterCheck also allows a caller to handle a snapshot with a
+// guarded header update before taking observations or writing the full run.
+func (e *Engine) updateRunAfterCheck(id string, allowExpiredLease bool, check func(domain.Run) (handled, updated bool, err error), mutate func(*domain.Run)) (bool, error) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunProgress(id)
@@ -42,6 +48,14 @@ func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*
 	if isLiveStatus(r.Status) && r.OwnerInstanceID != "" && !e.ownsRun(r) && !allowExpiredLease {
 		_ = e.takePendingObservations(id)
 		return false, nil
+	}
+	if check != nil {
+		if handled, updated, err := check(r); handled {
+			if updated {
+				e.publish(id)
+			}
+			return updated, err
+		}
 	}
 	pending := e.takePendingObservations(id)
 	if mutate == nil && len(pending) == 0 {

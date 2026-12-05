@@ -1,7 +1,9 @@
 name: loopforge
 # Keep the release pin in sync with AGENTFLOW_ISOLATED_IMAGE below.
 x-platform-image: &platform-image
-  image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.3}
+  # Published release stack: never builds. Bump the pinned tag (here and in
+  # AGENTFLOW_ISOLATED_IMAGE) with each release; source builds use compose.dev.yaml.
+  image: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.4}
 
 services:
   mysql:
@@ -119,6 +121,9 @@ services:
       AGENTFLOW_BOT_RECORD_RETENTION_DAYS: ${AGENTFLOW_BOT_RECORD_RETENTION_DAYS:-180}
       AGENTFLOW_ASSISTANT_SESSION_DIR: /data/assistant
       AGENTFLOW_CONVERSATION_DIR: ${LOOPFORGE_DATA_DIR}/conversations
+      # On the Compose network, workspaces reach the callback relay by service name.
+      AGENTFLOW_CONVERSATION_RELAY_HOST: ${AGENTFLOW_CONVERSATION_RELAY_HOST:-platform}
+      AGENTFLOW_CONVERSATION_DOCKER_NETWORK: ${AGENTFLOW_CONVERSATION_DOCKER_NETWORK:-${COMPOSE_PROJECT_NAME:-loopforge}_default}
       AGENTFLOW_CLARIFY_SESSION_DIR: /data/clarify
       AGENTFLOW_BASELINE_ALIGN_EXECUTOR: ${AGENTFLOW_BASELINE_ALIGN_EXECUTOR:-}
       AGENTFLOW_SKIP_CODEBUDDY_INSTALL: ${AGENTFLOW_SKIP_CODEBUDDY_INSTALL:-}
@@ -133,7 +138,7 @@ services:
       AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB: ${AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB: ${AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_PIDS: ${AGENTFLOW_DOCKER_SANDBOX_PIDS:-}
-      AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.3}
+      AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.4}
       LOOPFORGE_OFFLINE: ${LOOPFORGE_OFFLINE:-0}
       LOOPFORGE_RELEASE_CHECK: ${LOOPFORGE_RELEASE_CHECK:-1}
       AGENTFLOW_BROWSER: ${AGENTFLOW_BROWSER:-}
