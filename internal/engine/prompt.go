@@ -38,15 +38,14 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 			role = &translated
 		}
 	}
-	prompt := ""
-	if role != nil && strings.TrimSpace(role.Prompt) != "" {
-		prompt = compileTaskPrompt(node, role.Name, role.Prompt, role.Verification, lang)
+	if role == nil {
+		role = &domain.AgentDefinition{}
 	}
+	prompt := compileTaskPrompt(node, role.Name, role.Prompt, role.Verification, lang)
 	if lang == locale.English {
 		prompt = "Report node progress, findings, and deliverables in English.\n\n" + prompt
 	}
-	// A role prompt may not reference {{input}}; never silently drop the run
-	// input.
+	// Include the run input when neither prompt references it.
 	if strings.TrimSpace(run.Input) != "" && !strings.Contains(prompt, "{{input}}") {
 		prompt += lang.Text("\n\n## 本次运行输入\n\n{{input}}", "\n\n## Input for this run\n\n{{input}}")
 	}
@@ -265,14 +264,20 @@ func compileTaskPrompt(node domain.WorkflowNode, roleName, rolePrompt string, ga
 	if len(languages) > 0 {
 		lang = languages[0]
 	}
+	rolePrompt = strings.TrimSpace(rolePrompt)
+	nodePrompt := ""
+	if node.Type == "agent" {
+		nodePrompt = strings.TrimSpace(node.NodePrompt)
+	}
+	if rolePrompt == "" && nodePrompt == "" {
+		return ""
+	}
 	var b strings.Builder
 	b.WriteString(lang.Text("# 节点任务书\n\n", "# Node task brief\n\n"))
 	writePromptSection(&b, lang.Text("执行角色", "Assigned role"), roleName)
-	writePromptSection(&b, lang.Text("任务说明", "Instructions"), strings.TrimSpace(rolePrompt))
-	if node.Type == "agent" {
-		if extra := strings.TrimSpace(node.NodePrompt); extra != "" {
-			writePromptSection(&b, lang.Text("本节点补充要求", "Additional instructions for this node"), extra)
-		}
+	writePromptSection(&b, lang.Text("任务说明", "Instructions"), rolePrompt)
+	if nodePrompt != "" {
+		writePromptSection(&b, lang.Text("本节点补充要求", "Additional instructions for this node"), nodePrompt)
 	}
 	var deliverables []string
 	for _, artifact := range node.ArtifactOutputs {

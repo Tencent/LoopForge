@@ -4,6 +4,7 @@
 // to edit and replays the streamed draft as nodes and wires on the canvas.
 let aiBuildToken = 0;
 let aiBuild = null;
+let aiRoleReviewPending = false;
 
 const AI_FRAME_PATH = '/chatbot/';
 const AI_MESSAGES = {
@@ -330,7 +331,7 @@ async function handleAIOrchestratorMessage(event) {
       return finishAIOrchestration(data.draft?.body || null);
     case AI_MESSAGES.role:
       if (!aiBuild && data.projectId === state.projectFilter && data.workflowId === state.workflow?.id) {
-        configureAIRoleDraft(data.role);
+        return configureAIRoleDraft(data.role);
       }
       return;
     case AI_MESSAGES.end:
@@ -630,7 +631,10 @@ async function validateAIBuildRoles(build) {
 }
 
 function configureAIRoleDraft(role) {
-  if (!role?.name || catalogGeneric(state.workflow)) return;
+  if (!role || catalogGeneric(state.workflow)) return;
+  // An edit names its role by id; the review reads the stored name.
+  if (role.changes != null) return reviewAIRoleChanges(role);
+  if (!role.name) return;
   const {id, name, description, prompt, executorId, model} = role;
   if (id && agentIdTaken(id)) return toast('这个角色标识已存在，请使用已保存的角色继续编排');
   openAgentWizard({id: '', name, description, prompt, executorId, model, projectId: state.projectFilter});
@@ -640,6 +644,64 @@ function configureAIRoleDraft(role) {
     syncAgentSlug();
   }
   setAgentCreateStep(2);
+}
+
+// The draft carries the role revision the assistant read (updatedAt, added by
+// the server). Saving against it makes an edit someone saved since then fail
+// instead of being silently overwritten.
+async function reviewAIRoleChanges({id, changes, updatedAt}) {
+  if (aiRoleReviewPending) return;
+  const fields = Object.entries(changes || {});
+  if (!id || !fields.length || fields.some(([field, value]) =>
+    !['name', 'description', 'prompt'].includes(field) || typeof value !== 'string')) {
+    return toast(lfT('角色修改草稿无效', 'Invalid role change draft'), 'err');
+  }
+  if (typeof updatedAt !== 'string' || !updatedAt) {
+    return toast(lfT('这份角色修改草稿缺少读取时的角色版本，请让 AI 重新读取后再起草', 'This role change draft is missing the role revision it was read from; ask the AI to re-read the role and draft again'), 'err');
+  }
+  const context = aiOrchestratorContext();
+  const userID = state.currentUser?.id;
+  const stillOnCanvas = () => activeViewName() === 'flow' && $('#aiOrchestrator')?.hidden === false
+    && state.projectFilter === context.projectId && state.workflow?.id === context.workflowId
+    && state.currentUser?.id === userID;
+  aiRoleReviewPending = true;
+  try {
+    const current = await api('/api/agents/' + encodeURIComponent(id));
+    if (!stillOnCanvas()) return;
+    if (current.id !== id || current.projectId !== context.projectId) {
+      return toast(lfT('请在角色所属的项目修改该角色', 'Edit this role in the project it belongs to'), 'err');
+    }
+    if (current.updatedAt !== updatedAt && Date.parse(current.updatedAt) !== Date.parse(updatedAt)) {
+      return toast(lfT('「' + current.name + '」在 AI 起草后已被修改，请让 AI 重新读取后再起草', '"' + current.name + '" changed after the AI drafted it; ask the AI to re-read the role and draft again'), 'err');
+    }
+    const confirmed = await afConfirm({
+      title: lfT('保存角色修改', 'Save role changes'),
+      message: lfT('将更新「' + current.name + '」。引用该角色的流程会在后续运行中使用更新后的角色内容。',
+        'This updates "' + current.name + '". Flows that reference this role use the updated content on later runs.'),
+      confirmText: lfT('保存修改', 'Save changes'),
+      info: true,
+    });
+    if (!confirmed || !stillOnCanvas()) return;
+
+    const saved = await api('/api/agents', {
+      method: 'PUT',
+      body: JSON.stringify({id, projectId: context.projectId, updatedAt, changes}),
+    });
+    if (state.currentUser?.id !== userID) return;
+    const index = state.data.agents.findIndex(agent => agent.id === id);
+    if (index >= 0) state.data.agents[index] = saved;
+    else state.data.agents.push(saved);
+    if (stillOnCanvas()) {
+      renderAgents();
+      renderCanvas();
+      renderProperties();
+      toast(lfT('角色修改已保存', 'Role changes saved'));
+    }
+  } catch (err) {
+    if (stillOnCanvas()) toast(err.message, 'err');
+  } finally {
+    aiRoleReviewPending = false;
+  }
 }
 
 function aiClone(value) {
@@ -654,6 +716,8 @@ function mergeAIEdit(base, incoming) {
     const normalized = normalizeAINode(raw, index);
     const prev = prevNodes.find(node => node.id === normalized.id);
     if (!prev) return normalized;
+    // A field the draft leaves out keeps its canvas value; a cleared node
+    // prompt arrives as an empty string.
     const merged = {...prev, ...normalized};
     if (!raw.script && prev.script) merged.script = prev.script;
     if (!raw.position || !Number.isFinite(raw.position.x)) merged.position = prev.position;
