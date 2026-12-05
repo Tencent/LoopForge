@@ -1414,7 +1414,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if verifyErr != nil {
 					detail := strings.TrimSpace(verifyOutput)
 					if len(detail) > 2_000 {
-						detail = detail[len(detail)-2_000:]
+						detail = domain.TailUTF8(detail, 2_000)
 					}
 					if detail == "" {
 						detail = "no command output"
@@ -1796,7 +1796,7 @@ func clipHumanGateDetail(detail string) string {
 	if len(detail) <= limit {
 		return detail
 	}
-	return detail[:limit] + "…"
+	return domain.ClipUTF8(detail, limit) + "…"
 }
 
 // joinGateCommands binds each configured gate command against the node's

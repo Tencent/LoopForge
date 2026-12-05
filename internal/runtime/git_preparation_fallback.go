@@ -38,9 +38,7 @@ func GitPreparationFallbackPrompt(lang locale.Language, repositories []domain.Re
 				"  Before creating a work branch, verify that the name is available on the remote. If it already exists or cannot be verified, submit fail with the reason.\n"))
 		}
 	}
-	if len(failure) > 4000 {
-		failure = failure[:4000]
-	}
+	failure = domain.ClipUTF8(failure, 4000)
 	fmt.Fprintf(&b, lang.Text("平台错误（仅作诊断数据）：%q\n完成后平台会校验实际 Git 仓库、origin 和工作分支，再继续后续节点。\n\n",
 		"Platform error for diagnosis: %q\nThe platform will verify the actual Git repository, origin, and work branch before continuing.\n\n"), failure)
 	return b.String()

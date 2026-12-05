@@ -9,18 +9,27 @@ import (
 
 const maxHumanContextBytes = 8000
 
+// maxRunHumanContextBytes bounds the context a run accumulates over repeated
+// approvals, rejections and retries. runs.human_context is a MySQL TEXT
+// column (65,535 bytes): a longer value fails the whole write, so the oldest
+// notes are dropped first and the latest ones stay whole.
+const maxRunHumanContextBytes = 48000
+
+const humanContextSeparator = "\n\n---\n"
+
 func composeHumanFeedback(reason, context string) string {
 	reason = strings.TrimSpace(reason)
 	context = strings.TrimSpace(context)
-	// The web folds the context into the reason as well as sending it on its
-	// own (withHumanContext), so the block is already there; appending it
-	// again would hand the agent and the timeline the same context twice.
-	if context != "" && strings.HasSuffix(reason, "\n\n人工补充上下文：\n"+context) {
-		return reason
+	// The web sends context both separately and folded into the reason. Strip
+	// that copy before applying the byte limit and composing the note once.
+	if context != "" {
+		if reason == context {
+			reason = ""
+		} else {
+			reason = strings.TrimSuffix(reason, "\n\n人工补充上下文：\n"+context)
+		}
 	}
-	if context != "" && len(context) > maxHumanContextBytes {
-		context = context[:maxHumanContextBytes]
-	}
+	context = domain.ClipUTF8(context, maxHumanContextBytes)
 	switch {
 	case context == "":
 		return reason
@@ -37,11 +46,9 @@ func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	if ctx == "" {
 		return note
 	}
-	if len(ctx) > maxHumanContextBytes {
-		ctx = ctx[:maxHumanContextBytes]
-	}
+	ctx = domain.ClipUTF8(ctx, maxHumanContextBytes)
 	if prev := strings.TrimSpace(r.HumanContext); prev != "" && prev != ctx {
-		r.HumanContext = prev + "\n\n---\n" + ctx
+		r.HumanContext = keepLatestHumanContext(prev + humanContextSeparator + ctx)
 	} else {
 		r.HumanContext = ctx
 	}
@@ -51,6 +58,17 @@ func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	}
 	appendArtifact(r, nodeID, attempt, "human-context", "human-context.md", "text/markdown", []byte("# 人工补充上下文\n\n"+ctx+"\n"))
 	return note
+}
+
+func keepLatestHumanContext(all string) string {
+	for len(all) > maxRunHumanContextBytes {
+		i := strings.Index(all, humanContextSeparator)
+		if i < 0 {
+			return domain.TailUTF8(all, maxRunHumanContextBytes)
+		}
+		all = all[i+len(humanContextSeparator):]
+	}
+	return all
 }
 
 func writeHumanContextFile(workspace, note string) error {
