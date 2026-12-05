@@ -452,7 +452,7 @@ func TestIntegrateScheduledRunDoesNotTouchDefaultBranch(t *testing.T) {
 	}
 	e := New(st, runtime.NewManager(t.TempDir()))
 	var targets []string
-	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description string) (string, error) {
+	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description, runGitToken string) (string, error) {
 		targets = append(targets, targetBranch)
 		if targetBranch == "master" || targetBranch == run.Repository.DefaultBranch {
 			t.Fatalf("must not merge into default branch: %s → %s", sourceBranch, targetBranch)
@@ -609,7 +609,7 @@ func TestIntegrateScheduledRunUsesMRAndKeepsIntegrateUntouched(t *testing.T) {
 	}
 	e := New(st, runtime.NewManager(t.TempDir()))
 	var gotProject, gotSrc, gotTgt, gotTitle string
-	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description string) (string, error) {
+	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description, runGitToken string) (string, error) {
 		gotProject, gotSrc, gotTgt, gotTitle = projectID, sourceBranch, targetBranch, title
 		return "!12", nil
 	}
@@ -791,7 +791,7 @@ func TestIntegrateScheduledRunMultiRepository(t *testing.T) {
 	remotes := map[string]string{"team/frontend": remoteA, "team/backend": remoteB}
 	type mergeCall struct{ project, source, target string }
 	var calls []mergeCall
-	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description string) (string, error) {
+	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description, runGitToken string) (string, error) {
 		calls = append(calls, mergeCall{projectID, sourceBranch, targetBranch})
 		return "!9", nil
 	}
@@ -817,5 +817,58 @@ func TestIntegrateScheduledRunMultiRepository(t *testing.T) {
 	}
 	if !seen["team/frontend"] || !seen["team/backend"] {
 		t.Fatalf("both repositories must integrate: %v", calls)
+	}
+}
+
+// A scheduled run merges its work branch through the hosting MR hook with the
+// Git credential the run pushed with, so repositories in projects without an
+// Owner (or whose Owner stores no GitHub credential) still deliver instead of
+// creating the MR unauthenticated.
+func TestIntegrateScheduledRunPassesRunCredentialToMergeHook(t *testing.T) {
+	t.Parallel()
+	work, _ := setupIntegrateRepo(t)
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	run := domain.Run{
+		ID: "run-merge-token", Status: "running", Input: "fix rounding",
+		ExecutionContext: domain.TelemetryContext{ScheduleJobID: "job-1", IssueNumber: 33},
+		Repositories: []domain.RepositoryContext{{
+			Provider:          "github",
+			Name:              "repo",
+			GongfengProjectID: "github:example/repo",
+			CloneURL:          "https://github.com/example/repo.git",
+			WorkBranch:        "feature/fix-issue-30",
+			IntegrateBranch:   "agentflow/integration",
+			DefaultBranch:     "master",
+		}},
+		Nodes: map[string]*domain.NodeRun{},
+	}
+	run.Repository = run.Repositories[0]
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, runtime.NewManager(t.TempDir()))
+	var gotToken string
+	e.MergeIntoBranch = func(projectID, sourceBranch, targetBranch, title, description, runGitToken string) (string, error) {
+		gotToken = runGitToken
+		return "!1", nil
+	}
+	e.runEnvMu.Lock()
+	e.runEnvs[run.ID] = &runEnvironment{
+		sandbox: stubWorkspaceSandbox{workspace: work},
+		credentials: runtime.RunCredentials{GitHTTPCredentials: map[string]domain.GitHTTPExecutionCredential{
+			"github.com": {GitHTTPCredential: domain.GitHTTPCredential{Host: "github.com"}, Token: "run-token"},
+		}},
+	}
+	e.runEnvMu.Unlock()
+	rework, err := e.integrateScheduledRun(run.ID)
+	if err != nil || rework {
+		t.Fatalf("rework=%v err=%v", rework, err)
+	}
+	if gotToken != "run-token" {
+		t.Fatalf("merge hook saw Git token %q, want the run's credential", gotToken)
 	}
 }

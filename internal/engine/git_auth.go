@@ -241,3 +241,18 @@ func applyWorkspaceGitAuth(ctx context.Context, workspace string) error {
 	}
 	return nil
 }
+
+// gitRunToken picks the run's HTTP(S) credential for a repository's Git host:
+// the token the run pushed its work branch with. Hosting APIs (GitHub) read
+// it before the project Owner's stored credential, mirroring the MR
+// verification path (FindBranchMRsInto).
+func gitRunToken(hostCredentials map[string]domain.GitHTTPExecutionCredential, rc domain.RepositoryContext) string {
+	if rc.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(rc.CloneURL) {
+		return ""
+	}
+	endpoint, ok := gitwork.GitHTTPRemoteEndpoint(rc.CloneURL)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(hostCredentials[endpoint.Scope()].Token)
+}

@@ -112,7 +112,7 @@ func (e *Engine) integrateScheduledRun(id string) (bool, error) {
 			return err == nil, err
 		}
 		if err == nil {
-			err = e.mergeWorkBranchIntoIntegrate(id, r, rc, w, b, pushDirect)
+			err = e.mergeWorkBranchIntoIntegrate(id, r, rc, w, b, gitRunToken(credentials.GitHTTPCredentials, rc), pushDirect)
 		}
 		unlock()
 		if err != nil {
@@ -156,12 +156,13 @@ func integrateLocally(ctx context.Context, r domain.Run, workspace string, rc do
 }
 
 // mergeWorkBranchIntoIntegrate lands the pushed work branch on the
-// integration branch through a Gongfeng MR, or with pushDirect when Gongfeng
-// is not configured.
-func (e *Engine) mergeWorkBranchIntoIntegrate(id string, r domain.Run, rc domain.RepositoryContext, work, integrate string, pushDirect func() error) error {
+// integration branch through a hosting MR, or with pushDirect when no merge
+// hook is configured. gitToken is the credential the run pushed with, for
+// hosts (GitHub) that read it before the project Owner's credential.
+func (e *Engine) mergeWorkBranchIntoIntegrate(id string, r domain.Run, rc domain.RepositoryContext, work, integrate, gitToken string, pushDirect func() error) error {
 	if rc.Provider != domain.RepositoryProviderSSH && e.MergeIntoBranch != nil && strings.TrimSpace(rc.GongfengProjectID) != "" {
 		title := integrateMRTitle(r, rc, work, integrate)
-		ref, err := e.MergeIntoBranch(rc.GongfengProjectID, work, integrate, title, integrateMRDescription(r, work, integrate))
+		ref, err := e.MergeIntoBranch(rc.GongfengProjectID, work, integrate, title, integrateMRDescription(r, work, integrate), gitToken)
 		if err != nil {
 			e.updateRun(id, func(c *domain.Run) {
 				e.event(c, "", "mr.auto_merge_failed", fmt.Sprintf("已推送仓库 %s 的工作分支 %s，基线 MR（%s → %s）自动合并失败（不会直推基线）: %v", rc.Name, work, work, integrate, err))

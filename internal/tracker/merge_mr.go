@@ -18,16 +18,17 @@ var ErrNoOpenMR = errors.New("no open MR for source branch")
 // MergeSourceBranchMR merges the first open Gongfeng MR whose source branch is
 // sourceBranch. Prefer EnsureAndMergeBranchMR when the target branch is known.
 func (s *Service) MergeSourceBranchMR(project, sourceBranch string) (string, error) {
-	return s.EnsureAndMergeBranchMR(project, sourceBranch, "", "", "")
+	return s.EnsureAndMergeBranchMR(project, sourceBranch, "", "", "", "")
 }
 
 // EnsureAndMergeBranchMR finds or creates a Gongfeng MR from source→target and
 // merges it with a merge commit. The source branch is kept. An empty target
 // only merges an already-open MR for the source (no create). Same source and
-// target is a no-op.
-func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, title, description string) (string, error) {
+// target is a no-op. GitHub authenticates with runGitToken when the engine
+// passes the token the run pushed with, else the project Owner's credential.
+func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, title, description, runGitToken string) (string, error) {
 	if strings.HasPrefix(project, "github:") {
-		return s.githubMergeBranch(project, sourceBranch, targetBranch, title, description)
+		return s.githubMergeBranch(project, sourceBranch, targetBranch, title, description, runGitToken)
 	}
 	project = strings.TrimSpace(project)
 	src := strings.TrimSpace(sourceBranch)
@@ -137,9 +138,11 @@ type gongfengListedMR struct {
 // FindBranchMR returns the delivery MR whose source is sourceBranch: the
 // newest non-closed one, else the newest closed one. It is the authoritative
 // MR of a run repository; agents' MR links in artifacts are only a fallback.
-func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR, bool, error) {
+// GitHub authenticates with runGitToken when the engine passes the token the
+// run pushed with, else the project Owner's credential.
+func (s *Service) FindBranchMR(project, sourceBranch, runGitToken string) (domain.DeliveryMR, bool, error) {
 	if strings.HasPrefix(project, "github:") {
-		return s.githubFindBranch(project, sourceBranch)
+		return s.githubFindBranch(project, sourceBranch, runGitToken)
 	}
 	project = strings.TrimSpace(project)
 	src := strings.TrimSpace(sourceBranch)

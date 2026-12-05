@@ -110,7 +110,9 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", res.StatusCode)
+		// No credential owner here: callers know which token they passed and
+		// wrap the error with that identity.
+		return fmt.Errorf("GitHub returned HTTP %d; check the Git token and repository permissions", res.StatusCode)
 	}
 	if output == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<20))
@@ -199,8 +201,8 @@ func githubPullsInto(pulls []githubPull, project, branch, target string) []domai
 	return out
 }
 
-func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, bool, error) {
-	g, err := s.githubClient(project)
+func (s *Service) githubFindBranch(project, branch, runGitToken string) (domain.DeliveryMR, bool, error) {
+	g, _, err := s.githubClientForRun(project, "", runGitToken)
 	if err != nil {
 		return domain.DeliveryMR{}, false, err
 	}
@@ -211,20 +213,20 @@ func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, b
 	return p.delivery(project), true, nil
 }
 
-func (s *Service) githubMergeBranch(project, branch, target, title, description string) (string, error) {
+func (s *Service) githubMergeBranch(project, branch, target, title, description, runGitToken string) (string, error) {
 	if branch == "" {
 		return "", fmt.Errorf("source branch is required")
 	}
 	if branch == target {
 		return "", nil
 	}
-	g, err := s.githubClient(project)
+	g, identity, err := s.githubClientForRun(project, "", runGitToken)
 	if err != nil {
 		return "", err
 	}
 	p, found, err := g.findPull(branch, target)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("以%s查询 GitHub 失败：%w", identity, err)
 	}
 	if found && p.merged() {
 		return p.ref(), nil
@@ -237,14 +239,14 @@ func (s *Service) githubMergeBranch(project, branch, target, title, description 
 			title = "LoopForge: " + branch + " → " + target
 		}
 		if err := g.request("POST", "/pulls", map[string]any{"head": branch, "base": target, "title": title, "body": description}, &p); err != nil {
-			return "", err
+			return "", fmt.Errorf("以%s创建 GitHub PR 失败：%w", identity, err)
 		}
 	}
 	var result struct {
 		Merged bool `json:"merged"`
 	}
 	if err := g.request("PUT", "/pulls/"+strconv.Itoa(p.Number)+"/merge", map[string]any{"merge_method": "merge", "sha": p.Head.SHA}, &result); err != nil {
-		return "", err
+		return "", fmt.Errorf("以%s合并 GitHub PR #%d 失败：%w", identity, p.Number, err)
 	}
 	if !result.Merged {
 		return "", fmt.Errorf("GitHub did not merge pull request #%d", p.Number)
