@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -112,6 +113,16 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 			return compiled, err
 		}
 	}
+	lang := locale.Language(options.Language)
+	if lang == locale.English && options.LocalizeBuiltinAssets {
+		a = a.LocalizedTemplateRole(lang)
+		assets.Rules = append([]domain.RuleDefinition(nil), assets.Rules...)
+		for i := range assets.Rules {
+			rule := &assets.Rules[i]
+			rule.Name = lang.Message(rule.Name)
+			rule.Content = lang.Message(rule.Content)
+		}
+	}
 	ruleLines, err := materializeAgentRules(workspace, bindingRoot, assets.Rules)
 	if err != nil {
 		return compiled, err
@@ -178,8 +189,8 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		mergedMCP = append(mergedMCP, *options.BrowserMCP)
 	}
 	compiled.HasMCP = len(mergedMCP) > 0
-	if hint := mcpUsageHint(ex.Kind, mergedMCP); hint != "" {
-		content = append(content, []byte("\n"+hint+browserUsageHint(mergedMCP))...)
+	if hint := mcpUsageHint(ex.Kind, mergedMCP, lang); hint != "" {
+		content = append(content, []byte("\n"+hint+browserUsageHint(mergedMCP, lang))...)
 		if err := os.WriteFile(agentSystemPath, content, 0o600); err != nil {
 			return compiled, err
 		}
@@ -506,7 +517,7 @@ func headerLookup(headers map[string]string, name string) (string, bool) {
 	return "", false
 }
 
-func mcpUsageHint(kind string, servers []domain.MCPServerDefinition) string {
+func mcpUsageHint(kind string, servers []domain.MCPServerDefinition, lang locale.Language) string {
 	var ids []string
 	hasGongfeng := false
 	for _, m := range servers {
@@ -523,6 +534,17 @@ func mcpUsageHint(kind string, servers []domain.MCPServerDefinition) string {
 	}
 	if len(ids) == 0 {
 		return ""
+	}
+	if lang == locale.English {
+		hint := "## MCP tools\n\nEnabled tools for this node: " + strings.Join(ids, ", ") + ". Alias: gongfeng-delivery=gongfeng.\n"
+		hint += "Find and call them in your CLI's native tool list. Availability depends on that list, not launch flags or environment variables. Do not call an HTTP MCP gateway with curl or expose its credentials.\n"
+		if hasGongfeng {
+			hint += `
+### Gongfeng MR checks
+Read mr-body.md for the project, IID, and head SHA. Use get_commit_combined_status for the actual HEAD and poll up to 20 times, 90 seconds apart, until required checks finish. For failed checks read search_merge_request_notes; get_review_intelligent_result supplies review feedback only. Use create_merge_request for a new MR, update_merge_request for the existing MR for this work, and create_merge_request_note for comments. Record automated review authentication errors without findings as SKIP_INFRA.
+`
+		}
+		return hint
 	}
 	var b strings.Builder
 	b.WriteString("## MCP 怎么用\n\n")
