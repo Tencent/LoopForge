@@ -65,6 +65,20 @@ test("a remote repository write names itself and warns that others will see it",
   ).toBeInTheDocument();
 });
 
+test("English approval describes the remote write and preserves the command exactly", () => {
+  document.documentElement.dataset.lang = "en";
+  try {
+    const command = "gh pr create --draft --title 'Prepare release'";
+    const item = { ...gitPush, summary: "GitHub CLI 写操作", input: { command } };
+    const { container } = render(<NativeApprovalPanel approvals={approvals([item])} />);
+    expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled();
+    expect(container.querySelector(".native-approval-summary")).toHaveTextContent("GitHub CLI write");
+    expect(container.querySelector("pre").textContent).toBe(command);
+  } finally {
+    delete document.documentElement.dataset.lang;
+  }
+});
+
 test("an external MCP write keeps the arguments and flags hidden fields", () => {
   const { container } = render(
     <NativeApprovalPanel
