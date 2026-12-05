@@ -150,6 +150,7 @@
   "环境安装脚本": "Environment setup scripts",
   "用户名需 2–64 位，以字母或数字开头，只能包含字母、数字、_ . -": "Enter 2 to 64 characters. Start with a letter or number and use only letters, numbers, underscores, periods, or hyphens.",
   "该用户名已被使用": "This username is already in use.",
+  "密码需 6–72 个字节（一个汉字占 3 个字节）": "Passwords must be 6–72 bytes (a Chinese character takes 3 bytes)",
   "省 Token": "Fewer tokens",
   "等待人工确认": "Awaiting human approval",
   "运行正在等待人工确认，无需暂停": "This run is already waiting for human approval.",
