@@ -8,7 +8,6 @@ import ChangesPanel from "./ChangesPanel";
 import AgentBrowser from "./AgentBrowser";
 import WorkspaceIDE from "./WorkspaceIDE";
 import { SubagentSession, subagentName, subagentStatus } from "./SubagentSession";
-import { DeferredActivity } from "./ActivityTrace";
 import { collectSubagents, resumeMissed } from "./activity";
 import { IconButton } from "./ui";
 import { definitionTarget, actionName, isWorkflowDocument } from "./platform.js";
@@ -663,14 +662,14 @@ export default function ArtifactPanel({
               onSelectNode={setNodeId}
               onClose={() => setSelected(null)}
             />
-          ) : selectedAgent?.deferredActivity ? (
-            <DeferredActivity {...selectedAgent.deferredActivity} sessionId={chat.session.id} loadActivity={chat.loadActivity} />
           ) : selectedAgent ? (
             <SubagentSession
               agent={selectedAgent}
               live={live}
               artifacts={artifacts}
               onOpenArtifact={setSelected}
+              sessionId={chat.session?.id}
+              loadActivity={chat.loadActivity}
             />
           ) : selected?.kind === "subagent" ? (
             <div className="artifact-panel-empty" role="status">
