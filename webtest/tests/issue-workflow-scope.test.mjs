@@ -53,8 +53,11 @@ test('issue LOOP choices follow the project the requirement is saved to', async 
   assert.doesNotMatch(pane, /value="a-private"/);
 });
 
-// The server refuses another project's LOOP with an error the English UI shows
-// whole; LOOP and flow names are user data and stay as written.
+// The server refuses another project's LOOP and translates the error itself
+// for English requests (see TestIssueLoopScopeErrorsReadInEnglishFromAPI):
+// the JSON error writer runs before any front-end rule. These rules stay as
+// the front-end fallback for messages that reach it untranslated; LOOP and
+// flow names are user data and stay as written.
 test('issue LOOP scope errors read in English', async () => {
   const dom = new JSDOM('<html data-lang="en"><body></body></html>', { runScripts: 'outside-only', url: 'http://127.0.0.1/' });
   for (const file of ['i18n-en.js', 'i18n.js']) {

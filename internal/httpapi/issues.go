@@ -87,6 +87,28 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 	if current, ok := h.requestUser(c.Request, true); ok {
 		fallbackUserID = current.ID
 	}
+	// A fresh import names no LOOP, so the store binds the project's default
+	// LOOP while upserting the story. Check that default before anything is
+	// written, the way the create path checks the playbook's pick; a story
+	// that already carries a LOOP keeps it and is reported on dispatch
+	// instead, like an unchanged legacy binding.
+	if strings.TrimSpace(req.WorkflowID) == "" {
+		if imported, found := h.sync.FindTAPDRecord(h.repo, req.URL); !found || strings.TrimSpace(imported.WorkflowID) == "" {
+			if project, ok := h.repo.Project(req.ProjectID); ok && strings.TrimSpace(project.WorkflowID) != "" {
+				if err := requireWorkflowInIssueProject(h.repo, project.WorkflowID, req.ProjectID); err != nil {
+					playbook := ""
+					if book, ok := project.DefaultPlaybook(); ok {
+						playbook = strings.TrimSpace(book.Name)
+						if playbook == "" {
+							playbook = book.ID
+						}
+					}
+					respond(c, playbookScopeError(playbook, err))
+					return
+				}
+			}
+		}
+	}
 	issue, err := h.sync.ImportTAPDStory(h.repo, req.ProjectID, req.URL, fallbackUserID)
 	if err != nil {
 		respond(c, err)
@@ -311,12 +333,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		// another project; an unchanged legacy binding is reported on dispatch.
 		if !found || v.WorkflowID != existing.WorkflowID || v.ProjectID != existing.ProjectID {
 			if err := requireWorkflowInIssueProject(h.repo, v.WorkflowID, v.ProjectID); err != nil {
-				// The caller did not pick this LOOP: the playbook did, after
-				// another project unshared it. Say where it came from.
-				if playbook != "" {
-					err = HTTPError{http.StatusBadRequest, fmt.Sprintf("流程「%s」里的 %s，请在项目设置里调整该流程，或为需求直接选择 LOOP", playbook, err.Error())}
-				}
-				respond(c, err)
+				respond(c, playbookScopeError(playbook, err))
 				return
 			}
 		}
@@ -1023,6 +1040,17 @@ func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) string {
 		return name
 	}
 	return book.ID
+}
+
+// playbookScopeError says which playbook re-bound a requirement to a LOOP its
+// project cannot run. The caller did not pick that LOOP: the playbook did,
+// after another project unshared it, so point at the playbook instead of
+// naming a LOOP the caller never chose.
+func playbookScopeError(playbook string, err error) error {
+	if playbook == "" {
+		return err
+	}
+	return HTTPError{http.StatusBadRequest, fmt.Sprintf("流程「%s」里的 %s，请在项目设置里调整该流程，或为需求直接选择 LOOP", playbook, err.Error())}
 }
 
 func (h issuesHandlers) assignIssueWorkflow(issue *domain.Issue, workflowID string) error {
