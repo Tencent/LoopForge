@@ -10,6 +10,7 @@ import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { ArtifactPreview, RichContent } from "../src/RichContent.jsx";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
+import { AgentBrowserLinks } from "../src/agent-browser-links.js";
 import { approvalWaitReason } from "../src/runs.js";
 
 // Each name and message below is also a dictionary key, so only the chat's
@@ -137,6 +138,29 @@ test("an English artifact preview distinguishes a pending download from a loaded
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("product controls inside English Markdown preserve user text and link targets", () => {
+  const open = vi.fn();
+  render(
+    <AgentBrowserLinks.Provider value={open}>
+      <RichContent message={[
+        "[保存](https://example.com)",
+        "[退款页面](http://localhost:5173/)",
+        "![退款截图](https://images.example.org/refunds.png)",
+        "```csv\n退款,90\n```",
+      ].join("\n\n")} />
+    </AgentBrowserLinks.Provider>,
+  );
+  expect(screen.getByText("Example address")).toBeInTheDocument();
+  expect(screen.getByText("保存")).toBeInTheDocument();
+  const preview = screen.getByTitle("Open http://localhost:5173/ in the agent browser");
+  expect(preview).toHaveTextContent("退款页面");
+  fireEvent.click(preview);
+  expect(open).toHaveBeenCalledWith("http://localhost:5173/");
+  expect(screen.getByText("退款截图 · View in artifacts")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+  expect(screen.getByText("退款,90")).toBeInTheDocument();
 });
 
 test.each([
