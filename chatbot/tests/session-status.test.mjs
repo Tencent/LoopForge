@@ -89,14 +89,15 @@ test("hover text names a run conversation's LOOP and run state, a chat's reply s
 });
 
 test("the legacy generated branch label follows English without changing a renamed conversation", () => {
-  vi.stubGlobal("lfTranslate", (text) => text === "分支" ? "Branch" : text);
+  document.documentElement.dataset.lang = "en";
   try {
     const oldBranch = { id: "branch", parentSessionId: "original", title: "分支 · 用户内容" };
     assert.equal(sessionName(oldBranch), "Branch · 用户内容");
     assert.equal(sessionTooltip(oldBranch), "Branch · 用户内容");
     assert.equal(sessionName({ ...oldBranch, titleEdited: true }), "分支 · 用户内容");
     assert.equal(sessionName({ ...oldBranch, parentSessionId: "" }), "分支 · 用户内容");
+    assert.equal(sessionName({ ...oldBranch, title: "用户内容" }), "用户内容");
   } finally {
-    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.lang;
   }
 });

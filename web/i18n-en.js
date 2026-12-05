@@ -2292,7 +2292,6 @@ Object.assign(window.LF_I18N_EN, {
   "保存会话名称失败": "Could not save the conversation name",
   "全选本页可删除的需求": "Select all deletable requirements on this page",
   "搜索中文名 / 英文名": "Search names or usernames",
-  "分支": "Branch",
   "还没有其他成员": "No other project members yet",
   "默认自动使用项目配置的环境，无需选择。以下设置只影响你的界面。": "The project environment is used automatically. These settings only change your view.",
   "显示运行环境选择": "Show the runtime picker",

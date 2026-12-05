@@ -1,4 +1,4 @@
-import { displayCopy } from "./display-copy.js";
+import { uiText } from "./display-copy.js";
 
 const states = {
   running: { state: "running", label: "正在回复", icon: "arc-spinner", busy: true },
@@ -59,7 +59,7 @@ export function runSessionState(session) {
 export function sessionName(session) {
   const title = session?.displayTitle || session?.title || "";
   if (session?.parentSessionId && !session.titleEdited && title.startsWith("分支 · ")) {
-    return `${displayCopy("分支")}${title.slice("分支".length)}`;
+    return `${uiText("分支", "Branch")}${title.slice("分支".length)}`;
   }
   return title === "新对话" && !session?.displayTitle && !session?.titleEdited ? "" : title;
 }
