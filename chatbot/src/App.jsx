@@ -206,6 +206,7 @@ const homeStarters = [
     title: "选用交付流程（LOOP）",
     description: "为产品、宣发或研发任务安排角色分工、人工确认和交付产物。",
     action: "填入流程选择问题",
+    steps: ["产品", "前端", "后端"],
     prompt:
       "结合当前项目，帮我从内置的产品、前端和后端交付流程中选一套。请列出各步怎么分工，以及怎样派发和验收。\n我的需求和验收标准：",
   },
@@ -479,6 +480,8 @@ export default function App() {
   const [sidebar, setSidebar] = useState(
       () => sidebarViewport().matchMedia("(min-width:1001px)").matches,
     );
+  const sidebarOpenRef = useRef(sidebar);
+  sidebarOpenRef.current = sidebar;
   const [panel, setPanel] = useState(false),
     [panelView, setPanelView] = useState("artifacts"),
     [artifactUnread, setArtifactUnread] = useState(0),
@@ -843,6 +846,19 @@ export default function App() {
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
+    // Narrowing below the desktop breakpoint hides the sidebar; widening again
+    // restores what the desktop layout showed before (open after a narrow load).
+    let desktopOpen = null;
+    const onBreakpoint = () => {
+      apply();
+      if (!wide.matches) {
+        desktopOpen = sidebarOpenRef.current;
+        setSidebar(false);
+      } else {
+        setSidebar(desktopOpen ?? true);
+        desktopOpen = null;
+      }
+    };
     const onStorage = (event) => {
       if (
         !event.key ||
@@ -851,10 +867,10 @@ export default function App() {
       ) apply();
     };
     apply();
-    wide.addEventListener("change", apply);
+    wide.addEventListener("change", onBreakpoint);
     window.addEventListener("storage", onStorage);
     return () => {
-      wide.removeEventListener("change", apply);
+      wide.removeEventListener("change", onBreakpoint);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -2239,7 +2255,11 @@ export default function App() {
                   ) : (
                     <div className="empty-session-list">
                       <p className="end-label">
-                        {chat.ready ? "还没有定时任务会话" : "正在连接…"}
+                        {chat.user?.isGuest
+                          ? "登录后查看历史会话"
+                          : chat.ready
+                            ? "还没有定时任务会话"
+                            : "正在连接…"}
                       </p>
                     </div>
                   )
@@ -2273,7 +2293,11 @@ export default function App() {
                     ) : (
                       <div className="empty-session-list">
                         <p className="end-label">
-                          {chat.ready ? "还没有定时任务会话" : "正在连接…"}
+                          {chat.user?.isGuest
+                            ? "登录后查看历史会话"
+                            : chat.ready
+                              ? "还没有定时任务会话"
+                              : "正在连接…"}
                         </p>
                       </div>
                     )}
@@ -2372,7 +2396,9 @@ export default function App() {
                 !sidebarSections.groups.length ? (
                   <div className="empty-session-list">
                     <p className="end-label">
-                      {chat.ready
+                      {chat.user?.isGuest
+                        ? "登录后查看历史会话"
+                        : chat.ready
                         ? archived
                           ? "还没有归档会话"
                           : mineOnly
