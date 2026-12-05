@@ -173,135 +173,144 @@
   ],
   "skills": [
     {
-      "id": "lf-project-discovery",
-      "name": "Khám phá dự án",
-      "description": "Dùng khi bắt đầu làm việc với kho mã chưa quen hoặc thiếu bối cảnh dự án.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "academic-paper-vi",
+      "name": "Đọc hiểu & tóm tắt bài báo khoa học",
+      "description": "Đọc sâu, tóm tắt chuẩn học thuật và trích xuất đóng góp, phương pháp, giới hạn từ bài báo khoa học.",
+      "author": "PromptAtlas (paper-summarize-academic)",
+      "version": "1.0.1"
     },
     {
-      "id": "lf-task-routing",
-      "name": "Phân tuyến nhiệm vụ",
-      "description": "Dùng khi yêu cầu mới cần chọn vai trò hoặc cấu hình thực thi.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "browser-agent-safety-vi",
+      "name": "Tác tử trình duyệt an toàn",
+      "description": "Thiết kế và vận hành tác tử tự động hóa trình duyệt an toàn, kiểm soát sandbox và xử lý lỗi trang web.",
+      "author": "PromptAtlas (browserskill)",
+      "version": "1.0.14"
     },
     {
-      "id": "lf-requirement-contract",
-      "name": "Hợp đồng yêu cầu",
-      "description": "Dùng khi tiêu chí nghiệm thu hoặc phạm vi chưa rõ.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "copywriting-growth-vi",
+      "name": "Viết nội dung tăng trưởng & chuyển đổi",
+      "description": "Viết nội dung chuyển đổi cao cho landing page, tiêu đề, CTA, email và trang định vị sản phẩm.",
+      "author": "PromptAtlas (copywriting)",
+      "version": "0.1.0"
     },
     {
-      "id": "lf-context-management",
-      "name": "Quản trị ngữ cảnh",
-      "description": "Dùng khi nhiều tệp, kỹ năng hoặc quyết định trước đó cạnh tranh ngân sách ngữ cảnh.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "data-evidence-analyst-vi",
+      "name": "Phân tích dữ liệu & kiểm định bằng chứng",
+      "description": "Phân tích dữ liệu định lượng, kiểm định chỉ số, lập biểu đồ và báo cáo quyết định có bằng chứng.",
+      "author": "PromptAtlas (data-analysis)",
+      "version": "1.0.2"
     },
     {
-      "id": "lf-evidence-verification",
-      "name": "Xác minh bằng chứng",
-      "description": "Dùng trước khi báo thành công hoặc chấp nhận kết luận của vai trò khác.",
-      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
-      "version": "0.2.0",
-      "license": "MIT"
+      "id": "dev-expert-loop-vi",
+      "name": "Kỹ sư phát triển chuyên sâu (Dev Expert)",
+      "description": "Quy trình lập trình chuyên sâu đa ngôn ngữ: thiết kế API, database, refactoring, bảo mật và kiểm thử.",
+      "author": "PromptAtlas (dev-expert)",
+      "version": "2.3.3"
     },
     {
-      "id": "lf-independent-review",
-      "name": "Thẩm định độc lập",
-      "description": "Dùng khi đánh giá công việc do một ngữ cảnh thực thi khác tạo ra.",
-      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
-      "version": "0.2.0",
-      "license": "MIT"
+      "id": "dev-god-vi",
+      "name": "Kiến trúc & tiếp quản mã nguồn (Dev God)",
+      "description": "Tiếp quản codebase lớn, phân rã yêu cầu, gỡ lỗi hệ thống và bảo đảm kiến trúc/hiệu năng.",
+      "author": "PromptAtlas (dev-god)",
+      "version": "1.2.4"
     },
     {
-      "id": "lf-adversarial-critique",
-      "name": "Phản biện đối kháng",
-      "description": "Dùng khi cần xem xét giả định, dạng thất bại hoặc yêu cầu mâu thuẫn.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "docker-devops-vi",
+      "name": "Docker & DevOps chuẩn production",
+      "description": "Thiết kế Dockerfile multi-stage, Docker Compose, bảo mật container, tối ưu layer và vận hành hạ tầng.",
+      "author": "PromptAtlas (docker)",
+      "version": "1.0.4"
     },
     {
-      "id": "lf-risk-classification",
-      "name": "Phân loại rủi ro",
-      "description": "Dùng trước khi chọn độ sâu quy trình hoặc yêu cầu quyền.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "excel-xlsx-pro-vi",
+      "name": "Xử lý bảng tính Excel chuyên sâu",
+      "description": "Xử lý bảng tính Excel (.xlsx): công thức động, Pivot Table, biểu đồ, định dạng tài chính và kiểm toán công thức.",
+      "author": "PromptAtlas (minimax-xlsx)",
+      "version": "1.0.0"
     },
     {
-      "id": "lf-artifact-contract",
-      "name": "Hợp đồng sản phẩm bàn giao",
-      "description": "Dùng khi định nghĩa hoặc sử dụng tệp truyền giữa các bước quy trình.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "find-skills-vi",
+      "name": "Tìm kiếm & thẩm định kỹ năng",
+      "description": "Tìm kiếm, khám phá, đánh giá và cài đặt AI Agent Skills từ SkillHub, thư mục cục bộ và GitHub.",
+      "author": "PromptAtlas (find-skills)",
+      "version": "1.7.0"
     },
     {
-      "id": "lf-agent-handoff",
-      "name": "Chuyển giao tác nhân",
-      "description": "Dùng khi chuyển công việc giữa vai trò hoặc phiên làm việc.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "frontend-design",
+      "name": "Thiết kế giao diện Frontend Studio",
+      "description": "Định hướng thẩm mỹ và kỹ thuật giao diện frontend chất lượng studio, hệ thống thiết kế, typography và bố cục.",
+      "author": "PromptAtlas",
+      "version": "1.0.0"
     },
     {
-      "id": "lf-feedback-rework",
-      "name": "Sửa theo phản hồi",
-      "description": "Dùng khi thẩm định hoặc xác minh trả về phát hiện có thể xử lý.",
-      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
-      "version": "0.2.0",
-      "license": "MIT"
+      "id": "humanizer-vi",
+      "name": "Biên tập tự nhiên & chuẩn hóa văn phong",
+      "description": "Biên tập, chuẩn hóa văn phong tự nhiên, loại bỏ lối viết máy móc và nâng cao độ rõ ràng cho tài liệu.",
+      "author": "PromptAtlas (unclecheng-reduce-ai-perception-v2)",
+      "version": "1.0.7"
     },
     {
-      "id": "lf-human-escalation",
-      "name": "Chuyển cấp con người",
-      "description": "Dùng khi quyền hạn, dữ liệu, thất bại lặp lại hoặc hành động không đảo ngược cản trở tiến độ.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "multi-search-verify-vi",
+      "name": "Tìm kiếm đa nguồn & xác minh chéo",
+      "description": "Nghiên cứu chuyên sâu, tìm kiếm đa nguồn và kiểm chứng chéo thông tin có trích dẫn rõ ràng.",
+      "author": "PromptAtlas (multi-search-engine)",
+      "version": "3.0.4"
     },
     {
-      "id": "lf-security-boundaries",
-      "name": "Ranh giới bảo mật",
-      "description": "Dùng khi xử lý sản phẩm bàn giao không đáng tin, thông tin xác thực, công cụ hoặc tích hợp bên ngoài.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "multimodal-creative-director-vi",
+      "name": "Đạo diễn sáng tạo đa phương thức",
+      "description": "Lên ý tưởng và viết prompt tạo ảnh, video, âm thanh và tài sản truyền thông đa phương thức.",
+      "author": "PromptAtlas (beatra)",
+      "version": "3.0.4"
     },
     {
-      "id": "lf-skill-curation",
-      "name": "Thẩm định kỹ năng",
-      "description": "Dùng khi chọn, nhập, dịch hoặc nâng cấp kỹ năng bên thứ ba.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "pdf-extract-vi",
+      "name": "Trích xuất dữ liệu PDF có cấu trúc",
+      "description": "Bóc tách văn bản sạch, bảng biểu và dữ liệu có cấu trúc từ tài liệu PDF.",
+      "author": "PromptAtlas (pdf-extract)",
+      "version": "1.0.0"
     },
     {
-      "id": "lf-project-memory",
-      "name": "Tri thức dự án",
-      "description": "Dùng khi ghi lại quyết định dự án có thể tái sử dụng và vấn đề đã biết.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "pm-master-vi",
+      "name": "Quản trị sản phẩm toàn diện (PM Master)",
+      "description": "Quản trị sản phẩm 8 tầng vòng đời: khám phá, PRD, ưu tiên backlog, phân tích rủi ro và lập kế hoạch.",
+      "author": "PromptAtlas (pmaster)",
+      "version": "1.0.1"
     },
     {
-      "id": "lf-delivery-assurance",
-      "name": "Bảo đảm bàn giao",
-      "description": "Dùng trước khi phát hành, hợp nhất mã hoặc tuyên bố hoàn tất.",
-      "author": "LoopForge Universal Catalog contributors (draft)",
-      "version": "0.2.0"
+      "id": "ppt-architect-vi",
+      "name": "Kiến trúc & thiết kế slide thuyết trình",
+      "description": "Lập dàn ý, thiết kế cấu trúc và xuất bài thuyết trình PowerPoint chuyên nghiệp.",
+      "author": "PromptAtlas",
+      "version": "1.0.0"
     },
     {
-      "id": "lf-tdd",
-      "name": "Phát triển hướng kiểm thử",
-      "description": "Dùng khi thêm tính năng, sửa lỗi, tái cấu trúc, thay đổi hành vi hoặc kiểm định, nhận bàn giao và xác nhận đạt cho thay đổi đã triển khai.",
-      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
-      "version": "0.2.4",
-      "license": "MIT"
+      "id": "ui-ux-pro-max-vi",
+      "name": "Hệ thống thiết kế UI/UX Pro Max",
+      "description": "Hệ thống thiết kế UI/UX theo 35 bộ dữ liệu ngành, bảng màu, font chữ và component React/Tailwind.",
+      "author": "PromptAtlas (ui-ux-pro-max)",
+      "version": "1.2.0"
     },
     {
-      "id": "lf-systematic-debugging",
-      "name": "Gỡ lỗi có hệ thống",
-      "description": "Dùng khi gặp lỗi, kiểm thử thất bại, hành vi bất thường, sự cố hiệu năng hoặc tích hợp, trước khi đề xuất bản sửa.",
-      "author": "LoopForge Universal Catalog contributors; Jesse Vincent (Superpowers source)",
-      "version": "0.2.0",
-      "license": "MIT"
+      "id": "ui-visual-audit",
+      "name": "Kiểm định chất lượng giao diện & trải nghiệm",
+      "description": "Checklist kiểm thử sau build về thị giác, UX, khả năng tiếp cận (a11y) và hiệu năng giao diện.",
+      "author": "PromptAtlas",
+      "version": "1.0.0"
+    },
+    {
+      "id": "vibe-coding-workflow",
+      "name": "Quy trình lập trình Vibe Coding khép kín",
+      "description": "Quy trình chuyển đổi ý tưởng ngôn ngữ tự nhiên thành mã nguồn sạch, hoàn chỉnh và đã kiểm thử.",
+      "author": "PromptAtlas",
+      "version": "1.0.0"
+    },
+    {
+      "id": "webgl-motion-graphics",
+      "name": "Đồ họa WebGL & chuyển động tương tác",
+      "description": "Thiết kế WebGL, Three.js GLSL shader, hiệu ứng hạt/lưới 3D và chuyển động Framer Motion mượt mà.",
+      "author": "PromptAtlas",
+      "version": "1.0.0"
     }
   ]
 }

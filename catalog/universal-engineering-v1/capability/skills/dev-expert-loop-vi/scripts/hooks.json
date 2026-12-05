@@ -1,0 +1,291 @@
+{
+  "_comment": "Cấu hình mẫu dùng chung (template placeholder hooks.json). Trường command sử dụng các placeholder {{PYTHON_BIN}} và {{HOOKS_DIR}}, được thay thế bằng biến môi trường lúc chạy (Cách A) hoặc tiền xử lý qua hooks/install_hooks.py để tạo hooks.installed.json (Cách B). Template này không hardcode bất kỳ đường dẫn máy nào; khi đổi máy hoặc đổi dự án chỉ cần sửa biến môi trường hoặc chạy lại trình cài đặt. Hợp của matcher gồm write_to_file｜replace_in_file｜Write｜Edit｜MultiEdit｜NotebookEdit｜str_replace_editor｜create_file｜delete_file｜edit_file, dùng chung cho nhiều công cụ (CodeBuddy CN / Trae / Cursor, v.v.); các trường đường dẫn và nội dung được chuẩn hóa thống nhất bởi ledger_common.tool_input_of (target_file/notebook_path, edits[], code_edit).",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/backup_on_write.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/guard_dirs.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/plan_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/precheck_on_write.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/egress_scan.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/plan_quality_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/cmd_hygiene_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/err_entry_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/success_entry_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/lint_on_write.py\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/php8_compat.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/java_compat.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/security_scan.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/secret_scan.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/utf8_check.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/debug_residue.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/select_star.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/dep_scan.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/sql_injection_check.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/cms_risk_check.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/capture_learning.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/errors_recall_guard.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/errors_dup_guard.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/graph_impact.py\"",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/memory_prune.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/step_ref_guard.py\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/measure_advisor.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/handoff_snapshot.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

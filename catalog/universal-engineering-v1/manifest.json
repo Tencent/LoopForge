@@ -7,12 +7,12 @@
   "counts": {
     "roles": 32,
     "rules": 24,
-    "coreSkills": 18,
+    "coreSkills": 20,
     "sops": 24,
     "pipelines": 8,
     "skillhubTargets": 50,
     "skillhubPinned": 0,
     "skillhubInstalled": 0
   },
-  "notes": "Bản dự thảo tích hợp: 32 Role, 24 SOP, 8 pipeline có hợp đồng chuyên môn dựa trên nguồn chuẩn; 18 kỹ năng lõi là lớp quản trị. Ba gói SkillHub đã tải/Việt hóa riêng cho review, chưa được phê duyệt, cài, bind hoặc seed."
+  "notes": "Bản tích hợp 108 tài nguyên: 32 Role, 24 Rule, 20 Skill đa tệp (promptatlas-all-20-skills-vi), 24 SOP, 8 Pipeline đã cấu hình thành bộ mặc định dùng chung."
 }

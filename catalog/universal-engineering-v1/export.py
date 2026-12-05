@@ -44,7 +44,10 @@ def export_bundle(output, project_id=None, sandbox_id=None):
         steps.append({'kind':kind,'directory':f'workflows/{kind}','ids':ids})
     output.mkdir(parents=True, exist_ok=False)
     with ZipFile(output/'capability-pack.zip', 'x', compression=ZIP_DEFLATED) as z:
-        paths=[cap/'manifest.json']+[cap/'skills'/s['id']/'SKILL.md' for s in manifest['skills']]
+        paths = [cap / 'manifest.json']
+        for s in manifest['skills']:
+            sdir = cap / 'skills' / s['id']
+            paths.extend(f for f in sdir.rglob('*') if f.is_file())
         for f in sorted(paths):
             info=ZipInfo(f.relative_to(cap).as_posix(),date_time=(1980,1,1,0,0,0));info.compress_type=ZIP_DEFLATED;info.external_attr=0o100644<<16
             z.writestr(info,read(f))

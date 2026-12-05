@@ -1,0 +1,29 @@
+{
+  "_comment": "Bản nháp hook dạng thu thập (dùng chung đa công cụ, cấu hình bổ sung tăng dần, không tự động gộp vào hooks.json). Hợp của matcher bao phủ thao tác ghi đĩa của CodeBuddy/Trae/Cursor + thao tác thực thi lệnh; Claude Code/Codex/OpenClaw có thể gắn thêm capture_learning.py --mode correction tại UserPromptSubmit để bắt nội dung người dùng chỉnh sửa (chính xác nhất). Sau khi xác nhận, install_hooks.py sẽ thay thế placeholder và chỉ gộp phần UserPromptSubmit vào hooks.json (mục PostToolUse của nó trùng với cấu hình chính, không đăng ký lặp lại), không ảnh hưởng đến 28 hook bảo vệ hiện có.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "MultiEdit|NotebookEdit|str_replace_editor|create_file|delete_file|edit_file|write_to_file|replace_in_file|Write|Edit|Bash|execute_command|run_command|run_in_terminal|terminal|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/capture_learning.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{{PYTHON_BIN}}\" \"{{HOOKS_DIR}}/capture_learning.py\" --mode correction",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -18,8 +18,8 @@ test('Từ chối mã băm nguồn cũ',()=>{
  assert.ok(validateMatrix(root,m).some(x=>x.includes('source blob mismatch')));
 });
 test('Từ chối thiếu tài nguyên hoặc đường dẫn không đúng hợp đồng',()=>{
- const m=load();m.resources=m.resources.filter(x=>x.resourceId!=='lf-tdd');
- assert.ok(validateMatrix(root,m).some(x=>x.includes('missing resource lf-tdd')));
+ const m=load();m.resources=m.resources.filter(x=>x.resourceId!=='dev-expert-loop-vi');
+ assert.ok(validateMatrix(root,m).some(x=>x.includes('missing resource dev-expert-loop-vi')));
  const n=load();n.resources[0].source='../outside.json';
  assert.ok(validateMatrix(root,n).some(x=>x.includes('source locator mismatch')));
 });

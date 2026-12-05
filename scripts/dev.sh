@@ -15,8 +15,9 @@ if [[ ! -f .local/admin-password ]]; then
 fi
 .local/bin/loopforge-account -user admin -admin < .local/admin-password
 bash scripts/install-observability-schema.sh
-docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/seed/001_public_catalog.sql
-docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/seed/002_welcome_project.sql
+for sql in migrations/seed/*.sql; do
+  docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < "$sql"
+done
 port="${AGENTFLOW_HTTP_PORT:-8090}"
 printf 'Open http://localhost:%s — account: admin — password: .local/admin-password\n' "$port"
 export AGENTFLOW_RUNNER_BINARY="$PWD/.local/bin/agentflow-runner-{os}-{arch}"

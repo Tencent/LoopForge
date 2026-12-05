@@ -22,7 +22,7 @@ test('offline export verifies all 64 draft assets and rejects tampered bytes', (
     assert.equal(bundle.sops.length, 24);
     assert.equal(bundle.pipelines.length, 8);
     assert.equal(bundle.rules.length, 24);
-    assert.equal(bundle.skills.length, 18);
+    assert.equal(bundle.skills.length, 20);
     const roleFile = path.join(bundle.directory, 'role-pack.json');
     fs.appendFileSync(roleFile, ' ');
     assert.throws(() => verifyDraftCatalog(bundle.directory, {projectId:'e2e-auto', sandbox:'e2e-native'}), /checksum/i);

@@ -233,6 +233,7 @@ Các tài liệu được liên kết bên dưới vẫn sử dụng ngôn ngữ
 | Tôi muốn… | Bắt đầu tại đây |
 | --- | --- |
 | Triển khai, quản lý tài khoản, kết nối máy thực thi | [Triển khai](docs/deployment.vi-VN.md) |
+| Chạy local không cần WSL 2/Hyper-V, sửa bwrap Ubuntu 24.04, nhiều tài khoản Antigravity | [Vận hành Multi-Runner & Antigravity](docs/multi-runner-agy-local.vi-VN.md) |
 | Tìm hiểu không gian làm việc của cuộc trò chuyện, tác vụ AI theo lịch và giá token | [Không gian làm việc của cuộc trò chuyện](docs/conversation-workspaces.md) · [Tác vụ AI theo lịch](docs/ai-scheduled-task-capabilities.md) · [Giá token](docs/token-pricing.md) |
 | Bảo trì bản cài Local hiện có | [LoopForge Local](docs/local/usage.vi-VN.md) · [Các phiên bản](docs/local/editions.vi-VN.md) |
 | Mở rộng nền tảng hoặc dùng API HTTP / MCP | [Kiến trúc](docs/architecture.vi-VN.md) · [Tham chiếu API](docs/api/README.vi-VN.md) · [API lịch dùng chung](docs/api/shared-schedules.vi-VN.md) |

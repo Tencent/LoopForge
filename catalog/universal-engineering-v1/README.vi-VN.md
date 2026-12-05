@@ -1,9 +1,9 @@
 # Universal Engineering Pack — integrated candidate v0.2.0
 
-106 tài nguyên dự thảo: 32 vai trò, 24 quy tắc, 18 kỹ năng lõi, 24 SOP, 8 pipeline.
+108 tài nguyên: 32 vai trò, 24 quy tắc, 20 kỹ năng đa tệp (`promptatlas-all-20-skills-vi`), 24 SOP, 8 pipeline.
 50 năng lực SkillHub mục tiêu và 7 nhóm năng lực MCP được ánh xạ trong
 integration-plan.json; đây là yêu cầu năng lực, không phải package đã pin hoặc
-server được cấp quyền. Trạng thái toàn bộ catalog: draft, chưa certified.
+server được cấp quyền. Bộ 108 tài nguyên đã có seed dùng chung tại `migrations/seed/003_universal_engineering_v1.sql`.
 
 ## Thử nghiệm staging
 
@@ -105,15 +105,9 @@ Xem skillhub/manual-screening-2026-11-26.json,
 reviews/upstream-skill-audit-2026-11-26.json và các ledger hiện hữu.
 Không tự nhận review độc lập hoặc nâng trạng thái release dựa trên test fixture.
 
-## Phương pháp kỹ thuật bổ sung
+## Bộ 20 kỹ năng đa tệp thay thế (promptatlas-all-20-skills-vi)
 
-Hai kỹ năng lõi lf-tdd và lf-systematic-debugging chuyển soạn từ Superpowers MIT,
-gắn gọn và tự chứa nội dung bổ trợ về chất lượng kiểm thử, lần ngược nguyên nhân,
-bảo vệ nhiều lớp và chờ theo điều kiện. Gắn đúng vai trò triển khai/QA/vận hành,
-không gắn cho toàn bộ vai trò. Đây là bản dự thảo chuyển soạn, không phải bản dịch
-nguyên văn đầy đủ của gói nguồn; không kèm tập lệnh nguồn. Xem hồ sơ nguồn tại
-reviews/user-bundle-reuse-20261201.json. Ma trận có 156 tài nguyên/mục tiêu,
-312 ca thử đặc tả; chưa có nghiệm thu hành vi độc lập.
+18 kỹ năng lõi 1 tệp trước đây đã được thay bằng bộ 20 kỹ năng đa tệp tiếng Việt (350 tệp gồm `SKILL.md`, `references/`, `hooks/`, `scripts/`, `templates/`): `academic-paper-vi`, `browser-agent-safety-vi`, `copywriting-growth-vi`, `data-evidence-analyst-vi`, `dev-expert-loop-vi`, `dev-god-vi`, `docker-devops-vi`, `excel-xlsx-pro-vi`, `find-skills-vi`, `frontend-design`, `humanizer-vi`, `multimodal-creative-director-vi`, `multi-search-verify-vi`, `pdf-extract-vi`, `pm-master-vi`, `ppt-architect-vi`, `ui-ux-pro-max-vi`, `ui-visual-audit`, `vibe-coding-workflow`, `webgl-motion-graphics`, và đã được gắn đồng bộ vào toàn bộ 32 Role trong `role-pack.json`.
 
 ## Đợt nâng chất lượng hợp đồng — 2026-12-03
 

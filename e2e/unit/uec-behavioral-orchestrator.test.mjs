@@ -14,10 +14,10 @@ const scopeIds=catalog.resources.filter(r=>['role','sop','pipeline'].includes(r.
 const unitResource='lf-rule-unit-only';
 const sha=(s,algorithm='sha256')=>createHash(algorithm).update(s).digest('hex');
 
-test('canonical schedule requires all 1872 records and all 768 asset records without weakening critical repeats',()=>{
+test('canonical schedule requires all 1896 records and all 768 asset records without weakening critical repeats',()=>{
   const full=orchestrator.behavioralPlan();
-  assert.equal(full.jobs.length,1872);
-  assert.equal(full.cases.length,312);
+  assert.equal(full.jobs.length,1896);
+  assert.equal(full.cases.length,316);
   // Approve rule/skill/SkillHub resources before roles and workflow assets.
   let previous=-1;
   const dependencyOrder=['rule','skill','marketplace-target','role','sop','pipeline'];

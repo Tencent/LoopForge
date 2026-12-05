@@ -24,9 +24,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-task-routing",
-        "lf-context-management",
-        "lf-risk-classification"
+        "pm-master-vi",
+        "multi-search-verify-vi",
+        "find-skills-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -71,8 +71,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-requirement-contract",
-        "lf-risk-classification"
+        "pm-master-vi",
+        "copywriting-growth-vi",
+        "data-evidence-analyst-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -117,8 +118,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-requirement-contract",
-        "lf-project-discovery"
+        "pm-master-vi",
+        "data-evidence-analyst-vi",
+        "multi-search-verify-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -163,9 +165,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-task-routing",
-        "lf-artifact-contract",
-        "lf-risk-classification"
+        "dev-expert-loop-vi",
+        "dev-god-vi",
+        "pm-master-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -210,8 +212,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-agent-handoff",
-        "lf-delivery-assurance"
+        "pm-master-vi",
+        "dev-expert-loop-vi",
+        "docker-devops-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -256,9 +259,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-risk-classification",
-        "lf-adversarial-critique"
+        "dev-god-vi",
+        "dev-expert-loop-vi",
+        "multi-search-verify-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -303,9 +306,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-artifact-contract",
-        "lf-adversarial-critique"
+        "dev-god-vi",
+        "docker-devops-vi",
+        "dev-expert-loop-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -354,9 +357,9 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-risk-classification",
-        "lf-evidence-verification",
-        "lf-security-boundaries"
+        "dev-god-vi",
+        "data-evidence-analyst-vi",
+        "excel-xlsx-pro-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -401,9 +404,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-requirement-contract",
-        "lf-artifact-contract",
-        "lf-security-boundaries"
+        "dev-expert-loop-vi",
+        "dev-god-vi",
+        "vibe-coding-workflow"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -448,8 +451,10 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-requirement-contract",
-        "lf-adversarial-critique"
+        "ui-ux-pro-max-vi",
+        "pm-master-vi",
+        "multi-search-verify-vi",
+        "academic-paper-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -494,8 +499,10 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-requirement-contract",
-        "lf-artifact-contract"
+        "ui-ux-pro-max-vi",
+        "frontend-design",
+        "multimodal-creative-director-vi",
+        "webgl-motion-graphics"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -540,11 +547,11 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-evidence-verification",
-        "lf-feedback-rework",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "frontend-design",
+        "ui-ux-pro-max-vi",
+        "ui-visual-audit",
+        "webgl-motion-graphics",
+        "vibe-coding-workflow"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -589,11 +596,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-security-boundaries",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-expert-loop-vi",
+        "dev-god-vi",
+        "docker-devops-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -638,11 +643,10 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-artifact-contract",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-expert-loop-vi",
+        "vibe-coding-workflow",
+        "frontend-design",
+        "ui-visual-audit"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -687,11 +691,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-risk-classification",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-expert-loop-vi",
+        "ui-ux-pro-max-vi",
+        "vibe-coding-workflow"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -736,11 +738,10 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-artifact-contract",
-        "lf-security-boundaries",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "data-evidence-analyst-vi",
+        "excel-xlsx-pro-vi",
+        "pdf-extract-vi",
+        "dev-expert-loop-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -785,11 +786,10 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-security-boundaries",
-        "lf-context-management",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-god-vi",
+        "academic-paper-vi",
+        "multimodal-creative-director-vi",
+        "multi-search-verify-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -838,11 +838,9 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-security-boundaries",
-        "lf-artifact-contract",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-expert-loop-vi",
+        "browser-agent-safety-vi",
+        "docker-devops-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -887,11 +885,8 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-evidence-verification",
-        "lf-feedback-rework",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-god-vi",
+        "dev-expert-loop-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -935,9 +930,9 @@
         "lf-rule-artifact"
       ],
       "skills": [
-        "lf-independent-review",
-        "lf-adversarial-critique",
-        "lf-evidence-verification"
+        "dev-expert-loop-vi",
+        "dev-god-vi",
+        "ui-visual-audit"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -981,11 +976,9 @@
         "lf-rule-artifact"
       ],
       "skills": [
-        "lf-requirement-contract",
-        "lf-evidence-verification",
-        "lf-independent-review",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "browser-agent-safety-vi",
+        "ui-visual-audit",
+        "dev-expert-loop-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1030,11 +1023,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-evidence-verification",
-        "lf-artifact-contract",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "browser-agent-safety-vi",
+        "dev-expert-loop-vi",
+        "ui-visual-audit"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1083,11 +1074,9 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-security-boundaries",
-        "lf-risk-classification",
-        "lf-evidence-verification",
-        "lf-tdd",
-        "lf-systematic-debugging"
+        "dev-expert-loop-vi",
+        "dev-god-vi",
+        "browser-agent-safety-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1135,9 +1124,9 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-security-boundaries",
-        "lf-independent-review",
-        "lf-adversarial-critique"
+        "dev-god-vi",
+        "browser-agent-safety-vi",
+        "docker-devops-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1182,10 +1171,9 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-evidence-verification",
-        "lf-project-discovery",
-        "lf-adversarial-critique",
-        "lf-systematic-debugging"
+        "dev-god-vi",
+        "ui-visual-audit",
+        "docker-devops-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1229,9 +1217,9 @@
         "lf-rule-artifact"
       ],
       "skills": [
-        "lf-independent-review",
-        "lf-evidence-verification",
-        "lf-requirement-contract"
+        "ui-ux-pro-max-vi",
+        "ui-visual-audit",
+        "frontend-design"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1275,9 +1263,9 @@
         "lf-rule-artifact"
       ],
       "skills": [
-        "lf-adversarial-critique",
-        "lf-independent-review",
-        "lf-risk-classification"
+        "multi-search-verify-vi",
+        "data-evidence-analyst-vi",
+        "dev-god-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1326,10 +1314,8 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-project-discovery",
-        "lf-security-boundaries",
-        "lf-delivery-assurance",
-        "lf-systematic-debugging"
+        "docker-devops-vi",
+        "dev-expert-loop-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1378,10 +1364,9 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-risk-classification",
-        "lf-evidence-verification",
-        "lf-human-escalation",
-        "lf-systematic-debugging"
+        "docker-devops-vi",
+        "dev-god-vi",
+        "data-evidence-analyst-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1429,9 +1414,9 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-delivery-assurance",
-        "lf-independent-review",
-        "lf-human-escalation"
+        "docker-devops-vi",
+        "pm-master-vi",
+        "ppt-architect-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1476,9 +1461,10 @@
         "lf-rule-regression"
       ],
       "skills": [
-        "lf-agent-handoff",
-        "lf-artifact-contract",
-        "lf-evidence-verification"
+        "humanizer-vi",
+        "copywriting-growth-vi",
+        "ppt-architect-vi",
+        "pdf-extract-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,
@@ -1527,9 +1513,10 @@
         "lf-rule-dependencies"
       ],
       "skills": [
-        "lf-skill-curation",
-        "lf-project-memory",
-        "lf-security-boundaries"
+        "find-skills-vi",
+        "academic-paper-vi",
+        "multi-search-verify-vi",
+        "humanizer-vi"
       ],
       "mcpServers": [],
       "platformMcp": false,

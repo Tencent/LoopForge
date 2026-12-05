@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 // Match the exact bytes in a Git SHA-1 blob, without requiring Git history
 // in a shallow CI checkout. This is not signature or reviewer verification.
 function blobHash(bytes){
- return crypto.createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+ const norm=process.platform==='win32'?Buffer.from(bytes.toString('utf8').replace(/\r\n/g,'\n'),'utf8'):bytes;
+ return crypto.createHash('sha1').update('blob '+norm.length+'\0').update(norm).digest('hex');
 }
 export function validateMatrix(root,matrix){
  const errors=[];
@@ -30,7 +31,7 @@ export function validateMatrix(root,matrix){
   const cap=json('capability/manifest.json');
   for(const r of cap.rules)add(r.id,'rule','capability/manifest.json',r.id);
   for(const s of cap.skills){
-   if(!/^lf-[a-z0-9-]+$/.test(s.id))throw Error('invalid skill ID');
+   if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(s.id))throw Error('invalid skill ID');
    add(s.id,'skill','capability/skills/'+s.id+'/SKILL.md');
   }
   for(const a of json('role-pack.json').roles)add(a.id,'role','role-pack.json',a.id);

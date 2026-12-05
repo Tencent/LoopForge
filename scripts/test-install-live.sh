@@ -102,7 +102,10 @@ def require_ids(collection, expected):
 require_ids('sandboxes', {'local','generic-docker'})
 require_ids('executors', {'codebuddy','codex','claude'})
 require_ids('projects', {'welcome'})
-require_ids('workflows', {'welcome-workflow','generic-backend-delivery','generic-frontend-delivery','generic-product-delivery','issue-fix-production'})
+require_ids('rules', {'public-engineering','lf-rule-evidence'})
+require_ids('skills', {'dev-expert-loop-vi','vibe-coding-workflow'})
+require_ids('agents', {'lf-role-backend-engineer','lf-role-business-analyst'})
+require_ids('workflows', {'welcome-workflow','generic-backend-delivery','generic-frontend-delivery','generic-product-delivery','issue-fix-production','lf-sop-backend-delivery','lf-pipeline-full-sdlc'})
 run=api('POST','/api/runs',{'projectId':'welcome','workflowId':'welcome-workflow','input':'Installer acceptance'})
 run_id=run['id']
 def wait_for(status):

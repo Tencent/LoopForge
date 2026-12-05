@@ -69,7 +69,7 @@ export function verifyDraftCatalog(directory, cfg) {
   assert.deepEqual([...rules,...skills].map(r=>r.id),cap.ids);
   const workflows=step=>step.ids.map(id=>readJSON(path.join(directory,step.directory,id+'.json')));
   const sops=workflows(sopStep), pipelines=workflows(pipelineStep);
-  assert.deepEqual([roles.length,sops.length,pipelines.length,rules.length,skills.length],[32,24,8,24,18]);
+  assert.deepEqual([roles.length,sops.length,pipelines.length,rules.length,skills.length],[32,24,8,24,20]);
   assert.equal(new Set([...roles,...sops,...pipelines].map(r=>r.id)).size,64);
   const installedRoles = new Set(roles.map(r=>r.id));
   const currentWorkflows = new Set();

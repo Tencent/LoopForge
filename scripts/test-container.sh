@@ -46,7 +46,7 @@ for attempt in $(seq 1 60); do
 done
 if [[ "$TASK_READY" != '1' ]]; then echo 'Container did not become ready' >&2; exit 1; fi
 # Fresh schema only; keep migrations explicit and outside application startup.
-for sql in migrations/001_run_obs_generated_columns.sql migrations/seed/001_public_catalog.sql migrations/seed/002_welcome_project.sql; do
+for sql in migrations/001_run_obs_generated_columns.sql migrations/seed/*.sql; do
   "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < "$sql"
 done
 export LOOPFORGE_TEST_URL="http://127.0.0.1:$TASK_PORT"

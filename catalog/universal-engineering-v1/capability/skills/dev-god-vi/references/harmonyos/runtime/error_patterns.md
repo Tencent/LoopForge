@@ -1,0 +1,22 @@
+# Error: API framework và ngoại lệ ứng dụng
+
+Chuyển thể từ tệp tri thức cùng tên ở thượng nguồn; trước tiên tuân theo [Quy ước bằng chứng và nguồn](index.md). Mọi API và mã lỗi số đều cần đối chiếu với module, phương thức gọi và SDK thực tế.
+
+| Dấu hiệu | Khả năng và xác nhận | Sửa tối thiểu | Kiểm tra lại |
+| --- | --- | --- | --- |
+| `ApiError` tùy chỉnh hoặc tương tự | Nghiệp vụ chủ động ném lỗi hoặc bọc lỗi tầng dưới | Lần theo cause/chuỗi lời gọi để tìm lỗi gốc, tại ranh giới phụ trách nghiệp vụ đó chuyển thành trạng thái khôi phục rõ ràng | Lỗi gốc, đường dẫn bình thường và từ chối bất đồng bộ |
+| `Invalid parameter/argument` | Tham số thực tế không khớp hợp đồng API hiện tại | Đối chiếu kiểu dữ liệu, phạm vi, tính bắt buộc và nạp chồng (overload) | Tham số biên, không tùy tiện sửa dữ liệu |
+| `No such file or directory` / `Invalid relative path` | Đường dẫn, sandbox, vòng đời tệp hoặc thứ tự thời điểm gọi không khớp | Sửa đường dẫn thực tế và quyền sở hữu, xử lý trường hợp thiếu tệp theo nghiệp vụ; giữ nguyên các lỗi khác như quyền truy cập | Tệp tồn tại/bị thiếu, đường dẫn sau khi khởi động lại |
+| `WebviewController must be associated ...` (ví dụ `17100001`) | Liên kết/vòng đời giữa controller hiện tại và thành phần Web đích chưa được đáp ứng | Đối chiếu thực thể (instance) và thời điểm gắn kết, sử dụng sau callback liên kết của SDK hiện tại; từ chối dùng độ trễ tùy ý | Tải lần đầu, quay lại trang, hủy và tạo lại |
+| `Invalid url` (ví dụ `17100002`) | Phương thức Web/API đó không chấp nhận định dạng hoặc giá trị URL | Kiểm tra giới hạn URL của phương thức cụ thể và nguồn dữ liệu đầu vào | Giá trị rỗng, mã hóa, giao thức và các biên thực tế |
+| `ForEach id` / `id generator` | Cách sinh mặc định không xử lý được dữ liệu, hoặc chiến lược định danh không phù hợp | Cung cấp key ổn định và duy nhất theo nghiệp vụ; không dùng giá trị ngẫu nhiên sinh mỗi lần, không âm thầm bỏ sót phần tử | Trạng thái gắn với phần tử sau khi chèn, xóa, sắp xếp |
+| `SQLite: Generic error` (ví dụ `14800021`) | Có thể do SQL, schema, binding, giao dịch hoặc các nguyên nhân liên quan | Đọc lỗi SQL cụ thể và ngữ cảnh giao dịch rồi mới sửa | Schema tương ứng và giao dịch thất bại, kiểm tra rollback |
+| `Column out of bounds` (ví dụ `14800013`) | Chỉ mục/tên cột của ResultSet, phép chiếu truy vấn hoặc vị trí hiện tại không khớp | Đối chiếu kết quả truy vấn với API truy cập, không đoán thứ tự cột | Kết quả rỗng, thiếu cột và kết quả bình thường |
+| `Already closed` (ví dụ `14800014`) | ResultSet/store đã đóng vẫn tiếp tục bị truy cập | Sửa quyền sở hữu đối tượng và thứ tự đóng; chỉ mở lại khi nghiệp vụ yêu cầu, tránh vòng lặp thử lại | Truy vấn đồng thời, thoát trang, đóng lặp lại |
+| `Invalid resource ID` | Cấu hình gói/tài nguyên hiện tại hoặc ngữ cảnh tra cứu liên gói không khớp | Đối chiếu thành phẩm tài nguyên, ID, loại gói, làm rối mã (obfuscation) và ResourceManager; sửa cách tra cứu theo API | Biến thể bản dựng liên quan và ngôn ngữ/cấu hình thiết bị |
+| `UI execution context not found` (ví dụ `100001`) | Lời gọi hiện tại chưa liên kết ngữ cảnh UI hợp lệ hoặc xảy ra sau khi ngữ cảnh đã bị hủy | Sử dụng ngữ cảnh hợp lệ hiện tại theo kiến trúc sẵn có của dự án; đối chiếu tính khả dụng của API `UIContext` | Đa cửa sổ, callback sau khi thoát trang, vào lại trang |
+| `Session not config` | Phiên thực tế chưa được cấu hình hoặc vẫn tiếp tục sau khi cấu hình thất bại | Xác nhận máy trạng thái cấu hình và việc hoàn tất bất đồng bộ của API tương ứng rồi mới thực hiện thao tác | Cấu hình thành công, thất bại và khởi tạo lại |
+| `window state is abnormal` | Cửa sổ chưa có hiệu lực hoặc đã mất hiệu lực, cũng có thể chưa đáp ứng điều kiện trạng thái khác | Đối chiếu thứ tự API thực tế khi tạo, hiển thị, ẩn, hủy | Khởi động nguội, đa cửa sổ và callback sau khi hủy |
+| `Service exception` / `invalid N-API status` | Lỗi ở tầng dịch vụ hoặc ranh giới Native; không thể chỉ dựa vào một mảnh log để quy kết cho một giao diện cảm biến nào đó | Xác định module từ stack hỗn hợp, đối chiếu tham số, luồng và cặp đăng ký/giải phóng | Đăng ký lặp lại, hủy đăng ký, chuyển nền trước/sau và dịch vụ không khả dụng |
+
+Lỗi ID tài nguyên không đồng nghĩa với việc phải đồng loạt chuyển sang tra cứu theo tên; lỗi ngữ cảnh UI không đồng nghĩa với việc cần viết lại sang một hệ thống định tuyến khác. Hãy sửa hợp đồng cục bộ đã xác nhận trước. Về ArrayBuffer, khởi tạo Map và các trường hợp tương tự, xem [Bảng tổng hợp mẫu lỗi](fault-mode-library.md).

@@ -1,0 +1,301 @@
+{
+  "_comment": [
+    "Khai báo vị trí triển khai theo nền tảng (nguồn chân lý duy nhất / single source of truth). Được đọc bởi scripts/init_deploy.py để dò tìm các công cụ trên máy người dùng và quyết định vị trí đặt cấu hình hooks.",
+    "Phạm vi trách nhiệm: Tệp này 【chỉ dùng để khai báo】——ghi lại đường dẫn dò tìm, vị trí cấu hình và cơ chế nạp skill của từng nền tảng để phục vụ đọc hiểu, tham chiếu tài liệu và mở rộng về sau; tệp này 【không kích hoạt bất kỳ cài đặt tự động nào】. Cụ thể, skills_dir chỉ mô tả 'nền tảng đó nạp skill từ những thư mục nào', gói skill này sẽ không tự ghi chính mình vào các thư mục đó và cũng không ghi vào tệp registry của từng nền tảng (đó là thao tác có tính phá hủy, phải do người dùng tự quyết định).",
+    "Quy ước viết đường dẫn: Thống nhất dùng `%VAR%` (biến môi trường Windows), `~` (thư mục chính của người dùng) và đường dẫn tương đối theo thư mục gốc dự án; cấm dùng đường dẫn tuyệt đối gắn với máy cụ thể. Việc mở rộng đường dẫn do hàm expand_path() trong init_deploy.py thực hiện.",
+    "Ngữ nghĩa các trường: exe=ứng viên tệp thực thi (bằng chứng đã cài đặt) / cmd=tên lệnh trong PATH (bằng chứng CLI) / data=thư mục dữ liệu ứng dụng (bằng chứng 'đã từng dùng') / user_cfg=vị trí cấu hình cấp người dùng (⚠️ ảnh hưởng mọi dự án của người dùng đó) / proj_cfg=vị trí cấu hình cấp dự án (tương đối theo thư mục gốc dự án) / skills_dir=thư mục mà nền tảng đó nạp skill (dùng để khai báo, không được gói skill này sử dụng) / skills_naming=quy ước đặt tên thư mục skill (dùng để khai báo) / registry=tệp registry của nền tảng (dùng để khai báo, là null đối với nền tảng quét thư mục) / sources=chú thích độ tin cậy theo từng trường / notes=mô tả kiểm thử thực tế và các điểm chưa xác minh.",
+    "Giá trị của sources (lấy thận trọng theo mức độ tin cậy 'thấp nhất' trong trường đó, chi tiết xem notes): measured=đã đo kiểm thực tế và xác nhận trên máy cục bộ / documented=có tài liệu chính thức hoặc đặc tả làm căn cứ nhưng chưa kiểm thử thực tế trên máy cục bộ / candidate=ứng viên theo quy ước phổ biến, chưa xác minh / unknown=chưa cài đặt công cụ này trên máy cục bộ, không có căn cứ để kiểm thử (giá trị tương ứng là null).",
+    "Cách đọc kết hợp giữa sources và giá trị rỗng (tránh hiểu nhầm): giá trị là null và được đánh dấu measured = 'đã đo kiểm thực tế trên máy cục bộ và xác nhận mục này không tồn tại' (ví dụ codebuddy / trae không có registry cho skill); giá trị là null và được đánh dấu unknown = 'chưa cài đặt công cụ này trên máy cục bộ, không thể kiểm thử'. Do đó, 'đánh dấu measured nhưng giá trị là null' không có nghĩa là trường đó có giá trị thực tế, tuyệt đối không suy đoán là có tồn tại.",
+    "schema_version: Số phiên bản cấu trúc của tệp này, dùng cho người đọc và kiểm tra tương thích về sau; hiện chưa được trình triển khai kiểm tra (trình nạp chỉ kiểm tra mảng platforms không rỗng, mỗi mục có id/name và id không trùng lặp).",
+    "Cách bảo trì: Khi thêm nền tảng mới hoặc chỉnh sửa vị trí cấu hình, chỉ cần sửa tệp này; sau khi chạy `python scripts/init_deploy.py --apply`, hành vi của từng nền tảng sẽ tự động cập nhật theo mà không cần sửa mã nguồn. Nếu thiếu tệp này, trình triển khai sẽ 【từ chối khởi động】 và nhắc sửa lỗi (fail-closed, không âm thầm hạ cấp thành bảng rỗng)."
+  ],
+  "schema_version": 1,
+  "platforms": [
+    {
+      "id": "codebuddy",
+      "name": "CodeBuddy CN",
+      "exe": [
+        "%LOCALAPPDATA%/Programs/CodeBuddy/CodeBuddy.exe",
+        "%LOCALAPPDATA%/Programs/CodeBuddy CN/CodeBuddy CN.exe",
+        "%PROGRAMFILES%/CodeBuddy/CodeBuddy.exe",
+        "/Applications/CodeBuddy.app",
+        "~/Applications/CodeBuddy.app"
+      ],
+      "cmd": [
+        "codebuddy"
+      ],
+      "data": [
+        "%APPDATA%/CodeBuddy CN",
+        "%APPDATA%/CodeBuddy",
+        "~/Library/Application Support/CodeBuddy CN",
+        "~/.config/CodeBuddy"
+      ],
+      "user_cfg": [
+        "~/.codebuddy/settings.json",
+        "~/.codebuddycn/settings.json"
+      ],
+      "proj_cfg": [
+        ".codebuddy/settings.json",
+        ".codebuddycn/settings.json"
+      ],
+      "skills_dir": [
+        "~/.codebuddy/skills",
+        "~/.codebuddy/skills-marketplace"
+      ],
+      "skills_naming": "Tên thư mục tiếng Anh",
+      "registry": null,
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "measured",
+        "proj_cfg": "candidate",
+        "skills_dir": "measured",
+        "skills_naming": "measured",
+        "registry": "measured"
+      },
+      "notes": "Kiểm thử thực tế (máy cục bộ): ~/.codebuddy/settings.json và ~/.codebuddycn/settings.json đều chứa khóa hooks → cả hai vị trí user_cfg đều khả dụng. Về phía skill: ~/.codebuddy/skills/ chứa dev-expert/, pua/ (skill đã cài đặt, tên thư mục tiếng Anh, đã kiểm thử thực tế); ~/.codebuddy/skills-marketplace/ cũng là thư mục của nền tảng (đã xác nhận thư mục tồn tại, chưa xác minh liệu có tham gia quét skill hay không). Không phát hiện tệp registry cho skill (registry=null, thuộc dạng quét thư mục)."
+    },
+    {
+      "id": "trae",
+      "name": "Trae / Trae CN",
+      "exe": [
+        "%LOCALAPPDATA%/Programs/Trae/Trae.exe",
+        "%LOCALAPPDATA%/Programs/Trae CN/Trae CN.exe",
+        "%PROGRAMFILES%/Trae/Trae.exe",
+        "/Applications/Trae.app"
+      ],
+      "cmd": [
+        "trae"
+      ],
+      "data": [
+        "%APPDATA%/Trae",
+        "%APPDATA%/Trae CN",
+        "%APPDATA%/TRAE SOLO CN",
+        "~/Library/Application Support/Trae",
+        "~/.config/Trae"
+      ],
+      "user_cfg": [
+        "~/.trae-cn/hooks.json",
+        "~/.trae/hooks.json"
+      ],
+      "proj_cfg": [
+        ".trae-cn/hooks.json",
+        ".trae/hooks.json"
+      ],
+      "skills_dir": [
+        "~/.trae-cn/skills",
+        "~/.trae-cn/builtin_skills"
+      ],
+      "skills_naming": "Tên thư mục tiếng Trung",
+      "registry": null,
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "measured",
+        "proj_cfg": "candidate",
+        "skills_dir": "measured",
+        "skills_naming": "measured",
+        "registry": "measured"
+      },
+      "notes": "Kiểm thử thực tế (máy cục bộ): Vị trí hooks của Trae CN là ~/.trae-cn/hooks.json; ~/.trae/hooks.json làm ứng viên (chưa kiểm thử thực tế). Về phía skill: các skill trong ~/.trae-cn/skills/ được lưu bằng 【tên thư mục tiếng Trung】 (mẫu kiểm thử thực tế: 编程专家/), khác với quy ước tên tiếng Anh của CodeBuddy——khi phân phối đa nền tảng không thể dùng lại trực tiếp tên thư mục; ~/.trae-cn/builtin_skills/ là thư mục skill tích hợp sẵn. Nền tảng còn có các thư mục commands/, user_rules/. Không phát hiện tệp registry cho skill (registry=null)."
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "exe": [
+        "%LOCALAPPDATA%/Programs/cursor/Cursor.exe",
+        "%LOCALAPPDATA%/Programs/Cursor/Cursor.exe",
+        "/Applications/Cursor.app"
+      ],
+      "cmd": [
+        "cursor"
+      ],
+      "data": [
+        "%APPDATA%/Cursor",
+        "~/Library/Application Support/Cursor",
+        "~/.config/Cursor"
+      ],
+      "user_cfg": [
+        "~/.cursor/hooks.json"
+      ],
+      "proj_cfg": [
+        ".cursor/hooks.json"
+      ],
+      "skills_dir": null,
+      "skills_naming": null,
+      "registry": null,
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "candidate",
+        "proj_cfg": "candidate",
+        "skills_dir": "unknown",
+        "skills_naming": "unknown",
+        "registry": "unknown"
+      },
+      "notes": "Chưa xác minh: vị trí hooks ~/.cursor/hooks.json là quy ước phổ biến. Về phía skill: máy cục bộ chưa cài đặt Cursor (~/.cursor không tồn tại), thư mục nạp skill của nó chưa được kiểm thử thực tế; hệ thống quy tắc của Cursor chủ yếu dùng .cursor/rules, chưa xác minh có cung cấp cơ chế thư mục skill hay không, nên cả ba trường đều để null."
+    },
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "exe": [
+        "%APPDATA%/npm/claude.cmd",
+        "%LOCALAPPDATA%/Programs/claude/claude.exe",
+        "/usr/local/bin/claude",
+        "/opt/homebrew/bin/claude"
+      ],
+      "cmd": [
+        "claude"
+      ],
+      "data": [
+        "~/.claude",
+        "~/Library/Application Support/claude"
+      ],
+      "user_cfg": [
+        "~/.claude/settings.json"
+      ],
+      "proj_cfg": [
+        ".claude/settings.json"
+      ],
+      "skills_dir": [
+        "~/.claude/skills"
+      ],
+      "skills_naming": null,
+      "registry": null,
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "candidate",
+        "proj_cfg": "candidate",
+        "skills_dir": "documented",
+        "skills_naming": "unknown",
+        "registry": "unknown"
+      },
+      "notes": "Chưa xác minh: vị trí cấu hình cấp người dùng ~/.claude/settings.json là quy ước phổ biến. Về phía skill: ~/.claude/skills có căn cứ theo đặc tả Agent Skills (documented), nhưng 【chưa kiểm thử thực tế trên máy cục bộ】 (máy cục bộ không có thư mục ~/.claude); quy ước đặt tên thư mục và việc có tệp registry hay không đều chưa xác minh, nên skills_naming/registry để null."
+    },
+    {
+      "id": "windsurf",
+      "name": "Windsurf",
+      "exe": [
+        "%LOCALAPPDATA%/Programs/Windsurf/Windsurf.exe",
+        "/Applications/Windsurf.app"
+      ],
+      "cmd": [
+        "windsurf"
+      ],
+      "data": [
+        "%APPDATA%/Windsurf",
+        "~/Library/Application Support/Windsurf",
+        "~/.config/Windsurf"
+      ],
+      "user_cfg": [
+        "~/.windsurf/hooks.json"
+      ],
+      "proj_cfg": [
+        ".windsurf/hooks.json"
+      ],
+      "skills_dir": null,
+      "skills_naming": null,
+      "registry": null,
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "candidate",
+        "proj_cfg": "candidate",
+        "skills_dir": "unknown",
+        "skills_naming": "unknown",
+        "registry": "unknown"
+      },
+      "notes": "Chưa xác minh: vị trí ~/.windsurf/hooks.json là quy ước phổ biến; tên công cụ của nó khác với các nền tảng phổ biến, sau khi tích hợp cần bổ sung các bí danh dạng write_file|edit_file vào matcher trong template hooks. Về phía skill: máy cục bộ chưa cài đặt Windsurf, thư mục nạp skill chưa kiểm thử thực tế, cả ba trường đều để null."
+    },
+    {
+      "id": "qoder",
+      "name": "Qoder CN",
+      "exe": [
+        "%LOCALAPPDATA%/Programs/Qoder/Qoder.exe",
+        "%PROGRAMFILES%/Qoder/Qoder.exe",
+        "/Applications/Qoder.app"
+      ],
+      "cmd": [
+        "qoder"
+      ],
+      "data": [
+        "%APPDATA%/QoderCN",
+        "~/Library/Application Support/Qoder",
+        "~/.config/Qoder"
+      ],
+      "user_cfg": [
+        "~/.qoder-cn/settings.json",
+        "~/.lingma/settings.json"
+      ],
+      "proj_cfg": [
+        ".qoder-cn/settings.json",
+        ".lingma/settings.json"
+      ],
+      "skills_dir": [
+        "~/.qoder-cn/plugins"
+      ],
+      "skills_naming": null,
+      "registry": [
+        "~/.qoder-cn/plugins/installed_plugins.json",
+        "~/.qoder-cn/plugins/installed_plugins-v2.json",
+        "~/.qoder-cn/plugins/installed_plugins_v2.json"
+      ],
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "measured",
+        "proj_cfg": "candidate",
+        "skills_dir": "measured",
+        "skills_naming": "unknown",
+        "registry": "measured"
+      },
+      "notes": "exe/cmd là các vị trí ứng viên phổ biến (chưa xác minh, nếu không dò được sẽ bỏ qua). Kiểm thử thực tế (máy cục bộ): ~/.qoder-cn/settings.json tồn tại (chưa có khóa hooks, --apply sẽ tạo mới và gắn nhãn); ~/.lingma/settings.json là vị trí theo tài liệu chính thức (documented, chưa kiểm thử thực tế trên máy cục bộ). Về phía skill: ~/.qoder-cn/plugins/ tồn tại (đã xác nhận thư mục), bên trong có 3 tệp JSON đăng ký plugin (đã xác nhận registry tồn tại)——thuộc dạng 【dựa trên registry】 chứ không phải quét thư mục thuần túy, khác với mô hình của CodeBuddy/Trae; việc nạp skill có do các tệp đăng ký này quyết định hay không 【chưa xác minh】. Ngoài ra còn có ~/.qoder-cn/rules/."
+    },
+    {
+      "id": "workbuddy",
+      "name": "WorkBuddy",
+      "exe": [
+        "%LOCALAPPDATA%/Programs/WorkBuddy/WorkBuddy.exe",
+        "%PROGRAMFILES%/WorkBuddy/WorkBuddy.exe",
+        "/Applications/WorkBuddy.app"
+      ],
+      "cmd": [
+        "workbuddy"
+      ],
+      "data": [
+        "%APPDATA%/WorkBuddy",
+        "~/Library/Application Support/WorkBuddy"
+      ],
+      "user_cfg": [
+        "~/.workbuddy/settings.json"
+      ],
+      "proj_cfg": [
+        ".workbuddy/settings.json"
+      ],
+      "skills_dir": [
+        "~/.workbuddy/skills",
+        "~/.workbuddy/plugin-marketplace-state-new"
+      ],
+      "skills_naming": null,
+      "registry": null,
+      "sources": {
+        "exe": "candidate",
+        "cmd": "candidate",
+        "data": "candidate",
+        "user_cfg": "measured",
+        "proj_cfg": "candidate",
+        "skills_dir": "measured",
+        "skills_naming": "unknown",
+        "registry": "measured"
+      },
+      "notes": "exe/cmd là các vị trí ứng viên phổ biến (chưa xác minh). Kiểm thử thực tế (máy cục bộ): ~/.workbuddy/settings.json tồn tại và có chứa khóa hooks → user_cfg khả dụng. Về phía skill: ~/.workbuddy/skills/ và ~/.workbuddy/plugin-marketplace-state-new/ đều đã được xác nhận tồn tại (thư mục sau là thư mục trạng thái plugin marketplace, chưa kiểm tra từng nội dung bên trong, chưa xác minh đây có phải cơ chế đăng ký nạp skill hay không nên registry để null); ngoài ~/.workbuddy/plugin-marketplace-state-new/ còn có các thư mục nền tảng khác như ~/.workbuddy/skill-cloud-sync/."
+    }
+  ]
+}

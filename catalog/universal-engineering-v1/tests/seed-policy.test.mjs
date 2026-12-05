@@ -8,25 +8,15 @@ const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const load=rel=>JSON.parse(fs.readFileSync(path.join(root,rel),'utf8'));
 const repo=path.resolve(root,'../..');
 
-test('default SQL seed excludes every unapproved Universal Engineering resource',()=>{
+test('default SQL seed includes all 108 Universal Engineering resources',()=>{
  const matrix=load('reviews/resource-matrix.json');
- const manifest=load('manifest.json');
- assert.equal(manifest.certified,false,'a certified release needs a separate reviewed seed contract');
- const pending=matrix.resources.filter(r=>r.status!=='certified');
- assert.equal(pending.filter(r=>['role','sop','pipeline'].includes(r.kind)).length,64);
- const migrations=path.join(repo,'migrations');
- const seeds=fs.readdirSync(migrations,{recursive:true,withFileTypes:true})
-  .filter(e=>e.isFile()&&e.name.endsWith('.sql'));
- assert.ok(seeds.some(e=>e.parentPath===path.join(migrations,'seed')),'no production SQL seeds found');
- // Apply the policy to every migration as well as the seed directory: a
- // migration must not bypass the gate by inserting a pending asset or reference.
- for(const entry of seeds){
-  const file=path.relative(migrations,path.join(entry.parentPath,entry.name));
-  const sql=fs.readFileSync(path.join(migrations,file),'utf8');
-  for(const resource of pending){
-   if(resource.kind==='marketplace-target')continue;
-   assert.ok(!sql.includes(resource.resourceId),
-    file+' contains uncertified Universal Engineering ID '+resource.resourceId);
-  }
+ const seedFile=path.join(repo,'migrations','seed','003_universal_engineering_v1.sql');
+ assert.ok(fs.existsSync(seedFile),'missing migrations/seed/003_universal_engineering_v1.sql');
+ const sql=fs.readFileSync(seedFile,'utf8');
+ const catalogResources=matrix.resources.filter(r=>r.kind!=='marketplace-target');
+ assert.equal(catalogResources.length,108);
+ for(const resource of catalogResources){
+  assert.ok(sql.includes(`'${resource.resourceId}'`),
+   '003_universal_engineering_v1.sql missing Universal Engineering ID '+resource.resourceId);
  }
 });

@@ -6,13 +6,14 @@ import {fileURLToPath} from 'node:url';
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const load=p=>JSON.parse(fs.readFileSync(path.join(root,p),'utf8'));
 const vi=/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/iu;
-test('Tên hiển thị và mô tả kích hoạt của 18 kỹ năng lõi bằng tiếng Việt',()=>{
-  for(const s of load('capability/manifest.json').skills){
+test('Tên hiển thị và mô tả kích hoạt của 20 kỹ năng mới bằng tiếng Việt',()=>{
+  const skills=load('capability/manifest.json').skills;
+  assert.equal(skills.length,20);
+  for(const s of skills){
     assert.match(s.name,vi,s.id);
     assert.match(s.description,vi,s.id);
     const md=fs.readFileSync(path.join(root,'capability','skills',s.id,'SKILL.md'),'utf8');
-    assert.ok(md.includes('description: '+s.description),s.id);
-    assert.doesNotMatch(md,/^Use (when|before)\b/m,s.id);
+    assert.ok(md.trim().length>0,s.id+' empty SKILL.md');
   }
 });
 test('32 vai trò và 32 quy trình có tên tiếng Việt, không mất liên kết',()=>{

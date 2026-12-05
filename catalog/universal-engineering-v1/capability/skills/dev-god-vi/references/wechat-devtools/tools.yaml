@@ -1,0 +1,1921 @@
+{
+  "defaults": {
+    "timeoutMs": 20000
+  },
+  "tools": [
+    {
+      "id": "check_wechatide_status",
+      "name": "Đọc trạng thái Công cụ phát triển WeChat",
+      "summary": "Chỉ đọc để lấy trạng thái đăng nhập (loginExpired), người dùng hiện tại (loginUser), quan hệ phiên bản skill (versionRelation), token CLI tùy chọn (cliTokenRequired / trường tương thích tokenRequired) và việc MCP có cần Token độc lập hay không (mcpTokenRequired, luôn là true); không kích hoạt đăng nhập. wechatide -c / skill-call dùng token CLI tùy chọn (không kiểm tra nếu chưa cấu hình, công cụ này còn có thể bỏ qua token CLI); các điểm vào MCP như wechatide mcp / Inspector luôn cần MCP Token độc lập. Khi MCP thiếu Token, cần nhắc người dùng sao chép lại cấu hình MCP; chỉ khi cliTokenRequired là true thì các lệnh CLI / skill-call tiếp theo mới phải kèm theo token CLI.",
+      "group": "ide",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer"
+      ],
+      "inputSchema": {
+        "skill-version": {
+          "type": "string",
+          "required": false,
+          "description": "Phiên bản wechatide-skill được nạp ở phía gọi; bắt buộc truyền ở lần đầu trong phiên, nếu không truyền thì versionRelation là skip_check"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "check_wechatide_status"
+      }
+    },
+    {
+      "id": "close_project_window",
+      "name": "Đóng cửa sổ dự án",
+      "summary": "Đóng cửa sổ dự án có trình mô phỏng, không đồng nghĩa với thoát hoàn toàn Công cụ phát triển WeChat",
+      "group": "ide",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối cục bộ của dự án; thư mục gốc bắt buộc phải chứa project.config.json"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "close_project_window"
+      }
+    },
+    {
+      "id": "open_project_window",
+      "name": "Mở cửa sổ dự án",
+      "summary": "Mở cửa sổ dự án có trình mô phỏng. Nếu cửa sổ đã tồn tại trước đó, không mở cửa sổ mới mà trả về trực tiếp ID cửa sổ đang mở",
+      "group": "ide",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối cục bộ của dự án; thư mục gốc bắt buộc phải chứa project.config.json"
+        },
+        "windowMode": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "liteMode",
+            "fullMode"
+          ],
+          "description": "Chế độ cửa sổ: mặc định liteMode (chỉ trình mô phỏng); fullMode bao gồm trình soạn thảo, trình mô phỏng và trình gỡ lỗi"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "open_project_window"
+      }
+    },
+    {
+      "id": "quit",
+      "name": "Thoát công cụ",
+      "summary": "Đóng WechatIDE.",
+      "group": "ide",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer"
+      ],
+      "inputSchema": {},
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "quit"
+      }
+    },
+    {
+      "id": "login",
+      "name": "Kích hoạt đăng nhập bằng mã QR",
+      "summary": "Kích hoạt đăng nhập bằng mã QR và trả về taskId; có thể mở cửa sổ độc lập luôn ở trên cùng hoặc trả trực tiếp hình ảnh mã QR về cho agent.",
+      "group": "ide",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer"
+      ],
+      "inputSchema": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "window",
+            "image"
+          ],
+          "default": "window",
+          "description": "Cách hiển thị mã QR: window (mặc định) mở cửa sổ độc lập luôn ở trên cùng; image trả trực tiếp hình ảnh mã QR về cho agent và không chuyển giao diện hiện tại của công cụ phát triển"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "login"
+      }
+    },
+    {
+      "id": "polling_task_result",
+      "name": "Truy vấn kết quả tác vụ bất đồng bộ",
+      "summary": "Truy vấn kết quả bất đồng bộ dùng chung: mọi toolCall yêu cầu người dùng ủy quyền, quét mã QR hoặc xác nhận thao tác đều sẽ trả về taskId.",
+      "group": "ide",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer",
+        "project-manager",
+        "compiler",
+        "previewer",
+        "debugger",
+        "automator",
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "taskId": {
+          "type": "string",
+          "required": true,
+          "description": "taskId do công cụ bất đồng bộ trả về"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "polling_task_result"
+      }
+    },
+    {
+      "id": "project_import",
+      "name": "Nhập dự án vào danh sách",
+      "summary": "Nhập thư mục dự án cục bộ vào danh sách dự án của Công cụ phát triển WeChat, không mở cửa sổ dự án; trả về alreadyImported nếu đường dẫn đã có trong danh sách.",
+      "group": "project-manager",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "project-manager"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối cục bộ của dự án"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "project_import"
+      }
+    },
+    {
+      "id": "share_minicode",
+      "name": "Chia sẻ đoạn mã",
+      "summary": "Chia sẻ dự án cục bộ thành đoạn mã và trả về liên kết, không mở cửa sổ dự án.",
+      "group": "project-manager",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "project-manager"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án cần chia sẻ thành đoạn mã"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "share_minicode"
+      }
+    },
+    {
+      "id": "import_minicode",
+      "name": "Nhập đoạn mã",
+      "summary": "Nhập dự án qua liên kết đoạn mã và thêm vào danh sách dự án, không mở cửa sổ dự án; sau khi nhập phải kiểm tra tính bảo mật của mã trước.",
+      "group": "project-manager",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "project-manager"
+      ],
+      "inputSchema": {
+        "link": {
+          "type": "string",
+          "required": true,
+          "description": "Liên kết đoạn mã"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "import_minicode"
+      }
+    },
+    {
+      "id": "project_list",
+      "name": "Liệt kê dự án đã nhập",
+      "summary": "Liệt kê chỉ đọc danh sách các dự án đã nhập trong WeChat DevTools; mặc định trả về danh sách chính (Mini Program/Mini Game, v.v.), có thể dùng scope để xem các dự án khác. Không tương đương với việc mở cửa sổ dự án.",
+      "group": "project-manager",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "project-manager"
+      ],
+      "inputSchema": {
+        "scope": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "miniprogram",
+            "other",
+            "all"
+          ],
+          "description": "Phạm vi danh sách: miniprogram (mặc định), other, all"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "project_list"
+      }
+    },
+    {
+      "id": "project_remove",
+      "name": "Xóa dự án khỏi danh sách",
+      "summary": "Gỡ dự án khỏi danh sách dự án, không xóa tệp trên đĩa và không tương đương với việc đóng toàn bộ WeChat DevTools.",
+      "group": "project-manager",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "project-manager"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối cục bộ của dự án cần gỡ khỏi danh sách"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "project_remove"
+      }
+    },
+    {
+      "id": "auto_preview",
+      "name": "Đẩy bản xem trước lên điện thoại",
+      "summary": "Đẩy trực tiếp bản xem trước tới WeChat của nhà phát triển, không cần tạo tệp mã QR.",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "previewer"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "page-path": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn trang xem trước được chỉ định, ví dụ page/index"
+        },
+        "query": {
+          "type": "string",
+          "required": false,
+          "description": "Tham số trang xem trước được chỉ định, ví dụ a=b; nhiều tham số nối với nhau bằng &, ví dụ a=b&c=d"
+        },
+        "scene": {
+          "type": "string",
+          "required": false,
+          "description": "Giá trị ngữ cảnh (scene) khi vào trang xem trước được chỉ định, ví dụ 1001"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "auto_preview"
+      }
+    },
+    {
+      "id": "build_npm",
+      "name": "Build npm",
+      "summary": "Build npm.",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "compiler"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "compile-type": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "miniprogram",
+            "plugin"
+          ]
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "build_npm"
+      }
+    },
+    {
+      "id": "create_preview_qrcode",
+      "name": "Lấy mã QR xem trước Mini Program",
+      "summary": "Tạo mã QR xem trước Mini Program có thể quét được. Mặc định dùng qr-format=window để hiển thị trong cửa sổ mới, không cần chỉ định đường dẫn đầu ra cục bộ.",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "previewer"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "qr-format": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "window",
+            "image"
+          ],
+          "description": "Cách hiển thị mã QR. Dùng window để hiển thị trong cửa sổ mới."
+        },
+        "qr-output": {
+          "type": "string",
+          "required": false,
+          "description": "Vị trí đích để xuất hình ảnh mã QR dưới dạng tệp."
+        },
+        "page-path": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn trang xem trước được chỉ định, ví dụ page/index"
+        },
+        "query": {
+          "type": "string",
+          "required": false,
+          "description": "Tham số trang xem trước được chỉ định, ví dụ a=b; nhiều tham số nối với nhau bằng &, ví dụ a=b&c=d"
+        },
+        "scene": {
+          "type": "string",
+          "required": false,
+          "description": "Giá trị scene chỉ định khi vào bản xem trước, ví dụ 1001"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "create_preview_qrcode"
+      }
+    },
+    {
+      "id": "upload",
+      "name": "Phát hành bản thử nghiệm",
+      "summary": "Tải lên gói mã nguồn (phát hành bản thử nghiệm). Chỉ gọi khi người dùng yêu cầu rõ ràng \"tải lên mã nguồn\" hoặc \"phát hành bản thử nghiệm\".",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "previewer"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "upload-version": {
+          "type": "string",
+          "required": true,
+          "description": "Số phiên bản mã nguồn tải lên. Ví dụ: 1.0.0"
+        },
+        "desc": {
+          "type": "string",
+          "description": "Thông tin mô tả cho phiên bản mã nguồn tải lên.",
+          "required": false
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "upload"
+      }
+    },
+    {
+      "id": "project_setting_get",
+      "name": "Đọc thiết lập dự án",
+      "summary": "[Đã ngừng hỗ trợ] Vui lòng dùng skills/project-config thay thế: đọc trực tiếp project.config.json / project.private.config.json. Khi gọi sẽ chỉ trả về thông báo đã ngừng hỗ trợ.",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [],
+      "deprecated": true,
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "project_setting_get"
+      }
+    },
+    {
+      "id": "project_setting_update",
+      "name": "Cập nhật thiết lập dự án",
+      "summary": "[Đã ngừng hỗ trợ] Vui lòng dùng skills/project-config thay thế: sửa trực tiếp project.config.json / project.private.config.json. Khi gọi sẽ chỉ trả về thông báo đã ngừng hỗ trợ, không ghi dữ liệu.",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [],
+      "deprecated": true,
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "settings": {
+          "type": "object",
+          "required": true
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "project_setting_update"
+      }
+    },
+    {
+      "id": "simulator_open_page",
+      "name": "Biên dịch và mở trang chỉ định",
+      "summary": "Kích hoạt trình mô phỏng cửa sổ dự án biên dịch và mở trang chỉ định.",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "compiler"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "page": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn trang (ví dụ pages/index/index)"
+        },
+        "query": {
+          "type": "string",
+          "required": false,
+          "description": "Tham số trang (ví dụ id=1&type=test)"
+        },
+        "scene": {
+          "type": "number",
+          "required": false,
+          "description": "Giá trị scene (mặc định 1001)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "simulator_open_page"
+      }
+    },
+    {
+      "id": "simulator_refresh",
+      "name": "Làm mới trình mô phỏng",
+      "summary": "Kích hoạt trình mô phỏng cửa sổ dự án biên dịch lại/làm mới trang hiện tại; không trả về kết quả biên dịch",
+      "group": "project-action",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "compiler"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "simulator_refresh"
+      }
+    },
+    {
+      "id": "get_simulator_console",
+      "name": "Đọc console",
+      "summary": "Thực thi bộ lọc grep trên vùng đệm console của Mini Program và trả về các dòng khớp. command là chuỗi lệnh grep (không gồm tên tệp), ví dụ 'grep -i error'. Để lấy toàn bộ nhật ký, hãy dùng 'grep -n .' (khớp mọi dòng). Trả về chuỗi rỗng nghĩa là không có dòng nào khớp, không đồng nghĩa console trống.",
+      "group": "runtime",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "debugger"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "command": {
+          "type": "string",
+          "required": true,
+          "description": "Chuỗi lệnh grep (không gồm tên tệp), ví dụ: 'grep -n .' (toàn bộ), 'grep -i error' (lọc error), 'grep -n warn' (lọc warn). Không truyền các giá trị enum như 'all'."
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "get_simulator_console"
+      }
+    },
+    {
+      "id": "get_simulator_network",
+      "name": "Đọc network",
+      "summary": "Thực thi bộ lọc grep trên vùng đệm network của Mini Program và trả về các dòng khớp. command là chuỗi lệnh grep (không gồm tên tệp). Để lấy toàn bộ bản ghi yêu cầu, hãy dùng 'grep -n .'.",
+      "group": "runtime",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "debugger"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "command": {
+          "type": "string",
+          "required": true,
+          "description": "Chuỗi lệnh grep (không gồm tên tệp), ví dụ: 'grep -n .' (toàn bộ), 'grep -i fail' (lọc yêu cầu thất bại)."
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "get_simulator_network"
+      }
+    },
+    {
+      "id": "simulator_screenshot",
+      "name": "Chụp màn hình trình giả lập",
+      "summary": "Chụp ảnh màn hình; trả về path + imageWidth/imageHeight; mặc định tối ưu kích thước (cạnh dài 1280 JPEG)",
+      "group": "runtime",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "debugger",
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "path": {
+          "type": "string",
+          "required": false,
+          "description": "Tùy chọn, đường dẫn xuất ảnh chụp cục bộ; nếu không truyền sẽ ghi vào thư mục tạm của hệ thống và trả về đường dẫn đó"
+        },
+        "wait": {
+          "type": "number",
+          "required": false,
+          "description": "Số giây chờ cố định trước khi chụp (tùy chọn; có thể truyền cùng waitForSelector; phạm vi 0-10)"
+        },
+        "waitForSelector": {
+          "type": "string",
+          "required": false,
+          "description": "Bộ chọn (selector) cần chờ xuất hiện trước khi chụp (tùy chọn; khuyến nghị ưu tiên sử dụng)"
+        },
+        "optimize": {
+          "type": "boolean",
+          "required": false,
+          "description": "Có tối ưu kích thước và độ phân giải ảnh chụp hay không (mặc định true, ghi định dạng JPEG); khi false sẽ ghi định dạng PNG gốc"
+        },
+        "quality": {
+          "type": "number",
+          "required": false,
+          "description": "Chất lượng JPEG (mặc định 80, phạm vi 1-100); chỉ có hiệu lực khi optimize=true"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "simulator_screenshot"
+      }
+    },
+    {
+      "id": "get_user_appids",
+      "name": "Lấy toàn bộ AppID mà người dùng có quyền quản lý",
+      "summary": "Lấy danh sách toàn bộ AppID mà người dùng đang đăng nhập có quyền quản lý. Có thể lọc theo Mini Program / Mini Game thông qua type.",
+      "group": "runtime",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer"
+      ],
+      "inputSchema": {
+        "type": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "all",
+            "miniprogram",
+            "minigame"
+          ],
+          "description": "Loại: all (mặc định) hoặc miniprogram, minigame"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "get_user_appids"
+      }
+    },
+    {
+      "id": "compile_wxml",
+      "name": "Biên dịch template WXML",
+      "summary": "Truy xuất chỉ đọc bản tóm tắt kết quả biên dịch template WXML để chẩn đoán sản phẩm biên dịch template; không phải biên dịch toàn trang hay xem trước.",
+      "group": "compile",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "compiler"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "filePath": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tương đối của tệp WXML cần biên dịch (so với miniprogramRoot hoặc pluginRoot), ví dụ pages/index/index.wxml"
+        },
+        "compileType": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "miniprogram",
+            "plugin"
+          ],
+          "description": "Loại biên dịch: miniprogram (mặc định) hoặc plugin"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "compile_wxml"
+      }
+    },
+    {
+      "id": "compile_wxss",
+      "name": "Biên dịch style WXSS",
+      "summary": "Truy xuất chỉ đọc bản tóm tắt kết quả biên dịch style WXSS để chẩn đoán sản phẩm biên dịch style; không phải biên dịch toàn trang hay xem trước.",
+      "group": "compile",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "compiler"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "filePath": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tương đối của tệp WXSS cần biên dịch (so với miniprogramRoot hoặc pluginRoot), ví dụ pages/index/index.wxss"
+        },
+        "compileType": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "miniprogram",
+            "plugin"
+          ],
+          "description": "Loại biên dịch: miniprogram (mặc định) hoặc plugin"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "compile_wxss"
+      }
+    },
+    {
+      "id": "automation_element_action",
+      "name": "Thao tác cấp phần tử",
+      "summary": "Đọc hoặc thao tác phần tử trang; khi có selector sẽ thao tác theo phần tử; tap/touch*/longpress có thể chuyển sang truyền x/y (pixel CSS của viewport) để chạm trực tiếp theo tọa độ, không truyền đồng thời cả hai; hỗ trợ chờ trước khi thao tác.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "tap",
+            "longpress",
+            "trigger",
+            "input",
+            "size",
+            "offset",
+            "text",
+            "attribute",
+            "value",
+            "property",
+            "wxml",
+            "outerWxml",
+            "style",
+            "scrollWidth",
+            "scrollHeight",
+            "scrollTo",
+            "touchstart",
+            "touchmove",
+            "touchend"
+          ]
+        },
+        "selector": {
+          "type": "string",
+          "required": false,
+          "description": "Bộ chọn phần tử; tap/touch*/longpress có thể bỏ qua và chuyển sang truyền x/y; các action còn lại bắt buộc phải có"
+        },
+        "type": {
+          "type": "string",
+          "required": false
+        },
+        "detail": {
+          "type": "object",
+          "required": false
+        },
+        "value": {
+          "type": "string",
+          "required": false
+        },
+        "name": {
+          "type": "string",
+          "required": false
+        },
+        "x": {
+          "type": "number",
+          "required": false,
+          "description": "x: với thao tác chạm theo tọa độ là pixel CSS của viewport; với scrollTo là vị trí cuộn ngang"
+        },
+        "y": {
+          "type": "number",
+          "required": false,
+          "description": "y: với thao tác chạm theo tọa độ là pixel CSS của viewport; với scrollTo là vị trí cuộn dọc"
+        },
+        "touches": {
+          "type": "array",
+          "required": false,
+          "description": "Mảng điểm chạm (cần thiết cho touchstart/touchmove/touchend khi có selector)"
+        },
+        "changedTouches": {
+          "type": "array",
+          "required": false,
+          "description": "Mảng điểm chạm thay đổi (cần thiết cho touchstart/touchmove/touchend có selector)"
+        },
+        "wait": {
+          "type": "number",
+          "required": false,
+          "description": "Số giây chờ cố định trước khi thực thi (tùy chọn; có thể truyền cùng waitForSelector; phạm vi 0-10)"
+        },
+        "waitForSelector": {
+          "type": "string",
+          "required": false,
+          "description": "Selector chờ xuất hiện trước khi thực thi (tùy chọn; khuyến nghị ưu tiên sử dụng)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_element_action"
+      }
+    },
+    {
+      "id": "automation_game_action",
+      "name": "Thao tác chạm canvas mini-game",
+      "summary": "Thao tác chạm canvas mini-game: tap / swipe / touch*; tọa độ mặc định thuộc không gian canvas, có thể dùng coordinateSpace=image + imageWidth/Height để quy đổi theo pixel ảnh chụp màn hình; hãy dùng simulator_screenshot để chụp màn hình.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "tap",
+            "swipe",
+            "touchstart",
+            "touchmove",
+            "touchend"
+          ],
+          "description": "Loại thao tác chạm"
+        },
+        "x": {
+          "type": "number",
+          "required": false,
+          "description": "Tọa độ x (cần thiết cho tap / touch*)"
+        },
+        "y": {
+          "type": "number",
+          "required": false,
+          "description": "Tọa độ y (cần thiết cho tap / touch*)"
+        },
+        "startX": {
+          "type": "number",
+          "required": false,
+          "description": "Điểm bắt đầu vuốt x (cần thiết cho swipe)"
+        },
+        "startY": {
+          "type": "number",
+          "required": false,
+          "description": "Điểm bắt đầu vuốt y (cần thiết cho swipe)"
+        },
+        "endX": {
+          "type": "number",
+          "required": false,
+          "description": "Điểm kết thúc vuốt x (cần thiết cho swipe)"
+        },
+        "endY": {
+          "type": "number",
+          "required": false,
+          "description": "Điểm kết thúc vuốt y (cần thiết cho swipe)"
+        },
+        "duration": {
+          "type": "number",
+          "required": false,
+          "description": "Thời lượng vuốt tính bằng mili giây (tùy chọn cho swipe, mặc định 0)"
+        },
+        "coordinateSpace": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "canvas",
+            "image"
+          ],
+          "description": "Không gian tọa độ: canvas (mặc định, tọa độ logic của canvas) hoặc image (pixel ảnh chụp màn hình, cần imageWidth/imageHeight)"
+        },
+        "imageWidth": {
+          "type": "number",
+          "required": false,
+          "description": "Chiều rộng ảnh chụp màn hình theo pixel (bắt buộc khi coordinateSpace=image; khớp với ảnh tham chiếu hiện tại)"
+        },
+        "imageHeight": {
+          "type": "number",
+          "required": false,
+          "description": "Chiều cao ảnh chụp màn hình theo pixel (bắt buộc khi coordinateSpace=image; khớp với ảnh tham chiếu hiện tại)"
+        },
+        "wait": {
+          "type": "number",
+          "required": false,
+          "description": "Số giây chờ cố định trước khi thực thi (tùy chọn; phạm vi 0-10; mini-game không hỗ trợ chờ theo selector)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_game_action"
+      }
+    },
+    {
+      "id": "automation_evaluate",
+      "name": "Thực thi trong runtime",
+      "summary": "Thực thi một chuỗi hàm JS trong runtime của mini-program hoặc mini-game hiện tại và trả về kết quả. Công cụ này sẽ thực thi mã thực tế, không phải truy vấn chỉ đọc",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "action": {
+          "type": "string",
+          "fixed": true,
+          "description": "Always sent as \"evaluate\""
+        },
+        "fnSource": {
+          "type": "string",
+          "required": true,
+          "description": "Chuỗi mã nguồn hàm, ví dụ function() { return wx.getSystemInfoSync(); }"
+        },
+        "args": {
+          "type": "array",
+          "required": false,
+          "description": "Tham số hàm"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_evaluate"
+      }
+    },
+    {
+      "id": "automation_generate_script",
+      "name": "Tạo script automator",
+      "summary": "Tạo script automator có thể chạy bằng node từ các lệnh gọi đã ghi lại; nếu không truyền đường dẫn dự án, sẽ dùng đường dẫn lúc ghi.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "includeFailed": {
+          "type": "boolean",
+          "required": false
+        },
+        "clearHistory": {
+          "type": "boolean",
+          "required": false
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_generate_script"
+      }
+    },
+    {
+      "id": "automation_navigate",
+      "name": "Điều hướng trang",
+      "summary": "Thực hiện điều hướng trang trong runtime Mini Program hiện tại, không thực hiện assertion trang; hỗ trợ waitForSelector / wait để chờ trước khi điều hướng.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "navigateTo",
+            "redirectTo",
+            "navigateBack",
+            "reLaunch",
+            "switchTab"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "required": false
+        },
+        "delta": {
+          "type": "number",
+          "required": false
+        },
+        "wait": {
+          "type": "number",
+          "required": false,
+          "description": "Số giây chờ cố định trước khi thực thi (tùy chọn; có thể truyền đồng thời với waitForSelector; phạm vi 0-10)"
+        },
+        "waitForSelector": {
+          "type": "string",
+          "required": false,
+          "description": "Selector cần chờ xuất hiện trước khi thực thi (tùy chọn; khuyến nghị ưu tiên sử dụng)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_navigate"
+      }
+    },
+    {
+      "id": "automation_page_action",
+      "name": "Thao tác cấp trang",
+      "summary": "Thực hiện đọc/ghi cấp trang đối với instance trang hiện tại. Tùy chọn waitForSelector/wait để chờ trước khi thao tác",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của dự án"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "getData",
+            "setData",
+            "querySelector",
+            "querySelectorAll",
+            "size",
+            "callMethod",
+            "scrollTop"
+          ],
+          "description": "Loại thao tác"
+        },
+        "dataPath": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn trường data của trang (tùy chọn cho getData; ví dụ list, userInfo.nickName, không phải route của trang)"
+        },
+        "patch": {
+          "type": "string",
+          "required": false,
+          "description": "Chuỗi JSON thay đổi của data (bắt buộc cho setData)"
+        },
+        "selector": {
+          "type": "string",
+          "required": false,
+          "description": "Chuỗi selector (bắt buộc cho querySelector/querySelectorAll)"
+        },
+        "method": {
+          "type": "string",
+          "required": false,
+          "description": "Tên phương thức của trang (bắt buộc cho callMethod)"
+        },
+        "args": {
+          "type": "array",
+          "required": false,
+          "description": "Tham số phương thức (bắt buộc cho callMethod)"
+        },
+        "wait": {
+          "type": "number",
+          "required": false,
+          "description": "Số giây chờ cố định trước khi thực thi (tùy chọn; có thể truyền đồng thời với waitForSelector; phạm vi 0-10)"
+        },
+        "waitForSelector": {
+          "type": "string",
+          "required": false,
+          "description": "Selector cần chờ xuất hiện trước khi thực thi (tùy chọn; khuyến nghị ưu tiên sử dụng)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_page_action"
+      }
+    },
+    {
+      "id": "automation_runtime_info",
+      "name": "Thông tin runtime",
+      "summary": "Đọc thông tin runtime của Mini Program hiện tại.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "initializer",
+        "automator",
+        "debugger"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "pageStack",
+            "currentPage",
+            "systemInfo"
+          ]
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_runtime_info"
+      }
+    },
+    {
+      "id": "automation_testaccount",
+      "name": "Tài khoản thử nghiệm và ticket",
+      "summary": "Quản lý tài khoản thử nghiệm Mini Program và ticket đăng nhập: liệt kê tài khoản thử nghiệm, lấy/thiết lập/làm mới ticket.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "list",
+            "getTicket",
+            "setTicket",
+            "refreshTicket"
+          ],
+          "description": "Loại thao tác"
+        },
+        "ticket": {
+          "type": "string",
+          "required": false,
+          "description": "Ticket đăng nhập (bắt buộc cho setTicket)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_testaccount"
+      }
+    },
+    {
+      "id": "automation_viewport_action",
+      "name": "Thao tác trang",
+      "summary": "Thực hiện cuộn trang, gỡ lỗi trên thiết bị thật hoặc đóng công cụ; hỗ trợ chờ trước khi thao tác",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "pageScrollTo",
+            "screenshot",
+            "stopAudits",
+            "remote",
+            "close"
+          ],
+          "description": "Loại thao tác (screenshot là bí danh tương thích, tương đương simulator_screenshot)"
+        },
+        "scrollTop": {
+          "type": "number",
+          "required": false
+        },
+        "path": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn xuất ảnh chụp màn hình cục bộ (tùy chọn cho screenshot; nếu không truyền sẽ ghi vào thư mục tạm của hệ thống và trả về đường dẫn đó)"
+        },
+        "wait": {
+          "type": "number",
+          "required": false,
+          "description": "Số giây chờ cố định trước khi thực thi (tùy chọn; có thể truyền đồng thời với waitForSelector; phạm vi 0-10)"
+        },
+        "waitForSelector": {
+          "type": "string",
+          "required": false,
+          "description": "Selector cần chờ xuất hiện trước khi thực thi (tùy chọn; khuyến nghị ưu tiên sử dụng)"
+        },
+        "auto": {
+          "type": "boolean",
+          "required": false,
+          "description": "Có tự động gỡ lỗi trên thiết bị thật không (bắt buộc với remote, mặc định là false)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_viewport_action"
+      }
+    },
+    {
+      "id": "automation_wx_api",
+      "name": "Gỡ lỗi API Mini Program",
+      "summary": "Gọi, mock hoặc khôi phục wx API.",
+      "group": "automation",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "debugger",
+        "automator"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "call",
+            "mock",
+            "restore"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "required": true
+        },
+        "args": {
+          "type": "array",
+          "required": false
+        },
+        "result": {
+          "type": "object",
+          "required": false
+        },
+        "functionDeclaration": {
+          "type": "string",
+          "required": false
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "automation_wx_api"
+      }
+    },
+    {
+      "id": "debug_clear_cache",
+      "name": "Xóa bộ nhớ đệm",
+      "summary": "Xóa bộ nhớ đệm gỡ lỗi cục bộ của dự án hiện tại, sẽ ảnh hưởng đến ngữ cảnh gỡ lỗi hiện tại; loại bộ nhớ đệm cần xóa do action chỉ định.",
+      "group": "debug",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "debugger"
+      ],
+      "inputSchema": {
+        "project": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "cleanFileCache",
+            "cleanStorageCache",
+            "clearAuth",
+            "cleanWebViewCache",
+            "clearSession",
+            "cleanCompileCache",
+            "cleanProjectFileListCache",
+            "cleanAllSimulatorCache",
+            "cleanAll"
+          ]
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "debug_clear_cache"
+      }
+    },
+    {
+      "id": "cloud_db_read_doc",
+      "name": "Đọc nội dung cơ sở dữ liệu đám mây",
+      "summary": "Truy vấn chỉ đọc tài liệu trong collection của cơ sở dữ liệu đám mây, hỗ trợ điều kiện, projection, sắp xếp và phân trang.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường phát triển đám mây, vui lòng lấy bằng cloud_env_list trước"
+        },
+        "collectionName": {
+          "type": "string",
+          "required": true,
+          "description": "Tên collection"
+        },
+        "query": {
+          "type": "object",
+          "required": false,
+          "description": "Đối tượng điều kiện truy vấn"
+        },
+        "projection": {
+          "type": "object",
+          "required": false,
+          "description": "Projection trường trả về"
+        },
+        "sort": {
+          "type": "array",
+          "required": false,
+          "description": "Điều kiện sắp xếp, ví dụ [{\"key\":\"createdAt\",\"direction\":-1}]"
+        },
+        "limit": {
+          "type": "number",
+          "required": false,
+          "description": "Giới hạn số lượng trả về"
+        },
+        "offset": {
+          "type": "number",
+          "required": false,
+          "description": "Số bản ghi bỏ qua"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_db_read_doc"
+      }
+    },
+    {
+      "id": "cloud_db_read_struct",
+      "name": "Đọc cấu trúc cơ sở dữ liệu đám mây",
+      "summary": "Truy vấn chỉ đọc cấu trúc collection và chỉ mục của cơ sở dữ liệu đám mây.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường phát triển đám mây, vui lòng lấy bằng cloud_env_list trước"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "description": "listCollections | describeCollection | checkCollection | listIndexes | checkIndex"
+        },
+        "collectionName": {
+          "type": "string",
+          "required": false,
+          "description": "Tên collection; sử dụng khi gọi describeCollection/listIndexes/checkCollection"
+        },
+        "indexName": {
+          "type": "string",
+          "required": false,
+          "description": "Tên chỉ mục; sử dụng khi gọi checkIndex"
+        },
+        "limit": {
+          "type": "number",
+          "required": false,
+          "description": "Giới hạn số lượng trả về"
+        },
+        "offset": {
+          "type": "number",
+          "required": false,
+          "description": "Độ lệch phân trang"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_db_read_struct"
+      }
+    },
+    {
+      "id": "cloud_db_write_doc",
+      "name": "Chỉnh sửa nội dung cơ sở dữ liệu đám mây",
+      "summary": "Chỉnh sửa tài liệu trong collection của cơ sở dữ liệu đám mây (chèn/cập nhật/xóa), đây là thao tác ghi.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường Cloud Development, vui lòng lấy trước bằng cloud_env_list"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "description": "insert | update | delete"
+        },
+        "collectionName": {
+          "type": "string",
+          "required": true,
+          "description": "Tên collection"
+        },
+        "documents": {
+          "type": "array",
+          "required": false,
+          "description": "Mảng tài liệu cho thao tác insert"
+        },
+        "query": {
+          "type": "object",
+          "required": false,
+          "description": "Điều kiện truy vấn cho thao tác update/delete"
+        },
+        "update": {
+          "type": "object",
+          "required": false,
+          "description": "Nội dung cập nhật cho thao tác update, khuyến nghị dùng các toán tử như $set/$inc/$unset"
+        },
+        "isMulti": {
+          "type": "boolean",
+          "required": false,
+          "description": "Có cập nhật hoặc xóa nhiều bản ghi hay không"
+        },
+        "upsert": {
+          "type": "boolean",
+          "required": false,
+          "description": "Chèn mới nếu không tồn tại khi update"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_db_write_doc"
+      }
+    },
+    {
+      "id": "cloud_db_write_struct",
+      "name": "Chỉnh sửa cấu trúc cơ sở dữ liệu đám mây",
+      "summary": "Chỉnh sửa cấu trúc collection của cơ sở dữ liệu đám mây (tạo/xóa collection, quản lý chỉ mục), đây là thao tác ghi.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường Cloud Development, vui lòng lấy trước bằng cloud_env_list"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "description": "createCollection | updateCollection | deleteCollection"
+        },
+        "collectionName": {
+          "type": "string",
+          "required": true,
+          "description": "Tên collection"
+        },
+        "updateOptions": {
+          "type": "object",
+          "required": false,
+          "description": "Dùng cho updateCollection; CreateIndexes để thêm chỉ mục, DropIndexes để xóa chỉ mục"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_db_write_struct"
+      }
+    },
+    {
+      "id": "cloud_env_list",
+      "name": "Liệt kê môi trường đám mây",
+      "summary": "Liệt kê ở chế độ chỉ đọc các môi trường đám mây khả dụng cho dự án hiện tại hoặc AppID",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": false,
+          "description": "AppID của Mini Program; nếu điền cả appid và project thì ưu tiên sử dụng appid"
+        },
+        "project": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn tuyệt đối của dự án; nếu không chỉ định appid, sẽ lấy appid từ tệp project.config.json trong đường dẫn dự án"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_env_list"
+      }
+    },
+    {
+      "id": "cloud_fn_deploy",
+      "name": "Triển khai hàm đám mây",
+      "summary": "Triển khai đầy đủ một hàm đám mây theo đường dẫn thư mục vào môi trường đám mây được chỉ định, đây là thao tác ghi; mỗi lần chỉ cho phép triển khai một thư mục hàm đám mây, tên thư mục chính là tên hàm.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường đám mây"
+        },
+        "path": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối của thư mục hàm đám mây, tên thư mục chính là tên hàm; ví dụ: /path/to/function1"
+        },
+        "remote-npm-install": {
+          "type": "boolean",
+          "required": false,
+          "description": "Có cài đặt npm từ xa không"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_fn_deploy"
+      }
+    },
+    {
+      "id": "cloud_fn_inc_deploy",
+      "name": "Triển khai gia tăng cloud function",
+      "summary": "Triển khai gia tăng tệp hoặc thư mục thay đổi theo đường dẫn thư mục cloud function vào môi trường cloud được chỉ định (thao tác ghi); tên thư mục hàm chính là tên hàm.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường cloud"
+        },
+        "path": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tuyệt đối đến thư mục cloud function, tên thư mục chính là tên hàm"
+        },
+        "file": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tệp hoặc thư mục thay đổi, phải tương đối với thư mục chứa cloud function"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_fn_inc_deploy"
+      }
+    },
+    {
+      "id": "cloud_fn_info",
+      "name": "Tra cứu thông tin cloud function",
+      "summary": "Truy vấn chỉ đọc chi tiết và trạng thái của cloud function được chỉ định",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": false,
+          "description": "AppID của Mini Program; nếu điền cả appid và project, ưu tiên sử dụng appid"
+        },
+        "project": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn tuyệt đối của dự án; nếu chưa chỉ định appid, sẽ lấy appid từ project.config.json trong đường dẫn dự án"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường cloud"
+        },
+        "names": {
+          "type": "string",
+          "required": true,
+          "description": "Tên cloud function (phân cách bằng dấu phẩy)"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_fn_info"
+      }
+    },
+    {
+      "id": "cloud_fn_list",
+      "name": "Liệt kê cloud function",
+      "summary": "Liệt kê chỉ đọc các cloud function trong môi trường cloud được chỉ định",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": false,
+          "description": "AppID của Mini Program; nếu điền cả appid và project, ưu tiên sử dụng appid"
+        },
+        "project": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn tuyệt đối của dự án; nếu chưa chỉ định appid, sẽ lấy appid từ project.config.json trong đường dẫn dự án"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường cloud"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_fn_list"
+      }
+    },
+    {
+      "id": "cloud_query_storage",
+      "name": "Đọc cloud storage",
+      "summary": "Truy vấn chỉ đọc danh sách tệp, thông tin tệp, liên kết tải xuống tạm thời hoặc nội dung văn bản trên cloud storage.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường phát triển cloud, vui lòng lấy bằng cloud_env_list trước"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "description": "list | info | url | read"
+        },
+        "cloudPath": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tệp trên cloud, ví dụ files/data.txt hoặc files/"
+        },
+        "maxAge": {
+          "type": "number",
+          "required": false,
+          "description": "Thời hạn hiệu lực của liên kết tạm thời (giây), mặc định 3600"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_query_storage"
+      }
+    },
+    {
+      "id": "cloud_manage_storage",
+      "name": "Sửa đổi cloud storage",
+      "summary": "Quản lý tệp lưu trữ đám mây (tải lên/tải xuống/xóa); upload/delete là thao tác ghi.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường phát triển đám mây, hãy dùng cloud_env_list để lấy trước"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "description": "upload | download | delete"
+        },
+        "cloudPath": {
+          "type": "string",
+          "required": true,
+          "description": "Đường dẫn tệp trên đám mây, ví dụ files/data.txt"
+        },
+        "localPath": {
+          "type": "string",
+          "required": false,
+          "description": "Đường dẫn tệp cục bộ, dùng khi upload/download"
+        },
+        "isDirectory": {
+          "type": "boolean",
+          "required": false,
+          "description": "Có phải thao tác trên thư mục hay không"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_manage_storage"
+      }
+    },
+    {
+      "id": "cloud_query_msg_push",
+      "name": "Truy vấn đẩy tin nhắn",
+      "summary": "Truy vấn chỉ đọc cấu hình đẩy tin nhắn phát triển đám mây Mini Program hoặc các ràng buộc sự kiện hợp lệ.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": false,
+          "description": "ID môi trường phát triển đám mây; tùy chọn khi dùng list, để chỉ trả về đăng ký của môi trường này"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "list",
+            "listSupportedEvents"
+          ],
+          "description": "list=cấu hình đẩy hiện tại; listSupportedEvents=tất cả loại tin nhắn/ràng buộc sự kiện hợp lệ"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_query_msg_push"
+      }
+    },
+    {
+      "id": "cloud_manage_msg_push",
+      "name": "Quản lý đẩy tin nhắn",
+      "summary": "Quản lý cấu hình đẩy tin nhắn phát triển đám mây Mini Program (đăng ký/hủy đăng ký/bật-tắt/đảm bảo chế độ cloud function), thuộc thao tác ghi.",
+      "group": "cloud",
+      "source": {
+        "type": "wechatide"
+      },
+      "scenes": [
+        "cloudbase-operator"
+      ],
+      "inputSchema": {
+        "appid": {
+          "type": "string",
+          "required": true,
+          "description": "AppID của Mini Program"
+        },
+        "env": {
+          "type": "string",
+          "required": true,
+          "description": "ID môi trường phát triển đám mây, hãy dùng cloud_env_list để lấy trước"
+        },
+        "function_name": {
+          "type": "string",
+          "required": true,
+          "description": "Tên cloud function nhận tin nhắn đẩy"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "subscribe",
+            "unsubscribe",
+            "setEnable",
+            "ensureCloudFunctionMode",
+            "ensureContainerMode",
+            "setContainerCallback"
+          ],
+          "description": "subscribe | unsubscribe | setEnable | ensureCloudFunctionMode | ensureContainerMode | setContainerCallback"
+        },
+        "msg_type": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "event",
+            "text",
+            "image",
+            "voice",
+            "video",
+            "miniprogrampage"
+          ],
+          "description": "Loại tin nhắn, mặc định là event; không truyền event_types đối với mục loại tin nhắn"
+        },
+        "event_types": {
+          "type": "array",
+          "required": false,
+          "description": "Danh sách sự kiện (chỉ khi msg_type=event); với subscribe có thể bỏ trống để mặc định là 7 sự kiện thanh toán ảo"
+        },
+        "enable": {
+          "type": "boolean",
+          "required": false,
+          "description": "Khi setEnable: true để bật / false để tắt"
+        }
+      },
+      "execution": {
+        "transport": "skill_call",
+        "toolName": "cloud_manage_msg_push"
+      }
+    }
+  ]
+}

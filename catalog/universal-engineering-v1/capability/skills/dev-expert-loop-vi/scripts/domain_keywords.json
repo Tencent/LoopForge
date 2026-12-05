@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "note": "Bộ nhớ đệm các lĩnh vực đã biết (tùy chọn, không phải ngưỡng phán đoán): dùng để khớp nhanh và gợi ý lân cận gần nhất. Việc nhận diện lĩnh vực lấy ba luồng tín hiệu của --detect làm chuẩn (khai báo 'không áp dụng' trong reference / tín hiệu kích hoạt định tuyến / thuật ngữ kỹ thuật chưa đăng ký); các lĩnh vực chưa được ghi nhận sẽ xử lý theo GAP hoặc UNSURE, không mặc định là đã bao phủ chỉ vì thiếu trong bảng từ khóa.",
+  "domains": {
+    "miniprogram": {
+      "title": "Phát triển Mini Program",
+      "keywords": [
+        "小程序",
+        "WXML",
+        "WXSS",
+        "setData",
+        "分包",
+        "app.json",
+        "微信开发者工具",
+        "uni-app",
+        "wx.request",
+        "wx.setStorage",
+        "类目审核"
+      ],
+      "nearest": [
+        "frontend-design",
+        "javascript-development",
+        "api-design"
+      ],
+      "boundary": "Runtime Mini Program như WeChat/Alipay, v.v.; không bao gồm H5 và ứng dụng native"
+    },
+    "mobile-app": {
+      "title": "Phát triển App di động",
+      "keywords": [
+        "Flutter",
+        "React Native",
+        "Android",
+        "安卓",
+        "iOS",
+        "TestFlight",
+        "APK",
+        "应用商店",
+        "上架审核",
+        "原生开发"
+      ],
+      "nearest": [
+        "frontend-design",
+        "javascript-development",
+        "api-design"
+      ],
+      "boundary": "Kỹ thuật phát triển và phát hành App native/đa nền tảng; không bao gồm Mini Program và H5"
+    }
+  }
+}

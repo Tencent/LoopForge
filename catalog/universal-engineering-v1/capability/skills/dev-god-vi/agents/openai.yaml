@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bậc thầy lập trình"
+  short_description: "Full-stack cấp cao tiếp quản dự án phức tạp, thúc đẩy triển khai, sửa lỗi, kiểm thử tích hợp và bàn giao thực tế"
+  default_prompt: "Sử dụng $dev-god để tìm hiểu dự án hiện tại, hoàn thành nhiệm vụ phát triển của tôi và đưa ra kết quả kiểm chứng thực tế."
