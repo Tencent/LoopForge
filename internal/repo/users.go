@@ -488,6 +488,15 @@ func (r *UsersRepo) clearConnectionReferences(userID int64, before, after map[st
 			return nil, err
 		}
 	}
+	// Roles keep only the name and belong to a project, so the delete above
+	// leaves them alone on purpose: the same name resolves to whoever runs the
+	// step, and another member may own a connection by that name. The author
+	// still needs to know which of their own roles just started pointing at
+	// nothing, so the save names them.
+	roleRefs, err := r.rolesNamingConnections(userID, connectionsNamedBy(dropped, renamedKeys))
+	if err != nil {
+		return nil, err
+	}
 	var warnings []string
 	for _, target := range targets {
 		var parts []string
@@ -512,7 +521,122 @@ func (r *UsersRepo) clearConnectionReferences(userID int64, before, after map[st
 		}
 		warnings = append(warnings, fmt.Sprintf("连接「%s」已删除，%s改回默认连接", name, strings.Join(parts, "、")))
 	}
+	// A role did not change back to the default: it still names the connection
+	// that is gone, which is why the run reads differently from the records
+	// above.
+	for _, target := range targets {
+		roles := roleRefs[connectionKey(target.kind, target.name)]
+		if len(roles) == 0 {
+			continue
+		}
+		name := target.name
+		if name == "" {
+			name = target.id
+		}
+		warnings = append(warnings, fmt.Sprintf("连接「%s」已删除，%d 个角色仍选着它（%s），跑之前要重新选模型",
+			name, len(roles), strings.Join(roles, "、")))
+	}
 	return warnings, nil
+}
+
+// connectionsNamedBy indexes the connections a save deletes by CLI plus name,
+// skipping the ones a rename already moved.
+func connectionsNamedBy(dropped []droppedConnection, renamedKeys map[string]bool) map[string]string {
+	out := make(map[string]string, len(dropped))
+	for _, conn := range dropped {
+		if renamedKeys[conn.kind+"/"+conn.id] {
+			continue
+		}
+		name := strings.TrimSpace(conn.name)
+		if name == "" {
+			continue
+		}
+		out[connectionKey(conn.kind, name)] = name
+	}
+	return out
+}
+
+// rolesNamingConnections lists the roles that still name one of the deleted
+// connections, limited to projects this user can write: a role in a project
+// they only read is not theirs to fix, and naming it would only confuse.
+func (r *UsersRepo) rolesNamingConnections(userID int64, named map[string]string) (map[string][]string, error) {
+	if len(named) == 0 {
+		return nil, nil
+	}
+	var rows []connectionPayloadRow
+	if err := r.DB.Table("agents").Select("id, payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	projects := &ProjectsRepo{deps: r.deps}
+	writable := make(map[string]bool, 4)
+	out := make(map[string][]string, len(named))
+	for _, row := range rows {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		connection := fields.text("connection")
+		if connection == "" {
+			continue
+		}
+		key := connectionKey(fields.text("executorId"), connection)
+		if _, ok := named[key]; !ok {
+			continue
+		}
+		projectID := fields.text("projectId")
+		allowed, seen := writable[projectID]
+		if !seen {
+			project, err := projects.projectWithMembersInTx(r.DB, projectID)
+			allowed = err == nil && writableRunnerProject(project, projectID, userID)
+			writable[projectID] = allowed
+		}
+		if !allowed {
+			continue
+		}
+		name := fields.text("name")
+		if name == "" {
+			name = row.ID
+		}
+		out[key] = append(out[key], name)
+	}
+	return out, nil
+}
+
+// rolesNamingRenamedConnections reports the roles that still name the old name
+// after a rename. A rename leaves them alone for the same reason a delete does:
+// the name resolves against whoever runs the step, and another member may own a
+// connection by the old name. Without the report the author only finds out when
+// the run starts.
+func (r *UsersRepo) rolesNamingRenamedConnections(userID int64, renames []connectionRename) ([]string, error) {
+	if len(renames) == 0 {
+		return nil, nil
+	}
+	named := make(map[string]string, len(renames))
+	for _, rename := range renames {
+		from := strings.TrimSpace(rename.from)
+		if from == "" {
+			continue
+		}
+		named[connectionKey(rename.kind, from)] = from
+	}
+	refs, err := r.rolesNamingConnections(userID, named)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, rename := range renames {
+		from := strings.TrimSpace(rename.from)
+		if from == "" {
+			continue
+		}
+		roles := refs[connectionKey(rename.kind, from)]
+		if len(roles) == 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("连接「%s」已改名为「%s」，%d 个角色仍选着旧名（%s），跑之前要重新选模型",
+			from, rename.to, len(roles), strings.Join(roles, "、")))
+	}
+	return out, nil
 }
 
 // renameRunnerConnections moves the machines that pointed at a renamed
@@ -785,6 +909,11 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	if err != nil {
 		return domain.User{}, err
 	}
+	renamedRoles, err := r.rolesNamingRenamedConnections(id, renames)
+	if err != nil {
+		return domain.User{}, err
+	}
+	warnings = append(warnings, renamedRoles...)
 	if update.AssistantDefaults != nil {
 		if !user.HasExecutorCredential(update.AssistantDefaults.Executor) {
 			return domain.User{}, ErrAssistantDefaultExecutorUnavailable
