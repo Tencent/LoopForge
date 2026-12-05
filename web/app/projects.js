@@ -624,7 +624,7 @@ async function loadProjectJoinRequests(force){
 }
 async function applyProjectJoin(projectId){
   const p=(state.projectDirectory||[]).find(x=>x.id===projectId)||(state.data.projects||[]).find(x=>x.id===projectId);if(!p)return;
-  const name=p.name||p.id;
+  const name=projectDisplayName(p);
   const title=lfT(`申请加入「${name}」`,`Request to join “${name}”`);
   const message=lfT('申请通过后，你将按审批人授予的角色访问该项目。','After approval, you’ll have the project access granted by the reviewer.');
   const reason=await afPrompt({title,titleData:true,message,label:'申请理由（可选）',multiline:true,placeholder:'例如：负责登录模块的前端开发',confirmText:'提交申请'});
