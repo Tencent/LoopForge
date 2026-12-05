@@ -190,3 +190,26 @@ func TestGrokWorkspaceTurnContextPreservesRestrictedToolsAcrossLocales(t *testin
 		}
 	}
 }
+
+func TestGrokWorkspaceTurnPreservesSavedInstructionsWithoutPlatformTools(t *testing.T) {
+	h, user := workbenchFixture(t)
+	const rule = "Use concise summaries."
+	if _, err := h.repo.PutAssistantPreferences(user.ID, domain.AssistantPreferences{Instructions: rule}); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []locale.Language{locale.English, locale.Vietnamese, locale.Chinese} {
+		req := assistantRequest{Model: "grok:grok-4.7", workspaceMode: true, language: lang, ResponseLanguage: string(lang), Messages: []assistantMessage{{Role: "user", Content: "Read a file."}}}
+		c, _ := workbenchContext(user, "POST", "/api/assistant/chat", bytes.NewBuffer(nil))
+		if err := h.buildWorkbenchContext(c, &req, user); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(req.contextText, rule) {
+			t.Fatal("fixture missing saved instructions")
+		}
+		req.contextText += "\nINCOMPATIBLE_PLATFORM_TOOL_SENTINEL"
+		prompt := assistantTurnContext(req)
+		if !strings.Contains(prompt, rule) || strings.Contains(prompt, "INCOMPATIBLE_PLATFORM_TOOL_SENTINEL") || !strings.Contains(prompt, assistantGrokACPWorkspaceSystemPrompt) {
+			t.Errorf("locale %s: custom instructions lost or incompatible context forwarded", lang)
+		}
+	}
+}

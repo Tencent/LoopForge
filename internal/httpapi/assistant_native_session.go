@@ -206,7 +206,7 @@ func assistantTurnContext(req assistantRequest) string {
 	session, _ := json.Marshal(map[string]string{"projectId": req.ProjectID, "runId": req.RunID})
 	if req.workspaceMode {
 		if engine, _ := assistantModelEngine(req.Model); engine == "grok" {
-			return fmt.Sprintf("Current conversation data: %s\n%s\n%s", session, assistantGrokACPWorkspaceSystemPrompt, assistantClockNote())
+			return fmt.Sprintf("Current conversation data: %s\n%s\n%s\n%s", session, assistantGrokACPWorkspaceSystemPrompt, assistantClockNote(), req.customInstructions)
 		}
 	}
 	if req.language == "en" {
