@@ -40,6 +40,44 @@
 .artifact-review-diff{margin:16px 24px}
 .artifact-review-diff+.artifact-review-diff{border-top:1px solid var(--hui-border);padding-top:12px}
 .artifact-review-diff .artifact-content{border:1px solid var(--hui-border);border-radius:8px;padding:12px}
+.review-diff{display:flex;flex-direction:column;gap:10px}
+.review-diff-summary{display:flex;align-items:center;gap:10px;color:var(--hui-secondary);font-size:13px}
+.review-diff-counts{display:inline-flex;gap:6px;font:12px/1.4 var(--mono)}
+.review-diff-counts i{font-style:normal}
+.review-diff-counts .is-add{color:var(--hui-success)}
+.review-diff-counts .is-del{color:var(--hui-error)}
+.review-diff-file{border:1px solid var(--hui-border);border-radius:8px;overflow:hidden;background:var(--panel)}
+.review-diff-truncated{margin:0 0 10px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--hui-warn) 35%,transparent);border-radius:8px;background:color-mix(in srgb,var(--hui-warn) 10%,transparent);color:var(--text);font-size:12.5px}
+.review-diff-file>summary{display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:pointer;background:var(--hui-canvas);border-bottom:1px solid transparent;list-style:none}
+.review-diff-file>summary::-webkit-details-marker{display:none}
+.review-diff-file>summary:focus-visible{outline:2px solid var(--hui-focus-ring);outline-offset:-2px}
+.review-diff-chevron{flex:none;color:var(--hui-tertiary);transition:transform .15s}
+.review-diff-file[open]>summary{border-bottom-color:var(--hui-border)}
+.review-diff-file[open]>summary .review-diff-chevron{transform:rotate(90deg)}
+.review-diff-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12.5px/1.5 var(--mono);color:var(--text)}
+.review-diff-status{flex:none;padding:0 6px;border-radius:4px;font-size:11.5px;line-height:18px;color:var(--hui-secondary);background:color-mix(in srgb,var(--hui-tertiary) 14%,transparent)}
+.review-diff-status.is-A{color:var(--hui-success);background:color-mix(in srgb,var(--hui-success) 12%,transparent)}
+.review-diff-status.is-D{color:var(--hui-error);background:color-mix(in srgb,var(--hui-error) 12%,transparent)}
+/* Grid rows share the widest line's width, so backgrounds stay continuous when scrolled sideways. */
+.review-diff-body{display:grid;overflow-x:auto;font:12px/1.65 var(--mono)}
+.review-diff-hunk{display:flex;gap:10px;padding:3px 12px;color:var(--hui-tertiary);background:color-mix(in srgb,var(--hui-tertiary) 8%,transparent)}
+.review-diff-hunk code{font:inherit;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.review-diff-line{display:grid;grid-template-columns:44px 44px 16px minmax(0,1fr);min-width:max-content}
+.review-diff-line>.review-diff-no{padding-right:8px;text-align:right;color:var(--hui-tertiary);user-select:none}
+.review-diff-line>.review-diff-sign{text-align:center;color:var(--hui-tertiary);user-select:none}
+.review-diff-line>code{padding-right:12px;font:inherit;color:var(--text);white-space:pre;tab-size:4}
+.review-diff-line.is-add{background:color-mix(in srgb,var(--hui-success) 12%,transparent)}
+.review-diff-line.is-add>.review-diff-sign{color:var(--hui-success)}
+.review-diff-line.is-del{background:color-mix(in srgb,var(--hui-error) 11%,transparent)}
+.review-diff-line.is-del>.review-diff-sign{color:var(--hui-error)}
+.review-diff-word{border-radius:2px;color:inherit;text-decoration:none}
+.review-diff-line.is-add .review-diff-word{background:color-mix(in srgb,var(--hui-success) 32%,transparent)}
+.review-diff-line.is-del .review-diff-word{background:color-mix(in srgb,var(--hui-error) 30%,transparent)}
+/* Generated content stays out of copied code. */
+.review-diff-word.is-cr::after{content:'CR';margin-left:2px;padding:0 3px;font-size:10px;line-height:1;vertical-align:1px;color:var(--text)}
+.review-diff-line.is-meta>code{color:var(--hui-tertiary);font-style:italic}
+.review-diff-note{margin:0;padding:10px 12px;color:var(--hui-secondary);font-size:12.5px}
+@media (prefers-reduced-motion:reduce){.review-diff-chevron{transition:none}}
 .artifact-loading{padding:60px 0;text-align:center;color:var(--muted-2);font-size:13px}
 @media(max-width:600px){
   .artifact-preview-head,.artifact-preview-heading{gap:8px}
