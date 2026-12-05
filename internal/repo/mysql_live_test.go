@@ -102,8 +102,8 @@ func TestMySQLReadsObserveExternalChangesWithoutReload(t *testing.T) {
 		t.Fatalf("RunSummaries did not reduce artifacts to a count: %+v", summary)
 	}
 	analytics := s.Analytics(domain.AnalyticsFilter{WorkflowID: runID})
-	if analytics.Coverage.AdapterEvents["live-test"] != 1 || analytics.Coverage.LogLevels["warn"] != 1 {
-		t.Fatalf("Analytics did not aggregate MySQL coverage: %+v", analytics.Coverage)
+	if len(analytics.DataErrors) > 0 || analytics.Coverage.AdapterEvents["live-test"] != 1 || analytics.Coverage.LogLevels["warn"] != 1 {
+		t.Fatalf("Analytics did not aggregate MySQL coverage: %+v (errors=%v)", analytics.Coverage, analytics.DataErrors)
 	}
 	var persistedStatus string
 	if err := s.DB.Raw(`SELECT status FROM runs WHERE id=?`, run.ID).Scan(&persistedStatus).Error; err != nil || persistedStatus != "running" {
@@ -312,7 +312,8 @@ func TestMySQLGitSSHCredentialLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if user, _ := s.User(user.ID); user.GitSSHKeyConfigured || user.GitToken != "test-only token" {
-		t.Fatal("deleting SSH keys changed the token or left the configured flag set")
+	cred, hasCred := s.GitHTTPCredentialForHost(t.Context(), user.ID, "github.com")
+	if stored, _ := s.User(user.ID); stored.GitSSHKeyConfigured || !stored.GitHTTPCredentialsConfigured || !hasCred || cred.Token != "test-only-token" {
+		t.Fatal("deleting SSH keys changed the HTTP credential or left the configured flag set")
 	}
 }
