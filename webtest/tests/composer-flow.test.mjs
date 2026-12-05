@@ -60,7 +60,7 @@ test('new requirements keep selected files and pasted images until saved', async
   assert.match($('#toastContainer').textContent, /Try again/);
 
   app.router.post('/api/issues', (call) => {
-    assert.equal(call.options.headers, undefined, 'the browser supplies the multipart boundary');
+    assert.equal(call.options.headers?.['Content-Type'], undefined, 'the browser supplies the multipart boundary');
     const issue = JSON.parse(call.body.get('issue'));
     assert.equal(issue.title, 'Checkout');
     assert.equal(issue.description, markdown);
