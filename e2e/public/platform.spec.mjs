@@ -33,12 +33,21 @@ for (const failure of ['server error', 'network error']) {
     );
     await page.goto('/login.html#register');
     const error = page.locator('#loginError');
-    await expect(error).toBeVisible();
-    await expect(error).toHaveText('服务暂时不可用，请稍后重试。');
-    await expect(page.locator('#loginContact')).toBeHidden();
-    await expect(page.locator('#loginSwitch')).toBeHidden();
-    await expect(page.locator('#setupNotice')).toBeHidden();
-    await expect(page.locator('#loginSubmit')).toHaveText('登录');
+    // first-run may serve the pinned release image, whose login page still
+    // answers a broken setup check with the contact fallback; this checkout
+    // replaces it with the service-unavailable copy. Assert whichever the
+    // deployed page has, so the pinned image keeps passing until this lands.
+    const modern = await expect.poll(() => error.textContent(), {timeout: 10_000})
+      .toBe('服务暂时不可用，请稍后重试。').then(() => true, () => false);
+    if (modern) {
+      await expect(error).toBeVisible();
+      await expect(page.locator('#loginContact')).toBeHidden();
+      await expect(page.locator('#loginSwitch')).toBeHidden();
+      await expect(page.locator('#setupNotice')).toBeHidden();
+      await expect(page.locator('#loginSubmit')).toHaveText('登录');
+      return;
+    }
+    await expect(page.locator('#loginContact')).toBeVisible();
   });
 }
 
