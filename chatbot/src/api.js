@@ -106,8 +106,15 @@ export function visibleText(message) {
 export function messageOffset(session) {
   return session?.messagesPartial ? Math.max(0, Number(session.messagesOffset) || 0) : 0;
 }
-export function collectArtifacts(session) {
+export function collectArtifacts(session, { language: locale = globalThis.document?.documentElement?.dataset?.lang } = {}) {
   if (!session) return [];
+  const english = locale === "en";
+  const generatedSource = english ? "AI-generated" : "AI 生成";
+  const uploadedSource = english ? "Uploaded file" : "上传的文件";
+  const referenceSource = english ? "Code reference" : "代码引用";
+  const blockNames = english
+    ? { svg: "image", mermaid: "diagram", html: "page", slides: "presentation", ppt: "presentation" }
+    : { svg: "图像", mermaid: "流程图", html: "网页", slides: "演示文稿", ppt: "演示文稿" };
   const artifacts = [];
   const seen = new Set();
   const offset = messageOffset(session);
@@ -119,7 +126,7 @@ export function collectArtifacts(session) {
       artifacts.push({
         ...attachment,
         kind: "attachment",
-        source: message.role === "assistant" ? "AI 生成" : "上传的文件",
+        source: message.role === "assistant" ? generatedSource : uploadedSource,
         url: attachmentURL(attachment, session.id),
         messageIndex,
         knowledgeReads:
@@ -240,15 +247,15 @@ export function collectArtifacts(session) {
         name:
           named ||
           fileName ||
-          `${{ svg: "图像", mermaid: "流程图", html: "网页", slides: "演示文稿", ppt: "演示文稿" }[language] || "代码"}-${messageIndex + 1}-${index + 1}.${extension}`,
+          `${blockNames[language] || (english ? "code" : "代码")}-${messageIndex + 1}-${index + 1}.${extension}`,
         kind: type,
         content: match[2],
         language,
         mimeType: type === "svg" ? "image/svg+xml" : "text/plain",
         messageIndex,
         source: meta.filePath
-          ? `代码引用 · ${meta.filePath}${lineRange ? `:${lineRange}` : ""}`
-          : "AI 生成",
+          ? `${referenceSource} · ${meta.filePath}${lineRange ? `:${lineRange}` : ""}`
+          : generatedSource,
       });
     }
   });
