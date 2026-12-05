@@ -86,22 +86,22 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	}()
 	id := fmt.Sprintf("gh-%s-%d", r.ID, issue.Number)
 	// GitHub's issue listing can lag a successful create/close response.
-	awaitIssue := func(status string) domain.Issue {
+	awaitIssue := func(status, externalState string) domain.Issue {
 		t.Helper()
 		for attempt := 0; attempt < 25; attempt++ {
 			if _, err := s.pullGitHubIssues(st, r); err != nil {
 				t.Fatal(err)
 			}
 			local, found := st.Issue(id)
-			if found && local.Source == "github" && local.Status == status {
+			if found && local.Source == "github" && local.Status == status && local.ExternalRef != nil && local.ExternalRef.ExternalState == externalState {
 				return local
 			}
 			time.Sleep(time.Second)
 		}
-		t.Fatalf("GitHub listing did not synchronize %s to %s", id, status)
+		t.Fatalf("GitHub listing did not synchronize %s to %s/%s", id, status, externalState)
 		return domain.Issue{}
 	}
-	local := awaitIssue("todo")
+	local := awaitIssue("todo", "open")
 	local.Description = "Locally clarified brief"
 	if err := st.PutIssue(local); err != nil {
 		t.Fatal(err)
@@ -136,7 +136,11 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 		t.Fatal("merged content mismatch")
 	}
 	call("PATCH", fmt.Sprintf("/issues/%d", issue.Number), map[string]string{"state": "closed"}, nil)
-	awaitIssue("closed")
+	// Closing on GitHub refreshes the raw state but keeps the platform status
+	// (as for Gongfeng/TAPD); the closed tracker state still blocks execution.
+	if closed := awaitIssue("todo", "closed"); closed.ExecutionBlockedReason() == "" {
+		t.Fatal("externally closed GitHub issue must not be executable")
+	}
 	var unchanged struct {
 		Object struct {
 			SHA string `json:"sha"`
