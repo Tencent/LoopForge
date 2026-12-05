@@ -42,20 +42,21 @@ type KnowledgeUsageCaller struct {
 // KnowledgeUsageCallerSummary summarizes one caller group that accessed a
 // document (used in the per-document topCallers column).
 type KnowledgeUsageCallerSummary struct {
-	Kind         string     `json:"kind"`
-	Label        string     `json:"label"`
-	SubLabel     string     `json:"subLabel,omitempty"`
-	CallCount    int64      `json:"callCount"`
-	CitedCount   int64      `json:"citedCount"`
-	WorkflowID   string     `json:"workflowId,omitempty"`
-	RunID        string     `json:"runId,omitempty"`
-	NodeID       string     `json:"nodeId,omitempty"`
-	AgentID      string     `json:"agentId,omitempty"`
-	SessionID    string     `json:"sessionId,omitempty"`
-	SpaceID      string     `json:"spaceId,omitempty"`
-	IssueID      string     `json:"issueId,omitempty"`
-	ProjectID    string     `json:"projectId,omitempty"`
-	LastCalledAt *time.Time `json:"lastCalledAt,omitempty"`
+	Kind          string     `json:"kind"`
+	Label         string     `json:"label"`
+	LabelFallback bool       `json:"labelFallback,omitempty"`
+	SubLabel      string     `json:"subLabel,omitempty"`
+	CallCount     int64      `json:"callCount"`
+	CitedCount    int64      `json:"citedCount"`
+	WorkflowID    string     `json:"workflowId,omitempty"`
+	RunID         string     `json:"runId,omitempty"`
+	NodeID        string     `json:"nodeId,omitempty"`
+	AgentID       string     `json:"agentId,omitempty"`
+	SessionID     string     `json:"sessionId,omitempty"`
+	SpaceID       string     `json:"spaceId,omitempty"`
+	IssueID       string     `json:"issueId,omitempty"`
+	ProjectID     string     `json:"projectId,omitempty"`
+	LastCalledAt  *time.Time `json:"lastCalledAt,omitempty"`
 }
 
 // KnowledgeConnectorUsage aggregates how many times a user's knowledge

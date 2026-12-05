@@ -26,15 +26,15 @@ const (
 var knowledgeUsagePruneAt sync.Map
 
 type preparedKnowledgeDocDelta struct {
-	docKey      string
-	sourceID    string
-	sourceName  string
-	docID       string
-	title       string
-	fileName    string
-	callCount   int64
-	searchHit   int64
-	readCount   int64
+	docKey     string
+	sourceID   string
+	sourceName string
+	docID      string
+	title      string
+	fileName   string
+	callCount  int64
+	searchHit  int64
+	readCount  int64
 }
 
 func shouldPruneKnowledgeUsageEvents(ownerUserID int64, now time.Time) bool {
@@ -441,18 +441,19 @@ func (r *KnowledgeRepo) loadTopCallersByDoc(ownerUserID int64, connectorID strin
 			calledAt := ev.CalledAt
 			b = &bucket{
 				summary: domain.KnowledgeUsageCallerSummary{
-					Kind:         caller.Kind,
-					Label:        label,
-					SubLabel:     subLabel,
-					WorkflowID:   caller.WorkflowID,
-					RunID:        caller.RunID,
-					NodeID:       caller.NodeID,
-					AgentID:      caller.AgentID,
-					SessionID:    caller.SessionID,
-					SpaceID:      caller.SpaceID,
-					IssueID:      caller.IssueID,
-					ProjectID:    caller.ProjectID,
-					LastCalledAt: &calledAt,
+					Kind:          caller.Kind,
+					Label:         label,
+					LabelFallback: caller.Kind == domain.KnowledgeCallerSOP && strings.TrimSpace(caller.WorkflowName) == "" && strings.TrimSpace(caller.WorkflowID) == "",
+					SubLabel:      subLabel,
+					WorkflowID:    caller.WorkflowID,
+					RunID:         caller.RunID,
+					NodeID:        caller.NodeID,
+					AgentID:       caller.AgentID,
+					SessionID:     caller.SessionID,
+					SpaceID:       caller.SpaceID,
+					IssueID:       caller.IssueID,
+					ProjectID:     caller.ProjectID,
+					LastCalledAt:  &calledAt,
 				},
 			}
 			groupMap[key] = b

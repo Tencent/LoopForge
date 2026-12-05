@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -222,5 +223,50 @@ func TestKnowledgeUsageEventsCallersCitedAndFilters(t *testing.T) {
 	afterReset := s.ListKnowledgeUsageEvents(11, domain.KnowledgeUsageEventFilter{})
 	if afterReset.Total != 0 || len(afterReset.Items) != 0 {
 		t.Fatalf("expected 0 events after reset, got %+v", afterReset)
+	}
+}
+
+func TestKnowledgeTopCallerSOPFallbackProvenance(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	for _, tc := range []struct {
+		id, workflowID, workflowName, label string
+		fallback                            bool
+	}{
+		{"generated", "", "", "SOP 运行", true},
+		{"authored", "", "SOP 运行", "SOP 运行", false},
+		{"id-only", "wf-id", "", "wf-id", false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			if err := s.RecordKnowledgeUsage(context.Background(), 11, domain.KnowledgeUsageDelta{
+				ReadID: "read-" + tc.id, ConnectorID: "kb-" + tc.id, Tool: "read_document", Read: 1,
+				CalledAt:  time.Now().UTC(),
+				Caller:    domain.KnowledgeUsageCaller{Kind: domain.KnowledgeCallerSOP, WorkflowID: tc.workflowID, WorkflowName: tc.workflowName, RunID: "run-" + tc.id},
+				Documents: []domain.KnowledgeDocumentUsageDelta{{SourceID: "source", DocumentID: "doc", Title: "Document", Read: 1}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			docs := s.ListKnowledgeDocumentUsage(11, "kb-"+tc.id, 10)
+			if len(docs) != 1 || len(docs[0].TopCallers) != 1 {
+				t.Fatalf("unexpected documents: %+v", docs)
+			}
+			raw, err := json.Marshal(docs[0].TopCallers[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var summary struct {
+				Label         string `json:"label"`
+				LabelFallback bool   `json:"labelFallback"`
+			}
+			if err := json.Unmarshal(raw, &summary); err != nil {
+				t.Fatal(err)
+			}
+			if summary.Label != tc.label || summary.LabelFallback != tc.fallback {
+				t.Fatalf("unexpected summary: %s", raw)
+			}
+		})
 	}
 }

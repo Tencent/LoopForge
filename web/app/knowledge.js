@@ -1092,7 +1092,8 @@
 
   // Top callers come from the server, which falls back to the Chinese kind name
   // (or "SOP 运行") when a caller has no title; show the localized name instead.
-  function callerPillLabel(label, kind) {
+  function callerPillLabel(label, kind, labelFallback) {
+    if (kind === 'sop' && labelFallback === true) return lfT('SOP 运行', 'SOP run', 'Lượt chạy SOP');
     const text = String(label || '').trim();
     if (!text || (kind !== 'sop' && text === (CALLER_KIND_ZH[kind] || CALLER_KIND_ZH.chat))) return formatUsageCallerKindLabel(kind);
     return text;
@@ -1177,7 +1178,7 @@
         ${callers.map(c => {
           const kind = String(c.kind || 'chat').toLowerCase();
           const kindLabel = formatUsageCallerKindLabel(kind);
-          const label = callerPillLabel(c.label, kind);
+          const label = callerPillLabel(c.label, kind, c.labelFallback);
           const subLabel = callerSubLabel(c.subLabel, kind);
           const countText = Number(c.callCount || 0) > 1 ? ` ×${Number(c.callCount)}` : '';
           const titleText = subLabel ? `${kindLabel} · ${label} (${subLabel})` : `${kindLabel} · ${label}`;

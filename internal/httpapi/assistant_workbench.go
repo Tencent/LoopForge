@@ -416,7 +416,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	context.WriteString(delegationContext(req, prefs, normalizeAssistantApprovalMode(req.ApprovalMode), hasSOP))
-	context.WriteString(assistantInstructionsContext(prefs, req.language))
+	req.customInstructions = assistantInstructionsContext(prefs, req.language)
+	context.WriteString(req.customInstructions)
 	if len(req.roles) > 0 {
 		if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok {
 			ids := roleAgentIDs(stored.Messages)
