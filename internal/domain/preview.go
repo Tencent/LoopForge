@@ -89,8 +89,16 @@ func (c *PreviewContract) SourceOrDist() string {
 	if c == nil {
 		return PreviewDefaultSource
 	}
-	if path := strings.TrimSpace(c.SourcePath); path != "" {
-		return strings.Trim(strings.ReplaceAll(path, "\\", "/"), "/")
+	path := strings.TrimSpace(c.SourcePath)
+	if path == "" {
+		return PreviewDefaultSource
+	}
+	// A value that normalizes to nothing (a lone backslash, a bare "/")
+	// carries no path information: fall back to the default instead of
+	// storing an empty source that behaves differently before and after
+	// the run workflow normalizes it.
+	if source := strings.Trim(strings.ReplaceAll(path, "\\", "/"), "/"); source != "" {
+		return source
 	}
 	return PreviewDefaultSource
 }
@@ -161,8 +169,15 @@ func (c *PreviewContract) Validate() error {
 	if !c.Static() {
 		return fmt.Errorf("frontend preview currently supports static sites only")
 	}
-	if strings.Contains(c.SourcePath, "..") || strings.HasPrefix(c.SourcePath, "/") {
-		return fmt.Errorf("frontend preview sourcePath %q is invalid", c.SourcePath)
+	// Validate with the same rule set the finalizer applies when archiving
+	// (preview.SanitizeRelPath), so an invalid path is rejected when the
+	// workflow is saved or the run starts instead of failing the preview
+	// after the whole run has already executed.
+	if _, err := SanitizeWorkspaceRelPath(c.SourcePath); err != nil {
+		return fmt.Errorf("frontend preview sourcePath %q is invalid: %s", c.SourcePath, err)
+	}
+	if _, err := SanitizeWorkspaceRelPath(c.Index()); err != nil {
+		return fmt.Errorf("frontend preview indexFile %q is invalid: %s", c.Index(), err)
 	}
 	return nil
 }

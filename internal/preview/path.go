@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
-	"unicode/utf8"
+
+	"agentflow/internal/domain"
 )
 
 var (
@@ -56,37 +57,14 @@ func ParsePreviewPath(raw string) (token, rel string, ok bool) {
 	return token, remainder, true
 }
 
+// SanitizeRelPath guards every workspace-relative path the preview pipeline
+// touches. The rule set lives in domain.SanitizeWorkspaceRelPath so the
+// preview contract validates saved values with exactly the same rules
+// instead of rediscovering them after the run has already executed.
 func SanitizeRelPath(raw string) (string, error) {
-	value := strings.TrimSpace(raw)
-	if value == "" {
-		return "", fmt.Errorf("%w: empty path", ErrUnsafePath)
-	}
-	if strings.ContainsRune(value, 0) || !utf8.ValidString(value) {
-		return "", fmt.Errorf("%w: invalid encoding", ErrUnsafePath)
-	}
-	if strings.Contains(value, `\`) {
-		return "", fmt.Errorf("%w: backslash is not allowed", ErrUnsafePath)
-	}
-	replaced := strings.NewReplacer("%2e", ".", "%2E", ".", "%2f", "/", "%2F", "/", "%5c", "/", "%5C", "/").Replace(value)
-	if replaced != value {
-		return "", fmt.Errorf("%w: encoded path traversal", ErrUnsafePath)
-	}
-	if path.IsAbs(value) || strings.HasPrefix(value, "/") {
-		return "", fmt.Errorf("%w: absolute path", ErrUnsafePath)
-	}
-	for _, part := range strings.Split(value, "/") {
-		if part == ".." {
-			return "", fmt.Errorf("%w: %s", ErrUnsafePath, raw)
-		}
-	}
-	clean := path.Clean(value)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", fmt.Errorf("%w: %s", ErrUnsafePath, raw)
-	}
-	for _, part := range strings.Split(clean, "/") {
-		if part == "" || part == "." || part == ".." {
-			return "", fmt.Errorf("%w: %s", ErrUnsafePath, raw)
-		}
+	clean, err := domain.SanitizeWorkspaceRelPath(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", ErrUnsafePath, err)
 	}
 	return clean, nil
 }
