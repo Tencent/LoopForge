@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const openCodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
@@ -169,16 +170,24 @@ func openCodeV2Provider(entry map[string]any) map[string]any {
 		case "options":
 			options, _ := value.(map[string]any)
 			settings := map[string]any{}
-			rest := map[string]any{}
 			for name, option := range options {
-				if name == "baseURL" {
+				switch name {
+				case "baseURL":
 					settings["baseURL"] = option
-					continue
+				case "apiKey":
+					// V2 resolves custom-provider credentials from the environment
+					// variables listed in env, not from an apiKey field. Our own
+					// document always names the variable, so keep the reference.
+					if reference, ok := option.(string); ok {
+						if variable, ok := openCodeEnvReference(reference); ok {
+							provider["env"] = []string{variable}
+							continue
+						}
+					}
+					settings["apiKey"] = option
+				default:
+					settings[name] = option
 				}
-				rest[name] = option
-			}
-			if len(rest) > 0 {
-				provider["options"] = rest
 			}
 			if len(settings) > 0 {
 				provider["settings"] = settings
@@ -236,6 +245,17 @@ func openCodeV2Models(models map[string]any) map[string]any {
 		converted[id] = model
 	}
 	return converted
+}
+
+// openCodeEnvReference unwraps the {env:NAME} placeholder OpenCode accepts in
+// both generations. V2 needs the bare name in the provider's env list.
+func openCodeEnvReference(value string) (string, bool) {
+	const prefix, suffix = "{env:", "}"
+	if !strings.HasPrefix(value, prefix) || !strings.HasSuffix(value, suffix) {
+		return "", false
+	}
+	name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(value, prefix), suffix))
+	return name, name != ""
 }
 
 func openCodeStringList(value any) []string {

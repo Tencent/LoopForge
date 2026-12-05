@@ -138,8 +138,12 @@ func TestOpenCodeV2ProviderDocumentConvertsProviderAndCapabilities(t *testing.T)
 		t.Fatalf("settings %v", settings)
 	}
 	options, _ := provider["options"].(map[string]any)
-	if options["apiKey"] != "{env:AGENTFLOW_CLI_API_KEY}" || options["baseURL"] != nil {
-		t.Fatalf("options %v", options)
+	if options != nil {
+		t.Fatalf("options should be gone, got %v", options)
+	}
+	env, _ := provider["env"].([]any)
+	if len(env) != 1 || env[0] != "AGENTFLOW_CLI_API_KEY" {
+		t.Fatalf("env %v", provider["env"])
 	}
 	models, _ := provider["models"].(map[string]any)
 	model, _ := models["m"].(map[string]any)
