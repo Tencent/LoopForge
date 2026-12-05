@@ -11,22 +11,21 @@ import (
 	"time"
 )
 
-func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...NodeExpectation) error {
+func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevision bool) error {
 	if r.Status == "running" {
 		r.CancelRequested = false
 		r.PauseRequested = false
 	}
 	// pause_requested/cancel_requested are not part of PutRun's snapshot write.
-	// When expected is provided, PutRunAtRevision clears them atomically inside
-	// the same revision-guarded transaction; only unguarded PutRun needs an
-	// explicit ClearRunControl.
-	if len(expected) == 0 && !r.PauseRequested && !r.CancelRequested {
+	// PutRunAtRevision clears them atomically inside the revision-guarded
+	// transaction. Only an unguarded PutRun needs an explicit ClearRunControl.
+	if !guardRevision && !r.PauseRequested && !r.CancelRequested {
 		if err := e.repo.ClearRunControl(runID); err != nil {
 			return err
 		}
 	}
 	var err error
-	if len(expected) > 0 {
+	if guardRevision {
 		err = e.repo.PutRunAtRevision(r, r.Revision)
 	} else {
 		err = e.repo.PutRun(r)
@@ -217,7 +216,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		e.event(&r, nodeID, "route.decided", fmt.Sprintf("人工批准路由：%v", routeDecision.Values))
 	}
 	r.Status = "running"
-	return e.persistControlDecision(runID, r, expected...)
+	// Older clients can omit the node expectation. The run revision still
+	// protects a pause or cancellation that arrived after this approval read.
+	return e.persistControlDecision(runID, r, true)
 }
 
 // Pass marks a failed (or paused) node as succeeded so downstream can
@@ -312,7 +313,7 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	r.PauseRequested = false
 	r.Status = "running"
 	markRunRelationsRunning(e.repo, r)
-	return e.persistControlDecision(runID, r, expected...)
+	return e.persistControlDecision(runID, r, len(expected) > 0)
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
@@ -406,7 +407,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	appendControlTelemetry(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
 	r.Status = "running"
 	e.cancelLiveChildRuns(stale)
-	if err := e.persistControlDecision(runID, r, expected...); err != nil {
+	if err := e.persistControlDecision(runID, r, len(expected) > 0); err != nil {
 		return err
 	}
 	e.cancelNodeExecutions(runID, interrupted)
@@ -696,7 +697,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		}
 	}
 	e.cancelLiveChildRuns(stale)
-	return e.persistControlDecision(runID, r, expected...)
+	return e.persistControlDecision(runID, r, len(expected) > 0)
 }
 
 func allSinksSkippedJoin(r domain.Run) bool {
@@ -858,7 +859,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		if r.Status == "running" {
 			markRunRelationsRunning(e.repo, r)
 		}
-		return e.persistControlDecision(runID, r, expected...)
+		return e.persistControlDecision(runID, r, len(expected) > 0)
 	}
 	if e.executes() {
 		var err error
@@ -913,7 +914,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	e.event(&r, paused[0], "run.resumed", message)
 	appendControlTelemetry(&r, paused[0], "run.resumed", message)
 	markRunRelationsRunning(e.repo, r)
-	return e.persistControlDecision(runID, r, expected...)
+	return e.persistControlDecision(runID, r, len(expected) > 0)
 }
 
 // RefreshRunSOP replaces a stopped Run's frozen graph with the latest

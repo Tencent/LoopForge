@@ -273,7 +273,7 @@ func TestWaitingRunCanBeExplicitlyPaused(t *testing.T) {
 	}
 }
 
-func TestClearRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
+func TestSettleRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +292,7 @@ func TestClearRunPauseAtGatePreservesNewerCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleared, err := s.ClearRunPauseAtGate(run.ID, paused.Generation, paused.Revision)
+	cleared, err := s.SettleRunPauseAtGate(paused)
 	if err != nil || cleared {
 		t.Fatalf("an older gate cleared a newer cancellation: %v, %v", cleared, err)
 	}

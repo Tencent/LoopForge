@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"gorm.io/gorm"
 )
 
 // gateRaceWorkflow is a two-step LOOP whose second node is an ordinary human
@@ -243,5 +245,134 @@ func TestParallelGateCannotConsumePauseBeforeSiblingParks(t *testing.T) {
 	current, ok := s.RunState(run.ID)
 	if !ok || !current.PauseRequested || current.Nodes["accept"].Status != "waiting_approval" {
 		t.Fatalf("approval changed a pending pause: %+v", current)
+	}
+}
+
+func TestApprovalPreservesConcurrentRunControl(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  string
+		request func(*repo.RunsRepo, string) (domain.Run, error)
+	}{
+		{"new cancellation at a stale pause gate", "waiting", (*repo.RunsRepo).RequestRunCancel},
+		{"new pause while a parallel step is running", "running", (*repo.RunsRepo).RequestRunPause},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			e.executeRuns = false
+			run := gateRaceRun("run-approval-control-race", tt.status, false)
+			if tt.status == "running" {
+				run.WorkflowSnapshot.Nodes = append(run.WorkflowSnapshot.Nodes, domain.WorkflowNode{ID: "parallel", Type: "agent"})
+				run.Nodes["parallel"] = &domain.NodeRun{NodeID: "parallel", Status: "running", Attempt: 1}
+			}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if tt.status == "waiting" {
+				if _, err := s.RequestRunPause(run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Insert a real control request after the approval has read the run
+			// row and before it tries to save the decision. The callback makes
+			// this ordering deterministic without delaying either operation.
+			var raced domain.Run
+			var raceErr error
+			interleaved := false
+			if err := s.DB.Callback().Query().After("gorm:query").Register("test:request_control_after_approval_snapshot", func(db *gorm.DB) {
+				if !interleaved && db.Statement.Table == "runs" && db.Error == nil {
+					interleaved = true
+					raced, raceErr = tt.request(s.RunsRepo, run.ID)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// Existing clients may omit a node expectation.
+			err := e.Approve(run.ID, "accept", "Approval from the old snapshot")
+			if !interleaved || raceErr != nil {
+				t.Fatalf("control did not interleave: issued=%v err=%v", interleaved, raceErr)
+			}
+			got, ok := s.RunState(run.ID)
+			if !ok || got.Revision != raced.Revision || got.CancelRequested != raced.CancelRequested ||
+				got.PauseRequested != raced.PauseRequested || got.Nodes["accept"].Status != "waiting_approval" {
+				t.Fatalf("approval overwrote newer control: got revision=%d cancel=%v pause=%v gate=%v; want revision=%d cancel=%v pause=%v (approval error=%v)",
+					got.Revision, got.CancelRequested, got.PauseRequested, got.Nodes["accept"], raced.Revision, raced.CancelRequested, raced.PauseRequested, err)
+			}
+			if !errors.Is(err, repo.ErrRunDecisionStale) {
+				t.Fatalf("approval error = %v, want stale decision", err)
+			}
+		})
+	}
+}
+
+func TestGatePauseSettlementPreservesConcurrentDecision(t *testing.T) {
+	tests := []struct {
+		name       string
+		approve    bool
+		afterTable string
+	}{
+		{name: "approval before the pause read", approve: true},
+		{name: "cancellation before the pause read"},
+		{name: "approval between the header and node reads", approve: true, afterTable: "runs"},
+		{name: "cancellation between the header and node reads", afterTable: "runs"},
+		{name: "approval after the whole pause read", approve: true, afterTable: "run_artifacts"},
+		{name: "cancellation after the whole pause read", afterTable: "run_artifacts"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			worker, store := newRecoveryEngine(t)
+			worker.executeRuns = false
+			control := New(store, worker.sandboxes)
+			control.executeRuns = false
+			run := gateRaceRun("run-gate-settlement-interleaving", "waiting", false)
+			if err := store.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.RequestRunPause(run.ID); err != nil {
+				t.Fatal(err)
+			}
+			var decisionErr error
+			var decided domain.Run
+			interleaved := false
+			decide := func() {
+				interleaved = true
+				if tt.approve {
+					decisionErr = control.Approve(run.ID, "accept", "Concurrent approval")
+				} else {
+					decisionErr = control.Cancel(run.ID)
+				}
+				decided, _ = store.RunState(run.ID)
+			}
+			// The worker and the decision use distinct engine instances. The
+			// callback fixes the order at a specific read without timing delays.
+			if tt.afterTable == "" {
+				decide()
+			} else if err := store.DB.Callback().Query().After("gorm:query").Register("test:decision_during_gate_pause", func(db *gorm.DB) {
+				if !interleaved && db.Statement.Table == tt.afterTable && db.Error == nil {
+					decide()
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			worker.pauseAt(run.ID, run.Generation, "Stale pause worker")
+			got, found := store.RunState(run.ID)
+			if !interleaved || decisionErr != nil || decided.ID == "" || !found {
+				t.Fatalf("did not complete the concurrent decision: triggered=%v err=%v found=%v", interleaved, decisionErr, found)
+			}
+			if tt.approve && (decided.Status != "running" || decided.Nodes["accept"].Status != "succeeded") {
+				t.Fatalf("approval did not land: status=%s gate=%s", decided.Status, decided.Nodes["accept"].Status)
+			}
+			if !tt.approve && decided.Status != "cancelled" {
+				t.Fatalf("cancellation did not land: status=%s", decided.Status)
+			}
+			if got.Revision != decided.Revision || got.Status != decided.Status || got.Nodes["accept"].Status != decided.Nodes["accept"].Status ||
+				got.PauseRequested != decided.PauseRequested || got.CancelRequested != decided.CancelRequested {
+				t.Fatalf("stale pause overwrote revision %d: got revision=%d status=%s gate=%s pause=%v cancel=%v", decided.Revision, got.Revision,
+					got.Status, got.Nodes["accept"].Status, got.PauseRequested, got.CancelRequested)
+			}
+		})
 	}
 }

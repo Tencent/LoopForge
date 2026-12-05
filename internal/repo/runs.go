@@ -2227,16 +2227,19 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 	})
 }
 
-// ClearRunPauseAtGate clears the pause of the exact settled gate snapshot.
-// A cancellation, another command or a new execution owner takes precedence.
-func (r *RunsRepo) ClearRunPauseAtGate(id string, generation, revision int) (bool, error) {
+// SettleRunPauseAtGate drops a superseded pause without rewriting any nodes.
+// A newer decision, cancellation or execution owner takes precedence.
+func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
 	res := r.DB.Model(&runRow{}).
-		Where("id = ? AND status = ? AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
-			id, "waiting", generation, revision, true, false).
+		Where("id = ? AND status IN ('running', 'waiting') AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
+			run.ID, run.Generation, run.Revision, true, false).
+		Where("COALESCE(owner_instance_id, '') = ? AND (COALESCE(owner_instance_id, '') = '' OR lease_until > ?)", run.OwnerInstanceID, now).
 		Updates(map[string]any{
+			"status":          "waiting",
 			"pause_requested": false,
 			"revision":        gorm.Expr("revision + 1"),
-			"updated_at":      time.Now().UTC(),
+			"updated_at":      now,
 		})
 	return res.RowsAffected == 1, res.Error
 }
