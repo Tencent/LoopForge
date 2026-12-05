@@ -618,21 +618,7 @@ function restoreSOPCatalogFocus(root,focus){
 }
 function liveSOPCards(root){return [...root.querySelectorAll('.sop-card:not(.is-leaving)')]}
 function openSOPDesigner(id,missing='LOOP 不存在或已删除'){
-  const wf=(state.data.workflows||[]).find(x=>x.id===id);
-  if(!wf){toast(missing);return false}
-  if(state.workflow?.id!==id){
-    if(state.workflowDirty)return switchFlowWorkflow(id).then(switched=>{
-      if(switched)switchView('flow');
-      return switched;
-    });
-    state.workflow=clone(wf);
-    state.selectedNode=null;
-    if(typeof markWorkflowClean==='function')markWorkflowClean();
-    if(typeof flowHistory!=='undefined')flowHistory.clear();
-  }
-  switchView('flow');
-  if(!state.workflowDirty&&typeof syncWorkflowFromServer==='function')void syncWorkflowFromServer(id);
-  return true;
+  return openWorkflowInDesigner(id,missing);
 }
 function activateSOPCard(card){
   if(card.dataset.genericId)openGenericTemplateModal(card.dataset.genericId);

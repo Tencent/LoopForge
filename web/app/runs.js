@@ -345,6 +345,9 @@ function renderRuns(){
   }
   const selected=(state.data.workflows||[]).find(w=>w.id===state.runWorkflowFilter);
   if(selected&&!workflows.has(selected.id))workflows.set(selected.id,selected);
+  // The selected LOOP can drop out of the list (project switch, deletion); a
+  // filter the dropdown can no longer show must not keep hiding every run.
+  if(state.runWorkflowFilter&&!workflows.has(state.runWorkflowFilter))state.runWorkflowFilter='';
   renderRunOverview();
   $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   let base=projectRuns;
@@ -3789,12 +3792,7 @@ function openRunEvalTarget(target,id){
     if(typeof openAgentWizard==='function')openAgentWizard(agent);
     return;
   }
-  const workflow=(state.data.workflows||[]).find(workflow=>workflow.id===id);
-  if(!workflow)return toast('暂时无法打开回写后的 LOOP，请刷新后再试。','err');
-  state.workflow=clone(workflow);
-  state.selectedNode=null;
-  switchView('flow');
-  renderAll();
+  return openWorkflowInDesigner(id,'暂时无法打开回写后的 LOOP，请刷新后再试。');
 }
 
 let artifactPreviewRequest;
