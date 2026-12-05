@@ -159,3 +159,30 @@ func TestOpenCodeWorkspaceNativeEventsSettleTaskBeforeTurnEnds(t *testing.T) {
 		t.Fatal("native idle event did not close the turn")
 	}
 }
+
+func TestDeepSeekHarnessStreamsChildFramesUnderTheirDispatch(t *testing.T) {
+	translate := runtime.NewAgentCLITranslator(runtime.AgentCLIDeepSeek)
+	var tasks assistantBackgroundTasks
+	consume := func(line string) (events []assistantStreamEvent) {
+		for _, normalized := range translate(line) {
+			events = append(events, assistantStreamEventsWithTasks(normalized, &tasks)...)
+		}
+		return
+	}
+	consume(`{"type":"tool_call","callId":"dispatch","tool":"subagent","input":{"description":"Inspect a sample"}}`)
+	if got := consume(`{"type":"loopforge_subagent_activity","taskId":"child","event":{"type":"text_delta","block":"block","text":"Reading "}}`); len(got) != 0 {
+		t.Fatalf("child event emitted before the launch was correlated: %+v", got)
+	}
+	got := consume(`{"type":"tool_result","callId":"dispatch","status":"completed","result":"started subagent child"}`)
+	if len(got) != 1 || got[0].Parent != "dispatch" || got[0].Kind != "agentText" || got[0].Text != "Reading " {
+		t.Fatalf("buffered delta = %+v", got)
+	}
+	got = consume(`{"type":"loopforge_subagent_activity","taskId":"child","event":{"type":"tool_call","callId":"read","tool":"read","input":{"path":"sample"}}}`)
+	if len(got) != 1 || got[0].Parent != "dispatch" || got[0].Kind != "tool" || got[0].ID != "read" {
+		t.Fatalf("child tool = %+v", got)
+	}
+	got = consume(`{"type":"loopforge_subagent_end","taskId":"child","reason":"completed","summary":"Finished reading"}`)
+	if len(got) != 1 || got[0].Parent != "" || got[0].Kind != "toolDone" || got[0].ID != "dispatch" || got[0].Output != "Finished reading" {
+		t.Fatalf("child completion = %+v", got)
+	}
+}

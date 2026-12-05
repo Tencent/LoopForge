@@ -337,7 +337,47 @@ const v2={
 export default process.env.` + openCodeApprovalVersionEnv + `==="2"?v2:v1;
 `
 const conversationDSHSubagentEvents = `
+  const children=new Set();
+  function emit(taskId,event) {
+    process.stdout.write(JSON.stringify({type:"loopforge_subagent_activity",taskId,event})+"\n");
+  }
+  ctx.on("subagent/start",info=>{
+    if(info.local) children.add(info.id);
+  });
+  ctx.on("agent/assistant-stream",({agent,frame})=>{
+    if(!children.has(agent.id) || frame.type!=="chunk")return;
+    const {chunk}=frame;
+    const block=frame.attemptId+":"+chunk.index;
+    if(chunk.type==="text-delta" || chunk.type==="reasoning-delta") {
+      emit(agent.id,{type:chunk.type==="text-delta"?"text_delta":"thinking_delta",block,text:chunk.text});
+    }
+  });
+  ctx.on("session/event",(session,event)=>{
+    if(!children.has(session.id))return;
+    const {data}=event;
+    switch(event.type) {
+      case "assistant/message":
+        for(const block of data.message.content) {
+          if(block.type==="text" || block.type==="reasoning") {
+            emit(session.id,{type:block.type==="text"?"text":"thinking",text:block.text});
+          }
+        }
+        break;
+      case "tool/call": {
+        let input=data.arguments;
+        try { input=JSON.parse(input); } catch {}
+        emit(session.id,{type:"tool_call",callId:data.callId,tool:data.name,input});
+        break;
+      }
+      case "tool/result":
+        if(event.surfaceOp==="append") {
+          emit(session.id,{type:"tool_result",callId:data.message.toolCallId,failed:data.message.isError===true});
+        }
+        break;
+    }
+  });
   ctx.on("subagent/end",info=>{
+    children.delete(info.id);
     const summary=(info.lastAssistantMessage??[]).filter(block=>block.type==="text").map(block=>block.text).join("\n");
     process.stdout.write(JSON.stringify({type:"loopforge_subagent_end",taskId:info.id,reason:info.stopReason,summary})+"\n");
   });

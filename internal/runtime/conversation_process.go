@@ -873,6 +873,11 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		var agySubagents *antigravitySubagentObserver
 		if command.Provider == AgentCLIAntigravity {
 			agySubagents = &antigravitySubagentObserver{home: filepath.Join(root, "home")}
+			defer watchConversationActivity(procCtx, func() {
+				for _, frame := range agySubagents.collect() {
+					proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: frame})
+				}
+			})()
 		}
 		var cursorSubagents *cursorSubagentObserver
 		if command.Provider == AgentCLICursor {
@@ -926,13 +931,33 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		} else {
 			_, runErr = ExecuteLocalCommand(procCtx, filepath.Join(root, "ws"), command, req.Command.Credentials, sink)
 		}
-		if agySubagents != nil {
-			for _, outcome := range agySubagents.outcomes() {
-				proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: outcome})
+	}()
+	return ConversationProcessResult{Root: root, WorkingDir: command.WorkingDir, ID: id}, nil
+}
+
+// Read provider-owned activity while the main process is quiet, and drain it
+// once more after that process has exited.
+func watchConversationActivity(ctx context.Context, collect func()) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(300 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				collect()
 			}
 		}
 	}()
-	return ConversationProcessResult{Root: root, WorkingDir: command.WorkingDir, ID: id}, nil
+	return func() {
+		cancel()
+		<-done
+		collect()
+	}
 }
 
 // scrubConversationGitSecrets cleans the HOMEs a workspace CLI used (the

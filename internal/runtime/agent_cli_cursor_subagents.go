@@ -48,30 +48,11 @@ func CursorSubagentFrame(line string) string {
 }
 
 func (o *cursorSubagentObserver) watch(ctx context.Context) func() {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(300 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				o.mu.Lock()
-				o.collect()
-				o.mu.Unlock()
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		<-done
+	return watchConversationActivity(ctx, func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		o.collect()
-	}
+	})
 }
 
 func (o *cursorSubagentObserver) forward(line string, native func()) {

@@ -772,8 +772,12 @@ func (a *antigravityStream) translate(s *ClaudeStream, raw map[string]any) []str
 	case "step_update":
 		step, _ := raw["step_update"].(map[string]any)
 		return a.translateStep(s, step)
+	case "loopforge_subagent_activity":
+		if frame := jsonText(raw["frame"]); frame != "" {
+			return []string{frame}
+		}
 	case "loopforge_subagent_outcome":
-		return s.SubagentUpdate("", stringValue(raw["task_id"]), stringValue(raw["status"]), stringValue(raw["summary"]))
+		return s.SubagentUpdate(stringValue(raw["call_id"]), stringValue(raw["task_id"]), stringValue(raw["status"]), stringValue(raw["summary"]))
 	case "result":
 		result, _ := raw["result"].(map[string]any)
 		failed := stringValue(result["status"]) != "SUCCESS"
@@ -1026,6 +1030,8 @@ func (p *piStream) translate(s *ClaudeStream, raw map[string]any) []string {
 type dshStream struct {
 	failure, truncatedText string
 	subagentCalls          map[string]bool
+	children               map[string]*ClaudeStream
+	pending                map[string][]map[string]any
 }
 
 func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
@@ -1072,19 +1078,30 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		if d.subagentCalls[id] {
 			delete(d.subagentCalls, id)
 			if taskID, ok := strings.CutPrefix(result, "started subagent "); ok && !failed {
-				return append(out, s.SubagentUpdate(id, strings.TrimSpace(taskID), "running", "")...)
+				taskID = strings.TrimSpace(taskID)
+				if d.children == nil {
+					d.children = make(map[string]*ClaudeStream)
+				}
+				d.children[taskID] = &ClaudeStream{parent: id}
+				out = append(out, s.SubagentUpdate(id, taskID, "running", "")...)
+				for _, frame := range d.pending[taskID] {
+					out = append(out, d.subagentEvent(s, taskID, frame)...)
+				}
+				delete(d.pending, taskID)
+				return out
 			}
 		}
 		return append(out, s.ToolResult(id, failed, result)...)
-	case "loopforge_subagent_end":
-		status := "failed"
-		switch stringValue(raw["reason"]) {
-		case "completed":
-			status = "completed"
-		case "aborted":
-			status = "cancelled"
+	case "loopforge_subagent_activity", "loopforge_subagent_end":
+		if taskID := stringValue(raw["taskId"]); taskID != "" {
+			if d.children[taskID] != nil {
+				return append(out, d.subagentEvent(s, taskID, raw)...)
+			}
+			if d.pending == nil {
+				d.pending = make(map[string][]map[string]any)
+			}
+			d.pending[taskID] = append(d.pending[taskID], raw)
 		}
-		return append(out, s.SubagentUpdate("", stringValue(raw["taskId"]), status, stringValue(raw["summary"]))...)
 	case "status":
 		if stringValue(raw["phase"]) == "step_end" {
 			usage, _ := raw["usage"].(map[string]any)
@@ -1114,4 +1131,39 @@ func (d *dshStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		return append(out, s.Result(text, failed)...)
 	}
 	return out
+}
+
+func (d *dshStream) subagentEvent(main *ClaudeStream, taskID string, frame map[string]any) []string {
+	child := d.children[taskID]
+	if child == nil {
+		return nil
+	}
+	if frame["type"] == "loopforge_subagent_end" {
+		delete(d.children, taskID)
+		status := "failed"
+		switch frame["reason"] {
+		case "completed":
+			status = "completed"
+		case "aborted":
+			status = "cancelled"
+		}
+		return main.SubagentUpdate(child.parent, taskID, status, stringValue(frame["summary"]))
+	}
+	event, _ := frame["event"].(map[string]any)
+	text, block := stringValue(event["text"]), stringValue(event["block"])
+	switch event["type"] {
+	case "text_delta":
+		return child.Delta(block, "text", text)
+	case "thinking_delta":
+		return child.Delta(block, "thinking", text)
+	case "text":
+		return child.Text(text)
+	case "thinking":
+		return child.Thinking(text)
+	case "tool_call":
+		return child.ToolUse(stringValue(event["callId"]), stringValue(event["tool"]), event["input"])
+	case "tool_result":
+		return child.ToolResult(stringValue(event["callId"]), event["failed"] == true, "")
+	}
+	return nil
 }

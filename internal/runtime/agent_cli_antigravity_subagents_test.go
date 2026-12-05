@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,27 +26,37 @@ func TestAntigravitySubagentObserverReadsEachChildOutcome(t *testing.T) {
 	trace := func(child string) string {
 		return filepath.Join(child, ".system_generated", "logs", "transcript.jsonl")
 	}
-	write(trace(alpha), `{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file"}]}`)
+	write(trace(alpha), `{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{"path":"sample.txt"}}]}`)
 	write(trace(bravo), `{"type":"PLANNER_RESPONSE","status":"ACTIVE","content":"Working"}`)
 	observer := antigravitySubagentObserver{home: home}
 	observer.observe(`{"event":"step_update","step_update":{"step_type":"subagent","conversation_id":"` + parent + `","subagent_info":{"subagents":[{"conversation_id":"` + alpha + `"},{"conversation_id":"` + bravo + `"},{"conversation_id":"../../other"}]}}}`)
 	const report = `{"event":"step_update","step_update":{"step_type":"system_message"}}`
-	if frames := observer.observe(report); len(frames) != 0 || len(observer.children) != 2 {
-		t.Fatalf("intermediate frames = %v, children = %v", frames, observer.children)
+	intermediate := strings.Join(observer.observe(report), "\n")
+	if !strings.Contains(intermediate, `"name":"read_file"`) || !strings.Contains(intermediate, `"text":"Working"`) ||
+		strings.Contains(intermediate, "loopforge_subagent_outcome") || len(observer.children) != 2 {
+		t.Fatalf("intermediate frames = %s, children = %v", intermediate, observer.children)
 	}
-	check := func(frames []string, id, status string) {
+	check := func(frames []string, id, status, summary string) {
 		t.Helper()
-		var frame map[string]string
-		if len(frames) != 1 || json.Unmarshal([]byte(frames[0]), &frame) != nil ||
-			frame["task_id"] != id || frame["status"] != status {
-			t.Fatalf("frames = %v", frames)
+		for _, line := range frames {
+			var frame map[string]json.RawMessage
+			if json.Unmarshal([]byte(line), &frame) == nil && string(frame["event"]) == `"loopforge_subagent_outcome"` {
+				var report map[string]string
+				if json.Unmarshal([]byte(line), &report) != nil || report["task_id"] != id || report["status"] != status || report["summary"] != summary {
+					t.Fatalf("incorrect outcome for %s, got status %q and summary length %d", id, report["status"], len(report["summary"]))
+				}
+				return
+			}
 		}
+		t.Fatalf("no terminal outcome among %d frames", len(frames))
 	}
-	write(trace(bravo), `{"type":"PLANNER_RESPONSE","status":"DONE","content":"Finished Bravo"}`)
-	check(observer.observe(report), bravo, "completed")
+	summary := "Working " + strings.Repeat("result ", 55000)
+	row, _ := json.Marshal(map[string]string{"type": "PLANNER_RESPONSE", "status": "DONE", "content": summary})
+	write(trace(bravo), string(row))
+	check(observer.observe(report), bravo, "completed", summary)
 	write(filepath.Join(parent, ".system_generated", "subagents", alpha+".json"), `{"conversationId":"`+alpha+`","state":"SUBAGENT_STATE_KILLED"}`)
-	check(observer.observe(`{"event":"result"}`), alpha, "stopped")
-	if frames := observer.outcomes(); len(frames) != 0 {
+	check(observer.observe(`{"event":"result"}`), alpha, "stopped", "")
+	if frames := observer.collect(); len(frames) != 0 {
 		t.Fatalf("duplicate outcomes = %v", frames)
 	}
 }
