@@ -70,11 +70,13 @@ func appErrStatus(kind apperr.Kind) int {
 	}
 }
 
+const defaultJSONBodyLimit = 2 << 20
+
 // decode binds the JSON request body, answering 400 on malformed input.
 // It always caps the body at 2 MiB; a handler that accepts more calls
 // decodeLimit with its own limit.
 func decode(c *gin.Context, v any) bool {
-	return decodeLimit(c, v, 2<<20)
+	return decodeLimit(c, v, defaultJSONBodyLimit)
 }
 
 // decodeLimit binds the JSON request body with an explicit size limit.
@@ -89,7 +91,7 @@ func decodeLimit(c *gin.Context, v any, limit int64) bool {
 
 // decodeOptional behaves like decode but tolerates an empty body.
 func decodeOptional(c *gin.Context, v any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, defaultJSONBodyLimit)
 	err := json.NewDecoder(c.Request.Body).Decode(v)
 	if err == nil || err == io.EOF {
 		return true
