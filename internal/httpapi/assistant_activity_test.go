@@ -52,6 +52,52 @@ func TestAssistantActivityPreservesVisibleStreamWithoutModelPromptOrSecrets(t *t
 	}
 }
 
+func TestAssistantActivityKeepsSubagentOutcomesWhenTraceIsFull(t *testing.T) {
+	for _, limit := range []string{"event count", "text size"} {
+		t.Run(limit, func(t *testing.T) {
+			var log assistantActivityLog
+			outcomes := []assistantStreamEvent{
+				{Kind: "toolDone", ID: "one", AgentID: "agent-one", Outcome: "completed", Output: "subagent report"},
+				{Kind: "toolDone", ID: "two", AgentID: "agent-two", Outcome: "cancelled", Failed: true},
+				{Kind: "toolDone", ID: "three", AgentID: "agent-three", Outcome: "failed", Failed: true},
+			}
+			for _, outcome := range outcomes {
+				log.add(assistantStreamEvent{Kind: "tool", Tool: "Agent", ID: outcome.ID})
+			}
+			if limit == "event count" {
+				for i := range assistantActivityEventLimit {
+					log.add(assistantStreamEvent{Kind: "thinking", Text: "working", Parent: outcomes[i%len(outcomes)].ID})
+				}
+				log.add(assistantStreamEvent{Kind: "answer", Text: "Summarizing the subagents' reports."})
+			} else {
+				chunk := strings.Repeat("x", 16<<10)
+				for i := range assistantActivityByteLimit / len(chunk) {
+					log.add(assistantStreamEvent{Kind: "thinking", Text: chunk, Parent: outcomes[i%len(outcomes)].ID})
+				}
+			}
+			for _, outcome := range outcomes {
+				log.add(outcome)
+			}
+			all := log.snapshot()
+			if !log.truncated || len(all) <= len(outcomes) || len(all) > assistantActivityEventLimit+1 ||
+				all[len(all)-1].Kind != "status" || log.bytes > assistantActivityByteLimit {
+				t.Fatalf("expected bounded, truncated trace, got %d events and %d text bytes", len(all), log.bytes)
+			}
+			ended := all[len(all)-len(outcomes)-1 : len(all)-1]
+			for i, event := range ended {
+				want := outcomes[i]
+				if limit == "text size" {
+					want.Output = ""
+				}
+				if event != want {
+					t.Fatalf("subagent result %d = %s %q (%q, failed=%t), want %s %q (%q, failed=%t)", i,
+						event.Kind, event.ID, event.Outcome, event.Failed, want.Kind, want.ID, want.Outcome, want.Failed)
+				}
+			}
+		})
+	}
+}
+
 func TestAssistantClaudeCodeReplyKeepsIndentationAcrossDeltas(t *testing.T) {
 	const code = "    first()\n    second()"
 	const complete = `{"type":"assistant","message":{"id":"msg_code","content":[{"type":"text","text":"    first()\n    second()"}]}}`

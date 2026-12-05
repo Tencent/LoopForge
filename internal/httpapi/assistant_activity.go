@@ -9,14 +9,20 @@ import (
 	"unicode"
 )
 
+const (
+	assistantActivityEventLimit = 512
+	assistantActivityByteLimit  = 512 << 10
+)
+
 // Coalesce token deltas while retaining the order of thinking, tools and status.
 // Bound transcript metadata independently of the live generation event window.
 type assistantActivityLog struct {
-	mu           sync.Mutex
-	events       []domain.AssistantActivityEvent
-	leadingSpace string
-	bytes        int
-	truncated    bool
+	mu                sync.Mutex
+	events            []domain.AssistantActivityEvent
+	pendingDispatches map[string]struct{}
+	leadingSpace      string
+	bytes             int
+	truncated         bool
 }
 
 func (l *assistantActivityLog) add(event assistantStreamEvent) {
@@ -50,7 +56,7 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 		if event.Full && strings.Contains(last.Text, strings.TrimSpace(event.Text)) {
 			return
 		}
-		if len(last.Text)+len(event.Text) > 32000 || l.bytes+len(event.Text) > 512<<10 {
+		if len(last.Text)+len(event.Text) > 32000 || l.bytes+len(event.Text) > assistantActivityByteLimit {
 			l.truncated = true
 			return
 		}
@@ -73,7 +79,7 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 			if step.Kind == "tool" && step.Tool == event.Tool && step.ID == event.ID {
 				detail := truncateRunes(event.Detail, 4000)
 				bytes := l.bytes - len(step.Detail) + len(detail)
-				if bytes > 512<<10 {
+				if bytes > assistantActivityByteLimit {
 					l.truncated = true
 					return
 				}
@@ -83,16 +89,48 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 			}
 		}
 	}
-	size := len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
-	if len(l.events) >= 512 || l.bytes+size > 512<<10 {
+	// A saved dispatch needs a slot for its eventual outcome, even after the
+	// detailed trace fills up while the subagent is running.
+	_, pending := l.pendingDispatches[event.ID]
+	startsDispatch := !pending && event.Kind == "tool" && event.ID != "" && assistantDispatchTool(event.Tool)
+	finishesDispatch := pending && event.Kind == "toolDone"
+	reserved := len(l.pendingDispatches)
+	switch {
+	case startsDispatch:
+		reserved++
+	case finishesDispatch:
+		reserved--
+	}
+	if len(l.events)+reserved >= assistantActivityEventLimit {
 		l.truncated = true
 		return
+	}
+	if l.bytes+assistantActivityTextBytes(event) > assistantActivityByteLimit {
+		l.truncated = true
+		if !finishesDispatch {
+			return
+		}
+		// Keep the outcome metadata when the report no longer fits.
+		event.Text, event.Detail, event.Input, event.Output = "", "", "", ""
+	}
+	switch {
+	case startsDispatch:
+		if l.pendingDispatches == nil {
+			l.pendingDispatches = make(map[string]struct{})
+		}
+		l.pendingDispatches[event.ID] = struct{}{}
+	case finishesDispatch:
+		delete(l.pendingDispatches, event.ID)
 	}
 	event.Text = truncateRunes(event.Text, 32000)
 	event.Detail = truncateRunes(event.Detail, 4000)
 	event.Full = false
 	l.events = append(l.events, event)
-	l.bytes += len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
+	l.bytes += assistantActivityTextBytes(event)
+}
+
+func assistantActivityTextBytes(event domain.AssistantActivityEvent) int {
+	return len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
 }
 
 // Text written between tool calls stays in the transcript, in order. A later
@@ -129,7 +167,7 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 			last := &l.events[len(l.events)-1]
 			previous := strings.TrimSpace(last.Text)
 			if previous != "" && (strings.HasPrefix(trimmed, previous) || strings.HasPrefix(replyCompact(trimmed), replyCompact(previous))) {
-				if len(text) > 32000 || l.bytes-len(last.Text)+len(text) > 512<<10 {
+				if len(text) > 32000 || l.bytes-len(last.Text)+len(text) > assistantActivityByteLimit {
 					l.truncated = true
 					return
 				}
@@ -141,7 +179,7 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 	}
 	if continues {
 		last := &l.events[len(l.events)-1]
-		if len(last.Text)+len(text) > 32000 || l.bytes+len(text) > 512<<10 {
+		if len(last.Text)+len(text) > 32000 || l.bytes+len(text) > assistantActivityByteLimit {
 			l.truncated = true
 			return
 		}
@@ -149,7 +187,7 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 		l.bytes += len(text)
 		return
 	}
-	if len(l.events) >= 512 || l.bytes+len(text) > 512<<10 {
+	if len(l.events)+len(l.pendingDispatches) >= assistantActivityEventLimit || l.bytes+len(text) > assistantActivityByteLimit {
 		l.truncated = true
 		return
 	}
@@ -173,7 +211,7 @@ func (l *assistantActivityLog) dropTextLocked() {
 			continue
 		}
 		kept = append(kept, event)
-		used += len(event.Text) + len(event.Detail)
+		used += assistantActivityTextBytes(event)
 	}
 	l.events = kept
 	l.bytes = used
