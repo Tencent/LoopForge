@@ -2432,7 +2432,7 @@ func TestRepositoryPatchIsFrozenAndAppliedToDownstreamSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, s, r.ID, "succeeded")
+	acceptUndeliveredWork(t, e, s, r.ID, "verify")
 	current, _ := s.Run(r.ID)
 	if current.Nodes["verify"].Status != "succeeded" {
 		t.Fatalf("downstream did not receive repository patch: %+v", current.Nodes["verify"])
@@ -2477,7 +2477,7 @@ func TestSingleRepositoryKeepsDeliverablesAtRunRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, s, r.ID, "succeeded")
+	acceptUndeliveredWork(t, e, s, r.ID, "analyze")
 	current, _ := s.Run(r.ID)
 	if current.Repository.WorkspaceDir != "repo" {
 		t.Fatalf("WorkspaceDir = %q, want repo", current.Repository.WorkspaceDir)

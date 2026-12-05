@@ -145,6 +145,13 @@ func TestNestedSOPWorkspaceReviewAndRestore(t *testing.T) {
 	if err := f.e.Approve(parentRun.ID, "gate", ""); err != nil {
 		t.Fatal(err)
 	}
+	// The edits were never pushed, so finishing first asks to accept that.
+	waitRun(parentRun.ID, func(run domain.Run) bool {
+		return run.Status == "waiting" && run.Nodes["review"].Status == "waiting_approval"
+	})
+	if err := f.e.Approve(parentRun.ID, "review", ""); err != nil {
+		t.Fatal(err)
+	}
 	waitRun(parentRun.ID, func(run domain.Run) bool { return run.Status == "succeeded" && !run.WorkspaceCleanedAt.IsZero() })
 	for _, id := range []string{parentRun.ID, childID} {
 		raw := workspace(http.MethodGet, id, "", http.StatusOK)

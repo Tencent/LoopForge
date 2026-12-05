@@ -235,7 +235,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					e.finishAt(runID, generation, "failed", lang.Text("合入 integration 失败：", "Could not merge into the integration branch: ")+err.Error())
 					return
 				}
-				if rework {
+				if rework || e.guardUndeliveredWork(runID, generation) {
 					continue
 				}
 				e.finishAt(runID, generation, "succeeded", lang.Text("流水线执行完成", "LOOP completed."))

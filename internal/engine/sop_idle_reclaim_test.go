@@ -678,6 +678,11 @@ func TestSOPIdleReclaimRestoresOnAReplacementCloudWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeSOPIdleFile(t, root)
+	// The marker is not work to deliver; left untracked it would park the run.
+	checkout := repositoryWorkspacePath(root, run.RepositoryContexts()[0])
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("kept.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	workerA.cleanupWorkspace(run, run.UpdatedAt.Add(ConversationWorkspaceIdleTTL))
 	reclaimed := assertSOPReclaimed(t, s, run.ID)
 	if err := s.DeleteEngineInstance("worker-a"); err != nil {
