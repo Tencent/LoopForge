@@ -33,7 +33,9 @@ func TestSharedSchedulePinsOnlyDirectReferences(t *testing.T) {
 	beforeRole, _ := st.Agent(role.ID)
 	job := domain.ScheduleJob{ID: "source-job", Name: "Job", ProjectID: "source", SkipDispatch: true, AssistantPrompt: "inspect", References: []domain.AssistantReference{{Type: "agent", ID: role.ID}, {Type: "skill", ID: external.ID}}}
 	check(st.PutScheduleJob(job))
-	v, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Published", Prompt: "inspect", References: []domain.AssistantReference{{Type: "skill", ID: "forged"}}}, 0)
+	preview, err := st.PreviewSharedSchedulePublish(job.ID, job.ProjectID)
+	check(err)
+	v, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Published", Prompt: "inspect", References: []domain.AssistantReference{{Type: "skill", ID: "forged"}}, Assets: preview.PinnedAssets}, 0)
 	check(err)
 	if len(v.References) != 2 || v.References[0].ID != role.ID || !v.HasAsset("agent", role.ID) || !v.HasAsset("skill", external.ID) || v.HasAsset("rule", "source-rule") || v.HasAsset("skill", skill.ID) {
 		t.Fatalf("incomplete version: %+v", v)

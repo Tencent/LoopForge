@@ -249,6 +249,10 @@ func (e *Engine) submitAutoAssignRun(run domain.Run, candidates []autoAssignCand
 			return err
 		}
 	}
+	// Queue the run unbound: EnqueueProjectAutoRun rejects a bound context,
+	// and promotion re-plans the binding from the queued run anyway
+	// (autoAssignPlan ranks fresh candidates and recomputes the executor
+	// defaults when a slot frees).
 	run.Events = slices.DeleteFunc(run.Events, func(event domain.RunEvent) bool { return event.Type == "run.started" })
 	return e.repo.EnqueueProjectAutoRun(run)
 }

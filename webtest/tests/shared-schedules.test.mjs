@@ -67,15 +67,52 @@ test('publishes only task definitions with version concurrency and editable para
  form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(5);
  const call=app.router.calls.find(c=>c.path.endsWith('/publish')&&c.method==='POST');
  assert.equal(call.body.baseVersion,0);assert.equal(call.body.parameters[0].name,'days');assert.equal(call.body.parameters[0].required,true);
- assert.deepEqual(Object.keys(call.body).sort(),['baseVersion','changeNote','description','name','parameters','prompt']);
+ assert.deepEqual(Object.keys(call.body).sort(),['assets','baseVersion','changeNote','description','name','parameters','prompt']);
+ assert.deepEqual(call.body.assets,[]);
  assert.doesNotMatch(JSON.stringify(call.body),/private|ownerUserId/);
  app.router.get('/api/shared-schedule-tasks',[{...definition(),sourceProjectId:'project-1',sourceJobId:'source-job'}]);
  await app.evaluate("openSharedSchedulePublish('source-job')");assert.equal(form.elements.baseVersion.value,'1');
  assert.match(form.querySelector('[type=submit]').textContent,/v2/);
  app.router.post('/api/schedule-jobs/source-job/publish',{status:409,body:{error:'已有新版本，请刷新'}});
- form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(4);
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(6);
  assert.match(app.document.querySelector('#sharedSchedulePublishError').textContent,/已有新版本/);
  assert.equal(form.querySelector('[type=submit]').disabled,false);
+});
+
+test('a publish 409 refreshes the preflight and the retry echoes the pinned manifest',async t=>{
+ const app=await loadApp();t.after(app.close);
+ const source={id:'source-job',projectId:'project-1',name:'巡检',skipDispatch:true,assistantPrompt:'检查需求'};
+ app.evaluate(`state.data.scheduleJobs=${JSON.stringify([source])};renderScheduleJobs()`);
+ app.router.get('/api/shared-schedule-tasks',[]);
+ const manifest=[{type:'agent',id:'role-1',projectId:'project-1'},{type:'rule',id:'rule-1',projectId:'project-1'}];
+ let latest=0;
+ app.router.get('/api/schedule-jobs/source-job/publish-preview',()=>({canPublish:true,baseVersion:latest,autoShared:[],alreadyShared:[],blockers:[],pinnedAssets:manifest}));
+ app.router.post('/api/schedule-jobs/source-job/publish',call=>{
+  if(call.body.baseVersion!==latest)return{status:409,body:{error:'已有新版本，请刷新'}};
+  latest+=1;
+  return{...definition(),sourceProjectId:'project-1',sourceJobId:'source-job',...call.body,version:call.body.baseVersion+1};
+ });
+ app.document.querySelector('[data-publish-schedule]').click();await settle(4);
+ const form=app.document.querySelector('#sharedSchedulePublishForm');
+ assert.equal(form.elements.baseVersion.value,'0');
+ assert.equal(form.querySelector('[type=submit]').disabled,false);
+ // Another project publishes v1 while this dialog is still on baseVersion 0.
+ latest=1;
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(8);
+ assert.match(app.document.querySelector('#sharedSchedulePublishError').textContent,/已有新版本/);
+ // The failed publish refreshed the preflight: the form now targets v2.
+ assert.equal(form.elements.baseVersion.value,'1');
+ assert.match(form.querySelector('[type=submit]').textContent,/v2/);
+ assert.equal(form.querySelector('[type=submit]').disabled,false);
+ const first=app.router.calls.filter(c=>c.path.endsWith('/publish')&&c.method==='POST')[0];
+ assert.deepEqual(first.body.assets,manifest);
+ // The retry publishes against the refreshed baseVersion and echoes the same manifest.
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(8);
+ const calls=app.router.calls.filter(c=>c.path.endsWith('/publish')&&c.method==='POST');
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].body.baseVersion,1);
+ assert.deepEqual(calls[1].body.assets,manifest);
+ assert.equal(app.document.querySelector('#sharedSchedulePublishModal').classList.contains('open'),false);
 });
 
 test('missing version prevents destructive saves and stale version dialogs cannot change another editor',async t=>{
@@ -217,4 +254,26 @@ test('publish modal surfaces unshareable blockers upfront and disables publishin
  assert.match(preflight.textContent,/私有沙箱/);
  assert.equal(form.querySelector('[type=submit]').disabled,true);
  assert.equal(app.document.querySelector('#sharedScheduleConfirmAutoShare'),null);
+});
+
+test('publish uses the version the preflight checked instead of a cached catalog copy',async t=>{
+ const app=await loadApp();t.after(app.close);
+ const source={id:'source-job',projectId:'project-1',name:'巡检',skipDispatch:true,assistantPrompt:'检查需求'};
+ app.evaluate(`state.data.scheduleJobs=${JSON.stringify([source])};renderScheduleJobs()`);
+ // The catalog still holds an older release, while the preflight saw v3.
+ app.router.get('/api/shared-schedule-tasks',[{...definition(1),sourceProjectId:'project-1',sourceJobId:'source-job'}]);
+ app.router.get('/api/schedule-jobs/source-job/publish-preview',{canPublish:true,baseVersion:3,autoShared:[{type:'rule',id:'private-rule',name:'私有规则'}],alreadyShared:[],blockers:[]});
+ app.router.post('/api/schedule-jobs/source-job/publish',call=>({...definition(),sourceProjectId:'project-1',sourceJobId:'source-job',...call.body}));
+ app.document.querySelector('[data-publish-schedule]').click();await settle(4);
+ const form=app.document.querySelector('#sharedSchedulePublishForm');
+ assert.equal(form.elements.baseVersion.value,'3');
+ assert.match(form.querySelector('[type=submit]').textContent,/v4/);
+ // A private dependency keeps publish disabled until it is acknowledged.
+ assert.equal(form.querySelector('[type=submit]').disabled,true);
+ form.querySelector('#sharedScheduleConfirmAutoShare').checked=true;
+ form.querySelector('#sharedScheduleConfirmAutoShare').dispatchEvent(new app.window.Event('change'));
+ assert.equal(form.querySelector('[type=submit]').disabled,false);
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(5);
+ const call=app.router.calls.find(c=>c.path.endsWith('/publish')&&c.method==='POST');
+ assert.equal(call.body.baseVersion,3);
 });

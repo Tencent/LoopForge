@@ -246,16 +246,40 @@ async function openSharedSchedulePublish(jobId){
     if(state.projectFilter!==projectId)throw new Error(lfT('项目已切换，请关闭后重新发布','The project changed. Close this and publish again'));
     const prior=sharedScheduleCatalog.find(v=>v.sourceJobId===job.id&&v.sourceProjectId===job.projectId);
     f.elements.sourceJobId.value=job.id;f.elements.sourceProjectId.value=job.projectId;
-    f.elements.baseVersion.value=prior?.version||0;
+    // Publish against the version the preflight was computed from, not a
+    // cached catalog copy that may predate the latest release.
+    const baseVersion=Number.isInteger(preview.baseVersion)?preview.baseVersion:(prior?.version||0);
+    f.elements.baseVersion.value=baseVersion;
     f.elements.name.value=prior?.name||job.name;f.elements.description.value=prior?.description||'';
     f.elements.prompt.value=prior?.prompt||job.assistantPrompt;f.elements.changeNote.value='';
     const references=$('#sharedSchedulePublishReferences');references.setAttribute('data-i18n-data','');references.textContent=sharedScheduleReferenceSummary(job);
     $('#sharedScheduleParameterRows').replaceChildren(...(prior?.parameters||[]).map(sharedScheduleParameterRow));
-    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${(prior?.version||0)+1}`,`Publish v${(prior?.version||0)+1}`);
+    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${baseVersion+1}`,`Publish v${baseVersion+1}`);
     $('#sharedSchedulePublishError').textContent='';f.inert=false;
     renderSharedSchedulePublishPreflight(preview);
     f.elements.name.focus();
   }catch(err){if(request===sharedSchedulePublishRequest){$('#sharedSchedulePublishError').textContent=err.message;f.querySelector('[type="submit"]').disabled=true}}
+}
+// Refresh the preflight in an open publish dialog after a failed publish (a
+// 409 baseVersion conflict, a dependency that changed since the preflight): the
+// next submit must use the fresh baseVersion and pinned manifest instead of
+// retrying the stale ones until the dialog is reopened.
+async function reloadSharedSchedulePublishPreview(jobId){
+  const f=$('#sharedSchedulePublishForm');
+  if(!f||!$('#sharedSchedulePublishModal').classList.contains('open'))return;
+  const request=sharedSchedulePublishRequest;
+  try{
+    const [,preview]=await Promise.all([
+      refreshSharedScheduleCatalog(),
+      api(`/api/schedule-jobs/${encodeURIComponent(jobId)}/publish-preview`,{silent:true}),
+    ]);
+    if(request!==sharedSchedulePublishRequest||!$('#sharedSchedulePublishModal').classList.contains('open'))return;
+    if(f.elements.sourceProjectId.value!==state.projectFilter)return;
+    const baseVersion=Number.isInteger(preview.baseVersion)?preview.baseVersion:Number(f.elements.baseVersion.value);
+    f.elements.baseVersion.value=baseVersion;
+    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${baseVersion+1}`,`Publish v${baseVersion+1}`);
+    renderSharedSchedulePublishPreflight(preview);
+  }catch(err){/* keep the dialog as is; the publish error is already shown */}
 }
 async function publishSharedSchedule(e){
   e.preventDefault();const f=e.currentTarget,projectId=state.projectFilter,request=sharedSchedulePublishRequest;
@@ -270,7 +294,7 @@ async function publishSharedSchedule(e){
     return;
   }
   const parameters=[...f.querySelectorAll('.shared-schedule-parameter-row')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-param-field]')].map(el=>[el.dataset.paramField,el.type==='checkbox'?el.checked:el.value.trim()])));
-  const payload={name:f.elements.name.value.trim(),description:f.elements.description.value.trim(),prompt:f.elements.prompt.value.trim(),parameters,changeNote:f.elements.changeNote.value.trim(),baseVersion:Number(f.elements.baseVersion.value)};
+  const payload={name:f.elements.name.value.trim(),description:f.elements.description.value.trim(),prompt:f.elements.prompt.value.trim(),parameters,changeNote:f.elements.changeNote.value.trim(),baseVersion:Number(f.elements.baseVersion.value),assets:Array.isArray(preview.pinnedAssets)?preview.pinnedAssets:[]};
   const button=f.querySelector('[type="submit"]');button.disabled=true;
   try{
     const v=await api(`/api/schedule-jobs/${encodeURIComponent(f.elements.sourceJobId.value)}/publish`,{method:'POST',body:JSON.stringify(payload)});
@@ -280,7 +304,7 @@ async function publishSharedSchedule(e){
     if(request===sharedSchedulePublishRequest){$('#sharedSchedulePublishModal').classList.remove('open');$('#newAISchedule').focus()}
     // The English toast leaves the task name out: toast text runs through i18n.js, which would rewrite parts of a Chinese name.
     toast(lfT(`已发布 ${v.name} v${v.version}，其他项目可从「共享任务市场」订阅`,`Published version ${v.version} to the Shared task market. Other projects can subscribe to it now`));
-  }catch(err){if(request===sharedSchedulePublishRequest)$('#sharedSchedulePublishError').textContent=err.message}
+  }catch(err){if(request===sharedSchedulePublishRequest)$('#sharedSchedulePublishError').textContent=err.message;await reloadSharedSchedulePublishPreview(f.elements.sourceJobId.value)}
   finally{if(request===sharedSchedulePublishRequest)syncSharedSchedulePublishSubmit()}
 }
 function resetSharedScheduleVersionEditor(job){
