@@ -481,6 +481,39 @@ test('English requirement actions and the fallback model use product copy', asyn
   assert.equal(modelLabel, 'Default');
 });
 
+test('English approval cards translate every action name, effect, and state', async (t) => {
+  // Chat drafts pre-build English copy through lfTranslate (displayCopy), so every
+  // action name, effect sentence, and card state must resolve without Chinese left.
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = app.window.lfTranslate;
+  const actions = [
+    ['启动 LOOP', 'Start LOOP'], ['批准节点', 'Approve step'], ['退回节点', 'Send back step'],
+    ['重试节点', 'Retry step'], ['取消运行', 'Cancel run'], ['暂停运行', 'Pause run'],
+    ['继续运行', 'Resume run'], ['派发 LOOP', 'Dispatch LOOP'], ['保存需求', 'Save requirement'],
+    ['导入 TAPD 需求', 'Import TAPD Requirements'], ['发起 AI 需求澄清', 'Start AI requirement clarification'],
+    ['保存并回写需求澄清', 'Save and write back the clarification'], ['删除需求', 'Delete requirement'],
+    ['添加需求评论', 'Add requirement comment'], ['重新打开需求', 'Reopen requirement'],
+    ['保存 LOOP', 'Save LOOP'], ['复制 LOOP', 'Copy LOOP'], ['发布 LOOP', 'Publish LOOP'],
+    ['保存角色', 'Save role'], ['保存定时任务', 'Save job'],
+  ];
+  for (const [zh, en] of actions) assert.equal(translate(zh), en, zh);
+  const effects = [
+    '从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。',
+    '为这条需求派发 LOOP，创建新的运行。',
+    '启动一次新的 LOOP 运行。',
+    '批准此节点，流程将继续执行后续节点。',
+    '退回此节点，流程将按 LOOP 的退回路径继续。',
+    '保存澄清结果，并回写需求的外部来源。',
+    '修改这个项目的设置。',
+    '新建一个独立项目，不归属当前对话所在的项目。',
+  ];
+  for (const zh of effects) assert.ok(!/[一-鿿]/.test(translate(zh)), `${zh} => ${translate(zh)}`);
+  const states = ['未采纳', '未采纳，本会话不再建议', '已超时', 'AI 已拒绝', '继承的历史记录', 'AI 助手的建议', '未指定操作', '建需求并走 LOOP', '走 LOOP', '澄清结论', '目标'];
+  for (const zh of states) assert.ok(!/[一-鿿]/.test(translate(zh)), `${zh} => ${translate(zh)}`);
+  assert.equal(translate('批准此节点，流程将继续执行后续节点。'), 'Approves this step; the flow continues with the following steps.');
+});
+
 test('the trial-send toast keeps the recipient name as saved', async (t) => {
   // The saved name reaches the toast through lfT, so the DOM pass must not translate it again.
   const app = await loadApp({ lang: 'en' });
