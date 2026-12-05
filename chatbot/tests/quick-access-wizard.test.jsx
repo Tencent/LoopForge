@@ -394,8 +394,8 @@ describe("QuickAccessWizard", () => {
       />,
     );
     await screen.findByRole("dialog");
-    expect(screen.getByText(/平台共享模型（m1）可用，可直接继续/)).toBeVisible();
-    expect(screen.getAllByText(/平台共享模型（m1）/).length).toBeGreaterThan(1);
+    expect(screen.getByText(/平台共享模型可用，可直接继续/)).toBeVisible();
+    expect(screen.getByText("可使用平台共享模型")).toBeVisible();
     await userAction.click(screen.getByRole("button", { name: "下一步" }));
     expect(await screen.findByText("项目与仓库", { selector: "h3" })).toBeInTheDocument();
     mockState.unconfigured = false;
