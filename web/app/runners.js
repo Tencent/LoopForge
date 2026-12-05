@@ -1060,7 +1060,7 @@ async function followRunnerUpdate(id,provider){
   toast(lfT(`等待 ${label} 更新超时，请稍后检查版本`,`Timed out waiting for the ${label} update; check the version later`, `Hết thời gian chờ cập nhật ${label}; hãy kiểm tra phiên bản sau`),'err',5000);
 }
 function runnerProviderSupportsWebLogin(provider){
-  return ['agy','claude-code','codex','codebuddy','grok','opencode'].includes(provider);
+  return ['agy','claude-code','codex','codebuddy','cursor','grok','opencode'].includes(provider);
 }
 function decodeRunnerTerminalBytes(b64,decoder){
   if(!b64)return '';
@@ -1106,6 +1106,10 @@ function closeRunnerCLILogin(){
   if(session){
     session.closed=true;
     clearTimeout(session.timer);
+    if(session.onKeyDown){
+      document.removeEventListener('keydown',session.onKeyDown);
+      session.onKeyDown=null;
+    }
     if(session.id&&!session.exited){
       api(`/api/runners/${encodeURIComponent(session.runnerId)}/cli-login`,{
         method:'POST',silent:true,
@@ -1153,7 +1157,7 @@ async function openRunnerCLILogin(runner,runtime){
   const renderUrls=()=>{
     if(!session.urls.length){urlsHost.hidden=true;urlsHost.innerHTML='';return}
     urlsHost.hidden=false;
-    urlsHost.innerHTML=session.urls.map((url,idx)=>`<div class="runner-cli-login-url-row"><a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(url)}</a><button type="button" class="button ghost small" data-cli-login-copy="${idx}">${escapeHTML(lfT('复制链接','Copy','Sao chép'))}</button></div>`).join('');
+    urlsHost.innerHTML=session.urls.map((url,idx)=>`<div class="runner-cli-login-url-row"><a class="runner-cli-login-url-text" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(url)}">${escapeHTML(url)}</a><span class="runner-cli-login-url-actions"><a class="button primary small" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(lfT('打开链接','Open link','Mở liên kết'))}</a><button type="button" class="button ghost small" data-cli-login-copy="${idx}">${escapeHTML(lfT('复制','Copy','Sao chép'))}</button></span></div>`).join('');
   };
   const appendOutput=(rawChunk,cleanText)=>{
     if(!rawChunk&&!cleanText)return;
@@ -1230,6 +1234,20 @@ async function openRunnerCLILogin(runner,runtime){
   keysEl.innerHTML=keyDefs.map(k=>`<button type="button" class="button ghost small" data-cli-key="${k.id}">${escapeHTML(k.label)}</button>`).join('');
 
   closeBtn.onclick=doneBtn.onclick=()=>closeRunnerCLILogin();
+  modal.onclick=e=>{if(e.target===modal)closeRunnerCLILogin()};
+  session.onKeyDown=e=>{
+    if(e.key==='Escape'&&activeRunnerCliLogin===session){
+      e.preventDefault();
+      closeRunnerCLILogin();
+    }
+  };
+  document.addEventListener('keydown',session.onKeyDown);
+  inputEl.onkeydown=e=>{
+    if((e.key==='ArrowUp'||e.key==='ArrowDown')&&!inputEl.value){
+      e.preventDefault();
+      sendInput(e.key==='ArrowUp'?'\x1b[A':'\x1b[B');
+    }
+  };
   urlsHost.onclick=e=>{
     const copyBtn=e.target.closest('[data-cli-login-copy]');
     if(!copyBtn)return;

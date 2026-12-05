@@ -2365,7 +2365,7 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:16px}
 #runnersView .runner-empty{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:96px;border:1px dashed var(--hui-border-strong);border-radius:14px;color:var(--rv-muted);font-size:12.5px;text-align:center}
 #runnersView .runner-empty b{color:var(--rv-text);font-size:13px;font-weight:500}
-#runnersView .runner-card{--runner-auth-width:120px;min-width:0;padding:16px;overflow:visible;border:1px solid var(--rv-line);border-radius:14px;background:var(--rv-surface);box-shadow:var(--hui-panel-shadow);transition:border-color .16s}
+#runnersView .runner-card{--runner-auth-width:156px;min-width:0;padding:16px;overflow:visible;border:1px solid var(--rv-line);border-radius:14px;background:var(--rv-surface);box-shadow:var(--hui-panel-shadow);transition:border-color .16s}
 #runnersView .runner-card:has(.runner-tip:hover,.runner-tip:focus-visible){position:relative;z-index:6}
 #runnersView .runner-grid .runner-card{display:flex;flex-direction:column}
 #runnersView .runner-card.is-default{border-color:color-mix(in srgb,var(--hui-accent) 42%,var(--rv-line))}
@@ -2419,7 +2419,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runnersView .runner-grok-auth{display:grid;gap:3px;min-width:0}
 #runnersView .runner-grok-auth small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rv-muted-2);font-size:10px;font-weight:400}
 #runnersView :is(.runner-auth-select,.runner-auth-fixed){box-sizing:border-box;min-width:0;width:100%;height:32px;padding:0 8px;color:var(--rv-text);font:500 11.5px/1.2 var(--hui-sans)}
-#runnersView .runner-auth-select{padding-right:23px;border:1px solid var(--hui-border-strong);border-radius:7px;background-color:var(--rv-surface);text-overflow:ellipsis;transition:border-color .16s,background-color .16s}
+#runnersView .runner-auth-select{padding-right:23px;border:1px solid var(--hui-border-strong);border-radius:7px;background-color:var(--rv-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color .16s,background-color .16s}
 #runnersView .runner-auth-select:hover:not(:disabled){border-color:color-mix(in srgb,var(--hui-accent) 35%,var(--hui-border-strong))}
 #runnersView .runner-auth-select.is-personal{border-color:var(--rv-line);background-color:var(--rv-fill)}
 #runnersView .runner-auth-fixed{display:flex;align-items:center;justify-content:space-between;gap:4px;white-space:nowrap}
@@ -2433,21 +2433,27 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runnersView .runner-runtime-empty{padding:12px 0;color:var(--rv-muted-2);font-size:12px}
 #confirmModal .runner-model-card{box-sizing:border-box;width:min(660px,94vw)}
 #confirmModal .runner-model-editor{max-height:min(55dvh,540px);overflow:auto;margin-top:14px}
-#runnerCliLoginModal .modal-card.runner-cli-login-card{box-sizing:border-box;width:min(780px,94vw);display:grid;gap:10px}
-.runner-cli-login-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-right:28px}
+#runnerCliLoginModal{padding:16px;box-sizing:border-box}
+#runnerCliLoginModal .modal-card.runner-cli-login-card{box-sizing:border-box;width:min(760px,calc(100vw - 32px));max-width:100%;max-height:min(90dvh,740px);overflow-x:hidden;overflow-y:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:20px 22px}
+#runnerCliLoginModal .modal-card.runner-cli-login-card>*{min-width:0;max-width:100%}
+.runner-cli-login-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 12px;padding-right:36px}
+.runner-cli-login-head>div{min-width:0;flex:1 1 240px}
 .runner-cli-login-head h2{margin:0 0 4px}
-.runner-cli-login-status{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;border:1px solid var(--hui-border);background:var(--hui-soft);color:var(--hui-muted);font-size:11.5px;font-weight:600;white-space:nowrap}
+#runnerCliLoginSubtitle{margin:0;overflow-wrap:anywhere;word-break:break-word}
+.runner-cli-login-status{display:inline-flex;align-items:center;flex:none;max-width:100%;height:24px;padding:0 10px;border-radius:999px;border:1px solid var(--hui-border);background:var(--hui-soft);color:var(--hui-muted);font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .runner-cli-login-status.is-running{border-color:color-mix(in srgb,var(--hui-accent) 45%,transparent);background:color-mix(in srgb,var(--hui-accent) 12%,transparent);color:var(--hui-accent)}
 .runner-cli-login-status.is-exited{border-color:color-mix(in srgb,#16a34a 45%,transparent);color:#15803d}
 .runner-cli-login-status.is-error{border-color:color-mix(in srgb,#dc2626 45%,transparent);color:#dc2626}
-.runner-cli-login-notice{margin:0;padding:8px 10px;border-radius:8px;background:var(--hui-soft);font-size:12px}
-.runner-cli-login-urls{display:grid;gap:6px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--hui-accent) 35%,transparent);border-radius:8px;background:color-mix(in srgb,var(--hui-accent) 7%,transparent)}
-.runner-cli-login-url-row{display:flex;align-items:center;gap:8px;min-width:0}
-.runner-cli-login-url-row a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--hui-accent);font:500 12px/1.3 var(--hui-mono,monospace);text-decoration:underline}
-.runner-cli-login-output{margin:0;padding:12px;height:320px;max-height:46vh;overflow:auto;border:1px solid #1e293b;border-radius:10px;background:#0d1117;color:#e6edf3;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
-.runner-cli-login-keys{display:flex;flex-wrap:wrap;gap:6px}
-.runner-cli-login-form{display:flex;gap:8px;align-items:center}
-.runner-cli-login-form input{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid var(--hui-border-strong);border-radius:8px;background:var(--hui-surface);color:var(--hui-text);font:12.5px/1.3 var(--hui-mono,monospace)}
+.runner-cli-login-notice{margin:0;padding:8px 10px;border-radius:8px;background:var(--hui-soft);font-size:12px;line-height:1.45}
+.runner-cli-login-urls{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--hui-accent) 35%,transparent);border-radius:10px;background:color-mix(in srgb,var(--hui-accent) 7%,transparent)}
+.runner-cli-login-url-row{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%}
+.runner-cli-login-url-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--hui-accent);font:500 12px/1.3 var(--hui-mono,monospace);text-decoration:underline}
+.runner-cli-login-url-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
+.runner-cli-login-output{box-sizing:border-box;width:100%;max-width:100%;margin:0;padding:12px;height:clamp(200px,36vh,300px);overflow-x:hidden;overflow-y:auto;border:1px solid #1e293b;border-radius:10px;background:#0d1117;color:#e6edf3;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.runner-cli-login-keys{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.runner-cli-login-form{display:flex;gap:8px;align-items:center;min-width:0}
+.runner-cli-login-form input{flex:1 1 auto;min-width:0;width:0;height:34px;padding:0 10px;border:1px solid var(--hui-border-strong);border-radius:8px;background:var(--hui-surface);color:var(--hui-text);font:12.5px/1.3 var(--hui-mono,monospace)}
+#runnerCliLoginModal .modal-actions{margin-top:2px}
 #runnersView .runner-card-foot{margin-top:auto;padding-top:10px;display:grid;gap:10px}
 #runnersView .runner-card-settings{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;padding:10px 12px;border:1px solid var(--rv-line-soft);border-radius:10px;background:var(--rv-fill)}
 #runnersView .runner-card-action{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:0;padding:0;border:0}
@@ -2496,7 +2502,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
   #runnersView .runner-workspace-control{flex:1 1 100%;min-width:0}
 }
 @media(max-width:470px){
-  #runnersView .runner-card{--runner-auth-width:106px;padding:13px}
+  #runnersView .runner-card{--runner-auth-width:138px;padding:13px}
   #runnersView .runner-machine-icon{width:28px;height:28px}
   #runnersView :is(.runner-runtime-heading,.runner-runtime-row){gap:5px}
   #runnersView .runner-runtime-label{gap:6px}

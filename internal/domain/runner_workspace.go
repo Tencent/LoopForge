@@ -259,7 +259,7 @@ type RunnerCLILoginRequest struct {
 // CLI authentication for provider on an owner-bound Runner.
 func SupportsRunnerWebCLILogin(provider string) bool {
 	switch provider {
-	case "agy", "claude-code", "codex", "codebuddy", "grok", "opencode":
+	case "agy", "claude-code", "codex", "codebuddy", "cursor", "grok", "opencode":
 		return true
 	default:
 		return false

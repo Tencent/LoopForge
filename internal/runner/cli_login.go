@@ -18,6 +18,7 @@ var cliLoginDefaultBinaries = map[string]string{
 	"claude-code": "claude",
 	"codex":       "codex",
 	"codebuddy":   "codebuddy",
+	"cursor":      "cursor-agent",
 	"grok":        "grok",
 	"opencode":    "opencode",
 }
@@ -129,6 +130,16 @@ func buildCLILoginCommand(provider, binary, home string) (*exec.Cmd, error) {
 		})
 		return cmd, nil
 	case "codebuddy":
+		cmd := exec.Command(binary, "login")
+		cmd.Dir = home
+		cmd.Env = buildCLILoginEnv(map[string]string{
+			"HOME":    home,
+			"TERM":    "xterm-256color",
+			"LANG":    "C.UTF-8",
+			"BROWSER": "true",
+		})
+		return cmd, nil
+	case "cursor":
 		cmd := exec.Command(binary, "login")
 		cmd.Dir = home
 		cmd.Env = buildCLILoginEnv(map[string]string{
