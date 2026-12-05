@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 type codexTestRPC struct {
@@ -234,15 +239,19 @@ func TestCodexAppServerResume(t *testing.T) {
 	readCodexTestRPC(t, stdin)
 	inv.translate(`{"id":1,"result":{}}`)
 	readCodexTestRPC(t, stdin)
+	if m := readCodexTestRPC(t, stdin); m.Method != "config/read" || m.Params["includeLayers"] != false {
+		t.Fatalf("config/read: %+v", m)
+	}
+	inv.translate(`{"id":2,"result":{"config":{"model_provider":"runner-provider"}}}`)
 	m := readCodexTestRPC(t, stdin)
-	if m.Method != "thread/resume" || m.Params["threadId"] != "019a-old" || m.Params["model"] != "gpt-5.5" {
+	if m.Method != "thread/resume" || m.Params["threadId"] != "019a-old" || m.Params["model"] != "gpt-5.5" || m.Params["modelProvider"] != "runner-provider" {
 		t.Fatalf("thread/resume: %+v", m)
 	}
 	if config, _ := m.Params["config"].(map[string]any); config["bypass_hook_trust"] != true {
 		t.Fatalf("resumed thread lost denial hook trust: %+v", m)
 	}
 	// A thread the server cannot load reads as a missing session.
-	out := inv.translate(`{"id":2,"error":{"code":-32600,"message":"no rollout found for thread id 019a-old"}}`)
+	out := inv.translate(`{"id":3,"error":{"code":-32600,"message":"no rollout found for thread id 019a-old"}}`)
 	if len(out) != 1 || !strings.Contains(out[0], "No conversation found with session ID: 019a-old") {
 		t.Fatalf("missing thread: %v", out)
 	}
@@ -279,5 +288,47 @@ func TestCodexAppServerTurnFailure(t *testing.T) {
 	}
 	if err := assistantCLIStreamFailure(out[1]); err == nil || !strings.Contains(err.Error(), "quota exceeded") {
 		t.Fatalf("stream failure: %v", err)
+	}
+}
+
+func TestCodexResumeProviderMismatchCanRebuild(t *testing.T) {
+	for name, response := range map[string]string{
+		"rejected":          `{"id":2,"error":{"code":-32600,"message":"Cannot change this thread's model provider on resume."}}`,
+		"unexpected route":  `{"id":2,"result":{"modelProvider":"openai","thread":{"id":"unexpected"}}}`,
+		"unconfirmed route": `{"id":2,"result":{"thread":{"id":"unexpected"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			const session, thread = "shared-session", "019a-old"
+			if err := writeCodexThread(root, session, thread); err != nil {
+				t.Fatal(err)
+			}
+			user := domain.User{CodexAPIKey: "test-only", CodexBaseURL: "https://models.example.test/v1"}
+			_, _, err := runAssistantCLI(t.Context(), assistantCLIRequest{
+				Executor: "codex", Model: "codex:gpt-5.5", SessionID: session, SessionRoot: root,
+				Prompt: "Continue", Native: true, RemoteBinary: true, Resume: true,
+				Execute: func(_ context.Context, _ string, command runtime.CommandSpec, _ runtime.RunCredentials, sink runtime.EventSink) (string, error) {
+					stdin := bufio.NewReader(command.Stdin)
+					readCodexTestRPC(t, stdin)
+					sink(domain.TelemetryEvent{Name: "process.stdout", Message: `{"id":1,"result":{}}`})
+					readCodexTestRPC(t, stdin) // initialized notification
+					request := readCodexTestRPC(t, stdin)
+					if request.Method != "thread/resume" || request.Params["modelProvider"] != runtime.CodexUserProviderID {
+						t.Fatalf("resume did not request the personal provider: %+v", request)
+					}
+					sink(domain.TelemetryEvent{Name: "process.stdout", Message: response})
+					if _, err := stdin.ReadByte(); err != io.EOF {
+						t.Fatalf("unexpected input after rejected resume: %v", err)
+					}
+					return "", nil
+				},
+			}, user, nil)
+			if !errors.Is(err, errAssistantSessionMissing) || !assistantResumeRecoverable(t.Context(), err) {
+				t.Fatalf("resume did not reach existing transcript recovery: %v", err)
+			}
+			if got := readCodexThread(root, session); got != thread {
+				t.Fatalf("failed resume changed the saved thread to %q", got)
+			}
+		})
 	}
 }

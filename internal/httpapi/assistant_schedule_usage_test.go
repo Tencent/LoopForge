@@ -47,7 +47,7 @@ func TestScheduledNativeUsageReproduction(t *testing.T) {
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
-    *'"method":"thread/start"'*|*'"method":"thread/resume"'*) echo '{"id":2,"result":{"thread":{"id":"native-thread"}}}' ;;
+    *'"method":"thread/start"'*|*'"method":"thread/resume"'*) echo '{"id":2,"result":{"modelProvider":"agentflow_user","thread":{"id":"native-thread"}}}' ;;
     *'"method":"turn/start"'*)
       cat <<'JSON'
 {"method":"turn/started","params":{"threadId":"native-thread","turn":{"id":"native-turn"}}}

@@ -35,7 +35,7 @@ func TestCodexCLIUsageAccumulatesAndSurvivesFailure(t *testing.T) {
 						send(`{"id":1,"result":{}}`)
 						readCodexTestRPC(t, stdin)
 						readCodexTestRPC(t, stdin)
-						send(`{"id":2,"result":{"thread":{"id":"usage-thread"}}}`)
+						send(`{"id":2,"result":{"modelProvider":"agentflow_user","thread":{"id":"usage-thread"}}}`)
 						readCodexTestRPC(t, stdin)
 						send(`{"method":"turn/completed","params":{"threadId":"usage-thread","turn":{"id":"old-turn","status":"failed","error":{"message":"old failure"}}}}`)
 						send(`{"method":"turn/started","params":{"threadId":"usage-thread","turn":{"id":"current-turn"}}}`)
