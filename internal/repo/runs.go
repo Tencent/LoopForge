@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -446,13 +447,29 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
-			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
+		if notice := run.AdmissionNoticeEventType(); notice != "" {
+			if err := r.loadRunViewEvent(&run, notice, "seq DESC"); err != nil {
 				return domain.Run{}, false
 			}
 		}
 	}
+	run.Events = r.VisibleAdmissionEvents(run)
 	return run, true
+}
+
+// VisibleAdmissionEvents hides a settled archive warning in detail and live
+// views while preserving the release decision in the event history.
+func (r *RunsRepo) VisibleAdmissionEvents(run domain.Run) []domain.RunEvent {
+	isRelease := func(event domain.RunEvent) bool { return event.Type == domain.RunEventAdmissionReleased }
+	if !slices.ContainsFunc(run.Events, isRelease) {
+		return run.Events
+	}
+	if run.AdmissionNoticeEventType() == domain.RunEventAdmissionReleased {
+		if checkpoint, ok := r.WorkspaceCheckpoint(run.ID); ok && checkpoint.Error != "" {
+			return run.Events
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(run.Events), isRelease)
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {

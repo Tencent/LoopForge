@@ -67,6 +67,18 @@ func (r Run) FailedBeforeAutoAssignment() bool {
 		r.ExecutionContext.ExecutionMode == ""
 }
 
+// AdmissionNoticeEventType selects the scheduling decision to show for the
+// current state. A successful archive or a new attempt clears the warning.
+func (r Run) AdmissionNoticeEventType() string {
+	if r.FailedBeforeAutoAssignment() {
+		return RunEventFailed
+	}
+	if r.AdmissionState == "released" && r.WorkspaceCleanedAt.IsZero() && (r.Status == "failed" || r.Status == "cancelled") {
+		return RunEventAdmissionReleased
+	}
+	return ""
+}
+
 // IsPersonalWorkspace identifies a workspace whose access is scoped to its owner.
 func (r Run) IsPersonalWorkspace() bool {
 	return r.IsWorkspace() && r.ExecutionContext.ProjectID == ""
@@ -296,8 +308,9 @@ type TelemetryEvent struct {
 }
 
 const (
-	RunEventSandboxSelected = "sandbox.selected"
-	RunEventFailed          = "run.failed"
+	RunEventSandboxSelected   = "sandbox.selected"
+	RunEventFailed            = "run.failed"
+	RunEventAdmissionReleased = "run.admission_released"
 )
 
 type RunEvent struct {

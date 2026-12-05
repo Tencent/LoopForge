@@ -213,16 +213,8 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		return
 	}
 	if borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
-		if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
-			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
-			return
-		}
-		released, err := e.repo.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now)
-		if err != nil {
-			log.Printf("release borrowed LOOP admission %s: %v", run.ID, err)
-		} else if released {
-			e.publish(run.ID)
-			e.wakeRunClaimLoop()
+		if !now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) {
+			e.releaseStoppedSOPAdmission(run, now)
 		}
 		return
 	}
@@ -384,6 +376,26 @@ func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error 
 		return repo.ErrWorkspaceInUse
 	}
 	return nil
+}
+
+func (e *Engine) releaseStoppedSOPAdmission(run domain.Run, now time.Time) {
+	if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
+		now.Before(run.WorkspaceCleanupNotBefore) {
+		return
+	}
+	if !sharesWorkspace(run) && (e.defaultExecutionRunner(run) != "" || e.foreignWorkspaceBind(run) || e.conversationGenerationRunning(run)) {
+		return
+	}
+	if !e.sopWorkspaceTreeIdle(run) {
+		return
+	}
+	released, err := e.repo.ReleaseStoppedSOPAdmission(run.ID, run.Revision, now)
+	if err != nil {
+		log.Printf("release stopped LOOP admission %s: %v", run.ID, err)
+	} else if released {
+		e.publish(run.ID)
+		e.wakeRunClaimLoop()
+	}
 }
 
 func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
