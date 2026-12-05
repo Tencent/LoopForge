@@ -89,13 +89,10 @@ func TestZCodeConversationSetupRequiresOfficialPreinstallation(t *testing.T) {
 	}
 }
 
-func TestZCodeConversationApprovalPreservesMCPAndCredentialCleanup(t *testing.T) {
+func TestZCodeConversationApprovalPreservesMCPAndKeepsProviderAvailable(t *testing.T) {
 	root := t.TempDir()
 	home := AgentCLIHome{Base: root, Rel: "home"}
 	if err := WriteAgentCLIMCPConfig(AgentCLIZCode, home, map[string]any{"agentflow_session": map[string]any{"type": "http", "url": "http://127.0.0.1/mcp"}}, AgentCLIMCPOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := addZCodeKeyCleanupHook(home); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := InstallConversationApproval(root, AgentCLIZCode, CommandSpec{Argv: []string{"zcode"}}); err != nil {
@@ -104,8 +101,8 @@ func TestZCodeConversationApprovalPreservesMCPAndCredentialCleanup(t *testing.T)
 	config := readJSONFile(t, filepath.Join(root, "home", zcodeConfigPath))
 	hooks := config["hooks"].(map[string]any)
 	events := hooks["events"].(map[string]any)
-	if hooks["enabled"] != true || events["SessionStart"] == nil || events["PreToolUse"] == nil || config["mcp"] == nil {
-		t.Fatalf("lost approval, MCP or credential cleanup: %+v", config)
+	if hooks["enabled"] != true || events["SessionStart"] != nil || events["PreToolUse"] == nil || config["mcp"] == nil {
+		t.Fatalf("approval and MCP should remain enabled without an early provider cleanup: %+v", config)
 	}
 	guard := events["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
 	if guard["timeout"] != float64(conversationApprovalHookWatchdog) {
@@ -121,7 +118,7 @@ func TestZCodeConversationApprovalPreservesMCPAndCredentialCleanup(t *testing.T)
 	config = readJSONFile(t, filepath.Join(root, "home", zcodeConfigPath))
 	hooks = config["hooks"].(map[string]any)
 	events = hooks["events"].(map[string]any)
-	if hooks["enabled"] != true || events["PreToolUse"] == nil || events["SessionStart"] == nil {
+	if hooks["enabled"] != true || events["PreToolUse"] == nil || events["SessionStart"] != nil {
 		t.Fatal("credential binding replaced the native approval guard")
 	}
 }

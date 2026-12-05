@@ -255,6 +255,10 @@ func TestCodexAppServerSubagentLifecycle(t *testing.T) {
 	if got := parse(`{"method":"item/completed","params":{"threadId":"main-thread","turnId":"main-turn","item":{"type":"subAgentActivity","kind":"started","id":"spawn-1","agentThreadId":"child-thread"}}}`); len(got) != 0 {
 		t.Fatalf("spawn acknowledgement closed the dispatch: %+v", got)
 	}
+	partial := parse(`{"method":"item/agentMessage/delta","params":{"threadId":"child-thread","turnId":"child-turn","itemId":"child-answer","delta":"Review "}}`)
+	if len(partial) != 1 || partial[0].Kind != "agentText" || partial[0].Parent != "spawn-1" || partial[0].ID != "child-answer" || partial[0].Full {
+		t.Fatalf("child delta did not stream beneath the dispatch: %+v", partial)
+	}
 	report := parse(`{"method":"item/completed","params":{"threadId":"child-thread","turnId":"child-turn","item":{"type":"agentMessage","id":"child-answer","text":"Review finished"}}}`)
 	if len(report) != 1 || report[0].Kind != "agentText" || report[0].Parent != "spawn-1" {
 		t.Fatalf("child answer was not kept under its dispatch: %+v", report)

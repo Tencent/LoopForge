@@ -880,37 +880,53 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			})()
 		}
 		var cursorSubagents *cursorSubagentObserver
+		publishActivity := func(line string) {
+			proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+		}
 		if command.Provider == AgentCLICursor {
 			cursorSubagents = &cursorSubagentObserver{
-				home: filepath.Join(root, "home"),
-				publish: func(line string) {
-					proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: line})
-				},
+				home: filepath.Join(root, "home"), publish: publishActivity,
 			}
 			defer cursorSubagents.watch(procCtx)()
+		}
+		var claudeSubagents *claudeCodeSubagentObserver
+		if command.Provider == "claude-code" {
+			claudeSubagents = &claudeCodeSubagentObserver{home: filepath.Join(root, "home"), publish: publishActivity}
+			defer watchConversationActivity(procCtx, claudeSubagents.collect)()
+		}
+		var kimiSubagents *kimiSubagentObserver
+		if command.Provider == AgentCLIKimi {
+			kimiSubagents = newKimiSubagentObserver(filepath.Join(root, "home"), publishActivity)
+			defer watchConversationActivity(procCtx, kimiSubagents.collect)()
 		}
 		sink := func(ev domain.TelemetryEvent) {
 			if ev.Name != "process.stdout" && ev.Name != "process.stderr" {
 				return
 			}
-			if ev.Name == "process.stdout" && cursorSubagents != nil {
-				cursorSubagents.forward(ev.Message, func() { proc.appendEvent(ev) })
-			} else {
+			native := func() { proc.appendEvent(ev) }
+			if ev.Name == "process.stderr" {
 				proc.appendEvent(ev)
+				return
 			}
-			if ev.Name == "process.stdout" {
-				if agySubagents != nil {
-					for _, outcome := range agySubagents.observe(ev.Message) {
-						update := ev
-						update.Message = outcome
-						proc.appendEvent(update)
-					}
+			if cursorSubagents != nil {
+				cursorSubagents.forward(ev.Message, native)
+			} else if claudeSubagents != nil {
+				claudeSubagents.forward(ev.Message, native)
+			} else {
+				if kimiSubagents != nil && strings.Contains(ev.Message, `"session.resume_hint"`) {
+					kimiSubagents.collect()
 				}
-				if background != nil {
-					background.observeStdout(ev.Message)
-				} else if conversationStdoutTerminal(ev.Message) {
-					terminalOnce.Do(func() { close(terminalResult) })
+				native()
+			}
+			if agySubagents != nil {
+				for _, outcome := range agySubagents.observe(ev.Message) {
+					publishActivity(outcome)
 				}
+			}
+			if background != nil {
+				background.observeStdout(ev.Message)
+			} else if conversationStdoutTerminal(ev.Message) {
+				terminalOnce.Do(func() { close(terminalResult) })
 			}
 		}
 		if req.ReportVersion {

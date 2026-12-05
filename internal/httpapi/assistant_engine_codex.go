@@ -302,7 +302,7 @@ func (s *codexAppServer) notification(method string, raw json.RawMessage) []stri
 		return nil
 	}
 	if params.ThreadID != "" && params.ThreadID != s.threadID {
-		return s.subagentNotification(params.ThreadID, method, params.Item, params.Turn.Status)
+		return s.subagentNotification(params.ThreadID, method, params.ItemID, params.Delta, params.Item, params.Turn.Status)
 	}
 	turnID := firstNonEmpty(params.TurnID, params.Turn.ID)
 	if method == "turn/started" {

@@ -221,6 +221,12 @@ func NewAgentCLITranslator(kind string) func(string) []string {
 		if json.Unmarshal([]byte(line), &raw) != nil {
 			return nil
 		}
+		if raw["event"] == "loopforge_subagent_activity" {
+			if frame, ok := raw["frame"].(map[string]any); ok {
+				return []string{jsonText(frame)}
+			}
+			return nil
+		}
 		return translate(stream, raw)
 	}
 }
@@ -772,10 +778,6 @@ func (a *antigravityStream) translate(s *ClaudeStream, raw map[string]any) []str
 	case "step_update":
 		step, _ := raw["step_update"].(map[string]any)
 		return a.translateStep(s, step)
-	case "loopforge_subagent_activity":
-		if frame := jsonText(raw["frame"]); frame != "" {
-			return []string{frame}
-		}
 	case "loopforge_subagent_outcome":
 		return s.SubagentUpdate(stringValue(raw["call_id"]), stringValue(raw["task_id"]), stringValue(raw["status"]), stringValue(raw["summary"]))
 	case "result":

@@ -137,11 +137,7 @@ func (o *antigravitySubagentObserver) collect() []string {
 		}
 		progress, status, summary := child.read(home, brain, id)
 		for _, line := range progress {
-			frame, _ := json.Marshal(struct {
-				Event string          `json:"event"`
-				Frame json.RawMessage `json:"frame"`
-			}{"loopforge_subagent_activity", json.RawMessage(line)})
-			out = append(out, string(frame))
+			out = append(out, conversationChildActivity(line))
 		}
 		if status == "" {
 			continue

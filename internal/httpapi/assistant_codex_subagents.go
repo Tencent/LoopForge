@@ -119,12 +119,22 @@ func (s *codexAppServer) subagentRole(requestID string, raw json.RawMessage) []s
 	return append(out, s.emitSubagentResult(agent)...)
 }
 
-func (s *codexAppServer) subagentNotification(threadID, method string, item codexAppItem, status string) []string {
+func (s *codexAppServer) subagentNotification(threadID, method, itemID, delta string, item codexAppItem, status string) []string {
 	agent := s.subagents[threadID]
 	if agent == nil || agent.emitted {
 		return nil
 	}
 	switch method {
+	case "item/agentMessage/delta":
+		if itemID != "" && delta != "" {
+			return []string{codexLine(map[string]any{
+				"type": "stream_event", "parent_tool_use_id": agent.callID,
+				"event": map[string]any{
+					"type": "content_block_delta", "block_id": itemID,
+					"delta": map[string]string{"type": "text_delta", "text": delta},
+				},
+			})}
+		}
 	case "item/started", "item/completed":
 		return s.item(item, method == "item/completed", agent)
 	case "turn/completed":
