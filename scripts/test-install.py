@@ -34,7 +34,7 @@ class InstallerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
         (self.root / 'migrations/seed').mkdir(parents=True)
-        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'offline-images.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
+        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'compose-upgrade.sh', 'offline-images.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
         for name in (
@@ -117,6 +117,8 @@ if [[ "$*" == *'exec -T mysql'* ]]; then
   fi
 fi
 ''')
+        # The default fixture exercises Linux installation. Darwin cases override this command.
+        self.executable('uname', '#!/usr/bin/env bash\nif [[ "$1" == -s ]]; then echo Linux; else /usr/bin/uname "$@"; fi\n')
         self.executable('id', '#!/usr/bin/env bash\nif [[ "$1" == -u ]]; then echo "${MOCK_USER:-0}"; else /usr/bin/id "$@"; fi\n')
         self.executable('sudo', '''#!/usr/bin/env bash
 [[ "${MOCK_SUDO_DENIED:-0}" != 1 ]] || exit 1
@@ -724,12 +726,36 @@ esac
         copied = set(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', copy.group(1)))
         self.assertEqual(replayed - copied, set())
 
+    def assert_start_preserves_legacy_platform(self, **mode):
+        result = self.install(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2', **mode)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('./start.sh pull', result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        self.assertNotIn('stop platform', log)
+        self.assertNotIn('mysqldump', log)
+        self.assertNotIn('up -d --no-build --wait --wait-timeout 180', log)
+        self.assertFalse(list((self.root / '.local').glob('loopforge-before-041.*')))
+        self.assertNotIn('DROP TABLE', (self.root / 'mysql.log').read_text())
+
+    def test_start_preserves_legacy_platform_until_explicit_upgrade(self):
+        self.assert_start_preserves_legacy_platform()
+
+    def test_source_start_preserves_legacy_platform_after_build(self):
+        self.assert_start_preserves_legacy_platform(LOOPFORGE_BUILD_FROM_SOURCE='1')
+
+    def test_offline_start_preserves_legacy_platform(self):
+        self.use_compose_file()
+        self.assert_start_preserves_legacy_platform(LOOPFORGE_OFFLINE='1', MOCK_IMAGE_PRESENT='1')
+
     def test_start_pull_migrates_legacy_sandboxes_before_startup(self):
         result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assert_sandbox_upgrade(result, 'pull --ignore-buildable')
+
+    def assert_sandbox_upgrade(self, result, prepare_image):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         log = (self.root / 'docker.log').read_text()
         steps = (
-            'pull --ignore-buildable',
+            prepare_image,
             'image inspect --format',
             'up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql',
             'stop platform',
@@ -737,6 +763,8 @@ esac
             'ps --all --status running',
             'up -d --no-build --wait --wait-timeout 180 --pull never',
         )
+        for step in steps:
+            self.assertIn(step, log)
         offsets = [log.index(step) for step in steps]
         self.assertEqual(offsets, sorted(offsets))
         migration_start = log.index('exec -T mysql', offsets[-2])
@@ -784,14 +812,32 @@ esac
         self.assertIn('Applied sandbox migration 041', result.stdout)
         self.assertEqual(len(list((self.root / '.local').glob('loopforge-before-041.*/loopforge.sql'))), 2)
 
-    def test_start_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
+    @unittest.skipIf(os.geteuid() == 0, 'requires a user subject to write permissions')
+    def test_unwritable_upgrade_lock_names_the_directory_to_fix(self):
+        state_dir = self.root / '.local'
+        state_dir.mkdir()
+        lock = state_dir / 'compose-upgrade.lock'
+        lock.touch()
+        lock.chmod(0o400)
+        self.addCleanup(lock.chmod, 0o600)
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Check write permissions', result.stderr)
+        self.assertIn('.local/compose-upgrade.lock', result.stderr)
+        self.assertFalse((self.root / 'mysql.log').exists())
+        lock.chmod(0o600)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_install_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
         (self.root / '.local').mkdir()
         with (self.root / '.local/compose-upgrade.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            install = self.install()
             pull = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
             migrate = subprocess.run([self.shell(), 'start.sh', 'migrate-sandboxes'], cwd=self.root,
                 env=self.environ, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
-        for result in (pull, migrate):
+        for result in (install, pull, migrate):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Could not lock the installation', result.stderr)
         self.assertFalse((self.root / 'mysql.log').exists())

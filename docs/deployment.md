@@ -367,6 +367,8 @@ artifact-migration`, resolve the database error and rerun the upgrade.
 
 ### Migrating existing sandboxes to inline assets
 
+Ordinary startup, including offline and source builds, checks the selected image and database. If migration 041 is needed, startup exits with instructions to run `./start.sh pull`. The running platform and its data stay in place until the operator upgrades.
+
 For a published Compose release, check out the target release and run `./start.sh pull`. If other API or worker processes share the Compose database, stop them first. After pulling the images, the command checks that the target image supports inline Dockerfiles and that the database still has a legacy asset table. When both conditions hold, it stops the platform, saves a database dump in `.local/loopforge-before-041.*/loopforge.sql`, and runs 041 before starting the new platform. An empty database or one whose legacy tables are already gone skips 041.
 
 If the backup or migration fails, the platform stays stopped. Fix the error and rerun `./start.sh pull`. Keep the original backup if you plan to roll back to a release that uses the old sandbox format, and restore it before starting that release.
