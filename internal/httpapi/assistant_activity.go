@@ -9,20 +9,17 @@ import (
 	"unicode"
 )
 
-const (
-	assistantActivityEventLimit = 512
-	assistantActivityByteLimit  = 512 << 10
-)
+const assistantActivityByteLimit = 512 << 10
 
 // Coalesce token deltas while retaining the order of thinking, tools and status.
-// Bound transcript metadata independently of the live generation event window.
+// Bound trace detail independently of the live generation event window.
+// Tool lifecycle events are retained even after the detail budget is exhausted.
 type assistantActivityLog struct {
-	mu                sync.Mutex
-	events            []domain.AssistantActivityEvent
-	pendingDispatches map[string]struct{}
-	leadingSpace      string
-	bytes             int
-	truncated         bool
+	mu           sync.Mutex
+	events       []domain.AssistantActivityEvent
+	leadingSpace string
+	bytes        int
+	truncated    bool
 }
 
 func (l *assistantActivityLog) add(event assistantStreamEvent) {
@@ -89,48 +86,34 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 			}
 		}
 	}
-	// A saved dispatch needs a slot for its eventual outcome, even after the
-	// detailed trace fills up while the subagent is running.
-	_, pending := l.pendingDispatches[event.ID]
-	startsDispatch := !pending && event.Kind == "tool" && event.ID != "" && assistantDispatchTool(event.Tool)
-	finishesDispatch := pending && event.Kind == "toolDone"
-	reserved := len(l.pendingDispatches)
-	switch {
-	case startsDispatch:
-		reserved++
-	case finishesDispatch:
-		reserved--
-	}
-	if len(l.events)+reserved >= assistantActivityEventLimit {
-		l.truncated = true
-		return
-	}
-	if l.bytes+assistantActivityTextBytes(event) > assistantActivityByteLimit {
-		l.truncated = true
-		if !finishesDispatch {
-			return
-		}
-		// Keep the outcome metadata when the report no longer fits.
-		event.Text, event.Detail, event.Input, event.Output = "", "", "", ""
-	}
-	switch {
-	case startsDispatch:
-		if l.pendingDispatches == nil {
-			l.pendingDispatches = make(map[string]struct{})
-		}
-		l.pendingDispatches[event.ID] = struct{}{}
-	case finishesDispatch:
-		delete(l.pendingDispatches, event.ID)
-	}
 	event.Text = truncateRunes(event.Text, 32000)
 	event.Detail = truncateRunes(event.Detail, 4000)
 	event.Full = false
+	size := assistantActivityDetailBytes(event)
+	if l.bytes+size > assistantActivityByteLimit {
+		l.truncated = true
+		if !assistantActivityKeepsToolState(event.Kind) {
+			return
+		}
+		// Keep the identity, timing and outcome when the optional detail does not fit.
+		event.Text, event.Detail, event.Input, event.Output = "", "", "", ""
+		size = 0
+	}
 	l.events = append(l.events, event)
-	l.bytes += assistantActivityTextBytes(event)
+	l.bytes += size
 }
 
-func assistantActivityTextBytes(event domain.AssistantActivityEvent) int {
-	return len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
+func assistantActivityKeepsToolState(kind string) bool {
+	return kind == "tool" || kind == "toolDone" || kind == "agentModel"
+}
+
+func assistantActivityDetailBytes(event domain.AssistantActivityEvent) int {
+	size := len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
+	if !assistantActivityKeepsToolState(event.Kind) {
+		// Count identifiers on detail records, even on an empty thinking start.
+		size += len(event.Kind) + len(event.ID) + len(event.Parent)
+	}
+	return size
 }
 
 // Text written between tool calls stays in the transcript, in order. A later
@@ -187,10 +170,6 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 		l.bytes += len(text)
 		return
 	}
-	if len(l.events)+len(l.pendingDispatches) >= assistantActivityEventLimit || l.bytes+len(text) > assistantActivityByteLimit {
-		l.truncated = true
-		return
-	}
 	event.Kind = "text"
 	event.Full = false
 	event.Tool = ""
@@ -199,8 +178,13 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 	if event.ID == "" {
 		event.ID = fmt.Sprintf("text-%d", len(l.events))
 	}
+	size := assistantActivityDetailBytes(event)
+	if l.bytes+size > assistantActivityByteLimit {
+		l.truncated = true
+		return
+	}
 	l.events = append(l.events, event)
-	l.bytes += len(event.Text)
+	l.bytes += size
 }
 
 func (l *assistantActivityLog) dropTextLocked() {
@@ -211,7 +195,7 @@ func (l *assistantActivityLog) dropTextLocked() {
 			continue
 		}
 		kept = append(kept, event)
-		used += assistantActivityTextBytes(event)
+		used += assistantActivityDetailBytes(event)
 	}
 	l.events = kept
 	l.bytes = used

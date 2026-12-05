@@ -52,49 +52,58 @@ func TestAssistantActivityPreservesVisibleStreamWithoutModelPromptOrSecrets(t *t
 	}
 }
 
-func TestAssistantActivityKeepsSubagentOutcomesWhenTraceIsFull(t *testing.T) {
-	for _, limit := range []string{"event count", "text size"} {
-		t.Run(limit, func(t *testing.T) {
-			var log assistantActivityLog
-			outcomes := []assistantStreamEvent{
-				{Kind: "toolDone", ID: "one", AgentID: "agent-one", Outcome: "completed", Output: "subagent report"},
-				{Kind: "toolDone", ID: "two", AgentID: "agent-two", Outcome: "cancelled", Failed: true},
-				{Kind: "toolDone", ID: "three", AgentID: "agent-three", Outcome: "failed", Failed: true},
-			}
-			for _, outcome := range outcomes {
-				log.add(assistantStreamEvent{Kind: "tool", Tool: "Agent", ID: outcome.ID})
-			}
-			if limit == "event count" {
-				for i := range assistantActivityEventLimit {
-					log.add(assistantStreamEvent{Kind: "thinking", Text: "working", Parent: outcomes[i%len(outcomes)].ID})
-				}
-				log.add(assistantStreamEvent{Kind: "answer", Text: "Summarizing the subagents' reports."})
-			} else {
-				chunk := strings.Repeat("x", 16<<10)
-				for i := range assistantActivityByteLimit / len(chunk) {
-					log.add(assistantStreamEvent{Kind: "thinking", Text: chunk, Parent: outcomes[i%len(outcomes)].ID})
-				}
-			}
-			for _, outcome := range outcomes {
-				log.add(outcome)
-			}
-			all := log.snapshot()
-			if !log.truncated || len(all) <= len(outcomes) || len(all) > assistantActivityEventLimit+1 ||
-				all[len(all)-1].Kind != "status" || log.bytes > assistantActivityByteLimit {
-				t.Fatalf("expected bounded, truncated trace, got %d events and %d text bytes", len(all), log.bytes)
-			}
-			ended := all[len(all)-len(outcomes)-1 : len(all)-1]
-			for i, event := range ended {
-				want := outcomes[i]
-				if limit == "text size" {
-					want.Output = ""
-				}
-				if event != want {
-					t.Fatalf("subagent result %d = %s %q (%q, failed=%t), want %s %q (%q, failed=%t)", i,
-						event.Kind, event.ID, event.Outcome, event.Failed, want.Kind, want.ID, want.Outcome, want.Failed)
-				}
-			}
-		})
+func TestAssistantActivityKeepsMoreThan512Events(t *testing.T) {
+	recorder := newAssistantGenerationRecorder(domain.AssistantGeneration{ID: t.Name(), Status: "running"})
+	t.Cleanup(recorder.close)
+	parents := []string{"one", "two", "three"}
+	const interleavedEvents = 1200
+	for i := range interleavedEvents {
+		recorder.sink("thought", assistantStreamEvent{Kind: "thinking", Text: "working", Parent: parents[i%len(parents)]})
+	}
+	recorder.sink("thought", assistantStreamEvent{Kind: "tool", Tool: "Agent", ID: "late"})
+	recorder.sink("thought", assistantStreamEvent{Kind: "toolDone", ID: "late", Outcome: "completed"})
+	all := recorder.snapshot().Stream.Activity
+	if len(all) != interleavedEvents+2 || all[len(all)-1].Outcome != "completed" {
+		t.Fatalf("activity snapshot lost events from a long turn: kept %d", len(all))
+	}
+}
+
+func TestAssistantActivityKeepsToolLifecycleAfterDetailBudget(t *testing.T) {
+	var log assistantActivityLog
+	log.add(assistantStreamEvent{Kind: "tool", Tool: "Agent", ID: "early"})
+	chunk := strings.Repeat("x", 8<<10)
+	parents := []string{"early", "other"}
+	for i := range assistantActivityByteLimit/len(chunk) + 1 {
+		log.add(assistantStreamEvent{Kind: "thinking", Text: chunk, Parent: parents[i%len(parents)]})
+	}
+	// These details exceed the remaining budget. Their state is still needed.
+	largeDetail := strings.Repeat("中", 4000)
+	for _, event := range []assistantStreamEvent{
+		{Kind: "tool", Tool: "Task", ID: "late", Detail: largeDetail, Input: chunk},
+		{Kind: "tool", Tool: "Read", ID: "read", Parent: "late", Detail: largeDetail},
+		{Kind: "toolDone", ID: "read", Parent: "late", Failed: true, Output: largeDetail},
+		{Kind: "toolDone", ID: "early", AgentID: "agent-early", Outcome: "completed", Output: largeDetail},
+		{Kind: "toolDone", ID: "late", AgentID: "agent-late", Outcome: "cancelled", Failed: true, Output: largeDetail},
+	} {
+		log.add(event)
+	}
+	all := log.snapshot()
+	if !log.truncated || all[len(all)-1].Kind != "status" || log.bytes > assistantActivityByteLimit {
+		t.Fatalf("expected bounded detail, got %d bytes and %d events", log.bytes, len(all))
+	}
+	want := []assistantStreamEvent{
+		{Kind: "tool", Tool: "Task", ID: "late"},
+		{Kind: "tool", Tool: "Read", ID: "read", Parent: "late"},
+		{Kind: "toolDone", ID: "read", Parent: "late", Failed: true},
+		{Kind: "toolDone", ID: "early", AgentID: "agent-early", Outcome: "completed"},
+		{Kind: "toolDone", ID: "late", AgentID: "agent-late", Outcome: "cancelled", Failed: true},
+	}
+	got := all[len(all)-len(want)-1 : len(all)-1]
+	for i, event := range got {
+		if event != want[i] {
+			t.Fatalf("lifecycle event %d = %s %q (%q), want %s %q (%q)", i,
+				event.Kind, event.ID, event.Outcome, want[i].Kind, want[i].ID, want[i].Outcome)
+		}
 	}
 }
 
