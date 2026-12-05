@@ -281,7 +281,7 @@ func assistantTurnConnection(user domain.User, engine, connection string) (domai
 	}
 	resolved, ok := user.WithConnection(engine, connection)
 	if !ok {
-		return user, fmt.Sprintf("连接「%s」已被删除，请重新选择模型", connection)
+		return user, fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", connection)
 	}
 	return resolved, ""
 }

@@ -203,7 +203,7 @@ func agentCLICredentialFor(command CommandSpec, credentials RunCredentials) (Pro
 	}
 	resolved, ok := credentials.AgentCLIConnections[command.Provider][name]
 	if !ok {
-		return ProviderCredential{}, fmt.Errorf("连接「%s」已被删除，请重新选择模型", name)
+		return ProviderCredential{}, fmt.Errorf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name)
 	}
 	return resolved, nil
 }
