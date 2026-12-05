@@ -887,27 +887,29 @@ func (h *catalogHandlers) sharedAgentReferences(kind, id string) bool {
 	return false
 }
 
-func (h *catalogHandlers) sharedScheduleReferences(kind, id string) (bool, error) {
-	items, err := h.repo.SharedScheduleTasks()
-	if err != nil {
-		return false, err
-	}
-	for _, latest := range items {
-		if latest.HasAsset(kind, id) {
-			return true, nil
+func sharedScheduleReferenceDetails(references []repo.SharedScheduleAssetReference) string {
+	details := make([]string, 0, len(references))
+	for _, reference := range references {
+		name := strings.TrimSpace(reference.Name)
+		if name == "" {
+			name = reference.SharedTaskID
 		}
+		details = append(details, fmt.Sprintf("「%s」v%d", name, reference.Version))
 	}
-	return false, nil
+	return strings.Join(details, "、")
 }
 
 func (h *catalogHandlers) blockSharedScheduleUnshare(c *gin.Context, kind, id, conflictMessage string) bool {
-	referenced, err := h.sharedScheduleReferences(kind, id)
+	references, err := h.repo.SharedScheduleAssetReferences(kind, id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "检查共享任务引用失败，请稍后重试"})
 		return true
 	}
-	if referenced {
-		c.JSON(http.StatusConflict, map[string]string{"error": conflictMessage})
+	if len(references) > 0 {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":      conflictMessage + "（" + sharedScheduleReferenceDetails(references) + "）",
+			"references": references,
+		})
 		return true
 	}
 	return false
@@ -1164,12 +1166,12 @@ func (h *catalogHandlers) workflowArchiveBlocker(id string) (string, error) {
 			return "该 LOOP 仍有启用的自动派发，请先更新触发配置", nil
 		}
 	}
-	referenced, err := h.sharedScheduleReferences("sop", id)
+	references, err := h.repo.SharedScheduleAssetReferences("sop", id)
 	if err != nil {
 		return "", err
 	}
-	if referenced {
-		return "该 LOOP 仍被共享任务引用", nil
+	if len(references) > 0 {
+		return "该 LOOP 仍被共享任务 " + sharedScheduleReferenceDetails(references) + " 引用", nil
 	}
 	return "", nil
 }
@@ -1424,6 +1426,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			// Ordinary users cannot edit or delete a platform template in place.
 			// Platform admins save via PUT /api/workflows; delete stays forbidden.
 			c.JSON(http.StatusConflict, map[string]string{"error": "通用模板不可删除，平台管理员请直接保存修改"})
+			return
+		}
+		if h.blockSharedScheduleUnshare(c, "sop", id, "该 LOOP 仍被共享任务引用，不能删除") {
 			return
 		}
 		for _, run := range h.repo.Runs() {
