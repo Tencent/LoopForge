@@ -213,6 +213,9 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		args = append(args, "-i")
 	}
 	secretEnv := mergeEnvironmentMaps(command.projectCredentialEnv)
+	if gateway := command.environment[SessionGatewayEnv]; gateway != "" {
+		secretEnv[SessionGatewayEnv] = gateway // the relay URL carries a command-scoped bearer
+	}
 	for _, name := range command.credentialEnvKeys {
 		if value, ok := command.environment[name]; ok {
 			secretEnv[name] = value

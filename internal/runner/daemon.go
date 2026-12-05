@@ -897,7 +897,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 		defer closeGit()
 		command = runtime.WithCommandEnvironment(command, gitEnv)
-		cleanup, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, task.Invocation.GitSSHKeys)
+		cleanup, err := runtime.BindRunGitTransport(ctx, sandbox, workspace, &command, task.Invocation.GitSSHKeys)
 		if err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}
 		}
@@ -1154,7 +1154,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	command := prepared.Command
 	command.Argv = argv
 	command = runtime.WithCommandEnvironment(command, commandEnv)
-	stopSSH, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, gitSSHKeys)
+	stopSSH, err := runtime.BindRunGitTransport(ctx, sandbox, workspace, &command, gitSSHKeys)
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}, nil
 	}
