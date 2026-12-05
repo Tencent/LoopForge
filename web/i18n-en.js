@@ -1538,6 +1538,12 @@ Object.assign(window.LF_I18N_EN, {
   "对话处理": "Handled in chat",
   "在对话里澄清和改代码": "Clarify and change code in chat",
   "这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。": "This requirement uses no LOOP: clarify and change code in chat; scheduled jobs won't pick it up.",
+  "没有符合搜索条件的工作项": "No work items match your search",
+  "暂无已加入的项目": "You haven’t joined any projects yet",
+  "请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。": "Create a project in Project settings, or switch to All to request to join an existing project.",
+  "没有待处理 MR 的需求": "No work items have a pending MR",
+  "已提 MR 但还没合入的需求会显示在这里。": "Work items with an MR that has been opened but has yet to merge appear here.",
+  "请尝试其他关键词，或清空搜索查看当前筛选下的工作项。": "Try other keywords, or clear the search to see the work items in the current filter.",
 });
 // Approvals ("Needs review") gate brief: section labels. The wait reason, the
 // stuck-at line, toasts and dialog copy are generated per language in

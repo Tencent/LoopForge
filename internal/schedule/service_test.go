@@ -909,3 +909,46 @@ func TestStartAfterDefersInterruptedJobRecoveryUntilGateCloses(t *testing.T) {
 	svc.Stop()
 	svc.Stop()
 }
+
+func TestNewCronJobWaitsForScheduledTime(t *testing.T) {
+	// 10:32 UTC is 18:32 in the scheduler's time zone.
+	savedAt := time.Date(2026, 11, 26, 10, 32, 43, 0, time.UTC)
+	dueAt := time.Date(2026, 11, 26, 10, 34, 0, 0, time.UTC)
+	job := domain.ScheduleJob{Enabled: true, Cron: "34 18 26 11 *", CreatedAt: savedAt}
+	for _, now := range []time.Time{savedAt, dueAt.Add(-time.Second)} {
+		if jobDue(job, now) {
+			t.Fatalf("new job started early at %v", now)
+		}
+	}
+	if !jobDue(job, dueAt) {
+		t.Fatal("new job did not become due at its first occurrence")
+	}
+	job.CreatedAt = time.Time{}
+	if !jobDue(job, dueAt) {
+		t.Fatal("legacy jobs without a stored anchor should remain eligible")
+	}
+}
+
+func TestReenabledJobWaitsFromLastSave(t *testing.T) {
+	savedAt := time.Date(2026, 11, 26, 10, 32, 43, 0, time.UTC)
+	createdAt := savedAt.Add(-3 * time.Hour)
+	hourly := domain.ScheduleJob{Enabled: true, Cron: "0 * * * *", CreatedAt: createdAt, EnabledAt: savedAt}
+	if jobDue(hourly, savedAt) {
+		t.Fatal("re-enabled Cron job fired an occurrence missed before it was saved")
+	}
+	if !jobDue(hourly, time.Date(2026, 11, 26, 11, 0, 0, 0, time.UTC)) {
+		t.Fatal("re-enabled Cron job did not run at its next occurrence")
+	}
+	interval := domain.ScheduleJob{Enabled: true, IntervalSec: 3600, CreatedAt: createdAt, EnabledAt: savedAt}
+	if jobDue(interval, savedAt.Add(30*time.Minute)) {
+		t.Fatal("re-enabled interval job ran before one interval after saving")
+	}
+	if !jobDue(interval, savedAt.Add(time.Hour)) {
+		t.Fatal("re-enabled interval job did not run one interval after saving")
+	}
+	ran := hourly
+	ran.LastRunAt = createdAt
+	if jobDue(ran, savedAt) {
+		t.Fatal("re-enabling should start a new interval even after an earlier run")
+	}
+}
