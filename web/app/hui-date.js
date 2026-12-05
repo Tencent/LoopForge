@@ -164,6 +164,7 @@
       trigger.hidden = !!input.hidden || input.style?.display === 'none';
       trigger.setAttribute('aria-label', label() + (current ? '：' + current : ''));
       if (open && trigger.disabled) close(false);
+      else if (open && grid.contains(doc.activeElement)) focusOn(focusDate);
       else if (open) render();
     }
     function render() {
