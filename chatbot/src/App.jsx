@@ -1077,7 +1077,10 @@ export default function App() {
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
   }, [chat.newChat]);
-  const closeMenu = () => setMenu(null),
+  const closeMenu = () => {
+      setMenu(null);
+      setSessionContext(null);
+    },
     closeDialog = () => {
       setDialog(null);
     };

@@ -379,7 +379,7 @@ html[data-theme="dark"] .platform-rail [data-tooltip]::before {
   bottom: 12px !important;
   top: auto !important;
   right: auto !important;
-  width: min(320px, calc(100vw - var(--rail-w) - var(--shell-inset-x) - 16px)) !important;
+  width: min(368px, calc(100vw - var(--rail-w) - var(--shell-inset-x) - 16px)) !important;
   max-height: calc(100vh - 24px) !important;
   overflow-y: auto !important;
   z-index: 999999 !important;
