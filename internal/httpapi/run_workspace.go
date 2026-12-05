@@ -248,6 +248,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	if c.FullPath() != "/api/runs/:id/workspace" {
 		h.touchWorkspaceBrowse(c, owner)
 	}
+	ctx := c.Request.Context()
 	switch c.FullPath() {
 	case "/api/runs/:id/workspace":
 		changes, warning := []workspaceChange{}, ""
@@ -257,7 +258,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		}
 		payload := gin.H{
 			"available": true, "readOnly": !h.workspaceWritable(c, run), "runStatus": run.Status, "pauseRequested": run.PauseRequested,
-			"changes": changes, "repositories": collectWorkspaceGitRepositories(root, run), "warning": warning,
+			"changes": changes, "repositories": collectWorkspaceGitRepositories(ctx, root, run), "warning": warning,
 			"repositoryDetails": workspaceRepositoryDetails(run),
 		}
 		if gitUnavailable {
@@ -788,22 +789,14 @@ func workspaceGitRepositoryName(label string) string {
 	return label
 }
 
-func workspaceGitRepositoryQuery(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" || name == "." || name == "workspace" {
-		return ""
-	}
-	return name
-}
-
-func collectWorkspaceGitRepositories(root string, run domain.Run) []string {
+func collectWorkspaceGitRepositories(ctx context.Context, root string, run domain.Run) []string {
 	names := make([]string, 0, 4)
 	seen := map[string]bool{}
-	for _, repository := range workspaceRepositoryRoots(root, run) {
-		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
+	for _, repository := range workspaceRepositoryRoots(ctx, root, run) {
+		if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
 			continue
 		}
-		name := workspaceGitRepositoryName(repository.label)
+		name := workspaceGitRepositoryName(repository.Label)
 		if seen[name] {
 			continue
 		}
@@ -813,34 +806,19 @@ func collectWorkspaceGitRepositories(root string, run domain.Run) []string {
 	return names
 }
 
-func workspaceRepositoryRoots(root string, run domain.Run) []struct{ path, label string } {
-	repositories := run.RepositoryContexts()
-	if len(repositories) == 0 {
-		return []struct{ path, label string }{{root, ""}}
-	}
-	result := make([]struct{ path, label string }, 0, len(repositories))
-	for _, repository := range repositories {
-		dir := filepath.Clean(filepath.FromSlash(repository.WorkspaceDir))
-		if dir == "." {
-			dir = ""
-		}
-		if dir == ".." || strings.HasPrefix(dir, ".."+string(filepath.Separator)) {
-			continue
-		}
-		result = append(result, struct{ path, label string }{filepath.Join(root, dir), filepath.ToSlash(dir)})
-	}
-	return result
+func workspaceRepositoryRoots(ctx context.Context, root string, run domain.Run) []gitwork.BrowserRepository {
+	return gitwork.BrowserRepositoryRoots(ctx, root, run.RepositoryContexts())
 }
 
 func collectWorkspaceChanges(ctx context.Context, root string, run domain.Run) ([]workspaceChange, string) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	changes := []workspaceChange{}
-	for _, repository := range workspaceRepositoryRoots(root, run) {
-		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
+	for _, repository := range workspaceRepositoryRoots(ctx, root, run) {
+		if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
 			continue
 		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 		if err != nil {
 			return changes, "Git 状态读取失败"
 		}
@@ -851,10 +829,10 @@ func collectWorkspaceChanges(ctx context.Context, root string, run domain.Run) (
 				continue
 			}
 			path := string(item[3:])
-			if workspacePathSensitive(filepath.ToSlash(filepath.Join(repository.label, path))) {
+			if workspacePathSensitive(filepath.ToSlash(filepath.Join(repository.Label, path))) {
 				continue
 			}
-			changes = append(changes, workspaceChange{Path: filepath.ToSlash(filepath.Join(repository.label, path)), Repository: workspaceGitRepositoryName(repository.label), Index: string(item[0]), Worktree: string(item[1])})
+			changes = append(changes, workspaceChange{Path: filepath.ToSlash(filepath.Join(repository.Label, path)), Repository: workspaceGitRepositoryName(repository.Label), Index: string(item[0]), Worktree: string(item[1])})
 			if item[0] == 'R' || item[0] == 'C' || item[1] == 'R' || item[1] == 'C' {
 				i++ // porcelain -z follows a rename/copy with the original path
 			}
@@ -874,25 +852,19 @@ func readWorkspaceDiff(ctx context.Context, root string, run domain.Run, raw str
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var combined bytes.Buffer
-	for _, repository := range workspaceRepositoryRoots(root, run) {
-		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
+	for _, repository := range workspaceRepositoryRoots(ctx, root, run) {
+		if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
 			continue
 		}
-		rel := raw
-		if repository.label != "" {
-			prefix := strings.TrimSuffix(repository.label, "/") + "/"
-			if raw != "" && !strings.HasPrefix(raw, prefix) {
+		rel := ""
+		if raw != "" {
+			var ok bool
+			rel, ok = gitwork.BrowserRepositoryRelativePath(repository, raw)
+			if !ok {
 				continue
 			}
-			rel = strings.TrimPrefix(raw, prefix)
 		}
-		// Browsing must never take .git/index.lock: a concurrent preparation
-		// or commit would otherwise fail with "index.lock: File exists".
-		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}
-		if rel != "" {
-			args = append(args, filepath.FromSlash(rel))
-		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, args...)
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, gitwork.BrowserDiffArgs(repository, rel)...)
 		if err != nil {
 			return "", false, fmt.Errorf("read git diff: %w", err)
 		}
@@ -911,24 +883,20 @@ func readWorkspaceBaseFile(ctx context.Context, root string, run domain.Run, raw
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	for _, repository := range workspaceRepositoryRoots(root, run) {
-		rel := workspaceRel
-		if repository.label != "" {
-			prefix := strings.TrimSuffix(repository.label, "/") + "/"
-			if !strings.HasPrefix(filepath.ToSlash(workspaceRel), prefix) {
-				continue
-			}
-			rel = strings.TrimPrefix(filepath.ToSlash(workspaceRel), prefix)
+	for _, repository := range workspaceRepositoryRoots(ctx, root, run) {
+		rel, ok := gitwork.BrowserRepositoryRelativePath(repository, filepath.ToSlash(workspaceRel))
+		if !ok {
+			continue
 		}
-		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
+		if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
 			continue
 		}
 		// The base is HEAD's blob. A path HEAD never had (untracked, or
 		// registered with `git add -N` by a node) has an empty base.
-		if _, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); err != nil {
+		if _, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); err != nil {
 			return "", false, nil
 		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "show", "HEAD:"+filepath.ToSlash(rel))
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, "show", "HEAD:"+filepath.ToSlash(rel))
 		if err != nil {
 			return "", false, fmt.Errorf("read base file: %w", err)
 		}
@@ -972,43 +940,21 @@ func workspaceLogicalPath(raw string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-func findWorkspaceRepository(root string, run domain.Run, name string) (path, label string, ok bool) {
-	name = workspaceGitRepositoryQuery(name)
-	roots := workspaceRepositoryRoots(root, run)
-	if name == "" {
-		for _, repository := range roots {
-			if repository.label == "" {
-				return repository.path, repository.label, true
-			}
-		}
-		if len(roots) == 1 {
-			return roots[0].path, roots[0].label, true
-		}
-		return "", "", false
-	}
-	for _, repository := range roots {
-		if repository.label == name {
-			return repository.path, repository.label, true
-		}
-	}
-	return "", "", false
-}
-
 func collectWorkspaceLog(ctx context.Context, root string, run domain.Run, name string) (gin.H, error) {
-	path, label, ok := findWorkspaceRepository(root, run, name)
+	repository, ok := gitwork.FindBrowserRepository(ctx, root, run.RepositoryContexts(), name)
 	if !ok {
 		return nil, fmt.Errorf("repository not found")
 	}
-	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
-		return gin.H{"repository": label, "branch": "", "head": "", "commits": []workspaceCommit{}}, nil
+	if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
+		return gin.H{"repository": repository.Label, "branch": "", "head": "", "commits": []workspaceCommit{}}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	branchOut, _ := gitwork.ReadWorkspaceGit(ctx, path, "rev-parse", "--abbrev-ref", "HEAD")
-	headOut, _ := gitwork.ReadWorkspaceGit(ctx, path, "rev-parse", "HEAD")
-	out, err := gitwork.ReadWorkspaceGit(ctx, path, "log", "-n", strconv.Itoa(workspaceLogLimit), "--format=%H%x1f%P%x1f%s%x1f%an%x1f%at")
+	branchOut, _ := gitwork.ReadWorkspaceGit(ctx, repository.Path, "rev-parse", "--abbrev-ref", "HEAD")
+	headOut, _ := gitwork.ReadWorkspaceGit(ctx, repository.Path, "rev-parse", "HEAD")
+	out, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, "log", "-n", strconv.Itoa(workspaceLogLimit), "--format=%H%x1f%P%x1f%s%x1f%an%x1f%at")
 	if err != nil {
-		return gin.H{"repository": label, "branch": strings.TrimSpace(string(branchOut)), "head": strings.TrimSpace(string(headOut)), "commits": []workspaceCommit{}}, nil
+		return gin.H{"repository": repository.Label, "branch": strings.TrimSpace(string(branchOut)), "head": strings.TrimSpace(string(headOut)), "commits": []workspaceCommit{}}, nil
 	}
 	commits := []workspaceCommit{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1034,7 +980,7 @@ func collectWorkspaceLog(ctx context.Context, root string, run domain.Run, name 
 			Timestamp: unix * 1000,
 		})
 	}
-	return gin.H{"repository": label, "branch": strings.TrimSpace(string(branchOut)), "head": strings.TrimSpace(string(headOut)), "commits": commits}, nil
+	return gin.H{"repository": repository.Label, "branch": strings.TrimSpace(string(branchOut)), "head": strings.TrimSpace(string(headOut)), "commits": commits}, nil
 }
 
 func collectWorkspaceCommitFiles(ctx context.Context, root string, run domain.Run, name, id string) ([]workspaceCommitFile, error) {
@@ -1042,16 +988,16 @@ func collectWorkspaceCommitFiles(ctx context.Context, root string, run domain.Ru
 	if !ok {
 		return nil, fmt.Errorf("invalid commit id")
 	}
-	path, label, found := findWorkspaceRepository(root, run, name)
+	repository, found := gitwork.FindBrowserRepository(ctx, root, run.RepositoryContexts(), name)
 	if !found {
 		return nil, fmt.Errorf("repository not found")
 	}
-	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+	if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
 		return []workspaceCommitFile{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := gitwork.ReadWorkspaceGit(ctx, path, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--no-renames", "-z", commit)
+	out, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--no-renames", "-z", commit)
 	if err != nil {
 		return nil, fmt.Errorf("read commit files: %w", err)
 	}
@@ -1063,7 +1009,7 @@ func collectWorkspaceCommitFiles(ctx context.Context, root string, run domain.Ru
 		if status == "" || rel == "" {
 			continue
 		}
-		full := filepath.ToSlash(filepath.Join(label, rel))
+		full := filepath.ToSlash(filepath.Join(repository.Label, rel))
 		if workspacePathSensitive(full) {
 			continue
 		}
@@ -1083,19 +1029,15 @@ func readWorkspaceGitBlob(ctx context.Context, root string, run domain.Run, raw,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	for _, repository := range workspaceRepositoryRoots(root, run) {
-		fileRel := rel
-		if repository.label != "" {
-			prefix := strings.TrimSuffix(repository.label, "/") + "/"
-			if !strings.HasPrefix(rel, prefix) && rel != repository.label {
-				continue
-			}
-			fileRel = strings.TrimPrefix(rel, prefix)
-		}
-		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
+	for _, repository := range workspaceRepositoryRoots(ctx, root, run) {
+		fileRel, ok := gitwork.BrowserRepositoryRelativePath(repository, rel)
+		if !ok {
 			continue
 		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "show", object+":"+fileRel)
+		if _, err := os.Stat(filepath.Join(repository.Path, ".git")); err != nil {
+			continue
+		}
+		out, err := gitwork.ReadWorkspaceGit(ctx, repository.Path, "show", object+":"+fileRel)
 		if err != nil {
 			return "", 0, nil
 		}

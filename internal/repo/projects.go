@@ -177,7 +177,7 @@ func (r *ProjectsRepo) SetProjectArchived(id string, at *time.Time, by int64) er
 // PutProject preserves members when omitted. Replacing an existing roster
 // requires the MembersVersion returned by Project or Projects.
 func (r *ProjectsRepo) PutProject(v domain.Project) error {
-	return r.writeProject(v, false)
+	return RetryDeadlock(func() error { return r.writeProject(v, false) })
 }
 
 // CreateProject retries a rolled-back create and never replaces an existing ID.

@@ -279,13 +279,8 @@ export default forwardRef(function MentionPicker(
       // On short screens the picker overlays the editor rather than escaping
       // its scroll container or shrinking the results to an unusable sliver.
       if (room < minRoom) {
-        const useAbove = above > below;
-        room = Math.max(0, Math.max(above, below));
-        y = useAbove ? bottom : top;
-      }
-      if (room < minRoom) {
         room = Math.max(0, bottom - top);
-        y = above > below ? bottom : top;
+        y = up ? bottom : top;
       }
       const origin = containerRect;
       const width = editorRect?.width || containerRect.width;
