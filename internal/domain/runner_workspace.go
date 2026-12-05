@@ -35,6 +35,7 @@ const (
 	RunnerWorkspaceOperationCheckouts         = "checkouts"
 	RunnerWorkspaceOperationMaintenance       = "maintenance"
 	RunnerWorkspaceOperationRootSettings      = "workspace_root_settings"
+	RunnerWorkspaceOperationCLILogin          = "cli_login"
 	RunnerWorkspaceOperationLoginModels       = "login_models"
 	RunnerWorkspaceOperationGrokAccountProbe  = "grok_account_probe"
 	RunnerWorkspaceOperationSSHHostKeyProbe   = "ssh_host_key_probe"
@@ -69,6 +70,8 @@ type RunnerWorkspaceRequest struct {
 	WorkspaceRootSettings *RunnerWorkspaceRootSettings `json:"workspaceRootSettings,omitempty"`
 	// WorkspaceRootOwnerID is checked against the control socket before dispatch.
 	WorkspaceRootOwnerID int64                     `json:"workspaceRootOwnerId,omitempty"`
+	CLILogin             *RunnerCLILoginRequest    `json:"cliLogin,omitempty"`
+	CLILoginOwnerID      int64                     `json:"cliLoginOwnerId,omitempty"`
 	Maintenance          *RunnerMaintenanceRequest `json:"maintenance,omitempty"`
 	ModelProvider        string                    `json:"modelProvider,omitempty"`
 	SSHHostKeyAddress    string                    `json:"sshHostKeyAddress,omitempty"`
@@ -239,6 +242,28 @@ type WorkspaceTerminalRequest struct {
 	Data      string    `json:"data,omitempty"`
 	Cols      int       `json:"cols,omitempty"`
 	Rows      int       `json:"rows,omitempty"`
+}
+
+// RunnerCLILoginRequest drives an interactive, whitelisted CLI authentication
+// PTY inside a dedicated Runner host profile. Arbitrary commands are never accepted.
+type RunnerCLILoginRequest struct {
+	Provider  string `json:"provider"`
+	Operation string `json:"operation"`
+	ID        string `json:"id,omitempty"`
+	Data      string `json:"data,omitempty"`
+	Cols      int    `json:"cols,omitempty"`
+	Rows      int    `json:"rows,omitempty"`
+}
+
+// SupportsRunnerWebCLILogin reports whether the platform allows controlled web
+// CLI authentication for provider on an owner-bound Runner.
+func SupportsRunnerWebCLILogin(provider string) bool {
+	switch provider {
+	case "agy", "claude-code", "codex", "codebuddy", "grok", "opencode":
+		return true
+	default:
+		return false
+	}
 }
 
 // BrowserRequest drives the run's agent browser from the task panel. Frames

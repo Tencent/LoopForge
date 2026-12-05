@@ -43,6 +43,16 @@ type TerminalResult struct {
 	Exited bool   `json:"exited"`
 }
 
+// HandleCommand opens or drives a controlled non-sandbox command PTY (such as a
+// whitelisted CLI login session). Passing an empty home guarantees closing the
+// PTY never deletes any directory on the host.
+func (p *TerminalPool) HandleCommand(scope string, req domain.WorkspaceTerminalRequest, release func(), openCommand func() (*exec.Cmd, error)) (TerminalResult, error) {
+	return p.handle(scope, req, release, func() (*exec.Cmd, string, error) {
+		cmd, err := openCommand()
+		return cmd, "", err
+	})
+}
+
 // Handle is the legacy local-only terminal entry point. Production callers
 // should use HandleSandbox so terminals share the run's actual isolation driver.
 func (p *TerminalPool) Handle(root, scope string, req domain.WorkspaceTerminalRequest, release func()) (TerminalResult, error) {
@@ -291,6 +301,16 @@ func (p *TerminalPool) CloseScope(scope string) {
 			s.timer.Stop()
 			s.stop()
 		}
+	}
+}
+
+func (p *TerminalPool) CloseAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, s := range p.sessions {
+		delete(p.sessions, id)
+		s.timer.Stop()
+		s.stop()
 	}
 }
 

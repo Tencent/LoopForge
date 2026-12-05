@@ -114,17 +114,25 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-### Đăng nhập OAuth cho từng profile (`agy` không có subcommand `login`)
+### Đăng nhập OAuth cho từng profile
 
-`agy` v1.5.25 đăng nhập bằng chế độ CLI tương tác (`agy`), truyền `SSH_CONNECTION="local"` và `DBUS_SESSION_BUS_ADDRESS=""` để ép lưu token vào đúng file dưới `$HOME`:
+Có 2 cách đăng nhập vào đúng hồ sơ `$HOME` của từng Runner (`acc1`..`acc5`):
 
-```bash
-HOME=/home/ubuntu/agy-profiles/acc1 DBUS_SESSION_BUS_ADDRESS="" SSH_CONNECTION="local" agy
-# Hoàn tất OAuth trên trình duyệt -> gõ /exit hoặc Ctrl+C -> restart service:
-sudo systemctl restart loopforge-runner-agy-1.service
-```
+1. **Qua giao diện Web trên `#/runners` (khuyến nghị, có kiểm soát)**:
+   - Tại thẻ Runner (khi đang `online` và thuộc quyền sở hữu của bạn), bấm nút **`⋯`** trên dòng runtime (`Antigravity`, `Claude Code`, `Codex`, `CodeBuddy`, `Grok Build`, `OpenCode`) → chọn **`Đăng nhập CLI trên web`** (hoặc **`Đăng nhập OAuth trên web`** với Grok).
+   - Hệ thống mở modal tương tác PTY qua `POST /api/runners/:id/cli-login`, chỉ chạy **đúng lệnh đăng nhập trong whitelist** gắn đúng `HOME` của Runner đó (tuyệt đối không mở shell host tự do), tự tách liên kết OAuth (`https://...`) để bấm mở trình duyệt và cho gửi mã/URL callback hoặc `/exit`. Khi đóng phiên, Runner tự làm mới danh sách runtime và heartbeat.
 
-Hoặc dùng script bọc `/usr/local/bin/agy-login-profile <1..5>` đã cài sẵn trong VM.
+2. **Trực tiếp trên máy chủ Runner (`agy` không có subcommand `login`)**:
+
+   `agy` v1.5.25 đăng nhập bằng chế độ CLI tương tác (`agy`), truyền `SSH_CONNECTION="local"` và `DBUS_SESSION_BUS_ADDRESS=""` để ép lưu token vào đúng file dưới `$HOME`:
+
+   ```bash
+   HOME=/home/ubuntu/agy-profiles/acc1 DBUS_SESSION_BUS_ADDRESS="" SSH_CONNECTION="local" agy
+   # Hoàn tất OAuth trên trình duyệt -> gõ /exit hoặc Ctrl+C -> restart service:
+   sudo systemctl restart loopforge-runner-agy-1.service
+   ```
+
+   Hoặc dùng script bọc `/usr/local/bin/agy-login-profile <1..5>` đã cài sẵn trong VM.
 
 ---
 

@@ -61,6 +61,7 @@ type Daemon struct {
 	workspacePreparing      sync.Map // run ID -> active environment preflight, not historical file stamp
 	workspacePreparation    sync.Map
 	workspaceTerminals      runtime.TerminalPool
+	cliLoginTerminals       runtime.TerminalPool
 	checkpointTransfers     runtime.CheckpointTransfers
 	grokWorkspaceAdmissions sync.Map // workspace owner -> *sync.RWMutex; outer ACP admission fence
 	workspaceGates          sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
@@ -238,6 +239,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	d.closeAllRunSandboxes(closeCtx)
 	cancel()
+	d.cliLoginTerminals.CloseAll()
 	d.disconnect(context.Background())
 	return err
 }

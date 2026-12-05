@@ -128,7 +128,7 @@ var errRunnerWorkspaceUnavailable = errors.New("runner workspace unavailable")
 func (h *runnerControlHub) requestWorkspace(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
 	// The settings endpoint checks presence before dispatch. Registration can
 	// mark a Runner online just before its first control socket connects.
-	waitForControl := request.Operation == domain.RunnerWorkspaceOperationRootSettings
+	waitForControl := request.Operation == domain.RunnerWorkspaceOperationRootSettings || request.Operation == domain.RunnerWorkspaceOperationCLILogin
 	return h.request(ctx, runnerID, request, true, waitForControl)
 }
 
@@ -273,6 +273,14 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 			}, false, nil
 		}
 		request.WorkspaceRootOwnerID = 0
+	}
+	if request.Operation == domain.RunnerWorkspaceOperationCLILogin {
+		if request.CLILoginOwnerID <= 0 || request.CLILoginOwnerID != conn.ownerUserID {
+			return domain.RunnerWorkspaceResponse{
+				Status: http.StatusConflict, Error: "执行机器绑定已变更，请刷新后重试",
+			}, false, nil
+		}
+		request.CLILoginOwnerID = 0
 	}
 	// Older runners ignore the optional workspace field when decoding JSON.
 	request.GitSSHKnownHosts = runnerWorkspaceSSHKnownHosts(gitwork.WithSSHKnownHostsLookup(ctx, h.sshHostLookup), request)
