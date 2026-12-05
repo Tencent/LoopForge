@@ -152,6 +152,8 @@
   "该用户名已被使用": "This username is already in use.",
   "省 Token": "Fewer tokens",
   "等待人工确认": "Awaiting human approval",
+  "运行正在等待人工确认，无需暂停": "This run is already waiting for human approval.",
+  "已解除暂停：运行仍在等待人工确认": "Pause cleared. The run is still waiting for human approval.",
   "管理员已确认收到": "An admin confirmed receipt",
   "绑定链接无效": "This binding link is invalid",
   "继续开发分支": "Continue a branch",
