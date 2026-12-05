@@ -582,7 +582,8 @@ test('a clarification answer is sent as the model wrote it in both languages', a
     host.querySelectorAll('.issue-clarify-option').forEach((button) => button.classList.add('selected'));
     const reply = new vm.Script(`const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];(${collect})()`)
       .runInContext(dom.getInternalVMContext());
-    assert.equal(reply, '1. 需求名称怎么定？ 需求名称、分支', lang);
+    const separator = lang === 'en' ? ', ' : '、';
+    assert.equal(reply, `1. 需求名称怎么定？ 需求名称${separator}分支`, lang);
     dom.window.close();
   }
 });

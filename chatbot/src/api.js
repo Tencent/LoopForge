@@ -3,7 +3,11 @@ import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
 import { actionName, draftName } from "./platform.js";
 import { displayCopy, uiText } from "./display-copy.js";
 export async function api(path, options = {}) {
-  const headers = { accept: "application/json", ...options.headers };
+  const lang = globalThis.document?.documentElement?.dataset?.lang;
+  const headers = { accept: "application/json" };
+  if (typeof path === "string" && path.startsWith("/api/") && (lang === "en" || lang === "zh"))
+    headers["X-LoopForge-Language"] = lang;
+  Object.assign(headers, options.headers);
   if (options.body && !(options.body instanceof FormData))
     headers["content-type"] = "application/json";
   const response = await fetch(path, {
@@ -15,7 +19,12 @@ export async function api(path, options = {}) {
     response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok)
     throw Object.assign(
-      new Error(data?.error || `请求失败（${response.status}）`),
+      new Error(
+        data?.error ||
+          (lang === "en"
+            ? `Request failed (HTTP ${response.status}).`
+            : `请求失败（${response.status}）`),
+      ),
       { status: response.status },
     );
   return data;

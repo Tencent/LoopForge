@@ -24,6 +24,37 @@ test("offers install only for a missing CLI failure", () => {
   ).toEqual({ label: "Claude Code", engine: "claude-code" });
 });
 
+test("shows English installation progress, retry, and completion notices", async () => {
+  const previous = document.documentElement.dataset.lang;
+  document.documentElement.dataset.lang = "en";
+  const error = "Could not download the installation script (HTTP 503)";
+  const startedAt = new Date(Date.now() - 5000).toISOString();
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "missing" }))
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "installing", phase: "downloading", downloadedBytes: 512, totalBytes: 1024, startedAt }, 202))
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "failed", phase: "downloading", error }))
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "installed" }));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const done = vi.fn();
+    const action = userEvent.setup();
+    render(<CLIInstallAction executor={{ engine: "pi", label: "Pi" }} onResult={done} />);
+    await action.click(await screen.findByRole("button", { name: "Install Pi" }));
+    expect(screen.getByRole("progressbar", { name: "Installation script download progress" })).toHaveAttribute("aria-valuenow", "512");
+    expect(screen.getByText("Downloading the installation script…")).toBeInTheDocument();
+    expect(screen.getByText(/Elapsed time:/)).toBeInTheDocument();
+    expect(await screen.findByText(error, {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(screen.getByText("Download and installation failed")).toBeInTheDocument();
+    await action.click(screen.getByRole("button", { name: "Retry installation" }));
+    expect(screen.getByText("Pi is installed. Send your message again.")).toBeInTheDocument();
+    expect(done).toHaveBeenCalledWith("Pi 已安装，请重新发送。", "pi");
+    expect(displayCLIInstallNotice("Pi 已安装，请重新发送。")).toBe("Pi is installed. Send your message again.");
+  } finally {
+    if (previous) document.documentElement.dataset.lang = previous;
+    else delete document.documentElement.dataset.lang;
+  }
+});
+
 test("acknowledges the click, follows the install and asks to send again", async () => {
   let acknowledge;
   const submission = new Promise((resolve) => { acknowledge = resolve; });
