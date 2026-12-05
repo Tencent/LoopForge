@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 type AgentToolMode string
@@ -158,6 +159,13 @@ type agentNativeReview struct {
 // poll and waits up to wait for its verdict; done is false when the hook has
 // to poll again. ok is false when the approval ID is reused for different
 // input. The review follows the turn's context, so a stopped turn cancels it.
+func sessionLanguage(s *AgentToolSession) locale.Language {
+	if s == nil || s.ctx == nil {
+		return locale.Chinese
+	}
+	return locale.FromContext(s.ctx)
+}
+
 func (s *AgentToolSession) nativeReview(ctx context.Context, wait time.Duration, id, digest string, review func(context.Context) assistantApprovalReview) (assistantApprovalReview, bool, bool) {
 	s.mu.Lock()
 	item, found := s.nativeReviews[id]
@@ -470,6 +478,9 @@ func (s *AgentToolSession) commitFinal(result AgentTerminalResult) error {
 	default:
 	}
 	s.committed.Store(true)
+	if s.ctx != nil {
+		assistantDiagnosticsFrom(s.ctx).commitReply()
+	}
 	if s.CancelModel != nil {
 		s.CancelModel()
 	}

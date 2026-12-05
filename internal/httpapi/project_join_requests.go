@@ -86,17 +86,22 @@ func (h *projectsHandlers) joinRequests(c *gin.Context) {
 		return
 	}
 	admin := h.isPlatformAdmin(c.Request)
-	reviews := map[string]bool{}
-	out := make([]domain.ProjectJoinRequest, 0, len(all))
+	type access struct{ mayReview, member bool }
+	type listedRequest struct {
+		domain.ProjectJoinRequest
+		ViewerIsProjectMember bool `json:"viewerIsProjectMember"`
+	}
+	projects := make(map[string]access)
+	out := make([]listedRequest, 0, len(all))
 	for _, v := range all {
-		allowed, seen := reviews[v.ProjectID]
+		a, seen := projects[v.ProjectID]
 		if !seen {
 			p, found := h.repo.Project(v.ProjectID)
-			allowed = admin || found && domain.CanReviewProjectJoin(p, uid)
-			reviews[v.ProjectID] = allowed
+			a = access{mayReview: admin || found && domain.CanReviewProjectJoin(p, uid), member: found && p.HasMember(uid)}
+			projects[v.ProjectID] = a
 		}
-		if allowed || v.UserID == uid {
-			out = append(out, v)
+		if a.mayReview || v.UserID == uid {
+			out = append(out, listedRequest{ProjectJoinRequest: v, ViewerIsProjectMember: a.member})
 		}
 	}
 	c.JSON(http.StatusOK, out)

@@ -34,7 +34,7 @@ const analytics = {
   ],
 };
 
-async function deliveryPage(t, { lang = '', scope = 'project' } = {}) {
+async function deliveryPage(t, { lang = 'zh', scope = 'project' } = {}) {
   const app = await loadApp({ lang });
   t.after(app.close);
   app.evaluate(`

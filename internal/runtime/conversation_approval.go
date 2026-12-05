@@ -93,6 +93,7 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 		if err := writeAgentCLIFile(home, ".config/opencode/plugins/loopforge-approval.js", []byte(conversationOpenCodeApproval)); err != nil {
 			return command, err
 		}
+		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{openCodeApprovalVersionEnv: "1"})
 	case AgentCLICursor:
 		// Cursor's preToolUse hook covers native reads, edits and shell alike.
 		data, _ := json.Marshal(map[string]any{"version": 1, "hooks": map[string]any{"preToolUse": []any{map[string]any{"command": launch + " cursor", "timeout": conversationApprovalHookWatchdog, "failClosed": true}}}})
@@ -228,7 +229,15 @@ export default function(pi) {
 }
 `
 const conversationOpenCodeApproval = conversationApprovalJS + `
-export const LoopForgeApproval=async()=>({"tool.execute.before":async(input,output)=>{await approve(input.tool,output.args)}});
+// Early V1 releases require a function, while V2 loads a setup object.
+const v1=async()=>({"tool.execute.before":async(input,output)=>{await approve(input.tool,output.args)}});
+const v2={
+  id:"loopforge.approval",
+  async setup(ctx) {
+    await ctx.tool.hook("execute.before",async(event)=>{await approve(event.tool,event.input)});
+  },
+};
+export default process.env.` + openCodeApprovalVersionEnv + `==="2"?v2:v1;
 `
 const conversationDSHApproval = conversationApprovalJS + `
 export const inject=["tools"];

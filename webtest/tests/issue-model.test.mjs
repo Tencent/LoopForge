@@ -138,3 +138,25 @@ test('issue model derives lanes, health, stages, outcomes, and action markup', a
   assert.match(app.document.querySelector('#issueActionPopover').textContent, /编辑需求/);
   assert.match(app.document.querySelector('#issueActionPopover').textContent, /关闭需求/);
 });
+
+test('read-only project members can open requirements and logs without mutation controls', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`(() => {
+    state.authRequired = true;
+    state.currentUser = { id: 62, loginName: 'viewer' };
+    state.data.projects = [{ id: 'handoff', ownerId: 81, members: [{ userId: 62, role: 'viewer' }] }];
+    const issue = { id: 'refund', projectId: 'handoff', status: 'todo', deletionAllowed: true };
+    const run = { id: 'refund-run', status: 'failed', nodes: {} };
+    const row = issueActionButtons(issue);
+    const detail = issueProgressActionsHTML(issue, run, { includeIssueActions: true });
+    const writable = issueCanDelete(issue);
+    state.data.projects[0].members[0].role = 'member';
+    return { row, detail, writable, restored: issueCanDelete(issue) };
+  })()`);
+  assert.match(result.row, /data-open-issue="refund"/);
+  assert.match(result.detail, /data-open-logs="refund-run"/);
+  assert.doesNotMatch(result.row + result.detail, /data-(?:edit|delete|trigger|dispatch|retry|reopen)-issue/);
+  assert.equal(result.writable, false);
+  assert.equal(result.restored, true);
+});

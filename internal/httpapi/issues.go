@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/tracker"
 
@@ -744,16 +745,17 @@ func promoteClarifiedIssueTodo(issue *domain.Issue) {
 }
 
 const (
-	clarificationHeading       = "## LoopForge 澄清结论"
-	legacyClarificationHeading = "## AgentFlow 澄清结论"
+	clarificationHeading        = "## LoopForge 澄清结论"
+	legacyClarificationHeading  = "## AgentFlow 澄清结论"
+	englishClarificationHeading = "## LoopForge clarification conclusion"
 )
 
-func appendClarificationDescription(description, summary string) string {
+func appendClarificationDescription(lang locale.Language, description, summary string) string {
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
 		return description
 	}
-	block := clarificationHeading + "\n\n" + summary
+	block := lang.Text(clarificationHeading, englishClarificationHeading) + "\n\n" + summary
 	desc, _ := splitClarificationDescription(description)
 	desc = strings.TrimRight(desc, " \t\r\n")
 	if desc == "" {
@@ -768,7 +770,7 @@ func splitClarificationDescription(description string) (body, summary string) {
 	offset := 0
 	for line := range strings.SplitAfterSeq(description, "\n") {
 		heading := strings.TrimRight(line, " \t\r\n")
-		if heading == clarificationHeading || heading == legacyClarificationHeading {
+		if heading == clarificationHeading || heading == legacyClarificationHeading || heading == englishClarificationHeading {
 			return strings.TrimRight(description[:offset], " \t\r\n"), strings.TrimSpace(description[offset+len(line):])
 		}
 		offset += len(line)
@@ -777,13 +779,15 @@ func splitClarificationDescription(description string) (body, summary string) {
 }
 
 func clarificationComment(issue domain.Issue, summary string) string {
-	source := "工作项"
+	lang := locale.Language(issue.Clarification.Language)
+	source := lang.Text("工作项", "work item")
 	if issue.Source == "gongfeng" {
-		source = "工蜂 Issue"
+		source = lang.Text("工蜂 Issue", "Gongfeng issue")
 	} else if issue.Source == "tapd" {
-		source = "TAPD 需求"
+		source = lang.Text("TAPD 需求", "TAPD requirement")
 	}
-	return fmt.Sprintf("%s\n\n%s\n\n---\n来源：%s `%s`，由 LoopForge 基于当前描述和用户回答生成。", clarificationHeading, strings.TrimSpace(summary), source, issue.ID)
+	return fmt.Sprintf(lang.Text("%s\n\n%s\n\n---\n来源：%s `%s`，由 LoopForge 基于当前描述和用户回答生成。",
+		"%s\n\n%s\n\n---\nLoopForge generated this conclusion for %s `%s` from the current description and answers."), lang.Text(clarificationHeading, englishClarificationHeading), strings.TrimSpace(summary), source, issue.ID)
 }
 
 func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
