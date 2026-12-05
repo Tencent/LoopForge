@@ -680,9 +680,16 @@ describe("App", () => {
     }
   });
 
-  test("create-and-clarify handoff pre-fills a clarify prompt and cleans mentionIntent", async () => {
+  test.each([
+    ["zh", "帮我澄清这个需求"],
+    ["en", "Help me clarify this requirement."],
+  ])("create-and-clarify uses the %s prompt and preserves the requirement title", async (lang, prompt) => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
+    const originalTranslate = window.lfTranslate;
+    if (lang === "en") {
+      window.lfTranslate = (text) => text === "帮我澄清这个需求" ? prompt : text;
+    }
     const issues = {
       i1: { id: "i1", title: "导出 CSV", projectId: "p1" },
       i2: { id: "i2", title: "筛选条件", projectId: "p1" },
@@ -698,7 +705,7 @@ describe("App", () => {
     try {
       view = render(<App />);
       const box = screen.getByRole("textbox");
-      await waitFor(() => expect(box.value).toBe("@导出 CSV 帮我澄清这个需求"));
+      await waitFor(() => expect(box.value).toBe(`@导出 CSV ${prompt}`));
       expect(new URLSearchParams(location.search).has("mentionIssue")).toBe(false);
       expect(new URLSearchParams(location.search).has("mentionIntent")).toBe(false);
 
@@ -707,10 +714,11 @@ describe("App", () => {
         origin: location.origin,
         source: window.parent,
       }));
-      await waitFor(() => expect(box.value).toBe("@筛选条件 帮我澄清这个需求"));
+      await waitFor(() => expect(box.value).toBe(`@筛选条件 ${prompt}`));
     } finally {
       view?.unmount();
       globalThis.fetch = originalFetch;
+      window.lfTranslate = originalTranslate;
       Object.assign(chat, previous);
       delete chat.startProjectDraft;
       localStorage.clear();

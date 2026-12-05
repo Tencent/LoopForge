@@ -9,6 +9,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -135,7 +136,7 @@ func TestDispatchedClarificationReachesRunnerAndRetry(t *testing.T) {
 	}
 	const frozen = "Preserve application ordering when the literal {{repository}} appears."
 	issue := domain.Issue{ID: "test-clarification-input", Title: "Sample requirement", ProjectID: "platform", Kind: "issue", WorkflowID: wf.ID,
-		Description:   appendClarificationDescription("Original description", frozen),
+		Description:   appendClarificationDescription(locale.Chinese, "Original description", frozen),
 		Clarification: domain.ClarificationAssessment{Summary: frozen, Status: domain.ClarificationReady}}
 	if err := st.PutIssue(issue); err != nil {
 		t.Fatal(err)
@@ -155,7 +156,7 @@ func TestDispatchedClarificationReachesRunnerAndRetry(t *testing.T) {
 	const updated = "Allow application reordering."
 	if _, err := st.PatchIssue(issue.ID, func(current *domain.Issue) error {
 		current.Clarification.Summary = updated
-		current.Description = appendClarificationDescription(current.Description, updated)
+		current.Description = appendClarificationDescription(locale.Chinese, current.Description, updated)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

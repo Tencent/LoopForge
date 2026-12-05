@@ -13,6 +13,8 @@ import {
   buildKnowledgeSummary,
   formatTextForCopy,
 } from "./knowledge-citations.js";
+import { displayCLIInstallNotice } from "./cli-install.jsx";
+import { uiText } from "./display-copy.js";
 
 export function MessageTime({ messages, index }) {
   const date = messageSentAt(messages, index);
@@ -188,7 +190,7 @@ export function AssistantTurn({
           readOnly={readOnly}
         />
       ) : message.unfinished ? (
-        <p className="reply-stopped">本轮未完成 · {message.unfinished}</p>
+        <p className="reply-stopped">{uiText("本轮未完成 · ", "Reply unfinished · ")}{displayCLIInstallNotice(message.unfinished)}</p>
       ) : reply.stopped ? (
         <p className="reply-stopped">已停止，以上是停止前的内容。</p>
       ) : null}

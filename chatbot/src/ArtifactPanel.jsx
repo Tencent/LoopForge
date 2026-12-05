@@ -14,7 +14,7 @@ import { DeferredActivity } from "./ActivityTrace";
 import { collectSubagents, resumeMissed } from "./activity";
 import { IconButton } from "./ui";
 import { definitionTarget, actionName, isWorkflowDocument } from "./platform.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import { useArtifactPanelLayout } from "./useArtifactPanelLayout";
 import "./artifact-panel.css";
 
@@ -300,6 +300,7 @@ export default function ArtifactPanel({
   const matches = (...values) =>
     !query ||
     values.filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
+  const displayTerms = (...labels) => labels.flatMap((label) => [label, displayCopy(label)]);
   const matchesArtifact = (artifact, group) =>
     matches(
       artifact.name,
@@ -309,8 +310,7 @@ export default function ArtifactPanel({
       artifact.asset?.name,
       artifact.asset?.description,
       artifact.asset?.status,
-      artifact.draft?.tool && actionName(artifact.draft.tool),
-      group,
+      ...displayTerms(group, artifact.draft?.tool && actionName(artifact.draft.tool)),
     );
   const visibleItems = items.filter((artifact) =>
     matchesArtifact(artifact, "文件"),
@@ -322,13 +322,13 @@ export default function ArtifactPanel({
     matchesArtifact(artifact, "待确认操作"),
   );
   const visibleMergeRequests = mergeRequests.filter((artifact) =>
-    matches(artifact.name, artifact.source, artifact.url, "合并请求"),
+    matches(artifact.name, artifact.source, artifact.url, ...displayTerms("合并请求")),
   );
   const visibleRuns = runs.filter((run) =>
     matches(
       run.id,
       run.workflowSnapshot?.name,
-      runStatus[run.status] || run.status,
+      ...displayTerms(runStatus[run.status] || run.status, "LOOP 运行"),
       ...(run.workflowSnapshot?.nodes || []).flatMap((item) => [
         item.id,
         item.name,
@@ -346,8 +346,9 @@ export default function ArtifactPanel({
       ...Object.values(agent.models || {}),
       agent.model,
       subagentStatus(agent, live).label,
-      ...agent.dispatches.map((step) => step.detail),
       "子 Agent",
+      uiText("子 Agent", "Subagents"),
+      ...agent.dispatches.map((step) => step.detail),
     ),
   );
   const matchCount =
@@ -494,7 +495,7 @@ export default function ArtifactPanel({
                   }
                 >
                   <HarnessIcon name="stage-browser" size={14} />
-                  <span>浏览器</span>
+                  <span>{uiText("浏览器", "Browser")}</span>
                 </button>
                 <button
                   type="button"
@@ -575,8 +576,8 @@ export default function ArtifactPanel({
             ) : null}
             {selectedAgent ? (
               <>
-                <span className="artifact-node-title" data-i18n-skip={selectedAgent.role || selectedAgent.subagent ? "" : undefined}>{subagentName(selectedAgent)}</span>
-                <small className="node-header-meta" title={[selectedAgent.subagent, selectedAgent.agentId, selectedAgent.model].filter(Boolean).join(" · ")}>
+                <span className="artifact-node-title" data-i18n-skip="">{subagentName(selectedAgent)}</span>
+                <small className="node-header-meta" data-i18n-skip="" title={[selectedAgent.subagent, selectedAgent.agentId, selectedAgent.model].filter(Boolean).join(" · ")}>
                   {[subagentStatus(selectedAgent, live).label, selectedAgent.model].filter(Boolean).join(" · ")}
                 </small>
               </>
@@ -659,7 +660,7 @@ export default function ArtifactPanel({
             </label>
             {query ? (
               <span className="artifact-search-count" role="status">
-                {matchCount} 项
+                {uiText(`${matchCount} 项`, `${matchCount} ${matchCount === 1 ? "result" : "results"}`)}
               </span>
             ) : null}
           </div>
@@ -883,7 +884,7 @@ export default function ArtifactPanel({
               ) : null}
               {visibleSubagents.length ? (
                 <section className="artifact-section">
-                  <h3>子 Agent</h3>
+                  <h3>{uiText("子 Agent", "Subagents")}</h3>
                   {visibleSubagents.map((agent) => {
                     const status = subagentStatus(agent, live);
                     const count = agent.dispatches.length;
@@ -910,12 +911,12 @@ export default function ArtifactPanel({
                           />
                         </span>
                         <span className="artifact-file-copy">
-                          <strong data-i18n-skip={agent.role || agent.subagent ? "" : undefined}>{subagentName(agent)}</strong>
+                          <strong data-i18n-skip="">{subagentName(agent)}</strong>
                           <small>
                             <i className={`artifact-run-dot status-${{ done: "succeeded", running: "running", failed: "failed" }[status.tone] || "canceled"}`} />
                             {status.label}
-                            {agent.model ? ` · 模型 ${agent.model}` : ""}
-                            {count > 1 ? ` · 派发 ${count} 次` : ""}
+                            {agent.model ? <span data-i18n-skip="">{uiText(` · 模型 ${agent.model}`, ` · Model ${agent.model}`)}</span> : null}
+                            {count > 1 ? uiText(` · 派发 ${count} 次`, ` · ${count} dispatches`) : ""}
                             {agent.dispatches.at(-1)?.detail
                               ? ` · ${agent.dispatches.at(-1).detail}`
                               : ""}
@@ -936,8 +937,8 @@ export default function ArtifactPanel({
               {!matchCount ? (
                 <div className="artifact-panel-empty" role="status">
                   <HarnessIcon name="artifact" size={28} />
-                  <p>{query ? "没有匹配的产物。" : "此会话还没有产物。"}</p>
-                  {!query ? <p>会话生成的文档、图片、代码文件和 LOOP 节点交付物会出现在这里。</p> : null}
+                  <p>{query ? uiText("没有匹配的产物。", "No matching artifacts.") : uiText("此会话还没有产物。", "No artifacts yet.")}</p>
+                  {!query ? <p>{uiText("会话生成的文档、图片、代码文件和 LOOP 节点交付物会出现在这里。", "Documents, images, code files, and LOOP deliverables from this conversation will appear here.")}</p> : null}
                 </div>
               ) : null}
             </>
