@@ -115,6 +115,130 @@ test('technical waits are not approvable and show diagnostics with the correct r
   assert.match(output.querySelector('details pre').textContent,/origin differs from the frozen clone URL/);
 });
 
+test('a run paused while a human gate waits keeps the gate decision, not a dead resume button', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      const gate={id:'accept',name:'人工验收',type:'approval',rejectTo:'implement',taskPrompt:'检查结果'};
+      const wf={id:'flow-gate',name:'交付 LOOP',version:1,revision:1,nodes:[
+        {id:'implement',name:'开发实现',type:'agent'},{...gate},{id:'deliver',name:'交付',type:'agent'}],
+        edges:[{source:'implement',target:'accept'},{source:'accept',target:'deliver'}]};
+      const base={id:'paused-gate-run',status:'waiting',workflowId:'flow-gate',workflowSnapshot:wf,
+        executionContext:{responsibleUserId:7,projectId:'project-1'},
+        nodes:{implement:{status:'succeeded'},accept:{status:'waiting_approval',gateResult:{decision:'human',summary:'需要确认'}}}};
+      state.currentUser={id:7,loginName:'reviewer'};
+      state.data.projects=[{id:'project-1',key:'PRJ',name:'项目'}];
+      state.data.tasks=[{id:'task-1',runId:'paused-gate-run',issueId:'issue-1'}];
+      state.data.issues=[{id:'issue-1',projectId:'project-1',number:3,title:'暂停在门禁的需求'}];
+      const pausedAtGate={...base,pauseRequested:true};
+      const userPaused={...base,pauseRequested:true,nodes:{...base.nodes,accept:{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}};
+      const idlePause={...base,pauseRequested:true,nodes:{implement:{status:'succeeded'},accept:{status:'succeeded'},deliver:{status:'succeeded'}}};
+      state.data.runs=[pausedAtGate];state.data.workflows=[wf];
+      return {
+        gateApplies:pausedPanelApplies(pausedAtGate),
+        gateNodes:pausedWorkflowNodes(pausedAtGate).map(n=>n.id),
+        gateCard:approvalCardHTML(pausedAtGate),
+        userApplies:pausedPanelApplies(userPaused),
+        userCard:approvalCardHTML(userPaused),
+        idleApplies:pausedPanelApplies(idlePause),
+        idlePanel:pausedRunPanelHTML(idlePause),
+      };
+    })()
+  `);
+  // Paused while an ordinary human gate waits: not a pause checkpoint. The card
+  // keeps the gate's approve / rework buttons, and the paused panel's 直接继续
+  // (which the server rejects with "paused node not found") must not render.
+  assert.equal(result.gateApplies, false);
+  assert.equal(result.gateNodes.length, 0);
+  assert.equal(result.gateCard.includes('data-resume-paused'), false);
+  assert.match(result.gateCard, /data-approve="paused-gate-run" data-node="accept"/);
+  assert.match(result.gateCard, /退回上游「开发实现」/);
+  assert.match(result.gateCard, /已暂停/);
+  // A node the user paused mid-execution and a settled graph stay resumable.
+  assert.equal(result.userApplies, true);
+  assert.match(result.userCard, /data-resume-paused/);
+  assert.equal(result.idleApplies, true);
+  assert.match(result.idlePanel, /data-resume-paused/);
+
+  app.evaluate(`state.selectedRunNode='accept';state.activeRun=state.data.runs[0];renderRunDetail(state.activeRun)`);
+  const host=app.document.querySelector('#runDetail');
+  const input=host.querySelector('.approval-callout [data-human-context]');
+  assert.ok(input);
+  input.value='请复核金额';
+  input.focus();
+  app.evaluate(`patchRunLive(state.activeRun)`);
+  assert.equal(host.querySelector('.approval-callout [data-human-context]'),input,'an ordinary update keeps the gate input mounted');
+  assert.equal(input.value,'请复核金额');
+  assert.equal(app.document.activeElement,input);
+});
+
+for (const action of ['approve', 'reject']) {
+  test('paused run detail sends the displayed gate attempt on ' + action, async (t) => {
+    const app = await loadApp();
+    t.after(app.close);
+    const run = {
+      id: 'refund-detail', status: 'waiting', pauseRequested: true, workflowId: 'refund',
+      workflowSnapshot: {
+        id: 'refund', name: '退款',
+        nodes: [{id:'draft', name:'核对', type:'approval'}, {id:'check', name:'验收', type:'approval', rejectTo:'draft'}],
+        edges: [{source:'draft', target:'check'}],
+      },
+      nodes: {
+        draft: {nodeId:'draft', status:'succeeded'},
+        check: {nodeId:'check', status:'waiting_approval', attempt:3, reworkCount:2},
+      },
+    };
+    const path = '/api/runs/refund-detail/' + action;
+    app.router.post(path, {error:'节点已经变化'}, 409);
+    app.evaluate('state.currentUser={id:7};state.data.runs=[' + JSON.stringify(run) + '];state.selectedRunNode="check";state.activeRun=state.data.runs[0];renderRunDetail(state.activeRun)');
+    const card = app.document.querySelector('#runDetail .approval-callout');
+    card.querySelector('[data-human-context]').value = '复核金额';
+    const button = card.querySelector('[data-' + action + ']');
+    if (action === 'approve') app.evaluate('state.activeRun.nodes.check.attempt=4');
+    const decision = button.onclick();
+    if (action === 'reject') {
+      await settle(2);
+      app.evaluate('state.activeRun.nodes.check.attempt=4');
+      app.document.querySelector('#confirmOkBtn').click();
+    }
+    await decision;
+    const sent = app.router.calls.find(call => call.method === 'POST' && call.path === path);
+    assert.ok(sent);
+    assert.equal(sent.body.context, '复核金额');
+    assert.deepEqual(sent.body.expected, {status:'waiting_approval', attempt:3, reworkCount:2});
+  });
+}
+
+test('paused approval cards load the frozen gate definition before offering a return target', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const summary = {id:'paused-refund',status:'waiting',pauseRequested:true,workflowId:'refund',
+    nodes:{check:{nodeId:'check',status:'waiting_approval'}},workflowSnapshot:{id:'refund'}};
+  const full = {...summary,workflowSnapshot:{id:'refund',nodes:[
+    {id:'draft',name:'核对金额',type:'approval'}, {id:'check',name:'验收',type:'approval',rejectTo:'draft'}
+  ]}};
+  app.router.get('/api/runs',[summary]);
+  app.router.get('/api/tasks',[]);
+  app.router.get('/api/issues',[]);
+  app.router.get('/api/runs/paused-refund',full);
+  app.evaluate(`state.currentUser={id:7};state.projectFilter='';state.data.runs=[${JSON.stringify(summary)}];state.data.issues=[];state.data.tasks=[]`);
+  await app.evaluate('renderApprovals(true)');
+  const card = app.document.querySelector('#approvalList .ap-card');
+  assert.ok(card.querySelector('[data-approve="paused-refund"]'));
+  assert.equal(card.querySelector('[data-reject="paused-refund"]').dataset.target,'draft');
+  assert.ok(app.router.calls.some(c=>c.path==='/api/runs/paused-refund'));
+  const edit=card.querySelector('[data-human-context]');
+  edit.focus();edit.value='请复核金额';edit.setSelectionRange(1,3);
+  await app.evaluate('renderApprovals(true)');
+  const current=app.document.querySelector('#approvalList [data-human-context]');
+  assert.equal(current.value,'请复核金额');assert.equal(app.document.activeElement,current);
+  assert.deepEqual([current.selectionStart,current.selectionEnd],[1,3]);
+  app.evaluate("state.data.runs[0].nodes.check.attempt=2");
+  await app.evaluate('renderApprovals(true)');
+  assert.equal(app.document.querySelector('#approvalList [data-human-context]').value,'');
+});
+
 test('approval list sends context and removes the approved run after refreshing', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -238,4 +362,35 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.uniqueNested, texts.graphNested);
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
+});
+
+test('a refreshed paused approval card uses the current target and attempt even with no artifacts', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const makeRun = (attempt, target) => ({
+    id: 'refund-gate', projectId: 'project-1', executionContext: { projectId: 'project-1', responsibleUserId: 7 }, workflowId: 'refund', status: 'waiting', pauseRequested: true,
+    revision: attempt, updatedAt: `2026-12-02T00:00:0${attempt}Z`, artifactCount: 0, artifacts: [],
+    workflowSnapshot: { id: 'refund', name: '退款复核', nodes: [
+      { id: target, name: target, type: 'script' }, { id: 'gate', name: '复核', type: 'approval', rejectTo: target },
+    ], edges: [{ source: target, target: 'gate' }] },
+    nodes: { [target]: { status: 'succeeded' }, gate: { status: 'waiting_approval', attempt, reworkCount: attempt - 1 } },
+  });
+  const old = makeRun(1, 'original-check');
+  const current = makeRun(2, 'amount-check');
+  const summary = { ...current, workflowSnapshot: { id: 'refund' } };
+  app.evaluate(`state.currentUser={id:7,loginName:"reviewer"};state.activeRun=${JSON.stringify(old)};state.data.runs=[${JSON.stringify(summary)}];state.data.issues=[];state.data.tasks=[];`);
+  app.router.get('/api/runs/refund-gate', current);
+  app.router.post('/api/runs/refund-gate/approve', { ok: true });
+  app.router.get('/api/runs', []);
+  app.router.get('/api/tasks', []);
+  app.router.get('/api/issues', []);
+  await app.evaluate('renderApprovals(true)');
+  const target = app.document.querySelector('#approvalList [data-reject]')?.dataset.target;
+  const approve = app.document.querySelector('#approvalList [data-approve]');
+  assert.ok(approve,app.document.querySelector('#approvalList')?.textContent);
+  await approve.onclick();
+  const request = app.router.calls.find((c) => c.method === 'POST' && c.path === '/api/runs/refund-gate/approve');
+  assert.deepEqual({ target, expected: request?.body?.expected }, {
+    target: 'amount-check', expected: { status: 'waiting_approval', attempt: 2, reworkCount: 1 },
+  });
 });
