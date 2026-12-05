@@ -1,5 +1,6 @@
 import React, { createRef } from "react";
-import { render } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, expect, test, vi } from "vitest";
@@ -7,6 +8,7 @@ import MessageHistory from "../src/MessageHistory.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import { RichContent } from "../src/RichContent.jsx";
+import { api } from "../src/api.js";
 import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
 
@@ -19,6 +21,23 @@ beforeAll(() => {
   document.documentElement.dataset.lang = "en";
   for (const file of ["i18n-en.js", "i18n.js"]) {
     window.eval(readFileSync(path.resolve(process.cwd(), "../web", file), "utf8"));
+  }
+});
+
+test("API requests and gateway errors use the workbench language", async () => {
+  const fetch = vi.fn(async () => ({
+    ok: false,
+    status: 503,
+    json: async () => { throw new SyntaxError("Invalid JSON"); },
+  }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await expect(api("/api/health")).rejects.toThrow("Request failed (HTTP 503).");
+    expect(fetch).toHaveBeenCalledWith("/api/health", expect.objectContaining({
+      headers: expect.objectContaining({ "X-LoopForge-Language": "en" }),
+    }));
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 
@@ -54,6 +73,30 @@ test("the message list translates reply status but keeps what people and the mod
   expect(container.querySelector(".execution-step-target").textContent).toBe("echo 保存");
   expect(container.querySelector(".execution-body").getAttribute("aria-label")).not.toMatch(HAN);
   expect(container.querySelector(".live-elapsed").textContent).toMatch(/^Awaiting approval/);
+});
+
+test("live and saved traces localize the thinking controls and retain original details", async () => {
+  const startedAt = "2026-01-01T00:00:00Z";
+  const finishedAt = "2026-01-01T00:00:03Z";
+  const thinking = { id: "thought", kind: "thinking", text: 'The user wrote "你好".', startedAt };
+  const { container, rerender } = render(
+    <ReplyTimeline steps={[thinking]} startedAt={startedAt} live />,
+  );
+  expect(screen.getAllByText("Thinking")).toHaveLength(2);
+  rerender(<ReplyTimeline
+    steps={[{ ...thinking, finishedAt }]}
+    startedAt={startedAt}
+    finishedAt={finishedAt}
+    outcome="completed"
+  />);
+  await userEvent.setup().click(screen.getByText("Reply completed"));
+  expect(screen.getAllByText("Thought")).toHaveLength(2);
+  const execution = container.querySelector(".execution-body");
+  expect(execution).toHaveAttribute("aria-label", "Activity");
+  const row = execution.querySelector(".execution-item");
+  await userEvent.setup().click(within(row).getByText("Thought"));
+  expect(await within(row).findByText("Duration: 3s")).toBeInTheDocument();
+  expect(row.querySelector(".execution-thought .markdown")).toHaveTextContent(thinking.text);
 });
 
 test("the artifact panel translates its own controls but keeps file names and content", async () => {

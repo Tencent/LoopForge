@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -498,6 +499,28 @@ func sanitizeAssistantDiagnostic(text string, user domain.User, limit int) strin
 	return truncateRunes(text, limit)
 }
 
+func englishDiagnosticTimeline(timeline []domain.AssistantDiagnosticEvent) []domain.AssistantDiagnosticEvent {
+	events := slices.Clone(timeline)
+	for i := range events {
+		event := &events[i]
+		if event.Source != "platform" {
+			continue
+		}
+		switch event.Kind {
+		case "mcp.gateway_initialized":
+			event.Message = "CLI connected to the LoopForge session MCP gateway."
+		case "mcp.tools_listed":
+			var count, elapsedMS int
+			if n, err := fmt.Sscanf(event.Message, "平台网关返回 %d 个工具（耗时 %dms）", &count, &elapsedMS); n == 2 && err == nil {
+				event.Message = fmt.Sprintf("The gateway returned %d tools in %d ms.", count, elapsedMS)
+			}
+		default:
+			event.Message = locale.English.Message(event.Message)
+		}
+	}
+	return events
+}
+
 func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
 	if !ok {
@@ -524,6 +547,7 @@ func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 		}
 	}
 	if lang := locale.Request(c.Request); lang == locale.English {
+		report.Timeline = englishDiagnosticTimeline(report.Timeline)
 		if report.Failure != nil {
 			failure := localizeAssistantFailure(lang, *report.Failure)
 			report.Failure = &failure

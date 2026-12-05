@@ -2435,7 +2435,7 @@ Object.assign(window.LF_I18N_EN,{
 // Copy that stayed Chinese in English mode: static pages, bot linking, and panels the fragment pass only half-translated.
 Object.assign(window.LF_I18N_EN, {
   "正在进入工作台…": "Entering the workspace…",
-  "返回快速接入": "Back to quick start",
+  "返回快速接入": "Back to quick setup",
   "日常入口": "Daily",
   "工作总览": "Work overview",
   "先处理失败和待确认的需求，再看进行中的和最近结果。": "Start with failed items and ones waiting on you, then look at what's in progress and what just finished.",
