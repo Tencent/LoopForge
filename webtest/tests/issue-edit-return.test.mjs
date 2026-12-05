@@ -9,6 +9,40 @@ const issue = {
   status: 'todo', priority: 'medium', source: 'local', repositoryIds: ['repo-1'],
 };
 
+test('choosing a LOOP for a direct requirement saves LOOP delivery before start preflight', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const direct = { ...issue, workflowId: '', sopMode: 'none', automationState: 'ignored' };
+  const flow = { id: 'project-delivery', name: 'Project delivery', projectId: issue.projectId, status: 'published', publishedRevision: 1 };
+  app.router.put('/api/issues', call => {
+    assert.equal(call.body.sopMode, 'sop');
+    assert.equal(call.body.workflowId, flow.id);
+    assert.equal(call.body.automationState, 'ignored');
+    return { ...direct, ...call.body };
+  });
+  let preflight = null;
+  app.router.post('/api/issues/edit-detail/dispatch-preflight', call => {
+    preflight = call.body;
+    return { workflowId: flow.id, steps: [], repositories: [] };
+  });
+  app.evaluate(`
+    state.projectFilter='project-1';
+    state.data.issues=[${JSON.stringify(direct)}];
+    state.data.workflows=[${JSON.stringify(flow)}];
+    openIssue(state.data.issues[0]);
+  `);
+  const select = app.document.querySelector('#issueForm [name="workflowId"]');
+  assert.equal(select.selectedOptions[0].textContent, 'No LOOP');
+  assert.equal(app.evaluate('issueFromForm().sopMode'), 'none');
+  select.value = flow.id;
+  select.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  app.document.querySelector('#dispatchIssue').click();
+  await settle(4);
+  assert.deepEqual(preflight, { workflowId: flow.id, rerun: false, reopen: false });
+  assert.equal(app.evaluate('state.data.issues[0].sopMode'), 'sop');
+  app.document.querySelector('#confirmCancelBtn').click();
+});
+
 test('saving an edit started from the detail drawer reopens that drawer on its tab', async (t) => {
   const app = await loadApp();
   t.after(app.close);
