@@ -33,7 +33,7 @@ func TestAgentCLICredentialForNamedConnection(t *testing.T) {
 	}{
 		{"default when the role names none", "", "default-key", "https://default.example.com", ""},
 		{"the named connection", "备份 Key", "backup-key", "https://relay.example.com", ""},
-		{"a name that no longer exists", "已删除", "", "", "连接「已删除」已被删除，请重新选择模型"},
+		{"a name that no longer exists", "已删除", "", "", "连接「已删除」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

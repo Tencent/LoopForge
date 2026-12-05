@@ -93,7 +93,7 @@ func (h *assistantHandlers) putTask(c *gin.Context) {
 		if engine == "" {
 			task.Connection = ""
 		} else if _, found := owner.WithConnection(engine, task.Connection); !ok || !found {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」已被删除，请重新选择模型", task.Connection)})
+			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", task.Connection)})
 			return
 		}
 	}
@@ -163,7 +163,7 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 	if name := strings.TrimSpace(task.Connection); name != "" && engine != "" {
 		resolved, found := user.WithConnection(engine, name)
 		if !found {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」已被删除，请重新选择模型", name)})
+			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name)})
 			return
 		}
 		user = resolved
@@ -295,7 +295,7 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		// The job named an account, so it runs on that account or not at all.
 		resolved, ok := user.WithConnection(engine, name)
 		if !ok {
-			return fail(fmt.Sprintf("连接「%s」已被删除，请重新选择模型", name))
+			return fail(fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name))
 		}
 		user = resolved
 	}

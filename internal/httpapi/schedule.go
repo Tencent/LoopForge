@@ -351,7 +351,7 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 			if stopOnly() {
 				return false
 			}
-			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」已被删除，请重新选择模型", name)})
+			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name)})
 			return false
 		}
 	}
