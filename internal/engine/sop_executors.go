@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 )
 
 type SOPExecutorRequirement struct {
@@ -25,10 +26,15 @@ type sopExecutorAccess struct {
 	usesRunner      bool
 	execution       domain.TelemetryContext
 	sharedCodeBuddy bool
+	// catalogModel is Engine.PersonalCLIModel: the first model the user's
+	// CLI lists when no model was saved for it.
+	catalogModel func(domain.User, string) string
 }
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
-	return newSOPExecutorAccess(e.repo, ec)
+	access := newSOPExecutorAccess(e.repo, ec)
+	access.catalogModel = e.PersonalCLIModel
+	return access
 }
 
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
@@ -166,6 +172,38 @@ func (a sopExecutorAccess) defaultsFor(ex domain.ExecutorDefinition, model, effo
 	return domain.AssistantDefaults{Executor: ex.ID, Model: model, Effort: effort}
 }
 
+// withModel fills the model of an inherited CLI that cannot run without one
+// with the first model the user's CLI lists, the one the pickers show as its
+// default. Runs created directly and deferred resolution use it; preflight
+// checks only need the executor.
+func (a sopExecutorAccess) withModel(defaults domain.AssistantDefaults) domain.AssistantDefaults {
+	if defaults.Executor == "" || defaults.Model != "" || a.catalogModel == nil {
+		return defaults
+	}
+	if ex, ok := repo.BuiltInExecutor(defaults.Executor); ok && a.requiresModel(ex.Kind) {
+		defaults.Model = strings.TrimSpace(a.catalogModel(a.user, ex.Kind))
+	}
+	return defaults
+}
+
+// requiresModel reports whether the responsible user's API key run of kind
+// cannot start without a model.
+func (a sopExecutorAccess) requiresModel(kind string) bool {
+	return a.user.HasExecutorCredential(kind) && !a.runnerLogin(kind) &&
+		runtime.AgentCLIRequiresModel(kind, a.user.AgentCLICredentials[kind].BaseURL)
+}
+
+// modelFor is the model an inherited role runs with on ex: the user's
+// default model for that executor, else the first model their CLI lists.
+func (a sopExecutorAccess) modelFor(ex domain.ExecutorDefinition) string {
+	preferred := a.user.AssistantDefaults
+	model := ""
+	if current, ok := repo.BuiltInExecutorForKind(preferred.Executor); ok && current.ID == ex.ID {
+		model = preferred.Model
+	}
+	return a.withModel(a.defaultsFor(ex, model, "")).Model
+}
+
 func (a sopExecutorAccess) runnerLoginDefaults(ex domain.ExecutorDefinition) domain.AssistantDefaults {
 	defaults := domain.AssistantDefaults{Executor: ex.ID}
 	for _, model := range a.runner.LoginModels[ex.Kind] {
@@ -249,6 +287,12 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
 	defaults := access.defaults()
+	if !preflight {
+		// Only a run being created freezes a catalog model: preflight checks
+		// and auto-assign candidates must not wait on the user's gateway.
+		// Runs that start without one resolve it before their first role.
+		defaults = access.withModel(defaults)
+	}
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
 	seen := make(map[string]bool)
@@ -352,14 +396,18 @@ func workflowNodeExecutor(st *repo.Store, wf domain.WorkflowDefinition, node dom
 // Resolve the deferred default on the bound machine before the first role runs.
 func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.WorkflowNode) (domain.Run, error) {
 	defaults, pending := run.WorkflowSnapshot.ExecutorDefaults[node.ID]
-	if !pending || defaults.Executor != "" {
+	if !pending || defaults.Executor != "" && defaults.Model != "" {
 		return run, nil
 	}
 	role, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
 	if !found || !followsSOPExecutorDefault(node, role) {
 		return run, nil
 	}
-	selected := e.sopExecutorAccess(run.ExecutionContext).defaults()
+	if defaults.Executor != "" {
+		return e.resolveDeferredSOPModel(run, defaults.Executor)
+	}
+	access := e.sopExecutorAccess(run.ExecutionContext)
+	selected := access.withModel(access.defaults())
 	if selected.Executor == "" {
 		return run, errSOPExecutorUnconfigured
 	}
@@ -367,6 +415,36 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 		for id, choice := range current.WorkflowSnapshot.ExecutorDefaults {
 			if choice.Executor == "" {
 				current.WorkflowSnapshot.ExecutorDefaults[id] = selected
+			}
+		}
+		run = *current
+	})
+	return run, err
+}
+
+// resolveDeferredSOPModel fills the model of an inherited executor that was
+// chosen without one, such as a CLI whose gateway listed no model when the
+// run started. A model the user saves afterwards lets a retry proceed; the
+// executor itself stays the one the run started with.
+func (e *Engine) resolveDeferredSOPModel(run domain.Run, executorID string) (domain.Run, error) {
+	ex, ok := repo.BuiltInExecutor(executorID)
+	if !ok {
+		return run, nil
+	}
+	access := e.sopExecutorAccess(run.ExecutionContext)
+	if !access.requiresModel(ex.Kind) {
+		return run, nil
+	}
+	model := access.modelFor(ex)
+	if model == "" {
+		label := runtime.AgentCLILabel(ex.Kind)
+		return run, fmt.Errorf("%s 需要指定模型：请在个人配置的「AI 默认设置」为 %s 选择默认模型，或在 %s 执行器里添加模型，再重试此节点", label, label, label)
+	}
+	err := e.updateRunErr(run.ID, func(current *domain.Run) {
+		for id, choice := range current.WorkflowSnapshot.ExecutorDefaults {
+			if choice.Executor == executorID && choice.Model == "" {
+				choice.Model = model
+				current.WorkflowSnapshot.ExecutorDefaults[id] = choice
 			}
 		}
 		run = *current

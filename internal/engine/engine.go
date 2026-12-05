@@ -63,6 +63,12 @@ type Engine struct {
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
 	FindBranchMRsInto func(domain.BranchMRQuery) ([]domain.DeliveryMR, error)
 
+	// PersonalCLIModel returns the first model the user's CLI of kind lists
+	// (its saved models, or those its gateway reports), unprefixed. A LOOP
+	// role that inherits a CLI which cannot run without a model uses it when
+	// the user saved no default model. Nil leaves the model unset.
+	PersonalCLIModel func(user domain.User, kind string) string
+
 	// knowledgeExecutor resolves user-owned Connectors and builds L0 catalogs.
 	knowledge *knowledge.Executor
 
