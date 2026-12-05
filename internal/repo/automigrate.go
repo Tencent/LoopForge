@@ -75,9 +75,8 @@ func needsUTF8MB4Table(model any) bool {
 // and cross-table string comparisons such as the mr-delivery artifact JOIN
 // then fail with "Illegal mix of collations". When the database default
 // charset is utf8mb4 these tables inherit its default collation so they
-// match every other table; otherwise they take the server's default utf8mb4
-// collation, and the queries that compare across the charset pin the
-// collation explicitly.
+// match every other table; otherwise they keep utf8mb4_unicode_ci. Queries
+// that compare across charsets choose a compatible collation explicitly.
 func utf8mb4TableOptions(db *gorm.DB) string {
 	var charset, collation string
 	err := db.Raw("SELECT default_character_set_name, default_collation_name FROM information_schema.SCHEMATA WHERE schema_name = DATABASE()").Row().Scan(&charset, &collation)
@@ -89,8 +88,7 @@ func utf8mb4TableOptions(db *gorm.DB) string {
 	return "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=" + collation
 }
 
-// validCollationName guards the identifier interpolated into CREATE TABLE
-// table options: collation names are ASCII letters, digits and underscores.
+// validCollationName guards collation identifiers interpolated into SQL.
 func validCollationName(name string) bool {
 	if name == "" || len(name) > 64 {
 		return false

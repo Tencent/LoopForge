@@ -40,6 +40,7 @@ func TestMySQLMRDeliveryArtifactDiscoveryCollation(t *testing.T) {
 		t.Fatalf("read database defaults: %v", err)
 	}
 	artifacts := columnCollation("run_artifacts", "run_id")
+	runs := columnCollation("runs", "id")
 	// A utf8mb4 database must not leave these tables on a collation the rest
 	// of the schema does not share: the mr-delivery JOIN compares
 	// run_artifacts.run_id with runs.id.
@@ -47,22 +48,12 @@ func TestMySQLMRDeliveryArtifactDiscoveryCollation(t *testing.T) {
 		t.Fatalf("run_artifacts.run_id collation %s diverges from the utf8mb4 database default %s: cross-table joins fail with an illegal collation mix", artifacts, dbCollation)
 	}
 
-	// Deployments created before the fix keep the mixed schema: force that
-	// state back and verify discovery still works on it.
-	if !strings.EqualFold(artifacts, "utf8mb4_unicode_ci") {
-		if err := store.DB.Exec("ALTER TABLE run_artifacts CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error; err != nil {
-			t.Fatalf("force the mixed-collation state: %v", err)
-		}
-		defer func() {
-			if err := store.DB.Exec("ALTER TABLE run_artifacts CONVERT TO CHARACTER SET utf8mb4 COLLATE " + artifacts).Error; err != nil {
-				t.Fatalf("restore run_artifacts collation %s: %v", artifacts, err)
-			}
-		}()
-	}
-
 	runID := "collation-discovery-run"
 	artifactID := "collation-discovery-artifact"
-	if err := store.DB.Exec("INSERT INTO runs (id, status, created_at, updated_at) VALUES (?, 'succeeded', NOW(3), NOW(3))", runID).Error; err != nil {
+	const issueID = "collation-discovery-issue"
+	const mrProject = "example/collation-demo"
+	if err := store.DB.Exec("INSERT INTO runs (id, status, execution_context, created_at, updated_at) VALUES (?, 'succeeded', ?, NOW(3), NOW(3))",
+		runID, `{"issueId":"`+issueID+`"}`).Error; err != nil {
 		t.Fatal(err)
 	}
 	defer store.DB.Exec("DELETE FROM runs WHERE id = ?", runID)
@@ -71,24 +62,55 @@ func TestMySQLMRDeliveryArtifactDiscoveryCollation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.DB.Exec("DELETE FROM run_artifacts WHERE id = ?", artifactID)
-	defer store.DB.Exec("DELETE FROM mr_delivery_states WHERE mr_project = ?", "example/collation-demo")
 
-	// On the broken state this fails with MySQL error 1267 "Illegal mix of
-	// collations" and the whole MR-delivery sync aborts every tick.
-	if err := store.DiscoverMRDeliveryStatesFromArtifacts(); err != nil {
-		t.Fatalf("artifact discovery failed on the %s/%s schema state: %v", dbCollation, artifacts, err)
-	}
-	states, err := store.ListMRDeliveryStates()
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, state := range states {
-		if state.MRProject == "example/collation-demo" && state.MRIID == 1234 {
-			found = true
+	const plainRunID = "run_artifacts.run_id"
+	checkDiscovery := func(t *testing.T, expectedExpression string) {
+		t.Helper()
+		t.Cleanup(func() {
+			if err := store.DB.Exec("DELETE FROM mr_delivery_states WHERE mr_project = ?", mrProject).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		expression, err := store.mrArtifactRunIDExpression()
+		if err != nil || expression != expectedExpression {
+			t.Fatalf("artifact run ID expression: got %q (%v), want %q", expression, err, expectedExpression)
+		}
+		t.Logf("artifact run ID expression: %s", expression)
+		if err := store.DiscoverMRDeliveryStatesFromArtifacts(); err != nil {
+			t.Fatalf("discover artifact delivery state: %v", err)
+		}
+		state, found := store.mrDeliveryState(mrProject, 1234)
+		if !found || state.IssueID != issueID {
+			t.Fatalf("artifact delivery state: got %+v (found %t), want issue %q", state, found, issueID)
 		}
 	}
-	if !found {
-		t.Fatalf("artifact discovery did not register the merge request cited by the artifact (states: %+v)", states)
+
+	t.Run("current schema", func(t *testing.T) {
+		if runs == artifacts {
+			checkDiscovery(t, plainRunID)
+			return
+		}
+		checkDiscovery(t, plainRunID+" COLLATE utf8mb4_unicode_ci")
+	})
+
+	if runs != artifacts {
+		return // The legacy utf8mb3 schema already uses different charsets.
 	}
+	t.Run("mixed collations", func(t *testing.T) {
+		// Modern defaults used to be paired with utf8mb4_unicode_ci artifacts.
+		// Also exercise the mixed-schema path under the official Compose default.
+		mixed := "utf8mb4_unicode_ci"
+		if artifacts == mixed {
+			mixed = "utf8mb4_general_ci"
+		}
+		if err := store.DB.Exec("ALTER TABLE run_artifacts CONVERT TO CHARACTER SET utf8mb4 COLLATE " + mixed).Error; err != nil {
+			t.Fatalf("force the mixed-collation state: %v", err)
+		}
+		defer func() {
+			if err := store.DB.Exec("ALTER TABLE run_artifacts CONVERT TO CHARACTER SET utf8mb4 COLLATE " + artifacts).Error; err != nil {
+				t.Errorf("restore run_artifacts collation %s: %v", artifacts, err)
+			}
+		}()
+		checkDiscovery(t, plainRunID+" COLLATE "+runs)
+	})
 }

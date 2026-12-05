@@ -733,30 +733,59 @@ func (r *DeliveryRepo) ListMRDeliveryStates() ([]domain.MRDeliveryState, error) 
 	return out, nil
 }
 
+func (r *DeliveryRepo) mrArtifactRunIDExpression() (string, error) {
+	const artifactRunID = "run_artifacts.run_id"
+	if !r.isMySQL() {
+		return artifactRunID, nil
+	}
+
+	var runCharset, runCollation, artifactCharset, artifactCollation string
+	err := r.DB.Raw(`
+		SELECT r.character_set_name, r.collation_name, a.character_set_name, a.collation_name
+		FROM information_schema.columns AS r
+		JOIN information_schema.columns AS a ON a.table_schema = r.table_schema
+		WHERE r.table_schema = DATABASE()
+			AND r.table_name = 'runs' AND r.column_name = 'id'
+			AND a.table_name = 'run_artifacts' AND a.column_name = 'run_id'
+	`).Row().Scan(&runCharset, &runCollation, &artifactCharset, &artifactCollation)
+	if err != nil {
+		return "", fmt.Errorf("read MR delivery join collations: %w", err)
+	}
+	if runCollation == artifactCollation {
+		return artifactRunID, nil
+	}
+
+	// Match the primary key's collation where possible so MySQL can look up
+	// the run by its index. Legacy utf8mb3 run IDs instead widen to utf8mb4
+	// when compared with an artifact ID, keeping the comparison lossless.
+	collation := "utf8mb4_unicode_ci"
+	if runCharset == artifactCharset || runCharset == "utf8mb4" {
+		if !validCollationName(runCollation) {
+			return "", fmt.Errorf("invalid MR delivery run ID collation %q", runCollation)
+		}
+		collation = runCollation
+	}
+	expression := artifactRunID
+	if runCharset != artifactCharset && artifactCharset != "utf8mb4" {
+		expression = "CONVERT(" + artifactRunID + " USING utf8mb4)"
+	}
+	return expression + " COLLATE " + collation, nil
+}
+
 // DiscoverMRDeliveryStatesFromArtifacts registers MR links found in run artifacts.
 func (r *DeliveryRepo) DiscoverMRDeliveryStatesFromArtifacts() error {
+	runIDJoin, err := r.mrArtifactRunIDExpression()
+	if err != nil {
+		return err
+	}
 	var rows []struct {
 		ExecutionContext string `gorm:"column:execution_context"`
 		Name             string `gorm:"column:name"`
 		NodeID           string `gorm:"column:node_id"`
 		Content          string `gorm:"column:content"`
 	}
-	// The join comparison needs a collation pin on MySQL: run_artifacts is
-	// created utf8mb4 with an explicit collation while runs inherits the
-	// database default, and a server whose utf8mb4 default differs (MySQL 8
-	// utf8mb4_0900_ai_ci, MariaDB 11.8 utf8mb4_uca1400_ai_ci) rejects the
-	// comparison of the two implicit collations ("Illegal mix of
-	// collations"). The explicit COLLATE resolves the mix on every deployed
-	// schema state — aligned, pre-fix mixed, or legacy utf8mb3 runs, whose
-	// ids convert up to utf8mb4 losslessly — and keeps the runs.id index
-	// usable. sqlite has no collation mixes (and no utf8mb4_unicode_ci
-	// collation sequence), so it keeps the plain comparison.
-	runIDJoin := "run_artifacts.run_id"
-	if r.isMySQL() {
-		runIDJoin = "run_artifacts.run_id COLLATE utf8mb4_unicode_ci"
-	}
 	if err := r.DB.Table("run_artifacts").
-		Joins("JOIN runs r ON r.id = " + runIDJoin).
+		Joins("JOIN runs r ON r.id = "+runIDJoin).
 		Where("run_artifacts.content LIKE ? AND (run_artifacts.name IN ('mr-body','e2e-report','closeout') OR run_artifacts.node_id='mr' OR run_artifacts.name LIKE '%mr%') AND run_artifacts.name NOT LIKE '%patch%' AND run_artifacts.name NOT LIKE '%diff%'", "%merge_requests/%").
 		Select("r.execution_context AS execution_context, run_artifacts.name AS name, run_artifacts.node_id AS node_id, run_artifacts.content AS content").
 		Find(&rows).Error; err != nil {
