@@ -541,8 +541,17 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
 		}
+		// Pi resolves a configured apiKey through its config-value resolver,
+		// and the two Pi builds in the wild disagree: the build this platform
+		// installs (@earendil-works/pi-coding-agent, currently 1.7.0) only
+		// expands "$NAME"/"${NAME}" templates and sends anything else (a bare
+		// name included) to the endpoint literally, while
+		// @mariozechner/pi-coding-agent (0.73.x) expands a bare environment
+		// variable name and does not expand "$NAME" at all. Both builds run a
+		// "!command" through the shell and use its stdout, so the key is
+		// published to the environment and referenced by a printenv command.
 		models, _ := json.MarshalIndent(map[string]any{"providers": map[string]any{"agentflow": map[string]any{
-			"baseUrl": baseURL, "api": api, "apiKey": "$" + agentCLIKeyEnv,
+			"baseUrl": baseURL, "api": api, "apiKey": "!printenv " + agentCLIKeyEnv,
 			"models": []map[string]any{modelConfig},
 		}}}, "", "  ")
 		if err := writeAgentCLIFile(home, ".pi/agent/models.json", models); err != nil {
