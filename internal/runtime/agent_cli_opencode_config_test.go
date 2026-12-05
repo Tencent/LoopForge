@@ -183,7 +183,10 @@ func TestPrepareOpenCodeCommandConvertsDocumentsForV2(t *testing.T) {
 		AgentCLI:    AgentCLIOptions{Model: "m", Effort: "high"},
 		environment: map[string]string{"HOME": home, openCodeConfigContentEnv: v1Inline},
 	}
-	got := prepareOpenCodeCommand(command, func() string { return "2.4.4" })
+	got, err := prepareOpenCodeCommand(command, func() string { return "2.4.4" })
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(strings.Join(got.Argv, " "), "--variant") {
 		t.Fatalf("variant flag survived: %v", got.Argv)
 	}
@@ -216,13 +219,34 @@ func TestPrepareOpenCodeCommandLeavesV1Alone(t *testing.T) {
 		AgentCLI:    AgentCLIOptions{Model: "m", Effort: "high"},
 		environment: map[string]string{"HOME": home},
 	}
-	got := prepareOpenCodeCommand(command, func() string { return "1.19.6" })
+	got, err := prepareOpenCodeCommand(command, func() string { return "1.19.6" })
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(strings.Join(got.Argv, " "), "--variant high") {
 		t.Fatalf("1.x argv changed: %v", got.Argv)
 	}
 	document := decodeOpenCodeDocument(t, mustReadFile(t, path))
 	if _, exists := document["permissions"]; exists {
 		t.Fatal("1.x document rewritten")
+	}
+}
+
+// An unreadable version leaves the approval hook shape unknown. 2.x ignores
+// the V1 export, so the run has to stop instead of executing tools unapproved.
+func TestPrepareOpenCodeCommandStopsApprovalWhenVersionUnknown(t *testing.T) {
+	command := CommandSpec{
+		Provider:    AgentCLIOpenCode,
+		Argv:        []string{"opencode", "run", "--format", "json", "--thinking", "-m", "agentflow/m", "hello"},
+		environment: map[string]string{openCodeApprovalVersionEnv: "1"},
+	}
+	if _, err := prepareOpenCodeCommand(command, func() string { return "" }); err == nil {
+		t.Fatal("unknown version ran with an approval hook")
+	}
+	withoutApproval := command
+	withoutApproval.environment = map[string]string{}
+	if _, err := prepareOpenCodeCommand(withoutApproval, func() string { return "" }); err != nil {
+		t.Fatalf("plain run blocked: %v", err)
 	}
 }
 
