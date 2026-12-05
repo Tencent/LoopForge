@@ -40,7 +40,7 @@ func PublicOperations() []Operation {
 		{Name: "repositories_delete", Description: "Delete a repository", Method: "DELETE", Path: "/api/repositories"},
 		{Name: "repositories_get", Description: "Get one repository with secrets redacted", Method: "GET", Path: "/api/repositories/{id}", ReadOnly: true},
 		{Name: "issues_list", Description: "List issues and requirements. Query: projectId, status, source, q, limit, offset. Omit limit to get Issue[]; with limit returns {items,total,offset,limit,hasMore} (max 200).", Method: "GET", Path: "/api/issues", ReadOnly: true},
-		{Name: "issues_save", Description: "Create or update an issue or requirement", Method: "PUT", Path: "/api/issues"},
+		{Name: "issues_save", Description: "Create or update an issue or requirement. priority must be one of urgent, high, medium or low (default medium; omitted on update keeps the stored priority); translate other wording such as P1 or 高 to one of these values", Method: "PUT", Path: "/api/issues"},
 		{Name: "issues_get", Description: "Get one issue and its comments", Method: "GET", Path: "/api/issues/{id}", ReadOnly: true},
 		{Name: "issues_delete", Description: "Delete a local issue. Query force=true also deletes settled execution history, including successful runs, and is required for issues with history or a completed status. Active work blocks deletion.", Method: "DELETE", Path: "/api/issues/{id}"},
 		{Name: "issues_comments_add", Description: "Add a comment to an issue", Method: "POST", Path: "/api/issues/{id}/comments"},

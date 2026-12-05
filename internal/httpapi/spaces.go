@@ -337,8 +337,6 @@ func (h *spacesHandlers) space(c *gin.Context) {
 	}
 }
 
-var issuePriorities = map[string]bool{"urgent": true, "high": true, "medium": true, "low": true}
-
 // requirement turns the conversation into a platform requirement the user
 // asked for: it creates the issue, links it and notes it on the timeline.
 // A conversation carries at most one requirement.
@@ -368,13 +366,15 @@ func (h *spacesHandlers) requirement(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "需求描述不能超过 8000 个字"})
 		return
 	}
-	if req.Priority == "" {
-		req.Priority = "medium"
+	if strings.TrimSpace(req.Priority) == "" {
+		req.Priority = domain.IssuePriorityMedium
 	}
-	if !issuePriorities[req.Priority] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "优先级只能是 urgent、high、medium 或 low"})
+	priority, ok := domain.NormalizeIssuePriority(req.Priority)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": domain.IssuePriorityError})
 		return
 	}
+	req.Priority = priority
 	userID, author := h.rooms.roomActor(c)
 	issue, err := h.createIssue(room, req.Title, req.Description, req.Priority, userID, author)
 	if err != nil {

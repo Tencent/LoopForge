@@ -76,6 +76,19 @@ const GLOBAL_SAVE_TOOLS = new Set([
   "business_domains_save",
   "sync_config_save",
 ]);
+// A requirement priority as the requirement list shows it. A value the platform
+// does not know (the server rejects it) is shown as written so the card does
+// not hide what would be saved.
+const ISSUE_PRIORITY_LABELS = {
+  urgent: "紧急",
+  high: "高",
+  medium: "中",
+  low: "低",
+};
+function issuePriorityLabel(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  return ISSUE_PRIORITY_LABELS[raw.toLowerCase()] || raw;
+}
 // repo.GenericBackendDeliveryWorkflowID, bound to new projects by default.
 const DEFAULT_PROJECT_WORKFLOW = "generic-backend-delivery";
 export function operationSummary(
@@ -146,6 +159,10 @@ export function operationSummary(
         .join("、"),
     ],
     ["LOOP", sop],
+    [
+      "优先级",
+      draft.tool === "issues_save" ? issuePriorityLabel(body.priority) : "",
+    ],
     ["节点", nodeName],
     ["说明", body.description || body.reason],
     ["澄清结论", draft.tool === "issues_dispatch" ? body.clarification : ""],
