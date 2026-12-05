@@ -177,11 +177,31 @@ func hasFailed(wf domain.WorkflowDefinition, r domain.Run) bool {
 	return ok
 }
 
+// ValidateWorkflowGraph applies the runtime graph checks to a portable definition.
+func ValidateWorkflowGraph(wf domain.WorkflowDefinition) error {
+	return validate(wf)
+}
+
 func validate(wf domain.WorkflowDefinition) error {
-	return validateWithStore(nil, wf)
+	return validateWithResolver(wf, nil)
 }
 
 func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
+	if st == nil {
+		return validateWithResolver(wf, nil)
+	}
+	return validateWithResolver(wf, storeRoutingResolver(st))
+}
+
+// ValidateWorkflowGraphWithAgents applies the runtime graph checks to a
+// definition that travels with its own roles (an import bundle): artifact
+// edge conditions resolve role-level contracts from the supplied agents the
+// way a designer save resolves them from the store.
+func ValidateWorkflowGraphWithAgents(agents []domain.AgentDefinition, wf domain.WorkflowDefinition) error {
+	return validateWithResolver(wf, agentsRoutingResolver(agents))
+}
+
+func validateWithResolver(wf domain.WorkflowDefinition, resolve func(domain.WorkflowDefinition, domain.WorkflowNode) []domain.ArtifactContract) error {
 	if err := domain.ValidateWorkflowKnowledge(wf); err != nil {
 		return err
 	}
@@ -213,10 +233,10 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 		}
 	}
 	var routingErr error
-	if st != nil {
-		routingErr = ValidateWorkflowRoutingWithStore(st, wf)
-	} else {
+	if resolve == nil {
 		routingErr = validateRouting(wf)
+	} else {
+		routingErr = validateRoutingWithArtifacts(wf, resolve)
 	}
 	if routingErr != nil {
 		return routingErr

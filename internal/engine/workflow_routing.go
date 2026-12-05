@@ -562,7 +562,13 @@ func ValidateWorkflowRouting(wf domain.WorkflowDefinition) error { return valida
 // ValidateWorkflowRoutingWithStore resolves agent roles before checking
 // artifact conditions. This is the save-time validator used by HTTP handlers.
 func ValidateWorkflowRoutingWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
-	return validateRoutingWithArtifacts(wf, func(wf domain.WorkflowDefinition, node domain.WorkflowNode) []domain.ArtifactContract {
+	return validateRoutingWithArtifacts(wf, storeRoutingResolver(st))
+}
+
+// storeRoutingResolver resolves a node's artifact contracts through the
+// store, by the same lookup node execution uses.
+func storeRoutingResolver(st *repo.Store) func(domain.WorkflowDefinition, domain.WorkflowNode) []domain.ArtifactContract {
+	return func(wf domain.WorkflowDefinition, node domain.WorkflowNode) []domain.ArtifactContract {
 		contracts := append([]domain.ArtifactContract(nil), node.ArtifactOutputs...)
 		if node.Type == "agent" {
 			if role, ok := workflowAgent(st, wf, node.AgentID); ok {
@@ -572,7 +578,37 @@ func ValidateWorkflowRoutingWithStore(st *repo.Store, wf domain.WorkflowDefiniti
 			}
 		}
 		return contracts
-	})
+	}
+}
+
+// agentsRoutingResolver resolves a node's artifact contracts through the
+// roles that travel with the definition itself (an import bundle): every
+// agent node of an imported bundle references a bundled role, so the lookup
+// is self-contained. The preview-build agent is synthesized per workflow,
+// exactly like workflowAgent does through the store.
+func agentsRoutingResolver(agents []domain.AgentDefinition) func(domain.WorkflowDefinition, domain.WorkflowNode) []domain.ArtifactContract {
+	byID := make(map[string]domain.AgentDefinition, len(agents))
+	for _, agent := range agents {
+		byID[agent.ID] = agent
+	}
+	return func(wf domain.WorkflowDefinition, node domain.WorkflowNode) []domain.ArtifactContract {
+		contracts := append([]domain.ArtifactContract(nil), node.ArtifactOutputs...)
+		if node.Type != "agent" {
+			return contracts
+		}
+		var role domain.AgentDefinition
+		if domain.IsPreviewBuildAgent(node.AgentID) {
+			role = domain.PreviewBuildAgent(wf.Preview)
+		} else {
+			var ok bool
+			if role, ok = byID[node.AgentID]; !ok {
+				return contracts
+			}
+		}
+		// Keep the same precedence as mergeArtifactContracts: node
+		// contracts refine role contracts with the same name.
+		return mergeArtifactContracts(role.ArtifactOutputs, node.ArtifactOutputs)
+	}
 }
 
 // NormalizeWorkflowRoutingEdgeIDs assigns deterministic IDs to legacy edges
