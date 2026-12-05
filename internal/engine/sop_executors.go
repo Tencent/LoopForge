@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 )
 
 type SOPExecutorRequirement struct {
@@ -20,11 +21,13 @@ type SOPExecutorRequirement struct {
 var errSOPExecutorUnconfigured = errors.New("请在个人配置中添加当前执行环境可用的执行器，再重试此节点")
 
 type sopExecutorAccess struct {
-	user            domain.User
-	runner          domain.Runner
-	usesRunner      bool
-	execution       domain.TelemetryContext
-	sharedCodeBuddy bool
+	user       domain.User
+	runner     domain.Runner
+	usesRunner bool
+	execution  domain.TelemetryContext
+	// shared marks the CLIs whose personal key the responsible user lacks and
+	// whose platform-shared key stands in for it.
+	shared map[string]bool
 }
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
@@ -34,56 +37,74 @@ func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
 	user, _ := s.User(ec.ResponsibleUserID)
 	runner, _ := s.Runner(ec.ExecutionRunnerID)
+	shared := map[string]bool{}
+	if resolveCodeBuddyCredential(s, user.ID).Sponsored {
+		shared[domain.SharedModelProviderCodeBuddy] = true
+	}
+	if resolveProviderCredential(s, user.ID, domain.SharedModelProviderCodex, runtime.ProviderCredential{APIKey: user.CodexAPIKey}).Sponsored {
+		shared[domain.SharedModelProviderCodex] = true
+	}
+	if resolveProviderCredential(s, user.ID, domain.SharedModelProviderClaude, runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey}).Sponsored {
+		shared[domain.SharedModelProviderClaude] = true
+	}
 	return sopExecutorAccess{
 		user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec,
-		sharedCodeBuddy: resolveCodeBuddyCredential(s, user.ID).Sponsored,
+		shared: shared,
 	}
 }
 
-// ExecutorCredentials reports which CLIs have a credential for a SOP run that
+// ExecutorCredentialSources reports which credential a CLI would use for a SOP run that
 // userID starts in projectID (empty for a personal SOP). It resolves the
 // machine the same way a new SOP run does: the user's project default first,
 // then the personal default when the project may use it. Pickers use it before
 // the run's machine is known, so the run-time check still verifies that the
 // machine provides the CLI.
-func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(kind string) bool {
+func ExecutorCredentialSources(s *repo.Store, userID int64, projectID string) func(kind string) string {
 	runnerID := s.ResolveRunnerDefaults(userID, projectID).Runner.ID
-	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).hasCredential
+	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).credentialSource
 }
 
-// ExecutorCredentials also follows the cloud runner pool: a user without a
+// ExecutorCredentialSources also follows the cloud runner pool: a user without a
 // default machine runs on a pool runner, like selectSOPExecutionTarget picks.
 // The pick is random, so a CLI counts when any online pool runner logs it in;
 // the run-time check still verifies the machine it lands on.
-func (e *Engine) ExecutorCredentials(userID int64, projectID string) func(kind string) bool {
+func (e *Engine) ExecutorCredentialSources(userID int64, projectID string) func(kind string) string {
 	ec := domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID}
 	ec.ExecutionRunnerID = e.repo.ResolveRunnerDefaults(userID, projectID).Runner.ID
 	access := newSOPExecutorAccess(e.repo, ec)
 	if ec.ExecutionRunnerID != "" {
-		return access.hasCredential
+		return access.credentialSource
 	}
 	e.mu.Lock()
 	pool := e.cloudPool
 	e.mu.Unlock()
 	if !pool.serves(projectID) {
-		return access.hasCredential
+		return access.credentialSource
 	}
-	candidates := []sopExecutorAccess{access}
-	for _, runner := range e.eligiblePoolRunners(pool.Label) {
-		onRunner := access
-		onRunner.runner, onRunner.usesRunner = runner, true
-		onRunner.execution.ExecutionRunnerID = runner.ID
-		onRunner.execution.ExecutionPool = domain.ExecutionModeCloud
-		candidates = append(candidates, onRunner)
-	}
-	return func(kind string) bool {
-		for _, candidate := range candidates {
-			if candidate.hasCredential(kind) {
-				return true
+	runners := e.eligiblePoolRunners(pool.Label)
+	return func(kind string) string {
+		for _, runner := range runners {
+			onRunner := access
+			onRunner.runner, onRunner.usesRunner = runner, true
+			onRunner.execution.ExecutionRunnerID = runner.ID
+			onRunner.execution.ExecutionPool = domain.ExecutionModeCloud
+			if runner.SupportsProvider(kind) && onRunner.runnerLogin(kind) {
+				return "runner_login"
 			}
 		}
-		return false
+		return access.credentialSource(kind)
 	}
+}
+
+// ExecutorCredentials reports which CLIs are available on the selected machine.
+func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(string) bool {
+	source := ExecutorCredentialSources(s, userID, projectID)
+	return func(kind string) bool { return source(kind) != "" }
+}
+
+func (e *Engine) ExecutorCredentials(userID int64, projectID string) func(string) bool {
+	source := e.ExecutorCredentialSources(userID, projectID)
+	return func(kind string) bool { return source(kind) != "" }
 }
 
 func sopRunnerAuthMode(ec domain.TelemetryContext, runner domain.Runner, provider string) string {
@@ -114,8 +135,8 @@ func (a sopExecutorAccess) configured(kind string) bool {
 	return a.hasCredential(kind)
 }
 
-// hasCredential accepts a personal key, the platform's shared CodeBuddy Key,
-// or account login on the run's machine.
+// hasCredential accepts a personal key, the platform's shared key for that
+// CLI, or account login on the run's machine.
 func (a sopExecutorAccess) hasCredential(kind string) bool {
 	return a.credentialSource(kind) != ""
 }
@@ -127,7 +148,7 @@ func (a sopExecutorAccess) credentialSource(kind string) string {
 	if a.user.HasExecutorCredential(kind) {
 		return "personal"
 	}
-	if kind == "codebuddy" && a.sharedCodeBuddy {
+	if a.shared[kind] {
 		return "platform_shared"
 	}
 	return ""
@@ -149,8 +170,10 @@ func (a sopExecutorAccess) defaults() domain.AssistantDefaults {
 			return a.defaultsFor(ex, "", "")
 		}
 	}
-	if a.configured("codebuddy") {
-		return domain.AssistantDefaults{Executor: "codebuddy"}
+	for _, kind := range domain.SharedModelProviders {
+		if ex, ok := repo.BuiltInExecutorForKind(kind); ok && a.shared[kind] && a.configured(kind) {
+			return a.defaultsFor(ex, "", "")
+		}
 	}
 	return domain.AssistantDefaults{}
 }

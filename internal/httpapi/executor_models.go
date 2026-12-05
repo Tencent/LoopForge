@@ -132,6 +132,29 @@ func effortOptions(levels []string) []executorEffortOption {
 
 // executorModelCatalogs returns built-in options plus the caller's CodeBuddy
 // catalog.
+// restrictExecutorCatalog keeps the allowed models in the administrator's
+// order, adding the IDs the built-in catalog does not list.
+func restrictExecutorCatalog(catalog executorModelCatalog, allowed []string) executorModelCatalog {
+	byID := map[string]executorModelInfo{}
+	for _, model := range catalog.Models {
+		byID[model.ID] = model
+	}
+	models := make([]executorModelInfo, 0, len(allowed))
+	for _, id := range allowed {
+		model, ok := byID[id]
+		if !ok {
+			model = executorModelInfo{ID: id, Name: id}
+		}
+		models = append(models, model)
+	}
+	catalog.Models = models
+	catalog.Default = ""
+	if len(allowed) > 0 {
+		catalog.Default = allowed[0]
+	}
+	return catalog
+}
+
 func executorModelCatalogs(kimiBaseURL string, codebuddy assistantModelCatalog) map[string]executorModelCatalog {
 	codebuddyModels := make([]executorModelInfo, 0)
 	for _, model := range selectableCodeBuddyModels(codebuddy.Models) {
@@ -233,9 +256,9 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	// picker resolves credentials against the same machine.
 	// Without a default machine the run goes to the cloud pool, if any.
 	projectID := strings.TrimSpace(c.Query("projectId"))
-	hasCredential := engine.ExecutorCredentials(h.repo, user.ID, projectID)
+	credentialSource := engine.ExecutorCredentialSources(h.repo, user.ID, projectID)
 	if h.engine != nil {
-		hasCredential = h.engine.ExecutorCredentials(user.ID, projectID)
+		credentialSource = h.engine.ExecutorCredentialSources(user.ID, projectID)
 	}
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		id := engine
@@ -244,8 +267,16 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		}
 		catalog := catalogs[id]
 		key, baseURL := assistantEngineCredential(user, engine)
-		catalog.Configured = hasCredential(engine)
+		credential := credentialSource(engine)
+		catalog.Configured = credential != ""
 		catalog.Personal = key != ""
+		if credential == "platform_shared" {
+			key, available := h.repo.SharedModelKey(engine)
+			catalog.Configured = available
+			catalog.Source = "platform_shared"
+			catalogs[id] = restrictExecutorCatalog(catalog, key.Models)
+			continue
+		}
 		catalogs[id] = catalog
 		models, _ := assistantDiscoveredModelsFor(c.Request.Context(), user, engine)
 		if len(models) == 0 {
