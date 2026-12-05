@@ -85,6 +85,8 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 	if !decode(c, &request) {
 		return
 	}
+	lang := locale.Request(c.Request)
+	issue.Clarification.Language = string(lang)
 	issue, err := applyClarificationSubmission(issue, request)
 	if err != nil {
 		respond(c, err)
@@ -103,6 +105,9 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			if err := h.sync.WriteBackClarification(h.repo, issue, body); err != nil {
 				assessment.WriteBackStatus = "failed"
 				assessment.WriteBackError = err.Error()
+				if lang == locale.English {
+					assessment.WriteBackError = englishErrorMessage(err.Error(), http.StatusBadGateway)
+				}
 			} else {
 				assessment.WriteBackStatus = "succeeded"
 				assessment.WriteBackError = ""
@@ -161,7 +166,7 @@ func applyClarificationSubmission(issue domain.Issue, request clarificationSubmi
 	}
 	issue.Clarification = assessment
 	if request.Ready || request.Retry {
-		issue.Description = appendClarificationDescription(issue.Description, assessment.Summary)
+		issue.Description = appendClarificationDescription(locale.Language(assessment.Language), issue.Description, assessment.Summary)
 	}
 	return issue, nil
 }

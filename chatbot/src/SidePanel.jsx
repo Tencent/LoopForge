@@ -6,6 +6,7 @@ import { api, write, collectArtifacts } from "./api";
 import { ArtifactPreview, download } from "./RichContent";
 import { IconButton } from "./ui";
 import { loopRunStatusLabel } from "./runs.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import {
   actionName,
   definitionTarget,
@@ -417,7 +418,7 @@ export function DraftCard({
           ) : draft.proposal ? (
             draft.tool === "issues_save" ? "建需求并走 LOOP" : "走 LOOP"
           ) : (
-            `确认${summary.title}`
+            uiText(`确认${summary.title}`, displayCopy(summary.title))
           )}
         </button>
       ) : null}
