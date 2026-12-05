@@ -618,18 +618,19 @@ function returnFromIssueEdit(id,saved=false){
 function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
 // The editor lists the LOOPs of the project the requirement is saved to:
 // another project's private LOOP cannot run it (the server refuses it too).
-function fillIssueWorkflowOptions(projectId){
+function fillIssueWorkflowOptions(projectId,noLoop){
   const select=$('#issueForm').elements.workflowId;
-  select.innerHTML=`<option value="">使用来源默认流程</option>`+runnableWorkflowOptions(projectId).map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
+  const defaultWorkflow=noLoop?lfT('不使用 LOOP','No LOOP'):lfT('使用来源默认流程',"Use source's default LOOP");
+  select.innerHTML=`<option value="">${escapeHTML(defaultWorkflow)}</option>`+runnableWorkflowOptions(projectId).map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(workflowDisplayName(w))}</option>`).join('');
 }
 function openIssue(issue=null){
   if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing'),'warn');
   state.issueEditReturn=null;
   state.selectedIssue=issue?.id||null;
   const f=$('#issueForm'),projects=state.data.projects||[];
-  f.elements.projectId.innerHTML=projects.map(p=>`<option value="${p.id}" data-i18n-skip>${escapeHTML(p.name)}</option>`).join('');
   const v=issue||{id:'',projectId:state.projectFilter||projects[0]?.id||'',title:'',description:'',priority:'medium',status:'backlog',workflowId:'',repositoryId:'',repositoryIds:[],baseBranch:''};
-  fillIssueWorkflowOptions(v.projectId);
+  f.elements.projectId.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}" data-i18n-skip>${escapeHTML(projectDisplayName(p))}</option>`).join('');
+  fillIssueWorkflowOptions(v.projectId,issueWithoutSOP(v));
   ['id','projectId','title','description','priority','status','workflowId','baseBranch','tapdId'].forEach(k=>f.elements[k].value=v[k]||'');
   f.elements.baseBranch.value=storedIssueWorkBranch(v);
   f.elements.automationIgnored.checked=v.automationState==='ignored';
@@ -641,7 +642,7 @@ function openIssue(issue=null){
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
   renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
-  f.elements.projectId.onchange=()=>{const projectId=f.elements.projectId.value,picked=f.elements.workflowId.value;fillIssueWorkflowOptions(projectId);if(workflowTouched&&picked&&[...f.elements.workflowId.options].some(o=>o.value===picked))f.elements.workflowId.value=picked;else f.elements.workflowId.value=defaultSOPForIssue({...v,projectId});fillIssueRepositories(projectId);fillIssueAssignees(f.elements.projectId.value,'');renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
+  f.elements.projectId.onchange=()=>{const projectId=f.elements.projectId.value,picked=f.elements.workflowId.value;fillIssueWorkflowOptions(projectId,issueWithoutSOP(v));if(workflowTouched&&picked&&[...f.elements.workflowId.options].some(o=>o.value===picked))f.elements.workflowId.value=picked;else f.elements.workflowId.value=defaultSOPForIssue({...v,projectId});fillIssueRepositories(projectId);fillIssueAssignees(f.elements.projectId.value,'');renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
@@ -679,10 +680,12 @@ function issueFromForm(){
   const assigneeUserId=Number(f.elements.assigneeUserId?.value)||0;
   const syncTarget=document.querySelector('#issueForm [name="syncTarget"]:checked')?.value||'';
   const source=old.source||(id?'local':syncTarget);
-  const workflowId=f.elements.workflowId.value||defaultSOPForIssue({...old,source,projectId:f.elements.projectId.value});
+  const selectedWorkflow=f.elements.workflowId.value;
+  const workflowId=selectedWorkflow||defaultSOPForIssue({...old,source,projectId:f.elements.projectId.value});
+  const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
-  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined};
+  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined};
 }
 
 // ParseGongfengRepoURL 与后端 domain.ParseGongfengRepoURL 保持一致：把粘贴的
@@ -864,6 +867,7 @@ async function dispatchIssue(){
   try{
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
+    if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
     button.textContent=lfT('正在保存…','Saving…');
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;

@@ -27,7 +27,7 @@
     root.classList.add('lang-leaving');
     let done = false;
     const finish = () => { if (!done) { done = true; location.reload(); } };
-    const indicator = groups[0]?.querySelector(':scope > [data-sliding-indicator]');
+    const indicator = groups.find(group => group.getClientRects().length)?.querySelector(':scope > [data-sliding-indicator]');
     if (indicator) {
       indicator.addEventListener('transitionend', event => {
         if (event.target === indicator && (event.propertyName === 'transform' || event.propertyName === 'width')) finish();
@@ -313,6 +313,7 @@
     return out;
   }
   window.lfTranslate = translate;
+  window.lfTranslateExact = translateExact;
 
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));
