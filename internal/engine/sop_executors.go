@@ -339,37 +339,169 @@ func (e *Engine) SOPExecutorRequirements(wf domain.WorkflowDefinition, userID in
 }
 
 func workflowNodeExecutor(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) (domain.ExecutorDefinition, error) {
-	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok && followsSOPExecutorDefault(node, role) {
-		if defaults.Executor == "" {
+	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok {
+		// An explicit executor on the role or the node always wins: a stale
+		// plan entry for another executor never moves it.
+		mayPin := node.ExecutorID == "" && (role.ExecutorID == "" || role.ExecutorID == "codebuddy")
+		switch {
+		case defaults.Executor != "" && mayPin && (followsSOPExecutorDefault(node, role) || isTemplateSOPRole(st, wf, role)):
+			// The plan pinned this role to another executor.
+			if strings.TrimSpace(defaults.Model) != "" {
+				role.Model = defaults.Model
+			}
+			if strings.TrimSpace(defaults.Effort) != "" {
+				role.Effort = defaults.Effort
+			}
+			role.ExecutorID = defaults.Executor
+			node.ExecutorID = ""
+		case defaults.Executor == "" && followsSOPExecutorDefault(node, role):
+			// The default was not configured when the run was queued.
 			return domain.ExecutorDefinition{}, errSOPExecutorUnconfigured
+		case defaults.Executor == "":
+			// Model/effort-only entry: keep the role's executor, honour the plan.
+			if strings.TrimSpace(defaults.Model) != "" {
+				role.Model = defaults.Model
+			}
+			if strings.TrimSpace(defaults.Effort) != "" {
+				role.Effort = defaults.Effort
+			}
 		}
-		role.ExecutorID, role.Model, role.Effort = defaults.Executor, defaults.Model, defaults.Effort
+		// A stale plan entry without an executor leaves the node on the
+		// executor resolved from its role and node.
 	}
 	return resolveNodeExecutor(st, node, role)
+}
+
+// defaultExecutorModel is the model a role runs on when the responsible user's
+// default executor is pinned without a model: the same first saved model a
+// manual start uses (sopExecutorAccess.defaults). Some agent CLIs (OpenCode,
+// ZCode) refuse to start without a model, so a node left on the bare executor
+// would fail where the same user's conversation would not.
+func (e *Engine) defaultExecutorModel(ec domain.TelemetryContext, kind string) string {
+	if strings.TrimSpace(kind) == "" {
+		return ""
+	}
+	access := newSOPExecutorAccess(e.repo, ec)
+	if !access.user.HasExecutorCredential(kind) && !access.runnerLogin(kind) {
+		return ""
+	}
+	model := access.firstSavedModel(kind)
+	if strings.TrimSpace(model) == "default" {
+		return ""
+	}
+	return model
+}
+
+// isTemplateSOPRole reports a generic-template role or its copy in the
+// workflow's project: the only roles a plan may pin to another executor.
+func isTemplateSOPRole(st *repo.Store, wf domain.WorkflowDefinition, role domain.AgentDefinition) bool {
+	return templateSOPRoleIDs(st, wf)[role.ID] && role.ProjectID == wf.ProjectID
+}
+
+// resolvePlannedRoleModel fills the model of a role that the plan pinned to an
+// executor other than the current default and that has no explicit model of
+// its own. The role keeps that executor, so a retry after the user saves a
+// model for it runs instead of reporting the old "needs a model" error.
+func (e *Engine) resolvePlannedRoleModel(run domain.Run, node domain.WorkflowNode, role domain.AgentDefinition, choice domain.AssistantDefaults) (domain.Run, error) {
+	if strings.TrimSpace(choice.Model) != "" || strings.TrimSpace(role.Model) != "" {
+		return run, nil
+	}
+	model := e.executorModel(run.ExecutionContext, choice.Executor)
+	if model == "" || model == choice.Model {
+		return run, nil
+	}
+	choice.Model = model
+	err := e.updateRunErr(run.ID, func(current *domain.Run) {
+		current.WorkflowSnapshot.ExecutorDefaults[node.ID] = choice
+		run = *current
+	})
+	return run, err
+}
+
+// executorModel is the model an executor starts with for the responsible
+// user: the one a manual start would use. Executor IDs that are not built in
+// are resolved through their legacy provider kind first.
+func (e *Engine) executorModel(ec domain.TelemetryContext, executorID string) string {
+	kind := ""
+	if ex, ok := repo.BuiltInExecutor(executorID); ok {
+		kind = ex.Kind
+	} else if ex, ok := e.repo.Executor(executorID); ok {
+		kind = ex.Kind
+	}
+	return e.defaultExecutorModel(ec, kind)
 }
 
 // Runs can be queued before their responsible user has configured an executor.
 // Resolve the deferred default on the bound machine before the first role runs.
 func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.WorkflowNode) (domain.Run, error) {
+	// A role that only named the executor (or that the plan left open) still
+	// needs the model that executor would start with now: OpenCode and ZCode
+	// refuse to start without one. Any other role is left untouched, and a role
+	// with an explicit model is never overridden.
 	defaults, pending := run.WorkflowSnapshot.ExecutorDefaults[node.ID]
-	if !pending || defaults.Executor != "" {
+	if !pending {
 		return run, nil
 	}
 	role, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
-	if !found || !followsSOPExecutorDefault(node, role) {
+	if !found {
 		return run, nil
 	}
-	selected := e.sopExecutorAccess(run.ExecutionContext).defaults()
+	// A pinned model is never overridden.
+	if strings.TrimSpace(defaults.Model) != "" {
+		return run, nil
+	}
+	access := e.sopExecutorAccess(run.ExecutionContext)
+	switch {
+	case defaults.Executor != "" && defaults.Executor != access.defaults().Executor:
+		// The plan pinned another executor than the current default, as
+		// configured when the run was queued. Whoever runs it now, the node
+		// keeps that executor and gets the model it starts with.
+		return e.resolvePlannedRoleModel(run, node, role, defaults)
+	case !followsSOPExecutorDefault(node, role):
+		// The role keeps its own executor; a stale plan entry without an
+		// executor changes nothing.
+		return run, nil
+	case defaults.Executor != "":
+		// The plan names the current default without a model. OpenCode and
+		// ZCode refuse to start like that, so the node gets the model a
+		// manual start on the same executor picks; a model the plan already
+		// carries stays in fillModel below.
+		break
+	}
+	selected := access.defaults()
 	if selected.Executor == "" {
 		return run, errSOPExecutorUnconfigured
 	}
+	// A role that only named the default executor (or that the plan left open)
+	// also gets the model that executor would start with now: OpenCode and
+	// ZCode refuse to start without one. A plan that already names the
+	// executor keeps every model it carries for the other nodes.
+	changed := false
+	fillModel := func(choice domain.AssistantDefaults) domain.AssistantDefaults {
+		if choice.Executor == "" {
+			choice = selected
+		} else if defaults.Executor != "" && choice.Executor != selected.Executor {
+			return choice
+		}
+		filled := choice
+		if ex, ok := repo.BuiltInExecutor(choice.Executor); ok && strings.TrimSpace(choice.Model) == "" {
+			filled.Model = e.defaultExecutorModel(run.ExecutionContext, ex.Kind)
+		}
+		if filled != choice {
+			changed = true
+		}
+		return filled
+	}
 	err := e.updateRunErr(run.ID, func(current *domain.Run) {
 		for id, choice := range current.WorkflowSnapshot.ExecutorDefaults {
-			if choice.Executor == "" {
-				current.WorkflowSnapshot.ExecutorDefaults[id] = selected
-			}
+			current.WorkflowSnapshot.ExecutorDefaults[id] = fillModel(choice)
 		}
 		run = *current
 	})
+	// An unchanged plan has nothing to fill: there is no new state to read
+	// back, and the returned run is the stored one.
+	if !changed {
+		return run, nil
+	}
 	return run, err
 }
