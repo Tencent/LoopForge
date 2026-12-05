@@ -320,7 +320,10 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	var emit func(string, any)
-	var activity assistantActivityLog
+	activity, _ := ctx.Value(assistantCompleteActivityKey{}).(*assistantActivityLog)
+	if activity == nil {
+		activity = &assistantActivityLog{complete: true}
+	}
 	reviewRequest := req
 	reviewRequest.Model = cliModel
 	reviewer := h.approvalReviewer(reviewRequest, user, func(event assistantStreamEvent) {

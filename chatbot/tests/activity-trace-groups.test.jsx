@@ -3,7 +3,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import ActivityTrace, { ReplyTimeline } from "../src/ActivityTrace.jsx";
-import { mergeActivity } from "../src/activity.js";
+import { SubagentSession } from "../src/SubagentSession.jsx";
+import { collectSubagents, mergeActivity } from "../src/activity.js";
 
 const start = "2026-01-01T00:00:00Z";
 const finish = "2026-01-01T00:01:05Z";
@@ -20,15 +21,47 @@ const tool = (id, detail, extra = {}) => ({
 describe("Codex-style activity trace", () => {
   test("loads deferred steps only when opened and lets a failed read retry", async () => {
     const user = userEvent.setup();
-    const loadActivity = vi.fn().mockRejectedValueOnce(Error("读取失败")).mockResolvedValueOnce([]);
-    const view = render(<ReplyTimeline steps={[]} startedAt={start} finishedAt={finish}
+    const child = { kind: "tool", tool: "Agent", id: "agent" };
+    const completed = { kind: "toolDone", id: "agent", outcome: "completed" };
+    const loadActivity = vi.fn()
+      .mockRejectedValueOnce(Error("读取失败"))
+      .mockResolvedValueOnce({ events: [child, { kind: "tool", id: "one", tool: "Bash", detail: "first command" }], next: 1 })
+      .mockResolvedValueOnce({ events: [completed, { kind: "tool", id: "two", tool: "Bash", detail: "second command" }] });
+    const steps = mergeActivity([], [{ data: child }, { data: completed }]);
+    const view = render(<ReplyTimeline steps={steps} startedAt={start} finishedAt={finish}
       deferredActivity={{ sessionId: "s1", index: 42, activityRef: "saved", loadActivity }} />);
     expect(loadActivity).not.toHaveBeenCalled();
     await user.click(view.container.querySelector("summary"));
     expect(await screen.findByRole("alert")).toHaveTextContent("读取失败");
     await user.click(screen.getByRole("button", { name: "重试" }));
     expect(loadActivity).toHaveBeenCalledTimes(2);
-    expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved");
+    expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved", 0, undefined);
+    const more = await screen.findByRole("button", { name: "加载更多执行过程" });
+    expect(screen.getByText("first command")).toBeInTheDocument();
+    expect(screen.queryByText("second command")).toBeNull();
+    expect(screen.getByText("已完成", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("已中断", { exact: true })).toBeNull();
+    await user.click(more);
+    expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved", 1, undefined);
+    expect(await screen.findByText("second command")).toBeInTheDocument();
+    expect(screen.getByText("first command")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加载更多执行过程" })).toBeNull();
+  });
+
+  test("a subagent loads only its dispatch pages and shows the archived report", async () => {
+    const user = userEvent.setup();
+    const child = { kind: "tool", tool: "Agent", id: "agent", detail: "Assignment" };
+    const completed = { kind: "toolDone", id: "agent", outcome: "completed" };
+    const [agent] = collectSubagents([{role: "assistant", activityRef: "r", activity: [child, completed]}]);
+    const loadActivity = vi.fn()
+      .mockResolvedValueOnce({ events: [child], next: 5 })
+      .mockResolvedValueOnce({ events: [{ ...completed, output: "Full archived report" }] });
+    render(<SubagentSession agent={agent} sessionId="s" loadActivity={loadActivity} />);
+    expect(await screen.findByText("Assignment")).toBeInTheDocument();
+    expect(loadActivity).toHaveBeenLastCalledWith("s", 0, "r", 0, "agent");
+    await user.click(screen.getByRole("button", { name: "加载更多执行过程" }));
+    expect(loadActivity).toHaveBeenLastCalledWith("s", 0, "r", 5, "agent");
+    expect(await screen.findByText("Full archived report")).toBeInTheDocument();
   });
 
   test("Docker build progress updates one visible row and settles on completion", () => {

@@ -88,7 +88,7 @@ func (s *assistantBackgroundTasks) result(event assistantStreamEvent, text strin
 		}
 		if native.AgentID != "" {
 			event.AgentID = native.AgentID
-			event.Output = truncateRunes(assistantAgentReport(text), 8000)
+			event.Output = assistantAgentReport(text)
 		}
 	}
 	task.done = true
@@ -159,7 +159,7 @@ func (s *assistantBackgroundTasks) notification(event assistantTaskEvent) (assis
 			}
 			return assistantStreamEvent{
 				Kind: "toolDone", ID: callID, Parent: task.parent, AgentID: taskID,
-				Failed: status != "completed", Outcome: status, Output: truncateRunes(event.Summary, 8000),
+				Failed: status != "completed", Outcome: status, Output: event.Summary,
 			}, true
 		}
 	}

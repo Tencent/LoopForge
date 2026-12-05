@@ -316,8 +316,7 @@ export function collectSubagents(messages = [], liveSteps = [], liveModel = "", 
     const model = String(step.ranModel || step.model || replyModel || "").trim();
     if (model) agent.models[step.id] = model;
     agent.model = model || agent.model;
-    agent.dispatches.push(messageIndex == null ? step : { ...step, messageIndex });
-    if (activityRef && !agent.deferredActivity) agent.deferredActivity = { index: messageIndex, activityRef };
+    agent.dispatches.push(messageIndex == null ? step : { ...step, messageIndex, activityRef });
     // What it published, and the role deliverables the platform collected
     // when it finished (a required one it did not write is marked missing).
     // A later dispatch that delivers the same file replaces the earlier row.

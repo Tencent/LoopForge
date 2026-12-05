@@ -290,7 +290,7 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 				report := assistantResultText(block.Content)
 				if match := assistantAgentIDRe.FindStringSubmatch(report); match != nil {
 					done.AgentID = match[1]
-					done.Output = truncateRunes(assistantAgentReport(report), 8000)
+					done.Output = assistantAgentReport(report)
 				}
 				if done, ok := tasks.result(done, report, metadata); ok {
 					out = append(out, done)
@@ -347,7 +347,7 @@ func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistant
 		}
 		_ = json.Unmarshal(input, &dispatch)
 		event.Subagent = strings.TrimSpace(dispatch.SubagentType)
-		event.Input = truncateRunes(strings.TrimSpace(dispatch.Prompt), 8000)
+		event.Input = strings.TrimSpace(dispatch.Prompt)
 		event.Model = assistantDispatchModel(dispatch.Model)
 		// A resumed dispatch names its agent up front, so the panel can put
 		// it on that agent's row while it runs.

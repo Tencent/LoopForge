@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
-import ActivityTrace from "./ActivityTrace";
+import ActivityTrace, { DeferredActivity } from "./ActivityTrace";
 import { RichContent } from "./RichContent";
-import { resumeMissed, subagentDispatchStatus } from "./activity";
+import { mergeActivity, resumeMissed, subagentDispatchStatus } from "./activity";
 
 export function subagentStatus(agent, live) {
   return subagentDispatchStatus(agent.dispatches.at(-1), live);
@@ -27,10 +27,46 @@ function processSteps(step) {
   );
 }
 
+function SubagentDispatch({ step, model, live }) {
+  const status = subagentDispatchStatus(step, live);
+  const running = status.tone === "running";
+  const steps = processSteps(step);
+  return (
+    <>
+      {step.input || step.detail ? (
+        <article className="node-message node-message-user" aria-label="收到的任务">
+          <span className="node-message-sender">AI 助手</span>
+          <RichContent message={step.input || step.detail} />
+        </article>
+      ) : null}
+      {model ? <p className="muted subagent-model" aria-label="运行模型">模型 · {model}</p> : null}
+      {resumeMissed(step) ? (
+        <p className="muted subagent-resume-missed" role="note">
+          复用未生效：没有接着 {step.resumed} 做，已新开子 Agent。
+        </p>
+      ) : null}
+      {steps.length || running ? (
+        <ActivityTrace
+          steps={steps}
+          startedAt={step.startedAt}
+          finishedAt={step.finishedAt !== "done" ? step.finishedAt : null}
+          live={running}
+          interrupted={status.tone === "interrupted" && !step.finishedAt}
+        />
+      ) : null}
+      {step.output ? (
+        <article className="node-message node-message-assistant node-result" aria-label="子 Agent 汇报">
+          <RichContent message={step.output} />
+        </article>
+      ) : status.tone === "failed" ? <p className="error">这次派发失败了。</p> : null}
+    </>
+  );
+}
+
 // SubagentSession shows one subagent like a LOOP node: what Main Bot asked,
 // the model it ran on, how it worked and what it reported, once per dispatch
 // when it was resumed, plus its collected deliverables and what it published.
-export function SubagentSession({ agent, live = false, artifacts = [], onOpenArtifact }) {
+export function SubagentSession({ agent, live = false, artifacts = [], onOpenArtifact, sessionId, loadActivity }) {
   const [tab, setTab] = useState("conversation");
   useEffect(() => setTab("conversation"), [agent.key]);
   // A deliverable opens the attachment of the reply that holds its dispatch,
@@ -76,53 +112,17 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
         </SlidingTabs>
         {tab === "conversation" ? (
           <div className="node-conversation">
-            {agent.dispatches.map((step) => {
-              const status = subagentDispatchStatus(step, live);
-              const running = status.tone === "running";
-              const steps = processSteps(step);
-              return (
-                <React.Fragment key={step.id}>
-                  {step.input || step.detail ? (
-                    <article
-                      className="node-message node-message-user"
-                      aria-label="收到的任务"
-                    >
-                      <span className="node-message-sender">AI 助手</span>
-                      <RichContent message={step.input || step.detail} />
-                    </article>
-                  ) : null}
-                  {agent.models?.[step.id] ? (
-                    <p className="muted subagent-model" aria-label="运行模型">
-                      模型 · {agent.models[step.id]}
-                    </p>
-                  ) : null}
-                  {resumeMissed(step) ? (
-                    <p className="muted subagent-resume-missed" role="note">
-                      复用未生效：没有接着 {step.resumed} 做，已新开子 Agent。
-                    </p>
-                  ) : null}
-                  {steps.length || running ? (
-                    <ActivityTrace
-                      steps={steps}
-                      startedAt={step.startedAt}
-                      finishedAt={step.finishedAt !== "done" ? step.finishedAt : null}
-                      live={running}
-                      interrupted={status.tone === "interrupted" && !step.finishedAt}
-                    />
-                  ) : null}
-                  {step.output ? (
-                    <article
-                      className="node-message node-message-assistant node-result"
-                      aria-label="子 Agent 汇报"
-                    >
-                      <RichContent message={step.output} />
-                    </article>
-                  ) : status.tone === "failed" ? (
-                    <p className="error">这次派发失败了。</p>
-                  ) : null}
-                </React.Fragment>
-              );
-            })}
+            {agent.dispatches.map((step) => step.activityRef && loadActivity ? (
+              <DeferredActivity key={step.id} sessionId={sessionId} index={step.messageIndex}
+                activityRef={step.activityRef} dispatch={step.id} loadActivity={loadActivity}>
+                {(events) => {
+                  const [detailed] = mergeActivity([step], events.map((data, sequence) => ({ data, sequence })));
+                  return <SubagentDispatch step={detailed} model={agent.models?.[step.id]} live={live} />;
+                }}
+              </DeferredActivity>
+            ) : (
+              <SubagentDispatch key={step.id} step={step} model={agent.models?.[step.id]} live={live} />
+            ))}
           </div>
         ) : (
           <div className="node-artifacts">

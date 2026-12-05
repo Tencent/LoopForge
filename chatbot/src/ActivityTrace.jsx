@@ -7,6 +7,7 @@ import {
   traceBlocks,
   activityTarget,
   processBlocks,
+  savedActivity,
   isDispatch,
   subagentDispatchStatus,
 } from "./activity";
@@ -357,22 +358,43 @@ function Narration({
 }
 // The history response already contains the visible answer. Fetch the trace
 // when the reader opens it, or follows a dispatch into a subagent's process.
-export function DeferredActivity({ sessionId, index, activityRef, loadActivity }) {
-  const [error, setError] = useState("");
+export function DeferredActivity(props) {
+  const { sessionId, index, activityRef, dispatch } = props;
+  return <ActivityPages key={JSON.stringify([sessionId, index, activityRef, dispatch])} {...props} />;
+}
+
+function ActivityPages({ sessionId, index, activityRef, dispatch, loadActivity, children }) {
+  const [page, setPage] = useState({ events: [], next: null, loaded: false, loading: true, error: "" });
+  const [cursor, setCursor] = useState(0);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    setError("");
-    loadActivity(sessionId, index, activityRef).catch((e) => {
-      if (current) setError(e.message || "执行过程加载失败");
+    setPage(previous => ({ ...previous, loading: true, error: "" }));
+    loadActivity(sessionId, index, activityRef, cursor, dispatch).then(({ events, next }) => {
+      if (current) setPage(previous => ({
+        events: [...previous.events, ...events], next, loaded: true, loading: false, error: "",
+      }));
+    }).catch((e) => {
+      if (current) setPage(previous => ({ ...previous, loading: false, error: e.message || "执行过程加载失败" }));
     });
     return () => { current = false; };
-  }, [sessionId, index, activityRef, loadActivity, attempt]);
-  return error ? (
-    <p role="alert" className="execution-empty">
-      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button>
-    </p>
-  ) : <p role="status" className="execution-empty">正在读取执行过程…</p>;
+  }, [sessionId, index, activityRef, dispatch, loadActivity, cursor, attempt]);
+  return (
+    <>
+      {page.loaded ? children(page.events, page.next != null) : null}
+      {page.error ? (
+        <p role="alert" className="execution-empty">
+          {page.error} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button>
+        </p>
+      ) : page.loading ? (
+        <p role="status" className="execution-empty">正在读取执行过程…</p>
+      ) : page.next != null ? (
+        <p className="execution-empty">
+          <button type="button" onClick={() => setCursor(page.next)}>加载更多执行过程</button>
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 export function ReplyTimeline({
@@ -562,7 +584,20 @@ export default function ActivityTrace({
       </summary>
       {expanded ? (
         <div className="execution-body" aria-label="执行过程">
-          {deferredActivity ? <DeferredActivity {...deferredActivity} /> : (
+          {deferredActivity ? (
+            <DeferredActivity {...deferredActivity}>
+              {(events, hasMore) => {
+                const outcomes = new Map(steps.filter(isDispatch).map(step => [step.id, step]));
+                const details = savedActivity({ activity: events }).map(step => {
+                  const saved = outcomes.get(step.id);
+                  if (!saved?.finishedAt || step.finishedAt || !isDispatch(step)) return step;
+                  return { ...step, finishedAt: saved.finishedAt, outcome: saved.outcome, failed: saved.failed };
+                });
+                return <Narration blocks={hasMore ? processBlocks(details) : traceBlocks(details)}
+                  live={false} interrupted={interrupted && !hasMore} expandAll citationProps={citationProps} />;
+              }}
+            </DeferredActivity>
+          ) : (
             <Narration
               blocks={blocks}
               live={false}
