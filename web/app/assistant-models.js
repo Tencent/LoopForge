@@ -71,7 +71,7 @@
     const value = id || DEFAULT_MODEL;
     const listed = catalog.models.find(m => m.id === value || ('codebuddy:' + m.id === value && !m.engine));
     if (listed) return {...listed, id: value};
-    return {id: value, family: familyOf(value), name: value === DEFAULT_MODEL ? '默认' : value};
+    return {id: value, family: familyOf(value), name: value === DEFAULT_MODEL ? lfT('默认', 'Default') : value};
   }
   function concreteModelId(id) {
     const value = String(id || '').trim();

@@ -621,11 +621,12 @@ function openIssue(issue=null){
   state.issueEditReturn=null;
   state.selectedIssue=issue?.id||null;
   const f=$('#issueForm'),projects=state.data.projects||[];
-  f.elements.projectId.innerHTML=projects.map(p=>`<option value="${p.id}" data-i18n-skip>${escapeHTML(p.name)}</option>`).join('');
   const v=issue||{id:'',projectId:state.projectFilter||projects[0]?.id||'',title:'',description:'',priority:'medium',status:'backlog',workflowId:'',repositoryId:'',repositoryIds:[],baseBranch:''};
+  f.elements.projectId.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}" data-i18n-skip>${escapeHTML(projectDisplayName(p))}</option>`).join('');
   // A requirement delivered without a LOOP runs no default flow, so the empty
   // choice says so; picking a LOOP here switches it to LOOP delivery.
-  f.elements.workflowId.innerHTML=`<option value="">${issueWithoutSOP(v)?'不使用 LOOP':'使用来源默认流程'}</option>`+runnableWorkflowOptions().map(w=>`<option value="${w.id}" data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
+  const defaultWorkflow=issueWithoutSOP(v)?lfT('不使用 LOOP','No LOOP'):lfT('使用来源默认流程',"Use source's default LOOP");
+  f.elements.workflowId.innerHTML=`<option value="">${escapeHTML(defaultWorkflow)}</option>`+runnableWorkflowOptions().map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(workflowDisplayName(w))}</option>`).join('');
   ['id','projectId','title','description','priority','status','workflowId','baseBranch','tapdId'].forEach(k=>f.elements[k].value=v[k]||'');
   f.elements.baseBranch.value=storedIssueWorkBranch(v);
   f.elements.automationIgnored.checked=v.automationState==='ignored';
@@ -870,7 +871,7 @@ async function dispatchIssue(){
   try{
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
-    if(issueWithoutSOP(draft)&&!String(draft.workflowId||'').trim())return toast('这条需求不使用 LOOP，请先选择要运行的 LOOP');
+    if(issueWithoutSOP(draft)&&!String(draft.workflowId||'').trim())return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
     button.textContent=lfT('正在保存…','Saving…');
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;

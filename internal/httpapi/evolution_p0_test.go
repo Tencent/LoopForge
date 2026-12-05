@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -68,6 +69,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 		ID: "evp-prior-fail", ProjectID: "evo-p", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
 		AssetName: env.agent.Name, Title: "盲目删减上下文", Rationale: "去掉所有摘要说明",
 		BaseContent: env.agent.Prompt, BaseHash: domain.ContentHash(env.agent.Prompt),
+		CandidateContent: env.agent.Prompt + "\n仅输出最终结论，省去所有摘要说明。",
 		Status: domain.EvoProposalFailed, Error: "未通过：P1 省 Token 未达标",
 	}); err != nil {
 		t.Fatal(err)
@@ -242,7 +244,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 		replays2[i].Outcome = domain.EvoOutcomeSame
 		replays2[i].ReplayMeasurements = &domain.EvoReplayMeasurements{Tokens: &tok82k, ToolCalls: &tools5, ExecutionMs: &ms60k}
 	}
-	sum2 := evolution.SummarizeWithPreferences(replays2, p2.Preferences)
+	sum2 := evolution.SummarizeWithPreferences(locale.Chinese, replays2, p2.Preferences)
 	if !sum2.Passed || !sum2.GoalMet || sum2.GoalMetric != domain.EvoPrefTokens || sum2.GoalDeltaPct >= -20 {
 		t.Fatalf("expected round 2 P1 token goal to pass strongly, got %+v", sum2)
 	}
@@ -332,7 +334,7 @@ func TestEvolutionP0CanaryGoalGate(t *testing.T) {
 		Control: domain.EvoArmStats{Runs: 3, Clean: 3, Rate: 1, AvgTokens: 100000},
 		Canary:  domain.EvoArmStats{Runs: 3, Clean: 3, Rate: 1, AvgTokens: 80000},
 	}
-	if st, _ := evolution.JudgeCanaryWithPreferences(cPass, []string{domain.EvoPrefTokens}); st != domain.EvoCanaryPassed {
+	if st, _ := evolution.JudgeCanaryWithPreferences(locale.Chinese, cPass, []string{domain.EvoPrefTokens}); st != domain.EvoCanaryPassed {
 		t.Fatalf("expected lower-token canary to pass, got %s", st)
 	}
 }

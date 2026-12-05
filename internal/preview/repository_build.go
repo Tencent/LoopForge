@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/web/previewui"
 )
 
@@ -86,19 +87,23 @@ func InspectRepositoryBuild(workspace string, plan *domain.RepositoryPreviewBuil
 	return build, nil
 }
 
-func RepositoryBuildPrompt(plan *domain.RepositoryPreviewBuild) string {
+func RepositoryBuildPrompt(lang locale.Language, plan *domain.RepositoryPreviewBuild) string {
 	var prompt strings.Builder
-	prompt.WriteString("## 多仓库前端预览\n\n逐一检查下列仓库。对每个有前端工程的仓库，安装依赖并执行生产构建或静态导出。每个仓库的静态文件写入对应目录。\n\n")
+	prompt.WriteString(lang.Text("## 多仓库前端预览\n\n逐一检查下列仓库。对每个有前端工程的仓库，安装依赖并执行生产构建或静态导出。每个仓库的静态文件写入对应目录。\n\n",
+		"## Frontend previews for multiple repositories\n\nCheck each repository. If it has a frontend, install dependencies, run a production build or static export, and write the static files to the listed directory.\n\n"))
 	for i, repo := range plan.Repositories {
 		dir := repo.WorkspaceDir
 		if dir == "" {
 			dir = "."
 		}
 		out := path.Join(plan.SourcePath, domain.RepositoryPreviewSiteDir(i))
-		fmt.Fprintf(&prompt, "- 仓库 %q（检出目录 %q）：静态产物目录 %q，入口 %q。\n", repo.Name, dir, out, path.Join(out, plan.IndexFile))
+		fmt.Fprintf(&prompt, lang.Text("- 仓库 %q（检出目录 %q）：静态产物目录 %q，入口 %q。\n",
+			"- Repository %q (checkout %q), static output %q, entry %q.\n"), repo.Name, dir, out, path.Join(out, plan.IndexFile))
 	}
-	prompt.WriteString("\n生产构建使用相对资源根，例如 Vite `base: './'`、webpack/rspack `publicPath: 'auto'`。保留入口引用的 JS、CSS 和资源。预览打开时网关拦截 fetch/XHR 并使用用户配置的后端地址。\n\n")
-	prompt.WriteString("跳过无前端工程的仓库。使用现有代码，不要编造页面、启动开发服务器、修改 git remote 或复制源码、node_modules、.git。逐仓库汇报构建或跳过的结果，构建失败时注明仓库和错误。站点列表由平台生成。\n")
+	prompt.WriteString(lang.Text("\n生产构建使用相对资源根，例如 Vite `base: './'`、webpack/rspack `publicPath: 'auto'`。保留入口引用的 JS、CSS 和资源。预览打开时网关拦截 fetch/XHR 并使用用户配置的后端地址。\n\n",
+		"\nUse a relative asset base, such as Vite `base: './'` or webpack/rspack `publicPath: 'auto'`. Keep the JS, CSS, and assets referenced by each entry. The preview gateway sends fetch/XHR requests to the configured backend.\n\n"))
+	prompt.WriteString(lang.Text("跳过无前端工程的仓库。使用现有代码，不要编造页面、启动开发服务器、修改 git remote 或复制源码、node_modules、.git。逐仓库汇报构建或跳过的结果，构建失败时注明仓库和错误。站点列表由平台生成。\n",
+		"Skip repositories without a frontend. Use existing code. Do not invent pages, start development servers, edit Git remotes, or copy source code, node_modules, or .git into the output. Report each build, skip, or error in English. The platform generates the site list.\n"))
 	return prompt.String()
 }
 
