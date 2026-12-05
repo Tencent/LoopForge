@@ -198,6 +198,11 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 		Parameters  []domain.ScheduleParameter `json:"parameters"`
 		ChangeNote  string                     `json:"changeNote"`
 		BaseVersion *int                       `json:"baseVersion"`
+		// Assets echoes the publish-preview's pinnedAssets manifest. The
+		// publish still resolves what it pins from the locked job itself;
+		// the echo only lets it refuse a dependency list that changed
+		// since the preflight the user saw.
+		Assets []domain.SharedScheduleAsset `json:"assets"`
 	}
 	if !decode(c, &input) {
 		return
@@ -210,7 +215,7 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 		input.Parameters = []domain.ScheduleParameter{}
 	}
 	project, _ := h.repo.Project(job.ProjectID)
-	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, TimeoutMinutes: job.TimeoutMinutes, SourceProjectName: project.Name}
+	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Assets: input.Assets, Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, TimeoutMinutes: job.TimeoutMinutes, SourceProjectName: project.Name}
 	if v.Name == "" {
 		v.Name = job.Name
 	}

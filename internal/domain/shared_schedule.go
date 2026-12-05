@@ -70,8 +70,10 @@ type SharedSchedulePublishPreview struct {
 	CanPublish bool `json:"canPublish"`
 	// PinnedAssets is what PublishSharedSchedule pins for this version. The
 	// publish object does not carry it (the server resolves references), so
-	// the preview's answer travels back through the version being published.
-	PinnedAssets []SharedScheduleAsset `json:"-"`
+	// the preview's answer travels back through the version being published:
+	// the client echoes this manifest in the publish payload's assets field,
+	// and a publish that would pin a different manifest is refused.
+	PinnedAssets []SharedScheduleAsset `json:"pinnedAssets,omitempty"`
 	// BaseVersion is the latest released version of this job's shared task;
 	// the publish that follows must use it as its optimistic-concurrency base.
 	BaseVersion   int                            `json:"baseVersion"`
