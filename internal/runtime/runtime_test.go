@@ -108,7 +108,7 @@ func TestMaterializeExpandsMCPBearerSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "checker", "mcp.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "config", "checker", "mcp-upstreams.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestMaterializeUsesPlainMCPHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "checker", "mcp.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "config", "checker", "mcp-upstreams.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1611,7 +1611,7 @@ func TestMaterializeInjectsHTTPMCPAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "checker", "mcp.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, ".agentflow", "config", "checker", "mcp-upstreams.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

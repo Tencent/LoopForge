@@ -95,7 +95,7 @@ func newKnowledgeTestServer(t *testing.T) (*repo.Store, http.Handler, *fakeKB, s
 	}
 	t.Cleanup(func() { s.Close() })
 	kb := &fakeKB{}
-	upstream := httptest.NewServer(kb)
+	upstream := httptest.NewServer(legacyMCPHandler(kb.ServeHTTP))
 	t.Cleanup(upstream.Close)
 	handler := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
 	return s, handler, kb, upstream.URL + "/mcp"

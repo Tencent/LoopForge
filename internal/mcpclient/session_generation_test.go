@@ -53,6 +53,9 @@ func (f *staleSessionFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	if rejectDiscovery(w, req.ID, req.Method) {
+		return
+	}
 	switch req.Method {
 	case "initialize":
 		f.mu.Lock()

@@ -49,7 +49,7 @@ func TestAssistantUnlimitedTurnsLive(t *testing.T) {
 	var mu sync.Mutex
 	count, token := 0, rand.Text()
 	initialToken := token
-	counter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	counter := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			ID     any    `json:"id"`
 			Method string `json:"method"`

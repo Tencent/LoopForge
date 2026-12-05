@@ -12,7 +12,7 @@ import (
 )
 
 func TestTencentDocsSearchAndGetContentCorrelation(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
 			Method string         `json:"method"`

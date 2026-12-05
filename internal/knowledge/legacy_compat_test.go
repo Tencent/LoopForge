@@ -200,7 +200,7 @@ func TestLegacyCheckSourcesSearchDocumentAndMCPClient(t *testing.T) {
 	var forceBadJSON atomic.Bool
 	var forceUpstreamErr atomic.Bool
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		lastAuth = r.Header.Get("Authorization")
 		if lastAuth != "Bearer "+apiToken {
 			w.WriteHeader(http.StatusUnauthorized)

@@ -14,10 +14,14 @@ func TestListToolsPreservesSchema(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
+			ID     int64  `json:"id"`
 			Method string `json:"method"`
 		}
 		_ = json.Unmarshal(body, &req)
 		w.Header().Set("Content-Type", "application/json")
+		if rejectDiscovery(w, req.ID, req.Method) {
+			return
+		}
 		if req.Method == "tools/list" {
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"stories_get","description":"get","inputSchema":{"type":"object","required":["id"]},"annotations":{"readOnlyHint":true}}]}}`))
 			return

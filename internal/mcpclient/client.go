@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -64,16 +65,22 @@ func redactHTTPErrorBody(body string) string {
 	return body
 }
 
-// Client is a minimal Streamable HTTP MCP client that sends JSON-RPC 2.0
-// tool-call requests to an MCP gateway and parses the response.
+// Client negotiates discovery-based stateless HTTP and legacy Streamable HTTP
+// MCP connections, preserving credential and session boundaries.
 type Client struct {
-	url    string
-	hdrs   map[string]string
-	http   *http.Client
-	mu     sync.Mutex
-	initMu sync.Mutex
-	nextID int64
-	init   bool
+	url      string
+	hdrs     map[string]string
+	http     *http.Client
+	mu       sync.Mutex
+	initMu   sync.Mutex
+	headerMu sync.Mutex
+	initGate chan struct{}
+	lifetime context.Context
+	cancel   context.CancelFunc
+	info     InitializeResult
+	catalog  *ToolsSnapshot
+	nextID   int64
+	init     bool
 	// sessionID is the Mcp-Session-Id handed out by initialize; it is echoed
 	// on every follow-up request and dropped when the gateway forgets it (404).
 	sessionID string
@@ -83,9 +90,11 @@ type Client struct {
 }
 
 func New(url string, headers map[string]string) *Client {
+	lifetime, cancel := context.WithCancel(context.Background())
 	return &Client{
+		initGate: make(chan struct{}, 1), lifetime: lifetime, cancel: cancel,
 		url:  normalizeEndpointURL(url),
-		hdrs: headers,
+		hdrs: cloneHeaders(headers),
 		http: &http.Client{
 			Transport:     newGuardedTransport(),
 			Timeout:       60 * time.Second,
@@ -135,9 +144,26 @@ func (c *Client) SetHeaders(headers map[string]string) {
 	if c == nil {
 		return
 	}
+	c.headerMu.Lock()
+	defer c.headerMu.Unlock()
 	c.mu.Lock()
-	c.hdrs = headers
+	if maps.Equal(c.hdrs, headers) {
+		c.mu.Unlock()
+		return
+	}
+	c.cancel()
 	c.mu.Unlock()
+	c.initGate <- struct{}{}
+	defer func() { <-c.initGate }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hdrs = cloneHeaders(headers)
+	c.lifetime, c.cancel = context.WithCancel(context.Background())
+	c.init = false
+	c.sessionID = ""
+	c.sessionGen++
+	c.info = InitializeResult{}
+	c.catalog = nil
 }
 
 // Header returns one request header, or empty if the client is nil.
@@ -245,6 +271,15 @@ func (c *Client) CallToolStructuredContext(ctx context.Context, name string, arg
 		return strings.TrimSpace(string(raw)), nil, nil
 	}
 	if result.IsError {
+		if c.Info().ProtocolMode == "stateless" {
+			var message []string
+			for _, block := range result.Content {
+				if block.Type == "text" {
+					message = append(message, block.Text)
+				}
+			}
+			return "", nil, &Error{Stage: "tools/call", Code: "tool_error", Message: c.Redact(strings.Join(message, "\n"))}
+		}
 		if len(result.Content) > 0 && strings.TrimSpace(result.Content[0].Text) != "" {
 			return "", nil, fmt.Errorf("mcp tool %s: %s", name, result.Content[0].Text)
 		}
@@ -278,29 +313,26 @@ func (c *Client) ListTools() ([]Tool, error) {
 
 // ListToolsContext is ListTools with a caller-supplied deadline/cancellation.
 func (c *Client) ListToolsContext(ctx context.Context) ([]Tool, error) {
-	raw, err := c.callRPC(ctx, "tools/list", map[string]any{}, "tools/list")
-	if err != nil {
-		return nil, err
-	}
-	var result struct {
-		Tools []Tool `json:"tools"`
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("mcp tools/list result: %w", err)
-	}
-	return result.Tools, nil
+	snapshot, err := c.ListToolsSnapshotContext(ctx)
+	return snapshot.Tools, err
 }
 
 // callRPC runs one JSON-RPC request after initialize. A 404 while a session
 // id is held means the gateway dropped the session: the client re-handshakes
-// once and retries so a rolling gateway restart does not fail the call.
+// once and retries read-only methods. Unknown tools and writes never replay.
 func (c *Client) callRPC(ctx context.Context, method string, params any, label string) (json.RawMessage, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	return c.callRPCWithRecovery(ctx, method, params, label, readOnlyMethod(method))
+}
+
+func (c *Client) callRPCWithRecovery(ctx context.Context, method string, params any, label string, recoverSession bool) (json.RawMessage, error) {
+	ctx, done := c.operationContext(normalizedContext(ctx))
+	defer done()
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := c.ensureInit(ctx); err != nil {
+		if _, err := c.Connect(ctx); err != nil {
 			return nil, fmt.Errorf("mcp init: %w", err)
+		}
+		if c.Info().ProtocolMode == "stateless" {
+			return c.request(ctx, method, params, recoverSession)
 		}
 		session, generation := c.snapshotSession()
 		raw, err := c.doRPC(ctx, method, params, session)
@@ -317,7 +349,9 @@ func (c *Client) callRPC(ctx context.Context, method string, params any, label s
 		var he *HTTPError
 		if attempt == 0 && errorsAsHTTP(err, &he) && he.StatusCode == http.StatusNotFound && session != "" {
 			c.resetSessionIf(session, generation)
-			continue
+			if recoverSession {
+				continue
+			}
 		}
 		return nil, err
 	}
@@ -411,6 +445,8 @@ func (c *Client) resetSessionIf(session string, generation uint64) bool {
 	}
 	c.sessionID = ""
 	c.init = false
+	c.info = InitializeResult{}
+	c.catalog = nil
 	c.sessionGen++
 	return true
 }
@@ -426,6 +462,10 @@ func (c *Client) newHTTPRequest(ctx context.Context, body []byte, session string
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
 	c.mu.Lock()
+	if !c.operationValidLocked(ctx) {
+		c.mu.Unlock()
+		return nil, context.Canceled
+	}
 	for k, v := range c.hdrs {
 		httpReq.Header.Set(k, v)
 	}
@@ -436,7 +476,7 @@ func (c *Client) newHTTPRequest(ctx context.Context, body []byte, session string
 	return httpReq, nil
 }
 
-func (c *Client) ensureInit(ctx context.Context) error {
+func (c *Client) ensureLegacyInit(ctx context.Context, preferredVersion string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -464,7 +504,12 @@ func (c *Client) ensureInit(ctx context.Context) error {
 	c.mu.Unlock()
 
 	var latestSession string
-	for idx, version := range []string{"2025-06-18", "2024-11-05"} {
+	var negotiated InitializeResult
+	versions := []string{"2025-06-18", "2024-11-05"}
+	if preferredVersion != "" {
+		versions = []string{preferredVersion}
+	}
+	for idx, version := range versions {
 		id := c.nextRequestID()
 		req := rpcRequest{
 			JSONRPC: "2.0",
@@ -488,9 +533,13 @@ func (c *Client) ensureInit(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		// Authentication failures must reach the caller so an OAuth connector can
-		// refresh and retry; other initialize failures stay non-fatal as before.
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		// Initialization failures must reach the caller so authentication can
+		// refresh and retry without marking a failed handshake as connected.
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			if resp.StatusCode == http.StatusBadRequest && idx+1 < len(versions) {
+				resp.Body.Close()
+				continue
+			}
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
 			resp.Body.Close()
 			return &HTTPError{
@@ -510,18 +559,37 @@ func (c *Client) ensureInit(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			break
+			return readErr
 		}
 		var rpcResp rpcResponse
-		hasRPCError := json.Unmarshal(raw, &rpcResp) == nil && rpcResp.Error != nil
+		if err := json.Unmarshal(raw, &rpcResp); err != nil {
+			return fmt.Errorf("mcp initialize response: %w", err)
+		}
+		hasRPCError := rpcResp.Error != nil
 		// If the server rejected 2025-06-18 (HTTP 400 or JSON-RPC error), fall back once to 2024-11-05.
-		if idx == 0 && (statusCode == http.StatusBadRequest || hasRPCError) {
+		if idx+1 < len(versions) && (statusCode == http.StatusBadRequest || hasRPCError) {
 			continue
+		}
+		if hasRPCError {
+			return &RPCError{Code: rpcResp.Error.Code, Message: rpcResp.Error.Message, Label: "initialize"}
+		}
+		if err := json.Unmarshal(rpcResp.Result, &negotiated); err != nil {
+			return fmt.Errorf("mcp initialize result: %w", err)
+		}
+		if negotiated.ProtocolVersion != "" && !supportedVersion(negotiated.ProtocolVersion) {
+			return &Error{Stage: "initialize", Code: "unsupported_version", Message: "MCP 服务返回未支持的协议版本"}
+		}
+		if negotiated.ProtocolVersion == "" {
+			negotiated.ProtocolVersion = version
 		}
 		break
 	}
 
 	c.mu.Lock()
+	if !c.operationValidLocked(ctx) {
+		c.mu.Unlock()
+		return context.Canceled
+	}
 	if latestSession != "" {
 		c.sessionID = latestSession
 		c.sessionGen++
@@ -529,6 +597,10 @@ func (c *Client) ensureInit(ctx context.Context) error {
 	c.nextID++
 	session := c.sessionID
 	c.init = true
+	negotiated.ProtocolMode = "legacy"
+	negotiated.DiscoveryMethod = "initialize"
+	negotiated.SupportedVersions = []string{negotiated.ProtocolVersion}
+	c.info = negotiated
 	c.mu.Unlock()
 
 	notifReq := rpcRequest{

@@ -17,7 +17,7 @@ func TestDebugLogsCaptureMCPFilterAndRedactedPayloads(t *testing.T) {
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "debug-log-test-secret")
 	t.Setenv("LOOPFORGE_KNOWLEDGE_DEBUG", "true")
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
 			Method string         `json:"method"`

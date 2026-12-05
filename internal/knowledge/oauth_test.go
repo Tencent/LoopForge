@@ -490,7 +490,7 @@ func TestMCPOAuthFeishuRefreshRotatesOnceUnderConcurrency(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := &feishuFake{}
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -718,7 +718,7 @@ func TestMCPOAuth401RefreshRetriesOnce(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := &refresh401Fake{}
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -963,7 +963,7 @@ func TestOAuthRefreshDoesNotClobberConcurrentAuthorization(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := newRotationGateFake()
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -1026,7 +1026,7 @@ func TestOAuthRefreshKeepsConcurrentConnectorEdits(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := newRotationGateFake()
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -1104,7 +1104,7 @@ func TestOAuthCallbackRejectsChangedConnectorEndpoint(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := &tokenCountFake{}
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -1292,7 +1292,7 @@ func TestOAuthOmittedAuthMethodFallsBackToBasic(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := &basicAuthFake{}
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 	fake.setBase(srv.URL)
 
@@ -1485,7 +1485,7 @@ func TestOAuthLate401ReusesRefreshedToken(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := newLate401Fake()
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -1707,7 +1707,7 @@ func TestOAuthCallbackRedactsEchoedSecrets(t *testing.T) {
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := &echoingTokenFake{}
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newMemoryConnectorStore()
@@ -2046,7 +2046,7 @@ func TestOAuthEnsureValidSecretRefreshesExpiredTokenWrittenWhileWaiting(t *testi
 	t.Cleanup(func() { oauthAllowLoopbackForTest = false })
 
 	fake := &countingRefreshFake{}
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(legacyMCPHandler(fake.ServeHTTP))
 	t.Cleanup(srv.Close)
 
 	store := newSignalGetStore()

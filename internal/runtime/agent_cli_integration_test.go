@@ -34,7 +34,7 @@ func (s credentialSandbox) Exec(ctx context.Context, command CommandSpec, sink E
 func probeMCPServer(t *testing.T) (*httptest.Server, func() int) {
 	var mu sync.Mutex
 	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

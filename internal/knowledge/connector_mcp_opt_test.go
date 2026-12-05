@@ -23,7 +23,7 @@ func TestMCPToolsCacheAndRetryAndErrorClassification(t *testing.T) {
 	var listCalls atomic.Int32
 	var searchCalls atomic.Int32
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
 			Method string         `json:"method"`
