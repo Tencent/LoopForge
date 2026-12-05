@@ -4691,7 +4691,7 @@ paths:
   /api/bot-drafts/{id}/confirm:
     post:
       summary: Confirm and execute a Bot write draft
-      description: Re-checks the Bot (enabled, chat on, confirm mode), the sender binding, project permission, expiry and the frozen parameters, then moves the draft from `pending` to `executing` once. Any other state returns the current draft without executing. `choices` set the LOOP of new requirements (only LOOPs listed in the draft's `workflows`) and whether to start it after creation; results report `已启动` or `未启动`.
+      description: Re-checks the Bot (enabled, chat on, confirm mode), the sender binding, project permission, expiry and the frozen parameters, then moves the draft from `pending` to `executing` once. Any other state returns the current draft without executing. `choices` set the LOOP of new requirements (only LOOPs listed in the draft's `workflows`), their repositories and whether to start it after creation; results report `已启动` or `未启动`. `repositoryIds` replaces the draft's repositories (`[]` is the project default; omitted keeps the draft's); the single `repositoryId` of older clients is still accepted. A repository outside the draft's project stops the whole draft.
       operationId: confirmBotDraft
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -4709,6 +4709,8 @@ paths:
                     properties:
                       index: {type: integer, description: Position of the draft in the operation list}
                       workflowId: {type: string}
+                      repositoryIds: {type: array, items: {type: string}, description: "Repositories of the new requirement; [] is the project default, omitted keeps the draft's"}
+                      repositoryId: {type: string, description: "Single repository (older clients); \"\" is the project default. Ignored when repositoryIds is sent"}
                       start: {type: boolean}
       responses:
         "200":

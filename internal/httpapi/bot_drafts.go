@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -211,11 +212,11 @@ func (h *assistantHandlers) confirmBotDrafts(ctx context.Context, bot domain.Not
 			if explicit == "" {
 				sop = "项目默认 · " + h.botWorkflowName(def)
 			}
-			repository = h.botDraftRepositoryLabel(bot.ProjectID, botDraftIssueRepository(d))
+			repository = h.botDraftRepositoryLabel(bot.ProjectID, botDraftIssueRepositories(d))
 			newIssues++
 		} else if h.botDraftNewIssue(d) && botDraftWithoutSOP(d) {
 			sop = "不使用 LOOP"
-			repository = h.botDraftRepositoryLabel(bot.ProjectID, botDraftIssueRepository(d))
+			repository = h.botDraftRepositoryLabel(bot.ProjectID, botDraftIssueRepositories(d))
 		}
 		line := fmt.Sprintf("%d. %s", i+1, botDraftSummaryLineFor(d, repository, sop))
 		if len(d.Warnings) > 0 {
@@ -228,11 +229,19 @@ func (h *assistantHandlers) confirmBotDrafts(ctx context.Context, bot domain.Not
 	if issues := h.botDraftNewIssues(bot.ProjectID, drafts); len(issues) == 1 {
 		// One new requirement: the chat card offers its LOOP as a selection.
 		sop := &domain.BotDraftSOP{Index: issues[0].Index, WorkflowID: issues[0].WorkflowID, DefaultName: issues[0].DefaultWorkflowName, RepositoryID: issues[0].RepositoryID, DefaultRepositoryName: issues[0].DefaultRepositoryName}
-		for _, r := range h.botDraftRepositories(bot.ProjectID) {
-			if len(sop.Repositories) == botDraftCardSOPLimit {
-				break
+		if ids := issues[0].RepositoryIDs; len(ids) > 1 {
+			// Several repositories: the card shows them; a single-choice
+			// drop-down would drop the others.
+			for _, id := range ids {
+				sop.RepositoryNames = append(sop.RepositoryNames, h.botRepositoryName(id))
 			}
-			sop.Repositories = append(sop.Repositories, domain.BotDraftSOPOption{ID: r.ID, Name: r.Name})
+		} else {
+			for _, r := range h.botDraftRepositories(bot.ProjectID) {
+				if len(sop.Repositories) == botDraftCardSOPLimit {
+					break
+				}
+				sop.Repositories = append(sop.Repositories, domain.BotDraftSOPOption{ID: r.ID, Name: r.Name})
+			}
 		}
 		for _, wf := range h.botDraftWorkflows(bot.ProjectID, issues[0].WorkflowID) {
 			if len(sop.Workflows) == botDraftCardSOPLimit {
@@ -276,8 +285,13 @@ func botDraftCardChoices(d domain.BotPendingDraft, start bool) []botDraftChoice 
 		}
 		return v
 	}
-	repository := pick(d.SelectedRepository())
-	return []botDraftChoice{{Index: d.SOP.Index, WorkflowID: pick(d.Selected()), RepositoryID: &repository, Start: start}}
+	choice := botDraftChoice{Index: d.SOP.Index, WorkflowID: pick(d.Selected()), Start: start}
+	if d.RepoChoice != "" {
+		// Only a repository picked on the card replaces the draft's.
+		repository := pick(d.RepoChoice)
+		choice.RepositoryID = &repository
+	}
+	return []botDraftChoice{choice}
 }
 
 type botDraftView struct {
@@ -305,10 +319,12 @@ type botDraftIssue struct {
 	DefaultWorkflowName string `json:"defaultWorkflowName"`
 	// RepositoryID is the repository the model named; empty means the
 	// project default repository (DefaultRepositoryName, empty when the
-	// project has none).
-	RepositoryID          string `json:"repositoryId"`
-	DefaultRepositoryID   string `json:"defaultRepositoryId,omitempty"`
-	DefaultRepositoryName string `json:"defaultRepositoryName,omitempty"`
+	// project has none). RepositoryIDs are all the repositories the model
+	// named (RepositoryID is the first, kept for older pages).
+	RepositoryID          string   `json:"repositoryId"`
+	RepositoryIDs         []string `json:"repositoryIds"`
+	DefaultRepositoryID   string   `json:"defaultRepositoryId,omitempty"`
+	DefaultRepositoryName string   `json:"defaultRepositoryName,omitempty"`
 }
 
 type botDraftWorkflow struct {
@@ -321,10 +337,37 @@ type botDraftWorkflow struct {
 type botDraftChoice struct {
 	Index      int    `json:"index"`
 	WorkflowID string `json:"workflowId"`
-	// RepositoryID: "" is the project default repository; absent keeps
-	// the draft's repository.
-	RepositoryID *string `json:"repositoryId,omitempty"`
-	Start        bool    `json:"start"`
+	// RepositoryIDs are the repositories of the requirement: [] is the
+	// project default repository; absent keeps the draft's repositories.
+	// RepositoryID is the single-choice form of older pages and the chat
+	// cards ("" is the project default); RepositoryIDs wins when both are
+	// sent.
+	RepositoryIDs *[]string `json:"repositoryIds,omitempty"`
+	RepositoryID  *string   `json:"repositoryId,omitempty"`
+	Start         bool      `json:"start"`
+}
+
+// repositories is the repository choice, or ok false when the choice keeps
+// the draft's repositories.
+func (c botDraftChoice) repositories() ([]string, bool) {
+	switch {
+	case c.RepositoryIDs != nil:
+		return uniqueTrimmed(*c.RepositoryIDs), true
+	case c.RepositoryID != nil:
+		return uniqueTrimmed([]string{*c.RepositoryID}), true
+	}
+	return nil, false
+}
+
+// uniqueTrimmed drops blanks and repeats, keeping the order.
+func uniqueTrimmed(ids []string) []string {
+	out := []string{}
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // botDraftIssueWorkflow reports the LOOP a draft creating a new requirement
@@ -440,27 +483,33 @@ func (h *assistantHandlers) botDraftNewIssues(projectID string, drafts []assista
 		if !ok {
 			continue
 		}
-		out = append(out, botDraftIssue{Index: i, Title: botDraftSummaryText(d), WorkflowID: explicit, DefaultWorkflowID: def, DefaultWorkflowName: h.botWorkflowName(def), RepositoryID: botDraftIssueRepository(d), DefaultRepositoryID: defRepo, DefaultRepositoryName: defRepoName})
+		repos := botDraftIssueRepositories(d)
+		first := ""
+		if len(repos) > 0 {
+			first = repos[0]
+		}
+		out = append(out, botDraftIssue{Index: i, Title: botDraftSummaryText(d), WorkflowID: explicit, DefaultWorkflowID: def, DefaultWorkflowName: h.botWorkflowName(def), RepositoryID: first, RepositoryIDs: repos, DefaultRepositoryID: defRepo, DefaultRepositoryName: defRepoName})
 	}
 	return out
 }
 
-// botDraftIssueRepository is the repository the model set on a new
-// requirement draft (repositoryIds first, then repositoryId), or "".
-func botDraftIssueRepository(d assistantDraft) string {
+// botDraftIssueRepositories are the repositories the model set on a new
+// requirement draft (repositoryIds, then repositoryId), in order.
+func botDraftIssueRepositories(d assistantDraft) []string {
 	var body map[string]any
 	if len(d.Body) == 0 || json.Unmarshal(d.Body, &body) != nil {
-		return ""
+		return []string{}
 	}
+	out := []string{}
 	if ids, ok := body["repositoryIds"].([]any); ok {
 		for _, id := range ids {
-			if v, ok := id.(string); ok && strings.TrimSpace(v) != "" {
-				return strings.TrimSpace(v)
+			if v, ok := id.(string); ok {
+				out = append(out, v)
 			}
 		}
 	}
 	v, _ := body["repositoryId"].(string)
-	return strings.TrimSpace(v)
+	return uniqueTrimmed(append(out, v))
 }
 
 // botDefaultRepository is the project's default repository and its name.
@@ -480,12 +529,16 @@ func (h *assistantHandlers) botRepositoryName(id string) string {
 	return id
 }
 
-// botDraftRepositoryLabel describes the repository a new requirement will
-// be bound to: the named one, else "项目默认 · name", else "不绑定"; empty
+// botDraftRepositoryLabel describes the repositories a new requirement will
+// be bound to: the named ones, else "项目默认 · name", else "不绑定"; empty
 // when the project has no repository at all.
-func (h *assistantHandlers) botDraftRepositoryLabel(projectID, explicit string) string {
-	if explicit != "" {
-		return h.botRepositoryName(explicit)
+func (h *assistantHandlers) botDraftRepositoryLabel(projectID string, explicit []string) string {
+	if len(explicit) > 0 {
+		names := make([]string, 0, len(explicit))
+		for _, id := range explicit {
+			names = append(names, h.botRepositoryName(id))
+		}
+		return strings.Join(names, "、")
 	}
 	if _, name := h.botDefaultRepository(projectID); name != "" {
 		return "项目默认 · " + name
@@ -550,8 +603,11 @@ func (h *assistantHandlers) botDraftView(d domain.BotPendingDraft) botDraftView 
 				for i := range view.NewIssues {
 					if view.NewIssues[i].Index == choice.Index {
 						view.NewIssues[i].WorkflowID = choice.WorkflowID
-						if choice.RepositoryID != nil {
-							view.NewIssues[i].RepositoryID = *choice.RepositoryID
+						if repos, ok := choice.repositories(); ok {
+							view.NewIssues[i].RepositoryIDs, view.NewIssues[i].RepositoryID = repos, ""
+							if len(repos) > 0 {
+								view.NewIssues[i].RepositoryID = repos[0]
+							}
 						}
 					}
 				}
@@ -672,7 +728,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 	// page are accepted; the frozen draft itself is unchanged.
 	start := map[int]bool{}
 	sops := map[int]string{}
-	repos := map[int]string{}
+	repos := map[int][]string{}
 	newIssues := h.botDraftNewIssues(draft.ProjectID, drafts)
 	defaults := map[int]string{}
 	for _, issue := range newIssues {
@@ -680,7 +736,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 		if issue.WorkflowID == "" {
 			sops[issue.Index] = issue.DefaultWorkflowID
 		}
-		repos[issue.Index] = issue.RepositoryID
+		repos[issue.Index] = issue.RepositoryIDs
 		defaults[issue.Index] = issue.DefaultWorkflowID
 		if startAll != nil {
 			start[issue.Index] = *startAll
@@ -715,28 +771,28 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 			}
 			sops[choice.Index] = wf
 			start[choice.Index] = choice.Start
-			if choice.RepositoryID == nil {
+			picked, ok := choice.repositories()
+			if !ok {
 				continue
 			}
-			// The repository: "" is the project default (drop what the
-			// model set), otherwise one of the project's repositories.
-			repository := strings.TrimSpace(*choice.RepositoryID)
-			if repository != "" {
+			// The repositories: none is the project default (drop what the
+			// model set), otherwise each must be one of the project's.
+			for _, repository := range picked {
 				if r, ok := h.repo.Repository(repository); !ok || r.ProjectID != draft.ProjectID {
 					return finish(repo.BotDraftFailed, "所选仓库不属于当前项目，没有执行")
 				}
 			}
-			if repository != repos[choice.Index] {
+			if !slices.Equal(picked, repos[choice.Index]) {
 				body := setDraftBodyField(drafts[choice.Index].Body, "repositoryIds", nil)
 				body = setDraftBodyField(body, "repositoryId", nil)
 				body = setDraftBodyField(body, "repositoryBranches", nil)
-				if repository != "" {
-					body = setDraftBodyField(body, "repositoryIds", []string{repository})
-					body = setDraftBodyField(body, "repositoryId", repository)
+				if len(picked) > 0 {
+					body = setDraftBodyField(body, "repositoryIds", picked)
+					body = setDraftBodyField(body, "repositoryId", picked[0])
 				}
 				drafts[choice.Index].Body = body
 			}
-			repos[choice.Index] = repository
+			repos[choice.Index] = picked
 		}
 	}
 	// Same preflight and execution as the web assistant: drafts with

@@ -48,14 +48,15 @@
    // The first option is the project default (empty value), like the
    // requirement form on the platform.
    const options=i=>`<option value="" ${i.workflowId?'':'selected'} data-i18n-skip>${copy(`项目默认 LOOP（${escape(i.defaultWorkflowName||'按来源默认')}）`,`Project default LOOP (${escape(i.defaultWorkflowName||'Source default')})`)}</option>`+(d.workflows||[]).map(w=>`<option value="${escape(w.id)}" ${w.id===i.workflowId?'selected':''} data-i18n-skip>${escape(w.name)}</option>`).join('');
-   // The repository: the project default first (empty value), then the
-   // project's repositories. Shown when the project has any.
+   // The repositories: any of the project's, like the requirement form on
+   // the platform; none checked keeps the project default repository.
    const repos=d.repositories||[];
-   const repoOptions=i=>`<option value="" ${i.repositoryId?'':'selected'}${i.defaultRepositoryName?' data-i18n-skip':''}>${i.defaultRepositoryName?copy(`项目默认仓库（${escape(i.defaultRepositoryName)}）`,`Project default repository (${escape(i.defaultRepositoryName)})`):'不绑定仓库（项目未设默认仓库）'}</option>`+repos.map(r=>`<option value="${escape(r.id)}" ${r.id===i.repositoryId?'selected':''} data-i18n-skip>${escape(r.name)}</option>`).join('');
-   const repoField=i=>repos.length?`<label>仓库<br><select class="repo">${repoOptions(i)}</select></label>`:'';
-   const sops=(d.newIssues||[]).length?`<p>新需求使用的${repos.length?'仓库和 ':''}LOOP</p>${d.newIssues.map(i=>`<div class="sop" data-index="${i.index}"><strong data-i18n-skip>${escape(i.title)}</strong>${repoField(i)}<label>LOOP<br><select class="wf">${options(i)}</select></label><label><input type="checkbox"> 创建后立即启动这个 LOOP</label></div>`).join('')}`:'';
+   const picked=i=>i.repositoryIds||(i.repositoryId?[i.repositoryId]:[]);
+   const repoDefault=i=>i.defaultRepositoryName?`<small data-i18n-skip>${copy(`都不选时使用项目默认仓库（${escape(i.defaultRepositoryName)}）`,`Leave all unchecked to use the project default repository (${escape(i.defaultRepositoryName)})`)}</small>`:'<small>都不选时不绑定仓库（项目未设默认仓库）</small>';
+   const repoField=i=>repos.length?`<fieldset class="repos"><legend>仓库（可多选）</legend>${repos.map(r=>`<label><input type="checkbox" class="repo" value="${escape(r.id)}" ${picked(i).includes(r.id)?'checked':''}> <span data-i18n-skip>${escape(r.name)}</span></label>`).join('')}${repoDefault(i)}</fieldset>`:'';
+   const sops=(d.newIssues||[]).length?`<p>新需求使用的${repos.length?'仓库和 ':''}LOOP</p>${d.newIssues.map(i=>`<div class="sop" data-index="${i.index}"><strong data-i18n-skip>${escape(i.title)}</strong>${repoField(i)}<label>LOOP<br><select class="wf">${options(i)}</select></label><label><input type="checkbox" class="start"> 创建后立即启动这个 LOOP</label></div>`).join('')}`:'';
    content.innerHTML=`${meta(d)}<p>Bot 将使用你的平台账号和项目权限执行以下操作：</p>${ops}${sops}${notice}<p><button id="confirm">确认执行</button> <button class="secondary" id="cancel">取消</button></p><small>每个确认链接只能执行一次；重复点击不会重复执行。</small>`;
-   const choice=el=>{const c={index:Number(el.dataset.index),workflowId:el.querySelector('select.wf').value,start:el.querySelector('input[type=checkbox]').checked};const repo=el.querySelector('select.repo');if(repo)c.repositoryId=repo.value;return c;};
+   const choice=el=>{const c={index:Number(el.dataset.index),workflowId:el.querySelector('select.wf').value,start:el.querySelector('input.start').checked};if(el.querySelector('fieldset.repos'))c.repositoryIds=[...el.querySelectorAll('input.repo:checked')].map(x=>x.value);return c;};
    document.getElementById('confirm').onclick=()=>act('confirm',{choices:[...content.querySelectorAll('.sop')].map(choice)});
    document.getElementById('cancel').onclick=()=>act('cancel');
    return;
