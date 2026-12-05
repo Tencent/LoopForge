@@ -368,6 +368,9 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
+	if err := e.planMissingSOPExecutors(&r, reset); err != nil {
+		return err
+	}
 	var stale []string
 	interrupted := map[string]bool{}
 	for id := range reset {
@@ -634,6 +637,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
+	if err := e.planMissingSOPExecutors(&r, reset); err != nil {
+		return err
+	}
 	for _, node := range r.WorkflowSnapshot.Nodes {
 		if node.ID == nodeID && isScriptNode(node) {
 			humanContext = ""
@@ -1019,6 +1025,9 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	if nodeID := missingRouteDecision(latest, r); nodeID != "" {
 		return fmt.Errorf("无法刷新 SOP：已完成的节点「%s」在新版 SOP 中需要路由决策，请创建新 Run 或调整 SOP", nodeID)
 	}
+	if latest.ExecutorDefaults, err = e.refreshedSOPExecutors(r, latest); err != nil {
+		return err
+	}
 	for _, node := range latest.Nodes {
 		if r.Nodes[node.ID] == nil {
 			r.Nodes[node.ID] = &domain.NodeRun{NodeID: node.ID, Status: "pending"}
@@ -1034,6 +1043,34 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	}
 	e.publish(runID)
 	return nil
+}
+
+// refreshedSOPExecutors plans the executors of the latest LOOP for a run that
+// switches to it. A stored LOOP carries no executor choices: the run start
+// plans them from the responsible user's defaults, so the refreshed snapshot
+// needs the same plan or its built-in roles fall back to their CodeBuddy pin.
+// A node keeps the choice the run already made while its role binding is
+// unchanged, so updating the LOOP does not move work to another executor.
+func (e *Engine) refreshedSOPExecutors(r domain.Run, latest domain.WorkflowDefinition) (map[string]domain.AssistantDefaults, error) {
+	if r.ExecutionContext.ResponsibleUserID <= 0 {
+		return nil, nil
+	}
+	planned, _, err := e.planSOPExecutors(latest, r.ExecutionContext, false)
+	if err != nil {
+		return nil, err
+	}
+	previous := make(map[string]domain.WorkflowNode, len(r.WorkflowSnapshot.Nodes))
+	for _, node := range r.WorkflowSnapshot.Nodes {
+		previous[node.ID] = node
+	}
+	for _, node := range latest.Nodes {
+		choice, kept := r.WorkflowSnapshot.ExecutorDefaults[node.ID]
+		before, existed := previous[node.ID]
+		if _, follows := planned[node.ID]; follows && kept && existed && before.AgentID == node.AgentID && before.ExecutorID == node.ExecutorID {
+			planned[node.ID] = choice
+		}
+	}
+	return planned, nil
 }
 
 func isUserPausedNode(nr *domain.NodeRun) bool {
@@ -1179,6 +1216,32 @@ func overlayLatestNodeBindings(st *repo.Store, r *domain.Run, nodeIDs map[string
 	if len(frozenNodes) == 0 && latest.Version > r.WorkflowSnapshot.Version {
 		r.WorkflowSnapshot.Version = latest.Version
 	}
+}
+
+// planMissingSOPExecutors plans the executor of each node about to run again
+// that has no executor choice, the way the run start plans it: a node the
+// latest LOOP binds to another role lost the old role's choice, and runs
+// started before built-in roles were recognised in every LOOP never got one.
+// Without it a built-in role falls back to its CodeBuddy pin.
+func (e *Engine) planMissingSOPExecutors(r *domain.Run, nodeIDs map[string]bool) error {
+	if len(nodeIDs) == 0 || r.ExecutionContext.ResponsibleUserID <= 0 {
+		return nil
+	}
+	planned, _, err := e.planSOPExecutors(r.WorkflowSnapshot, r.ExecutionContext, false)
+	if err != nil {
+		return err
+	}
+	for id := range nodeIDs {
+		choice, follows := planned[id]
+		if _, chosen := r.WorkflowSnapshot.ExecutorDefaults[id]; !follows || chosen {
+			continue
+		}
+		if r.WorkflowSnapshot.ExecutorDefaults == nil {
+			r.WorkflowSnapshot.ExecutorDefaults = map[string]domain.AssistantDefaults{}
+		}
+		r.WorkflowSnapshot.ExecutorDefaults[id] = choice
+	}
+	return nil
 }
 
 // frozenArtifactContractSources lists the nodes whose artifact contracts an

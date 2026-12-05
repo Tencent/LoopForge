@@ -208,26 +208,21 @@ func (a sopExecutorAccess) firstSavedModel(kind string) string {
 	return ""
 }
 
+// templateSOPRoleIDs lists the built-in role IDs wf can reference: every
+// generic template role and, in a project LOOP, the <role>-<project> copy that
+// adopting a template creates when a sibling project holds the plain ID.
+// Whether a role is built in depends on the role, not on the LOOP that uses
+// it: the same project copy is reused by LOOPs the user or the AI designer
+// builds from scratch, and it must pick the same executor there as in the
+// LOOP adopted from the template.
 func templateSOPRoleIDs(st *repo.Store, wf domain.WorkflowDefinition) map[string]bool {
-	source := wf.ID
-	if !wf.Generic {
-		source = ""
-		for _, tag := range wf.Tags {
-			if id, found := strings.CutPrefix(tag, "generic-source:"); found {
-				source = id
-				break
+	ids := make(map[string]bool)
+	for _, template := range st.GenericTemplates() {
+		for _, role := range template.Agents {
+			ids[role.ID] = true
+			if !wf.Generic && wf.ProjectID != "" {
+				ids[role.ID+"-"+wf.ProjectID] = true
 			}
-		}
-	}
-	template, ok := st.GenericTemplateByWorkflow(source)
-	if !ok {
-		return nil
-	}
-	ids := make(map[string]bool, len(template.Agents))
-	for _, role := range template.Agents {
-		ids[role.ID] = true
-		if !wf.Generic {
-			ids[role.ID+"-"+wf.ProjectID] = true
 		}
 	}
 	return ids
