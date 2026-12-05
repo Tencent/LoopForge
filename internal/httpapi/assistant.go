@@ -479,7 +479,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		secretStream := assistantSecretStream{projectSecrets: toolSession.projectSecrets}
 		publish := func(events []assistantStreamEvent) {
 			for _, event := range events {
-				activity.add(event)
+				// Background generations record all events in their sink, including
+				// callers that emit directly. Direct chat streams record here.
+				if sink == nil {
+					activity.add(event)
+				}
 				forward("thought", event)
 			}
 		}

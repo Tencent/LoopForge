@@ -31,11 +31,16 @@ func (r *AssistantRepo) AssistantActivityMessage(ownerID int64, sessionID string
 	path := fmt.Sprintf("$.messages[%d]", index)
 	err := r.DB.Table("assistant_sessions").Select("JSON_EXTRACT(payload, ?) AS message", path).
 		Where("id = ? AND user_id = ?", sessionID, ownerID).Take(&row).Error
-	var message domain.AssistantMessage
-	if err != nil || json.Unmarshal(row.Message, &message) != nil || message.Role != "assistant" {
+	var message *domain.AssistantMessage
+	if err != nil || json.Unmarshal(row.Message, &message) != nil || message == nil {
 		return domain.AssistantMessage{}, false
 	}
-	return message, true
+	if message.Role != "assistant" {
+		// A valid message index can now point to a user message after the
+		// history changes. The empty trace has a different revision.
+		return domain.AssistantMessage{Role: message.Role}, true
+	}
+	return *message, true
 }
 
 // Keep page boundaries between events. A single larger event is stored in its

@@ -354,8 +354,14 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			diagUser = u
 		}
 	}
-	sink := rec.sink
 	activity := &assistantActivityLog{complete: true}
+	rec.completeActivity = activity
+	sink := func(kind string, value any) {
+		if event, ok := value.(assistantStreamEvent); kind == "thought" && ok {
+			value = publicAssistantEvent(event, diagUser)
+		}
+		rec.sink(kind, value)
+	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})
 	renewed := make(chan struct{})
