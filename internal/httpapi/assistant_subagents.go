@@ -18,6 +18,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
@@ -127,7 +128,7 @@ func renderConversationRoleMarkdown(item roleSubagent, workspace bool, provider 
 	b.WriteString("---\n")
 	b.WriteString(roleAgentInstructions(item, workspace))
 	if provider != "" {
-		b.WriteString(roleSkillInstructions(item.Skills))
+		b.WriteString(roleSkillInstructions(item.Skills, ""))
 	}
 	// The body is rendered by the CLI on the control plane like a skill.
 	if workspace {
@@ -154,7 +155,7 @@ func roleAgentInstructions(item roleSubagent, workspace bool) string {
 		notes + subagentRolePrompt(role.Prompt) + subagentRules(item.Rules) + "\n"
 }
 
-func roleSkillInstructions(skills []domain.SkillDefinition) string {
+func roleSkillInstructions(skills []domain.SkillDefinition, lang locale.Language) string {
 	if len(skills) == 0 {
 		return ""
 	}
@@ -162,13 +163,14 @@ func roleSkillInstructions(skills []domain.SkillDefinition) string {
 	for _, skill := range skills {
 		names = append(names, runtime.SkillName(skill.ID))
 	}
-	return "\n按任务需要，用原生技能机制加载角色绑定的技能：" + strings.Join(names, "、") + "。\n"
+	return lang.Text("\n按任务需要，用原生技能机制加载角色绑定的技能："+strings.Join(names, "、")+"。\n",
+		"\nLoad the role's bound skills when needed. "+strings.Join(names, ", ")+"\n")
 }
 
 // Codex discovers TOML profiles in CODEX_HOME/agents. Skills are already
 // staged in the same home and can be loaded on demand by the child.
 func codexRoleAgentFile(item roleSubagent, workspace bool) ([]byte, error) {
-	instructions := roleAgentInstructions(item, workspace) + roleSkillInstructions(item.Skills)
+	instructions := roleAgentInstructions(item, workspace) + roleSkillInstructions(item.Skills, "")
 	return toml.Marshal(map[string]string{
 		"name":                   roleSubagentName(item.Role.ID),
 		"description":            roleAgentDescription(item.Role),
@@ -418,7 +420,7 @@ func writeDeepSeekConversationRolePatch(root string, roles []roleSubagent, works
 		allowed = append(allowed, name)
 		// The preset persona treats double braces as template variables.
 		// LOOP placeholders have no value inside a conversation.
-		instructions := subagentRolePrompt(roleAgentInstructions(role, workspace) + roleSkillInstructions(role.Skills))
+		instructions := subagentRolePrompt(roleAgentInstructions(role, workspace) + roleSkillInstructions(role.Skills, ""))
 		if !workspace {
 			instructions = runtime.InertCLIText(instructions)
 		}

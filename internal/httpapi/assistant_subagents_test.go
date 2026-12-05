@@ -157,6 +157,67 @@ func TestProjectConversationIsolatesReferencesAndOffersProjectRoles(t *testing.T
 	}
 }
 
+func TestPiRoleMentionRunsInTheCurrentSession(t *testing.T) {
+	h, user := workbenchFixture(t)
+	h.deps.engine = engine.New(h.repo, runtime.NewManager(t.TempDir()))
+	role := domain.AgentDefinition{
+		ID: "review", Name: "Review", ProjectID: "workbench", Description: "Review for regressions.", Prompt: "Review the requested changes.",
+		Rules: []string{"review-rule"}, Skills: []string{"review-guide"},
+	}
+	history := domain.AgentDefinition{ID: "history", Name: "History", ProjectID: "workbench", Prompt: "Historical role only."}
+	if err := h.repo.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutAgent(history); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutRule(domain.RuleDefinition{ID: "review-rule", Name: "Evidence", ProjectID: "workbench", Content: "Cite the line for each finding."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutSkill(domain.SkillDefinition{ID: "review-guide", Name: "Review guide", ProjectID: "workbench", Content: "Use the review checklist."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.repo.PutAssistantPreferences(user.ID, domain.AssistantPreferences{ProactiveRoles: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"pi:fixture", "codex:fixture"} {
+		t.Run(model, func(t *testing.T) {
+			ctx, _ := workbenchContext(user, "POST", "/", bytes.NewBuffer(nil))
+			req := assistantRequest{Model: model, ProjectID: "workbench", language: "en", Messages: []assistantMessage{
+				{Role: "user", Content: "Previous task", References: []domain.AssistantReference{{Type: "agent", ID: history.ID}}},
+				{Role: "assistant", Content: "Done"},
+				{Role: "user", Content: "Please review", References: []domain.AssistantReference{{Type: "agent", ID: role.ID}, {Type: "agent", ID: role.ID}}},
+			}}
+			if err := h.prepareWorkbenchContext(ctx, &req, user); err != nil {
+				t.Fatal(err)
+			}
+			text := req.contextText
+			if model != "pi:fixture" {
+				if !strings.Contains(text, "Delegate to those subagents using the current CLI's native tools.") {
+					t.Fatal("the other CLI lost its role dispatch instructions")
+				}
+				return
+			}
+			for _, want := range []string{"Do the work in this session", role.Description, role.Prompt, "Cite the line for each finding.", "Load the role's bound skills when needed. review-guide"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("Pi role context is missing %q", want)
+				}
+			}
+			for _, unwanted := range []string{"Delegate to those subagents", "Delegate substantial role-specific work", "role-review", history.Prompt} {
+				if strings.Contains(text, unwanted) {
+					t.Fatalf("Pi role context contains %q", unwanted)
+				}
+			}
+			if strings.Count(text, role.Prompt) != 1 {
+				t.Fatal("Pi received duplicate role instructions")
+			}
+			if !h.repo.AssistantPreferences(user.ID).ProactiveRoles {
+				t.Fatal("Pi's turn changed the saved role delegation preference")
+			}
+		})
+	}
+}
+
 func TestSkillMentionsAreScopedHintedAndWrittenToHome(t *testing.T) {
 	h, u := workbenchFixture(t)
 	h.repo.PutProject(domain.Project{ID: "other", Name: "Other", OwnerID: u.ID})
