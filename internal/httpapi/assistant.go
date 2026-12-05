@@ -187,6 +187,14 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
 		return
 	}
+	if !exists && !shared && strings.TrimSpace(req.ProjectID) != "" && !req.sopDesigner() {
+		// A brand-new project conversation is shared with its project from
+		// the first turn. Counting that turn as shared claims the generation
+		// like every later turn, so a native external write (git push, gh pr
+		// create) in the first turn can wait for the speaker's approval card
+		// instead of failing for a missing approval context.
+		shared = true
+	}
 	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
 		return
 	}
