@@ -320,6 +320,10 @@ func assistantCLINoticeText(text string) bool {
 	return assistantCLINoticeRe.MatchString(strings.TrimSpace(text))
 }
 
+func assistantDispatchTool(name string) bool {
+	return strings.EqualFold(name, "Agent") || strings.EqualFold(name, "Task")
+}
+
 func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistantStreamEvent, bool) {
 	name = assistantSessionToolName(name)
 	if name == "" || assistantProtocolTool(name) {
@@ -334,7 +338,7 @@ func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistant
 		text += " · " + detail
 	}
 	event := assistantStreamEvent{Kind: "tool", Tool: tool, Detail: detail, Text: text, ID: strings.TrimSpace(id)}
-	if strings.EqualFold(name, "Agent") || strings.EqualFold(name, "Task") {
+	if assistantDispatchTool(name) {
 		var dispatch struct {
 			SubagentType string `json:"subagent_type"`
 			Prompt       string `json:"prompt"`

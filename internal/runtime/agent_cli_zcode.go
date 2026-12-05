@@ -222,6 +222,10 @@ func (z *zcodeStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			success, _ := result["success"].(bool)
 			out = append(out, s.ToolResult(stringValue(payload["toolCallId"]), !success, contentText(result["content"]))...)
 		}
+	case "session.updated":
+		if stringValue(payload["taskKind"]) == "subagent" {
+			out = append(out, s.SubagentUpdate(stringValue(payload["toolCallId"]), stringValue(payload["taskId"]), stringValue(payload["status"]), "")...)
+		}
 	case "turn.failed":
 		failure, _ := payload["error"].(map[string]any)
 		message := stringValue(failure["message"])

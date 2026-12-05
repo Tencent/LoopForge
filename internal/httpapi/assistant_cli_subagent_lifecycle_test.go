@@ -1,0 +1,120 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"testing"
+
+	"agentflow/internal/runtime"
+)
+
+func TestAssistantCLIReportsNativeSubagentOutcomes(t *testing.T) {
+	cases := []struct {
+		provider string
+		start    string
+		receipt  string
+		outcome  string
+		want     string
+		failed   bool
+	}{
+		{
+			provider: runtime.AgentCLIZCode,
+			start:    `{"type":"model.streaming","payload":{"kind":"tool_call","toolName":"Agent","toolCallId":"call","input":{"subagent_type":"role-review"}}}`,
+			receipt:  `{"type":"tool.updated","payload":{"kind":"result","toolCallId":"call","result":{"success":true,"content":[{"type":"text","text":"Async agent launched successfully.\ntask_id: agent_child"}]}}}`,
+			outcome:  `{"type":"session.updated","payload":{"taskKind":"subagent","toolCallId":"call","taskId":"agent_child","status":"completed"}}`,
+			want:     "completed",
+		},
+		{
+			provider: runtime.AgentCLIDeepSeek,
+			start:    `{"type":"tool_call","callId":"call","tool":"subagent","input":{"agentPreset":"role-review","description":"Review"}}`,
+			receipt:  `{"type":"tool_result","callId":"call","status":"completed","result":"started subagent child"}`,
+			outcome:  `{"type":"loopforge_subagent_end","taskId":"child","reason":"aborted","summary":"Interrupted"}`,
+			want:     "cancelled",
+			failed:   true,
+		},
+		{
+			provider: runtime.AgentCLIKimi,
+			start:    `{"role":"assistant","tool_calls":[{"id":"call","function":{"name":"Agent","arguments":"{}"}}]}`,
+			outcome:  `{"role":"tool","tool_call_id":"call","content":"agent_id: agent-1\nactual_subagent_type: explore\nstatus: failed\nstop_reason: error\n\nsubagent error: test failure"}`,
+			want:     "failed",
+			failed:   true,
+		},
+		{
+			provider: runtime.AgentCLIKimi,
+			start:    `{"role":"assistant","tool_calls":[{"id":"call","function":{"name":"Agent","arguments":"{}"}}]}`,
+			outcome:  `{"role":"tool","tool_call_id":"call","content":"subagent error: Subagent type \"missing\" is not allowed for this agent."}`,
+			failed:   true,
+		},
+		{
+			provider: runtime.AgentCLIOpenCode,
+			start:    `{"type":"tool_use","sessionID":"main","part":{"callID":"call","tool":"task","state":{"status":"running","input":{"subagent_type":"role-review"}}}}`,
+			outcome:  `{"type":"tool_use","sessionID":"main","part":{"callID":"call","tool":"task","state":{"status":"completed","input":{"subagent_type":"role-review"},"output":"Done."}}}`,
+		},
+		{
+			provider: runtime.AgentCLICursor,
+			start:    `{"type":"tool_call","subtype":"started","call_id":"call","tool_call":{"taskToolCall":{"args":{"description":"Review"}}}}`,
+			outcome:  `{"type":"tool_call","subtype":"completed","call_id":"call","tool_call":{"taskToolCall":{"result":{"error":{"message":"Could not run named role"}}}}}`,
+			failed:   true,
+		},
+		{
+			provider: runtime.AgentCLIAntigravity,
+			start:    `{"event":"step_update","step_update":{"step_type":"subagent","conversation_id":"main","step_index":2,"state":"ACTIVE","subagent_info":{"subagents":[{"type_name":"role-review","role":"Reviewer","initial_prompt":"Review changes"}]}}}`,
+			receipt:  `{"event":"step_update","step_update":{"step_type":"subagent","conversation_id":"main","step_index":2,"state":"DONE","subagent_info":{"subagents":[{"type_name":"role-review","conversation_id":"child"}]}}}`,
+			outcome:  `{"event":"loopforge_subagent_outcome","task_id":"child","status":"completed","summary":"Reviewed"}`,
+			want:     "completed",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.provider, func(t *testing.T) {
+			translate := runtime.NewAgentCLITranslator(tc.provider)
+			var tasks assistantBackgroundTasks
+			var session AgentToolSession
+			consume := func(line string, kind string) []assistantStreamEvent {
+				var out []assistantStreamEvent
+				for _, normalized := range translate(line) {
+					for _, event := range assistantStreamEventsWithTasks(normalized, &tasks) {
+						session.trackDispatch(event)
+						if event.Kind == kind {
+							out = append(out, event)
+						}
+					}
+				}
+				return out
+			}
+			start := consume(tc.start, "tool")
+			if len(start) != 1 || !assistantDispatchTool(start[0].Tool) || !session.dispatchRunning() {
+				t.Fatalf("start = %+v, running = %v", start, session.dispatchRunning())
+			}
+			if tc.receipt != "" {
+				if receipt := consume(tc.receipt, "toolDone"); len(receipt) != 0 || !session.dispatchRunning() {
+					t.Fatalf("dispatch was settled by its receipt: %+v", receipt)
+				}
+			}
+			done := consume(tc.outcome, "toolDone")
+			if len(done) != 1 || done[0].ID != start[0].ID || done[0].Failed != tc.failed ||
+				done[0].Outcome != tc.want || session.dispatchRunning() {
+				t.Fatalf("outcome = %+v, running = %v", done, session.dispatchRunning())
+			}
+		})
+	}
+}
+
+func TestCursorACPTaskReportsErrorOnCompletedToolCall(t *testing.T) {
+	acp := &assistantACP{session: "session"}
+	var tasks assistantBackgroundTasks
+	start := acp.update(json.RawMessage(`{"sessionId":"session","update":{"sessionUpdate":"tool_call","toolCallId":"call","title":"Task: Subagent task","status":"pending","kind":"other","rawInput":{"_toolName":"task"}}}`))
+	if len(start) != 1 {
+		t.Fatalf("start = %v", start)
+	}
+	initial := assistantStreamEventsWithTasks(start[0], &tasks)
+	if len(initial) != 1 || initial[0].Tool != "Task" {
+		t.Fatalf("start = %+v", initial)
+	}
+	result := acp.update(json.RawMessage(`{"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"call","status":"completed","rawOutput":{"error":{"message":"Unknown role"}}}}`))
+	if len(result) != 1 {
+		t.Fatalf("result = %v", result)
+	}
+	events := assistantStreamEventsWithTasks(result[0], &tasks)
+	if len(events) != 1 || events[0].ID != "call" || events[0].Kind != "toolDone" || !events[0].Failed {
+		t.Fatalf("terminal = %+v", events)
+	}
+}

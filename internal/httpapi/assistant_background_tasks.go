@@ -41,7 +41,7 @@ type assistantDispatchResult struct {
 }
 
 func (s *assistantBackgroundTasks) start(event assistantStreamEvent, parent string) {
-	if s == nil || event.ID == "" || (event.Tool != "Agent" && event.Tool != "Task") {
+	if s == nil || event.ID == "" || !assistantDispatchTool(event.Tool) {
 		return
 	}
 	if s.dispatches == nil {
@@ -151,9 +151,15 @@ func (s *assistantBackgroundTasks) notification(event assistantTaskEvent) (assis
 				break
 			}
 			task.done = true
+			switch status {
+			case "killed":
+				status = "stopped"
+			case "canceled":
+				status = "cancelled"
+			}
 			return assistantStreamEvent{
 				Kind: "toolDone", ID: callID, Parent: task.parent, AgentID: taskID,
-				Failed: status != "completed", Output: truncateRunes(event.Summary, 8000),
+				Failed: status != "completed", Outcome: status, Output: truncateRunes(event.Summary, 8000),
 			}, true
 		}
 	}

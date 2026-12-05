@@ -77,7 +77,8 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
         {tab === "conversation" ? (
           <div className="node-conversation">
             {agent.dispatches.map((step) => {
-              const running = live && !step.finishedAt;
+              const status = subagentDispatchStatus(step, live);
+              const running = status.tone === "running";
               const steps = processSteps(step);
               return (
                 <React.Fragment key={step.id}>
@@ -116,7 +117,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                     >
                       <RichContent message={step.output} />
                     </article>
-                  ) : step.failed ? (
+                  ) : status.tone === "failed" ? (
                     <p className="error">这次派发失败了。</p>
                   ) : null}
                 </React.Fragment>

@@ -134,6 +134,7 @@ export function mergeActivity(previous = [], events = []) {
       if (step) {
         step.finishedAt = at || "done";
         step.failed = !!event.failed;
+        if (event.outcome) step.outcome = event.outcome;
         if (event.agentId) step.agentId = event.agentId;
         if (event.output) step.output = event.output;
       } else if (event.failed)
@@ -275,6 +276,9 @@ export function processBlocks(steps = [], { live = false } = {}) {
 export const isDispatch = (step) =>
   step?.kind === "tool" && /^(task|agent)$/i.test(step.tool || "");
 export function subagentDispatchStatus(step, live) {
+  if (step?.outcome === "cancelled") return { label: "已取消", tone: "interrupted" };
+  if (step?.outcome === "stopped") return { label: "已停止", tone: "interrupted" };
+  if (step?.outcome === "interrupted") return { label: "已中断", tone: "interrupted" };
   if (step?.failed) return { label: "失败", tone: "failed" };
   if (step?.finishedAt) return { label: "已完成", tone: "done" };
   return live

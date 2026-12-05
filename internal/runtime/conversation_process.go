@@ -715,6 +715,11 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		if err != nil {
 			return ConversationProcessResult{}, err
 		}
+	} else if command.Provider == AgentCLIDeepSeek {
+		command, err = installConversationDSHPlugin(root, command, conversationDSHObserver)
+		if err != nil {
+			return ConversationProcessResult{}, err
+		}
 	}
 	if spec != nil {
 		binary, err := ensureConversationCLI(procCtx, sb, command.Provider, filepath.Join(root, "home"))
@@ -833,10 +838,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				cancel()
 			}
 		}()
-		sink := func(ev domain.TelemetryEvent) {
-			if ev.Name != "process.stdout" && ev.Name != "process.stderr" {
-				return
-			}
+		appendEvent := func(ev domain.TelemetryEvent) {
 			proc.mu.Lock()
 			if proc.bytes+len(ev.Message) <= 8<<20 && len(proc.events) < 32768 {
 				proc.events = append(proc.events, ev)
@@ -846,16 +848,33 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				cancel()
 			}
 			proc.mu.Unlock()
+			select {
+			case proc.wake <- struct{}{}:
+			default:
+			}
+		}
+		var agySubagents *antigravitySubagentObserver
+		if command.Provider == AgentCLIAntigravity {
+			agySubagents = &antigravitySubagentObserver{home: filepath.Join(root, "home")}
+		}
+		sink := func(ev domain.TelemetryEvent) {
+			if ev.Name != "process.stdout" && ev.Name != "process.stderr" {
+				return
+			}
+			appendEvent(ev)
 			if ev.Name == "process.stdout" {
+				if agySubagents != nil {
+					for _, outcome := range agySubagents.observe(ev.Message) {
+						update := ev
+						update.Message = outcome
+						appendEvent(update)
+					}
+				}
 				if background != nil {
 					background.observeStdout(ev.Message)
 				} else if conversationStdoutTerminal(ev.Message) {
 					terminalOnce.Do(func() { close(terminalResult) })
 				}
-			}
-			select {
-			case proc.wake <- struct{}{}:
-			default:
 			}
 		}
 		if req.ReportVersion {
@@ -875,6 +894,11 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			_, runErr = WithSandboxCredentials(sb, req.Command.Credentials).Exec(procCtx, command, sink)
 		} else {
 			_, runErr = ExecuteLocalCommand(procCtx, filepath.Join(root, "ws"), command, req.Command.Credentials, sink)
+		}
+		if agySubagents != nil {
+			for _, outcome := range agySubagents.outcomes() {
+				appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: outcome})
+			}
 		}
 	}()
 	return ConversationProcessResult{Root: root, WorkingDir: command.WorkingDir, ID: id}, nil

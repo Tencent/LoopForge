@@ -74,8 +74,8 @@ test('English mode translates folded subagent statuses and counts', async (t) =>
   t.after(() => window.close());
   assert.equal(window.lfTranslate('子 Agent 已完成'), 'Subagent completed');
   assert.equal(
-    window.lfTranslate('子 Agent 运行中 ×2、子 Agent 已中断、子 Agent 失败'),
-    'Subagent running ×2, Subagent interrupted, Subagent failed',
+    window.lfTranslate('子 Agent 运行中 ×2、子 Agent 已中断、子 Agent 失败、子 Agent 已停止、子 Agent 已取消'),
+    'Subagent running ×2, Subagent interrupted, Subagent failed, Subagent stopped, Subagent cancelled',
   );
 });
 

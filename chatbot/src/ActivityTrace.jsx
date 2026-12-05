@@ -8,6 +8,7 @@ import {
   activityTarget,
   processBlocks,
   isDispatch,
+  subagentDispatchStatus,
 } from "./activity";
 import { elapsedSeconds, formatElapsed } from "./api";
 import { RichContent } from "./RichContent";
@@ -85,28 +86,27 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
   const Icon = icons[face.kind];
   const pending = live && !step.finishedAt;
   const duration = elapsedSeconds(step.startedAt, step.finishedAt);
-  const stopped = !step.finishedAt && (interrupted || (!live && isDispatch(step)));
-  const waiting = pending && !stopped && !step.failed && waitingItems.length > 0;
+  const dispatch = isDispatch(step) ? subagentDispatchStatus(step, live && !interrupted) : null;
+  const stopped = dispatch ? dispatch.tone === "interrupted" : !step.finishedAt && interrupted;
+  const failed = dispatch ? dispatch.tone === "failed" : step.failed;
+  const waiting = pending && !stopped && !failed && waitingItems.length > 0;
   const badge =
     waitingItems.length > 1 ? `待审批 ${waitingItems.length} 项` : "待审批";
   // Like Codex, a command that took a while says so in its row.
-  const label = step.failed
-    ? "执行失败"
-    : stopped
-      ? "已中断"
-      : waiting
-        ? "待审批"
-        : pending
-          ? face.busy
-          : face.kind === "command" && duration >= 1
-            ? `已在${formatElapsed(duration)}内运行`
-            : face.done;
+  let label = face.done;
+  if (waiting) label = "待审批";
+  else if (dispatch && dispatch.tone !== "running") label = dispatch.label;
+  else if (failed) label = "执行失败";
+  else if (stopped) label = "已中断";
+  else if (pending) label = face.busy;
+  else if (face.kind === "command" && duration >= 1)
+    label = `已在${formatElapsed(duration)}内运行`;
   return (
     <div
-      className={`execution-step ${pending ? "is-running" : ""} ${step.failed ? "is-failed" : ""}`}
+      className={`execution-step ${pending && !stopped ? "is-running" : ""} ${failed ? "is-failed" : ""}`}
       data-kind={face.kind}
       data-status={
-        step.failed
+        failed
           ? "failed"
           : stopped
             ? "interrupted"
@@ -121,7 +121,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
         size={15}
         strokeWidth={1.7}
         aria-hidden="true"
-        motion={pending && !stopped && !step.failed && !waiting ? "busy" : "idle"}
+        motion={pending && !stopped && !failed && !waiting ? "busy" : "idle"}
       />
       <div className="execution-step-content">
         <details
@@ -149,7 +149,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
                 {badge}
               </span>
             ) : null}
-            {step.failed ? <AlertCircle size={13} aria-label="失败" /> : null}
+            {failed ? <AlertCircle size={13} aria-label="失败" /> : null}
             <ChevronRight className="execution-item-chevron" size={13} />
           </summary>
           {expanded ? (

@@ -174,8 +174,11 @@ func codexSubagentStart(agent *codexSubagent) string {
 
 func codexSubagentDone(agent *codexSubagent) string {
 	status := "failed"
-	if agent.status == "completed" {
-		status = "completed"
+	switch agent.status {
+	case "completed", "interrupted":
+		status = agent.status
+	case "shutdown":
+		status = "stopped"
 	}
 	return codexLine(map[string]any{
 		"type": "system", "subtype": "task_notification", "tool_use_id": agent.callID,

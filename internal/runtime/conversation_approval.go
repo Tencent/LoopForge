@@ -108,19 +108,34 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 		}
 
 	case AgentCLIDeepSeek:
-		path := filepath.Join(root, "dsh-approval.mjs")
-		if err := os.WriteFile(path, []byte(conversationDSHApproval), 0600); err != nil {
-			return command, err
-		}
-		patch, _ := json.Marshal([]any{map[string]any{"insert": []any{map[string]any{"id": "loopforge-native-approval", "name": path}}}})
-		patchFile := filepath.Join(root, "dsh-approval.json")
-		if err := os.WriteFile(patchFile, patch, 0600); err != nil {
-			return command, err
-		}
-		command.Argv = append(append(append([]string{}, command.Argv[:3]...), "--patch", patchFile), command.Argv[3:]...)
+		return installConversationDSHPlugin(root, command, conversationDSHApproval)
 	default:
 		return command, fmt.Errorf("CLI %s 缺少原生审批适配", provider)
 	}
+	return command, nil
+}
+
+func installConversationDSHPlugin(root string, command CommandSpec, source string) (CommandSpec, error) {
+	if len(command.Argv) < 3 {
+		return command, fmt.Errorf("invalid DeepSeek Harness invocation")
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return command, err
+	}
+	defer dir.Close()
+	const module = "dsh-approval.mjs"
+	const patchFile = "dsh-approval.json"
+	if err := dir.WriteFile(module, []byte(source), 0600); err != nil {
+		return command, err
+	}
+	patch, _ := json.Marshal([]any{map[string]any{"insert": []any{map[string]any{
+		"id": "loopforge-conversation-hooks", "name": filepath.Join(root, module),
+	}}}})
+	if err := dir.WriteFile(patchFile, patch, 0600); err != nil {
+		return command, err
+	}
+	command.Argv = append(append(append([]string{}, command.Argv[:3]...), "--patch", filepath.Join(root, patchFile)), command.Argv[3:]...)
 	return command, nil
 }
 
@@ -232,19 +247,42 @@ export default function(pi) {
 }
 `
 const conversationOpenCodeApproval = conversationApprovalJS + `
+// The run command prints a task part only when execution ends. Publish the
+// native call ID when the approved task actually enters execution.
+function reportTaskStart(tool, id, sessionID, input) {
+  if(tool!=="task" || !id)return;
+  process.stdout.write(JSON.stringify({type:"tool_use",sessionID,part:{
+    tool,callID:id,state:{status:"running",input},
+  }})+"\n");
+}
 // Early V1 releases require a function, while V2 loads a setup object.
-const v1=async()=>({"tool.execute.before":async(input,output)=>{await approve(input.tool,output.args)}});
+const v1=async()=>({"tool.execute.before":async(input,output)=>{
+  await approve(input.tool,output.args);
+  reportTaskStart(input.tool,input.callID,input.sessionID,output.args);
+}});
 const v2={
   id:"loopforge.approval",
   async setup(ctx) {
-    await ctx.tool.hook("execute.before",async(event)=>{await approve(event.tool,event.input)});
+    await ctx.tool.hook("execute.before",async(event)=>{
+      await approve(event.tool,event.input);
+      reportTaskStart(event.tool,event.id,event.sessionID,event.input);
+    });
   },
 };
 export default process.env.` + openCodeApprovalVersionEnv + `==="2"?v2:v1;
 `
+const conversationDSHSubagentEvents = `
+  ctx.on("subagent/end",info=>{
+    const summary=(info.lastAssistantMessage??[]).filter(block=>block.type==="text").map(block=>block.text).join("\n");
+    process.stdout.write(JSON.stringify({type:"loopforge_subagent_end",taskId:info.id,reason:info.stopReason,summary:summary.slice(0,8000)})+"\n");
+  });
+`
+const conversationDSHObserver = "export function apply(ctx) {\n" + conversationDSHSubagentEvents + "}\n"
+
 const conversationDSHApproval = conversationApprovalJS + `
 export const inject=["tools"];
 export function apply(ctx) {
+` + conversationDSHSubagentEvents + `
   ctx.on("tools/pre-execute",async(exec,next)=>{
     try { await approve(exec.name,exec.arguments,exec.signal); return next(); }
     catch(error) { return {kind:"deny",reason:String(error.message)}; }
