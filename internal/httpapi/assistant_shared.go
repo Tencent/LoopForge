@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"agentflow/internal/repo"
 	"bytes"
@@ -134,18 +135,50 @@ func assistantResponseLanguageInstruction(language string) string {
 	}
 }
 
+// Explicit conversation output language wins over the browser locale. Keep
+// the existing English-request and Vietnamese default behavior for old clients.
+type assistantResponseLanguageContextKey struct{}
+
+func assistantExplicitResponseLanguage(req assistantRequest) locale.Language {
+	switch locale.Language(req.ResponseLanguage) {
+	case locale.Vietnamese, locale.English, locale.Chinese:
+		return locale.Language(req.ResponseLanguage)
+	}
+	return ""
+}
+
 func assistantWorkspaceSystemPromptForRequest(req assistantRequest) string {
-	return assistantWorkspaceSystemPrompt + assistantResponseLanguageInstruction(req.ResponseLanguage)
+	lang := assistantExplicitResponseLanguage(req)
+	if lang == "" {
+		return req.language.Text(assistantWorkspaceSystemPrompt, assistantEnglishWorkspace) + assistantResponseLanguageInstruction(req.ResponseLanguage)
+	}
+	if lang == locale.English {
+		return assistantEnglishWorkspace
+	}
+	return assistantWorkspaceSystemPrompt + assistantResponseLanguageInstruction(string(lang))
 }
 
 func assistantSystemPromptForRequest(req assistantRequest, mode string) string {
-	if req.sopDesigner() {
-		return req.language.Text(assistantSOPDesignerSystemPrompt, assistantEnglishDesignerSystem) + assistantResponseLanguageInstruction(req.ResponseLanguage)
+	lang := assistantExplicitResponseLanguage(req)
+	if lang == "" {
+		if req.sopDesigner() {
+			return req.language.Text(assistantSOPDesignerSystemPrompt, assistantEnglishDesignerSystem) + assistantResponseLanguageInstruction(req.ResponseLanguage)
+		}
+		if req.language == locale.English {
+			return withSpaceDeliverable(req, assistantEnglishSystemPrompt(mode))
+		}
+		return withSpaceDeliverable(req, assistantSystemPromptForMode(mode)) + assistantResponseLanguageInstruction(req.ResponseLanguage)
 	}
-	if req.language == "en" {
+	if req.sopDesigner() {
+		if lang == locale.English {
+			return assistantEnglishDesignerSystem
+		}
+		return assistantSOPDesignerSystemPrompt + assistantResponseLanguageInstruction(string(lang))
+	}
+	if lang == locale.English {
 		return withSpaceDeliverable(req, assistantEnglishSystemPrompt(mode))
 	}
-	return withSpaceDeliverable(req, assistantSystemPromptForMode(mode)) + assistantResponseLanguageInstruction(req.ResponseLanguage)
+	return withSpaceDeliverable(req, assistantSystemPromptForMode(mode)) + assistantResponseLanguageInstruction(string(lang))
 }
 
 // Only approval receipts may update a shared transcript. Existing messages and

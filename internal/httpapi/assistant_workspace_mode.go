@@ -138,6 +138,11 @@ func workspaceIntegrationCatalog(s *AgentToolSession) []agentToolDescriptor {
 func agentToolSessionInstructions(s *AgentToolSession) string {
 	lang := sessionLanguage(s)
 	if s.RuntimeMode == domain.AssistantModeWorkspace {
+		if s.ctx != nil {
+			if explicit, ok := s.ctx.Value(assistantResponseLanguageContextKey{}).(locale.Language); ok && explicit != "" {
+				return assistantWorkspaceSystemPromptForRequest(assistantRequest{ResponseLanguage: string(explicit), language: lang})
+			}
+		}
 		return lang.Text(assistantWorkspaceSystemPrompt, assistantEnglishWorkspace)
 	}
 	return agentToolInstructions(s.Mode, lang) + spaceDeliverableSuffix(s)

@@ -138,6 +138,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		return
 	}
 	req.language = locale.Request(c.Request)
+	// The request locale remains on the HTTP context for API presentation.
+	// Model-facing context and progress use the validated response preference.
+	if lang := assistantExplicitResponseLanguage(req); lang != "" {
+		req.language = lang
+	}
 	if err := normalizeAssistantSurface(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -344,6 +349,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	ctx = withAssistantApprovalReviewer(ctx, reviewer)
 	modelCtx, cancelModel := context.WithCancel(ctx)
 	defer cancelModel()
+	if lang := assistantExplicitResponseLanguage(req); lang != "" {
+		modelCtx = context.WithValue(locale.WithContext(modelCtx, lang), assistantResponseLanguageContextKey{}, lang)
+	}
 	chatCompleted := false
 	if shared && sink == nil {
 		job, diagnostics, finish, err := h.claimDirectSharedGeneration(ctx, req, ownerID, user, cancelModel)
@@ -508,7 +516,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			}
 			forward(kind, value)
 		}
-		emit("thought", assistantStreamEvent{Kind: "status", Text: req.language.Text("正在调用模型…", "Calling the model…")})
+		emit("thought", assistantStreamEvent{Kind: "status", Text: req.language.Text("正在调用模型…", "Calling the model…", "Đang gọi mô hình…")})
 	}
 	fail := func(status int, msg string) {
 		payload := gin.H{"error": msg}
@@ -522,8 +530,10 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		c.JSON(status, payload)
 	}
 	failSetup := func(err error) {
-		status, _ := assistantGenerationFailure(modelCtx, err)
-		failure := assistantDiagnosticsFrom(modelCtx).fail(modelCtx, err, user)
+		// Keep cancellation and diagnostic scope, but present API errors in the request locale.
+		setupCtx := locale.WithContext(modelCtx, locale.Request(c.Request))
+		status, _ := assistantGenerationFailure(setupCtx, err)
+		failure := assistantDiagnosticsFrom(modelCtx).fail(setupCtx, err, user)
 		fail(status, failure.Message)
 	}
 	var nativeSession *assistantNativeSession
@@ -676,9 +686,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					// ACP cannot access conversation attachment paths, MCP
 					// assets or the generic repository catalogue file.
 					system = assistantGrokACPWorkspaceSystemPrompt + assistantResponseLanguageInstruction(req.ResponseLanguage)
+					if assistantExplicitResponseLanguage(req) == locale.Chinese {
+						system += "\n\nUse Chinese for user-facing replies and progress; preserve source data and tool identifiers."
+					}
 					phasePrompt = prompt
 				} else if req.workspaceMode {
-					system = req.language.Text(assistantWorkspaceSystemPrompt, assistantEnglishWorkspace) + assistantResponseLanguageInstruction(req.ResponseLanguage)
+					system = assistantWorkspaceSystemPromptForRequest(req)
 					prefix := system + req.language.Text("\n审批模式：", "\nApproval mode: ") + approvalMode + ".\n"
 					var repositoryPrompt string
 					repositoryPrompt, sentRepositoryHash, err = h.workspaceRepositoryPrompt(toolSession, cliRoot, workspaceRepositoryHash, len(prefix)+len(phasePrompt))
@@ -930,7 +943,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				jsonRetries++
 				assistantDiagnosticsFrom(modelCtx).platform("orchestration.retry_terminal", fmt.Sprintf("未收到提交工具调用，发起第 %d 次补交重试", jsonRetries), user)
 				if streaming {
-					emit("thought", assistantStreamEvent{Kind: "status", Text: "正在提交回答…"})
+					emit("thought", assistantStreamEvent{Kind: "status", Text: req.language.Text("正在提交回答…", "Submitting the reply…", "Đang gửi câu trả lời…")})
 				}
 				turn = req.language.Text(assistantNativeRetryPrompt(), "Continue the unfinished turn. Check actual results and avoid repeating writes. Submit only a complete confirmable draft using mcp__agentflow_session__submit_assistant_reply when required. Correct invalid arguments and finish with an actual result.")
 				continue
