@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -17,15 +18,25 @@ const openCodeApprovalVersionEnv = "AGENTFLOW_OPENCODE_APPROVAL_VERSION"
 // The executing machine adapts it after selecting the actual OpenCode binary.
 // The version is resolved for every 2.x-capable run, including the ones that
 // carry no reasoning effort, because the configuration documents depend on it.
-func prepareOpenCodeCommand(command CommandSpec, version func() string) CommandSpec {
+func prepareOpenCodeCommand(command CommandSpec, version func() string) (CommandSpec, error) {
 	if command.Provider != AgentCLIOpenCode || len(command.Argv) < 2 || command.Argv[1] != "run" {
-		return command
+		return command, nil
 	}
 	_, approval := command.environment[openCodeApprovalVersionEnv]
 	major, _, _ := strings.Cut(version(), ".")
 	number, err := strconv.Atoi(major)
-	if err != nil || number < 2 {
-		return command
+	if err != nil {
+		if approval {
+			// The approval plugin exports one shape per generation, and 2.x
+			// ignores the V1 export without a word. Running a 2.x binary with
+			// no hook would execute tools unapproved, so an unresolved version
+			// stops the turn instead of guessing.
+			return command, fmt.Errorf("无法确认 OpenCode 版本，审批钩子形状未知，已拒绝启动")
+		}
+		return command, nil
+	}
+	if number < 2 {
+		return command, nil
 	}
 	if command.AgentCLI.Effort != "" {
 		command.Argv = openCodeV2VariantArgv(command)
@@ -36,7 +47,7 @@ func prepareOpenCodeCommand(command CommandSpec, version func() string) CommandS
 		command.Argv = slices.Insert(slices.Clone(command.Argv), 2, "--standalone")
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{openCodeApprovalVersionEnv: "2"})
 	}
-	return openCodeV2Config(command)
+	return openCodeV2Config(command), nil
 }
 
 func openCodeV2VariantArgv(command CommandSpec) []string {
@@ -62,11 +73,11 @@ func openCodeV2VariantArgv(command CommandSpec) []string {
 }
 
 // PrepareHostOpenCodeCommand handles the runner's direct host execution path.
-func PrepareHostOpenCodeCommand(ctx context.Context, workspace string, command CommandSpec) CommandSpec {
+func PrepareHostOpenCodeCommand(ctx context.Context, workspace string, command CommandSpec) (CommandSpec, error) {
 	return prepareNativeOpenCodeCommand(ctx, nil, workspace, command, nil)
 }
 
-func prepareNativeOpenCodeCommand(ctx context.Context, sandbox *processSandbox, workspace string, command CommandSpec, profile map[string]string) CommandSpec {
+func prepareNativeOpenCodeCommand(ctx context.Context, sandbox *processSandbox, workspace string, command CommandSpec, profile map[string]string) (CommandSpec, error) {
 	return prepareOpenCodeCommand(command, func() string {
 		binary := command.Argv[0]
 		if !filepath.IsAbs(binary) {
