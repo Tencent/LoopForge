@@ -630,8 +630,6 @@ function openIssue(issue=null){
   ['id','projectId','title','description','priority','status','workflowId','baseBranch','tapdId'].forEach(k=>f.elements[k].value=v[k]||'');
   f.elements.baseBranch.value=storedIssueWorkBranch(v);
   f.elements.automationIgnored.checked=v.automationState==='ignored';
-  delete f.elements.automationIgnored.dataset.touched;
-  f.elements.automationIgnored.onchange=()=>{f.elements.automationIgnored.dataset.touched='1'};
   fillIssueRepositories(v.projectId,(v.repositoryIds&&v.repositoryIds.length)?v.repositoryIds:(v.repositoryId?[v.repositoryId]:null));
   fillIssueAssignees(v.projectId,v.assigneeUserId||'');
   f.elements.workflowId.disabled=false;
@@ -682,11 +680,13 @@ function issueFromForm(){
   const workflowId=pickedWorkflowId||defaultSOPForIssue({...old,source});
   // Picking a LOOP for a requirement delivered without one is the switch to
   // LOOP delivery: "sop" lifts the stored "none" (an echoed "none" would make
-  // the server drop the LOOP). Its "ignored" came from the no-LOOP mode, so
-  // unless the checkbox was changed here the server restores scheduling too.
+  // the server drop the LOOP). The checkbox decides what is sent, so the store
+  // never contradicts what the editor still shows: an untouched checked box
+  // keeps the requirement out of scheduled claims, and only unchecking it (or
+  // an API call that omits the field) rejoins them.
   const switchesToSOP=issueWithoutSOP(old)&&!!pickedWorkflowId;
   const sopMode=switchesToSOP?'sop':old.sopMode;
-  const automationState=switchesToSOP&&!f.elements.automationIgnored.dataset.touched?'':(f.elements.automationIgnored.checked?'ignored':'eligible');
+  const automationState=f.elements.automationIgnored.checked?'ignored':'eligible';
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
   return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState,sopMode,source,workflowId,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined};

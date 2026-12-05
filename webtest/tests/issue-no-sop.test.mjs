@@ -86,7 +86,7 @@ test('editing a no-LOOP requirement binds the LOOP the user picks', async (t) =>
   await save();
   assert.equal(putBodies.at(-1).sopMode, 'sop', 'picking a LOOP switches the requirement to LOOP delivery');
   assert.equal(putBodies.at(-1).workflowId, workflowId);
-  assert.equal(putBodies.at(-1).automationState, '', 'the server restores scheduled claims the no-LOOP mode had turned off');
+  assert.equal(putBodies.at(-1).automationState, 'ignored', 'an untouched 定时忽略 checkbox keeps the requirement out of scheduled claims');
 
   open();
   $('#issueForm [name="workflowId"]').value = workflowId;
