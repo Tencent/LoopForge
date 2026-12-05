@@ -340,6 +340,19 @@ function scheduleModelCatalog(){
 function scheduleEngineModels(engine){
   return (scheduleModelCatalog().models||[]).filter(m=>(m.engine||'codebuddy')===engine);
 }
+// A CLI with several connections lists each connection's models under its own
+// name, the same way the chat composer and the role editor do.
+function scheduleEngineItems(engine){
+  const catalog=scheduleModelCatalog();
+  const entry=(catalog.engines||[]).find(item=>item.id===engine),connections=entry?.connections||[];
+  if(connections.length<2)return scheduleEngineModels(engine).map(model=>({...model,connection:connections[0]?.name||connections[0]?.id||''}));
+  const items=[];
+  for(const conn of connections){
+    const name=conn.name||conn.id;
+    for(const model of (conn.models||[]))items.push({...model,engine,group:name,connection:name});
+  }
+  return items;
+}
 function scheduleDefaultModel(engine){
   const models=scheduleEngineModels(engine);
   const prefs=scheduleModelCatalog().preferences;
@@ -410,10 +423,12 @@ function bindScheduleModelPicker(){
     closeScheduleModelMenu();
     if(!open)return;
     const selected=form.elements.assistantModel.value||api.DEFAULT;
-    api.renderOptions(menu, scheduleEngineModels(scheduleModelEngine(selected)), selected, id=>{
+    api.renderOptions(menu, scheduleEngineItems(scheduleModelEngine(selected)), selected, (id,item)=>{
+      const connection=form.elements.assistantConnection;
+      if(connection)connection.value=item?.connection||'';
       paintScheduleModel(id);
       closeScheduleModelMenu();
-    });
+    }, form.elements.assistantConnection?.value||'');
     menu.hidden=false;
     placeScheduleModelMenu(toggle,menu);
     toggle.setAttribute('aria-expanded','true');
@@ -421,6 +436,9 @@ function bindScheduleModelPicker(){
   const engine=$('#scheduleEngine');
   if(engine)engine.onchange=()=>{
     const api=scheduleModelAPI();
+    // Another CLI means another account: the previous connection cannot carry.
+    const connection=$('#scheduleJobForm')?.elements.assistantConnection;
+    if(connection)connection.value='';
     const next=scheduleDefaultModel(engine.value)||(engine.value==='codebuddy'?(scheduleModelCatalog().default||api?.DEFAULT):'');
     if(next)paintScheduleModel(next);
   };
@@ -471,10 +489,16 @@ function paintScheduleModel(selected){
   const keep=selected||f.elements.assistantModel.value||catalog.default||api.DEFAULT;
   f.elements.assistantModel.value=keep;
   const toggle=host.querySelector('[data-model-toggle]');
-  const item=catalog.models?.find(model=>model.id===keep);
+  const engine=scheduleModelEngine(keep);
+  const items=scheduleEngineItems(engine);
+  const item=items.find(model=>model.id===keep&&(model.connection||'')===(f.elements.assistantConnection?.value||''))||items.find(model=>model.id===keep)||catalog.models?.find(model=>model.id===keep);
   if(item)api.paintItem(toggle,item);
   else api.paint(toggle,keep);
-  const engine=scheduleModelEngine(keep);
+  // Keep only a connection that still owns the model; a stale name would fail
+  // the run instead of falling back, which is right for a person and wrong for
+  // a job saved long ago.
+  const connection=f.elements.assistantConnection;
+  if(connection&&connection.value&&!items.some(model=>model.id===keep&&(model.connection||'')===connection.value))connection.value='';
   toggle.disabled=!catalog.engines?.some(item=>item.id===engine&&item.configured)||!scheduleEngineModels(engine).length;
   if(toggle.disabled)closeScheduleModelMenu();
   paintScheduleEngines(keep);
@@ -610,6 +634,7 @@ function fillScheduleJobForm(job={}){
   scheduleSharedPrompt='';
   f.elements.assistantPrompt.value=job.assistantPrompt||'';
   f.elements.assistantModel.value=job.assistantModel||scheduleModelAPI()?.DEFAULT||'default';
+  if(f.elements.assistantConnection)f.elements.assistantConnection.value=job.assistantConnection||'';
   f.elements.timeoutMinutes.value=job.timeoutMinutes||'';
   fillScheduleSessionMode(f,job);
   f.elements.useIssueWorkflow.checked=job.id?!!job.useIssueWorkflow:true;
@@ -952,6 +977,7 @@ async function saveScheduleJob(e,{runNow=false}={}){
     cron:cron?f.elements.cron.value.trim():'',
     assistantPrompt:assistant?f.elements.assistantPrompt.value.trim():'',
     assistantModel:assistant?f.elements.assistantModel.value.trim():'',
+    assistantConnection:assistant?(f.elements.assistantConnection?.value||''):'',
     references:assistant?scheduleReferenceIdentities(scheduleAssistantReferences):[],
     timeoutMinutes:assistant&&f.elements.timeoutMinutes.value!==''?Number(f.elements.timeoutMinutes.value):undefined,
     sessionMode:assistant&&f.elements.sessionMode?f.elements.sessionMode.value:'',

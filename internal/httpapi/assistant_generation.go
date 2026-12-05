@@ -87,6 +87,12 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
+	req.Connection = assistantTurnConnectionName(req.Connection, old)
+	stored, connectionRefusal := assistantTurnConnection(stored, cliEngine, req.Connection)
+	if connectionRefusal != "" {
+		c.JSON(400, gin.H{"error": connectionRefusal})
+		return
+	}
 	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
 	runnerLogin := loginRunner.ID != ""
 	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
@@ -185,7 +191,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	if issueID == "" && req.linkedIssueID != "" {
 		issueID = req.linkedIssueID
 	}
-	pending := assistantConversation{ExecutionTarget: req.ExecutionTarget, ID: req.SessionID, Shared: old.Shared, ProjectID: req.ProjectID, IssueID: issueID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, RunID: req.RunID, Messages: req.Messages, TitleEdited: old.TitleEdited, TitleGenerated: old.TitleGenerated}
+	pending := assistantConversation{ExecutionTarget: req.ExecutionTarget, ID: req.SessionID, Shared: old.Shared, ProjectID: req.ProjectID, IssueID: issueID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, Connection: req.Connection, RunID: req.RunID, Messages: req.Messages, TitleEdited: old.TitleEdited, TitleGenerated: old.TitleGenerated}
 	if req.sopDesigner() {
 		pending.Source, pending.WorkflowID = domain.AssistantSourceSOPDesigner, req.WorkflowID
 	}
@@ -605,6 +611,11 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 	}
 	loginRunner := h.assistantLoginRunner(stored.ID, &target, cliEngine)
 	runnerLogin := loginRunner.ID != ""
+	stored, connectionRefusal := assistantTurnConnection(stored, cliEngine, session.Connection)
+	if connectionRefusal != "" {
+		c.JSON(400, gin.H{"error": connectionRefusal})
+		return
+	}
 	user, model, refusal := h.assistantTurnUser(stored, model, runnerLogin)
 	if refusal != "" {
 		c.JSON(400, gin.H{"error": refusal})
@@ -735,6 +746,7 @@ func (h *assistantHandlers) followSteer(parent context.Context, prev domain.Assi
 		SessionID:         session.ID,
 		RunID:             session.RunID,
 		Executor:          session.Executor,
+		Connection:        session.Connection,
 		ExecutionTarget:   session.ExecutionTarget,
 		Model:             session.Model,
 		RequireExactModel: steer.RequireExactModel,

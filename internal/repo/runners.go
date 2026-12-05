@@ -424,6 +424,9 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 	current, ok := r.runnerRow(id)
 	disabled := map[string]bool{}
 	authModes := map[string]string{}
+	// A heartbeat reports what the machine runs, not which connection it was
+	// set to; the platform keeps that choice like it keeps the auth mode.
+	connections := map[string]string{}
 	if ok {
 		for _, rt := range current.Runtimes {
 			if rt.Status == domain.RuntimeStatusDisabled {
@@ -432,11 +435,17 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 			if rt.AuthMode == domain.RuntimeAuthLocal || rt.AuthMode == domain.RuntimeAuthPersonal {
 				authModes[rt.Provider] = rt.AuthMode
 			}
+			if chosen := strings.TrimSpace(rt.ConnectionID); chosen != "" {
+				connections[strings.ToLower(rt.Provider)] = chosen
+			}
 		}
 	}
 	for i := range runtimes {
 		if disabled[runtimes[i].Provider] {
 			runtimes[i].Status = domain.RuntimeStatusDisabled
+		}
+		if chosen := connections[strings.ToLower(runtimes[i].Provider)]; chosen != "" {
+			runtimes[i].ConnectionID = chosen
 		}
 		if domain.IsAgentCLIKind(runtimes[i].Provider) && !domain.SupportsRunnerLogin(runtimes[i].Provider) {
 			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
@@ -488,6 +497,26 @@ func (r *RunnersRepo) SetRunnerRuntimeAuthMode(runnerID, provider, authMode stri
 		for i := range runtimes {
 			if strings.EqualFold(runtimes[i].Provider, provider) {
 				runtimes[i].AuthMode = authMode
+				found = true
+			}
+		}
+		if !found {
+			return false, fmt.Errorf("runtime %q not found on runner %s", provider, runnerID)
+		}
+		return true, nil
+	}, now)
+}
+
+// SetRunnerRuntimeConnection picks which of the responsible user's connections
+// one runtime runs. The empty value goes back to the default connection. It is
+// stored next to AuthMode, so a personal-mode machine keeps its choice while
+// the login-mode switch stays untouched.
+func (r *RunnersRepo) SetRunnerRuntimeConnection(runnerID, provider, connectionID string, now time.Time) error {
+	return r.updateRunnerRuntimes(runnerID, func(runtimes []domain.RunnerRuntime) (bool, error) {
+		found := false
+		for i := range runtimes {
+			if strings.EqualFold(runtimes[i].Provider, provider) {
+				runtimes[i].ConnectionID = strings.TrimSpace(connectionID)
 				found = true
 			}
 		}

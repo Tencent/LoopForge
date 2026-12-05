@@ -233,6 +233,10 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	for _, executor := range out.Executors {
+		if executor.MissingConnection != "" {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("角色选用的连接「%s」不在本次责任人的个人配置里。共享角色带的只是连接名，运行到对应步骤时会失败，可换一个模型或请责任人建同名连接。", executor.MissingConnection))
+			continue
+		}
 		if !executor.Configured {
 			name := cmp.Or(executor.Name, executor.Kind, lang.Text("责任人的默认执行器", "the responsible user's default executor"))
 			out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("执行器「%s」在当前环境不可用。运行到对应步骤时会失败，可配置后重试。", "Executor %q is unavailable in this environment. Configure it before running the affected step."), name))

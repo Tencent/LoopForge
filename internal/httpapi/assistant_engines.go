@@ -64,6 +64,9 @@ type assistantEngineOption struct {
 	ExecutionTarget   *domain.AssistantExecutionTarget `json:"executionTarget,omitempty"`
 	ExecutionMachine  string                           `json:"executionMachine,omitempty"`
 	UnavailableReason string                           `json:"unavailableReason,omitempty"`
+	// Connections lets the model menu group this CLI's models by connection
+	// without asking for a second catalog.
+	Connections []assistantModelConnection `json:"connections,omitempty"`
 }
 
 // assistantEngineCredentialField is the 个人配置 field that enables a CLI.
@@ -257,6 +260,30 @@ func assistantEngineSwitchRefusal(locked, model string) string {
 
 func assistantEngineMissingKey(engine string) string {
 	return fmt.Sprintf("请先在个人配置中配置 %s API Key 后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
+}
+
+// assistantTurnConnectionName keeps a conversation on the connection it started
+// with when the client sends only the model.
+func assistantTurnConnectionName(requested string, stored domain.AssistantSession) string {
+	if name := strings.TrimSpace(requested); name != "" {
+		return name
+	}
+	return strings.TrimSpace(stored.Connection)
+}
+
+// assistantTurnConnection applies the connection the composer named. A name the
+// user no longer owns fails the turn: falling back to the default would bill an
+// account the request never named.
+func assistantTurnConnection(user domain.User, engine, connection string) (domain.User, string) {
+	connection = strings.TrimSpace(connection)
+	if connection == "" {
+		return user, ""
+	}
+	resolved, ok := user.WithConnection(engine, connection)
+	if !ok {
+		return user, fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", connection)
+	}
+	return resolved, ""
 }
 
 // assistantTurnUser checks personal credentials or the chosen runner login.

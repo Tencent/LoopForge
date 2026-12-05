@@ -39,10 +39,15 @@ test('runner card offers the short authentication labels with a separate explana
   t.after(app.close);
   renderCodeBuddyRow(app, {});
   const select = app.document.querySelector('[data-runner-auth="runner-cb|codex"]');
-  assert.deepEqual([...select.options].map(option=>option.textContent), ['账号登录', 'API Key']);
+  // The last entry belongs to Personal settings, where the connection list is
+  // edited; it is not an authentication mode of its own.
+  assert.deepEqual([...select.options].filter(option=>option.value!=='manage').map(option=>option.textContent), ['账号登录', 'API Key']);
+  assert.equal(select.options[select.options.length - 1].textContent, '管理连接…');
   app.document.querySelector('[data-runner-auth-help]').click();
   assert.match(app.document.querySelector('#confirmMessage').textContent, /Claude Code、Codex 和 Antigravity.*已有登录.*native、Docker 沙箱/);
-  assert.match(app.document.querySelector('#confirmMessage').textContent, /当前发言人的 Key/);
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /默认连接（无人值守）/);
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /无人值守的运行使用哪条连接/);
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /未手动选择连接时仍使用该 CLI 的默认连接/);
   assert.match(app.document.querySelector('#confirmMessage').textContent, /Gemini API Key 按 API 单独计费/);
 });
 
@@ -72,7 +77,8 @@ test('Claude Code, Codex and Antigravity offer account login and API Key rows ex
   assert.deepEqual(choices.map(select => select.dataset.runnerAuth), ['runner-cb|codex', 'runner-cb|claude-code', 'runner-cb|agy']);
   assert.equal(app.document.querySelector('.runner-runtime-icon.agy img')?.getAttribute('src'), '/images/credentials/antigravity.svg');
   for (const select of choices) {
-    assert.deepEqual([...select.options].map(option => option.textContent), ['账号登录', 'API Key']);
+    assert.deepEqual([...select.options].filter(option => option.value !== 'manage').map(option => option.textContent),
+      ['账号登录', 'API Key']);
   }
   const help = [...app.document.querySelectorAll('[data-runner-key-help]')];
   assert.deepEqual(help.map(button => button.dataset.runnerKeyHelp), ['codebuddy', 'cursor', 'zcode']);

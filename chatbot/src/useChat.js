@@ -19,7 +19,23 @@ import { useExecutionMachines } from "./useExecutionMachines.js";
 import { executionLocked } from "./execution-target.js";
 import { knownEffort, modelEffort } from "./effort.js";
 import { EXECUTORS, concreteModel, conversationEngine, engineModels, engineOfModel, personalEngineConfigured, validCustomModelID } from "./engines.js";
-import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
+
+// engineModels lists the default connection's models. A second connection can
+// offer models of its own, and those have to stay selectable and sendable.
+function withConnectionModels(list, connections, executor) {
+  const extra = [];
+  for (const connection of connections || []) {
+    for (const model of connection.models || []) {
+      if (!list.some((item) => item.id === model.id) && !extra.some((item) => item.id === model.id)) {
+        extra.push({ ...model, engine: model.engine || executor });
+      }
+    }
+  }
+  return extra.length ? [...list, ...extra] : list;
+}
+import {
+  draftConnection, readComposerPreference, readModelChoice, useComposerOptions, writeComposerPreference, writeModelChoice,
+} from "./composer-preferences.js";
 import {
   enqueue,
   holdQueue,
@@ -148,7 +164,19 @@ export function useChat() {
     // the header reveals that conversation's title once it has loaded.
     [revealId, setRevealId] = useState(activeId),
     [projectId, setProjectId] = useState(initialProject),
-    [selection, setSelection] = useState(() => ({ executor: storedExecutor(), model: null, effort: null })),
+    [selection, setSelection] = useState(() => {
+      const executor = storedExecutor();
+      return {
+        executor,
+        model: null,
+        effort: null,
+        connection: draftConnection(
+          readComposerPreference(`model.${executor}`),
+          readModelChoice(executor),
+          (value) => unprefixedModel(executor, value),
+        ),
+      };
+    }),
     [codeBuddyDefault, setCodeBuddyDefault] = useState({ id: "default", name: "默认" }),
     [sponsoredModels, setSponsoredModels] = useState([]),
     [providerCatalogs, setProviderCatalogs] = useState({}),
@@ -284,7 +312,24 @@ export function useChat() {
       setSession(null);
       executionMachines.resetMachine();
       draftExecutorPicked.current = false;
-      setSelection((options) => ({ executor: id ? options.executor : accountDefaultsRef.current?.executor || storedExecutor(), model: null, effort: null }));
+      // A new conversation restores the model it last used, and with it the
+      // connection that served that model. A model pinned in Personal settings
+      // is a different model, so it keeps its own connection.
+      setSelection((options) => {
+        if (id) return { executor: options.executor, model: null, effort: null, connection: null };
+        const next = accountDefaultsRef.current?.executor || storedExecutor();
+        const pinned = accountDefaultsRef.current?.executor === next ? accountDefaultsRef.current?.model : "";
+        return {
+          executor: next,
+          model: null,
+          effort: null,
+          connection: draftConnection(
+            pinned || readComposerPreference(`model.${next}`),
+            readModelChoice(next),
+            (value) => unprefixedModel(next, value),
+          ),
+        };
+      });
       setSandboxProfileId("");
       setDraftKnowledgeRefs([]);
       currentId.current = id;
@@ -305,10 +350,14 @@ export function useChat() {
       (running ? recordedExecutor : "");
     const engine = knownExecutor(locked || picked.executor || recordedExecutor);
     const selection = picked.executor === engine ? picked : stored;
-    const choice = { executor: engine, model: selection.model || null, effort: selection.effort ?? "" };
+    const choice = { executor: engine, model: selection.model || null, effort: selection.effort ?? "", connection: selection.connection ?? stored.connection ?? null };
     setSelection((current) => {
+      // None of these sources knows about the connection the composer just
+      // picked, so an untouched executor keeps its own.
+      const kept = choice.connection ?? (current.executor === engine ? current.connection : null);
+      const next = { ...choice, connection: kept };
       if (!preserveChoice || (locked && current.executor !== engine) ||
-          (current.executor === engine && picked.executor !== engine)) return choice;
+          (current.executor === engine && picked.executor !== engine)) return next;
       return current;
     });
     return choice;
@@ -828,6 +877,13 @@ export function useChat() {
     ? catalogEngines.find(item => item.id === executor && item.serverMissing)
     : undefined;
   const { model, effort } = executor === selection.executor ? selection : { model: null, effort: null };
+  // The catalog arrives once for every CLI, so a CLI's connections travel with
+  // its engine entry. That list only remembers saved models; the per-CLI
+  // catalog below replaces it once discovery has asked each connection.
+  const savedConnections = catalogEngines.find((item) => item.id === executor)?.connections || [];
+  const foundConnections = providerCatalogs[executor]?.connections || [];
+  const connections = foundConnections.length ? foundConnections : savedConnections;
+  const connection = executor === selection.executor ? selection.connection || "" : "";
   function resolveComposerModel(
     { executor, model, effort }, conversation, draft,
     catalogs = providerCatalogs, machines = executionMachines.machines,
@@ -845,7 +901,7 @@ export function useChat() {
     const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
-      : engineModels(models, executor);
+      : withConnectionModels(engineModels(models, executor), connections, executor);
     const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !listed.length);
     const catalogToLoad = usesProviderCatalog && !providerCatalog ? catalogKey : "";
     const executorModels = usesProviderCatalog
@@ -930,6 +986,12 @@ export function useChat() {
     return loading;
   }, []);
   useEffect(() => {
+    // A CLI with several connections needs the per-CLI catalog, because the
+    // shared one only carries what each connection had saved.
+    if (savedConnections.length < 2 || providerCatalogs[executor]) return;
+    void loadProviderCatalog(executor, executor).catch(() => {});
+  }, [savedConnections.length, executor, loadProviderCatalog, providerCatalogs]);
+  useEffect(() => {
     if (!catalogToLoad) return;
     let current = true;
     void loadProviderCatalog(catalogToLoad, executor, agyAccountKey ? personalMachineId : "")
@@ -969,7 +1031,17 @@ export function useChat() {
     }
     const error = composerModelError(resolved);
     if (error) throw new ComposerModelError(error);
-    return { model: resolved.activeModel, effort: resolved.activeEffort };
+    // The connection rides with the turn: a runner machine has its own default,
+    // and the turn must not silently fall back to it.
+    const chosen = selection.connection ? connections.find((item) => item.id === selection.connection) : null;
+    if (selection.connection && !chosen) throw new ComposerModelError("所选连接已不存在，请重新选择模型。");
+    // A model id typed by hand is in no catalog, so only a model the catalogs know
+    // is checked against the connection it picked; the provider reports the rest.
+    const bindsToKnownModel = (item) => (item.models || []).some((model) =>
+      unprefixedModel(selection.executor, model.id) === unprefixedModel(selection.executor, resolved.activeModel));
+    if (chosen && connections.some(bindsToKnownModel) && !bindsToKnownModel(chosen))
+      throw new ComposerModelError("所选连接没有提供该模型，请重新选择。");
+    return { model: resolved.activeModel, effort: resolved.activeEffort, connection: chosen ? chosen.id : "" };
   }
   function sessionLoading() {
     return !!currentId.current && sessionRef.current?.id !== currentId.current;
@@ -1005,18 +1077,21 @@ export function useChat() {
       (!draft.isActive || draft.isActive());
   }
 
-  function rememberModelChoice(id, level) {
+  function rememberModelChoice(id, level, connection = "") {
     writeComposerPreference("executor", executor);
     writeComposerPreference(`model.${executor}`, id);
     writeComposerPreference(effortPreference(executor, id), level);
-    const choice = { executor, model: id, effort: level };
+    // The connection is part of the choice, not a detail of the model: the next
+    // new conversation pre-fills from this pair.
+    writeModelChoice(executor, { model: id, effort: level, connection });
+    const choice = { executor, model: id, effort: level, connection: connection || null };
     const draft = savingDraft.current;
     if (sessionRef.current?.id === activeId) saveOptions(`model.${activeId}`, choice);
     else if (isDraftVisible(draft) && draft.issueId === draftIssueId)
       draft.choice = choice;
   }
 
-  function chooseModel(id) {
+  function chooseModel(id, connection = "") {
     if (sessionLoading() || replyStatePending()) return false;
     if (sponsored && !sponsoredModels.includes(id)) {
       setError(sponsoredModelMessage(sponsoredModels));
@@ -1026,18 +1101,18 @@ export function useChat() {
     const manual = canEnterCustomModel && id?.startsWith(executor + ":") && validCustomModelID(unprefixedModel(executor, id));
     if ((!entry && !manual) || entry?.disabled || entry?.unavailable) return false;
     const savedLevel = readComposerPreference(effortPreference(executor, id));
-    const level = id === activeModel ? activeEffort : modelEffort(entry, savedLevel ?? activeEffort);
-    setSelection({ executor, model: id, effort: level });
-    rememberModelChoice(id, level);
+    const level = id === activeModel && !connection ? activeEffort : modelEffort(entry, savedLevel ?? activeEffort);
+    setSelection({ executor, model: id, effort: level, connection: connection || null });
+    rememberModelChoice(id, level, connection);
     return true;
   }
 
   function chooseEffort(value) {
     if (sessionLoading() || replyStatePending()) return;
     const level = modelEffort(activeModelEntry, value);
-    setSelection({ executor, model: activeModelEntry ? activeModel : model, effort: level });
+    setSelection({ executor, model: activeModelEntry ? activeModel : model, effort: level, connection: selection.connection || null });
     if (activeModelEntry) {
-      rememberModelChoice(activeModel, level);
+      rememberModelChoice(activeModel, level, selection.connection || "");
     }
   }
   const refreshUser = useCallback(async () => {
@@ -1189,7 +1264,7 @@ export function useChat() {
     setQueues((old) => removeQueued(old, id, item.id));
     setError("");
     try {
-      const chosen = await modelForRequest({ executor, model, effort }, conversation, composerModel);
+      const chosen = await modelForRequest({ executor, model, effort, connection }, conversation, composerModel);
       await write(
         `${sessionPath(id)}/generation/steer?generationId=${encodeURIComponent(from)}`,
         {
@@ -1311,7 +1386,7 @@ export function useChat() {
           return false;
         }
       }
-      const chosen = await modelForRequest({ executor, model, effort }, s, composerModel);
+      const chosen = await modelForRequest({ executor, model, effort, connection }, s, composerModel);
       if (!s) {
         const id = newId();
         s = await write(
@@ -1839,6 +1914,8 @@ export function useChat() {
     revealId,
     projectId,
     model: activeModel,
+    connections,
+    connection,
     modelDetails: activeModelEntry,
     effort: activeEffort,
     setEffort: chooseEffort,

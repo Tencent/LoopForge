@@ -229,6 +229,10 @@ type AssistantSession struct {
 	Model          string `json:"model,omitempty"`
 	Effort         string `json:"effort,omitempty"`
 	Executor       string `json:"executor,omitempty"`
+	// Connection is the saved connection of Executor this conversation runs on.
+	// The name is the identity, so an empty value means the default connection
+	// and a name the user deleted fails the turn instead of moving the bill.
+	Connection string `json:"connection,omitempty"`
 	RunID          string `json:"runId,omitempty"`
 	// WorkspaceRunID is the one workspace Main Bot has bound to an ordinary
 	// conversation: one the conversation opened, or the LOOP run of an issue.
@@ -274,6 +278,10 @@ type AssistantTask struct {
 	Prompt               string                `json:"prompt"`
 	References           []AssistantReference  `json:"references,omitempty"`
 	Model                string                `json:"model,omitempty"`
+	// Connection is the saved connection of the model's CLI this job runs on.
+	// Empty keeps the default; a name the user deleted fails the run instead of
+	// billing another key while nobody is watching.
+	Connection           string                `json:"connection,omitempty"`
 	ProjectID            string                `json:"projectId,omitempty"`
 	SessionID            string                `json:"sessionId,omitempty"`
 	Cron                 string                `json:"cron,omitempty"`

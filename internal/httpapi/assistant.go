@@ -65,6 +65,9 @@ type assistantRequest struct {
 	SessionID         string                           `json:"sessionId"`
 	Model             string                           `json:"model"`
 	Effort            string                           `json:"effort"`
+	// Connection names the saved connection the model belongs to. Empty keeps
+	// the conversation's own choice, then the default connection.
+	Connection        string                           `json:"connection,omitempty"`
 	RequireExactModel bool                             `json:"requireExactModel,omitempty"`
 	Executor          string                           `json:"executor,omitempty"`
 	ApprovalMode      string                           `json:"approvalMode"`
@@ -192,6 +195,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
+	req.Connection = assistantTurnConnectionName(req.Connection, old)
+	stored, connectionRefusal := assistantTurnConnection(stored, cliEngine, req.Connection)
+	if connectionRefusal != "" {
+		c.JSON(400, gin.H{"error": connectionRefusal})
+		return
+	}
 	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
 	runnerLogin := loginRunner.ID != ""
 	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
@@ -279,7 +288,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	logAgentToolEvent("assistant-chat", "mode="+approvalMode, "raw="+strings.TrimSpace(req.ApprovalMode), "sid="+req.SessionID)
 	savedConversation := old
 	if !exists {
-		savedConversation = assistantConversation{ID: req.SessionID, ProjectID: req.ProjectID, RunID: req.RunID, Model: req.Model, Effort: req.Effort, ExecutionTarget: req.ExecutionTarget, Messages: req.Messages}
+		savedConversation = assistantConversation{ID: req.SessionID, ProjectID: req.ProjectID, RunID: req.RunID, Model: req.Model, Effort: req.Effort, Connection: req.Connection, ExecutionTarget: req.ExecutionTarget, Messages: req.Messages}
 		if req.sopDesigner() {
 			savedConversation.Source, savedConversation.WorkflowID = domain.AssistantSourceSOPDesigner, req.WorkflowID
 		}
@@ -1009,7 +1018,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			}
 			reply.KnowledgeReads = reads
 			stored = append(stored, assistantMessage{KnowledgeReads: reads, Assets: assets, RunIDs: runIDs, Activity: activityEvents, StartedAt: &startedAt, CreatedAt: time.Now().UTC(), SpeakerName: reply.SpeakerName, SpeakerAgentID: reply.SpeakerAgentID, Model: replyModel, Usage: turnUsage.snapshot(), Role: "assistant", Content: jsonObject(gin.H{"message": reply.Message, "drafts": reply.Drafts}), Attachments: reply.Images, GenerationID: assistantControlScopeFrom(modelCtx).GenerationID})
-			conversation := assistantConversation{Shared: shared, ID: req.SessionID, ProjectID: req.ProjectID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, RunID: req.RunID, Messages: stored}
+			conversation := assistantConversation{Shared: shared, ID: req.SessionID, ProjectID: req.ProjectID, Model: req.Model, Effort: req.Effort, Executor: req.Executor, Connection: req.Connection, RunID: req.RunID, Messages: stored}
 			conversation.ProjectCredentialIDs = projectCredentialIDs
 			conversation.ProjectCredentialObservations = projectCredentialObservations
 			if req.sopDesigner() {

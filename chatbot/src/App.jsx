@@ -3032,16 +3032,18 @@ export default function App() {
                     ) : null}
                     <ModelPicker
                       models={hasComposerExecutor ? chat.models : []}
+                      connections={hasComposerExecutor ? chat.connections : []}
+                      connection={chat.connection}
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
                       credentialSource={chat.modelCredentialSource}
                       credentialAction={modelCredentialAction}
-                      onCustomModel={chat.canEnterCustomModel ? (id) => chat.setModel(`${chat.executor}:${id}`) : undefined}
+                      onCustomModel={chat.canEnterCustomModel ? (id, connection = "") => chat.setModel(`${chat.executor}:${id}`, connection) : undefined}
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
-                      onSelect={(id) => {
-                        chat.setModel(id);
+                      onSelect={(id, connection) => {
+                        chat.setModel(id, connection);
                         input.current?.focus();
                       }}
                     />

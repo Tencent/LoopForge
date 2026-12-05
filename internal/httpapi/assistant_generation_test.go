@@ -430,3 +430,54 @@ func TestSessionUpdateAcceptsLargeRequestBody(t *testing.T) {
 		t.Fatalf("expected 200 OK, got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A turn that names a connection saves it with the conversation, so reopening
+// the session keeps billing the account the user picked instead of the default.
+func TestAssistantGenerationSavesTheChosenConnection(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	h.generate = func(context.Context, string, domain.User) (string, error) {
+		return `{"message":"回复","drafts":[]}`, nil
+	}
+	owner := domain.User{
+		LoginName: "pinned-connection",
+		// The legacy map only exists so PutUser writes the config row.
+		AgentCLICredentials: map[string]domain.AgentCLICredential{
+			"dsh": {APIKey: "fixture-first", BaseURL: "https://api.deepseek.com"},
+		},
+		AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+			"dsh": {
+				{ID: "api.deepseek.com", Name: "api.deepseek.com", Default: true, APIKey: "fixture-first", BaseURL: "https://api.deepseek.com"},
+				{ID: "备份 Key", Name: "备份 Key", APIKey: "fixture-second", BaseURL: "https://relay.example.com"},
+			},
+		},
+	}
+	if err := h.repo.PutUser(owner); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := h.repo.UserByLoginName(owner.LoginName)
+	const sessionID = "pinned-connection-turn"
+	body, err := json.Marshal(gin.H{
+		"sessionId": sessionID,
+		"executor": "dsh", "connection": "备份 Key", "model": "dsh:deepseek-v4-pro",
+		"messages": []assistantMessage{{Role: "user", Content: "用哪条连接"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, rec := workbenchContext(user, http.MethodPost, "/api/assistant/generations", bytes.NewBuffer(body))
+	h.startGeneration(c)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	pending, _ := h.repo.AssistantSession(user.ID, sessionID)
+	if pending.Connection != "备份 Key" {
+		t.Fatalf("a running turn already dropped its connection: %q", pending.Connection)
+	}
+	saved := waitForCompletedGeneration(t, h, user.ID, sessionID)
+	if saved.Connection != "备份 Key" {
+		t.Fatalf("saved connection = %q, want 备份 Key", saved.Connection)
+	}
+	if saved.Model != "dsh:deepseek-v4-pro" {
+		t.Fatalf("saved model = %q", saved.Model)
+	}
+}

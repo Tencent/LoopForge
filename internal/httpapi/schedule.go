@@ -89,6 +89,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		job.Cron = strings.TrimSpace(job.Cron)
 		job.AssistantPrompt = strings.TrimSpace(job.AssistantPrompt)
 		job.AssistantModel = strings.TrimSpace(job.AssistantModel)
+		job.AssistantConnection = strings.TrimSpace(job.AssistantConnection)
 		job.References = domain.CloneAssistantReferences(job.References)
 		job.WorkflowID = strings.TrimSpace(job.WorkflowID)
 		source, err := domain.NormalizeScheduleSource(job.Source)
@@ -136,6 +137,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			}
 			job.AssistantPrompt = ""
 			job.AssistantModel = ""
+			job.AssistantConnection = ""
 			job.TimeoutMinutes = 0
 			job.IssueStatuses = domain.NormalizeScheduleIssueStatuses(job.IssueStatuses)
 			if len(job.IssueStatuses) == 0 {
@@ -339,6 +341,20 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 		}
 		job.AssistantModel = model
 	}
+	// The connection is an identity the job keeps, so a name the saver no longer
+	// owns is refused here rather than at 3am, and a job with no model has no
+	// connection to run on.
+	if name := job.AssistantConnection; name != "" {
+		if engine == "" {
+			job.AssistantConnection = ""
+		} else if _, ok := self.WithConnection(engine, name); !ok {
+			if stopOnly() {
+				return false
+			}
+			c.JSON(400, gin.H{"error": fmt.Sprintf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name)})
+			return false
+		}
+	}
 	job.RunAsUserID, job.RunAsName = self.ID, scheduleUserName(self)
 	return true
 }
@@ -359,6 +375,7 @@ func scheduleRunConfigUnchanged(prior, job domain.ScheduleJob) bool {
 		prior.ProjectID == job.ProjectID &&
 		prior.AssistantPrompt == job.AssistantPrompt &&
 		prior.AssistantModel == job.AssistantModel &&
+		prior.AssistantConnection == job.AssistantConnection &&
 		prior.SharedTaskID == job.SharedTaskID &&
 		prior.SharedTaskVersion == job.SharedTaskVersion &&
 		maps.Equal(prior.ParameterValues, job.ParameterValues)

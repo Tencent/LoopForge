@@ -22,14 +22,25 @@ type User struct {
 	CodexModels      []CLIModel `json:"codexModels,omitempty"`
 	ClaudeCodeModels []CLIModel `json:"claudeCodeModels,omitempty"`
 	// AgentCLICredentials holds the credentials of the agent CLIs
-	// (AgentCLIExecutorKinds) by kind.
+	// (AgentCLIExecutorKinds) by kind. It mirrors the default connection of
+	// AgentCLIConnections so callers that only need one credential keep
+	// reading this map.
 	AgentCLICredentials map[string]AgentCLICredential `json:"agentCliCredentials,omitempty"`
-	ID                  int64                         `json:"id"`
-	StaffID             int                           `json:"staffId"`
-	LoginName           string                        `json:"loginName"`
-	ChineseName         string                        `json:"chineseName"`
-	DeptID              int                           `json:"deptId"`
-	DeptName            string                        `json:"deptName"`
+	// AgentCLIConnections holds every connection of each agent CLI by kind.
+	// A connection is what the UI calls a provider: one service address with
+	// its own key, protocol and model catalog. Responses carry it through
+	// PublicUser, which strips the keys.
+	AgentCLIConnections map[string][]AgentCLIConnection `json:"agentCliConnections,omitempty"`
+	// ConnectionWarnings reports what a credential save left behind, e.g. the
+	// conversations still naming a connection that save deleted. It answers one
+	// save and is never stored, so a later read of the user does not repeat it.
+	ConnectionWarnings []string `json:"connectionWarnings,omitempty"`
+	ID                  int64                           `json:"id"`
+	StaffID             int                             `json:"staffId"`
+	LoginName           string                          `json:"loginName"`
+	ChineseName         string                          `json:"chineseName"`
+	DeptID              int                             `json:"deptId"`
+	DeptName            string                          `json:"deptName"`
 	// PlatformRole is a platform-wide role, independent of project membership.
 	// "admin" may edit generic LOOP templates; empty is a regular user.
 	PlatformRole                 string     `json:"platformRole,omitempty"`
@@ -249,6 +260,65 @@ func NormalizeCodeBuddyInternetEnvironment(raw string) (value string, ok bool) {
 	return "", false
 }
 
+// WithRunnerConnections replaces each CLI's credential with the connection the
+// machine selected, so callers that read one credential per kind follow the
+// choice without knowing about connection lists. A selection that the user no
+// longer owns falls back to the default connection.
+func (u User) WithRunnerConnections(r Runner) User {
+	if len(u.AgentCLIConnections) == 0 || len(r.Runtimes) == 0 {
+		return u
+	}
+	picked := make(map[string]AgentCLICredential, len(u.AgentCLICredentials))
+	for kind, cred := range u.AgentCLICredentials {
+		picked[kind] = cred
+	}
+	changed := false
+	for _, rt := range r.Runtimes {
+		kind := strings.ToLower(strings.TrimSpace(rt.Provider))
+		id := r.RuntimeConnectionID(kind)
+		if id == "" {
+			continue
+		}
+		for _, conn := range u.AgentCLIConnections[kind] {
+			if conn.ID == id {
+				picked[kind] = conn.Credential()
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return u
+	}
+	u.AgentCLICredentials = picked
+	return u
+}
+
+// WithConnection replaces one CLI's credential with the connection the caller
+// named, so a request runs on the account it was composed with instead of the
+// CLI's default. The second result is false when the user no longer owns that
+// connection: callers must ask for a new selection rather than fall back to
+// another key, which would bill an account the user did not pick.
+func (u User) WithConnection(engine, name string) (User, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return u, true
+	}
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	for _, conn := range u.AgentCLIConnections[engine] {
+		if conn.ID != name {
+			continue
+		}
+		picked := make(map[string]AgentCLICredential, len(u.AgentCLICredentials)+1)
+		for kind, cred := range u.AgentCLICredentials {
+			picked[kind] = cred
+		}
+		picked[engine] = conn.Credential()
+		u.AgentCLICredentials = picked
+		return u, true
+	}
+	return u, false
+}
+
 // IsPlatformAdmin reports whether the user holds the platform-admin role.
 func IsPlatformAdmin(u User) bool {
 	return strings.EqualFold(strings.TrimSpace(u.PlatformRole), PlatformRoleAdmin)
@@ -278,6 +348,19 @@ func PublicUser(u User) User {
 			public[kind] = cred
 		}
 		u.AgentCLICredentials = public
+	}
+	if len(u.AgentCLIConnections) > 0 {
+		public := make(map[string][]AgentCLIConnection, len(u.AgentCLIConnections))
+		for kind, list := range u.AgentCLIConnections {
+			masked := make([]AgentCLIConnection, 0, len(list))
+			for _, conn := range list {
+				conn.APIKeyConfigured = strings.TrimSpace(conn.APIKey) != ""
+				conn.APIKey = ""
+				masked = append(masked, conn)
+			}
+			public[kind] = masked
+		}
+		u.AgentCLIConnections = public
 	}
 	return u
 }
@@ -314,6 +397,53 @@ type AgentCLICredential struct {
 	Protocol         string     `json:"protocol,omitempty"`
 	Models           []CLIModel `json:"models,omitempty"`
 	ModelsCustomized bool       `json:"modelsCustomized,omitempty"` // Cursor: preserve explicit edits across discovery.
+}
+
+// AgentCLIConnection is one entry of a CLI's connection list. The UI calls it
+// a provider: a name plus one service address, its protocol, key and model
+// catalog. Two connections may share an address when they carry different
+// keys, which is what Name and ID are for.
+type AgentCLIConnection struct {
+	ID               string     `json:"id,omitempty"`
+	Name             string     `json:"name,omitempty"`
+	Default          bool       `json:"default,omitempty"`
+	APIKey           string     `json:"apiKey,omitempty"`
+	APIKeyConfigured bool       `json:"apiKeyConfigured,omitempty"`
+	BaseURL          string     `json:"baseUrl,omitempty"`
+	Protocol         string     `json:"protocol,omitempty"`
+	Models           []CLIModel `json:"models,omitempty"`
+	ModelsCustomized bool       `json:"modelsCustomized,omitempty"`
+}
+
+// Credential returns the connection as the single-credential view.
+func (c AgentCLIConnection) Credential() AgentCLICredential {
+	return AgentCLICredential{
+		APIKey:           c.APIKey,
+		APIKeyConfigured: c.APIKeyConfigured,
+		BaseURL:          c.BaseURL,
+		Protocol:         c.Protocol,
+		Models:           c.Models,
+		ModelsCustomized: c.ModelsCustomized,
+	}
+}
+
+// SetCredential replaces the credential fields and keeps the connection's
+// identity.
+func (c *AgentCLIConnection) SetCredential(cred AgentCLICredential) {
+	c.APIKey = cred.APIKey
+	c.APIKeyConfigured = cred.APIKeyConfigured
+	c.BaseURL = cred.BaseURL
+	c.Protocol = cred.Protocol
+	c.Models = cred.Models
+	c.ModelsCustomized = cred.ModelsCustomized
+}
+
+// IsEmpty reports whether the connection carries nothing a CLI could run.
+func (c AgentCLIConnection) IsEmpty() bool {
+	return strings.TrimSpace(c.APIKey) == "" &&
+		strings.TrimSpace(c.BaseURL) == "" &&
+		strings.TrimSpace(c.Protocol) == "" &&
+		len(c.Models) == 0
 }
 
 // Wire protocols an agent CLI can speak to a user Base URL.

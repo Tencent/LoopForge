@@ -76,7 +76,8 @@ func (p agentCLIProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 	}
 	command := AgentCLICommand(p.kind, AgentCLICommandOptions{
 		Binary: in.Executor.Binary, Model: in.Executor.Model, Effort: in.Executor.Effort,
-		Resume: in.Options.ResumeSessionID, Prompt: positionalPrompt(in),
+		Connection: in.Executor.Connection,
+		Resume:     in.Options.ResumeSessionID, Prompt: positionalPrompt(in),
 		SystemPrompt: in.Compiled.SystemPrompt, SystemPromptFile: systemFile, Extra: in.Executor.Args,
 		RunnerLogin: in.Options.RunnerLogin,
 	})
@@ -89,6 +90,9 @@ func (p agentCLIProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 // AgentCLICommandOptions describes one headless agent CLI turn.
 type AgentCLICommandOptions struct {
 	Binary, Model, Effort string
+	// Connection names the saved connection this turn runs with; empty uses the
+	// CLI's default.
+	Connection string
 	// Resume is the CLI's own session ID to continue; empty starts one.
 	Resume string
 	Prompt string
@@ -192,7 +196,7 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 	var argv []string
 	acp := input != nil && input.ACPPrompt != nil
 	readOnly := o.Chat && !o.Workspace
-	options := AgentCLIOptions{Model: model, Effort: effort, ReadOnly: readOnly}
+	options := AgentCLIOptions{Model: model, Effort: effort, ReadOnly: readOnly, Connection: o.Connection}
 	if input != nil {
 		options.PromptFile = input.promptFile
 	}

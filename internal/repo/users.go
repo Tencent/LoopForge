@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,7 +102,8 @@ func (r userWithConfig) toDomain() domain.User {
 	}
 	u.ClaudeCodeModels = decodeCLIModels(r.ClaudeCodeModels)
 	if r.AgentCLICredentials != nil {
-		_ = json.Unmarshal([]byte(*r.AgentCLICredentials), &u.AgentCLICredentials)
+		u.AgentCLIConnections = decodeAgentCLIConnections(*r.AgentCLICredentials)
+		u.AgentCLICredentials = DefaultAgentCLICredentials(u.AgentCLIConnections)
 	}
 	if r.AssistantDefaults != nil {
 		_ = json.Unmarshal([]byte(*r.AssistantDefaults), &u.AssistantDefaults)
@@ -188,6 +190,7 @@ func (r *UsersRepo) PutUser(v domain.User) error {
 		v.CodeBuddyInternetEnvironment = old.CodeBuddyInternetEnvironment
 		v.CodeBuddyModels = old.CodeBuddyModels
 		v.AgentCLICredentials = old.AgentCLICredentials
+		v.AgentCLIConnections = old.AgentCLIConnections
 		if strings.TrimSpace(v.PlatformRole) == "" {
 			v.PlatformRole = old.PlatformRole
 		}
@@ -285,6 +288,24 @@ type UserCredentialUpdate struct {
 	// AgentCLICredentials updates the agent CLIs by kind; absent fields keep
 	// the stored value. CodeBuddy, Codex and Claude Code stay on their own columns.
 	AgentCLICredentials map[string]AgentCLICredentialUpdate `json:"agentCliCredentials"`
+	// AgentCLIConnections replaces one CLI's connection list; absent kinds keep
+	// the stored list. An entry without an id adds a connection, an entry left
+	// out of a kind's list deletes that connection.
+	AgentCLIConnections map[string][]AgentCLIConnectionUpdate `json:"agentCliConnections"`
+}
+
+// AgentCLIConnectionUpdate is one connection as the editor submits it. An empty
+// apiKey keeps the stored key of the same id, so the browser never has to hold
+// a key it only wants to rename.
+type AgentCLIConnectionUpdate struct {
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Default     bool               `json:"default"`
+	APIKey      string             `json:"apiKey"`
+	APIKeyClear bool               `json:"apiKeyClear"`
+	BaseURL     *string            `json:"baseUrl"`
+	Protocol    *string            `json:"protocol"`
+	Models      *[]domain.CLIModel `json:"models"`
 }
 
 type AgentCLICredentialUpdate struct {
@@ -319,6 +340,486 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 		return domain.User{}, err
 	}
 	return user, nil
+}
+
+// clearConnectionReferences drops the name of every connection a save deletes.
+// The name is the identity, so a record that keeps it points at something that
+// no longer exists and stops at the next message or run. Clearing the name puts
+// that record back on the CLI's default connection, which is the state the
+// editors already render when a choice is gone, and the save reports what moved.
+func (r *UsersRepo) clearConnectionReferences(userID int64, before, after map[string][]domain.AgentCLIConnection, renamed []connectionRename) ([]string, error) {
+	dropped := droppedConnections(before, after)
+	if len(dropped) == 0 {
+		return nil, nil
+	}
+	// A rename moved its references already, so only a real delete clears.
+	renamedKeys := make(map[string]bool, len(renamed))
+	for _, rename := range renamed {
+		renamedKeys[rename.kind+"/"+rename.from] = true
+	}
+	type clearedConnection struct {
+		kind, id, name                   string
+		sessions, jobs, studio, machines int
+	}
+	var targets []clearedConnection
+	index := make(map[string]int, len(dropped)*2)
+	for _, conn := range dropped {
+		if renamedKeys[conn.kind+"/"+conn.id] {
+			continue
+		}
+		kind := strings.ToLower(strings.TrimSpace(conn.kind))
+		targets = append(targets, clearedConnection{kind: kind, id: conn.id, name: conn.name})
+		at := len(targets) - 1
+		if id := strings.TrimSpace(conn.id); id != "" {
+			index[kind+"/"+id] = at
+		}
+		if name := strings.TrimSpace(conn.name); name != "" {
+			index[kind+"/"+name] = at
+		}
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	// Older records name a connection by its stored id, newer ones by its name.
+	lookup := func(kind, stored string) int {
+		stored = strings.TrimSpace(stored)
+		if stored == "" {
+			return -1
+		}
+		if at, ok := index[strings.ToLower(strings.TrimSpace(kind))+"/"+stored]; ok {
+			return at
+		}
+		return -1
+	}
+	var sessions []connectionPayloadRow
+	if err := r.DB.Table("assistant_sessions").Select("id, payload").
+		Where("user_id = ?", userID).Find(&sessions).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range sessions {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		at := lookup(fields.text("executor"), fields.text("connection"))
+		if at < 0 {
+			continue
+		}
+		fields.set("connection", "")
+		if err := r.writeConnectionPayload("assistant_sessions", row.ID, fields); err != nil {
+			return nil, err
+		}
+		targets[at].sessions++
+	}
+	var tasks []connectionPayloadRow
+	if err := r.DB.Table("assistant_tasks").Select("id, payload").
+		Where("user_id = ?", userID).Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range tasks {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		at := lookup(modelCLI(fields.text("model")), fields.text("connection"))
+		if at < 0 {
+			continue
+		}
+		fields.set("connection", "")
+		if err := r.writeConnectionPayload("assistant_tasks", row.ID, fields); err != nil {
+			return nil, err
+		}
+		targets[at].jobs++
+	}
+	// Studio jobs belong to a project, so the payload names the user they run as.
+	var studio []connectionPayloadRow
+	if err := r.DB.Table("schedule_jobs").Select("id, payload").Find(&studio).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range studio {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		if owner, runAs := fields.number("ownerUserId"), fields.number("runAsUserId"); owner != userID && runAs != userID {
+			continue
+		}
+		at := lookup(modelCLI(fields.text("assistantModel")), fields.text("assistantConnection"))
+		if at < 0 {
+			continue
+		}
+		fields.set("assistantConnection", "")
+		if err := r.writeConnectionPayload("schedule_jobs", row.ID, fields); err != nil {
+			return nil, err
+		}
+		targets[at].studio++
+	}
+	var runners []runnerRow
+	if err := r.DB.Where("owner_user_id = ?", userID).Find(&runners).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range runners {
+		var runtimes []domain.RunnerRuntime
+		if json.Unmarshal(row.Runtimes, &runtimes) != nil {
+			continue
+		}
+		changed := false
+		for i := range runtimes {
+			// A machine on account login does not read the user's key at all.
+			if runtimes[i].AuthMode == "local" {
+				continue
+			}
+			at := lookup(runtimes[i].Provider, runtimes[i].ConnectionID)
+			if at < 0 {
+				continue
+			}
+			runtimes[i].ConnectionID = ""
+			targets[at].machines++
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(runtimes)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.DB.Model(&runnerRow{}).Where("id = ?", row.ID).Update("runtimes", string(raw)).Error; err != nil {
+			return nil, err
+		}
+	}
+	// Roles keep only the name and belong to a project, so the delete above
+	// leaves them alone on purpose: the same name resolves to whoever runs the
+	// step, and another member may own a connection by that name. The author
+	// still needs to know which of their own roles just started pointing at
+	// nothing, so the save names them.
+	roleRefs, err := r.rolesNamingConnections(userID, connectionsNamedBy(dropped, renamedKeys))
+	if err != nil {
+		return nil, err
+	}
+	var warnings []string
+	for _, target := range targets {
+		var parts []string
+		if target.machines > 0 {
+			parts = append(parts, fmt.Sprintf("%d 台执行机器", target.machines))
+		}
+		if target.jobs > 0 {
+			parts = append(parts, fmt.Sprintf("%d 个定时任务", target.jobs))
+		}
+		if target.studio > 0 {
+			parts = append(parts, fmt.Sprintf("%d 个 Studio 定时任务", target.studio))
+		}
+		if target.sessions > 0 {
+			parts = append(parts, fmt.Sprintf("%d 个对话", target.sessions))
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		name := target.name
+		if name == "" {
+			name = target.id
+		}
+		warnings = append(warnings, fmt.Sprintf("连接「%s」已删除，%s改回默认连接", name, strings.Join(parts, "、")))
+	}
+	// A role did not change back to the default: it still names the connection
+	// that is gone, which is why the run reads differently from the records
+	// above.
+	for _, target := range targets {
+		roles := roleRefs[connectionKey(target.kind, target.name)]
+		if len(roles) == 0 {
+			continue
+		}
+		name := target.name
+		if name == "" {
+			name = target.id
+		}
+		warnings = append(warnings, fmt.Sprintf("连接「%s」已删除，%d 个角色仍选着它（%s），跑之前要重新选模型",
+			name, len(roles), strings.Join(roles, "、")))
+	}
+	return warnings, nil
+}
+
+// connectionsNamedBy indexes the connections a save deletes by CLI plus name,
+// skipping the ones a rename already moved.
+func connectionsNamedBy(dropped []droppedConnection, renamedKeys map[string]bool) map[string]string {
+	out := make(map[string]string, len(dropped))
+	for _, conn := range dropped {
+		if renamedKeys[conn.kind+"/"+conn.id] {
+			continue
+		}
+		name := strings.TrimSpace(conn.name)
+		if name == "" {
+			continue
+		}
+		out[connectionKey(conn.kind, name)] = name
+	}
+	return out
+}
+
+// rolesNamingConnections lists the roles that still name one of the deleted
+// connections, limited to projects this user can write: a role in a project
+// they only read is not theirs to fix, and naming it would only confuse.
+func (r *UsersRepo) rolesNamingConnections(userID int64, named map[string]string) (map[string][]string, error) {
+	if len(named) == 0 {
+		return nil, nil
+	}
+	var rows []connectionPayloadRow
+	if err := r.DB.Table("agents").Select("id, payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	projects := &ProjectsRepo{deps: r.deps}
+	writable := make(map[string]bool, 4)
+	out := make(map[string][]string, len(named))
+	for _, row := range rows {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		connection := fields.text("connection")
+		if connection == "" {
+			continue
+		}
+		key := connectionKey(fields.text("executorId"), connection)
+		if _, ok := named[key]; !ok {
+			continue
+		}
+		projectID := fields.text("projectId")
+		allowed, seen := writable[projectID]
+		if !seen {
+			project, err := projects.projectWithMembersInTx(r.DB, projectID)
+			allowed = err == nil && writableRunnerProject(project, projectID, userID)
+			writable[projectID] = allowed
+		}
+		if !allowed {
+			continue
+		}
+		name := fields.text("name")
+		if name == "" {
+			name = row.ID
+		}
+		out[key] = append(out[key], name)
+	}
+	return out, nil
+}
+
+// rolesNamingRenamedConnections reports the roles that still name the old name
+// after a rename. A rename leaves them alone for the same reason a delete does:
+// the name resolves against whoever runs the step, and another member may own a
+// connection by the old name. Without the report the author only finds out when
+// the run starts.
+func (r *UsersRepo) rolesNamingRenamedConnections(userID int64, renames []connectionRename) ([]string, error) {
+	if len(renames) == 0 {
+		return nil, nil
+	}
+	named := make(map[string]string, len(renames))
+	for _, rename := range renames {
+		from := strings.TrimSpace(rename.from)
+		if from == "" {
+			continue
+		}
+		named[connectionKey(rename.kind, from)] = from
+	}
+	refs, err := r.rolesNamingConnections(userID, named)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, rename := range renames {
+		from := strings.TrimSpace(rename.from)
+		if from == "" {
+			continue
+		}
+		roles := refs[connectionKey(rename.kind, from)]
+		if len(roles) == 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("连接「%s」已改名为「%s」，%d 个角色仍选着旧名（%s），跑之前要重新选模型",
+			from, rename.to, len(roles), strings.Join(roles, "、")))
+	}
+	return out, nil
+}
+
+// renameRunnerConnections moves the machines that pointed at a renamed
+// connection onto its new name. Only the user's own machines are read: a stored
+// name refers to that user's connection list.
+func (r *UsersRepo) renameRunnerConnections(userID int64, renames []connectionRename) error {
+	if len(renames) == 0 {
+		return nil
+	}
+	moved := make(map[string]string, len(renames))
+	for _, rename := range renames {
+		moved[strings.ToLower(rename.kind)+"/"+rename.from] = rename.to
+	}
+	var rows []runnerRow
+	if err := r.DB.Where("owner_user_id = ?", userID).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var runtimes []domain.RunnerRuntime
+		if json.Unmarshal(row.Runtimes, &runtimes) != nil {
+			continue
+		}
+		changed := false
+		for i := range runtimes {
+			key := strings.ToLower(strings.TrimSpace(runtimes[i].Provider)) + "/" + strings.TrimSpace(runtimes[i].ConnectionID)
+			if to, ok := moved[key]; ok {
+				runtimes[i].ConnectionID = to
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(runtimes)
+		if err != nil {
+			return err
+		}
+		if err := r.DB.Model(&runnerRow{}).Where("id = ?", row.ID).Update("runtimes", string(raw)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// renameConnectionReferences moves every stored name that a rename invalidates.
+// The name is the identity, so a rename that only rewrote the credential list
+// would turn each conversation, scheduled task and Studio job into one naming a
+// connection that no longer exists: they would fail instead of running on the
+// credentials they already had.
+func (r *UsersRepo) renameConnectionReferences(userID int64, renames []connectionRename) error {
+	if len(renames) == 0 {
+		return nil
+	}
+	moved := make(map[string]connectionRename, len(renames))
+	for _, rename := range renames {
+		moved[connectionKey(rename.kind, rename.from)] = rename
+	}
+	// Conversations save the CLI next to the connection, so both are in the row.
+	var sessions []connectionPayloadRow
+	if err := r.DB.Table("assistant_sessions").Select("id, payload").
+		Where("user_id = ?", userID).Find(&sessions).Error; err != nil {
+		return err
+	}
+	for _, row := range sessions {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		rename, ok := moved[connectionKey(fields.text("executor"), fields.text("connection"))]
+		if !ok {
+			continue
+		}
+		fields.set("connection", rename.to)
+		if err := r.writeConnectionPayload("assistant_sessions", row.ID, fields); err != nil {
+			return err
+		}
+	}
+	// A scheduled task saves the model, and its prefix names the CLI.
+	var tasks []connectionPayloadRow
+	if err := r.DB.Table("assistant_tasks").Select("id, payload").
+		Where("user_id = ?", userID).Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, row := range tasks {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		rename, ok := moved[connectionKey(modelCLI(fields.text("model")), fields.text("connection"))]
+		if !ok {
+			continue
+		}
+		fields.set("connection", rename.to)
+		if err := r.writeConnectionPayload("assistant_tasks", row.ID, fields); err != nil {
+			return err
+		}
+	}
+	// A Studio job belongs to a project, so the user is read from its payload.
+	var jobs []connectionPayloadRow
+	if err := r.DB.Table("schedule_jobs").Select("id, payload").Find(&jobs).Error; err != nil {
+		return err
+	}
+	for _, row := range jobs {
+		fields, err := readConnectionPayload(row.Payload)
+		if err != nil {
+			continue
+		}
+		if owner, runAs := fields.number("ownerUserId"), fields.number("runAsUserId"); owner != userID && runAs != userID {
+			continue
+		}
+		rename, ok := moved[connectionKey(modelCLI(fields.text("assistantModel")), fields.text("assistantConnection"))]
+		if !ok {
+			continue
+		}
+		fields.set("assistantConnection", rename.to)
+		if err := r.writeConnectionPayload("schedule_jobs", row.ID, fields); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// connectionKey pairs a CLI with a connection name, because names are unique per
+// CLI and two CLIs may both call a connection 备份 Key.
+func connectionKey(kind, name string) string {
+	return strings.ToLower(strings.TrimSpace(kind)) + "/" + strings.TrimSpace(name)
+}
+
+// modelCLI reads the CLI a saved model names, which is the part before the colon
+// of an `opencode:mock-model` id.
+func modelCLI(model string) string {
+	if index := strings.Index(model, ":"); index > 0 {
+		return model[:index]
+	}
+	return ""
+}
+
+type connectionPayloadRow struct {
+	ID      string `gorm:"column:id"`
+	Payload []byte `gorm:"column:payload"`
+}
+
+// connectionPayload keeps every saved field as its original bytes: a rename
+// touches one name and must not reformat the rest of a conversation.
+type connectionPayload map[string]json.RawMessage
+
+func readConnectionPayload(payload []byte) (connectionPayload, error) {
+	if len(payload) == 0 {
+		return connectionPayload{}, nil
+	}
+	fields := connectionPayload{}
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+func (f connectionPayload) text(key string) string {
+	var value string
+	if raw, ok := f[key]; ok {
+		_ = json.Unmarshal(raw, &value)
+	}
+	return strings.TrimSpace(value)
+}
+
+func (f connectionPayload) number(key string) int64 {
+	var value int64
+	if raw, ok := f[key]; ok {
+		_ = json.Unmarshal(raw, &value)
+	}
+	return value
+}
+
+func (f connectionPayload) set(key, value string) {
+	f[key] = json.RawMessage(strconv.Quote(value))
+}
+
+func (r *UsersRepo) writeConnectionPayload(table, id string, fields connectionPayload) error {
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return r.DB.Table(table).Where("id = ?", id).Update("payload", string(raw)).Error
 }
 
 func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate) (domain.User, error) {
@@ -386,9 +887,33 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		}
 		user.ClaudeCodeModels = models
 	}
+	beforeConns := user.AgentCLIConnections
+	renames, err := applyAgentCLIConnectionSets(&user, update.AgentCLIConnections)
+	if err != nil {
+		return domain.User{}, err
+	}
+	// A renamed connection keeps its key but changes its identity, so the
+	// machines that named it follow before the delete check runs.
+	if err := r.renameRunnerConnections(id, renames); err != nil {
+		return domain.User{}, err
+	}
+	if err := r.renameConnectionReferences(id, renames); err != nil {
+		return domain.User{}, err
+	}
 	if err := applyAgentCLICredentialUpdates(&user, update.AgentCLICredentials); err != nil {
 		return domain.User{}, err
 	}
+	// Both the connection editor and the older whole-credential delete end here,
+	// so the check runs on the lists as they were written.
+	warnings, err := r.clearConnectionReferences(id, beforeConns, user.AgentCLIConnections, renames)
+	if err != nil {
+		return domain.User{}, err
+	}
+	renamedRoles, err := r.rolesNamingRenamedConnections(id, renames)
+	if err != nil {
+		return domain.User{}, err
+	}
+	warnings = append(warnings, renamedRoles...)
 	if update.AssistantDefaults != nil {
 		if !user.HasExecutorCredential(update.AssistantDefaults.Executor) {
 			return domain.User{}, ErrAssistantDefaultExecutorUnavailable
@@ -412,6 +937,9 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 			return domain.User{}, err
 		}
 	}
+	// Response-only: what the save left the conversations pointing at. There is
+	// no user_configs column for it, so writing the user drops it.
+	user.ConnectionWarnings = warnings
 	return user, nil
 }
 
@@ -443,7 +971,7 @@ func (r *UsersRepo) writeUserConfig(v domain.User) error {
 		"codebuddy_models":               encodeCLIModels(v.CodeBuddyModels),
 		"codex_api_key":                  nullableString(v.CodexAPIKey), "codex_base_url": nullableString(v.CodexBaseURL), "codex_models": encodeCLIModels(v.CodexModels),
 		"claude_code_api_key": nullableString(v.ClaudeCodeAPIKey), "claude_code_base_url": nullableString(v.ClaudeCodeBaseURL), "claude_code_models": encodeCLIModels(v.ClaudeCodeModels),
-		"agent_cli_credentials": encodeAgentCLICredentials(v.AgentCLICredentials),
+		"agent_cli_credentials": encodeAgentCLIConnections(v.AgentCLIConnections, v.AgentCLICredentials),
 		"created_at":            timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
 	}
 	return upsert(r.DB, "user_configs", values)
@@ -460,16 +988,31 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 	if len(updates) == 0 {
 		return nil
 	}
-	merged := make(map[string]domain.AgentCLICredential, len(user.AgentCLICredentials)+len(updates))
-	for kind, cred := range user.AgentCLICredentials {
-		merged[kind] = cred
+	conns := connectionsFromCredentials(user.AgentCLICredentials)
+	if len(user.AgentCLIConnections) > 0 {
+		conns = make(map[string][]domain.AgentCLIConnection, len(user.AgentCLIConnections))
+		for kind, list := range user.AgentCLIConnections {
+			conns[kind] = append([]domain.AgentCLIConnection(nil), list...)
+		}
+	}
+	if conns == nil {
+		conns = map[string][]domain.AgentCLIConnection{}
 	}
 	for kind, update := range updates {
 		kind = strings.TrimSpace(kind)
 		if !domain.IsAgentCLIKind(kind) {
 			return fmt.Errorf("不支持的 CLI：%s", kind)
 		}
-		cred := merged[kind]
+		// This update shape predates multiple connections and edits the
+		// default one; picking a specific connection comes with the
+		// connection API.
+		list := conns[kind]
+		index := defaultConnectionIndex(list)
+		if index < 0 {
+			list = append(list, domain.AgentCLIConnection{Default: true})
+			index = len(list) - 1
+		}
+		cred := list[index].Credential()
 		previousKey := cred.APIKey
 		if update.APIKeyClear {
 			cred.APIKey = ""
@@ -505,27 +1048,22 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 			}
 		}
 		if cred.APIKey == "" && cred.BaseURL == "" && cred.Protocol == "" && len(cred.Models) == 0 {
-			delete(merged, kind)
+			list = append(list[:index], list[index+1:]...)
+		} else {
+			list[index].SetCredential(cred)
+		}
+		if len(list) == 0 {
+			delete(conns, kind)
 			continue
 		}
-		merged[kind] = cred
+		conns[kind] = list
 	}
-	if len(merged) == 0 {
-		merged = nil
+	if len(conns) == 0 {
+		conns = nil
 	}
-	user.AgentCLICredentials = merged
+	user.AgentCLIConnections = conns
+	user.AgentCLICredentials = DefaultAgentCLICredentials(conns)
 	return nil
-}
-
-func encodeAgentCLICredentials(creds map[string]domain.AgentCLICredential) any {
-	if len(creds) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(creds)
-	if err != nil || string(raw) == "{}" || string(raw) == "null" {
-		return nil
-	}
-	return string(raw)
 }
 
 const (

@@ -166,3 +166,60 @@ test('Chinese 执行机器 page keeps its Chinese copy', async (t) => {
   assert.match(document.querySelector('#runnersList').textContent, /还没有机器|mac-mini/);
   assert.equal(app.evaluate(`runnerConcurrencyLabel({runLimit:3})`), '最多同时运行 3 条');
 });
+
+// Several connections for one CLI turn the auth cell into two groups; a CLI that
+// can only take a key gets one group, and a single connection keeps the flat list.
+test('执行机器 auth cell groups connections when a CLI has more than one', async (t) => {
+  const app = await runnersPage('zh', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
+  t.after(app.close);
+  const { document } = app;
+  app.evaluate(`
+    state.data.users[0].agentCliConnections={
+      codex:[
+        {id:'codex-1',name:'OpenAI 官方',default:true},
+        {id:'codex-2',name:'项目专线'},
+      ],
+      opencode:[{id:'opencode-1',name:'仅一条',default:true}],
+    };
+  `);
+  await app.evaluate('refreshRunners(true)');
+  await settle(6);
+
+  const codex = document.querySelector('[data-runner-auth$="|codex"]');
+  assert.deepEqual([...codex.querySelectorAll('optgroup')].map(group => group.label), ['账号登录', '个人配置']);
+  assert.deepEqual([...codex.querySelectorAll('optgroup:last-of-type option')].map(option => option.textContent),
+    ['OpenAI 官方 · 默认', '项目专线']);
+  // Editing the list stays in Personal settings, so the cell carries one entry
+  // that opens it instead of a second form.
+  assert.equal(codex.querySelector('[data-runner-auth-manage]')?.textContent, '管理连接…');
+  assert.equal(codex.options[codex.options.length - 1].value, 'manage');
+  assert.equal(codex.value, 'local', '账号登录 is still the current choice');
+  // The cell is 120px wide, so the full "unattended default" reading rides on
+  // the title instead of the option text.
+  assert.match(app.evaluate(`runnerAuthHTML({provider:'codex',authMode:'personal',connectionId:'codex-1'},'r|codex',false,false)`),
+    /title="OpenAI 官方 · 无人值守默认"/);
+
+  // A CLI that cannot log in and has one connection keeps the fixed "API Key"
+  // cell it has today; no list is drawn at all.
+  const opencodeRow = [...document.querySelectorAll('#runnersList .runner-runtime-row')]
+    .find(row => row.querySelector('.runner-runtime-name b')?.textContent === 'OpenCode');
+  assert.ok(opencodeRow, 'the opencode row is rendered');
+  assert.equal(opencodeRow.querySelector('[data-runner-auth]'), null);
+  assert.match(opencodeRow.querySelector('.runner-auth-fixed').textContent, /API Key/);
+});
+
+test('English 执行机器 auth cell groups connections in English', async (t) => {
+  const app = await runnersPage('en', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
+  t.after(app.close);
+  const { document } = app;
+  app.evaluate(`
+    state.data.users[0].agentCliConnections={codex:[{id:'codex-1',name:'Official',default:true},{id:'codex-2',name:'Gateway'}]};
+  `);
+  await app.evaluate('refreshRunners(true)');
+  await settle(6);
+  const codex = document.querySelector('[data-runner-auth$="|codex"]');
+  assert.deepEqual([...codex.querySelectorAll('optgroup')].map(group => group.label), ['Account login', 'Personal settings']);
+  assert.deepEqual([...codex.querySelectorAll('optgroup:last-of-type option')].map(option => option.textContent),
+    ['Official · default', 'Gateway']);
+  assert.equal(codex.querySelector('[data-runner-auth-manage]')?.textContent, 'Manage connections…');
+});

@@ -84,16 +84,20 @@ type AgentDefinition struct {
 	// KnowledgeBase binds the reserved read-only agentflow-knowledge MCP and
 	// the built-in knowledge usage rule. Upstream credentials stay on the
 	// platform; the role only receives a short-lived project-scoped token.
-	KnowledgeBase   bool                     `json:"knowledgeBase,omitempty"`
-	Hooks           []AgentHook              `json:"hooks,omitempty"`
-	ExecutorID      string                   `json:"executorId,omitempty"`
-	Model           string                   `json:"model,omitempty"`
-	Effort          string                   `json:"effort,omitempty"`
-	Loop            AgentLoopPolicy          `json:"loop"`
-	Interventions   []HumanInterventionPoint `json:"interventions,omitempty"`
-	ArtifactOutputs []ArtifactContract       `json:"artifactOutputs,omitempty"`
-	Verification    []VerificationGate       `json:"verification"`
-	UpdatedAt       time.Time                `json:"updatedAt"`
+	KnowledgeBase     bool                     `json:"knowledgeBase,omitempty"`
+	Hooks             []AgentHook              `json:"hooks,omitempty"`
+	ExecutorID        string                   `json:"executorId,omitempty"`
+	Model             string                   `json:"model,omitempty"`
+	// Connection is the saved connection of ExecutorID this role runs on. The
+	// name is the identity, so an empty value keeps the default connection and a
+	// name the user deleted fails the invocation instead of moving the bill.
+	Connection        string                   `json:"connection,omitempty"`
+	Effort            string                   `json:"effort,omitempty"`
+	Loop              AgentLoopPolicy          `json:"loop"`
+	Interventions     []HumanInterventionPoint `json:"interventions,omitempty"`
+	ArtifactOutputs   []ArtifactContract       `json:"artifactOutputs,omitempty"`
+	Verification      []VerificationGate       `json:"verification"`
+	UpdatedAt         time.Time                `json:"updatedAt"`
 }
 
 // AgentHook is a role-scoped lifecycle script. The runtime compiles the common
@@ -144,4 +148,8 @@ type ExecutorDefinition struct {
 	Protocol  string   `json:"protocol"`
 	Model     string   `json:"model,omitempty"`
 	Effort    string   `json:"effort,omitempty"`
+	// Connection carries the role's chosen connection into one invocation. It
+	// travels with the dispatch to an execution machine and with a run snapshot,
+	// and the stored executor row keeps its own empty value.
+	Connection string `json:"connection,omitempty"`
 }

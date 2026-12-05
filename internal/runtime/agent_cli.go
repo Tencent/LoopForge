@@ -102,6 +102,9 @@ type AgentCLIOptions struct {
 	ReadOnly bool
 	// ImageInput enables multimodal serialization for custom providers.
 	ImageInput bool `json:",omitempty"`
+	// Connection is the saved connection this command must run with. Empty keeps
+	// the CLI's default connection.
+	Connection string `json:",omitempty"`
 }
 
 // agentCLIKeyEnv holds the user's key for CLIs whose configuration names
@@ -753,7 +756,37 @@ func AgentCLIUserCredentials(user domain.User) map[string]ProviderCredential {
 	return out
 }
 
-// AgentCLILabel is the product name shown in errors and settings.
+// AgentCLIConnectionCredentials indexes a user's saved connections by the name
+// that identifies them, so a role or a turn can name the account to bill.
+func AgentCLIConnectionCredentials(user domain.User) map[string]map[string]ProviderCredential {
+	if len(user.AgentCLIConnections) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]ProviderCredential, len(user.AgentCLIConnections))
+	for kind, connections := range user.AgentCLIConnections {
+		byName := make(map[string]ProviderCredential, len(connections))
+		for _, connection := range connections {
+			name := strings.TrimSpace(connection.Name)
+			if name == "" {
+				name = strings.TrimSpace(connection.ID)
+			}
+			if name == "" {
+				continue
+			}
+			byName[name] = ProviderCredential{
+				APIKey: connection.APIKey, BaseURL: connection.BaseURL,
+				Protocol: connection.Protocol, Models: connection.Models,
+			}
+		}
+		if len(byName) > 0 {
+			out[kind] = byName
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 func AgentCLILabel(kind string) string {
 	switch kind {
 	case AgentCLIOpenCode:

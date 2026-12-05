@@ -91,6 +91,10 @@ type ScheduleJob struct {
 	// reflected on the next run.
 	References     []AssistantReference `json:"references,omitempty"`
 	AssistantModel string               `json:"assistantModel,omitempty"`
+	// AssistantConnection is the saved connection of the model's CLI this job
+	// runs on. Empty keeps the default; a name the user deleted fails the run
+	// instead of billing another key while nobody is watching.
+	AssistantConnection string `json:"assistantConnection,omitempty"`
 	// TimeoutMinutes bounds one AI execution, including tool calls and LOOP waits.
 	// Zero uses the default for jobs saved before this field existed.
 	TimeoutMinutes int `json:"timeoutMinutes,omitempty"`

@@ -368,6 +368,11 @@ func resolveNodeExecutor(st *repo.Store, node domain.WorkflowNode, agent domain.
 	if strings.TrimSpace(agent.Model) != "" {
 		ex.Model = agent.Model
 	}
+	if strings.TrimSpace(agent.Connection) != "" {
+		// The role names the account; binding resolves it against the user's
+		// saved connections and refuses a name that no longer exists.
+		ex.Connection = agent.Connection
+	}
 	if strings.TrimSpace(agent.Effort) != "" {
 		ex.Effort = agent.Effort
 	}

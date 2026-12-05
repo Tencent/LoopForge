@@ -135,6 +135,101 @@ function credentialValue(user,name){
   const [scope,cli,field]=String(name).split('.');
   return scope==='agentCli'&&field?user?.agentCliCredentials?.[cli]?.[field]:user?.[name];
 }
+const MAX_AGENT_CLI_CONNECTIONS=10;
+// A CLI keeps a list of connections; the editor edits one at a time and the
+// single-credential map below is the default one, so the old fields keep
+// working while the list carries the rest.
+function credentialConnections(kind,user=credentialUser()){
+  if(!kind?.agentCli)return [];
+  const list=user?.agentCliConnections?.[kind.agentCli];
+  return Array.isArray(list)?list:[];
+}
+function credentialConnectionChoice(kind,user=credentialUser()){
+  const list=credentialConnections(kind,user),chosen=credentialUI().connection?.[kind.key]||'';
+  if(chosen==='new')return {list,conn:null,draft:true};
+  const conn=list.find(item=>item.id===chosen)||list.find(item=>item.default)||list[0]||null;
+  return {list,conn,draft:false};
+}
+function credentialConnectionView(kind,user,conn,draft){
+  if(!conn&&!draft)return user;
+  const cred={apiKey:'',apiKeyConfigured:!!conn?.apiKeyConfigured,baseUrl:conn?.baseUrl||'',protocol:conn?.protocol||'',models:conn?.models||[],modelsCustomized:!!conn?.modelsCustomized};
+  return {...user,agentCliCredentials:{...(user.agentCliCredentials||{}),[kind.agentCli]:cred}};
+}
+function credentialConnectionsBar(kind,user){
+  const {list,conn,draft}=credentialConnectionChoice(kind,user);
+  const chips=list.map(item=>{
+    const active=!draft&&conn&&item.id===conn.id;
+    return `<button type="button" class="credential-conn-chip${active?' is-active':''}" data-credential-connection="${escapeHTML(item.id)}"><span>${escapeHTML(item.name||item.id)}</span>${item.default?`<span class="credential-default-badge">${lfT('默认','Default')}</span>`:''}</button>`;
+  }).join('');
+  const draftChip=draft?`<button type="button" class="credential-conn-chip is-active" data-credential-connection="new"><span>${lfT('新连接','New connection')}</span></button>`:'';
+  const add=list.length<MAX_AGENT_CLI_CONNECTIONS&&!draft?`<button type="button" class="credential-conn-add" data-credential-connection="new">${credentialGlyph('plus',13)}<span>${lfT('新增连接','Add connection')}</span></button>`:'';
+  const name=list.length||draft?`<label class="credential-conn-name"><span>${lfT('名称','Name')}</span><input type="text" name="connectionName" maxlength="40" value="${escapeHTML(draft?'':(conn?.name||''))}" placeholder="${escapeHTML(lfT('例如：硅基流动 · 个人 Key','e.g. Gateway · personal key'))}"></label>`:'';
+  const defaultAct=!draft&&conn&&!conn.default?`<button type="button" class="credential-btn ghost small" data-credential-connection-default>${lfT('设为默认','Set as default')}</button>`:'';
+  return `<div class="credential-conn-bar" role="group" aria-label="${escapeHTML(lfT('连接','Connections'))}">
+    <span class="credential-conn-label">${lfT('连接','Connections')}</span>
+    <div class="credential-conn-head"><div class="credential-conn-list">${chips}${draftChip}</div>${add}</div>
+    ${name||defaultAct?`<div class="credential-conn-meta">${name}${defaultAct}</div>`:''}
+  </div>`;
+}
+function credentialConnectionEntries(kind,user,apply){
+  const {list,conn,draft}=credentialConnectionChoice(kind,user);
+  const entries=list.map(item=>{
+    const entry={id:item.id,name:item.name,default:!!item.default};
+    if(!draft&&conn&&item.id===conn.id&&apply)apply(entry,item);
+    return entry;
+  });
+  if(draft&&apply){const entry={name:'',apiKey:'',default:list.length===0};apply(entry,null);entries.push(entry)}
+  return entries;
+}
+function credentialConnectionPayload(kind,values={},user=credentialUser()){
+  const entries=credentialConnectionEntries(kind,user,(entry,stored)=>{
+    const secret=String(values.secret||'').trim();
+    if(secret)entry.apiKey=secret;
+    if(values.name!==undefined)entry.name=String(values.name||'').trim();
+    if(values.baseUrl!==undefined)entry.baseUrl=String(values.baseUrl||'').trim();
+    if(values.protocol!==undefined)entry.protocol=values.protocol;
+    if(kind.authMode&&values.authMode!==undefined)entry[kind.authMode]=values.authMode;
+    if(kind.models&&values.models!==undefined)entry.models=credentialCatalogStored(values.models);
+  });
+  return {agentCliConnections:{[kind.agentCli]:entries}};
+}
+async function submitCredentialConnections(kind,payload){
+  const saved=await api(`/api/users/${credentialUser().id}/credentials`,{method:'PUT',body:JSON.stringify(payload)});
+  storeCredentialUser(saved);
+  notifyCredentialsChanged();
+  // A delete drops the name everywhere it was stored, so the save reports what
+  // moved back to the default. Say it here, while the user is looking at the
+  // connection, instead of leaving it to the next run to fail.
+  const warnings=Array.isArray(saved?.connectionWarnings)?saved.connectionWarnings:[];
+  if(warnings.length)toast(warnings.join('；'),'warn',6000,{data:true});
+  return saved;
+}
+function credentialDeleteConnectionPayload(kind,user=credentialUser()){
+  const {list,conn}=credentialConnectionChoice(kind,user);
+  if(!conn||list.length<2)return null;
+  return {agentCliConnections:{[kind.agentCli]:list.filter(item=>item.id!==conn.id).map(item=>({id:item.id,name:item.name,default:!!item.default}))}};
+}
+function credentialSetDefaultPayload(kind,user=credentialUser()){
+  const {list,conn}=credentialConnectionChoice(kind,user);
+  if(!conn)return null;
+  return {agentCliConnections:{[kind.agentCli]:list.map(item=>({id:item.id,name:item.name,default:item.id===conn.id}))}};
+}
+function selectCredentialConnection(key,id){
+  const kind=credentialKind(key);if(!kind?.agentCli)return;
+  credentialUI().connection[kind.key]=id;
+  credentialUI().open=key;
+  renderCredentialPanel();
+  $(`#credentialPanel [data-credential-row="${key}"] [data-credential-connection="${id}"]`)?.focus({preventScroll:true});
+}
+async function makeCredentialConnectionDefault(key){
+  const kind=credentialKind(key),payload=kind?.agentCli?credentialSetDefaultPayload(kind):null;
+  if(!payload)return;
+  try{
+    await submitCredentialConnections(kind,payload);
+    delete credentialUI().connection[kind.key];
+    credentialSaved(key,'已设为默认连接');
+  }catch(err){toast(err.message,'err')}
+}
 function credentialProtocol(kind,user){
   const options=kind.protocol?.options||[],value=credentialValue(user,kind.protocol?.name||'');
   return options.some(([id])=>id===value)?value:(options[0]?.[0]||'');
@@ -552,7 +647,8 @@ function credentialConfigured(kind,user){if(kind.key==='gitToken')return !!user.
 function credentialUser(){return userById(state.currentUser?.id)||{}}
 function credentialUI(){
   const userId=state.currentUser?.id;
-  if(!state.credentialUI||state.credentialUI.userId!==userId)state.credentialUI={userId,open:null,catalog:null};
+  if(!state.credentialUI||state.credentialUI.userId!==userId)state.credentialUI={userId,open:null,catalog:null,connection:{}};
+  if(!state.credentialUI.connection)state.credentialUI.connection={};
   return state.credentialUI;
 }
 function credentialGlyph(name,size=16,cls=''){return `<svg class="agent-icon harness-icon${cls?' '+cls:''}" data-icon="${name}" width="${size}" height="${size}" aria-hidden="true" focusable="false"></svg>`}
@@ -757,6 +853,7 @@ function credentialEditorHTML(kind,user){
   const legacy=!!(kind.extra?.options&&codeBuddyEnvironmentLegacy(user[kind.extra.name]));
   return `<div class="credential-editor-form${kind.models?' has-catalog':''}"${kind.extra?` data-original="${escapeHTML(extraValue)}"`:''}${kind.protocol?` data-original-protocol="${escapeHTML(protocolValue)}"`:''}${authMode?` data-original-auth-mode="${authMode}"`:''}${legacy?' data-legacy="true"':''}>
     ${authMode?credentialAuthModeHTML(authMode):''}
+    ${kind.agentCli?credentialConnectionsBar(kind,user):''}
     ${credentialFieldHTML({label:kind.secretLabel||kind.short,note:'已配置 · 留空则不改',name:'secret',placeholder:'输入新值以替换',hint:kind.hint||''})}
     ${extraField}
     ${kind.baseURL?credentialBaseURLFieldHTML(credentialValue(user,kind.baseURL)):''}
@@ -786,7 +883,9 @@ function credentialRowMainHTML(kind,user){
 }
 function credentialRowHTML(kind,user){
   const on=credentialConfigured(kind,user),open=on&&credentialUI().open===kind.key;
-  const editor=on&&!kind.dialog?credentialEditorHTML(kind,user):'';
+  let view=user;
+  if(kind.agentCli){const choice=credentialConnectionChoice(kind,user);view=credentialConnectionView(kind,user,choice.conn,choice.draft)}
+  const editor=on&&!kind.dialog?credentialEditorHTML(kind,view):'';
   return `<div class="credential-row${on?' is-configured':''}${open?' is-open':''}" data-credential-row="${kind.key}">${credentialRowMainHTML(kind,user)}<div class="credential-editor"${open?'':' inert'}><div><div class="credential-editor-inner">${editor}</div></div></div></div>`;
 }
 const GIT_ADD_OPTIONS=[
@@ -1135,7 +1234,11 @@ function updateCredentialEditorDirty(form){
   const baseChanged=baseUrl&&baseUrl.value.trim()!==baseUrl.defaultValue;
   const authMode=form.querySelector('select[name="authMode"]');
   const authChanged=authMode&&authMode.value!==form.dataset.originalAuthMode;
-  if(save&&!save.dataset.busy)save.disabled=!secret&&!baseChanged&&!authChanged&&!form.dataset.legacy&&!(extra&&extra.value.trim()!==(form.dataset.original||''))&&!(protocol&&protocol.value!==(form.dataset.originalProtocol||''))&&!credentialCatalogDirty(form.querySelector('[data-credential-catalog]'));
+  // A connection's name is an edit on its own, so renaming alone has to enable
+  // the save button; the other fields only cover the credential behind it.
+  const name=form.querySelector('[name="connectionName"]');
+  const nameChanged=name&&name.value.trim()!==name.defaultValue.trim();
+  if(save&&!save.dataset.busy)save.disabled=!secret&&!baseChanged&&!nameChanged&&!authChanged&&!form.dataset.legacy&&!(extra&&extra.value.trim()!==(form.dataset.original||''))&&!(protocol&&protocol.value!==(form.dataset.originalProtocol||''))&&!credentialCatalogDirty(form.querySelector('[data-credential-catalog]'));
 }
 function setCredentialHint(scope,name,text,tone=''){
   const hint=scope.querySelector(`[data-credential-hint="${name}"]`),box=scope.querySelector(`[name="${name}"]`)?.closest('.credential-input');
@@ -1249,14 +1352,34 @@ async function submitCredentialEditor(row,button){
       return;
     }
     const authChanged=authMode!==form.dataset.originalAuthMode;
-    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue?baseValue:undefined,protocol:protocol?.value,authMode:secret||authChanged?authMode:undefined,models});
+    const authValue=secret||authChanged?authMode:undefined;
+    if(kind.agentCli){
+      const nameField=form.querySelector('[name="connectionName"]');
+      const payload=credentialConnectionPayload(kind,{secret,extra:extra?.value,baseUrl:baseValue,protocol:protocol?.value,authMode:authValue,models,name:nameField?nameField.value:undefined});
+      await submitCredentialConnections(kind,payload);
+      delete credentialUI().connection[kind.key];
+      credentialSaved(key,`${kind.name} 连接已保存`);
+      return;
+    }
+    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue?baseValue:undefined,protocol:protocol?.value,authMode:authValue,models});
     credentialSaved(key,`${kind.name} 配置已保存`);
   }catch(err){toast(err.message,'err');setCredentialButtonBusy(button,'')}
 }
 async function confirmDeleteCredential(row,button){
   const key=row.dataset.credentialRow,kind=credentialKind(key);
+  // A draft is not a saved connection: deleting it means dropping the edit, not
+  // clearing the credential the CLI already has.
+  if(kind?.agentCli&&credentialConnectionChoice(kind).draft){delete credentialUI().connection[kind.key];renderCredentialPanel();return}
   setCredentialButtonBusy(button,'删除中');
-  try{await deleteCredential(key);credentialSaved(key,`${kind.short} 已删除`)}
+  const one=kind?.agentCli?credentialDeleteConnectionPayload(kind):null;
+  try{
+    if(one){
+      await submitCredentialConnections(kind,one);
+      delete credentialUI().connection[kind.key];
+      credentialSaved(key,'已删除这条连接');
+      return;
+    }
+    await deleteCredential(key);credentialSaved(key,`${kind.short} 已删除`)}
   catch(err){toast(err.message,'err');setCredentialButtonBusy(button,'')}
 }
 function toggleCredentialSecret(button){
@@ -1277,7 +1400,24 @@ function credentialRowAction(action,row,button){
     resetCredentialEditor(row);
     return showCredentialPane(row,'bar','[data-credential-act="replace"]');
   }
-  if(action==='delete')return showCredentialPane(row,'confirm');
+  if(action==='delete'){
+    // Deleting one connection is not deleting the whole credential, so the
+    // confirmation names the connection instead of the CLI's key.
+    const kind=credentialKind(key);
+    if(kind?.agentCli){
+      const choice=credentialConnectionChoice(kind,credentialUser()),name=choice.conn?.name||choice.conn?.id;
+      // A draft was never saved, so there is nothing to delete: drop the edit.
+      if(choice.draft){delete credentialUI().connection[kind.key];renderCredentialPanel();return}
+      const pane=row.querySelector('[data-credential-pane="confirm"] div');
+      if(pane&&name&&choice.list.length){
+        // The last connection is the whole credential: say so before removing it.
+        pane.textContent=choice.list.length===1
+          ?lfT(`删除连接「${name}」？这是 ${kind.name} 唯一的连接，删除后它的 API Key 与模型目录会一起移除。`,`Delete connection "${name}"? It is the only connection for ${kind.name}, so its API Key and model catalog are removed with it.`)
+          :lfT(`删除连接「${name}」？用它跑的机器、定时任务和对话会改回默认连接，角色里选过它的模型需要重新选。`,`Delete connection "${name}"? Machines, scheduled tasks and conversations on it move to the default connection; roles that picked a model on it need choosing again.`);
+      }
+    }
+    return showCredentialPane(row,'confirm');
+  }
   if(action==='undelete')return showCredentialPane(row,'bar',gongfeng?'[data-credential-act="delete"]':'');
   if(action==='confirm-delete')return confirmDeleteCredential(row,button);
   if(action==='save')return submitCredentialEditor(row,button);
@@ -1295,6 +1435,9 @@ function bindCredentialPanel(panel){
     if(git)return git.dataset.credentialGitKind==='ssh'?openGitSSHKeys('',{id:git.dataset.credentialGitId}):openGitHTTPCredentials({id:git.dataset.credentialGitId});
     const eye=target.closest('[data-credential-eye]');if(eye)return toggleCredentialSecret(eye);
     const row=target.closest('[data-credential-row]');if(!row)return;
+    const chip=target.closest('[data-credential-connection]');
+    if(chip){event.stopPropagation();if(!chip.disabled)selectCredentialConnection(row.dataset.credentialRow,chip.dataset.credentialConnection);return}
+    if(target.closest('[data-credential-connection-default]')){event.stopPropagation();makeCredentialConnectionDefault(row.dataset.credentialRow);return}
     const catalogAction=target.closest('[data-catalog-act]');
     if(catalogAction){event.stopPropagation();if(!catalogAction.disabled)credentialCatalogAction(catalogAction.dataset.catalogAct,row,catalogAction.closest('[data-credential-catalog]'),catalogAction);return}
     const action=target.closest('[data-credential-act]');

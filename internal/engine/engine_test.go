@@ -2898,6 +2898,39 @@ func TestResolveNodeExecutorPrefersAgentModel(t *testing.T) {
 	}
 }
 
+// A role that picked a connection hands it to the invocation; the executor row
+// itself stays per-CLI, so the connection lives on the copy only.
+func TestResolveNodeExecutorCarriesTheAgentConnection(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	agent := domain.AgentDefinition{ID: "analyst", Name: "Analyst", ExecutorID: "codex", Model: "gpt-5.5", Connection: "备份 Key"}
+	got, err := resolveNodeExecutor(s, domain.WorkflowNode{AgentID: "analyst"}, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Connection != "备份 Key" {
+		t.Fatalf("connection = %q, want the agent's choice", got.Connection)
+	}
+	stored, ok := s.Executor("codex")
+	if !ok {
+		t.Fatal("built-in codex executor is missing")
+	}
+	if stored.Connection != "" {
+		t.Fatalf("the executor row must not remember a role's connection: %q", stored.Connection)
+	}
+	plain, err := resolveNodeExecutor(s, domain.WorkflowNode{AgentID: "analyst"}, domain.AgentDefinition{ID: "analyst", ExecutorID: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Connection != "" {
+		t.Fatalf("a role without a connection must keep the default: %q", plain.Connection)
+	}
+}
+
 func TestResolveSandboxRequiresDockerfileForDocker(t *testing.T) {
 	t.Parallel()
 	if _, err := resolveSandbox(domain.SandboxProfile{ID: "container", Driver: "docker"}); err == nil {
