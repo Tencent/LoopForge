@@ -61,15 +61,22 @@ describe("Codex-style activity trace", () => {
   });
 
   test("a subagent loads only its dispatch pages and shows the archived report", async () => {
-    vi.stubGlobal("IntersectionObserver", undefined);
+    let nextPage;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback) { nextPage = callback; }
+      observe() {}
+      disconnect() {}
+    });
     const child = { kind: "tool", tool: "Agent", id: "agent", detail: "Assignment" };
     const completed = { kind: "toolDone", id: "agent", outcome: "completed" };
     const [agent] = collectSubagents([{role: "assistant", activityRef: "r", activity: [child, completed]}]);
     const loadActivity = vi.fn()
-      .mockResolvedValueOnce({ events: [child], next: 5 })
+      .mockResolvedValueOnce({ events: [child, { kind: "agentText", parent: "agent", text: "Checking the files" }], next: 5 })
       .mockResolvedValueOnce({ events: [{ ...completed, output: "Full archived report" }] });
     render(<SubagentSession agent={agent} sessionId="s" loadActivity={loadActivity} />);
     expect(await screen.findByText("Assignment")).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "子 Agent 汇报" })).toBeNull();
+    act(() => nextPage([{ isIntersecting: true }]));
     expect(await screen.findByText("Full archived report")).toBeInTheDocument();
     expect(loadActivity.mock.calls).toEqual([["s", 0, "r", 0, "agent"], ["s", 0, "r", 5, "agent"]]);
   });

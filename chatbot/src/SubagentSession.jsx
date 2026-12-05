@@ -28,11 +28,11 @@ function processSteps(step, output) {
   );
 }
 
-function SubagentDispatch({ step, model, live }) {
+function SubagentDispatch({ step, model, live, hasMore = false }) {
   const status = subagentDispatchStatus(step, live);
   const running = status.tone === "running";
   const last = step.children?.at(-1);
-  const report = step.output || (status.tone === "done" && last?.kind === "text" ? last.text : "");
+  const report = step.output || (!hasMore && status.tone === "done" && last?.kind === "text" ? last.text : "");
   const steps = processSteps(step, report);
   return (
     <>
@@ -123,9 +123,9 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
             {agent.dispatches.map((step) => step.activityRef && loadActivity ? (
               <DeferredActivity key={step.id} sessionId={sessionId} index={step.messageIndex}
                 activityRef={step.activityRef} dispatch={step.id} loadActivity={loadActivity}>
-                {(events) => {
+                {(events, hasMore) => {
                   const [detailed] = mergeActivity([step], events.map((data, sequence) => ({ data, sequence })));
-                  return <SubagentDispatch step={detailed} model={agent.models?.[step.id]} live={live} />;
+                  return <SubagentDispatch step={detailed} model={agent.models?.[step.id]} live={live} hasMore={hasMore} />;
                 }}
               </DeferredActivity>
             ) : (
