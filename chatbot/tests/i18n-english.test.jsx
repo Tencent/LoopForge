@@ -15,7 +15,7 @@ import HarnessSelect from "../src/HarnessSelect.jsx";
 import { AgentBrowserLinks } from "../src/agent-browser-links.js";
 import { approvalWaitReason } from "../src/runs.js";
 import { EXECUTORS } from "../src/engines.js";
-import { api, projectPickerOptions, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
+import { api, projectPickerOptions, restoreStream, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
 
 // Each name and message below is also a dictionary key, so only the chat's
 // markup keeps it as typed.
@@ -131,6 +131,25 @@ test("live and saved traces localize the thinking controls and retain original d
   await userEvent.setup().click(within(row).getByText("Thought"));
   expect(await within(row).findByText("Duration: 3s")).toBeInTheDocument();
   expect(row.querySelector(".execution-thought .markdown")).toHaveTextContent(thinking.text);
+});
+
+test.each([
+  ["已连接模型，开始思考…", "Connected to the model. Thinking…"],
+  ["正在提交回答…", "Submitting the reply…"],
+  ["继续执行尚未完成的步骤…", "Continuing the remaining steps…"],
+  ["工作区启动失败，已回到平台模式，继续本轮对话。", "The workspace failed to start. This reply is continuing in platform mode."],
+  ["对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。", "The conversation is nearing its context limit. Earlier messages were condensed and the session restarted so the reply can continue."],
+  ["部分执行记录超过保存上限，已省略。", "Some activity details were omitted because they exceeded the storage limit."],
+  ["正在调整为要求的 1 页…", "Adjusting to the requested 1 page…"],
+  ["正在调整为要求的 3 页…", "Adjusting to the requested 3 pages…"],
+])("restoring a live reply localizes %s", (text, english) => {
+  const startedAt = "2026-01-01T00:00:00Z";
+  const { activity } = restoreStream({ activity: [{ kind: "status", text, at: startedAt }] });
+
+  render(<ReplyTimeline steps={activity} startedAt={startedAt} live />);
+
+  expect(screen.getByText(english)).toBeInTheDocument();
+  expect(screen.queryByText(text)).not.toBeInTheDocument();
 });
 
 test("the artifact panel translates its own controls but keeps file names and content", async () => {
