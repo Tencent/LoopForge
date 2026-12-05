@@ -51,7 +51,7 @@ func TestScheduleJobRefusesADeletedAssistantConnection(t *testing.T) {
 	c, rec := cvAContext(t, http.MethodPut, "/api/schedule-jobs",
 		`{"id":"stale","name":"巡检","projectId":"task-conn-home","intervalSec":3600,"skipDispatch":true,"assistantPrompt":"跑一遍","assistantModel":"opencode:mock-model-b","assistantConnection":"已删除"}`, &user)
 	h.scheduleJobs(c)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "连接「已删除」已被删除") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "连接「已删除」不在你的个人配置里") {
 		t.Fatalf("put job = %d %s", rec.Code, rec.Body.String())
 	}
 	if _, ok := h.repo.ScheduleJob("stale"); ok {
@@ -88,7 +88,7 @@ func TestScheduleJobRunRefusesADeletedAssistantConnection(t *testing.T) {
 		AssistantPrompt: "跑一遍", AssistantModel: "opencode:mock-model-b",
 		AssistantConnection: "已删除", RunAsUserID: user.ID,
 	})
-	if err == nil || !strings.Contains(err.Error(), "连接「已删除」已被删除") {
+	if err == nil || !strings.Contains(err.Error(), "连接「已删除」不在你的个人配置里") {
 		t.Fatalf("run error = %v, want the deleted-connection sentence", err)
 	}
 }

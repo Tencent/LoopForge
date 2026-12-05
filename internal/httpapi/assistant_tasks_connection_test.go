@@ -62,7 +62,7 @@ func TestPutAssistantTaskRefusesDeletedConnections(t *testing.T) {
 	c, rec := cvAContext(t, http.MethodPut, "/api/assistant/tasks",
 		`{"id":"stale","name":"巡检","prompt":"跑一遍","projectId":"task-conn-home","intervalSec":3600,"model":"opencode:mock-model-b","connection":"已删除"}`, &user)
 	h.putTask(c)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "连接「已删除」已被删除") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "连接「已删除」不在你的个人配置里") {
 		t.Fatalf("put = %d %s", rec.Code, rec.Body.String())
 	}
 }
@@ -80,7 +80,7 @@ func TestRunAssistantTaskNowRefusesDeletedConnections(t *testing.T) {
 	c, rec := cvAContext(t, http.MethodPost, "/api/assistant/tasks/gone/run", ``, &user)
 	c.Params = gin.Params{{Key: "id", Value: "gone"}}
 	h.runTaskNow(c)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "连接「已删除」已被删除") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "连接「已删除」不在你的个人配置里") {
 		t.Fatalf("run = %d %s", rec.Code, rec.Body.String())
 	}
 }
