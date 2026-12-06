@@ -273,12 +273,17 @@ function renderRunOverview(){
   liveState.classList.toggle('active',on);
   const text=liveState.querySelector('[data-live-text]');if(text)text.textContent=on?'实时更新中':'暂无进行中的运行';
 }
-const RUN_FILTER_KEYS=['all','active','queued','paused','waiting','succeeded','failed','cancelled'];
+const RUN_FILTER_KEYS=['all','active','failedstep','queued','paused','waiting','succeeded','failed','cancelled'];
 function runMatchesFilter(r,key){
   if(key==='all')return true;
   if(key==='active')return r.status==='running'&&!r.pauseRequested&&!runAwaitsConfirmation(r);
   if(key==='paused')return Boolean(r.pauseRequested||r.status==='paused');
-  if(key==='waiting')return runAwaitsConfirmation(r);
+  // A step that already failed stays "not awaiting confirmation", so it is never
+  // hidden by a sibling wait; an open run with a failed step is surfaced by
+  // runHasFailedStep (the "active" filter) instead.
+  if(key==='waiting')return runAwaitsConfirmation(r)&&!runHasFailedStep(r);
+  // An open run with a failed step, whether or not a sibling step is running.
+  if(key==='failedstep')return runHasFailedStep(r);
   return r.status===key;
 }
 function hydrateRunIcons(root){
@@ -290,6 +295,7 @@ function runIdleCollaboration(r){return (r?.kind==='workspace'||runIsGroupMode(r
 function runStatusTone(r){
   if(r?.pauseRequested||r?.status==='paused')return 'warn';
   if(runIdleCollaboration(r))return 'neutral';
+  if(runHasFailedStep(r))return 'err';
   if(runFailurePhase(r)==='settling'||runAwaitsConfirmation(r))return 'warn';
   return ({running:'info',waiting:'warn',succeeded:'ok',failed:'err'}[r?.status])||'neutral';
 }
@@ -297,7 +303,7 @@ const RUN_BADGE_TONES={info:'info',ok:'success',err:'error',warn:'warn',neutral:
 function runStatusBadgeHTML(r){
   const paused=Boolean(r?.pauseRequested||r?.status==='paused');
   const failure=runFailurePhase(r);
-  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failure?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?['待确认','user-hold']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[r?.status])||[runStatus(r?.status),'circle'];
+  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failure?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?(runHasFailedStep(r)?[lfT('待确认 · 有节点失败','Awaiting confirmation · a step failed'),'alert']:['待确认','user-hold']):({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[r?.status])||[runStatus(r?.status),'circle'];
   const mark=icon?runIconSlot(icon,12,'hui-badge-glyph'):'<span class="hui-lamp" aria-hidden="true"><i></i></span>';
   return `<span class="hui-badge" data-size="sm" data-tone="${RUN_BADGE_TONES[runStatusTone(r)]}" data-status="${escapeHTML(runDisplayStatusClass(r))}" title="${escapeHTML(runDisplayStatus(r))}">${mark}${escapeHTML(label)}</span>`;
 }
@@ -324,7 +330,7 @@ function renderRunFilterCounts(base){
     if(count&&count.textContent!==String(n))count.textContent=String(n);
     btn.classList.toggle('is-zero',!n);
     btn.classList.toggle('is-warn',n>0&&(key==='paused'||key==='waiting'));
-    btn.classList.toggle('is-danger',n>0&&key==='failed');
+    btn.classList.toggle('is-danger',n>0&&(key==='failed'||key==='failedstep'));
   });
 }
 function openScopedRunList(filter='all',workflowId=''){
@@ -487,7 +493,7 @@ function runFailurePhase(r){
   if(!steps.some(node=>node?.status==='failed'))return '';
   return steps.some(node=>['running','pending_input'].includes(node?.status))?'parallel':'settling';
 }
-function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}:${runAwaitsConfirmation(r)}`}
+function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}:${runAwaitsConfirmation(r)}:${runHasFailedStep(r)}`}
 // Cancelling a running run is asynchronous: right after the request the run is
 // still running with cancelRequested set until its active steps have stopped.
 function runCancelToast(run){if(run?.status==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
@@ -506,24 +512,31 @@ function runDisplayStatus(r){
   if(r?.kind==='workspace')return '对话工作区';
   const failure=runFailurePhase(r);
   if(failure==='settling')return lfT('节点失败，正在收尾','A step failed. Finishing the run.');
-  if(failure==='parallel')return lfT('运行中 · 有节点失败','Running · a step has failed');
+  if(failure==='parallel')return runAwaitsConfirmation(r)?lfT('待确认 · 有节点失败','Awaiting confirmation · a step failed'):lfT('运行中 · 有节点失败','Running · a step has failed');
   if(r?.status==='running'&&runAwaitsConfirmation(r))return lfT('运行中 · 有节点待确认','Running · a step awaits confirmation');
   return runStatus(r?.status);
 }
 // Only LOOP waiting states require confirmation; workspaces and retired groups do not.
 // A step can stop at a human gate while a parallel branch keeps the run running.
+// A paused run parks nodes at waiting_approval too; the pause is a run-level
+// state (pauseRequested), so the run check above already covers it.
 function runAwaitsConfirmation(r){
   if(r?.kind==='workspace'||runIsGroupMode(r)||r?.pauseRequested)return false;
   if(r?.status==='waiting')return true;
-  return r?.status==='running'&&!r.cancelRequested&&Object.values(r.nodes||{}).some(n=>n?.status==='waiting_approval'&&!String(n.activity||'').includes('用户暂停'));
+  return r?.status==='running'&&!r.cancelRequested&&Object.values(r.nodes||{}).some(n=>n?.status==='waiting_approval');
 }
-// waiting: a step needs a human; failing: a step failed while others still run.
+// A running run can carry a failed step even before it settles (parallel
+// branches, or a sibling step now waiting for a human).
+function runHasFailedStep(r){return r?.status==='running'&&!r.pauseRequested&&!r.cancelRequested&&Object.values(r.nodes||{}).some(n=>n?.status==='failed')}
+// failedstep: a step failed and the run is still open; waiting: a step needs a
+// human; active: steps are running by themselves. A failure is never hidden by
+// a sibling step that merely stops for a human.
 function runLiveState(r){
-  if(runAwaitsConfirmation(r))return 'waiting';
-  if(runFailurePhase(r))return 'failing';
+  if(runHasFailedStep(r))return 'failedstep';
+  if(runAwaitsConfirmation(r)&&!runHasFailedStep(r))return 'waiting';
   return runMatchesFilter(r,'active')?'active':'';
 }
-function runDisplayStatusClass(r){return (r?.pauseRequested||r?.status==='paused')?'paused':runFailurePhase(r)==='settling'||runAwaitsConfirmation(r)?'waiting':(r?.status||'')}
+function runDisplayStatusClass(r){if(r?.pauseRequested||r?.status==='paused')return 'paused';if(runHasFailedStep(r))return 'failed';return runFailurePhase(r)==='settling'||runAwaitsConfirmation(r)?'waiting':(r?.status||'')}
 function formatTokens(n){n=Number(n||0);if(n>=1000000)return `${(n/1000000).toFixed(n<10000000?1:0)}M`;return n>999?`${(n/1000).toFixed(n>9999?0:1)}k`:String(n)}
 function compactTelemetry(events){const out=[];for(const e of events||[]){const last=out[out.length-1];if(last&&last.nodeId===e.nodeId&&last.category===e.category&&last.name===e.name&&['reasoning','output'].includes(e.category)){last.message=(last.message||'')+(e.message||'');last.sequence=e.sequence;last.timestamp=e.timestamp}else out.push({...e})}return out}
 function toolInputHint(input){
