@@ -14,6 +14,7 @@
   "Agent 浏览器尚未启动：工作区文件预览需要它所在的执行环境": "Start the agent browser to preview files from its workspace.",
   "Base URL 必须以 http:// 或 https:// 开头": "Base URL must start with http:// or https://",
   "CLI 异常退出，未完成本轮回复": "The CLI exited before completing the reply.",
+  "回复已提交，平台结束 CLI 进程": "The reply was submitted and the platform stopped the CLI process.",
   "CLI 默认模型": "CLI default model",
   "Git SSH 密钥": "Git SSH keys",
   "LOOP 轨迹效率异常": "Unusual LOOP trajectory efficiency",
