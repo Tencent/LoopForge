@@ -203,6 +203,10 @@
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
+    // Dashboard feed hint (web/app/workbench.js): the timestamp is filled in at
+    // runtime, so the exact-dictionary key "最近同步" can never match the whole
+    // string. Translate the fixed prefix and keep the timestamp as written.
+    [/^最近同步 (.+)$/, (_, rest) => `Last sync ${rest}`],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],

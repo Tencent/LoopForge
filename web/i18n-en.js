@@ -2643,6 +2643,7 @@ Object.assign(window.LF_I18N_EN, {
   "已经完成": "Finished",
   "本项目已闭环": "Closed in this project",
   "没有需要你处理的需求": "Nothing needs you right now",
+  "当前没有进行中的需求": "Nothing is in progress right now",
   "还没有跑完的需求": "Nothing has finished yet",
   "点此只看待你审批、待确认澄清结论、运行失败或已中断的工作项": "Show only items waiting on your approval, a clarification, or a failed or interrupted run",
   "接收会话": "Target chat",
