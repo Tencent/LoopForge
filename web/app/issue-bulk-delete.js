@@ -46,13 +46,14 @@ function renderIssueBulkActions(visibleIssues){
   const selected=state.issueSelection.size,busy=state.issueBulkDeleting,progress=state.issueBulkDeleteProgress,result=state.issueBulkDeleteResult;
   const scope=state.issueView==='kanban'?'全选当前可删除需求':'全选本页可删除需求';
   const force=(state.data.issues||[]).some(i=>state.issueSelection.has(i.id)&&i.deletionRequiresForce===true);
-  const buttonText=busy?(progress?`正在删除 ${progress.completed}/${progress.total}…`:'等待确认…'):force?'强制删除所选':'删除所选';
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const buttonText=busy?(progress?t(`正在删除 ${progress.completed}/${progress.total}…`,`Deleting ${progress.completed}/${progress.total}…`):t('等待确认…','Waiting for confirmation…')):force?t('强制删除所选','Force delete selected'):t('删除所选','Delete selected');
   const blocked=visibleIssues.filter(i=>!issueCanDelete(i));
   const reasonsOpen=host.querySelector('.issue-bulk-blocked')?.open;
   host.innerHTML=`<div class="issue-bulk-toolbar">
-    <div class="issue-bulk-summary">${issueSelectAllCheckbox(scope,true)}<span aria-live="polite">已选择 <b>${selected}</b> 项</span><small>可跨页选择；切换筛选条件会清空选择</small></div>
+    <div class="issue-bulk-summary">${issueSelectAllCheckbox(scope,true)}<span aria-live="polite">${t(`已选择 <b>${selected}</b> 项`,`Selected <b>${selected}</b>`)}</span><small>${t('可跨页选择；切换筛选条件会清空选择','Selection persists across pages; changing filters clears it')}</small></div>
     <div class="issue-bulk-buttons"><button type="button" class="button ghost small" data-issue-cancel-selection${busy?' disabled':''}>取消</button><button type="button" class="button ghost small" data-issue-clear-selection${!selected||busy?' disabled':''}>清空选择</button><button type="button" class="button danger-outline small" data-issue-bulk-delete${!selected||busy?' disabled':''}>${buttonText}</button></div>
-  </div>${blocked.length?`<details class="issue-bulk-blocked"${reasonsOpen?' open':''}><summary>当前列表 ${blocked.length} 项不可删除，查看原因</summary><ul>${blocked.map(i=>`<li><div><b>${escapeHTML(i.title||i.id)}</b><p>${escapeHTML(issueDeletionBlock(i).reason)}</p></div>${issueDeletionContextHTML(i)}</li>`).join('')}</ul></details>`:''}${result?.failures.length?`<details class="issue-bulk-result" open><summary>已删除 ${result.deleted} 条，${result.failures.length} 条未删除</summary><ul>${result.failures.map(f=>`<li><b>${escapeHTML(f.title||f.id)}</b>：${escapeHTML(f.message)}</li>`).join('')}</ul></details>`:''}`;
+  </div>${blocked.length?`<details class="issue-bulk-blocked"${reasonsOpen?' open':''}><summary>${t(`当前列表 ${blocked.length} 项不可删除，查看原因`,`${blocked.length} items cannot be deleted; view reasons`)}</summary><ul>${blocked.map(i=>`<li><div><b>${escapeHTML(i.title||i.id)}</b><p>${escapeHTML(issueDeletionBlock(i).reason)}</p></div>${issueDeletionContextHTML(i)}</li>`).join('')}</ul></details>`:''}${result?.failures.length?`<details class="issue-bulk-result" open><summary>${t(`已删除 ${result.deleted} 条，${result.failures.length} 条未删除`,`Deleted ${result.deleted}, ${result.failures.length} failed`)}</summary><ul>${result.failures.map(f=>`<li><b>${escapeHTML(f.title||f.id)}</b>：${escapeHTML(f.message)}</li>`).join('')}</ul></details>`:''}`;
   bindIssueDeletionContext(host);
   host.querySelector('[data-issue-cancel-selection]').onclick=()=>setIssueSelectionMode(false);
   host.querySelector('[data-issue-clear-selection]').onclick=()=>{state.issueSelection.clear();renderIssueBulkActions(visibleIssues);bindIssueSelection(visibleIssues)};
@@ -101,14 +102,15 @@ async function deleteSelectedIssues(){
   const issues=filtered.filter(i=>state.issueSelection.has(i.id));
   if(!issues.length)return toast('请先选择可删除的需求');
   const scope=issueSelectionFilterKey(),external=issues.some(i=>i.source==='tapd'||i.source==='gongfeng');
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
   const forceIDs=new Set(issues.filter(i=>i.deletionRequiresForce===true).map(i=>i.id));
-  const names=issues.slice(0,5).map(i=>`「${i.title||i.id}」`).join('、')+(issues.length>5?'等':'');
-  const forceNotice=forceIDs.size?`其中 ${forceIDs.size} 条已有执行记录或已完成，将强制删除。`:'';
+  const names=issues.slice(0,5).map(i=>t(`「${i.title||i.id}」`,`“${i.title||i.id}”`)).join(t('、',', '))+(issues.length>5?t('等',' and more'):'');
+  const forceNotice=forceIDs.size?t(`其中 ${forceIDs.size} 条已有执行记录或已完成，将强制删除。`,` ${forceIDs.size} already have runs or are completed and will be force-deleted.`):'';
   state.issueBulkDeleting=true;
   renderIssues();
   try{
-    const action=forceIDs.size?'确认强制删除':'确认删除';
-    if(!await afConfirm({title:'批量删除需求',message:`确定删除选中的 ${issues.length} 条需求（${names}）？${forceNotice}${issueDeletionWarning(forceIDs.size>0,external)}`,danger:true,confirmText:`${action} ${issues.length} 条需求`}))return;
+    const action=forceIDs.size?t('确认强制删除','Force delete'):t('确认删除','Delete');
+    if(!await afConfirm({title:t('批量删除需求','Delete selected requirements'),message:t(`确定删除选中的 ${issues.length} 条需求（${names}）？${forceNotice}${issueDeletionWarning(forceIDs.size>0,external)}`,`Delete ${issues.length} selected ${issues.length===1?'requirement':'requirements'} (${names})?${forceNotice}${issueDeletionWarning(forceIDs.size>0,external)}`),danger:true,confirmText:t(`${action} ${issues.length} 条需求`,`${action} ${issues.length}`)}))return;
     if(scope!==issueSelectionFilterKey())return toast('筛选条件已变化，请重新选择需求','info');
     const result={deleted:0,failures:[]};
     state.issueBulkDeleteResult=result;
@@ -130,7 +132,7 @@ async function deleteSelectedIssues(){
     }
     await refreshRuns();
     if(!result.failures.length)state.issueSelectionMode=false;
-    toast(result.failures.length?`已删除 ${result.deleted} 条需求，${result.failures.length} 条未删除，请查看失败原因`:`已删除 ${result.deleted} 条需求`,result.failures.length?'warn':'ok');
+    toast(result.failures.length?t(`已删除 ${result.deleted} 条需求，${result.failures.length} 条未删除，请查看失败原因`,`Deleted ${result.deleted} requirements; ${result.failures.length} failed — check the error details`):t(`已删除 ${result.deleted} 条需求`,`Deleted ${result.deleted} ${result.deleted===1?'requirement':'requirements'}`),result.failures.length?'warn':'ok');
   }catch(err){toast(err.message,'err')}
   finally{
     state.issueBulkDeleting=false;
