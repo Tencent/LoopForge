@@ -34,11 +34,16 @@ func BindClaudeCodeEndpoint(env map[string]string, baseURL string) {
 		baseURL = "https://api.anthropic.com"
 	}
 	env["ANTHROPIC_BASE_URL"] = baseURL
-	// DeepSeek's Anthropic endpoint rejects inline beta tool definitions.
-	// Prevent new deferred tool searches and strip beta fields when Claude
-	// Code replays tool-search results already stored in older sessions.
-	if endpoint, err := url.Parse(baseURL); err == nil && strings.EqualFold(endpoint.Hostname(), "api.deepseek.com") {
+	// Third-party Anthropic-compatible gateways (DeepSeek and Zhipu BigModel)
+	// reject inline beta tool definitions or fail to handle deferred
+	// ToolSearch loops. Disable deferred tool searches and experimental betas
+	// for those official endpoints.
+	if endpoint, err := url.Parse(baseURL); err == nil && claudeEndpointDisablesToolSearch(endpoint.Hostname()) {
 		env["ENABLE_TOOL_SEARCH"] = "false"
 		env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1"
 	}
+}
+
+func claudeEndpointDisablesToolSearch(host string) bool {
+	return strings.EqualFold(host, "api.deepseek.com") || strings.EqualFold(host, "open.bigmodel.cn")
 }
