@@ -4,6 +4,13 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { chromium } from '@playwright/test';
 
+// boot.js defines window.lfT in the page; the vm harness has to provide it.
+// Re-run the helpers in a context with the Chinese lfT so these layout checks
+// render the Chinese labels whatever locale the host chose.
+function attachZhTranslations(fn, zhContext, context) {
+  context[fn] = vm.runInContext(fn, zhContext);
+}
+
 test('AI schedule group names and counts fit narrow cards with visible keyboard focus', async (t) => {
   const context = vm.createContext({
     window: { addEventListener() {} },
@@ -13,6 +20,11 @@ test('AI schedule group names and counts fit narrow cards with visible keyboard 
   for (const name of ['shared-schedules', 'sync-schedule']) {
     vm.runInContext(await readFile(new URL(`../../web/app/${name}.js`, import.meta.url), 'utf8'), context);
   }
+  const zhContext = vm.createContext({ ...context, lfT: (zh, en) => zh });
+  for (const name of ['shared-schedules', 'sync-schedule']) {
+    vm.runInContext(await readFile(new URL(`../../web/app/${name}.js`, import.meta.url), 'utf8'), zhContext);
+  }
+  attachZhTranslations('scheduleJobGroupHTML', zhContext, context);
   const css = (await Promise.all(['app/harness-ui.css', 'sync.css'].map(name => readFile(new URL(`../../web/${name}`, import.meta.url), 'utf8')))).join('\n');
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
