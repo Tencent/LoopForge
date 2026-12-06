@@ -313,7 +313,12 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	r.PauseRequested = false
 	r.Status = "running"
 	markRunRelationsRunning(e.repo, r)
-	return e.persistControlDecision(runID, r, len(expected) > 0)
+	if err := e.persistControlDecision(runID, r, len(expected) > 0); err != nil {
+		return err
+	}
+	// The skipped node's outputs stay frozen, but downstream still runs here,
+	// so a parked checkout comes back once the decision (which may queue) holds.
+	return e.resumeParkedRunWorkspace(runID)
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
@@ -411,7 +416,9 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 		return err
 	}
 	e.cancelNodeExecutions(runID, interrupted)
-	return nil
+	// The rework runs in the same run, so its parked checkout comes back once
+	// the decision (which may queue) holds.
+	return e.resumeParkedRunWorkspace(runID)
 }
 
 // Retry reopens a stopped workflow from a selected
@@ -430,6 +437,29 @@ func (e *Engine) RetryContext(ctx context.Context, runID, nodeID, reason, humanC
 		return err
 	}
 	e.resumeParentAfterChildRecoveryContext(ctx, runID)
+	return e.resumeParkedRunWorkspace(runID)
+}
+
+// resumeParkedRunWorkspace brings back the checkout of a run whose saved
+// snapshot the cleanup sweep already took, after a human decision reopened it
+// in place (pass, reject rework, retry). The decision is persisted first, so a
+// checkout that is only gone because the run waits for a slot stays closed
+// until admission restores it. A run whose checkout is not parked is left
+// alone.
+func (e *Engine) resumeParkedRunWorkspace(runID string) error {
+	run, ok := e.repo.RunState(runID)
+	if !ok || run.Status == "queued" || run.WorkspaceCleanedAt.IsZero() || !e.hasSavedWorkspaceCheckpoint(runID) {
+		return nil
+	}
+	if err := e.restoreCheckpointBeforeExecution(context.Background(), run); err != nil {
+		return err
+	}
+	if e.executes() {
+		if err := e.releaseRunEnvironment(runID, false); err != nil {
+			log.Printf("discard run sandbox %s: %v", runID, err)
+		}
+		e.sandboxes.DiscardRunContainer(context.Background(), runID)
+	}
 	return nil
 }
 
@@ -559,7 +589,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	nodeStatus := r.Nodes[nodeID].Status
 	waitingRetry := r.Status == "waiting" && nodeStatus == "waiting_approval"
 	replaySucceeded := r.Status == "succeeded"
-	if r.Status == "running" || r.HasActiveNode() {
+	if r.Status == "running" || (r.HasActiveNode() && !domain.TerminalRunStatus(r.Status)) {
 		return fmt.Errorf("run is still active")
 	}
 	if r.Status != "waiting" && r.Status != "failed" && r.Status != "cancelled" && !replaySucceeded {

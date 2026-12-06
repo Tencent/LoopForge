@@ -607,11 +607,11 @@ func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []
 	return ids
 }
 
-// TerminalWorkspaceCleanupRuns returns every successful and cancelled run for
-// immediate cleanup or cleanup reconciliation.
+// TerminalWorkspaceCleanupRuns returns every successful, cancelled or failed
+// run for immediate cleanup or cleanup reconciliation.
 func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 	var rows []runRow
-	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
+	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled", "failed"}).Find(&rows).Error
 	if err != nil {
 		return nil
 	}
@@ -679,7 +679,7 @@ func (r *RunsRepo) RunsAwaitingBuiltPreview() []string {
 func (r *RunsRepo) ClaimRunWorkspaceCleanup(runID string, now time.Time) (bool, error) {
 	result := r.DB.Model(&runRow{}).
 		Where("id = ? AND status IN ? AND workspace_cleaned_at IS NULL AND (workspace_cleanup_not_before IS NULL OR workspace_cleanup_not_before <= ?)",
-			runID, []string{"succeeded", "cancelled"}, now).
+			runID, []string{"succeeded", "cancelled", "failed"}, now).
 		Updates(map[string]any{"workspace_cleaned_at": now, "sandbox_id": ""})
 	return result.RowsAffected == 1, result.Error
 }
