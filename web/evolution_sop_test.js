@@ -200,7 +200,7 @@ const { createDOM } = require('./hui_fake_dom');
   assert.match(chatTrendHTML, /版本与回滚 · v2/, 'detail header must expose version & rollback entry');
   // The action label is product copy around a name wrapped in data-i18n-skip,
   // so English mode can translate 回滚…到 without touching a role named 回滚.
-  assert.match(chatTrendHTML, /回滚「<span data-i18n-skip>开发工程师<\/span>」到 v1/, 'historical version table must label rollback with asset name');
+  assert.match(chatTrendHTML, /回滚「<span data-i18n-skip>开发工程师<\/span>」到 v1/, 'historical version table must label rollback with asset name (the name stays data-i18n-skip so English mode keeps it as typed));
 
   // Read-only asset must NOT expose direct rollback button.
   const readOnlyDetail = { ...chatbotDetail, assets: [{ kind: 'agent', id: 'coder', name: '开发工程师', currentVersion: 2, versionCount: 2, readOnly: true }] };
