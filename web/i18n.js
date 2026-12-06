@@ -213,7 +213,12 @@
       // 从未同步 is one dictionary phrase; the hint rewrites the same text node
       // on every refresh, so the produced copy must also match this rule or the
       // phrases would combine (an English prefix followed by a Chinese suffix).
-      const hint = dict[prefix] || `Last sync${prefix.slice('最近同步'.length)}`;
+      // The dictionary only has the bare 最近同步 prefix, and the zh-CN toLocaleString date (2026年12月6日…)
+      // holds dictionary keys such as 年月, so only the literal prefix is looked
+      // up; the timestamp itself stays exactly as written.
+      // (its value "Last sync " ends in a space, so only the prefix is trimmed).
+      const short = dict['最近同步'];
+      const hint = prefix === '最近同步' ? short : short.trimEnd() + prefix.slice('最近同步'.length);
       return result ? `${hint} · ${dict[result]}` : hint;
     }],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
