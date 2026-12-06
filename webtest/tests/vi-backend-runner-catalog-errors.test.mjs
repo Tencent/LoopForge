@@ -31,7 +31,12 @@ const cases = [
   ['通用模板为只读，请先复制到本项目再修改', 'Generic templates are read-only. Copy to this project before editing.', 'Mẫu chung chỉ đọc. Hãy sao chép vào dự án này trước khi chỉnh sửa.'],
   ['该 LOOP 还有进行中的运行，请先终止后再删除', 'This LOOP has active runs. Stop them before deleting the LOOP.', 'LOOP này còn lượt chạy đang hoạt động. Hãy dừng chúng trước khi xóa.'],
   ['当前项目没有可用沙箱，请先在「沙箱管理」创建或共享一个沙箱', 'This project has no available sandbox. Create or share one in Sandbox management.', 'Dự án hiện không có sandbox khả dụng. Hãy tạo hoặc chia sẻ sandbox trong Quản lý sandbox.'],
-  ['所选运行沙箱已不可用，请刷新后重新选择。', 'The selected execution sandbox is no longer available. Refresh and select again.', 'Sandbox chạy đã chọn không còn khả dụng. Hãy làm mới và chọn lại.']
+  ['所选运行沙箱已不可用，请刷新后重新选择。', 'The selected execution sandbox is no longer available. Refresh and select again.', 'Sandbox chạy đã chọn không còn khả dụng. Hãy làm mới và chọn lại.'],
+  ['任务下发到执行机器 runner-1', 'Dispatched task to runner runner-1', 'Đã giao tác vụ tới máy thực thi runner-1'],
+  ['执行器退出 0', 'Executor exited with code 0', 'Trình thực thi thoát với mã 0'],
+  ['执行机器任务完成', 'Runner task completed', 'Tác vụ trên máy thực thi hoàn tất'],
+  ['收到 Agent 节点终态：pass', 'Received Agent step terminal state: pass', 'Đã nhận trạng thái kết thúc của bước Agent: pass'],
+  ['过期执行租约已接管', 'Took over expired execution lease', 'Đã tiếp quản phiên thực thi hết hạn']
 ];
 
 test('runner and catalog API errors render exact Vietnamese and English text', () => {

@@ -110,6 +110,11 @@
     [/^原执行机器\s+(.+?)\s+已退出平台执行池$/, (_, id) => `Máy thực thi cũ ${id} đã rời khỏi nhóm thực thi của nền tảng`],
     [/^run\s+(.+?)\s+的工作区绑定在\s+(.+?)，请在绑定实例上重试（或清理该 run 的 workspace 绑定后重试）$/, (_, id, host) => `Workspace của lượt chạy ${id} đang gắn với ${host}; hãy thử lại trên instance đó (hoặc xóa gắn kết workspace rồi thử lại)`],
     [/^执行机器任务失败：(.+)$/, (_, inner) => `Tác vụ trên máy thực thi thất bại: ${window.lfServerErrorText(inner)}`],
+    [/^任务下发到执行机器\s+(.+)$/, (_, runner) => `Đã giao tác vụ tới máy thực thi ${runner}`],
+    [/^执行器退出\s+(\d+)$/, (_, code) => `Trình thực thi thoát với mã ${code}`],
+    [/^执行机器任务完成(.*)$/, (_, tail) => `Tác vụ trên máy thực thi hoàn tất${tail}`],
+    [/^收到 Agent 节点终态：(.+)$/, (_, st) => `Đã nhận trạng thái kết thúc của bước Agent: ${st}`],
+    [/^过期执行租约已接管(.*)$/, (_, tail) => `Đã tiếp quản phiên thực thi hết hạn${tail}`],
   ] : lang === 'en' ? [
     [/^无法重连原执行环境：agent\s*(.*?)\s*不存在$/, (_, id) => `Cannot reconnect to original execution environment: agent ${id || '(empty)'} does not exist`],
     [/^无法重连原执行环境：执行机器\s+(.+?)（(.+?)）当前离线$/, (_, id, name) => `Cannot reconnect to original execution environment: runner ${id} (${name}) is currently offline`],
@@ -123,6 +128,11 @@
     [/^原执行机器\s+(.+?)\s+已退出平台执行池$/, (_, id) => `Original runner ${id} left the platform execution pool`],
     [/^run\s+(.+?)\s+的工作区绑定在\s+(.+?)，请在绑定实例上重试（或清理该 run 的 workspace 绑定后重试）$/, (_, id, host) => `Run ${id}'s workspace is bound to ${host}; retry on that instance (or clear the workspace binding and retry)`],
     [/^执行机器任务失败：(.+)$/, (_, inner) => `Runner task failed: ${window.lfServerErrorText(inner)}`],
+    [/^任务下发到执行机器\s+(.+)$/, (_, runner) => `Dispatched task to runner ${runner}`],
+    [/^执行器退出\s+(\d+)$/, (_, code) => `Executor exited with code ${code}`],
+    [/^执行机器任务完成(.*)$/, (_, tail) => `Runner task completed${tail}`],
+    [/^收到 Agent 节点终态：(.+)$/, (_, st) => `Received Agent step terminal state: ${st}`],
+    [/^过期执行租约已接管(.*)$/, (_, tail) => `Took over expired execution lease${tail}`],
   ] : [];
   window.lfServerErrorText = value => {
     const raw = String(value ?? '');
