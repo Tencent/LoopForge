@@ -470,8 +470,8 @@ export default function ArtifactPanel({
               disabled={!workspaceRunId}
               title={
                 workspaceRunId
-                  ? "查看本次会话写入工作区的改动"
-                  : "本次会话还没有工作区"
+                  ? uiText("查看本次会话写入工作区的改动", "View changes written to the workspace in this conversation")
+                  : uiText("本次会话还没有工作区", "This conversation does not have a workspace yet")
               }
             >
               <HarnessIcon name="edit" size={14} />
@@ -487,8 +487,8 @@ export default function ArtifactPanel({
               disabled={!workspaceRunId}
               title={
                 workspaceRunId
-                  ? "实时查看并操作 Agent 正在用的浏览器"
-                  : "本次会话还没有工作区"
+                  ? uiText("实时查看并操作 Agent 正在用的浏览器", "Watch and interact with the agent’s live browser")
+                  : uiText("本次会话还没有工作区", "This conversation does not have a workspace yet")
               }
             >
               <HarnessIcon name="stage-browser" size={14} />
@@ -503,8 +503,8 @@ export default function ArtifactPanel({
               disabled={!workspaceRunId}
               title={
                 workspaceRunId
-                  ? "在 VS Code 里浏览、编辑本次会话的工作区"
-                  : "本次会话还没有工作区"
+                  ? uiText("在 VS Code 里浏览、编辑本次会话的工作区", "Browse and edit this conversation’s workspace in VS Code")
+                  : uiText("本次会话还没有工作区", "This conversation does not have a workspace yet")
               }
             >
               <HarnessIcon name="stage-ide" size={14} />
