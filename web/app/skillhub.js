@@ -362,11 +362,15 @@ function skillhubPackageMarkdown(md,docPath){
     }
     if(marker){fence=marker[1];return line}
     if(/^(?: {4}|\t)/.test(line))return line;
-    const code=[];
-    return line.replace(/(`+)[\s\S]*?\1/g,part=>{code.push(part);return `\u0000${code.length-1}\u0000`})
+    const rewriteText=part=>part
     .replace(/(!?)(\[[^\]\n]*\]\()(<?)([^)\s>]+)/g,(m,bang,open,lt,href)=>bang?m:open+lt+rewrite(href))
-    .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href))
-    .replace(/\u0000(\d+)\u0000/g,(m,i)=>code[Number(i)]);
+    .replace(/^(\s{0,3}\[[^\]\n]+\]:\s*)(\S+)/gm,(m,head,href)=>head+rewrite(href));
+    let result='',offset=0;
+    for(const match of line.matchAll(/(`+)[\s\S]*?\1/g)){
+      result+=rewriteText(line.slice(offset,match.index))+match[0];
+      offset=match.index+match[0].length;
+    }
+    return result+rewriteText(line.slice(offset));
   }).join('\n');
 }
 function openSkillhubPackageLink(d,path){
