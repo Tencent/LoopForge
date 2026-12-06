@@ -93,4 +93,14 @@ func TestSDLCParentHandoffRejectsUnsafeEvidence(t *testing.T) {
 	if len(files) != 1 || files[0].SHA256 != p.Artifacts[0].SHA256 {
 		t.Fatalf("runner missed inherited input: %+v", files)
 	}
+	t.Run("shared catalog child definition", func(t *testing.T) {
+		pShared, cShared := makeRuns()
+		cShared.WorkflowSnapshot.ProjectID = ""
+		if err := inheritParentSOPInputs(pShared, &cShared); err != nil {
+			t.Fatalf("shared catalog child workflow rejected: %v", err)
+		}
+		if len(cShared.Artifacts) != 1 || cShared.Artifacts[0].SHA256 != pShared.Artifacts[0].SHA256 {
+			t.Fatalf("incorrect frozen artifact for shared catalog child: %+v", cShared.Artifacts)
+		}
+	})
 }

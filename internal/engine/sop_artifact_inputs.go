@@ -31,7 +31,7 @@ func inheritParentSOPInputs(parent domain.Run, child *domain.Run) error {
 	if err := domain.ValidateSOPArtifactInputs(parent.WorkflowSnapshot); err != nil {
 		return err
 	}
-	if parent.ID != child.ExecutionContext.ParentRunID || child.WorkflowSnapshot.ProjectID != parent.ExecutionContext.ProjectID || parent.Nodes[node.ID] == nil || parent.Nodes[node.ID].Status != "running" || node.Type != "sop" || node.SOPWorkflowID != child.WorkflowID || parent.ExecutionContext.ProjectID == "" || parent.ExecutionContext.ProjectID != child.ExecutionContext.ProjectID || parent.ExecutionContext.ResponsibleUserID != child.ExecutionContext.ResponsibleUserID {
+	if parent.ID != child.ExecutionContext.ParentRunID || (child.WorkflowSnapshot.ProjectID != "" && child.WorkflowSnapshot.ProjectID != parent.ExecutionContext.ProjectID) || parent.Nodes[node.ID] == nil || parent.Nodes[node.ID].Status != "running" || node.Type != "sop" || node.SOPWorkflowID != child.WorkflowID || parent.ExecutionContext.ProjectID == "" || parent.ExecutionContext.ProjectID != child.ExecutionContext.ProjectID || parent.ExecutionContext.ResponsibleUserID != child.ExecutionContext.ResponsibleUserID {
 		return fmt.Errorf("SOP artifact handoff scope mismatch")
 	}
 	for _, n := range child.WorkflowSnapshot.Nodes {
