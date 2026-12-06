@@ -2383,8 +2383,20 @@ function syncChildRunCache(run){
   if(!run?.id||!state.childRuns?.[run.id])return;
   state.childRuns[run.id]={...(state.childRuns[run.id]||{}),run,at:Date.now(),loading:false};
 }
-/** 子流程控制标记变化也要刷新父节点，及时停止或恢复活动动效。 */
-function childRunSignature(run){return `${run?.status}:${Boolean(run?.pauseRequested)}:${Boolean(run?.cancelRequested)}|${Object.entries(run?.nodes||{}).map(([k,v])=>`${k}:${v?.status}`).sort().join(',')}`}
+/** 子流程控制标记及面板展示字段（错误、重试次数、恢复原因、活动）变化都要刷新父节点。 */
+function childRunSignature(run){
+  const nodes=Object.entries(run?.nodes||{}).map(([k,v])=>[
+    k,
+    v?.status||'',
+    v?.attempt||0,
+    v?.recoveryState||'',
+    v?.failureKind||'',
+    Boolean(v?.gateResult)?'1':'0',
+    v?.activity||'',
+    String(v?.error||'').slice(0,200),
+  ].join(':')).sort().join('|');
+  return `${run?.status||''}:${Boolean(run?.pauseRequested)}:${Boolean(run?.cancelRequested)}:${run?.updatedAt||''}:${run?.finishedAt||''}||${nodes}`;
+}
 // Where the child LOOP needs attention: a pending human decision first, then a failure, then the running node.
 function childRunFocus(child){
   if(!child)return null;
@@ -2394,7 +2406,7 @@ function childRunFocus(child){
   return{status:child.status,node:null};
 }
 function runStepStatusText(result){
-  if(result?.status==='succeeded')return /^人工(?:通过|跳过)|^passed by operator|^skipped by operator/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
+  if(result?.status==='succeeded')return /^(?:人工(?:通过|跳过)|已人工跳过|manually passed|passed by operator|skipped by operator)/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
   if(result?.status==='waiting_approval'&&/用户暂停|paused by user/i.test(String(result.activity||'')))return lfT('已暂停','Paused');
   return statusText(result?.status)||lfT('待执行','Pending');
 }

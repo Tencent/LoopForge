@@ -931,7 +931,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 	c.JSON(200, map[string]any{
 		"businessDomains": businessDomains, "projects": domain.PublicProjects(projects), "repositories": domain.PublicRepositories(repositories),
 		"agents": catalogAgents(agents, lang), "rules": rules, "skills": skills, "mcpServers": mcpServers,
-		"executors": executors, "sandboxes": catalogSandboxes(sandboxes, lang),
+		"executors": executors, "sandboxes": sandboxes,
 		"workflows": workflowCatalogEntries(workflows, catalogProjects, lang), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
 		"users":        domain.PublicUsers(users),
 		"storage":      s.repo.StorageInfo(),
@@ -989,7 +989,10 @@ func isLoopbackAddr(remote string) bool {
 }
 
 func isBuiltInTemplateAgent(agent domain.AgentDefinition) bool {
-	return agent.ID == domain.BaselineAlignAgentID || strings.HasPrefix(agent.ID, "generic-")
+	// Only the platform-owned baseline align role lives in the agents table as a
+	// built-in catalog role; project roles may choose any ID including "generic-*".
+	projectID := strings.TrimSpace(agent.ProjectID)
+	return agent.ID == domain.BaselineAlignAgentID && (projectID == "" || projectID == "platform")
 }
 
 func catalogAgents(agents []domain.AgentDefinition, languages ...locale.Language) []domain.AgentDefinition {
@@ -1018,24 +1021,6 @@ func catalogAgents(agents []domain.AgentDefinition, languages ...locale.Language
 			Loop:            domain.AgentLoopPolicy{Enabled: agent.Loop.Enabled, MaxIterations: agent.Loop.MaxIterations, OnExhausted: agent.Loop.OnExhausted},
 			UpdatedAt:       agent.UpdatedAt,
 		}
-	}
-	return out
-}
-
-func catalogSandboxes(sandboxes []domain.SandboxProfile, languages ...locale.Language) []domain.SandboxProfile {
-	var lang locale.Language
-	if len(languages) > 0 {
-		lang = languages[0]
-	}
-	if lang != locale.English {
-		return sandboxes
-	}
-	out := make([]domain.SandboxProfile, len(sandboxes))
-	for i, sb := range sandboxes {
-		if sb.ID == repo.GenericDockerSandboxID {
-			sb.Name = lang.Message(sb.Name)
-		}
-		out[i] = sb
 	}
 	return out
 }

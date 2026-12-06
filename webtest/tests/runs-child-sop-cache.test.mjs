@@ -139,3 +139,76 @@ test('English project repo card and project header keep user Chinese names intac
   t.after(() => dom.window.close());
   assert.equal(host.textContent.trim(), '客服交班QA项目', 'user project name must not be rewritten into QAProjects');
 });
+
+test('child SOP panel redraws when a retried child run fails again with a new error', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+
+  let childState = {
+    id: 'run-child-retry', status: 'failed', workflowId: 'child-wf',
+    updatedAt: '2026-12-06T10:00:00Z',
+    workflowSnapshot: { id: 'child-wf', name: '子流程重试', nodes: [{ id: 's1', name: '子步骤', type: 'script' }], edges: [] },
+    nodes: { s1: { status: 'failed', attempt: 1, error: 'first failure error' } },
+  };
+  app.router.get('/api/runs/run-child-retry', () => childState);
+
+  const parentFail1 = {
+    id: 'run-parent-retry', status: 'failed', workflowId: 'parent-wf',
+    workflowSnapshot: { id: 'parent-wf', name: '父流程', nodes: [{ id: 'sub', name: '调用子流程', type: 'sop', sopWorkflowId: 'child-wf' }], edges: [] },
+    nodes: { sub: { status: 'failed', attempt: 1, childRunId: 'run-child-retry', finishedAt: '2026-12-06T10:00:00Z' } },
+  };
+  app.evaluate(`
+    state.activeRun=${JSON.stringify(parentFail1)};
+    state.selectedRun='run-parent-retry';
+    state.selectedRunNode='sub';
+    renderRunDetail(state.activeRun);
+  `);
+  await new Promise(r => setTimeout(r, 50));
+  assert.match(app.document.querySelector('.child-sop-panel')?.textContent || '', /first failure error/);
+
+  // Same childRunId fails a second time: both parent and child status remain "failed",
+  // only attempt and error change; the embedded panel must redraw with the new error.
+  childState = {
+    ...childState,
+    updatedAt: '2026-12-06T10:01:00Z',
+    nodes: { s1: { status: 'failed', attempt: 2, error: 'second failure error' } },
+  };
+  const parentFail2 = {
+    ...parentFail1,
+    nodes: { sub: { status: 'failed', attempt: 2, childRunId: 'run-child-retry', finishedAt: '2026-12-06T10:01:00Z' } },
+  };
+  app.evaluate(`applyRunPayload(${JSON.stringify(parentFail2)})`);
+  await new Promise(r => setTimeout(r, 50));
+  const panelText = app.document.querySelector('.child-sop-panel')?.textContent || '';
+  assert.match(panelText, /second failure error/, 'panel must redraw when same-status retry yields a new error');
+  assert.doesNotMatch(panelText, /first failure error/);
+});
+
+test('runStepStatusText recognizes English and Chinese manually passed script activities', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+
+  assert.equal(
+    app.evaluate(`runStepStatusText({ status: 'succeeded', activity: 'Manually passed script to continue downstream' })`),
+    'Skipped by operator',
+  );
+  assert.equal(
+    app.evaluate(`runStepStatusText({ status: 'succeeded', activity: '人工跳过脚本，继续下游' })`),
+    'Skipped by operator',
+  );
+  assert.equal(
+    app.evaluate(`runStepStatusText({ status: 'succeeded', activity: '人工通过脚本' })`),
+    'Skipped by operator',
+  );
+  assert.equal(
+    app.evaluate(`runStepStatusText({ status: 'succeeded', activity: 'Step finished' })`),
+    'Execution finished',
+  );
+
+  // Built-in generic-docker displays as "Docker sandbox" in EN while preserving raw persisted name.
+  const card = app.evaluate(`(() => {
+    state.assetType = 'sandboxes';
+    return assetCardHTML({ id: 'generic-docker', name: '通用后端容器沙箱', projectId: 'platform', shared: true, driver: 'docker' });
+  })()`);
+  assert.match(card, /<h3 data-i18n-skip>Docker sandbox<\/h3>/);
+});

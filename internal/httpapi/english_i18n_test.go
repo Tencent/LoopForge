@@ -39,7 +39,12 @@ func TestEnglishBootstrapCatalogAndPreflightLocalizeBuiltIns(t *testing.T) {
 	execution.ConfigureExecution("", "", 0, false)
 	handler := New(store, execution, tracker.NewService(), "", "")
 
-	// 1. /api/bootstrap in English localizes built-in agent and generic-docker sandbox.
+	// 1. /api/bootstrap in English localizes built-in platform agent while preserving
+	// persisted editable sandbox names (display localization happens at render time).
+	originalSandbox, ok := store.Sandbox(repo.GenericDockerSandboxID)
+	if !ok {
+		t.Fatal("missing generic-docker sandbox")
+	}
 	bootReq := httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil)
 	bootReq.Header.Set("X-LoopForge-Language", "en")
 	bootRec := httptest.NewRecorder()
@@ -66,13 +71,92 @@ func TestEnglishBootstrapCatalogAndPreflightLocalizeBuiltIns(t *testing.T) {
 	for _, sb := range boot.Sandboxes {
 		if sb.ID == repo.GenericDockerSandboxID {
 			foundSandbox = true
-			if sb.Name != "Docker sandbox" {
-				t.Fatalf("expected English generic-docker sandbox name, got %q", sb.Name)
+			if sb.Name != originalSandbox.Name {
+				t.Fatalf("expected persisted sandbox name %q in bootstrap, got %q", originalSandbox.Name, sb.Name)
 			}
 		}
 	}
 	if !foundAgent || !foundSandbox {
 		t.Fatalf("expected built-in agent (%v) and generic-docker sandbox (%v) in bootstrap", foundAgent, foundSandbox)
+	}
+
+	// 1b. Admin English GET /api/sandboxes -> edit memory -> PUT /api/sandboxes must keep original DB name.
+	sbGetReq := httptest.NewRequest(http.MethodGet, "/api/sandboxes", nil)
+	sbGetReq.Header.Set("X-LoopForge-Language", "en")
+	sbGetRec := httptest.NewRecorder()
+	handler.ServeHTTP(sbGetRec, sbGetReq)
+	if sbGetRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/sandboxes status %d: %s", sbGetRec.Code, sbGetRec.Body)
+	}
+	var fetchedSandboxes []domain.SandboxProfile
+	if err := json.Unmarshal(sbGetRec.Body.Bytes(), &fetchedSandboxes); err != nil {
+		t.Fatal(err)
+	}
+	var edited domain.SandboxProfile
+	for _, sb := range fetchedSandboxes {
+		if sb.ID == repo.GenericDockerSandboxID {
+			edited = sb
+			break
+		}
+	}
+	if edited.Name != originalSandbox.Name {
+		t.Fatalf("expected English GET /api/sandboxes to preserve persisted name %q, got %q", originalSandbox.Name, edited.Name)
+	}
+	edited.MemoryMiB = 4096
+	sbPutBody, _ := json.Marshal(edited)
+	sbPutReq := httptest.NewRequest(http.MethodPut, "/api/sandboxes", bytes.NewReader(sbPutBody))
+	sbPutReq.Header.Set("Content-Type", "application/json")
+	sbPutReq.Header.Set("X-LoopForge-Language", "en")
+	sbPutRec := httptest.NewRecorder()
+	handler.ServeHTTP(sbPutRec, sbPutReq)
+	if sbPutRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/sandboxes status %d: %s", sbPutRec.Code, sbPutRec.Body)
+	}
+	savedSandbox, _ := store.Sandbox(repo.GenericDockerSandboxID)
+	if savedSandbox.Name != originalSandbox.Name || savedSandbox.MemoryMiB != 4096 {
+		t.Fatalf("expected persisted sandbox name %q with memory 4096, got name=%q memory=%d", originalSandbox.Name, savedSandbox.Name, savedSandbox.MemoryMiB)
+	}
+
+	// 1c. A user project role whose ID starts with "generic-" must NEVER be translated by /api/agents or /api/bootstrap.
+	if err := store.PutProject(domain.Project{ID: "myproj", Name: "My Project"}); err != nil {
+		t.Fatal(err)
+	}
+	customRole := domain.AgentDefinition{
+		ID:        "generic-project-review",
+		ProjectID: "myproj",
+		Name:      "需求定型",
+		Prompt:    "需求定型",
+	}
+	rolePutBody, _ := json.Marshal(customRole)
+	rolePutReq := httptest.NewRequest(http.MethodPut, "/api/agents", bytes.NewReader(rolePutBody))
+	rolePutReq.Header.Set("Content-Type", "application/json")
+	rolePutRec := httptest.NewRecorder()
+	handler.ServeHTTP(rolePutRec, rolePutReq)
+	if rolePutRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/agents status %d: %s", rolePutRec.Code, rolePutRec.Body)
+	}
+	agentsReq := httptest.NewRequest(http.MethodGet, "/api/agents?projectId=myproj", nil)
+	agentsReq.Header.Set("X-LoopForge-Language", "en")
+	agentsRec := httptest.NewRecorder()
+	handler.ServeHTTP(agentsRec, agentsReq)
+	if agentsRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/agents status %d: %s", agentsRec.Code, agentsRec.Body)
+	}
+	var projectAgents []domain.AgentDefinition
+	if err := json.Unmarshal(agentsRec.Body.Bytes(), &projectAgents); err != nil {
+		t.Fatal(err)
+	}
+	foundCustom := false
+	for _, a := range projectAgents {
+		if a.ID == "generic-project-review" {
+			foundCustom = true
+			if a.Name != "需求定型" || a.Prompt != "需求定型" {
+				t.Fatalf("expected user project role with generic- prefix to preserve Name and Prompt, got name=%q prompt=%q", a.Name, a.Prompt)
+			}
+		}
+	}
+	if !foundCustom {
+		t.Fatal("expected generic-project-review in GET /api/agents?projectId=myproj")
 	}
 
 	// Add a built-in approval node named "人工验收" to match production generic templates.

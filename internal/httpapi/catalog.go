@@ -1018,7 +1018,7 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterProjectCatalog(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
 		}
-		c.JSON(200, catalogSandboxes(items, lang))
+		c.JSON(200, items)
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
