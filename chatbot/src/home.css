@@ -257,25 +257,6 @@
   max-width: 768px;
   margin: 33px auto 0;
 }
-.home-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  margin: 0 1px 13px;
-  color: var(--home-secondary);
-  font-size: 11px;
-}
-.home-section-heading > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 0 3px 8px;
-  color: var(--home-secondary);
-  font-size: 11px;
-}
-.home-section-heading > button:hover {
-  color: var(--home-blue);
-}
 .home-starter-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
