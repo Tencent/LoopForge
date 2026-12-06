@@ -655,11 +655,11 @@ function issueLaneStage(i){
   const lanes=issueStatusLanes(i);
   if(lanes.length<2)return null;
   const attn=lanes.find(l=>l.status==='attention');
-  if(attn)return{key:'attention',label:`失败 · ${attn.label}`,hint:`${attn.label}需要介入`};
+  if(attn)return{key:'attention',label:lfT(`失败 · ${attn.label}`,`Failed · ${attn.label}`),hint:lfT(`${attn.label}需要介入`,`${attn.label} needs attention`)};
   const wait=lanes.find(l=>l.status==='waiting');
-  if(wait)return{key:'waiting',label:`${wait.label}待确认`,hint:`${wait.label}等待人工判断`};
+  if(wait)return{key:'waiting',label:lfT(`${wait.label}待确认`,`${wait.label} waiting`),hint:lfT(`${wait.label}等待人工判断`,`${wait.label} awaiting approval`)};
   const active=lanes.find(l=>l.status==='active');
-  if(active)return{key:'active',label:`${active.label}进行中`,hint:`${active.label}正在执行`};
+  if(active)return{key:'active',label:lfT(`${active.label}进行中`,`${active.label} running`),hint:lfT(`${active.label}正在执行`,`${active.label} is running`)};
   if(lanes.every(l=>l.status==='succeeded'||l.status==='closed'))return{key:'closed',label:'交付闭环',hint:'已跑过的泳道均已通过'};
   return{key:'active',label:lanes.map(l=>l.label).join(' / '),hint:'多条 LOOP 并行'};
 }
@@ -696,7 +696,7 @@ function issueCurrentStage(i){
       return{key:'confirm',label:'待确认结论',hint:'确认写回原单（追加评论）后即可开始触发需求'};
     }
     if(task&&['queued','dispatched','running'].includes(task.status)){
-      return{key:'active',label:task.status==='queued'?'排队中':'运行中',hint:'任务已调度，正在准备执行工作区与 Agent 环境'};
+      return{key:'active',label:task.status==='queued'?'排队中':'运行中',hint:lfT('任务已调度，正在准备执行工作区与 Agent 环境','Task scheduled; preparing workspace and Agent environment')};
     }
     if((i.status||'')==='done')return{key:'closed',label:'已完成',hint:'需求已完成'};
     // Questions are waiting for answers. Informational only: it neither

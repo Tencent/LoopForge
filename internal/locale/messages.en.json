@@ -206,5 +206,7 @@
   "飞书开放平台地址（可选）": "Feishu Open API URL (Optional)",
   "请提供 projectId 和 GitHub 仓库地址 repoUrl，名称和仓库标识会自动识别": "Enter projectId and the GitHub repository URL (repoUrl). The repository name and ID are detected automatically.",
   "飞书知识库 / 云文档": "Feishu Wiki / Docs",
+  "Docker 隔离沙箱": "Docker sandbox",
+  "通用后端容器沙箱": "Docker sandbox",
   "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox."
 }

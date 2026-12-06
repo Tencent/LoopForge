@@ -334,7 +334,7 @@ function evoSOPListHTML(sops) {
     </section>`;
   }
   if (!filtered.length) {
-    return `<div class="evo-home-filter-empty">暂无匹配的 LOOP ${evoHomeButton('清除筛选', 'data-evo-sop-reset')}</div>`;
+    return `<div class="evo-home-filter-empty">${lfT('暂无匹配的 LOOP','No matching LOOPs')} ${evoHomeButton(lfT('清除筛选','Clear filters'), 'data-evo-sop-reset')}</div>`;
   }
   const head = `<div class="evo-sop-columns" aria-hidden="true">
     <span>LOOP 与最近分析</span>
@@ -1759,7 +1759,7 @@ async function evoSOPPublishGray(proposalId, nextVer, ready, btn) {
   try {
     await api(`/api/evolution/proposals/${encodeURIComponent(proposalId)}/approve`, {
       method: 'POST',
-      body: JSON.stringify({ note: `灰度确认发布 ${nextVer}` }),
+      body: JSON.stringify({ note: lfT(`灰度确认发布 ${nextVer}`, `Canary confirmed release ${nextVer}`) }),
     });
     toast(lfT(`已发布 ${nextVer}，开启下一轮监测`, `Published ${nextVer}. Monitoring the next round.`), 'ok');
     await evoRefresh();

@@ -307,7 +307,7 @@
             placeholder: 'X-API-Key: your-key',
             required: false,
             secret: true,
-            help: '每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储',
+            help: typeof lfT === 'function' ? lfT('每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储', 'One Header: Value per line (e.g. Authorization: <TOKEN> or X-Lark-MCP-TAT: xxx). Encrypted on save.') : '每行填写一个 Header: Value（例如 Authorization: <TOKEN> 或 X-Lark-MCP-TAT: xxx），保存后加密存储',
           },
           {
             key: 'allowedTools',
