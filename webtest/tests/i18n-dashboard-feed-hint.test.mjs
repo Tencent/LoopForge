@@ -80,6 +80,53 @@ test('English mode translates the sync result whatever the timestamp format', as
   }
   dom.window.close();
 });
+// Only a runtime timestamp may stand before " · 失败", and only the product word
+// followed by a runtime time is the hint. Any other text keeps its own prefix:
+// an ordinary sentence that merely ends in the result word, or a name that
+// starts with 最近同步, must not come out as an English sync hint.
+test('English mode leaves ordinary sentences ending in a result word to the usual translation', async () => {
+  const dom = await englishWindow('<div id="line-through"></div>');
+  const line = dom.window.document.querySelector('#line-through');
+  // 保存失败，请重试 is a phrase of its own and must translate whole.
+  line.textContent = '保存失败，请重试';
+  await settle(dom);
+  assert.equal(line.textContent, 'Couldn\'t save. Try again.');
+  dom.window.close();
+});
+
+test('English mode never claims text that only resembles a dashboard hint', async () => {
+  for (const [text, want] of [
+    ['恢复如初，保存失败，请重试即可。', /^恢复如初/],
+    ['共创 2026年12月6日 12:58:55 · 成功', /^共创/],
+    ['最近同步助手 2026年12月6日 12:58:55 · 失败', /^最近同步助手/],
+  ]) {
+    const dom = await englishWindow('<div id="x"></div>');
+    const el = dom.window.document.querySelector('#x');
+    el.textContent = text;
+    await settle(dom);
+    assert.match(el.textContent, want);
+    assert.ok(!/^Last synced?/.test(el.textContent), el.textContent);
+    dom.window.close();
+  }
+});
+
+// The sync log rows under the hint end in a runtime status, optionally followed
+// by the server's message; the status and its lead-in are copy, the message is
+// translated through the usual passes.
+test('English mode translates the sync log row status and keeps runtime messages', async () => {
+  const dom = await englishWindow('<div id="dashFeedHint"></div>');
+  const hint = dom.window.document.querySelector('#dashFeedHint');
+  for (const [zh, en] of [
+    [`${TS} · 成功`, `${TS} · Success`],
+    [`${TS} · 失败 404 Not Found`, `${TS} · Failed 404 Not Found`],
+  ]) {
+    hint.textContent = zh;
+    await settle(dom);
+    assert.equal(hint.textContent, en);
+  }
+  dom.window.close();
+});
+
 // The hint is rewritten on every dashboard refresh. Output of the rule must
 // therefore match the rule again, or the copy compounds on each pass.
 test('English mode keeps the sync hint stable across repeated refreshes and the never-synced state', async () => {
