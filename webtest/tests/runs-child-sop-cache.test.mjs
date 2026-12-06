@@ -200,6 +200,80 @@ test('a failed parent keeps checking for recovery while its child runs an unchan
   assert.match(app.evaluate('state.runStream?.url'), /run-delayed-parent\/stream/);
 });
 
+test('a failed parent keeps polling with backoff after its child succeeds until long workspace recovery completes', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const nativeSetInterval = app.window.setInterval.bind(app.window);
+  let recoveryTick;
+  app.window.setInterval = (callback, delay, ...args) => {
+    if (delay === 4000 && app.evaluate("state.childRunWatchMode === 'recovery'")) {
+      recoveryTick = callback;
+      return 8124;
+    }
+    return nativeSetInterval(callback, delay, ...args);
+  };
+  const now = new Date().toISOString();
+  let parent = {
+    id: 'run-slow-restore-parent', status: 'failed', createdAt: now,
+    workflowSnapshot: {
+      id: 'handoff', name: 'Statement handoff', edges: [],
+      nodes: [{ id: 'audit', name: 'Audit statement', type: 'sop', sopWorkflowId: 'audit' }],
+    },
+    nodes: { audit: { status: 'failed', attempt: 1, childRunId: 'run-slow-restore-child' } },
+  };
+  let child = {
+    id: 'run-slow-restore-child', status: 'failed',
+    workflowSnapshot: { id: 'audit', name: 'Audit', nodes: [{ id: 'check', name: 'Verify statement' }] },
+    nodes: { check: { status: 'failed', attempt: 1 } },
+  };
+  let parentReads = 0;
+  app.router.get('/api/runs/run-slow-restore-parent', () => { parentReads++; return parent; });
+  app.router.get('/api/runs/run-slow-restore-child', () => child);
+  app.evaluate(`switchView('runs');showRunDetail('run-slow-restore-parent')`);
+  await settle(8);
+  assert.equal(typeof recoveryTick, 'function');
+
+  // Child succeeds directly between polls while parent workspace restoration is still running.
+  child = { ...child, status: 'succeeded', nodes: { check: { status: 'succeeded', attempt: 2 } } };
+  app.evaluate(`state.childRuns['run-slow-restore-child'].at=0`);
+  recoveryTick();
+  await settle(8);
+  assert.equal(app.evaluate('state.activeRun.status'), 'failed');
+
+  // First 6 recovery ticks (24s): parent is polled on every tick.
+  const readsBeforeFastWindow = parentReads;
+  for (let i = 0; i < 6; i++) {
+    recoveryTick();
+    await settle(6);
+  }
+  assert.equal(parentReads - readsBeforeFastWindow, 6);
+
+  // Backoff window 1 (24s..72s, ticks 6..17): polls every 2nd tick (8s cadence).
+  const readsAt24s = parentReads;
+  for (let i = 6; i < 18; i++) {
+    recoveryTick();
+    await settle(4);
+  }
+  assert.equal(parentReads - readsAt24s, 6, 'backs off to every 2nd tick between 24s and 72s');
+
+  // Backoff window 2 (>72s, ticks 18+): polls every 4th tick (16s cadence) and never stops.
+  const readsAt72s = parentReads;
+  for (let i = 18; i < 21; i++) {
+    recoveryTick();
+    await settle(4);
+  }
+  assert.equal(parentReads, readsAt72s, 'skips 3 intermediate ticks at 16s backoff cadence');
+
+  // Parent finishes restoring workspace well past 28s; next backoff tick (tick 21) picks it up.
+  parent = { ...parent, status: 'running', nodes: { audit: { ...parent.nodes.audit, status: 'running', attempt: 2 } } };
+  recoveryTick();
+  await settle(8);
+  assert.equal(parentReads, readsAt72s + 1);
+  assert.equal(app.evaluate('state.activeRun.status'), 'running');
+  assert.equal(app.evaluate('state.childRunWatchMode'), 'live');
+  assert.match(app.evaluate('state.runStream?.url'), /run-slow-restore-parent\/stream/);
+});
+
 test('English project repo card and project header keep user Chinese names intact and translate chrome', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);

@@ -2989,10 +2989,19 @@ function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=f
   const nodeStatus=nodeResult?.status||'';
   if(nodeStatus==='succeeded'&&childStatus!=='succeeded')return true;
   if(nodeStatus==='cancelled'&&childStatus!=='cancelled')return true;
-  if(nodeStatus==='failed'&&childStatus!=='failed'&&childStatus!=='cancelled')return true;
-  if(!parentLive&&childLive)return true;
+  if(nodeStatus==='failed'&&childStatus!=='failed'&&childStatus!=='cancelled'){
+    return cached.parentNodeSig!==nodeSig||now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+  }
+  if(!parentLive&&childLive)return cached.parentNodeSig!==nodeSig||now-(cached.at||0)>=CHILD_RUN_POLL_MS;
   const canRetry=parentRun?.status==='failed'&&nodeStatus==='failed'&&childStatus==='failed';
   return (childLive||canRetry)&&now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+}
+function shouldPollFailedParentAfterChildSucceeded(tick){
+  // Poll every 4s for the first 24s (ticks 0..5), then back off to 8s (ticks 6..17)
+  // and 16s thereafter, without stopping while the failed parent detail stays open.
+  if(tick<6)return true;
+  if(tick<18)return (tick-5)%2===0;
+  return (tick-17)%4===0;
 }
 function refreshFailedParentRun(id){
   if(state.childParentLoad?.id===id)return;
@@ -3074,14 +3083,17 @@ function watchChildRuns(r){
     }
     refreshChildRuns(run);
     if(mode==='recovery'){
-      // A child may resume before its parent finishes recovering the workspace.
-      // Follow the parent even when the child's visible state stops changing.
+      // A child may resume or finish before its parent finishes restoring the workspace.
+      // Keep checking the parent while the detail stays open, backing off after 24s when
+      // the child already succeeded so long workspace restores still converge.
       const statuses=Object.values(run.nodes||{}).filter(n=>n?.status==='failed'&&n.childRunId)
         .map(n=>childRunState(n.childRunId)?.status);
       const childLive=statuses.some(status=>['queued','running','waiting'].includes(status));
       const childSucceeded=statuses.includes('succeeded');
       if(childLive||!childSucceeded)parentSettleTicks=0;
-      if(childLive||(childSucceeded&&parentSettleTicks++<6))refreshFailedParentRun(run.id);
+      if(childLive||(childSucceeded&&shouldPollFailedParentAfterChildSucceeded(parentSettleTicks++))){
+        refreshFailedParentRun(run.id);
+      }
     }
     if(runPageTarget(run,state.selectedRunNode).child)refreshRunPagesDelta(run.id);
   },mode==='settling'?1200:CHILD_RUN_POLL_MS);
