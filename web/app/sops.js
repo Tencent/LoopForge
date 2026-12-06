@@ -655,7 +655,7 @@ function bindSOPCatalogEvents(root){
       hideSOPCardMenu();
       if(btn.dataset.openSop)openSOPDesigner(btn.dataset.openSop,'项目副本不存在或已删除');
       else if(btn.dataset.sopWaiting)openScopedRunList('waiting',btn.dataset.sopWaiting);
-      else if(btn.dataset.sopFailing)openScopedRunList('active',btn.dataset.sopFailing);
+      else if(btn.dataset.sopFailing)openScopedRunList('failedstep',btn.dataset.sopFailing);
       else if(btn.dataset.workflowDependencies)openWorkflowDependencies(btn.dataset.workflowDependencies);
       else if(btn.dataset.revokeSopShare)toggleShare('workflow',btn.dataset.revokeSopShare,false);
       else if(btn.dataset.cloneWorkflow)cloneWorkflow(btn.dataset.cloneWorkflow);

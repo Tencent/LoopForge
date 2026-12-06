@@ -281,7 +281,7 @@ function runMatchesFilter(r,key){
   if(key==='paused')return Boolean(r.pauseRequested||r.status==='paused');
   // A step that already failed stays "not awaiting confirmation", so it is never
   // hidden by a sibling wait; an open run with a failed step is surfaced by
-  // runHasFailedStep (the "active" filter) instead.
+  // runHasFailedStep (the "failedstep" filter) instead.
   if(key==='waiting')return runAwaitsConfirmation(r)&&!runHasFailedStep(r);
   // An open run with a failed step, whether or not a sibling step is running.
   if(key==='failedstep')return runHasFailedStep(r);
