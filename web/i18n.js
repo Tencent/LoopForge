@@ -95,12 +95,44 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLangMotion, { once: true });
   else startLangMotion();
 
-  // Use only exact translations at server-error display boundaries. Unknown
-  // diagnostics may contain user paths or arbitrary provider output.
+  // Use only exact translations and anchored platform-owned templates at server-error display boundaries.
+  // Unknown diagnostics may contain user paths or arbitrary provider output.
+  const serverErrorPatterns = lang === 'vi' ? [
+    [/^无法重连原执行环境：agent\s*(.*?)\s*不存在$/, (_, id) => `Không thể kết nối lại môi trường thực thi cũ: vai trò/agent ${id || '(trống)'} không tồn tại`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)（(.+?)）当前离线$/, (_, id, name) => `Không thể kết nối lại môi trường thực thi cũ: máy thực thi ${id} (${name}) hiện ngoại tuyến`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)\s+暂不可用$/, (_, id) => `Không thể kết nối lại môi trường thực thi cũ: máy thực thi ${id} tạm thời không khả dụng`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)\s+不存在$/, (_, id) => `Không thể kết nối lại môi trường thực thi cũ: máy thực thi ${id} không tồn tại`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)\s+不再提供\s+(.+)$/, (_, id, provider) => `Không thể kết nối lại môi trường thực thi cũ: máy thực thi ${id} không còn hỗ trợ ${provider}`],
+    [/^无法重连原执行环境：快照中不存在节点\s+(.+)$/, (_, nodeId) => `Không thể kết nối lại môi trường thực thi cũ: không tìm thấy bước ${nodeId} trong bản chụp quy trình`],
+    [/^无法重连原执行环境：(.+)$/, (_, inner) => `Không thể kết nối lại môi trường thực thi cũ: ${window.lfServerErrorText(inner)}`],
+    [/^启动子 LOOP：(.+)$/, (_, inner) => `Không thể khởi chạy LOOP con: ${window.lfServerErrorText(inner)}`],
+    [/^子 LOOP\s+(.+?)\s+failed$/, (_, id) => `LOOP con ${id} thất bại`],
+    [/^原执行机器\s+(.+?)\s+已退出平台执行池$/, (_, id) => `Máy thực thi cũ ${id} đã rời khỏi nhóm thực thi của nền tảng`],
+    [/^run\s+(.+?)\s+的工作区绑定在\s+(.+?)，请在绑定实例上重试（或清理该 run 的 workspace 绑定后重试）$/, (_, id, host) => `Workspace của lượt chạy ${id} đang gắn với ${host}; hãy thử lại trên instance đó (hoặc xóa gắn kết workspace rồi thử lại)`],
+    [/^执行机器任务失败：(.+)$/, (_, inner) => `Tác vụ trên máy thực thi thất bại: ${window.lfServerErrorText(inner)}`],
+  ] : lang === 'en' ? [
+    [/^无法重连原执行环境：agent\s*(.*?)\s*不存在$/, (_, id) => `Cannot reconnect to original execution environment: agent ${id || '(empty)'} does not exist`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)（(.+?)）当前离线$/, (_, id, name) => `Cannot reconnect to original execution environment: runner ${id} (${name}) is currently offline`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)\s+暂不可用$/, (_, id) => `Cannot reconnect to original execution environment: runner ${id} is temporarily unavailable`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)\s+不存在$/, (_, id) => `Cannot reconnect to original execution environment: runner ${id} does not exist`],
+    [/^无法重连原执行环境：执行机器\s+(.+?)\s+不再提供\s+(.+)$/, (_, id, provider) => `Cannot reconnect to original execution environment: runner ${id} no longer provides ${provider}`],
+    [/^无法重连原执行环境：快照中不存在节点\s+(.+)$/, (_, nodeId) => `Cannot reconnect to original execution environment: step ${nodeId} was not found in workflow snapshot`],
+    [/^无法重连原执行环境：(.+)$/, (_, inner) => `Cannot reconnect to original execution environment: ${window.lfServerErrorText(inner)}`],
+    [/^启动子 LOOP：(.+)$/, (_, inner) => `Failed to start child LOOP: ${window.lfServerErrorText(inner)}`],
+    [/^子 LOOP\s+(.+?)\s+failed$/, (_, id) => `Child LOOP ${id} failed`],
+    [/^原执行机器\s+(.+?)\s+已退出平台执行池$/, (_, id) => `Original runner ${id} left the platform execution pool`],
+    [/^run\s+(.+?)\s+的工作区绑定在\s+(.+?)，请在绑定实例上重试（或清理该 run 的 workspace 绑定后重试）$/, (_, id, host) => `Run ${id}'s workspace is bound to ${host}; retry on that instance (or clear the workspace binding and retry)`],
+    [/^执行机器任务失败：(.+)$/, (_, inner) => `Runner task failed: ${window.lfServerErrorText(inner)}`],
+  ] : [];
   window.lfServerErrorText = value => {
     const raw = String(value ?? '');
     const source = lang === 'vi' ? window.LF_I18N_VI : lang === 'en' ? window.LF_I18N_EN : null;
-    return source && Object.hasOwn(source, raw) ? source[raw] : raw;
+    if (!source) return raw;
+    if (Object.hasOwn(source, raw)) return source[raw];
+    for (const [re, rep] of serverErrorPatterns) {
+      if (re.test(raw)) return raw.replace(re, rep);
+    }
+    return raw;
   };
   if (lang === 'zh') return;
 

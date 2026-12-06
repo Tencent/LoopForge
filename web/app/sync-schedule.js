@@ -204,17 +204,17 @@ function scheduleNextRunHTML(job,now=new Date()){
   const full=`${datePart} ${hm}:${p(at.getSeconds())} (${tz})`;
   let when;
   if(at<=now){
-    when=lfT('即将执行','Due now');
+    when=lfT('即将执行', 'Due now', 'Sắp chạy');
   }else{
     const sameDay=(a,b)=>a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();
     const tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
     const day=sameDay(at,now)?lfT('今天','Today')
-      :sameDay(at,tomorrow)?lfT('明天','Tomorrow')
+      :sameDay(at,tomorrow)?lfT('明天', 'Tomorrow', 'Ngày mai')
       :at.getFullYear()===now.getFullYear()?`${p(at.getMonth()+1)}-${p(at.getDate())}`
       :datePart;
     when=`${day} ${hm} (${tz})`;
   }
-  return `<span class="schedule-next-run" data-i18n-skip title="${escapeHTML(full)}">${escapeHTML(lfT('下次执行：','Next run: ')+when)}</span>`;
+  return `<span class="schedule-next-run" data-i18n-skip title="${escapeHTML(full)}">${escapeHTML(lfT('下次执行：', 'Next run: ', 'Lần chạy tiếp theo: ')+when)}</span>`;
 }
 function scheduleNextRunSuffix(job){const next=scheduleNextRunHTML(job);return next?` · ${next}`:''}
 function scheduleSourceLabel(job){
@@ -259,7 +259,7 @@ function scheduleReferenceDisplayName(ref){
 function scheduleMissingReferencesBadgeHTML(job){
   const missing=scheduleMissingReferences(job);
   if(!missing.length)return '';
-  const detail=missing.map(scheduleReferenceDisplayName).join(lfT('、',', '));
+  const detail=missing.map(scheduleReferenceDisplayName).join(lfT('、', ', ', ', '));
   const title=lfT(`引用资产已删除或不可用：${detail}`,`Missing or unavailable references: ${detail}`);
   const text=lfT(`引用失效 (${missing.length})`,`Missing refs (${missing.length})`);
   return `<span class="hui-badge schedule-ref-warning-badge" data-tone="warn" data-size="sm" data-i18n-data title="${escapeHTML(title)}">${escapeHTML(text)}</span>`;
@@ -271,14 +271,14 @@ function renderScheduleReferenceWarning(){
   const missing=scheduleMissingReferences({references:scheduleAssistantReferences});
   if(!missing.length){host.hidden=true;host.replaceChildren();return}
   const isShared=!!f.elements.sharedTaskId.value;
-  const items=missing.map(scheduleReferenceDisplayName).join(lfT('、',', '));
+  const items=missing.map(scheduleReferenceDisplayName).join(lfT('、', ', ', ', '));
   const title=isShared
-    ?lfT('订阅版本的共享引用已失效','Shared references in this subscription are unavailable')
-    :lfT('部分引用资产已失效','Some referenced assets are unavailable');
+    ?lfT('订阅版本的共享引用已失效', 'Shared references in this subscription are unavailable', 'Tham chiếu dùng chung trong phiên bản đăng ký này không còn khả dụng')
+    :lfT('部分引用资产已失效', 'Some referenced assets are unavailable', 'Một số tài nguyên được tham chiếu không còn khả dụng');
   const desc=isShared
     ?lfT(`以下共享资产已被删除或取消共享：${items}。请由来源项目恢复共享或发布新版本后再执行。`,`The following shared assets were deleted or unshared: ${items}. Ask the source project to restore sharing or publish a new version.`)
     :lfT(`以下引用资产已删除或不可用：${items}。其余有效引用不受影响；保存前请移除或重新选择失效引用。`,`The following referenced assets are missing or unavailable: ${items}. Other valid references remain intact; remove or replace invalid references before saving.`);
-  const action=isShared?'':`<button type="button" class="button ghost small" data-remove-missing-schedule-refs>${lfT('移除已失效引用','Remove invalid references')}</button>`;
+  const action=isShared?'':`<button type="button" class="button ghost small" data-remove-missing-schedule-refs>${lfT('移除已失效引用', 'Remove invalid references', 'Gỡ bỏ tham chiếu không khả dụng')}</button>`;
   host.hidden=false;
   host.innerHTML=`<div><b>${escapeHTML(title)}</b><span data-i18n-data>${escapeHTML(desc)}</span></div>${action}`;
   const btn=host.querySelector('[data-remove-missing-schedule-refs]');
@@ -490,7 +490,7 @@ function syncScheduleJobTiming(){
     b.setAttribute('aria-selected',on?'true':'false');
   });
   const hint=f.querySelector('[data-schedule-hint]');
-  if(hint)hint.textContent=cron?lfT('输入 5 段（分、时、日、月、周），例如 0 9 * * 1-5 表示工作日 9:00。','Enter five fields (minute, hour, day, month, weekday). For example, 0 9 * * 1-5 means 9:00 on weekdays.'):lfT('按所选间隔循环执行，首次启用后等待一个完整间隔。','Runs on this interval, starting one full interval after activation.');
+  if(hint)hint.textContent=cron?lfT('输入 5 段（分、时、日、月、周），例如 0 9 * * 1-5 表示工作日 9:00。', 'Enter five fields (minute, hour, day, month, weekday). For example, 0 9 * * 1-5 means 9:00 on weekdays.', 'Nhập 5 trường cron (phút, giờ, ngày, tháng, thứ). Ví dụ: 0 9 * * 1-5 nghĩa là 9:00 các ngày làm việc.'):lfT('按所选间隔循环执行，首次启用后等待一个完整间隔。', 'Runs on this interval, starting one full interval after activation.', 'Chạy lặp theo chu kỳ đã chọn, bắt đầu sau một chu kỳ đầy đủ kể từ lúc bật.');
   refreshScheduleTimingPreview();
 }
 let scheduleTimingTimer=0,scheduleTimingRequest;
@@ -500,7 +500,7 @@ function finishScheduleTimingPreview(host,times,zone){
   const dated=times.map(at=>formatter.format(new Date(at)));
   host.textContent=dated.length
     ?lfT(`预计执行时间（${zone||scheduleTimeZoneLabel(new Date(times[0]))}）`, `Estimated runs (${zone||scheduleTimeZoneLabel(new Date(times[0]))})`)+` · ${dated.join(' · ')}`
-    :lfT('一年内没有符合此表达式的执行时间。','This expression has no matching time within the next year.');
+    :lfT('一年内没有符合此表达式的执行时间。', 'This expression has no matching time within the next year.', 'Không có thời điểm khớp biểu thức này trong vòng một năm tới.');
 }
 function scheduleCronMeaning(expression){
   const [minute,hour,day,month,weekday]=expression.split(/\s+/);
@@ -513,7 +513,7 @@ function scheduleCronMeaning(expression){
   }
   const bothRestricted=!day.startsWith('*')&&!weekday.startsWith('*');
   return lfT(`分钟 ${minute} · 小时 ${hour} · 日期 ${day} · 月份 ${month} · 星期 ${weekday}。`,`Minute ${minute} · Hour ${hour} · Day ${day} · Month ${month} · Weekday ${weekday}.`)
-    +(bothRestricted?lfT('日期和星期满足任一即可。',' Either the day or the weekday can match.'):'');
+    +(bothRestricted?lfT('日期和星期满足任一即可。', ' Either the day or the weekday can match.', ' Chỉ cần khớp ngày trong tháng hoặc thứ trong tuần.'):'');
 }
 function refreshScheduleTimingPreview(){
   clearTimeout(scheduleTimingTimer);
@@ -766,7 +766,7 @@ function renderScheduleJobs(){
   $('#scheduleJobList').hidden=$('#scheduleJobForm').elements.jobKind.value==='assistant'||!dispatch.length;
   renderScheduleJobList($('#scheduleJobList'),dispatch,'dispatch',canRun);
   renderScheduleJobList(triggerList,dispatch,'dispatch',canRun);
-  if(triggerList&&!dispatch.length)triggerList.innerHTML=`<div class="sync-empty">${state.projectFilter?lfT('当前项目还没有触发配置，点击「配置触发」设置自动派发。','This project has no trigger settings yet. Click “Set up trigger” to dispatch LOOPs automatically.'):lfT('请先在顶栏选择项目，再配置 LOOP 触发。','Select a project in the top bar first, then set up the LOOP trigger.')}</div>`;
+  if(triggerList&&!dispatch.length)triggerList.innerHTML=`<div class="sync-empty">${state.projectFilter?lfT('当前项目还没有触发配置，点击「配置触发」设置自动派发。','This project has no trigger settings yet. Click “Set up trigger” to dispatch LOOPs automatically.'):lfT('请先在顶栏选择项目，再配置 LOOP 触发。', 'Select a project in the top bar first, then set up the LOOP trigger.', 'Hãy chọn dự án ở thanh trên cùng trước khi cấu hình kích hoạt LOOP.')}</div>`;
   renderScheduleJobList($('#aiScheduleJobList'),assistant,'assistant',canRun);
   renderAISchedulePanels();
   if($('#scheduleModal')?.classList.contains('open')&&$('#scheduleJobForm')?.elements?.jobKind?.value==='assistant'){
@@ -1116,13 +1116,13 @@ async function runScheduleJob(id,{openAfterRun=false,stayInModal=false}={}){
 async function deleteScheduleJob(id){
   const job=(state.data.scheduleJobs||[]).find(j=>j.id===id);
   const assistant=job?.skipDispatch;
-  const title=assistant?lfT('删除 AI 定时任务','Delete scheduled AI task'):lfT('删除触发配置','Delete trigger configuration');
-  const message=assistant?lfT('确定删除这条 AI 定时任务吗？此操作不可恢复。','Permanently delete this scheduled AI task?'):lfT('确定删除此触发配置吗？此操作不可恢复。','Permanently delete this trigger configuration?');
+  const title=assistant?lfT('删除 AI 定时任务', 'Delete scheduled AI task', 'Xóa tác vụ AI theo lịch'):lfT('删除触发配置', 'Delete trigger configuration', 'Xóa cấu hình kích hoạt');
+  const message=assistant?lfT('确定删除这条 AI 定时任务吗？此操作不可恢复。', 'Permanently delete this scheduled AI task?', 'Xác nhận xóa vĩnh viễn tác vụ AI theo lịch này?'):lfT('确定删除此触发配置吗？此操作不可恢复。', 'Permanently delete this trigger configuration?', 'Xác nhận xóa vĩnh viễn cấu hình kích hoạt này?');
   if(!await afConfirm({title,message,confirmText:'确认删除',danger:true}))return;
   try{
     await api(`/api/schedule-jobs/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.scheduleJobs=(state.data.scheduleJobs||[]).filter(j=>j.id!==id);
-    resetScheduleJobForm();renderScheduleJobs();toast(assistant?lfT('AI 定时任务已删除','Scheduled AI task deleted'):lfT('触发配置已删除','Trigger configuration deleted'));
+    resetScheduleJobForm();renderScheduleJobs();toast(assistant?lfT('AI 定时任务已删除', 'Scheduled AI task deleted', 'Đã xóa tác vụ AI theo lịch'):lfT('触发配置已删除', 'Trigger configuration deleted', 'Đã xóa cấu hình kích hoạt'));
   }catch(err){toast(err.message)}
 }
 async function refreshSyncStatus(){try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api('/api/sync/status',{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent='连接异常'}}

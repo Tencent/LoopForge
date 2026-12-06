@@ -8631,6 +8631,9 @@ Object.assign(window.LF_I18N_API_ERRORS_VI, {
   "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行": "Bản ghi này không thực thi các bước LOOP. Hãy dùng workspace cuộc trò chuyện thông thường hoặc tạo lượt chạy LOOP mới.",
   "仅普通项目会话可以选择运行环境": "Chỉ cuộc trò chuyện dự án thông thường mới có thể chọn môi trường thực thi.",
   "请先升级 Runner 后再配置特权 Docker 沙箱": "Hãy nâng cấp Runner trước khi cấu hình sandbox Docker đặc quyền.",
+  "请从顶层 LOOP 重新运行，父流程尚未获得运行名额": "Vui lòng chạy lại từ LOOP cấp cao nhất; lượt chạy cha hiện chưa giữ suất thực thi.",
+  "LOOP 正在等待自动分配执行机器": "LOOP đang chờ tự động phân bổ máy thực thi.",
+  "交接上下文不能跨项目继承": "Không thể kế thừa ngữ cảnh bàn giao giữa các dự án khác nhau."
 });
 Object.assign(window.LF_I18N_VI, window.LF_I18N_API_ERRORS_VI);
 Object.assign(window.LF_I18N_VI, {
@@ -8658,6 +8661,8 @@ Object.assign(window.LF_I18N_VI, {
   "执行机器已结束执行": "Máy thực thi đã hoàn tất",
   "已派发到执行机器": "Đã điều phối đến máy thực thi",
   "执行机器开始运行": "Máy thực thi bắt đầu chạy",
+  "执行机器已启动任务": "Máy thực thi đã khởi chạy tác vụ",
+  "执行机器任务失败": "Tác vụ trên máy thực thi thất bại",
   "隔离环境已关闭": "Sandbox đã đóng",
   "隔离环境已就绪": "Sandbox đã sẵn sàng",
   "脚本执行结束": "Script đã chạy xong",

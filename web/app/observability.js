@@ -1414,7 +1414,7 @@ function obsApprovalTraceRows(traces){
   return traces.filter(t=>t.awaitingApproval).map(t=>{
     const runId=escapeHTML(t.runId||'');
     const issue=escapeHTML(obsTraceLabel(t));
-    const steps=(t.approvalSteps||[]).join(lfT('、',', '));
+    const steps=(t.approvalSteps||[]).join(lfT('、', ', ', ', '));
     const reason=steps?lfT(`等待人工处理 · ${steps}`,`Awaiting a decision · ${steps}`)
       :lfT('运行等待人工处理','The run is waiting for a decision');
     const open=`<button type="button" class="obs-btn">${lfT('查看待答事项','Review pending items')}</button>`;

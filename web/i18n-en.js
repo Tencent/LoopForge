@@ -4454,6 +4454,9 @@ Object.assign(window.LF_I18N_API_ERRORS_EN, {
   "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行": "This record does not execute LOOP steps. Use a regular conversation workspace or start a new LOOP run.",
   "仅普通项目会话可以选择运行环境": "Only regular project conversations can select an execution environment.",
   "请先升级 Runner 后再配置特权 Docker 沙箱": "Upgrade the Runner before configuring privileged Docker sandboxes.",
+  "请从顶层 LOOP 重新运行，父流程尚未获得运行名额": "Retry from the top-level LOOP; the parent run no longer holds an execution slot.",
+  "LOOP 正在等待自动分配执行机器": "LOOP is waiting for automatic runner assignment.",
+  "交接上下文不能跨项目继承": "Handoff context cannot be inherited across projects."
 });
 Object.assign(window.LF_I18N_EN, window.LF_I18N_API_ERRORS_EN);
 
@@ -4994,7 +4997,9 @@ Object.assign(window.LF_I18N_EN, {
   "该 CLI 未安装或已停用": "This CLI is not installed or has been disabled.",
   "CLI 测试超时，请检查执行机器和模型服务的连接": "CLI test timed out. Check the execution machine and model service connection.",
   "执行机器未安装该 CLI": "This CLI is not installed on the execution machine.",
-  "CLI 测试失败，请检查执行机器上的 CLI、认证和模型服务配置": "CLI test failed. Check the CLI installation, authentication, and model configuration on the execution machine."
+  "CLI 测试失败，请检查执行机器上的 CLI、认证和模型服务配置": "CLI test failed. Check the CLI installation, authentication, and model configuration on the execution machine.",
+  "执行机器已启动任务": "Runner started the task",
+  "执行机器任务失败": "Runner task failed"
 });
 window.LF_I18N_EXACT_EN = {
   "重新校验": "Verify again",

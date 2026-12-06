@@ -393,8 +393,8 @@ function selectAgent(a,rerender=true){
 }
 function roleSharingImpact(role){
   const skills=(state.data?.skills||[]).filter(skill=>skill.projectId===role.projectId&&(role.skills||[]).includes(skill.id));
-  const sharing=skills.filter(skill=>!skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
-  const shared=skills.filter(skill=>skill.shared).map(skill=>skill.name||skill.id).join(lfT('、',', '));
+  const sharing=skills.filter(skill=>!skill.shared).map(skill=>skill.name||skill.id).join(lfT('、', ', ', ', '));
+  const shared=skills.filter(skill=>skill.shared).map(skill=>skill.name||skill.id).join(lfT('、', ', ', ', '));
   const scope=lfT('其他项目可在共享角色中选用此角色。随角色共享的技能将装入平台上所有用户的对话和定时任务，包括其他项目和未选项目的对话。', 'Other projects can select this role. Sharing its skills loads them for conversations and scheduled tasks across the platform, including other projects and conversations without a project.', 'Dự án khác có thể sử dụng vai trò được chia sẻ. Kỹ năng đi cùng vai trò sẽ được nạp vào cuộc trò chuyện và tác vụ định kỳ trên toàn nền tảng, kể cả dự án khác hoặc cuộc trò chuyện không chọn dự án.');
   const skillsToShare=sharing?lfT(`将同时共享的技能：${sharing}。`,`Skills this will share: ${sharing}.`,`Kỹ năng sẽ được chia sẻ cùng: ${sharing}.`):lfT('没有新增的随角色共享技能。','There are no additional skills to share.','Không có kỹ năng bổ sung nào được chia sẻ.');
   const existing=shared?lfT(`已共享的绑定技能：${shared}。`,`Already shared skills: ${shared}.`,`Kỹ năng đã chia sẻ: ${shared}.`):'';

@@ -338,7 +338,7 @@ function evoStorySampleSummary(m,data){
     const changes=evoReviewJSONChanges(before,after);
     const field=changes?.find(change=>change.path==='reason'&&change.after)||changes?.find(change=>!change.path.startsWith('evidence.'));
     if(field){
-      const label={reason:'判定理由',decision:'判定结论',category:lfT('分类','Category'),queue:'分流队列'}[field.path]||`「${field.path}」`;
+      const label={reason:'判定理由',decision:'判定结论',category:lfT('分类', 'Category', 'Danh mục'),queue:'分流队列'}[field.path]||`「${field.path}」`;
       const brief=value=>evoStoryBrief(value,30);
       if(field.before===undefined)return `补充了${label}：${brief(field.after)}`;
       if(field.after===undefined)return `移除了${label}。`;
