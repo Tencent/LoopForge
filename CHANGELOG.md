@@ -1,6 +1,6 @@
 # Changelog
 
-New platform releases use `vX.Y.Z+YYYYMMDD` tags and publish `ghcr.io/tencent/loopforge:X.Y.Z_YYYYMMDD`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
+Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
 ## Unreleased
 
