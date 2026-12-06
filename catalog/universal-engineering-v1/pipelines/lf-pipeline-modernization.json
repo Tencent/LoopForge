@@ -204,6 +204,26 @@
         "x": 835,
         "y": 150
       }
+    },
+    {
+      "id": "publish-pr",
+      "name": "Xuất bản PR lên GitHub",
+      "type": "agent",
+      "agentId": "lf-role-delivery-manager",
+      "taskPrompt": "Sau khi con người đã phê duyệt tổng thể, kiểm tra kho mã nguồn Git được gắn trong {{repository}} và đối chiếu nhánh làm việc hiện tại so với nhánh gốc (default branch).\n1) Nếu có thay đổi hoặc commit mới trên nhánh làm việc so với nhánh gốc và kho mã có remote hợp lệ: đẩy nhánh lên remote bằng `git push -u origin HEAD`, rồi tạo Pull Request bằng `gh pr create --title ... --body ...` (hoặc cập nhật PR đang mở nếu nhánh đã có PR) kèm tóm tắt thay đổi và bằng chứng kiểm thử/review từ các bước trước; tuyệt đối không tự merge.\n2) Nếu không có kho Git hợp lệ, không có remote hoặc chưa có commit mới so với nhánh gốc: ghi rõ trạng thái bỏ qua kèm lý do cụ thể vào báo cáo `lf-delivery-status.md` và không làm hỏng mã nguồn.\n3) Luôn ghi đầy đủ trạng thái push, URL PR (nếu có), tên nhánh, base branch và commit SHA cuối cùng vào `lf-delivery-status.md`.",
+      "artifactOutputs": [
+        {
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "maxAttempts": 2,
+      "position": {
+        "x": 1080,
+        "y": 150
+      }
     }
   ],
   "edges": [
@@ -223,6 +243,12 @@
       "id": "e-3",
       "source": "stage-3",
       "target": "accept",
+      "when": "success"
+    },
+    {
+      "id": "e-4",
+      "source": "accept",
+      "target": "publish-pr",
       "when": "success"
     }
   ]
