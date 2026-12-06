@@ -24,7 +24,7 @@ function load(context, names) {
 }
 async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
-  const statuses = load({}, ['runStatus','runFailurePhase','runIsGroupMode','runAwaitsConfirmation','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
+  const statuses = load({}, ['runStatus','runFailurePhase','runIsGroupMode','runAwaitsConfirmation','runHasFailedStep','runLiveState','runMatchesFilter','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
   assert.equal(statuses.runStatus('queued'), '排队中');
   assert.equal(statuses.runDisplayStatusClass({status:'queued'}), 'queued');
   assert.match(statuses.runControlToast({status:'queued'},'continued'), /排队/);
@@ -33,8 +33,24 @@ async function main() {
   assert.equal(statuses.runDisplayStatus(parallelGate), '运行中 · 有节点待确认');
   assert.equal(statuses.runDisplayStatusClass(parallelGate), 'waiting');
   assert.notEqual(statuses.runControlSignature(parallelGate), statuses.runControlSignature({status:'running',nodes:{build:{status:'running'}}}));
-  assert.equal(statuses.runAwaitsConfirmation({status:'running',nodes:{gate:{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}}), false, 'a user pause is not a confirmation');
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',pauseRequested:true,nodes:{gate:{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}}), false, 'a user pause is not a confirmation');
   assert.equal(statuses.runAwaitsConfirmation({status:'running',cancelRequested:true,nodes:{gate:{status:'waiting_approval'}}}), false);
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',nodes:{gate:{status:'waiting_approval',activity:'Execution paused by the user'}}}), true, 'pause detection does not depend on display copy');
+  // A failed sibling step must stay visible next to a human gate.
+  const failedBesideGate={status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'failed'},long:{status:'running'}}};
+  assert.equal(statuses.runHasFailedStep(failedBesideGate), true);
+  assert.equal(statuses.runLiveState(failedBesideGate), 'failedstep', 'a failure is never hidden by a sibling wait');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'waiting'), false, 'the failed run is not filed under waiting');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'failedstep'), true, 'the failed run has its own live list');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'active'), false, 'it is not counted as running by itself');
+  assert.equal(statuses.runDisplayStatusClass(failedBesideGate), 'failed');
+  assert.equal(statuses.runDisplayStatus(failedBesideGate), '待确认 · 有节点失败');
+  assert.equal(statuses.runDisplayStatus({status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'failed'}}}), '节点失败，正在收尾', 'a gate alone does not turn a finishing failure into a confirmation');
+  assert.equal(statuses.runLiveState(parallelGate), 'waiting');
+  assert.equal(statuses.runLiveState({status:'running',nodes:{build:{status:'running'}}}), 'active');
+  assert.equal(statuses.runHasFailedStep({status:'running',nodes:{build:{status:'failed'}}}), true);
+  assert.equal(statuses.runHasFailedStep({status:'waiting',nodes:{build:{status:'failed'}}}), false, 'closed-run failures are counted as failed runs');
+  assert.equal(statuses.runHasFailedStep({status:'running',pauseRequested:true,nodes:{build:{status:'failed'}}}), false);
   const host={dataset:{runId:'r',controlSignature:statuses.runControlSignature({status:'queued'})},querySelectorAll:()=>[],querySelector:()=>null};
   const paint=load({$:()=>host,runControlSignature:statuses.runControlSignature,runPreviewDeclared:()=>false},['shouldPatchRunLive']);
   assert.equal(paint.shouldPatchRunLive({id:'r',status:'queued'}),true);

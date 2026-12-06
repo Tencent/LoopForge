@@ -175,7 +175,7 @@ function sopCardPrimary(attr,id,label,icon='',title=''){return `<button type="bu
 function sopCardMoreButton(w){if(catalogGeneric(w)&&!issueProjectWritable(state.projectFilter))return '';return `<button type="button" class="sop-card-more" data-sop-menu="${escapeHTML(w.id)}" data-hover-ink-control aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" title="更多操作">${huiIcon('more-horizontal')}</button>`}
 function sopRunCounts(runs){
   const counts={active:0,waiting:0,failing:0};
-  for(const run of runs){const key=runLiveState(run);if(key)counts[key]++}
+  for(const run of runs){const key=runLiveState(run);if(key==='failedstep')counts.failing++;else if(key)counts[key]++}
   return counts;
 }
 function sopWaitingKpi(w,count){
