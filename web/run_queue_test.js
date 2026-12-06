@@ -51,7 +51,12 @@ async function main() {
   assert.equal(statuses.runLiveState(parallelGate), 'waiting');
   assert.equal(statuses.runLiveState({status:'running',nodes:{build:{status:'running'}}}), 'active');
   assert.equal(statuses.runHasFailedStep({status:'running',nodes:{build:{status:'failed'}}}), true);
-  assert.equal(statuses.runHasFailedStep({status:'waiting',nodes:{build:{status:'failed'}}}), false, 'closed-run failures are counted as failed runs');
+  const parkedBesideFailure={...failedBesideGate,status:'waiting',nodes:{...failedBesideGate.nodes,long:{status:'succeeded'}}};
+  assert.equal(statuses.runHasFailedStep(parkedBesideFailure), true);
+  assert.equal(statuses.runLiveState(parkedBesideFailure), 'failedstep');
+  assert.equal(statuses.runDisplayStatusClass(parkedBesideFailure), 'failed');
+  assert.equal(statuses.runDisplayStatus(parkedBesideFailure), '待确认 · 有节点失败');
+  assert.equal(statuses.runHasFailedStep({...parkedBesideFailure,status:'failed'}), false, 'terminal failures have their own filter');
   assert.equal(statuses.runHasFailedStep({status:'running',pauseRequested:true,nodes:{build:{status:'failed'}}}), false);
   const host={dataset:{runId:'r',controlSignature:statuses.runControlSignature({status:'queued'})},querySelectorAll:()=>[],querySelector:()=>null};
   const paint=load({$:()=>host,runControlSignature:statuses.runControlSignature,runPreviewDeclared:()=>false},['shouldPatchRunLive']);
