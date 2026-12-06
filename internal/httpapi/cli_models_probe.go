@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -228,43 +229,86 @@ func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, ke
 		client = &c
 	}
 	baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1beta/models?pageSize=1000", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("x-goog-api-key", key)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, fmt.Errorf("Gemini 模型接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Gemini 模型接口返回 HTTP %d", resp.StatusCode)
-	}
-	var payload struct {
-		Models []struct {
-			Name        string   `json:"name"`
-			DisplayName string   `json:"displayName"`
-			Methods     []string `json:"supportedGenerationMethods"`
-		} `json:"models"`
-	}
-	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		return nil, err
-	}
 	var models []assistantDiscoveredModel
-	for _, item := range payload.Models {
-		id := strings.TrimPrefix(item.Name, "models/")
-		if assistantValidEngineModel(id) && slices.Contains(item.Methods, "generateContent") {
+	seen := map[string]bool{}
+	pageToken := ""
+	for page := 1; ; page++ {
+		pageURL, err := geminiModelsPageURL(baseURL, pageToken)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-goog-api-key", key)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			resp.Body.Close()
+			return nil, fmt.Errorf("Gemini 模型接口返回重定向 HTTP %d，已拒绝跟随跳转", resp.StatusCode)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, assistantModelListMaxBytes+1))
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(body) > assistantModelListMaxBytes {
+			return nil, fmt.Errorf("Gemini 模型接口的单页响应超过 %d 字节", assistantModelListMaxBytes)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("Gemini 模型接口返回 HTTP %d", resp.StatusCode)
+		}
+		var payload struct {
+			Models []struct {
+				Name        string   `json:"name"`
+				DisplayName string   `json:"displayName"`
+				Methods     []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err = json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		for _, item := range payload.Models {
+			id := strings.TrimPrefix(item.Name, "models/")
+			if !assistantValidEngineModel(id) || !slices.Contains(item.Methods, "generateContent") || seen[id] {
+				continue
+			}
+			seen[id] = true
 			models = append(models, assistantDiscoveredModel{ID: id, Name: item.DisplayName})
-			if len(models) == assistantDiscoveryMaxModels {
-				break
+			if len(models) > assistantDiscoverySafetyMaxModels {
+				return nil, fmt.Errorf("Gemini 模型接口返回的模型超过防御上限 %d", assistantDiscoverySafetyMaxModels)
 			}
 		}
+		next := strings.TrimSpace(payload.NextPageToken)
+		if next == "" {
+			return models, nil
+		}
+		if next == pageToken {
+			return nil, fmt.Errorf("Gemini 模型接口返回了重复的分页游标 %q", next)
+		}
+		if page >= assistantDiscoveryMaxPages {
+			return nil, fmt.Errorf("Gemini 模型分页超过 %d 页", assistantDiscoveryMaxPages)
+		}
+		pageToken = next
 	}
-	return models, nil
+}
+
+func geminiModelsPageURL(baseURL, pageToken string) (string, error) {
+	parsed, err := url.Parse(baseURL + "/v1beta/models")
+	if err != nil {
+		return "", err
+	}
+	query := parsed.Query()
+	query.Set("pageSize", strconv.Itoa(assistantModelPageLimit))
+	if pageToken != "" {
+		query.Set("pageToken", pageToken)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
 }
 
 // probeCursorModels asks cursor-agent itself: Cursor has no Base URL, and
