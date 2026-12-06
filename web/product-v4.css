@@ -3301,7 +3301,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 @media(max-width:860px){
   #runsView .run-kpis{order:3;width:100%;margin-left:0}
   #runsView #refreshRuns{margin-left:auto}
-  #runsView .run-row{grid-template-columns:28px minmax(0,1fr) auto}
+  #runsView .run-row{grid-template-columns:28px minmax(0,1fr) max-content}
   #runsView .run-row-progress,#runsView .run-row-time,#runsView .run-row-actions{display:none}
 }
 @media(prefers-reduced-motion:reduce){
