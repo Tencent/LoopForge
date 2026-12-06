@@ -38,6 +38,36 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
       name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
 });
 
+test('a failed step beside a gate stays visible after a sibling step finishes', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const now=new Date().toISOString();
+    const base={workflowId:'flow-1',createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter}};
+    state.data.workflowMetrics=[];
+    const run={...base,id:'settled-beside-gate',status:'running',
+      nodes:{build:{status:'failed'},gate:{status:'waiting_approval'},long:{status:'running'}}};
+    state.data.runs=[run];
+    switchView('runs');
+  `);
+  const card = () => app.document.querySelector('#runList .run-card[data-id="settled-beside-gate"] .hui-badge');
+  assert.equal(card().dataset.status, 'failed');
+  assert.match(card().textContent, /有节点失败/);
+  // The gate now stops the run (status waiting) and the long branch finishes.
+  app.evaluate(`
+    const cached=state.data.runs[0];
+    patchCachedRun(cached.id,{...cached,status:'waiting',nodes:{build:{status:'failed'},gate:{status:'waiting_approval'},long:{status:'succeeded'}}});
+    renderRuns();
+  `);
+  const badge = app.document.querySelector('#runList .run-card[data-id="settled-beside-gate"] .hui-badge');
+  assert.equal(badge.dataset.status, 'failed', 'a failed step is not demoted to plain waiting after the parallel branch settles');
+  assert.equal(badge.textContent, '待确认 · 有节点失败');
+  app.document.querySelector('[data-run-filter="failedstep"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(n=>n.dataset.id), ['settled-beside-gate']);
+  app.document.querySelector('[data-run-filter="waiting"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(n=>n.dataset.id), []);
+});
+
 test('a running LOOP stopped at a gate or with a failed step is not counted as running', async t => {
   const app = await loadApp();
   t.after(app.close);
