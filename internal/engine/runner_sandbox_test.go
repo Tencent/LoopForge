@@ -290,3 +290,52 @@ func TestRetryFailsBeforeMutationWhenFrozenRunnerIsOffline(t *testing.T) {
 		t.Fatalf("failed reconnect mutated run: %+v", current)
 	}
 }
+
+func TestValidateExecutionReconnectAllowsSOPNode(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	onlineRunner := domain.Runner{
+		ID: "runner-online", Name: "online host", Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "agy", Status: domain.RuntimeStatusOnline}},
+	}
+	offlineRunner := domain.Runner{
+		ID: "runner-offline-sop", Name: "offline host", Status: domain.RunnerStatusOffline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "agy", Status: domain.RuntimeStatusOnline}},
+	}
+	if err := s.PutRunner(onlineRunner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRunner(offlineRunner); err != nil {
+		t.Fatal(err)
+	}
+
+	e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	run := domain.Run{
+		ID: "run-sop-retry", WorkflowID: "pipeline", Status: "failed",
+		WorkflowSnapshot: domain.WorkflowDefinition{
+			ID:               "pipeline",
+			SandboxProfileID: "test-native",
+			Nodes: []domain.WorkflowNode{
+				{ID: "stage-2", Type: "sop", SOPWorkflowID: "lf-sop-feature-planning"},
+			},
+		},
+		ExecutionContext: domain.TelemetryContext{
+			ExecutionMode:     domain.ExecutionModeRunner,
+			ExecutionRunnerID: onlineRunner.ID,
+		},
+	}
+
+	if err := e.validateExecutionReconnect(run, "stage-2"); err != nil {
+		t.Fatalf("expected nil for online runner on sop node, got: %v", err)
+	}
+
+	run.ExecutionContext.ExecutionRunnerID = offlineRunner.ID
+	if err := e.validateExecutionReconnect(run, "stage-2"); err == nil || !strings.Contains(err.Error(), "当前离线") {
+		t.Fatalf("expected offline runner error on sop node, got: %v", err)
+	}
+}
