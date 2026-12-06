@@ -303,7 +303,11 @@ function runStatusTone(r){
 const RUN_BADGE_TONES={info:'info',ok:'success',err:'error',warn:'warn',neutral:'neutral'};
 function runStatusBadgeHTML(r){
   const paused=Boolean(r?.pauseRequested||r?.status==='paused');
-  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):runHasFailedStep(r)?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?['待确认','user-hold']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[r?.status])||[runStatus(r?.status),'circle'];
+  // runFailurePhase is empty once a run parks at a gate (status=waiting); fall back to
+  // the run's own status until the failure phase is known, so a failed step is not
+  // demoted to a plain 待确认/running badge after its parallel sibling settles.
+  const failed=runHasFailedStep(r)&&!(r?.status==='running'&&!runFailurePhase(r));
+  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failed?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?['待确认','user-hold']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[r?.status])||[runStatus(r?.status),'circle'];
   const mark=icon?runIconSlot(icon,12,'hui-badge-glyph'):'<span class="hui-lamp" aria-hidden="true"><i></i></span>';
   return `<span class="hui-badge" data-size="sm" data-tone="${RUN_BADGE_TONES[runStatusTone(r)]}" data-status="${escapeHTML(runDisplayStatusClass(r))}" title="${escapeHTML(runDisplayStatus(r))}">${mark}${escapeHTML(label)}</span>`;
 }
