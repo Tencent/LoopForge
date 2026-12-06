@@ -74,6 +74,7 @@ function mergeLiveRun(id,incoming,payload){
   return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
 function applyRunPayload(run,{list=true}={}){
+  if(typeof syncChildRunCache==='function')syncChildRunCache(run);
   if(state.selectedRun&&run?.id!==state.selectedRun)return;
   const previousRunner=state.activeRun?.executionContext?.executionRunnerId;
   state.activeRun=run;state.selectedRun=run.id;
@@ -454,6 +455,7 @@ async function loadSelectedRunDetail(id){
     if(!isCurrent())return;
     const current=state.activeRun;
     const detail=current?.id===id&&Number(current.revision||0)>Number(run.revision||0)?current:run;
+    if(typeof syncChildRunCache==='function')syncChildRunCache(detail);
     state.activeRun=detail;
     if(shouldPatchRunLive(detail))patchRunLive(detail);else renderRunDetail(detail);
     if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
@@ -2376,6 +2378,10 @@ function runPageTarget(r,nodeId){
   return child?{runId:child,nodeId:'',child:true}:{runId:r?.id||'',nodeId:nodeId||'',child:false};
 }
 function childRunState(id){return state.childRuns?.[id]?.run||null}
+function syncChildRunCache(run){
+  if(!run?.id||!state.childRuns?.[run.id])return;
+  state.childRuns[run.id]={...(state.childRuns[run.id]||{}),run,at:Date.now(),loading:false};
+}
 /** 子流程控制标记变化也要刷新父节点，及时停止或恢复活动动效。 */
 function childRunSignature(run){return `${run?.status}:${Boolean(run?.pauseRequested)}:${Boolean(run?.cancelRequested)}|${Object.entries(run?.nodes||{}).map(([k,v])=>`${k}:${v?.status}`).sort().join(',')}`}
 // Where the child LOOP needs attention: a pending human decision first, then a failure, then the running node.
@@ -2387,9 +2393,9 @@ function childRunFocus(child){
   return{status:child.status,node:null};
 }
 function runStepStatusText(result){
-  if(result?.status==='succeeded')return /^人工(?:通过|跳过)/.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
-  if(result?.status==='waiting_approval'&&String(result.activity||'').includes('用户暂停'))return lfT('已暂停','Paused');
-  return statusText(result?.status)||'待执行';
+  if(result?.status==='succeeded')return /^人工(?:通过|跳过)|^passed by operator|^skipped by operator/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
+  if(result?.status==='waiting_approval'&&/用户暂停|paused by user/i.test(String(result.activity||'')))return lfT('已暂停','Paused');
+  return statusText(result?.status)||lfT('待执行','Pending');
 }
 function graphNodeView(r,nodeId){
   const x=r.nodes?.[nodeId]||{};
@@ -2397,7 +2403,7 @@ function graphNodeView(r,nodeId){
   const focus=x.childRunId&&x.status==='running'?childRunFocus(childRunState(x.childRunId)):null;
   if(focus?.node){
     if(focus.status!=='running')view.cls=focus.status;
-    view.text=`子 LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`;
+    view.text=lfT(`子 LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`,`Child LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`);
   }
   return view;
 }
@@ -2951,49 +2957,106 @@ function runNodeIcon(kind){
   const name=types[kind]?.icon||'bot';
   return typeof flowPalette!=='undefined'?flowPalette.icon(name,16):'';
 }
-function refreshChildRuns(r){
+function childRunParentNodeSignature(nodeResult){
+  if(!nodeResult)return '';
+  return `${nodeResult.status||''}:${nodeResult.attempt||0}:${nodeResult.finishedAt||''}`;
+}
+function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=false){
+  if(cached?.loading)return false;
+  if(!cached?.run)return true;
+  if(force)return true;
+  const childStatus=cached.run.status||'';
+  const childLive=['running','waiting','queued'].includes(childStatus);
+  const parentLive=['running','waiting','queued'].includes(parentRun?.status||'');
+  const nodeSig=childRunParentNodeSignature(nodeResult);
+  // Force an immediate re-fetch (bypassing both !live and the 4s throttle) when
+  // the parent node changed state/attempt since the cached fetch, or when the
+  // parent/node reached a state that disagrees with the cached child status
+  // (e.g. a failed child later retried and recovered, or a parent cancel cascaded).
+  if(nodeSig&&cached.parentNodeSig!==undefined&&cached.parentNodeSig!==nodeSig)return true;
+  const nodeStatus=nodeResult?.status||'';
+  if(nodeStatus==='succeeded'&&childStatus!=='succeeded')return true;
+  if(nodeStatus==='cancelled'&&childStatus!=='cancelled')return true;
+  if(nodeStatus==='failed'&&childStatus!=='failed'&&childStatus!=='cancelled')return true;
+  if(!parentLive&&childLive)return true;
+  return childLive&&(now-(cached.at||0)>=4000);
+}
+function refreshChildRuns(r,{force=false}={}){
   state.childRuns=state.childRuns||{};
-  const ids=[...new Set(Object.values(r?.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
-  for(const id of ids){
+  const refs=new Map();
+  for(const nodeResult of Object.values(r?.nodes||{})){
+    if(nodeResult?.childRunId&&!refs.has(nodeResult.childRunId))refs.set(nodeResult.childRunId,nodeResult);
+  }
+  const ids=[...refs.keys()];
+  const now=Date.now();
+  for(const [id,nodeResult] of refs.entries()){
     const cached=state.childRuns[id];
-    const live=!cached?.run||['running','waiting','queued'].includes(cached.run.status);
-    if(cached?.loading||(cached&&(!live||Date.now()-cached.at<4000)))continue;
+    if(!childRunNeedsRefresh(r,nodeResult,cached,now,force))continue;
     const before=cached?.run?childRunSignature(cached.run):'';
-    state.childRuns[id]={...(cached||{}),loading:true,at:Date.now()};
+    const parentNodeSig=childRunParentNodeSignature(nodeResult);
+    state.childRuns[id]={...(cached||{}),loading:true,at:now,parentNodeSig};
     api(`/api/runs/${encodeURIComponent(id)}`,{silent:true}).then(run=>{
-      state.childRuns[id]={run,at:Date.now(),loading:false};
+      state.childRuns[id]={run,at:Date.now(),loading:false,parentNodeSig};
       if(childRunSignature(run)!==before&&state.activeRun?.id===r.id&&state.selectedRun===r.id)renderRunDetail(state.activeRun);
     }).catch(()=>{state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()}});
   }
   return ids;
 }
+function hasUnsettledChildRuns(r,ids){
+  return ids.some(id=>{
+    const status=state.childRuns?.[id]?.run?.status;
+    return !status||['running','waiting','queued'].includes(status);
+  });
+}
 // A parent run's own stream stays quiet while its child waits or runs, so poll the child here.
+// When a parent reaches a terminal state (e.g. cancelled) while a cached child is still live,
+// keep a short bounded convergence poll until the child settles so the embedded panel does not freeze.
 function watchChildRuns(r){
   const ids=refreshChildRuns(r);
-  if(state.childRunTimer&&state.childRunWatch===r.id)return;
-  clearInterval(state.childRunTimer);state.childRunTimer=null;
-  if(!ids.length||!['queued','running','waiting'].includes(r.status))return;
+  const parentLive=['queued','running','waiting'].includes(r.status);
+  const settling=!parentLive&&ids.length>0&&hasUnsettledChildRuns(r,ids);
+  const mode=parentLive?'live':settling?'settling':'idle';
+  if(state.childRunTimer&&state.childRunWatch===r.id&&state.childRunWatchMode===mode)return;
+  clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+  if(!ids.length||mode==='idle')return;
   state.childRunWatch=r.id;
+  state.childRunWatchMode=mode;
+  let settleTicks=0;
   state.childRunTimer=setInterval(()=>{
     const run=state.activeRun;
     if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden)return;
-    if(!run||run.id!==r.id||state.selectedRun!==r.id||!['running','waiting'].includes(run.status)){clearInterval(state.childRunTimer);state.childRunTimer=null;return}
+    if(!run||run.id!==r.id||state.selectedRun!==r.id){clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';return}
+    if(mode==='settling'){
+      const currentIds=[...new Set(Object.values(run.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
+      if(!hasUnsettledChildRuns(run,currentIds)||++settleTicks>6){
+        clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+        return;
+      }
+      refreshChildRuns(run,{force:true});
+      return;
+    }
+    if(!['queued','running','waiting'].includes(run.status)){
+      clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+      watchChildRuns(run);
+      return;
+    }
     refreshChildRuns(run);
     if(runPageTarget(run,state.selectedRunNode).child)refreshRunPagesDelta(run.id);
-  },4000);
+  },mode==='settling'?1200:4000);
 }
 function childSOPPanelHTML(r,nodeId){
   const x=r?.nodes?.[nodeId];
   if(!x?.childRunId)return '';
   const child=childRunState(x.childRunId);
-  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">打开子 LOOP 运行</button>`;
-  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP 运行</b>${open}</div><p class="muted">正在加载子 LOOP 状态…</p></div>`;
+  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('打开子 LOOP 运行','Open child LOOP run')}</button>`;
+  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>${lfT('子 LOOP 运行','Child LOOP run')}</b>${open}</div><p class="muted">${lfT('正在加载子 LOOP 状态…','Loading child LOOP status…')}</p></div>`;
   const rows=(child.workflowSnapshot?.nodes||[]).map(n=>{
     const result=child.nodes?.[n.id]||{};
     const reason=runRecoveryGuidance(result)?.reason||(result.status==='failed'?String(result.error||'').slice(0,200):'');
-    return `<div class="child-sop-row"><span>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
+    return `<div class="child-sop-row"><span data-i18n-data>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
   }).join('');
-  return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP：${escapeHTML(child.workflowSnapshot?.name||child.workflowId||'')}</b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
+  const childName=child.workflowSnapshot?.name||child.workflowId||'';
+  return `<div class="child-sop-panel"><div class="child-sop-head"><b data-i18n-skip>${lfT('子 LOOP：','Child LOOP: ')}<span>${escapeHTML(childName)}</span></b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
 }
 function childSOPCalloutHTML(r){
   const out=[];
@@ -3002,7 +3065,12 @@ function childSOPCalloutHTML(r){
     if(x.status!=='running'&&!(x.status==='failed'&&r.status==='failed'))continue;
     const child=childRunState(x.childRunId);
     if(!child){
-      if(x.status==='failed'){const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;out.push(`<div class="child-sop-callout failed"><div><b>「${escapeHTML(parentName)}」里的子 LOOP 失败了</b><p>请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">查看子 LOOP 运行</button></div>`);}
+      if(x.status==='failed'){
+        const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;
+        const title=lfT(`「${parentName}」里的子 LOOP 失败了`,`Child LOOP inside “${parentName}” failed`);
+        const detail=lfT('请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。','Open the child LOOP to check the failure reason and recovery options. The parent LOOP resumes automatically once it recovers.');
+        out.push(`<div class="child-sop-callout failed"><div><b data-i18n-skip>${escapeHTML(title)}</b><p data-i18n-skip>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('查看子 LOOP 运行','View child LOOP run')}</button></div>`);
+      }
       continue;
     }
     const focus=childRunFocus(child);
@@ -3010,11 +3078,14 @@ function childSOPCalloutHTML(r){
     const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId,childName=child.workflowSnapshot?.name||child.workflowId||'';
     const nodeName=focus.node.name||focus.node.id,result=child.nodes?.[focus.node.id];
     const recovery=runRecoveryGuidance(result),review=focus.status==='waiting_approval'&&!recovery;
-    const title=review?`「${parentName}」里的子 LOOP 待人工确认`:`「${parentName}」里的子 LOOP 需要恢复执行`;
-    const reason=recovery?.reason||(result?.error?`失败原因 ${String(result.error).slice(0,200)}`:'');
-    const detail=review?`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`:
-      `子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`;
-    out.push(`<div class="child-sop-callout ${focus.status}"><div><b>${escapeHTML(title)}</b><p>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?'去确认':'查看子 LOOP 运行'}</button></div>`);
+    const title=review
+      ?lfT(`「${parentName}」里的子 LOOP 待人工确认`,`Child LOOP inside “${parentName}” awaits human approval`)
+      :lfT(`「${parentName}」里的子 LOOP 需要恢复执行`,`Child LOOP inside “${parentName}” needs recovery`);
+    const reason=recovery?.reason||(result?.error?lfT(`失败原因 ${String(result.error).slice(0,200)}`,`Failure reason: ${String(result.error).slice(0,200)}`):'');
+    const detail=review
+      ?lfT(`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`,`Step “${nodeName}” in child LOOP “${childName}” needs human confirmation. Handle it in the child LOOP run; the parent LOOP resumes automatically afterwards.`)
+      :lfT(`子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`,`Step “${nodeName}” in child LOOP “${childName}” stopped.${reason?` ${reason}`:''} Open the child LOOP to view recovery options.`);
+    out.push(`<div class="child-sop-callout ${focus.status}"><div><b data-i18n-skip>${escapeHTML(title)}</b><p data-i18n-skip>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?lfT('去确认','Review'):lfT('查看子 LOOP 运行','View child LOOP run')}</button></div>`);
   }
   return out.join('');
 }

@@ -1009,21 +1009,21 @@ function insertAgentPlaceholder(host, token){
 // Placeholders the engine replaces when it renders a node's task brief
 // (internal/engine/prompt.go applyPromptPlaceholders, node_execute.go).
 const AGENT_PROMPT_PLACEHOLDERS=[
-  {t:'{{input}}',l:'任务输入',d:'本次运行的输入；不写时自动附在末尾'},
-  {t:'{{artifacts}}',l:'上游产物',d:'上游节点交付的产物清单；不写时自动附在末尾'},
-  {t:'{{upstream}}',l:'上游结论',d:'直接上游节点的输出；不写时自动附在末尾'},
-  {t:'{{feedback}}',l:'打回反馈',d:'本节点上一轮被打回或门禁失败的原因，首轮为空'},
-  {t:'{{rejectTo}}',l:'打回节点',d:'失败时打回的节点，未配置时为「上游实现节点」'},
-  {t:'{{repository}}',l:'仓库',d:'仓库名、工蜂项目、基线与本次工作分支'},
-  {t:'{{existingMR}}',l:'已有 MR',d:'本轮是否沿用已有分支与 MR 的说明'},
-  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',d:'仓库绑定的流水线地址'},
+  {t:'{{input}}',l:'任务输入',en:'Task input',d:'本次运行的输入；不写时自动附在末尾',enD:'Input for this run; appended automatically if omitted'},
+  {t:'{{artifacts}}',l:'上游产物',en:'Upstream outputs',d:'上游节点交付的产物清单；不写时自动附在末尾',enD:'List of artifacts produced by upstream steps; appended automatically if omitted'},
+  {t:'{{upstream}}',l:'上游结论',en:'Upstream conclusion',d:'直接上游节点的输出；不写时自动附在末尾',enD:'Output from direct upstream steps; appended automatically if omitted'},
+  {t:'{{feedback}}',l:'打回反馈',en:'Send-back notes',d:'本节点上一轮被打回或门禁失败的原因，首轮为空',enD:'Reason this step was sent back or failed its gate on the previous round; empty on the first round'},
+  {t:'{{rejectTo}}',l:'打回节点',en:'Send back to',d:'失败时打回的节点，未配置时为「上游实现节点」',enD:'Target step when sent back on failure; defaults to the upstream implementation step'},
+  {t:'{{repository}}',l:'仓库',en:'Repository',d:'仓库名、工蜂项目、基线与本次工作分支',enD:'Repository name, project, baseline, and work branch for this run'},
+  {t:'{{existingMR}}',l:'已有 MR',en:'Existing MR',d:'本轮是否沿用已有分支与 MR 的说明',enD:'Instructions on whether to reuse an existing branch and PR/MR in this run'},
+  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',d:'仓库绑定的流水线地址',enD:'Pipeline URL bound to the repository'},
 ];
 function renderAgentTaskBook(a){
   const host=$('#agentTaskBookPanel');if(!host)return;
   const d=ensureAgentDraft(a);
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${x.d}`)}">${x.en?lfT(x.l,x.en):x.l}</button>`).join('')}</div>
-      <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。">${escapeHTML(d.prompt||'')}</textarea>
+      <div class="as-ph-bar" role="toolbar" aria-label="${escapeHTML(lfT('插入运行时变量','Insert runtime variable'))}"><span>${lfT('插入','Insert')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${lfT(x.d,x.enD)}`)}">${lfT(x.l,x.en)}</button>`).join('')}</div>
+      <textarea data-tp="prompt" aria-label="${escapeHTML(lfT('角色 prompt','Role prompt'))}" placeholder="${escapeHTML(lfT('写清它是谁、做什么、按什么顺序、哪些事不能做。\n\n例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。','Describe who this role is, what it does, in what order, and what it must not do.\n\nExample: You are an issue root-cause analyst who analyzes without modifying code. Read the issue and related source files, locate the exact file and function in fix-plan.md, reproduce first, narrow the scope, and outline the fix steps. Do not modify application code or run tests.'))}">${escapeHTML(d.prompt||'')}</textarea>
     </div>
     <p class="as-prompt-note" id="agentPromptNote"></p>`;
   const el=host.querySelector('[data-tp="prompt"]');
@@ -1401,7 +1401,7 @@ function renderProperties(){
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
     const scriptPane=n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
     const approvalPane=n.type==='approval'?`<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div><div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
-    const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>本节点补充提示词（可选）</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="例如：只检查登录限流相关代码，并补充边界测试">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。</p></div>`,false):'';
+    const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>${lfT('本节点补充提示词（可选）','Additional prompt for this step (optional)')}</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="${escapeHTML(lfT('例如：只检查登录限流相关代码，并补充边界测试','Example: Only check login rate-limiting code and add boundary tests'))}">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">${lfT('执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。','Appended after the role prompt at runtime; the same role can use different instructions on different steps.')}</p></div>`,false):'';
     const scriptArtifacts=n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
     const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${nodePromptPane}${scriptArtifacts}</div></section>`;

@@ -154,7 +154,7 @@ async function renderEvolutionView(){
   if(evo.projectId!==null&&evo.projectId!==evoProjectId()){evoDispose();evo.overview=null;evo.findings=null;evo.samples=null;evo.list=evoInitialTaskList();evo.lastCheck=null;evo.checkError='';evo.tab='issues';if(evoActive())history.replaceState(null,'','#/evolution')}
   evo.projectId=evoProjectId();
   if(!evo.projectId){evo.overview=null;evoRenderOverviewHeader();root.innerHTML='<div class="kb-empty">请先在顶部选择项目</div>';return}
-  if(!evo.overview&&!evo.modal)root.innerHTML='<div class="kb-empty">正在读取进化概览…</div>';
+  if(!evo.overview&&!evo.modal)root.innerHTML=`<div class="kb-empty">${lfT('正在读取进化概览…','Loading evolution overview…')}</div>`;
   await evoRefresh();
   if(evoActive()){evoRender();evoApplyRoute()}
 }

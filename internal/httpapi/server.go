@@ -927,11 +927,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	if len(sharedModels) > 0 {
 		sponsoredModel = sharedModels[0]
 	}
+	lang := locale.Request(c.Request)
 	c.JSON(200, map[string]any{
 		"businessDomains": businessDomains, "projects": domain.PublicProjects(projects), "repositories": domain.PublicRepositories(repositories),
-		"agents": catalogAgents(agents), "rules": rules, "skills": skills, "mcpServers": mcpServers,
-		"executors": executors, "sandboxes": sandboxes,
-		"workflows": workflowCatalogEntries(workflows, catalogProjects, locale.Request(c.Request)), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
+		"agents": catalogAgents(agents, lang), "rules": rules, "skills": skills, "mcpServers": mcpServers,
+		"executors": executors, "sandboxes": catalogSandboxes(sandboxes, lang),
+		"workflows": workflowCatalogEntries(workflows, catalogProjects, lang), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
 		"users":        domain.PublicUsers(users),
 		"storage":      s.repo.StorageInfo(),
 		"capabilities": map[string]bool{"docker": runtime.DockerReady()},
@@ -987,9 +988,20 @@ func isLoopbackAddr(remote string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func catalogAgents(agents []domain.AgentDefinition) []domain.AgentDefinition {
+func isBuiltInTemplateAgent(agent domain.AgentDefinition) bool {
+	return agent.ID == domain.BaselineAlignAgentID || strings.HasPrefix(agent.ID, "generic-")
+}
+
+func catalogAgents(agents []domain.AgentDefinition, languages ...locale.Language) []domain.AgentDefinition {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	out := make([]domain.AgentDefinition, len(agents))
 	for i, agent := range agents {
+		if lang == locale.English && isBuiltInTemplateAgent(agent) {
+			agent = agent.LocalizedTemplateRole(lang)
+		}
 		out[i] = domain.AgentDefinition{
 			ID: agent.ID, Name: agent.Name, Version: agent.Version, ProjectID: agent.ProjectID, Shared: agent.Shared,
 			Description:     clipRunText(agent.Description, 160),
@@ -1006,6 +1018,24 @@ func catalogAgents(agents []domain.AgentDefinition) []domain.AgentDefinition {
 			Loop:            domain.AgentLoopPolicy{Enabled: agent.Loop.Enabled, MaxIterations: agent.Loop.MaxIterations, OnExhausted: agent.Loop.OnExhausted},
 			UpdatedAt:       agent.UpdatedAt,
 		}
+	}
+	return out
+}
+
+func catalogSandboxes(sandboxes []domain.SandboxProfile, languages ...locale.Language) []domain.SandboxProfile {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
+	if lang != locale.English {
+		return sandboxes
+	}
+	out := make([]domain.SandboxProfile, len(sandboxes))
+	for i, sb := range sandboxes {
+		if sb.ID == repo.GenericDockerSandboxID {
+			sb.Name = lang.Message(sb.Name)
+		}
+		out[i] = sb
 	}
 	return out
 }
