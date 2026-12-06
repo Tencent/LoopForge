@@ -9,6 +9,7 @@ import HarnessIcon from "./HarnessIcon";
 import { readThemePreference, resolveTheme } from "./theme.js";
 import { conversationEngine, defaultEngine, engineBrand, engineModels, engineOfModel } from "./engines.js";
 import { credentialHint } from "./credentials.js";
+import { displayCopy } from "./display-copy.js";
 import {
   CONFIGURE_ROLE, CONTEXT, DRAFT, END, MODEL_KEY, NEW_CONVERSATION, PLACE, READY, REPLY, RESET, SURFACE,
   beginOnCanvas, designerParams, draftSummary, latestSession, postToCanvas, replyDraft, scenarioPage,
@@ -422,7 +423,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
             </div>
             <div className="sop-designer-suggest">
               {scenarioPage(page).map(([label, prompt]) => (
-                <button key={label} type="button" onClick={() => { setText(prompt); input.current?.focus(); }}>{label}</button>
+                <button key={label} type="button" onClick={() => { setText(displayCopy(prompt)); input.current?.focus(); }}>{label}</button>
               ))}
             </div>
           </div>

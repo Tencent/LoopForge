@@ -1314,10 +1314,11 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
       const targetAsset = v.assetKind && v.assetId ? assetByKey[`${v.assetKind}:${v.assetId}`] : null;
       const canDirectRollback = !v.current && v.rollbackVersion > 0 && v.assetKind && v.assetId && !targetAsset?.readOnly;
       if (canDirectRollback) {
-        const assetLabel = v.assetName || targetAsset?.name || v.assetId;
+        const assetLabel = evoProductName(v.assetName || targetAsset?.name || v.assetId, v.assetKind, v.assetId);
         const name = escapeHTML(assetLabel);
         const title = lfT(`将「${name}」回滚到 v${v.rollbackVersion}`, `Roll “${name}” back to v${v.rollbackVersion}`);
-        const label = lfT(`回滚「${name}」到 v${v.rollbackVersion}`, `Roll back “${name}” to v${v.rollbackVersion}`);
+        const shown = `<span data-i18n-skip>${name}</span>`;
+        const label = lfT(`回滚「${shown}」到 v${v.rollbackVersion}`, `Roll back “${shown}” to v${v.rollbackVersion}`);
         actionHTML = `<button type="button" class="kb-btn quiet small" data-evo-rollback="${v.rollbackVersion}" data-kind="${escapeHTML(v.assetKind)}" data-id="${escapeHTML(v.assetId)}" title="${title}" data-i18n-data-attrs="title">${label}</button>`;
       } else if (primaryAsset) {
         actionHTML = `<button type="button" class="kb-btn quiet small" data-evo-asset="${escapeHTML(primaryAsset.kind)}" data-id="${escapeHTML(primaryAsset.id)}">${v.current || primaryAsset.readOnly ? '版本历史' : '选择版本回滚'}</button>`;
@@ -1662,7 +1663,7 @@ function evoSOPChangeTabHTML(view, d) {
   const diffHTML = activeFile
     ? `<div class="evo-sop-diff-card"><div class="evo-sop-file-bar" role="tablist" aria-label="修改的文件">
         <div class="evo-sop-file-tabs">
-          ${files.map((f, idx) => `<button type="button" role="tab" class="evo-sop-file-tab" data-evo-sop-file="${idx}" aria-selected="${idx === (view.fileIndex || 0)}"><span class="mono">${escapeHTML(f.path)}</span>${f.assetName ? `<small>${escapeHTML(f.assetName)}</small>` : ''}</button>`).join('')}
+          ${files.map((f, idx) => `<button type="button" role="tab" class="evo-sop-file-tab" data-evo-sop-file="${idx}" aria-selected="${idx === (view.fileIndex || 0)}"><span class="mono">${escapeHTML(f.path)}</span>${f.assetName ? `<small>${escapeHTML(evoProductName(f.assetName, f.assetKind, f.assetId))}</small>` : ''}</button>`).join('')}
         </div>
         <div class="evo-sop-file-actions">
           <div class="evo-sop-seg" role="group" aria-label="差异展示方式">
