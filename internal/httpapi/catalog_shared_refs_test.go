@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -108,6 +110,54 @@ func TestSharedScheduleDirectReferenceUnshareAndRestoreGuards(t *testing.T) {
 	check(f.s.PutScheduleJob(job))
 	version2, err := f.s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared v2", Prompt: "inspect"}, 1)
 	check(err)
+
+	// Both active and stopped subscriptions keep their pinned history usable.
+	subscription := domain.ScheduleJob{ID: "direct-subscription", Name: "Subscription", ProjectID: job.ProjectID, SkipDispatch: true, SharedTaskID: version.ID, SharedTaskVersion: version.Version}
+	for _, enabled := range []bool{true, false} {
+		subscription.Enabled = enabled
+		check(f.s.PutScheduleJob(subscription))
+		for _, tc := range []struct {
+			path string
+			body any
+		}{
+			{"/api/agents", domain.AgentDefinition{ID: agent.ID, Name: agent.Name, ProjectID: agent.ProjectID}},
+			{"/api/skills", domain.SkillDefinition{ID: skill.ID, Name: skill.Name, ProjectID: skill.ProjectID}},
+			{"/api/workflows", domain.WorkflowDefinition{ID: workflow.ID, Name: workflow.Name, ProjectID: workflow.ProjectID, SandboxProfileID: repo.TestNativeSandboxID}},
+		} {
+			rec := cvBRequest(t, f, http.MethodPut, tc.path, tc.body, true)
+			var response struct {
+				Error      string                              `json:"error"`
+				References []repo.SharedScheduleAssetReference `json:"references"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusConflict || !strings.Contains(response.Error, "「Shared」v1") || len(response.References) != 1 || response.References[0].SharedTaskID != version.ID || response.References[0].Version != 1 {
+				t.Fatalf("unshare %s with enabled=%v subscription = %d: %s", tc.path, enabled, rec.Code, rec.Body.String())
+			}
+		}
+		for _, tc := range []struct{ kind, id, path string }{
+			{"agent", agent.ID, "/api/agents/" + agent.ID},
+			{"workflow", workflow.ID, "/api/workflows/" + workflow.ID},
+		} {
+			revisions := f.s.Revisions(tc.kind, tc.id)
+			rec := cvBRequest(t, f, http.MethodPost, tc.path+"/revisions/"+revisions[len(revisions)-1].ID+"/restore", nil, true)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "「Shared」v1") {
+				t.Fatalf("restore %s with subscription = %d: %s", tc.kind, rec.Code, rec.Body.String())
+			}
+		}
+		rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", archiveReq, true)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "「Shared」v1") {
+			t.Fatalf("archive with subscription = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = cvBRequest(t, f, http.MethodDelete, "/api/workflows/"+workflow.ID, nil, true)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "「Shared」v1") {
+			t.Fatalf("delete with subscription = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	// Updating the last subscription to the latest version releases v1.
+	subscription.SharedTaskVersion = version2.Version
+	check(f.s.PutScheduleJob(subscription))
 
 	for _, tc := range []struct{ kind, id, path string }{
 		{"agent", agent.ID, "/api/agents/" + agent.ID},
@@ -225,7 +275,8 @@ func TestSharedScheduleReferences(t *testing.T) {
 	if err := s.PutScheduleJob(job); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0); err != nil {
+	first, err := s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	job.References = nil
@@ -235,7 +286,22 @@ func TestSharedScheduleReferences(t *testing.T) {
 	if _, err := s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Updated", Prompt: "inspect"}, 1); err != nil {
 		t.Fatal(err)
 	}
+	if references, err := s.SharedScheduleAssetReferences("skill", "ssr-skill"); err != nil || len(references) != 0 {
+		t.Fatalf("unsubscribed history reference = %+v, err=%v", references, err)
+	}
+	job.ID = "ssr-subscription"
+	job.SharedTaskID = first.ID
+	job.SharedTaskVersion = first.Version
+	if err := s.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	job.ID = "ssr-subscription-copy"
+	if err := s.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
 	job.ID = "ssr-agent-job"
+	job.SharedTaskID = ""
+	job.SharedTaskVersion = 0
 	job.References = []domain.AssistantReference{{Type: "agent", ID: "ssr-agent"}}
 	if err := s.PutScheduleJob(job); err != nil {
 		t.Fatal(err)
@@ -243,22 +309,38 @@ func TestSharedScheduleReferences(t *testing.T) {
 	if _, err := s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Agent", Prompt: "inspect"}, 0); err != nil {
 		t.Fatal(err)
 	}
-	h := &catalogHandlers{deps: &deps{repo: s}}
-	if ref, err := h.sharedScheduleReferences("skill", "ssr-skill"); err != nil || ref {
-		t.Fatalf("historical shared schedule reference should not lock asset: ref=%v err=%v", ref, err)
+	references, err := s.SharedScheduleAssetReferences("skill", "ssr-skill")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ref, err := h.sharedScheduleReferences("agent", "ssr-agent"); err != nil || !ref {
-		t.Fatalf("latest shared schedule reference was not detected: ref=%v err=%v", ref, err)
+	if len(references) != 1 || references[0].Version != 1 {
+		t.Fatalf("shared schedule reference = %+v, want v1 subscription", references)
 	}
-	for _, tc := range []struct{ kind, id string }{{"rule", "ssr-skill"}, {"skill", "missing"}} {
-		if ref, err := h.sharedScheduleReferences(tc.kind, tc.id); err != nil || ref {
-			t.Fatalf("unrelated shared schedule reference (%s, %s): ref=%v err=%v", tc.kind, tc.id, ref, err)
+	if references, err := s.SharedScheduleAssetReferences("rule", "ssr-skill"); err != nil || len(references) != 0 {
+		t.Fatalf("unrelated rule reference = %+v, err=%v", references, err)
+	}
+	if references, err := s.SharedScheduleAssetReferences("skill", "missing"); err != nil || len(references) != 0 {
+		t.Fatalf("missing skill reference = %+v, err=%v", references, err)
+	}
+	if references, err := s.SharedScheduleAssetReferences("agent", "ssr-agent"); err != nil || len(references) != 1 || references[0].Version != 1 {
+		t.Fatalf("shared agent reference = %+v, err=%v", references, err)
+	}
+	for _, subscriptionID := range []string{"ssr-subscription", "ssr-subscription-copy"} {
+		if err := s.DeleteScheduleJob(subscriptionID); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if subscriptionID == "ssr-subscription" {
+			want = 1
+		}
+		if references, err := s.SharedScheduleAssetReferences("skill", "ssr-skill"); err != nil || len(references) != want {
+			t.Fatalf("after deleting %s: references=%+v err=%v, want %d", subscriptionID, references, err, want)
 		}
 	}
 	if err := s.DB.Exec("DROP TABLE shared_schedule_versions").Error; err != nil {
 		t.Fatal(err)
 	}
-	if ref, err := h.sharedScheduleReferences("agent", "ssr-agent"); err == nil || ref {
-		t.Fatalf("expected db error to be propagated, got ref=%v err=%v", ref, err)
+	if _, err := s.SharedScheduleAssetReferences("agent", "ssr-agent"); err == nil {
+		t.Fatal("expected db error to be propagated")
 	}
 }

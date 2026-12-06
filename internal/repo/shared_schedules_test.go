@@ -126,3 +126,63 @@ func TestSharedScheduleImmutableVersions(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedScheduleAssetReferencesRejectsMalformedSubscription(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.DB.Create(&scheduleJobRow{
+		ID:      "broken-schedule-subscription",
+		Name:    "Broken subscription",
+		Payload: []byte("{"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SharedScheduleAssetReferences("skill", "missing"); err == nil {
+		t.Fatal("malformed subscription was silently ignored")
+	}
+}
+
+func TestSharedScheduleAssetReferencesLookupErrors(t *testing.T) {
+	for _, failure := range []string{"latest table", "subscriptions table", "latest payload", "pinned payload", "missing pinned version"} {
+		t.Run(failure, func(t *testing.T) {
+			st, err := OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			job := domain.ScheduleJob{ID: "lookup-source", Name: "Source", ProjectID: "lookup-project", SkipDispatch: true, AssistantPrompt: "inspect"}
+			check(st.PutScheduleJob(job))
+			first, err := st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0)
+			check(err)
+			_, err = st.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared v2", Prompt: "inspect"}, 1)
+			check(err)
+			job.ID = "lookup-subscription"
+			job.SharedTaskID, job.SharedTaskVersion = first.ID, first.Version
+			check(st.PutScheduleJob(job))
+			switch failure {
+			case "latest table":
+				check(st.DB.Exec("DROP TABLE shared_schedule_versions").Error)
+			case "subscriptions table":
+				check(st.DB.Exec("DROP TABLE schedule_jobs").Error)
+			case "latest payload":
+				check(st.DB.Model(&sharedScheduleVersionRow{}).Where("shared_task_id = ? AND version = ?", first.ID, 2).Update("payload", []byte("{")).Error)
+			case "pinned payload":
+				check(st.DB.Model(&sharedScheduleVersionRow{}).Where("shared_task_id = ? AND version = ?", first.ID, 1).Update("payload", []byte("{")).Error)
+			case "missing pinned version":
+				check(st.DB.Where("shared_task_id = ? AND version = ?", first.ID, 1).Delete(&sharedScheduleVersionRow{}).Error)
+			}
+			if _, err := st.SharedScheduleAssetReferences("skill", "missing"); err == nil {
+				t.Fatal("lookup failure was silently ignored")
+			}
+		})
+	}
+}

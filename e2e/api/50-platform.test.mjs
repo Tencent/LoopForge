@@ -160,6 +160,11 @@ test('schedule job: a manual trigger dispatches todo requirements of the project
   const saved = await put('/api/schedule-jobs', { ...job, name: 'E2E 定时任务（改）' });
   assert.equal(saved.name, 'E2E 定时任务（改）');
   assert.ok(list(await get('/api/schedule-jobs')).some(j => j.id === id));
+  // Dispatch jobs cannot become shared AI tasks or create shared history.
+  const preview = await get(`/api/schedule-jobs/${id}/publish-preview`, { expect: 400 });
+  const published = await post(`/api/schedule-jobs/${id}/publish`, { baseVersion: 0 }, { expect: 400 });
+  assert.match(preview.error, /仅独立 AI 定时任务可以发布共享版本/);
+  assert.equal(published.error, preview.error);
   // The enable switch keeps the e2e job disabled.
   assert.equal((await post(`/api/schedule-jobs/${id}/enabled`, { enabled: false })).enabled, false);
   await api('POST', `/api/schedule-jobs/${id}/enabled`, {}, { expect: 400 });
@@ -174,6 +179,11 @@ test('schedule job: a manual trigger dispatches todo requirements of the project
   assert.ok(Array.isArray(list(await get(`/api/schedule-job-executions?projectId=${P}&jobId=${id}`))));
   const after = list(await get('/api/schedule-jobs')).find(j => j.id === id);
   assert.ok(['success', 'waiting', 'running'].includes(after.lastStatus), `job status ${after.lastStatus}: ${after.lastError || ''}`);
+});
+
+test('shared schedules: missing history returns 404 instead of an empty version list', async () => {
+  const missing = await get(`/api/shared-schedule-tasks/${uid('missing-shared')}/versions`, { expect: 404 });
+  assert.equal(missing.error, '共享任务不存在');
 });
 
 test('assistant task CRUD (disabled, never scheduled)', async () => {
