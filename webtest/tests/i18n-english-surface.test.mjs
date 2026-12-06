@@ -346,13 +346,19 @@ test('a requirement title that matches a product label stays as typed', async (t
   t.after(app.close);
   assert.equal(app.evaluate(`evoProductName('工程与验证约束','agent','custom-role')`), '工程与验证约束');
   assert.equal(app.evaluate(`evoProductName('工程与验证约束','rule','public-engineering')`), 'Engineering and verification rules');
+  const titled = app.document.createElement('div');
+  titled.className = 'issue-title-cell';
+  titled.innerHTML = app.evaluate(`issueTitleMarkup('【检查凭据】排查容器报错')`);
+  app.document.body.append(titled);
   const rollback = app.document.createElement('div');
   rollback.innerHTML = app.evaluate(`evoSOPVersionsTableHTML([
     { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'agent', assetId: 'custom-role', assetName: '工程与验证约束', metrics: {} },
-    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'rule', assetId: 'public-engineering', assetName: '工程与验证约束', metrics: {} }
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'rule', assetId: 'public-engineering', assetName: '工程与验证约束', metrics: {} },
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'agent', assetId: 'body-role', assetName: '当前正文', metrics: {} }
   ], [
     { kind: 'agent', id: 'custom-role', name: '工程与验证约束' },
-    { kind: 'rule', id: 'public-engineering', name: '工程与验证约束' }
+    { kind: 'rule', id: 'public-engineering', name: '工程与验证约束' },
+    { kind: 'agent', id: 'body-role', name: '当前正文' }
   ])`);
   app.document.body.append(rollback);
   // loadApp stubs MutationObserver, so walk the rendered buttons explicitly.
@@ -365,6 +371,13 @@ test('a requirement title that matches a product label stays as typed', async (t
   assert.equal(labels.find((item) => item.id === 'custom-role').text, 'Roll back “工程与验证约束” to v1');
   assert.equal(labels.find((item) => item.id === 'custom-role').title, 'Roll “工程与验证约束” back to v1');
   assert.equal(labels.find((item) => item.id === 'public-engineering').text, 'Roll back “Engineering and verification rules” to v1');
+  const bodyRole = labels.find((item) => item.id === 'body-role');
+  assert.equal(bodyRole.text, 'Roll back “当前正文” to v1');
+  assert.equal(bodyRole.title, 'Roll “当前正文” back to v1');
+  const chip = titled.querySelector('.issue-title-tag');
+  assert.equal(chip.textContent, '检查凭据');
+  assert.equal(chip.getAttribute('title'), '检查凭据');
+  assert.equal(titled.querySelector('b').textContent, '排查容器报错');
 });
 
 test('the generic captions are translated where they render', async (t) => {

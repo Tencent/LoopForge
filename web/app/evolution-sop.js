@@ -1317,7 +1317,8 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
         const assetLabel = evoProductName(v.assetName || targetAsset?.name || v.assetId, v.assetKind, v.assetId);
         const name = escapeHTML(assetLabel);
         const title = lfT(`将「${name}」回滚到 v${v.rollbackVersion}`, `Roll “${name}” back to v${v.rollbackVersion}`);
-        const label = lfT(`回滚「${name}」到 v${v.rollbackVersion}`, `Roll back “${name}” to v${v.rollbackVersion}`);
+        const shown = `<span data-i18n-skip>${name}</span>`;
+        const label = lfT(`回滚「${shown}」到 v${v.rollbackVersion}`, `Roll back “${shown}” to v${v.rollbackVersion}`);
         actionHTML = `<button type="button" class="kb-btn quiet small" data-evo-rollback="${v.rollbackVersion}" data-kind="${escapeHTML(v.assetKind)}" data-id="${escapeHTML(v.assetId)}" title="${title}" data-i18n-data-attrs="title">${label}</button>`;
       } else if (primaryAsset) {
         actionHTML = `<button type="button" class="kb-btn quiet small" data-evo-asset="${escapeHTML(primaryAsset.kind)}" data-id="${escapeHTML(primaryAsset.id)}">${v.current || primaryAsset.readOnly ? '版本历史' : '选择版本回滚'}</button>`;
