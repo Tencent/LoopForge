@@ -151,6 +151,55 @@ test('a failed parent refreshes the error when the same child fails again while 
   assert.match(app.document.querySelector('#runDetail .child-sop-callout').textContent, /refund checksum mismatch/);
 });
 
+test('a failed parent keeps checking for recovery while its child runs an unchanged step', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const nativeSetInterval = app.window.setInterval.bind(app.window);
+  let recoveryTick;
+  app.window.setInterval = (callback, delay, ...args) => {
+    if (delay === 4000 && app.evaluate("state.childRunWatchMode === 'recovery'")) {
+      recoveryTick = callback;
+      return 8123;
+    }
+    return nativeSetInterval(callback, delay, ...args);
+  };
+  const now = new Date().toISOString();
+  let parent = {
+    id: 'run-delayed-parent', status: 'failed', createdAt: now,
+    workflowSnapshot: {
+      id: 'handoff', name: 'Statement handoff', edges: [],
+      nodes: [{ id: 'audit', name: 'Audit statement', type: 'sop', sopWorkflowId: 'audit' }],
+    },
+    nodes: { audit: { status: 'failed', attempt: 1, childRunId: 'run-delayed-child' } },
+  };
+  let child = {
+    id: 'run-delayed-child', status: 'failed',
+    workflowSnapshot: { id: 'audit', name: 'Audit', nodes: [{ id: 'check', name: 'Verify statement' }] },
+    nodes: { check: { status: 'failed', attempt: 1 } },
+  };
+  let parentReads = 0;
+  app.router.get('/api/runs/run-delayed-parent', () => { parentReads++; return parent; });
+  app.router.get('/api/runs/run-delayed-child', () => child);
+  app.evaluate(`switchView('runs');showRunDetail('run-delayed-parent')`);
+  await settle(8);
+  assert.equal(typeof recoveryTick, 'function');
+
+  child = { ...child, status: 'running', nodes: { check: { status: 'running', attempt: 2 } } };
+  app.evaluate(`state.childRuns['run-delayed-child'].at=0`);
+  recoveryTick();
+  await settle(8);
+  assert.equal(app.evaluate('state.activeRun.status'), 'failed', 'the first parent response is still terminal');
+  const readsBeforeRecovery = parentReads;
+
+  parent = { ...parent, status: 'running', nodes: { audit: { ...parent.nodes.audit, status: 'running', attempt: 2 } } };
+  recoveryTick();
+  await settle(8);
+  assert.ok(parentReads > readsBeforeRecovery);
+  assert.equal(app.evaluate('state.activeRun.status'), 'running');
+  assert.equal(app.evaluate('state.childRunWatchMode'), 'live');
+  assert.match(app.evaluate('state.runStream?.url'), /run-delayed-parent\/stream/);
+});
+
 test('English project repo card and project header keep user Chinese names intact and translate chrome', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);

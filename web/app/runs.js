@@ -439,7 +439,7 @@ function renderRunLoadState(id,error=''){
   const retry=host.querySelector('[data-retry-run-detail]');if(retry)retry.onclick=()=>loadSelectedRunDetail(id);
   const back=host.querySelector('[data-run-list-back]');if(back)back.onclick=showRunList;
 }
-async function loadSelectedRunDetail(id){
+async function loadSelectedRunDetail(id,{background=false}={}){
   const request=(state.runDetailRequest||0)+1;
   state.runDetailRequest=request;
   const isCurrent=()=>state.selectedRun===id&&state.runDetailRequest===request;
@@ -462,8 +462,8 @@ async function loadSelectedRunDetail(id){
     if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
   }catch(error){
     if(!isCurrent())return;
-    if(alreadyLoaded)toast(error.message,'err');
-    else renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
+    if(!alreadyLoaded)renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
+    else if(!background)toast(error.message,'err');
   }
 }
 function runHeaderDescription(input, title, expanded) {
@@ -2994,6 +2994,14 @@ function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=f
   const canRetry=parentRun?.status==='failed'&&nodeStatus==='failed'&&childStatus==='failed';
   return (childLive||canRetry)&&now-(cached.at||0)>=CHILD_RUN_POLL_MS;
 }
+function refreshFailedParentRun(id){
+  if(state.childParentLoad?.id===id)return;
+  const request={id};
+  state.childParentLoad=request;
+  void loadSelectedRunDetail(id,{background:true}).finally(()=>{
+    if(state.childParentLoad===request)state.childParentLoad=null;
+  });
+}
 function refreshChildRuns(r,{force=false}={}){
   state.childRuns=state.childRuns||{};
   const refs=new Map();
@@ -3016,7 +3024,7 @@ function refreshChildRuns(r,{force=false}={}){
       if(childRunSignature(run)===before||parent?.id!==r.id||state.selectedRun!==r.id||
         !Object.values(parent.nodes||{}).some(n=>n?.childRunId===id))return;
       renderRunDetail(parent);
-      if(cached?.run&&parent.status==='failed')void loadSelectedRunDetail(parent.id);
+      if(cached?.run&&parent.status==='failed')refreshFailedParentRun(parent.id);
     }).catch(()=>{
       if(state.childRuns[id]===request)state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()};
     });
@@ -3044,6 +3052,7 @@ function watchChildRuns(r){
   state.childRunWatch=r.id;
   state.childRunWatchMode=mode;
   let settleTicks=0;
+  let parentSettleTicks=0;
   state.childRunTimer=setInterval(()=>{
     const run=state.activeRun;
     if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden||run?.id!==r.id||state.selectedRun!==r.id){
@@ -3064,6 +3073,16 @@ function watchChildRuns(r){
       return;
     }
     refreshChildRuns(run);
+    if(mode==='recovery'){
+      // A child may resume before its parent finishes recovering the workspace.
+      // Follow the parent even when the child's visible state stops changing.
+      const statuses=Object.values(run.nodes||{}).filter(n=>n?.status==='failed'&&n.childRunId)
+        .map(n=>childRunState(n.childRunId)?.status);
+      const childLive=statuses.some(status=>['queued','running','waiting'].includes(status));
+      const childSucceeded=statuses.includes('succeeded');
+      if(childLive||!childSucceeded)parentSettleTicks=0;
+      if(childLive||(childSucceeded&&parentSettleTicks++<6))refreshFailedParentRun(run.id);
+    }
     if(runPageTarget(run,state.selectedRunNode).child)refreshRunPagesDelta(run.id);
   },mode==='settling'?1200:CHILD_RUN_POLL_MS);
 }
