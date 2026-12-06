@@ -6584,3 +6584,9 @@ window.LF_I18N_EXACT_EN = {
   "；评分提高标为“已修复”。": "; a score increase is marked as “fixed”.",
   "？发布后所有新运行将使用新版，并开启下一轮统计周期。": "? After publish all new runs use the new version and a new statistics period starts."
 };
+
+Object.assign(window.LF_I18N_EN, {
+  "留空自动从 Bot Token 提取（或填写数字 Bot ID）": "Leave blank to extract from Bot Token (or enter numeric Bot ID)",
+  "Telegram Bot Token 不能为空": "Telegram Bot Token cannot be empty",
+  "Bot ID 与 Token 不匹配": "Bot ID does not match the Bot Token"
+});

@@ -10173,3 +10173,9 @@ window.LF_I18N_EXACT_VI = {
   "平台服务器缺少 ZCode CLI": "Máy chủ nền tảng chưa cài ZCode CLI",
   "请管理员在任务所用环境安装官方 CLI，并将 zcode 加入 PATH。": "Hãy nhờ quản trị viên cài CLI chính thức trong môi trường chạy tác vụ và thêm zcode vào PATH.",
 };
+
+Object.assign(window.LF_I18N_VI, {
+  "留空自动从 Bot Token 提取（或填写数字 Bot ID）": "Để trống để tự tách từ Bot Token (hoặc nhập Bot ID số)",
+  "Telegram Bot Token 不能为空": "Không được để trống Telegram Bot Token",
+  "Bot ID 与 Token 不匹配": "Bot ID không khớp với Bot Token"
+});

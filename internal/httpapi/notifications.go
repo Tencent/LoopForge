@@ -151,14 +151,17 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	req.Name = strings.TrimSpace(req.Name)
 	req.BotID = strings.TrimSpace(req.BotID)
 	req.Secret = strings.TrimSpace(req.Secret)
-	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
-		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
-		return
-	}
 	// Clients without a channel field only ever managed WeCom Bots.
 	channel := domain.NotificationBot{Channel: strings.TrimSpace(req.Channel)}.ChannelKind()
 	if req.Channel != "" && req.Channel != channel {
 		c.JSON(400, gin.H{"error": "不支持的渠道"})
+		return
+	}
+	if channel == domain.BotChannelTelegram && req.BotID == "" && req.Secret != "" {
+		req.BotID = botinteraction.TelegramBotIDFromSecret(req.Secret)
+	}
+	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
+		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
 		return
 	}
 	bot := domain.NotificationBot{ID: "bot-" + randomID(), ProjectID: strings.TrimSpace(req.ProjectID), Name: req.Name, Channel: channel, BotID: req.BotID, Enabled: req.Enabled, Health: "unchecked", WriteApproval: domain.BotWriteReadOnly}
@@ -289,6 +292,14 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			if verified.TenantName != "" {
 				bot.TenantName = verified.TenantName
 			}
+			if channel == domain.BotChannelTelegram {
+				bot.TenantKey = verified.TenantKey
+				bot.TenantState = domain.BotTenantLocked
+				bot.TenantConfirmedAt = &now
+				if user, ok := h.requestUser(c.Request, true); ok && user != nil {
+					bot.TenantConfirmedBy = user.ID
+				}
+			}
 		}
 	}
 	// A target is accepted only after refreshing the real provider list. Never trust a posted name/type.
@@ -387,7 +398,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 
 // botChannelOpen reports the channels configurable in this release.
 func botChannelOpen(channel string) bool {
-	return channel == domain.BotChannelWeCom || channel == domain.BotChannelFeishu || channel == domain.BotChannelDingTalk
+	return channel == domain.BotChannelWeCom || channel == domain.BotChannelFeishu || channel == domain.BotChannelDingTalk || channel == domain.BotChannelTelegram
 }
 
 func botSaveError(c *gin.Context, err error) {
@@ -413,7 +424,7 @@ func (h *notificationHandlers) tenant(c *gin.Context) {
 		return
 	}
 	adapter, err := h.service.Interactions.Channel(bot)
-	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom {
+	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom || bot.ChannelKind() == domain.BotChannelTelegram {
 		c.JSON(409, gin.H{"error": "该渠道没有企业确认", "code": "channel_not_ready"})
 		return
 	}

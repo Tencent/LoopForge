@@ -226,6 +226,9 @@ func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.Bo
 	}
 	_, err := h.repo.BotUserBinding(scope, item.SenderID)
 	if err == nil {
+		if bot.ChannelKind() == domain.BotChannelTelegram && (text == "/start" || strings.HasPrefix(text, "/start ")) {
+			return true, lang.Text("已连接 LoopForge Bot，可直接发送需求或问题；发送 /new 开启新对话，发送 /unbind 解除绑定。", "Connected to LoopForge Bot. Send a message to begin, /new for a fresh conversation, or /unbind to unlink."), nil
+		}
 		return false, "", nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {

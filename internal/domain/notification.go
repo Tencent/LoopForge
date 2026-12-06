@@ -80,6 +80,7 @@ const (
 	BotChannelWeCom    = "wecom"
 	BotChannelFeishu   = "feishu"
 	BotChannelDingTalk = "dingtalk"
+	BotChannelTelegram = "telegram"
 
 	BotWriteReadOnly = "readonly"
 	BotWriteAuto     = "auto"
@@ -99,6 +100,8 @@ func (b NotificationBot) ChannelKind() string {
 		return BotChannelFeishu
 	case BotChannelDingTalk:
 		return BotChannelDingTalk
+	case BotChannelTelegram:
+		return BotChannelTelegram
 	default:
 		return BotChannelWeCom
 	}

@@ -61,6 +61,7 @@ func New(store *repo.Store) *Service {
 	s.channels[ChannelWeCom] = &wecomChannel{svc: s}
 	s.channels[ChannelFeishu] = newFeishuChannel()
 	s.channels[ChannelDingTalk] = newDingTalkChannel()
+	s.channels[ChannelTelegram] = newTelegramChannel(s)
 	return s
 }
 
@@ -323,7 +324,7 @@ func (s *Service) process(ctx context.Context, bot domain.NotificationBot, lease
 				}
 			}
 			var card *PushCard
-			if current.ChannelKind() == domain.BotChannelFeishu {
+			if current.ChannelKind() == domain.BotChannelFeishu || current.ChannelKind() == domain.BotChannelTelegram {
 				if sending.Action == "" {
 					// A reply with write drafts becomes a confirmation card.
 					card = s.DraftCardFor(sending, s.publicURL())
