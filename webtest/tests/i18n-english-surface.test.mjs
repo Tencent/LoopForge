@@ -318,33 +318,53 @@ test('the role prompt placeholder is translated after the browser decodes its li
 });
 
 test('a requirement title that matches a product label stays as typed', async (t) => {
+  const window = await englishWindow();
+  t.after(() => window.close());
+  // These keys stay in the product dictionary. The DOM pass must still leave a title alone.
+  for (const title of ['检查凭据', '同步到 TAPD', 'PR 评审 · 自动预审', 'TAPD 集成']) {
+    assert.notEqual(window.lfTranslate(title), title, title);
+    assert.equal(window.lfTranslateExact(title), title, title);
+  }
+  const host = window.document.createElement('div');
+  host.innerHTML = `
+    <div class="issue-title-cell"><b title="检查凭据">检查凭据</b></div>
+    <h1 id="issueDetailTitle">同步到 TAPD</h1>
+    <h4 data-i18n-data title="PR 评审 · 自动预审"><b>PR 评审 · 自动预审</b></h4>
+    <h4 data-i18n-data title="TAPD 集成">TAPD 集成</h4>`;
+  window.lfTranslateRoot(host);
+  window.document.body.append(host);
+  assert.equal(host.querySelector('.issue-title-cell b').textContent, '检查凭据');
+  assert.equal(host.querySelector('.issue-title-cell b').getAttribute('title'), '检查凭据');
+  assert.equal(host.querySelector('#issueDetailTitle').textContent, '同步到 TAPD');
+  const cards = [...host.querySelectorAll('h4')];
+  assert.equal(cards[0].textContent.trim(), 'PR 评审 · 自动预审');
+  assert.equal(cards[0].getAttribute('title'), 'PR 评审 · 自动预审');
+  assert.equal(cards[1].textContent.trim(), 'TAPD 集成');
+  assert.equal(cards[1].getAttribute('title'), 'TAPD 集成');
+
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
-  const cell = app.document.createElement('div');
-  cell.className = 'issue-title-cell';
-  cell.innerHTML = '<b title="推送镜像">推送镜像</b><b title="工程与验证约束">工程与验证约束</b>';
-  app.document.body.append(cell);
-  await settle(3);
-  const titles = [...cell.querySelectorAll('b')];
-  assert.deepEqual(titles.map((node) => node.textContent), ['推送镜像', '工程与验证约束']);
-  assert.deepEqual(titles.map((node) => node.getAttribute('title')), ['推送镜像', '工程与验证约束']);
-
-  app.router.get('/api/evolution/assets/rule/eng/versions', {
-    assetName: '工程与验证约束',
-    currentVersion: 2,
-    level: 1,
-    versions: [],
-    liveContent: 'body',
-  });
-  app.evaluate(`evoSOPState.view = { detail: { assets: [
-    { kind: 'rule', id: 'eng', name: '工程与验证约束', currentVersion: 2 },
-    { kind: 'rule', id: 'img', name: '推送镜像', currentVersion: 1 },
-  ] } }`);
-  await app.evaluate(`evoOpenAsset('rule','eng')`);
-  await settle(3);
-  const tabs = [...app.document.querySelectorAll('#kbDrawerBody .evo-sop-seg [role="tab"]')].map((node) => node.textContent);
-  assert.deepEqual(tabs, ['Engineering and verification rules v2', '推送镜像 v1']);
-  assert.equal(app.document.getElementById('kbDrawerTitle').textContent, 'Engineering and verification rules');
+  assert.equal(app.evaluate(`evoProductName('工程与验证约束','agent','custom-role')`), '工程与验证约束');
+  assert.equal(app.evaluate(`evoProductName('工程与验证约束','rule','public-engineering')`), 'Engineering and verification rules');
+  const rollback = app.document.createElement('div');
+  rollback.innerHTML = app.evaluate(`evoSOPVersionsTableHTML([
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'agent', assetId: 'custom-role', assetName: '工程与验证约束', metrics: {} },
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'rule', assetId: 'public-engineering', assetName: '工程与验证约束', metrics: {} }
+  ], [
+    { kind: 'agent', id: 'custom-role', name: '工程与验证约束' },
+    { kind: 'rule', id: 'public-engineering', name: '工程与验证约束' }
+  ])`);
+  app.document.body.append(rollback);
+  // loadApp stubs MutationObserver, so walk the rendered buttons explicitly.
+  app.evaluate(`lfTranslateRoot(document.body)`);
+  const labels = [...app.document.querySelectorAll('[data-evo-rollback]')].map((node) => ({
+    text: node.textContent,
+    title: node.getAttribute('title'),
+    id: node.getAttribute('data-id'),
+  }));
+  assert.equal(labels.find((item) => item.id === 'custom-role').text, 'Roll back “工程与验证约束” to v1');
+  assert.equal(labels.find((item) => item.id === 'custom-role').title, 'Roll “工程与验证约束” back to v1');
+  assert.equal(labels.find((item) => item.id === 'public-engineering').text, 'Roll back “Engineering and verification rules” to v1');
 });
 
 test('the generic captions are translated where they render', async (t) => {

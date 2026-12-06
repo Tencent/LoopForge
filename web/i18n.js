@@ -269,9 +269,13 @@
   }
   const cache = new Map();
 
+  // Labels added for product chrome. A requirement or role titled the same way
+  // stays as typed; product surfaces still go through translate().
+  const productOnly = window.LF_I18N_PRODUCT_ONLY || {};
   function translateExact(text) {
     const trimmed = text && text.trim();
-    return trimmed && Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
+    if (!trimmed || Object.prototype.hasOwnProperty.call(productOnly, trimmed)) return text;
+    return Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
   }
 
   // Output of translateWrapped can still hold user names in Chinese. Writing it back to a text
