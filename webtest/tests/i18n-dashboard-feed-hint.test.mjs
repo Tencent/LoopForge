@@ -7,7 +7,10 @@ import { JSDOM } from 'jsdom';
 import { WEB_ROOT } from '../lib/load-app.mjs';
 
 const HAN = /[㐀-鿿]/;
-const TS = '12/6/2026, 12:58:55 PM';
+// The browser's own toLocaleString output (zh-CN here), not a dictionary key:
+// the prefix must translate through the 最近同步 entry and keep this tail.
+const TS = '2026年12月6日 12:58:55';
+// Old code produced "Last sync  <ts>" (dict prefix 'Last sync ' + space + timestamp).
 
 async function englishWindow(html) {
   const dom = new JSDOM(`<!doctype html><html data-lang="en"><body>${html}</body></html>`, {
@@ -56,7 +59,8 @@ test('English mode translates the dashboard empty state and the sync hint, with 
   hint.textContent = `最近同步 ${TS} · 失败`;
   await settle(dom);
   assert.equal(hint.textContent, `Last sync ${TS} · Failed`);
-  assert.ok(!HAN.test(hint.textContent));
+  // Only the runtime timestamp (2026年… here) may keep its characters; no product copy is left.
+  assert.ok(!/[㐀-鿿]/.test(hint.textContent.replace(TS, '')));
   dom.window.close();
 });
 
