@@ -210,7 +210,10 @@
     // the literal suffix is matched, never the timestamp, so the whole hint is
     // English whatever order the browser formats the date in.
     [/^(最近同步.+?)(?: · (成功|失败))?$/, (_, prefix, result) => {
-      const hint = `Last sync${prefix.slice('最近同步'.length)}`;
+      // 从未同步 is one dictionary phrase; the hint rewrites the same text node
+      // on every refresh, so the produced copy must also match this rule or the
+      // phrases would combine (an English prefix followed by a Chinese suffix).
+      const hint = dict[prefix] || `Last sync${prefix.slice('最近同步'.length)}`;
       return result ? `${hint} · ${dict[result]}` : hint;
     }],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.

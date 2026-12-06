@@ -76,3 +76,23 @@ test('English mode translates the sync result whatever the timestamp format', as
   }
   dom.window.close();
 });
+// The hint is rewritten on every dashboard refresh. Output of the rule must
+// therefore match the rule again, or the copy compounds on each pass.
+test('English mode keeps the sync hint stable across repeated refreshes and the never-synced state', async () => {
+  const dom = await englishWindow('<div id="dashFeedHint"></div>');
+  const hint = dom.window.document.querySelector('#dashFeedHint');
+
+  for (const [zh, en] of [
+    [`最近同步 ${TS}`, `Last sync ${TS}`],
+    [`最近同步 ${TS} · 成功`, `Last sync ${TS} · Success`],
+    [`最近同步 ${TS} · 失败`, `Last sync ${TS} · Failed`],
+    ['从未同步', 'Never synced'],
+  ]) {
+    for (let pass = 0; pass < 3; pass += 1) {
+      hint.textContent = zh;
+      await settle(dom);
+      assert.equal(hint.textContent, en, `pass ${pass + 1} for ${zh}`);
+    }
+  }
+  dom.window.close();
+});
