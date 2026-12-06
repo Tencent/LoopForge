@@ -73,6 +73,47 @@ vi.mock("mermaid", () => ({
 import App from "../src/App.jsx";
 
 describe("App", () => {
+  test("continues the conversation with its linked requirement unavailable", async () => {
+    const original = { activeId: chat.activeId, session: chat.session, projectId: chat.projectId, issueId: chat.issueId, busy: chat.busy };
+    const user = userEvent.setup();
+    try {
+      Object.assign(chat, {
+        activeId: "linked-chat",
+        projectId: "p1",
+        issueId: "deleted-issue",
+        session: {
+          id: "linked-chat", projectId: "p1", issueId: "deleted-issue", issueUnavailable: true,
+          messages: [{ role: "user", content: "看看这个需求" }],
+        },
+      });
+      chat.send.mockClear();
+      chat.linkIssue.mockClear();
+      chat.linkIssue.mockResolvedValue(true);
+      const { rerender } = render(<App />);
+      const notice = screen.getByText("原关联需求不可用，可以直接继续对话。").closest(".linked-issue-notice");
+      expect(notice).toBeInTheDocument();
+      expect(notice.closest(".composer-stack")).toBeNull();
+      await user.type(screen.getByRole("textbox", { name: "消息" }), "继续");
+      await user.click(within(notice).getByRole("button", { name: "重新关联" }));
+      const picker = screen.getByRole("dialog", { name: "会话主需求" });
+      expect(within(picker).getByRole("button", { name: "解除关联" })).toBeInTheDocument();
+      expect(within(picker).queryByRole("link")).not.toBeInTheDocument();
+      await user.click(within(picker).getByRole("button", { name: "关闭" }));
+      expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("继续");
+      await user.click(within(notice).getByRole("button", { name: "解除关联" }));
+      expect(chat.linkIssue).toHaveBeenCalledWith("");
+      await user.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(chat.send).toHaveBeenCalledWith(expect.objectContaining({ text: "继续" }));
+
+      chat.busy = true;
+      rerender(<App />);
+      expect(within(notice).getByRole("button", { name: "解除关联" })).toBeDisabled();
+      expect(within(notice).getByRole("button", { name: "重新关联" })).toBeDisabled();
+    } finally {
+      Object.assign(chat, original);
+    }
+  });
+
   test("an empty Pi model directory explains the block and links to its own credential", async () => {
     const original = { executor: chat.executor, executors: chat.executors, models: chat.models, model: chat.model, canEnterCustomModel: chat.canEnterCustomModel };
     const parent = { postMessage: vi.fn() };
@@ -619,9 +660,16 @@ describe("App", () => {
     }
   });
 
-  test("create-and-clarify handoff pre-fills a clarify prompt and cleans mentionIntent", async () => {
+  test.each([
+    ["zh", "帮我澄清这个需求"],
+    ["en", "Help me clarify this requirement."],
+  ])("create-and-clarify uses the %s prompt and preserves the requirement title", async (lang, prompt) => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
+    const originalTranslate = window.lfTranslate;
+    if (lang === "en") {
+      window.lfTranslate = (text) => text === "帮我澄清这个需求" ? prompt : text;
+    }
     const issues = {
       i1: { id: "i1", title: "导出 CSV", projectId: "p1" },
       i2: { id: "i2", title: "筛选条件", projectId: "p1" },
@@ -637,7 +685,7 @@ describe("App", () => {
     try {
       view = render(<App />);
       const box = screen.getByRole("textbox");
-      await waitFor(() => expect(box.value).toBe("@导出 CSV 帮我澄清这个需求"));
+      await waitFor(() => expect(box.value).toBe(`@导出 CSV ${prompt}`));
       expect(new URLSearchParams(location.search).has("mentionIssue")).toBe(false);
       expect(new URLSearchParams(location.search).has("mentionIntent")).toBe(false);
 
@@ -646,10 +694,11 @@ describe("App", () => {
         origin: location.origin,
         source: window.parent,
       }));
-      await waitFor(() => expect(box.value).toBe("@筛选条件 帮我澄清这个需求"));
+      await waitFor(() => expect(box.value).toBe(`@筛选条件 ${prompt}`));
     } finally {
       view?.unmount();
       globalThis.fetch = originalFetch;
+      window.lfTranslate = originalTranslate;
       Object.assign(chat, previous);
       delete chat.startProjectDraft;
       localStorage.clear();
@@ -786,10 +835,8 @@ describe("App", () => {
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "查看交付示例" }));
-    expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(chat.send).not.toHaveBeenCalled();
+    // The home delivery example entry point is gone, so the starter grid is the only hint row.
+    expect(screen.queryByRole("button", { name: "查看交付示例" })).not.toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });

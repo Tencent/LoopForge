@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/locale"
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -70,6 +71,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		}
 	}
 	generation := r.Generation
+	lang := locale.Language(r.ExecutionContext.Language)
 	ctx, cancel := context.WithCancel(ctx)
 	heartbeatDone := make(chan struct{})
 	go func() {
@@ -144,12 +146,12 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		}
 		if r.CancelRequested {
 			stopNodes()
-			e.finishAt(runID, generation, "cancelled", "流水线已取消")
+			e.finishAt(runID, generation, "cancelled", lang.Text("流水线已取消", "LOOP canceled."))
 			return
 		}
 		if r.PauseRequested {
 			stopNodes()
-			e.pauseAt(runID, generation, "运行已由用户暂停")
+			e.pauseAt(runID, generation, lang.Text("运行已由用户暂停", "The run was paused by the user."))
 			return
 		}
 		// Both routing update branches below continue through this ownership check.
@@ -230,13 +232,13 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			if allSucceeded(wf, r) {
 				rework, err := e.integrateScheduledRun(runID)
 				if err != nil {
-					e.finishAt(runID, generation, "failed", "合入 integration 失败："+err.Error())
+					e.finishAt(runID, generation, "failed", lang.Text("合入 integration 失败：", "Could not merge into the integration branch: ")+err.Error())
 					return
 				}
 				if rework {
 					continue
 				}
-				e.finishAt(runID, generation, "succeeded", "流水线执行完成")
+				e.finishAt(runID, generation, "succeeded", lang.Text("流水线执行完成", "LOOP completed."))
 				return
 			}
 			if allRoutingFinished(wf, r) {
@@ -247,13 +249,17 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				if alignOnlyRun(r) {
 					e.updateRun(runID, func(current *domain.Run) {
 						if autoSucceedAlignApprovals(current, time.Now().UTC()) {
-							e.event(current, "", "gate.auto_approved", "基线对齐无需人工确认，已自动通过")
+							e.event(current, "", "gate.auto_approved", lang.Text("基线对齐无需人工确认，已自动通过", "Baseline alignment was approved automatically."))
 						}
 					})
 					continue
 				}
 				e.stateMu.Lock()
-				parked, err := e.repo.ParkRunForApproval(r)
+				// A pause flag set just before this park (between the tick's
+				// pause check and here) is superseded by the gate when no
+				// pause checkpoint exists: clear it in the same guarded update
+				// instead of leaving it to block the gate decision.
+				parked, err := e.repo.ParkRunForApproval(r, len(pauseCheckpoints(r)) == 0)
 				e.stateMu.Unlock()
 				if err != nil {
 					log.Printf("park run %s for approval: %v", runID, err)
@@ -272,7 +278,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			if node, ok := cancelledNode(wf, r); ok {
 				// Nothing reschedules a cancelled node by itself; waiting here
 				// would leave the run "running" forever.
-				e.finishAt(runID, generation, "failed", "节点「"+node.Name+"」已取消，流水线无法继续；请从该节点重跑")
+				e.finishAt(runID, generation, "failed", fmt.Sprintf(lang.Text("节点「%s」已取消，流水线无法继续；请从该节点重跑", "Node %q was canceled. Retry from that node to continue."), node.Name))
 				return
 			}
 			// No goroutines are inflight and no node is ready/waiting/failed/cancelled.
@@ -298,7 +304,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 							if nr := current.Nodes[def.ID]; nr != nil && (nr.Status == "running" || nr.Status == "pending_input") {
 								nr.Status = "failed"
 								nr.Activity = ""
-								nr.Error = "执行器已退出但节点终态未能保存，已自动收敛为失败；请重试本节点"
+								nr.Error = lang.Text("执行器已退出但节点终态未能保存，已自动收敛为失败；请重试本节点", "The executor exited before the node result was saved. Retry this node.")
 								nr.FinishedAt = now
 								e.event(current, def.ID, "node.failed", nr.Error)
 							}
@@ -407,11 +413,11 @@ func dockerImageBuildLabel(snap *domain.RunnerSandboxSpec) string {
 	return "沙箱镜像"
 }
 
-func dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
+func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerSandboxSpec) bool {
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
-	return !runtime.DockerImageCached(ctx, *snap.Dockerfile)
+	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
 func formatElapsedCN(d time.Duration) string {
@@ -431,7 +437,7 @@ func formatElapsedCN(d time.Duration) string {
 }
 
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
-	building := dockerImageNeedsBuild(ctx, snap)
+	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
 			Category:   "sandbox",
@@ -480,6 +486,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	// node (a resume, rework or takeover racing a winding-down attempt) waits.
 	unlock := e.lockNodeExec(runID, node.ID)
 	defer unlock()
+	lang := locale.Language(currentLease.ExecutionContext.Language)
 	executionGeneration := currentLease.Generation
 	executionAttempt := 0
 	var checkedRole *domain.AgentDefinition
@@ -536,7 +543,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		nr.GateResult = nil
 		nr.RouteDecision = nil
 		nr.SkipReason = ""
-		e.event(r, node.ID, "node.started", node.Name+" 开始执行")
+		e.event(r, node.ID, "node.started", node.Name+lang.Text(" 开始执行", " started"))
 	})
 	if !stored || !started {
 		return
@@ -575,7 +582,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	if len(prepareWorkspace) > 0 && prepareWorkspace[0] != nil && node.Type != "approval" {
 		if err := prepareWorkspace[0](); err != nil {
-			failNode(fmt.Errorf("准备对话工作区：%w", err), false)
+			failNode(fmt.Errorf(lang.Text("准备对话工作区：%w", "Prepare the conversation workspace: %w"), err), false)
 			return
 		}
 	}
@@ -595,13 +602,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			nr := r.Nodes[node.ID]
 			nr.Status = "succeeded"
 			nr.FinishedAt = time.Now().UTC()
-			e.event(r, node.ID, "gate.auto_approved", "基线对齐无需人工确认，已自动通过")
+			e.event(r, node.ID, "gate.auto_approved", lang.Text("基线对齐无需人工确认，已自动通过", "Baseline alignment was approved automatically."))
 			auto = true
 		})
 		if auto {
 			return
 		}
-		reason := "等待人工批准"
+		reason := lang.Text("等待人工批准", "Waiting for approval")
 		if r, ok := e.repo.RunProgress(runID); ok {
 			if why := domain.ApprovalWaitReason(r, node.ID); why != "" {
 				reason += "：" + why
@@ -627,7 +634,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		profile = current.WorkflowSnapshot.SandboxSnapshot.Profile
 	} else {
 		var found bool
-		profile, found = e.repo.Sandbox(wf.SandboxProfileID)
+		profile, found = e.repo.WorkflowSandbox(wf.SandboxProfileID)
 		if !found {
 			failNode(fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID), nodeRejects(node))
 			return
@@ -649,7 +656,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(err, false)
 			return
 		}
-		projectCredentialNote = "\n\n项目凭据的环境变量为 " + strings.Join(names, "、") + "。访问对应服务时从进程环境读取，避免输出变量值。"
+		projectCredentialNote = fmt.Sprintf(lang.Text("\n\n项目凭据的环境变量为 %s。访问对应服务时从进程环境读取，避免输出变量值。",
+			"\n\nProject credentials are available in these environment variables: %s. Read them from the process environment when connecting to their services. Never print their values."), strings.Join(names, lang.Text("、", ", ")))
 	}
 	if executionRunner == "" {
 		env, err := e.ResolveRunProjectCredentialEnv(ctx, current)
@@ -673,7 +681,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		acquireProfile = domain.SandboxProfile{ID: profile.ID + "-runner-staging", Name: profile.Name + " staging", Driver: "local"}
 	}
 	sb, created, err := e.acquireRunEnvironment(ctx, current, acquireProfile, requirements, func() {
-		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "workspace.waiting", Phase: "wait", Message: "等待工作区操作完成"})
+		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "workspace.waiting", Phase: "wait", Message: lang.Text("等待工作区操作完成", "Waiting for workspace operations to finish")})
 	})
 	if err != nil {
 		failNode(err, nodeRejects(node))
@@ -732,7 +740,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		var ok bool
 		current, ok = e.repo.RunState(runID)
 		if !ok {
-			failNode(errors.New("读取旧版执行机器所需的产物归档失败"), false)
+			failNode(errors.New(lang.Text("读取旧版执行机器所需的产物归档失败", "Could not read the artifact archive required by the legacy runner.")), false)
 			return
 		}
 	} else {
@@ -773,7 +781,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		repositoryFallback = err.Error()
-		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.preparation.fallback", Phase: "progress", Level: "warn", Message: "平台仓库准备失败，交给首个 Agent 节点处理：" + repositoryFallback})
+		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.preparation.fallback", Phase: "progress", Level: "warn", Message: lang.Text("平台仓库准备失败，交给首个 Agent 节点处理：", "Repository setup failed. Passing it to the first agent node: ") + repositoryFallback})
 	}
 	// An execution machine that reports its outputs receives the inputs and
 	// human context with each task and returns the files the engine needs;
@@ -899,7 +907,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		if e.defaultExecutionRunner(current) == "" {
 			if err := runtime.VerifyGitPreparation(checkoutCtx, sb.Workspace(), current.RepositoryContexts()); err != nil {
-				return fmt.Errorf("Agent 仓库准备兜底校验失败: %w", err)
+				return fmt.Errorf(lang.Text("Agent 仓库准备兜底校验失败: %w", "The agent checkout failed verification: %w"), err)
 			}
 		}
 		if _, err := e.PrepareNodeWorkspace(ctx, current, sb); err != nil {
@@ -909,7 +917,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		repositoryFallback = ""
 		preparing = false
 		sb.nodeMu.Unlock()
-		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.preparation.recovered", Phase: "finish", Message: "Agent 已完成仓库准备，冻结仓库和工作分支校验通过"})
+		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.preparation.recovered", Phase: "finish", Message: lang.Text("Agent 已完成仓库准备，冻结仓库和工作分支校验通过", "The agent verified the expected repository and work branch.")})
 		return nil
 	}
 	var output string
@@ -975,23 +983,23 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 			if runErr == nil && node.RunOnWorkspaceRebuild {
 				if recordErr := e.recordNodeWorkspacePreparation(ctx, current, sb, node, rawOutput); recordErr != nil {
-					e.AppendRunEvent(runID, "workspace.preparation.record_failed", "脚本 "+node.Name+" 已正常完成，但工作区重建记录保存失败："+recordErr.Error()+"；不会自动重试已完成脚本")
+					e.AppendRunEvent(runID, "workspace.preparation.record_failed", fmt.Sprintf(lang.Text("脚本 %s 已正常完成，但工作区重建记录保存失败：%v；不会自动重试已完成脚本", "Script %s finished. Its workspace rebuild record could not be saved (%v). The script will not be retried automatically."), node.Name, recordErr))
 				}
 			}
 			duration := time.Since(started)
-			status, level := "成功", ""
+			status, level := lang.Text("成功", "Succeeded"), ""
 			if runErr != nil {
-				status, level = "失败", "error"
+				status, level = lang.Text("失败", "Failed"), "error"
 			}
 			sink(domain.TelemetryEvent{
 				Category: "script", Name: "script.completed", Phase: "finish", Level: level,
-				Message:    fmt.Sprintf("%s 脚本执行%s · %d ms · 输出 %d bytes", scriptLanguageLabel(language), status, duration.Milliseconds(), len(rawOutput)),
+				Message:    fmt.Sprintf(lang.Text("%s 脚本执行%s · %d ms · 输出 %d bytes", "%s script: %s · %d ms · %d output bytes"), scriptLanguageLabel(language), status, duration.Milliseconds(), len(rawOutput)),
 				Attributes: map[string]any{"language": language, "status": status, "durationMs": duration.Milliseconds(), "outputBytes": len(rawOutput)},
 			})
 			// A failed script keeps an empty output so the run card shows the
 			// error instead of a "no stdout" summary as the script's last lines.
 			if runErr == nil && strings.TrimSpace(rawOutput) == "" {
-				rawOutput = fmt.Sprintf("# 脚本执行结果\n\n- 语言：%s\n- 状态：%s\n- 耗时：%d ms\n- 标准输出：无\n", scriptLanguageLabel(language), status, duration.Milliseconds())
+				rawOutput = fmt.Sprintf(lang.Text("# 脚本执行结果\n\n- 语言：%s\n- 状态：%s\n- 耗时：%d ms\n- 标准输出：无\n", "# Script result\n\n- Language: %s\n- Status: %s\n- Duration: %d ms\n- Standard output: None\n"), scriptLanguageLabel(language), status, duration.Milliseconds())
 			}
 			return rawOutput, runErr
 		}
@@ -1010,6 +1018,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 		}
 		agent = applyReplayAgent(e.repo, agent, current)
+		if wf.Generic || (wf.ID == BaselineAlignWorkflowID && agent.ID == BaselineAlignAgentID) {
+			agent = agent.LocalizedTemplateRole(locale.Language(current.ExecutionContext.Language))
+		}
 		ex, errResolve := workflowNodeExecutor(e.repo, wf, node, agent)
 		if errResolve != nil {
 			err = errResolve
@@ -1017,7 +1028,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		effectiveNode.ArtifactOutputs = mergeArtifactContracts(agent.ArtifactOutputs, node.ArtifactOutputs)
 		if repositoryPreview != nil {
-			agent.Prompt = preview.RepositoryBuildPrompt(repositoryPreview)
+			agent.Prompt = preview.RepositoryBuildPrompt(lang, repositoryPreview)
 			effectiveNode.ExecutionScope = domain.ExecutionScopeRun
 			effectiveNode.ArtifactOutputs = mergeArtifactContracts(effectiveNode.ArtifactOutputs, []domain.ArtifactContract{repositoryPreview.Artifact()})
 		}
@@ -1074,24 +1085,26 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if feedback != "" && feedback != gateMissingRetryMarker {
 				template := agent.Loop.FeedbackPrompt
 				if template == "" {
-					template = "上一轮未通过 Agent 门禁。请根据以下反馈在同一工作区内修正，只重做失败部分：\n{{feedback}}"
+					template = lang.Text("上一轮未通过 Agent 门禁。请根据以下反馈在同一工作区内修正，只重做失败部分：\n{{feedback}}",
+						"The previous attempt failed a gate. Use the feedback to fix the failed part in the same workspace:\n{{feedback}}")
 				}
 				prompt += "\n\n" + strings.ReplaceAll(template, "{{feedback}}", feedback)
 			}
 			if resumeSessionID != "" {
-				prompt = "请从刚才中断的位置继续执行。"
+				prompt = lang.Text("请从刚才中断的位置继续执行。", "Resume from where you stopped. Use English for progress and results.")
 				if resumeFeedback != "" {
-					prompt += "\n\n操作员补充了以下信息，请结合它继续：\n\n" + resumeFeedback
+					prompt += lang.Text("\n\n操作员补充了以下信息，请结合它继续：\n\n", "\n\nContinue using the operator’s additional information:\n\n") + resumeFeedback
 				}
 			}
 			if requiresSubmit {
-				prompt = appendSubmitGateInstruction(prompt, node.RejectTo, feedback == gateMissingRetryMarker)
+				prompt = appendSubmitGateInstruction(lang, prompt, node.RejectTo, feedback == gateMissingRetryMarker)
 				if labels := routeLabels(wf, node.ID); len(labels) > 0 {
-					prompt += fmt.Sprintf("\n\n本节点负责选择下游分支。提交 pass 或 human 时，可在 route 中提交一个或多个路由标签，可选值：%s。human 的 route 会在人工批准后生效；如果打回上游则会丢弃并重新计算。", strings.Join(labels, ", "))
+					prompt += fmt.Sprintf(lang.Text("\n\n本节点负责选择下游分支。提交 pass 或 human 时，可在 route 中提交一个或多个路由标签，可选值：%s。human 的 route 会在人工批准后生效；如果打回上游则会丢弃并重新计算。",
+						"\n\nThis node selects the downstream path. With pass or human, use one or more labels in route. Allowed labels: %s. A human route takes effect after approval. Rework discards it and recalculates the route."), strings.Join(labels, ", "))
 				}
 			}
 			if repositoryFallback != "" {
-				prompt = runtime.GitPreparationFallbackPrompt(current.RepositoryContexts(), repositoryFallback) + prompt
+				prompt = runtime.GitPreparationFallbackPrompt(lang, current.RepositoryContexts(), repositoryFallback) + prompt
 			}
 			prompt += projectCredentialNote
 			if current.ExecutionContext.SharedScheduleID != "" {
@@ -1141,7 +1154,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					warnMCPSkipped(warning)
 				}
 			}
-			options := runtime.InvocationOptions{RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
+			options := runtime.InvocationOptions{Language: current.ExecutionContext.Language, LocalizeBuiltinAssets: wf.Generic, RunID: runID, NodeID: node.ID, ResumeSessionID: resumeSessionID, Repositories: current.RepositoryContexts()}
 			if ex.Kind == "codex" {
 				options.CodexContextWindow = runtime.CodexModelContextWindow(sb.credentialSnapshot().Codex.Models, ex.Model)
 			}
@@ -1226,7 +1239,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 		}
 		output, err = runOnce(loopFeedback)
-		if e.dropLostCLISession(runID, node.ID, output, err) {
+		if e.dropLostCLISession(lang, runID, node.ID, output, err) {
 			output, err = runOnce("")
 		}
 		if errors.Is(err, preview.ErrNoFrontendRepositories) {
@@ -1234,14 +1247,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		if err != nil && strings.Contains(err.Error(), "without a terminal result") {
-			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: "执行器未返回 result，按工作区产物继续门禁，不再重跑 Agent", Attributes: map[string]any{"iteration": iteration}})
+			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: lang.Text("执行器未返回 result，按工作区产物继续门禁，不再重跑 Agent", "The executor returned no result. Continuing verification using workspace artifacts."), Attributes: map[string]any{"iteration": iteration}})
 			err = nil
 		}
 		var submitted *domain.GateResult
 		if err == nil && requiresSubmit {
 			submitted, err = readGateResultFrom(outputs, submitPath)
 			if err != nil || submitted == nil {
-				firstProblem := "未调用 submit_gate_result"
+				firstProblem := lang.Text("未调用 submit_gate_result", "The agent did not call submit_gate_result")
 				if err != nil {
 					firstProblem = err.Error()
 					if reported == nil {
@@ -1255,12 +1268,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					sessionID = strings.TrimSpace(nr.SessionID)
 				}
 				if sessionID == "" {
-					err = domain.WithRunRecovery(fmt.Errorf("%s，且执行器没有返回可恢复的 CLI session ID", firstProblem), domain.RunRecoveryMissingResult)
+					err = domain.WithRunRecovery(fmt.Errorf(lang.Text("%s，且执行器没有返回可恢复的 CLI session ID", "%s, and the executor returned no resumable CLI session ID."), firstProblem), domain.RunRecoveryMissingResult)
 				} else {
-					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.missing", Phase: "progress", Level: "warn", Message: firstProblem + "，恢复同一 CLI session 要求重新提交", Attributes: map[string]any{"iteration": iteration, "sessionId": sessionID}})
+					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.missing", Phase: "progress", Level: "warn", Message: firstProblem + lang.Text("，恢复同一 CLI session 要求重新提交", ". Resuming the same CLI session to request a submission."), Attributes: map[string]any{"iteration": iteration, "sessionId": sessionID}})
 					prevOutput := output
 					output, err = runOnce(gateMissingRetryMarker)
-					if e.dropLostCLISession(runID, node.ID, output, err) {
+					if e.dropLostCLISession(lang, runID, node.ID, output, err) {
 						output, err = runOnce("")
 					} else if err == nil && domain.HasKnowledgeCitationMarkers(prevOutput) && !domain.HasKnowledgeCitationMarkers(output) {
 						output = prevOutput
@@ -1274,7 +1287,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			if err == nil && submitted == nil {
-				err = domain.WithRunRecovery(errors.New("未收到 submit_gate_result，恢复 CLI session 后仍未提交"), domain.RunRecoveryMissingResult)
+				err = domain.WithRunRecovery(errors.New(lang.Text("未收到 submit_gate_result，恢复 CLI session 后仍未提交", "The agent did not submit a result after resuming its CLI session.")), domain.RunRecoveryMissingResult)
 			}
 			if err != nil {
 				failedAction = "human"
@@ -1285,7 +1298,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						nr.GateResult = &copy
 					}
 				})
-				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.received", Phase: "finish", Message: "收到 Agent 节点终态：" + submitted.Decision, Attributes: map[string]any{"decision": submitted.Decision, "reason": submitted.Reason}})
+				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.received", Phase: "finish", Message: lang.Text("收到 Agent 节点终态：", "Agent node result received: ") + submitted.Decision, Attributes: map[string]any{"decision": submitted.Decision, "reason": submitted.Reason}})
 				err, failedAction, gateRejected = applyGateResult(submitted, node.RejectTo)
 				if err != nil {
 					// A terminal decision short-circuits artifact validation and
@@ -1330,12 +1343,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				recovered = recoverNodeOutputs(outputs, sb.Workspace(), live.Repository.LocalPath, effectiveNode)
 			}
 			if len(recovered) > 0 {
-				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: "从错误写入位置收回交付物：" + strings.Join(recovered, "；")})
+				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.recovered", Phase: "progress", Message: lang.Text("从错误写入位置收回交付物：", "Recovered deliverables from the wrong location: ") + strings.Join(recovered, "；")})
 			}
 			if validateErr := validateArtifactOutputs(outputs, live, effectiveNode); validateErr != nil {
 				err = fmt.Errorf("artifact contract: %w", validateErr)
 			} else if len(effectiveNode.ArtifactOutputs) > 0 {
-				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.contract.validated", Phase: "finish", Message: "产物契约校验通过", Attributes: map[string]any{"contracts": len(effectiveNode.ArtifactOutputs), "iteration": iteration}})
+				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.contract.validated", Phase: "finish", Message: lang.Text("产物契约校验通过", "Artifact verification passed."), Attributes: map[string]any{"contracts": len(effectiveNode.ArtifactOutputs), "iteration": iteration}})
 			}
 		}
 		if err == nil {
@@ -1358,7 +1371,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						return parseMRPending(out)
 					})
 					if mrErr != nil {
-						e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.failed", Phase: "finish", Level: "error", Message: "门禁未通过：" + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration, "detail": mrErr.Error()}})
+						e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.failed", Phase: "finish", Level: "error", Message: lang.Text("门禁未通过：", "Gate failed: ") + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration, "detail": mrErr.Error()}})
 						err = fmt.Errorf("verification %s: %w", gate.Name, mrErr)
 						failedAction = candidate.onFailure
 						if errors.Is(mrErr, errMRUnverifiable) {
@@ -1367,7 +1380,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						gateRejected = failedAction == "reject"
 						break
 					}
-					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.passed", Phase: "finish", Message: "门禁通过：" + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration}})
+					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.passed", Phase: "finish", Message: lang.Text("门禁通过：", "Gate passed: ") + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration}})
 					continue
 				}
 				gateCmd := joinGateCommands(gate.Commands, effectiveNode.ArtifactOutputs)
@@ -1385,12 +1398,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					event.Attributes["command"] = gateCmd
 					switch event.Name {
 					case "process.started":
-						event.Message = "门禁开始：" + gate.Name
+						event.Message = lang.Text("门禁开始：", "Gate started: ") + gate.Name
 					case "process.finished":
 						if event.Level == "error" {
-							event.Message = "门禁未通过：" + gate.Name
+							event.Message = lang.Text("门禁未通过：", "Gate failed: ") + gate.Name
 						} else {
-							event.Message = "门禁通过：" + gate.Name
+							event.Message = lang.Text("门禁通过：", "Gate passed: ") + gate.Name
 						}
 					}
 					sink(event)
@@ -1419,11 +1432,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			break
 		}
 		if failedAction != "loop" {
-			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: agentLoopSkipMessage(failedAction), Attributes: map[string]any{"iteration": iteration, "onFailure": failedAction, "feedback": err.Error()}})
+			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "finish", Message: agentLoopSkipMessage(lang, failedAction), Attributes: map[string]any{"iteration": iteration, "onFailure": failedAction, "feedback": err.Error()}})
 			break
 		}
 		loopFeedback = err.Error()
-		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "progress", Message: fmt.Sprintf("第 %d 轮未通过，进入自修正", iteration), Attributes: map[string]any{"iteration": iteration, "maxIterations": maxIterations, "feedback": loopFeedback}})
+		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "agent.loop", Phase: "progress", Message: fmt.Sprintf(lang.Text("第 %d 轮未通过，进入自修正", "Attempt %d failed. Starting self-correction."), iteration), Attributes: map[string]any{"iteration": iteration, "maxIterations": maxIterations, "feedback": loopFeedback}})
 	}
 	if err != nil && ctx.Err() != nil {
 		return
@@ -1448,7 +1461,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if writeErr == nil || errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
 				return true
 			}
-			failNode(fmt.Errorf("保存节点等待确认状态失败（%v）：%w", writeErr, err), false)
+			failNode(fmt.Errorf(lang.Text("保存节点等待确认状态失败（%v）：%w", "Could not save the node awaiting confirmation (%v): %w"), writeErr, err), false)
 			return false
 		}
 		if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) == domain.RunRecoveryRetryDecision {
@@ -1457,10 +1470,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
 				}
-				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "对话轮次用尽，等待确认是否重试", time.Now().UTC()
+				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", lang.Text("对话轮次用尽，等待确认是否重试", "Conversation turn limit reached. Waiting for a retry decision."), time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryRetryDecision
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.turns.exhausted", "对话轮次已用尽，请确认是否重试本节点")
+				e.event(r, node.ID, "agent.turns.exhausted", lang.Text("对话轮次已用尽，请确认是否重试本节点", "Conversation turn limit reached. Confirm whether to retry this node."))
 			}) {
 				return
 			}
@@ -1473,10 +1486,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, false) {
 					return
 				}
-				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", "等待人工确认", time.Now().UTC()
+				nr.Output, nr.Error, nr.Status, nr.Activity, nr.FinishedAt = output, err.Error(), "waiting_approval", lang.Text("等待人工确认", "Waiting for human confirmation"), time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				message := "Agent 请求人工确认"
+				message := lang.Text("Agent 请求人工确认", "The agent requested human confirmation.")
 				if nr.GateResult != nil && strings.TrimSpace(nr.GateResult.ActionRequired) != "" {
 					message += "：" + nr.GateResult.ActionRequired
 				} else if detail := strings.TrimSpace(nr.Error); detail != "" {
@@ -1498,7 +1511,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lastIteration, maxIterations, failedAction)+err.Error())
+				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error())
 			}) {
 				return
 			}
@@ -1540,12 +1553,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				Route domain.RouteValues `json:"route"`
 			}
 			if err := json.Unmarshal(raw, &result); err != nil {
-				failNode(fmt.Errorf("路由文件无效: %w", err), false)
+				failNode(fmt.Errorf(lang.Text("路由文件无效: %w", "Invalid route file: %w"), err), false)
 				return
 			}
 			route = result.Route
 		} else if !errors.Is(readErr, os.ErrNotExist) {
-			failNode(fmt.Errorf("读取路由文件: %w", readErr), false)
+			failNode(fmt.Errorf(lang.Text("读取路由文件: %w", "Read the route file: %w"), readErr), false)
 			return
 		}
 	}
@@ -1573,11 +1586,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			nr.Status = "waiting_approval"
 			nr.RecoveryState = domain.RunRecoveryNone
 			nr.FinishedAt = time.Now().UTC()
-			e.event(r, node.ID, "gate.waiting", "等待人工验证："+manualGateName)
+			e.event(r, node.ID, "gate.waiting", lang.Text("等待人工验证：", "Waiting for manual verification: ")+manualGateName)
 		} else {
 			nr.Status = "succeeded"
 			nr.FinishedAt = time.Now().UTC()
-			e.event(r, node.ID, "node.succeeded", node.Name+" 已完成")
+			e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已完成", " completed"))
 		}
 	}
 	commitErr := e.updateRunErr(runID, commit)
@@ -1590,7 +1603,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			commitErr = e.updateRunErr(runID, commit)
 			if commitErr == nil && outcomeNode != nil {
 				sink(domain.TelemetryEvent{Category: "artifact", Name: "artifact.optional.skipped", Phase: "finish", Level: "warn",
-					Message: fmt.Sprintf("可选产物归档失败，必需产物、路由依据和节点终态已保存：%v", cause)})
+					Message: fmt.Sprintf(lang.Text("可选产物归档失败，必需产物、路由依据和节点终态已保存：%v", "Could not archive optional artifacts. Required artifacts, routing evidence, and the node result were saved: %v"), cause)})
 			}
 		}
 	}
@@ -1615,7 +1628,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				selected = append(selected, edge)
 			}
 		}
-		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "route.decided", Phase: "finish", Message: fmt.Sprintf("路由决策：%v", decision.Values), Attributes: map[string]any{"route": decision.Values, "selectedEdges": decision.SelectedEdges, "matchedEdges": selected}})
+		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "orchestration", Name: "route.decided", Phase: "finish", Message: fmt.Sprintf(lang.Text("路由决策：%v", "Route decision: %v"), decision.Values), Attributes: map[string]any{"route": decision.Values, "selectedEdges": decision.SelectedEdges, "matchedEdges": selected}})
 	}
 	for _, artifact := range artifacts {
 		e.observe(runID, node.ID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.published", Phase: "finish", Message: artifact.Name, Attributes: map[string]any{"artifactId": artifact.ID, "path": artifact.Path, "mediaType": artifact.MediaType, "size": artifact.Size, "sha256": artifact.SHA256}})
@@ -1647,14 +1660,15 @@ func (e *Engine) archivePreviewAfterBuild(runID string) {
 }
 
 func (e *Engine) completeSkippedPreviewBuild(runID string, node domain.WorkflowNode, executionGeneration, executionAttempt int, current domain.Run, evidence string) {
-	reason := "工作区没有前端工程，已跳过预览"
+	lang := locale.Language(current.ExecutionContext.Language)
+	reason := lang.Text("工作区没有前端工程，已跳过预览", "Preview skipped because the workspace has no frontend project.")
 	if extra := strings.TrimSpace(evidence); extra != "" {
 		reason = reason + "（" + extra + "）"
 	}
 	if e.preview != nil {
 		e.preview.Skip(current, reason)
 	}
-	output := "# 前端预览\n\n已跳过：工作区没有可构建的前端工程。业务交付不受影响。\n"
+	output := lang.Text("# 前端预览\n\n已跳过：工作区没有可构建的前端工程。业务交付不受影响。\n", "# Frontend preview\n\nThe workspace has no buildable frontend project. The rest of delivery can continue.\n")
 	if extra := strings.TrimSpace(evidence); extra != "" {
 		output += "\n" + extra + "\n"
 	}
@@ -1670,7 +1684,7 @@ func (e *Engine) completeSkippedPreviewBuild(runID string, node domain.WorkflowN
 		nr.Error = ""
 		nr.Status = "succeeded"
 		nr.FinishedAt = time.Now().UTC()
-		e.event(r, node.ID, "node.succeeded", node.Name+" 已跳过（非前端仓库）")
+		e.event(r, node.ID, "node.succeeded", node.Name+lang.Text(" 已跳过（非前端仓库）", " skipped (no frontend project)"))
 	})
 }
 
@@ -1686,7 +1700,7 @@ func scriptLanguageLabel(language string) string {
 // session id behind. The CLI then exits with "No conversation found", which
 // has no terminal result, and the missing submit_gate_result path would
 // otherwise park the node on an empty human confirmation.
-func (e *Engine) dropLostCLISession(runID, nodeID, output string, err error) bool {
+func (e *Engine) dropLostCLISession(lang locale.Language, runID, nodeID, output string, err error) bool {
 	if !lostCLISession(output, err) {
 		return false
 	}
@@ -1699,12 +1713,12 @@ func (e *Engine) dropLostCLISession(runID, nodeID, output string, err error) boo
 		nr.SessionID = ""
 		nr.ResumeSessionID = ""
 		dropped = true
-		e.event(r, nodeID, "agent.session.dropped", "原来的 CLI 会话已不在这台执行机器上，本节点将重新开始")
+		e.event(r, nodeID, "agent.session.dropped", lang.Text("原来的 CLI 会话已不在这台执行机器上，本节点将重新开始", "The original CLI session is unavailable on this machine. Restarting the node."))
 	})
 	if dropped {
 		e.observe(runID, nodeID, domain.TelemetryEvent{
 			Category: "lifecycle", Name: "agent.session.dropped", Phase: "progress", Level: "warn",
-			Message: "CLI 会话不存在，已放弃续跑并重新开始本节点",
+			Message: lang.Text("CLI 会话不存在，已放弃续跑并重新开始本节点", "The CLI session is missing. The node will run from the start."),
 		})
 	}
 	return dropped
@@ -1819,23 +1833,23 @@ func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) st
 // Only a gate configured with onFailure=loop retries; any other gate policy is
 // named, and a failure no gate decided (the executor itself failed) says so
 // instead of naming an empty policy.
-func agentLoopSkipMessage(failedAction string) string {
+func agentLoopSkipMessage(lang locale.Language, failedAction string) string {
 	if failedAction == "" {
-		return "本轮执行失败（不是门禁未通过），不进入自修正"
+		return lang.Text("本轮执行失败（不是门禁未通过），不进入自修正", "The executor failed. No verification gate requested self-correction.")
 	}
-	return "门禁失败策略为 " + failedAction + "，跳过自修正"
+	return lang.Text("门禁失败策略为 ", "The gate failure policy is ") + failedAction + lang.Text("，跳过自修正", ". Skipping self-correction.")
 }
 
 // agentLoopHumanMessage prefixes the hand-off to a person when a looping role
 // stops. It claims the self-correction budget is spent only when every
 // iteration actually ran, and names the gate policy when a gate (rather than
 // the executor) ended the loop early, matching agentLoopSkipMessage.
-func agentLoopHumanMessage(iterations, maxIterations int, failedAction string) string {
+func agentLoopHumanMessage(lang locale.Language, iterations, maxIterations int, failedAction string) string {
 	if iterations >= maxIterations {
-		return "Agent 自修正次数已耗尽，转人工判断："
+		return lang.Text("Agent 自修正次数已耗尽，转人工判断：", "The agent reached its self-correction limit. Requesting a human decision: ")
 	}
 	if failedAction == "" {
-		return fmt.Sprintf("Agent 第 %d 轮执行失败，未进入自修正，转人工判断：", iterations)
+		return fmt.Sprintf(lang.Text("Agent 第 %d 轮执行失败，未进入自修正，转人工判断：", "The agent failed on attempt %d. Requesting a human decision: "), iterations)
 	}
-	return fmt.Sprintf("Agent 第 %d 轮门禁未通过（失败策略为 %s），未进入自修正，转人工判断：", iterations, failedAction)
+	return fmt.Sprintf(lang.Text("Agent 第 %d 轮门禁未通过（失败策略为 %s），未进入自修正，转人工判断：", "The gate failed on attempt %d with failure policy %s. Requesting a human decision: "), iterations, failedAction)
 }

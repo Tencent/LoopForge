@@ -2301,7 +2301,8 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-workspace-error{margin:0;color:var(--hui-error);font-size:12px;line-height:1.4}
 #runnersView .runner-workspace-error[hidden]{display:none}
 #runnersView .runner-command-box{display:flex;align-items:center;gap:12px;padding:6px 8px 6px 16px;border:0;border-radius:10px;background:var(--rv-term)}
-#runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:7px 0;overflow-x:auto;overflow-y:hidden;white-space:nowrap;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+/* Preserve whitespace in workspace paths when the command is selected. */
+#runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:7px 0;overflow-x:auto;overflow-y:hidden;white-space:pre;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
 /* Chrome 121+ ignores ::-webkit-scrollbar unless standard scrollbar properties are reset to auto. */
 @supports selector(::-webkit-scrollbar){
   #runnersView .runner-command-box pre{scrollbar-width:auto;scrollbar-color:auto}
@@ -2378,6 +2379,7 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-machine-icon .harness-icon{width:17px;height:17px}
 #runnersView .runner-card-title{flex:1;min-width:0}
 #runnersView .runner-card-name{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+#runnersView .runner-card-name-line{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%}
 #runnersView .runner-card-name b{max-width:100%;overflow:hidden;color:var(--rv-text);font-size:14px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
 #runnersView .runner-card-title small{display:block;margin-top:3px;color:var(--rv-muted);font-size:11.5px;line-height:1.45}
 #runnersView .runner-platform-card .runner-card-name{flex-wrap:wrap}
@@ -2420,9 +2422,10 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runnersView .runner-auth-tip{display:grid;place-items:center;flex:none;width:24px;height:24px;margin-right:-4px;padding:0;border:0;border-radius:6px;background:none;color:var(--rv-muted);cursor:help}
 #runnersView .runner-auth-tip span{box-sizing:border-box;display:grid;place-items:center;width:15px;height:15px;border:1px solid currentColor;border-radius:50%;font-size:10px;font-weight:700;line-height:1}
 #runnersView .runner-auth-tip:is(:hover,:focus-visible){background:var(--rv-hover);color:var(--rv-text)}
-#runnersView .runner-more{display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--rv-muted);cursor:pointer;transition:background .16s,color .16s}
-#runnersView .runner-more:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--rv-hover);color:var(--rv-text)}
-#runnersView .runner-more .harness-icon{width:16px;height:16px}
+#runnersView :is(.runner-more,.runner-card-rename){display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--rv-muted);cursor:pointer;transition:background .16s,color .16s}
+#runnersView .runner-card-rename{flex:none;width:24px;height:24px}
+#runnersView :is(.runner-more,.runner-card-rename):is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--rv-hover);color:var(--rv-text)}
+#runnersView :is(.runner-more,.runner-card-rename) .harness-icon{width:16px;height:16px}
 #runnersView .runner-runtime-empty{padding:12px 0;color:var(--rv-muted-2);font-size:12px}
 #confirmModal .runner-model-card{box-sizing:border-box;width:min(660px,94vw)}
 #confirmModal .runner-model-editor{max-height:min(55dvh,540px);overflow:auto;margin-top:14px}
@@ -2621,6 +2624,9 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 /* 主体内容 Body */
 .flow-settings-body {
   display: grid;
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
   grid-template-columns: 1.25fr 1fr;
   gap: 24px;
   padding: 20px 22px;
@@ -3007,7 +3013,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 /* --- 角色定义页：单行列表 --- */
 #agentsView .agent-list-table{display:block;width:100%;margin:4px 0 0}
 #agentsView .agent-row{
-  display:grid;grid-template-columns:minmax(0,1fr) 180px 220px 76px 32px;align-items:center;gap:16px;
+  display:grid;grid-template-columns:minmax(0,1fr) 180px 180px 200px 32px;align-items:center;gap:16px;
   height:72px;padding:0 14px;border-radius:var(--hu-r);color:var(--hu-text);font-size:14px;cursor:pointer;outline:0;
   transition:background-color var(--hu-dur);
 }
@@ -3030,6 +3036,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-row-config .loop{color:var(--hu-accent)}
 #agentsView .agent-row-config .empty{color:var(--hu-faint)}
 #agentsView .agent-row-uses{color:var(--hu-muted);font-size:13px;text-align:right}
+#agentsView .agent-row-uses em{display:block;margin-top:2px;color:var(--hu-faint);font-size:12px;font-style:normal;line-height:16px}
 #agentsView .agent-row-uses.zero{color:var(--hu-faint)}
 #agentsView .agent-row-more{display:flex;justify-content:flex-end;overflow:visible}
 #agentsView .agent-more-btn{

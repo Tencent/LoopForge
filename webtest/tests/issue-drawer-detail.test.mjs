@@ -2,6 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('the English overview localizes missing TAPD and branch defaults and keeps explicit values', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const facts = () => Array.from(app.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  app.evaluate(`{
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', tapdId:'',
+      repositoryIds:['qa-repository'], repositoryBranches:{}};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('TAPD reporting link') && text.includes('Unbound (still counted)')));
+  assert.ok(facts().some(text => text.includes('Create a new branch')));
+  app.evaluate(`{
+    const issue=state.issueDetailData.issue;
+    issue.repositoryBranches={'qa-repository':'feature/退款'};
+    issue.tapdId='TAPD-123';
+    renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('feature/退款')));
+  assert.ok(facts().some(text => text.includes('TAPD-123')));
+});
+
 test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -151,4 +173,18 @@ test('issue activity falls back to the frozen skip when run events are omitted',
   assert.match(labels[0], /Implement · 未选择此分支/);
   assert.equal(labels[1].match(/节点已跳过/g)?.length, 1);
   assert.match(labels[1], /已有跳过事件/);
+});
+test('the activity tab selected while a requirement loads stays open', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const issue = { id: 'shift-handoff', projectId: 'project-1', title: 'Shift handoff', status: 'backlog' };
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  app.router.get('/api/issues/' + issue.id, () => response);
+  const opening = app.evaluate("openIssueDetail('shift-handoff')");
+  app.document.querySelector('[data-dtab="activity"]').click();
+  finish({ issue, comments: [{ id: 'receipt', authorId: 'Owner', body: 'Read at shift change', createdAt: '2026-12-02T00:00:00Z' }] });
+  await opening;
+  assert.equal(app.evaluate('state.issueDetailTab'), 'activity');
+  assert.match(app.document.querySelector('#issueDetailBody').textContent, /Read at shift change/);
 });
