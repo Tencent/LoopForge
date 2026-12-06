@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { loadApp, WEB_ROOT } from '../lib/load-app.mjs';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 const HAN = /[\u3400-\u9fff]/;
 
@@ -211,6 +211,57 @@ test('child SOP panel redraws when a retried child run fails again with a new er
   const panelText = app.document.querySelector('.child-sop-panel')?.textContent || '';
   assert.match(panelText, /second failure error/, 'panel must redraw when same-status retry yields a new error');
   assert.doesNotMatch(panelText, /first failure error/);
+});
+
+test('child polling preserves an in-progress approval note and its focus in the parent run', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const childStep = { id: 'check', name: 'Check evidence', type: 'script' };
+  let child = {
+    id: 'run-evidence', status: 'running', updatedAt: '2026-12-07T01:00:00Z',
+    workflowSnapshot: { id: 'evidence', name: 'Evidence check', nodes: [childStep], edges: [] },
+    nodes: { check: { status: 'running', attempt: 1 } },
+  };
+  const parent = {
+    id: 'run-signoff', status: 'running', createdAt: child.updatedAt,
+    workflowSnapshot: { id: 'signoff', name: 'Refund sign-off', edges: [], nodes: [
+      { id: 'approve', name: 'Approve refunds', type: 'approval' },
+      { id: 'evidence', name: 'Collect evidence', type: 'sop', sopWorkflowId: 'evidence' },
+    ] },
+    nodes: {
+      approve: { status: 'waiting_approval', attempt: 1 },
+      evidence: { status: 'running', attempt: 1, childRunId: child.id },
+    },
+  };
+  app.router.get('/api/runs/run-signoff', () => parent);
+  app.router.get('/api/runs/run-evidence', () => child);
+  app.evaluate(`switchView('runs');showRunDetail('run-signoff')`);
+  await settle(5);
+  const field = () => app.document.querySelector('#runDetail .approval-callout [data-human-context]');
+  const original = field();
+  assert.ok(original);
+  original.value = 'Archive the verified refund totals.';
+  original.focus();
+  original.setSelectionRange(8, 15);
+
+  const poll = async () => {
+    app.evaluate(`state.childRuns['run-evidence'].at=0;refreshChildRuns(state.activeRun)`);
+    await settle(5);
+  };
+  child = { ...child, updatedAt: '2026-12-07T01:00:05Z' };
+  await poll();
+  assert.equal(field(), original, 'a timestamp-only change leaves the form mounted');
+  child = {
+    ...child, status: 'waiting',
+    nodes: { check: { status: 'waiting_approval', attempt: 1 } },
+  };
+  await poll();
+  assert.match(app.document.querySelector('.child-sop-callout').textContent, /awaits human approval/);
+  assert.equal(field().value, original.value);
+  assert.equal(app.document.activeElement, field());
+  assert.deepEqual([field().selectionStart, field().selectionEnd], [8, 15]);
+  app.evaluate(`state.activeRun.nodes.approve.attempt=2;renderRunDetail(state.activeRun)`);
+  assert.equal(field().value, '', 'a new approval attempt starts with a fresh field');
 });
 
 test('runStepStatusText recognizes English and Chinese manually passed script activities', async (t) => {

@@ -2385,19 +2385,15 @@ function syncChildRunCache(run){
   if(!run?.id||!state.childRuns?.[run.id])return;
   state.childRuns[run.id]={...(state.childRuns[run.id]||{}),run,at:Date.now(),loading:false};
 }
-/** 子流程控制标记及面板展示字段（错误、重试次数、恢复原因、活动）变化都要刷新父节点。 */
+// Background timestamps do not affect what the parent shows about this child.
 function childRunSignature(run){
-  const nodes=Object.entries(run?.nodes||{}).map(([k,v])=>[
-    k,
-    v?.status||'',
-    v?.attempt||0,
-    v?.recoveryState||'',
-    v?.failureKind||'',
-    Boolean(v?.gateResult)?'1':'0',
-    v?.activity||'',
-    String(v?.error||'').slice(0,200),
-  ].join(':')).sort().join('|');
-  return `${run?.status||''}:${Boolean(run?.pauseRequested)}:${Boolean(run?.cancelRequested)}:${run?.updatedAt||''}:${run?.finishedAt||''}||${nodes}`;
+  const workflow=run.workflowSnapshot;
+  const nodes=(workflow?.nodes||[]).map(node=>{
+    const result=run.nodes?.[node.id];
+    return [node.id,node.name,result?.status,result?.attempt,result?.reworkCount,
+      runStepStatusText(result),runRecoveryKind(result),String(result?.error||'').slice(0,200)];
+  });
+  return JSON.stringify([run.status,run.pauseRequested,run.cancelRequested,workflow?.name||run.workflowId,nodes]);
 }
 // Where the child LOOP needs attention: a pending human decision first, then a failure, then the running node.
 function childRunFocus(child){
@@ -3277,6 +3273,9 @@ function renderRunDetail(r){
   const runDescription = ctx.issue?.description || r.input;
   const descriptionExpanded = host.dataset.runId === r.id &&
     host.querySelector('.run-header-description')?.open;
+  const approval=host.dataset.runId===r.id?host.querySelector('[data-run-approval]'):null;
+  const note=approval?.querySelector('[data-human-context]');
+  const noteSelection=note&&document.activeElement===note?[note.selectionStart,note.selectionEnd,note.selectionDirection]:null;
   let workspacePane=host.querySelector('.run-detail-main > [data-run-pane="workspace"]');
   if(!workspacePane){
     host.innerHTML='<div class="run-detail-main"><div class="run-pane" data-run-pane="workspace" hidden></div></div>';
@@ -3359,6 +3358,17 @@ function renderRunDetail(r){
   bindChildSOPActions(host,r,pg);
   bindRunEvalPane(r,host);
   bindKnowledgeCiteInteractions(host);
+  if(note){
+    const current=host.querySelector('[data-run-approval]');
+    const field=current?.dataset.runApproval===approval.dataset.runApproval?current.querySelector('[data-human-context]'):null;
+    if(field){
+      field.value=note.value;
+      if(noteSelection){
+        field.focus({preventScroll:true});
+        field.setSelectionRange(...noteSelection);
+      }
+    }
+  }
   if(runDetailTab==='eval')loadRunEval(r.id);
 }
 function fallbackCopyText(value){
