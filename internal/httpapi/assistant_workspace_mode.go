@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
@@ -43,6 +44,11 @@ func (h *assistantHandlers) workspaceRepositoryPrompt(s *AgentToolSession, root,
 	if s.ProjectID == "" {
 		return "", "", nil
 	}
+	lang := locale.Chinese
+	if s.ctx != nil {
+		lang = locale.FromContext(s.ctx)
+	}
+	heading := lang.Text(workspaceRepositoryHeading, "Registered repositories for this project (authoritative JSON data):\n")
 	repositories := workspaceRepositoryHints(h.repo, s.ProjectID)
 	catalog := jsonObject(repositories)
 	sum := sha256.Sum256([]byte(s.ProjectID + "\n" + s.workspaceRun() + "\n" + catalog))
@@ -52,8 +58,8 @@ func (h *assistantHandlers) workspaceRepositoryPrompt(s *AgentToolSession, root,
 	}
 	fileHash := "file:" + hash
 	if confirmedHash != fileHash && len(catalog) <= workspaceRepositoryInlineBytes &&
-		runtime.PromptFitsArgv(promptBytes+len(workspaceRepositoryHeading)+len(catalog)+1) {
-		return workspaceRepositoryHeading + catalog + "\n", hash, nil
+		runtime.PromptFitsArgv(promptBytes+len(heading)+len(catalog)+1) {
+		return heading + catalog + "\n", hash, nil
 	}
 
 	// Attachments are regenerated before each launch, including on resume.
@@ -73,7 +79,7 @@ func (h *assistantHandlers) workspaceRepositoryPrompt(s *AgentToolSession, root,
 	if confirmedHash == fileHash {
 		return "", "", nil
 	}
-	return fmt.Sprintf("当前项目登记的完整仓库清单位于 %q。每行一个 JSON 对象，以这个文件里的最新清单为准。需要定位或检出仓库时，先读取或搜索该文件，必要时分段读取。\n", path), fileHash, nil
+	return fmt.Sprintf(lang.Text("当前项目登记的完整仓库清单位于 %q。每行一个 JSON 对象，以这个文件里的最新清单为准。需要定位或检出仓库时，先读取或搜索该文件，必要时分段读取。\n", "The current project repository list is in %q (one JSON object per line). Read or search it before selecting or checking out a repository.\n"), path), fileHash, nil
 }
 
 // assistantHandoffAck is the visible text a phase ends with after a handoff.
@@ -84,6 +90,10 @@ func (h *assistantHandlers) workspaceRepositoryPrompt(s *AgentToolSession, root,
 const assistantHandoffAck = "好的。"
 
 const assistantHandoffNotice = "内部控制指令，不向用户展示或复述：只回复一句「好的。」并结束本阶段，不再输出其他说明、搜索或调用工具。平台会自动续接当前原生会话，继续完成本轮用户请求。不要解释交接、进程重启、工具注入或运行模式等内部机制。"
+
+func handoffNotice(lang locale.Language) string {
+	return lang.Text(assistantHandoffNotice, "Internal control instruction. Reply only “Okay.” and end this phase without further tool calls. The platform will resume the current turn in the new session. Do not explain the handoff or runtime mechanisms to the user.")
+}
 
 type assistantModeEventFilter struct {
 	mu           sync.Mutex
@@ -126,10 +136,11 @@ func workspaceIntegrationCatalog(s *AgentToolSession) []agentToolDescriptor {
 }
 
 func agentToolSessionInstructions(s *AgentToolSession) string {
+	lang := sessionLanguage(s)
 	if s.RuntimeMode == domain.AssistantModeWorkspace {
-		return assistantWorkspaceSystemPrompt
+		return lang.Text(assistantWorkspaceSystemPrompt, assistantEnglishWorkspace)
 	}
-	return agentToolInstructions(s.Mode) + spaceDeliverableSuffix(s)
+	return agentToolInstructions(s.Mode, lang) + spaceDeliverableSuffix(s)
 }
 
 func (s *AgentToolSession) requestMode(mode string) { s.mu.Lock(); s.pendingMode = mode; s.mu.Unlock() }

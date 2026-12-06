@@ -60,11 +60,11 @@ import { runProblems, useConversationRuns } from "./runs.js";
 import { isWorkflowDocument, reconcileOperation, visibleSidebarArtifact } from "./platform.js";
 import { isGeneratedArtifact, shouldRevealArtifactPanel } from "./artifact-autoreveal.js";
 import { IconButton, Dialog, Menu, SelectMenu, CredentialAction } from "./ui";
-import { CLIInstallAction, isCLIInstallNotice } from "./cli-install.jsx";
+import { CLIInstallAction, displayCLIInstallNotice, isCLIInstallNotice } from "./cli-install.jsx";
 import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, displayProjectName, uiText } from "./display-copy.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
 import ReferenceInput from "./ReferenceInput";
 import Participants, { Avatar, authorFor } from "./Participants";
@@ -125,6 +125,12 @@ const draftSnapshot = ({ text, attachments, references }) => JSON.stringify({ te
 const sidebarWidthKey = "agentflow.sidebarWidth";
 const sidebarLayoutKey = "agentflow.sidebarLayoutVersion";
 const sidebarLayoutVersion = "grasp-reference-v3";
+function unreadLabel(count) {
+  return uiText(`${count} 条未读`, `${count} unread`);
+}
+function showMoreConversations(count) {
+  return uiText(`展开其余 ${count} 条`, `Show ${count} more`);
+}
 function sidebarViewport() {
   try {
     // The workbench and settings share the host's desktop breakpoint.
@@ -323,7 +329,7 @@ function AssistantTurn({ message, steps, deferredActivity, assets, projectId, se
       {message.failure && message.generationId && !local ? (
         <GenerationDiagnostics sessionId={sessionId} generationId={message.generationId} failure={message.failure} onCLIInstall={onCLIInstall} readOnly={readOnly} />
       ) : message.unfinished ? (
-        <p className="reply-stopped">本轮未完成 · {message.unfinished}</p>
+        <p className="reply-stopped">{uiText("本轮未完成 · ", "Reply unfinished · ")}{displayCLIInstallNotice(message.unfinished)}</p>
       ) : reply.stopped ? (
         <p className="reply-stopped">已停止，以上是停止前的内容。</p>
       ) : null}
@@ -463,7 +469,7 @@ export default function App() {
   // One poll feeds the cards, the reply status and the tool rows alike.
   const approvals = useNativeApprovals(chat);
   const waitingApproval = Boolean(chat.busy) && approvals.count > 0;
-  const sessionTitle = chat.session?.displayTitle || chat.session?.title || "新对话";
+  const sessionTitle = sessionName(chat.session) || "新对话";
   const canRenameSession = !chat.readOnly && !chat.session?.shared;
   const titleReveal = useTitleReveal(
     chat.session?.id,
@@ -695,8 +701,8 @@ export default function App() {
   const currentProject = chat.projects.find((p) => p.id === chat.projectId);
   const projectName =
     currentProject?.name ||
-    (chat.projectId && (chat.session?.projectName || chat.projectId)) ||
-    "个人对话";
+    (chat.projectId && (displayProjectName(chat.projectId, chat.session?.projectName) || chat.projectId)) ||
+    displayCopy("个人对话");
   const protectsKnowledge = chat.session?.knowledgeRestricted ||
     chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
   const linkViewable = chat.projectId && !chat.session?.runId && !protectsKnowledge;
@@ -944,7 +950,7 @@ export default function App() {
         };
         const value = insertMention("", { start: 0, end: 0 }, ref);
         const initialText = issueMention.intent === "clarify"
-          ? `${value.text}帮我澄清这个需求`
+          ? `${value.text}${displayCopy("帮我澄清这个需求")}`
           : value.text;
         const initialCaret = initialText.length;
         setText(initialText);
@@ -1297,6 +1303,7 @@ export default function App() {
   const [collapsedTasks, setCollapsedTasks] = useState({});
   const [expandedTasks, setExpandedTasks] = useState({});
   const [scheduleJobs, setScheduleJobs] = useState([]);
+  const enabledPromptJobs = scheduleJobs.filter((job) => job.skipDispatch && job.enabled).length;
   const [runningScheduleId, setRunningScheduleId] = useState("");
 
   const activeSessionSummary = useMemo(
@@ -1314,6 +1321,7 @@ export default function App() {
     if (!taskId) return null;
     return scheduleJobs.find((job) => job.id === taskId) || null;
   }, [activeSessionSummary?.taskId, scheduleJobs]);
+  const scheduleMinutes = Math.max(1, Math.round((activeScheduleJob?.intervalSec || 3600) / 60));
 
   useEffect(() => {
     if (!chat.activeId) return;
@@ -1879,7 +1887,7 @@ export default function App() {
             <button
               type="button"
               className={`panel-toggle changes-toggle ${panel && panelView === "changes" ? "active" : ""}`}
-              title="查看本次会话的代码改动"
+              title={uiText("查看本次会话的代码改动", "View code changes in this conversation")}
               aria-label={`查看改动，共 ${workspaceChanges.files.length} 个文件`}
               aria-expanded={panel && panelView === "changes"}
               aria-controls="conversation-artifacts"
@@ -1931,7 +1939,9 @@ export default function App() {
               ) : null}
             </span>
             {!panel && artifactUnread ? (
-              <span className="sr-only" id="artifact-unread-description">{artifactUnread} 个新产物</span>
+              <span className="sr-only" id="artifact-unread-description">
+                {uiText(`${artifactUnread} 个新产物`, `${artifactUnread} new ${artifactUnread === 1 ? "artifact" : "artifacts"}`)}
+              </span>
             ) : null}
           </button> : null}
         </div>
@@ -2024,8 +2034,8 @@ export default function App() {
                 <span
                   className="sidebar-tab-dot"
                   data-tone="unread"
-                  title={`${sidebarTabBadges.personal.unread} 条未读`}
-                  aria-label={`${sidebarTabBadges.personal.unread} 条未读`}
+                  title={unreadLabel(sidebarTabBadges.personal.unread)}
+                  aria-label={unreadLabel(sidebarTabBadges.personal.unread)}
                 />
               ) : null}
             </button>
@@ -2055,8 +2065,8 @@ export default function App() {
                 <span
                   className="sidebar-tab-dot"
                   data-tone="unread"
-                  title={`${sidebarTabBadges.scheduled.unread} 条未读`}
-                  aria-label={`${sidebarTabBadges.scheduled.unread} 条未读`}
+                  title={unreadLabel(sidebarTabBadges.scheduled.unread)}
+                  aria-label={unreadLabel(sidebarTabBadges.scheduled.unread)}
                 />
               ) : null}
             </button>
@@ -2181,7 +2191,7 @@ export default function App() {
                               ) : group.failed ? (
                                 <span className="sidebar-tab-dot" data-tone="failed" title="执行失败" />
                               ) : group.unread > 0 ? (
-                                <span className="sidebar-tab-dot" data-tone="unread" title={`${group.unread} 条未读`} />
+                                <span className="sidebar-tab-dot" data-tone="unread" title={unreadLabel(group.unread)} />
                               ) : null}
                               <span className="sidebar-task-count">{group.sessions.length}</span>
                             </div>
@@ -2206,7 +2216,7 @@ export default function App() {
                                     }))
                                   }
                                 >
-                                  展开其余 {hidden} 条
+                                  {showMoreConversations(hidden)}
                                 </button>
                               ) : null}
                               {showAll && group.sessions.length > SCHEDULED_TASK_PREVIEW_LIMIT ? (
@@ -2338,7 +2348,7 @@ export default function App() {
                                 }))
                               }
                             >
-                              展开其余 {hidden} 条
+                              {showMoreConversations(hidden)}
                             </button>
                           ) : null}
                           {showAll && group.sessions.length > PROJECT_PREVIEW_LIMIT ? (
@@ -2379,7 +2389,10 @@ export default function App() {
           </div>
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
-              <span>{scheduleJobs.filter((j) => j.skipDispatch && j.enabled).length} 个任务启用中</span>
+              <span>{uiText(
+                `${enabledPromptJobs} 个任务启用中`,
+                `${enabledPromptJobs} ${enabledPromptJobs === 1 ? "task" : "tasks"} enabled`,
+              )}</span>
               <button
                 type="button"
                 onClick={() => navigate("aiSchedules", { projectId: chat.projectId })}
@@ -2394,7 +2407,7 @@ export default function App() {
         className={`conversation-main ${!chat.activeId ? "empty-conversation" : ""}`}
       >
         {isViewingScheduled && activeSessionSummary?.taskId ? (
-          <div className="scheduled-context-banner" role="region" aria-label="定时任务信息">
+          <div className="scheduled-context-banner" role="region" aria-label={displayCopy("定时任务信息")}>
             <div className="scheduled-context-meta">
               <HarnessIcon name="clock" size={14} />
               <b data-i18n-skip={activeScheduleJob?.name || activeSessionSummary.title ? "" : undefined}>
@@ -2402,7 +2415,10 @@ export default function App() {
               </b>
               {activeScheduleJob?.cron || activeScheduleJob?.intervalSec ? (
                 <span>
-                  · {activeScheduleJob.cron || `每 ${Math.max(1, Math.round((activeScheduleJob.intervalSec || 3600) / 60))} 分钟`}
+                  · {activeScheduleJob.cron || uiText(
+                    `每 ${scheduleMinutes} 分钟`,
+                    `Every ${scheduleMinutes} ${scheduleMinutes === 1 ? "minute" : "minutes"}`,
+                  )}
                 </span>
               ) : null}
               {activeScheduleJob?.sessionMode === "fixed" ? <span>· 固定同一会话</span> : null}
@@ -2460,6 +2476,9 @@ export default function App() {
             follow={follow}
             loading={!chat.session && !chat.error}
             earlier={!!chat.session?.messagesPartial}
+            live={chat.live}
+            busy={chat.busy}
+            generation={chat.generation}
             renderMessage={(message, index) =>
                 isProposalTimeout(message, messages[index - 1]) ? null : confirmationCaption(message, messages[index - 1]) ? (
                   <div
@@ -2581,12 +2600,14 @@ export default function App() {
                           const file = <Attachment key={a.id} attachment={a}
                             localPreviewURL={previews.uploaded.get(a.id)} sessionId={chat.session.id} onOpen={openArtifact} />;
                           if (!canPrepareWorkflowDraft || !isWorkflowDocument(a.name)) return file;
+                          const saveDraft = displayCopy("存为流程草稿");
                           return <div key={a.id} className="workflow-document">
                             {file}
                             <button type="button" disabled={uploading || chat.busy}
-                              aria-label={`存为流程草稿 ${a.name}`} onClick={() => prepareWorkflowDraft({ attachment: a })}>
+                              data-i18n-skip-attrs="aria-label"
+                              aria-label={`${saveDraft} ${a.name}`} onClick={() => prepareWorkflowDraft({ attachment: a })}>
                               <HarnessIcon name="workflow" size={13} />
-                              存为流程草稿
+                              {saveDraft}
                             </button>
                           </div>;
                         })}
@@ -2688,7 +2709,7 @@ export default function App() {
           <div className="composer-column">
             {chat.error && !(chat.generation?.failure && chat.error === chat.generation.error) ? (
               <div className={cliInstalled ? "chat-error cli-install-success" : "chat-error"}>
-                <span role={cliInstalled ? "status" : "alert"}>{chat.error}</span>
+                <span role={cliInstalled ? "status" : "alert"}>{displayCLIInstallNotice(chat.error)}</span>
                 <CredentialAction text={chat.error} />
                 <CLIInstallAction text={chat.error} onResult={chat.adoptCLIInstall} />
                 <IconButton label="关闭提示" onClick={() => chat.setError("")}>
@@ -2727,8 +2748,9 @@ export default function App() {
               <div className="readonly-notice" role="status">
                 <HarnessIcon name="eye" size={16} aria-hidden="true" />
                 <span>
-                  你不是「<span data-i18n-skip="">{projectName}</span>
-                  」的成员，只能查看这个会话。加入项目后可以继续聊。
+                  {uiText("你不是「", "This conversation is read-only. Join ")}
+                  <span data-i18n-skip="">{projectName}</span>
+                  {uiText("」的成员，只能查看这个会话。加入项目后可以继续聊。", " to reply.")}
                 </span>
               </div>
             ) : (
@@ -3102,11 +3124,6 @@ export default function App() {
         </div>
         {!chat.activeId && !chat.readOnly ? (
           <section className="home-starters" aria-label="可以这样开始">
-            <div className="home-section-heading">
-              <button className="quiet-button" type="button" onClick={() => setDialog({ type: "delivery-example" })}>
-                查看交付示例
-              </button>
-            </div>
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
                 <button
@@ -3197,7 +3214,6 @@ export default function App() {
               edit: dialog.fork ? "创建分支" : "编辑消息",
               settings: "设置",
               advanced: "高级设置",
-              "delivery-example": "查看交付示例",
             }[dialog.type]
           }
           onClose={closeDialog}
@@ -3299,16 +3315,6 @@ export default function App() {
                   <p className="end-label">没有匹配的会话</p>
                 ) : null}
               </div>
-            </>
-          ) : dialog.type === "delivery-example" ? (
-            <>
-              <p>以产品发布为例，把“准备下周发布”拆成可核对的步骤。</p>
-              <ol>
-                <li>说明发布内容、受众及上线日期。</li>
-                <li>让流程角色起草公告和发布计划，由负责人确认。</li>
-                <li>确认后输出发布清单，列明渠道、时间、责任人和回退步骤。</li>
-              </ol>
-              <p className="muted">示例仅供查看，无需配置执行器、仓库或执行机器。</p>
             </>
           ) : dialog.type === "delete" ? (
             <p>

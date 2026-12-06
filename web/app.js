@@ -91,6 +91,9 @@ async function api(path, options={}) {
   try{
     const request={...fetchOpts};
     if(!request.headers&&!(request.body instanceof FormData))request.headers={'Content-Type':'application/json'};
+    if(typeof path==='string'&&path.startsWith('/api/')&&window.lfLang){
+      request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
+    }
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
@@ -2339,7 +2342,7 @@ async function applyFlowRoute(){
   state.selectedNode=null;
   localStorage.setItem('agentflow.activeWorkflow',id);
   renderWorkflowMeta();renderCanvas();renderProperties();
-  refreshGenericWorkflowRoles();
+  refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
 }
 function runViewHash(id){return id?`#/runs/${encodeURIComponent(id)}`:'#/runs'}
 function syncRunHash(id){
@@ -2503,7 +2506,9 @@ function switchView(name){
   if(name==='platform')renderPlatformAdminPanel();
   if(name==='projects'){
     renderProjectAdmin();
-    if(!staying)refreshIssues().then(()=>{if(activeViewName()==='projects')renderProjectAdmin()});
+    if(!staying)refreshIssues().then(()=>{
+      if(activeViewName()==='projects'&&!state.projectAdminDetailId)renderProjectList();
+    });
   }
   if(name==='projectCredentials')loadProjectCredentialsPage();
   if(assetViews.includes(name)){
@@ -2518,6 +2523,6 @@ function switchView(name){
   if(name==='knowledge'&&typeof loadKnowledgeView==='function')loadKnowledgeView();
   if(name==='runners')refreshRunners();
   if(name==='guide')renderGuide();
-  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles()}
+  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles();reloadMissingWorkflowRoles()}
 }
 function renderAll(){renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();renderIssues();renderSOPCatalog();renderWorkflowMeta();renderCanvas();renderProperties();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();renderProjectAdmin();renderDashboard();renderGuide();updateApprovalBadge();if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();showDirectRunButton($('#flowView').classList.contains('active'))}

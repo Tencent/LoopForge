@@ -1,3 +1,5 @@
+import { displayCopy, isEnglishUI, uiText } from "./display-copy.js";
+
 // Both the live stream and saved message metadata use this reducer. Tool updates
 // retain their original position; completion events never create duplicate rows.
 export function mergeActivity(previous = [], events = []) {
@@ -140,8 +142,8 @@ export function mergeActivity(previous = [], events = []) {
         steps.push({
           id: event.id,
           kind: "tool",
-          tool: "工具调用",
-          text: "工具调用失败",
+          tool: uiText("工具调用", "Tool call"),
+          text: uiText("工具调用失败", "Tool call failed"),
           failed: true,
           finishedAt: at || "done",
         });
@@ -373,15 +375,36 @@ const groupNouns = {
   浏览: "浏览网页",
   查看: "查看文件",
 };
+const englishGroupActions = {
+  Running: "Running commands",
+  Ran: "Ran commands",
+  Reading: "Reading files",
+  Read: "Read files",
+  Editing: "Editing files",
+  Edited: "Edited files",
+  Browsing: "Browsing the web",
+  Browsed: "Browsed the web",
+  Inspecting: "Inspecting files",
+  Inspected: "Inspected files",
+};
 export function activityGroupSummary(steps = [], { active = false } = {}) {
+  const english = isEnglishUI();
   const parts = [];
   for (const step of steps) {
     if (step.kind === "thinking" || step.kind === "status") continue;
-    const label = activityFace(step).done.replace(/^已/, "");
-    const part = groupNouns[label] || label;
+    const { busy, done } = activityFace(step, english);
+    const label = english ? (active ? busy : done) : done.replace(/^已/, "");
+    const part = (english ? englishGroupActions[label] : groupNouns[label]) || label;
     if (!parts.includes(part)) parts.push(part);
   }
-  if (!parts.length) return active ? "正在思考" : "已思考";
+  if (!parts.length) {
+    const { busy, done } = activityFace({ kind: "thinking" }, english);
+    return active ? busy : done;
+  }
+  if (english) {
+    const text = parts.slice(0, 3).join(", ");
+    return parts.length > 3 ? `${text} and more` : text;
+  }
   const text =
     parts.length > 3 ? `${parts.slice(0, 3).join("、")}等` : parts.join("、");
   return active ? `正在${text}` : `已${text}`;
@@ -454,59 +477,84 @@ export function activityForReply(message, generation, liveSteps = []) {
     return liveSteps;
   return [];
 }
-export function activityFace(step) {
+
+// Status events retain their original text when saved. Translate them here so
+// the same text in a user-authored title stays outside the status translations.
+const englishActivityStatuses = new Map([
+  ["已连接模型，开始思考…", "Connected to the model. Thinking…"],
+  ["正在提交回答…", "Submitting the reply…"],
+  ["继续执行尚未完成的步骤…", "Continuing the remaining steps…"],
+  ["工作区启动失败，已回到平台模式，继续本轮对话。", "The workspace failed to start. This reply is continuing in platform mode."],
+  ["对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。", "The conversation is nearing its context limit. Earlier messages were condensed and the session restarted so the reply can continue."],
+  ["部分执行记录超过保存上限，已省略。", "Some activity details were omitted because they exceeded the storage limit."],
+]);
+
+export function activityFace(step, english = isEnglishUI()) {
+  const face = (kind, busy, done, englishBusy, englishDone) => ({
+    kind,
+    busy: english ? englishBusy : busy,
+    done: english ? englishDone : done,
+  });
   if (step.kind === "thinking")
-    return { kind: "thinking", busy: "正在思考", done: "已思考" };
-  if (step.kind === "status")
-    return { kind: "status", busy: step.text, done: step.text };
+    return face("thinking", "正在思考", "已思考", "Thinking", "Thought");
+  if (step.kind === "status") {
+    let label = step.text;
+    if (english) {
+      const pageCount = label?.match(/^正在调整为要求的 (\d+) 页…$/)?.[1];
+      label = pageCount
+        ? `Adjusting to the requested ${pageCount} ${pageCount === "1" ? "page" : "pages"}…`
+        : englishActivityStatuses.get(label) ?? displayCopy(label);
+    }
+    return { kind: "status", busy: label, done: label };
+  }
   const tool = (step.tool || "")
     .replace(/^mcp__agentflow_session__/, "")
     .replace(/^agentflow__/, "");
   const name = tool.toLowerCase();
   if (name === "verification")
-    return { kind: "verify", busy: "正在验证", done: "已验证" };
+    return face("verify", "正在验证", "已验证", "Verifying", "Verified");
   if (/submit_gate_result/.test(name))
-    return { kind: "verify", busy: "正在提交节点结果", done: "已提交节点结果" };
+    return face("verify", "正在提交节点结果", "已提交节点结果", "Submitting node result", "Submitted node result");
   if (/workbench_workspace_open/.test(name))
-    return { kind: "workflow", busy: "正在打开工作区", done: "已打开工作区" };
+    return face("workflow", "正在打开工作区", "已打开工作区", "Opening workspace", "Opened workspace");
   if (name === "workspace_docker_build")
-    return { kind: "workflow", busy: "正在构建 Docker 镜像", done: "已构建 Docker 镜像" };
+    return face("workflow", "正在构建 Docker 镜像", "已构建 Docker 镜像", "Building Docker image", "Built Docker image");
   if (/workbench_delivery_register/.test(name))
-    return { kind: "workflow", busy: "正在登记交付", done: "已登记交付" };
+    return face("workflow", "正在登记交付", "已登记交付", "Registering delivery", "Registered delivery");
   if (/workbench_publish_artifact/.test(name))
-    return { kind: "tool", busy: "正在发布产物", done: "已发布产物" };
+    return face("tool", "正在发布产物", "已发布产物", "Publishing artifact", "Published artifact");
   if (/todo/.test(name))
-    return { kind: "plan", busy: "正在更新计划", done: "已更新计划" };
+    return face("plan", "正在更新计划", "已更新计划", "Updating plan", "Updated plan");
   if (/^(task|agent)$/.test(name)) {
     const who = step.role || step.subagent;
     return who
-      ? { kind: "role", busy: `「${who}」正在处理`, done: `「${who}」已完成` }
-      : { kind: "role", busy: "正在委派子任务", done: "已委派子任务" };
+      ? face("role", `「${who}」正在处理`, `「${who}」已完成`, `${who} is working`, `${who} finished`)
+      : face("role", "正在委派子任务", "已委派子任务", "Delegating subtask", "Delegated subtask");
   }
   if (/toolsearch|search_tools|tools_search/.test(name))
-    return { kind: "search", busy: "正在查找工具", done: "已查找工具" };
+    return face("search", "正在查找工具", "已查找工具", "Finding tools", "Found tools");
   if (/tool_schema|lookup_tool_param_schema/.test(name))
-    return { kind: "search", busy: "正在查看工具说明", done: "已查看工具说明" };
+    return face("search", "正在查看工具说明", "已查看工具说明", "Reading tool documentation", "Read tool documentation");
   const platform = name.match(
     /^(workflows|agents|issues|runs|repositories|rules|skills)_(list|get|save|clone|publish)$/,
   );
   if (platform) {
     const [, type, action] = platform;
-    const noun = {
-      workflows: "LOOP",
-      agents: "角色",
-      issues: "需求",
-      runs: "运行",
-      repositories: "仓库",
-      rules: "规则",
-      skills: "技能",
+    const [noun, one, many] = {
+      workflows: ["LOOP", "LOOP", "LOOPs"],
+      agents: ["角色", "role", "roles"],
+      issues: ["需求", "issue", "issues"],
+      runs: ["运行", "run", "runs"],
+      repositories: ["仓库", "repository", "repositories"],
+      rules: ["规则", "rule", "rules"],
+      skills: ["技能", "skill", "skills"],
     }[type];
     const verb = {
-      list: ["查看", `${noun}${type === "workflows" ? " " : ""}列表`],
-      get: ["读取", noun],
-      save: ["保存", noun],
-      clone: ["复制", noun],
-      publish: ["发布", noun],
+      list: ["查看", `${noun}${type === "workflows" ? " " : ""}列表`, `Listing ${many}`, `Listed ${many}`],
+      get: ["读取", noun, `Reading ${one}`, `Read ${one}`],
+      save: ["保存", noun, `Saving ${one}`, `Saved ${one}`],
+      clone: ["复制", noun, `Copying ${one}`, `Copied ${one}`],
+      publish: ["发布", noun, `Publishing ${one}`, `Published ${one}`],
     }[action];
     return {
       kind:
@@ -519,37 +567,33 @@ export function activityFace(step) {
               : action === "list"
                 ? "search"
                 : "tool",
-      busy: `正在${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`,
-      done: `已${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`,
+      busy: english ? verb[2] : `正在${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`,
+      done: english ? verb[3] : `已${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`,
     };
   }
   if (/bash|shell|command|terminal|^exec/.test(name))
-    return { kind: "command", busy: "正在运行", done: "已运行" };
+    return face("command", "正在运行", "已运行", "Running", "Ran");
   if (/imagegen|generate.?image|生图|画图/.test(name))
-    return { kind: "image", busy: "正在生成图片", done: "已生成图片" };
+    return face("image", "正在生成图片", "已生成图片", "Generating an image", "Generated an image");
   if (/kb_fetch|read_document/.test(name))
-    return { kind: "read", busy: "正在读取", done: "已读取" };
+    return face("read", "正在读取", "已读取", "Reading", "Read");
   if (/search_knowledge|kb_search/.test(name))
-    return { kind: "search", busy: "正在搜索", done: "已搜索" };
+    return face("search", "正在搜索", "已搜索", "Searching", "Searched");
   if (/knowledge/.test(name))
-    return { kind: "read", busy: "正在读取", done: "已读取" };
+    return face("read", "正在读取", "已读取", "Reading", "Read");
   if (/browser|fetch|web.?search|navigate/.test(name))
-    return { kind: "web", busy: "正在浏览", done: "已浏览" };
+    return face("web", "正在浏览", "已浏览", "Browsing", "Browsed");
   if (/write|edit|patch/.test(name))
-    return { kind: "edit", busy: "正在编辑", done: "已编辑" };
+    return face("edit", "正在编辑", "已编辑", "Editing", "Edited");
   if (/read|attachment/.test(name))
-    return { kind: "read", busy: "正在读取", done: "已读取" };
+    return face("read", "正在读取", "已读取", "Reading", "Read");
   if (/search|grep|glob|find/.test(name))
-    return { kind: "search", busy: "正在搜索", done: "已搜索" };
+    return face("search", "正在搜索", "已搜索", "Searching", "Searched");
   if (/workflow|sop/.test(name))
-    return { kind: "workflow", busy: "正在处理 LOOP", done: "已处理 LOOP" };
+    return face("workflow", "正在处理 LOOP", "已处理 LOOP", "Processing LOOP", "Processed LOOP");
   if (/list|tree/.test(name))
-    return { kind: "search", busy: "正在查看", done: "已查看" };
-  return {
-    kind: "tool",
-    busy: "正在调用工具",
-    done: "已调用工具",
-  };
+    return face("search", "正在查看", "已查看", "Inspecting", "Inspected");
+  return face("tool", "正在调用工具", "已调用工具", "Calling tool", "Called tool");
 }
 
 // Keep the full payload in the expanded record; the row shows only its subject.
