@@ -120,6 +120,37 @@ test('English child SOP callout and panel render English chrome while preserving
   assert.doesNotMatch(panel, /打开子 LOOP/);
 });
 
+test('a failed parent refreshes the error when the same child fails again while the panel stays open', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const now = new Date().toISOString();
+  const parent = {
+    id: 'run-refund', status: 'failed', workflowId: 'refund', createdAt: now, updatedAt: now,
+    workflowSnapshot: {
+      id: 'refund', name: 'Refund handoff', nodes: [{ id: 'audit', name: 'Audit refunds', type: 'sop', sopWorkflowId: 'ledger' }], edges: [],
+    },
+    nodes: { audit: { status: 'failed', attempt: 1, childRunId: 'run-ledger' } },
+  };
+  let child = {
+    id: 'run-ledger', status: 'failed', workflowId: 'ledger',
+    workflowSnapshot: { id: 'ledger', name: 'Ledger', nodes: [{ id: 'check', name: 'Check ledger', type: 'script' }], edges: [] },
+    nodes: { check: { status: 'failed', attempt: 1, error: 'missing refund ledger' } },
+  };
+  app.router.get('/api/runs/run-refund', () => parent);
+  app.router.get('/api/runs/run-ledger', () => child);
+  app.evaluate(`switchView("runs");showRunDetail(${JSON.stringify(parent.id)})`);
+  await new Promise(r => setTimeout(r, 70));
+  const panel = () => app.document.querySelector('#runDetail .child-sop-panel')?.textContent || '';
+  assert.match(panel(), /missing refund ledger/);
+  child = { ...child, nodes: { check: { status: 'failed', attempt: 2, error: 'refund checksum mismatch' } } };
+  assert.equal(app.evaluate('state.childRunWatchMode'), 'recovery');
+  app.evaluate(`state.childRuns['run-ledger'].at=Date.now()-5000; refreshChildRuns(state.activeRun)`);
+  await new Promise(r => setTimeout(r, 70));
+  assert.match(panel(), /refund checksum mismatch/);
+  assert.doesNotMatch(panel(), /missing refund ledger/);
+  assert.match(app.document.querySelector('#runDetail .child-sop-callout').textContent, /refund checksum mismatch/);
+});
+
 test('English project repo card and project header keep user Chinese names intact and translate chrome', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
@@ -157,12 +188,9 @@ test('child SOP panel redraws when a retried child run fails again with a new er
     workflowSnapshot: { id: 'parent-wf', name: '父流程', nodes: [{ id: 'sub', name: '调用子流程', type: 'sop', sopWorkflowId: 'child-wf' }], edges: [] },
     nodes: { sub: { status: 'failed', attempt: 1, childRunId: 'run-child-retry', finishedAt: '2026-12-06T10:00:00Z' } },
   };
-  app.evaluate(`
-    state.activeRun=${JSON.stringify(parentFail1)};
-    state.selectedRun='run-parent-retry';
-    state.selectedRunNode='sub';
-    renderRunDetail(state.activeRun);
-  `);
+  let parentState = parentFail1;
+  app.router.get('/api/runs/run-parent-retry', () => parentState);
+  app.evaluate(`switchView('runs');showRunDetail('run-parent-retry')`);
   await new Promise(r => setTimeout(r, 50));
   assert.match(app.document.querySelector('.child-sop-panel')?.textContent || '', /first failure error/);
 
@@ -177,6 +205,7 @@ test('child SOP panel redraws when a retried child run fails again with a new er
     ...parentFail1,
     nodes: { sub: { status: 'failed', attempt: 2, childRunId: 'run-child-retry', finishedAt: '2026-12-06T10:01:00Z' } },
   };
+  parentState = parentFail2;
   app.evaluate(`applyRunPayload(${JSON.stringify(parentFail2)})`);
   await new Promise(r => setTimeout(r, 50));
   const panelText = app.document.querySelector('.child-sop-panel')?.textContent || '';

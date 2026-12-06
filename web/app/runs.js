@@ -457,6 +457,7 @@ async function loadSelectedRunDetail(id){
     const detail=current?.id===id&&Number(current.revision||0)>Number(run.revision||0)?current:run;
     if(typeof syncChildRunCache==='function')syncChildRunCache(detail);
     state.activeRun=detail;
+    if(!alreadyLoaded&&typeof refreshChildRuns==='function')refreshChildRuns(detail,{force:true});
     if(shouldPatchRunLive(detail))patchRunLive(detail);else renderRunDetail(detail);
     if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
   }catch(error){
@@ -1444,6 +1445,7 @@ function patchRunLive(r){
   const usageHost=host.querySelector('[data-run-usage]');
   if(usageHost){const html=liveUsageHTML(r);if(usageHost.innerHTML!==html)usageHost.innerHTML=html}
   if(inspectorNeedsRefresh(host,r)){renderRunDetail(r);return}
+  refreshChildRuns(r);
   const displayedWorkflow=runDetailWorkflow(r);
   host.querySelectorAll('[data-run-edge-index]').forEach(path=>updateRunGraphEdge(path,r,displayedWorkflow));
   syncRunGraphEdges(host.querySelector('.run-graph-dependencies'));
@@ -2970,6 +2972,7 @@ function runNodeIcon(kind){
   const name=types[kind]?.icon||'bot';
   return typeof flowPalette!=='undefined'?flowPalette.icon(name,16):'';
 }
+const CHILD_RUN_POLL_MS=4000;
 function childRunParentNodeSignature(nodeResult){
   if(!nodeResult)return '';
   return `${nodeResult.status||''}:${nodeResult.attempt||0}:${nodeResult.finishedAt||''}`;
@@ -2992,7 +2995,8 @@ function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=f
   if(nodeStatus==='cancelled'&&childStatus!=='cancelled')return true;
   if(nodeStatus==='failed'&&childStatus!=='failed'&&childStatus!=='cancelled')return true;
   if(!parentLive&&childLive)return true;
-  return childLive&&(now-(cached.at||0)>=4000);
+  const canRetry=parentRun?.status==='failed'&&nodeStatus==='failed'&&childStatus==='failed';
+  return (childLive||canRetry)&&now-(cached.at||0)>=CHILD_RUN_POLL_MS;
 }
 function refreshChildRuns(r,{force=false}={}){
   state.childRuns=state.childRuns||{};
@@ -3007,11 +3011,19 @@ function refreshChildRuns(r,{force=false}={}){
     if(!childRunNeedsRefresh(r,nodeResult,cached,now,force))continue;
     const before=cached?.run?childRunSignature(cached.run):'';
     const parentNodeSig=childRunParentNodeSignature(nodeResult);
-    state.childRuns[id]={...(cached||{}),loading:true,at:now,parentNodeSig};
+    const request={...(cached||{}),loading:true,at:now,parentNodeSig};
+    state.childRuns[id]=request;
     api(`/api/runs/${encodeURIComponent(id)}`,{silent:true}).then(run=>{
+      if(state.childRuns[id]!==request)return;
       state.childRuns[id]={run,at:Date.now(),loading:false,parentNodeSig};
-      if(childRunSignature(run)!==before&&state.activeRun?.id===r.id&&state.selectedRun===r.id)renderRunDetail(state.activeRun);
-    }).catch(()=>{state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()}});
+      const parent=state.activeRun;
+      if(childRunSignature(run)===before||parent?.id!==r.id||state.selectedRun!==r.id||
+        !Object.values(parent.nodes||{}).some(n=>n?.childRunId===id))return;
+      renderRunDetail(parent);
+      if(cached?.run&&parent.status==='failed')void loadSelectedRunDetail(parent.id);
+    }).catch(()=>{
+      if(state.childRuns[id]===request)state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()};
+    });
   }
   return ids;
 }
@@ -3027,8 +3039,9 @@ function hasUnsettledChildRuns(r,ids){
 function watchChildRuns(r){
   const ids=refreshChildRuns(r);
   const parentLive=['queued','running','waiting'].includes(r.status);
+  const recovering=r.status==='failed'&&Object.values(r.nodes||{}).some(n=>n?.status==='failed'&&n.childRunId);
   const settling=!parentLive&&ids.length>0&&hasUnsettledChildRuns(r,ids);
-  const mode=parentLive?'live':settling?'settling':'idle';
+  const mode=parentLive?'live':recovering?'recovery':settling?'settling':'idle';
   if(state.childRunTimer&&state.childRunWatch===r.id&&state.childRunWatchMode===mode)return;
   clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
   if(!ids.length||mode==='idle')return;
@@ -3037,8 +3050,9 @@ function watchChildRuns(r){
   let settleTicks=0;
   state.childRunTimer=setInterval(()=>{
     const run=state.activeRun;
-    if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden)return;
-    if(!run||run.id!==r.id||state.selectedRun!==r.id){clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';return}
+    if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden||run?.id!==r.id||state.selectedRun!==r.id){
+      clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';return;
+    }
     if(mode==='settling'){
       const currentIds=[...new Set(Object.values(run.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
       if(!hasUnsettledChildRuns(run,currentIds)||++settleTicks>6){
@@ -3048,14 +3062,14 @@ function watchChildRuns(r){
       refreshChildRuns(run,{force:true});
       return;
     }
-    if(!['queued','running','waiting'].includes(run.status)){
+    if(mode==='live'&&!['queued','running','waiting'].includes(run.status)){
       clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
       watchChildRuns(run);
       return;
     }
     refreshChildRuns(run);
     if(runPageTarget(run,state.selectedRunNode).child)refreshRunPagesDelta(run.id);
-  },mode==='settling'?1200:4000);
+  },mode==='settling'?1200:CHILD_RUN_POLL_MS);
 }
 function childSOPPanelHTML(r,nodeId){
   const x=r?.nodes?.[nodeId];
