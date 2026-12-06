@@ -50,7 +50,9 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
       {...base,id:'step-failed',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}},
       {...base,id:'still-running',nodes:{'node-1':{status:'succeeded'},'node-2':{status:'running'}}},
       {...base,id:'user-paused',pauseRequested:true,nodes:{'node-1':{status:'running'},'node-2':{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}},
-      {...base,id:'failed-beside-gate',nodes:{'node-1':{status:'failed',activity:'exit status 1'},'node-2':{status:'waiting_approval'},'node-3':{status:'running'}}}
+      {...base,id:'failed-beside-gate',nodes:{'node-1':{status:'failed',activity:'exit status 1'},'node-2':{status:'waiting_approval'},'node-3':{status:'running'}}},
+      {...base,id:'failed-at-gate',status:'waiting',nodes:{'node-1':{status:'failed'},'node-2':{status:'waiting_approval'},'node-3':{status:'succeeded'}}},
+      {...base,id:'failed-in-other-loop',workflowId:'unrelated-loop',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}}
     ];
     switchView('sops');
   `);
@@ -60,39 +62,32 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
   assert.doesNotMatch(card.querySelector('.sop-badge-label').textContent, /待确认/);
   assert.match(card.querySelector('.sop-run-kpis').textContent, /1执行中/);
   assert.match(card.querySelector('[data-sop-waiting]').textContent, /1待确认/);
-  assert.match(card.querySelector('[data-sop-failing]').textContent, /2有节点失败/);
+  assert.match(card.querySelector('[data-sop-failing]').textContent, /3有节点失败/);
   const overview = app.document.querySelector('#sopOverview').textContent;
   assert.match(overview, /执行中1/);
   assert.match(overview, /待确认1/);
-  assert.match(overview, /另有 2 个运行中有节点失败/);
+  assert.match(overview, /另有 4 个未结束的运行有节点失败/);
 
-  card.querySelector('[data-sop-waiting]').click();
+  card.querySelector('[data-sop-failing]').click();
+  assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
+  assert.equal(app.document.querySelector('[data-run-filter="failedstep"]').getAttribute('aria-selected'), 'true');
+  const failedIds = ['failed-at-gate','failed-beside-gate','step-failed'];
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
+  assert.match(app.document.querySelector('#runList [data-id="failed-at-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
+  app.document.querySelector('[data-run-filter="waiting"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running']);
   assert.match(app.document.querySelector('#runList [data-id="gate-running"] .hui-badge').textContent, /待确认/);
   app.document.querySelector('[data-run-filter="active"]').click();
-  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), ['step-failed','still-running']);
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['still-running']);
   app.document.querySelector('[data-run-filter="paused"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['user-paused']);
-  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '2');
+  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '3');
   app.document.querySelector('[data-run-filter="failedstep"]').click();
-  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), ['failed-beside-gate','step-failed']);
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
   assert.match(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
   assert.equal(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').dataset.status, 'failed');
   app.document.querySelector('[data-run-filter="waiting"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running'], 'a run with a failed step is not filed as merely awaiting confirmation');
-
-  // Clicking the failing KPI on a LOOP card opens the failedstep filter so a
-  // failed-step run beside a waiting gate is never hidden behind the active tab.
-  app.evaluate(`
-    state.data.runs = state.data.runs.filter(r => r.id === 'failed-beside-gate');
-    switchView('sops');
-  `);
-  const failingBtn = app.document.querySelector('#sopCatalog [data-sop="flow-1"] [data-sop-failing]');
-  assert.match(failingBtn.textContent, /1有节点失败/);
-  failingBtn.click();
-  assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
-  assert.equal(app.document.querySelector('[data-run-filter="failedstep"]').getAttribute('aria-selected'), 'true');
-  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['failed-beside-gate']);
 });
 
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
