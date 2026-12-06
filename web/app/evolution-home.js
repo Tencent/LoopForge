@@ -36,7 +36,7 @@ function evoHomeRowHTML(row){
   const problem=evoHomeProblem(row),rawProblem=p?.review?.problem||r?.title||p?.title||problem;
   const change=p?.review?.changes?.[0]?.title||(p?.status!=='drafting'&&p?.title!==rawProblem?p?.title:'')||'';
   const workflows=evoFindingWorkflows(r?.f);
-  const related=workflows.length===1?`LOOP · ${workflows[0].name}`:workflows.length>1?`${workflows.length} 个 LOOP`:asset.assetName||asset.assetId||'未知对象';
+  const related=workflows.length===1?`LOOP · ${workflows[0].name}`:workflows.length>1?`${workflows.length} 个 LOOP`:evoProductName(asset.assetName||asset.assetId||'未知对象',asset.assetKind,asset.assetId);
   const glyph=r?.c?.kind==='user_feedback'?'user':'alert';
   const updated=evoHomeUpdated(row),date=updated?new Date(updated):null;
   const time=date&&!Number.isNaN(+date)?`<time datetime="${escapeHTML(updated)}" data-tooltip="${escapeHTML(date.toLocaleString())}">${escapeHTML(evoIssueDate(updated))}</time>`:'—';
