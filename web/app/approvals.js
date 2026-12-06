@@ -595,7 +595,7 @@ async function retryWaitingNode(runId,nodeId,fromEl){
 async function declineRetry(runId,nodeId){if(queuedRunActionBlocked(runId))return;if(!await afConfirm({title:'放弃重试确认',message:'确定不重试？本节点将失败，整条 LOOP 停止。',confirmText:'确认不重试',isDanger:true}))return;try{await api(`/api/runs/${runId}/decline-retry`,{method:'POST',body:JSON.stringify({nodeId})});toast('已选择不重试，节点失败','ok');renderApprovals(true);if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop')}catch(e){toast(e.message,'err')}}
 async function pauseRun(runId){
   if(queuedRunActionBlocked(runId))return;
-  if(!await afConfirm({title:'暂停运行确认',message:'确定暂停当前运行？正在执行的节点会安全中断，工作区会保留，稍后可补充信息后继续。',confirmText:'确认暂停'}))return;
+  if(!await afConfirm({title:lfT('暂停运行确认','Pause run'),message:lfT('确定暂停当前运行？正在执行的节点会安全中断，工作区会保留，稍后可补充信息后继续。','Pause this run? Running steps will be safely interrupted and the workspace will be preserved so you can add context and resume later.'),confirmText:lfT('确认暂停','Pause')}))return;
   try{
     await api(`/api/runs/${encodeURIComponent(runId)}/pause`,{method:'POST'});
     patchCachedRun(runId,{pauseRequested:true});

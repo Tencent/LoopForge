@@ -19,7 +19,7 @@ function renderAgents(){
     if(owners.length>2)names.push(`+${owners.length-2}`);
     return `<em title="${escapeHTML(owners.map(w=>w.name||w.id).join('、'))}">${escapeHTML(names.join('、'))}</em>`;
   };
-  $('#agentCatalogStats').innerHTML=`<span><b>${agents.length}</b> 个${state.agentScope==='shared'?'共享':'项目'}角色</span><span><b>${agents.reduce((n,a)=>n+(a.skills?.length||0),0)}</b> 项技能绑定</span><span><b>${agents.reduce((n,a)=>n+(a.mcpServers?.length||0),0)}</b> 个 MCP 连接</span>`;
+  $('#agentCatalogStats').innerHTML=`<span><b>${agents.length}</b> ${state.agentScope==='shared'?lfT('个共享角色',agents.length===1?'shared role':'shared roles'):lfT('个项目角色',agents.length===1?'project role':'project roles')}</span><span><b>${agents.reduce((n,a)=>n+(a.skills?.length||0),0)}</b> 项技能绑定</span><span><b>${agents.reduce((n,a)=>n+(a.mcpServers?.length||0),0)}</b> 个 MCP 连接</span>`;
   const sharing=state.agentScope==='shared';
   const empty=sharing?lfT('还没有共享给当前项目的角色。','No roles have been shared with this project.'):lfT('当前项目还没有角色。','This project has no roles yet.');
   const firstRole=sharing?lfT('共享后的角色会显示在这里，可以复制到当前项目。','Shared roles appear here and can be copied into this project.'):lfT('先为角色写一项职责，例如审查代码，再选择执行器和模型。保存后，在 LOOP 设计器的 Agent 节点选用它，或在项目对话中用 @ 引用。','Give the role a responsibility such as reviewing code, then select its executor and model. Once saved, assign it to an Agent node in the LOOP designer or mention it with @ in a project chat.');

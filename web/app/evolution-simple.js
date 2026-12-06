@@ -26,7 +26,7 @@ function evoGroupFacts(group){
   const current=group.issues.filter(r=>!group.p||r.f.id===group.p.findingId||r.f.proposalId===group.p.id),runs=new Set();
   for(const r of current){for(const x of r.c.occurrences||[])if(x.runId)runs.add(x.runId);for(const x of r.f.sampleRunIds||[])runs.add(x)}
   const queued=evoFollowupCount(group);
-  return `${runs.size?`${runs.size} 条问题运行`:current.length?`${current.length} 条问题线索`:'未关联问题样本'}${queued?` · 后续建议 ${queued}`:''}${group.proposals.length>1?` · 历史尝试 ${group.proposals.length-1}`:''}`;
+  return `${runs.size?lfT(`${runs.size} 条问题运行`,`${runs.size} problem runs`):current.length?lfT(`${current.length} 条问题线索`,`${current.length} issue signals`):lfT('未关联问题样本','No linked problem samples')}${queued?lfT(` · 后续建议 ${queued}`,` · ${queued} follow-ups`):''}${group.proposals.length>1?lfT(` · 历史尝试 ${group.proposals.length-1}`,` · ${group.proposals.length-1} past attempts`):''}`;
 }
 function evoFollowupCount(group){
   if(!group)return 0;
@@ -51,7 +51,7 @@ async function evoAdjustTraffic(id,btn){
   const context={pid:evo.projectId,detail:evo.modal},p=context.detail?.proposal,percent=Number($('#evoTrafficPercent')?.value);
   if(!p||p.id!==id||p.status!=='canary'||p.canary?.status!=='running'||!EVO_CANARY_PERCENTS.includes(percent))return;
   if(percent===p.canary.percent){toast('当前已使用该比例','ok');return}
-  if(!await afConfirm({title:'调整灰度流量',message:`将试用流量从 ${p.canary.percent}% 调整为 ${percent}%。已发生的运行和统计保留；只影响之后启动的新运行。`}))return;
+  if(!await afConfirm({title:lfT('调整灰度流量','Adjust canary traffic'),message:lfT(`将试用流量从 ${p.canary.percent}% 调整为 ${percent}%。已发生的运行和统计保留；只影响之后启动的新运行。`,`Change canary traffic from ${p.canary.percent}% to ${percent}%? Existing runs and metrics are kept; only new runs are affected.`)}))return;
   if(evo.modal!==context.detail||context.pid!==evoProjectId())return;
   btn.disabled=true;
   try{await api(`/api/evolution/proposals/${encodeURIComponent(id)}/canary/traffic`,{method:'POST',body:JSON.stringify({percent})});toast('已调整灰度流量','ok');await evoAfterChange(id,context)}catch(err){toast(err.message,'err');if(btn.isConnected)evoSyncTraffic()}

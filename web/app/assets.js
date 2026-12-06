@@ -125,7 +125,8 @@ function assetDetailHeadHTML(a,{creating=false,dirty=false}={}){
       `<div id="assetMoreMenu" class="hui-menu asset-menu" role="menu" inert><button type="button" role="menuitem" class="hui-menu-item is-danger" data-asset-delete ${blocked?'disabled aria-disabled="true"':''}>${huiIcon('trash')}<span class="hui-menu-label">删除${escapeHTML(kind)}</span></button>${blocked?`<p class="asset-menu-reason" data-asset-delete-reason data-i18n-data>${escapeHTML(blocked)}</p>`:''}</div></div>`+
       (assetMetaLocked(a)?`<span class="asset-badge is-ro">${huiIcon('lock')}来自 SkillHub · 只读</span>`:`<button type="submit" form="assetForm" class="button primary" data-asset-save>${huiIcon('save')}保存修改</button>`);
   }
-  return `<div class="asset-dtitle"><button type="button" class="button hui-icon-button asset-back" data-asset-back aria-label="返回${escapeHTML(copy.page)}" title="返回${escapeHTML(copy.page)}">${huiIcon('arrow-left')}</button><div class="asset-dtitle-text"><h1><span class="asset-dname"${creating?'':' data-i18n-skip'}>${escapeHTML(title)}</span>${badge}</h1><p${creating?'':assetUserDataAttr(a.description)}>${escapeHTML(desc)}</p></div></div><div class="asset-acts">${actions}</div>`;
+  const backLabel=lfT(`返回${copy.page}`,`Back to ${copy.page}`);
+  return `<div class="asset-dtitle"><button type="button" class="button hui-icon-button asset-back" data-asset-back aria-label="${escapeHTML(backLabel)}" title="${escapeHTML(backLabel)}">${huiIcon('arrow-left')}</button><div class="asset-dtitle-text"><h1><span class="asset-dname"${creating?'':' data-i18n-skip'}>${escapeHTML(title)}</span>${badge}</h1><p${creating?'':assetUserDataAttr(a.description)}>${escapeHTML(desc)}</p></div></div><div class="asset-acts">${actions}</div>`;
 }
 function renderAssetDetailHead(a){
   const creating=state.selectedAsset==='__new__',copy=assetPageCopy();
@@ -166,7 +167,9 @@ function updateAssetStuck(){
 }
 function assetRefsCardHTML(a){
   const refs=assetReferenceNames(a),kind=assetRefKindLabel();
-  return `<h4>被引用<span class="asset-side-count">${refs.length}</span></h4><ul class="asset-refs">${refs.length?refs.map(name=>`<li>${huiIcon(assetRefIconName())}<span data-i18n-skip>${escapeHTML(name)}</span></li>`).join(''):`<li class="is-none">还没有${kind}引用这个${escapeHTML(assetKindLabel())}</li>`}</ul>`;
+  const kindEn=typeof lfTranslateExact==='function'?lfTranslateExact(kind):kind;
+  const assetKind=assetKindLabel(),assetKindEn=typeof lfTranslateExact==='function'?lfTranslateExact(assetKind):assetKind;
+  return `<h4>被引用<span class="asset-side-count">${refs.length}</span></h4><ul class="asset-refs">${refs.length?refs.map(name=>`<li>${huiIcon(assetRefIconName())}<span data-i18n-skip>${escapeHTML(name)}</span></li>`).join(''):`<li class="is-none">${escapeHTML(lfT(`还没有${kind}引用这个${assetKind}`,`No ${String(kindEn).toLowerCase()} references this ${String(assetKindEn).toLowerCase()} yet`))}</li>`}</ul>`;
 }
 function assetSkillSource(a){const s=a?.source;return state.assetType==='skills'&&s&&s.provider==='skillhub'?s:null}
 // An installed SkillHub skill is read-only apart from sharing: files, name and
@@ -182,7 +185,7 @@ function assetSkillSourceRowsHTML(a){
 function assetSkillSourceActionHTML(a){
   const src=assetSkillSource(a);if(!src||!catalogOwned(a.projectId))return '';
   const latest=assetSkillLatest(src);
-  return latest&&latest!==src.version?`<button type="button" class="button primary asset-source-btn" data-skillhub-source-update>${huiIcon('refresh')}更新到 v${escapeHTML(latest)}</button>`:`<button type="button" class="button hui-btn-soft asset-source-btn" data-skillhub-source-check>${huiIcon('refresh')}检查更新</button>`;
+  return latest&&latest!==src.version?`<button type="button" class="button primary asset-source-btn" data-skillhub-source-update>${huiIcon('refresh')}${escapeHTML(lfT(`更新到 v${latest}`,`Update to v${latest}`))}</button>`:`<button type="button" class="button hui-btn-soft asset-source-btn" data-skillhub-source-check>${huiIcon('refresh')}${lfT('检查更新','Check for updates')}</button>`;
 }
 function assetOverviewCardHTML(a){
   const readonly=!catalogOwned(a.projectId);
@@ -489,8 +492,8 @@ function assetMainPanesHTML(a,{creating,readonly}){
   return '';
 }
 function assetBasicFieldsHTML(a,{creating}){
-  const kind=assetKindLabel();
-  let html=`<label class="asset-field-label" for="assetFieldName">名称</label><input id="assetFieldName" name="name" class="asset-input" value="${escapeHTML(a.name||'')}" required placeholder="给${escapeHTML(kind)}起个名字"><label class="asset-field-label" for="assetFieldId">标识</label><input id="assetFieldId" name="id" class="asset-input is-mono" value="${escapeHTML(a.id||'')}" required ${creating?'placeholder="如 loopforge-core"':'readonly aria-readonly="true"'}><div class="asset-field-hint">${creating?'创建后不可修改，用于资产引用。':'标识用于资产引用，创建后不可修改。'}</div><label class="asset-field-label" for="assetFieldDesc">描述</label><input id="assetFieldDesc" name="description" class="asset-input" value="${escapeHTML(a.description||'')}" placeholder="一句话说明用途">`;
+  const kind=assetKindLabel(),kindEn=typeof lfTranslateExact==='function'?lfTranslateExact(kind):kind;
+  let html=`<label class="asset-field-label" for="assetFieldName">名称</label><input id="assetFieldName" name="name" class="asset-input" value="${escapeHTML(a.name||'')}" required placeholder="${escapeHTML(lfT(`给${kind}起个名字`,`Name this ${String(kindEn).toLowerCase()}`))}"><label class="asset-field-label" for="assetFieldId">标识</label><input id="assetFieldId" name="id" class="asset-input is-mono" value="${escapeHTML(a.id||'')}" required ${creating?'placeholder="如 loopforge-core"':'readonly aria-readonly="true"'}><div class="asset-field-hint">${creating?'创建后不可修改，用于资产引用。':'标识用于资产引用，创建后不可修改。'}</div><label class="asset-field-label" for="assetFieldDesc">描述</label><input id="assetFieldDesc" name="description" class="asset-input" value="${escapeHTML(a.description||'')}" placeholder="一句话说明用途">`;
   if(state.assetType==='rules')html+=`<label class="asset-field-label" for="assetFieldPriority">优先级</label><input id="assetFieldPriority" name="priority" class="asset-input" type="number" value="${a.priority||100}"><div class="asset-field-hint">数值越大越先注入。</div>${ruleGlobalFields(a)}`;
   return html;
 }
@@ -689,7 +692,7 @@ async function uploadSkillFiles(input){
   const parts=new Array(files.length);
   let done=0, readBytes=0, readErr=null;
   const queue=files.map((_,idx)=>idx);
-  setStatusRow(`正在读取 0/${files.length} 个文件`,-1);
+  setStatusRow(lfT(`正在读取 0/${files.length} 个文件`,`Reading 0/${files.length} files`),-1);
   const readWithTimeout=async(f,ms)=>{
     let timer;
     const timeoutP=new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error('__read_timeout__')),ms)});
@@ -706,16 +709,16 @@ async function uploadSkillFiles(input){
                 buf=await readWithTimeout(f,3000);
       }catch(err){
         if(err.message==='__read_timeout__'){
-          readErr=new Error(`读取文件超时：${rel}。浏览器读取文件内容被系统/安全软件阻断，将尝试流式直传。`);
+          readErr=new Error(lfT(`读取文件超时：${rel}。浏览器读取文件内容被系统/安全软件阻断，将尝试流式直传。`,`Timed out reading ${rel}. Browser file access may be blocked; trying streaming upload.`));
         }else{
-          readErr=new Error(`读取文件失败：${rel}（${err.message}）`);
+          readErr=new Error(lfT(`读取文件失败：${rel}（${err.message}）`,`Failed to read ${rel} (${err.message})`));
         }
         return;
       }
       parts[idx]={path:rel,blob:new Blob([buf])};
       done++;readBytes+=buf.byteLength;
 
-      setStatusRow(`正在读取 ${done}/${files.length} 个文件 · 已读取 ${fmtBytes(readBytes)}`,-1);
+      setStatusRow(lfT(`正在读取 ${done}/${files.length} 个文件 · 已读取 ${fmtBytes(readBytes)}`,`Reading ${done}/${files.length} files · ${fmtBytes(readBytes)} read`),-1);
     }
   });
   try{await Promise.all(workers)}
@@ -732,7 +735,7 @@ async function uploadSkillFiles(input){
     fetchP=fetch(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd,signal:ctrl.signal});
   }else{
     // ===== 方式 B（降级）：流式直传原始 File，由浏览器网络进程读取 =====
-    setStatusRow(`读取受阻，正在尝试流式直传 ${files.length} 个文件…`,-1);
+    setStatusRow(lfT(`读取受阻，正在尝试流式直传 ${files.length} 个文件…`,`Read blocked; trying direct stream upload for ${files.length} ${files.length===1?'file':'files'}…`),-1);
     const fd=buildFd(files.map(f=>({path:f.webkitRelativePath||f.name,blob:f})));
     fetchP=fetch(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd,signal:ctrl.signal});
   }

@@ -3,6 +3,7 @@ import HarnessIcon from "./HarnessIcon";
 import { SelectMenu } from "./ui";
 import { executionLocked } from "./execution-target";
 import { sandboxDriverPresentation } from "./SandboxPicker";
+import { uiText } from "./display-copy.js";
 import "./execution-machine-picker.css";
 
 export default function ExecutionMachinePicker({ chat, onManage }) {
@@ -45,10 +46,14 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       : chat.cloudPool?.configured
         ? chat.cloudPool.online > 0
         : true);
-  const location = !known ? "" : runnerId ? "由 Runner 在所选机器上执行" : "由平台托管的执行环境运行";
+  const location = !known
+    ? ""
+    : runnerId
+      ? uiText("由 Runner 在所选机器上执行", "Runs via Runner on the selected machine")
+      : uiText("由平台托管的执行环境运行", "Runs in the platform-managed execution environment");
   const title = locked
-    ? loadError || `${location}。会话已绑定到 ${label}。`
-    : chat.machineError || `${location ? location + "。" : ""}发送首条消息后固定执行位置。`;
+    ? loadError || uiText(`${location}。会话已绑定到 ${label}。`, `${location}. Conversation is bound to ${label}.`)
+    : chat.machineError || uiText(`${location ? location + "。" : ""}发送首条消息后固定执行位置。`, `${location ? location + ". " : ""}Execution location locks after the first message.`);
   const sandbox = chat.workspaceSandbox;
   const sandboxType = sandboxDriverPresentation(sandbox?.driver);
   const sandboxLabel = sandbox?.id ? `${sandboxType.label}-${sandbox.id}` : "";

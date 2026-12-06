@@ -230,7 +230,7 @@ function paSection(title,desc,body,action=''){return `<div class="pa-sec"><div c
 function projectIdentDesc(creating,custom){return creating?(custom?'标识用于接口与链接，创建后不可修改；Key 是需求编号前缀与头像文字，最多 6 位。':'根据项目名称自动生成，一般无需修改。'):'标识用于接口与链接，创建后不可修改。'}
 function projectIdentHTML(d,creating,custom){
   return `<div class="pa-ident" data-pa-ident-view${custom?' hidden':''}><code data-pa-ident-id class="${d.id?'':'ph'}" title="${escapeHTML(d.id||'')}">${escapeHTML(d.id||'输入名称后生成')}</code><span class="pa-ident-sep">·</span><code data-pa-ident-key class="${d.key?'':'ph'}">${escapeHTML(String(d.key||'—').toUpperCase())}</code><button type="button" class="pa-link" data-pa-ident-edit>${creating?'自定义':'修改 Key'}</button></div>
-    <div class="pa-ident-edit" data-pa-ident-form${custom?'':' hidden'}><label><span>标识</span><input class="pa-input mono" name="id" value="${escapeHTML(d.id||'')}" required ${creating?'':'readonly'} spellcheck="false" placeholder="web-console"></label><label><span>Key</span><input class="pa-input mono" name="key" value="${escapeHTML(d.key||'')}" required maxlength="6" spellcheck="false" placeholder="DC"></label><button type="button" class="pa-link" ${creating?'data-pa-ident-auto>恢复自动':'data-pa-ident-collapse>收起'}</button></div>`;
+    <div class="pa-ident-edit" data-pa-ident-form${custom?'':' hidden'}><label><span>标识</span><input class="pa-input mono" name="id" value="${escapeHTML(d.id||'')}" required ${creating?'':'readonly'} spellcheck="false" placeholder="web-console"></label><label><span>Key</span><input class="pa-input mono" name="key" value="${escapeHTML(d.key||'')}" required maxlength="6" spellcheck="false" placeholder="DC"></label><button type="button" class="pa-link" ${creating?`data-pa-ident-auto>${lfT('恢复自动','Reset to auto')}`:`data-pa-ident-collapse>${lfT('收起','Collapse')}`}</button></div>`;
 }
 function projectColorHTML(color){
   const cur=safeColor(color),preset=PROJECT_SWATCHES.includes(String(cur).toLowerCase());
@@ -496,8 +496,8 @@ function syncProjectAdminRouteState(){
 }
 async function confirmDiscardProjectDraft(){
   if(!projectAdminDirty())return true;
-  const name=String(state.projectDraft?.name||'').trim()||'新项目';
-  return afConfirm({title:'放弃未保存的修改？',message:`「${name}」有未保存的修改，离开后这些修改会丢失。`,danger:true,confirmText:'放弃修改',cancelText:'继续编辑'});
+  const name=String(state.projectDraft?.name||'').trim()||lfT('新项目','New project');
+  return afConfirm({title:lfT('放弃未保存的修改？','Discard unsaved changes?'),message:lfT(`「${name}」有未保存的修改，离开后这些修改会丢失。`,`“${name}” has unsaved changes that will be lost if you leave.`),danger:true,confirmText:lfT('放弃修改','Discard'),cancelText:lfT('继续编辑','Keep editing')});
 }
 let projectAdminListScroll=0;
 function openProjectAdminDetail(id,tab='basic'){
@@ -566,7 +566,7 @@ function projectJoinCardHTML(p){
   if(!state.authRequired||!uid||state.currentUser?.isGuest)return {fact:'',action:''};
   if(projectHasUser(p,uid)||isPlatformAdmin()){
     const n=canReviewProjectJoin(p)?projectJoinRequestsFor(p.id,'pending').length:0;
-    return {fact:n?`<span class="pa-fact warn" title="待审批的加入申请">${paIcon('user',12)}<span>${n} 个加入申请</span></span>`:'',action:''};
+    return {fact:n?`<span class="pa-fact warn" title="待审批的加入申请">${paIcon('user',12)}<span>${lfT(`${n} 个加入申请`,`${n} join ${n===1?'request':'requests'}`)}</span></span>`:'',action:''};
   }
   if(projectJoinOpen(p))return {fact:'',action:''};
   const mine=projectJoinRequestsFor(p.id,'pending').find(r=>Number(r.userId)===uid);
@@ -720,7 +720,7 @@ function projectDeleteRow(project){
 }
 async function deleteProjectAdmin(projectId){
   const project=(state.data.projects||[]).find(p=>p.id===projectId);if(!project)return;
-  const ok=await afConfirm({title:'删除项目',message:`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,danger:true,confirmText:'确定删除'});
+  const ok=await afConfirm({title:lfT('删除项目','Delete project'),message:lfT(`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,`Delete project “${project.name||project.id}”?\n\nIt will be hidden from the list while requirements, runs, and settings are kept and can be restored; ID ${project.id} remains reserved.`),danger:true,confirmText:lfT('确定删除','Delete')});
   if(!ok)return;
   try{
     await api('/api/projects/'+encodeURIComponent(project.id),{method:'DELETE'});
@@ -733,13 +733,13 @@ async function deleteProjectAdmin(projectId){
     }
     resetProjectAdminDetail();
     history.replaceState(null,'',projectAdminHash(''));
-    renderAll();renderProjectAdmin();toast(`已删除项目「${project.name||project.id}」`,'ok');
+    renderAll();renderProjectAdmin();toast(lfT(`已删除项目「${project.name||project.id}」`,`Deleted project “${project.name||project.id}”`),'ok');
   }catch(err){toast(err.message,'err')}
 }
 async function deleteProjectRepository(repoId){
   const repo=(state.data.repositories||[]).find(r=>r.id===repoId);if(!repo)return;
   const project=(state.data.projects||[]).find(p=>p.id===repo.projectId),isDefault=project?.defaultRepositoryId===repo.id;
-  const ok=await afConfirm({title:'删除关联仓库',message:`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,danger:true,confirmText:'确定删除'});
+  const ok=await afConfirm({title:lfT('删除关联仓库','Delete linked repository'),message:lfT(`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,`Delete repository “${repo.name||repo.gongfengProjectId||repo.id}”? Running LOOPs are unaffected, and this cannot be undone.${isDefault?'\n\nThis is the default repository; removing it resets the default to Unbound.':''}`),danger:true,confirmText:lfT('确定删除','Delete')});
   if(!ok)return;
   try{
     captureProjectAdminForm();
@@ -747,7 +747,7 @@ async function deleteProjectRepository(repoId){
     state.data.repositories=(state.data.repositories||[]).filter(r=>r.id!==repo.id);
     if(isDefault)project.defaultRepositoryId='';
     syncProjectDraftDefaultRepo(repo.projectId,'',repo.id);
-    renderAll();refreshProjectAdminRepos();toast(`已删除仓库「${repo.name||repo.id}」`,'ok');
+    renderAll();refreshProjectAdminRepos();toast(lfT(`已删除仓库「${repo.name||repo.id}」`,`Deleted repository “${repo.name||repo.id}”`),'ok');
   }catch(err){toast(err.message,'err')}
 }
 function bindProjectAdmin(){
@@ -818,7 +818,7 @@ function validateProjectPayload(value,{creating,projects=[],workflows=[],saved}=
   if(!value.id)return {field:'id',message:'项目标识不能为空'};
   if(!value.key)return {field:'key',message:'项目 Key 不能为空'};
   if(creating){const problem=resourceIdProblem(value.id);if(problem)return {field:'id',message:'项目'+problem};}
-  if(creating&&(value.id.toLowerCase()==='new'||projects.some(p=>String(p.id).toLowerCase()===value.id.toLowerCase())))return {field:'id',message:`项目标识「${value.id}」已被占用，请换一个`};
+  if(creating&&(value.id.toLowerCase()==='new'||projects.some(p=>String(p.id).toLowerCase()===value.id.toLowerCase())))return {field:'id',message:lfT(`项目标识「${value.id}」已被占用，请换一个`,`Project ID “${value.id}” is already in use. Choose another.`)};
   if(!creating&&!saved)return {field:'',message:'项目不存在或无权访问'};
   if(!value.workflowId||!workflows.some(w=>w.id===value.workflowId))return {field:'workflowId',message:'请选择有效的默认 LOOP'};
   if(!value.ownerId)return {field:'ownerId',message:'请选择项目 Owner'};

@@ -56,8 +56,8 @@ function evoHomeRowHTML(row){
 }
 function evoHomeStatusHTML(){
   const check=evoHomeCheck();
-  const checkNote=check?`<p class="evo-home-check-note" role="status">${evoReviewIcon('check')}上次检查 ${check.runs} 次运行 · ${check.findings} 个问题<span>${escapeHTML(relativeTime(check.at))}</span></p>`:'';
-  const error=evo.checkError?`<div class="evo-home-check-error" role="alert">检查失败：${escapeHTML(evo.checkError)}${evoHomeButton('重试','data-evo-home-check')}</div>`:'';
+  const checkNote=check?`<p class="evo-home-check-note" role="status">${evoReviewIcon('check')}${lfT(`上次检查 ${check.runs} 次运行 · ${check.findings} 个问题`,`Last checked ${check.runs} runs · ${check.findings} issues`)}<span>${escapeHTML(relativeTime(check.at))}</span></p>`:'';
+  const error=evo.checkError?`<div class="evo-home-check-error" role="alert">${lfT('检查失败：','Check failed: ')}${escapeHTML(evo.checkError)}${evoHomeButton(lfT('重试','Retry'),'data-evo-home-check')}</div>`:'';
   return error+checkNote;
 }
 function evoReadErrorHTML(){

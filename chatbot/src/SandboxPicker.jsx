@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { SelectMenu } from "./ui";
 import HarnessIcon from "./HarnessIcon";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import "./sandbox-picker.css";
 
 const SANDBOX_KINDS = ["docker", "native"];
@@ -36,7 +36,7 @@ export function conversationSandboxOptions(sandboxes, project, selected = "") {
   if (selected && !available.some((s) => s.id === selected)) {
     options.push({
       value: selected,
-      label: `环境已不可用 · ${selected}`,
+      label: uiText(`环境已不可用 · ${selected}`, `Environment unavailable · ${selected}`),
       disabled: true,
     });
   }

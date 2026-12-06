@@ -14,7 +14,7 @@ export function loopRunStatusLabel(item, { step = false } = {}) {
   if (step && item?.status === "waiting_approval" && item.activity?.includes("用户暂停"))
     return loopRunStatus.paused;
   if (step && item?.status === "succeeded")
-    return /^人工(?:通过|跳过)/.test(item.activity || "") ? "人工跳过" : "执行完成";
+    return /^人工(?:通过|跳过)/.test(item.activity || "") ? uiText("人工跳过", "Skipped manually") : uiText("执行完成", "Execution finished");
   return loopRunStatus[item?.status] || item?.status;
 }
 
