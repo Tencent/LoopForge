@@ -205,6 +205,19 @@
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
+    // Dashboard feed hint (web/app/workbench.js): the timestamp and the sync
+    // result are filled in at runtime, so the exact-dictionary key "最近同步"
+    // can never match the whole string. Keep the timestamp as written, and take
+    // the result suffix from the dictionary so it stays in step with it. Only
+    // the literal suffix is matched, never the timestamp, so the whole hint is
+    // English whatever order the browser formats the date in.
+    [/^(最近同步.+?)(?: · (成功|失败))?$/, (_, prefix, result) => {
+      // 从未同步 is one dictionary phrase; the hint rewrites the same text node
+      // on every refresh, so the produced copy must also match this rule or the
+      // phrases would combine (an English prefix followed by a Chinese suffix).
+      const hint = dict[prefix] || `Last sync${prefix.slice('最近同步'.length)}`;
+      return result ? `${hint} · ${dict[result]}` : hint;
+    }],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],
