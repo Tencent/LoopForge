@@ -45,7 +45,9 @@ async function main() {
   assert.equal(statuses.runMatchesFilter(failedBesideGate,'active'), false, 'it is not counted as running by itself');
   assert.equal(statuses.runDisplayStatusClass(failedBesideGate), 'failed');
   assert.equal(statuses.runDisplayStatus(failedBesideGate), '待确认 · 有节点失败');
-  assert.equal(statuses.runDisplayStatus({status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'failed'}}}), '节点失败，正在收尾', 'a gate alone does not turn a finishing failure into a confirmation');
+  assert.equal(statuses.runDisplayStatus({status:'running',nodes:{build:{status:'failed'}}}), '节点失败，正在收尾', 'a failure with nothing else left is settling');
+  assert.equal(statuses.runDisplayStatus({status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'failed'}}}), '待确认 · 有节点失败', 'a gate still open next to a failure is neither settling nor hidden');
+  assert.equal(statuses.runFailurePhase({status:'running',nodes:{build:{status:'failed'}}}), 'settling');
   assert.equal(statuses.runLiveState(parallelGate), 'waiting');
   assert.equal(statuses.runLiveState({status:'running',nodes:{build:{status:'running'}}}), 'active');
   assert.equal(statuses.runHasFailedStep({status:'running',nodes:{build:{status:'failed'}}}), true);

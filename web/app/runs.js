@@ -494,7 +494,9 @@ function runFailurePhase(r){
   if(r?.status!=='running'||r.pauseRequested||r.cancelRequested)return '';
   const steps=Object.values(r.nodes||{});
   if(!steps.some(node=>node?.status==='failed'))return '';
-  return steps.some(node=>['running','pending_input'].includes(node?.status))?'parallel':'settling';
+  // A sibling step that needs a human is not still executing: the run is only
+  // settling when the failure is the only thing left open.
+  return steps.some(node=>['running','pending_input','waiting_approval'].includes(node?.status))?'parallel':'settling';
 }
 function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}:${runAwaitsConfirmation(r)}:${runHasFailedStep(r)}`}
 // Cancelling a running run is asynchronous: right after the request the run is
