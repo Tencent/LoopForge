@@ -160,6 +160,8 @@
     // LOOP trace detection summary (internal/runeval/sop_detection.go): the fixed
     // wording survives whole-string lookup, the count needs a pattern.
     [/发现\s*(\d+)\s*条运行轨迹问题/g, (_, n) => `Found ${n} run trace issue${n === '1' ? '' : 's'}`],
+    // Before the generic 步 counter, or "第 3 步，共 3 步" becomes "第 3 steps, 3 steps".
+    [/第\s*(\d+)\s*步[，,]\s*共\s*(\d+)\s*步/g, (_, step, total) => `Step ${step} of ${total}`],
     [/第\s*(\d+)\s*(?:阶段|Stage)/g, 'Stage $1'],
     [/第\s*(\d+)\s*(?:轮|Round)/g, 'Round $1'],
     [/ · (高|中|低) · /g, (_, p) => ` · ${{高: 'High', 中: 'Medium', 低: 'Low'}[p]} · `],

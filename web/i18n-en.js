@@ -163,6 +163,8 @@ Object.assign(window.LF_I18N_EN,{
   "按 SSH 主机管理个人密钥，仓库自动匹配":"Manage personal keys by SSH host; repositories match automatically",
   "管理密钥":"Manage keys",
   "每个 SSH 主机配置一把个人密钥，同一主机的仓库自动共用。":"Configure one personal key per SSH host. Repositories on the same host share it automatically.",
+  "SSH 密钥只用于 Git 克隆和推送，不能用于创建 PR/MR；创建 PR/MR 需要访问令牌。":"SSH keys are only for cloning and pushing, not for creating PRs/MRs. Creating a PR/MR requires an access token.",
+  "每个 SSH 主机配置一把个人密钥，同一主机的仓库自动共用。SSH 密钥只用于 Git 克隆和推送，不能用于创建 PR/MR；创建 PR/MR 需要访问令牌。":"Configure one personal key per SSH host. Repositories on the same host share it automatically. SSH keys are only for cloning and pushing, not for creating PRs/MRs. Creating a PR/MR requires an access token.",
   "密钥名称":"Key name",
   "例如 GitLab 或 Gitea":"For example, GitLab or Gitea",
   "SSH 主机":"SSH host",
@@ -192,6 +194,11 @@ Object.assign(window.LF_I18N_EN,{
   "按主机管理 HTTPS 访问令牌，工作区的 git、gh、glab 自动认证":"Manage HTTPS access tokens by host; git, gh and glab in workspaces authenticate automatically",
   "管理令牌":"Manage tokens",
   "Git 访问令牌（按主机）":"Git access tokens (by host)",
+  "令牌按协议、主机和端口匹配。平台与工作区使用本轮责任人或发言人的凭据。":"Tokens match by scheme, host, and port. The platform and workspace use this round's owner or the speaker's credentials.",
+  "Git 主机":"Git host",
+  "手动输入时填写 HTTPS 主机。HTTP 实例由平台管理员授权。":"For a manual entry, enter the HTTPS host. HTTP instances are authorized by a platform admin.",
+  "Git 认证用户名（选填）":"Git username (optional)",
+  "Git 服务器要求指定用户名时填写。":"Fill this in when the Git server requires a username.",
   "每个 HTTPS 主机配置一个个人访问令牌。工作区里的 git、gh、glab 访问该主机时，平台按本轮发言人提供令牌。":"Configure one personal access token per HTTPS host. When git, gh or glab in a workspace reach that host, the platform provides the current speaker's token.",
   "开启「提供给工作区」后，令牌会以明文提供给本人回合中的 Agent 和命令。请使用仓库级、最小权限、短有效期的令牌。":"With \u201cProvide to workspaces\u201d on, the token is handed in plain text to the agent and commands in your own turns. Use a repository-scoped, least-privilege, short-lived token.",
   "正在读取凭据…":"Loading credentials…",
@@ -3111,7 +3118,33 @@ Object.assign(window.LF_I18N_EN, {
   "当前没有可用模型。": "No models are available yet.",
   "刷新模型": "Refresh models",
   "仅生成草稿，确认后在画布上保存": "Generates a draft only; save it on the canvas to confirm.",
-  "配置执行器": "Configure CLIs"
+  "配置执行器": "Configure CLIs",
+  // The greeting is split around <em>, so "您好，我是" is its own text node.
+  // The empty-state description and the follow-up placeholder are whole strings.
+  "您好，我是": "Hello, I'm",
+  "描述要创建的流程，或指出现有流程中需要调整的步骤。": "Describe the flow to create, or point out steps to adjust in the current flow.",
+  "直接说要改哪里，例如：在实现后面加一个人工评审": "Say what to change, e.g. add a human review after implementation",
+  "PR 评审 · 自动预审": "PR review · AI pre-review"
+});
+// The SkillHub banner joins a version number between these phrases, so they
+// must be fragments, not whole-string-only entries.
+Object.assign(window.LF_I18N_EN, {
+  "文件来自 SkillHub v": "Files come from SkillHub v",
+  "，只读；如需新版本请点更新。": " and are read-only; click Update for a new version."
+});
+// Version drawer phrases are joined with a version number or level label.
+Object.assign(window.LF_I18N_EN, {
+  "未登记": "Not registered",
+  "当前正文": "Current body",
+  "自治级别": "Autonomy level",
+  "自治级别低于 L2": "Autonomy level is below L2",
+  "L0 关闭": "L0 off",
+  "L1 只报告": "L1 report only",
+  "L2 提案回放": "L2 proposal replay",
+  "L3 自动": "L3 automatic",
+  "工程与验证约束": "Engineering and verification rules",
+  "产品文档与验收约束": "Product documentation and acceptance rules",
+  "还没有版本记录；首次发布或回滚时会把当前正文记为基线 v1。": "No version history yet. The first publish or rollback records the current body as baseline v1."
 });
 // Exact visible copy contributed in PR #1748.
 window.LF_I18N_EXACT_EN = {
@@ -3189,6 +3222,13 @@ window.LF_I18N_EXACT_EN = {
   "复制消息": "Copy message",
   "复制回复": "Copy reply",
   "统计信息": "Usage statistics",
+  "主 Bot": "Main Bot",
+  "编码工具": "CLI",
+  "用时": "Duration",
+  "待处理 PR": "Open PRs",
+  "没有待处理 MR 的需求": "No requirements with an open pull request",
+  "已提 MR 但还没合入的需求会显示在这里。": "Requirements with a pull request that has not been merged yet are shown here.",
+  "请粘贴 TAPD 工作项链接或分享文本": "Paste a TAPD work item link or the shared text",
   "未保存执行过程": "No execution trace was saved",
   "诊断信息": "Diagnostics",
   "本轮诊断信息": "Reply diagnostics",
@@ -4233,12 +4273,28 @@ window.LF_I18N_EXACT_EN = {
   "正在读取修改": "Reading revisions",
   "正在读取修改…": "Reading revisions…",
   "正在读取执行器": "Reading executors",
+  "正在读取执行器…": "Reading executors…",
   "正在读取提案": "Reading proposals",
+  "正在读取提案…": "Reading proposals…",
   "正在读取文件…": "Reading the file…",
   "正在读取样例": "Reading samples",
+  "正在读取样例…": "Reading samples…",
   "正在读取版本": "Reading versions",
+  "正在读取版本…": "Reading versions…",
   "正在读取知识库状态…": "Reading knowledge base status…",
   "正在读取问题样本…": "Reading issue samples…",
+  "正在读取进化概览…": "Loading the evolution overview…",
+  "正在读取对应运行…": "Loading the matching run…",
+  "正在读取运行证据…": "Loading run evidence…",
+  "正在读取两次运行的节点…": "Loading nodes from both runs…",
+  "正在读取结构化产物…": "Loading structured artifacts…",
+  "正在读取会话…": "Loading the conversation…",
+  "正在读取机器人": "Loading bots",
+  "正在读取代码仓库…": "Loading repositories…",
+  "正在生成修改…": "Generating the revision…",
+  "改进器正在生成修改稿…": "The improver is generating a revision…",
+  "改进器正在改写正文…": "The improver is rewriting the body…",
+  "请先在顶部选择项目": "Select a project in the top bar first",
   "正在进入工作台": "Entering the workbench",
   "正在连接工作区…": "Connecting to the workspace…",
   "正在通知原页面并关闭此页面": "Notifying the original page and closing this one",
