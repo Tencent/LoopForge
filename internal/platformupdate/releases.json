@@ -1,4 +1,5 @@
 [
+  {"tag":"v0.4.4","date":"2026-12-05","notes":"LOOP 支持条件路由与分支汇聚。个人知识连接器为对话和 LOOP 节点提供带引用的资料来源，英文界面覆盖 AI 工作台、澄清、审批与定时任务。","notesEn":"LOOPs support conditional routing and branch joins. Personal knowledge connectors supply cited sources to conversations and LOOP nodes, and the English interface covers the AI workbench, clarification, approvals and scheduled jobs."},
   {"tag":"v0.4.3","date":"2026-11-26","notes":"项目对话可以复用执行机器和 Git 工作区。LOOP 支持 Docker 与原生沙箱，RSI 工作台支持回放、灰度发布和回滚。","notesEn":"Reuse execution machines and Git workspaces in project conversations. LOOPs support Docker and native sandboxes. The RSI workbench adds replays, canary releases and rollbacks."},
   {"tag":"v0.4.2","date":"2026-11-23","notes":"改进对话恢复，新增辅助审批，减少等待人工处理的中断。","notesEn":"Improved conversation recovery and added assisted approvals."},
   {"tag":"v0.4.1","date":"2026-11-23","notes":"支持按主机管理 Git 凭据，改进 MCP 凭据、LOOP 编排和对话工作区。","notesEn":"Manage Git credentials per host, with updates to MCP credentials, LOOP orchestration and conversation workspaces."},
