@@ -32,7 +32,18 @@ async function startRun(){
     if($('#runModal').classList.contains('open'))syncRunModalPreflight();
   }
 }
-function stopLiveRun(){if(state.runStream){state.runStream.close();state.runStream=null}clearInterval(state.poll);state.poll=null}
+function stopLiveRun(){
+  if(state.runStream){state.runStream.close();state.runStream=null}
+  clearInterval(state.poll);state.poll=null;state.finishedPollRunId=null;
+}
+function runDetailIsOpen(id){
+  return state.selectedRun===id&&state.activeRun?.id===id&&activeViewName()==='runs'&&!$('#runsDetailSection')?.hidden;
+}
+function watchFinishedRun(id){
+  if(state.finishedPollRunId===id&&state.poll)return;
+  stopLiveRun();
+  if(runDetailIsOpen(id))startPollingFallback(id,{finished:true});
+}
 function mergeSeqItems(prev, incoming, seqOf){
   const bySeq=new Map();
   for(const item of prev||[]){const seq=Number(seqOf(item)||0);if(seq)bySeq.set(seq,item)}
@@ -123,7 +134,7 @@ function startLiveRun(id){
       state.issueDetailData.run=run;
       if(state.issueDetailTab!=='clarify'||!issueClarifying(state.issueDetailData.issue?.id))renderIssueDetailTab();
     }
-    if(['succeeded','failed','cancelled'].includes(run.status)){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
+    if(['succeeded','failed','cancelled'].includes(run.status)){watchFinishedRun(id);refreshWorkflowMetrics();renderRuns()}
   });
   stream.onerror=()=>{stream.close();if(state.runStream!==stream)return;state.runStream=null;startPollingFallback(id)}
 }
@@ -142,11 +153,14 @@ async function refreshRunPagesDelta(id){
   }
   if(jobs.length){await Promise.all(jobs);if(state.activeRun&&runPageTarget(state.activeRun,state.selectedRunNode).runId===id)patchRunLive(state.activeRun)}
 }
-function startPollingFallback(id){
+function startPollingFallback(id,{finished=false}={}){
   clearInterval(state.poll);
   let busy=false;
-  const relevant=()=>state.selectedRun===id||(state.drawerOpen&&state.issueDetailData?.run?.id===id);
-  const stop=()=>{clearInterval(timer);if(state.poll===timer)state.poll=null};
+  const relevant=()=>finished?runDetailIsOpen(id):state.selectedRun===id||(state.drawerOpen&&state.issueDetailData?.run?.id===id);
+  const stop=()=>{
+    clearInterval(timer);
+    if(state.poll===timer){state.poll=null;state.finishedPollRunId=null}
+  };
   const tick=async()=>{
     if(state.poll!==timer||busy)return;
     if(!relevant()){stop();return}
@@ -154,13 +168,33 @@ function startPollingFallback(id){
     try{
       const run=await api(`/api/runs/${encodeURIComponent(id)}`,{silent:true});
       if(state.poll!==timer||!relevant())return;
+      const current=state.activeRun;
+      if(finished&&current?.id===id){
+        if(Number(current.revision||0)>Number(run.revision||0))return;
+        if(current.revision===run.revision&&current.status===run.status&&current.updatedAt===run.updatedAt)return;
+      }
       patchCachedRun(id,run);
-      if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
+      if(state.selectedRun===id){
+        applyRunPayload(run,{list:false});
+        if(finished&&['queued','running','waiting'].includes(run.status)){startLiveRun(id);return}
+        await refreshRunPagesDelta(id);
+      }
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();
-      if(['succeeded','failed','cancelled'].includes(run.status)){stop();renderRuns()}
-    }catch{}finally{busy=false}
+      if(!finished&&['succeeded','failed','cancelled'].includes(run.status)){
+        stop();
+        if(state.activeRun?.id===id&&state.selectedRun===id)watchFinishedRun(id);
+        renderRuns();
+      }
+    }catch(error){
+      if(finished&&error.status===404&&state.poll===timer&&relevant()){
+        state.data.runs=(state.data.runs||[]).filter(run=>run.id!==id);
+        showRunList();
+      }
+    }finally{busy=false}
   };
-  const timer=setInterval(tick,4000);state.poll=timer;tick();
+  const timer=setInterval(tick,4000);
+  state.poll=timer;state.finishedPollRunId=finished?id:null;
+  if(!finished)tick();
 }
 function sortRunsDescending(runs){
   if(!Array.isArray(runs))return [];
@@ -465,7 +499,7 @@ async function loadSelectedRunDetail(id){
     const detail=current?.id===id&&Number(current.revision||0)>Number(run.revision||0)?current:run;
     state.activeRun=detail;
     if(shouldPatchRunLive(detail))patchRunLive(detail);else renderRunDetail(detail);
-    if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
+    if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else watchFinishedRun(detail.id);
   }catch(error){
     if(!isCurrent())return;
     if(alreadyLoaded)toast(error.message,'err');
@@ -508,7 +542,7 @@ async function syncRunControlState(runId){
   patchCachedRun(runId,run);
   if(!(state.data.runs||[]).some(r=>r.id===runId))state.data.runs=sortRunsDescending([run,...(state.data.runs||[])]);
   const relevant=state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId);
-  if(relevant){if(['queued','running','waiting'].includes(run.status))startLiveRun(runId);else stopLiveRun()}
+  if(relevant){if(['queued','running','waiting'].includes(run.status))startLiveRun(runId);else watchFinishedRun(runId)}
   paintRunControl(runId);
   return run;
 }
@@ -1610,10 +1644,17 @@ function workspacePaneHTML(run){
 function runPreviewDeclared(run){
   return !!(run?.workflowSnapshot?.preview&&run.workflowSnapshot.preview.enabled);
 }
+function runChildLinks(run){
+  return JSON.stringify(Object.keys(run?.nodes||{}).sort().flatMap(id=>{
+    const child=run.nodes[id]?.childRunId;
+    return child?[[id,child]]:[];
+  }));
+}
 function shouldPatchRunLive(run){
   const host=$('#runDetail');
   if(!host||host.dataset.runId!==run?.id)return false;
   if(host.dataset.controlSignature!==runControlSignature(run))return false;
+  if((host.dataset.childLinks||'[]')!==runChildLinks(run))return false;
   // 列表摘要没有节点。先画了空拓扑之后，完整运行到达时必须整页重画，不能只补状态。
   const want=(run?.workflowSnapshot?.nodes||[]).length;
   if(want>0&&host.querySelectorAll('[data-run-node]').length!==want)return false;
@@ -3281,6 +3322,7 @@ function renderRunDetail(r){
   host.querySelector('[data-pause-run]')?.addEventListener('click',()=>pauseRun(r.id));bindPausedResumeActions(host);host.querySelectorAll('[data-refresh-run-sop]').forEach(b=>b.onclick=()=>refreshRunSOP(b.dataset.refreshRunSop));
   if(typeof evoDecorateRunDetail==='function')evoDecorateRunDetail(host,r);
   host.dataset.runId=r.id;host.dataset.nodeId=state.selectedRunNode||'';host.dataset.controlSignature=runControlSignature(r);
+  host.dataset.childLinks=runChildLinks(r);
   host.dataset.issueTitle=ctx.issue?.title||'';
   renderWorkspacePane(r);
   if(runDetailTab==='workspace'||runWorkspaceWasCleaned(r))loadRunWorkspace(r.id);
