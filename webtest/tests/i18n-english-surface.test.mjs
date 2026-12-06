@@ -298,6 +298,55 @@ test('generic single words are not dictionary entries, so a name made of one sta
   window.close();
 });
 
+test('bot instructions tell the member to send /bind', async () => {
+  const window = await englishWindow();
+  assert.equal(window.lfTranslate('请回到聊天中，向机器人发送“绑定账号”获取新链接。'), 'Go back to the chat and send /bind to the bot to get a new link.');
+  assert.equal(window.lfTranslate('点击刷新获取成员；列表为空时，请成员先在单聊中向 Bot 发送“绑定账号”完成绑定。'), 'Click refresh to load members. If the list is empty, ask them to send /bind to the bot in a direct chat.');
+  window.close();
+});
+
+test('the role prompt placeholder is translated after the browser decodes its line breaks', async () => {
+  const window = await englishWindow();
+  const host = window.document.createElement('div');
+  host.innerHTML = '<textarea placeholder="写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。"></textarea>';
+  window.document.body.append(host);
+  await settle(3);
+  const placeholder = host.querySelector('textarea').getAttribute('placeholder');
+  assert.match(placeholder, /^Say who it is, what it does/);
+  assert.match(placeholder, /\n\nExample: You are an issue root-cause analyst/);
+  window.close();
+});
+
+test('a requirement title that matches a product label stays as typed', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const cell = app.document.createElement('div');
+  cell.className = 'issue-title-cell';
+  cell.innerHTML = '<b title="推送镜像">推送镜像</b><b title="工程与验证约束">工程与验证约束</b>';
+  app.document.body.append(cell);
+  await settle(3);
+  const titles = [...cell.querySelectorAll('b')];
+  assert.deepEqual(titles.map((node) => node.textContent), ['推送镜像', '工程与验证约束']);
+  assert.deepEqual(titles.map((node) => node.getAttribute('title')), ['推送镜像', '工程与验证约束']);
+
+  app.router.get('/api/evolution/assets/rule/eng/versions', {
+    assetName: '工程与验证约束',
+    currentVersion: 2,
+    level: 1,
+    versions: [],
+    liveContent: 'body',
+  });
+  app.evaluate(`evoSOPState.view = { detail: { assets: [
+    { kind: 'rule', id: 'eng', name: '工程与验证约束', currentVersion: 2 },
+    { kind: 'rule', id: 'img', name: '推送镜像', currentVersion: 1 },
+  ] } }`);
+  await app.evaluate(`evoOpenAsset('rule','eng')`);
+  await settle(3);
+  const tabs = [...app.document.querySelectorAll('#kbDrawerBody .evo-sop-seg [role="tab"]')].map((node) => node.textContent);
+  assert.deepEqual(tabs, ['Engineering and verification rules v2', '推送镜像 v1']);
+  assert.equal(app.document.getElementById('kbDrawerTitle').textContent, 'Engineering and verification rules');
+});
+
 test('the generic captions are translated where they render', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
