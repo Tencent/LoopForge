@@ -99,6 +99,16 @@
   const HAN = /[\u3400-\u9fff\u300c\u300d\uff0c\u3002\uff1a\uff08\uff09\u3001\uff1b\uff01\uff1f]/;
   const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE', 'NOSCRIPT']);
   const SKIP_SEL = '[data-i18n-skip],.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"]';
+  // The dashboard sync hint (renderDashboard in web/app/workbench.js) is built
+  // from a fixed label, a browser-formatted timestamp and an optional " · 成功|失败",
+  // all written in Chinese. A regex cannot match just the label here (a 24-hour
+  // timestamp has no ASCII separator a lookbehind can anchor on), so match the
+  // whole shape and rebuild it from the dictionary.
+  const feedHint = text => {
+    const m = /^(?:最近同步 (.*?))?(?: · (成功|失败))?$/.exec(text);
+    if (!m || (!m[1] && !m[2])) return null;
+    return `${m[1] ? `Last synced ${m[1]}` : 'Never synced'}${m[2] ? ` · ${m[2] === '成功' ? 'Succeeded' : 'Failed'}` : ''}`;
+  };
   // User-authored text only gets whole-string dictionary hits, never fragment
   // rewrites, so a sentence typed by a person is not turned into mixed prose.
   const DATA_SEL = '[data-i18n-data],.ai-user-bubble,.ai-think-body,.collab-process-body,.collab-list-item,.issue-title-cell b,#issueDetailTitle,.detail-desc,.comment-row p';
@@ -205,19 +215,6 @@
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
   const wrapped = [
-    // Dashboard feed hint (web/app/workbench.js): the timestamp and the sync
-    // result are filled in at runtime, so the exact-dictionary key "最近同步"
-    // can never match the whole string. Keep the timestamp as written, and take
-    // the result suffix from the dictionary so it stays in step with it. Only
-    // the literal suffix is matched, never the timestamp, so the whole hint is
-    // English whatever order the browser formats the date in.
-    [/^(最近同步.+?)(?: · (成功|失败))?$/, (_, prefix, result) => {
-      // 从未同步 is one dictionary phrase; the hint rewrites the same text node
-      // on every refresh, so the produced copy must also match this rule or the
-      // phrases would combine (an English prefix followed by a Chinese suffix).
-      const hint = dict[prefix] || `Last sync${prefix.slice('最近同步'.length)}`;
-      return result ? `${hint} · ${dict[result]}` : hint;
-    }],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在或尚未共享(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist or isn't shared yet`],
@@ -308,8 +305,11 @@
       if (HAN.test(whole)) wrappedDone.add(whole);
       return whole;
     }
+    const feed = feedHint(trimmed);
     if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
       out = text.replace(trimmed, dict[trimmed]);
+    } else if (feed !== null) {
+      out = text.replace(trimmed, feed);
     } else {
       out = text;
       for (const [re, rep] of countedNouns) out = out.replace(re, rep);
