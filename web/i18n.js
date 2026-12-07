@@ -209,7 +209,11 @@
   // "2026-12-06T12:58:55Z". Only a real clock time matches, so an ordinary
   // sentence ending in 失败 never does. Trailing dots are left to the
   // punctuation cleanup.
-  const HINTTIME = String.raw`(?=\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2})\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?|(?=\d{1,2}/\d{1,2}/\d{4})\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d{2}(?::\d{2})? [AP]M)?|(?=\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2})\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:[.]\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?`;
+  // A Chinese clock may carry a time-of-day marker ("2026/12/7 上午12:17:17",
+  // "2026年12月7日 上午 12:17:17"). Only complete shapes match, so a partial
+  // time followed by words is never claimed. Keep each alternative grouped:
+  // it is spliced into rules that continue after it.
+  const HINTTIME = String.raw`(?:(?:\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) (?:(?:上午|下午|凌晨|早上|中午|晚上|傍晚)\s?)?\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d{2}(?::\d{2})? (?:[AP]M))?|\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:[.]\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?))`;
   // The dictionary only has the bare 最近同步 prefix (its value "Last synced "
   // ends in a space, the same copy workbench.js renders through lfT); the
   // timestamp holds dictionary keys such as 年月, so it is never looked up.
@@ -217,8 +221,8 @@
   // lfT('失败','Failed'); the swept hint must read exactly like the rendered
   // one instead of the bare dictionary word (成功 → "Success").
   const HINT_RESULTS = { '成功': 'Succeeded', '失败': 'Failed' };
-  const syncHint = (text, result) => {
-    const time = text.slice('最近同步'.length).trim();
+  const syncHint = (text, time, result) => {
+    // The time is kept exactly as written; only the dictionary prefix is rewritten.
     // The hint rewrites the same text node on every refresh, so the copy must
     // not match the rule again (the dictionary suggests 下方 for the word itself).
     const hint = `${dict['最近同步'].trimEnd()} ${time}`;
@@ -226,7 +230,8 @@
   };
   // A sync log row (web/app/workbench.js): "<time> · <result>[ <message>]".
   const feedRow = (_, head, result, detail) => `${head}${dict[result]}${detail ? ` ${translate(detail.trim())}` : ''}`;
-  const TIME_ROW = new RegExp(`^((?:${HINTTIME}) · )(成功|失败)(?: (.*))?$`);
+  // Only the runtime time may stand before " · "; a name ending in digits is not a time.
+  const TIME_ROW = new RegExp(`^(${HINTTIME} · )(成功|失败)(?: (.*))?$`);
   const wrapped = [
     // Dashboard hint (web/app/workbench.js): the sync time and the sync result
     // are filled in at runtime, so the exact-dictionary key "最近同步" can never
@@ -237,7 +242,7 @@
     // Every text node on screen goes through this layer, so the hint is claimed
     // only when the dictionary word is followed by a runtime time; a name that
     // merely starts with 最近同步 goes to the usual passes.
-    [new RegExp(`^(最近同步 (${HINTTIME}))(?: · (成功|失败))?$`), (_, hint, time, result) => syncHint(hint, result || '')],
+    [new RegExp(`^(最近同步) (${HINTTIME})(?: · (成功|失败))?$`), (_, hint, time, result) => syncHint(hint, time, result || '')],
     [TIME_ROW, feedRow],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],

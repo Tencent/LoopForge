@@ -7,9 +7,9 @@ import { JSDOM } from 'jsdom';
 import { WEB_ROOT } from '../lib/load-app.mjs';
 
 const HAN = /[㐀-鿿]/;
-// The browser's own toLocaleString output (zh-CN here), not a dictionary key:
+// The browser's own toLocaleString output (Chromium's zh-CN here), not a dictionary key:
 // the prefix must translate through the 最近同步 entry and keep this tail.
-const TS = '2026年12月6日 12:58:55';
+const TS = '2026/12/6 12:58:55';
 // Old code produced "Last sync  <ts>" (dict prefix 'Last sync ' + space + timestamp).
 
 async function englishWindow(html) {
@@ -130,6 +130,25 @@ test('English mode translates the sync log row status and keeps runtime messages
     await settle(dom);
     assert.equal(hint.textContent, en);
   }
+  dom.window.close();
+});
+
+// Chromium's zh-CN long time carries a time-of-day marker; the hint must still
+// be claimed, and a log message must follow the result without the separator.
+test('English mode translates the hint when the Chinese time has a time-of-day marker', async () => {
+  const dom = await englishWindow('<div id="dashFeedHint"></div>');
+  const hint = dom.window.document.querySelector('#dashFeedHint');
+  for (const [zh, en] of [
+    ['最近同步 2026/12/7 下午 12:17:17 · 失败', 'Last synced 2026/12/7 下午 12:17:17 · Failed'],
+    ['最近同步 2026/12/7 下午12:17:17 · 成功', 'Last synced 2026/12/7 下午12:17:17 · Succeeded'],
+  ]) {
+    hint.textContent = zh;
+    await settle(dom);
+    assert.equal(hint.textContent, en);
+  }
+  hint.textContent = '2026/12/7 下午 12:17:17 · 失败 GitHub returned HTTP 403';
+  await settle(dom);
+  assert.equal(hint.textContent, '2026/12/7 下午 12:17:17 · Failed GitHub returned HTTP 403');
   dom.window.close();
 });
 
