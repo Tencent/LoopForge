@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"agentflow/internal/application"
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -107,5 +108,78 @@ func TestToolInputSchemaRequiresRefQueryParameter(t *testing.T) {
 	}
 	if err := ValidateToolInput(op, map[string]any{"query": map[string]any{"id": "repo-1"}}); err != nil {
 		t.Fatalf("valid input rejected: %v", err)
+	}
+}
+
+func TestNormalizeToolArgumentsMovesTopLevelParameters(t *testing.T) {
+	ops := map[string]application.Operation{}
+	for _, op := range application.PublicOperations() {
+		ops[op.Name] = op
+	}
+	cases := []struct {
+		name string
+		op   string
+		in   map[string]any
+		want map[string]any
+	}{
+		{
+			name: "read tool folds every scalar into query",
+			op:   "workflows_list",
+			in:   map[string]any{"projectId": "p1", "includeShared": true, "fields": []any{"id", "name"}},
+			want: map[string]any{"query": map[string]any{"projectId": "p1", "includeShared": "true", "fields": "id,name"}},
+		},
+		{
+			name: "explicit query wins and values become strings",
+			op:   "issues_list",
+			in:   map[string]any{"projectId": "top", "query": map[string]any{"projectId": "p1", "limit": json.Number("20")}},
+			want: map[string]any{"query": map[string]any{"projectId": "p1", "limit": "20"}},
+		},
+		{
+			name: "path parameter moves into path",
+			op:   "runs_get",
+			in:   map[string]any{"id": "run-1"},
+			want: map[string]any{"path": map[string]any{"id": "run-1"}},
+		},
+		{
+			name: "body tool keeps undocumented top-level fields",
+			op:   "issues_save",
+			in:   map[string]any{"title": "t", "body": map[string]any{"title": "t"}},
+			want: map[string]any{"title": "t", "body": map[string]any{"title": "t"}},
+		},
+		{
+			name: "non-object query is left for validation",
+			op:   "issues_list",
+			in:   map[string]any{"query": "projectId=p1", "status": "open"},
+			want: map[string]any{"query": "projectId=p1", "status": "open"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := NormalizeToolArguments(ops[tc.op], tc.in)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("NormalizeToolArguments(%s) = %#v, want %#v", tc.op, got, tc.want)
+			}
+			if tc.op != "issues_save" && tc.name != "non-object query is left for validation" {
+				if err := ValidateToolInput(ops[tc.op], got); err != nil {
+					t.Fatalf("normalized input rejected: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestQueryArgumentStringRejectsNestedValues(t *testing.T) {
+	for _, value := range []any{nil, map[string]any{"a": "b"}, []any{"a", map[string]any{}}} {
+		if _, ok := queryArgumentString(value); ok {
+			t.Fatalf("queryArgumentString(%#v) accepted a non-scalar", value)
+		}
+	}
+	for value, want := range map[any]string{1.5: "1.5", 3: "3", int64(4): "4", false: "false"} {
+		if got, ok := queryArgumentString(value); !ok || got != want {
+			t.Fatalf("queryArgumentString(%#v) = %q, %v", value, got, ok)
+		}
+	}
+	if got, _ := queryArgumentString([]string{"a", "b"}); got != "a,b" {
+		t.Fatalf("string list = %q", got)
 	}
 }

@@ -290,6 +290,9 @@ func assistantToolInput(call assistantMCPCall) mcpserver.ToolInput {
 	if len(call.Arguments) == 0 {
 		return input
 	}
+	if op, ok := assistantPublicOperations[strings.TrimSpace(call.Tool)]; ok {
+		call.Arguments = mcpserver.NormalizeToolArguments(op, call.Arguments)
+	}
 	if path, ok := call.Arguments["path"].(map[string]any); ok {
 		for key, value := range path {
 			if s := strings.TrimSpace(fmt.Sprint(value)); s != "" && s != "<nil>" {
