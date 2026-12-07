@@ -227,21 +227,13 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 // would otherwise be saved as long as no conditional edge pointed at the
 // missing node.
 func validateGraphAndRouting(st *repo.Store, wf domain.WorkflowDefinition) error {
-	if err := validateDAG(wfNodeIDs(wf), wf.Edges); err != nil {
+	if err := domain.ValidateWorkflowDAG(wf); err != nil {
 		return err
 	}
 	if st != nil {
 		return ValidateWorkflowRoutingWithStore(st, wf)
 	}
 	return validateRouting(wf)
-}
-
-func wfNodeIDs(wf domain.WorkflowDefinition) map[string]bool {
-	ids := make(map[string]bool, len(wf.Nodes))
-	for _, n := range wf.Nodes {
-		ids[n.ID] = true
-	}
-	return ids
 }
 
 // validateNode checks one node's own fields: its type-specific settings, the
