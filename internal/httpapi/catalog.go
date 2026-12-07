@@ -1153,6 +1153,29 @@ func workflowCatalogEntries(workflows []domain.WorkflowDefinition, projects []do
 	return entries
 }
 
+// validateWorkflowApprovers refuses a save whose manual acceptance / handoff
+// nodes name approvers that cannot be decided: an unknown approver role, or a
+// designated user that does not exist. Without it the save succeeds and the
+// gate then never appears in anyone's approval inbox.
+func (h *catalogHandlers) validateWorkflowApprovers(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	if err := domain.ValidateWorkflowApprovers(wf); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	for _, node := range wf.Nodes {
+		if node.Approvers == nil {
+			continue
+		}
+		for _, id := range node.Approvers.UserIDs {
+			if _, found := h.repo.User(id); !found {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("「%s」指定的确认人（用户 %d）不存在，请重新选择", fallbackName(node.Name, node.ID), id)})
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (h *catalogHandlers) workflowArchiveBlocker(id string, languages ...locale.Language) (string, error) {
 	var lang locale.Language
 	if len(languages) > 0 {
@@ -1315,6 +1338,9 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
 			if err := engine.ValidateWorkflowForSave(h.repo, v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			if !h.validateWorkflowApprovers(c, v) {
 				return
 			}
 			// The built-in baseline-align LOOP reworks its resolver in place.
