@@ -383,14 +383,18 @@ func (r *AssistantRepo) SteerAssistantGeneration(userID int64, sessionID, id str
 	})
 }
 func (r *AssistantRepo) CancelAssistantGeneration(userID int64, sessionID, id string) error {
-	res := r.DB.Model(&assistantGenerationRow{}).Where("session_id = ? AND user_id = ? AND generation_id = ? AND status = ?", sessionID, userID, id, "running").Update("cancel_requested", true)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
-		return errAssistantGenerationEnded
-	}
-	return nil
+	return r.retryCancellationWrite(func(db *gorm.DB) error {
+		res := db.Model(&assistantGenerationRow{}).
+			Where("session_id = ? AND user_id = ? AND generation_id = ? AND status = ?", sessionID, userID, id, "running").
+			Update("cancel_requested", true)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errAssistantGenerationEnded
+		}
+		return nil
+	})
 }
 
 // AssistantGenerationState is the latest reply of a conversation as the

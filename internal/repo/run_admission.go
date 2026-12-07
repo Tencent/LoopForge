@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -538,20 +539,28 @@ func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
 	return nil
 }
 
-// CancelQueuedRun settles a queued run as cancelled-before-start. It takes
-// only the run row: promotion re-checks the status on that same row.
+// CancelQueuedRun settles a queued run as cancelled-before-start. The
+// guarded update races promotion on the same row. The initial read lets
+// cancelling an already running task skip this write and row lock.
 func (r *RunsRepo) CancelQueuedRun(id string) (bool, error) {
-	cancelled := false
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		row, err := r.takeRunForUpdate(tx, id)
-		if err != nil {
-			return err
-		}
-		if row.Status != "queued" {
-			return nil
-		}
-		cancelled = true
-		return tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{"status": "cancelled", "admission_state": "unstarted", "revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC()}).Error
+	status, found, err := r.ReadRunStatus(context.Background(), id)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, gorm.ErrRecordNotFound
+	}
+	if status != "queued" {
+		return false, nil
+	}
+	var cancelled bool
+	err = r.retryCancellationWrite(func(db *gorm.DB) error {
+		res := db.Model(&runRow{}).Where("id = ? AND status = 'queued'", id).Updates(map[string]any{
+			"status": "cancelled", "admission_state": "unstarted",
+			"revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC(),
+		})
+		cancelled = res.Error == nil && res.RowsAffected == 1
+		return res.Error
 	})
 	return cancelled, err
 }

@@ -460,7 +460,10 @@ func (h *runsHandlers) run(c *gin.Context) {
 			respond(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":
-		respond(c, h.engine.Cancel(id))
+		err := h.engine.Cancel(id)
+		if !respondCancellationBusy(c, err) {
+			respond(c, err)
+		}
 	case "/api/runs/:id/pause":
 		respond(c, h.engine.Pause(id))
 	case "/api/runs/:id/resume":
