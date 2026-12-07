@@ -935,6 +935,10 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		return err
 	}
 	recreate := mode == dockerStartRecreate
+	// mustRecreate covers changes the existing container cannot be kept
+	// through: an explicit recreate, a different privilege boundary or the
+	// legacy mount layout.
+	mustRecreate := recreate
 	hasGitTools := false
 	mappedUser := macDockerMappedUser()
 	userReady := true
@@ -942,7 +946,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
 		}
-		recreate = recreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || !s.limits.matches(container)
+		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || container.legacyMasks
+		recreate = mustRecreate || !s.limits.matches(container)
 		if container.dependencyCache != "" && !s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) {
 			recreate = true
 		}
@@ -962,6 +967,17 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.gitDistributionReady = false
 	s.mappedUserReady = false
 	s.dependencyCacheReady = false
+	reuse := func() {
+		if hasGitTools {
+			s.gitToolsRoot = gitTools
+		}
+		s.mappedUserReady = userReady
+		s.dependencyCacheReady = s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) && s.probeDependencyCache(ctx)
+		if s.dependencyCacheReady {
+			_ = touchDependencyCacheRoot(s.requirements.dependencyCacheRoot)
+		}
+		s.started = true
+	}
 	if container != nil && !recreate && !container.legacyMasks && startExistingDockerWorkspace(ctx, name, p.Privileged) {
 		if mode == dockerStartRefreshGitTools && !userReady {
 			userReady, err = dockerMappedUserExists(ctx, name)
@@ -977,17 +993,16 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 			}
 		}
 		if !recreate {
-			if hasGitTools {
-				s.gitToolsRoot = gitTools
-			}
-			s.mappedUserReady = userReady
-			s.dependencyCacheReady = s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) && s.probeDependencyCache(ctx)
-			if s.dependencyCacheReady {
-				_ = touchDependencyCacheRoot(s.requirements.dependencyCacheRoot)
-			}
-			s.started = true
+			reuse()
 			return nil
 		}
+	}
+	// Rebuilding to pick up new limits, mounts or git tools needs the preloaded
+	// image, but starting the existing container does not. Without the image,
+	// keep the container as it is rather than failing the run.
+	if container != nil && !mustRecreate && preloadedRuntimeImageMissing(ctx, s.dockerfile) && startExistingDockerWorkspace(ctx, name, p.Privileged) {
+		reuse()
+		return nil
 	}
 	skipStorage, err := s.limits.skipStorageQuota(ctx)
 	if err != nil {
@@ -1376,6 +1391,11 @@ func DockerfileReusesRuntimeImage(content string) bool {
 // empty when the deployment did not preload one and the recipe is built.
 func IsolatedRuntimeImage() string {
 	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
+}
+
+func preloadedRuntimeImageMissing(ctx context.Context, dockerfile domain.DockerfileDefinition) bool {
+	image := isolatedRuntimeImage(dockerfile)
+	return image != "" && !dockerImageExists(ctx, image)
 }
 
 // RuntimeImageMissingError tells the operator which image the deployment

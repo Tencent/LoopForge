@@ -173,6 +173,69 @@ esac
 	}
 }
 
+// A stopped container whose limits or mounts no longer match would normally be
+// rebuilt. Without the preloaded image it is started as it is instead, unless
+// its privilege boundary changed.
+func TestStoppedSandboxStartsWithoutRuntimeImageWhenRebuildIsOptional(t *testing.T) {
+	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
+	workspace := t.TempDir()
+	name := "agentflow-missing-image-rebuild-test"
+	inspection := func(privileged bool) string {
+		raw, err := json.Marshal(map[string]any{
+			"mounts":  []map[string]any{{"Destination": "/workspace", "Source": workspace, "RW": true}},
+			"imageID": "sha256:untagged", "cgroupnsMode": "private", "privileged": privileged,
+			"limits": map[string]any{"NanoCpus": 0, "Memory": 0},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	logfile := filepath.Join(t.TempDir(), "docker.log")
+	bin := t.TempDir()
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> "$DOCKER_TEST_LOG"
+case "$*" in
+  "image inspect "*) exit 1 ;;
+  *"len .ExecIDs"*) echo 0 ;;
+  "inspect "*) printf '%s\n' "$DOCKER_TEST_CONTAINER" ;;
+  "start "*) exit 0 ;;
+  "exec "*) echo /workspace ;;
+  *) exit 99 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_TEST_LOG", logfile)
+	definition := domain.DockerfileDefinition{Content: IsolatedDockerfile}
+	limits := dockerSandboxLimits{memoryBytes: 1 << 30}
+
+	t.Setenv("DOCKER_TEST_CONTAINER", inspection(false))
+	stopped := &dockerSandbox{id: "missing-image-rebuild-test", name: name, workspace: workspace, dockerfile: definition, limits: limits}
+	if err := stopped.BindWorkspace(t.Context()); err != nil {
+		t.Fatalf("a stopped container with stale limits needed the image to start: %v", err)
+	}
+	if err := RefreshWorkspaceGitTools(t.Context(), stopped); err != nil {
+		t.Fatalf("refreshing git tools without the image failed: %v", err)
+	}
+	commands, err := os.ReadFile(logfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(commands), "start "+name) || strings.Contains(string(commands), "\nrun ") {
+		t.Fatalf("the existing container was not reused: %s", commands)
+	}
+
+	t.Setenv("DOCKER_TEST_CONTAINER", inspection(true))
+	privileged := &dockerSandbox{id: "missing-image-rebuild-test", name: name, workspace: workspace, dockerfile: definition}
+	err = privileged.BindWorkspace(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "AGENTFLOW_ISOLATED_IMAGE") {
+		t.Fatalf("a container with a different privilege boundary must be rebuilt: %v", err)
+	}
+}
+
 func TestInheritedPlatformEntrypoint(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
