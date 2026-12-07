@@ -41,8 +41,8 @@ func TestWorkflowDraftSavesKeepUnrunnableGraphsUntilPublished(t *testing.T) {
 		{"cycle", flow("cvb-graph-cycle", []any{node("a"), node("b")}, []any{
 			map[string]any{"id": "e0", "source": "a", "target": "b", "when": "success"},
 			map[string]any{"id": "e1", "source": "b", "target": "a", "when": "success"},
-		}), "workflow must be a DAG"},
-		{"self loop", flow("cvb-graph-self", []any{node("a")}, []any{map[string]any{"id": "e0", "source": "a", "target": "a", "when": "success"}}), "workflow must be a DAG"},
+		}), "依赖形成了循环"},
+		{"self loop", flow("cvb-graph-self", []any{node("a")}, []any{map[string]any{"id": "e0", "source": "a", "target": "a", "when": "success"}}), "依赖形成了循环"},
 		{"edge to missing node", flow("cvb-graph-missing", []any{node("a")}, []any{map[string]any{"id": "e0", "source": "a", "target": "ghost", "when": "success"}}), "edge references missing node"},
 	}
 	for _, tc := range bad {
@@ -98,7 +98,7 @@ func TestWorkflowDraftSavesKeepUnrunnableGraphsUntilPublished(t *testing.T) {
 		t.Fatal("the cyclic state was not captured in a revision")
 	}
 	current, _ := f.s.Workflow("cvb-graph-copy")
-	if rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-graph-copy/revisions/"+cyclicRevision.ID+"/restore", nil, true); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-graph-copy/revisions/"+cyclicRevision.ID+"/restore", nil, true); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "依赖形成了循环") {
 		t.Errorf("restore of a cyclic revision = %d: %s", rec.Code, rec.Body.String())
 	}
 	if after, _ := f.s.Workflow("cvb-graph-copy"); after.Revision != current.Revision {
@@ -181,16 +181,16 @@ func TestWorkflowPublishAndCloneRejectStoredGraphThatCannotRun(t *testing.T) {
 
 	before, _ := f.s.Workflow("cvb-pub-cycle")
 	rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-pub-cycle/publish", nil, true)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
-		t.Errorf("publish cyclic = %d: %s, want 400 containing \"workflow must be a DAG\"", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "依赖形成了循环") {
+		t.Errorf("publish cyclic = %d: %s, want 400 containing \"依赖形成了循环\"", rec.Code, rec.Body.String())
 	}
 	if after, _ := f.s.Workflow("cvb-pub-cycle"); after.Status != before.Status || after.PublishedRevision != before.PublishedRevision || after.Revision != before.Revision {
 		t.Errorf("rejected publish changed the workflow: %+v -> %+v", before.Status, after.Status)
 	}
 
 	rec = cvBRequest(t, f, http.MethodPost, "/api/workflows/cvb-pub-cycle/clone", map[string]any{"id": "cvb-pub-cycle-copy", "name": "Copy", "projectId": "cvb-pub"}, true)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "workflow must be a DAG") {
-		t.Errorf("clone cyclic = %d: %s, want 400 containing \"workflow must be a DAG\"", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "依赖形成了循环") {
+		t.Errorf("clone cyclic = %d: %s, want 400 containing \"依赖形成了循环\"", rec.Code, rec.Body.String())
 	}
 	if _, stored := f.s.Workflow("cvb-pub-cycle-copy"); stored {
 		t.Error("clone stored a copy of the cyclic workflow")

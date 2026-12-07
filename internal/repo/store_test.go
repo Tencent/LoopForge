@@ -91,7 +91,7 @@ func TestPutWorkflowRejectsInvalidPublishedDAG(t *testing.T) {
 		Nodes:            []domain.WorkflowNode{{ID: "a"}},
 		Edges:            []domain.WorkflowEdge{{Source: "a", Target: "a"}},
 	}
-	if err := s.PutWorkflow(wf); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+	if err := s.PutWorkflow(wf); err == nil || !strings.Contains(err.Error(), "依赖形成了循环") {
 		t.Fatalf("save published workflow error = %v", err)
 	}
 	if _, exists := s.Workflow(wf.ID); exists {

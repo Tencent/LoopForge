@@ -707,7 +707,7 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 	draft := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusOK)
 	body := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost,
 		"/api/workflows/"+draft.ID+"/publish", nil, http.StatusBadRequest)
-	if !strings.Contains(body["error"], "workflow must be a DAG") {
+	if !strings.Contains(body["error"], "依赖形成了循环") {
 		t.Fatalf("invalid generic publish returned %q", body["error"])
 	}
 	stored, _ := s.Workflow(draft.ID)
