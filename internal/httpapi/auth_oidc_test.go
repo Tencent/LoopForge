@@ -251,8 +251,18 @@ func TestOIDCLogin(t *testing.T) {
 			t.Fatalf("expected one exchange and a secure session, got %d exchanges", exchanges.Load()-before)
 		}
 		rec := get(oidcTestOrigin+"/api/auth/current", session)
-		if err := json.Unmarshal(rec.Body.Bytes(), &currentUser); err != nil || currentUser.User.ID != user.ID || currentUser.User.LoginName != user.LoginName || currentUser.User.IsGuest {
+		var signedIn struct {
+			OIDCLinkURL string `json:"oidcLinkUrl"`
+			User        auth.User
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &signedIn); err != nil || signedIn.User.ID != user.ID || signedIn.User.LoginName != user.LoginName || signedIn.User.IsGuest {
 			t.Fatalf("session did not retain the original identity: %d %s", rec.Code, rec.Body.String())
+		}
+		// The profile popover binds from inside the app, so a signed-in
+		// response has to advertise the endpoint; the login page's own bind
+		// panel is gone the moment a password sign-in redirects home.
+		if signedIn.OIDCLinkURL != "/api/auth/oidc/link" {
+			t.Fatalf("signed-in response did not advertise oidcLinkUrl: %s", rec.Body.String())
 		}
 	})
 
