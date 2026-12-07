@@ -3,7 +3,7 @@
 const flowViewport=(()=>{
   const MIN=.05,MAX=2,MIN_READABLE=.7,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
   const vp={x:40,y:40,zoom:1};
-  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,beforeAIDrawer=null;
+  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,drawerFitToken=0,beforeAIDrawer=null;
   const byId=id=>document.getElementById(id);
   const canvas=()=>byId('canvas');
   const aiDrawerOpen=()=>byId('flowStageWrap')?.classList.contains('ai-open');
@@ -79,12 +79,16 @@ const flowViewport=(()=>{
   }
   function fitAfterDrawerChange(){
     cancelAnimationFrame(drawerFitRaf);
-    const palette=byId('flowPalette');
+    const palette=byId('flowPalette'),token=++drawerFitToken,workflowId=state.workflow?.id;
+    const stopped=()=>token!==drawerFitToken||!aiDrawerOpen()||state.workflow?.id!==workflowId;
     const update=()=>{
       drawerFitRaf=0;
+      // The drawer may have been closed (or another workflow opened) before
+      // this frame ran; fitting then would overwrite the restored viewport.
+      if(stopped())return;
       fit({smooth:false});
       // The palette can change width when the drawer opens or closes.
-      if(palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
+      if(!stopped()&&palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
         drawerFitRaf=requestAnimationFrame(update);
       }
     };
@@ -96,6 +100,7 @@ const flowViewport=(()=>{
   function restoreAfterAIDrawer(){
     cancelAnimationFrame(drawerFitRaf);
     drawerFitRaf=0;
+    drawerFitToken++;
     if(beforeAIDrawer&&beforeAIDrawer.id===state.workflow?.id){
       Object.assign(vp,beforeAIDrawer.viewport);
       apply(false);

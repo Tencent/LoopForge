@@ -266,7 +266,10 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
+	// os/exec copies the child's stderr on its own goroutine, so the buffer is
+	// read below while that copy may still be writing; bytes.Buffer is not safe
+	// for concurrent use and the race detector flags it.
+	var stderr syncBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -298,6 +301,24 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 		_ = conn.Close()
 		return nil, errors.New("连接开发服务器超时")
 	}
+}
+
+// syncBuffer collects a child's stderr while the child may still be writing.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // execConn is a net.Conn over a child process's stdio.
