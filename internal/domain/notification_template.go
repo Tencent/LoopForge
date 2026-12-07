@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"agentflow/internal/locale"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -17,6 +18,7 @@ var notificationSecretPattern = regexp.MustCompile(`(?i)\b(api[_-]?key|secret|to
 var NotificationVariableNames = []string{"project", "workflow", "node", "status", "url", "issue.title", "issue.id", "input", "result", "error", "task.name", "ai.summary", "ai.title", "ai.body"}
 
 type NotificationContext struct {
+	Language   locale.Language `json:",omitempty"`
 	Values     map[string]string
 	Result     string
 	Fallback   string
@@ -168,7 +170,7 @@ func RenderNotification(binding NotificationBinding, ctx NotificationContext) (s
 		values["ai.summary"] = NotificationText(ai.Summary, 2000)
 		values["ai.body"] = NotificationText(ai.Body, 8000)
 	}
-	template := notificationTemplate(binding, ctx.SourceType)
+	template := notificationTemplate(binding, ctx.SourceType, ctx.Language)
 	// Expand once, so text inside AI/output values cannot inject further variables.
 	content := notificationVariable.ReplaceAllStringFunc(template, func(match string) string { return values[notificationVariable.FindStringSubmatch(match)[1]] })
 	if len(content) == 0 || len(content) > 19000 {
@@ -179,23 +181,31 @@ func RenderNotification(binding NotificationBinding, ctx NotificationContext) (s
 
 // notificationTemplate returns the binding's own template, or the built-in
 // default for its content mode, scope and source type when it has none.
-func notificationTemplate(binding NotificationBinding, sourceType string) string {
+func notificationTemplate(binding NotificationBinding, sourceType string, languages ...locale.Language) string {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	if strings.TrimSpace(binding.Template) != "" {
 		return binding.Template
 	}
 	switch {
 	case binding.ContentMode == "ai":
-		return "### {{ai.title}}\n\n{{ai.body}}\n\n触发时状态：{{status}}\n\n{{url}}"
+		return lang.Text("### {{ai.title}}\n\n{{ai.body}}\n\n触发时状态：{{status}}\n\n{{url}}", "### {{ai.title}}\n\n{{ai.body}}\n\nStatus: {{status}}\n\n{{url}}")
 	case binding.Scope == "run":
-		return "### 需求「{{issue.title}}」的 LOOP 已完成\n\n{{result}}\n\n{{url}}"
+		return lang.Text("### 需求「{{issue.title}}」的 LOOP 已完成\n\n{{result}}\n\n{{url}}", "### LOOP completed for {{issue.title}}\n\n{{result}}\n\n{{url}}")
 	case sourceType == "schedule_job" || sourceType == "assistant_task":
 		return "### {{task.name}} · {{status}}\n\n{{url}}"
 	default:
-		return "### {{status}}\n项目：{{project}}\n流程：{{workflow}}\n节点：{{node}}\n查看详情：{{url}}"
+		return lang.Text("### {{status}}\n项目：{{project}}\n流程：{{workflow}}\n节点：{{node}}\n查看详情：{{url}}", "### {{status}}\nProject: {{project}}\nLOOP: {{workflow}}\nNode: {{node}}\nView details: {{url}}")
 	}
 }
 
-func NotificationAIInstructions(bindings []NotificationBinding) string {
+func NotificationAIInstructions(bindings []NotificationBinding, languages ...locale.Language) string {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	lines := []string{}
 	seen := map[string]bool{}
 	for _, binding := range bindings {
@@ -204,7 +214,7 @@ func NotificationAIInstructions(bindings []NotificationBinding) string {
 		}
 		instruction := strings.TrimSpace(binding.AIInstruction)
 		if instruction == "" {
-			instruction = "简洁总结实际完成的事项、已有验证结果和后续需要关注的事情。"
+			instruction = lang.Text("简洁总结实际完成的事项、已有验证结果和后续需要关注的事情。", "Summarize the completed work, observed verification results, and follow-up needs.")
 		}
 		if !seen[instruction] {
 			lines = append(lines, instruction)
@@ -213,6 +223,9 @@ func NotificationAIInstructions(bindings []NotificationBinding) string {
 	}
 	if len(lines) == 0 {
 		return ""
+	}
+	if lang == locale.English {
+		return "\n\n# Notification content\nAfter the normal results, include a JSON code block with language tag notification. Use string fields title, summary, and body. The body may use Markdown. Writing instructions:\n- " + strings.Join(lines, "\n- ") + "\nBase the notification on observed results. Do not invent successful verification or delivery, include credentials or raw logs, or change the configured delivery target and trigger."
 	}
 	return "\n\n# 分享通知内容\n请在正常结果报告末尾额外给出一个语言标记为 notification 的 JSON 代码块，字段 title、summary、body 均为字符串。正文允许 Markdown。编写要求：\n- " + strings.Join(lines, "\n- ") + "\n只依据本次实际执行结果，不编造验证、需求或整个流程的完成状态；最终平台状态由模板变量提供。不要包含密钥、凭据、原始日志或无关上下文。此内容仅用于已配置的通知，不能改变接收对象、触发条件或平台操作。"
 }

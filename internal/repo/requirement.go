@@ -309,9 +309,16 @@ func requirementLaneName(workflow domain.WorkflowDefinition, workflowID string) 
 	return workflowID
 }
 
+func isCancelledRunStatus(status string) bool {
+	return status == "cancelled" || status == "canceled"
+}
+
 func laneStatusFromRun(run domain.Run) string {
 	if run.ID == "" {
 		return "not_started"
+	}
+	if isCancelledRunStatus(run.Status) {
+		return "attention"
 	}
 	for _, node := range run.Nodes {
 		if node == nil {
@@ -331,7 +338,7 @@ func laneStatusFromRun(run domain.Run) string {
 		return "waiting"
 	case "succeeded":
 		return "succeeded"
-	case "failed", "cancelled":
+	case "failed":
 		return "attention"
 	default:
 		return "active"
@@ -473,6 +480,12 @@ func laneNodeStages(run domain.Run, workflows map[string]domain.WorkflowDefiniti
 	if workflow.ID == "" {
 		workflow = workflows[run.WorkflowID]
 	}
+	stageStatus := func(node *domain.NodeRun) string {
+		if isCancelledRunStatus(run.Status) && node.Status == "waiting_approval" {
+			return "cancelled"
+		}
+		return node.Status
+	}
 	withChild := func(item domain.RequirementNodeStage, node domain.WorkflowNode) domain.RequirementNodeStage {
 		if depth >= maxNestedStageDepth {
 			return item
@@ -492,7 +505,7 @@ func laneNodeStages(run domain.Run, workflows map[string]domain.WorkflowDefiniti
 			item.Name = node.ID
 		}
 		if nr := run.Nodes[node.ID]; nr != nil {
-			item.Status = nr.Status
+			item.Status = stageStatus(nr)
 			if !nr.StartedAt.IsZero() && !nr.FinishedAt.IsZero() && nr.FinishedAt.After(nr.StartedAt) {
 				item.DurationMs = nr.FinishedAt.Sub(nr.StartedAt).Milliseconds()
 			} else if !nr.StartedAt.IsZero() && nr.Status == "running" && now.After(nr.StartedAt) {
@@ -512,7 +525,7 @@ func laneNodeStages(run domain.Run, workflows map[string]domain.WorkflowDefiniti
 			if nr == nil {
 				continue
 			}
-			out = append(out, withChild(domain.RequirementNodeStage{NodeID: id, Name: id, Status: nr.Status}, domain.WorkflowNode{}))
+			out = append(out, withChild(domain.RequirementNodeStage{NodeID: id, Name: id, Status: stageStatus(nr)}, domain.WorkflowNode{}))
 		}
 	}
 	return out

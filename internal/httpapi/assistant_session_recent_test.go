@@ -263,8 +263,12 @@ func TestCompactTranscriptActivitiesAndCompletedGeneration(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: id}}
 	h.session(c)
 	stored, _ := h.repo.AssistantSession(owner.ID, id)
-	if rec.Code != 200 || !reflect.DeepEqual(stored.Messages[1].Activity, events) || stored.Messages[1].ActivityRef != "" {
+	if rec.Code != 200 || len(stored.Messages) != 2 || stored.Messages[1].ActivityRef != ref {
 		t.Fatalf("round-trip status=%d", rec.Code)
+	}
+	code, detail = read("?view=activity&index=1&ref="+ref, h.session)
+	if code != 200 || !bytes.Equal(detail, want) {
+		t.Fatal("metadata save changed the full archived trace")
 	}
 	compact.Messages[1].ActivityRef = "stale"
 	if restoreAssistantActivities(compact.Messages, stored.Messages) {

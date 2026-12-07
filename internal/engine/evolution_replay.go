@@ -113,6 +113,9 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 	// The replay API always creates a replay, even if its caller omitted the
 	// marker. Otherwise it could acquire business credentials and notifications.
 	exec.Purpose = domain.RunPurposeEvolutionReplay
+	if exec.Language == "" {
+		exec.Language = source.ExecutionContext.Language
+	}
 	wf, ok := e.repo.Workflow(source.WorkflowID)
 	if !ok {
 		return domain.Run{}, nil, fmt.Errorf("workflow not found")

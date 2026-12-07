@@ -304,7 +304,7 @@ func TestWriteKimiChatAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	if text := string(data); !strings.HasPrefix(text, "---\nname: agentflow-chat\n") || !strings.Contains(text, "disallowedTools: [Bash, Edit, Write") || !strings.HasSuffix(text, "---\nBe terse.\n") {
+	if text := string(data); !strings.HasPrefix(text, "---\nname: agentflow-chat\n") || !strings.Contains(text, "disallowedTools: [Bash, Edit, Write") || !strings.Contains(text, `subagents: ["*"]`) || !strings.HasSuffix(text, "---\nBe terse.\n") {
 		t.Fatalf("kimi agent:\n%s", text)
 	}
 }

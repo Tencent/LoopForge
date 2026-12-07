@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
 test('the version notice waits for the background check only for administrators', async (t) => {
   const app = await loadApp();
@@ -71,6 +73,85 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   assert.match(wizard().textContent, /已保存/);
   wizard().querySelector('[data-wizard-done]').click();
   assert.ok(app.router.calls.some((call) => call.path === '/api/users/1/credentials'));
+});
+
+test('English executor setup localizes each provider form and key guide', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = await readFile(path.join(WEB_ROOT, 'i18n.js'), 'utf8');
+  app.evaluate(`state.currentUser={id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings()`);
+  const providers = app.evaluate("CREDENTIAL_KINDS.filter(kind => kind.group === 'model').map(({key,name}) => ({key,name}))");
+  for (const { key, name } of providers) {
+    app.evaluate(`openCredentialWizard(${JSON.stringify(key)})`);
+    app.evaluate(translate);
+    const dialog = app.document.querySelector('#credentialWizard [role="dialog"]');
+    assert.equal(dialog.getAttribute('aria-label'), `Add ${name}`);
+    assert.equal(dialog.querySelector('h3').textContent, `Add ${name}`);
+    assert.equal(dialog.querySelector('[data-wizard-next]').textContent, 'Save executor');
+    assert.equal(dialog.querySelector('summary').textContent, 'How to get an API Key');
+    const copy = [dialog.textContent, ...Array.from(dialog.querySelectorAll('[placeholder]'), el => el.placeholder)];
+    assert.doesNotMatch(copy.join('\n'), /\p{Script=Han}/u, name);
+  }
+});
+
+test('Claude Code credentials show and save the chosen auth method on setup and edit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings();openCredentialWizard('claudeCodeApiKey')");
+  const url = 'https://gateway.example/anthropic';
+  const credentials = '/api/users/1/credentials';
+  app.router.put(credentials, ({ body }) => ({
+    id: 1, claudeCodeApiKeyConfigured: true, claudeCodeBaseUrl: url, claudeCodeAuthMode: body.claudeCodeAuthMode,
+  }));
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, { connected: true });
+  const wizard = app.document.querySelector('#credentialWizard');
+  const hint = wizard.querySelector('[data-credential-hint="secret"]');
+  const mode = wizard.querySelector('select[name="authMode"]');
+  assert.equal(mode.value, 'api-key');
+  assert.deepEqual(Array.from(mode.options, (option) => option.textContent), [
+    'API Key (x-api-key)', 'Bearer Token (Authorization: Bearer)',
+  ]);
+  const secret = wizard.querySelector('input[name="secret"]');
+  const endpoint = wizard.querySelector('input[name="extra"]');
+  const save = wizard.querySelector('[data-wizard-next]');
+  const enter = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  enter(endpoint, url);
+  enter(mode, 'bearer');
+  enter(secret, 'Bearer ');
+  assert.equal(save.disabled, true);
+  assert.equal(hint.className, 'is-err');
+  enter(secret, 'fixture-gateway-token');
+  assert.equal(save.disabled, false);
+  save.click();
+  await settle(6);
+  const saves = () => app.router.calls.filter((call) => call.method === 'PUT' && call.path === credentials);
+  assert.deepEqual(saves()[0]?.body, { claudeCodeApiKey: 'fixture-gateway-token', claudeCodeAuthMode: 'bearer', claudeCodeBaseUrl: url });
+  const row = () => app.document.querySelector('[data-credential-row="claudeCodeApiKey"]');
+  const summary = () => row().querySelector('.credential-row-who small').textContent;
+  assert.match(summary(), /^Bearer Token/);
+  row().querySelector('.credential-row-main').click();
+  const editorMode = row().querySelector('select[name="authMode"]');
+  const editSave = row().querySelector('[data-credential-act="save"]');
+  assert.equal(editorMode.value, 'bearer');
+  assert.equal(editSave.disabled, true);
+  enter(editorMode, 'api-key');
+  assert.equal(editSave.disabled, false);
+  row().querySelector('[data-catalog-act="connection"]').click();
+  await settle(4);
+  assert.equal(app.router.calls.find((call) => call.path === probe)?.body.claudeCodeAuthMode, 'api-key');
+  row().querySelector('[data-credential-act="cancel"]').click();
+  assert.equal(editorMode.value, 'bearer');
+  assert.equal(editSave.disabled, true);
+  row().querySelector('.credential-row-main').click();
+  enter(editorMode, 'api-key');
+  editSave.click();
+  await settle(6);
+  assert.deepEqual(saves()[1]?.body, { claudeCodeApiKey: '', claudeCodeAuthMode: 'api-key', claudeCodeBaseUrl: url });
+  assert.match(summary(), /^API Key/);
 });
 
 test('credential wizard focuses the first field on its own but never pulls focus from a field the user picked', async (t) => {
