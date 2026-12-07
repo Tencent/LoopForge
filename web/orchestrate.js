@@ -623,9 +623,9 @@ async function validateAIBuildRoles(build) {
   if (!isCurrentAIBuild(build)) return false;
   const missing = unavailable();
   if (!missing.length) return true;
-  const names = missing.map(node => node.name + '（' + (node.agentId || '未绑定') + '）');
+  const names = missing.map(node => node.name + lfT('（' + (node.agentId || '未绑定') + '）', ' (' + (node.agentId || 'unbound') + ')'));
   abortAIBuild();
-  setAIBuildStatus('草稿引用了当前流程不可用的角色：' + names.join('、') + '。请先创建角色，或选择已有角色。');
+  setAIBuildStatus(lfT('草稿引用了当前流程不可用的角色：' + names.join('、') + '。请先创建角色，或选择已有角色。', 'Draft references unavailable roles: ' + names.join(', ') + '. Create them first or pick existing roles.'));
   return false;
 }
 

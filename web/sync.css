@@ -298,7 +298,7 @@
 /* 分页 */
 #aiSchedulesView .sched-exec-pager { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 20px;border-top:1px solid var(--hui-border-soft);font-size:13px;color:var(--hui-secondary); }
 #aiSchedulesView .sched-exec-pager[hidden] { display:none; }
-#aiSchedulesView .sched-exec-page-size { display:inline-flex;align-items:center;gap:8px; }
+#aiSchedulesView .sched-exec-page-size { display:inline-flex;align-items:center;gap:8px;flex-shrink:0;white-space:nowrap; }
 #aiSchedulesView .sched-exec-page-size select { height:30px;min-width:84px;font-size:13px; }
 #aiSchedulesView .sched-exec-pages { display:flex;align-items:center;gap:4px; }
 #aiSchedulesView .sched-exec-page { display:grid;place-items:center;min-width:30px;height:30px;padding:0 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--hui-text);font:400 13px/1 var(--hui-sans);font-variant-numeric:tabular-nums;cursor:pointer; }

@@ -488,6 +488,9 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	v.GenerationID, v.Unread = "", false
 	v.ExecutionTargetLocked = v.ExecutionLocked()
 	deriveAssistantParticipants(&v, v.Messages)
+	if err := r.saveAssistantActivity(&v, old.Messages); err != nil {
+		return err
+	}
 	return upsert(r.DB, "assistant_sessions", map[string]any{
 		"id":         v.ID,
 		"user_id":    userID,
@@ -587,6 +590,9 @@ func (r *AssistantRepo) DeleteAssistantSession(userID int64, id string) error {
 			return fmt.Errorf("assistant session not found")
 		}
 		if err := tx.Where("session_id = ?", id).Delete(&assistantSessionReadRow{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("session_id = ?", id).Delete(&assistantActivityChunkRow{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("session_id = ? AND user_id = ?", id, userID).Delete(&assistantDiagnosticsRow{}).Error; err != nil {

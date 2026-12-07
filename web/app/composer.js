@@ -239,7 +239,8 @@ function reqRepoNames(ids){
   const repos=reqProjectRepositories();
   const names=(ids||[]).map(id=>repos.find(r=>r.id===id)?.name||id);
   if(!names.length)return '未选择';
-  return names.length===1?names[0]:`${names[0]} 等 ${names.length} 个`;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return names.length===1?names[0]:t(`${names[0]} 等 ${names.length} 个`,`${names[0]} +${names.length-1}`);
 }
 function renderReqRepoChip(){
   const chip=$('#reqRepoChip');
@@ -281,7 +282,9 @@ function renderReqFooter(){
   if(create){
     create.disabled=creating||!!reason;
     create.title=reason;
-    create.innerHTML=creating==='issue'?'<span class="req-spin" aria-hidden="true"></span>正在创建…':'创建需求';
+    create.innerHTML=creating==='issue'
+      ? `<span class="req-spin" aria-hidden="true"></span>${lfT('正在创建…','Creating…')}`
+      : lfT('创建需求','Create requirement');
   }
   if(chat){
     chat.disabled=creating||!!reason;
@@ -322,7 +325,7 @@ function setReqTarget(target){
 }
 function updateReqCharCount(){
   const count=$('#reqCharCount'),len=($('#chatInput')?.value||'').length;
-  if(count)count.textContent=len?`${len} 字`:'';
+  if(count)count.textContent=len?lfT(`${len} 字`,`${len} chars`):'';
 }
 function onReqDescriptionInput(){
   updateReqCharCount();
@@ -480,7 +483,7 @@ async function pushIssueToTAPDFromDetail(issueId){
     if(!projectTAPDReady((state.data.projects||[]).find(p=>p.id===current.projectId)))return toast('当前项目未配置 TAPD，无法同步');
     const updated=await pushExistingIssueToTAPD(current);
     renderIssues();
-    toast(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,'ok');
+    toast(lfT(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,`Created requirement ${updated.externalRef?.externalId||''} in TAPD`),'ok');
     if(state.drawerOpen)openIssueDetail(updated.id);
   }catch(e){toast(e.message,'err')}
 }
@@ -534,7 +537,7 @@ async function createIssueFromChat(target,mode){
     resetRequirementComposer();
     renderIssues();
     if(syncError)toast('已在平台建单，TAPD 同步失败：'+syncError,'err');
-    else if(target==='tapd')toast(`已创建需求并同步 TAPD ${issue.externalRef?.externalId||''}`,'ok');
+    else if(target==='tapd')toast(lfT(`已创建需求并同步 TAPD ${issue.externalRef?.externalId||''}`,`Requirement created and synced to TAPD ${issue.externalRef?.externalId||''}`),'ok');
     else toast(toChat?'已创建需求，在对话里继续澄清':(useSOP?'已在平台创建需求，可在详情里触发 LOOP':'已创建需求（不使用 LOOP）'),'ok');
     if(toChat)openIssueInChat(issue,{intent:'clarify'});
     else openIssueDetail(issue.id);
