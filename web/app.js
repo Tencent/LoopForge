@@ -7,6 +7,7 @@ window.__AGENTFLOW_APP_DOMAIN__ = document.querySelector('meta[name="agentflow-a
 // Go serialises an unset time as 0001-01-01; treat that like no time at all.
 const knownTime = v => { const d = v ? new Date(v) : null; return d && d.getFullYear() > 1970 ? d : null; };
 const clone = v => v==null ? v : JSON.parse(JSON.stringify(v));
+localizeNativeValidation();
 // 浏览器原生表单校验气泡跟随浏览器语言，中文界面里仍是英文（"Please fill out this field."）。
 // 中文界面把 validationMessage 换成 lfT 中文并在提交该字段时展示；英文界面保留浏览器本地化文案。
 // 错误文案按 validity 状态取，不逐条翻译英文原文，因此浏览器语言不同也不影响。
@@ -22,31 +23,9 @@ const validationNoticeMessages = () => ({
   tooLong: (el) => lfT(`最多 ${el.maxLength} 个字符`, `Use ${el.maxLength} characters or fewer.`),
   tooShort: (el) => lfT(`至少 ${el.minLength} 个字符`, `Use ${el.minLength} characters or more.`),
 });
-// originalValidationMessage 由 localizeNativeValidation 注入，避免在接管后的 getter 里再读 validationMessage 递归。
-const defaultReadValidationMessage = el => el?.validationMessage || '';
-let originalValidationMessage = defaultReadValidationMessage;
-const nativeValidationGetters = new WeakMap();
-// localizeNativeValidation 在真实页面上注入原始 getter；Node 测试环境里定位元素原型，保持同一套读取逻辑。
-let localizedValidationMessage = false;
-const resolveOriginalValidationMessage = proto => {
-  // 真实页面上 localizeNativeValidation 把每个原型上的原始 getter 记在 nativeValidationGetters 里。
-  const bound = proto && nativeValidationGetters.get(proto);
-  if (bound) return bound;
-  if (typeof HTMLInputElement === 'undefined' || originalValidationMessage !== defaultReadValidationMessage) return originalValidationMessage;
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'validationMessage');
-  if (!descriptor?.get) return originalValidationMessage;
-  const original = descriptor.get;
-  // 原型上的原始 getter 必须以 el 调用（Illegal invocation），按原型记下来，中文界面只读它。
-  const resolved = el => original.call(el);
-  if (proto) nativeValidationGetters.set(proto, resolved);
-  localizedValidationMessage = true;
-  return resolved;
-};
-function validationMessageFor(el, rawMessage){
+function validationMessageFor(el, nativeMessage = el?.validationMessage || ''){
   const v = el?.validity;
   if (!v || v.valid) return '';
-  // 接管后的 getter 里不能读 el.validationMessage（会递归），只读注入的原始 getter。
-  const nativeMessage = rawMessage != null ? rawMessage : resolveOriginalValidationMessage(Object.getPrototypeOf(el))(el);
   if (v.customError) return nativeMessage;
   const copy = validationNoticeMessages();
   for (const key of ['valueMissing','badInput','typeMismatch','patternMismatch','rangeUnderflow','rangeOverflow','stepMismatch','tooLong','tooShort']) {
@@ -61,6 +40,9 @@ function showValidationNotice(el, message = el?.validationMessage){
   if (!message) return;
   const host = document.getElementById('validationNotice');
   if (!host) return;
+  // 模态 <dialog> 在顶层渲染，会盖住普通层里的提示；把它放进打开的那层模态里。
+  const modal = el?.closest?.('dialog[open]');
+  if (modal && !modal.contains(host)) modal.appendChild(host);
   host.textContent = message;
   host.hidden = false;
   clearTimeout(validationNoticeTimer);
@@ -76,12 +58,12 @@ function localizeNativeValidation(){
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'validationMessage');
     if (!descriptor?.get || descriptor.set) continue;
     const original = descriptor.get;
-    nativeValidationGetters.set(proto, el => original.call(el));
     Object.defineProperty(proto, 'validationMessage', {
       configurable: true,
       get() {
-        if (!active() || !this.willValidate || this.validity.valid) return original.call(this);
-        return validationMessageFor(this);
+        const nativeMessage = original.call(this);
+        if (!active() || !this.willValidate || this.validity.valid) return nativeMessage;
+        return validationMessageFor(this, nativeMessage);
       },
     });
     const nativeReport = proto.reportValidity;
@@ -107,7 +89,16 @@ function localizeNativeValidation(){
     first.focus();
     showValidationNotice(first);
   }, true);
-  // 键盘在输入框里按 Enter 同样会触发原生提交；focusin 后监听一次 submit 兜底（阻止默认提交即可，不需要原生气泡）。
+  // 输入框里按 Enter 的隐式提交是同步的：浏览器先拦下提交并弹原生气泡，click 是之后排队的任务，
+  // 所以点击监听拦不到，submit 监听也来不及。改为在 invalid 时提示：每个无效字段各触发一次，
+  // 可用 reportValidity 补一次（invalid 处理里不能阻止原生气泡，只能让它自己的拦截生效）。
+  // 不 preventDefault 时不弹原生气泡、不抢焦点；已经聚焦的字段不再重复提示（用户正看着它）。
+  document.addEventListener('invalid', event => {
+    const el = event.target;
+    if (!active() || !el?.willValidate || el.form?.noValidate) return;
+    if (!document.activeElement || document.activeElement !== el) showValidationNotice(el);
+  }, true);
+  // 兜底：没有 invalid 事件（例如脚本直接 requestSubmit）时仍在提交时检查一次。
   document.addEventListener('submit', event => {
     const form = event.target;
     if (!active() || !form || !(form instanceof HTMLFormElement) || form.noValidate) return;
@@ -118,8 +109,12 @@ function localizeNativeValidation(){
   }, true);
   // 气泡出现后会随第一次输入消失；有提示时也在输入后收起自己。
   document.addEventListener('input', () => { const host = document.getElementById('validationNotice'); if (host) host.hidden = true; }, true);
+  // 模态关闭后把提示放回页面末尾，下次打开再挪进去。
+  document.addEventListener('close', event => {
+    const host = document.getElementById('validationNotice');
+    if (host && event.target instanceof HTMLDialogElement && event.target.contains(host)) document.body.appendChild(host);
+  }, true);
 }
-localizeNativeValidation();
 const state = {
   data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
