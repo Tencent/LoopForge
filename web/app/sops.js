@@ -783,7 +783,9 @@ function renderSOPCatalog(){
   if(waitingLink)waitingLink.onclick=()=>openScopedRunList('waiting');
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
   if(filter!=='all')workflows=workflows.filter(w=>{
-    const mine=live.filter(r=>r.workflowId===w.id),counts=sopRunCounts(mine),summary=sopFailingSummary(mine);
+    // Same rules as the header: open runs plus settled runs whose steps failed.
+    const mine=scopedRuns(sopRuns(state.data?.runs||[])).filter(r=>r.workflowId===w.id&&(runIdleCollaboration(r)||['running','waiting'].includes(r.status)||sopSettledStepFailures(r)));
+    const counts=sopRunCounts(mine),summary=sopFailingSummary(mine);
     if(['active','waiting','failing'].includes(filter))return(filter==='failing'?summary.failing:counts[filter])>0;
     return metricHealth(metrics.get(w.id),counts.active,counts.waiting,summary.failing).key===filter;
   });
