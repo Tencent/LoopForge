@@ -1,4 +1,5 @@
 import { EXECUTORS, personalEngineConfigured } from "./engines.js";
+import { uiText } from "./display-copy.js";
 
 // Personal credentials configured under 个人配置 → 个人凭证. Field names match
 // the inputs there so the parent page can scroll to and focus the right card.
@@ -152,19 +153,19 @@ export const CREDENTIAL_GUIDES = {
 // credentialGuide points the CodeBuddy link at the key page of the edition
 // the credential owner has selected.
 export function credentialGuide(field, owner) {
-  if (field === "executors") return { steps: ["在个人配置中添加要使用的执行器，再重试"] };
+  if (field === "executors") return { steps: [uiText("在个人配置中添加要使用的执行器，再重试", "Add an executor in Personal settings and retry")] };
   if (field?.startsWith("agentCli.") && Object.hasOwn(CREDENTIALS, field)) {
-    return { steps: [`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`] };
+    return { steps: [uiText(`到「个人配置 → ${CREDENTIALS[field]}」检查凭据，保存后重试`, `Open Personal settings → ${CREDENTIALS[field]} to check your credentials, save, and retry`)] };
   }
   const guide = CREDENTIAL_GUIDES[field];
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
   if (owner?.codeBuddyBaseUrl) {
-    return { steps: ["在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "使用「测试连接」验证网关，再返回重试"] };
+    return { steps: [uiText("在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "Check the custom CodeBuddy gateway Base URL, API key, and model permissions in Personal settings"), uiText("使用「测试连接」验证网关，再返回重试", "Use “Test connection” to verify the gateway, then return and retry")] };
   }
   const env =
     codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
     CODEBUDDY_ENVIRONMENTS[0];
-  return { ...guide, url: env.keyUrl, link: `打开 CodeBuddy ${env.label}创建 Key` };
+  return { ...guide, url: env.keyUrl, link: uiText(`打开 CodeBuddy ${env.label}创建 Key`, `Open CodeBuddy ${env.label} to create a key`) };
 }
 
 export function credentialFieldConfigured(user, field) {
