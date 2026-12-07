@@ -99,6 +99,15 @@ test('unknown bots, rooms and spaces answer 404', async () => {
   for (const sub of ['decisions', 'flows', 'sops']) await status('POST', `/api/spaces/${MISSING}/${sub}`, {}, [404]);
 });
 
+test('schedule cron preview and shared-schedule publish/version edges answer cleanly', async () => {
+  const preview = await status('GET', '/api/schedule-jobs/cron-preview?cron=0+9+*+*+1-5', undefined, [200]);
+  assert.ok(Array.isArray(preview.data?.next) && preview.data.next.length > 0, `cron-preview: ${JSON.stringify(preview.data)}`);
+  await status('GET', '/api/schedule-jobs/cron-preview?cron=invalid', undefined, [400]);
+  await status('GET', `/api/schedule-jobs/${MISSING}/publish-preview`, undefined, [404]);
+  await status('POST', `/api/schedule-jobs/${MISSING}/publish`, {}, [404]);
+  await status('GET', `/api/shared-schedule-tasks/${MISSING}/versions`, undefined, [404]);
+});
+
 test('read-only status endpoints answer for a signed-in user', async () => {
   const install = await get('/api/assistant/cli-install?engine=codex');
   assert.ok(['installed', 'missing', 'installing', 'failed'].includes(install.status), install.status);
@@ -112,6 +121,8 @@ test('OTLP ingest accepts an empty export', async () => {
 test('platform admins and repository registration validate required fields', async () => {
   await status('PUT', '/api/platform/admins', {}, [400, 403]);
   assert.match((await status('PUT', '/api/repositories', {}, [400])).data.error, /projectId/);
+  const english = await status('PUT', '/api/repositories', {}, [400], { headers: { 'Accept-Language': 'en-US' } });
+  assert.match(english.data.error, /Enter projectId and the GitHub repository URL \(repoUrl\)/);
 });
 
 test('run sub-resources of an unknown run answer 404 (or 400 for body-validated actions)', async () => {

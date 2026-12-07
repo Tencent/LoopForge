@@ -21,8 +21,16 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 	if os.Getenv("AGENTFLOW_TEST_NATIVE_PROVIDERS") != "1" {
 		t.Skip("set AGENTFLOW_TEST_NATIVE_PROVIDERS=1 to exercise installed CLIs")
 	}
-	for _, kind := range []string{"codex", "claude-code"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind string
+		bearer     bool
+	}{
+		{name: "codex", kind: "codex"},
+		{name: "claude-code", kind: "claude-code"},
+		{name: "claude-code-bearer", kind: "claude-code", bearer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind := tc.kind
 			binary := "codex"
 			if kind == "claude-code" {
 				binary = "claude"
@@ -102,8 +110,14 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 				expectedKey := "Bearer local-gateway-test-key"
 				if kind == "claude-code" {
 					expectedPath = "/v1/messages"
-					header = r.Header.Get("X-Api-Key")
-					expectedKey = "local-gateway-test-key"
+					if tc.bearer {
+						if r.Header.Get("X-Api-Key") != "" {
+							wrong = "unexpected API key header in Bearer mode"
+						}
+					} else {
+						header = r.Header.Get("X-Api-Key")
+						expectedKey = "local-gateway-test-key"
+					}
 				}
 				if r.URL.Path != expectedPath || header != expectedKey || body["model"] != "gateway-test-model" {
 					wrong = "wrong endpoint, key or model"
@@ -168,6 +182,9 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 				}
 			}
 			creds := RunCredentials{Codex: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL + "/v1"}, ClaudeCode: ProviderCredential{APIKey: "local-gateway-test-key", BaseURL: server.URL}}
+			if tc.bearer {
+				creds.ClaudeCode.APIKey = "Bearer " + creds.ClaudeCode.APIKey
+			}
 			sb := &localSandbox{workspace: workspace}
 			bound, err := bindCommand(t.Context(), sb, workspace, command, creds)
 			if err != nil {
@@ -190,7 +207,7 @@ func TestNativeProviderCustomGateway(t *testing.T) {
 				}
 				t.Log("Codex MCP initialize and tools/list received both configured headers")
 			}
-			t.Logf("%s: custom endpoint, user API key and model verified (%d requests)", kind, requests)
+			t.Logf("%s: custom endpoint, user credential and model verified (%d requests)", tc.name, requests)
 		})
 	}
 }
