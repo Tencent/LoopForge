@@ -19,7 +19,7 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 		if id == "" {
 			id = repo.DefaultSandboxProfileID
 		}
-		profile, ok := e.repo.Sandbox(id)
+		profile, ok := e.repo.WorkflowSandbox(id)
 		if !ok {
 			return profile, runtime.SandboxResources{}, fmt.Errorf("sandbox profile %q not found", id)
 		}

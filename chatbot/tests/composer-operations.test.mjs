@@ -256,6 +256,15 @@ test("confirmation cards name the LOOP, repositories and target instead of inter
     fields({ tool: "issues_dispatch", path: { id: "issue-9" }, body: { workflowId: "sop-x" } })["LOOP"],
     "sop-x",
   );
+  // The clarification a dispatch hands to the LOOP is shown before confirming.
+  assert.equal(
+    fields({ tool: "issues_dispatch", path: { id: "issue-9" }, body: { clarification: "问：按用户还是 IP？\n答：按用户" } })["澄清结论"],
+    "问：按用户还是 IP？\n答：按用户",
+  );
+  assert.equal(
+    fields({ tool: "issues_save", body: { title: "x", clarification: "ignored" } })["澄清结论"],
+    undefined,
+  );
   // An existing project's target is its name.
   assert.equal(
     fields({ tool: "projects_save", path: { id: "unitkit" }, body: { description: "x" } })["目标"],

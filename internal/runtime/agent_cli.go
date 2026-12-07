@@ -66,9 +66,15 @@ func AgentCLINeedsBaseURL(kind, protocol string) bool {
 	return false
 }
 
-// agentCLIModelOptional reports whether a CLI picks its own model when
-// neither the executor nor the chat names one: Cursor and Antigravity always
-// can, DeepSeek Harness on the official endpoint.
+// AgentCLIRequiresExplicitModel reports whether an agent CLI needs a model
+// even when its credential uses the default endpoint.
+func AgentCLIRequiresExplicitModel(kind string) bool {
+	return IsAgentCLI(kind) && !agentCLIModelOptional(kind, "")
+}
+
+// agentCLIModelOptional reports whether a CLI can select a model when the
+// invocation omits one. For Antigravity and DeepSeek Harness this depends on
+// using the default endpoint.
 func agentCLIModelOptional(kind, baseURL string) bool {
 	switch kind {
 	case AgentCLICursor, AgentCLIZCode:
@@ -132,6 +138,8 @@ type AgentCLIMCPOptions struct {
 	// ReadOnly denies the CLI's own shell, edit and web tools (AI 对话 runs on
 	// the control plane); MCP tools stay available.
 	ReadOnly bool
+	// SubagentBlockedTools are session tools reserved for the main agent.
+	SubagentBlockedTools []string
 }
 
 var dshServerNameRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -203,6 +211,12 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 		}
 		document = map[string]any{"$schema": "https://opencode.ai/config.json", "mcp": servers, "permission": permission, "autoupdate": false, "share": "disabled"}
 	case AgentCLIDeepSeek:
+		if len(options.SubagentBlockedTools) > 0 {
+			dshInserts = append(dshInserts, map[string]any{
+				"id": "loopforge-subagent-tool-policy", "name": dshSubagentToolPolicyURL,
+				"config": map[string]any{"subagentBlockedTools": options.SubagentBlockedTools},
+			})
+		}
 		if len(dshInserts) == 0 {
 			document = []any{}
 		} else {
@@ -399,6 +413,9 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		return nil, nil, fmt.Errorf("%s 需要在个人配置中填写 Base URL", AgentCLILabel(kind))
 	}
 	model := strings.TrimSpace(options.Model)
+	if kind == AgentCLIDeepSeek && (model == "default" || model == AgentCLIDeepSeek+":default") {
+		model = ""
+	}
 	if model == "" && !agentCLIModelOptional(kind, baseURL) {
 		return nil, nil, fmt.Errorf("%s 需要指定模型", AgentCLILabel(kind))
 	}
@@ -568,6 +585,11 @@ var dshProjectCredentialModule []byte
 
 var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
 
+//go:embed dsh_subagent_tool_policy.mjs
+var dshSubagentToolPolicy []byte
+
+var dshSubagentToolPolicyURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshSubagentToolPolicy)
+
 // DSHGatewayModelEfforts returns the known levels for this gateway's model.
 func DSHGatewayModelEfforts(baseURL, model string) []string {
 	if model == "glm-5.3-flash" {
@@ -607,6 +629,8 @@ func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
 	return 0, false
 }
 
+const dshOfficialDefaultModel = "deepseek-flash"
+
 // applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
 func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
@@ -616,8 +640,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
 	}}}
 	selection := map[string]any{}
-	deepSeekModel := model == "deepseek-flash" || model == "deepseek-v4-pro"
-	if baseURL == "" && (deepSeekModel || model == "") && effort == "" {
+	if baseURL == "" && model == "" && (effort != "" || slices.Contains(argv, "--session-id")) {
+		// A selection patch needs the bundled default model when setting an
+		// effort, including when resetting effort on resume.
+		model = dshOfficialDefaultModel
+	}
+	deepSeekModel := model == dshOfficialDefaultModel || model == "deepseek-v4-pro"
+	if baseURL == "" && deepSeekModel && effort == "" {
 		// Headless resumes reuse the saved selection unless the patch names
 		// an effort. Restore the built-in route's default for a blank choice.
 		effort = "high"
@@ -702,10 +731,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = root.Stat(filepath.Join(".dsh", "agentflow-mcp.json"))
-	root.Close()
-	if err == nil {
-		patches = append(patches, "--patch", homeEnv+"/.dsh/agentflow-mcp.json")
+	defer root.Close()
+	for _, rel := range []string{".dsh/agentflow-mcp.json", strings.TrimPrefix(ConversationDeepSeekRolePatch, "home/")} {
+		if _, err := root.Stat(rel); err == nil {
+			patches = append(patches, "--patch", homeEnv+"/"+rel)
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
 	}
 	head := append([]string{}, argv[:3]...)
 	argv = append(append(head, patches...), argv[3:]...)

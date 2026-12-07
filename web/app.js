@@ -57,7 +57,8 @@ function pagerHTML(key, p){
     buttons+=`<button type="button" class="pager-page${n===page?' active':''}" data-page-key="${escapeHTML(key)}" data-page="${n}">${n}</button>`;
     prev=n;
   }
-  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="分页"><span class="pager-meta">第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="${t('分页','Pagination')}"><span class="pager-meta">${t(`第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条`,`${p.start+1}–${p.end} of ${p.total}`)}</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
 }
 function goListPage(key, page){
   if(!state.listPages)state.listPages={};
@@ -91,6 +92,9 @@ async function api(path, options={}) {
   try{
     const request={...fetchOpts};
     if(!request.headers&&!(request.body instanceof FormData))request.headers={'Content-Type':'application/json'};
+    if(typeof path==='string'&&path.startsWith('/api/')&&window.lfLang){
+      request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
+    }
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
@@ -668,7 +672,7 @@ function openCodeEditorModal({ title, subtitle, language='shell', value='', onSa
     const beforeCursor=text.slice(0, selStart);
     const curLine=beforeCursor.split('\n').length;
     const curCol=selStart - beforeCursor.lastIndexOf('\n');
-    stats.textContent=`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`;
+    stats.textContent=lfT(`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`,`Ln ${curLine}, Col ${curCol} · ${lineCount} lines · ${text.length} chars`);
     syncScroll();
   }
 
@@ -725,9 +729,9 @@ function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?val
 // its API, so it must fit the 64-character column and avoid URL delimiters.
 function resourceIdProblem(id){
   const value=String(id||'');
-  if(!value)return '标识不能为空';
-  if([...value].length>64)return '标识不能超过 64 个字符';
-  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return '标识不能包含空格或 / \\ ? # % 字符';
+  if(!value)return lfT('标识不能为空','ID cannot be empty');
+  if([...value].length>64)return lfT('标识不能超过 64 个字符','ID cannot exceed 64 characters');
+  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return lfT('标识不能包含空格或 / \\ ? # % 字符','ID cannot contain spaces or / \\ ? # % characters');
   return '';
 }
 function uid(prefix){return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`}
@@ -807,6 +811,38 @@ function workflowAgents(){
   return (state.data?.agents||[]).filter(a=>projectWorkflowAgent(a,projectId));
 }
 function workflowAgent(id){return workflowAgents().find(a=>a.id===id)}
+// Which LOOPs reference each role. Several LOOPs in one project may each define a
+// role with the same name, so pickers need this map to say who owns a role.
+function agentReferenceWorkflows(){
+  const map=new Map();
+  (state.data?.workflows||[]).forEach(w=>{
+    if(catalogGeneric(w))return;
+    (w.nodes||[]).forEach(n=>{
+      if(!n.agentId)return;
+      const list=map.get(n.agentId)||[];
+      if(!list.some(x=>x.id===w.id))list.push(w);
+      map.set(n.agentId,list);
+    });
+  });
+  return map;
+}
+// Roles whose name collides inside one visible role list: only those need an owner label.
+function agentsNeedingOwnerLabel(agents){
+  const seen=new Map();
+  (agents||[]).forEach(a=>{const key=normalizeRoleName(a.name);seen.set(key,(seen.get(key)||0)+1)});
+  return new Set([...seen].filter(([,count])=>count>1).map(([key])=>key));
+}
+function normalizeRoleName(name){return String(name||'').trim().toLowerCase()}
+// Plain-text owner suffix for <option> labels: the LOOP that references the role,
+// or an explicit "unreferenced" marker so same-named roles never read alike.
+function agentOwnerLabel(agent,referenced,excludeWorkflowId,includeSelf){
+  if(!agent)return '';
+  const referencedMap=referenced||agentReferenceWorkflows();
+  const all=referencedMap.get(agent.id)||[];
+  const owners=includeSelf?all:all.filter(w=>w.id!==excludeWorkflowId);
+  if(owners.length)return owners.map(w=>w.name||w.id).join(' / ');
+  return lfT('未被 LOOP 引用','Not used by any LOOP');
+}
 async function refreshWorkflowAgents(){
   const wf=state.workflow;
   if(catalogGeneric(wf))return hydrateGenericWorkflowRoles(wf);
@@ -2279,7 +2315,7 @@ async function applyFlowRoute(){
   state.selectedNode=null;
   localStorage.setItem('agentflow.activeWorkflow',id);
   renderWorkflowMeta();renderCanvas();renderProperties();
-  refreshGenericWorkflowRoles();
+  refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
 }
 function runViewHash(id){return id?`#/runs/${encodeURIComponent(id)}`:'#/runs'}
 function syncRunHash(id){
@@ -2332,12 +2368,17 @@ function switchView(name){
       switchView(name);
     });
   }
+  // Settings remember where they were entered from. 统计 or 待我确认 return to
+  // the workbench in the project shown there, never in one kept from an
+  // earlier visit to settings.
   if(isSettingsManagementView(name)&&!settingsRouteApplying){
-    if(previous==='collaboration'){
+    if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    else if(previous&&!isSettingsManagementView(previous)){
       workbenchReturnProjectId=nativeChatProjectId();
       issueListSettingsReturn=undefined;
-    }else if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    }
   }else if(!isSettingsManagementView(name)&&isSettingsManagementView(previous)){
+    workbenchReturnProjectId=undefined;
     issueListSettingsReturn=undefined;
   }
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();
@@ -2443,7 +2484,9 @@ function switchView(name){
   if(name==='platform')renderPlatformAdminPanel();
   if(name==='projects'){
     renderProjectAdmin();
-    if(!staying)refreshIssues().then(()=>{if(activeViewName()==='projects')renderProjectAdmin()});
+    if(!staying)refreshIssues().then(()=>{
+      if(activeViewName()==='projects'&&!state.projectAdminDetailId)renderProjectList();
+    });
   }
   if(name==='projectCredentials')loadProjectCredentialsPage();
   if(assetViews.includes(name)){
@@ -2458,6 +2501,6 @@ function switchView(name){
   if(name==='knowledge'&&typeof loadKnowledgeView==='function')loadKnowledgeView();
   if(name==='runners')refreshRunners();
   if(name==='guide')renderGuide();
-  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles()}
+  if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles();reloadMissingWorkflowRoles()}
 }
 function renderAll(){renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();renderIssues();renderSOPCatalog();renderWorkflowMeta();renderCanvas();renderProperties();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();renderProjectAdmin();renderDashboard();renderGuide();updateApprovalBadge();if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();showDirectRunButton($('#flowView').classList.contains('active'))}
