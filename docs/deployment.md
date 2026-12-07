@@ -403,7 +403,7 @@ Migration 033 checks that the node graph and 交付汇总 position still match t
 
 The installer and `./start.sh pull` apply `043_loop_terminology.sql` to update the four built-in template names, their default MR guidance and the stock demo project description. On an existing non-Compose deployment, apply that SQL file directly to the LoopForge database after the catalog updates above. It is repeatable and preserves custom template names, project copies and run history.
 
-They also apply `044_product_delivery_review_rework.sql`, so a REJECT from 独立评审 in the built-in product LOOP sends `design.md` back to 方案设计 (up to two reworks) instead of failing the run. It changes the template only while its review node is unedited and has no rework target. Existing project copies of the LOOP keep their own graph. On a non-Compose deployment, apply the file directly after `043_loop_terminology.sql`.
+They also apply `044_product_delivery_review_rework.sql`, so a REJECT from 独立评审 in the built-in product LOOP sends `design.md` back to 方案设计 (up to two reworks) instead of failing the run. It changes the template only while its review node is unedited, has no rework target or rework budget, and still follows 方案设计 directly. Existing project copies of the LOOP keep their own graph. On a non-Compose deployment, apply the file directly after `043_loop_terminology.sql`.
 
 ## GitHub credentials
 
