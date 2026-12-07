@@ -89,7 +89,15 @@ func TestMySQLProductReviewReworkMigrationKeepsCustomizedTemplates(t *testing.T)
 	}
 
 	if rejectTo, maxReworks := review(productDeliveryTemplatePayload(t, "design", nil)); rejectTo.String != "design" || maxReworks.Int64 != 2 {
-		t.Fatalf("stock template got rejectTo=%v maxReworks=%v, want design and 2", rejectTo, maxReworks)
+		t.Fatalf("pre-044 stock template got rejectTo=%v maxReworks=%v, want design and 2", rejectTo, maxReworks)
+	}
+	// Re-saving the template from the application writes "maxReworks": 0.
+	if rejectTo, maxReworks := review(productDeliveryTemplatePayload(t, "design", map[string]any{"maxReworks": 0})); rejectTo.String != "design" || maxReworks.Int64 != 2 {
+		t.Fatalf("re-saved stock template got rejectTo=%v maxReworks=%v, want design and 2", rejectTo, maxReworks)
+	}
+	// A fresh install loads the seed, which already carries the rework target, before 044 runs.
+	if rejectTo, maxReworks := review(productDeliveryTemplatePayload(t, "design", map[string]any{"rejectTo": "design", "maxReworks": 2})); rejectTo.String != "design" || maxReworks.Int64 != 2 {
+		t.Fatalf("seeded template got rejectTo=%v maxReworks=%v, want it unchanged", rejectTo, maxReworks)
 	}
 	if rejectTo, maxReworks := review(productDeliveryTemplatePayload(t, "proposal", map[string]any{"maxReworks": 7})); rejectTo.Valid || maxReworks.Int64 != 7 {
 		t.Fatalf("customized template got rejectTo=%v maxReworks=%v, want it untouched", rejectTo, maxReworks)
