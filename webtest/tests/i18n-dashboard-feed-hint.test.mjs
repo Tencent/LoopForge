@@ -78,6 +78,12 @@ test('English mode translates the sync result whatever the timestamp format', as
     await settle(dom);
     assert.equal(hint.textContent, en);
   }
+  // The engine renders the same timestamp with milliseconds
+  // ("2026-12-06T04:58:55.123Z"); the dot in the time pattern must match it.
+  const ISO_MS = '2026-12-06T04:58:55.123Z';
+  hint.textContent = `最近同步 ${ISO_MS} · 失败`;
+  await settle(dom);
+  assert.equal(hint.textContent, `Last synced ${ISO_MS} · Failed`);
   dom.window.close();
 });
 // Only a runtime timestamp may stand before " · 失败", and only the product word

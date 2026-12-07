@@ -209,7 +209,7 @@
   // "2026-12-06T12:58:55Z". Only a real clock time matches, so an ordinary
   // sentence ending in 失败 never does. Trailing dots are left to the
   // punctuation cleanup.
-  const HINTTIME = String.raw`(?=\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2})\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?|(?=\d{1,2}/\d{1,2}/\d{4})\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d{2}(?::\d{2})? [AP]M)?|(?=\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2})\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?`;
+  const HINTTIME = String.raw`(?=\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2})\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?|(?=\d{1,2}/\d{1,2}/\d{4})\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d{2}(?::\d{2})? [AP]M)?|(?=\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2})\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:[.]\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?`;
   // The dictionary only has the bare 最近同步 prefix (its value "Last synced "
   // ends in a space, the same copy workbench.js renders through lfT); the
   // timestamp holds dictionary keys such as 年月, so it is never looked up.
@@ -237,7 +237,7 @@
     // Every text node on screen goes through this layer, so the hint is claimed
     // only when the dictionary word is followed by a runtime time; a name that
     // merely starts with 最近同步 goes to the usual passes.
-    [new RegExp(`^(最近同步 (${HINTTIME}))(?: · (成功|失败))?$`), (_, hint, time, result) => syncHint(hint, result)],
+    [new RegExp(`^(最近同步 (${HINTTIME}))(?: · (成功|失败))?$`), (_, hint, time, result) => syncHint(hint, result || '')],
     [TIME_ROW, feedRow],
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
