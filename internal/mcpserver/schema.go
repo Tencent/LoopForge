@@ -226,17 +226,56 @@ func argumentBlank(v any) bool {
 
 // integerNumberString renders an integral JSON number such as 20.0 or 2e1 as
 // a plain decimal integer; other numbers keep their literal form so the API
-// still rejects non-integer values.
+// still rejects non-integer values. The check works on the literal's digits:
+// ParseFloat rounds, which would let 20.000000000000001 pass as 20 and
+// 1e-400 as 0.
 func integerNumberString(n json.Number) string {
 	literal := n.String()
 	if _, err := strconv.ParseInt(literal, 10, 64); err == nil {
 		return literal
 	}
-	f, err := strconv.ParseFloat(literal, 64)
-	if err != nil || f != math.Trunc(f) || math.Abs(f) > 1<<53 {
+	sign, body := "", literal
+	if strings.HasPrefix(body, "-") {
+		sign, body = "-", body[1:]
+	}
+	mantissa, exponent := body, 0
+	if i := strings.IndexAny(body, "eE"); i >= 0 {
+		e, err := strconv.Atoi(body[i+1:])
+		if err != nil || e > 1<<20 || e < -(1<<20) {
+			return literal
+		}
+		mantissa, exponent = body[:i], e
+	}
+	intPart, fracPart, _ := strings.Cut(mantissa, ".")
+	if intPart == "" || !decimalDigits(intPart) || !decimalDigits(fracPart) {
 		return literal
 	}
-	return strconv.FormatInt(int64(f), 10)
+	// The value is digits × 10^scale; trailing zeros only raise the scale.
+	digits := intPart + fracPart
+	scale := exponent - len(fracPart)
+	trimmed := strings.TrimRight(digits, "0")
+	scale += len(digits) - len(trimmed)
+	trimmed = strings.TrimLeft(trimmed, "0")
+	if trimmed == "" {
+		return "0"
+	}
+	if scale < 0 || len(trimmed)+scale > 19 {
+		return literal
+	}
+	value := sign + trimmed + strings.Repeat("0", scale)
+	if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+		return literal
+	}
+	return value
+}
+
+func decimalDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // queryArgumentString renders a scalar, or a list of scalars as a
