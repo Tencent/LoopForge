@@ -203,7 +203,10 @@ type NodeRun struct {
 // for a paused or turn-exhausted node that still carries an earlier
 // decision.
 func (n *NodeRun) Question() string {
-	if n == nil || n.Status != "waiting_approval" || n.Activity != "等待人工确认" || n.GateResult == nil || n.GateResult.Decision != "human" {
+	if n == nil || n.Status != "waiting_approval" || n.GateResult == nil || n.GateResult.Decision != "human" {
+		return ""
+	}
+	if n.Activity != "等待人工确认" && n.Activity != "Waiting for human confirmation" {
 		return ""
 	}
 	return strings.TrimSpace(n.GateResult.ActionRequired)
@@ -323,28 +326,29 @@ type Artifact struct {
 	SHA256    string `json:"sha256"`
 	Content   string `json:"content"`
 	BlobID    string `json:"-"`
-	Stale     bool   `json:"stale,omitempty"` // derived from the current routing attempt
+	Stale     bool   `json:"stale,omitempty"` // derived from the current node attempt
 	// RepositoryDir records which run repository workspace the artifact was
 	// collected from (empty = run workspace root, where LOOP deliverables live).
 	RepositoryDir string    `json:"repositoryDir,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
 }
 
+// ArtifactIsStale identifies outputs from an inactive execution attempt.
+func (r Run) ArtifactIsStale(a Artifact) bool {
+	n := r.Nodes[a.NodeID]
+	// Run-level handoffs and legacy records without node state are unversioned.
+	if n == nil {
+		return false
+	}
+	if n.Status != "succeeded" && n.Status != "waiting_approval" {
+		return true
+	}
+	return n.Attempt != a.Attempt && !(a.Attempt == 0 && n.Attempt == 1)
+}
+
 // MarkStaleArtifacts retains history while identifying outputs from inactive attempts.
 func (r *Run) MarkStaleArtifacts() {
-	conditional := false
-	for _, edge := range r.WorkflowSnapshot.Edges {
-		if edge.Condition != nil {
-			conditional = true
-			break
-		}
-	}
-	if !conditional {
-		return
-	}
 	for i := range r.Artifacts {
-		a := &r.Artifacts[i]
-		n := r.Nodes[a.NodeID]
-		a.Stale = n == nil || n.Status != "succeeded" || n.Attempt != a.Attempt
+		r.Artifacts[i].Stale = r.ArtifactIsStale(r.Artifacts[i])
 	}
 }

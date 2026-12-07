@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 	"agentflow/internal/observability"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -65,12 +66,24 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		if !h.requireProjectReader(c, projectID) {
 			return
 		}
-	} else if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-		ids := make([]string, 0, len(allowedProjects))
-		for id := range allowedProjects {
-			ids = append(ids, id)
+	} else {
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			ids := make([]string, 0, len(allowedProjects))
+			for id := range allowedProjects {
+				ids = append(ids, id)
+			}
+			filter.ProjectIDs = ids
 		}
-		filter.ProjectIDs = ids
+		// Personal analytics without a projectId include the caller's own
+		// project-less personal conversations and workspaces, while never
+		// exposing another user's private project-less conversations.
+		if filter.UserID != "" {
+			if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 && filter.UserID == strconv.FormatInt(user.ID, 10) {
+				filter.PersonalOwnerID = user.ID
+			} else {
+				filter.PersonalOwnerID = -1
+			}
+		}
 	}
 	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
 		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
@@ -148,7 +161,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			visible = append(visible, run)
 		}
-		c.JSON(200, runSummaries(visible))
+		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -261,7 +274,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			respond(c, err)
 			return
 		}
-		c.JSON(201, publicRun(v, false))
+		c.JSON(201, publicRun(v, false, locale.Request(c.Request)))
 		return
 	}
 }
@@ -320,7 +333,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}
-			c.JSON(200, publicRun(v, false))
+			c.JSON(200, publicRun(v, false, locale.Request(c.Request)))
 			return
 		}
 		if err := h.engine.DeleteRun(id); err != nil {
@@ -495,14 +508,19 @@ func artifactExtension(mediaType string) string {
 	return ".txt"
 }
 
-func runSummaries(runs []domain.Run) []domain.Run {
+func runSummaries(runs []domain.Run, languages ...locale.Language) []domain.Run {
 	for i := range runs {
-		runs[i] = publicRun(runs[i], true)
+		runs[i] = publicRun(runs[i], true, languages...)
 	}
 	return runs
 }
 
-func publicRun(run domain.Run, summary bool) domain.Run {
+func publicRun(run domain.Run, summary bool, languages ...locale.Language) domain.Run {
+	lang := locale.Language(run.ExecutionContext.Language)
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
+	run.WorkflowSnapshot = run.WorkflowSnapshot.LocalizedTemplate(lang)
 	run.MarkStaleArtifacts()
 	if run.ArtifactCount == 0 {
 		run.ArtifactCount = len(run.Artifacts)

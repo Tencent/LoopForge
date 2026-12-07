@@ -13,8 +13,9 @@ import (
 )
 
 type Manager struct {
-	root  string
-	slots chan struct{}
+	root       string
+	slots      chan struct{}
+	imageCache dockerImageCache
 }
 
 func NewManager(root string) *Manager { return NewManagerWithLimit(root, 8) }
@@ -23,7 +24,14 @@ func NewManagerWithLimit(root string, concurrency int) *Manager {
 	if concurrency < 1 {
 		concurrency = 1
 	}
-	return &Manager{root: root, slots: make(chan struct{}, concurrency)}
+	return &Manager{root: root, slots: make(chan struct{}, concurrency), imageCache: newDockerImageCache(root, "")}
+}
+
+// ConfigureDockerImageCache sets the platform's database identity before use.
+// Installations sharing a workspace path and Docker daemon may use different
+// database catalogs, so they need independent cache tags.
+func (m *Manager) ConfigureDockerImageCache(database string) {
+	m.imageCache = newDockerImageCache(m.root, database)
 }
 
 func (m *Manager) Root() string {
@@ -99,6 +107,9 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 	if err != nil {
 		return fail(err)
 	}
+	if docker, ok := sandbox.(*dockerSandbox); ok {
+		docker.imageCache = m.imageCache
+	}
 	return &managedSandbox{Sandbox: sandbox, slots: m.slots, lock: lock, ephemeral: ephemeral, workspace: workspace, credentials: credentials}, nil
 }
 
@@ -150,6 +161,25 @@ func (m *Manager) DiscardRunContainer(ctx context.Context, runID string) {
 	if id := safeID(runID); id != "" {
 		removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id))
 	}
+}
+
+// DiscardIdleRunContainer holds the workspace flock through Docker teardown.
+// A worker may acquire the sandbox after RunsWithIdleDockerSandbox lists it.
+func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) bool {
+	id := safeID(runID)
+	if strings.TrimSpace(m.Root()) == "" || id == "" || ctx.Err() != nil {
+		return false
+	}
+	// Attempt the flock once and let the next sweep retry a busy workspace.
+	lockCtx, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	lock, err := m.acquireLock(lockCtx, id)
+	if err != nil {
+		return false
+	}
+	defer unlockFile(lock)
+	m.DiscardRunContainer(ctx, runID)
+	return true
 }
 
 // RunsWithIdleDockerSandbox narrows runIDs to those that still have a sandbox
@@ -217,11 +247,14 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 	return removed, nil
 }
 
-// ReclaimCachedDockerImages drops content-hashed images that no catalog
-// Dockerfile still produces and that no container is using. Live recipes and
-// in-flight sandboxes keep their tags so the next run does not rebuild.
+// DockerImageCached reports whether the manager can start from a local tag.
+func (m *Manager) DockerImageCached(ctx context.Context, dockerfile domain.DockerfileDefinition) bool {
+	return m != nil && m.imageCache.isCached(ctx, dockerfile)
+}
+
+// ReclaimCachedDockerImages drops this manager's unused cache tags.
 func (m *Manager) ReclaimCachedDockerImages(ctx context.Context, dockerfiles []domain.DockerfileDefinition) (int, error) {
-	if m == nil || !dockerAvailable() {
+	if m == nil || m.imageCache.prefix == "" || !dockerAvailable() {
 		return 0, nil
 	}
 	keep := make(map[string]struct{}, len(dockerfiles))
@@ -229,9 +262,9 @@ func (m *Manager) ReclaimCachedDockerImages(ctx context.Context, dockerfiles []d
 		if strings.TrimSpace(dockerfile.Content) == "" {
 			continue
 		}
-		keep[cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile))] = struct{}{}
+		keep[m.imageCache.prefix+dockerImageDigest(effectiveIsolatedDockerfile(dockerfile))] = struct{}{}
 	}
-	return reclaimCachedDockerImages(ctx, keep)
+	return m.imageCache.reclaim(ctx, keep)
 }
 
 // staleSandboxContainers narrows container -> workspace pairs to those whose

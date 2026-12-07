@@ -14,6 +14,7 @@ func TestIsolatedRuntimeImageReusesInstalledImage(t *testing.T) {
 	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
 	t.Setenv("AGENTFLOW_SKIP_CODEBUDDY_INSTALL", "")
 	workspace := t.TempDir()
+	manager := NewManager(workspace)
 	logfile := filepath.Join(t.TempDir(), "docker.log")
 	bin := t.TempDir()
 	script := `#!/bin/sh
@@ -44,13 +45,14 @@ esac
 	} {
 		t.Run(recipe.name, func(t *testing.T) {
 			definition := domain.DockerfileDefinition{Content: recipe.stored}
-			if !DockerImageCached(t.Context(), definition) {
+			if !manager.DockerImageCached(t.Context(), definition) {
 				t.Fatal("installed runtime image is incorrectly reported as requiring a build")
 			}
-			image, err := ensureDockerImage(t.Context(), workspace, definition)
+			image, release, err := manager.imageCache.acquire(t.Context(), workspace, definition)
 			if err != nil || image != "loopforge-platform:tested" {
 				t.Fatalf("runtime image: %q %v", image, err)
 			}
+			release()
 			if got := effectiveIsolatedDockerfile(definition).Content; got != recipe.current {
 				t.Fatalf("standalone build recipe = %q, want %q", got, recipe.current)
 			}
@@ -81,13 +83,43 @@ esac
 	}
 	t.Run("keep the standalone image for a stored recipe", func(t *testing.T) {
 		t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "")
-		t.Setenv("DOCKER_TEST_CACHED_IMAGE", cachedDockerImageName(domain.DockerfileDefinition{Content: seed}))
+		digest := dockerImageDigest(domain.DockerfileDefinition{Content: seed})
+		legacy := legacyDockerImagePrefix + digest
+		t.Setenv("DOCKER_TEST_CACHED_IMAGE", legacy)
 		stored := domain.DockerfileDefinition{Content: oldBase + seededIsolatedDockerfileCLIs}
-		if !DockerImageCached(t.Context(), stored) {
+		if !manager.DockerImageCached(t.Context(), stored) {
 			t.Fatal("standalone image is incorrectly reported as requiring a rebuild")
 		}
-		if removed, err := NewManager(workspace).ReclaimCachedDockerImages(t.Context(), []domain.DockerfileDefinition{stored}); err != nil || removed != 0 {
+		scoped := manager.imageCache.prefix + digest
+		image, release, err := manager.imageCache.acquire(t.Context(), workspace, stored)
+		if err != nil || image != scoped {
+			t.Fatalf("legacy cache was not reused as a scoped image: %q %v", image, err)
+		}
+		release()
+		if log, err := os.ReadFile(logfile); err != nil || !strings.Contains(string(log), "tag "+legacy+" "+scoped) {
+			t.Fatalf("expected legacy image to be retagged: %s %v", log, err)
+		}
+		t.Setenv("DOCKER_TEST_CACHED_IMAGE", scoped)
+		if removed, err := manager.ReclaimCachedDockerImages(t.Context(), []domain.DockerfileDefinition{stored}); err != nil || removed != 0 {
 			t.Fatalf("cache cleanup removed %d images, error: %v", removed, err)
 		}
 	})
+}
+
+func TestInheritedPlatformEntrypoint(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  "image inspect --format {{json .Config.Entrypoint}} derived") echo '["/app/bin/agentflow"]' ;;
+  "image inspect --format {{json .Config.Entrypoint}} wrapped") echo '["/usr/local/bin/init-workspace"]' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if !inheritsPlatformEntrypoint(context.Background(), "derived") || inheritsPlatformEntrypoint(context.Background(), "wrapped") {
+		t.Fatal("only the inherited platform server needs a shell entrypoint")
+	}
 }

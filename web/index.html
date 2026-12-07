@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="/sync.css?v=20261021schedule1">
   <link rel="stylesheet" href="/access.css?v=20261031v1">
   <link rel="stylesheet" href="/product-v3.css?v=20261030runs1">
-  <link rel="stylesheet" href="/product-v4.css?v=20261202-runners-ui">
+  <link rel="stylesheet" href="/product-v4.css?v=20261205runnercopy">
   <link rel="stylesheet" href="/app/harness-ui.css?v=20261031req1">
   <link rel="stylesheet" href="/app/project-credentials.css">
   <link rel="stylesheet" href="/assistant-models.css">
@@ -375,7 +375,7 @@
       </div>
       <section class="run-panel" aria-label="运行列表">
         <div class="run-panel-head">
-          <div id="runFilters" class="run-filters" role="tablist" aria-label="按状态筛选" aria-describedby="runFilterScope"><button type="button" class="active" data-run-filter="all">全部<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="active">进行中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="queued">排队中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="paused">已暂停<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="waiting">待确认<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="succeeded">已完成<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failed">失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="cancelled">已取消<span class="sliding-tab-count">0</span></button></div>
+          <div id="runFilters" class="run-filters" role="tablist" aria-label="按状态筛选" aria-describedby="runFilterScope"><button type="button" class="active" data-run-filter="all">全部<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="active">进行中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failedstep">有节点失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="queued">排队中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="paused">已暂停<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="waiting">待确认<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="succeeded">已完成<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failed">失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="cancelled">已取消<span class="sliding-tab-count">0</span></button></div>
           <div class="run-tools">
             <label class="run-search"><span data-run-icon="search" aria-hidden="true"><svg width="14" height="14"></svg></span><input id="runSearch" type="search" placeholder="搜索需求标题或 LOOP" aria-label="搜索需求标题或 LOOP"></label>
             <button id="clearRunSearch" class="button ghost small" type="button" hidden></button>
@@ -427,7 +427,7 @@
         <button type="button" id="sopProjectDefault" class="button ghost small" data-i18n-data hidden></button>
         <div class="sop-toolbar">
           <div id="sopStats" class="issue-stats sop-stats"></div>
-          <div class="sop-toolbar-filters"><select id="sopHealthFilter" class="select"><option value="all">全部健康状态</option><option value="active">正在运行</option><option value="waiting">待确认</option><option value="closed">成功完成</option><option value="blocked">存在失败</option><option value="never">从未运行</option></select><select id="sopSort" class="select"><option value="recent">最近运行</option><option value="runs">运行次数</option><option value="closure">成功率</option><option value="failures">失败数</option></select></div>
+          <div class="sop-toolbar-filters"><select id="sopHealthFilter" class="select"><option value="all">全部健康状态</option><option value="active">正在运行</option><option value="waiting">待确认</option><option value="failing">有节点失败</option><option value="closed">成功完成</option><option value="blocked">存在失败</option><option value="never">从未运行</option></select><select id="sopSort" class="select"><option value="recent">最近运行</option><option value="runs">运行次数</option><option value="closure">成功率</option><option value="failures">失败数</option></select></div>
         </div>
         <div id="sopCatalog" class="sop-catalog"></div>
       </div>
@@ -485,7 +485,7 @@
           </div>
         </div>
 
-        <div class="flow-settings-body">
+        <fieldset id="flowSettingsFields" class="flow-settings-body" aria-label="流程全局设置">
           <!-- 左侧：基础信息 -->
           <div class="flow-settings-section flow-settings-main">
             <div class="flow-settings-sec-head">
@@ -579,7 +579,7 @@
             </div>
           </div>
           <section class="flow-settings-section flow-settings-notifications"><div class="flow-settings-sec-head"><span class="sec-dot"></span><b>LOOP 通知</b><small>选一个 Bot，自动接收提醒与完成汇报</small></div><div id="workflowNotificationEditor"></div></section>
-        </div>
+        </fieldset>
 
         <div class="flow-settings-footer">
           <div class="flow-settings-footer-tips">
@@ -810,8 +810,8 @@
           <p class="kb-head-desc" id="kbHeadDesc">接入并管理仅你本人可见的外部只读知识库连接器，供 AI 对话与 SOP 运行按需引用。</p>
         </div>
         <div class="kb-head-actions" id="kbHeadActions">
-          <button type="button" class="kb-btn" id="kbRefreshBtn">刷新</button>
-          <button type="button" class="kb-btn primary" id="kbAddConnectorBtn">＋ 添加连接器</button>
+          <button type="button" class="kb-btn" id="kbRefreshBtn"><svg class="agent-icon harness-icon" data-icon="refresh" width="14" height="14" aria-hidden="true" focusable="false"></svg><span>刷新</span></button>
+          <button type="button" class="kb-btn primary" id="kbAddConnectorBtn"><svg class="agent-icon harness-icon" data-icon="plus" width="14" height="14" aria-hidden="true" focusable="false"></svg><span>添加连接器</span></button>
         </div>
       </div>
       <div id="knowledgeRoot"></div>
@@ -921,7 +921,7 @@
       <button type="button" class="modal-close agent-close" aria-label="关闭">×</button>
       <header class="as-top">
         <div class="as-top-main">
-          <h2 id="agentWizardTitle">新建角色</h2>
+          <h2 id="agentWizardTitle" data-i18n-skip>新建角色</h2>
           <p class="as-top-copy agent-create-only">只需名称和模型，角色 prompt、产物与门禁、技能与工具可以创建后再补。</p>
           <div class="agent-edit-meta agent-edit-only"><span id="agentRuntimeMeta"></span><span aria-hidden="true">·</span><span id="agentVersion" class="as-version">v1</span><span aria-hidden="true">·</span><button id="agentHistory" class="agent-link" type="button">版本历史</button></div>
         </div>
@@ -1097,7 +1097,7 @@
     <div class="modal-actions"><button class="button ghost modal-close">取消</button><button id="confirmRun" class="button primary">开始运行</button></div>
   </div></div>
 
-  <div id="genericTemplateModal" class="modal"><div class="modal-card generic-template-card"><button class="modal-close generic-template-close">×</button><p class="eyebrow">内置 LOOP</p><h2 id="genericTemplateTitle">使用通用模板</h2><p id="genericTemplateIntro" class="modal-hint"></p><div id="genericTemplateStructure" class="generic-structure"></div><p class="modal-hint">复制会创建可独立编辑的项目草稿。直接运行使用平台当前版本。</p><div id="genericTemplateRequirements" data-workflow-readiness aria-live="polite"></div><div class="modal-actions"><button type="button" class="button ghost generic-template-close">取消</button><button id="runGenericTemplateDirect" type="button" class="button ghost">核对后运行</button><button id="confirmGenericTemplate" type="button" class="button primary">复制到本项目</button></div></div></div>
+  <div id="genericTemplateModal" class="modal"><div class="modal-card generic-template-card"><button class="modal-close generic-template-close">×</button><p class="eyebrow">内置 LOOP</p><h2 id="genericTemplateTitle">使用通用模板</h2><p id="genericTemplateIntro" class="modal-hint"></p><div id="genericTemplateStructure" class="generic-structure"></div><p id="genericTemplateActionHint" class="modal-hint">复制会创建可独立编辑的项目草稿。直接运行使用平台当前版本。</p><div id="genericTemplateRequirements" data-workflow-readiness aria-live="polite"></div><div class="modal-actions"><button type="button" class="button ghost generic-template-close">取消</button><button id="runGenericTemplateDirect" type="button" class="button ghost">核对后运行</button><button id="confirmGenericTemplate" type="button" class="button primary">复制到本项目</button></div></div></div>
 
   <div id="issueModal" class="modal"><form id="issueForm" class="modal-card issue-modal-card"><button type="button" class="modal-close issue-close">×</button><p class="eyebrow">需求</p><h2 id="issueModalTitle">新建 Issue</h2><input type="hidden" name="id"><div class="form-grid"><div><label>项目</label><select name="projectId" class="select"></select></div><div><label>优先级</label><select name="priority" class="select"><option value="urgent">Urgent</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div><div><label>责任人</label><div id="issueAssigneePicker"></div></div></div><label>标题</label><input name="title" required><label>说明（Markdown）</label><textarea name="description" rows="7"></textarea><div id="issueSyncTargetBox" class="sync-target-box"><span>创建方式</span><label><input type="radio" name="syncTarget" value="local"> 平台需求</label><p>平台需求不需要同步外部系统，也可以进入效能统计。</p></div><div id="issueBoundNote" class="sync-target-box" hidden><span>外部单据</span><p id="issueBoundNoteText">保存只改本平台记录，不会回写外部系统。</p></div><div id="issueManualTapdBinding" hidden><label>关联 TAPD ID（可选，仅统计）</label><input name="tapdId" inputmode="numeric" pattern="[0-9]*" placeholder="不填写也会按平台需求统计"><small>不会自动同步或回写 TAPD；以后可以补填或清空。</small></div><div class="form-grid"><div><label>代码仓库（可多选）</label><div id="issueRepoChecks" class="repo-checks"></div><small>默认全选；可调整本次需求涉及的仓库。留空时各仓库从配置主分支新建工作分支。</small></div><div><label for="issueBaseBranch">继续开发分支（可选）</label><input id="issueBaseBranch" name="baseBranch" placeholder="留空从配置主分支新建工作分支" aria-describedby="issueBaseBranchHint" autocomplete="off"><div id="issueRepositoryBranches" class="repository-branches" hidden></div><small id="issueBaseBranchHint"></small></div></div><div class="form-grid"><div><label>状态</label><select name="status" class="select"><option value="backlog">待规划</option><option value="todo">待处理</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select></div><div><label>工作流</label><select name="workflowId" class="select"></select></div></div><label class="toggle-row"><input name="automationIgnored" type="checkbox"> 不参与定时 LOOP（适合已经人工处理的单据）</label><div id="issueTaskState" class="issue-task-state"></div><div class="modal-actions"><button type="button" class="button ghost issue-close">取消</button><button id="reopenDeliveredIssue" type="button" class="button ghost" hidden>重新打开</button><button id="dispatchIssue" type="button" class="button ghost">启动 LOOP</button><button type="submit" class="button primary">保存</button></div></form></div>
 
@@ -1124,7 +1124,7 @@
           </div>
         </div>
         <div class="pa-fs">
-          <h5>分支</h5>
+          <h5 id="repoDrawerBranchHead">分支</h5>
           <div class="pa-g2">
             <label class="pa-field"><span class="pa-field-l">主分支</span><input class="pa-input mono" name="defaultBranch" placeholder="main"></label>
             <label class="pa-field"><span class="pa-field-l">集成分支 <i>可选</i></span><input class="pa-input mono" name="integrateBranch" placeholder="agentflow/integration"></label>
@@ -1268,6 +1268,7 @@
             <div data-schedule-reference-editor hidden>
               <div id="schedulePromptEditor"></div>
             </div>
+            <div id="scheduleReferenceWarning" class="schedule-ref-warning-banner" role="alert" hidden></div>
             <div>
               <label>调度</label>
               <div class="schedule-timing-row">
@@ -1382,6 +1383,7 @@
         <div id="sharedScheduleParameterRows" class="shared-schedule-parameter-rows"></div>
         <label>版本说明<input class="input" name="changeNote" maxlength="1000" placeholder="说明本次调整，供订阅项目决定是否升级"></label>
         <p id="sharedSchedulePublishReferences" class="schedule-field-hint"></p>
+        <div id="sharedSchedulePublishPreflight" class="shared-schedule-preflight" aria-live="polite" hidden></div>
         <p id="sharedSchedulePublishError" class="schedule-field-hint" role="status"></p>
         <div class="shared-schedule-actions"><button class="button primary" type="submit">发布 v1</button></div>
       </form>
@@ -1485,7 +1487,7 @@
   <script src="/app/assistant-models.js"></script>
   <script src="/app/access.js"></script>
   <script src="/app/dashboards.js"></script>
-  <script src="/app/sops.js?v=20261126publish"></script>
+  <script src="/app/sops.js?v=20261204readonly"></script>
   <script src="/app/issue-model.js"></script>
   <script src="/app/projects.js"></script>
   <script src="/app/project-credentials.js"></script>
@@ -1510,7 +1512,7 @@
   <script src="/app/flow-viewport.js?v=20261125arrange"></script>
   <script src="/app/flow-palette.js?v=20261129i18n"></script>
   <script src="/app/knowledge-refs.js"></script>
-  <script src="/app/flows.js?v=20261129i18n"></script>
+  <script src="/app/flows.js?v=20261204readonly"></script>
   <script src="/app/agents.js"></script>
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>

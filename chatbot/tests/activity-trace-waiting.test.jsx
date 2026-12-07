@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 
@@ -133,4 +134,40 @@ test("a finished reply never marks a row as waiting", () => {
   );
   expect(container.querySelector(".execution-step-badge")).toBeNull();
   expect(screen.queryByText(/待审批/)).toBeNull();
+});
+
+test("a reply ending without a subagent outcome leaves its dispatch interrupted", async () => {
+  const user = userEvent.setup();
+  const steps = [tool("a", "检查改动", "Agent", { role: "评审" })];
+  const { container, rerender } = render(
+    <ReplyTimeline steps={steps} startedAt={start} live />,
+  );
+  expect(container.querySelector('.execution-step[data-status="running"]')).toHaveTextContent("评审");
+  rerender(<ReplyTimeline steps={steps} startedAt={start} finishedAt={finish} />);
+  await user.click(container.querySelector(".execution-trace > summary"));
+  expect(await screen.findByText("已中断")).toBeVisible();
+  const row = container.querySelector(".execution-step");
+  expect(row).toHaveAttribute("data-status", "interrupted");
+  expect(row).toHaveTextContent("已中断");
+});
+
+test("a folded dispatch round follows each subagent's own outcome", async () => {
+  const user = userEvent.setup();
+  const alpha = tool("a", "计算 Alpha", "Agent", { role: "Alpha" });
+  const bravo = tool("b", "计算 Bravo", "Agent", { role: "Bravo", finishedAt: finish });
+  const progress = { id: "t1", kind: "text", text: "已派发，正在等待。" };
+  const { container, rerender } = render(
+    <ReplyTimeline steps={[alpha, bravo, progress]} startedAt={start} live />,
+  );
+  expect(screen.getByText("「Alpha」运行中、「Bravo」已完成")).toBeVisible();
+  rerender(<ReplyTimeline steps={[alpha, { ...alpha, id: "f" }, bravo, progress]} startedAt={start} live />);
+  expect(screen.getByText("「Alpha」运行中 ×2、「Bravo」已完成")).toBeVisible();
+  const failedAlpha = { ...alpha, finishedAt: finish, failed: true };
+  rerender(<ReplyTimeline steps={[failedAlpha, bravo, progress]} startedAt={start} live />);
+  expect(screen.getByText("「Alpha」失败、「Bravo」已完成")).toBeVisible();
+  rerender(<ReplyTimeline steps={[{ ...failedAlpha, outcome: "cancelled" }, bravo, progress]} startedAt={start} live />);
+  expect(screen.getByText("「Alpha」已取消、「Bravo」已完成")).toBeVisible();
+  rerender(<ReplyTimeline steps={[alpha, bravo, progress]} startedAt={start} finishedAt={finish} />);
+  await user.click(container.querySelector(".execution-trace > summary"));
+  expect(screen.getByText("「Alpha」已中断、「Bravo」已完成")).toBeVisible();
 });

@@ -472,6 +472,7 @@ type runPreviewRow struct {
 	EntryFile         string     `gorm:"column:entry_file;size:512"`
 	SPAFallback       bool       `gorm:"column:spa_fallback"`
 	BackendURL        string     `gorm:"column:backend_url;size:1024"`
+	SiteBackends      []byte     `gorm:"column:site_backends;type:longtext"`
 	OwnerRunnerID     string     `gorm:"column:owner_runner_id;size:64"`
 	ScreenshotKey     string     `gorm:"column:screenshot_key;size:1024"`
 	ErrorText         string     `gorm:"column:error_text;type:text"`
@@ -541,6 +542,7 @@ func (definitionRevisionRow) TableName() string { return "definition_revisions" 
 type runnerRow struct {
 	ID                     string     `gorm:"column:id;primaryKey;size:64"`
 	Name                   string     `gorm:"column:name;size:255"`
+	DisplayName            string     `gorm:"column:display_name;size:120"`
 	Status                 string     `gorm:"column:status;index:idx_runners_status;size:32"`
 	OS                     string     `gorm:"column:os;size:32"`
 	Arch                   string     `gorm:"column:arch;size:32"`
@@ -900,7 +902,7 @@ func allModels() []any {
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
-		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
+		assistantSessionRow{}, assistantActivityChunkRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
 		chatRoomRow{}, chatMessageRow{},
 		requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{},
 		engineInstanceRow{},

@@ -305,6 +305,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			if err != nil {
 				return "", err
 			}
+			if !prepared.RoleProfileFiles {
+				files = slices.DeleteFunc(files, func(file runtime.ConversationFile) bool {
+					return runtime.ConversationAgentCLIRoleAsset(file.Path)
+				})
+			}
 			if !prepared.PromptInputFiles {
 				for _, file := range files {
 					if runtime.ConversationPromptInputAsset(file.Path) {

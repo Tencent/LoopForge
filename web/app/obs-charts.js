@@ -64,10 +64,17 @@ function obsChartOpts(opts){
 }
 function obsChartBase(o,extra){
   const t=o.theme;
+  const aria={enabled:true};
+  if(extra?.series?.some(series=>series.stack)){
+    // ECharts adds cumulative values and stack bases after the two axis dimensions.
+    // The category name is already announced separately. Read only the measured value.
+    const categoryDimension=extra.xAxis.type==='category'?0:1;
+    aria.label={data:{excludeDimensionId:[categoryDimension,2,3]}};
+  }
   return Object.assign({
     backgroundColor:'transparent',
     textStyle:{color:t.muted,fontSize:11},
-    aria:{enabled:true},
+    aria,
     animation:!o.reduced,
     animationDuration:o.reduced?0:800,
     animationEasing:'cubicOut',
@@ -444,7 +451,7 @@ function obsChartFallback(el,spec){
   el.classList.add('is-fallback');
   el.style.height='auto';
   const head=el.closest('[data-obs-card]')?.querySelector('.obs-card-head');
-  if(head&&!head.querySelector('.obs-fallback-badge'))head.querySelector('.obs-card-tools')?.insertAdjacentHTML('afterbegin','<span class="obs-fallback-badge" title="图表库未加载，显示简版图表">简版图表</span>');
+  if(head&&!head.querySelector('.obs-fallback-badge'))head.querySelector('.obs-card-tools')?.insertAdjacentHTML('afterbegin',`<span class="obs-fallback-badge" title="${lfT('图表库未加载，显示简版图表','Chart library unavailable; showing simplified chart')}">${lfT('简版图表','Basic chart')}</span>`);
 }
 function obsDisposeChart(key){
   const entry=obsCharts.get(key);
