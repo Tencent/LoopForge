@@ -1,3 +1,84 @@
+function bindSquadForm(){
+  const modal=$('#squadModal'),form=$('#squadForm'),project=$('#squadProject'),roster=$('#squadMembers');
+  const first=$('#squadFirst'),submit=$('#startAgentSquad'),hint=$('#squadHint');
+  const options=items=>items.map(item=>new Option(item.name||item.id,item.id));
+  const selected=()=>Array.from(roster.querySelectorAll('input:checked'),input=>({id:input.value,name:input.parentElement.textContent}));
+  function updateMembers(){
+    const members=selected(),previous=first.value;
+    first.replaceChildren(...options(members));
+    if(members.some(m=>m.id===previous))first.value=previous;
+    submit.disabled=members.length<2||members.length>12;
+    hint.textContent=submit.disabled?'请选择 2 至 12 位成员。':'每轮由当前成员选择下一位成员，目标达成即可结束。';
+  }
+  function updateProject(){
+    const visible=item=>item.projectId===project.value||item.shared;
+    const roles=(state.data.agents||[]).filter(role=>role.projectId&&visible(role));
+    roster.replaceChildren(...roles.map(role=>{
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.type='checkbox';input.value=role.id;
+      label.append(input,document.createTextNode(role.name||role.id));
+      return label;
+    }));
+    const sandboxes=(state.data.sandboxes||[]).filter(box=>!box.projectId||visible(box));
+    $('#squadSandbox').replaceChildren(new Option(lfT('自动选择','Auto select'),''),...options(sandboxes));
+    updateMembers();
+    if(roles.length<2)hint.textContent='请先在角色定义中创建或共享至少两个项目角色。';
+  }
+  $('#openAgentSquad').onclick=()=>{
+    form.reset();
+    project.replaceChildren(...options(state.data.projects||[]));
+    if(state.projectFilter)project.value=state.projectFilter;
+    updateProject();
+    modal.classList.add('open');
+    $('#squadGoal').focus();
+  };
+  function close(){modal.classList.remove('open');$('#openAgentSquad').focus()}
+  modal.querySelector('.modal-close').onclick=close;
+  modal.addEventListener('keydown',event=>{if(event.key==='Escape')close()});
+  project.onchange=updateProject;
+  roster.onchange=updateMembers;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(submit.disabled||form.getAttribute('aria-busy')==='true')return;
+    const opening=first.value;
+    const memberIds=[opening,...selected().map(member=>member.id).filter(id=>id!==opening)];
+    const payload={projectId:project.value,input:$('#squadGoal').value.trim(),squad:{memberIds,maxTurns:Number($('#squadLimit').value),sandboxProfileId:$('#squadSandbox').value}};
+    if(!payload.input){hint.textContent='请填写小队目标。';return}
+    form.setAttribute('aria-busy','true');submit.disabled=true;
+    try{
+      const run=await api('/api/runs',{method:'POST',body:JSON.stringify(payload)});
+      close();
+      state.data.runs=sortRunsDescending([run,...(state.data.runs||[]).filter(item=>item.id!==run.id)]);
+      showRunDetail(run.id);
+    }catch(err){hint.textContent=err.message}
+    finally{form.removeAttribute('aria-busy');submit.disabled=selected().length<2||selected().length>12}
+  };
+}
+
+function squadHistorySignature(run){
+  return run.workflowSnapshot.nodes.map(node=>{
+    const turn=run.nodes?.[node.id];
+    return [node.id,turn?.attempt,turn?.status,turn?.squadDecision?.action].join('/');
+  }).join('|');
+}
+
+function squadHistoryHTML(run){
+  const wf=run.workflowSnapshot;
+  if(!wf?.squad)return '';
+  const rows=(wf.nodes||[]).map(node=>{
+    const turn=run.nodes?.[node.id],decision=turn?.squadDecision;
+    const next=wf.squad.members.find(m=>m.id===decision?.to);
+    const limitReached=decision?.action==='handoff'&&turn?.status==='failed'&&wf.nodes.length>=wf.squad.maxTurns&&wf.nodes[wf.nodes.length-1].id===node.id;
+    // Role names, turn names and the agent's summary are user data. A name can
+    // equal a dictionary key ("代码审查员"), which data-i18n-data still
+    // translates as a whole string, so skip them like other user-named items.
+    const who=name=>`<span data-i18n-skip>${escapeHTML(name)}</span>`;
+    const action=limitReached?escapeHTML(lfT('轮次已用尽，未交给 ','Turn limit reached; no handoff to '))+who(next?.name||decision.to):next?escapeHTML(lfT('交给 ','Handoff to '))+who(next.name):escapeHTML(({finish:lfT('提交交付结果','Submitted result'),blocked:lfT('受阻','Blocked')})[decision?.action]||statusText(turn?.status)||'待执行');
+    return `<li><strong data-i18n-skip>${escapeHTML(node.name)}</strong> · ${action}${decision?.summary?`<p data-i18n-skip>${escapeHTML(decision.summary)}</p>`:''}</li>`;
+  });
+  return `<section class="squad-history"><h3>${lfT('小队交接','Squad handoffs')} · ${wf.nodes.length}/${wf.squad.maxTurns} ${lfT('轮','turns')}</h3><ol>${rows.join('')}</ol></section>`;
+}
+
 async function startRun(){
   const button=$('#confirmRun');
   const workflowId=$('#runWorkflowChoice').value,projectId=state.runModalProjectId,repositoryId=$('#runRepositoryChoice').value;
@@ -61,8 +142,10 @@ function mergeLiveRun(id,incoming,payload){
     }
   }
   const telemetry=[...byId.values()].sort((a,b)=>a.sequence-b.sequence);
-  const nodes={...(old?.nodes||{})};
+  const squad=incoming.workflowSnapshot?.squad;
+  const nodes=squad?{}:{...(old?.nodes||{})};
   for(const [k,n] of Object.entries(incoming.nodes||{})){
+    if(squad){nodes[k]=n;continue}
     const prev=nodes[k]||{};
     const newAttempt=(n.attempt!=null&&prev.attempt!=null&&n.attempt!==prev.attempt)||
       (n.reworkCount!=null&&prev.reworkCount!=null&&n.reworkCount!==prev.reworkCount);
@@ -71,7 +154,7 @@ function mergeLiveRun(id,incoming,payload){
       recoveryState:n.recoveryState||(n.status===prev.status?priorResult.recoveryState:undefined),
       failureKind:n.recoveryState?n.failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback};
   }
-  return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
+  return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(squad?incoming.workflowSnapshot:old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
 function applyRunPayload(run,{list=true}={}){
   if(typeof syncChildRunCache==='function')syncChildRunCache(run);
@@ -223,8 +306,8 @@ async function refreshRuns(background=false,runsView=false){
 function runProgress(r){const nodes=Object.values(r.nodes||{}).filter(Boolean),done=nodes.filter(n=>['succeeded','skipped','failed','cancelled'].includes(n.status)).length,total=Math.max(nodes.length,done);return {done:Math.min(done,total),total,pct:total?Math.round(Math.min(done,total)*100/total):0}}
 function workflowStages(workflow){const nodes=workflow?.nodes||[],edges=workflow?.edges||[],byId=new Map(nodes.map(n=>[n.id,n])),indegree=new Map(nodes.map(n=>[n.id,0]));for(const edge of edges)if(indegree.has(edge.target)&&byId.has(edge.source))indegree.set(edge.target,indegree.get(edge.target)+1);let ready=nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id),seen=new Set(),stages=[];while(ready.length){const ids=ready,stage=ids.map(id=>byId.get(id)).filter(Boolean);stages.push(stage);ready=[];for(const id of ids){seen.add(id);for(const edge of edges.filter(e=>e.source===id)){if(!indegree.has(edge.target))continue;indegree.set(edge.target,indegree.get(edge.target)-1);if(indegree.get(edge.target)===0)ready.push(edge.target)}}}const remaining=nodes.filter(n=>!seen.has(n.id));if(remaining.length)stages.push(remaining);return stages}
 function routeEdgeKeyUI(edge,index,decision){return decision?.edgeKeyVersion?(edge.id?`id:${edge.id}`:`index:${index}`):String(index)}
-function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||lfT('条件','Condition');if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return lfT('条件','Condition')}
-function edgeRunLabel(edge,index,r,wf){const source=r?.nodes?.[edge.source],decision=source?.routeDecision;if(source?.status==='skipped')return '已跳过';if(!decision)return '待选路';const selected=!!decision.selectedEdges?.[routeEdgeKeyUI(edge,index,decision)];return selected?(source?.defaultTarget===edge.target?'已选中（默认）':'已选中'):(r?.nodes?.[edge.target]?.status==='skipped'?'已跳过':'未选中')}
+function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||lfT('条件','Condition');if(c.type==='artifact')return `${c.artifact||lfT('产物','Artifact')}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return lfT('条件','Condition')}
+function edgeRunLabel(edge,index,r,wf){const source=r?.nodes?.[edge.source],decision=source?.routeDecision;if(source?.status==='skipped')return lfT('已跳过','Skipped');if(!decision)return lfT('待选路','Awaiting route');const selected=!!decision.selectedEdges?.[routeEdgeKeyUI(edge,index,decision)];return selected?(source?.defaultTarget===edge.target?lfT('已选中（默认）','Selected (default)'):lfT('已选中','Selected')):(r?.nodes?.[edge.target]?.status==='skipped'?lfT('已跳过','Skipped'):lfT('未选中','Not selected'))}
 function runFinishedAt(r){
   let end=0;
   for(const n of Object.values(r.nodes||{})){
@@ -1239,15 +1322,24 @@ function liveUsageHTML(r){
   return `<span>资源消耗</span><b>${formatTokens(usage.totalTokens)} tokens · ${r.toolCalls||0} tools</b><small>${formatTokens(usage.inputTokens)} 输入 / ${formatTokens(usage.outputTokens)} 输出 · cache ${formatTokens(usage.cacheReadTokens)} 命中 / ${formatTokens(usage.cacheWriteTokens)} 写入 · $${Number(usage.costUsd||0).toFixed(4)}</small><small class="usage-source">实时 stream-json · Hook / OTEL 只进轨迹</small>`;
 }
 function skipReasonText(nr,wf,node){
-  const raw=String(nr?.skipReason||'上游分支未被选中');
+  if(!nr?.skipReason)return lfT('上游分支未被选中','The upstream branch was not selected');
+  const raw=String(nr.skipReason);
   const upstream=(wf?.nodes||[]).filter(n=>n.id);
   // Match the upstream id before looking for delimiters. Payloads may also
   // contain a plausible reason ending, so try each ending before rewriting.
+  // Each candidate keeps the server wording for matching and carries the
+  // reader-facing text: the reason is stored in Chinese, so English mode
+  // rebuilds it from the parsed parts instead of translating fragments
+  // around step names.
+  const fixedText={' 已跳过（':' was skipped (',' 已跳过':' was skipped',' 已命中其他条件，未选择默认分支':' matched another condition, so the default branch was not taken'};
   function* details(rest){
     const fixed=rest.match(/^(?: 已跳过（| 已跳过(?=；|）|$)| 已命中其他条件，未选择默认分支(?=；|）|$))/)?.[0];
-    if(fixed){yield fixed;return}
+    if(fixed){yield {raw:fixed,shown:lfT(fixed,fixedText[fixed])};return}
     if(rest.startsWith(' 路由 [')){
-      for(const match of rest.matchAll(/\] 未选择此分支(?=；|）|$)/g))yield rest.slice(0,match.index+match[0].length);
+      for(const match of rest.matchAll(/\] 未选择此分支(?=；|）|$)/g)){
+        const detail=rest.slice(0,match.index+match[0].length);
+        yield {raw:detail,shown:lfT(detail,` route ${rest.slice(' 路由 '.length,match.index+1)} did not select this branch`)};
+      }
     }else if(rest.startsWith(' 的产物 ')){
       // Scan marker positions independently: one quoted value can contain a
       // marker that would terminate a different, equally valid interpretation.
@@ -1255,7 +1347,10 @@ function skipReasonText(nr,wf,node){
       const value=/(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=；|）|$)/y;
       for(let i=rest.indexOf(marker);i!==-1;i=rest.indexOf(marker,i+1)){
         value.lastIndex=i+marker.length;
-        if(value.test(rest))yield rest.slice(0,value.lastIndex);
+        if(!value.test(rest))continue;
+        const detail=rest.slice(0,value.lastIndex),subject=rest.slice(' 的产物 '.length,i),field=subject.indexOf(' 字段 ');
+        const artifact=field<0?subject:`${subject.slice(0,field)} field ${subject.slice(field+' 字段 '.length)}`;
+        yield {raw:detail,shown:lfT(detail,`: artifact ${artifact} did not match ${rest.slice(i+marker.length,value.lastIndex)}`)};
       }
     }
   }
@@ -1267,18 +1362,18 @@ function skipReasonText(nr,wf,node){
   // Check complete, graph-consistent interpretations. A longer ID can look
   // like two joined reasons; rewriting only a unique parse avoids guessing.
   // Bound the search and preserve the original text if it cannot finish.
-  let remaining=512, matches=0, text='';
-  function parse(offset,targets,formatted,afterReason){
+  let remaining=512, matches=0, text='', changed=false;
+  function parse(offset,targets,formatted,afterReason,renamed){
     if(matches>1||remaining<0)return;
     if(--remaining<0)return;
     if(offset===raw.length){
-      if(afterReason&&targets.length===1){matches++;text=formatted}
+      if(afterReason&&targets.length===1){matches++;text=formatted;changed=renamed}
       return;
     }
     const rest=raw.slice(offset);
     if(afterReason){
-      if(rest[0]==='；')parse(offset+1,targets,formatted+'；',false);
-      if(rest[0]==='）'&&targets.length>1)parse(offset+1,targets.slice(0,-1),formatted+'）',true);
+      if(rest[0]==='；')parse(offset+1,targets,formatted+lfT('；','; '),false,renamed);
+      if(rest[0]==='）'&&targets.length>1)parse(offset+1,targets.slice(0,-1),formatted+lfT('）',')'),true,renamed);
       return;
     }
     const target=targets[targets.length-1];
@@ -1286,20 +1381,20 @@ function skipReasonText(nr,wf,node){
       if(matches>1||remaining<0)return;
       if((parents&&target&&!parents.get(target)?.has(id))||!rest.startsWith(id))continue;
       for(const detail of details(rest.slice(id.length))){
-        const nested=detail===' 已跳过（';
-        parse(offset+id.length+detail.length,nested?[...targets,id]:targets,formatted+(name||id)+detail,!nested);
+        const nested=detail.raw===' 已跳过（';
+        parse(offset+id.length+detail.raw.length,nested?[...targets,id]:targets,formatted+(name||id)+detail.shown,!nested,renamed||(!!name&&name!==id));
         if(matches>1||remaining<0)return;
       }
     }
   }
-  parse(0,[node?.id],'',false);
+  parse(0,[node?.id],'',false,false);
   if(matches!==1||remaining<0)return raw;
   const current=node?.name||'';
-  return current&&text!==raw?lfT(`上游${text}，因此跳过 ${current}`,`Upstream ${text}; skipped ${current}`):text;
+  return current&&changed?lfT(`上游${text}，因此跳过 ${current}`,`Upstream ${text}, so ${current} was skipped`):text;
 }
 function gateResultCardHTML(nr,nodeType,wf,node){
   if(runRecoveryKind(nr))return '';
-  if(nr?.status==='skipped')return `<div class="node-skip-reason"><strong>跳过原因</strong><p>${escapeHTML(skipReasonText(nr,wf,node))}</p></div>`;
+  if(nr?.status==='skipped')return `<div class="node-skip-reason"><strong>跳过原因</strong><p data-i18n-data>${escapeHTML(skipReasonText(nr,wf,node))}</p></div>`;
   const gate=nr?.gateResult;
   if(gate&&nr.status==='waiting_approval'){
     const findings=(gate.findings||[]).map(f=>`<li><b>${escapeHTML(f.title||'待确认项')}</b>${f.evidence?`<p>${escapeHTML(f.evidence)}</p>`:''}</li>`).join('');
@@ -1585,6 +1680,7 @@ function shouldPatchRunLive(run){
   const host=$('#runDetail');
   if(!host||host.dataset.runId!==run?.id)return false;
   if(host.dataset.controlSignature!==runControlSignature(run))return false;
+  if(run.workflowSnapshot?.squad&&host.dataset.squadHistory!==squadHistorySignature(run))return false;
   // 列表摘要没有节点。先画了空拓扑之后，完整运行到达时必须整页重画，不能只补状态。
   const want=(run?.workflowSnapshot?.nodes||[]).length;
   if(want>0&&host.querySelectorAll('[data-run-node]').length!==want)return false;
@@ -2403,10 +2499,11 @@ function childRunFocus(child){
   for(const status of ['waiting_approval','failed','running']){const node=pick(status);if(node)return{status,node}}
   return{status:child.status,node:null};
 }
+const RUN_STEP_STATUS_EN={pending:'Pending',running:'Running',skipped:'Skipped',failed:'Failed',waiting_approval:'Needs review',cancelled:'Cancelled'};
 function runStepStatusText(result){
   if(result?.status==='succeeded')return /^(?:人工(?:通过|跳过)|已人工跳过|manually passed|passed by operator|skipped by operator)/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
   if(result?.status==='waiting_approval'&&/用户暂停|paused by user/i.test(String(result.activity||'')))return lfT('已暂停','Paused');
-  return statusText(result?.status)||lfT('待执行','Pending');
+  return lfT(statusText(result?.status)||'待执行',RUN_STEP_STATUS_EN[result?.status]||'Pending');
 }
 function graphNodeView(r,nodeId){
   const x=r.nodes?.[nodeId]||{};
@@ -2839,7 +2936,7 @@ function renderRunTopology(graph,r,workflow,nodes){
       return condition+' · '+edgeRunLabel(edge,edge.index,r,workflow);
     });
     const small=btn.querySelector('small');
-    small.dataset.dependencyText=(upstream.length?' · '+lfT('上游','Upstream')+' '+upstream.join('、'):'')+
+    small.dataset.dependencyText=(upstream.length?' · '+lfT('上游','Upstream')+' '+upstream.join(lfT('、',', ')):'')+
       (details.length?' · '+details.join('；'):'');
     small.append(small.dataset.dependencyText);
     btn.title=[byId.get(id).name,small.textContent].join(' · ');
@@ -3322,6 +3419,7 @@ function renderRunDetail(r){
   workspacePane.insertAdjacentHTML('afterend',`${previewEnabled?`<div class="run-pane" data-run-pane="preview" ${runDetailTab==='preview'?'':'hidden'}>${previewPaneHTML(r)}</div>`:''}<div class="run-pane" data-run-pane="eval" ${runDetailTab==='eval'?'':'hidden'}>${runEvalPaneHTML(r)}</div>`);
   if(keepPreview){const fresh=host.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existingPreviewFrame);}
   const headerActions=host.querySelector('.run-header-actions');if(r.status==='running'&&runFailurePhase(r)!=='settling'&&headerActions)headerActions.querySelector('[data-cancel-run]')?.insertAdjacentHTML('beforebegin','<button class="button ghost small" data-pause-run>暂停运行</button>');
+  if(wf.squad)host.querySelectorAll('[data-open-flow],[data-refresh-run-sop]').forEach(el=>el.remove());
   const nonSOP=r.kind==='workspace'||runIsGroupMode(r);
   if(nonSOP){
     host.querySelectorAll('[data-open-flow],[data-pause-run],[data-resume-run],[data-refresh-run-sop],[data-rerun-from-here],[data-pass-node],[data-approve],[data-reject],[data-retry-node],[data-decline-retry]').forEach(el=>el.remove());
@@ -3351,6 +3449,10 @@ function renderRunDetail(r){
   }
   const childCallout=r.status==='queued'?'':childSOPCalloutHTML(r);if(childCallout)host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',childCallout);
   if(pg.child){const note=`<p class="child-sop-trace-note">这是 LOOP 节点，下面显示的是子 LOOP 运行 <code>${escapeHTML(pg.runId.slice(-12))}</code> 全部节点的内容。</p>`;host.querySelectorAll('.trace-section>.section-heading,.worker-log-section>.section-heading').forEach(h=>h.insertAdjacentHTML('afterend',note))}
+  if(wf.squad){
+    host.dataset.squadHistory=squadHistorySignature(r);
+    host.querySelector('.run-detail-header')?.insertAdjacentHTML('afterend',squadHistoryHTML(r));
+  }
   const runMeta=host.querySelector('.run-header-meta');
   const sandbox=runSandboxDetails(r);
   if(runMeta)runMeta.insertAdjacentHTML('beforeend',`${taskTriggerBadge(ctx.task)}<span class="run-meta-chip" data-run-sandbox title="${escapeHTML(sandbox.title)}">Sandbox <code>${escapeHTML(sandbox.id)}</code></span>`);

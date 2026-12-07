@@ -60,7 +60,7 @@ func (h *usersHandlers) platformAccounts(c *gin.Context) {
 
 func validAccountPassword(c *gin.Context, password string) bool {
 	if len(password) < repo.MinPasswordLength || len(password) > repo.MaxPasswordLength {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf(locale.Request(c.Request).Text("密码需 %d–%d 个字符", "Password must be %d–%d characters."), repo.MinPasswordLength, repo.MaxPasswordLength)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text(passwordLengthMessage, fmt.Sprintf("Password must be %d–%d bytes (a Chinese character takes 3 bytes).", repo.MinPasswordLength, repo.MaxPasswordLength))})
 		return false
 	}
 	return true

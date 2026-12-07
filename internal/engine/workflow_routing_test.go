@@ -690,6 +690,47 @@ func TestConditionalRoutingRefreshRejectsPendingHumanRoute(t *testing.T) {
 	}
 }
 
+// A materialised decision names edges of the frozen graph, so the refresh is
+// refused with the same actionable wording as the pending-route guard: the
+// operator sees which node routed and that a new Run is the way forward.
+func TestConditionalRoutingRefreshRejectsCompletedRouteDecision(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	wf := routingWorkflow("refresh-completed-route")
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	r := domain.Run{ID: "refresh-completed-route-run", WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "failed", Nodes: map[string]*domain.NodeRun{}}
+	for _, node := range wf.Nodes {
+		r.Nodes[node.ID] = &domain.NodeRun{NodeID: node.ID, Status: "pending"}
+	}
+	r.Nodes["classify"] = &domain.NodeRun{NodeID: "classify", Status: "succeeded", Attempt: 1,
+		RouteDecision: &domain.RouteDecision{Values: domain.RouteValues{"small"}, SelectedEdges: map[string]bool{"id:small-edge": true, "id:large-edge": false}, EdgeKeyVersion: 1}}
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	latest, ok := s.Workflow(wf.ID)
+	if !ok {
+		t.Fatal("workflow disappeared")
+	}
+	latest.Version++
+	latest.Nodes = append(latest.Nodes, domain.WorkflowNode{ID: "extra", Type: "script"})
+	if err := s.PutWorkflow(latest); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RefreshRunSOP(r.ID); err == nil || !strings.Contains(err.Error(), "classify") || !strings.Contains(err.Error(), "路由决策") || !strings.Contains(err.Error(), "重新开始运行") {
+		t.Fatalf("expected actionable completed-route refresh error, got %v", err)
+	}
+	unchanged, _ := s.Run(r.ID)
+	if unchanged.WorkflowSnapshot.Version != wf.Version || unchanged.Nodes["extra"] != nil {
+		t.Fatalf("rejected refresh changed run: %+v", unchanged.WorkflowSnapshot)
+	}
+}
+
 // A human gate submitted without a route value carries nothing to protect.
 // Refreshing is the only way out when the frozen conditional edge itself is
 // wrong, because approving that gate would fail in decideRoute anyway.

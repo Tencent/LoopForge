@@ -840,6 +840,21 @@ Object.assign(window.LF_I18N_EN,{
 });
 Object.assign(window.LF_I18N_EN,{"查看其他项目共享的技能；共享技能只读，会自动装入平台上所有对话和定时任务，也可绑定到本项目角色。": "Skills shared by other projects. Shared Skills are read-only, are installed automatically into every conversation and scheduled task on the platform, and can be bound to Roles in this project.", "共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？": "Once shared, this Skill is installed automatically into every user's conversations and scheduled tasks on the platform (including other projects and conversations without a project), and the model can call it directly. Continue?", "共享这个角色会同时共享它绑定的技能：": "Sharing this Role also shares the Skills bound to it: ", "已共享，所有对话和定时任务会自动装入": "Shared. Every conversation and scheduled task will install it automatically", "其他项目可在「共享角色」里选用；绑定的本项目技能会一起共享，并自动装入所有对话": "Other projects can pick it under Shared roles; the project Skills bound to it are shared too and installed into every conversation automatically", "共享技能": "Share Skill"});
 Object.assign(window.LF_I18N_EN, {
+  "发起协作小队": "Start agent squad",
+  "小队成员": "Squad members",
+  "首位成员": "Opening member",
+  "最多轮次": "Turn limit",
+  "开始协作": "Start collaboration",
+  "描述要交付的结果和验收条件": "Describe the deliverable and how to verify it",
+  "请选择 2 至 12 位成员。": "Select 2 to 12 members.",
+  "请先在角色定义中创建或共享至少两个项目角色。": "Create or share at least two project roles in Role definitions.",
+  "每轮由当前成员选择下一位成员，目标达成即可结束。": "Each member can hand off to a teammate or finish when the goal is met.",
+  "请填写小队目标。": "Enter a goal for the squad.",
+  "任务目标": "Goal",
+  "自动选择": "Auto select"
+});
+
+Object.assign(window.LF_I18N_EN, {
   "执行超时（分钟）": "Execution timeout (minutes)",
   "默认 30 分钟。达到时限会停止本次 AI 执行，已启动的 LOOP 继续运行。": "Defaults to 30 minutes. The deadline stops the AI task. Any LOOPs it started continue running.",
   "执行超时必须为 1–240 分钟": "Execution timeout must be between 1 and 240 minutes",
@@ -1859,6 +1874,44 @@ Object.assign(window.LF_I18N_EN, {
   "点击配置条件": "click to set the condition",
   "打开仓库": "Open repository",
   "打开分支": "Open branch",
+  "分支与汇合": "Branches & joins",
+  "汇合规则": "Join rule",
+  "全部上游成功": "All upstream steps succeed",
+  "至少一个成功，允许其他分支跳过": "At least one succeeds; other branches may be skipped",
+  "无条件": "Always",
+  "路由标签": "Route label",
+  "JSON 产物字段": "JSON artifact field",
+  "（仅支持 Run 级 Agent/脚本节点）": "(run-level Agent or script steps only)",
+  "标签，多个用逗号分隔": "Labels, comma-separated",
+  "已声明的产物名称": "Declared artifact name",
+  "JSON Pointer，例如 /size": "JSON Pointer, e.g. /size",
+  "JSON 值，例如 \"small\"": "JSON value, e.g. \"small\"",
+  "所有条件均未命中时走此分支。": "Taken when no condition matches.",
+  "不设置": "None",
+  "默认分支应选择无条件连线；没有命中且未设置默认分支时节点失败。": "Pick an unconditional connection as the default branch. With no match and no default branch, the step fails.",
+  "此节点汇合条件分支；默认规则会在任一上游跳过时跳过本节点。": "This step joins conditional branches. With the default rule it is skipped when any upstream step is skipped.",
+  "此节点汇合条件分支；全部上游成功规则会在上游跳过时跳过本节点。": "This step joins conditional branches. \"All upstream steps succeed\" skips it when an upstream step is skipped.",
+  "脚本通过环境变量 LOOPFORGE_ROUTE_FILE 指定的文件提交 JSON，例如 {\"route\":\"small\"}。": "The script submits JSON to the file named by LOOPFORGE_ROUTE_FILE, for example {\"route\":\"small\"}.",
+  "比较值需要是有效 JSON，例如 \"small\"": "The comparison value must be valid JSON, for example \"small\"",
+  "子 SOP 或仓库级脚本不能配置路由标签": "Sub-LOOP steps and repository-level scripts can't use route labels",
+  "子 SOP 或仓库级脚本不能配置 JSON 产物选路": "Sub-LOOP steps and repository-level scripts can't route on a JSON artifact",
+  "已清除该节点的分支条件：仓库级脚本不能选路": "Cleared this step's branch conditions: repository-level scripts can't pick a branch",
+  "切换到每个代码仓库？": "Switch to each repository?",
+  "清除并切换": "Clear and switch",
+  "保持当前范围": "Keep current scope",
+  "节点提示词": "Step prompt",
+  "本节点额外要求": "Extra requirements for this step",
+  "本节点补充提示词（可选）": "Extra prompt for this step (optional)",
+  "例如：只检查登录限流相关代码，并补充边界测试": "For example: only check the login rate-limit code and add edge-case tests",
+  "执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。": "Appended after the role prompt at run time, so one role can follow different requirements in different steps.",
+  "本节点产物契约": "Artifacts for this step",
+  "增加产物": "Add artifact",
+  "已跳过": "Skipped",
+  "条件分支": "Conditional branches",
+  "跳过原因": "Why it was skipped",
+  "节点已跳过": "Step skipped",
+  "该步骤负责选择下游分支，必须重试以生成有效路由。": "This step picks the downstream branch; retry it to produce a valid route.",
+  "该脚本节点负责选路，必须重试以生成有效路由后才能继续": "This script step picks the branch; retry it to produce a valid route before continuing",
   "工作区根目录（可选）": "Workspace root (optional)",
   "安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。": "Sets the initial directory at installation. Open the connected machine’s card to change the default for new workspaces.",
   "请输入执行机器上的绝对路径。": "Enter an absolute path on the execution machine.",
@@ -2519,6 +2572,10 @@ Object.assign(window.LF_I18N_EN, {
   "运行时指定仓库": "Repository chosen at run time"
 });
 
+// 账号密码长度按字节计（bcrypt 最多 72 字节），服务端报错原样展示。
+Object.assign(window.LF_I18N_EN, {
+  "密码需 6–72 个字节（一个汉字占 3 个字节）": "Passwords must be 6–72 bytes (a Chinese character takes 3 bytes)",
+});
 Object.assign(window.LF_I18N_EN,{
   "在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。": "In the LOOP editor, add a “Preview” step from the left “Steps” panel and connect it where needed to build and archive a static site automatically.",
   "预览构建失败": "Preview build failed",

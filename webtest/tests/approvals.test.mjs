@@ -50,6 +50,132 @@ test('approval helpers explain gates, failures, pauses, and contextual payloads'
   assert.equal(JSON.stringify(result.pausedNodes), JSON.stringify(['review']));
 });
 
+test('the LOOP update button is not offered once a node has made a route decision', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      state.data.workflows=[{id:'route-flow',name:'选路 LOOP',version:2,revision:6}];
+      const run={id:'route-run',status:'waiting',workflowId:'route-flow',
+        workflowSnapshot:{id:'route-flow',name:'选路 LOOP',version:2,revision:4,
+          nodes:[{id:'router',type:'script'},{id:'fast',type:'script'},{id:'slow',type:'script'},{id:'gate',type:'approval'}],
+          edges:[{id:'c-fast',source:'router',target:'fast',condition:{type:'route',values:['fast']}},
+            {id:'c-slow',source:'router',target:'slow',condition:{type:'route',values:['slow']}},
+            {id:'f-g',source:'fast',target:'gate'}]},
+        nodes:{router:{status:'failed'},fast:{status:'pending'},slow:{status:'pending'},gate:{status:'pending'}}};
+      const routed={...run,nodes:{router:{status:'succeeded',routeDecision:{values:['fast'],selectedEdges:{'id:c-fast':true,'id:c-slow':false},edgeKeyVersion:1}},
+        fast:{status:'succeeded'},slow:{status:'skipped'},gate:{status:'waiting_approval'}}};
+      return {beforeRouting:refreshRunSOPButtonHTML(run),afterRouting:refreshRunSOPButtonHTML(routed)};
+    })()
+  `);
+  // A routing source that failed before deciding can still pick up the fixed LOOP.
+  assert.match(result.beforeRouting, /data-refresh-run-sop="route-run"/);
+  assert.match(result.beforeRouting, /v2 #6/);
+  // After the decision the server refuses the swap, so the button would only fail.
+  assert.equal(result.afterRouting, '');
+});
+
+test('the LOOP update button follows the server guard for gates waiting on a route', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      const edges=[{id:'c-small',source:'triage',target:'quick',condition:{type:'route',values:['small']}},
+        {id:'c-large',source:'triage',target:'design',condition:{type:'route',values:['large']}}];
+      const plain=[{id:'t-q',source:'triage',target:'quick'}];
+      const run=(snapEdges,triage)=>({id:'gate-run',status:'waiting',workflowId:'gate-flow',
+        workflowSnapshot:{id:'gate-flow',version:1,revision:2,nodes:[{id:'triage',type:'agent'},{id:'quick',type:'agent'},{id:'design',type:'agent'}],edges:snapEdges},
+        nodes:{triage,quick:{status:'pending'},design:{status:'pending'}}});
+      const human=route=>({status:'waiting_approval',activity:'等待人工确认',gateResult:{decision:'human',route}});
+      const check=(snapEdges,latestEdges,triage)=>{state.data.workflows=[{id:'gate-flow',version:2,revision:4,edges:latestEdges}];return refreshRunSOPButtonHTML(run(snapEdges,triage))};
+      return {
+        pendingRoute:check(edges,edges,human(['large'])),
+        pendingRouteNewBranches:check(plain,edges,human(['large'])),
+        noRouteNewBranches:check(plain,edges,human()),
+        noRouteSameGraph:check(edges,plain,human()),
+        paused:check(edges,edges,{status:'waiting_approval',activity:'用户暂停',gateResult:{decision:'human',route:['large']}}),
+        finishedGainsBranches:check(plain,edges,{status:'succeeded'}),
+        finishedStaysPlain:check(plain,plain,{status:'succeeded'}),
+      };
+    })()
+  `);
+  // RefreshRunSOP refuses these, so the button would only end in an error toast.
+  assert.equal(result.pendingRoute, '');
+  assert.equal(result.pendingRouteNewBranches, '');
+  assert.equal(result.noRouteNewBranches, '');
+  assert.equal(result.finishedGainsBranches, '');
+  assert.match(result.finishedStaysPlain, /data-refresh-run-sop="gate-run"/);
+  // The escape hatch for a wrong conditional edge and operator pauses stay available.
+  assert.match(result.noRouteSameGraph, /data-refresh-run-sop="gate-run"/);
+  assert.match(result.paused, /data-refresh-run-sop="gate-run"/);
+});
+
+test('list summaries keep the LOOP update for paused routing nodes but not for route gates', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = app.evaluate(`
+    (() => {
+      const edges=[{id:'c-a',source:'classify',target:'a',condition:{type:'route',values:['a']}},
+        {id:'c-b',source:'classify',target:'b',condition:{type:'route',values:['b']}}];
+      state.data.workflows=[{id:'sum-flow',version:2,revision:1,edges,
+        nodes:[{id:'classify',type:'script'},{id:'a',type:'agent'},{id:'b',type:'agent'},{id:'ok',type:'approval'}]}];
+      // Shape of publicRun(run, summary=true): node activity cleared, slim snapshot.
+      const summary=(pauseRequested,node,extra={})=>refreshRunSOPButtonHTML({id:'sum-run',status:'waiting',workflowId:'sum-flow',pauseRequested,
+        workflowSnapshot:{id:'sum-flow',version:1,revision:3,edges,nodes:[{id:'classify',type:'script'},{id:'a',type:'agent'},{id:'b',type:'agent'},{id:'ok',type:'approval'}]},
+        nodes:{classify:node,a:{status:'pending'},b:{status:'pending'},...extra}});
+      return {
+        pausedSummary:summary(true,{status:'waiting_approval',activity:''}),
+        routeGateInPausedRun:summary(true,{status:'waiting_approval',activity:'',gateResult:{decision:'human',route:['a']}}),
+        gateWithoutPause:summary(false,{status:'waiting_approval',activity:''}),
+        approvalStepInPausedRun:summary(true,{status:'succeeded',routeDecision:null},{ok:{status:'waiting_approval',activity:''}}),
+      };
+    })()
+  `);
+  assert.equal(result.pausedSummary, '');
+  assert.equal(result.routeGateInPausedRun, '');
+  assert.equal(result.gateWithoutPause, '');
+  // classify finished without routing, so the conditional edges still block the update.
+  assert.equal(result.approvalStepInPausedRun, '');
+});
+
+test('the approvals page distinguishes a paused routing step from a human gate', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const edges = [{ id: 'c-a', source: 'classify', target: 'a', condition: { type: 'route', values: ['a'] } }];
+  const nodes = [{ id: 'classify', name: '分类', type: 'script' }, { id: 'a', name: 'A', type: 'agent' }];
+  const detail = {
+    id: 'paused-run', projectId: 'project-1', status: 'waiting', pauseRequested: true, workflowId: 'route-flow',
+    createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:05:00Z', artifactCount: 0,
+    executionContext: { responsibleUserId: 7, projectId: 'project-1' },
+    workflowSnapshot: { id: 'route-flow', name: '选路 LOOP', version: 1, revision: 1, nodes, edges },
+    nodes: { classify: { status: 'waiting_approval', activity: '已由用户暂停，继续后脚本将从头执行' }, a: { status: 'pending' } },
+  };
+  const summary = { ...detail, workflowSnapshot: { id: 'route-flow', name: '选路 LOOP' },
+    nodes: { classify: { status: 'waiting_approval', activity: '' }, a: { status: 'pending' } } };
+  app.router.get('/api/runs', [summary]);
+  app.router.get('/api/tasks', []);
+  app.router.get('/api/issues', []);
+  for (const [activity, canRefresh] of [
+    ['已由用户暂停，继续后脚本将从头执行', true],
+    ['对话轮次用尽，等待确认是否重试', false],
+  ]) {
+    const current = { ...detail, nodes: { ...detail.nodes, classify: { status: 'waiting_approval', activity } } };
+    app.router.get('/api/runs/paused-run', current);
+    for (const cached of [false, true]) {
+      app.evaluate(`
+        state.currentUser={id:7,loginName:'reviewer'};
+        state.data.workflows=[{id:'route-flow',name:'选路 LOOP',version:1,revision:2,nodes:${JSON.stringify(nodes)},edges:${JSON.stringify(edges)}}];
+        state.activeRun=${cached ? JSON.stringify(current) : 'null'};
+        state.data.runs=${JSON.stringify([summary])};
+      `);
+      await app.evaluate(`renderApprovals(false)`);
+      const card = app.document.querySelector('#approvalList .ap-card');
+      assert.ok(card);
+      assert.equal(!!card.querySelector('[data-refresh-run-sop="paused-run"]'), canRefresh, `${activity}, cached=${cached}`);
+    }
+  }
+});
+
 test('paused scripts can only be skipped from advanced recovery and still require a usable route', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -239,3 +365,31 @@ test('skip reasons keep route labels verbatim while naming upstream nodes', asyn
   assert.equal(texts.punctuationId, '上游Build Check 已跳过，因此跳过 Join');
   assert.equal(texts.punctuationPointer, '上游Build Check 的产物 classification 字段 /field；0 已跳过 未匹配条件 true；零点节点 已跳过，因此跳过 Join');
 });
+
+test('English refresh errors keep node identifiers and explain the blocked update', async (t) => {
+  const app = await loadApp({ lang:'en' });
+  t.after(app.close);
+  const node = '代码审查';
+  const run = { id:'localized-refresh', workflowId:'flow-1', workflowSnapshot:{ version:1, revision:1 } };
+  app.router.get('/api/runs/localized-refresh', run);
+  app.evaluate("state.data.workflows = [{id:'flow-1',version:2,revision:1}]");
+  const reasons = [
+    ['节点 ' + node + ' 已做出路由决策，不能刷新 SOP；请重新开始运行', 'Step ' + node + ' already made a routing decision. Start a new run to update the LOOP.'],
+    ['节点 ' + node + ' 存在待处理的路由决策，不能刷新 SOP；请先审批原 SOP 或重新开始运行', 'Step ' + node + ' has a pending routing decision. Approve the original LOOP or start a new run.'],
+    ['节点 ' + node + ' 正在等待人工确认，但新版 SOP 为它新增了条件分支；请先按原版 SOP 审批，或重新开始运行', 'Step ' + node + ' is waiting for approval and the new LOOP adds a conditional branch. Approve the original LOOP or start a new run.'],
+    ['无法刷新 SOP：已完成的节点「' + node + '」在新版 SOP 中需要路由决策，请创建新 Run 或调整 SOP', 'Completed step ' + node + ' needs a routing decision in the new LOOP. Start a new run or edit the LOOP.'],
+  ];
+  let error;
+  app.router.post('/api/runs/localized-refresh/refresh-sop', () => ({status:409,body:{error}}));
+  for (const [serverMessage, expected] of reasons) {
+    error = serverMessage;
+    const pending = app.evaluate("refreshRunSOP('localized-refresh')");
+    await settle();
+    app.document.querySelector('#confirmOkBtn').click();
+    await pending;
+    await settle();
+    const messages = [...app.document.querySelectorAll('.toast-item-msg')].map(el => el.textContent);
+    assert.ok(messages.includes(expected), JSON.stringify(messages));
+  }
+});
+
