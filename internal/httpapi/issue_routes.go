@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"errors"
@@ -74,7 +75,7 @@ func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
 			issueRuns = append(issueRuns, r)
 		}
 	}
-	c.JSON(200, runSummaries(issueRuns))
+	c.JSON(200, runSummaries(issueRuns, locale.Request(c.Request)))
 }
 
 // clarificationSubmission is the clarify panel's save payload: a draft
@@ -92,6 +93,8 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 	if !decode(c, &request) {
 		return
 	}
+	lang := locale.Request(c.Request)
+	issue.Clarification.Language = string(lang)
 	issue, err := applyClarificationSubmission(issue, request)
 	if err != nil {
 		respond(c, err)
@@ -110,6 +113,9 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			if err := h.sync.WriteBackClarification(h.repo, issue, body); err != nil {
 				assessment.WriteBackStatus = "failed"
 				assessment.WriteBackError = err.Error()
+				if lang == locale.English {
+					assessment.WriteBackError = englishErrorMessage(err.Error(), http.StatusBadGateway)
+				}
 			} else {
 				assessment.WriteBackStatus = "succeeded"
 				assessment.WriteBackError = ""
@@ -168,7 +174,7 @@ func applyClarificationSubmission(issue domain.Issue, request clarificationSubmi
 	}
 	issue.Clarification = assessment
 	if request.Ready || request.Retry {
-		issue.Description = appendClarificationDescription(issue.Description, assessment.Summary)
+		issue.Description = appendClarificationDescription(locale.Language(assessment.Language), issue.Description, assessment.Summary)
 	}
 	return issue, nil
 }
@@ -350,7 +356,8 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		triggerUserID = current.ID
 	}
 	req := dispatchRequest{
-		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Language: string(locale.Request(c.Request)),
+		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
 		Clarification:  request.Clarification,
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}

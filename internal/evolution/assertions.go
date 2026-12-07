@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // ActiveSOPAssertions returns only enabled assertions.
@@ -93,7 +94,7 @@ func ValidateSOPAssertion(a domain.EvoSOPAssertion) (domain.EvoSOPAssertion, err
 
 	a.Expression = FormatAssertionExpression(a)
 	if a.Name == "" {
-		a.Name = defaultAssertionName(a)
+		a.Name = defaultAssertionName(locale.Chinese, a)
 	}
 	if strings.TrimSpace(a.ID) == "" {
 		a.ID = deterministicAssertionID(a)
@@ -150,32 +151,41 @@ func FormatAssertionExpression(a domain.EvoSOPAssertion) string {
 	}
 }
 
-func defaultAssertionName(a domain.EvoSOPAssertion) string {
+// LocalizeDefaultAssertionName translates the name supplied by the platform.
+func LocalizeDefaultAssertionName(lang locale.Language, a domain.EvoSOPAssertion) domain.EvoSOPAssertion {
+	if lang == locale.English && a.Name == defaultAssertionName(locale.Chinese, a) {
+		a.Name = defaultAssertionName(lang, a)
+	}
+	return a
+}
+
+func defaultAssertionName(lang locale.Language, a domain.EvoSOPAssertion) string {
+	output := firstNonEmptyString(a.Path, lang.Text("输出", "Output"))
 	switch a.Kind {
 	case domain.EvoAssertArtifactExists:
-		return "必须产出 " + a.Path
+		return lang.Text("必须产出 ", "Required artifact: ") + a.Path
 	case domain.EvoAssertJSONValid:
 		if len(a.RequiredFields) > 0 {
-			return fmt.Sprintf("%s 需为合法 JSON 且含字段 %s", firstNonEmptyString(a.Path, "输出"), strings.Join(a.RequiredFields, "/"))
+			return fmt.Sprintf(lang.Text("%s 需为合法 JSON 且含字段 %s", "%s is valid JSON with fields %s"), output, strings.Join(a.RequiredFields, "/"))
 		}
-		return fmt.Sprintf("%s 需为合法 JSON", firstNonEmptyString(a.Path, "输出"))
+		return fmt.Sprintf(lang.Text("%s 需为合法 JSON", "%s is valid JSON"), output)
 	case domain.EvoAssertJSONField:
 		if a.ExpectedValue != "" {
-			return fmt.Sprintf("字段 %s 必须等于 %s", a.FieldPath, a.ExpectedValue)
+			return fmt.Sprintf(lang.Text("字段 %s 必须等于 %s", "Field %s equals %s"), a.FieldPath, a.ExpectedValue)
 		}
 		if len(a.AllowedValues) > 0 {
-			return fmt.Sprintf("字段 %s 只能是 %s", a.FieldPath, strings.Join(a.AllowedValues, " / "))
+			return fmt.Sprintf(lang.Text("字段 %s 只能是 %s", "Field %s allows %s"), a.FieldPath, strings.Join(a.AllowedValues, " / "))
 		}
-		return fmt.Sprintf("字段 %s 需匹配正则 %s", a.FieldPath, a.Regex)
+		return fmt.Sprintf(lang.Text("字段 %s 需匹配正则 %s", "Field %s matches pattern %s"), a.FieldPath, a.Regex)
 	case domain.EvoAssertOutputRegex:
 		if len(a.Contains) > 0 {
-			return fmt.Sprintf("%s 必须包含 %s", firstNonEmptyString(a.Path, "输出"), strings.Join(a.Contains, "、"))
+			return fmt.Sprintf(lang.Text("%s 必须包含 %s", "%s contains %s"), output, strings.Join(a.Contains, lang.Text("、", ", ")))
 		}
-		return fmt.Sprintf("%s 需匹配模式 %s", firstNonEmptyString(a.Path, "输出"), a.Regex)
+		return fmt.Sprintf(lang.Text("%s 需匹配模式 %s", "%s matches pattern %s"), output, a.Regex)
 	case domain.EvoAssertGateVerdict:
-		return "所有门禁结论必须通过"
+		return lang.Text("所有门禁结论必须通过", "All verification gates pass")
 	case domain.EvoAssertCommandExit:
-		return "命令/脚本验收退出码必须为 " + firstNonEmptyString(a.ExpectedValue, "0")
+		return lang.Text("命令/脚本验收退出码必须为 ", "Required command or script exit code: ") + firstNonEmptyString(a.ExpectedValue, "0")
 	default:
 		return a.Kind
 	}
@@ -189,6 +199,7 @@ func EvaluateRunAssertions(run domain.Run, assertions []domain.EvoSOPAssertion) 
 // EvaluateRunAssertionsForSource evaluates all enabled assertions against a run
 // (with sourceRunID used to match sample-scoped golden expectations during replay).
 func EvaluateRunAssertionsForSource(run domain.Run, sourceRunID string, assertions []domain.EvoSOPAssertion) domain.EvoRunAssertionReport {
+	lang := locale.Language(run.ExecutionContext.Language)
 	active := ActiveSOPAssertions(assertions)
 	if len(active) == 0 {
 		return domain.EvoRunAssertionReport{Configured: false, AllPassed: true}
@@ -204,7 +215,7 @@ func EvaluateRunAssertionsForSource(run domain.Run, sourceRunID string, assertio
 		if a.SampleRunID != "" && a.SampleRunID != run.ID && a.SampleRunID != sourceRunID {
 			continue
 		}
-		passed, detail := evalOneAssertion(run, a)
+		passed, detail := evalOneAssertion(lang, run, a)
 		report.Total++
 		if passed {
 			report.Passed++
@@ -213,7 +224,7 @@ func EvaluateRunAssertionsForSource(run domain.Run, sourceRunID string, assertio
 		}
 		report.Results = append(report.Results, domain.EvoAssertionResult{
 			AssertionID: a.ID,
-			Name:        a.Name,
+			Name:        LocalizeDefaultAssertionName(lang, a).Name,
 			Kind:        a.Kind,
 			Passed:      passed,
 			Detail:      detail,
@@ -222,51 +233,51 @@ func EvaluateRunAssertionsForSource(run domain.Run, sourceRunID string, assertio
 	return report
 }
 
-func evalOneAssertion(run domain.Run, a domain.EvoSOPAssertion) (bool, string) {
+func evalOneAssertion(lang locale.Language, run domain.Run, a domain.EvoSOPAssertion) (bool, string) {
 	if run.Status == "failed" || run.Status == "cancelled" {
-		return false, "运行终态失败或取消"
+		return false, lang.Text("运行终态失败或取消", "The run failed or was canceled.")
 	}
 	switch a.Kind {
 	case domain.EvoAssertArtifactExists:
 		if art, ok := findRunArtifact(run, a.Path); ok {
-			return true, fmt.Sprintf("已产出 %s", firstNonEmptyString(art.Path, art.Name))
+			return true, fmt.Sprintf(lang.Text("已产出 %s", "Produced %s."), firstNonEmptyString(art.Path, art.Name))
 		}
-		return false, fmt.Sprintf("未找到预期产物 %s", a.Path)
+		return false, fmt.Sprintf(lang.Text("未找到预期产物 %s", "Expected artifact %s was not found."), a.Path)
 
 	case domain.EvoAssertJSONValid:
-		raw, src, ok := loadAssertionText(run, a.Path)
+		raw, src, ok := loadAssertionText(lang, run, a.Path)
 		if !ok {
-			return false, fmt.Sprintf("未找到可校验内容 %s", a.Path)
+			return false, fmt.Sprintf(lang.Text("未找到可校验内容 %s", "Nothing to verify was found at %s."), a.Path)
 		}
 		val, err := parseJSONPayload(raw)
 		if err != nil {
-			return false, fmt.Sprintf("%s 不是合法 JSON：%v", src, err)
+			return false, fmt.Sprintf(lang.Text("%s 不是合法 JSON：%v", "%s is not valid JSON: %v"), src, err)
 		}
 		if len(a.RequiredFields) > 0 {
 			for _, field := range a.RequiredFields {
 				if _, exists := lookupJSONPath(val, field); !exists {
-					return false, fmt.Sprintf("%s 缺少必填字段 %s", src, field)
+					return false, fmt.Sprintf(lang.Text("%s 缺少必填字段 %s", "%s is missing required field %s."), src, field)
 				}
 			}
 		}
-		return true, fmt.Sprintf("%s JSON 合法且必填字段齐全", src)
+		return true, fmt.Sprintf(lang.Text("%s JSON 合法且必填字段齐全", "%s is valid JSON and includes every required field."), src)
 
 	case domain.EvoAssertJSONField:
-		raw, src, ok := loadAssertionText(run, a.Path)
+		raw, src, ok := loadAssertionText(lang, run, a.Path)
 		if !ok {
-			return false, fmt.Sprintf("未找到目标内容 %s", a.Path)
+			return false, fmt.Sprintf(lang.Text("未找到目标内容 %s", "The target %s was not found."), a.Path)
 		}
 		val, err := parseJSONPayload(raw)
 		if err != nil {
-			return false, fmt.Sprintf("%s JSON 解析失败", src)
+			return false, fmt.Sprintf(lang.Text("%s JSON 解析失败", "Could not parse %s as JSON."), src)
 		}
 		got, exists := lookupJSONPath(val, a.FieldPath)
 		if !exists {
-			return false, fmt.Sprintf("%s 缺少字段 %s", src, a.FieldPath)
+			return false, fmt.Sprintf(lang.Text("%s 缺少字段 %s", "%s is missing field %s."), src, a.FieldPath)
 		}
 		gotStr := stringifyJSONScalar(got)
 		if a.ExpectedValue != "" && !strings.EqualFold(gotStr, a.ExpectedValue) {
-			return false, fmt.Sprintf("%s.%s 实际为 %q，期望 %q", src, a.FieldPath, gotStr, a.ExpectedValue)
+			return false, fmt.Sprintf(lang.Text("%s.%s 实际为 %q，期望 %q", "%s.%s is %q, expected %q."), src, a.FieldPath, gotStr, a.ExpectedValue)
 		}
 		if len(a.AllowedValues) > 0 {
 			matched := false
@@ -277,34 +288,34 @@ func evalOneAssertion(run domain.Run, a domain.EvoSOPAssertion) (bool, string) {
 				}
 			}
 			if !matched {
-				return false, fmt.Sprintf("%s.%s 实际为 %q，不在允许范围 [%s]", src, a.FieldPath, gotStr, strings.Join(a.AllowedValues, ", "))
+				return false, fmt.Sprintf(lang.Text("%s.%s 实际为 %q，不在允许范围 [%s]", "%s.%s is %q, outside allowed values [%s]."), src, a.FieldPath, gotStr, strings.Join(a.AllowedValues, ", "))
 			}
 		}
 		if a.Regex != "" {
 			re, err := regexp.Compile(a.Regex)
 			if err != nil || !re.MatchString(gotStr) {
-				return false, fmt.Sprintf("%s.%s=%q 不匹配正则 /%s/", src, a.FieldPath, gotStr, a.Regex)
+				return false, fmt.Sprintf(lang.Text("%s.%s=%q 不匹配正则 /%s/", "%s.%s=%q does not match /%s/."), src, a.FieldPath, gotStr, a.Regex)
 			}
 		}
-		return true, fmt.Sprintf("%s.%s=%q 符合预期", src, a.FieldPath, gotStr)
+		return true, fmt.Sprintf(lang.Text("%s.%s=%q 符合预期", "%s.%s=%q matches the expected value."), src, a.FieldPath, gotStr)
 
 	case domain.EvoAssertOutputRegex:
-		raw, src, ok := loadAssertionText(run, a.Path)
+		raw, src, ok := loadAssertionText(lang, run, a.Path)
 		if !ok {
-			return false, fmt.Sprintf("未找到可校验内容 %s", a.Path)
+			return false, fmt.Sprintf(lang.Text("未找到可校验内容 %s", "Nothing to verify was found at %s."), a.Path)
 		}
 		for _, kw := range a.Contains {
 			if !strings.Contains(raw, kw) {
-				return false, fmt.Sprintf("%s 未包含预期关键字「%s」", src, kw)
+				return false, fmt.Sprintf(lang.Text("%s 未包含预期关键字「%s」", "%s does not contain the expected keyword %q."), src, kw)
 			}
 		}
 		if a.Regex != "" {
 			re, err := regexp.Compile(a.Regex)
 			if err != nil || !re.MatchString(raw) {
-				return false, fmt.Sprintf("%s 未匹配正则 /%s/", src, a.Regex)
+				return false, fmt.Sprintf(lang.Text("%s 未匹配正则 /%s/", "%s does not match /%s/."), src, a.Regex)
 			}
 		}
-		return true, fmt.Sprintf("%s 内容校验通过", src)
+		return true, fmt.Sprintf(lang.Text("%s 内容校验通过", "%s passed content verification."), src)
 
 	case domain.EvoAssertGateVerdict:
 		want := strings.ToLower(firstNonEmptyString(a.ExpectedValue, "pass"))
@@ -315,10 +326,10 @@ func evalOneAssertion(run domain.Run, a domain.EvoSOPAssertion) (bool, string) {
 			}
 			dec := strings.ToLower(strings.TrimSpace(nr.GateResult.Decision))
 			if dec != "" && dec != want {
-				return false, fmt.Sprintf("节点「%s」门禁结论为 %s（期望 %s）", nodeDisplayName(run, id), dec, want)
+				return false, fmt.Sprintf(lang.Text("节点「%s」门禁结论为 %s（期望 %s）", "Node %q submitted %s, expected %s."), nodeDisplayName(run, id), dec, want)
 			}
 		}
-		return true, "所有门禁节点均通过"
+		return true, lang.Text("所有门禁节点均通过", "All verification gates passed.")
 
 	case domain.EvoAssertCommandExit:
 		for _, id := range sortedRunNodeIDs(run) {
@@ -327,26 +338,26 @@ func evalOneAssertion(run domain.Run, a domain.EvoSOPAssertion) (bool, string) {
 				continue
 			}
 			if nr.Status == "failed" {
-				return false, fmt.Sprintf("节点「%s」执行失败：%s", nodeDisplayName(run, id), domain.TrimEvoText(nr.Error, 80))
+				return false, fmt.Sprintf(lang.Text("节点「%s」执行失败：%s", "Node %q failed: %s"), nodeDisplayName(run, id), domain.TrimEvoText(nr.Error, 80))
 			}
 			if nr.GateResult != nil && strings.ToLower(strings.TrimSpace(nr.GateResult.Decision)) == "fail" {
-				return false, fmt.Sprintf("节点「%s」命令门禁退出非 0：%s", nodeDisplayName(run, id), domain.TrimEvoText(nr.GateResult.Reason, 80))
+				return false, fmt.Sprintf(lang.Text("节点「%s」命令门禁退出非 0：%s", "Node %q did not exit with code 0: %s"), nodeDisplayName(run, id), domain.TrimEvoText(nr.GateResult.Reason, 80))
 			}
 		}
-		return true, "命令/门禁退出码均为 0"
+		return true, lang.Text("命令/门禁退出码均为 0", "All commands and gates exited with code 0.")
 	}
-	return false, "未知断言类型"
+	return false, lang.Text("未知断言类型", "Unknown assertion type.")
 }
 
 // BacktestAssertion evaluates a candidate assertion against up to 5 recent clean
 // historical runs so users immediately see whether a generated rule is safe.
-func BacktestAssertion(a domain.EvoSOPAssertion, runs []domain.Run) domain.EvoAssertionBacktest {
+func BacktestAssertion(lang locale.Language, a domain.EvoSOPAssertion, runs []domain.Run) domain.EvoAssertionBacktest {
 	a.Enabled = true
 	if norm, err := ValidateSOPAssertion(a); err == nil {
 		a = norm
 	}
 	bt := domain.EvoAssertionBacktest{
-		Assertion:  a,
+		Assertion:  LocalizeDefaultAssertionName(lang, a),
 		Expression: FormatAssertionExpression(a),
 		AllPassed:  true,
 	}
@@ -369,7 +380,7 @@ func BacktestAssertion(a domain.EvoSOPAssertion, runs []domain.Run) domain.EvoAs
 	}
 	for _, r := range clean {
 		bt.TestedRuns++
-		ok, detail := evalOneAssertion(r, a)
+		ok, detail := evalOneAssertion(lang, r, a)
 		if ok {
 			bt.PassedRuns++
 		} else {
@@ -395,7 +406,7 @@ func DiagnoseUnsatisfiableAssertions(assertions []domain.EvoSOPAssertion, runs [
 		if strings.TrimSpace(a.SampleRunID) != "" {
 			continue
 		}
-		bt := BacktestAssertion(a, runs)
+		bt := BacktestAssertion(locale.Chinese, a, runs)
 		if bt.TestedRuns > 0 && bt.PassedRuns == 0 {
 			label := firstNonEmptyString(a.Name, bt.Expression, a.Kind)
 			return fmt.Sprintf("结果验收规则「%s」在最近 %d 次历史成功运行上均未通过（0/%d），已暂停后台自动优化，请先调整结果验收规则", label, bt.TestedRuns, bt.TestedRuns)
@@ -679,8 +690,8 @@ func ParseAssertionFromSentence(sentence string, sampleRuns []domain.Run) []doma
 
 // BuildAssertionGenPrompt builds a concise LLM prompt to translate one user
 // sentence into structured deterministic EvoSOPAssertion JSON items.
-func BuildAssertionGenPrompt(wf domain.WorkflowDefinition, sentence string, sampleRuns []domain.Run) (string, string) {
-	system := `你是 LoopForge 结果验收规则编译器。请把用户的一句话验收要求转换为 1 到 3 条确定性规则 JSON（禁止输出多余解释）。
+func BuildAssertionGenPrompt(lang locale.Language, wf domain.WorkflowDefinition, sentence string, sampleRuns []domain.Run) (string, string) {
+	system := lang.Text(`你是 LoopForge 结果验收规则编译器。请把用户的一句话验收要求转换为 1 到 3 条确定性规则 JSON（禁止输出多余解释）。
 支持的 kind：
 - artifact_exists: {"kind":"artifact_exists","name":"...","path":"文件名"}
 - json_valid: {"kind":"json_valid","name":"...","path":"文件名(可空)","requiredFields":["field1","field2"]}
@@ -688,10 +699,17 @@ func BuildAssertionGenPrompt(wf domain.WorkflowDefinition, sentence string, samp
 - output_regex: {"kind":"output_regex","name":"...","path":"文件名(可空)","contains":["关键字"],"regex":""}
 - gate_verdict: {"kind":"gate_verdict","name":"...","expectedValue":"pass"}
 - command_exit: {"kind":"command_exit","name":"...","expectedValue":"0"}
-输出格式严格为 JSON 对象：{"assertions":[...]}`
+输出格式严格为 JSON 对象：{"assertions":[...]}`, `Compile the LoopForge acceptance request into one to three deterministic rules. Use English names and preserve exact filenames, fields, and values. Return only a JSON object {"assertions":[...]}.
+Supported rule examples:
+- {"kind":"artifact_exists","name":"...","path":"filename"}
+- {"kind":"json_valid","name":"...","path":"optional filename","requiredFields":["field1","field2"]}
+- {"kind":"json_field","name":"...","path":"optional filename","fieldPath":"route","allowedValues":["a","b"],"expectedValue":"","regex":""}
+- {"kind":"output_regex","name":"...","path":"optional filename","contains":["keyword"],"regex":""}
+- {"kind":"gate_verdict","name":"...","expectedValue":"pass"}
+- {"kind":"command_exit","name":"...","expectedValue":"0"}`)
 
 	var sb strings.Builder
-	sb.WriteString("SOP 名称：")
+	sb.WriteString(lang.Text("SOP 名称：", "LOOP name: "))
 	sb.WriteString(firstNonEmptyString(wf.Name, wf.ID))
 	sb.WriteString("\n")
 	if len(sampleRuns) > 0 {
@@ -709,12 +727,12 @@ func BuildAssertionGenPrompt(wf domain.WorkflowDefinition, sentence string, samp
 				list = append(list, n)
 			}
 			sort.Strings(list)
-			sb.WriteString("最近历史运行产物：")
+			sb.WriteString(lang.Text("最近历史运行产物：", "Artifacts from recent runs: "))
 			sb.WriteString(strings.Join(list, ", "))
 			sb.WriteString("\n")
 		}
 	}
-	sb.WriteString("用户一句话验收要求：\n")
+	sb.WriteString(lang.Text("用户一句话验收要求：\n", "Acceptance request:\n"))
 	sb.WriteString(strings.TrimSpace(sentence))
 	return system, sb.String()
 }
@@ -774,7 +792,7 @@ func findRunArtifact(run domain.Run, want string) (domain.Artifact, bool) {
 	return domain.Artifact{}, false
 }
 
-func loadAssertionText(run domain.Run, filePath string) (string, string, bool) {
+func loadAssertionText(lang locale.Language, run domain.Run, filePath string) (string, string, bool) {
 	filePath = strings.TrimSpace(filePath)
 	if filePath != "" {
 		if art, ok := findRunArtifact(run, filePath); ok {
@@ -794,7 +812,7 @@ func loadAssertionText(run domain.Run, filePath string) (string, string, bool) {
 		}
 	}
 	if sb.Len() > 0 {
-		return sb.String(), "节点输出", true
+		return sb.String(), lang.Text("节点输出", "Node output"), true
 	}
 	if len(run.Artifacts) > 0 {
 		last := run.Artifacts[len(run.Artifacts)-1]

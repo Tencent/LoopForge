@@ -574,6 +574,8 @@ function enhanceMarkdownHtmlBlocks(root) {
   });
 }
 
+const reqAttText = (zh, en) => (typeof lfT === 'function' ? lfT(zh, en) : zh);
+
 function renderReqAttachmentTray(listEl, items, opts = {}) {
   if (!listEl) return;
   const list = items || [];
@@ -587,16 +589,18 @@ function renderReqAttachmentTray(listEl, items, opts = {}) {
     const kind = item.kind || 'file';
     const name = escapeHTML(item.name || reqAttachmentKindLabel(kind));
     const size = formatAttachmentSize(item.size);
+    const rawName = item.name || reqAttachmentKindLabel(kind);
+    const remove = `<button type="button" class="req-att-remove" data-remove-att="${index}" aria-label="${escapeHTML(reqAttText(`移除 ${rawName}`, `Remove ${rawName}`))}" data-i18n-skip-attrs="aria-label"${disabled ? ' disabled' : ''}>${reqAssetIcon('close', 12)}</button>`;
     if (kind === 'image' && item.url) {
       return `<li class="req-att-card is-image" data-kind="image">
-        <button type="button" class="req-att-thumb-btn" data-preview-att="${index}" aria-label="预览图片 ${name}">
-          <img src="${escapeHTML(item.url)}" alt="${name}">
+        <button type="button" class="req-att-thumb-btn" data-preview-att="${index}" aria-label="${escapeHTML(reqAttText(`预览图片 ${rawName}`, `Preview image ${rawName}`))}" data-i18n-skip-attrs="aria-label">
+          <img src="${escapeHTML(item.url)}" alt="${name}" data-i18n-skip-attrs="alt">
         </button>
         <div class="req-att-info">
-          <span class="req-att-name" title="${name}">${name}</span>
+          <span class="req-att-name" title="${name}" data-i18n-skip data-i18n-skip-attrs="title">${name}</span>
           <span class="req-att-meta">${size}</span>
         </div>
-        <button type="button" class="req-att-remove" data-remove-att="${index}" aria-label="移除 ${name}"${disabled ? ' disabled' : ''}>${reqAssetIcon('close', 12)}</button>
+        ${remove}
       </li>`;
     }
     const badge = escapeHTML(reqAttachmentBadgeText(item.name, kind));
@@ -610,7 +614,7 @@ function renderReqAttachmentTray(listEl, items, opts = {}) {
       <span class="req-att-icon">${reqAssetIcon(iconName, 16)}</span>
       <div class="req-att-info">
         <div class="req-att-title-row">
-          <span class="req-att-name" title="${name}">${name}</span>
+          <span class="req-att-name" title="${name}" data-i18n-skip data-i18n-skip-attrs="title">${name}</span>
           <span class="req-asset-kind-pill" data-kind="${escapeHTML(kind)}">${badge}</span>
         </div>
         <div class="req-att-actions-row">
@@ -618,7 +622,7 @@ function renderReqAttachmentTray(listEl, items, opts = {}) {
           ${previewBtn}${insertBtn}
         </div>
       </div>
-      <button type="button" class="req-att-remove" data-remove-att="${index}" aria-label="移除 ${name}"${disabled ? ' disabled' : ''}>${reqAssetIcon('close', 12)}</button>
+      ${remove}
     </li>`;
   }).join('');
 

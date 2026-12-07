@@ -5,6 +5,28 @@ import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
 
+test('the English overview localizes missing TAPD and branch defaults and keeps explicit values', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const facts = () => Array.from(app.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  app.evaluate(`{
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', tapdId:'',
+      repositoryIds:['qa-repository'], repositoryBranches:{}};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('TAPD reporting link') && text.includes('Unbound (still counted)')));
+  assert.ok(facts().some(text => text.includes('Create a new branch')));
+  app.evaluate(`{
+    const issue=state.issueDetailData.issue;
+    issue.repositoryBranches={'qa-repository':'feature/退款'};
+    issue.tapdId='TAPD-123';
+    renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('feature/退款')));
+  assert.ok(facts().some(text => text.includes('TAPD-123')));
+});
+
 test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
   const app = await loadApp();
   t.after(app.close);

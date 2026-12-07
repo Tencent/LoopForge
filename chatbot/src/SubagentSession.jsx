@@ -4,19 +4,20 @@ import SlidingTabs from "./SlidingTabs";
 import ActivityTrace from "./ActivityTrace";
 import { RichContent } from "./RichContent";
 import { resumeMissed } from "./activity";
+import { uiText } from "./display-copy.js";
 
 export function subagentStatus(agent, live) {
   const last = agent.dispatches.at(-1);
-  if (last?.failed) return { label: "失败", tone: "failed" };
+  if (last?.failed) return { label: uiText("失败", "Failed"), tone: "failed" };
   if (!last?.finishedAt)
     return live
-      ? { label: "运行中", tone: "running" }
-      : { label: "已中断", tone: "interrupted" };
-  return { label: "已完成", tone: "done" };
+      ? { label: uiText("运行中", "Running"), tone: "running" }
+      : { label: uiText("已中断", "Interrupted"), tone: "interrupted" };
+  return { label: uiText("已完成", "Completed"), tone: "done" };
 }
 
 export function subagentName(agent) {
-  return agent.role || agent.subagent || "子 Agent";
+  return agent.role || agent.subagent || uiText("子 Agent", "Subagent");
 }
 
 // The subagent's last paragraph is its report, which also comes back as the
@@ -97,13 +98,13 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                     </article>
                   ) : null}
                   {agent.models?.[step.id] ? (
-                    <p className="muted subagent-model" aria-label="运行模型">
-                      模型 · {agent.models[step.id]}
+                    <p className="muted subagent-model" data-i18n-skip="" aria-label={uiText("运行模型", "Model")}>
+                      {uiText("模型", "Model")} · {agent.models[step.id]}
                     </p>
                   ) : null}
                   {resumeMissed(step) ? (
-                    <p className="muted subagent-resume-missed" role="note">
-                      复用未生效：没有接着 {step.resumed} 做，已新开子 Agent。
+                    <p className="muted subagent-resume-missed" data-i18n-skip="" role="note">
+                      {uiText(`复用未生效：没有接着 ${step.resumed} 做，已新开子 Agent。`, `Could not resume ${step.resumed}. A new subagent started.`)}
                     </p>
                   ) : null}
                   {steps.length || running ? (

@@ -1479,16 +1479,23 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 
 // ParkRunForApproval applies a scheduler's waiting decision only to the
 // snapshot that still owns the lease and has not changed since the check.
-func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+// clearPause drops a pause flag that raced with the gate: with no pause
+// checkpoint parked anywhere, the gate supersedes the pause, and leaving the
+// flag set would block the very decision the gate is waiting for.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run, clearPause bool) (bool, error) {
 	now := time.Now().UTC()
+	updates := map[string]any{
+		"status":     "waiting",
+		"revision":   gorm.Expr("revision + 1"),
+		"updated_at": now,
+	}
+	if clearPause {
+		updates["pause_requested"] = false
+	}
 	res := r.DB.Model(&runRow{}).
 		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
 			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
-		Updates(map[string]any{
-			"status":     "waiting",
-			"revision":   gorm.Expr("revision + 1"),
-			"updated_at": now,
-		})
+		Updates(updates)
 	return res.RowsAffected == 1, res.Error
 }
 
@@ -2223,6 +2230,23 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 			"workspace_editor_id": 0, "workspace_edit_until": nil,
 		}).Error
 	})
+}
+
+// SettleRunPauseAtGate drops a superseded pause without rewriting any nodes.
+// A newer decision, cancellation or execution owner takes precedence.
+func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status IN ('running', 'waiting') AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
+			run.ID, run.Generation, run.Revision, true, false).
+		Where("COALESCE(owner_instance_id, '') = ? AND (COALESCE(owner_instance_id, '') = '' OR lease_until > ?)", run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":          "waiting",
+			"pause_requested": false,
+			"revision":        gorm.Expr("revision + 1"),
+			"updated_at":      now,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {

@@ -16,7 +16,7 @@ import {
   nodeConversationItems,
 } from "./node-conversation.js";
 import { approvalWaitReason, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, uiText } from "./display-copy.js";
 export { loopRunStatus as runStatus } from "./runs.js";
 
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
@@ -40,7 +40,7 @@ function runArtifact(run, artifact) {
   const path = artifact.path || artifact.name || "";
   const name = String(artifact.name || "").trim();
   const title = name && !/[\\/]/.test(name) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name)
-    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || "节点产物";
+    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || uiText("节点产物", "Step artifact");
   const isHtml =
     /^text\/html\b/i.test(artifact.mediaType || "") ||
     /\.html?$/i.test(path);
@@ -86,6 +86,12 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
   function row(artifact, final = false) {
     const file = runArtifact(run, artifact);
     const isHtml = file.kind === "html";
+    const details = [
+      isHtml && uiText("HTML 原型", "HTML prototype"),
+      final && uiText("最终版", "Final"),
+      artifact.attempt && uiText(`第 ${artifact.attempt} 次执行`, `Attempt ${artifact.attempt}`),
+      artifact.size != null && uiText(`${artifact.size} 字节`, `${artifact.size} ${artifact.size === 1 ? "byte" : "bytes"}`),
+    ].filter(Boolean).join(" · ");
     return (
       <button
         type="button"
@@ -98,7 +104,7 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
         {isHtml ? <Globe size={17} /> : <FileText size={17} />}
         <span>
           <strong data-i18n-skip="">{file.name}</strong>
-          <small>{isHtml ? "HTML 原型 · " : ""}{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
+          {details ? <small>{details}</small> : null}
         </span>
         <span className="node-deliverable-preview">{isHtml ? "交互预览" : "预览"} <ChevronRight size={14} /></span>
       </button>
@@ -410,7 +416,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
               ? "为什么需要人工确认"
               : "人工门禁"}
           </strong>
-          <p>{approvalWaitReason(run, node.nodeId || definition.id)}</p>
+          <p data-i18n-skip="">{approvalWaitReason(run, node.nodeId || definition.id)}</p>
         </article>
       ) : !items.length && !loading ? (
         <p className="muted">
@@ -494,7 +500,7 @@ export default function SopRunPanel({
             ariaLabel="选择会话关联运行"
             value={run.id}
             onChange={(e) => setRunId(e.target.value)}
-            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id }))}
+            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id, asTyped: true }))}
           />
         ) : null}
         {!nodeId ? (
@@ -503,9 +509,7 @@ export default function SopRunPanel({
             <span className={`sop-status status-${run.status}`}>
               {loopRunStatusLabel(run)}
             </span>
-            <small>
-              {completed} / {nodes.length} 个节点已完成
-            </small>
+            <small>{uiText(`${completed} / ${nodes.length} 个节点已完成`, `${completed} / ${nodes.length} steps complete`)}</small>
             <div className="sop-progress">
               <i
                 style={{

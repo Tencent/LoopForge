@@ -66,9 +66,15 @@ func AgentCLINeedsBaseURL(kind, protocol string) bool {
 	return false
 }
 
-// agentCLIModelOptional reports whether a CLI picks its own model when
-// neither the executor nor the chat names one: Cursor and Antigravity always
-// can, DeepSeek Harness on the official endpoint.
+// AgentCLIRequiresExplicitModel reports whether an agent CLI needs a model
+// even when its credential uses the default endpoint.
+func AgentCLIRequiresExplicitModel(kind string) bool {
+	return IsAgentCLI(kind) && !agentCLIModelOptional(kind, "")
+}
+
+// agentCLIModelOptional reports whether a CLI can select a model when the
+// invocation omits one. For Antigravity and DeepSeek Harness this depends on
+// using the default endpoint.
 func agentCLIModelOptional(kind, baseURL string) bool {
 	switch kind {
 	case AgentCLICursor, AgentCLIZCode:
@@ -399,6 +405,9 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		return nil, nil, fmt.Errorf("%s 需要在个人配置中填写 Base URL", AgentCLILabel(kind))
 	}
 	model := strings.TrimSpace(options.Model)
+	if kind == AgentCLIDeepSeek && (model == "default" || model == AgentCLIDeepSeek+":default") {
+		model = ""
+	}
 	if model == "" && !agentCLIModelOptional(kind, baseURL) {
 		return nil, nil, fmt.Errorf("%s 需要指定模型", AgentCLILabel(kind))
 	}
@@ -607,6 +616,8 @@ func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
 	return 0, false
 }
 
+const dshOfficialDefaultModel = "deepseek-flash"
+
 // applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
 func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
@@ -616,8 +627,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
 	}}}
 	selection := map[string]any{}
-	deepSeekModel := model == "deepseek-flash" || model == "deepseek-v4-pro"
-	if baseURL == "" && (deepSeekModel || model == "") && effort == "" {
+	if baseURL == "" && model == "" && (effort != "" || slices.Contains(argv, "--session-id")) {
+		// A selection patch needs the bundled default model when setting an
+		// effort, including when resetting effort on resume.
+		model = dshOfficialDefaultModel
+	}
+	deepSeekModel := model == dshOfficialDefaultModel || model == "deepseek-v4-pro"
+	if baseURL == "" && deepSeekModel && effort == "" {
 		// Headless resumes reuse the saved selection unless the patch names
 		// an effort. Restore the built-in route's default for a blank choice.
 		effort = "high"
