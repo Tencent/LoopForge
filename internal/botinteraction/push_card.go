@@ -2,6 +2,7 @@ package botinteraction
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"bytes"
 	"context"
@@ -51,6 +52,8 @@ type PushCard struct {
 	Hint string
 	// RequiredLabel replaces "待处理" before Required.
 	RequiredLabel string
+	// Language drives card headings, button labels, and status lines.
+	Language locale.Language
 	// lockedSelects are the drop-downs of a handled card (Done).
 	lockedSelects []*PushCardSelect
 }
@@ -108,6 +111,36 @@ func DraftSelectAction(key string) bool {
 	return key == DraftActionSOP || key == DraftActionRepo
 }
 
+func pushCardLanguage(bot domain.NotificationBot, runLanguage string) locale.Language {
+	if l := locale.Language(strings.TrimSpace(runLanguage)); l == locale.Vietnamese || l == locale.English || l == locale.Chinese {
+		return l
+	}
+	if bLang := bot.BotLanguage(); bLang != "" {
+		return bLang
+	}
+	return locale.Chinese
+}
+
+func localizedPushCardActionText(key, fallback string, lang locale.Language) string {
+	switch key {
+	case "approve":
+		return lang.Text(fallback, "Approve", "Phê duyệt")
+	case "reject":
+		return lang.Text(fallback, "Rework", "Trả về làm lại")
+	case "retry":
+		return lang.Text(fallback, "Retry", "Thử lại")
+	case "pass":
+		return lang.Text(fallback, "Pass", "Cho qua thủ công")
+	case "resume":
+		return lang.Text(fallback, "Continue", "Tiếp tục")
+	case "decline":
+		return lang.Text(fallback, "Decline", "Không thử lại")
+	case "answer":
+		return lang.Text(fallback, "Submit answer", "Gửi câu trả lời")
+	}
+	return fallback
+}
+
 // PushCardFor builds the action card of a waiting or failed node delivery,
 // or nil when the node no longer offers an action.
 func (s *Service) PushCardFor(item domain.NotificationDelivery, content, detailsURL string) *PushCard {
@@ -119,20 +152,43 @@ func (s *Service) PushCardFor(item domain.NotificationDelivery, content, details
 	if !ok {
 		return nil
 	}
+	bot, botErr := s.Store.NotificationBot(item.BotID)
+	lang := pushCardLanguage(bot, run.ExecutionContext.Language)
 	reason, required := cardReason(run, item, content)
 	issue := notificationCardIssue(content)
-	title := issue
-	if title == "未关联需求" {
-		title = run.WorkflowSnapshot.Name
+	if issue == "未关联需求" {
+		issue = lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu")
 	}
-	card := &PushCard{DeliveryID: item.ID, Title: cardText(title, 60), Tag: map[string]string{"waiting": "待人工确认", "failed": "执行失败"}[item.EventType], Reason: cardText(reason, 300), Required: cardText(required, 120), DetailsURL: detailsURL}
-	card.Rows = [][2]string{{"需求", cardText(issue, 60)}, {"节点", cardText(item.SourceName, 60)}, {"LOOP", cardText(run.WorkflowSnapshot.Name, 60)}}
+	title := issue
+	if title == "" || title == lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu") {
+		title = run.WorkflowSnapshot.LocalizedTemplate(lang).Name
+	}
+	tagMap := map[string]string{
+		"waiting": lang.Text("待人工确认", "Awaiting approval", "Chờ phê duyệt thủ công"),
+		"failed":  lang.Text("执行失败", "Execution failed", "Thực thi thất bại"),
+	}
+	card := &PushCard{
+		DeliveryID: item.ID,
+		Title:      cardText(title, 60),
+		Tag:        tagMap[item.EventType],
+		Reason:     cardText(reason, 300),
+		Required:   cardText(required, 120),
+		DetailsURL: detailsURL,
+		Language:   lang,
+	}
+	card.Rows = [][2]string{
+		{lang.Text("需求", "Requirement", "Yêu cầu"), cardText(issue, 60)},
+		{lang.Text("节点", "Step", "Bước"), cardText(item.SourceName, 60)},
+		{"LOOP", cardText(run.WorkflowSnapshot.LocalizedTemplate(lang).Name, 60)},
+	}
 	if question := run.Nodes[item.NodeID].Question(); question != "" && item.EventType == "waiting" {
-		card.Tag, card.Required, card.RequiredLabel = "需要补充信息", cardText(question, 300), "问题"
-		if bot, err := s.Store.NotificationBot(item.BotID); err == nil {
-			card.Hint = domain.NodeAnswerHint(bot.ChannelKind(), item.TargetType)
+		card.Tag = lang.Text("需要补充信息", "Info needed", "Cần bổ sung thông tin")
+		card.Required = cardText(question, 300)
+		card.RequiredLabel = lang.Text("问题", "Question", "Câu hỏi")
+		if botErr == nil {
+			card.Hint = domain.NodeAnswerHint(bot.ChannelKind(), item.TargetType, lang)
 			if bot.ChannelKind() == domain.BotChannelFeishu {
-				card.Hint = "在下方填写答案并提交，答案会提交给这个节点，节点按流程继续。"
+				card.Hint = lang.Text("在下方填写答案并提交，答案会提交给这个节点，节点按流程继续。", "Enter your answer below and submit; the step will continue with it.", "Nhập câu trả lời bên dưới và gửi; bước sẽ tiếp tục theo quy trình.")
 			}
 		}
 	}
@@ -143,10 +199,10 @@ func (s *Service) PushCardFor(item domain.NotificationDelivery, content, details
 		style, _ := b["style"].(int)
 		if key == "reject" {
 			if target := cardReworkTarget(run, item.NodeID); target != "" {
-				card.Rows = append(card.Rows, [2]string{"返工到", cardText(target, 60)})
+				card.Rows = append(card.Rows, [2]string{lang.Text("返工到", "Rework to", "Trả về bước"), cardText(target, 60)})
 			}
 		}
-		card.Actions = append(card.Actions, PushCardAction{Key: key, Text: text, Danger: style == 4})
+		card.Actions = append(card.Actions, PushCardAction{Key: key, Text: localizedPushCardActionText(key, text, lang), Danger: style == 4})
 	}
 	return card
 }
@@ -168,23 +224,24 @@ func (c *PushCard) requiredLabel() string {
 	if c.RequiredLabel != "" {
 		return c.RequiredLabel
 	}
-	return "待处理"
+	return c.Language.Text("待处理", "Pending", "Chờ xử lý")
 }
 
 // PlainText is the card as plain text, used where cards are unavailable.
 func (c *PushCard) PlainText() string {
-	lines := []string{c.Tag + "：" + c.Title, "原因：" + c.Reason}
+	sep := c.Language.Text("：", ": ", ": ")
+	lines := []string{c.Tag + sep + c.Title, c.Language.Text("原因：", "Reason: ", "Nguyên nhân: ") + c.Reason}
 	if c.Required != "" {
-		lines = append(lines, c.requiredLabel()+"："+c.Required)
+		lines = append(lines, c.requiredLabel()+sep+c.Required)
 	}
 	for _, row := range c.Rows {
-		lines = append(lines, row[0]+"："+row[1])
+		lines = append(lines, row[0]+sep+row[1])
 	}
 	if c.Hint != "" {
 		lines = append(lines, c.Hint)
 	}
 	if c.DetailsURL != "" {
-		lines = append(lines, "查看详情：", c.DetailsURL)
+		lines = append(lines, c.Language.Text("查看详情：", "View details: ", "Xem chi tiết: "), c.DetailsURL)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -423,7 +480,11 @@ func (s *Service) DraftCardFor(item domain.BotInteraction, publicURL string) *Pu
 	if !ok {
 		return nil
 	}
-	return draftCard(draft, item.Reply, publicURL)
+	var bot domain.NotificationBot
+	if s.Store != nil {
+		bot, _ = s.Store.NotificationBot(draft.ConfigID)
+	}
+	return draftCard(draft, item.Reply, publicURL, botLanguage(bot, item.Reply))
 }
 
 // draftCardByID rebuilds the card of a draft (after a click or a choice).
@@ -432,7 +493,11 @@ func (s *Service) draftCardByID(draft domain.BotPendingDraft) *PushCard {
 	if item, err := s.Store.BotInteraction(draft.InteractionID); err == nil {
 		reply = item.Reply
 	}
-	return draftCard(draft, reply, s.publicURL())
+	var bot domain.NotificationBot
+	if s.Store != nil {
+		bot, _ = s.Store.NotificationBot(draft.ConfigID)
+	}
+	return draftCard(draft, reply, s.publicURL(), botLanguage(bot, reply))
 }
 
 // draftChoiceSuffix is the repository and LOOP note of a new requirement in
@@ -442,13 +507,18 @@ var draftChoiceSuffix = regexp.MustCompile(`(（仓库：[^）]*）)?（(?:LOOP|
 // draftCard is the model's explanation, the frozen operations, a LOOP
 // selection when the draft creates one requirement, confirm /
 // confirm-and-start / cancel buttons and a link to the confirmation page.
-func draftCard(draft domain.BotPendingDraft, reply, publicURL string) *PushCard {
+func draftCard(draft domain.BotPendingDraft, reply, publicURL string, languages ...locale.Language) *PushCard {
+	lang := locale.Chinese
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
+	}
 	body := reply
 	if i := strings.Index(body, draftConfirmMarker); i >= 0 {
 		body = body[:i]
 	}
 	ops := strings.Split(strings.TrimSpace(draft.Summary), "\n")
-	card := &PushCard{DraftID: draft.ID, Tag: "待你确认", Title: fmt.Sprintf("%d 项操作", len(ops)), Body: strings.TrimSpace(body)}
+	title := lang.Text(fmt.Sprintf("%d 项操作", len(ops)), fmt.Sprintf("%d actions", len(ops)), fmt.Sprintf("%d thao tác", len(ops)))
+	card := &PushCard{DraftID: draft.ID, Tag: lang.Text("待你确认", "Awaiting confirmation", "Chờ bạn xác nhận"), Title: title, Body: strings.TrimSpace(body), Language: lang}
 	for i, op := range ops {
 		if op = strings.TrimSpace(op); op == "" {
 			continue
@@ -457,58 +527,67 @@ func draftCard(draft domain.BotPendingDraft, reply, publicURL string) *PushCard 
 			// The LOOP is chosen in the selection below.
 			op = draftChoiceSuffix.ReplaceAllString(op, "")
 		}
-		card.Rows = append(card.Rows, [2]string{"操作", op})
+		card.Rows = append(card.Rows, [2]string{lang.Text("操作", "Action", "Thao tác"), op})
 	}
 	if draft.SOP != nil {
 		if len(draft.SOP.Repositories) > 0 {
-			def := "不绑定仓库（项目未设默认仓库）"
+			def := lang.Text("不绑定仓库（项目未设默认仓库）", "Do not link repository (no project default)", "Không liên kết kho mã (dự án chưa đặt mặc định)")
 			if draft.SOP.DefaultRepositoryName != "" {
-				def = "项目默认仓库（" + draft.SOP.DefaultRepositoryName + "）"
+				def = lang.Text("项目默认仓库（"+draft.SOP.DefaultRepositoryName+"）", "Project default repository ("+draft.SOP.DefaultRepositoryName+")", "Kho mã mặc định của dự án ("+draft.SOP.DefaultRepositoryName+")")
 			}
-			repo := &PushCardSelect{Key: DraftActionRepo, Label: "仓库", Initial: draft.SelectedRepository(), Placeholder: "选择仓库"}
-			repo.Options = append(repo.Options, PushCardOption{Value: domain.BotDraftDefaultSOP, Text: def})
+			repoSel := &PushCardSelect{Key: DraftActionRepo, Label: lang.Text("仓库", "Repository", "Kho mã"), Initial: draft.SelectedRepository(), Placeholder: lang.Text("选择仓库", "Select repository", "Chọn kho mã")}
+			repoSel.Options = append(repoSel.Options, PushCardOption{Value: domain.BotDraftDefaultSOP, Text: def})
 			for _, r := range draft.SOP.Repositories {
-				repo.Options = append(repo.Options, PushCardOption{Value: r.ID, Text: r.Name})
+				repoSel.Options = append(repoSel.Options, PushCardOption{Value: r.ID, Text: r.Name})
 			}
-			card.Selects = append(card.Selects, repo)
+			card.Selects = append(card.Selects, repoSel)
 		}
-		sel := &PushCardSelect{Key: DraftActionSOP, Label: "LOOP", Initial: draft.Selected(), Placeholder: "选择 LOOP"}
-		sel.Options = append(sel.Options, PushCardOption{Value: domain.BotDraftDefaultSOP, Text: "项目默认 LOOP（" + draft.SOP.DefaultName + "）"})
+		sel := &PushCardSelect{Key: DraftActionSOP, Label: "LOOP", Initial: draft.Selected(), Placeholder: lang.Text("选择 LOOP", "Select LOOP", "Chọn LOOP")}
+		sel.Options = append(sel.Options, PushCardOption{Value: domain.BotDraftDefaultSOP, Text: lang.Text("项目默认 LOOP（"+draft.SOP.DefaultName+"）", "Project default LOOP ("+draft.SOP.DefaultName+")", "LOOP mặc định của dự án ("+draft.SOP.DefaultName+")")})
 		for _, wf := range draft.SOP.Workflows {
 			sel.Options = append(sel.Options, PushCardOption{Value: wf.ID, Text: wf.Name})
 		}
 		card.Selects = append(card.Selects, sel)
 	}
-	card.Required = fmt.Sprintf("%d 分钟内有效，只有发起人可以确认；每份操作只执行一次", int(repo.BotDraftTTL.Minutes()))
-	card.Actions = []PushCardAction{{Key: DraftActionConfirm, Text: "确认执行"}}
+	ttl := int(repo.BotDraftTTL.Minutes())
+	card.Required = lang.Text(
+		fmt.Sprintf("%d 分钟内有效，只有发起人可以确认；每份操作只执行一次", ttl),
+		fmt.Sprintf("Valid for %d minutes; only the requester can confirm (runs once)", ttl),
+		fmt.Sprintf("Có hiệu lực %d phút; chỉ người yêu cầu mới xác nhận được (chỉ chạy một lần)", ttl),
+	)
+	card.Actions = []PushCardAction{{Key: DraftActionConfirm, Text: lang.Text("确认执行", "Confirm", "Xác nhận thực thi")}}
 	if strings.Contains(draft.Summary, "（LOOP：") || strings.Contains(draft.Summary, "（SOP：") {
-		card.Actions = append(card.Actions, PushCardAction{Key: DraftActionConfirmStart, Text: "确认并启动 LOOP"})
+		card.Actions = append(card.Actions, PushCardAction{Key: DraftActionConfirmStart, Text: lang.Text("确认并启动 LOOP", "Confirm & start LOOP", "Xác nhận và chạy LOOP")})
 	}
-	card.Actions = append(card.Actions, PushCardAction{Key: DraftActionCancel, Text: "取消", Danger: true})
+	card.Actions = append(card.Actions, PushCardAction{Key: DraftActionCancel, Text: lang.Text("取消", "Cancel", "Hủy"), Danger: true})
 	if base := strings.TrimRight(publicURL, "/"); base != "" {
-		card.DetailsURL, card.DetailsLabel = base+"/bot-approve.html#draft="+draft.ID, "在平台确认"
+		card.DetailsURL, card.DetailsLabel = base+"/bot-approve.html#draft="+draft.ID, lang.Text("在平台确认", "Confirm on platform", "Xác nhận trên nền tảng")
 	}
 	if draft.Status != repo.BotDraftPending {
-		card.Done(draftStatusLine(draft))
+		card.Done(draftStatusLine(draft, lang))
 	}
 	return card
 }
 
 // draftStatusLine is the card status of a draft that is no longer pending.
-func draftStatusLine(d domain.BotPendingDraft) string {
+func draftStatusLine(d domain.BotPendingDraft, languages ...locale.Language) string {
+	lang := locale.Chinese
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
+	}
 	switch d.Status {
 	case repo.BotDraftExecuting:
-		return "正在执行，结果会回复在会话里"
+		return lang.Text("正在执行，结果会回复在会话里", "Executing; results will be posted in chat", "Đang thực thi, kết quả sẽ được gửi lại trong hội thoại")
 	case repo.BotDraftExecuted:
-		return "已执行，结果见会话里的回复"
+		return lang.Text("已执行，结果见会话里的回复", "Executed; see reply in chat", "Đã thực thi, xem kết quả trong hội thoại")
 	case repo.BotDraftFailed:
-		return "已处理，部分或全部未完成，详情见会话里的回复"
+		return lang.Text("已处理，部分或全部未完成，详情见会话里的回复", "Handled with partial/total failure; see chat reply for details", "Đã xử lý nhưng có phần chưa hoàn tất; xem chi tiết trong hội thoại")
 	case repo.BotDraftCancelled:
-		return "已取消，没有执行"
+		return lang.Text("已取消，没有执行", "Cancelled; not executed", "Đã hủy, không thực thi")
 	case repo.BotDraftExpired:
-		return "已过期，没有执行"
+		return lang.Text("已过期，没有执行", "Expired; not executed", "Đã hết hạn, không thực thi")
 	}
-	return "这份操作已处理"
+	return lang.Text("这份操作已处理", "Already handled", "Thao tác này đã được xử lý")
 }
 
 // Done turns the card into its handled state: the status line replaces the
@@ -536,9 +615,9 @@ func (s *Service) publicURL() string {
 func (c *PushCard) headerTitle() string {
 	tag := c.Tag
 	if c.Status != "" {
-		tag = "已处理"
+		tag = c.Language.Text("已处理", "Handled", "Đã xử lý")
 	}
-	return tag + "：" + c.Title
+	return tag + c.Language.Text("：", ": ", ": ") + c.Title
 }
 
 // feishuCardObject is the card as a JSON object (callback responses).

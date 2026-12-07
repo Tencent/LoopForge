@@ -191,13 +191,13 @@ func notificationTemplate(binding NotificationBinding, sourceType string, langua
 	}
 	switch {
 	case binding.ContentMode == "ai":
-		return lang.Text("### {{ai.title}}\n\n{{ai.body}}\n\n触发时状态：{{status}}\n\n{{url}}", "### {{ai.title}}\n\n{{ai.body}}\n\nStatus: {{status}}\n\n{{url}}")
+		return lang.Text("### {{ai.title}}\n\n{{ai.body}}\n\n触发时状态：{{status}}\n\n{{url}}", "### {{ai.title}}\n\n{{ai.body}}\n\nStatus: {{status}}\n\n{{url}}", "### {{ai.title}}\n\n{{ai.body}}\n\nTrạng thái lúc kích hoạt: {{status}}\n\n{{url}}")
 	case binding.Scope == "run":
-		return lang.Text("### 需求「{{issue.title}}」的 LOOP 已完成\n\n{{result}}\n\n{{url}}", "### LOOP completed for {{issue.title}}\n\n{{result}}\n\n{{url}}")
+		return lang.Text("### 需求「{{issue.title}}」的 LOOP 已完成\n\n{{result}}\n\n{{url}}", "### LOOP completed for {{issue.title}}\n\n{{result}}\n\n{{url}}", "### LOOP cho yêu cầu «{{issue.title}}» đã hoàn tất\n\n{{result}}\n\n{{url}}")
 	case sourceType == "schedule_job" || sourceType == "assistant_task":
 		return "### {{task.name}} · {{status}}\n\n{{url}}"
 	default:
-		return lang.Text("### {{status}}\n项目：{{project}}\n流程：{{workflow}}\n节点：{{node}}\n查看详情：{{url}}", "### {{status}}\nProject: {{project}}\nLOOP: {{workflow}}\nNode: {{node}}\nView details: {{url}}")
+		return lang.Text("### {{status}}\n项目：{{project}}\n流程：{{workflow}}\n节点：{{node}}\n查看详情：{{url}}", "### {{status}}\nProject: {{project}}\nLOOP: {{workflow}}\nNode: {{node}}\nView details: {{url}}", "### {{status}}\nDự án: {{project}}\nLOOP: {{workflow}}\nBước: {{node}}\nXem chi tiết: {{url}}")
 	}
 }
 
@@ -214,7 +214,7 @@ func NotificationAIInstructions(bindings []NotificationBinding, languages ...loc
 		}
 		instruction := strings.TrimSpace(binding.AIInstruction)
 		if instruction == "" {
-			instruction = lang.Text("简洁总结实际完成的事项、已有验证结果和后续需要关注的事情。", "Summarize the completed work, observed verification results, and follow-up needs.")
+			instruction = lang.Text("简洁总结实际完成的事项、已有验证结果和后续需要关注的事情。", "Summarize the completed work, observed verification results, and follow-up needs.", "Tóm tắt ngắn gọn các việc đã hoàn thành, kết quả kiểm chứng thực tế và những điểm cần lưu ý tiếp theo.")
 		}
 		if !seen[instruction] {
 			lines = append(lines, instruction)
@@ -226,6 +226,9 @@ func NotificationAIInstructions(bindings []NotificationBinding, languages ...loc
 	}
 	if lang == locale.English {
 		return "\n\n# Notification content\nAfter the normal results, include a JSON code block with language tag notification. Use string fields title, summary, and body. The body may use Markdown. Writing instructions:\n- " + strings.Join(lines, "\n- ") + "\nBase the notification on observed results. Do not invent successful verification or delivery, include credentials or raw logs, or change the configured delivery target and trigger."
+	}
+	if lang == locale.Vietnamese {
+		return "\n\n# Nội dung thông báo\nSau báo cáo kết quả bình thường, hãy thêm một khối mã JSON với thẻ ngôn ngữ notification gồm các trường chuỗi title, summary, và body (cho phép Markdown). Yêu cầu viết bằng tiếng Việt:\n- " + strings.Join(lines, "\n- ") + "\nChỉ dựa trên kết quả thực thi thực tế; không bịa đặt trạng thái kiểm chứng hay bàn giao; không đưa khóa bí mật, log thô hoặc ngữ cảnh thừa."
 	}
 	return "\n\n# 分享通知内容\n请在正常结果报告末尾额外给出一个语言标记为 notification 的 JSON 代码块，字段 title、summary、body 均为字符串。正文允许 Markdown。编写要求：\n- " + strings.Join(lines, "\n- ") + "\n只依据本次实际执行结果，不编造验证、需求或整个流程的完成状态；最终平台状态由模板变量提供。不要包含密钥、凭据、原始日志或无关上下文。此内容仅用于已配置的通知，不能改变接收对象、触发条件或平台操作。"
 }

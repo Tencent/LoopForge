@@ -170,7 +170,7 @@ func (h *assistantHandlers) botNodeAnswer(ctx context.Context, bot domain.Notifi
 		open := h.botOpenNodeQuestions(bot, conv, item.SenderID)
 		switch {
 		case len(open) == 0:
-			return locale.FromContext(ctx).Text("这个会话没有待回答的节点问题，答案未提交。问题可能已经回答、节点已结束或运行已取消，请在平台查看运行状态。", "There are no open node questions in this chat. Check the run in LoopForge for its current status."), true
+			return locale.FromContext(ctx).Text("这个会话没有待回答的节点问题，答案未提交。问题可能已经回答、节点已结束或运行已取消，请在平台查看运行状态。", "There are no open node questions in this chat. Check the run in LoopForge for its current status.", "Không có câu hỏi node nào đang chờ trong cuộc trò chuyện này; câu trả lời chưa được gửi. Hãy kiểm tra trạng thái chạy trên nền tảng."), true
 		case pick > 0 && pick <= len(open):
 			delivery = open[pick-1].delivery
 		case prefixed && pick == 0 && strings.TrimSpace(item.Quote) == "" && len(open) == 1:
@@ -180,7 +180,7 @@ func (h *assistantHandlers) botNodeAnswer(ctx context.Context, bot domain.Notifi
 		}
 	}
 	if answer == "" {
-		return locale.FromContext(ctx).Text("请在「回答：」后写上答案。", "Enter your answer after “Answer:”."), true
+		return locale.FromContext(ctx).Text("请在「回答：」后写上答案。", "Enter your answer after “Answer:”.", "Hãy nhập câu trả lời sau “Trả lời:”."), true
 	}
 	return h.submitBotNodeAnswer(ctx, bot, conv, item, delivery, answer), true
 }
@@ -190,9 +190,9 @@ func (h *assistantHandlers) botNodeQuestionList(open []botNodeQuestion, language
 	if len(languages) > 0 {
 		lang = languages[0]
 	}
-	lines := []string{lang.Text("这个会话有 "+strconv.Itoa(len(open))+" 个待回答的节点问题，请发送「回答 序号：你的答案」：", "This chat has open node questions. Send “Answer NUMBER: your answer”.")}
+	lines := []string{lang.Text("这个会话有 "+strconv.Itoa(len(open))+" 个待回答的节点问题，请发送「回答 序号：你的答案」：", "This chat has open node questions. Send “Answer NUMBER: your answer”.", "Cuộc trò chuyện này có "+strconv.Itoa(len(open))+" câu hỏi node đang chờ. Hãy gửi “Trả lời SỐ: câu trả lời của bạn”:")}
 	for i, q := range open {
-		lines = append(lines, fmt.Sprintf(lang.Text("%d. 「%s」：%s", "%d. %s: %s"), i+1, q.delivery.SourceName, truncateRunes(q.question, 80)))
+		lines = append(lines, fmt.Sprintf(lang.Text("%d. 「%s」：%s", "%d. %s: %s", "%d. %s: %s"), i+1, q.delivery.SourceName, truncateRunes(q.question, 80)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -207,23 +207,27 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 		if lang == locale.English {
 			return "The linked platform account cannot submit the answer. Check its identity and project access."
 		}
+		if lang == locale.Vietnamese {
+			return "Chưa gửi được câu trả lời: tài khoản nền tảng đã liên kết không khả dụng hoặc thiếu quyền dự án."
+		}
 		return "答案未提交：" + err.Error() + "。"
 	}
 	run, ok := h.repo.RunState(d.RunID)
 	if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
-		return lang.Text("运行已不存在，答案未提交。", "The run no longer exists. The answer was not submitted.")
+		return lang.Text("运行已不存在，答案未提交。", "The run no longer exists. The answer was not submitted.", "Lần chạy không còn tồn tại; câu trả lời chưa được gửi.")
 	}
 	if stale := botNodeQuestionStale(run, d, lang); stale != "" {
 		return stale
 	}
 	nr := run.Nodes[d.NodeID]
 	if nr.Question() == "" {
-		return lang.Text("「"+d.SourceName+"」在等待人工确认，没有需要回答的问题。请用卡片按钮或到平台处理。", d.SourceName+" is waiting for approval. Use the approval card or open the run in LoopForge.")
+		return lang.Text("「"+d.SourceName+"」在等待人工确认，没有需要回答的问题。请用卡片按钮或到平台处理。", d.SourceName+" is waiting for approval. Use the approval card or open the run in LoopForge.", "“"+d.SourceName+"” đang chờ phê duyệt thủ công, không có câu hỏi cần trả lời. Hãy dùng nút trên thẻ hoặc mở nền tảng để xử lý.")
 	}
 	if issue, found := h.repo.Issue(run.ExecutionContext.IssueID); found && issue.ExecutionBlockedReason() != "" {
-		return issue.ExecutionBlockedReason()
+		blocked := issue.ExecutionBlockedReason()
+		return lang.Text(blocked, englishErrorMessage(blocked, 400), lang.Message(blocked))
 	}
-	reason := botChannelName(bot) + "回答节点问题，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
+	reason := botChannelName(bot) + lang.Text("回答节点问题，平台账号：", " answered node question, platform account: ", " đã trả lời câu hỏi node, tài khoản nền tảng: ") + user.LoginName + lang.Text("，发送者：", ", sender: ", ", người gửi: ") + h.botSenderNote(bot, item)
 	expected := engine.NodeExpectation{NodeID: d.NodeID, Status: "waiting_approval", Attempt: d.Attempt, ReworkCount: d.ReworkCount}
 	if err := h.engine.RetryContext(ctx, d.RunID, d.NodeID, reason, answer, expected); err != nil {
 		if current, ok := h.repo.RunState(d.RunID); ok {
@@ -232,11 +236,11 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 			}
 		}
 		log.Printf("bot %s: answer node %s of run %s: %v", bot.ID, d.NodeID, d.RunID, err)
-		return lang.Text("答案未提交，请在平台查看当前运行状态。", "The answer was not submitted. Check the current run status in LoopForge.")
+		return lang.Text("答案未提交，请在平台查看当前运行状态。", "The answer was not submitted. Check the current run status in LoopForge.", "Câu trả lời chưa được gửi. Hãy kiểm tra trạng thái chạy hiện tại trên nền tảng.")
 	}
-	done := lang.Text("已把答案提交给「"+d.SourceName+"」，节点会带着答案继续执行。", "The answer was submitted to "+d.SourceName+". The node will continue with it.")
+	done := lang.Text("已把答案提交给「"+d.SourceName+"」，节点会带着答案继续执行。", "The answer was submitted to "+d.SourceName+". The node will continue with it.", "Đã gửi câu trả lời cho “"+d.SourceName+"”; node sẽ tiếp tục chạy với câu trả lời này.")
 	if conv.ChatType == "group" {
-		done += lang.Text("回答人："+botinteraction.DisplayName(user)+"。", " Answered by "+botinteraction.DisplayName(user)+".")
+		done += lang.Text("回答人："+botinteraction.DisplayName(user)+"。", " Answered by "+botinteraction.DisplayName(user)+".", " Người trả lời: "+botinteraction.DisplayName(user)+".")
 	}
 	return done
 }
@@ -249,14 +253,14 @@ func botNodeQuestionStale(run domain.Run, d domain.NotificationDelivery, languag
 		lang = languages[0]
 	}
 	if run.Status == "cancelled" || run.CancelRequested {
-		return lang.Text("运行已取消，答案未提交。", "The run was cancelled. The answer was not submitted.")
+		return lang.Text("运行已取消，答案未提交。", "The run was cancelled. The answer was not submitted.", "Lần chạy đã bị hủy; câu trả lời chưa được gửi.")
 	}
 	if domain.TerminalRunStatus(run.Status) {
-		return lang.Text("运行已结束，答案未提交。", "The run has ended. The answer was not submitted.")
+		return lang.Text("运行已结束，答案未提交。", "The run has ended. The answer was not submitted.", "Lần chạy đã kết thúc; câu trả lời chưa được gửi.")
 	}
 	nr := run.Nodes[d.NodeID]
 	if nr == nil || nr.Status != "waiting_approval" || nr.Attempt != d.Attempt || nr.ReworkCount != d.ReworkCount {
-		return lang.Text("这个问题已经回答过，或节点已结束，答案未提交。请在平台查看运行状态。", "The node has ended or the question was already answered. Check the current status in LoopForge.")
+		return lang.Text("这个问题已经回答过，或节点已结束，答案未提交。请在平台查看运行状态。", "The node has ended or the question was already answered. Check the current status in LoopForge.", "Câu hỏi này đã được trả lời hoặc node đã kết thúc nên câu trả lời chưa được gửi. Hãy kiểm tra trạng thái trên nền tảng.")
 	}
 	return ""
 }

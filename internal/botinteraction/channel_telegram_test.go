@@ -2,6 +2,7 @@ package botinteraction
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -350,5 +351,62 @@ func TestTelegramPushCardAndCallbackAction(t *testing.T) {
 	}
 	if len(fake.edited) == 0 || !strings.Contains(fake.edited[0]["text"].(string), "已提交「通过」") {
 		t.Fatalf("editMessageText did not update card state: %+v", fake.edited)
+	}
+}
+
+func TestTelegramCardLocalizationVietnameseAndEnglish(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		lang     locale.Language
+		wantTag  string
+		wantBtn  string
+		wantMore string
+	}{
+		{name: "vi", lang: locale.Vietnamese, wantTag: "Chờ phê duyệt thủ công", wantBtn: "Phê duyệt", wantMore: "Xem chi tiết"},
+		{name: "en", lang: locale.English, wantTag: "Awaiting approval", wantBtn: "Approve", wantMore: "View details"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := &PushCard{
+				DeliveryID: "0123456789abcdef0123456789abcdef",
+				Tag:        tc.wantTag,
+				Title:      "PromptAtlas",
+				Reason:     "Build passed",
+				Rows: [][2]string{
+					{tc.lang.Text("需求", "Requirement", "Yêu cầu"), "Demo"},
+					{tc.lang.Text("节点", "Step", "Bước"), "Review"},
+					{"LOOP", "Feature"},
+				},
+				DetailsURL: "https://loopforge.example.com/runs/r-1",
+				Language:   tc.lang,
+				Actions: []PushCardAction{
+					{Key: "approve", Text: localizedPushCardActionText("approve", "通过", tc.lang)},
+					{Key: "reject", Text: localizedPushCardActionText("reject", "退回上一步", tc.lang), Danger: true},
+				},
+			}
+			text, markup := formatTelegramCard(card)
+			if locale.ContainsHan(text) {
+				t.Fatalf("formatted telegram card still contains Hanzi (%s): %s", tc.name, text)
+			}
+			if locale.ContainsHan(card.PlainText()) {
+				t.Fatalf("card plain text still contains Hanzi (%s): %s", tc.name, card.PlainText())
+			}
+			kb, _ := markup["inline_keyboard"].([][]map[string]any)
+			if len(kb) < 2 {
+				t.Fatalf("expected inline keyboard rows, got %+v", markup)
+			}
+			if got, _ := kb[0][0]["text"].(string); got != tc.wantBtn {
+				t.Fatalf("button[0][0].text = %q, want %q", got, tc.wantBtn)
+			}
+			if got, _ := kb[len(kb)-1][0]["text"].(string); got != tc.wantMore {
+				t.Fatalf("details button = %q, want %q", got, tc.wantMore)
+			}
+			for _, row := range kb {
+				for _, btn := range row {
+					if label, _ := btn["text"].(string); locale.ContainsHan(label) {
+						t.Fatalf("telegram button label contains Hanzi (%s): %q", tc.name, label)
+					}
+				}
+			}
+		})
 	}
 }

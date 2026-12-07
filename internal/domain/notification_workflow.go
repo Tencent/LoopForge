@@ -59,7 +59,7 @@ func NodeReminderBindings(bindings []NotificationBinding, languages ...locale.La
 	out := []NotificationBinding{}
 	for _, b := range bindings {
 		events := []string{"waiting", "failed"}
-		out = append(out, NotificationBinding{BotID: b.BotID, Events: events, Scope: "node", WaitingPolicy: "actionable", Template: lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n{{error}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\n{{error}}\nView details: {{url}}")})
+		out = append(out, NotificationBinding{BotID: b.BotID, Events: events, Scope: "node", WaitingPolicy: "actionable", Template: lang.Text("### {{status}}\n需求：{{issue.title}}\nLOOP：{{workflow}}\n节点：{{node}}\n{{error}}\n查看详情：{{url}}", "### {{status}}\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\n{{error}}\nView details: {{url}}", "### {{status}}\nYêu cầu: {{issue.title}}\nLOOP: {{workflow}}\nBước: {{node}}\n{{error}}\nXem chi tiết: {{url}}")})
 	}
 	return out
 }
@@ -79,10 +79,17 @@ func BuildWorkflowNotificationResult(run Run) string {
 		}
 	}
 	for _, node := range run.WorkflowSnapshot.Nodes {
-		status, result, errorText := lang.Text("未执行", "Not started"), "", ""
+		status, result, errorText := lang.Text("未执行", "Not started", "Chưa thực thi"), "", ""
 		if nr := run.Nodes[node.ID]; nr != nil {
 			status = nr.Status
-			if label, ok := map[string]string{"succeeded": lang.Text("已完成", "Completed"), "failed": lang.Text("失败", "Failed"), "skipped": lang.Text("已跳过", "Skipped"), "pending": lang.Text("未执行", "Not started"), "running": lang.Text("执行中", "Running"), "waiting_approval": lang.Text("待人工处理", "Waiting for approval")}[status]; ok {
+			if label, ok := map[string]string{
+				"succeeded":        lang.Text("已完成", "Completed", "Hoàn tất"),
+				"failed":           lang.Text("失败", "Failed", "Thất bại"),
+				"skipped":          lang.Text("已跳过", "Skipped", "Đã bỏ qua"),
+				"pending":          lang.Text("未执行", "Not started", "Chưa thực thi"),
+				"running":          lang.Text("执行中", "Running", "Đang chạy"),
+				"waiting_approval": lang.Text("待人工处理", "Waiting for approval", "Chờ phê duyệt thủ công"),
+			}[status]; ok {
 				status = label
 			}
 			result = nr.Output
@@ -97,12 +104,12 @@ func BuildWorkflowNotificationResult(run Run) string {
 				plain = ai.Summary
 			}
 		}
-		section := "### " + NotificationText(node.Name, 160) + lang.Text("（", " (") + status + lang.Text("）", ")")
+		section := "### " + NotificationText(node.Name, 160) + lang.Text("（", " (", " (") + status + lang.Text("）", ")", ")")
 		if text := NotificationText(plain, budget); text != "" {
 			section += "\n" + text
 		}
 		if errorText != "" {
-			section += lang.Text("\n失败原因：", "\nFailure: ") + NotificationText(errorText, 600)
+			section += lang.Text("\n失败原因：", "\nFailure: ", "\nNguyên nhân lỗi: ") + NotificationText(errorText, 600)
 		}
 		sections = append(sections, section)
 	}
@@ -110,7 +117,7 @@ func BuildWorkflowNotificationResult(run Run) string {
 	if !generatedAny {
 		return body
 	}
-	content := AINotificationContent{Title: run.WorkflowSnapshot.Name + " · LOOP 已完成", Summary: body, Body: body, Simulated: simulated}
+	content := AINotificationContent{Title: run.WorkflowSnapshot.Name + lang.Text(" · LOOP 已完成", " · LOOP completed", " · LOOP hoàn tất"), Summary: body, Body: body, Simulated: simulated}
 	raw, _ := json.Marshal(content)
 	return body + "\n\n```notification\n" + string(raw) + "\n```"
 }

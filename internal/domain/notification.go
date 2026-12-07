@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"agentflow/internal/locale"
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
@@ -22,7 +23,10 @@ type NotificationBot struct {
 	ProjectID string `json:"projectId"`
 	OwnerID   int64  `json:"ownerId"`
 	Model     string `json:"model,omitempty"`
-	Name      string `json:"name"`
+	// Language stores the creator/updater's UI language ("vi", "en", "zh") so
+	// background notifications, trial messages, cards and callbacks follow it.
+	Language string `json:"language,omitempty"`
+	Name     string `json:"name"`
 	// Channel is wecom, feishu or dingtalk. Empty means a legacy WeCom record.
 	Channel string `json:"channel,omitempty"`
 	// BotID is the external application identity: the WeCom Bot ID, Feishu
@@ -104,6 +108,16 @@ func (b NotificationBot) ChannelKind() string {
 		return BotChannelTelegram
 	default:
 		return BotChannelWeCom
+	}
+}
+
+// BotLanguage returns the Bot's configured platform UI language if valid, else "".
+func (b NotificationBot) BotLanguage() locale.Language {
+	switch locale.Language(strings.TrimSpace(b.Language)) {
+	case locale.Vietnamese, locale.English, locale.Chinese:
+		return locale.Language(strings.TrimSpace(b.Language))
+	default:
+		return ""
 	}
 }
 

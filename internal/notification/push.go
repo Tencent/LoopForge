@@ -3,6 +3,7 @@ package notification
 import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"crypto/rand"
@@ -89,8 +90,18 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 	if target.ID == "" {
 		return target, ErrPushTargetUnverified
 	}
+	lang := locale.FromContext(ctx)
+	if lang == locale.Chinese {
+		if bLang := bot.BotLanguage(); bLang != "" {
+			lang = bLang
+		}
+	}
 	now := time.Now().UTC()
-	content := "平台通知测试\n机器人：" + bot.Name + "\n这是一条试发消息，用于确认可以向你发送项目通知，不代表实际任务状态。"
+	content := lang.Text(
+		"平台通知测试\n机器人："+bot.Name+"\n这是一条试发消息，用于确认可以向你发送项目通知，不代表实际任务状态。",
+		"Platform notification test\nBot: "+bot.Name+"\nThis is a trial message confirming project notifications can be delivered to you. It does not reflect an actual task status.",
+		"Kiểm tra thông báo nền tảng\nBot: "+bot.Name+"\nĐây là tin nhắn gửi thử để xác nhận có thể gửi thông báo dự án đến bạn, không phản ánh trạng thái tác vụ thực tế.",
+	)
 	item := domain.NotificationDelivery{ID: "test-" + randomToken(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: target.ID, TargetName: target.Name, TargetType: target.Type, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomToken(), CreatedAt: now, NextAttemptAt: now}
 	until := now.Add(2 * time.Minute)
 	item.LeaseUntil = &until

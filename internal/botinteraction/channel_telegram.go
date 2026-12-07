@@ -478,13 +478,14 @@ func (c *telegramConn) handleCallbackQuery(ctx context.Context, updateID int64, 
 		return nil
 	}
 	action, deliveryID, option, parsed := decodeTelegramCallbackData(cq.Data)
+	cbLang := c.bot.BotLanguage()
 	if !parsed || cq.From.ID <= 0 || cq.Message == nil {
-		c.answerCallback(ctx, cq.ID, "这张卡片已失效，请到平台查看")
+		c.answerCallback(ctx, cq.ID, cbLang.Text("这张卡片已失效，请到平台查看", "This card has expired. Check the platform.", "Thẻ này đã hết hạn, vui lòng xem trên nền tảng."))
 		return nil
 	}
 	chatType, ok := telegramChatType(cq.Message.Chat)
 	if !ok {
-		c.answerCallback(ctx, cq.ID, "不支持在该会话中操作")
+		c.answerCallback(ctx, cq.ID, cbLang.Text("不支持在该会话中操作", "Actions are not supported in this chat.", "Không hỗ trợ thao tác trong hội thoại này."))
 		return nil
 	}
 	if strings.HasPrefix(cq.Data, "c:") && c.channel.svc != nil && c.channel.svc.Store != nil {
@@ -514,12 +515,12 @@ func (c *telegramConn) handleCallbackQuery(ctx context.Context, updateID int64, 
 	}
 	ack, err := sink(ctx, ev)
 	if err != nil {
-		c.answerCallback(ctx, cq.ID, "暂时无法处理，请稍后再点一次")
+		c.answerCallback(ctx, cq.ID, cbLang.Text("暂时无法处理，请稍后再点一次", "Temporarily unable to process; try again shortly.", "Tạm thời chưa thể xử lý, vui lòng bấm lại sau."))
 		return err
 	}
 	toast := strings.TrimSpace(ack.Toast)
 	if toast == "" {
-		toast = "已收到"
+		toast = cbLang.Text("已收到", "Received", "Đã nhận")
 	}
 	c.answerCallback(ctx, cq.ID, truncateRunes(toast, 180))
 	if ack.Card != nil {
@@ -802,31 +803,32 @@ func formatTelegramCard(c *PushCard) (string, map[string]any) {
 	if c == nil {
 		return "", nil
 	}
+	sep := c.Language.Text("：", ": ", ": ")
 	lines := []string{c.headerTitle()}
 	if c.Body != "" {
 		lines = append(lines, c.Body)
 	}
 	if c.Reason != "" {
-		lines = append(lines, "原因："+c.Reason)
+		lines = append(lines, c.Language.Text("原因：", "Reason: ", "Nguyên nhân: ")+c.Reason)
 	}
 	if c.Required != "" {
-		lines = append(lines, c.requiredLabel()+"："+c.Required)
+		lines = append(lines, c.requiredLabel()+sep+c.Required)
 	}
 	for _, row := range c.Rows {
-		lines = append(lines, row[0]+"："+row[1])
+		lines = append(lines, row[0]+sep+row[1])
 	}
 	if c.Hint != "" {
 		lines = append(lines, c.Hint)
 	}
 	if c.Status != "" {
-		lines = append(lines, "状态："+c.Status)
+		lines = append(lines, c.Language.Text("状态：", "Status: ", "Trạng thái: ")+c.Status)
 	}
 	if c.DetailsURL != "" {
 		label := c.DetailsLabel
 		if label == "" {
-			label = "查看详情"
+			label = c.Language.Text("查看详情", "View details", "Xem chi tiết")
 		}
-		lines = append(lines, label+"："+c.DetailsURL)
+		lines = append(lines, label+sep+c.DetailsURL)
 	}
 	text := strings.Join(lines, "\n")
 
@@ -852,7 +854,7 @@ func formatTelegramCard(c *PushCard) (string, map[string]any) {
 	if telegramPublicButtonURL(c.DetailsURL) {
 		label := c.DetailsLabel
 		if label == "" {
-			label = "查看详情"
+			label = c.Language.Text("查看详情", "View details", "Xem chi tiết")
 		}
 		rows = append(rows, []map[string]any{{"text": label, "url": c.DetailsURL}})
 	}

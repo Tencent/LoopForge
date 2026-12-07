@@ -87,8 +87,32 @@ func botReplyMessages(history []domain.BotInteraction, item domain.BotInteractio
 	return append(messages, assistantMessage{Role: "user", Content: content})
 }
 
+func botRequestLanguage(bot domain.NotificationBot, texts ...string) locale.Language {
+	for _, text := range texts {
+		trimmed := strings.TrimSpace(text)
+		if trimmed == "" {
+			continue
+		}
+		if locale.ContainsHan(trimmed) {
+			return locale.Chinese
+		}
+		if locale.ContainsVietnamese(trimmed) {
+			return locale.Vietnamese
+		}
+	}
+	if lang := bot.BotLanguage(); lang != "" {
+		return lang
+	}
+	for _, text := range texts {
+		if strings.TrimSpace(text) != "" {
+			return locale.ForMessage(text)
+		}
+	}
+	return locale.English
+}
+
 func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.NotificationBot, conv domain.BotConversation, history []domain.BotInteraction, item domain.BotInteraction) (string, error) {
-	lang := locale.ForMessage(botIdentityCommand(item.Content))
+	lang := botRequestLanguage(bot, botIdentityCommand(item.Content))
 	ctx = locale.WithContext(ctx, lang)
 	identity := h.identities
 	if handled, reply, err := identity.message(bot, item, lang); handled {
@@ -243,10 +267,11 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 				reply.Drafts = h.resolveAssistantDrafts(ctx, user, bot.ProjectID, reply.Drafts, AssistantApprovalAuto)
 				for _, draft := range reply.Drafts {
 					if draft.SaveError != "" {
-						reply.Message += "\n操作未完成：" + draft.SaveError
+						saveErr := lang.Text(draft.SaveError, englishErrorMessage(draft.SaveError, 400), lang.Message(draft.SaveError))
+						reply.Message += lang.Text("\n操作未完成：", "\nCould not complete the change: ", "\nChưa hoàn tất thao tác: ") + saveErr
 					}
 					if len(draft.Warnings) > 0 {
-						reply.Message += "\n请补充信息：" + strings.Join(draft.Warnings, "；")
+						reply.Message += lang.Text("\n请补充信息：", "\nMore details needed: ", "\nVui lòng bổ sung thông tin: ") + strings.Join(draft.Warnings, lang.Text("；", "; "))
 					}
 				}
 			}
@@ -259,11 +284,13 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			return "", cliErr
 		}
 	}
-	return "", errors.New("助手未提交回复")
+	return "", errors.New(lang.Text("助手未提交回复", "The assistant did not return a reply.", "Trợ lý chưa gửi phản hồi."))
 }
 func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.NotificationBot, item domain.BotInteraction, conv domain.BotConversation) (string, error) {
+	lang := botRequestLanguage(bot, item.Content)
+	ctx = locale.WithContext(ctx, lang)
 	identity := h.identities
-	if handled, reply, err := identity.message(bot, item); handled {
+	if handled, reply, err := identity.message(bot, item, lang); handled {
 		if err != nil {
 			return reply, err
 		}
@@ -277,34 +304,35 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	}
 	user, err := h.botExecutionUser(bot, item.SenderID)
 	if err != nil {
-		return err.Error(), botinteraction.ErrCardActionDeferred
+		return lang.Text(err.Error(), englishErrorMessage(err.Error(), 400), lang.Message(err.Error())), botinteraction.ErrCardActionDeferred
 	}
 	service := h.notifications.service.Interactions
 	delivery, err := service.NotificationCardTask(bot, item, conv)
 	if err != nil {
 		if item.Action == "answer" {
-			return "这个问题已经回答过，或节点已结束、运行已取消，答案未提交。请在平台查看运行状态。", nil
+			return lang.Text("这个问题已经回答过，或节点已结束、运行已取消，答案未提交。请在平台查看运行状态。", "The node has ended, been cancelled, or the question was already answered. Check the run status in LoopForge.", "Câu hỏi này đã được trả lời, hoặc node đã kết thúc / lần chạy đã bị hủy nên câu trả lời chưa được gửi. Hãy kiểm tra trạng thái trên nền tảng."), nil
 		}
-		return "这条提醒已经过期或已处理，请查看最新运行状态。", nil
+		return lang.Text("这条提醒已经过期或已处理，请查看最新运行状态。", "This notification has expired or was already handled. Check the current run status.", "Thông báo này đã hết hạn hoặc đã được xử lý. Hãy kiểm tra trạng thái chạy mới nhất."), nil
 	}
 	if item.Action == "answer" {
 		return h.submitBotNodeAnswer(ctx, bot, conv, item, delivery, strings.TrimSpace(item.Content)), nil
 	}
 	run, ok := h.repo.RunState(delivery.RunID)
 	if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
-		return "运行已不存在，无法执行此操作。", nil
+		return lang.Text("运行已不存在，无法执行此操作。", "The run no longer exists, so this action could not be performed.", "Lần chạy không còn tồn tại nên không thể thực hiện thao tác này."), nil
 	}
 	if item.Action != "decline" {
 		if issue, found := h.repo.Issue(run.ExecutionContext.IssueID); found && issue.ExecutionBlockedReason() != "" {
-			return issue.ExecutionBlockedReason(), nil
+			blocked := issue.ExecutionBlockedReason()
+			return lang.Text(blocked, englishErrorMessage(blocked, 400), lang.Message(blocked)), nil
 		}
 	}
 	node := run.Nodes[delivery.NodeID]
 	if node == nil {
-		return "节点已不存在。", nil
+		return lang.Text("节点已不存在。", "The node no longer exists.", "Node không còn tồn tại."), nil
 	}
 	expected := engine.NodeExpectation{NodeID: delivery.NodeID, Status: node.Status, Attempt: delivery.Attempt, ReworkCount: delivery.ReworkCount}
-	note := botChannelName(bot) + "操作，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
+	note := botChannelName(bot) + lang.Text("操作，平台账号：", " action, platform account: ", " thao tác, tài khoản nền tảng: ") + user.LoginName + lang.Text("，发送者：", ", sender: ", ", người gửi: ") + h.botSenderNote(bot, item)
 	switch item.Action {
 	case "approve":
 		err = h.engine.Approve(delivery.RunID, delivery.NodeID, note, expected)
@@ -319,14 +347,22 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	case "reject":
 		err = h.engine.Reject(delivery.RunID, domain.RejectRequest{NodeID: delivery.NodeID, Reason: note}, expected)
 	default:
-		return "此按钮已处理，请查看最新消息。", nil
+		return lang.Text("此按钮已处理，请查看最新消息。", "This button has already been handled. Check the latest messages.", "Nút này đã được xử lý. Hãy xem tin nhắn mới nhất."), nil
 	}
 	if err != nil {
-		return "操作未完成，请在平台查看当前运行状态。", nil
+		return lang.Text("操作未完成，请在平台查看当前运行状态。", "The action could not be completed. Check the current run status in LoopForge.", "Chưa hoàn tất thao tác. Hãy kiểm tra trạng thái chạy hiện tại trên nền tảng."), nil
 	}
-	done := fmt.Sprintf("「%s」操作已完成：%s。", delivery.SourceName, map[string]string{"approve": "确认通过，继续流程", "retry": "重试当前节点", "pass": "手动通过节点", "decline": "不再重试", "resume": "继续运行", "reject": "退回上游"}[item.Action])
+	actionLabels := map[string]string{
+		"approve": lang.Text("确认通过，继续流程", "Approved, continuing workflow", "Đã xác nhận đạt, tiếp tục quy trình"),
+		"retry":   lang.Text("重试当前节点", "Retrying current node", "Đang thử lại node hiện tại"),
+		"pass":    lang.Text("手动通过节点", "Manually passed node", "Đã cho qua node thủ công"),
+		"decline": lang.Text("不再重试", "Stopped retrying", "Đã dừng thử lại"),
+		"resume":  lang.Text("继续运行", "Resumed run", "Đã tiếp tục chạy"),
+		"reject":  lang.Text("退回上游", "Sent back upstream", "Đã trả về bước trước"),
+	}
+	done := fmt.Sprintf(lang.Text("「%s」操作已完成：%s。", "\u201c%s\u201d action completed: %s.", "Đã hoàn tất thao tác cho \u201c%s\u201d: %s."), delivery.SourceName, actionLabels[item.Action])
 	if conv.ChatType == "group" {
-		done += "操作人：" + botinteraction.DisplayName(user) + "。"
+		done += lang.Text("操作人：", " Operator: ", " Người thực hiện: ") + botinteraction.DisplayName(user) + lang.Text("。", ".")
 	}
 	return done, nil
 }

@@ -382,20 +382,21 @@ func (s *Service) process(ctx context.Context, bot domain.NotificationBot, lease
 func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item *domain.BotInteraction, lease repo.BotLease, conn Conn, conv domain.BotConversation) error {
 	reply, detail := "", ""
 	var err error
+	botLang := botLanguage(bot, item.Content)
 	if item.Action == "notification_details" || item.Action == ActionClarifyPost || item.Action == ActionChatPost {
 		// Prepared by the platform; sent as is.
 		reply = item.Content
 	} else if time.Since(item.CreatedAt) > 10*time.Minute {
-		reply = "这条消息等待处理的时间较长，已停止自动执行。请重新发送当前请求。"
+		reply = botLang.Text("这条消息等待处理的时间较长，已停止自动执行。请重新发送当前请求。", "This message waited too long and was stopped automatically. Please resend your request.", "Tin nhắn này đã chờ xử lý quá lâu nên đã dừng tự động. Vui lòng gửi lại yêu cầu.")
 	} else if item.Action == actionSystemNotice {
 		reply = item.Content
 	} else if newConversationCommand(item.Content) {
 		if err = s.Store.NewBotConversation(*item, lease); errors.Is(err, repo.ErrBotLeaseLost) {
 			return err
 		}
-		reply = "已开启新会话。当前聊天将从新的上下文开始，历史记录保留。"
+		reply = botLang.Text("已开启新会话。当前聊天将从新的上下文开始，历史记录保留。", "Started a new conversation. Previous history is preserved.", "Đã mở hội thoại mới. Cuộc trò chuyện sẽ bắt đầu với ngữ cảnh mới và vẫn giữ lịch sử cũ.")
 	} else if item.Content == unsupportedMessageText {
-		reply = item.Content
+		reply = botLang.Text(item.Content, noticeUnsupported, "Hiện tại chỉ hỗ trợ tin nhắn văn bản.")
 	} else {
 		turnCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		var stopProgress func()
@@ -424,7 +425,7 @@ func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item 
 		}
 		cancel()
 	}
-	lang := locale.ForMessage(item.Content)
+	lang := botLanguage(bot, item.Content)
 	if errors.Is(err, ErrCardActionDeferred) {
 		detail = ErrCardActionDeferred.Error()
 	} else if err != nil {
@@ -445,6 +446,29 @@ func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item 
 	}
 	item.Reply, item.LastError, item.Status = reply, detail, domain.BotReady
 	return nil
+}
+
+func botLanguage(bot domain.NotificationBot, texts ...string) locale.Language {
+	for _, t := range texts {
+		if strings.TrimSpace(t) == "" {
+			continue
+		}
+		if locale.ContainsHan(t) {
+			return locale.Chinese
+		}
+		if locale.ContainsVietnamese(t) {
+			return locale.Vietnamese
+		}
+	}
+	if bLang := bot.BotLanguage(); bLang != "" {
+		return bLang
+	}
+	for _, t := range texts {
+		if strings.TrimSpace(t) != "" {
+			return locale.English
+		}
+	}
+	return locale.Chinese
 }
 
 // processCard sends a WeCom notification card through the delivery state

@@ -3,6 +3,7 @@ package botinteraction
 import (
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"errors"
@@ -117,11 +118,12 @@ func (s *Service) accept(ctx context.Context, connected domain.NotificationBot, 
 		if ev.Action != "" {
 			return s.acceptCardAction(bot, item, ev)
 		}
+		bLang := bot.BotLanguage()
 		switch {
 		case ev.MsgType != "text":
-			return s.enqueueNotice(item, ev, noticeUnsupported)
+			return s.enqueueNotice(item, ev, bLang.Text(noticeUnsupported, "Only text messages are supported.", "Hiện tại chỉ hỗ trợ tin nhắn văn bản."))
 		case item.ContentLength > channelTextLimit:
-			return s.enqueueNotice(item, ev, noticeTooLong)
+			return s.enqueueNotice(item, ev, bLang.Text(noticeTooLong, "Message exceeds 8000 characters. Shorten and resend.", "Tin nhắn vượt quá 8000 ký tự, vui lòng rút gọn và gửi lại."))
 		case strings.TrimSpace(ev.Text) == "":
 			return s.ignore(ev, "empty"), nil
 		}
@@ -186,8 +188,9 @@ func (s *Service) acceptCardAction(bot domain.NotificationBot, item domain.BotIn
 	if ClarifyAction(ev.Action) {
 		return s.acceptClarifyAction(bot, item, ev)
 	}
+	bLang := bot.BotLanguage()
 	if ev.Action == "answer" && strings.TrimSpace(ev.Text) == "" {
-		return InboundAck{Ignored: "empty_answer", Toast: "请先填写答案"}, nil
+		return InboundAck{Ignored: "empty_answer", Toast: bLang.Text("请先填写答案", "Enter an answer first", "Hãy nhập câu trả lời trước")}, nil
 	}
 	delivery, err := s.Store.NotificationDelivery(ev.DeliveryID)
 	own := err == nil && delivery.BotID == bot.ID && delivery.ProjectID == bot.ProjectID
@@ -204,9 +207,10 @@ func (s *Service) acceptCardAction(bot domain.NotificationBot, item domain.BotIn
 	if err != nil {
 		return InboundAck{}, err
 	}
-	ack := InboundAck{Accepted: inserted, InteractionID: item.ID, Toast: "已收到，处理结果会以消息发给你"}
+	toastMsg := bLang.Text("已收到，处理结果会以消息发给你", "Received; result will be sent as a message", "Đã nhận, kết quả sẽ được gửi qua tin nhắn")
+	ack := InboundAck{Accepted: inserted, InteractionID: item.ID, Toast: toastMsg}
 	if card := s.PushCardFor(delivery, delivery.Content, ""); card != nil {
-		card.Done(cardActionStatus("", ev) + "，处理结果会以消息发给你")
+		card.Done(cardActionStatus("", ev, card.Language) + bLang.Text("，处理结果会以消息发给你", "; result will be sent as a message", "; kết quả sẽ được gửi qua tin nhắn"))
 		ack.Card = card
 	}
 	return ack, nil
@@ -231,10 +235,12 @@ func (s *Service) acceptGroupCardAction(bot domain.NotificationBot, item domain.
 	if err != nil {
 		return InboundAck{}, err
 	}
-	status := cardActionStatus(DisplayName(user)+" ", ev) + "，结果会发在群里"
+	bLang := bot.BotLanguage()
+	who := DisplayName(user) + " "
+	status := cardActionStatus(who, ev, bLang) + bLang.Text("，结果会发在群里", "; result will be posted in the group", "; kết quả sẽ được gửi vào nhóm")
 	ack := InboundAck{Accepted: inserted, InteractionID: item.ID, Toast: status}
 	if card := s.PushCardFor(delivery, delivery.Content, ""); card != nil {
-		card.Done(status)
+		card.Done(cardActionStatus(who, ev, card.Language) + card.Language.Text("，结果会发在群里", "; result will be posted in the group", "; kết quả sẽ được gửi vào nhóm"))
 		ack.Card = card
 	}
 	return ack, nil
@@ -249,15 +255,31 @@ func clearCardContent(item *domain.BotInteraction) {
 }
 
 // cardActionStatus is the status line of a clicked notification card.
-func cardActionStatus(who string, ev InboundEvent) string {
-	if ev.Action == "answer" {
-		return who + "已提交答案：" + cardText(ev.Text, 100)
+func cardActionStatus(who string, ev InboundEvent, languages ...locale.Language) string {
+	lang := locale.Chinese
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
 	}
-	return who + "已提交「" + pushCardActionLabel(ev.Action) + "」"
+	if ev.Action == "answer" {
+		return who + lang.Text("已提交答案：", "submitted answer: ", "đã gửi câu trả lời: ") + cardText(ev.Text, 100)
+	}
+	return who + lang.Text("已提交「", "submitted “", "đã gửi «") + pushCardActionLabel(ev.Action, lang) + lang.Text("」", "”", "»")
 }
 
-func pushCardActionLabel(key string) string {
-	if label := map[string]string{"answer": "提交答案", "approve": "通过", "retry": "重试", "reject": "返工", "pass": "手动通过", "resume": "继续", "decline": "不重试"}[key]; label != "" {
+func pushCardActionLabel(key string, languages ...locale.Language) string {
+	lang := locale.Chinese
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
+	}
+	if label := map[string]string{
+		"answer":  lang.Text("提交答案", "Submit answer", "Gửi câu trả lời"),
+		"approve": lang.Text("通过", "Approve", "Phê duyệt"),
+		"retry":   lang.Text("重试", "Retry", "Thử lại"),
+		"reject":  lang.Text("返工", "Rework", "Trả về làm lại"),
+		"pass":    lang.Text("手动通过", "Pass", "Cho qua thủ công"),
+		"resume":  lang.Text("继续", "Continue", "Tiếp tục"),
+		"decline": lang.Text("不重试", "Decline", "Không thử lại"),
+	}[key]; label != "" {
 		return label
 	}
 	return key
@@ -267,49 +289,50 @@ func pushCardActionLabel(key string) string {
 // confirmation card.
 func (s *Service) acceptDraftAction(bot domain.NotificationBot, item domain.BotInteraction, ev InboundEvent) (InboundAck, error) {
 	now := time.Now().UTC()
+	bLang := bot.BotLanguage()
 	draft, err := s.Store.BotPendingDraft(ev.DeliveryID, now)
 	if err != nil || draft.ConfigID != bot.ID {
-		return InboundAck{Ignored: "draft_unknown", Toast: "这张卡片已失效，请重新发起"}, nil
+		return InboundAck{Ignored: "draft_unknown", Toast: bLang.Text("这张卡片已失效，请重新发起", "This card has expired; please start again", "Thẻ này đã hết hạn, vui lòng tạo lại")}, nil
 	}
 	if draft.SenderID != ev.SenderID {
-		return InboundAck{Ignored: "not_requester", Toast: "只有发起人可以确认这份操作"}, nil
+		return InboundAck{Ignored: "not_requester", Toast: bLang.Text("只有发起人可以确认这份操作", "Only the requester can confirm this action", "Chỉ người yêu cầu mới xác nhận được thao tác này")}, nil
 	}
 	if draft.Status != repo.BotDraftPending {
-		return InboundAck{Ignored: "draft_settled", Toast: draftStatusLine(draft), Card: s.draftCardByID(draft)}, nil
+		return InboundAck{Ignored: "draft_settled", Toast: draftStatusLine(draft, bLang), Card: s.draftCardByID(draft)}, nil
 	}
 	if len(ev.Selections) > 0 {
 		// A WeCom card submits the repository and the LOOP with the
 		// operation: store them first, with the same checks as a pick.
 		if pick, ok := ev.Selections[DraftActionRepo]; ok && pick != "" && pick != draft.SelectedRepository() {
 			if draft, err = s.Store.SetBotPendingDraftRepository(draft.ID, bot.ID, ev.SenderID, pick, now); err != nil {
-				return InboundAck{Ignored: "repo_refused", Toast: "所选仓库不可用，请重新发起"}, nil
+				return InboundAck{Ignored: "repo_refused", Toast: bLang.Text("所选仓库不可用，请重新发起", "Selected repository unavailable; please retry", "Kho mã đã chọn không khả dụng, vui lòng thử lại")}, nil
 			}
 		}
 		if pick, ok := ev.Selections[DraftActionSOP]; ok && pick != "" && pick != draft.Selected() {
 			if draft, err = s.Store.SetBotPendingDraftChoice(draft.ID, bot.ID, ev.SenderID, pick, now); err != nil {
-				return InboundAck{Ignored: "sop_refused", Toast: "所选 LOOP 不可用，请重新发起"}, nil
+				return InboundAck{Ignored: "sop_refused", Toast: bLang.Text("所选 LOOP 不可用，请重新发起", "Selected LOOP unavailable; please retry", "LOOP đã chọn không khả dụng, vui lòng thử lại")}, nil
 			}
 		}
 	}
 	if ev.Action == DraftActionSOP {
 		picked, err := s.Store.SetBotPendingDraftChoice(draft.ID, bot.ID, ev.SenderID, strings.TrimSpace(ev.Option), now)
 		if errors.Is(err, repo.ErrBotDraftNotPending) {
-			return InboundAck{Ignored: "sop_refused", Toast: "这个 LOOP 不可选", Card: s.draftCardByID(draft)}, nil
+			return InboundAck{Ignored: "sop_refused", Toast: bLang.Text("这个 LOOP 不可选", "LOOP cannot be selected", "Không thể chọn LOOP này"), Card: s.draftCardByID(draft)}, nil
 		}
 		if err != nil {
 			return InboundAck{}, err
 		}
-		return InboundAck{Toast: "已选择 LOOP", Card: s.draftCardByID(picked)}, nil
+		return InboundAck{Toast: bLang.Text("已选择 LOOP", "LOOP selected", "Đã chọn LOOP"), Card: s.draftCardByID(picked)}, nil
 	}
 	if ev.Action == DraftActionRepo {
 		picked, err := s.Store.SetBotPendingDraftRepository(draft.ID, bot.ID, ev.SenderID, strings.TrimSpace(ev.Option), now)
 		if errors.Is(err, repo.ErrBotDraftNotPending) {
-			return InboundAck{Ignored: "repo_refused", Toast: "这个仓库不可选", Card: s.draftCardByID(draft)}, nil
+			return InboundAck{Ignored: "repo_refused", Toast: bLang.Text("这个仓库不可选", "Repository cannot be selected", "Không thể chọn kho mã này"), Card: s.draftCardByID(draft)}, nil
 		}
 		if err != nil {
 			return InboundAck{}, err
 		}
-		return InboundAck{Toast: "已选择仓库", Card: s.draftCardByID(picked)}, nil
+		return InboundAck{Toast: bLang.Text("已选择仓库", "Repository selected", "Đã chọn kho mã"), Card: s.draftCardByID(picked)}, nil
 	}
 	// Answer where the request was made: its conversation, threaded under
 	// the card (or the request when the card's message is unknown).
@@ -337,10 +360,14 @@ func (s *Service) acceptDraftAction(bot domain.NotificationBot, item domain.BotI
 	if err != nil {
 		return InboundAck{}, err
 	}
-	status := map[string]string{DraftActionConfirm: "已提交「确认执行」，正在执行，结果会回复在会话里", DraftActionConfirmStart: "已提交「确认并启动 LOOP」，正在执行，结果会回复在会话里", DraftActionCancel: "已取消，没有执行"}[ev.Action]
+	status := map[string]string{
+		DraftActionConfirm:      bLang.Text("已提交「确认执行」，正在执行，结果会回复在会话里", "Confirmed; executing now, results will reply in chat", "Đã gửi «Xác nhận thực thi», đang chạy và kết quả sẽ gửi vào hội thoại"),
+		DraftActionConfirmStart: bLang.Text("已提交「确认并启动 LOOP」，正在执行，结果会回复在会话里", "Confirmed & starting LOOP; results will reply in chat", "Đã gửi «Xác nhận và chạy LOOP», đang chạy và kết quả sẽ gửi vào hội thoại"),
+		DraftActionCancel:       bLang.Text("已取消，没有执行", "Cancelled; not executed", "Đã hủy, không thực thi"),
+	}[ev.Action]
 	card := s.draftCardByID(draft)
 	card.Done(status)
-	return InboundAck{Accepted: inserted, InteractionID: item.ID, Toast: "已收到", Card: card}, nil
+	return InboundAck{Accepted: inserted, InteractionID: item.ID, Toast: bLang.Text("已收到", "Received", "Đã nhận"), Card: card}, nil
 }
 
 // tenantGate enforces the enterprise scope of new channels. A locked scope

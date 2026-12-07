@@ -165,8 +165,14 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		return
 	}
 	bot := domain.NotificationBot{ID: "bot-" + randomID(), ProjectID: strings.TrimSpace(req.ProjectID), Name: req.Name, Channel: channel, BotID: req.BotID, Enabled: req.Enabled, Health: "unchecked", WriteApproval: domain.BotWriteReadOnly}
+	if reqLang := explicitBotRequestLanguage(c); reqLang != "" {
+		bot.Language = string(reqLang)
+	}
 	if old != nil {
 		bot = *old
+		if reqLang := explicitBotRequestLanguage(c); reqLang != "" {
+			bot.Language = string(reqLang)
+		}
 		bot.Name = req.Name
 		bot.Enabled = req.Enabled
 		if req.Channel != "" && channel != old.ChannelKind() {
@@ -330,15 +336,19 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 					respond(c, err)
 					return
 				} else if pending > 0 && req.PendingTargetAction != "cancel" && req.PendingTargetAction != "migrate" {
-					c.JSON(409, gin.H{"error": fmt.Sprintf("原接收人还有 %d 条待发通知，请选择取消或改发到新接收人", pending), "code": "pending_deliveries", "pending": pending})
+					lang := locale.Request(c.Request)
+					c.JSON(409, gin.H{"error": fmt.Sprintf(lang.Text("原接收人还有 %d 条待发通知，请选择取消或改发到新接收人", "The previous recipient still has %d pending notification(s). Choose whether to cancel or migrate them.", "Người nhận cũ vẫn còn %d thông báo đang chờ gửi. Hãy chọn hủy hoặc chuyển sang người nhận mới."), pending), "code": "pending_deliveries", "pending": pending})
 					return
 				}
 				target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, *req.TargetID)
 				if err != nil {
+					lang := locale.Request(c.Request)
 					var failed *notification.PushTargetError
 					switch {
 					case errors.As(err, &failed):
-						c.JSON(502, gin.H{"error": "试发未成功，接收人未保存：" + failed.Error(), "code": "push_trial_failed", "outcome": failed.Result.Outcome})
+						detail := failed.Error()
+						detail = lang.Text(detail, englishErrorMessage(detail, 502), lang.Message(detail))
+						c.JSON(502, gin.H{"error": lang.Text("试发未成功，接收人未保存：", "Trial message failed; recipient was not saved: ", "Gửi thử thất bại, chưa lưu người nhận: ") + detail, "code": "push_trial_failed", "outcome": failed.Result.Outcome})
 					case errors.Is(err, notification.ErrPushTargetUnverified):
 						c.JSON(409, gin.H{"error": "只能选择已在本 Bot 单聊中绑定平台账号的成员", "code": "push_target_unverified"})
 					default:
@@ -522,9 +532,14 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请先选择并保存接收会话"})
 		return
 	}
+	lang := locale.Request(c.Request)
+	if lang == locale.Chinese && explicitBotRequestLanguage(c) == "" && bot.BotLanguage() != "" {
+		lang = bot.BotLanguage()
+	}
+	ctx := locale.WithContext(c.Request.Context(), lang)
 	if bot.ChannelKind() != domain.BotChannelWeCom {
 		// The test re-runs the trial send and refreshes the verification.
-		target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, bot.Target.ID)
+		target, err := h.service.VerifyPushTarget(ctx, bot, bot.Target.ID)
 		var failed *notification.PushTargetError
 		switch {
 		case errors.As(err, &failed):
@@ -536,7 +551,11 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		}
 		return
 	}
-	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
+	content := lang.Text(
+		"### 平台通知测试\n机器人："+bot.Name+"\n这是一条测试通知，不代表实际任务状态。",
+		"### Platform notification test\nBot: "+bot.Name+"\nThis is a test notification. It does not reflect an actual task status.",
+		"### Kiểm tra thông báo nền tảng\nBot: "+bot.Name+"\nĐây là thông báo thử nghiệm, không phản ánh trạng thái tác vụ thực tế.",
+	)
 	now := time.Now().UTC()
 	item := domain.NotificationDelivery{ID: "test-" + randomID(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: bot.Target.ID, TargetName: bot.Target.Name, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomID(), CreatedAt: now, NextAttemptAt: now}
 	until := now.Add(2 * time.Minute)
@@ -589,7 +608,11 @@ func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, strings.TrimSpace(req.TargetID))
+	lang := locale.Request(c.Request)
+	if lang == locale.Chinese && explicitBotRequestLanguage(c) == "" && bot.BotLanguage() != "" {
+		lang = bot.BotLanguage()
+	}
+	target, err := h.service.VerifyPushTarget(locale.WithContext(c.Request.Context(), lang), bot, strings.TrimSpace(req.TargetID))
 	var failed *notification.PushTargetError
 	switch {
 	case errors.As(err, &failed):
@@ -622,6 +645,22 @@ func (h *notificationHandlers) deliveries(c *gin.Context) {
 		return
 	}
 	c.JSON(200, items)
+}
+
+func explicitBotRequestLanguage(c *gin.Context) locale.Language {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	if h := strings.TrimSpace(c.Request.Header.Get("X-LoopForge-Language")); h != "" {
+		return locale.Request(c.Request)
+	}
+	if cookie, err := c.Request.Cookie(locale.Cookie); err == nil && strings.TrimSpace(cookie.Value) != "" {
+		return locale.Request(c.Request)
+	}
+	if accept := strings.TrimSpace(c.Request.Header.Get("Accept-Language")); accept != "" && accept != "*" && accept != "und" {
+		return locale.Request(c.Request)
+	}
+	return ""
 }
 func (h *notificationHandlers) retry(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))

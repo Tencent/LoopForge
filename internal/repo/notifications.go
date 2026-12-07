@@ -553,7 +553,7 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 			if trigger == "" || !notificationEventSelected(binding, trigger) {
 				continue
 			}
-			values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": run.WorkflowSnapshot.Name, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, labelPrefix, lang), "issue.title": lang.Text("未关联需求", "No linked requirement")}
+			values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": run.WorkflowSnapshot.Name, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, labelPrefix, lang), "issue.title": lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu")}
 			if run.ExecutionContext.IssueID != "" {
 				if issue, ok := r.issues.issueInTx(tx, run.ExecutionContext.IssueID); ok && issue.ProjectID == projectID {
 					values["issue.title"] = issue.Title
@@ -575,11 +575,11 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 			if binding.Scope == "run" {
 				sourceName = run.WorkflowSnapshot.Name
 				result = domain.BuildWorkflowNotificationResult(run)
-				values["node"] = lang.Text("全部节点", "All nodes")
+				values["node"] = lang.Text("全部节点", "All nodes", "Tất cả node")
 			}
 			item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, RunID: run.ID, NodeID: nodeID, EventType: trigger, Attempt: attempt, ReworkCount: rework, SourceType: "run", SourceID: run.ID, SourceName: sourceName}
 			key := fmt.Sprintf("run:%s:%d:%s", run.ID, seq, binding.BotID)
-			context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: sourceName + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the run in LoopForge."), SourceType: "run"}
+			context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: sourceName + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the run in LoopForge.", ". Hãy xem chi tiết trên nền tảng."), SourceType: "run"}
 			if err := r.enqueueNotification(tx, key, binding, context, item, reminderAt); err != nil {
 				return err
 			}
@@ -601,19 +601,23 @@ func approvalReminderTime(run domain.Run, event domain.RunEvent, trigger string)
 	return start.Add(time.Hour)
 }
 
-func saveNotificationDelivery(tx *gorm.DB, item domain.NotificationDelivery, reminderAt time.Time) error {
+func saveNotificationDelivery(tx *gorm.DB, item domain.NotificationDelivery, reminderAt time.Time, languages ...locale.Language) error {
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error; err != nil {
 		return err
 	}
 	if reminderAt.IsZero() || item.Status != "pending" || item.EventType != "waiting" || item.WaitingPolicy == "event" {
 		return nil
 	}
+	lang := locale.Chinese
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
+	}
 	// A workflow binding and its originating chat can address the same
 	// recipient. Keep just one reminder per recipient and approval round.
 	key := fmt.Sprintf("waiting-reminder:%q:%q:%d:%d:%q:%q:%q", item.RunID, item.NodeID, item.Attempt, item.ReworkCount, item.BotID, item.TargetType, item.TargetID)
 	item.ID = hexSHA256(key)
 	item.EventType = domain.NotificationEventWaitingReminder
-	item.Content = "该节点已等待人工处理至少 1 小时。\n\n" + item.Content
+	item.Content = lang.Text("该节点已等待人工处理至少 1 小时。\n\n", "This node has been waiting for human action for at least 1 hour.\n\n", "Node này đã chờ xử lý thủ công ít nhất 1 giờ.\n\n") + item.Content
 	item.NextAttemptAt = reminderAt
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error
 }
@@ -633,6 +637,18 @@ var englishOriginTemplates = map[string]string{
 	"failed":        "### Node failed\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\nError: {{error}}\nView details: {{url}}",
 	"run.succeeded": "### LOOP completed\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nView details: {{url}}",
 	"run.failed":    "### LOOP failed\nRequirement: {{issue.title}}\nLOOP: {{workflow}}\nError: {{error}}\nView details: {{url}}",
+}
+
+var vietnameseOriginTemplates = map[string]string{
+	"waiting":       "### Cần phê duyệt thủ công\nYêu cầu: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\nXem chi tiết: {{url}}",
+	"question":      "### Node cần bổ sung thông tin\nYêu cầu: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\nXem chi tiết: {{url}}",
+	"failed":        "### Node thất bại\nYêu cầu: {{issue.title}}\nLOOP: {{workflow}}\nNode: {{node}}\nNguyên nhân: {{error}}\nXem chi tiết: {{url}}",
+	"run.succeeded": "### LOOP đã hoàn thành\nYêu cầu: {{issue.title}}\nLOOP: {{workflow}}\nXem chi tiết: {{url}}",
+	"run.failed":    "### LOOP thất bại\nYêu cầu: {{issue.title}}\nLOOP: {{workflow}}\nNguyên nhân: {{error}}\nXem chi tiết: {{url}}",
+}
+
+func originTemplate(lang locale.Language, kind string) string {
+	return lang.Text(originTemplates[kind], englishOriginTemplates[kind], vietnameseOriginTemplates[kind])
 }
 
 // enqueueOriginNotification sends the key events of a run started from a
@@ -692,12 +708,15 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		}
 	}
 	lang := locale.Language(run.ExecutionContext.Language)
+	if lang == "" {
+		lang = bot.BotLanguage()
+	}
 	workflowName := run.WorkflowSnapshot.LocalizedTemplate(lang).Name
 	trigger := kind
 	if kind == "run.succeeded" || kind == "run.failed" {
 		trigger = runTrigger
 	}
-	values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": workflowName, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, lang.Text("节点", "Node"), lang), "issue.title": lang.Text("未关联需求", "No linked requirement"), "error": event.Message}
+	values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": workflowName, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, lang.Text("节点", "Node"), lang), "issue.title": lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu"), "error": event.Message}
 	if run.ExecutionContext.IssueID != "" {
 		if issue, ok := r.issues.issueInTx(tx, run.ExecutionContext.IssueID); ok && issue.ProjectID == projectID {
 			values["issue.title"], values["issue.id"] = issue.Title, issue.ID
@@ -707,7 +726,7 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 	if targetType == "single" {
 		item.OriginUserID = origin.UserID
 	}
-	template, question := lang.Text(originTemplates[kind], englishOriginTemplates[kind]), ""
+	template, question := originTemplate(lang, kind), ""
 	if event.NodeID != "" {
 		item.NodeID, item.SourceName = event.NodeID, node.Name
 		if nr := run.Nodes[event.NodeID]; nr != nil {
@@ -721,10 +740,10 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 		}
 	}
 	if question != "" {
-		template = lang.Text(originTemplates["question"], englishOriginTemplates["question"])
+		template = originTemplate(lang, "question")
 	}
 	if strings.TrimSpace(values["error"]) == "" {
-		values["error"] = lang.Text("请在平台查看运行详情", "View the run in LoopForge.")
+		values["error"] = lang.Text("请在平台查看运行详情", "View the run in LoopForge.", "Hãy xem chi tiết lần chạy trên nền tảng.")
 	}
 	key := fmt.Sprintf("origin:%s:%d:%s", run.ID, seq, bot.ID)
 	if bot.Target != nil && bot.Target.ID == target && kind != "run.succeeded" && kind != "run.failed" {
@@ -738,15 +757,15 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 	if question != "" {
 		// The question is free text: it is added after rendering, outside
 		// the template variables.
-		details := lang.Text("\n查看详情：", "\nView details: ")
+		details := lang.Text("\n查看详情：", "\nView details: ", "\nXem chi tiết: ")
 		answer := domain.NodeAnswerHint(bot.ChannelKind(), origin.ChatType, lang)
-		content = strings.Replace(content, details, lang.Text("\n问题：", "\nQuestion: ")+domain.NotificationText(question, 1200)+"\n"+answer+details, 1)
+		content = strings.Replace(content, details, lang.Text("\n问题：", "\nQuestion: ", "\nCâu hỏi: ")+domain.NotificationText(question, 1200)+"\n"+answer+details, 1)
 	}
 	item.ID = hexSHA256(key)
 	item.Content, item.ContentSource, item.Status = content, source, "pending"
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
-	return saveNotificationDelivery(tx, item, reminderAt)
+	return saveNotificationDelivery(tx, item, reminderAt, lang)
 }
 
 // runNotificationBindings selects the bindings evaluated for one node of a run.
@@ -809,11 +828,11 @@ func notificationStatus(trigger, scope string, languages ...locale.Language) str
 	}
 	switch trigger {
 	case "succeeded":
-		return scope + lang.Text("已完成", " completed")
+		return scope + lang.Text("已完成", " completed", " đã hoàn thành")
 	case "failed":
-		return scope + lang.Text("失败", " failed")
+		return scope + lang.Text("失败", " failed", " thất bại")
 	default:
-		return lang.Text("需要人工处理", "Human action needed")
+		return lang.Text("需要人工处理", "Human action needed", "Cần xử lý thủ công")
 	}
 }
 func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding domain.NotificationBinding, context domain.NotificationContext, item domain.NotificationDelivery, reminderAt time.Time) error {
@@ -859,9 +878,13 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 			item.ReportModel = domain.DefaultNotificationReportModel
 		}
 	}
+	lang := context.Language
+	if lang == "" {
+		lang = bot.BotLanguage()
+	}
 	item.CreatedAt = time.Now().UTC()
 	item.NextAttemptAt = item.CreatedAt
-	return saveNotificationDelivery(tx, item, reminderAt)
+	return saveNotificationDelivery(tx, item, reminderAt, lang)
 }
 func (r *NotificationsRepo) ValidateNotificationBindings(projectID string, bindings []domain.NotificationBinding, task bool) error {
 	return r.validateNotificationBindings(r.DB, projectID, bindings, task)
