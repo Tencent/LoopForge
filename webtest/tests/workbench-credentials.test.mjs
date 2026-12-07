@@ -91,6 +91,9 @@ test('English executor setup localizes each provider form and key guide', async 
     assert.equal(dialog.querySelector('summary').textContent, 'How to get an API Key');
     const copy = [dialog.textContent, ...Array.from(dialog.querySelectorAll('[placeholder]'), el => el.placeholder)];
     assert.doesNotMatch(copy.join('\n'), /\p{Script=Han}/u, name);
+    if (key === 'codeBuddyApiKey') {
+      assert.match(dialog.querySelector('.credential-guide').textContent, /enter the service URL provided by your organization/);
+    }
   }
 });
 
@@ -192,14 +195,23 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   const select = pane().querySelector('select[name="extra"]');
   assert.ok(select, 'network environment is a list, not free text');
   assert.equal(pane().querySelector('input[name="extra"]'), null);
-  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa', 'cloudhosted', 'selfhosted']);
   assert.equal(select.selectedIndex, 0);
   const guideLink = () => pane().querySelector('[data-environment-link]');
   const hintLink = () => pane().querySelector('[data-credential-key-link]');
+  const endpoint = pane().querySelector('input[name="baseUrl"]');
   assert.equal(guideLink().getAttribute('href'), null);
   assert.equal(guideLink().hidden, true);
+  for (const environment of ['cloudhosted', 'selfhosted']) {
+    select.value = environment;
+    select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    assert.equal(endpoint.required, true);
+    assert.equal(guideLink().hidden, true);
+    assert.equal(hintLink(), null);
+  }
   select.value = 'internal';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.required, false);
   assert.equal(guideLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
   assert.match(guideLink().textContent, /国内站/);
   assert.equal(hintLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
@@ -212,7 +224,6 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   assert.match(hint.textContent, /第三方/);
   const next = app.document.querySelector('#credentialWizard [data-wizard-next]');
   assert.equal(next.disabled, false, 'the warning never blocks saving');
-  const endpoint = pane().querySelector('input[name="baseUrl"]');
   assert.equal(endpoint.value, '');
   endpoint.value = 'ftp://gateway.example';
   endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
