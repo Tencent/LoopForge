@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"agentflow/internal/locale"
 	"strconv"
 	"strings"
 	"time"
+
+	"agentflow/internal/locale"
 )
 
 type Issue struct {
@@ -170,7 +171,8 @@ func (i Issue) WorkBranchForRepository(repositoryID string) string {
 
 type ClarificationAssessment struct {
 	Summary              string                  `json:"summary,omitempty"`
-	Status               string                  `json:"status,omitempty"` // analyzing, in_progress, ready, needs_user
+	Status               string                  `json:"status,omitempty"`   // analyzing, in_progress, ready, needs_user
+	Language             string                  `json:"language,omitempty"` // language of the latest analysis round
 	History              []ClarificationMessage  `json:"history,omitempty"`
 	Questions            []ClarificationQuestion `json:"questions,omitempty"`
 	SessionID            string                  `json:"sessionId,omitempty"`

@@ -7,7 +7,8 @@ function formatTimestamp(value){
 }
 function duration(ms){ms=Number(ms||0);if(!ms)return '—';if(ms<1000)return `${ms}ms`;if(ms<60000)return `${(ms/1000).toFixed(1)}s`;if(ms<3600000)return `${(ms/60000).toFixed(1)}m`;return `${(ms/3600000).toFixed(1)}h`}
 function metricsIssueSource(issue){return String(issue?.source||issue?.externalRef?.source||'').toLowerCase()}
-function metricHealth(m, liveCount=0, waitingCount=m?.waitingRuns||0){
+function metricHealth(m, liveCount=0, waitingCount=m?.waitingRuns||0, failingCount=0){
+  if(failingCount)return {key:'failing',label:'有节点失败',hint:lfT(`${failingCount} 个实例有节点失败`,`${failingCount} with a failed step`)};
   if(waitingCount)return {key:'waiting',label:'待确认',hint:lfT(`${waitingCount} 个实例等待确认`,`${waitingCount} awaiting confirmation`)};
   if(liveCount)return {key:'active',label:'运行中',hint:lfT(`${liveCount} 个实例执行中`,`${liveCount} running`)};
   if(!m?.totalRuns)return {key:'never',label:'从未运行',hint:lfT('需要首次验证','Ready for a first check')};
