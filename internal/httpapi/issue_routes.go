@@ -291,6 +291,7 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 		return
 	}
 	project, _ := h.repo.Project(issue.ProjectID)
+	playbookFilled := ""
 	if id := strings.TrimSpace(request.PlaybookID); id != "" {
 		if _, ok := project.Playbook(id); !ok {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": "未知的需求套餐"})
@@ -302,6 +303,10 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 		}
 		if book, ok := project.Playbook(id); ok && len(book.Bindings) > 0 {
 			issue.WorkflowID = book.Bindings[0].WorkflowID
+			playbookFilled = strings.TrimSpace(book.Name)
+			if playbookFilled == "" {
+				playbookFilled = book.ID
+			}
 		}
 	}
 	if request.Bindings != nil {
@@ -316,6 +321,15 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 		issue.SOPBindings = bindings
 		if len(bindings) > 0 {
 			issue.WorkflowID = bindings[0].WorkflowID
+		}
+	}
+	// The playbook's first LOOP is what persists only when no explicit binding
+	// replaced it (no bindings at all, or an empty or fully dropped list); that
+	// pick gets the same scope check a hand-picked LOOP already gets.
+	if playbookFilled != "" && len(issue.SOPBindings) == 0 {
+		if err := requireWorkflowInIssueProject(h.repo, issue.WorkflowID, issue.ProjectID); err != nil {
+			respond(c, playbookScopeError(playbookFilled, err))
+			return
 		}
 	}
 	if issue.WithoutSOP() && strings.TrimSpace(issue.WorkflowID) != "" {
