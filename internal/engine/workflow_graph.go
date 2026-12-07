@@ -181,9 +181,11 @@ func validate(wf domain.WorkflowDefinition) error {
 	return validateWithStore(nil, wf)
 }
 
-// ValidateWorkflowForSave is the save-time validator HTTP handlers call: it
-// checks roles against the store and the whole graph, exactly as a run does.
-// ValidateWorkflowRoutingWithStore alone checks only routing rules.
+// ValidateWorkflowForSave is the save-time validator HTTP handlers call: the
+// graph rules (domain.ValidateWorkflowDAG from #1892: empty or duplicate node
+// ids, dangling edges, cycles) run first, then the routing rules (checked
+// against the store when there is one), so a broken draft is refused on save
+// too, not only on publish.
 func ValidateWorkflowForSave(st *repo.Store, wf domain.WorkflowDefinition) error {
 	return validateGraphAndRouting(st, wf)
 }

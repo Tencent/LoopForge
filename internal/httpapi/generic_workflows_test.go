@@ -704,15 +704,28 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 	first := published.Nodes[0].ID
 	published.Status = "draft"
 	published.Edges = append(published.Edges, domain.WorkflowEdge{Source: first, Target: first})
-	draft := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusOK)
-	body := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost,
+	// Like main (#1892), a self-loop is already refused on save.
+	body := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusBadRequest)
+	if !strings.Contains(body["error"], "workflow must be a DAG") {
+		t.Fatalf("invalid generic save returned %q", body["error"])
+	}
+	if got, ok := s.GenericTemplateByWorkflow(published.ID); !ok || got.Workflow.Revision != published.Revision {
+		t.Fatalf("rejected generic save changed the stored template: %+v", got.Workflow)
+	}
+	// A draft stored before the save check existed is still refused on publish:
+	// the cyclic copy goes in through the store, below the edit gate.
+	// updateGenericWorkflow does not check the graph, only this gate does.
+	draft, err := s.UpdateGenericWorkflow(published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost,
 		"/api/workflows/"+draft.ID+"/publish", nil, http.StatusBadRequest)
 	if !strings.Contains(body["error"], "workflow must be a DAG") {
 		t.Fatalf("invalid generic publish returned %q", body["error"])
 	}
-	stored, _ := s.Workflow(draft.ID)
-	if stored.Status != "draft" || stored.Revision != draft.Revision || stored.PublishedRevision != draft.PublishedRevision {
-		t.Fatalf("rejected publication changed generic draft metadata: %+v", stored)
+	if got, ok := s.GenericTemplateByWorkflow(draft.ID); !ok || got.Workflow.Status != "draft" || got.Workflow.PublishedRevision != draft.PublishedRevision {
+		t.Fatalf("rejected publication changed generic draft metadata: %+v", got.Workflow)
 	}
 }
 
