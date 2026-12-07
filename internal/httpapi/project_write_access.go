@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -233,6 +234,80 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// nodeApproverAllowed applies an approval node's designated approvers on top
+// of project write access. Other nodes, approval nodes without approvers,
+// platform administrators and auth-disabled setups are unaffected.
+func (d deps) nodeApproverAllowed(run domain.Run, nodeID string, userID int64, login string) bool {
+	if !authRequired() {
+		return true
+	}
+	approvers := run.WorkflowSnapshot.ApprovalNodeApprovers(nodeID)
+	if approvers == nil || approvers.Allows(userID) {
+		return true
+	}
+	login = strings.TrimSpace(login)
+	return login != "" && d.repo.IsPlatformAdmin(login)
+}
+
+// requireNodeApprover answers 403 when the request user is not a designated
+// approver of nodeID. Service tokens without a user identity keep the
+// project-writer rule, matching requireProjectWriter.
+func (d deps) requireNodeApprover(c *gin.Context, run domain.Run, nodeID string) bool {
+	if !authRequired() || run.WorkflowSnapshot.ApprovalNodeApprovers(nodeID) == nil {
+		return true
+	}
+	user, ok := d.requestUser(c.Request, true)
+	if !ok || d.nodeApproverAllowed(run, nodeID, user.ID, user.LoginName) {
+		return true
+	}
+	c.JSON(http.StatusForbidden, gin.H{"error": d.nodeApproverDenied(run, nodeID)})
+	return false
+}
+
+// requireRunNodeApprover loads the run for requireNodeApprover. A missing run
+// is left to the engine, which reports it with its usual error.
+func (d deps) requireRunNodeApprover(c *gin.Context, runID, nodeID string) bool {
+	if !authRequired() {
+		return true
+	}
+	run, err := d.repo.RunWithNodes(runID)
+	if err != nil || run.ID == "" {
+		return true
+	}
+	return d.requireNodeApprover(c, run, nodeID)
+}
+
+func (d deps) nodeApproverDenied(run domain.Run, nodeID string) string {
+	name := nodeID
+	for _, node := range run.WorkflowSnapshot.Nodes {
+		if node.ID == nodeID {
+			name = fallbackName(node.Name, node.ID)
+		}
+	}
+	return "「" + name + "」只能由指定确认人处理：" + strings.Join(d.approverNames(run.WorkflowSnapshot.ApprovalNodeApprovers(nodeID)), "、")
+}
+
+func (d deps) approverNames(approvers *domain.NodeApprovers) []string {
+	if approvers == nil {
+		return nil
+	}
+	names := make([]string, 0, len(approvers.UserIDs))
+	for _, id := range approvers.UserIDs {
+		user, found := d.repo.User(id)
+		switch {
+		case !found:
+			names = append(names, fmt.Sprintf("用户 %d", id))
+		case user.ChineseName != "" && user.LoginName != "":
+			names = append(names, user.LoginName+"("+user.ChineseName+")")
+		case user.LoginName != "":
+			names = append(names, user.LoginName)
+		default:
+			names = append(names, user.ChineseName)
+		}
+	}
+	return names
 }
 
 func (d deps) requirePlatformAdmin(c *gin.Context) bool {

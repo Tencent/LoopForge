@@ -752,6 +752,9 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
+	if err := domain.ValidateWorkflowApprovers(v); err != nil {
+		return err
+	}
 	v = normalizeWorkflowDefinition(v)
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
@@ -1258,6 +1261,7 @@ func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.Work
 	}
 	for index := range workflow.Nodes {
 		node := &workflow.Nodes[index]
+		node.Approvers = domain.NormalizeNodeApprovers(node.Approvers)
 		if node.Type == "command" {
 			node.Type = "script"
 			if strings.TrimSpace(node.Script) == "" {
