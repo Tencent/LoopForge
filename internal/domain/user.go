@@ -305,7 +305,7 @@ func (u User) WithConnection(engine, name string) (User, bool) {
 	}
 	engine = strings.ToLower(strings.TrimSpace(engine))
 	for _, conn := range u.AgentCLIConnections[engine] {
-		if conn.ID != name {
+		if !conn.MatchesName(name) {
 			continue
 		}
 		picked := make(map[string]AgentCLICredential, len(u.AgentCLICredentials)+1)
@@ -413,6 +413,30 @@ type AgentCLIConnection struct {
 	Protocol         string     `json:"protocol,omitempty"`
 	Models           []CLIModel `json:"models,omitempty"`
 	ModelsCustomized bool       `json:"modelsCustomized,omitempty"`
+	// Aliases keeps the names this connection answered to before a rename. A
+	// saved record keeps the name it was written with, so keeping the old name
+	// here is what lets a rename skip rewriting every row that names it.
+	Aliases []string `json:"aliases,omitempty"`
+}
+
+// MatchesName reports whether a saved reference names this connection, by the
+// name it carries now or by a name it used before a rename. References are
+// written once and never rewritten, so a name that still resolves has to keep
+// resolving.
+func (c AgentCLIConnection) MatchesName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	if strings.TrimSpace(c.Name) == name || strings.TrimSpace(c.ID) == name {
+		return true
+	}
+	for _, alias := range c.Aliases {
+		if strings.TrimSpace(alias) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Credential returns the connection as the single-credential view.

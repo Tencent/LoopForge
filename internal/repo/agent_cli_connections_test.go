@@ -80,15 +80,12 @@ func TestApplyAgentCLIConnectionSetsAddsAndKeepsKeys(t *testing.T) {
 	}}
 	models := []domain.CLIModel{{ID: "deepseek-v4-pro"}}
 	baseURL := "https://a.example"
-	err := func() error {
-		_, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
-			"dsh": {
-				{ID: "dsh-1", Name: "官方直连", Default: false},
-				{Name: "备用", APIKey: "sk-new", BaseURL: &baseURL, Default: true, Models: &models},
-			},
-		})
-		return err
-	}()
+	err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+		"dsh": {
+			{ID: "dsh-1", Name: "官方直连", Default: false},
+			{Name: "备用", APIKey: "sk-new", BaseURL: &baseURL, Default: true, Models: &models},
+		},
+	})
 	if err != nil {
 		t.Fatalf("set failed: %v", err)
 	}
@@ -114,13 +111,14 @@ func TestApplyAgentCLIConnectionSetsDeletesAndRejects(t *testing.T) {
 			{ID: "kimi-2", Name: "B", APIKey: "sk-b"},
 		},
 	}}
-	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
 		"kimi": {{ID: "kimi-1", Name: "A", Default: true}},
 	}); err != nil {
 		t.Fatalf("set failed: %v", err)
 	}
-	// Saving makes the name the identity, so the kept entry answers to "A".
-	if list := user.AgentCLIConnections["kimi"]; len(list) != 1 || list[0].ID != "A" || list[0].Name != "A" {
+	// The kept entry keeps the id it was saved under, so a record naming it
+	// still resolves after the save.
+	if list := user.AgentCLIConnections["kimi"]; len(list) != 1 || list[0].ID != "kimi-1" || list[0].Name != "A" {
 		t.Fatalf("left-out connection not deleted: %+v", list)
 	}
 
@@ -128,15 +126,15 @@ func TestApplyAgentCLIConnectionSetsDeletesAndRejects(t *testing.T) {
 	for i := 0; i <= MaxAgentCLIConnections; i++ {
 		tooMany = append(tooMany, AgentCLIConnectionUpdate{Name: "x" + strconv.Itoa(i), APIKey: "sk"})
 	}
-	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{"kimi": tooMany}); err == nil {
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{"kimi": tooMany}); err == nil {
 		t.Fatal("connection limit not enforced")
 	}
-	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
 		"kimi": {{Name: "同名", APIKey: "a"}, {Name: "同名", APIKey: "b"}},
 	}); err == nil {
 		t.Fatal("duplicate connection name accepted")
 	}
-	if _, err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
+	if err := applyAgentCLIConnectionSets(&user, map[string][]AgentCLIConnectionUpdate{
 		"nope": {{APIKey: "a"}},
 	}); err == nil {
 		t.Fatal("unknown CLI accepted")
@@ -284,7 +282,9 @@ func TestDeleteConnectionMovesTheMachineBackToTheDefault(t *testing.T) {
 	}
 }
 
-func TestRenamingAConnectionMovesTheMachineWithIt(t *testing.T) {
+// A rename edits the name only, so a machine that saved the old name keeps it
+// and still runs on the same connection.
+func TestRenameKeepsTheMachineOnTheStoredName(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -295,15 +295,19 @@ func TestRenamingAConnectionMovesTheMachineWithIt(t *testing.T) {
 	}
 	user, _ := store.UserByLoginName("conn-rename-owner")
 	url := "https://api.example.com"
-	save := func(entry AgentCLIConnectionUpdate) error {
+	save := func(entry AgentCLIConnectionUpdate) (domain.User, error) {
 		t.Helper()
-		_, err := store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
+		return store.UpdateUserCredentials(user.ID, UserCredentialUpdate{AgentCLIConnections: map[string][]AgentCLIConnectionUpdate{
 			"dsh": {entry},
 		}})
-		return err
 	}
-	if err := save(AgentCLIConnectionUpdate{Name: "备份 Key", APIKey: "sk-a", BaseURL: &url, Default: true}); err != nil {
+	saved, err := save(AgentCLIConnectionUpdate{Name: "备份 Key", APIKey: "sk-a", BaseURL: &url, Default: true})
+	if err != nil {
 		t.Fatal(err)
+	}
+	identity := saved.AgentCLIConnections["dsh"][0].ID
+	if identity == "" || identity == "备份 Key" {
+		t.Fatalf("a new connection did not get an identity of its own: %q", identity)
 	}
 	if err := store.PutRunner(domain.Runner{
 		ID: "runner-rename", Name: "rename-box", Status: "online", OwnerUserID: user.ID,
@@ -312,17 +316,20 @@ func TestRenamingAConnectionMovesTheMachineWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The editor submits the stored identity plus the new name.
-	if err := save(AgentCLIConnectionUpdate{ID: "备份 Key", Name: "公司网关", Default: true}); err != nil {
+	if _, err := save(AgentCLIConnectionUpdate{ID: identity, Name: "公司网关", Default: true}); err != nil {
 		t.Fatalf("rename refused: %v", err)
 	}
 	runner, ok := store.Runner("runner-rename")
-	if !ok || runner.RuntimeConnectionID("dsh") != "公司网关" {
-		t.Fatalf("machine did not follow the rename: %+v", runner.Runtimes)
+	if !ok || runner.RuntimeConnectionID("dsh") != "备份 Key" {
+		t.Fatalf("a rename rewrote the machine: %+v", runner.Runtimes)
 	}
 	user, _ = store.User(user.ID)
 	list := user.AgentCLIConnections["dsh"]
-	if len(list) != 1 || list[0].ID != "公司网关" || list[0].APIKey != "sk-a" {
-		t.Fatalf("rename lost the identity or the key: %+v", list)
+	if len(list) != 1 || list[0].ID != identity || list[0].Name != "公司网关" || list[0].APIKey != "sk-a" {
+		t.Fatalf("rename lost the identity, the name or the key: %+v", list)
+	}
+	if resolved, ok := user.WithConnection("dsh", "备份 Key"); !ok || resolved.AgentCLICredentials["dsh"].APIKey != "sk-a" {
+		t.Fatalf("the machine's saved name no longer resolves: %+v", resolved.AgentCLICredentials["dsh"])
 	}
 }
 
@@ -330,6 +337,7 @@ func TestRenamingAConnectionMovesTheMachineWithIt(t *testing.T) {
 // connection: the whole list, that entry left out.
 func connectionDrop(t *testing.T, store *Store, userID int64, kind string, current []string, drop string) ([]string, domain.User, error) {
 	t.Helper()
+	identities := storedConnectionIDs(t, store, userID, kind)
 	entries := make([]AgentCLIConnectionUpdate, 0, len(current))
 	kept := make([]string, 0, len(current))
 	for _, name := range current {
@@ -337,7 +345,7 @@ func connectionDrop(t *testing.T, store *Store, userID int64, kind string, curre
 			continue
 		}
 		kept = append(kept, name)
-		entries = append(entries, AgentCLIConnectionUpdate{ID: name, Name: name})
+		entries = append(entries, AgentCLIConnectionUpdate{ID: identities[name], Name: name})
 	}
 	if len(entries) > 0 {
 		entries[0].Default = true
@@ -523,9 +531,9 @@ func TestDeleteConnectionNamesTheRolesThatStillUseIt(t *testing.T) {
 	}
 }
 
-// A rename moves the session and job names but leaves roles alone, so the save
-// has to say which roles the author still has to fix.
-func TestRenameConnectionNamesTheRolesStillOnTheOldName(t *testing.T) {
+// A rename leaves roles alone and reports nothing: the old name still resolves,
+// so no role has to be reselected.
+func TestRenameLeavesRolesOnTheOldNameQuiet(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -541,9 +549,11 @@ func TestRenameConnectionNamesTheRolesStillOnTheOldName(t *testing.T) {
 			"opencode": {entry},
 		}})
 	}
-	if _, err := save(AgentCLIConnectionUpdate{ID: "备份 Key", Name: "备份 Key", APIKey: "sk-a", BaseURL: &url, Default: true}); err != nil {
+	saved, err := save(AgentCLIConnectionUpdate{Name: "备份 Key", APIKey: "sk-a", BaseURL: &url, Default: true})
+	if err != nil {
 		t.Fatal(err)
 	}
+	identity := saved.AgentCLIConnections["opencode"][0].ID
 	if err := store.PutProject(domain.Project{ID: "p-rename", Name: "改名项目", OwnerID: user.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -552,19 +562,22 @@ func TestRenameConnectionNamesTheRolesStillOnTheOldName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	saved, err := save(AgentCLIConnectionUpdate{ID: "备份 Key", Name: "公司网关", Default: true})
+	saved, err = save(AgentCLIConnectionUpdate{ID: identity, Name: "公司网关", Default: true})
 	if err != nil {
 		t.Fatalf("rename refused: %v", err)
 	}
-	joined := strings.Join(saved.ConnectionWarnings, "；")
-	if !strings.Contains(joined, "已改名为") || !strings.Contains(joined, "后端实现") {
-		t.Fatalf("the role left on the old name was not reported: %+v", saved.ConnectionWarnings)
+	if len(saved.ConnectionWarnings) != 0 {
+		t.Fatalf("a rename reported work nobody has to do: %+v", saved.ConnectionWarnings)
 	}
-	// The role is not rewritten: the old name still resolves for whoever owns a
-	// connection by it.
+	// The role keeps the name it saved, and that name still resolves to the same
+	// connection, so the next run needs no reselect.
 	role, ok := store.Agent("role-rename")
 	if !ok || role.Connection != "备份 Key" {
 		t.Fatalf("the rename rewrote a shared role: %+v", role)
+	}
+	reloaded, _ := store.User(user.ID)
+	if resolved, ok := reloaded.WithConnection("opencode", "备份 Key"); !ok || resolved.AgentCLICredentials["opencode"].APIKey != "sk-a" {
+		t.Fatalf("the role's name no longer resolves after a rename: %+v", resolved.AgentCLICredentials["opencode"])
 	}
 }
 
@@ -613,3 +626,18 @@ func TestDeletingTheWholeCredentialClearsTheConversations(t *testing.T) {
 }
 
 func ptrOf(value string) *string { return &value }
+
+// storedConnectionIDs maps the names a test knows to the identities the store
+// keeps, which is what an editor submits back.
+func storedConnectionIDs(t *testing.T, store *Store, userID int64, kind string) map[string]string {
+	t.Helper()
+	user, ok := store.User(userID)
+	if !ok {
+		t.Fatalf("user %d not found", userID)
+	}
+	out := make(map[string]string, len(user.AgentCLIConnections[kind]))
+	for _, conn := range user.AgentCLIConnections[kind] {
+		out[conn.Name] = conn.ID
+	}
+	return out
+}
