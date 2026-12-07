@@ -138,4 +138,22 @@ func TestAssistantDirectSaveKeepsExistingAssetProject(t *testing.T) {
 	if wf, ok := st.Workflow("wf-new-b"); !ok || wf.ProjectID != "proj-b" {
 		t.Fatalf("new LOOP from project B chat = %+v", wf)
 	}
+
+	// A path.id alongside body.id does not make a new LOOP an update: the
+	// save handler goes by body.id, so the target is looked up the same way.
+	save(assistantMCPCall{Tool: "workflows_save", Arguments: map[string]any{
+		"path": map[string]any{"id": "wf-new-path"},
+		"body": map[string]any{"id": "wf-new-path", "name": "带 path.id 新建", "sandboxProfileId": repo.TestNativeSandboxID},
+	}})
+	if wf, ok := st.Workflow("wf-new-path"); !ok || wf.ProjectID != "proj-b" {
+		t.Fatalf("new LOOP saved with path.id = %+v", wf)
+	}
+	wf, _ = st.Workflow("wf-shared-a")
+	save(assistantMCPCall{Tool: "workflows_save", Arguments: map[string]any{
+		"path": map[string]any{"id": "wf-shared-a"},
+		"body": map[string]any{"id": "wf-shared-a", "name": "带 path.id 再改", "shared": true, "sandboxProfileId": repo.TestNativeSandboxID, "revision": wf.Revision},
+	}})
+	if wf, _ = st.Workflow("wf-shared-a"); wf.ProjectID != "platform" || wf.Name != "带 path.id 再改" {
+		t.Fatalf("existing LOOP edited with path.id changed owner: %+v", wf)
+	}
 }

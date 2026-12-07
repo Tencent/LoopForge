@@ -361,7 +361,7 @@ func (h *assistantHandlers) injectAssistantWriteProjectID(tool string, input mcp
 		if existing, _ := obj["projectId"].(string); strings.TrimSpace(existing) != "" || strings.TrimSpace(projectID) == "" {
 			return body
 		}
-		if h.assistantSaveTargetExists(tool, input, obj) {
+		if h.assistantSaveTargetExists(tool, obj) {
 			return body
 		}
 	}
@@ -372,11 +372,10 @@ func (h *assistantHandlers) injectAssistantWriteProjectID(tool string, input mcp
 }
 
 // assistantSaveTargetExists reports whether a save updates an asset that is
-// already stored.
-func (h *assistantHandlers) assistantSaveTargetExists(tool string, input mcpserver.ToolInput, body map[string]any) bool {
-	if tool != "workflows_clone" && strings.TrimSpace(input.Path["id"]) != "" {
-		return true
-	}
+// already stored. The save routes carry no path id, so the handler resolves
+// its target from body.id alone (issues_save merges path.id into the body
+// beforehand); a path.id by itself says nothing about the target.
+func (h *assistantHandlers) assistantSaveTargetExists(tool string, body map[string]any) bool {
 	id, _ := body["id"].(string)
 	if id = strings.TrimSpace(id); id == "" || h.deps == nil || h.repo == nil {
 		return false
