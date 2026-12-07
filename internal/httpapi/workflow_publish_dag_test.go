@@ -42,22 +42,19 @@ func TestWorkflowPublishRejectsInvalidDAG(t *testing.T) {
 			for _, id := range tc.nodeIDs {
 				wf.Nodes = append(wf.Nodes, domain.WorkflowNode{ID: id, Name: id, Type: "script", Script: "true"})
 			}
-			draft := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", wf, http.StatusOK)
-			path := "/api/workflows/" + draft.ID
-			body := requestJSON[map[string]string](t, h, http.MethodPost, path+"/publish", nil, http.StatusBadRequest)
-			if !strings.Contains(body["error"], tc.wantError) {
-				t.Fatalf("publish error = %q, want %q", body["error"], tc.wantError)
+			// Main validates the graph when the workflow is saved (#1892), so a
+			// draft holding an invalid graph cannot be stored at all. Both the
+			// draft save and a published save must name the same cause.
+			if body := requestJSON[map[string]string](t, h, http.MethodPut, "/api/workflows", wf, http.StatusBadRequest); !strings.Contains(body["error"], tc.wantError) {
+				t.Fatalf("save draft error = %q, want %q", body["error"], tc.wantError)
 			}
-
-			asPublished := draft
+			asPublished := wf
 			asPublished.Status = "published"
-			body = requestJSON[map[string]string](t, h, http.MethodPut, "/api/workflows", asPublished, http.StatusBadRequest)
-			if !strings.Contains(body["error"], tc.wantError) {
+			if body := requestJSON[map[string]string](t, h, http.MethodPut, "/api/workflows", asPublished, http.StatusBadRequest); !strings.Contains(body["error"], tc.wantError) {
 				t.Fatalf("save published error = %q, want %q", body["error"], tc.wantError)
 			}
-			stored := requestEmptyJSON[domain.WorkflowDefinition](t, h, http.MethodGet, path, http.StatusOK)
-			if stored.Status != "draft" || stored.Revision != draft.Revision || stored.Version != draft.Version || stored.PublishedRevision != draft.PublishedRevision {
-				t.Fatalf("rejected publish changed draft metadata: %+v", stored)
+			if _, ok := st.Workflow(wf.ID); ok {
+				t.Fatalf("a workflow with an invalid graph was stored")
 			}
 		})
 	}
