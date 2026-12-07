@@ -42,7 +42,7 @@ func ValidateWorkflowDAG(wf WorkflowDefinition) error {
 		}
 	}
 	if len(queue) != len(wf.Nodes) {
-		return fmt.Errorf("workflow must be a DAG; use rejectTo for controlled rework")
+		return fmt.Errorf("依赖形成了循环：请去掉其中一条连线；需要返工请把下游节点的「失败打回」指向它（A dependency loop: remove one of the wires, or point a later step's failure rework at it instead.）")
 	}
 	return nil
 }
