@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,50 @@ import (
 )
 
 const oidcTestOrigin = "https://loopforge.test"
+
+// Plain HTTP is accepted on loopback always, and beyond loopback only when the
+// operator opted in — that switch is what lets a trusted .lan deployment skip
+// certificates for every internal host.
+func TestOIDCPlainHTTPEndpoints(t *testing.T) {
+	newClient := func(t *testing.T, issuer, redirect, allowHTTP string) (*auth.OIDCClient, error) {
+		t.Helper()
+		t.Setenv("AGENTFLOW_OIDC_ISSUER", issuer)
+		t.Setenv("AGENTFLOW_OIDC_CLIENT_ID", "loopforge")
+		t.Setenv("AGENTFLOW_OIDC_CLIENT_SECRET", "test-only")
+		t.Setenv("AGENTFLOW_OIDC_REDIRECT_URL", redirect)
+		t.Setenv("AGENTFLOW_OIDC_TOKEN_AUTH_METHOD", "")
+		t.Setenv("AGENTFLOW_OIDC_ALLOW_HTTP", allowHTTP)
+		return auth.NewOIDCClientFromEnv()
+	}
+	for _, tc := range []struct {
+		name, issuer, redirect, allowHTTP string
+		want                              bool
+	}{
+		{"loopback http", "http://127.0.0.1:8443/realms/master", "http://127.0.0.1:8080/api/auth/oidc/callback", "", true},
+		{"localhost http", "http://localhost:8443/realms/master", "http://localhost:8080/api/auth/oidc/callback", "", true},
+		{"lan http refused by default", "http://keycloak.ai.isv-tech.lan/realms/master", "http://loopforge.ai.isv-tech.lan/api/auth/oidc/callback", "", false},
+		{"lan http with opt-in", "http://keycloak.ai.isv-tech.lan/realms/master", "http://loopforge.ai.isv-tech.lan/api/auth/oidc/callback", "true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := newClient(t, tc.issuer, tc.redirect, tc.allowHTTP)
+			if tc.want != (err == nil && client != nil) {
+				t.Fatalf("want valid=%v, client=%v err=%v", tc.want, client, err)
+			}
+			if !tc.want {
+				return
+			}
+			wantOrigin := strings.TrimSuffix(tc.redirect, auth.OIDCCallbackPath)
+			if client.Secure() || client.Origin() != wantOrigin || !client.MatchesHost(strings.TrimPrefix(wantOrigin, "http://")) {
+				t.Fatalf("secure=%v origin=%q", client.Secure(), client.Origin())
+			}
+		})
+	}
+	t.Run("opt-in does not relax the callback path", func(t *testing.T) {
+		if _, err := newClient(t, "http://keycloak.ai.isv-tech.lan/realms/master", "http://loopforge.ai.isv-tech.lan/api/auth/callback", "true"); err == nil {
+			t.Fatal("redirect URL without the OIDC callback path was accepted")
+		}
+	})
+}
 
 func TestOIDCLogin(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
