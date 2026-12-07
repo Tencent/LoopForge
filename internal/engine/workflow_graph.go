@@ -227,13 +227,57 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 // would otherwise be saved as long as no conditional edge pointed at the
 // missing node.
 func validateGraphAndRouting(st *repo.Store, wf domain.WorkflowDefinition) error {
-	if err := domain.ValidateWorkflowDAG(wf); err != nil {
+	if err := validateDAG(wfNodeIDs(wf), wf.Edges); err != nil {
 		return err
 	}
 	if st != nil {
 		return ValidateWorkflowRoutingWithStore(st, wf)
 	}
 	return validateRouting(wf)
+}
+
+func wfNodeIDs(wf domain.WorkflowDefinition) map[string]bool {
+	ids := make(map[string]bool, len(wf.Nodes))
+	for _, n := range wf.Nodes {
+		ids[n.ID] = true
+	}
+	return ids
+}
+
+// validateDAG rejects edges that reference unknown node ids and, via Kahn's
+// algorithm, any dependency ring.
+func validateDAG(ids map[string]bool, edges []domain.WorkflowEdge) error {
+	indegree := map[string]int{}
+	adj := map[string][]string{}
+	for _, e := range edges {
+		if !ids[e.Source] || !ids[e.Target] {
+			return fmt.Errorf("edge references missing node")
+		}
+		indegree[e.Target]++
+		adj[e.Source] = append(adj[e.Source], e.Target)
+	}
+	q := []string{}
+	for id := range ids {
+		if indegree[id] == 0 {
+			q = append(q, id)
+		}
+	}
+	seen := 0
+	for len(q) > 0 {
+		x := q[0]
+		q = q[1:]
+		seen++
+		for _, v := range adj[x] {
+			indegree[v]--
+			if indegree[v] == 0 {
+				q = append(q, v)
+			}
+		}
+	}
+	if seen != len(ids) {
+		return fmt.Errorf("workflow must be a DAG; use rejectTo for controlled rework")
+	}
+	return nil
 }
 
 // validateNode checks one node's own fields: its type-specific settings, the
