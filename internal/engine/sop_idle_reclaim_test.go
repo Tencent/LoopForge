@@ -297,6 +297,11 @@ func TestSOPIdleReclaimOnRunnerSavesBeforeSchedulingCleanup(t *testing.T) {
 			transfers := &runtime.CheckpointTransfers{}
 			t.Cleanup(transfers.Close)
 			exports := 0
+			// This scenario is about saving a checkout before cleanup, so give
+			// the run the checkpoint every started Runner run has.
+			if err := s.DB.Exec("INSERT INTO run_workspace_checkpoints (run_id) VALUES (?)", run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
 			e.WorkspaceCheckpointTransport = func(ctx context.Context, _ domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
 				if req.Operation == domain.RunnerWorkspaceOperationCheckpointStatus {
 					return runtime.WorkspaceCheckpointStatus(root), nil
@@ -411,6 +416,73 @@ func TestSOPIdleReclaimBorrowedAdmissionLetsOwnerReclaim(t *testing.T) {
 	assertSOPRestoredAndSucceeded(t, s, run.ID)
 	if got, _ := s.RunState(owner.ID); !got.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("LOOP did not restore the conversation checkout before execution")
+	}
+}
+
+func TestSOPIdleReclaimRunnerStoppedRunReleasesSlot(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	now := time.Now().UTC()
+	runner := domain.Runner{ID: "runner-shared", Name: "shared runner", Status: domain.RunnerStatusOnline}
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	ec := domain.TelemetryContext{ProjectID: "platform", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, RunnerWorkspaceLayout: "shared"}
+	// The node failed before it ran, so there is no checkout and no
+	// checkpoint: the run sits on its slot until someone retries it.
+	run := domain.Run{ID: "stopped-run", Status: "running", WorkflowID: "probe",
+		ExecutionContext: ec, Nodes: map[string]*domain.NodeRun{"run": {NodeID: "run", Status: "pending"}}}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	run.Nodes["run"].Status = "failed"
+	run.Status = "failed"
+	run.AdmissionState = "held"
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+
+	run = setSOPIdleTime(t, s, run, now.Add(-2*time.Hour))
+	e.cleanupWorkspace(run, now)
+	got, _ := s.RunState(run.ID)
+	if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() {
+		t.Fatalf("stopped Runner run should release its slot: admission=%q, cleaned=%v", got.AdmissionState, got.WorkspaceCleanedAt)
+	}
+	if task, ok := s.RunnerTask("rt-cleanup-" + run.ID); ok {
+		t.Fatalf("releasing the slot queued a workspace cleanup: %+v", task)
+	}
+}
+
+func TestSOPIdleReclaimRunnerBorrowerReleasesSlotWithoutRunnerCleanup(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	now := time.Now().UTC()
+	runner := domain.Runner{ID: "runner-shared", Name: "shared runner", Status: domain.RunnerStatusOnline}
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	ec := domain.TelemetryContext{ProjectID: "borrowed", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID, RunnerWorkspaceLayout: "shared"}
+	owner := domain.Run{ID: "conversation", Kind: domain.RunKindWorkspace, Status: "waiting", ExecutionContext: ec}
+	if err := s.PutRun(owner); err != nil {
+		t.Fatal(err)
+	}
+	owner = setSOPIdleTime(t, s, owner, now.Add(-2*time.Hour))
+	ec.WorkspaceRunID, ec.ExecutionPinned = owner.ID, true
+	run := stoppedSOPForReclaim(t, s, ec, "failed", false)
+	run = setSOPIdleTime(t, s, run, now.Add(-2*time.Hour))
+	if !run.UsesConversationWorkspace() {
+		t.Fatalf("fixture did not borrow the conversation workspace: %+v", run.ExecutionContext)
+	}
+	// A Runner borrower never owns files: the shared checkout stays on the
+	// execution machine, so the sweep must free its slot without queueing a
+	// runner cleanup that would delete the owner's checkout.
+	e.cleanupWorkspace(run, now)
+	got, _ := s.RunState(run.ID)
+	if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() {
+		t.Fatalf("runner borrower should only release its slot: admission=%q, cleaned=%v", got.AdmissionState, got.WorkspaceCleanedAt)
+	}
+	for _, task := range s.RunnerTasks() {
+		t.Fatalf("cleanup task %s %s must not be queued for a borrowed Runner workspace", task.ID, task.Action)
 	}
 }
 
@@ -575,6 +647,9 @@ func TestSOPIdleReclaimPromotedRunnerRestoresBeforeDispatch(t *testing.T) {
 			run := stoppedSOPForReclaim(t, s, ec, tc.status, tc.paused)
 			root := filepath.Join(t.TempDir(), "runner-workspace")
 			writeSOPIdleFile(t, root)
+			if err := s.DB.Exec("INSERT INTO run_workspace_checkpoints (run_id) VALUES (?)", run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
 			api.WorkspaceCheckpointTransport = func(ctx context.Context, _ domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
 				switch req.Operation {
 				case domain.RunnerWorkspaceOperationCheckpointStatus:

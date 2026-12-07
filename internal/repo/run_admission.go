@@ -460,6 +460,36 @@ func (r *RunsRepo) ReleaseCleanedRunAdmission(runID, eventMessage string) (bool,
 	return released && err == nil, err
 }
 
+// ReleaseStoppedRunnerAdmission frees the slot of a stopped top-level LOOP on
+// an execution machine that never got a checkout there, so nothing is kept for
+// a retry. The run row keeps its outcome and its error.
+func (r *RunsRepo) ReleaseStoppedRunnerAdmission(runID string, revision int, now time.Time) (bool, error) {
+	released := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		row, err := r.takeRunForUpdate(tx, runID)
+		if err != nil {
+			return err
+		}
+		run := runFromRow(row)
+		if row.Revision != revision || !isTopLevelSOP(run) || run.UsesConversationWorkspace() ||
+			strings.TrimSpace(run.ExecutionContext.ExecutionRunnerID) == "" ||
+			(row.Status != "failed" && row.Status != "waiting") || row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
+			row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
+			return nil
+		}
+		if !sopWorkspaceIdleAt(run, WorkspaceCheckpoint{}, now) {
+			return nil
+		}
+		active, err := r.hasActiveSOPTree(tx, run)
+		if err != nil || active {
+			return err
+		}
+		released = true
+		return releaseRunAdmission(tx, runID, "")
+	}, r.admissionTxOptions()...)
+	return released && err == nil, err
+}
+
 // ReleaseIdleBorrowedSOPAdmission frees a slot while leaving the conversation
 // checkout under its owner's lifecycle.
 func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, now time.Time) (bool, error) {

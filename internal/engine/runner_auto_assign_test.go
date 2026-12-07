@@ -571,6 +571,10 @@ func TestAutoAssignSOPIdleReclaimPromotesAndRetryKeepsMachine(t *testing.T) {
 	f.state(waiting.ID, "queued")
 	root := filepath.Join(t.TempDir(), "target-checkout")
 	writeSOPIdleFile(t, root)
+	// The parent started on the machine, so it has a checkpoint to save.
+	if err := f.s.DB.Exec("INSERT INTO run_workspace_checkpoints (run_id) VALUES (?)", parent.ID).Error; err != nil {
+		t.Fatal(err)
+	}
 	transfers := &runtime.CheckpointTransfers{}
 	t.Cleanup(transfers.Close)
 	f.e.WorkspaceCheckpointTransport = func(ctx context.Context, run domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {

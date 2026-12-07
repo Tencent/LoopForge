@@ -212,7 +212,22 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		e.releaseCleanedRunAdmission(run, "")
 		return
 	}
-	if borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
+	// A run that never got a checkout on its execution machine — it stopped
+	// before one was created — has nothing to keep for a retry. Once it is
+	// idle its slot is released without queueing a cleanup.
+	_, hasCheckpoint := e.repo.WorkspaceCheckpoint(run.ID)
+	if idleSOPStatus(run) && runnerID != "" && !hasCheckpoint && !sharesWorkspace(run) && !borrowsConversationWorkspace(run) {
+		if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
+			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
+			return
+		}
+		e.releaseStoppedRunnerRunAdmission(run, now)
+		return
+	}
+	// A borrower's files live in its owner's checkout, locally or on its
+	// execution machine. Queuing a Runner cleanup would delete the owner's
+	// checkout; skipping the release would strand the slot until a success.
+	if idleSOPStatus(run) && (sharesWorkspace(run) || borrowsConversationWorkspace(run)) {
 		if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
 			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
 			return
@@ -394,6 +409,19 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 	released, err := e.repo.ReleaseCleanedRunAdmission(run.ID, message)
 	if err != nil {
 		log.Printf("release cleaned run admission %s: %v", run.ID, err)
+	} else if released {
+		e.publish(run.ID)
+		e.wakeRunClaimLoop()
+	}
+}
+
+// releaseStoppedRunnerRunAdmission frees the slot of a stopped Runner run that
+// never got a checkout on its machine. Nothing is queued and the run row keeps
+// its outcome and error for the person who reads it.
+func (e *Engine) releaseStoppedRunnerRunAdmission(run domain.Run, now time.Time) {
+	released, err := e.repo.ReleaseStoppedRunnerAdmission(run.ID, run.Revision, now)
+	if err != nil {
+		log.Printf("release stopped Runner run %s: %v", run.ID, err)
 	} else if released {
 		e.publish(run.ID)
 		e.wakeRunClaimLoop()

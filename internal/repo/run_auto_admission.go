@@ -251,6 +251,12 @@ func (r *RunsRepo) planAutoRuns(keys []string, target string, runner *domain.Run
 }
 
 func (r *RunsRepo) promoteBucket(key string, plans queuedAutoPlans) ([]string, error) {
+	return r.promoteBucketAs(key, plans, nil)
+}
+
+// promoteBucketAs overrides the machine a Runner bucket promotes onto, for
+// tests of the queue rule itself rather than the heartbeat that gates it.
+func (r *RunsRepo) promoteBucketAs(key string, plans queuedAutoPlans, online *domain.Runner) ([]string, error) {
 	var promoted []string
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockAdmissionGate(r.deps, tx, key); err != nil {
@@ -268,7 +274,9 @@ func (r *RunsRepo) promoteBucket(key string, plans queuedAutoPlans) ([]string, e
 			}
 		}
 		var runner *domain.Runner
-		if id, shared := strings.CutPrefix(key, runnerBucketPrefix); shared && len(plans.byID) > 0 {
+		if id, shared := strings.CutPrefix(key, runnerBucketPrefix); online != nil && shared && id == online.ID {
+			runner = online
+		} else if id, shared := strings.CutPrefix(key, runnerBucketPrefix); shared && len(plans.byID) > 0 {
 			runner, err = r.lockOnlineRunner(tx, id)
 			if err != nil {
 				return err
