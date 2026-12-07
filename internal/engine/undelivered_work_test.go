@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func undeliveredGit(t *testing.T, dir string, args ...string) {
@@ -96,7 +97,7 @@ func TestArchiveUndeliveredWorkKeepsDiffAndWarns(t *testing.T) {
 			warning = ev.Message
 		}
 	}
-	for _, want := range []string{"仓库 web 有 2 个文件改动", "app.js", "index.html", undeliveredChangesArtifact, "恢复工作区"} {
+	for _, want := range []string{"仓库 web 有 2 个文件改动", "app.js", "index.html", "任选其一", undeliveredChangesArtifact, "恢复工作区"} {
 		if !strings.Contains(warning, want) {
 			t.Fatalf("warning %q missing %q", warning, want)
 		}
@@ -153,5 +154,41 @@ func TestArchiveUndeliveredWorkSilentWhenDelivered(t *testing.T) {
 		if ev.Type == domain.RunEventUndeliveredChanges {
 			t.Fatalf("pushed work warned: %q", ev.Message)
 		}
+	}
+}
+
+func TestArchiveUndeliveredWorkWarnsInRunLanguage(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	workspace := t.TempDir()
+	web := undeliveredCheckout(t, workspace, "web")
+	if err := os.WriteFile(filepath.Join(web, "app.js"), []byte("console.log(1)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := putUndeliveredRun(t, e, func(r domain.Run) error {
+		r.ExecutionContext.Language = "en"
+		return s.PutRun(r)
+	}, domain.RepositoryContext{RepositoryID: "repo-web", Name: "web", CloneURL: "https://example.com/web.git", WorkspaceDir: "web"})
+	run.ExecutionContext.Language = "en"
+
+	e.archiveUndeliveredWork(run, workspace)
+
+	got, ok := s.Run(run.ID)
+	if !ok {
+		t.Fatal("run missing")
+	}
+	var warning string
+	for _, ev := range got.Events {
+		if ev.Type == domain.RunEventUndeliveredChanges {
+			warning = ev.Message
+		}
+	}
+	for _, want := range []string{"repository web has 1 changed files", "app.js", undeliveredChangesArtifact, "Restore workspace"} {
+		if !strings.Contains(warning, want) {
+			t.Fatalf("warning %q missing %q", warning, want)
+		}
+	}
+	if locale.ContainsHan(warning) {
+		t.Fatalf("English run got a Chinese warning: %q", warning)
 	}
 }

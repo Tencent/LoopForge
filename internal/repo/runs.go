@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -453,7 +454,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 		}
 		if run.Status == "succeeded" {
 			if err := r.loadRunViewEvent(&run, domain.RunEventUndeliveredChanges, "seq DESC"); err != nil {
-				return domain.Run{}, false
+				log.Printf("run view %s: load undelivered changes warning: %v", id, err)
 			}
 		}
 	}

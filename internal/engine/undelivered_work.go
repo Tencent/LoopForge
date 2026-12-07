@@ -9,6 +9,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 )
 
 const (
@@ -38,6 +39,7 @@ func (e *Engine) recordUndeliveredWork(runID string) {
 // work no remote has as an artifact of the last finished node, and records
 // one warning event.
 func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
+	lang := locale.Language(r.ExecutionContext.Language)
 	owner, attempt := lastFinishedNode(r)
 	var artifacts []domain.Artifact
 	var notes []string
@@ -62,13 +64,13 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 			label = strings.TrimSpace(rc.WorkspaceDir)
 		}
 		if label == "" {
-			label = "工作区"
+			label = lang.Text("工作区", "workspace")
 		}
-		note := undeliveredWorkNote(label, work)
-		artifact, err := e.undeliveredWorkArtifact(r.ID, owner, attempt, name, rc.WorkspaceDir, work.Diff)
+		note := undeliveredWorkNote(lang, label, work)
+		artifact, err := e.undeliveredWorkArtifact(lang, r.ID, owner, attempt, name, rc.WorkspaceDir, work.Diff)
 		if err != nil {
 			log.Printf("archive undelivered work %s/%s: %v", r.ID, rc.Name, err)
-			note += fmt.Sprintf("（完整 diff 未能另存：%v）", err)
+			note += fmt.Sprintf(lang.Text("（完整 diff 未能另存：%v）", " (the full diff could not be saved: %v)"), err)
 		} else {
 			artifacts = append(artifacts, artifact)
 		}
@@ -77,11 +79,16 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 	if len(notes) == 0 {
 		return
 	}
-	message := "代码改动没有推送到远端仓库，运行结束后工作区会被回收：" + strings.Join(notes, "；") + "。"
+	message := lang.Text("代码改动没有推送到远端仓库，运行结束后工作区会被回收：", "Code changes were not pushed to a remote repository, and the workspace is reclaimed after the run: ") +
+		strings.Join(notes, lang.Text("；", "; ")) + lang.Text("。", ".")
 	if len(artifacts) > 0 {
-		message += "完整 diff 已保存为运行产物 " + undeliveredChangesArtifact + "，下载后可在仓库里 git apply；"
+		message += fmt.Sprintf(lang.Text(
+			"找回方式任选其一：下载运行产物 %s 里的完整 diff，在仓库里 git apply；或在运行详情点「恢复工作区」找回文件。之后再提交并推送。",
+			" To recover them, either download the full diff in the %s artifact and git apply it in the repository, or click Restore workspace on the run details page. Then commit and push."),
+			undeliveredChangesArtifact)
+	} else {
+		message += lang.Text("可以在运行详情点「恢复工作区」找回文件，再提交并推送。", " Click Restore workspace on the run details page to recover the files, then commit and push.")
 	}
-	message += "工作区回收后也可以在运行详情点「恢复工作区」找回文件，再提交并推送。"
 	e.updateRun(r.ID, func(c *domain.Run) {
 		c.Artifacts = append(c.Artifacts, artifacts...)
 		e.event(c, owner, domain.RunEventUndeliveredChanges, message)
@@ -107,9 +114,9 @@ func lastFinishedNode(r domain.Run) (string, int) {
 	return id, latest.Attempt
 }
 
-func (e *Engine) undeliveredWorkArtifact(runID, nodeID string, attempt int, name, dir string, diff []byte) (domain.Artifact, error) {
+func (e *Engine) undeliveredWorkArtifact(lang locale.Language, runID, nodeID string, attempt int, name, dir string, diff []byte) (domain.Artifact, error) {
 	if len(diff) > domain.MaxSOPArtifactBytes {
-		return domain.Artifact{}, fmt.Errorf("diff 有 %d 字节，超过 %d MiB 产物上限", len(diff), domain.MaxSOPArtifactBytes>>20)
+		return domain.Artifact{}, fmt.Errorf(lang.Text("diff 有 %d 字节，超过 %d MiB 产物上限", "the diff is %d bytes, over the %d MiB artifact limit"), len(diff), domain.MaxSOPArtifactBytes>>20)
 	}
 	artifact := newArtifact(runID, nodeID, attempt, undeliveredChangesArtifact, name, "text/x-diff", nil)
 	artifact.RepositoryDir = dir
@@ -125,7 +132,7 @@ func (e *Engine) undeliveredWorkArtifact(runID, nodeID string, attempt int, name
 	return artifact, nil
 }
 
-func undeliveredWorkNote(label string, work gitwork.UndeliveredWork) string {
+func undeliveredWorkNote(lang locale.Language, label string, work gitwork.UndeliveredWork) string {
 	var added, deleted int
 	paths := make([]string, 0, len(work.Files))
 	for _, f := range work.Files {
@@ -134,14 +141,14 @@ func undeliveredWorkNote(label string, work gitwork.UndeliveredWork) string {
 		paths = append(paths, f.Path)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "仓库 %s 有 %d 个文件改动（+%d/-%d）", label, len(work.Files), added, deleted)
+	fmt.Fprintf(&b, lang.Text("仓库 %s 有 %d 个文件改动（+%d/-%d）", "repository %s has %d changed files (+%d/-%d)"), label, len(work.Files), added, deleted)
 	if work.UnpushedCommits > 0 {
-		fmt.Fprintf(&b, "，其中含 %d 个未推送的本地提交", work.UnpushedCommits)
+		fmt.Fprintf(&b, lang.Text("，其中含 %d 个未推送的本地提交", ", including %d unpushed local commits"), work.UnpushedCommits)
 	}
 	if len(paths) > undeliveredFilesListed {
-		fmt.Fprintf(&b, "：%s 等", strings.Join(paths[:undeliveredFilesListed], ", "))
+		fmt.Fprintf(&b, lang.Text("：%s 等", ": %s and more"), strings.Join(paths[:undeliveredFilesListed], ", "))
 	} else if len(paths) > 0 {
-		fmt.Fprintf(&b, "：%s", strings.Join(paths, ", "))
+		fmt.Fprintf(&b, lang.Text("：%s", ": %s"), strings.Join(paths, ", "))
 	}
 	return b.String()
 }
