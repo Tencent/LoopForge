@@ -96,6 +96,16 @@ func deliveredBase(workspace string) string {
 	case 1:
 		return boundary[0]
 	}
+	// After merging a newer remote tip, the old fork point is also a boundary.
+	// Basing the patch on it would carry changes the remote already has.
+	if out, err := gitOutput(workspace, append([]string{"merge-base", "--independent"}, boundary...)...); err == nil {
+		if independent := strings.Fields(string(out)); len(independent) > 0 {
+			boundary = independent
+		}
+	}
+	if len(boundary) == 1 {
+		return boundary[0]
+	}
 	base, err := gitOutput(workspace, append([]string{"merge-base", "--octopus"}, boundary...)...)
 	if err != nil || len(bytes.TrimSpace(base)) == 0 {
 		return boundary[0]

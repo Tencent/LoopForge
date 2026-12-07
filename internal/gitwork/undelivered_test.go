@@ -125,6 +125,38 @@ func TestDetectUndeliveredWorkUnpushedCommits(t *testing.T) {
 	}
 }
 
+func TestDetectUndeliveredWorkAfterMergingNewerRemoteAppliesToFreshClone(t *testing.T) {
+	remote, work := undeliveredFixture(t)
+	runGitTestCmd(t, work, "checkout", "-b", "agentflow/issue-8")
+	writeUndeliveredFile(t, work, "src/app.js", "export const a = 4\n")
+	runGitTestCmd(t, work, "commit", "-am", "local only")
+
+	upstream := filepath.Join(t.TempDir(), "upstream")
+	runGitTestCmd(t, filepath.Dir(upstream), "clone", remote, upstream)
+	writeUndeliveredFile(t, upstream, "src/pushed.js", "export const p = 1\n")
+	runGitTestCmd(t, upstream, "add", ".")
+	runGitTestCmd(t, upstream, "commit", "-m", "remote moved on")
+	runGitTestCmd(t, upstream, "push", "origin", "main")
+	runGitTestCmd(t, work, "fetch", "origin")
+	runGitTestCmd(t, work, "merge", "--no-edit", "origin/main")
+
+	got, err := DetectUndeliveredWork(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statuses := undeliveredStatuses(got); len(statuses) != 1 || statuses["src/app.js"] != "M" {
+		t.Fatalf("files = %+v, want only the local app.js change", got.Files)
+	}
+
+	clone := filepath.Join(t.TempDir(), "clone")
+	runGitTestCmd(t, filepath.Dir(clone), "clone", remote, clone)
+	patch := filepath.Join(t.TempDir(), "undelivered.patch")
+	if err := os.WriteFile(patch, got.Diff, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, clone, "apply", "--check", patch)
+}
+
 func TestDetectUndeliveredWorkWithoutRemoteHistory(t *testing.T) {
 	work := t.TempDir()
 	runGitTestCmd(t, work, "init", "-b", "main")
