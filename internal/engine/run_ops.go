@@ -318,7 +318,8 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	}
 	// The skipped node's outputs stay frozen, but downstream still runs here,
 	// so a parked checkout comes back once the decision (which may queue) holds.
-	return e.resumeParkedRunWorkspace(runID)
+	e.resumeParkedRunWorkspaceAsync(runID)
+	return nil
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
@@ -418,7 +419,8 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	e.cancelNodeExecutions(runID, interrupted)
 	// The rework runs in the same run, so its parked checkout comes back once
 	// the decision (which may queue) holds.
-	return e.resumeParkedRunWorkspace(runID)
+	e.resumeParkedRunWorkspaceAsync(runID)
+	return nil
 }
 
 // Retry reopens a stopped workflow from a selected
@@ -437,24 +439,52 @@ func (e *Engine) RetryContext(ctx context.Context, runID, nodeID, reason, humanC
 		return err
 	}
 	e.resumeParentAfterChildRecoveryContext(ctx, runID)
-	return e.resumeParkedRunWorkspace(runID)
+	e.resumeParkedRunWorkspaceAsync(runID)
+	return nil
 }
 
-// resumeParkedRunWorkspace brings back the checkout of a run whose saved
+// resumeParkedRunWorkspaceAsync brings back the checkout of a run whose saved
 // snapshot the cleanup sweep already took, after a human decision reopened it
-// in place (pass, reject rework, retry). The decision is persisted first, so a
-// checkout that is only gone because the run waits for a slot stays closed
-// until admission restores it. A run whose checkout is not parked is left
-// alone.
+// in place (pass, reject rework, retry). It runs after the decision is
+// persisted and off the request path: the decision stays saved even when the
+// checkout cannot come back yet, and node startup restores it anyway when the
+// decision queued for a slot or the Runner is briefly unreachable.
+func (e *Engine) resumeParkedRunWorkspaceAsync(runID string) {
+	go func() {
+		if err := e.resumeParkedRunWorkspace(runID); err != nil {
+			log.Printf("resume parked workspace %s: %v", runID, err)
+		}
+	}()
+}
+
+// resumeParkedRunWorkspace reopens a parked checkout in the foreground, for
+// callers that need it before they return (tests, admission). A run whose
+// checkout is not parked is left alone.
 func (e *Engine) resumeParkedRunWorkspace(runID string) error {
 	run, ok := e.repo.RunState(runID)
 	if !ok || run.Status == "queued" || run.WorkspaceCleanedAt.IsZero() || !e.hasSavedWorkspaceCheckpoint(runID) {
 		return nil
 	}
-	if err := e.restoreCheckpointBeforeExecution(context.Background(), run); err != nil {
+	if sharesWorkspace(run) {
+		// A child LOOP owns no checkout of its own; the parent reopens the
+		// shared one when its next node starts.
+		return nil
+	}
+	// The shared save/delete lease also fences the cleanup sweep, so taking it
+	// first is what keeps a concurrent claim from deleting the checkout while
+	// the next node already runs in it.
+	token, err := e.beginWorkspaceUseAfterCleanup(context.Background(), runID)
+	if err != nil {
 		return err
 	}
-	if e.executes() {
+	if err := e.restoreCheckpointBeforeExecution(context.Background(), run); err != nil {
+		_ = e.repo.FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, "")
+		return err
+	}
+	if err := e.repo.FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, ""); err != nil {
+		return err
+	}
+	if e.executes() && e.sandboxes != nil {
 		if err := e.releaseRunEnvironment(runID, false); err != nil {
 			log.Printf("discard run sandbox %s: %v", runID, err)
 		}
@@ -589,6 +619,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	nodeStatus := r.Nodes[nodeID].Status
 	waitingRetry := r.Status == "waiting" && nodeStatus == "waiting_approval"
 	replaySucceeded := r.Status == "succeeded"
+	// A rebuilt checkpoint snapshot can still carry a node left in a live status
+	// once the run itself is terminal; that node is not executing, so it must
+	// not keep the run from being retried.
 	if r.Status == "running" || (r.HasActiveNode() && !domain.TerminalRunStatus(r.Status)) {
 		return fmt.Errorf("run is still active")
 	}
