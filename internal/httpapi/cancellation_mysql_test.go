@@ -128,6 +128,33 @@ func TestMySQLCancelReturnsBusyWhileLockIsHeld(t *testing.T) {
 	}
 }
 
+func TestMySQLQueuedCancelKeepsTheLockBudget(t *testing.T) {
+	s, h, user := mysqlCancellationFixture(t, "50")
+	run := domain.Run{ID: user.LoginName + "-queued-read", Status: "queued"}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	tx := lockCancellationRow(t, s, "runs", "id", run.ID)
+
+	start := time.Now()
+	requestJSONAuthed[map[string]string](t, h, user, http.MethodPost, "/api/runs/"+run.ID+"/cancel", nil, http.StatusServiceUnavailable)
+	elapsed := time.Since(start)
+	if elapsed > 10*time.Second {
+		t.Fatalf("queued cancel took %v; the read waited out MySQL's lock timeout before the retried write", elapsed)
+	}
+	if got, _ := s.RunState(run.ID); got.Status != "queued" {
+		t.Fatalf("locked run unexpectedly changed: status=%q", got.Status)
+	}
+
+	if err := tx.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	requestJSONAuthed[map[string]bool](t, h, user, http.MethodPost, "/api/runs/"+run.ID+"/cancel", nil, http.StatusOK)
+	if got, _ := s.RunState(run.ID); got.Status != "cancelled" || got.AdmissionState != "unstarted" {
+		t.Fatalf("queued run was not cancelled after the lock released: status=%q admission=%q", got.Status, got.AdmissionState)
+	}
+}
+
 func mysqlCancellationFixture(t *testing.T, lockWaitSeconds string) (*repo.Store, http.Handler, domain.User) {
 	t.Helper()
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
