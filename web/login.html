@@ -29,6 +29,11 @@
        under an input (-12px top margin) and would ride up into the button. */
     .login-card #oidcLinkForm { margin-top:20px;padding-top:20px;border-top:1px solid var(--line) }
     .login-card .oidc-link-intro { margin:0 0 4px;font-size:12px;line-height:1.6;color:var(--muted) }
+    /* Matches #loginError, which is the only alert the shared stylesheet
+       reserves space for; without it the empty paragraph collapses and the
+       submit button jumps against the field above it. */
+    .login-card #oidcLinkError { color:var(--red);min-height:18px;margin:0;font-size:13px }
+    .login-card #oidcLinkSubmit { margin-top:4px }
     /* The submit button is full width (the shared rule above), so the unlink
        link needs its own line instead of sitting beside it. */
     .login-card #oidcUnlink { display:block;margin:10px auto 0 }
