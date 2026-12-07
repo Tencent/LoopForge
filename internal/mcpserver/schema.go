@@ -166,7 +166,7 @@ func NormalizeToolArguments(op application.Operation, args map[string]any) map[s
 			continue
 		}
 		if pathOK && containsString(pathNames, key) {
-			if _, set := path[key]; !set {
+			if argumentBlank(path[key]) {
 				path[key] = value
 			}
 			delete(out, key)
@@ -177,7 +177,7 @@ func NormalizeToolArguments(op application.Operation, args map[string]any) map[s
 			continue
 		}
 		if s, ok := queryArgumentString(value); ok {
-			if _, set := query[key]; !set {
+			if argumentBlank(query[key]) {
 				query[key] = s
 			}
 			delete(out, key)
@@ -214,6 +214,31 @@ func copyArgumentObject(v any) (map[string]any, bool) {
 	return out, true
 }
 
+// argumentBlank reports whether a nested path or query value is missing or
+// empty, so a top-level value can still fill it.
+func argumentBlank(v any) bool {
+	if v == nil {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && strings.TrimSpace(s) == ""
+}
+
+// integerNumberString renders an integral JSON number such as 20.0 or 2e1 as
+// a plain decimal integer; other numbers keep their literal form so the API
+// still rejects non-integer values.
+func integerNumberString(n json.Number) string {
+	literal := n.String()
+	if _, err := strconv.ParseInt(literal, 10, 64); err == nil {
+		return literal
+	}
+	f, err := strconv.ParseFloat(literal, 64)
+	if err != nil || f != math.Trunc(f) || math.Abs(f) > 1<<53 {
+		return literal
+	}
+	return strconv.FormatInt(int64(f), 10)
+}
+
 // queryArgumentString renders a scalar, or a list of scalars as a
 // comma-separated value, the way the HTTP query string carries it.
 func queryArgumentString(v any) (string, bool) {
@@ -223,7 +248,7 @@ func queryArgumentString(v any) (string, bool) {
 	case bool:
 		return strconv.FormatBool(value), true
 	case json.Number:
-		return value.String(), true
+		return integerNumberString(value), true
 	case float64:
 		return strconv.FormatFloat(value, 'f', -1, 64), true
 	case int:

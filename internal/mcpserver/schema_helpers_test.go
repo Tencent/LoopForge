@@ -141,6 +141,24 @@ func TestNormalizeToolArgumentsMovesTopLevelParameters(t *testing.T) {
 			want: map[string]any{"path": map[string]any{"id": "run-1"}},
 		},
 		{
+			name: "blank nested path parameter falls back to top level",
+			op:   "runs_get",
+			in:   map[string]any{"id": "run-1", "path": map[string]any{"id": ""}},
+			want: map[string]any{"path": map[string]any{"id": "run-1"}},
+		},
+		{
+			name: "nested path parameter wins when set",
+			op:   "runs_get",
+			in:   map[string]any{"id": "run-top", "path": map[string]any{"id": "run-1"}},
+			want: map[string]any{"path": map[string]any{"id": "run-1"}},
+		},
+		{
+			name: "integral numbers become decimal integers",
+			op:   "issues_list",
+			in:   map[string]any{"limit": json.Number("20.0"), "query": map[string]any{"offset": json.Number("2e1")}},
+			want: map[string]any{"query": map[string]any{"limit": "20", "offset": "20"}},
+		},
+		{
 			name: "body tool keeps undocumented top-level fields",
 			op:   "issues_save",
 			in:   map[string]any{"title": "t", "body": map[string]any{"title": "t"}},
@@ -181,5 +199,22 @@ func TestQueryArgumentStringRejectsNestedValues(t *testing.T) {
 	}
 	if got, _ := queryArgumentString([]string{"a", "b"}); got != "a,b" {
 		t.Fatalf("string list = %q", got)
+	}
+}
+
+func TestQueryArgumentStringJSONNumbers(t *testing.T) {
+	for literal, want := range map[string]string{
+		"20":                   "20",
+		"20.0":                 "20",
+		"2e1":                  "20",
+		"-3E0":                 "-3",
+		"9007199254740993":     "9007199254740993",
+		"20.5":                 "20.5",
+		"1e100":                "1e100",
+		"123456789012345678e0": "123456789012345678e0",
+	} {
+		if got, ok := queryArgumentString(json.Number(literal)); !ok || got != want {
+			t.Fatalf("queryArgumentString(%s) = %q, %v; want %q", literal, got, ok, want)
+		}
 	}
 }

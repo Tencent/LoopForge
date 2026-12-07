@@ -339,6 +339,14 @@ func TestAssistantToolInputAcceptsTopLevelQueryParameters(t *testing.T) {
 	if runs.Path["id"] != "run-1" || len(runs.Query) != 0 {
 		t.Fatalf("runs_get input = %#v", runs)
 	}
+	blankPath := assistantToolInput(assistantMCPCall{Tool: "runs_get", Arguments: map[string]any{"id": "run-1", "path": map[string]any{"id": ""}}})
+	if blankPath.Path["id"] != "run-1" {
+		t.Fatalf("runs_get with blank path.id = %#v", blankPath)
+	}
+	paging := assistantToolInput(assistantMCPCall{Tool: "issues_list", Arguments: map[string]any{"limit": 20.0, "query": map[string]any{"offset": json.Number("2e1")}}})
+	if paging.Query["limit"] != "20" || paging.Query["offset"] != "20" {
+		t.Fatalf("issues_list paging = %#v", paging.Query)
+	}
 }
 
 func TestAssistantDraftAcceptsNonStringQueryValues(t *testing.T) {
