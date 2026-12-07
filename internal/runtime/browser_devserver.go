@@ -269,8 +269,13 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	// os/exec copies the child's stderr on its own goroutine, so the buffer is
 	// read below while that copy may still be writing; bytes.Buffer is not safe
 	// for concurrent use and the race detector flags it.
-	var stderr syncBuffer
-	cmd.Stderr = &stderr
+	// Pipe, not /dev/null: os/exec then copies the child's stderr on its own
+	// goroutine, which is what raced a bytes.Buffer here. Only a failed handshake
+	// reports it, so the pipe stays unread on the success path.
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -288,7 +293,7 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	case err := <-ready:
 		if err != nil {
 			_ = conn.Close()
-			if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			if msg := strings.TrimSpace(readStderr(stderr)); msg != "" {
 				return nil, errors.New(msg)
 			}
 			return nil, err
@@ -303,22 +308,21 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	}
 }
 
-// syncBuffer collects a child's stderr while the child may still be writing.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+// readStderr drains a relay's stderr once it has exited (Close kills it), with a
+// short bound so a grandchild that inherited the pipe cannot hang the dial.
+func readStderr(r io.Reader) string {
+	done := make(chan string, 1)
+	go func() {
+		var buf bytes.Buffer
+		_, _ = io.Copy(&buf, io.LimitReader(r, 64<<10))
+		done <- buf.String()
+	}()
+	select {
+	case msg := <-done:
+		return msg
+	case <-time.After(500 * time.Millisecond):
+		return ""
+	}
 }
 
 // execConn is a net.Conn over a child process's stdio.
