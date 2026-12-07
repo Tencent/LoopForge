@@ -319,6 +319,42 @@ func TestOIDCLogin(t *testing.T) {
 		}
 	})
 
+	// A link round-trip ends inside the app, not on the password page. The
+	// person is signed in, and /login.html would show them a second login form
+	// while reporting success in a URL they then have to dismiss.
+	t.Run("link round-trip returns to the app", func(t *testing.T) {
+		state := newOIDCValue()
+		nonce, verifier := newOIDCValue(), newOIDCValue()
+		browser := newOIDCValue()
+		now := time.Now().UTC()
+		if err := store.CreateOIDCLogin(t.Context(), repo.OIDCLogin{
+			State: oidcDigest(state), Browser: oidcDigest(browser), Nonce: nonce, Verifier: verifier,
+			ReturnPath: "/", ExpiresAt: now.Add(time.Minute), LinkUserID: user.ID,
+		}, now); err != nil {
+			t.Fatal(err)
+		}
+		challenge := oauth2.S256ChallengeFromVerifier(verifier)
+		grants.Store("link-code", grant{challenge: challenge, claims: map[string]any{
+			"iss": issuer, "sub": "Linked-Subject", "aud": "loopforge", "nonce": nonce,
+			"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+		}})
+		callback := oidcTestOrigin + auth.OIDCCallbackPath + "?" +
+			url.Values{"state": {state}, "code": {"link-code"}}.Encode()
+		rec := get(callback, &http.Cookie{Name: "__Host-agentflow_oidc", Value: browser})
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("link callback = %d", rec.Code)
+		}
+		if got := rec.Header().Get("Location"); got != oidcAppNoticePath("linked") {
+			t.Fatalf("link callback landed on %q, want %q", got, oidcAppNoticePath("linked"))
+		}
+		if oidcTestCookie(rec, authCookieName) != nil {
+			t.Fatal("link callback issued a second session")
+		}
+		if linked, err := store.UserByOIDCIdentity(t.Context(), issuer, "Linked-Subject"); err != nil || linked.ID != user.ID {
+			t.Fatalf("identity did not attach to the signed-in account: %+v err=%v", linked, err)
+		}
+	})
+
 	// Subject is case-sensitive and opaque, so a different spelling is a
 	// different person: it gets its own account instead of sharing one.
 	t.Run("subject case is a different identity", func(t *testing.T) {

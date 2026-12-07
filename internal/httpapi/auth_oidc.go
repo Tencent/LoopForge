@@ -144,11 +144,14 @@ func (h *authHandlers) oidcCallback(c *gin.Context) {
 	if login.LinkUserID != 0 {
 		// A link round-trip carries an account id and must never issue a
 		// session: the account already proved its password before the redirect.
+		// Both outcomes go back into the app, not to the password page: the
+		// person is signed in, and oidcLoginPage("/", ...) always resolves to
+		// /login.html, which would strand them on a second login form.
 		if err := h.repo.LinkOIDCIdentity(ctx, claims.Issuer, claims.Subject, login.LinkUserID, "self-service", time.Now().UTC()); err != nil {
-			c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "linkfailed"))
+			c.Redirect(http.StatusSeeOther, oidcAppNoticePath("linkfailed"))
 			return
 		}
-		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "linked"))
+		c.Redirect(http.StatusSeeOther, oidcAppNoticePath("linked"))
 		return
 	}
 	// Signing in provisions the account on first use, the way the other
@@ -239,6 +242,17 @@ func oidcSameOriginPath(origin, raw string) string {
 
 func oidcLoginPage(path, reason string) string {
 	return oidcLoginPageNamed(path, reason, "")
+}
+
+// oidcAppNoticePath sends a finished link round-trip back into the app with a
+// one-shot notice. /login.html is the wrong destination for it: the person is
+// signed in, so the page's own bind panel is unreachable there anyway, and
+// landing on it shows a second password form.
+func oidcAppNoticePath(notice string) string {
+	if notice == "" {
+		return "/"
+	}
+	return "/?" + url.Values{"oidc_notice": {notice}}.Encode()
 }
 
 // oidcLoginPageNamed also carries the login name that blocked provisioning, so
