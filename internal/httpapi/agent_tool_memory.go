@@ -13,9 +13,10 @@ import (
 const assistantMemoryTool = "workbench_memory_save"
 
 // memoryToolOffered reports whether Main Bot may rewrite the speaker's
-// memory this turn: only after the user turned memory on.
+// memory this turn: only after the user turned memory on. Read-only IM Bots
+// share the Main Bot session type but write nothing, so they never get it.
 func (h *agentToolGateway) memoryToolOffered(session *AgentToolSession) bool {
-	if session == nil || session.Mode != AgentToolAssistant || session.sopDesigner() || session.UserID <= 0 || h.deps == nil || h.repo == nil {
+	if session == nil || session.Mode != AgentToolAssistant || session.ExecMode.ReadOnly || session.sopDesigner() || session.UserID <= 0 || h.deps == nil || h.repo == nil {
 		return false
 	}
 	return h.repo.AssistantPreferences(session.UserID).MemoryEnabled

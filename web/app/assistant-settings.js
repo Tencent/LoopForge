@@ -161,10 +161,21 @@ function assistantPrefsDraft(form){
   approvalReviewModel:String(form.approvalReviewModel?.value||'').trim(),
   instructions:form.instructions.value.trim(),
  };
- if(form.memoryEnabled)draft.memoryEnabled=form.memoryEnabled.checked;
- if(form.memory)draft.memory=form.memory.value.trim();
- if(typeof form.querySelectorAll==='function'&&form.querySelector?.('#assistantPrefsSkills')){
-  draft.skills=[...form.querySelectorAll('input[name="boundSkill"]:checked')].map(input=>input.value);
+ // 记忆：Main Bot 可能已经在别的对话里更新过；只提交用户在本页改过的字段，
+ // 省略的字段服务端保留当前值，避免旧内容把较新的记忆覆盖回去。
+ if(form.memoryEnabled&&assistantPrefsUI.saved){
+  const enabled=form.memoryEnabled.checked;
+  if(enabled!==!!assistantPrefsUI.saved.memoryEnabled)draft.memoryEnabled=enabled;
+ }
+ if(form.memory&&assistantPrefsUI.saved){
+  const text=form.memory.value.trim();
+  if(text!==(assistantPrefsUI.saved.memory||''))draft.memory=text;
+ }
+ // 技能：列表没读成功时页面上的勾选不代表真实绑定，只在列表读取成功
+ // 且用户改动过绑定的时候提交 skills。
+ if(typeof form.querySelectorAll==='function'&&form.querySelector?.('#assistantPrefsSkills')&&assistantPrefsUI.skillsLoaded){
+  const skills=[...form.querySelectorAll('input[name="boundSkill"]:checked')].map(input=>input.value);
+  if(assistantPrefsUI.saved&&skills.join('\n')!==assistantSavedSkillIds(assistantPrefsUI.saved).join('\n'))draft.skills=skills;
  }
  if(mode==='api'||apiKey||apiKeyClear){
   draft.approvalReviewApi={protocol:apiProtocol,baseUrl:apiBaseUrl,model:apiModel};
@@ -182,8 +193,8 @@ function assistantPrefsDirty(form){
     draft.steerOnSend!==!!saved.steerOnSend||
     draft.workspaceDriver!==(saved.workspaceDriver||'')||
     draft.instructions!==(saved.instructions||'')||
-    ('memoryEnabled' in draft&&draft.memoryEnabled!==!!saved.memoryEnabled)||
-    ('memory' in draft&&draft.memory!==(saved.memory||''))||
+    ('memoryEnabled' in draft)||
+    ('memory' in draft)||
     ('skills' in draft&&draft.skills.join('\n')!==assistantSavedSkillIds(saved).join('\n'))||
     draft.approvalReviewMode!==savedMode)return true;
  if(draft.approvalReviewMode==='cli'){
@@ -885,7 +896,8 @@ async function loadAssistantSettings(){
   const loadModels=typeof AgentFlowAssistantModels!=='undefined'&&AgentFlowAssistantModels?.load?AgentFlowAssistantModels.load().catch(()=>null):Promise.resolve(null);
   const loadSkills=api('/api/assistant/preferences/skills',{silent:true}).catch(()=>null);
   const [saved,,skills]=await Promise.all([api('/api/assistant/preferences',{silent:true}),loadModels,loadSkills]);
-  if(Array.isArray(skills))assistantPrefsUI.skills=skills;
+  assistantPrefsUI.skillsLoaded=Array.isArray(skills);
+  if(assistantPrefsUI.skillsLoaded)assistantPrefsUI.skills=skills;
   assistantPrefsUI.saved=saved;
  }
  catch(err){assistantPrefsUI.error=err.message||'读取设置失败'}

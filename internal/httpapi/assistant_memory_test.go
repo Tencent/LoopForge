@@ -221,6 +221,13 @@ func TestMemoryToolSavesOnlyWhenEnabled(t *testing.T) {
 	if !hasTool("") || !hasTool(domain.AssistantModeWorkspace) {
 		t.Fatal("memory tool missing while memory is on")
 	}
+	readOnly := &AgentToolSession{Mode: AgentToolAssistant, UserID: user.ID, ExecMode: assistantReadOnlyExecMode()}
+	if gateway.memoryToolOffered(readOnly) || slices.ContainsFunc(gateway.buildCatalog(context.Background(), readOnly), func(tool agentToolDescriptor) bool { return tool.Name == assistantMemoryTool }) {
+		t.Fatal("read-only Bot offered the memory tool")
+	}
+	if res, _ := gateway.saveMemory(&AgentToolSession{Mode: AgentToolAssistant, UserID: user.ID, ExecMode: assistantReadOnlyExecMode()}, json.RawMessage(`{"memory":"x"}`)); res["isError"] != true {
+		t.Fatal("read-only Bot saved memory")
+	}
 	designer := &AgentToolSession{Mode: AgentToolAssistant, UserID: user.ID, Surface: assistantSurfaceSOPDesigner}
 	if gateway.memoryToolOffered(designer) || gateway.memoryToolOffered(&AgentToolSession{Mode: AgentToolClarify, UserID: user.ID}) {
 		t.Fatal("memory tool offered outside Main Bot")
