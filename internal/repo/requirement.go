@@ -309,11 +309,15 @@ func requirementLaneName(workflow domain.WorkflowDefinition, workflowID string) 
 	return workflowID
 }
 
+func isCancelledRunStatus(status string) bool {
+	return status == "cancelled" || status == "canceled"
+}
+
 func laneStatusFromRun(run domain.Run) string {
 	if run.ID == "" {
 		return "not_started"
 	}
-	if run.Status == "cancelled" {
+	if isCancelledRunStatus(run.Status) {
 		return "attention"
 	}
 	for _, node := range run.Nodes {
@@ -477,7 +481,7 @@ func laneNodeStages(run domain.Run, workflows map[string]domain.WorkflowDefiniti
 		workflow = workflows[run.WorkflowID]
 	}
 	stageStatus := func(node *domain.NodeRun) string {
-		if run.Status == "cancelled" && node.Status == "waiting_approval" {
+		if isCancelledRunStatus(run.Status) && node.Status == "waiting_approval" {
 			return "cancelled"
 		}
 		return node.Status

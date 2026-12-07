@@ -124,7 +124,7 @@ function startLiveRun(id){
       state.issueDetailData.run=run;
       if(state.issueDetailTab!=='clarify'||!issueClarifying(state.issueDetailData.issue?.id))renderIssueDetailTab();
     }
-    if(['succeeded','failed','cancelled'].includes(run.status)){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
+    if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
   });
   stream.onerror=()=>{stream.close();if(state.runStream!==stream)return;state.runStream=null;startPollingFallback(id)}
 }
@@ -158,7 +158,7 @@ function startPollingFallback(id){
       patchCachedRun(id,run);
       if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();
-      if(['succeeded','failed','cancelled'].includes(run.status)){stop();renderRuns()}
+      if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stop();renderRuns()}
     }catch{}finally{busy=false}
   };
   const timer=setInterval(tick,4000);state.poll=timer;tick();
@@ -231,20 +231,20 @@ function runFinishedAt(r){
     const t=new Date(n?.finishedAt||0).getTime();
     if(t>end)end=t;
   }
-  if(['succeeded','failed','cancelled'].includes(r.status)) return end||new Date(r.updatedAt||0).getTime();
+  if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(r.status))) return end||new Date(r.updatedAt||0).getTime();
   return Date.now();
 }
 function runTiming(r){
   const t=r?.timing;
   if(!t){const wall=Math.max(0,runFinishedAt(r)-new Date(r.createdAt));return {execution:wall,wall,waiting:0}}
   const drift=Math.max(0,Date.now()-new Date(t.asOf||Date.now()).getTime());
-  const open=!['succeeded','failed','cancelled'].includes(r.status);
+  const open=!['succeeded','failed','cancelled'].includes(normalizeRunStatus(r.status));
   const execution=Number(t.executionMs||0)+(t.executing?drift:0);
   const wall=Math.max(execution,Number(t.wallMs||0)+(open?drift:0));
   return {execution,wall,waiting:wall-execution};
 }
 function runElapsed(r){return duration(runTiming(r).execution)}
-function runTimingTitle(r){const t=runTiming(r);return `执行 ${duration(t.execution)}：节点实际运行时间，含每次重试\n端到端 ${duration(t.wall)}：从创建到${['succeeded','failed','cancelled'].includes(r.status)?'结束':'现在'}\n等待 ${duration(t.waiting)}：失败待处理、暂停、人工确认、排队等`}
+function runTimingTitle(r){const t=runTiming(r);return `执行 ${duration(t.execution)}：节点实际运行时间，含每次重试\n端到端 ${duration(t.wall)}：从创建到${['succeeded','failed','cancelled'].includes(normalizeRunStatus(r.status))?'结束':'现在'}\n等待 ${duration(t.waiting)}：失败待处理、暂停、人工确认、排队等`}
 function runWallNote(r){const t=runTiming(r);return t.waiting>=60000?` · 端到端 ${duration(t.wall)}（等待 ${duration(t.waiting)}）`:''}
 function relativeTime(value){const seconds=Math.max(0,Math.floor((Date.now()-new Date(value))/1000));if(seconds<60)return '刚刚';if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;if(seconds<86400)return `${Math.floor(seconds/3600)} 小时前`;return `${Math.floor(seconds/86400)} 天前`}
 function runContext(r){
@@ -280,7 +280,7 @@ function runMatchesFilter(r,key){
   if(key==='active')return r.status==='running'&&!r.pauseRequested;
   if(key==='paused')return Boolean(r.pauseRequested||r.status==='paused');
   if(key==='waiting')return runAwaitsConfirmation(r);
-  return r.status===key;
+  return normalizeRunStatus(r.status)===key;
 }
 function hydrateRunIcons(root){
   const icons=window.AgentFlowHarnessIcons;if(!root||!icons)return;
@@ -298,7 +298,7 @@ const RUN_BADGE_TONES={info:'info',ok:'success',err:'error',warn:'warn',neutral:
 function runStatusBadgeHTML(r){
   const paused=Boolean(r?.pauseRequested||r?.status==='paused');
   const failure=runFailurePhase(r);
-  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failure?[runDisplayStatus(r),'alert']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[r?.status])||[runStatus(r?.status),'circle'];
+  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failure?[runDisplayStatus(r),'alert']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[normalizeRunStatus(r?.status)])||[runStatus(r?.status),'circle'];
   const mark=icon?runIconSlot(icon,12,'hui-badge-glyph'):'<span class="hui-lamp" aria-hidden="true"><i></i></span>';
   return `<span class="hui-badge" data-size="sm" data-tone="${RUN_BADGE_TONES[runStatusTone(r)]}" data-status="${escapeHTML(runDisplayStatusClass(r))}" title="${escapeHTML(runDisplayStatus(r))}">${mark}${escapeHTML(label)}</span>`;
 }
@@ -483,7 +483,8 @@ function runHeaderDescription(input, title, expanded) {
     <summary><span class="run-header-copy" data-i18n-data>${escapeHTML(text)}</span><span class="run-description-more">展开全文</span><span class="run-description-less">收起全文</span></summary>
   </details>`;
 }
-function runStatus(s){return ({queued:'排队中',running:'运行中',waiting:'待确认',paused:'已暂停',succeeded:'已完成',failed:'失败',cancelled:'已取消'}[s]||s)}
+function normalizeRunStatus(status){return status==='canceled'?'cancelled':status}
+function runStatus(s){return ({queued:'排队中',running:'运行中',waiting:'待确认',paused:'已暂停',succeeded:'已完成',failed:'失败',cancelled:'已取消'}[normalizeRunStatus(s)]||s)}
 function runFailurePhase(r){
   if(r?.status!=='running'||r.pauseRequested||r.cancelRequested)return '';
   const steps=Object.values(r.nodes||{});
@@ -493,7 +494,7 @@ function runFailurePhase(r){
 function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}`}
 // Cancelling a running run is asynchronous: right after the request the run is
 // still running with cancelRequested set until its active steps have stopped.
-function runCancelToast(run){if(run?.status==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
+function runCancelToast(run){if(normalizeRunStatus(run?.status)==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
 function runControlToast(run,message){return run?.status==='queued'?'已进入项目排队，获得名额后自动启动':run?.status==='running'?message:`当前状态：${runDisplayStatus(run)}`}
 async function syncRunControlState(runId){
   const run=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true});
@@ -514,7 +515,7 @@ function runDisplayStatus(r){
 }
 // Only LOOP waiting states require confirmation; workspaces and retired groups do not.
 function runAwaitsConfirmation(r){return r?.kind!=='workspace'&&!runIsGroupMode(r)&&r?.status==='waiting'&&!r?.pauseRequested}
-function runDisplayStatusClass(r){return (r?.pauseRequested||r?.status==='paused')?'paused':runFailurePhase(r)==='settling'?'waiting':(r?.status||'')}
+function runDisplayStatusClass(r){return (r?.pauseRequested||r?.status==='paused')?'paused':runFailurePhase(r)==='settling'?'waiting':(normalizeRunStatus(r?.status)||'')}
 function formatTokens(n){n=Number(n||0);if(n>=1000000)return `${(n/1000000).toFixed(n<10000000?1:0)}M`;return n>999?`${(n/1000).toFixed(n>9999?0:1)}k`:String(n)}
 function compactTelemetry(events){const out=[];for(const e of events||[]){const last=out[out.length-1];if(last&&last.nodeId===e.nodeId&&last.category===e.category&&last.name===e.name&&['reasoning','output'].includes(e.category)){last.message=(last.message||'')+(e.message||'');last.sequence=e.sequence;last.timestamp=e.timestamp}else out.push({...e})}return out}
 function toolInputHint(input){
@@ -2401,11 +2402,11 @@ function childRunFocus(child){
   const nodes=child.workflowSnapshot?.nodes||[];
   const pick=status=>nodes.find(n=>runNodeForDisplay(child,child.nodes?.[n.id]).status===status);
   for(const status of ['waiting_approval','failed','running']){const node=pick(status);if(node)return{status,node}}
-  return{status:child.status,node:null};
+  return{status:normalizeRunStatus(child.status),node:null};
 }
 function runNodeForDisplay(run,node){
   // Keep the stored approval state available to retry when a cancelled run reopens.
-  if(run.status==='cancelled'&&node?.status==='waiting_approval')return {...node,status:'cancelled',activity:''};
+  if(normalizeRunStatus(run?.status)==='cancelled'&&node?.status==='waiting_approval')return {...node,status:'cancelled',activity:''};
   return node||{};
 }
 function runStepStatusText(result){
@@ -2982,7 +2983,7 @@ function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=f
   if(cached?.loading)return false;
   if(!cached?.run)return true;
   if(force)return true;
-  const childStatus=cached.run.status||'';
+  const childStatus=normalizeRunStatus(cached.run.status)||'';
   const childLive=['running','waiting','queued'].includes(childStatus);
   const parentLive=['running','waiting','queued'].includes(parentRun?.status||'');
   const nodeSig=childRunParentNodeSignature(nodeResult);

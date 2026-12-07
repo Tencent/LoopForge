@@ -702,22 +702,28 @@ test('cancelled runs show a previously waiting approval as cancelled without cha
   assert.match(gateCard().textContent, /待确认/);
   assert.equal(nodeStatus().textContent, '待确认');
 
-  app.evaluate(`
-    applyRunPayload({...state.activeRun,status:'cancelled',nodes:{...state.activeRun.nodes,
-      'node-2':{status:'cancelled',attempt:1}}},{list:false});
-  `);
-  assert.ok(gateCard().classList.contains('cancelled'));
-  assert.match(gateCard().textContent, /已取消/);
-  assert.equal(nodeStatus().textContent, '已取消');
-  assert.ok(nodeStatus().classList.contains('cancelled'));
-  assert.equal(host.querySelector('.node-activity-inline').hidden, true);
-  assert.equal(host.querySelector('[data-approve],[data-reject]'), null);
-  assert.match(host.querySelector('.run-progress-cell').textContent, /2 \/ 2 节点已结束/);
-  assert.equal(app.evaluate("state.activeRun.nodes['node-1'].status"), 'waiting_approval');
+  for (const status of ['cancelled', 'canceled']) {
+    await t.test(status, () => {
+      app.evaluate(`
+        applyRunPayload({...state.activeRun,status:${JSON.stringify(status)},nodes:{...state.activeRun.nodes,
+          'node-2':{status:'cancelled',attempt:1}}},{list:false});
+      `);
+      assert.ok(gateCard().classList.contains('cancelled'));
+      assert.match(gateCard().textContent, /已取消/);
+      assert.equal(nodeStatus().textContent, '已取消');
+      assert.ok(nodeStatus().classList.contains('cancelled'));
+      assert.equal(host.querySelector('.node-activity-inline').hidden, true);
+      assert.equal(host.querySelector('[data-approve],[data-reject]'), null);
+      assert.match(host.querySelector('.run-progress-cell').textContent, /2 \/ 2 节点已结束/);
+      assert.equal(app.evaluate("runMatchesFilter(state.activeRun,'cancelled')"), true);
+      assert.equal(app.evaluate('runDisplayStatus(state.activeRun)'), '已取消');
+      assert.equal(app.evaluate("state.activeRun.nodes['node-1'].status"), 'waiting_approval');
 
-  app.evaluate(`applyRunPayload({...state.activeRun,status:'waiting'},{list:false})`);
-  assert.equal(nodeStatus().textContent, '待确认');
-  assert.match(gateCard().textContent, /待确认/);
+      app.evaluate(`applyRunPayload({...state.activeRun,status:'waiting'},{list:false})`);
+      assert.equal(nodeStatus().textContent, '待确认');
+      assert.match(gateCard().textContent, /待确认/);
+    });
+  }
 });
 
 test('a parent node only animates while its child LOOP is executing', async (t) => {

@@ -1312,12 +1312,6 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			if v.Status == "published" {
-				if err := domain.ValidateWorkflowDAG(v); err != nil {
-					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-					return
-				}
-			}
 			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
 			if err := engine.ValidateWorkflowRoutingWithStore(h.repo, v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
