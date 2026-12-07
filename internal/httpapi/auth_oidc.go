@@ -1,0 +1,229 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"agentflow/internal/repo"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const (
+	oidcLoginTTL = 10 * time.Minute
+	oidcTimeout  = 10 * time.Second
+)
+
+func (h *authHandlers) oidcAvailable(r *http.Request) bool {
+	// h.oidc is nil when AGENTFLOW_OIDC_* is unset, so an installation
+	// without enterprise sign-in never reaches the client.
+	return h.oidc != nil && h.oidc.MatchesHost(r.Host) && (!h.oidc.Secure() || secureRequest(r))
+}
+
+func (h *authHandlers) oidcStart(c *gin.Context) {
+	if !h.oidcAvailable(c.Request) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	oidcResponseHeaders(c)
+	returnPath := h.oidcReturnPath(c.Request)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), oidcTimeout)
+	defer cancel()
+
+	cookieName := h.oidcBrowserCookieName()
+	browser, _ := c.Cookie(cookieName)
+	if len(browser) != 43 {
+		browser = newOIDCValue()
+	}
+	state, nonce, verifier := newOIDCValue(), newOIDCValue(), newOIDCValue()
+	location, err := h.oidc.AuthorizationURL(ctx, state, nonce, verifier)
+	if err != nil {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(returnPath, "unavailable"))
+		return
+	}
+	now := time.Now().UTC()
+	login := repo.OIDCLogin{
+		State: oidcDigest(state), Browser: oidcDigest(browser), Nonce: nonce, Verifier: verifier,
+		ReturnPath: returnPath, ExpiresAt: now.Add(oidcLoginTTL),
+	}
+	if err := h.repo.CreateOIDCLogin(ctx, login, now); err != nil {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(returnPath, "unavailable"))
+		return
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: cookieName, Value: browser, Path: "/", HttpOnly: true, Secure: h.oidc.Secure(),
+		SameSite: http.SameSiteLaxMode, MaxAge: int(oidcLoginTTL.Seconds()),
+	})
+	c.Redirect(http.StatusFound, location)
+}
+
+// beginLink starts the provider round-trip for an account that already proved
+// its local password. The browser cookie and one-time state are the same as a
+// normal sign-in, so the callback cannot be replayed into a session.
+func (h *authHandlers) beginLink(ctx context.Context, c *gin.Context, userID int64) (string, error) {
+	cookieName := h.oidcBrowserCookieName()
+	browser, _ := c.Cookie(cookieName)
+	if len(browser) != 43 {
+		browser = newOIDCValue()
+	}
+	state, nonce, verifier := newOIDCValue(), newOIDCValue(), newOIDCValue()
+	location, err := h.oidc.AuthorizationURL(ctx, state, nonce, verifier)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	login := repo.OIDCLogin{
+		State: oidcDigest(state), Browser: oidcDigest(browser), Nonce: nonce, Verifier: verifier,
+		ReturnPath: "/", ExpiresAt: now.Add(oidcLoginTTL), LinkUserID: userID,
+	}
+	if err := h.repo.CreateOIDCLogin(ctx, login, now); err != nil {
+		return "", err
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: cookieName, Value: browser, Path: "/", HttpOnly: true, Secure: h.oidc.Secure(),
+		SameSite: http.SameSiteLaxMode, MaxAge: int(oidcLoginTTL.Seconds()),
+	})
+	return location, nil
+}
+
+func (h *authHandlers) oidcCallback(c *gin.Context) {
+	if !h.oidcAvailable(c.Request) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	oidcResponseHeaders(c)
+	browser, _ := c.Cookie(h.oidcBrowserCookieName())
+	state := c.Query("state")
+	if len(state) != 43 || len(browser) != 43 {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage("/", "invalid"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), oidcTimeout)
+	defer cancel()
+	login, err := h.repo.ConsumeOIDCLogin(ctx, oidcDigest(state), oidcDigest(browser), time.Now().UTC())
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage("/", "invalid"))
+		return
+	}
+	if err != nil {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage("/", "unavailable"))
+		return
+	}
+	code := c.Query("code")
+	if code == "" || c.Query("error") != "" {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "invalid"))
+		return
+	}
+	issuer, subject, err := h.oidc.Exchange(ctx, code, login.Nonce, login.Verifier)
+	if err != nil {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "invalid"))
+		return
+	}
+	if login.LinkUserID != 0 {
+		// A link round-trip carries an account id and must never issue a
+		// session: the account already proved its password before the redirect.
+		if err := h.repo.LinkOIDCIdentity(ctx, issuer, subject, login.LinkUserID, "self-service", time.Now().UTC()); err != nil {
+			c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "linkfailed"))
+			return
+		}
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "linked"))
+		return
+	}
+	user, err := h.repo.UserByOIDCIdentity(ctx, issuer, subject)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "unlinked"))
+		return
+	}
+	if err != nil {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "unavailable"))
+		return
+	}
+	// A 停用 account must not sign in through the provider either: authLocal,
+	// authPassword and the cookie path all refuse it, and the identity mapping
+	// outlives the disablement. The account keeps its link; only the session is
+	// refused, with a reason the login page can show instead of an empty form.
+	if user.Disabled() {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "disabled"))
+		return
+	}
+	token, err := h.getAuthClient().SignUser(domainUserToAuth(user))
+	if err != nil {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "unavailable"))
+		return
+	}
+	h.setAuthCookie(c.Writer, c.Request, token)
+	c.Redirect(http.StatusSeeOther, login.ReturnPath)
+}
+
+func (h *authHandlers) oidcBrowserCookieName() string {
+	if h.oidc.Secure() {
+		return "__Host-agentflow_oidc"
+	}
+	return "agentflow_oidc"
+}
+
+func newOIDCValue() string {
+	var value [32]byte
+	rand.Read(value[:])
+	return base64.RawURLEncoding.EncodeToString(value[:])
+}
+
+func oidcDigest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+func oidcResponseHeaders(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+}
+
+func (h *authHandlers) oidcReturnPath(r *http.Request) string {
+	for _, candidate := range []string{r.URL.Query().Get("return_url"), r.Referer()} {
+		if path := oidcSameOriginPath(h.oidc.Origin(), candidate); path != "" {
+			return path
+		}
+	}
+	return "/"
+}
+
+func oidcSameOriginPath(origin, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return ""
+	}
+	if u.IsAbs() || u.Host != "" {
+		if u.Scheme == "" || !strings.EqualFold(u.Scheme+"://"+u.Host, origin) {
+			return ""
+		}
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") ||
+		strings.ContainsAny(u.Path, "\\\r\n\t") || u.Path == "/login.html" || strings.HasPrefix(u.Path, "/api/auth/") {
+		return ""
+	}
+	u.Scheme, u.Host = "", ""
+	return u.String()
+}
+
+func oidcLoginPage(path, reason string) string {
+	query := url.Values{}
+	if path != "/" {
+		query.Set("return_url", path)
+	}
+	if reason != "" {
+		query.Set("oidc_error", reason)
+	}
+	if len(query) == 0 {
+		return "/login.html"
+	}
+	return "/login.html?" + query.Encode()
+}

@@ -34,6 +34,9 @@ func authSessionExpired(user *auth.User) bool {
 
 type authHandlers struct {
 	*deps
+	// oidc is nil when AGENTFLOW_OIDC_* is unset or invalid. Every use is
+	// guarded by oidcAvailable.
+	oidc *auth.OIDCClient
 }
 
 func trustGatewayIdentityHeaders() bool {
@@ -287,6 +290,13 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 	// 3. 兜底为访客身份，附带登录跳转链接 loginUrl
 	returnURL := h.getReturnURL(r)
 	loginURL := h.getAuthClient().LoginURL(returnURL)
+	// When the provider is configured it replaces the password page as the
+	// sign-in entry; the flag file keeps the password form reachable as the
+	// break-glass path.
+	if h.oidcAvailable(r) && loginURL == "/login.html" {
+		loginURL = oidcLoginPage(h.oidcReturnPath(r), "")
+		oidcResponseHeaders(c)
+	}
 	c.JSON(http.StatusOK, map[string]any{
 		"user":         auth.FallbackGuestUser(),
 		"loginUrl":     loginURL,

@@ -64,6 +64,9 @@ fetch('/api/auth/setup')
       return;
     }
     signup = !!state.signupEnabled;
+    // An OIDC-configured deployment makes the provider the primary entry;
+    // the password form below it stays as break-glass.
+    wireOidcLogin(state.oidcLoginUrl);
     if (state.needsSetup) mode = 'setup';
     else if ((location.hash === '#register' || draft?.mode === 'register') && signup) mode = 'register';
     setMode(mode);
@@ -97,3 +100,92 @@ $('loginForm').onsubmit = async event => {
     location.replace('/');
   } catch (err) { error.textContent = err.message; button.disabled = false; }
 };
+
+// Enterprise OIDC sign-in. The server advertises the provider entry in
+// /api/auth/setup (guest) and /api/auth/current (signed in). Explaining an
+// oidc_error here instead of leaving a bare form is the difference between
+// "contact the administrator" and "your login is broken".
+
+const OIDC_ERRORS = {
+  invalid: () => t('企业登录校验失败，请重新尝试', 'Enterprise sign-in could not be verified. Try again.'),
+  unlinked: () => t('该企业账号尚未关联平台账号：请先用密码登录，然后绑定企业账号', 'This enterprise account is not linked to a platform account. Sign in with your password, then link it.'),
+  linkfailed: () => t('绑定失败：该企业账号可能已关联到其他平台账号', 'Linking failed: the enterprise account may already belong to another platform account.'),
+  unavailable: () => t('企业登录暂时不可用，请联系管理员', 'Enterprise sign-in is temporarily unavailable. Contact an administrator.'),
+  disabled: () => t('账号已停用，请联系平台管理员', 'This account has been disabled. Contact a platform administrator.'),
+  linked: () => t('绑定成功，下次可以直接使用企业账号登录', 'Linked. You can sign in with the enterprise account from now on.'),
+};
+
+function showOidcNotice() {
+  const params = new URLSearchParams(location.search);
+  const reason = params.get('oidc_error');
+  const notice = $('oidcNotice');
+  if (!notice || !reason) return;
+  const message = OIDC_ERRORS[reason];
+  notice.textContent = message ? message() : t('企业登录未完成', 'Enterprise sign-in did not complete.');
+  notice.hidden = false;
+  // The reason is one-shot: a reload should show a clean page, and the
+  // return path is carried separately.
+  const clean = new URL(location.href);
+  clean.searchParams.delete('oidc_error');
+  history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);
+}
+
+// Entry point: a guest is sent to the provider from /api/auth/oidc/start,
+// which parks the one-time state and carries return_url back.
+function wireOidcLogin(loginUrl) {
+  const link = $('oidcLogin');
+  if (!link || !loginUrl) return;
+  link.href = loginUrl;
+  link.hidden = false;
+}
+
+// Link panel: only meaningful for a signed-in account on a deployment that
+// requires login, which is exactly when the server advertises the provider.
+async function wireOidcLink() {
+  const form = $('oidcLinkForm');
+  if (!form) return;
+  let current = null;
+  try {
+    const response = await fetch('/api/auth/current');
+    if (!response.ok) return;
+    current = await response.json();
+  } catch { return; }
+  if (!current?.authRequired || !current?.user || current.user.isGuest) return;
+  if (!current.user.id) return;
+  form.hidden = false;
+  const submit = $('oidcLinkSubmit'), error = $('oidcLinkError'), unlink = $('oidcUnlink');
+  const refresh = async () => {
+    try {
+      const response = await fetch('/api/auth/oidc/identities');
+      if (!response.ok) return;
+      const body = await response.json();
+      unlink.hidden = !(body.identities || []).length;
+    } catch { /* leave the button hidden */ }
+  };
+  refresh();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    error.textContent = '';
+    submit.disabled = true;
+    try {
+      const response = await fetch('/api/auth/oidc/link', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({password: form.elements.password.value}),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.redirectUrl) throw new Error(authErrorMessage(response.status, payload, true));
+      location.href = payload.redirectUrl;
+    } catch (err) { error.textContent = err.message; submit.disabled = false; }
+  };
+  unlink.onclick = async () => {
+    unlink.disabled = true;
+    try {
+      const response = await fetch('/api/auth/oidc/identities', {method: 'DELETE'});
+      if (!response.ok) throw new Error(t('解除绑定失败', 'Could not unlink'));
+      await refresh();
+    } catch (err) { error.textContent = err.message; unlink.disabled = false; }
+  };
+}
+
+showOidcNotice();
+wireOidcLink();
