@@ -185,6 +185,10 @@ func TestAssistantDiagnosticEndpointKeepsOnlySchemeAndHost(t *testing.T) {
 	if len(report.Attempts) != 1 || report.Attempts[0].Endpoint != "https://gateway.example.com" {
 		t.Fatalf("endpoint kept path or credentials: %+v", report.Attempts)
 	}
+	a.configure("/nonexistent/codex", assistantCLIRequest{Model: "codex:model", RunnerLogin: true})
+	if got := d.snapshot(g).Attempts[0].Endpoint; got != "CLI-managed (runner login)" {
+		t.Fatalf("runner login reported the personal endpoint: %q", got)
+	}
 }
 
 func TestAssistantDiagnosticCheckpointSkipsUnchangedEvidence(t *testing.T) {

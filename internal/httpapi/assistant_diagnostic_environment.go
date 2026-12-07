@@ -45,7 +45,9 @@ func (a *assistantDiagnosticAttempt) configure(bin string, req assistantCLIReque
 	switch engine {
 	case "codex":
 		endpoint, protocol = a.user.CodexBaseURL, "responses / app-server JSON-RPC"
-		if endpoint == "" {
+		if req.RunnerLogin {
+			endpoint = "CLI-managed (runner login)"
+		} else if endpoint == "" {
 			endpoint = "https://api.openai.com/v1"
 		}
 	case "claude-code":
