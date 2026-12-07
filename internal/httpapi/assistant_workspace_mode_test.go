@@ -595,6 +595,24 @@ func TestNativeApprovalRecognizesCLIGatewayAliases(t *testing.T) {
 	}
 }
 
+func TestNativeWorkspaceApprovalBlocksSubagentTurnControls(t *testing.T) {
+	gateway := &agentToolGateway{}
+	session := &AgentToolSession{Mode: AgentToolAssistant, RuntimeMode: domain.AssistantModeWorkspace, ExpiresAt: time.Now().Add(time.Minute)}
+	for _, name := range subagentBlockedTools {
+		for _, subagent := range []bool{false, true} {
+			raw, _ := json.Marshal(map[string]any{"name": name, "input": map[string]any{}, "subagent": subagent})
+			result := gateway.approveNativeTool(context.Background(), session, raw)
+			if wantAllow := !subagent; result.Allow != wantAllow || result.Pending {
+				t.Errorf("tool %s, subagent = %v: %+v", name, subagent, result)
+			}
+		}
+	}
+	ordinary := json.RawMessage(`{"name":"mcp__agentflow_session__workbench_publish_artifact","subagent":true,"input":{}}`)
+	if result := gateway.approveNativeTool(context.Background(), session, ordinary); !result.Allow {
+		t.Fatalf("subagent gateway tool blocked: %+v", result)
+	}
+}
+
 // A pending external write waits for the speaker: reading the generation from
 // an instance that does not run it must not decide it.
 // A review slower than one hook request answers pending; the next poll of
