@@ -94,13 +94,15 @@ type ProviderCredential struct {
 }
 
 type InvocationOptions struct {
-	RunID              string
-	NodeID             string
-	ResumeSessionID    string
-	GateResultPath     string
-	Repositories       []domain.RepositoryContext
-	RunnerLogin        bool
-	CodexContextWindow int64
+	Language              string
+	LocalizeBuiltinAssets bool
+	RunID                 string
+	NodeID                string
+	ResumeSessionID       string
+	GateResultPath        string
+	Repositories          []domain.RepositoryContext
+	RunnerLogin           bool
+	CodexContextWindow    int64
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.

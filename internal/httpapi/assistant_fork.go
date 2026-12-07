@@ -1,17 +1,19 @@
 package httpapi
 
 import (
-	"agentflow/internal/domain"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/gin-gonic/gin"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/locale"
+	"github.com/gin-gonic/gin"
 )
 
 func (h *assistantHandlers) forkSession(c *gin.Context) {
@@ -106,7 +108,8 @@ func (h *assistantHandlers) forkSession(c *gin.Context) {
 	if owner == user.ID {
 		branchKnowledgeRefs = append([]domain.KnowledgeRef(nil), source.KnowledgeRefs...)
 	}
-	branch := domain.AssistantSession{ID: newAssistantSessionID(), UserID: user.ID, ProjectID: source.ProjectID, IssueID: source.IssueID, Model: source.Model, Effort: source.Effort, Executor: executor, Messages: append(prefix, edited), Shared: source.Shared, RunID: source.RunID, ParentSessionID: source.ID, RootSessionID: source.RootSessionID, ForkMessageIndex: index, KnowledgeRefs: branchKnowledgeRefs, KnowledgeRestricted: source.KnowledgeRestricted || len(source.KnowledgeRefs) > 0, Title: "分支 · " + truncateRunes(edited.Content, 28)}
+	title := locale.Request(c.Request).Text("分支", "Branch") + " · " + truncateRunes(edited.Content, 28)
+	branch := domain.AssistantSession{ID: newAssistantSessionID(), UserID: user.ID, ProjectID: source.ProjectID, IssueID: source.IssueID, Model: source.Model, Effort: source.Effort, Executor: executor, Messages: append(prefix, edited), Shared: source.Shared, RunID: source.RunID, ParentSessionID: source.ID, RootSessionID: source.RootSessionID, ForkMessageIndex: index, KnowledgeRefs: branchKnowledgeRefs, KnowledgeRestricted: source.KnowledgeRestricted || len(source.KnowledgeRefs) > 0, Title: title}
 	if branch.RootSessionID == "" {
 		branch.RootSessionID = source.ID
 	}

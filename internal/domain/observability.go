@@ -25,6 +25,8 @@ type TelemetrySource struct {
 
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
+	// Language is pinned when the run starts so retries and child runs use the same language.
+	Language        string `json:"language,omitempty"`
 	ExecutionPinned bool   `json:"executionPinned,omitempty"`
 	ProjectID       string `json:"projectId,omitempty"`
 	IssueID         string `json:"issueId,omitempty"`
@@ -99,6 +101,9 @@ func (c TelemetryContext) AllowsPersonalKnowledge() bool {
 type ClarificationInput struct {
 	Status   string `json:"status"` // included, not_ready, missing
 	Revision string `json:"revision,omitempty"`
+	// Source is "conversation" when the dispatch carried a clarification
+	// agreed in an AI workspace conversation.
+	Source string `json:"source,omitempty"`
 }
 
 type MetricPoint struct {

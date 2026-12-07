@@ -86,6 +86,9 @@ const clarificationNeedsConfirm = () => false;
 const conversationWorkspaceIssue = () => false;
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const cachedRun = () => null;
+let projectWritable = true;
+const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -119,6 +122,13 @@ assert.ok(!failed.includes('data-resume-run') && !failed.includes('data-pass-nod
 const waiting = issueActionButtons({id:'issue-1',run:{...run,status:'waiting'},stage:'waiting'});
 assert.ok(waiting.includes('去确认'));
 assert.equal((waiting.match(/class="issue-act /g)||[]).length, 1);
+projectWritable = false;
+const readonly = issueActionButtons({id:'issue-1',run,stage:'failed'});
+assert.ok(readonly.includes('data-open-issue="issue-1"'));
+assert.equal((readonly.match(/<button/g)||[]).length, 1);
+assert.ok(!readonly.includes('issue-act-more'));
+assert.ok(!readonly.includes('data-rerun-from-here') && !readonly.includes('data-retrigger-issue') && !readonly.includes('data-trigger-issue'));
+projectWritable = true;
 state.data.workflows = [{id:'wf',version:2,revision:1}];
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{}}), '');
 assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 LOOP'));
@@ -1880,6 +1890,7 @@ global.window = {
   innerWidth: 1200,
   innerHeight: 800
 };
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.document = {
   hidden: false,
@@ -1937,6 +1948,15 @@ if (!readyPaneHtml.includes('data-dispatch-issue="iss-test-2"')) {
 if (!readyPaneHtml.includes('触发需求')) {
   console.error('clarifyPane ready does not contain 触发需求:', readyPaneHtml);
   process.exit(1);
+}
+const chatIssue = {...succeededIssue, sopMode: 'none'};
+const chatPaneHtml = clarifyPane(chatIssue, null);
+if (!chatPaneHtml.includes('data-chat-issue="iss-test-2"') || chatPaneHtml.includes('data-dispatch-issue') || chatPaneHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Clarification must continue in the linked chat for an issue without a LOOP');
+}
+const pendingChatHtml = clarifyPane({...pendingIssue, sopMode: 'none'}, null);
+if (!pendingChatHtml.includes('data-retry-clarify') || pendingChatHtml.includes('data-chat-issue') || pendingChatHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Write-back confirmation must precede the chat handoff');
 }
 // 4. Dispatched task active state handling
 const dispatchedIssue = {
@@ -2360,6 +2380,7 @@ func TestRunElapsedShowsExecutionTimeNotWallClock(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 eval(code.slice(code.indexOf('function duration('), code.indexOf('function metricsIssueSource(')));
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function runFinishedAt('), code.indexOf('function relativeTime(')));
 const hour = 3600000, created = new Date(Date.now() - 45 * hour).toISOString();
 const settled = {status:'succeeded', createdAt:created, timing:{executionMs:5*hour, wallMs:45*hour, waitingMs:40*hour, asOf:new Date(Date.now()-hour).toISOString()}};
@@ -2489,6 +2510,7 @@ const runs = {};
 const cachedRun = id => runs[id]||null;
 const state = {data:{tasks:[{runId:'run-1',issueId:'iss-1'}], issues:[{id:'iss-1',title:'移除多余分组标题',projectId:'p1',number:31}], projects:[{id:'p1',key:'AF'}], workflows:[]}};
 eval(code.slice(code.indexOf('function huiIcon('), code.indexOf('// stage.key alone is not enough')));
+eval(code.slice(code.indexOf('function workflowDisplayName('), code.indexOf('function projectDefaultSOPField(')));
 eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
 eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));

@@ -7,6 +7,14 @@ const PREVIEW_BUILD_AGENT_ID='af-preview-builder';
 const SOP_AUTO_SANDBOX=' ';
 function sopSandboxValue(wf){return wf?.autoSelectSandbox?SOP_AUTO_SANDBOX:wf?.sandboxProfileId||''}
 function sopAutoSandboxLabel(){return lfT('由 Agent 选择','Let Agent choose')}
+function sopSandboxLabel(sandbox){
+  const name=sandbox?.name||sandbox?.id||'';
+  if(sandbox?.id==='generic-docker'&&(name==='Docker 隔离沙箱'||name==='通用后端容器沙箱')){
+    return lfT(name,'Docker sandbox');
+  }
+  return name;
+}
+function sopWizardStepCount(steps){return lfT(`${steps} 个节点`,`${steps} ${steps===1?'step':'steps'}`)}
 function sopSandboxPendingText(workflowID){
   return (state.data?.workflows||[]).some(wf=>wf.id===workflowID&&wf.autoSelectSandbox)
     ?lfT('正在选择沙箱…','Selecting sandbox…'):'';
@@ -111,27 +119,59 @@ function syncPreviewBuildGraph(){
   });
   sinks.forEach((n,i)=>wf.edges.push({id:'af-preview-build-edge-'+(i+1),source:n.id,target:PREVIEW_BUILD_NODE_ID,when:'success'}));
 }
-function flowReadOnly(wf=state.workflow){return !wf||wf.status==='archived'||catalogForeign(wf.projectId)||(catalogGeneric(wf)&&!isPlatformAdmin())}
+function flowReadOnly(wf=state.workflow){
+  if(!wf||wf.status==='archived')return true;
+  if(catalogGeneric(wf))return !isPlatformAdmin();
+  return catalogForeign(wf.projectId)||!issueProjectWritable(wf.projectId);
+}
 function flowReadOnlyReason(wf=state.workflow){
   if(!wf)return '先选择或新建一条 LOOP';
   if(wf.status==='archived')return lfT('请从已归档列表恢复此 LOOP','Restore this LOOP from the Archived list');
-  return catalogGeneric(wf)?'通用模板为只读，请先「复制到本项目」再修改':'这是其他项目的共享 LOOP，请先复制到本项目再改';
+  if(catalogGeneric(wf))return lfT('通用模板为只读，请先「复制到本项目」再修改','Copy this built-in template to your project to edit it');
+  if(catalogForeign(wf.projectId))return lfT('这是其他项目的共享 LOOP，请先复制到本项目再改','Copy this shared LOOP to your project to edit it');
+  return lfT('此项目仅可查看','Read-only access to this project');
 }
 function flowStatusPill(wf){
   if(wf.status==='archived')return {cls:'ro',label:lfT('已归档','Archived')};
   if(catalogGeneric(wf))return isPlatformAdmin()?{cls:'draft',label:'通用模板 · 可编辑'}:{cls:'ro',label:'只读'};
-  if(catalogForeign(wf.projectId))return {cls:'ro',label:'只读'};
+  if(flowReadOnly(wf))return {cls:'ro',label:lfT('只读','Read-only')};
   if(state.workflowDirty||!wf.revision)return {cls:'draft',label:lfT('未保存的工作稿','Unsaved draft')};
   if(!workflowNeedsPublish(wf))return {cls:'ok',label:lfT('已发布内容','Published content')};
   return {cls:'draft',label:lfT('已保存草稿','Saved draft')};
 }
 let workflowPublishing=false;
 const copiedWorkflowRoleChecks=new Map();
+function missingWorkflowRoles(workflow){
+  return (workflow?.nodes||[]).filter(node=>node.type==='agent'&&node.agentId&&!isPreviewBuildNode(node.id)
+    &&!(state.data.agents||[]).some(role=>role.id===node.agentId&&projectWorkflowAgent(role,workflow.projectId)));
+}
 function prepareWorkflowCopy(workflow,forceRefresh=false){
   replaceCatalogItem('workflow',workflow);
   const bindings=(workflow.nodes||[]).filter(node=>node.type==='agent'&&node.agentId&&!isPreviewBuildNode(node.id));
-  const hasMissing=bindings.some(node=>!(state.data.agents||[]).some(role=>role.id===node.agentId&&projectWorkflowAgent(role,workflow.projectId)));
-  if(bindings.length&&(forceRefresh||hasMissing))copiedWorkflowRoleChecks.set(workflow.id,{status:'loading'});
+  if(bindings.length&&(forceRefresh||missingWorkflowRoles(workflow).length))copiedWorkflowRoleChecks.set(workflow.id,{status:'loading'});
+}
+// A LOOP copied outside this page (by the AI assistant, in another tab or by
+// another member) binds roles created after the role catalog was loaded, and
+// the catalog list refresh brings in the LOOP but not its roles. Reload the
+// catalog before calling them unavailable; roles still missing afterwards are
+// not fetched again until the set changes.
+const workflowRoleReloads=new Map();
+function missingWorkflowRoleKey(workflow){return missingWorkflowRoles(workflow).map(node=>node.agentId).sort().join(',')}
+function workflowRolesLoading(workflow=state.workflow){
+  return copiedWorkflowRoleChecks.get(workflow?.id)?.status==='loading'||workflowRoleReloads.get(workflow?.id)==='loading';
+}
+async function reloadMissingWorkflowRoles(workflow=state.workflow){
+  if(!workflow?.id||catalogGeneric(workflow)||copiedWorkflowRoleChecks.has(workflow.id))return false;
+  const key=missingWorkflowRoleKey(workflow),previous=workflowRoleReloads.get(workflow.id);
+  if(!key||previous==='loading'||previous===key)return false;
+  workflowRoleReloads.set(workflow.id,'loading');
+  if(state.workflow?.id===workflow.id){renderCanvas();renderProperties()}
+  const loaded=await reloadCatalogAfterAdoption();
+  const current=state.workflow?.id===workflow.id?state.workflow:workflow;
+  const still=loaded?missingWorkflowRoleKey(current):'';
+  if(still)workflowRoleReloads.set(workflow.id,still);else workflowRoleReloads.delete(workflow.id);
+  if(state.workflow?.id===workflow.id){renderCanvas();renderProperties()}
+  return loaded&&!still;
 }
 async function reloadCopiedWorkflowRoles(workflow){
   if(!copiedWorkflowRoleChecks.has(workflow.id))return true;
@@ -140,8 +180,7 @@ async function reloadCopiedWorkflowRoles(workflow){
   const stored=(state.data.workflows||[]).find(item=>item.id===workflow.id)||workflow;
   const loaded=await reloadCatalogAfterAdoption(stored);
   const current=state.workflow?.id===workflow.id?state.workflow:workflow;
-  const missing=(current.nodes||[]).filter(n=>n.type==='agent'&&n.agentId&&!isPreviewBuildNode(n.id)
-    &&!(state.data.agents||[]).some(role=>role.id===n.agentId&&projectWorkflowAgent(role,current.projectId)));
+  const missing=missingWorkflowRoles(current);
   if(loaded&&!missing.length)copiedWorkflowRoleChecks.delete(workflow.id);
   else copiedWorkflowRoleChecks.set(workflow.id,{status:'failed',missing:missing.map(workflowStepLabel)});
   if(state.workflow?.id===workflow.id){renderWorkflowMeta();renderCanvas();renderProperties()}
@@ -190,10 +229,17 @@ function renderFlowHeader(){
   if(chip){
     chip.hidden=!wf;
     const sb=(state.data?.sandboxes||[]).find(s=>s.id===wf?.sandboxProfileId),label=$('#sandboxChipLabel');
-    if(label)label.textContent=wf?.autoSelectSandbox?sopAutoSandboxLabel():sb?.name||wf?.sandboxProfileId||'未设置沙箱';
+    if(label)label.textContent=wf?.autoSelectSandbox?sopAutoSandboxLabel():(sb?sopSandboxLabel(sb):wf?.sandboxProfileId)||'未设置沙箱';
   }
   const ro=flowReadOnly(wf),pending=!!(wf&&state.workflowDirty&&!ro);
-  const canCopy=Boolean(wf&&ro&&state.projectFilter&&wf.status!=='archived'&&(catalogGeneric(wf)||wf.shared));
+  const settingsFields=$('#flowSettingsFields');if(settingsFields)settingsFields.disabled=ro;
+  const settingsHint=$('#flowSettingsStatusHint');
+  if(settingsHint)settingsHint.textContent=wf&&ro?flowReadOnlyReason(wf):lfT('修改后点击右上角「保存」生效','Save your changes using the button above');
+  const canWriteProject=issueProjectWritable(state.projectFilter);
+  for(const selector of ['#newSOPFromFlow','#flowFromTemplate']){
+    const button=$(selector);if(button)button.hidden=!canWriteProject;
+  }
+  const canCopy=Boolean(wf&&ro&&state.projectFilter&&canWriteProject&&wf.status!=='archived'&&(catalogGeneric(wf)||catalogForeign(wf.projectId)&&wf.shared));
   const copyToProject=$('#flowCopyToProject');
   if(copyToProject){
     const label=lfT('复制到本项目并编辑','Copy to this project and edit');
@@ -211,7 +257,7 @@ function renderFlowHeader(){
   const label=$('#saveStateLabel');if(label)label.textContent=pending?'保存':'已保存';
   const top=$('#saveState');if(top){top.textContent=state.workflowDirty?'有未保存更改':'已同步';top.style.color=state.workflowDirty?'#e59a24':''}
   const publish=$('#publishWorkflow');
-  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
+  if(publish){publish.hidden=canCopy;publish.disabled=ro||workflowPublishing||!workflowNeedsPublish(wf);publish.dataset.tip=ro?flowReadOnlyReason(wf):workflowPublishing?'正在发布':!workflowNeedsPublish(wf)?'当前内容已发布，修改后可发布新版本':'发布为新版本';publish.setAttribute('aria-busy',String(workflowPublishing))}
   const quickSave=$('#flowSettingsQuickSave');if(quickSave)quickSave.disabled=ro;
   const discard=$('#discardWorkflow');if(discard)discard.hidden=!(wf&&state.workflowDirty);
   $('#flowView')?.classList.toggle('fd-readonly',!!wf&&ro);
@@ -227,7 +273,7 @@ function renderWorkflowMeta(){
   // Generic templates and an unsaved AI draft are not in the project LOOP list.
   // Keep the open workflow selected while it is being previewed.
   const options=wf&&!workflows.some(w=>w.id===wf.id)?[wf,...workflows]:workflows;
-  $('#workflowSelect').innerHTML=options.map(w=>`<option value="${escapeHTML(w.id)}" ${wf&&w.id===wf.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  $('#workflowSelect').innerHTML=options.map(w=>`<option value="${escapeHTML(w.id)}" ${wf&&w.id===wf.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   if(!wf){
     $('#workflowName').value='';$('#workflowDescription').value='';$('#workflowOwner').value='';$('#workflowSandbox').innerHTML='';
     $('#workflowStatus').value='draft';$('#workflowTags').value='';$('#workflowMetricCategory').value='';$('#workflowSOPLane').value='';
@@ -273,7 +319,7 @@ async function switchFlowWorkflow(id){
   if(!next){toast('LOOP 不存在或已删除');return false}
   if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
-  markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();
+  markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
   void syncWorkflowFromServer(id);
   return true;
 }
@@ -441,7 +487,7 @@ function nodeMeta(n){
     const a=workflowAgent(n.agentId),generic=catalogGeneric(state.workflow);
     const e=(state.data.executors||[]).find(x=>x.id===(a?.executorId||n.executorId));
     const roleCheck=copiedWorkflowRoleChecks.get(state.workflow?.id);
-    const loading=roleCheck?.status==='loading';
+    const loading=workflowRolesLoading();
     const roleMissing=roleCheck?.status==='failed'?lfT('检查角色绑定','Check role binding'):lfT('角色不可用','Role unavailable');
     const subtitle=a?.name||(n.agentId?(loading?lfT('正在读取角色…','Loading role…'):generic?n.agentId:roleMissing):'未绑定角色');
     const tags=[];
@@ -576,7 +622,7 @@ function flowDiagnostics(){
     items.push({level:connected?'ok':'warn',title:workflowStepLabel(gate),nodeId:gate.id,connections:flowGateConnections(gate,nodes,edges),
       detail:connected?'':lfT('此门禁独立启动。若要把关某一步，请把它接入对应前后步骤。','This gate starts independently. Connect it to the steps it should control.')});
   }
-  nodes.forEach(n=>{if(isPreviewBuildNode(n.id)){const inDeg=edges.filter(e=>e.target===n.id).length;items.push({level:inDeg?'ok':'warn',title:n.name,detail:inDeg?`插在流程中间：${workflowPreviewModel(state.workflow)} 构建静态站点，运行成功后归档预览`:'还没有前序依赖，会作为流程入口直接运行；请从上游节点连线到此'});return}if(n.type==='agent'){const missing=[];const agent=workflowAgent(n.agentId);const generic=catalogGeneric(state.workflow);if(!n.agentId)missing.push('角色');else if(!agent)missing.push(generic?'通用模板角色未加载':'角色不属于当前项目或未共享');else if(!generic&&!(agent.executorId||n.executorId))missing.push('角色未选模型');if(!(n.artifactOutputs||[]).length&&!(agent?.artifactOutputs||[]).length)missing.push('角色产物契约');items.push({level:missing.length?'warn':'ok',title:n.name,detail:missing.length?`尚未配置：${missing.join('、')}`:generic?'已绑定通用模板角色；任务书与门禁在角色定义中':'已绑定角色；任务书与门禁在角色定义中'})}if(n.type==='sop'){const missing=[];const wf=sopWorkflowChoices(state.workflow.id).find(w=>w.id===n.sopWorkflowId)||(state.data.workflows||[]).find(w=>w.id===n.sopWorkflowId);if(!n.sopWorkflowId)missing.push('要跑的 LOOP');else if(!wf)missing.push('引用的 LOOP 不存在');if(n.sopWorkflowId===state.workflow.id)missing.push('不能引用自己');items.push({level:missing.length?'error':'ok',title:n.name,detail:missing.length?`尚未配置：${missing.join('、')}`:`引用「${wf.name}」，产物交给下一步`})}if(n.rejectTo&&!nodes.some(x=>x.id===n.rejectTo))items.push({level:'error',title:n.name,detail:'失败打回目标不存在'});else if(n.rejectTo&&!flowRejectTargetOK(n.id,n.rejectTo))items.push({level:'error',title:n.name,detail:n.rejectTo===n.id?'不能打回到自己':`失败只能打回到上游节点，「${nodes.find(x=>x.id===n.rejectTo)?.name||n.rejectTo}」不在它的上游`})});
+  nodes.forEach(n=>{if(isPreviewBuildNode(n.id)){const inDeg=edges.filter(e=>e.target===n.id).length;items.push({level:inDeg?'ok':'warn',title:n.name,detail:inDeg?lfT(`插在流程中间：${workflowPreviewModel(state.workflow)} 构建静态站点，运行成功后归档预览`,`Inserted mid-workflow: ${workflowPreviewModel(state.workflow)} builds the static site and archives the preview on success`):'还没有前序依赖，会作为流程入口直接运行；请从上游节点连线到此'});return}if(n.type==='agent'){const missing=[];const agent=workflowAgent(n.agentId);const generic=catalogGeneric(state.workflow);if(!n.agentId)missing.push('角色');else if(!agent)missing.push(generic?'通用模板角色未加载':'角色不属于当前项目或未共享');else if(!generic&&!(agent.executorId||n.executorId))missing.push('角色未选模型');if(!(n.artifactOutputs||[]).length&&!(agent?.artifactOutputs||[]).length)missing.push('角色产物契约');items.push({level:missing.length?'warn':'ok',title:n.name,detail:missing.length?`尚未配置：${missing.join('、')}`:generic?'已绑定通用模板角色；任务书与门禁在角色定义中':'已绑定角色；任务书与门禁在角色定义中'})}if(n.type==='sop'){const missing=[];const wf=sopWorkflowChoices(state.workflow.id).find(w=>w.id===n.sopWorkflowId)||(state.data.workflows||[]).find(w=>w.id===n.sopWorkflowId);if(!n.sopWorkflowId)missing.push('要跑的 LOOP');else if(!wf)missing.push('引用的 LOOP 不存在');if(n.sopWorkflowId===state.workflow.id)missing.push('不能引用自己');items.push({level:missing.length?'error':'ok',title:n.name,detail:missing.length?`尚未配置：${missing.join('、')}`:`引用「${wf.name}」，产物交给下一步`})}if(n.rejectTo&&!nodes.some(x=>x.id===n.rejectTo))items.push({level:'error',title:n.name,detail:'失败打回目标不存在'});else if(n.rejectTo&&!flowRejectTargetOK(n.id,n.rejectTo))items.push({level:'error',title:n.name,detail:n.rejectTo===n.id?'不能打回到自己':lfT(`失败只能打回到上游节点，「${nodes.find(x=>x.id===n.rejectTo)?.name||n.rejectTo}」不在它的上游`,`Failures can only reject to an upstream step; “${nodes.find(x=>x.id===n.rejectTo)?.name||n.rejectTo}” is not upstream`)})});
   nodes.forEach(n=>{if((incoming.get(n.id)||0)>1&&(!n.joinRule||n.joinRule==='all_success')&&flowHasConditionalAncestor(n.id,edges))items.push({level:'warn',title:n.name,detail:'此节点汇合条件分支；全部上游成功规则会在上游跳过时跳过本节点。'})});
   return items;
 }
@@ -667,7 +713,7 @@ function completeFlowConnect(target){
   if(outlet!=='reject')return connect(src.id,target.id);
   const prev=state.workflow.nodes.find(x=>x.id===src.rejectTo);
   if(!setRejectTo(src.id,target.id)){renderCanvas();return false}
-  flowToast(prev&&prev.id!==target.id?`「${src.name}」的打回目标已从「${prev.name}」改为「${target.name}」`:`「${src.name}」失败时打回到「${target.name}」`,{undo:true});
+  flowToast(prev&&prev.id!==target.id?lfT(`「${src.name}」的打回目标已从「${prev.name}」改为「${target.name}」`,`Send-back target for “${src.name}” changed from “${prev.name}” to “${target.name}”`):lfT(`「${src.name}」失败时打回到「${target.name}」`,`“${src.name}” now sends back to “${target.name}” on failure`),{undo:true});
   return true;
 }
 function cancelFlowConnect(){
@@ -943,8 +989,9 @@ function renderAgentPresets(){
   host.dataset.ready='1';
   const current=state.agentCreatePreset||'blank';
   const card=(id,icon,name,desc)=>`<button type="button" class="as-preset ${id===current?'active':''}" data-agent-preset="${id}" aria-pressed="${id===current?'true':'false'}"><span class="as-preset-icon">${icon}</span><b>${name}</b><small>${desc}</small></button>`;
-  const presetIcon=p=>({'developer':'码','reviewer':'审','tester':'测','coordinator':'交'})[p.id]||'角';
-  host.innerHTML=`<div class="as-presets agent-start-grid">${card('blank','空','空白','只填名称和模型，其余创建后再补')}${agentPresets.map(p=>card(p.id,presetIcon(p),p.name,p.desc)).join('')}</div>`;
+  const presetIcon=p=>({developer:lfT('码','Code'),reviewer:lfT('审','Review'),tester:lfT('测','Test'),coordinator:lfT('交','Ship')})[p.id]||lfT('角','Role');
+  const blank=card('blank',lfT('空','Blank'),lfT('空白','Blank'),lfT('只填名称和模型，其余创建后再补','Enter a name and model to start. Add other details after creating the role.'));
+  host.innerHTML=`<div class="as-presets agent-start-grid">${blank}${agentPresets.map(agentPresetCopy).map(p=>card(p.id,presetIcon(p),p.name,p.desc)).join('')}</div>`;
   host.querySelectorAll('[data-agent-preset]').forEach(button=>button.onclick=()=>applyAgentPreset(button.dataset.agentPreset));
 }
 function insertAgentPlaceholder(host, token){
@@ -962,21 +1009,21 @@ function insertAgentPlaceholder(host, token){
 // Placeholders the engine replaces when it renders a node's task brief
 // (internal/engine/prompt.go applyPromptPlaceholders, node_execute.go).
 const AGENT_PROMPT_PLACEHOLDERS=[
-  {t:'{{input}}',l:'任务输入',d:'本次运行的输入；不写时自动附在末尾'},
-  {t:'{{artifacts}}',l:'上游产物',d:'上游节点交付的产物清单；不写时自动附在末尾'},
-  {t:'{{upstream}}',l:'上游结论',d:'直接上游节点的输出；不写时自动附在末尾'},
-  {t:'{{feedback}}',l:'打回反馈',d:'本节点上一轮被打回或门禁失败的原因，首轮为空'},
-  {t:'{{rejectTo}}',l:'打回节点',d:'失败时打回的节点，未配置时为「上游实现节点」'},
-  {t:'{{repository}}',l:'仓库',d:'仓库名、工蜂项目、基线与本次工作分支'},
-  {t:'{{existingMR}}',l:'已有 MR',d:'本轮是否沿用已有分支与 MR 的说明'},
-  {t:'{{pipelineUrl}}',l:'流水线',d:'仓库绑定的流水线地址'},
+  {t:'{{input}}',l:'任务输入',en:'Task input',d:'本次运行的输入；不写时自动附在末尾',enD:'Input for this run; appended automatically if omitted'},
+  {t:'{{artifacts}}',l:'上游产物',en:'Upstream outputs',d:'上游节点交付的产物清单；不写时自动附在末尾',enD:'List of artifacts produced by upstream steps; appended automatically if omitted'},
+  {t:'{{upstream}}',l:'上游结论',en:'Upstream conclusion',d:'直接上游节点的输出；不写时自动附在末尾',enD:'Output from direct upstream steps; appended automatically if omitted'},
+  {t:'{{feedback}}',l:'打回反馈',en:'Send-back notes',d:'本节点上一轮被打回或门禁失败的原因，首轮为空',enD:'Reason this step was sent back or failed its gate on the previous round; empty on the first round'},
+  {t:'{{rejectTo}}',l:'打回节点',en:'Send back to',d:'失败时打回的节点，未配置时为「上游实现节点」',enD:'Target step when sent back on failure; defaults to the upstream implementation step'},
+  {t:'{{repository}}',l:'仓库',en:'Repository',d:'仓库名、工蜂项目、基线与本次工作分支',enD:'Repository name, project, baseline, and work branch for this run'},
+  {t:'{{existingMR}}',l:'已有 MR',en:'Existing MR',d:'本轮是否沿用已有分支与 MR 的说明',enD:'Instructions on whether to reuse an existing branch and PR/MR in this run'},
+  {t:'{{pipelineUrl}}',l:'流水线',en:'Pipeline',d:'仓库绑定的流水线地址',enD:'Pipeline URL bound to the repository'},
 ];
 function renderAgentTaskBook(a){
   const host=$('#agentTaskBookPanel');if(!host)return;
   const d=ensureAgentDraft(a);
   host.innerHTML=`<div class="as-prompt-box">
-      <div class="as-ph-bar" role="toolbar" aria-label="插入运行时变量"><span>插入</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${x.d}`)}">${x.l}</button>`).join('')}</div>
-      <textarea data-tp="prompt" aria-label="角色 prompt" placeholder="写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。">${escapeHTML(d.prompt||'')}</textarea>
+      <div class="as-ph-bar" role="toolbar" aria-label="${escapeHTML(lfT('插入运行时变量','Insert runtime variable'))}"><span>${lfT('插入','Insert')}</span>${AGENT_PROMPT_PLACEHOLDERS.map(x=>`<button type="button" data-insert-ph="${x.t}" data-tip="${escapeHTML(`${x.t} · ${lfT(x.d,x.enD)}`)}">${lfT(x.l,x.en)}</button>`).join('')}</div>
+      <textarea data-tp="prompt" aria-label="${escapeHTML(lfT('角色 prompt','Role prompt'))}" placeholder="${escapeHTML(lfT('写清它是谁、做什么、按什么顺序、哪些事不能做。\n\n例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。','Describe who this role is, what it does, in what order, and what it must not do.\n\nExample: You are an issue root-cause analyst who analyzes without modifying code. Read the issue and related source files, locate the exact file and function in fix-plan.md, reproduce first, narrow the scope, and outline the fix steps. Do not modify application code or run tests.'))}">${escapeHTML(d.prompt||'')}</textarea>
     </div>
     <p class="as-prompt-note" id="agentPromptNote"></p>`;
   const el=host.querySelector('[data-tp="prompt"]');
@@ -995,7 +1042,7 @@ function renderAgentGovernance(a){
   const after=(d.interventions||[]).some(x=>x.stage==='after_execution');
   const publish=(d.interventions||[]).some(x=>x.stage==='before_publish');
   host.innerHTML=`<div class="as-section-stack">
-    <section class="as-section-block as-loop-card"><div class="as-section-head"><b>做不对应再试一次</b><small>同一沙箱里重跑，适合测试失败后只修失败项</small></div><label class="as-switch-row"><span><b>启用自动重试</b><small>门禁失败后进入下一轮，直到通过或达到次数上限</small></span><input name="loopEnabled" type="checkbox" ${loop.enabled?'checked':''} role="switch"></label><div class="as-grid as-grid-tight"><label class="as-field"><span>最多试几轮</span><input name="loopMaxIterations" type="number" min="1" max="12" value="${loop.maxIterations||3}"></label><label class="as-field"><span>试完仍失败</span><select name="loopOnExhausted" class="select"><option value="fail" ${loop.onExhausted!=='human'?'selected':''}>标记失败并停下</option><option value="human" ${loop.onExhausted==='human'?'selected':''}>交给人工处理</option></select></label><label class="as-field wide"><span>下一轮怎么提醒它</span><textarea name="loopFeedbackPrompt" rows="2" placeholder="读 {{feedback}}，只修失败项，不要重做已经通过的部分">${escapeHTML(loop.feedbackPrompt||'')}</textarea></label></div></section>
+    <section class="as-section-block as-loop-card"><div class="as-section-head"><b>做不对应再试一次</b><small>同一沙箱里重跑，适合测试失败后只修失败项</small></div><label class="as-switch-row"><span><b>启用自动重试</b><small>门禁失败后进入下一轮，直到通过或达到次数上限</small></span><input name="loopEnabled" type="checkbox" ${loop.enabled?'checked':''} role="switch"></label><div class="as-grid as-grid-tight"><label class="as-field"><span>最多试几轮</span><input name="loopMaxIterations" type="number" min="1" max="12" value="${loop.maxIterations||3}"></label><label class="as-field"><span>试完仍失败</span><select name="loopOnExhausted" class="select"><option value="fail" ${loop.onExhausted!=='human'?'selected':''}>标记失败并停下</option><option value="human" ${loop.onExhausted==='human'?'selected':''}>交给人工处理</option></select></label><label class="as-field wide"><span>下一轮怎么提醒它</span><textarea name="loopFeedbackPrompt" rows="2" placeholder="${escapeHTML(lfT('读 {{feedback}}，只修失败项，不要重做已经通过的部分','Read {{feedback}}, fix only the failed items, and keep passing parts intact'))}">${escapeHTML(loop.feedbackPrompt||'')}</textarea></label></div></section>
     <section class="as-section-block"><div class="as-section-head"><b>要交的文件</b><small>写相对工作区的路径，例如 <code>fix-plan.md</code></small></div><div id="agentArtifactPanel"></div></section>
     <section class="as-section-block"><div class="as-section-head"><b>产物通过后的门禁命令</b><small>必需产物先校验；通过后才按顺序执行这些命令</small></div><div id="agentGatePanel"></div></section>
     <section class="as-section-block"><div class="as-section-head"><b>要不要人看一眼</b><small>打开后，运行会停在「待我确认」</small></div><div class="as-toggle-grid"><label class="as-switch-row"><span><b>做完后先复核</b><small>Agent 写完结论，人批准再往下走</small></span><input name="interventionAfter" type="checkbox" ${after?'checked':''} role="switch"></label><label class="as-switch-row"><span><b>交文件前先确认</b><small>磁盘产物落盘前停一下</small></span><input name="interventionPublish" type="checkbox" ${publish?'checked':''} role="switch"></label></div></section>
@@ -1115,7 +1162,7 @@ function renderAgentAssetsPanel(a){
   const d=ensureAgentDraft(a);
   const generic=catalogGeneric(state.workflow);
   const col=(title,sub,name,items,selected)=>{const vis=name==='mcpServers'?(generic?(items||[]):visibleMCPAssets(items)):(name==='rules'||name==='skills'?(items||[]).filter(item=>catalogVisible(item.projectId,item.shared)):visibleAssets(items));const picked=vis.filter(item=>name==='mcpServers'&&generic?genericMCPChecked(item.id,selected):(selected||[]).includes(item.id)).length;const empty=name==='mcpServers'?(generic?'通用模板绑定市场别名（如 github），运行时落到当前项目已安装的 MCP':'这个项目或你的个人范围还没有 MCP，先到「MCP 管理」里添加'):name==='rules'?'这个项目还没有可用规则，先到「规则管理」里添加或共享':name==='skills'?'这个项目还没有可用技能，先到「技能管理」里添加或共享':'这个项目还没有此类配置，先到「沙箱管理」里添加';return `<div class="as-asset-col"><div class="as-asset-col-head"><b>${title}</b><span>${sub}${picked?` · 已选 ${picked}`:''}</span></div><div class="as-asset-search"><span>⌕</span><input type="search" data-asset-filter="${name}" placeholder="搜索名称…"></div><div class="as-asset-list" data-asset-list="${name}">${vis.map(x=>`<label class="as-asset-item"><input type="checkbox" name="${name}" value="${escapeHTML(x.id)}" ${(name==='mcpServers'&&generic?genericMCPChecked(x.id,selected):(selected||[]).includes(x.id))?'checked':''}><div><b>${escapeHTML(x.name)}</b><small>${escapeHTML(x.description||x.id)}${x.shared&&x.projectId!==state.projectFilter?' · 共享':''}</small></div></label>`).join('')||`<div class="as-empty">${empty}</div>`}</div></div>`};
-  host.innerHTML=`<section class="as-section-block as-platform-mcp-section"><div class="as-section-head"><b>平台能力</b><small>独立开关，不占用 MCP 列表</small></div><label class="as-switch-row"><span><b>接入平台 MCP（LoopForge）</b><small>开启后，这个角色运行时通过平台 MCP（agentflow-platform）直接调用平台侧功能：需求、任务、运行、项目等平台操作。</small></span><input type="checkbox" name="platformMcp" ${d.platformMcp?'checked':''} role="switch"></label><label class="as-switch-row"><span><b>接入我的知识库</b><small>开启后，在 SOP 节点运行或对话 @角色 时自动挂载当前执行人已启用的个人知识库连接器作为默认保底（只读检索并标注引用来源），若节点同时关联了知识库则自动取并集。</small></span><input type="checkbox" name="knowledgeBase" ${d.knowledgeBase?'checked':''} role="switch"></label></section><div class="as-assets">${col('必须遵守','规则','rules',state.data.rules,d.rules)}${col('怎么干活','技能','skills',state.data.skills,d.skills)}${col('外部工具','MCP','mcpServers',generic?genericTemplateMCPOptions(d.mcpServers):state.data.mcpServers,d.mcpServers)}</div><section class="as-section-block as-hook-section"><div class="as-section-head"><b>运行时 Hook</b><small>在工具调用前后插一段脚本，比如拦危险命令。一般可以先不配。</small></div><div id="agentHookPanel"></div></section>`;
+  host.innerHTML=`<section class="as-section-block as-platform-mcp-section"><div class="as-section-head"><b>平台能力</b><small>独立开关，不占用 MCP 列表</small></div><label class="as-switch-row"><span><b>接入平台 MCP（LoopForge）</b><small>${lfT('开启后，这个角色运行时通过平台 MCP（agentflow-platform）直接调用平台侧功能：需求、任务、运行、项目等平台操作。','Lets this role work with requirements, tasks, runs, and projects through platform MCP (agentflow-platform).')}</small></span><input type="checkbox" name="platformMcp" ${d.platformMcp?'checked':''} role="switch"></label><label class="as-switch-row"><span><b>接入我的知识库</b><small>开启后，在 SOP 节点运行或对话 @角色 时自动挂载当前执行人已启用的个人知识库连接器作为默认保底（只读检索并标注引用来源），若节点同时关联了知识库则自动取并集。</small></span><input type="checkbox" name="knowledgeBase" ${d.knowledgeBase?'checked':''} role="switch"></label></section><div class="as-assets">${col('必须遵守','规则','rules',state.data.rules,d.rules)}${col('怎么干活','技能','skills',state.data.skills,d.skills)}${col('外部工具','MCP','mcpServers',generic?genericTemplateMCPOptions(d.mcpServers):state.data.mcpServers,d.mcpServers)}</div><section class="as-section-block as-hook-section"><div class="as-section-head"><b>运行时 Hook</b><small>在工具调用前后插一段脚本，比如拦危险命令。一般可以先不配。</small></div><div id="agentHookPanel"></div></section>`;
   host.querySelectorAll('[data-asset-filter]').forEach(input=>input.oninput=()=>{const q=input.value.trim().toLowerCase();input.closest('.as-asset-col').querySelectorAll('.as-asset-item').forEach(row=>row.hidden=!!q&&!row.textContent.toLowerCase().includes(q))});
   const mcpHead=host.querySelector('[data-asset-list="mcpServers"]')?.closest('.as-asset-col')?.querySelector('.as-asset-col-head');
   const projectQuery=state.projectFilter?`?projectId=${encodeURIComponent(state.projectFilter)}`:'';
@@ -1178,11 +1225,11 @@ function renderAgentSummary(){
   const loopOn=f?.elements?.loopEnabled?.checked??d.loop?.enabled;
   const note=$('#agentPromptNote');
   if(note){
-    const parts=['角色名'];
-    if(arts)parts.push(`${arts} 个产物`);
-    if(gates)parts.push(`${gates} 条门禁`);
-    parts.push(loopOn?`最多 ${f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3} 轮重试`:'重试策略');
-    note.textContent=`运行时自动附上：${parts.join('、')}`;
+    const parts=['角色名'],partsEn=['role name'],tries=f?.elements?.loopMaxIterations?.value||d.loop?.maxIterations||3;
+    if(arts){parts.push(`${arts} 个产物`);partsEn.push(`${arts} artifact${arts===1?'':'s'}`)}
+    if(gates){parts.push(`${gates} 条门禁`);partsEn.push(`${gates} gate${gates===1?'':'s'}`)}
+    parts.push(loopOn?`最多 ${tries} 轮重试`:'重试策略');partsEn.push(loopOn?`up to ${tries} retries`:'retry policy');
+    note.textContent=lfT(`运行时自动附上：${parts.join('、')}`,`Added at run time: ${partsEn.join(', ')}`);
   }
   const desc=f?.elements?.description,count=$('#agentDescCount');
   if(desc&&count)count.textContent=`${desc.value.length}/${desc.maxLength>0?desc.maxLength:160}`;
@@ -1207,9 +1254,12 @@ function agentBindCard(n){
   const exec=(state.data.executors||[]).find(x=>x.id===(agent?.executorId||n.executorId));
   const generic=catalogGeneric(state.workflow);
   const projectId=state.workflow?.projectId||state.projectFilter||'',projects=state.data.projects||[];
-  const invalid=n.agentId&&!agent?'<option value="" selected disabled>当前绑定角色不可用，请重新选择</option>':'';
+  const invalid=n.agentId&&!agent?`<option value="" selected disabled>${workflowRolesLoading()?lfT('正在读取角色…','Loading role…'):'当前绑定角色不可用，请重新选择'}</option>`:'';
   const available=workflowAgents(),owned=available.filter(x=>!generic&&x.projectId===projectId),shared=available.filter(x=>!generic&&x.projectId!==projectId);
-  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''}>${escapeHTML(x.name)}${!generic&&x.projectId!==projectId?` · 来自 ${escapeHTML(owner)}`:''}</option>`}).join('');
+  // Same-named roles from different LOOPs read alike in a <select>; name the owner when names collide.
+  const colliding=agentsNeedingOwnerLabel(available),referenced=agentReferenceWorkflows();
+  const ownerSuffix=x=>colliding.has(normalizeRoleName(x.name))?` · ${agentOwnerLabel(x,referenced)}`:'';
+  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''} data-i18n-skip>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?`${lfT(' · 来自 ',' · From ')}${escapeHTML(owner)}`:''}</option>`}).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="通用模板角色 · ${available.length} 个">${options(available)}</optgroup>`:'')
     :(owned.length?`<optgroup label="本项目角色 · ${owned.length} 个">${options(owned)}</optgroup>`:'')+(shared.length?`<optgroup label="共享角色 · ${shared.length} 个">${options(shared)}</optgroup>`:'');
@@ -1300,13 +1350,16 @@ function flowRouteOptionAllowed(n,type){
   return true;
 }
 function clearedRoutingSummary(n,conditioned){
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
   const parts=[];
-  if(conditioned.length)parts.push(`${conditioned.length} 条分支条件`);
-  if(n.defaultTarget)parts.push('默认分支');
-  return parts.join('和');
+  if(conditioned.length)parts.push(t(`${conditioned.length} 条分支条件`,`${conditioned.length} branch condition${conditioned.length===1?'':'s'}`));
+  if(n.defaultTarget)parts.push(t('默认分支','the default route'));
+  return parts.join(t('和',' and '));
 }
 function confirmRepositoryScopeSwitch(n,conditioned){
-  return afConfirm({title:'切换到每个代码仓库？',message:`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${clearedRoutingSummary(n,conditioned)}。`,danger:true,confirmText:'清除并切换',cancelText:'保持当前范围'});
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const summary=clearedRoutingSummary(n,conditioned);
+  return afConfirm({title:t('切换到每个代码仓库？','Switch to every repository?'),message:t(`仓库级脚本不能按路由标签或 JSON 产物选路，切换后会清除该节点的${summary}。`,`Repository scripts can't route on labels or JSON artifacts. Switching clears ${summary}.`),danger:true,confirmText:t('清除并切换','Clear and switch'),cancelText:t('保持当前范围','Keep the current scope')});
 }
 function clearRoutingForRepositoryScope(n,conditioned){
   conditioned.forEach(edge=>{delete edge.condition});
@@ -1326,9 +1379,9 @@ function flowRoutingPane(n){
   const rows=outgoing.map((e,edgeIndex)=>{
     const c=e.condition||{},isDefault=n.defaultTarget===e.target;
     const routeAllowed=flowRouteOptionAllowed(n,'route'),artifactAllowed=flowRouteOptionAllowed(n,'artifact');
-    return `<div class="fd-field" data-route-edge="${escapeHTML(e.id)}" data-route-edge-index="${edgeIndex}"><label>→ ${escapeHTML(byId.get(e.target)?.name||e.target)}</label><select class="select" data-route-field="type" ${isDefault?'disabled':''}><option value="" ${!c.type?'selected':''}>无条件</option><option value="route" ${c.type==='route'?'selected':''} ${routeAllowed?'':'disabled'}>路由标签${routeAllowed?'':'（仅支持 Run 级 Agent/脚本节点）'}</option><option value="artifact" ${c.type==='artifact'?'selected':''} ${artifactAllowed?'':'disabled'}>JSON 产物字段${artifactAllowed?'':'（仅支持 Run 级 Agent/脚本节点）'}</option></select>${c.type==='route'?`<input class="input" data-route-field="values" value="${escapeHTML((c.values||[]).join(', '))}" placeholder="标签，多个用逗号分隔">`:''}${c.type==='artifact'?`<input class="input" data-route-field="artifact" value="${escapeHTML(c.artifact||'')}" placeholder="已声明的产物名称"><input class="input" data-route-field="pointer" value="${escapeHTML(c.pointer||'')}" placeholder="JSON Pointer，例如 /size"><input class="input" data-route-field="equals" value="${escapeHTML(JSON.stringify(c.equals===undefined?'':c.equals))}" placeholder='JSON 值，例如 "small"'>`:''}${isDefault?'<p class="prop-hint">所有条件均未命中时走此分支。</p>':''}</div>`;
+    return `<div class="fd-field" data-route-edge="${escapeHTML(e.id)}" data-route-edge-index="${edgeIndex}"><label>→ ${escapeHTML(byId.get(e.target)?.name||e.target)}</label><select class="select" data-route-field="type" ${isDefault?'disabled':''}><option value="" ${!c.type?'selected':''}>无条件</option><option value="route" ${c.type==='route'?'selected':''} ${routeAllowed?'':'disabled'}>${lfT(`路由标签${routeAllowed?'':'（仅支持 Run 级 Agent/脚本节点）'}`,`Route label${routeAllowed?'':' (Run-scoped Agent/script steps only)'}`)}</option><option value="artifact" ${c.type==='artifact'?'selected':''} ${artifactAllowed?'':'disabled'}>${lfT(`JSON 产物字段${artifactAllowed?'':'（仅支持 Run 级 Agent/脚本节点）'}`,`JSON artifact field${artifactAllowed?'':' (Run-scoped Agent/script steps only)'}`)}</option></select>${c.type==='route'?`<input class="input" data-route-field="values" value="${escapeHTML((c.values||[]).join(', '))}" placeholder="标签，多个用逗号分隔">`:''}${c.type==='artifact'?`<input class="input" data-route-field="artifact" value="${escapeHTML(c.artifact||'')}" placeholder="已声明的产物名称"><input class="input" data-route-field="pointer" value="${escapeHTML(c.pointer||'')}" placeholder="JSON Pointer，例如 /size"><input class="input" data-route-field="equals" value="${escapeHTML(JSON.stringify(c.equals===undefined?'':c.equals))}" placeholder='JSON 值，例如 "small"'>`:''}${isDefault?'<p class="prop-hint">所有条件均未命中时走此分支。</p>':''}</div>`;
   }).join('');
-  return `<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">分支与汇合</span></div><div class="fd-sec-b"><div class="fd-field"><label>汇合规则</label><select class="select" data-p="joinRule"><option value="" ${!n.joinRule||n.joinRule==='all_success'?'selected':''}>全部上游成功</option><option value="none_failed_min_one_success" ${n.joinRule==='none_failed_min_one_success'?'selected':''}>至少一个成功，允许其他分支跳过</option></select>${warning}</div>${rows}${outgoing.length?`<div class="fd-field"><label>默认分支</label><select class="select" data-p="defaultTarget"><option value="">不设置</option>${options}</select><p class="prop-hint">默认分支应选择无条件连线；没有命中且未设置默认分支时节点失败。</p></div>`:''}${n.type==='script'?'<p class="prop-hint">脚本通过环境变量 LOOPFORGE_ROUTE_FILE 指定的文件提交 JSON，例如 {"route":"small"}。</p>':''}</div></section>`;
+  return `<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">分支与汇合</span></div><div class="fd-sec-b"><div class="fd-field"><label>汇合规则</label><select class="select" data-p="joinRule"><option value="" ${!n.joinRule||n.joinRule==='all_success'?'selected':''}>全部上游成功</option><option value="none_failed_min_one_success" ${n.joinRule==='none_failed_min_one_success'?'selected':''}>至少一个成功，允许其他分支跳过</option></select>${warning}</div>${rows}${outgoing.length?`<div class="fd-field"><label>默认分支</label><select class="select" data-p="defaultTarget"><option value="">不设置</option>${options}</select><p class="prop-hint">默认分支应选择无条件连线；没有命中且未设置默认分支时节点失败。</p></div>`:''}${n.type==='script'?`<p class="prop-hint">${lfT('脚本通过环境变量 LOOPFORGE_ROUTE_FILE 指定的文件提交 JSON，例如 {"route":"small"}。','Scripts write routing JSON to the file in env var LOOPFORGE_ROUTE_FILE, e.g. {"route":"small"}.')}</p>`:''}</div></section>`;
 }
 function renderProperties(){
   const host=$('#properties');if(!host)return;
@@ -1342,20 +1395,20 @@ function renderProperties(){
   else{
     ensureNodeDefaults(n);
     const sopChoices=sopWorkflowChoices(state.workflow.id);
-    const sopSelect=n.type==='sop'?`<div class="fd-field"><label>要跑的 LOOP</label><select class="select" data-p="sopWorkflowId"><option value="">选择一条已有流程</option>${sopChoices.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===n.sopWorkflowId?'selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select><p class="prop-hint">${escapeHTML((sopChoices.find(w=>w.id===n.sopWorkflowId)||{}).description||'这条 LOOP 会作为子流程跑完，声明的产物交给下一步。')}</p></div><div class="fd-field"><label>交给下一步的产物</label><p class="prop-hint">子 LOOP 成功后，下列文件会出现在本节点，供下一步读取。留空则收下子流程交出的全部产物。</p><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加下游产物</span></button></div>`:'';
+    const sopSelect=n.type==='sop'?`<div class="fd-field"><label>要跑的 LOOP</label><select class="select" data-p="sopWorkflowId"><option value="">选择一条已有流程</option>${sopChoices.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===n.sopWorkflowId?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')}</select><p class="prop-hint">${escapeHTML((sopChoices.find(w=>w.id===n.sopWorkflowId)||{}).description||'这条 LOOP 会作为子流程跑完，声明的产物交给下一步。')}</p></div><div class="fd-field"><label>交给下一步的产物</label><p class="prop-hint">子 LOOP 成功后，下列文件会出现在本节点，供下一步读取。留空则收下子流程交出的全部产物。</p><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加下游产物</span></button></div>`:'';
     const scriptLines=(n.script||'').trim()?n.script.trim().split('\n').length:0;
     const scriptCountText=scriptLines?`已编写 ${scriptLines} 行 (${n.scriptLanguage==='python'?'Python':'Shell'})`:'未配置 (点击编写)';
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
     const scriptPane=n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
     const approvalPane=n.type==='approval'?`<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div><div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
-    const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>本节点补充提示词（可选）</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="例如：只检查登录限流相关代码，并补充边界测试">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。</p></div>`,false):'';
+    const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>${lfT('本节点补充提示词（可选）','Additional prompt for this step (optional)')}</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="${escapeHTML(lfT('例如：只检查登录限流相关代码，并补充边界测试','Example: Only check login rate-limiting code and add boundary tests'))}">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">${lfT('执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。','Appended after the role prompt at runtime; the same role can use different instructions on different steps.')}</p></div>`,false):'';
     const scriptArtifacts=n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
     const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${nodePromptPane}${scriptArtifacts}</div></section>`;
     const gates=n.type==='agent'?flowFold('gates','校验顺序',`${effectiveNodeArtifacts(n,workflowAgent(n.agentId)).length} 产物 · ${roleGates(workflowAgent(n.agentId)).length} 门禁`,nodeGatePane(n),false):'';
     const wantReject=state.flowWantReject??(n.onFailure==='reject');
     const stale=n.rejectTo&&!flowRejectTargetOK(n.id,n.rejectTo)?state.workflow.nodes.find(x=>x.id===n.rejectTo):null;
-    const targets=flowRejectTargets(n).map(x=>`<option value="${escapeHTML(x.id)}" ${x.id===n.rejectTo?'selected':''}>${escapeHTML(x.name)}</option>`).join('')+(stale?`<option value="${escapeHTML(stale.id)}" selected disabled>${escapeHTML(stale.name)}（不在上游，请改选）</option>`:'');
+    const targets=flowRejectTargets(n).map(x=>`<option value="${escapeHTML(x.id)}" ${x.id===n.rejectTo?'selected':''} data-i18n-skip>${escapeHTML(x.name)}</option>`).join('')+(stale?`<option value="${escapeHTML(stale.id)}" selected disabled data-i18n-skip>${escapeHTML(stale.name)}${lfT('（不在上游，请改选）',' (not upstream, choose another)')}</option>`:'');
     const fail=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">失败后</span></div><div class="fd-sec-b"><div class="fd-seg fd-seg-full" role="radiogroup" aria-label="失败后"><button type="button" role="radio" data-fail="fail" class="${wantReject?'':'active'}" aria-checked="${!wantReject}">${flowPalette.icon('stop',13)}<span>停下来</span></button><button type="button" role="radio" data-fail="reject" class="${wantReject?'active':''}" aria-checked="${wantReject}">${flowPalette.icon('rotate',13)}<span>打回重做</span></button></div>${wantReject?`<div class="fd-field"><label>打回到</label><select id="rejectTarget" class="select"><option value="">${flowRejectTargets(n).length?'请选择上游步骤':'没有可打回的上游步骤'}</option>${targets}</select><p class="prop-hint">只能打回到上游步骤：重置目标步骤及其下游后重跑。也可以从节点的「失败打回」出口直接拖线。</p></div>`:'<p class="prop-hint">重试用尽后标记失败；运行页可以人工通过该节点继续下游。</p>'}</div></section>`;
     const metric=n.type==='sop'?'<p class="prop-hint">子 LOOP 容器不重复计入阶段耗时；请在子流程的实际执行节点上标注统计阶段。</p>':`<div class="fd-field"><label>效能统计阶段</label><select class="select" data-p="metricStage"><option value="" ${!n.metricStage?'selected':''}>未标注（旧流程兼容推断）</option><option value="clarification" ${n.metricStage==='clarification'?'selected':''}>需求澄清</option><option value="development" ${n.metricStage==='development'?'selected':''}>研发</option><option value="testing" ${n.metricStage==='testing'?'selected':''}>测试</option><option value="none" ${n.metricStage==='none'?'selected':''}>不计入阶段耗时</option></select><p class="prop-hint">保存后的新 Run 会冻结此标记；历史 Run 不会被新配置改写。</p></div>`;
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
@@ -1473,9 +1526,14 @@ async function discardWorkflow(){
   state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
 }
 async function saveWorkflow(){
-  if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast('通用模板为只读，请先「复制到本项目」再修改');throw new Error('generic LOOP is read-only')}
-  if(catalogForeign(state.workflow?.projectId)){toast('这是其他项目的共享 LOOP，请先复制到本项目再改');throw new Error('shared LOOP is read-only')}
-  if(state.workflow?.status==='archived'){const message=typeof flowReadOnlyReason==='function'?flowReadOnlyReason(state.workflow):'已归档的 LOOP 为只读';toast(message);throw new Error('archived LOOP is read-only')}
+  if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast(flowReadOnlyReason());throw new Error('generic LOOP is read-only')}
+  if(catalogForeign(state.workflow?.projectId)){toast(flowReadOnlyReason());throw new Error('shared LOOP is read-only')}
+  if(state.workflow?.status==='archived'){toast(flowReadOnlyReason());throw new Error('archived LOOP is read-only')}
+  if(!issueProjectWritable(state.workflow?.projectId)){
+    const message=flowReadOnlyReason();
+    toast(message);
+    throw new Error(message);
+  }
   if(state.workflow?.preview?.enabled&&workflowPreviewExecutor(state.workflow)&&state.workflow.preview.model===''){
     const workflow=state.workflow;
     await loadExecutorModelCatalogs();
@@ -1492,7 +1550,7 @@ async function saveWorkflow(){
     }
   }
   const arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
-  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else if(e.message!=='shared LOOP is read-only'&&e.message!=='generic LOOP is read-only'&&e.message!=='archived LOOP is read-only')toast(e.message);throw e}}
+  try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else toast(e.message);throw e}}
 function sopSandboxChoices(){
   return (state.data.sandboxes||[]).filter(s=>s.id&&catalogVisible(s.projectId,s.shared));
 }
@@ -1500,7 +1558,7 @@ function sopSandboxOptions(choices=sopSandboxChoices()){
   return [{id:SOP_AUTO_SANDBOX,name:sopAutoSandboxLabel()},...choices];
 }
 function sopSandboxOptionsHTML(options){
-  return options.map(s=>`<option value="${escapeHTML(s.id)}">${escapeHTML(s.name||s.id)}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
+  return options.map(s=>`<option value="${escapeHTML(s.id)}" data-i18n-skip>${escapeHTML(sopSandboxLabel(s))}${catalogForeign(s.projectId)?lfT(' · 共享',' · Shared'):''}</option>`).join('');
 }
 function defaultSOPSandbox(choices=sopSandboxChoices(),preferredId){
   return choices.find(s=>s.id===preferredId)||choices.find(s=>catalogOwned(s.projectId))||choices[0];
@@ -1542,6 +1600,7 @@ function newWorkflow(){
   state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
+  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const f=$('#sopCreateForm');f.reset();delete $('#sopCreateSandbox').dataset.source;
   const importFromChat=$('#sopImportFromChat');
   importFromChat.textContent=lfT('从对话导入 SOP','Import a SOP from a conversation');
@@ -1560,7 +1619,15 @@ function openSOPWizard(){
   const fallback=(state.data.workflows||[]).find(w=>!catalogGeneric(w)&&w.status==='published');
   const choices=[...generic,...recommended,...(fallback&&!recommended.some(w=>w.id===fallback.id)?[fallback]:[])];
   state.sopTemplate=choices[0]?.id||'blank';
-  $('#sopTemplateChoices').innerHTML=choices.map((w,index)=>`<label class="template-choice ${index===0?'active':''}"><input type="radio" name="template" value="${escapeHTML(w.id)}" ${index===0?'checked':''}><span class="template-icon">${catalogGeneric(w)?'通':w.id.includes('issue')?'修':w.id.includes('requirement')?'需':'▤'}</span><div><b>${escapeHTML(w.name)}</b><p>${escapeHTML(w.description||'复制生产模板')}</p><small>${catalogGeneric(w)?'通用 · 所有项目可用 · ':''}推荐 · ${w.nodes?.length||0} 个节点</small></div></label>`).join('')+`<label class="template-choice ${choices.length?'':'active'}"><input type="radio" name="template" value="blank" ${choices.length?'':'checked'}><span class="template-icon blank">＋</span><div><b>从空白开始</b><p>仅适合需要完全自定义的流程</p><small>高级方式 · 0 个节点</small></div></label>`;
+  $('#sopTemplateChoices').innerHTML=choices.map((w,index)=>`<label class="template-choice ${index===0?'active':''}">
+    <input type="radio" name="template" value="${escapeHTML(w.id)}" ${index===0?'checked':''}>
+    <span class="template-icon">${catalogGeneric(w)?'通':w.id.includes('issue')?'修':w.id.includes('requirement')?'需':'▤'}</span>
+    <div>
+      <b ${catalogGeneric(w)?'data-i18n-data':'data-i18n-skip'}>${escapeHTML(w.name)}</b>
+      <p ${catalogGeneric(w)?'data-i18n-data':'data-i18n-skip'}>${escapeHTML(w.description||lfT('复制生产模板','Copy the production template'))}</p>
+      <small>${catalogGeneric(w)?lfT('通用 · 所有项目可用 · ','General · Available to all projects · '):''}${lfT('推荐','Recommended')} · ${sopWizardStepCount(w.nodes?.length||0)}</small>
+    </div>
+  </label>`).join('')+`<label class="template-choice ${choices.length?'':'active'}"><input type="radio" name="template" value="blank" ${choices.length?'':'checked'}><span class="template-icon blank">＋</span><div><b>从空白开始</b><p>仅适合需要完全自定义的流程</p><small>高级方式 · 0 个节点</small></div></label>`;
   $('#sopTemplateChoices').querySelectorAll('input').forEach(input=>input.onchange=()=>{$$('#sopTemplateChoices .template-choice').forEach(x=>x.classList.toggle('active',x.contains(input)));state.sopTemplate=input.value;syncSOPSandboxSelection()});
   setSOPWizardStep(1);$('#sopCreateModal').classList.add('open');setTimeout(()=>f.elements.name.focus(),0)}
 function setSOPWizardStep(step){
@@ -1579,7 +1646,18 @@ function setSOPWizardStep(step){
   if(state.sopWizardStep!==3)return;
   const template=state.data.workflows.find(w=>w.id===state.sopTemplate);
   const sandbox=sopSandboxOptions().find(s=>s.id===f.elements.sandboxProfileId.value);
-  $('#sopCreateSummary').innerHTML=`<div><span>流程名称</span><b>${escapeHTML(f.elements.name.value)}</b></div><div><span>负责人</span><b>${escapeHTML(f.elements.owner.value||'暂未指定')}</b></div><div><span>创建方式</span><b>${template?`基于「${escapeHTML(template.name)}」`:'空白流程'}</b></div><div><span>${escapeHTML(lfT('运行沙箱','Run sandbox'))}</span><b>${escapeHTML(sandbox?.name||lfT('未选择','Not selected'))}</b></div><div><span>初始结构</span><b>${template?.nodes?.length||0} 个节点 · ${template?.edges?.length||0} 条依赖</b></div>`;
+  const templateName=catalogGeneric(template)?window.lfTranslateExact?.(template.name)??template.name:template?.name;
+  const source=template
+    ?lfT(`基于「${template.name}」`,`Based on “${templateName}”`)
+    :lfT('空白流程','Blank LOOP');
+  const dependencyCount=template?.edges?.length||0;
+  const dependencies=lfT(`${dependencyCount} 条依赖`,`${dependencyCount} ${dependencyCount===1?'dependency':'dependencies'}`);
+  $('#sopCreateSummary').innerHTML=`
+    <div><span>流程名称</span><b data-i18n-skip>${escapeHTML(f.elements.name.value)}</b></div>
+    <div><span>负责人</span><b data-i18n-skip>${escapeHTML(f.elements.owner.value||lfT('暂未指定','Not specified'))}</b></div>
+    <div><span>创建方式</span><b data-i18n-skip>${escapeHTML(source)}</b></div>
+    <div><span>${lfT('运行沙箱','Run sandbox')}</span><b data-i18n-skip>${escapeHTML(sopSandboxLabel(sandbox)||lfT('未选择','Not selected'))}</b></div>
+    <div><span>初始结构</span><b>${sopWizardStepCount(template?.nodes?.length||0)} · ${dependencies}</b></div>`;
 }
 async function createSOPFromWizard(e){
   e.preventDefault();
@@ -1627,6 +1705,7 @@ async function cloneWorkflow(id){
   if(!src?.id)return toast('先选择一条 LOOP');
   const projectId=state.projectFilter;
   if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
+  if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const project=(state.data.projects||[]).find(item=>item.id===projectId);
   const destination=project?.name||projectId;
   const name=await afPrompt({
@@ -1660,9 +1739,7 @@ async function deleteWorkflow(id){
   }catch(e){toast(e.message||'删除失败')}}
 async function publishWorkflow(){
   if(workflowPublishing||!workflowNeedsPublish())return;
-  if(catalogGeneric(state.workflow)&&!isPlatformAdmin())return toast('通用模板为只读，请先「复制到本项目」再发布');
-  if(catalogForeign(state.workflow?.projectId))return toast('这是其他项目的共享 LOOP，请先复制到本项目再改');
-  if(state.workflow?.status==='archived')return toast(typeof flowReadOnlyReason==='function'?flowReadOnlyReason(state.workflow):'已归档的 LOOP 为只读');
+  if(flowReadOnly())return toast(flowReadOnlyReason());
   workflowPublishing=true;renderFlowHeader();
   let arranged=false;
   const id=state.workflow.id;

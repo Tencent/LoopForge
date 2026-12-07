@@ -155,11 +155,12 @@ func conversationManagedPath(rel string) bool {
 // Credential/config targets and directories created or removed by the host,
 // in addition to synchronized assets and read-only approval guards.
 var conversationManagedFiles = []string{
-	"home/tmp", "home/.agents/agents", "home/.pi/agent/agents", "home/.gemini/config/agents",
+	"home/tmp", "home/.agents/agents", "home/.pi/agent/agents",
 	"home/.config/opencode/opencode.json", "home/.cursor/mcp.json", "home/.cursor/cli-config.json",
 	"home/.gemini/config/mcp_config.json", "home/.gemini/antigravity-cli/settings.json",
 	"home/.kimi-code/mcp.json", "home/.pi/agent/mcp.json", "home/.pi/agent/models.json",
 	"home/.dsh/agentflow-mcp.json", "home/.dsh/agentflow-model.json",
+	"dsh-approval.mjs", "dsh-approval.json",
 	"home/.zcode/v2", "home/.codex/auth.json", "home/.claude/.credentials.json",
 }
 
@@ -171,11 +172,50 @@ var conversationSkillTrees = []string{
 
 const conversationPromptInputDir = "prompt-input"
 
+// ConversationCursorRolePlugin is loaded with Cursor's --plugin-dir flag.
+const ConversationCursorRolePlugin = "home/.cursor/loopforge-roles"
+
+const conversationDeepSeekRoleDir = "home/.dsh/loopforge-roles"
+
+// ConversationDeepSeekRolePatch adds native presets to the headless profile.
+const ConversationDeepSeekRolePatch = conversationDeepSeekRoleDir + "/patch.json"
+
+var agentCLIConversationRoleDirectories = map[string]string{
+	AgentCLICursor:      ConversationCursorRolePlugin + "/agents",
+	AgentCLIOpenCode:    "home/.config/opencode/agents",
+	AgentCLIAntigravity: "home/.gemini/config/agents",
+	AgentCLIKimi:        "home/.kimi-code/agents",
+	AgentCLIZCode:       "home/.zcode/agents",
+}
+
+var agentCLIConversationRoleTrees = []string{
+	ConversationCursorRolePlugin, conversationDeepSeekRoleDir,
+	agentCLIConversationRoleDirectories[AgentCLIOpenCode], agentCLIConversationRoleDirectories[AgentCLIAntigravity],
+	agentCLIConversationRoleDirectories[AgentCLIKimi], agentCLIConversationRoleDirectories[AgentCLIZCode],
+}
+
+// AgentCLIConversationRoleDirectory is the location at which the CLI discovers
+// the generated role profiles, relative to the conversation root.
+func AgentCLIConversationRoleDirectory(kind string) string {
+	return agentCLIConversationRoleDirectories[kind]
+}
+
+// ConversationAgentCLIRoleAsset identifies the profiles only newer runners
+// accept in a conversation asset upload.
+func ConversationAgentCLIRoleAsset(rel string) bool {
+	for _, dir := range agentCLIConversationRoleTrees {
+		if strings.HasPrefix(rel, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // Only platform-generated inputs travel to the execution host. Native
 // transcripts, session maps, locks and provider credentials never do.
-var conversationAssetTrees = append([]string{
-	"home/.codebuddy/agents", "home/.claude/agents", "attachments", conversationPromptInputDir,
-}, conversationSkillTrees...)
+var conversationAssetTrees = append(append([]string{
+	"home/.codebuddy/agents", "home/.claude/agents", "home/.codex/agents", "attachments", conversationPromptInputDir,
+}, conversationSkillTrees...), agentCLIConversationRoleTrees...)
 
 var conversationAssetFiles = []string{
 	"current-mcp.json", "current-settings.json", "claude-mcp.json", "claude-settings.json", "mcp.json", "codex-native-guard.py", "kimi-agent.md",

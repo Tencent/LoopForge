@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -221,6 +222,7 @@ func parseWorkspaceOpenChoice(args map[string]any) (workspaceOpenChoice, error) 
 // and hands the CLI over to it. A task conversation enters its task's
 // workspace once the LOOP has stopped.
 func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *AgentToolSession, args map[string]any) (string, error) {
+	lang := locale.FromContext(ctx)
 	if s.workspaceStartFailed.Load() {
 		return "", errors.New(assistantWorkspaceFallbackPrompt)
 	}
@@ -248,34 +250,34 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	case !run.IsWorkspace():
 		out["sopRunId"], out["sopStatus"], out["issueId"] = run.ID, run.Status, run.ExecutionContext.IssueID
 		if bound.Reused {
-			fmt.Fprintf(&notice, "继续使用本对话当前绑定的需求 %s 的 LOOP 运行 %s 的工作区。", run.ExecutionContext.IssueID, run.ID)
+			fmt.Fprintf(&notice, lang.Text("继续使用本对话当前绑定的需求 %s 的 LOOP 运行 %s 的工作区。", "Continuing in the workspace for requirement %s, LOOP run %s. "), run.ExecutionContext.IssueID, run.ID)
 		} else {
-			fmt.Fprintf(&notice, "已将本对话绑定到需求 %s 的 LOOP 运行 %s 的工作区。", run.ExecutionContext.IssueID, run.ID)
+			fmt.Fprintf(&notice, lang.Text("已将本对话绑定到需求 %s 的 LOOP 运行 %s 的工作区。", "This conversation is now bound to the workspace for requirement %s, LOOP run %s. "), run.ExecutionContext.IssueID, run.ID)
 		}
-		notice.WriteString(borrowedSOPNotice(run))
+		notice.WriteString(borrowedSOPNotice(run, lang))
 	case bound.Created:
-		fmt.Fprintf(&notice, "已在运行环境 %s 中为本对话新开工作区。", run.WorkflowSnapshot.SandboxProfileID)
+		fmt.Fprintf(&notice, lang.Text("已在运行环境 %s 中为本对话新开工作区。", "A new workspace for this conversation is ready in environment %s. "), run.WorkflowSnapshot.SandboxProfileID)
 	case bound.Reused:
-		notice.WriteString("继续使用本对话当前的工作区。")
+		notice.WriteString(lang.Text("继续使用本对话当前的工作区。", "Continuing in the workspace already bound to this conversation. "))
 		if choice.SandboxID != "" && !h.workspaceSandboxIDsMatch(choice.SandboxID, run.WorkflowSnapshot.SandboxProfileID) {
-			notice.WriteString("本次选择的环境没有生效。")
+			notice.WriteString(lang.Text("本次选择的环境没有生效。", "The selected environment did not take effect. "))
 		}
 	default:
-		fmt.Fprintf(&notice, "已切回运行环境 %s 中本对话之前开过的工作区 %s。", run.WorkflowSnapshot.SandboxProfileID, run.ID)
+		fmt.Fprintf(&notice, lang.Text("已切回运行环境 %s 中本对话之前开过的工作区 %s。", "Resumed the previous workspace in environment %s, workspace %s. "), run.WorkflowSnapshot.SandboxProfileID, run.ID)
 	}
 	if run.IsWorkspace() && bound.Created && len(run.RepositoryContexts()) == 0 {
-		notice.WriteString("工作区已提供空白可写目录，可创建文件、运行命令和预览。有仓库相关任务时，用 git clone 拉取所需仓库。")
+		notice.WriteString(lang.Text("工作区已提供空白可写目录，可创建文件、运行命令和预览。有仓库相关任务时，用 git clone 拉取所需仓库。", "The workspace is writable. Create files, run commands, or start a preview here. Use git clone when the task needs an existing repository. "))
 	}
 	if previous, ok := h.repo.RunState(bound.Previous); ok {
 		out["previousRunId"] = previous.ID
 		if previous.IsWorkspace() {
-			fmt.Fprintf(&notice, "之前的工作区 %s 已解绑，空闲时保存快照并回收。", previous.ID)
+			fmt.Fprintf(&notice, lang.Text("之前的工作区 %s 已解绑，空闲时保存快照并回收。", "The previous workspace %s is unbound and can be snapshotted when idle. "), previous.ID)
 		} else {
-			fmt.Fprintf(&notice, "之前接入的 LOOP 工作区 %s 已解绑，本对话修改保留在原工作区中。", previous.ID)
+			fmt.Fprintf(&notice, lang.Text("之前接入的 LOOP 工作区 %s 已解绑，本对话修改保留在原工作区中。", "The previous LOOP workspace %s is unbound. It still has this conversation’s edits. "), previous.ID)
 		}
 		if bound.CheckpointError != "" {
 			out["previousCheckpointError"] = bound.CheckpointError
-			notice.WriteString("切换前保存它的快照没有成功，它的文件仍原样保留，回收前会再次保存，保存成功之前不会回收。")
+			notice.WriteString(lang.Text("切换前保存它的快照没有成功，它的文件仍原样保留，回收前会再次保存，保存成功之前不会回收。", "The previous workspace snapshot failed. Its files are still present, and the platform will save them before reclaiming it. "))
 		}
 	}
 	// Preparing the workspace restores a reclaimed snapshot and starts the
@@ -304,7 +306,7 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	if run.IsWorkspace() || sopStopped(run) {
 		s.requestMode(domain.AssistantModeWorkspace)
 		out["handoff"] = true
-		notice.WriteString("工作区已准备。" + assistantHandoffNotice)
+		notice.WriteString(lang.Text("工作区已准备。", "The workspace is ready. ") + handoffNotice(lang))
 	} else {
 		out["handoff"] = false
 		if s.RuntimeMode == domain.AssistantModeWorkspace {

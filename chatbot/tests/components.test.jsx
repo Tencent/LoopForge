@@ -181,6 +181,33 @@ describe("content and panels", () => {
     if (downloads.length) await user.click(downloads[0]);
   });
 
+  test("offers the original image for download from the lightbox", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <Attachment
+        attachment={{ id: "img1", name: "截图.png", mimeType: "image/png", size: 20 }}
+        sessionId="s1"
+        onOpen={vi.fn()}
+      />,
+    );
+    fireEvent.load(container.querySelector("img"));
+    await user.click(screen.getByRole("button", { name: /截图\.png/ }));
+    const dialog = screen.getByRole("dialog", { name: /查看大图 截图\.png/ });
+    const link = within(dialog).getByRole("link", { name: "下载图片" });
+    expect(link).toHaveAttribute("href", "/api/assistant/attachments/img1?sessionId=s1");
+    expect(link).toHaveAttribute("download", "截图.png");
+    link.addEventListener("click", (e) => e.preventDefault());
+    await user.click(link);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  test("lets the server name markdown images downloaded from the lightbox", () => {
+    render(
+      <ImageLightbox src="/api/assistant/attachments/a1?sessionId=s1" alt="图片" onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole("link", { name: "下载图片" })).toHaveAttribute("download", "");
+  });
+
   test("loads local and remote artifact contents", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (url) => ({
@@ -385,6 +412,38 @@ describe("content and panels", () => {
     render(<IssueContext chat={existingChat} open hideTrigger onClose={vi.fn()} />);
     await user.click(await screen.findByText("解除关联"));
     expect(existingChat.linkIssue).toHaveBeenCalledWith("");
+  });
+
+  test("falls back to unavailable status when issue lookup returns 404 and clears search", async () => {
+    const user = userEvent.setup();
+    const originalImpl = apiMock.getMockImplementation();
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/api/issues/missing-issue") {
+        const err = new Error("not found");
+        err.status = 404;
+        throw err;
+      }
+      return originalImpl(path);
+    });
+    try {
+      const missingChat = {
+        ...chat,
+        activeId: "s1",
+        session: { id: "s1", projectId: "p1", issueId: "missing-issue" },
+        issueId: "missing-issue",
+        linkIssue: vi.fn(async () => true),
+      };
+      render(<IssueContext chat={missingChat} open hideTrigger onClose={vi.fn()} />);
+      expect(await screen.findByText("原关联需求已不可用。可解除关联，也可选择其他需求。")).toBeInTheDocument();
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      const input = screen.getByLabelText("搜索关联需求");
+      await user.type(input, "需求");
+      expect(input).toHaveValue("需求");
+      await user.click(screen.getByRole("button", { name: "清空搜索" }));
+      expect(input).toHaveValue("");
+    } finally {
+      apiMock.mockImplementation(originalImpl);
+    }
   });
 
   test("renders side panel tabs, draft card and artifact directory", async () => {

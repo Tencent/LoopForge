@@ -703,6 +703,7 @@ type RunnerInvocation struct {
 	RunID           string                  `json:"runId,omitempty"`
 	NodeID          string                  `json:"nodeId,omitempty"`
 	InvocationID    string                  `json:"invocationId,omitempty"`
+	Language        string                  `json:"language,omitempty"`
 	ResumeSessionID string                  `json:"resumeSessionId,omitempty"`
 	GateResultPath  string                  `json:"gateResultPath,omitempty"`
 	DisableBrowser  bool                    `json:"disableBrowser,omitempty"`
