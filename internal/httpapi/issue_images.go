@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -38,7 +39,7 @@ func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.File
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) || errors.Is(err, multipart.ErrMessageTooLarge) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "需求附件总大小超出上限"})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": fmt.Sprintf("需求的附件或图片超出上限：附件合计最多 %d MB，图片合计最多 %d MB", issueAttachmentTotalLimit>>20, issueImageTotalLimit>>20)})
 		} else {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取需求和附件"})
 		}

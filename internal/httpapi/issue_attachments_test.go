@@ -268,6 +268,53 @@ func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
 
 }
 
+// A client may choose the id of a new requirement and still send its
+// attachments with it; only an existing requirement must use its own
+// attachment endpoint.
+func TestIssueCreateWithClientIDKeepsAttachments(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	create := func(id string) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		payload, _ := json.Marshal(domain.Issue{ID: id, Title: "自带 id 的需求", ProjectID: "platform"})
+		if err := form.WriteField("issue", string(payload)); err != nil {
+			t.Fatal(err)
+		}
+		part, err := form.CreateFormFile("attachments", "spec.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write([]byte("# spec")); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/issues", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, authedRequest(t, req, f.user))
+		return rec
+	}
+
+	if rec := create("iss-att-client"); rec.Code != http.StatusOK {
+		t.Fatalf("new requirement with a client id and an attachment: %d %s", rec.Code, rec.Body.String())
+	}
+	detail := cvBRequest(t, f, http.MethodGet, "/api/issues/iss-att-client", nil, true)
+	var got struct {
+		Issue       domain.Issue           `json:"issue"`
+		Attachments []repo.IssueAttachment `json:"attachments"`
+	}
+	if detail.Code != http.StatusOK || json.Unmarshal(detail.Body.Bytes(), &got) != nil || got.Issue.ID != "iss-att-client" || len(got.Attachments) != 1 || got.Attachments[0].Name != "spec.md" {
+		t.Fatalf("stored requirement = %d %s", detail.Code, detail.Body.String())
+	}
+	if rec := create("iss-att-client"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "附件只能随新需求一起保存到平台") {
+		t.Fatalf("attachments sent with an existing requirement must be refused: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestIssueAttachmentHelpersAndSummaryTruncation(t *testing.T) {
 	// sanitizeAttachmentFilename edge cases.
 	if got := sanitizeAttachmentFilename("  \x00../dir/sub\\demo\x7f.html "); got != "demo.html" {
