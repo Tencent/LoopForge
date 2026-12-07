@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -98,19 +99,36 @@ type AgentDefinition struct {
 	UpdatedAt       time.Time                `json:"updatedAt"`
 }
 
-// AgentContentChanges updates role text while preserving its configuration.
+// AgentContentChanges carries the fields expressly changed in a role draft.
+// An omitted binding list is kept, and an empty list clears the bindings.
 type AgentContentChanges struct {
-	Name        *string `json:"name,omitempty"`
-	Description *string `json:"description,omitempty"`
-	Prompt      *string `json:"prompt,omitempty"`
+	Name        *string   `json:"name,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	Prompt      *string   `json:"prompt,omitempty"`
+	Rules       *[]string `json:"rules,omitempty"`
+	Skills      *[]string `json:"skills,omitempty"`
+	MCPServers  *[]string `json:"mcpServers,omitempty"`
 }
 
 func (c AgentContentChanges) Validate() error {
-	if c.Name == nil && c.Description == nil && c.Prompt == nil {
-		return errors.New("role changes require name, description or prompt")
+	if c.Name == nil && c.Description == nil && c.Prompt == nil && c.Rules == nil && c.Skills == nil && c.MCPServers == nil {
+		return errors.New("role changes require a text field or a binding list")
 	}
 	if c.Name != nil && strings.TrimSpace(*c.Name) == "" {
 		return errors.New("role name cannot be empty")
+	}
+	for _, list := range []*[]string{c.Rules, c.Skills, c.MCPServers} {
+		if list == nil {
+			continue
+		}
+		seen := make(map[string]bool, len(*list))
+		for _, id := range *list {
+			key := strings.ToLower(id)
+			if id == "" || strings.TrimSpace(id) != id || seen[key] {
+				return fmt.Errorf("invalid or repeated asset ID %q", id)
+			}
+			seen[key] = true
+		}
 	}
 	return nil
 }
@@ -124,6 +142,15 @@ func (c AgentContentChanges) Apply(v *AgentDefinition) {
 	}
 	if c.Prompt != nil {
 		v.Prompt = *c.Prompt
+	}
+	if c.Rules != nil {
+		v.Rules = *c.Rules
+	}
+	if c.Skills != nil {
+		v.Skills = *c.Skills
+	}
+	if c.MCPServers != nil {
+		v.MCPServers = *c.MCPServers
 	}
 }
 

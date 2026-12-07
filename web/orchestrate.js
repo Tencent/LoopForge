@@ -673,10 +673,15 @@ async function reviewAIRoleDraft(draft, deleting) {
       if (canDelete()) await deleteAgent(role.id, {agent: role, canDelete});
       return;
     }
+    const addedSharedBindings = role.shared && ['rules', 'skills'].some(field =>
+      Array.isArray(draft.changes[field]) && draft.changes[field].some(id => !role[field]?.includes(id)));
+    const sharingNote = addedSharedBindings
+      ? lfT(' 增加到共享角色的本项目规则和技能也会共享。', ' Project rules and skills added to this shared role will also become shared.')
+      : '';
     const confirmed = await afConfirm({
       title: lfT('保存角色修改', 'Save role changes'),
       message: lfT('将更新「' + role.name + '」。引用它的 LOOP 将在后续运行时使用更新后的角色。',
-        'This updates "' + role.name + '". LOOPs that reference it will use the updated role in future runs.'),
+        'This updates "' + role.name + '". LOOPs that reference it will use the updated role in future runs.') + sharingNote,
       confirmText: lfT('保存修改', 'Save changes'),
     });
     if (!confirmed || !stillCurrent()) return;
@@ -686,6 +691,13 @@ async function reviewAIRoleDraft(draft, deleting) {
     });
     if (state.currentUser?.id !== userId) return;
     replaceCatalogItem('agent', saved);
+    if (addedSharedBindings) {
+      for (const field of ['rules', 'skills']) {
+        for (const asset of state.data[field] || []) {
+          if (asset.projectId === projectId && saved[field]?.includes(asset.id) && !role[field]?.includes(asset.id)) asset.shared = true;
+        }
+      }
+    }
     if (stillCurrent()) {
       renderAgents();
       renderCanvas();

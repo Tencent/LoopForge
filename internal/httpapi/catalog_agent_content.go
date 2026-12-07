@@ -18,7 +18,7 @@ func decodeAgentContentChanges(raw json.RawMessage) (domain.AgentContentChanges,
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&changes); err != nil {
-		return changes, fmt.Errorf("role changes accept name, description and prompt: %w", err)
+		return changes, fmt.Errorf("role changes accept name, description, prompt, rules, skills and mcpServers: %w", err)
 	}
 	return changes, changes.Validate()
 }
@@ -50,7 +50,8 @@ func (h *catalogHandlers) editAgentContent(c *gin.Context, id, projectID string,
 		respond(c, err)
 		return
 	}
-	saved, err := h.repo.EditAgentContent(current, changes)
+	user, _ := h.requestUser(c.Request, true)
+	saved, err := h.repo.EditAgentContent(current, changes, user.ID)
 	if err != nil {
 		respond(c, err)
 		return

@@ -404,7 +404,7 @@ func (h *agentToolGateway) callTerminal(session *AgentToolSession, name string, 
 			return mcpToolTextResult(err.Error(), true), nil
 		}
 		if session.sopDesigner() {
-			if err := (&assistantHandlers{deps: h.deps}).vetSOPDesignerReply(session.ProjectID, &reply); err != nil {
+			if err := (&assistantHandlers{deps: h.deps}).vetSOPDesignerReply(session.ProjectID, session.UserID, &reply); err != nil {
 				logAgentToolEvent("terminal-invalid", "mode="+string(session.Mode), "tool="+name, "err="+truncateRunes(err.Error(), 160))
 				return mcpToolTextResult("草稿未提交，本轮继续："+err.Error(), true), nil
 			}

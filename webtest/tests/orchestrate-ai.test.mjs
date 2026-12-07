@@ -173,17 +173,18 @@ test('role updates and removals wait for confirmation and use the catalog APIs',
   const { send } = bridge(app);
   const workflowId = app.evaluate('state.workflow.id');
   const role = { id: 'unused-role', projectId: 'project-1', name: 'Review', updatedAt: '2026-11-21T00:00:00Z', rules: ['rule-1'] };
+  const changes = { prompt: 'New instructions', rules: [], skills: ['review-skill'], mcpServers: ['review-tools'] };
   app.router.get('/api/agents/unused-role', role);
-  app.router.put('/api/agents', { ...role, prompt: 'New instructions' });
+  app.router.put('/api/agents', { ...role, ...changes });
   app.router.delete('/api/agents/unused-role', {});
   const action = (tool, body) => send({ type: 'agentflow-sop-designer-role', tool, role: body, projectId: 'project-1', workflowId });
-  await action('agents_save', { ...role, changes: { prompt: 'New instructions' } });
+  await action('agents_save', { ...role, changes });
   await action('agents_delete', role);
   assert.equal(app.router.calls.some(call => ['PUT', 'DELETE'].includes(call.method)), false);
   app.evaluate('window.allowRoleAction=true');
-  await action('agents_save', { ...role, changes: { prompt: 'New instructions' } });
+  await action('agents_save', { ...role, changes });
   assert.deepEqual(app.router.calls.find(call => call.method === 'PUT').body, {
-    id: role.id, name: role.name, projectId: role.projectId, updatedAt: role.updatedAt, changes: { prompt: 'New instructions' },
+    id: role.id, name: role.name, projectId: role.projectId, updatedAt: role.updatedAt, changes,
   });
   assert.equal(app.evaluate("state.data.agents.find(a=>a.id==='unused-role').prompt"), 'New instructions');
   await action('agents_delete', role);

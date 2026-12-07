@@ -858,7 +858,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	hasRecoveredReply := false
 	recoverReply := func(raw string) (assistantReply, bool) {
 		if req.sopDesigner() {
-			return h.recoverSOPDesignerReply(raw, req)
+			return h.recoverSOPDesignerReply(raw, req, current.ID)
 		}
 		return recoverNativeAssistantReply(raw, req.ProjectID)
 	}

@@ -290,7 +290,7 @@ func (e *Engine) preflightSOPRequirements(wf domain.WorkflowDefinition, ec domai
 				for _, id := range agent.MCPServers {
 					server, found := e.repo.MCPServer(id)
 					if found {
-						found = roleMCPServerVisible(server, ec.ProjectID, ec.ResponsibleUserID)
+						found = server.VisibleToRole(ec.ProjectID, ec.ResponsibleUserID)
 					} else {
 						server, found = e.projectMarketMCP(id, ec.ProjectID)
 					}

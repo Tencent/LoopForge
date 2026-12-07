@@ -53,3 +53,50 @@ func TestAgentContentEditPreservesConfigurationAndHistory(t *testing.T) {
 		t.Fatalf("expected one revision with the original role: %+v", revisions)
 	}
 }
+
+func TestAgentContentEditUpdatesRoleBindings(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	role := domain.AgentDefinition{
+		ID: "binding-reviewer", ProjectID: "platform", Name: "Reviewer", Version: 3,
+		Shared: true, Prompt: "Review the change", ExecutorID: "codebuddy", Model: "test-model",
+		Rules: []string{"legacy-rule"}, Skills: []string{"legacy-skill"}, PlatformMCP: true,
+	}
+	rule := domain.RuleDefinition{ID: "new-rule", ProjectID: role.ProjectID, Name: "Review checks", Content: "Check validation."}
+	foreign := domain.SkillDefinition{ID: "foreign-skill", ProjectID: "other", Name: "Private skill"}
+	mcp := domain.MCPServerDefinition{ID: "review-mcp", ProjectID: role.ProjectID, Name: "Review tools", Scope: "project", Transport: "http", URL: "https://example.invalid/mcp"}
+	for _, err := range []error{f.s.PutAgent(role), f.s.PutRule(rule), f.s.PutSkill(foreign), f.s.PutMCPServer(mcp)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := f.s.Agent(role.ID)
+	save := func(changes map[string]any, want int) domain.AgentDefinition {
+		t.Helper()
+		res := cvBRequest(t, f, http.MethodPut, "/api/agents", map[string]any{
+			"id": role.ID, "projectId": role.ProjectID, "updatedAt": before.UpdatedAt, "changes": changes,
+		}, true)
+		if res.Code != want {
+			t.Fatalf("role binding edit: HTTP %d, want %d: %s", res.Code, want, res.Body)
+		}
+		var result domain.AgentDefinition
+		if want == http.StatusOK {
+			if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	save(map[string]any{"skills": []string{foreign.ID}}, http.StatusBadRequest)
+	changes := map[string]any{"rules": []string{"legacy-rule", rule.ID}, "skills": []string{}, "mcpServers": []string{mcp.ID}}
+	saved := save(changes, http.StatusOK)
+	want := before
+	want.Rules, want.Skills, want.MCPServers = []string{"legacy-rule", rule.ID}, []string{}, []string{mcp.ID}
+	want.Version, want.UpdatedAt = before.Version+1, saved.UpdatedAt
+	if !reflect.DeepEqual(saved, want) {
+		t.Fatalf("role binding update got %+v, want %+v", saved, want)
+	}
+	if stored, _ := f.s.Rule(rule.ID); !stored.Shared || stored.Content != rule.Content {
+		t.Fatalf("shared role did not share the newly bound rule as in the role editor: %+v", stored)
+	}
+	save(changes, http.StatusConflict)
+}

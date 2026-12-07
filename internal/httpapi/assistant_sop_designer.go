@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,7 +54,8 @@ const assistantSOPDesignerSystemPrompt = `你是 LoopForge LOOP 设计器里的�
 产出方式：调用 mcp__agentflow_session__submit_assistant_reply，message 用一两句中文说明建议的改动，drafts 里只放一个 workflows_save、agents_save 或 agents_delete 草稿。LOOP 草稿放到画布后由用户保存。用户只是提问或要你解释流程时，直接回答。
 角色操作：
 - 创建角色用 agents_save，body 填 id、name、description、prompt、executorId 和 model，用户在向导中确认。
-- 编辑本项目已有角色前，先用 agentflow__agents_get 确认角色。用 {"tool":"agents_save","body":{"id":"已有角色 id","name":"当前角色名称","changes":{"prompt":"修改后的 Prompt"}}}，changes 只填需要修改的 name、description 或 prompt。用户审阅后才保存。
+- 编辑本项目已有角色前，先用 agentflow__agents_get 查看角色。用 {"tool":"agents_save","body":{"id":"已有角色 id","name":"当前角色名称","changes":{"prompt":"修改后的 Prompt"}}} 提交修改。changes 支持 name、description、prompt、rules、skills 和 mcpServers，只填用户要求改动的字段。用户审阅后才保存。
+- 修改绑定前，用 agentflow__rules_list（query.includeShared=true）、agentflow__skills_list 或 agentflow__mcp_servers_list 核对资产 ID。rules、skills、mcpServers 各填修改后的完整 ID 列表，保留用户没有要求移除的绑定，清空才填 []。这些操作修改角色引用的资产，资产正文在能力资产中管理。
 - 用户明确要求从项目删除角色时，先检查角色是否共享或被流程引用。用 {"tool":"agents_delete","path":{"id":"已有角色 id"}} 提交待确认删除。只在当前流程中移除角色时，用 remove_node 或 update_node 调整画布上的绑定。
 草稿 body 必须是 JSON 对象（不要序列化成字符串），字段按 name、description、nodes、edges 的顺序输出，便于画布边生成边绘制。
 修改与新建：
@@ -324,7 +326,7 @@ func (h *assistantHandlers) sopDesignerTurnPromptWithBudget(req assistantRequest
 // vetSOPDesignerReply runs when the model submits its reply: the designer
 // only accepts a single workflow or role draft, so anything else is sent back
 // for correction instead of reaching the canvas.
-func (h *assistantHandlers) vetSOPDesignerReply(projectID string, reply *assistantReply) error {
+func (h *assistantHandlers) vetSOPDesignerReply(projectID string, editorID int64, reply *assistantReply) error {
 	if len(reply.Drafts) > 1 {
 		return fmt.Errorf("LOOP 编排助手每轮只接受一个 LOOP 或角色草稿")
 	}
@@ -336,7 +338,7 @@ func (h *assistantHandlers) vetSOPDesignerReply(projectID string, reply *assista
 		switch draft.Tool {
 		case "workflows_save":
 		case "agents_save", "agents_delete":
-			if err := h.prepareSOPDesignerRoleDraft(projectID, draft); err != nil {
+			if err := h.prepareSOPDesignerRoleDraft(projectID, editorID, draft); err != nil {
 				return err
 			}
 		default:
@@ -346,7 +348,7 @@ func (h *assistantHandlers) vetSOPDesignerReply(projectID string, reply *assista
 	return nil
 }
 
-func (h *assistantHandlers) prepareSOPDesignerRoleDraft(projectID string, draft *assistantDraft) error {
+func (h *assistantHandlers) prepareSOPDesignerRoleDraft(projectID string, editorID int64, draft *assistantDraft) error {
 	var changes *domain.AgentContentChanges
 	if draft.Tool == "agents_save" {
 		var body struct{ Changes json.RawMessage }
@@ -370,19 +372,28 @@ func (h *assistantHandlers) prepareSOPDesignerRoleDraft(projectID string, draft 
 	if !ok || projectID == "" || role.ProjectID != projectID {
 		return fmt.Errorf("角色 %q 不属于当前项目或不存在", id)
 	}
+	var bindings []repo.AgentBindingChange
+	if changes != nil {
+		var err error
+		bindings, err = h.repo.AgentBindingChanges(role, *changes, editorID)
+		if err != nil {
+			return err
+		}
+	}
 	draft.Body, _ = json.Marshal(struct {
-		ID        string                      `json:"id"`
-		Name      string                      `json:"name"`
-		ProjectID string                      `json:"projectId"`
-		UpdatedAt time.Time                   `json:"updatedAt"`
-		Changes   *domain.AgentContentChanges `json:"changes,omitempty"`
-	}{role.ID, role.Name, role.ProjectID, role.UpdatedAt, changes})
+		ID             string                      `json:"id"`
+		Name           string                      `json:"name"`
+		ProjectID      string                      `json:"projectId"`
+		UpdatedAt      time.Time                   `json:"updatedAt"`
+		Changes        *domain.AgentContentChanges `json:"changes,omitempty"`
+		BindingChanges []repo.AgentBindingChange   `json:"bindingChanges,omitempty"`
+	}{role.ID, role.Name, role.ProjectID, role.UpdatedAt, changes, bindings})
 	return nil
 }
 
 // Plain JSON replies can be recovered when the CLI failed to invoke the
 // terminal tool. Apply the same designer contract before making them usable.
-func (h *assistantHandlers) recoverSOPDesignerReply(raw string, req assistantRequest) (assistantReply, bool) {
+func (h *assistantHandlers) recoverSOPDesignerReply(raw string, req assistantRequest, editorID int64) (assistantReply, bool) {
 	parsed, ok := extractAssistantProtocolJSON(raw)
 	if !ok {
 		reply, ok := recoverNativeAssistantReply(raw, req.ProjectID)
@@ -397,7 +408,7 @@ func (h *assistantHandlers) recoverSOPDesignerReply(raw string, req assistantReq
 		return assistantReply{}, false
 	}
 	reply, err := parseSubmitAssistantReplyArgs(body, req.ProjectID)
-	if err != nil || h.vetSOPDesignerReply(req.ProjectID, &reply) != nil {
+	if err != nil || h.vetSOPDesignerReply(req.ProjectID, editorID, &reply) != nil {
 		return assistantReply{}, false
 	}
 	return reply, true

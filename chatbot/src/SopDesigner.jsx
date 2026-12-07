@@ -61,6 +61,13 @@ function DraftNote({ draft, onPlace, onConfigureRole }) {
     ["description", sopText("职责", "Responsibility")],
     ["prompt", "Prompt"],
   ];
+  const bindingLabels = {
+    rules: sopText("规则", "Rules"),
+    skills: sopText("技能", "Skills"),
+    mcpServers: "MCP",
+  };
+  const bindingList = (refs) => refs.map(({ id, name }) => name && name !== id ? `${name} (${id})` : id)
+    .join(sopText("、", ", ")) || sopText("无", "None");
   return (
     <div className="sop-designer-draft">
       <div className="sop-designer-draft-title">
@@ -76,6 +83,13 @@ function DraftNote({ draft, onPlace, onConfigureRole }) {
         <dl className="sop-designer-role-changes">
           {fields.filter(([key]) => typeof changes[key] === "string").map(([key, label]) => (
             <div key={key}><dt>{label}</dt><dd data-i18n-skip="">{changes[key] || sopText("清空", "Clear")}</dd></div>
+          ))}
+          {draft.body.bindingChanges?.map(({ field, before, after }) => (
+            <div key={field}>
+              <dt>{bindingLabels[field]}</dt>
+              <dd data-i18n-skip="">{sopText("当前 ", "Current ")}{bindingList(before)}<br />
+                {sopText("修改后 ", "After save ")}{bindingList(after)}</dd>
+            </div>
           ))}
         </dl>
       ) : null}
