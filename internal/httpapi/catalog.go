@@ -1335,9 +1335,6 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
-			if !h.validateWorkflowApprovers(c, v) {
-				return
-			}
 			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
 			if err := engine.ValidateWorkflowForSave(h.repo, v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1726,25 +1723,6 @@ func (h *catalogHandlers) validateWorkflowProjectCredentials(c *gin.Context, wf 
 	if _, err := h.repo.ProjectCredentialVariableNames(c.Request.Context(), wf.ProjectID, wf.ProjectCredentialIDs); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return false
-	}
-	return true
-}
-
-func (h *catalogHandlers) validateWorkflowApprovers(c *gin.Context, wf domain.WorkflowDefinition) bool {
-	if err := domain.ValidateWorkflowApprovers(wf); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return false
-	}
-	for _, node := range wf.Nodes {
-		if node.Approvers == nil {
-			continue
-		}
-		for _, id := range node.Approvers.UserIDs {
-			if _, found := h.repo.User(id); !found {
-				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("「%s」指定的确认人（用户 %d）不存在，请重新选择", fallbackName(node.Name, node.ID), id)})
-				return false
-			}
-		}
 	}
 	return true
 }

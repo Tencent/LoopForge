@@ -469,7 +469,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 	case "/api/runs/:id/resume":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			if h.prepareRunActivationWorkspace(c, id) {
@@ -482,7 +482,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 	case "/api/runs/:id/pass":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			respond(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))

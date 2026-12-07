@@ -229,15 +229,17 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	if err != nil {
 		return nil, nil, err
 	}
+	// List views show who may decide a waiting gate without transferring the
+	// frozen graph: the node summaries carry the approvers already.
+	if err := r.attachWaitingApprovers(nodes); err != nil {
+		return nil, nil, err
+	}
 	artifactCounts, err := r.artifactCounts(ids)
 	if err != nil {
 		return nil, nil, err
 	}
 	timingEvents, err := r.runTimingEvents(ids)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := r.attachWaitingApprovers(nodes); err != nil {
 		return nil, nil, err
 	}
 	now := time.Now().UTC()
