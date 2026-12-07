@@ -37,7 +37,9 @@ func TestOIDCLoginPageHint(t *testing.T) {
 	}
 	// Anything outside the provisioned alphabet is dropped, not escaped: the
 	// page must never echo a name that could not have caused the collision.
-	for _, bad := range []string{"Has Space", "upper", "quote'", "<script>", "back\\slash", strings.Repeat("a", 65)} {
+	// Uppercase is deliberately not in this list — normaliseOIDCLogin folds it
+	// to lowercase before the lookup, so the stored name is already lowercase.
+	for _, bad := range []string{"Has Space", "quote'", "<script>", "back\\slash", "nul\x00byte", strings.Repeat("a", 65)} {
 		if got := oidcLoginPageNamed("/", "nametaken", bad); strings.Contains(got, "oidc_login") {
 			t.Fatalf("hint %q leaked into %q", bad, got)
 		}
