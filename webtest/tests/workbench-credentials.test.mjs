@@ -342,6 +342,50 @@ test('CodeBuddy catalog identifies the enterprise source and switching to an off
   });
 });
 
+test('switching CodeBuddy from iOA to enterprise requires re-entering the service URL', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const baseUrl = 'https://gateway.example.test/v1';
+  const credentials = '/api/users/1/credentials';
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, { connected: true });
+  app.router.put(credentials, { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'selfhosted', codeBuddyBaseUrl: baseUrl });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'ioa',codeBuddyBaseUrl:${JSON.stringify(baseUrl)}};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  const select = row.querySelector('select[name="extra"]');
+  const endpoint = row.querySelector('[name="baseUrl"]');
+  const connection = row.querySelector('[data-catalog-act="connection"]');
+  const save = row.querySelector('[data-credential-act="save"]');
+  assert.equal(endpoint.value, baseUrl);
+  select.value = 'selfhosted';
+  select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.value, '');
+  assert.equal(endpoint.required, true);
+  assert.match(row.querySelector('[data-credential-hint="baseUrl"]').textContent, /请填写 CodeBuddy 企业服务地址/);
+  connection.click();
+  save.click();
+  await settle(6);
+  assert.equal(app.router.calls.some((call) => call.path === probe || call.path === credentials), false);
+
+  endpoint.value = baseUrl;
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  connection.click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === probe)?.body, {
+    engine: 'codebuddy', apiKey: '', environment: 'selfhosted', baseUrl, connectOnly: true,
+  });
+  save.click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === credentials)?.body, {
+    codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'selfhosted', codeBuddyBaseUrl: baseUrl,
+  });
+});
+
 test('CodeBuddy inline editor rewrites an old china value to internal without retyping the key', async (t) => {
   const app = await loadApp();
   t.after(app.close);

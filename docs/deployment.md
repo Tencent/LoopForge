@@ -441,7 +441,7 @@ In personal settings, choose the network environment belonging to the API key; t
 | Enterprise Dedicated | `cloudhosted` | Your enterprise CodeBuddy site |
 | Enterprise Self-hosted | `selfhosted` | Your enterprise CodeBuddy site |
 
-`PUT /api/users/:id/credentials` accepts these values (`public` and `China` are also understood). For an enterprise edition, set `codeBuddyBaseUrl` to the service URL supplied by your organization. Connection tests and execution pass the service URL and edition to the CLI. Model discovery reads the models published by the enterprise's `/v3/config` endpoint. Switching from an enterprise edition to an official site clears the enterprise service URL unless the request provides a new `codeBuddyBaseUrl`. Enterprise credentials on an execution machine require Runner 0.13.6 or later.
+`PUT /api/users/:id/credentials` accepts these values (`public` and `China` are also understood). For an enterprise edition, set `codeBuddyBaseUrl` to the service URL supplied by your organization. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored address if the request omits `codeBuddyBaseUrl`. Connection tests and execution pass the service URL and edition to the CLI. Model discovery reads the models published by the enterprise's `/v3/config` endpoint. Enterprise credentials on an execution machine require Runner 0.13.6 or later.
 
 For details about enterprise service addresses, see the [CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`. Roles can select a model independently.
 

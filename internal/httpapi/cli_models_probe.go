@@ -103,7 +103,8 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "请选择有效的 CodeBuddy 网络环境"})
 			return
 		}
-		if req.BaseURL == nil && domain.CodeBuddyUsesEnterpriseEndpoint(environment) && !domain.CodeBuddyUsesEnterpriseEndpoint(selected) {
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(environment) != domain.CodeBuddyUsesEnterpriseEndpoint(selected)
+		if req.BaseURL == nil && endpointTypeChanged {
 			baseURL = ""
 		}
 		environment = selected

@@ -611,13 +611,13 @@ function credentialSelectFieldHTML(kind,stored,note=''){
   const options=placeholder+kind.extra.options.map(option=>`<option value="${escapeHTML(option.value)}"${option.value===selected?' selected':''}>${escapeHTML(codeBuddyEnvironmentLabel(option))}</option>`).join('');
   return `<label class="credential-field"><span>${escapeHTML(kind.extra.label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input is-plain is-select"><select name="extra">${options}</select></div><small class="credential-env-hint" data-credential-env-hint>${codeBuddyEnvironmentHintHTML(selected,stored)}</small></label>`;
 }
-// Keeps the 获取 API Key links pointed at the edition that is selected now.
-function refreshCredentialEnvironmentLinks(scope,value,{clearEnterpriseAddress=false}={}){
+// Updates the key links and address field for the selected edition.
+function refreshCredentialEnvironmentLinks(scope,value,{clearAddressOnEndpointTypeChange=false}={}){
   const hint=scope?.querySelector('[data-credential-env-hint]');if(hint)hint.innerHTML=codeBuddyEnvironmentHintHTML(value);
   const base=scope?.querySelector('input[name="baseUrl"]');
   if(base){
     const field=codeBuddyBaseURLField(value);
-    if(clearEnterpriseAddress&&base.required&&!field.required)base.value='';
+    if(clearAddressOnEndpointTypeChange&&base.required!==field.required)base.value='';
     base.required=field.required;
     base.placeholder=field.placeholder;
     const note=base.closest('label')?.querySelector('em');
@@ -1272,8 +1272,10 @@ async function submitCredentialEditor(row,button){
       return;
     }
     const authChanged=authMode!==form.dataset.originalAuthMode;
-    const leftEnterprise=kind.extra?.options&&codeBuddyUsesEnterpriseEndpoint(form.dataset.original)&&!codeBuddyUsesEnterpriseEndpoint(extra?.value);
-    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue||leftEnterprise?baseValue:undefined,protocol:protocol?.value,authMode:secret||authChanged?authMode:undefined,models});
+    const endpointTypeChanged=kind.extra?.options
+      &&codeBuddyUsesEnterpriseEndpoint(form.dataset.original)!==codeBuddyUsesEnterpriseEndpoint(extra?.value);
+    const addressChanged=baseValue!==baseUrl?.defaultValue||endpointTypeChanged;
+    await saveCredential(key,{secret,extra:extra?.value,baseUrl:addressChanged?baseValue:undefined,protocol:protocol?.value,authMode:secret||authChanged?authMode:undefined,models});
     credentialSaved(key,lfT(`${kind.name} 配置已保存`,`${kind.name} settings saved`));
   }catch(err){toast(err.message,'err');setCredentialButtonBusy(button,'')}
 }
@@ -1355,7 +1357,7 @@ function bindCredentialPanel(panel){
   panel.oninput=event=>{
     const form=event.target.closest?.('.credential-editor-form');if(!form)return;
     const editionChanged=event.target.name==='extra'&&event.target.tagName==='SELECT';
-    if(editionChanged)refreshCredentialEnvironmentLinks(form,event.target.value,{clearEnterpriseAddress:true});
+    if(editionChanged)refreshCredentialEnvironmentLinks(form,event.target.value,{clearAddressOnEndpointTypeChange:true});
     const catalog=event.target.closest('[data-credential-catalog]');
     if(catalog){
       if(event.target.closest('[data-catalog-probe]'))return syncCredentialCatalogProbe(catalog);
@@ -1610,7 +1612,7 @@ function credentialWizardInput(event){
   const kind=credentialKind(wizard.kind),pane=input.closest('.credential-pane');
   if(input.name==='extra'){
     wizard.extra=input.value;
-    if(kind.extra?.options)wizard.baseUrl=refreshCredentialEnvironmentLinks(pane,wizard.extra,{clearEnterpriseAddress:true})??wizard.baseUrl;
+    if(kind.extra?.options)wizard.baseUrl=refreshCredentialEnvironmentLinks(pane,wizard.extra,{clearAddressOnEndpointTypeChange:true})??wizard.baseUrl;
   }
   if(input.name==='baseUrl')wizard.baseUrl=input.value;
   if(input.name==='protocol')wizard.protocol=input.value;

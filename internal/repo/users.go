@@ -341,8 +341,9 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	}
 	if update.CodeBuddyInternetEnvironment != nil {
 		environment := strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
-		if update.CodeBuddyBaseURL == nil && domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) && !domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
-			// An implicit endpoint belongs to the enterprise edition it was saved with.
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) != domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+		if update.CodeBuddyBaseURL == nil && endpointTypeChanged {
+			// The stored URL belongs to its original endpoint type.
 			user.CodeBuddyBaseURL = ""
 		}
 		user.CodeBuddyInternetEnvironment = environment

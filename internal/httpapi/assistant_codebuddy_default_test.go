@@ -185,11 +185,16 @@ printf '%s\n' '{"type":"result","result":"OK"}'
 	}
 }
 
-func TestCodeBuddyLeavingEnterpriseKeepsOnlyExplicitGateway(t *testing.T) {
+func TestCodeBuddyEndpointTypeChangesDropInheritedURLs(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	path := "/api/users/" + strconv.FormatInt(f.user.ID, 10)
 	const enterpriseURL = "https://enterprise.example.test"
-	const gatewayURL = "https://gateway.example.test/v1"
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("enterprise probe contacted the stored gateway at %s", r.URL.Path)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(gateway.Close)
+	gatewayURL := gateway.URL + "/v1"
 	save := func(fields map[string]any) domain.User {
 		t.Helper()
 		res := cvBRequest(t, f, http.MethodPut, path+"/credentials", fields, true)
@@ -225,6 +230,21 @@ func TestCodeBuddyLeavingEnterpriseKeepsOnlyExplicitGateway(t *testing.T) {
 	}
 	if saved := save(map[string]any{"codeBuddyInternetEnvironment": "internal"}); saved.CodeBuddyBaseURL != gatewayURL {
 		t.Fatal("switching between official sites lost the configured gateway")
+	}
+	save(map[string]any{"codeBuddyInternetEnvironment": "ioa"})
+	probe = cvBRequest(t, f, http.MethodPost, path+"/cli-models/probe", map[string]any{"engine": "codebuddy", "environment": "selfhosted"}, true)
+	if probe.Code != http.StatusOK || !strings.Contains(probe.Body.String(), "企业服务地址") {
+		t.Fatalf("switching the probe to enterprise should require a service URL: %d %s", probe.Code, probe.Body)
+	}
+	res := cvBRequest(t, f, http.MethodPut, path+"/credentials", map[string]any{"codeBuddyInternetEnvironment": "selfhosted"}, true)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "企业服务地址") {
+		t.Fatalf("switching to enterprise should require a service URL: %d %s", res.Code, res.Body)
+	}
+	if stored, _ := f.s.User(f.user.ID); stored.CodeBuddyInternetEnvironment != "ioa" || stored.CodeBuddyBaseURL != gatewayURL {
+		t.Fatal("switching to enterprise without an address changed the stored credential")
+	}
+	if saved := save(map[string]any{"codeBuddyInternetEnvironment": "selfhosted", "codeBuddyBaseUrl": gatewayURL}); saved.CodeBuddyBaseURL != gatewayURL {
+		t.Fatal("switching to enterprise lost the explicitly supplied URL")
 	}
 }
 
