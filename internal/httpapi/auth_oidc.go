@@ -30,6 +30,18 @@ func (h *authHandlers) oidcAvailable(r *http.Request) bool {
 	return h.oidc != nil && h.oidc.MatchesHost(r.Host) && (!h.oidc.Secure() || secureRequest(r))
 }
 
+// oidcLinkURL tells a signed-in page whether the account can bind an
+// enterprise identity from where it is. The login page's bind panel is only
+// reachable while someone is still on /login.html, and every password sign-in
+// redirects straight into the app, so that panel is effectively dead. The
+// profile popover reads this flag and runs the bind flow itself instead.
+func (h *authHandlers) oidcLinkURL(r *http.Request) string {
+	if !h.oidcAvailable(r) || !authRequired() {
+		return ""
+	}
+	return "/api/auth/oidc/link"
+}
+
 func (h *authHandlers) oidcStart(c *gin.Context) {
 	if !h.oidcAvailable(c.Request) {
 		c.Status(http.StatusNotFound)
