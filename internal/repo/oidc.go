@@ -136,6 +136,16 @@ func (r *UsersRepo) LinkOIDCIdentity(ctx context.Context, issuer, subject string
 // belongs to an account this identity is not linked to.
 var ErrOIDCLoginTaken = errors.New("该企业账号的用户名已被占用")
 
+// OIDCLoginTakenError carries the name that blocked provisioning. The sign-in
+// page needs it to pre-fill the password form, because the way forward is to
+// sign in as that account and bind the identity to it by hand. It unwraps to
+// ErrOIDCLoginTaken so callers can keep testing with errors.Is.
+type OIDCLoginTakenError struct{ LoginName string }
+
+func (e OIDCLoginTakenError) Error() string { return ErrOIDCLoginTaken.Error() }
+
+func (OIDCLoginTakenError) Unwrap() error { return ErrOIDCLoginTaken }
+
 // EnsureOIDCAccount resolves a verified identity to an account, provisioning
 // one on first sign-in. It is the auto-enrolment path (the way new-api and
 // mcphub behave): a first-time user does not have to create a password account
@@ -181,7 +191,7 @@ func (r *UsersRepo) EnsureOIDCAccount(ctx context.Context, issuer, subject, logi
 			return err
 		}
 		if present > 0 {
-			return ErrOIDCLoginTaken
+			return OIDCLoginTakenError{LoginName: login}
 		}
 		now := time.Now().UTC()
 		// Not Create: userRow carries no auto-increment tag and GORM would
@@ -190,7 +200,7 @@ func (r *UsersRepo) EnsureOIDCAccount(ctx context.Context, issuer, subject, logi
 			login, display, now, now).Error; err != nil {
 			lowered := strings.ToLower(err.Error())
 			if strings.Contains(lowered, "duplicate") || strings.Contains(lowered, "unique constraint") {
-				return ErrOIDCLoginTaken
+				return OIDCLoginTakenError{LoginName: login}
 			}
 			return err
 		}
@@ -203,7 +213,7 @@ func (r *UsersRepo) EnsureOIDCAccount(ctx context.Context, issuer, subject, logi
 		}).Error; err != nil {
 			lowered := strings.ToLower(err.Error())
 			if strings.Contains(lowered, "duplicate") || strings.Contains(lowered, "unique constraint") {
-				return ErrOIDCLoginTaken
+				return OIDCLoginTakenError{LoginName: login}
 			}
 			return err
 		}

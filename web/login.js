@@ -108,7 +108,13 @@ $('loginForm').onsubmit = async event => {
 
 const OIDC_ERRORS = {
   invalid: () => t('企业登录校验失败，请重新尝试', 'Enterprise sign-in could not be verified. Try again.'),
-  nametaken: () => t('企业账号的用户名已被平台占用，无法自动创建账号。请联系平台管理员', 'The enterprise account name is already taken on this platform, so an account could not be created. Contact a platform administrator.'),
+  // Not a dead end: the name may well be the person's own account, so the
+  // notice says what to do next instead of only what went wrong.
+  nametaken: (login) => login
+    ? t(`企业账号登录被拒绝：平台上已有账号「${login}」，但没有绑定企业身份。请先用该账号和密码登录，再点下方「绑定企业账号」完成绑定。`,
+        `Enterprise sign-in was refused: this platform already has an account named “${login}” that is not linked to an enterprise identity. Sign in with that account and its password, then use “Bind enterprise account” below.`)
+    : t('企业账号登录被拒绝：企业账号的用户名已被平台上的某个账号占用，且该账号未绑定企业身份。请先用那个账号和密码登录，再绑定企业账号。',
+        'Enterprise sign-in was refused: the enterprise account name is already held by a platform account that is not linked to an enterprise identity. Sign in with that account and its password, then bind the enterprise account.'),
   linkfailed: () => t('绑定失败：该企业账号可能已关联到其他平台账号', 'Linking failed: the enterprise account may already belong to another platform account.'),
   unavailable: () => t('企业登录暂时不可用，请联系管理员', 'Enterprise sign-in is temporarily unavailable. Contact an administrator.'),
   disabled: () => t('账号已停用，请联系平台管理员', 'This account has been disabled. Contact a platform administrator.'),
@@ -120,13 +126,24 @@ function showOidcNotice() {
   const reason = params.get('oidc_error');
   const notice = $('oidcNotice');
   if (!notice || !reason) return;
+  const login = params.get('oidc_login') || '';
   const message = OIDC_ERRORS[reason];
-  notice.textContent = message ? message() : t('企业登录未完成', 'Enterprise sign-in did not complete.');
+  notice.textContent = message ? message(login) : t('企业登录未完成', 'Enterprise sign-in did not complete.');
+  // A refusal is an error, not a status line: colour it and keep it on screen.
+  notice.classList.toggle('is-error', reason !== 'linked');
   notice.hidden = false;
+  if (reason === 'nametaken') {
+    // The way forward is the password form, so put the account name there and
+    // hand it the focus. The password itself is never pre-filled.
+    const form = $('loginForm');
+    if (form && login && !form.elements.login.value) form.elements.login.value = login;
+    if (form) form.elements.password.focus();
+  }
   // The reason is one-shot: a reload should show a clean page, and the
   // return path is carried separately.
   const clean = new URL(location.href);
   clean.searchParams.delete('oidc_error');
+  clean.searchParams.delete('oidc_login');
   history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);
 }
 

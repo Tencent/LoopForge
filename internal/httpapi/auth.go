@@ -237,6 +237,7 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			ChineseName: staffName,
 			IsGuest:     false,
 			AuthTime:    time.Now().UTC(),
+			AuthMethod:  auth.AuthMethodGateway,
 		}
 		h.syncAuthUserRecord(user, "gateway")
 		user.AvatarURL = auth.AvatarURL(user.LoginName, 100)

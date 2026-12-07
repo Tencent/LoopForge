@@ -26,7 +26,22 @@ type User struct {
 	IsPlatformAdmin bool      `json:"isPlatformAdmin,omitempty"`
 	AuthTime        time.Time `json:"authTime"`
 	AvatarURL       string    `json:"avatarUrl,omitempty"`
+	// AuthMethod records how this session was established, so the profile can
+	// say "enterprise sign-in" instead of assuming a local password. It rides
+	// in the signed session because the alternative — reading oidc_identities
+	// on every /api/auth/current — would put a query on the hottest path in
+	// the app, and because a linked account can still sign in with a password:
+	// the link describes the account, this describes the session.
+	AuthMethod string `json:"authMethod,omitempty"`
 }
+
+// Session authentication methods. Empty is a session signed before this field
+// existed, which can only have come from a password or gateway sign-in.
+const (
+	AuthMethodPassword = "password"
+	AuthMethodOIDC     = "oidc"
+	AuthMethodGateway  = "gateway"
+)
 
 // ToDomain 将 auth.User 转换为持久化层实体 domain.User。
 func (u *User) ToDomain() domain.User {

@@ -26,6 +26,24 @@ import (
 
 const oidcTestOrigin = "https://loopforge.test"
 
+// The blocking login name is echoed into a query string, so it only travels
+// when it is exactly what provisioning would have looked up.
+func TestOIDCLoginPageHint(t *testing.T) {
+	if got := oidcLoginPageNamed("/", "nametaken", "existing-user"); got != "/login.html?oidc_error=nametaken&oidc_login=existing-user" {
+		t.Fatalf("named refusal = %q", got)
+	}
+	if got := oidcLoginPageNamed("/", "nametaken", ""); got != "/login.html?oidc_error=nametaken" {
+		t.Fatalf("unnamed refusal = %q", got)
+	}
+	// Anything outside the provisioned alphabet is dropped, not escaped: the
+	// page must never echo a name that could not have caused the collision.
+	for _, bad := range []string{"Has Space", "upper", "quote'", "<script>", "back\\slash", strings.Repeat("a", 65)} {
+		if got := oidcLoginPageNamed("/", "nametaken", bad); strings.Contains(got, "oidc_login") {
+			t.Fatalf("hint %q leaked into %q", bad, got)
+		}
+	}
+}
+
 // Plain HTTP is accepted on loopback always, and beyond loopback only when the
 // operator opted in — that switch is what lets a trusted .lan deployment skip
 // certificates for every internal host.
@@ -130,7 +148,7 @@ func TestOIDCLogin(t *testing.T) {
 	t.Setenv("AGENTFLOW_SSO_LOGIN_URL", "")
 	t.Setenv("AGENTFLOW_TRUST_IDENTITY_HEADERS", "")
 	t.Setenv("AGENTFLOW_PREVIEW_LOCAL_LOGIN", "")
-	t.Setenv("AGENTFLOW_SECURE_COOKIES", "")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "oidc-test-session-secret")
 
 	store, err := repo.OpenTest()
 	if err != nil {
@@ -269,6 +287,12 @@ func TestOIDCLogin(t *testing.T) {
 		if oidcTestCookie(rec, authCookieName) == nil {
 			t.Fatal("first-time sign-in did not issue a session")
 		}
+		// The session records how it was established, so the profile can say
+		// "enterprise sign-in" instead of guessing from the account.
+		session := oidcTestCookie(rec, authCookieName)
+		if signed, err := auth.ParseSignedUser(session.Value, "oidc-test-session-secret"); err != nil || signed.AuthMethod != auth.AuthMethodOIDC {
+			t.Fatalf("session auth method = %q err=%v", signed.AuthMethod, err)
+		}
 		created, ok := store.UserByLoginName("new.person")
 		if !ok || created.ChineseName != "New Person" || created.ID == user.ID {
 			t.Fatalf("provisioned account = %+v ok=%v", created, ok)
@@ -298,12 +322,14 @@ func TestOIDCLogin(t *testing.T) {
 	})
 
 	// A name another account already holds is refused, never attached: the
-	// provider name is a label, not a key.
+	// provider name is a label, not a key. The refusal names the blocking
+	// account so the login page can send the person down the bind route.
 	t.Run("name taken is refused", func(t *testing.T) {
 		callback, browser := start(t, auth.OIDCStartPath, "name-taken", map[string]any{"sub": "Impostor", "preferred_username": "existing-user"})
 		rec := get(callback, browser)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != oidcLoginPage("/", "nametaken") || oidcTestCookie(rec, authCookieName) != nil {
-			t.Fatalf("name collision = %d %q", rec.Code, rec.Header().Get("Location"))
+		want := oidcLoginPageNamed("/", "nametaken", "existing-user")
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want || oidcTestCookie(rec, authCookieName) != nil {
+			t.Fatalf("name collision = %d %q, want %q", rec.Code, rec.Header().Get("Location"), want)
 		}
 	})
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/auth"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -143,8 +144,12 @@ func (h *authHandlers) oidcCallback(c *gin.Context) {
 	// and link it afterwards. The provider identity is the key; the login
 	// name in the token only labels the new account.
 	user, err := h.repo.EnsureOIDCAccount(ctx, claims.Issuer, claims.Subject, claims.LoginName, claims.DisplayName)
-	if errors.Is(err, repo.ErrOIDCLoginTaken) {
-		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "nametaken"))
+	// Refuse, and say which name blocked it: the account that holds the name
+	// may well be the person's own, so the login page can name it and send them
+	// down the manual bind route instead of leaving them on a blank form.
+	var taken repo.OIDCLoginTakenError
+	if errors.As(err, &taken) {
+		c.Redirect(http.StatusSeeOther, oidcLoginPageNamed(login.ReturnPath, "nametaken", taken.LoginName))
 		return
 	}
 	if err != nil {
@@ -159,7 +164,9 @@ func (h *authHandlers) oidcCallback(c *gin.Context) {
 		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "disabled"))
 		return
 	}
-	token, err := h.getAuthClient().SignUser(domainUserToAuth(user))
+	sessionUser := domainUserToAuth(user)
+	sessionUser.AuthMethod = auth.AuthMethodOIDC
+	token, err := h.getAuthClient().SignUser(sessionUser)
 	if err != nil {
 		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "unavailable"))
 		return
@@ -219,6 +226,15 @@ func oidcSameOriginPath(origin, raw string) string {
 }
 
 func oidcLoginPage(path, reason string) string {
+	return oidcLoginPageNamed(path, reason, "")
+}
+
+// oidcLoginPageNamed also carries the login name that blocked provisioning, so
+// the page can pre-fill the password form and point at the bind panel. The name
+// is echoed into a query string, so it is constrained to the same alphabet the
+// provisioning path accepts; anything else is dropped rather than encoded, and
+// the page still works without it.
+func oidcLoginPageNamed(path, reason, loginName string) string {
 	query := url.Values{}
 	if path != "/" {
 		query.Set("return_url", path)
@@ -226,8 +242,26 @@ func oidcLoginPage(path, reason string) string {
 	if reason != "" {
 		query.Set("oidc_error", reason)
 	}
+	if loginName = safeOIDCLoginHint(loginName); loginName != "" {
+		query.Set("oidc_login", loginName)
+	}
 	if len(query) == 0 {
 		return "/login.html"
 	}
 	return "/login.html?" + query.Encode()
+}
+
+// safeOIDCLoginHint mirrors the alphabet normaliseOIDCLogin produces, so what
+// comes back out of the query string is exactly what was looked up.
+func safeOIDCLoginHint(raw string) string {
+	if len(raw) == 0 || len(raw) > 64 {
+		return ""
+	}
+	for _, r := range raw {
+		ok := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '.' || r == '-'
+		if !ok {
+			return ""
+		}
+	}
+	return raw
 }

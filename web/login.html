@@ -11,6 +11,26 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/app/sliding-tabs.css">
   <link rel="stylesheet" href="/preferences.css">
+  <!-- LOCAL PATCH (patches/README.md): the enterprise sign-in entry and the
+       refusal notice are ours, so their styling lives here rather than in
+       preferences.css. Inline keeps the patch to the files it already owns. -->
+  <style>
+    /* The provider entry is a first-class way in, not a text link: give it the
+       same weight as the password button and its own outline so it reads as a
+       separate choice. */
+    .login-card .login-sso {
+      display:flex;width:100%;box-sizing:border-box;margin-top:16px;padding:12px;
+      border:1px solid var(--line-strong);border-radius:8px;background:var(--panel-2);
+      color:var(--text);font-weight:600;text-decoration:none;justify-content:center;
+    }
+    .login-card .login-sso:hover { border-color:var(--blue);background:var(--blue-soft) }
+    /* A refused enterprise sign-in must not look like a muted hint. */
+    .login-card #oidcNotice.is-error {
+      margin:0 0 16px;padding:10px 12px;border:1px solid rgba(248,113,113,.45);
+      border-radius:10px;background:rgba(248,113,113,.10);color:var(--red);
+      font-size:13px;line-height:1.6;
+    }
+  </style>
   <script src="/boot.js"></script>
   <script src="/i18n-en.js"></script>
   <script src="/i18n.js"></script>
@@ -31,7 +51,7 @@
       <p id="loginError" role="alert"></p>
       <button id="loginSubmit" class="button primary" type="submit">登录</button>
     </form>
-    <a id="oidcLogin" class="button" hidden>使用企业账号登录</a>
+    <a id="oidcLogin" class="button login-sso" hidden>使用企业账号登录</a>
     <form id="oidcLinkForm" hidden>
       <p class="login-rule">已登录。输入当前密码后跳转企业身份中心，把企业账号绑定到这个平台账号。</p>
       <label>当前密码<input name="password" type="password" autocomplete="current-password" required maxlength="72"></label>
