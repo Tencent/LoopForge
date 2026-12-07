@@ -93,6 +93,9 @@ func (r *CatalogRepo) UpdateGenericWorkflow(workflow domain.WorkflowDefinition) 
 	if err := domain.ValidateWorkflowMetricStages(workflow); err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
+	if err := domain.ValidateWorkflowApprovers(workflow); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
 	return r.withLockedGenericWorkflow(workflow.ID, func(catalog *CatalogRepo) (domain.WorkflowDefinition, error) {
 		return catalog.updateGenericWorkflow(workflow)
 	})
