@@ -108,5 +108,7 @@ function localizeNativeValidation(){
     const host = document.getElementById('validationNotice');
     if (host && event.target instanceof HTMLDialogElement && event.target.contains(host)) document.body.appendChild(host);
   }, true);
+  // 切换界面语言（lfSetLang 派发 loopforge:lang-leave 后整页重载）时先收起提示：旧语言的文案在切换动画期间是噪音。
+  window.addEventListener('loopforge:lang-leave', () => { const host = document.getElementById('validationNotice'); if (host) host.hidden = true; });
 }
 localizeNativeValidation();
