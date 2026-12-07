@@ -227,7 +227,7 @@ async function makeCredentialConnectionDefault(key){
   try{
     await submitCredentialConnections(kind,payload);
     delete credentialUI().connection[kind.key];
-    credentialSaved(key,'已设为默认连接');
+    credentialSaved(key,lfT('已设为默认连接','Set as the default connection'));
   }catch(err){toast(err.message,'err')}
 }
 function credentialProtocol(kind,user){
@@ -1376,10 +1376,10 @@ async function confirmDeleteCredential(row,button){
     if(one){
       await submitCredentialConnections(kind,one);
       delete credentialUI().connection[kind.key];
-      credentialSaved(key,'已删除这条连接');
+      credentialSaved(key,lfT('已删除这条连接','Connection deleted'));
       return;
     }
-    await deleteCredential(key);credentialSaved(key,`${kind.short} 已删除`)}
+    await deleteCredential(key);credentialSaved(key,lfT(`${kind.short} 已删除`,`${kind.short} deleted`))}
   catch(err){toast(err.message,'err');setCredentialButtonBusy(button,'')}
 }
 function toggleCredentialSecret(button){
