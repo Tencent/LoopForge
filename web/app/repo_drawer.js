@@ -2,6 +2,8 @@
 // to /api/repositories; #repositoryModal stays for its other callers.
 const repoDrawerState={projectId:'',repoId:'',nameTouched:false,saving:false,returnFocus:null,branchExecutorId:''};
 function repoDrawerOpen(){return !!$('#repoDrawer')?.classList.contains('open')}
+// Generic captions are set here rather than through the dictionary, where they would also rewrite a repository or LOOP named the same.
+function setRepoDrawerCaptions(){const head=$('#repoDrawerBranchHead'),rename=$('#repoDrawerRename');if(head)head.textContent=lfT('分支','Branches');if(rename)rename.textContent=lfT('改名','Rename')}
 function setRepoDrawerSwitch(on){const sw=$('#repoDrawerDefault');if(!sw)return;sw.classList.toggle('on',!!on);sw.setAttribute('aria-checked',String(!!on))}
 function repoDrawerError(show){
   const f=$('#repoDrawerForm');if(!f)return;
@@ -127,7 +129,7 @@ function openRepoDrawer(repoId=''){
   const sandbox=f.elements.preferredSandboxId;
   const available=(state.data.sandboxes||[]).filter(profile=>(profile.shared||profile.projectId===projectId)&&!profile.privileged&&['docker','native','seatbelt','bwrap'].includes(profile.driver));
   const preferred=repo?.preferredSandboxId||'';
-  sandbox.innerHTML=`<option value="">${lfT('跟随 LOOP 的设置','Use the LOOP setting')}</option>`+available.map(profile=>`<option value="${escapeHTML(profile.id)}" data-i18n-skip>${escapeHTML(profile.name||profile.id)}</option>`).join('');
+  sandbox.innerHTML=`<option value="">${lfT('跟随 LOOP 的设置','Use the LOOP setting')}</option>`+available.map(profile=>`<option value="${escapeHTML(profile.id)}" data-i18n-skip>${escapeHTML(typeof sopSandboxLabel==='function'?sopSandboxLabel(profile):(profile.name||profile.id))}</option>`).join('');
   if(preferred&&!available.some(profile=>profile.id===preferred))sandbox.insertAdjacentHTML('beforeend',`<option value="${escapeHTML(preferred)}">${escapeHTML(lfT(`已不可用 · ${preferred}`,`Unavailable · ${preferred}`))}</option>`);
   sandbox.value=preferred;
   fillRepoBranchNaming(f,repo?.workBranchNaming);
@@ -141,6 +143,7 @@ function openRepoDrawer(repoId=''){
   repoDrawerError(false);syncRepoDrawerDetect();
   const drawer=$('#repoDrawer');
   drawer.inert=false;drawer.setAttribute('aria-hidden','false');
+  setRepoDrawerCaptions();
   drawer.classList.add('open');$('#repoDrawerScrim').classList.add('open');
   if(typeof mountGitHubRepoPicker==='function')mountGitHubRepoPicker(drawer.querySelector('[data-github-repositories]'),repository=>{
     f.elements.repoUrl.value=repository.html_url;

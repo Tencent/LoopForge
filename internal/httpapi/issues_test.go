@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -563,7 +564,11 @@ func TestAgentAPIOnlyAcceptsBuiltInCLIs(t *testing.T) {
 		t.Fatalf("unknown CLI error = %q", rejected["error"])
 	}
 	for _, executor := range repo.BuiltInExecutors() {
-		created := requestJSON[domain.AgentDefinition](t, h, http.MethodPut, "/api/agents", map[string]any{"id": "agent-" + executor.ID, "name": executor.Name, "projectId": "platform", "executorId": executor.ID}, http.StatusOK)
+		role := domain.AgentDefinition{ID: "agent-" + executor.ID, Name: executor.Name, ProjectID: "platform", ExecutorID: executor.ID}
+		if runtime.AgentCLIRequiresExplicitModel(executor.Kind) {
+			role.Model = "example-model"
+		}
+		created := requestJSON[domain.AgentDefinition](t, h, http.MethodPut, "/api/agents", role, http.StatusOK)
 		if created.ExecutorID != executor.ID {
 			t.Fatalf("agent CLI = %q, want %q", created.ExecutorID, executor.ID)
 		}
@@ -1525,11 +1530,11 @@ func TestReadyClarificationCanDispatch(t *testing.T) {
 }
 
 func TestAppendClarificationDescriptionReplacesPreviousBlock(t *testing.T) {
-	got := appendClarificationDescription("原描述", "第一轮结论")
+	got := appendClarificationDescription(locale.Chinese, "原描述", "第一轮结论")
 	if !strings.Contains(got, "原描述") || !strings.Contains(got, "第一轮结论") {
 		t.Fatalf("got %q", got)
 	}
-	got = appendClarificationDescription(got, "第二轮结论")
+	got = appendClarificationDescription(locale.Chinese, got, "第二轮结论")
 	if strings.Count(got, "## LoopForge 澄清结论") != 1 || strings.Contains(got, "第一轮结论") || !strings.Contains(got, "第二轮结论") {
 		t.Fatalf("replace failed: %q", got)
 	}

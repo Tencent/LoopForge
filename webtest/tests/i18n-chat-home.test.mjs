@@ -26,7 +26,6 @@ const HOME = [
   '选用交付流程（LOOP）',
   '填入环境检查问题',
   '填入流程选择问题',
-  '查看交付示例',
   '新对话',
   '个人',
   '定时任务',
@@ -68,6 +67,16 @@ test('English mode translates the chat home, including counts and named controls
   const member = window.lfTranslate('你不是「规划边」的成员，只能查看这个会话。加入项目后可以继续聊。');
   assert.match(member, /规划边/);
   assert.doesNotMatch(member, /成员|只能查看/);
+});
+
+test('English mode translates folded subagent statuses and counts', async (t) => {
+  const window = await englishPage();
+  t.after(() => window.close());
+  assert.equal(window.lfTranslate('子 Agent 已完成'), 'Subagent completed');
+  assert.equal(
+    window.lfTranslate('子 Agent 运行中 ×2、子 Agent 已中断、子 Agent 失败、子 Agent 已停止、子 Agent 已取消'),
+    'Subagent running ×2, Subagent interrupted, Subagent failed, Subagent stopped, Subagent cancelled',
+  );
 });
 
 // Each value below is a dictionary key, so only the chat's own markup keeps it as typed.

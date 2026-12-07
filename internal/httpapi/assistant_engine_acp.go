@@ -76,6 +76,7 @@ type assistantACP struct {
 	text     strings.Builder
 	stream   runtime.ClaudeStream
 	routes   runtime.CursorRouteFilter
+	tasks    map[string]bool
 	finished chan struct{}
 }
 
@@ -283,10 +284,45 @@ func (a *assistantACP) update(data json.RawMessage) []string {
 	case "agent_thought_chunk":
 		return a.stream.Delta("acp-thinking", "thinking", u.Content.Text)
 	case "tool_call":
-		return a.stream.ToolUse(u.ToolCallID, u.Title, u.RawInput)
+		name := u.Title
+		var input map[string]any
+		_ = json.Unmarshal(u.RawInput, &input)
+		nativeName, _ := input["_toolName"].(string)
+		description, isTask := strings.CutPrefix(u.Title, "Task: ")
+		if isTask || strings.EqualFold(nativeName, "task") {
+			name = "Task"
+			if input == nil {
+				input = make(map[string]any)
+			}
+			if input["description"] == nil {
+				input["description"] = description
+			}
+			if input["subagent_type"] == nil {
+				input["subagent_type"] = input["subagentType"]
+			}
+			if a.tasks == nil {
+				a.tasks = make(map[string]bool)
+			}
+			a.tasks[u.ToolCallID] = true
+			return a.stream.ToolUse(u.ToolCallID, name, input)
+		}
+		return a.stream.ToolUse(u.ToolCallID, name, u.RawInput)
 	case "tool_call_update":
 		if u.Status == "completed" || u.Status == "failed" {
-			return a.stream.ToolResult(u.ToolCallID, u.Status == "failed", string(u.RawOutput))
+			failed := u.Status == "failed"
+			if a.tasks[u.ToolCallID] {
+				delete(a.tasks, u.ToolCallID)
+				// Cursor ACP can report a completed tool call whose result is
+				// a native task error (for example, a missing role).
+				var result struct {
+					Error    any `json:"error"`
+					Rejected any `json:"rejected"`
+				}
+				if json.Unmarshal(u.RawOutput, &result) == nil {
+					failed = failed || result.Error != nil || result.Rejected != nil
+				}
+			}
+			return a.stream.ToolResult(u.ToolCallID, failed, string(u.RawOutput))
 		}
 	}
 	return nil

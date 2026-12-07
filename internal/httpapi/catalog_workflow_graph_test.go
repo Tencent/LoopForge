@@ -11,10 +11,10 @@ import (
 )
 
 // A LOOP whose edges form a cycle, or point at a missing node, can never run:
-// preparation rejects it. Saving it used to succeed (and publishing too), so
-// the author only learned at the first run, and every requirement bound to the
-// LOOP failed its dispatch. Saving and restoring must refuse the graph.
-func TestWorkflowSaveRejectsGraphThatCannotRun(t *testing.T) {
+// preparation rejects it. Draft saves keep tolerating it while the canvas is
+// mid-edit (#1892); publishing, saving as published and restoring a stored
+// revision must refuse the graph so the author never meets it at run time.
+func TestWorkflowDraftSavesKeepUnrunnableGraphsUntilPublished(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	if err := f.s.PutProject(domain.Project{ID: "cvb-graph", Key: "CGR", Name: "Graph", OwnerID: f.user.ID}); err != nil {
 		t.Fatal(err)
@@ -46,12 +46,18 @@ func TestWorkflowSaveRejectsGraphThatCannotRun(t *testing.T) {
 		{"edge to missing node", flow("cvb-graph-missing", []any{node("a")}, []any{map[string]any{"id": "e0", "source": "a", "target": "ghost", "when": "success"}}), "edge references missing node"},
 	}
 	for _, tc := range bad {
-		rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", tc.body, true)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
-			t.Errorf("%s save = %d %s, want 400 containing %q", tc.name, rec.Code, rec.Body.String(), tc.want)
+		// A draft save may hold a transiently broken graph while the author
+		// is still editing the canvas.
+		if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", tc.body, true); rec.Code != http.StatusOK {
+			t.Errorf("%s draft save = %d %s, want 200", tc.name, rec.Code, rec.Body.String())
 		}
-		if _, stored := f.s.Workflow(tc.body["id"].(string)); stored {
-			t.Errorf("%s workflow was stored despite the rejection", tc.name)
+		// Saving the same graph as published must refuse it: every run and
+		// requirement dispatch would fail at preparation.
+		published := tc.body
+		published["status"] = "published"
+		rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", published, true)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s published save = %d %s, want 400 containing %q", tc.name, rec.Code, rec.Body.String(), tc.want)
 		}
 	}
 
@@ -150,8 +156,8 @@ func TestWorkflowPublishAndCloneRejectStoredGraphThatCannotRun(t *testing.T) {
 		map[string]any{"id": "e0", "source": "a", "target": "b", "when": "success"},
 		map[string]any{"id": "e1", "source": "b", "target": "a", "when": "success"},
 	}
-	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", flow("cvb-pub-cycle", cycle), true); rec.Code != http.StatusBadRequest {
-		t.Fatalf("cyclic save = %d, want 400: %s", rec.Code, rec.Body.String())
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", flow("cvb-pub-cycle", cycle), true); rec.Code != http.StatusOK {
+		t.Fatalf("cyclic draft save = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	// Seed the cyclic states straight into the store, as an older build allowed.
 	seed := func(id string, edges []domain.WorkflowEdge) {
