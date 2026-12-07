@@ -257,7 +257,7 @@
   }
   async function fetchCatalog(path = '/api/assistant/models') {
     const resp = await fetch(path, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
-    if (!resp.ok) throw new Error(`模型列表加载失败（${resp.status}）`);
+    if (!resp.ok) throw new Error(typeof lfT === 'function' ? lfT(`模型列表加载失败（${resp.status}）`, `Failed to load models (${resp.status})`) : `模型列表加载失败（${resp.status}）`);
     return resp.json();
   }
   // Share the in-flight request and retain the last catalog on a refresh failure.

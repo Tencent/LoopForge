@@ -43,7 +43,7 @@ async function waitForRunWorkspaceRestore(id, isCurrent=()=>true){
 function requestRunActivation(id,action,body={}){
   const intent=JSON.stringify({action,body});
   const existing=runActivationRequests.get(id);
-  if(existing)return existing.intent===intent?existing.promise:Promise.reject(new Error('已有执行请求正在处理，请等待完成后再操作'));
+  if(existing)return existing.intent===intent?existing.promise:Promise.reject(new Error(typeof lfT==='function'?lfT('已有执行请求正在处理，请等待完成后再操作','An execution request is already in progress. Wait for it to finish before trying again.'):'已有执行请求正在处理，请等待完成后再操作'));
   // Freeze the viewed attempt before restoration starts. A delayed replay
   // cannot reset a newer attempt completed by another operator in the meantime.
   const node=body.nodeId?cachedRun(id)?.nodes?.[body.nodeId]:null;
