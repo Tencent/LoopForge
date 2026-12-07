@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -20,6 +21,7 @@ const evoNoAssertionsAutoBlockMsg = "该 SOP 未配置结果验收规则，按�
 // more deterministic Layer 2 assertions and immediately backtests each candidate
 // against recent clean runs of the SOP.
 func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	workflowID := strings.TrimSpace(c.Param("workflowId"))
 	var req struct {
 		ProjectID string `json:"projectId"`
@@ -62,7 +64,7 @@ func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
 				}
 			}
 			if resolvedUser, resolvedModel, err := h.sopModelCredentials(user, model, wf, true); err == nil {
-				sys, userPrompt := evolution.BuildAssertionGenPrompt(wf, prompt, sopRuns)
+				sys, userPrompt := evolution.BuildAssertionGenPrompt(lang, wf, prompt, sopRuns)
 				ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 				raw, err := currentEvoImprove()(ctx, domain.EvoProposal{ProjectID: req.ProjectID, WorkflowID: wf.ID, Model: resolvedModel}, sys, userPrompt, resolvedUser)
 				cancel()
@@ -87,7 +89,7 @@ func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
 
 	results := make([]domain.EvoAssertionBacktest, 0, len(candidates))
 	for _, a := range candidates {
-		results = append(results, evolution.BacktestAssertion(a, sopRuns))
+		results = append(results, evolution.BacktestAssertion(lang, a, sopRuns))
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"source":     source,
@@ -98,6 +100,7 @@ func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
 // suggestSOPAssertions extracts conservative high-confidence rules from the
 // intersection of recent clean historical runs and backtests each one.
 func (h *evolutionHandlers) suggestSOPAssertions(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	workflowID := strings.TrimSpace(c.Param("workflowId"))
 	var req struct {
 		ProjectID string `json:"projectId"`
@@ -122,13 +125,14 @@ func (h *evolutionHandlers) suggestSOPAssertions(c *gin.Context) {
 	suggested := evolution.SuggestAssertionsFromRuns(sopRuns)
 	results := make([]domain.EvoAssertionBacktest, 0, len(suggested))
 	for _, a := range suggested {
-		results = append(results, evolution.BacktestAssertion(a, sopRuns))
+		results = append(results, evolution.BacktestAssertion(lang, a, sopRuns))
 	}
 	c.JSON(http.StatusOK, gin.H{"candidates": results})
 }
 
 // putSOPAssertions persists the SOP's declarative Layer 2 outcome assertions.
 func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	workflowID := strings.TrimSpace(c.Param("workflowId"))
 	var req struct {
 		ProjectID  string                   `json:"projectId"`
@@ -168,7 +172,7 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		validated = append(validated, norm)
+		validated = append(validated, evolution.LocalizeDefaultAssertionName(lang, norm))
 	}
 	pol := h.repo.EvoSOPPolicy(req.ProjectID, wf.ID)
 	pol.ProjectID = req.ProjectID
@@ -195,7 +199,7 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 		if !a.Enabled {
 			continue
 		}
-		bt := evolution.BacktestAssertion(a, sopRuns)
+		bt := evolution.BacktestAssertion(lang, a, sopRuns)
 		backtests = append(backtests, bt)
 		if bt.TestedRuns > 0 && bt.PassedRuns == 0 {
 			warnings = append(warnings, fmt.Sprintf("规则「%s」在最近 %d 次历史成功运行上均未通过（0/%d），后台自动优化将暂停直到规则调整", a.Name, bt.TestedRuns, bt.TestedRuns))
@@ -344,10 +348,11 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	if oldOut == "" || newOut == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	lang := locale.Language(p.Language)
+	ctx, cancel := context.WithTimeout(locale.WithContext(context.Background(), lang), 40*time.Second)
 	defer cancel()
 	fn := currentEvoImprove()
-	sys1, prompt1 := evolution.BuildSemanticJudgePrompt(oldOut, newOut, false, nil)
+	sys1, prompt1 := evolution.BuildSemanticJudgePrompt(lang, oldOut, newOut, false, nil)
 	raw1, err1 := fn(ctx, p, sys1, prompt1, user)
 	if err1 != nil {
 		log.Printf("evolution semantic judge r1 %s: %v", proposalID, err1)
@@ -357,7 +362,7 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	if !ok1 {
 		return
 	}
-	sys2, prompt2 := evolution.BuildSemanticJudgePrompt(oldOut, newOut, true, nil)
+	sys2, prompt2 := evolution.BuildSemanticJudgePrompt(lang, oldOut, newOut, true, nil)
 	raw2, err2 := fn(ctx, p, sys2, prompt2, user)
 	if err2 != nil {
 		log.Printf("evolution semantic judge r2 %s: %v", proposalID, err2)
@@ -367,7 +372,7 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	if !ok2 {
 		return
 	}
-	cmp := evolution.CombineSemanticJudgeRounds(w1, w2, items1, items2, p.Model)
+	cmp := evolution.CombineSemanticJudgeRounds(lang, w1, w2, items1, items2, p.Model)
 	latest, ok := h.repo.EvoProposal(proposalID)
 	if !ok {
 		return

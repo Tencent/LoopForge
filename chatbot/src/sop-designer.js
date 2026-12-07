@@ -3,6 +3,7 @@
 // graph and its build animation; this surface owns the conversation and talks
 // to the canvas only through the window messages below.
 import { parseReply } from "./api.js";
+import { uiText } from "./display-copy.js";
 
 export const SURFACE = "sop-designer";
 export const MODEL_KEY = "agentflow.orchestratorModel";
@@ -76,11 +77,16 @@ export function replyDraft(message) {
 
 export function draftSummary(draft) {
   if (draft.tool === "agents_save") {
-    return (draft.body.changes ? "角色修改 · " : "角色草稿 · ") + draft.body.name;
+    return draft.body.changes
+      ? uiText("角色修改 · " + draft.body.name, "Role changes · " + draft.body.name)
+      : uiText("角色草稿 · " + draft.body.name, "Role draft · " + draft.body.name);
   }
   const nodes = Array.isArray(draft?.body?.nodes) ? draft.body.nodes.length : 0;
   const edges = Array.isArray(draft?.body?.edges) ? draft.body.edges.length : 0;
-  return `${draft?.body?.name || "LOOP 草稿"} · ${nodes} 个节点 · ${edges} 条连线`;
+  return uiText(
+    `${draft?.body?.name || "LOOP 草稿"} · ${nodes} 个节点 · ${edges} 条连线`,
+    `${draft?.body?.name || "LOOP draft"} · ${nodes} ${nodes === 1 ? "step" : "steps"} · ${edges} ${edges === 1 ? "edge" : "edges"}`,
+  );
 }
 
 export function requestId() {

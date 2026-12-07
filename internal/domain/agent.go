@@ -56,6 +56,8 @@ func ValidateAgentEffort(effort, executorKind string) error {
 // not be reused for this job.
 const BaselineAlignAgentID = "baseline-align-resolver"
 
+const BaselineAlignWorkflowID = "scheduled-baseline-align"
+
 // PlatformMCPServerID is the reserved id of AgentFlow's own platform MCP
 // server (Streamable HTTP at /mcp). It is a synthetic binding resolved by the
 // engine at run time, never a row in the mcp_servers table.
