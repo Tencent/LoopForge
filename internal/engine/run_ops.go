@@ -484,7 +484,11 @@ func (e *Engine) resumeParkedRunWorkspace(runID string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.restoreCheckpointBeforeExecution(context.Background(), run); err != nil {
+	// Restore under the lease just taken: restoreCheckpointBeforeExecution
+	// asks for its own lease when the context carries none, and that second
+	// request is refused while this one is held, so every resume failed.
+	resumeCtx := WithConversationWorkspaceToken(context.Background(), token, runID)
+	if err := e.restoreCheckpointBeforeExecution(resumeCtx, run); err != nil {
 		_ = e.repo.FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, "")
 		return err
 	}

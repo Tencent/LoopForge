@@ -194,7 +194,9 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 			http.Error(w, "runner transport unavailable", 503)
 			return
 		}
-		request.CheckpointLease = ""
+		// Keep request.CheckpointLease: the cleanup reservation claimed above is
+		// what lets the Runner restore or reclaim the parked checkout, and the
+		// Runner verifies it against the same checkpoint row.
 		var err error
 		result, err = e.WorkspaceCheckpointTransport(r.Context(), run, request)
 		if err != nil {
