@@ -2436,6 +2436,20 @@ async function loadPlatformAdmins(host){
 }
 
 
+// How this session was established. The value rides in the signed session
+// cookie, so it describes the current sign-in rather than the account: an
+// account can hold a local password and a bound enterprise identity at the
+// same time and use either. Sessions signed before the field existed carry
+// nothing, and those can only have come from a password or gateway sign-in.
+function authMethodLabel(method){
+  switch(method){
+    case 'oidc': return lfT('企业账号登录','Enterprise sign-in');
+    case 'gateway': return lfT('企业网关登录','Enterprise gateway');
+    case 'password': return lfT('LoopForge 本地账号','LoopForge local account');
+    default: return lfT('LoopForge 本地账号','LoopForge local account');
+  }
+}
+
 function renderUserProfilePopover() {
   const popover = $('#userProfilePopover');
   if (!popover) return;
@@ -2523,7 +2537,7 @@ function renderUserProfilePopover() {
         </div>
         <div class="upp-info-item">
           <span class="upp-label">认证方式</span>
-          <span class="upp-value">LoopForge 本地账号</span>
+          <span class="upp-value">${escapeHTML(authMethodLabel(user.authMethod))}</span>
         </div>
       </div>
       <div class="upp-divider"></div>

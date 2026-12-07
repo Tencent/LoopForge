@@ -151,6 +151,7 @@ func (h *authHandlers) authRegister(c *gin.Context) {
 		return
 	}
 	user := domainUserToAuth(u)
+	user.AuthMethod = auth.AuthMethodPassword
 	token, err := h.getAuthClient().SignUser(user)
 	if err != nil {
 		respond(c, err)
