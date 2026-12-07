@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -170,6 +171,9 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	if mode.AutoWrite && op.Name == "issues_save" {
 		input.Body = h.mergeIssueSaveBody(input.Body, input.Path)
 	}
+	if !op.ReadOnly {
+		input.Body = injectAssistantWriteProjectID(op.Name, input.Body, projectID)
+	}
 	// fields=a,b selects result fields for read tools, and ids=a,b keeps only
 	// those items of a list; handlers never see either.
 	var fields, ids []string
@@ -315,6 +319,36 @@ func assistantToolInput(call assistantMCPCall) mcpserver.ToolInput {
 		}
 	}
 	return input
+}
+
+// injectAssistantWriteProjectID scopes a save the model calls directly (auto
+// approval) the way injectAssistantDraftProjectID scopes a draft. Without it a
+// LOOP saved without projectId belongs to no project and never shows up in the
+// chat project's LOOP templates.
+func injectAssistantWriteProjectID(tool string, body any, projectID string) any {
+	var raw []byte
+	switch v := body.(type) {
+	case nil:
+		return body
+	case string:
+		raw = []byte(v)
+	case json.RawMessage:
+		raw = v
+	default:
+		var err error
+		if raw, err = json.Marshal(v); err != nil {
+			return body
+		}
+	}
+	scoped := injectAssistantDraftProjectID(tool, raw, projectID)
+	if bytes.Equal(scoped, raw) {
+		return body
+	}
+	var out map[string]any
+	if json.Unmarshal(scoped, &out) != nil {
+		return body
+	}
+	return out
 }
 
 func assistantRejectForeignProject(projectID string, body []byte, allowSharedWorkflow bool) error {
