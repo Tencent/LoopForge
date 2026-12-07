@@ -704,15 +704,13 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 	first := published.Nodes[0].ID
 	published.Status = "draft"
 	published.Edges = append(published.Edges, domain.WorkflowEdge{Source: first, Target: first})
-	draft := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusOK)
-	body := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost,
-		"/api/workflows/"+draft.ID+"/publish", nil, http.StatusBadRequest)
-	if !strings.Contains(body["error"], "workflow must be a DAG") {
-		t.Fatalf("invalid generic publish returned %q", body["error"])
+	saveBody := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusBadRequest)
+	if !strings.Contains(saveBody["error"], "workflow must be a DAG") {
+		t.Fatalf("invalid generic save returned %q", saveBody["error"])
 	}
-	stored, _ := s.Workflow(draft.ID)
-	if stored.Status != "draft" || stored.Revision != draft.Revision || stored.PublishedRevision != draft.PublishedRevision {
-		t.Fatalf("rejected publication changed generic draft metadata: %+v", stored)
+	stored, _ := s.Workflow(published.ID)
+	if stored.Status != "published" || stored.PublishedRevision != published.PublishedRevision {
+		t.Fatalf("rejected generic save changed template metadata: %+v", stored)
 	}
 }
 

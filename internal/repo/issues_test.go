@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -225,5 +226,75 @@ func TestRestoreTrackerBindingFromStableID(t *testing.T) {
 	RestoreTrackerBinding(&wiped, bound)
 	if wiped.ExternalRef == nil || wiped.ExternalRef.ExternalID != "keep-me" {
 		t.Fatalf("existing snapshot should win: %+v", wiped)
+	}
+}
+
+func TestPutIssueRejectsUnknownStatus(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutIssue(domain.Issue{ID: "bad-1", ProjectID: "platform", Title: "x", Status: "nope"}); err == nil || !strings.Contains(err.Error(), "invalid issue status") {
+		t.Fatalf("unknown status accepted: %v", err)
+	}
+	if _, ok := s.Issue("bad-1"); ok {
+		t.Fatal("rejected issue must not be stored")
+	}
+	if err := s.PutIssue(domain.Issue{ID: "ok-1", ProjectID: "platform", Title: "x", Status: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Issue("ok-1")
+	if got.Status != "in_review" {
+		t.Fatalf("status = %q", got.Status)
+	}
+}
+
+// A row stored with a status the platform does not know (before statuses were
+// validated) can still be edited: an edit that asks for a known status repairs
+// it. A new issue with an unknown status is refused.
+func TestPutIssueEditOfStoredUnknownStatus(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	legacy := domain.Issue{ID: "stored-unknown", ProjectID: "platform", Title: "old", Status: "backlog"}
+	if err := s.PutIssue(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec("UPDATE issues SET status = ? WHERE id = ?", "ghost", legacy.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutIssue(domain.Issue{ID: "new-unknown", ProjectID: "platform", Title: "new", Status: "phantom"}); err == nil || !strings.Contains(err.Error(), "invalid issue status") {
+		t.Fatalf("new issue with an unknown status: %v", err)
+	}
+	legacy.Title, legacy.Status = "renamed", "todo"
+	if err := s.PutIssue(legacy); err != nil {
+		t.Fatalf("repairing a stored unknown status: %v", err)
+	}
+	if got, _ := s.Issue(legacy.ID); got.Title != "renamed" || got.Status != "todo" {
+		t.Fatalf("stored row after repair: %+v", got)
+	}
+}
+
+// The legacy "open" every tracker adapter sends maps to the canonical backlog.
+func TestPutIssueMapsLegacyOpenToBacklog(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutIssue(domain.Issue{ID: "legacy-open", ProjectID: "platform", Title: "legacy", Status: "open"}); err != nil {
+		t.Fatalf("legacy open status: %v", err)
+	}
+	if got, _ := s.Issue("legacy-open"); got.Status != "backlog" {
+		t.Fatalf("status = %q, want backlog", got.Status)
+	}
+	if err := s.PutIssue(domain.Issue{ID: "padded", ProjectID: "platform", Title: "padded", Status: "  In_Review "}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Issue("padded"); got.Status != "in_review" {
+		t.Fatalf("status = %q, want in_review", got.Status)
 	}
 }
