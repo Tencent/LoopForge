@@ -32,6 +32,45 @@ test('built-in project names and new role presets render in English before editi
   assert.match(app.evaluate('state.agentDraft.prompt'), /Verify the pull request/);
 });
 
+test('English role cards and editors preserve names and descriptions supplied by the project', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.agents=[{id:'generic-project-refund-review',projectId:state.projectFilter,name:'需求定型',description:'需求定型',prompt:'需求定型',version:1}];
+    switchView('agents');
+  `);
+  const card = app.document.querySelector('[data-agent-id="generic-project-refund-review"]');
+  assert.ok(card);
+  card.click();
+  await settle(3);
+  assert.equal(card.querySelector('b').textContent, '需求定型');
+  assert.equal(card.querySelector('small').textContent, '需求定型');
+  assert.equal(app.document.querySelector('#agentWizardTitle').textContent, 'Edit 需求定型');
+  assert.equal(app.document.querySelector('#agentForm').elements.name.value, '需求定型');
+});
+
+test('English shared sandbox detail translates the display name and built-in LOOP reference', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.sandboxes=[{id:'generic-docker',name:'Docker 隔离沙箱',projectId:'platform',shared:true,driver:'docker'}];
+    state.data.workflows=[{id:'welcome-workflow',name:'平台验收 · 脚本与审批',sandboxProfileId:'generic-docker'}];
+    state.sandboxScope='shared';
+    switchView('sandboxes');
+    state.assetQuery='Docker sandbox';
+    renderAssets();
+  `);
+  const card = app.document.querySelector('[data-asset-id="generic-docker"]');
+  assert.ok(card, 'the localized name is searchable');
+  card.click();
+  await settle(3);
+  const field = app.document.querySelector('#assetFieldName');
+  assert.equal(field.disabled, true);
+  assert.equal(field.value, 'Docker sandbox');
+  assert.match(app.document.querySelector('[data-asset-refs]').textContent, /Platform check · script & approval/);
+  assert.equal(app.evaluate('state.data.sandboxes[0].name'), 'Docker 隔离沙箱');
+});
+
 async function englishWindow() {
   const dom = new JSDOM('<!doctype html><html data-lang="en"><body></body></html>', {
     runScripts: 'outside-only', url: 'http://127.0.0.1/',

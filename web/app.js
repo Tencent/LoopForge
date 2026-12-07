@@ -57,7 +57,8 @@ function pagerHTML(key, p){
     buttons+=`<button type="button" class="pager-page${n===page?' active':''}" data-page-key="${escapeHTML(key)}" data-page="${n}">${n}</button>`;
     prev=n;
   }
-  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="分页"><span class="pager-meta">第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="${t('分页','Pagination')}"><span class="pager-meta">${t(`第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条`,`${p.start+1}–${p.end} of ${p.total}`)}</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
 }
 function goListPage(key, page){
   if(!state.listPages)state.listPages={};
@@ -671,7 +672,7 @@ function openCodeEditorModal({ title, subtitle, language='shell', value='', onSa
     const beforeCursor=text.slice(0, selStart);
     const curLine=beforeCursor.split('\n').length;
     const curCol=selStart - beforeCursor.lastIndexOf('\n');
-    stats.textContent=`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`;
+    stats.textContent=lfT(`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`,`Ln ${curLine}, Col ${curCol} · ${lineCount} lines · ${text.length} chars`);
     syncScroll();
   }
 
@@ -728,9 +729,9 @@ function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?val
 // its API, so it must fit the 64-character column and avoid URL delimiters.
 function resourceIdProblem(id){
   const value=String(id||'');
-  if(!value)return '标识不能为空';
-  if([...value].length>64)return '标识不能超过 64 个字符';
-  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return '标识不能包含空格或 / \\ ? # % 字符';
+  if(!value)return lfT('标识不能为空','ID cannot be empty');
+  if([...value].length>64)return lfT('标识不能超过 64 个字符','ID cannot exceed 64 characters');
+  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return lfT('标识不能包含空格或 / \\ ? # % 字符','ID cannot contain spaces or / \\ ? # % characters');
   return '';
 }
 function uid(prefix){return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`}
@@ -2367,12 +2368,17 @@ function switchView(name){
       switchView(name);
     });
   }
+  // Settings remember where they were entered from. 统计 or 待我确认 return to
+  // the workbench in the project shown there, never in one kept from an
+  // earlier visit to settings.
   if(isSettingsManagementView(name)&&!settingsRouteApplying){
-    if(previous==='collaboration'){
+    if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    else if(previous&&!isSettingsManagementView(previous)){
       workbenchReturnProjectId=nativeChatProjectId();
       issueListSettingsReturn=undefined;
-    }else if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    }
   }else if(!isSettingsManagementView(name)&&isSettingsManagementView(previous)){
+    workbenchReturnProjectId=undefined;
     issueListSettingsReturn=undefined;
   }
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();

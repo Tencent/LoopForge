@@ -225,7 +225,8 @@ function sopStepPreview(w){
   const steps=workflowStepGroups(w).flat();
   if(!steps.length)return '';
   const text=steps.slice(0,3).map(workflowStepLabel).join(' · ')+(steps.length>3?` · ${lfT(`等 ${steps.length} 步`,`${steps.length} steps total`)}`:'');
-  return `<div class="sop-step-preview" title="${escapeHTML(text)}">${escapeHTML(text)}</div>`;
+  const attr=catalogGeneric(w)?'':' data-i18n-data';
+  return `<div class="sop-step-preview" title="${escapeHTML(text)}"${attr}>${escapeHTML(text)}</div>`;
 }
 function workflowStepsHTML(workflow){
   const groups=workflowStepGroups(workflow);
@@ -338,7 +339,7 @@ function sopRunCardBody(w,m,counts){
   const health=metricHealth(m,counts.active,counts.waiting,counts.failing);
   const hint=m.totalRuns&&!['active','waiting','failing'].includes(health.key)?lfT(`${percent(m.successRate)} 成功率`,`${percent(m.successRate)} success rate`):health.hint;
   const description=w.description||lfT('暂无流程说明','No workflow description');
-  return `${sopCardHead(sopHealthBadge(health),hint,sopStatusBadge(w))}${sopCardTitle(w)}<p title="${escapeHTML(description)}">${escapeHTML(description)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${sopRunKpis(w,m,counts)}`;
+  return `${sopCardHead(sopHealthBadge(health),hint,sopStatusBadge(w))}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-data>${escapeHTML(description)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${sopRunKpis(w,m,counts)}`;
 }
 function openWorkflowDependencies(id,context={}){openRunModal(id,{...context,dependenciesOnly:true})}
 function sopDesignerLabel(w){return escapeHTML(lfT(`打开流程设计器：${w.name}`,`Open LOOP designer: ${w.name}`))}
