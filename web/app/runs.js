@@ -74,6 +74,7 @@ function mergeLiveRun(id,incoming,payload){
   return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
 function applyRunPayload(run,{list=true}={}){
+  if(typeof syncChildRunCache==='function')syncChildRunCache(run);
   if(state.selectedRun&&run?.id!==state.selectedRun)return;
   const previousRunner=state.activeRun?.executionContext?.executionRunnerId;
   state.activeRun=run;state.selectedRun=run.id;
@@ -123,7 +124,7 @@ function startLiveRun(id){
       state.issueDetailData.run=run;
       if(state.issueDetailTab!=='clarify'||!issueClarifying(state.issueDetailData.issue?.id))renderIssueDetailTab();
     }
-    if(['succeeded','failed','cancelled'].includes(run.status)){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
+    if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
   });
   stream.onerror=()=>{stream.close();if(state.runStream!==stream)return;state.runStream=null;startPollingFallback(id)}
 }
@@ -157,7 +158,7 @@ function startPollingFallback(id){
       patchCachedRun(id,run);
       if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();
-      if(['succeeded','failed','cancelled'].includes(run.status)){stop();renderRuns()}
+      if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stop();renderRuns()}
     }catch{}finally{busy=false}
   };
   const timer=setInterval(tick,4000);state.poll=timer;tick();
@@ -219,7 +220,7 @@ async function refreshRuns(background=false,runsView=false){
   })();
   return refreshRunsPending;
 }
-function runProgress(r){const nodes=Object.values(r.nodes||{}).filter(Boolean),done=nodes.filter(n=>['succeeded','skipped','failed','cancelled'].includes(n.status)).length,total=Math.max(nodes.length,done);return {done:Math.min(done,total),total,pct:total?Math.round(Math.min(done,total)*100/total):0}}
+function runProgress(r){const nodes=Object.values(r.nodes||{}).filter(Boolean),done=nodes.filter(n=>['succeeded','skipped','failed','cancelled'].includes(runNodeForDisplay(r,n).status)).length,total=Math.max(nodes.length,done);return {done:Math.min(done,total),total,pct:total?Math.round(Math.min(done,total)*100/total):0}}
 function workflowStages(workflow){const nodes=workflow?.nodes||[],edges=workflow?.edges||[],byId=new Map(nodes.map(n=>[n.id,n])),indegree=new Map(nodes.map(n=>[n.id,0]));for(const edge of edges)if(indegree.has(edge.target)&&byId.has(edge.source))indegree.set(edge.target,indegree.get(edge.target)+1);let ready=nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id),seen=new Set(),stages=[];while(ready.length){const ids=ready,stage=ids.map(id=>byId.get(id)).filter(Boolean);stages.push(stage);ready=[];for(const id of ids){seen.add(id);for(const edge of edges.filter(e=>e.source===id)){if(!indegree.has(edge.target))continue;indegree.set(edge.target,indegree.get(edge.target)-1);if(indegree.get(edge.target)===0)ready.push(edge.target)}}}const remaining=nodes.filter(n=>!seen.has(n.id));if(remaining.length)stages.push(remaining);return stages}
 function routeEdgeKeyUI(edge,index,decision){return decision?.edgeKeyVersion?(edge.id?`id:${edge.id}`:`index:${index}`):String(index)}
 function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||lfT('条件','Condition');if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return lfT('条件','Condition')}
@@ -230,20 +231,20 @@ function runFinishedAt(r){
     const t=new Date(n?.finishedAt||0).getTime();
     if(t>end)end=t;
   }
-  if(['succeeded','failed','cancelled'].includes(r.status)) return end||new Date(r.updatedAt||0).getTime();
+  if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(r.status))) return end||new Date(r.updatedAt||0).getTime();
   return Date.now();
 }
 function runTiming(r){
   const t=r?.timing;
   if(!t){const wall=Math.max(0,runFinishedAt(r)-new Date(r.createdAt));return {execution:wall,wall,waiting:0}}
   const drift=Math.max(0,Date.now()-new Date(t.asOf||Date.now()).getTime());
-  const open=!['succeeded','failed','cancelled'].includes(r.status);
+  const open=!['succeeded','failed','cancelled'].includes(normalizeRunStatus(r.status));
   const execution=Number(t.executionMs||0)+(t.executing?drift:0);
   const wall=Math.max(execution,Number(t.wallMs||0)+(open?drift:0));
   return {execution,wall,waiting:wall-execution};
 }
 function runElapsed(r){return duration(runTiming(r).execution)}
-function runTimingTitle(r){const t=runTiming(r);return `执行 ${duration(t.execution)}：节点实际运行时间，含每次重试\n端到端 ${duration(t.wall)}：从创建到${['succeeded','failed','cancelled'].includes(r.status)?'结束':'现在'}\n等待 ${duration(t.waiting)}：失败待处理、暂停、人工确认、排队等`}
+function runTimingTitle(r){const t=runTiming(r);return `执行 ${duration(t.execution)}：节点实际运行时间，含每次重试\n端到端 ${duration(t.wall)}：从创建到${['succeeded','failed','cancelled'].includes(normalizeRunStatus(r.status))?'结束':'现在'}\n等待 ${duration(t.waiting)}：失败待处理、暂停、人工确认、排队等`}
 function runWallNote(r){const t=runTiming(r);return t.waiting>=60000?` · 端到端 ${duration(t.wall)}（等待 ${duration(t.waiting)}）`:''}
 function relativeTime(value){const seconds=Math.max(0,Math.floor((Date.now()-new Date(value))/1000));if(seconds<60)return '刚刚';if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;if(seconds<86400)return `${Math.floor(seconds/3600)} 小时前`;return `${Math.floor(seconds/86400)} 天前`}
 function runContext(r){
@@ -265,21 +266,26 @@ function taskTriggerInfo(task){
 }
 function taskTriggerBadge(task){const info=taskTriggerInfo(task);return `<span class="run-trigger ${info.kind}" title="${escapeHTML(info.title||'触发来源')}">${escapeHTML(info.label)}</span>`}
 function renderRunOverview(){
-  const live=liveRuns(),runs=scopedRuns(sopRuns(state.data.runs)),active=live.filter(r=>r.status==='running'&&!r.pauseRequested).length,waiting=live.filter(runAwaitsConfirmation).length,queued=runs.filter(r=>r.status==='queued').length,failed=runs.filter(r=>r.status==='failed').length,finished=runs.filter(r=>r.status==='succeeded'),successBase=finished.length+failed,rate=successBase?Math.round(finished.length*100/successBase):0,totalTokens=runs.reduce((n,r)=>n+Number(r.usage?.totalTokens||0),0);
+  const runs=scopedRuns(sopRuns(state.data.runs));
+  const finished=runs.filter(r=>r.status==='succeeded').length;
+  const successBase=finished+runs.filter(r=>r.status==='failed').length;
+  const rate=successBase?Math.round(finished*100/successBase):0;
+  const totalTokens=runs.reduce((n,r)=>n+Number(r.usage?.totalTokens||0),0);
   const scope=state.projectFilter?lfT('本项目累计','Project totals'):lfT('可见范围累计','Totals in visible scope');
   $('#runOverview').setAttribute('aria-label',scope);
   $('#runOverview').innerHTML=`<span class="run-scope-label" data-i18n-data>${scope}</span><span class="run-kpi" title="成功率 = 已完成 ÷（已完成 + 失败）"><span>成功率</span><b>${rate}%</b><small>${successBase} 次已结束</small></span><span class="run-kpi"><span>Token</span><b>${formatTokens(totalTokens)}</b><small>${runs.length} 次</small></span>`;
-  const liveState=$('#runsLiveState'),on=active+waiting+queued>0;
+  const liveState=$('#runsLiveState'),on=liveRuns().some(runLiveState)||runs.some(r=>r.status==='queued');
   liveState.classList.toggle('active',on);
   const text=liveState.querySelector('[data-live-text]');if(text)text.textContent=on?'实时更新中':'暂无进行中的运行';
 }
-const RUN_FILTER_KEYS=['all','active','queued','paused','waiting','succeeded','failed','cancelled'];
+const RUN_FILTER_KEYS=['all','active','failedstep','queued','paused','waiting','succeeded','failed','cancelled'];
 function runMatchesFilter(r,key){
   if(key==='all')return true;
-  if(key==='active')return r.status==='running'&&!r.pauseRequested;
+  if(key==='active')return r.status==='running'&&!r.pauseRequested&&!runAwaitsConfirmation(r)&&!runHasFailedStep(r);
   if(key==='paused')return Boolean(r.pauseRequested||r.status==='paused');
-  if(key==='waiting')return runAwaitsConfirmation(r);
-  return r.status===key;
+  if(key==='waiting')return runAwaitsConfirmation(r)&&!runHasFailedStep(r);
+  if(key==='failedstep')return runHasFailedStep(r);
+  return normalizeRunStatus(r.status)===key;
 }
 function hydrateRunIcons(root){
   const icons=window.AgentFlowHarnessIcons;if(!root||!icons)return;
@@ -290,14 +296,18 @@ function runIdleCollaboration(r){return (r?.kind==='workspace'||runIsGroupMode(r
 function runStatusTone(r){
   if(r?.pauseRequested||r?.status==='paused')return 'warn';
   if(runIdleCollaboration(r))return 'neutral';
-  if(runFailurePhase(r)==='settling')return 'warn';
+  if(runHasFailedStep(r))return 'err';
+  if(runFailurePhase(r)==='settling'||runAwaitsConfirmation(r))return 'warn';
   return ({running:'info',waiting:'warn',succeeded:'ok',failed:'err'}[r?.status])||'neutral';
 }
 const RUN_BADGE_TONES={info:'info',ok:'success',err:'error',warn:'warn',neutral:'neutral'};
 function runStatusBadgeHTML(r){
   const paused=Boolean(r?.pauseRequested||r?.status==='paused');
-  const failure=runFailurePhase(r);
-  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failure?[runDisplayStatus(r),'alert']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[r?.status])||[runStatus(r?.status),'circle'];
+  // runFailurePhase is empty once a run parks at a gate (status=waiting); fall back to
+  // the run's own status until the failure phase is known, so a failed step is not
+  // demoted to a plain 待确认/running badge after its parallel sibling settles.
+  const failed=runHasFailedStep(r)&&!(r?.status==='running'&&!runFailurePhase(r));
+  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failed?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?['待确认','user-hold']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[normalizeRunStatus(r?.status)])||[runStatus(r?.status),'circle'];
   const mark=icon?runIconSlot(icon,12,'hui-badge-glyph'):'<span class="hui-lamp" aria-hidden="true"><i></i></span>';
   return `<span class="hui-badge" data-size="sm" data-tone="${RUN_BADGE_TONES[runStatusTone(r)]}" data-status="${escapeHTML(runDisplayStatusClass(r))}" title="${escapeHTML(runDisplayStatus(r))}">${mark}${escapeHTML(label)}</span>`;
 }
@@ -324,7 +334,7 @@ function renderRunFilterCounts(base){
     if(count&&count.textContent!==String(n))count.textContent=String(n);
     btn.classList.toggle('is-zero',!n);
     btn.classList.toggle('is-warn',n>0&&(key==='paused'||key==='waiting'));
-    btn.classList.toggle('is-danger',n>0&&key==='failed');
+    btn.classList.toggle('is-danger',n>0&&(key==='failed'||key==='failedstep'));
   });
 }
 function openScopedRunList(filter='all',workflowId=''){
@@ -438,7 +448,7 @@ function renderRunLoadState(id,error=''){
   const retry=host.querySelector('[data-retry-run-detail]');if(retry)retry.onclick=()=>loadSelectedRunDetail(id);
   const back=host.querySelector('[data-run-list-back]');if(back)back.onclick=showRunList;
 }
-async function loadSelectedRunDetail(id){
+async function loadSelectedRunDetail(id,{background=false}={}){
   const request=(state.runDetailRequest||0)+1;
   state.runDetailRequest=request;
   const isCurrent=()=>state.selectedRun===id&&state.runDetailRequest===request;
@@ -454,13 +464,15 @@ async function loadSelectedRunDetail(id){
     if(!isCurrent())return;
     const current=state.activeRun;
     const detail=current?.id===id&&Number(current.revision||0)>Number(run.revision||0)?current:run;
+    if(typeof syncChildRunCache==='function')syncChildRunCache(detail);
     state.activeRun=detail;
+    if(!alreadyLoaded&&typeof refreshChildRuns==='function')refreshChildRuns(detail,{force:true});
     if(shouldPatchRunLive(detail))patchRunLive(detail);else renderRunDetail(detail);
     if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
   }catch(error){
     if(!isCurrent())return;
-    if(alreadyLoaded)toast(error.message,'err');
-    else renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
+    if(!alreadyLoaded)renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
+    else if(!background)toast(error.message,'err');
   }
 }
 function runHeaderDescription(input, title, expanded) {
@@ -480,17 +492,20 @@ function runHeaderDescription(input, title, expanded) {
     <summary><span class="run-header-copy" data-i18n-data>${escapeHTML(text)}</span><span class="run-description-more">展开全文</span><span class="run-description-less">收起全文</span></summary>
   </details>`;
 }
-function runStatus(s){return ({queued:'排队中',running:'运行中',waiting:'待确认',paused:'已暂停',succeeded:'已完成',failed:'失败',cancelled:'已取消'}[s]||s)}
+function normalizeRunStatus(status){return status==='canceled'?'cancelled':status}
+function runStatus(s){return ({queued:'排队中',running:'运行中',waiting:'待确认',paused:'已暂停',succeeded:'已完成',failed:'失败',cancelled:'已取消'}[normalizeRunStatus(s)]||s)}
 function runFailurePhase(r){
   if(r?.status!=='running'||r.pauseRequested||r.cancelRequested)return '';
   const steps=Object.values(r.nodes||{});
   if(!steps.some(node=>node?.status==='failed'))return '';
-  return steps.some(node=>['running','pending_input'].includes(node?.status))?'parallel':'settling';
+  // A sibling step that needs a human is not still executing: the run is only
+  // settling when the failure is the only thing left open.
+  return steps.some(node=>['running','pending_input','waiting_approval'].includes(node?.status))?'parallel':'settling';
 }
-function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}`}
+function runControlSignature(r){return `${r?.status||''}:${Boolean(r?.pauseRequested)}:${Boolean(r?.cancelRequested)}:${r?.admissionState||''}:${runFailurePhase(r)}:${runAwaitsConfirmation(r)}:${runHasFailedStep(r)}`}
 // Cancelling a running run is asynchronous: right after the request the run is
 // still running with cancelRequested set until its active steps have stopped.
-function runCancelToast(run){if(run?.status==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
+function runCancelToast(run){if(normalizeRunStatus(run?.status)==='cancelled')return run.admissionState==='unstarted'?'已取消排队':'运行已取消';return run?.cancelRequested?'正在取消运行，正在终止执行中的节点':`当前状态：${runDisplayStatus(run)}`}
 function runControlToast(run,message){return run?.status==='queued'?'已进入项目排队，获得名额后自动启动':run?.status==='running'?message:`当前状态：${runDisplayStatus(run)}`}
 async function syncRunControlState(runId){
   const run=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true});
@@ -506,12 +521,39 @@ function runDisplayStatus(r){
   if(r?.kind==='workspace')return '对话工作区';
   const failure=runFailurePhase(r);
   if(failure==='settling')return lfT('节点失败，正在收尾','A step failed. Finishing the run.');
+  if((failure==='parallel'||r?.status==='waiting')&&runAwaitsConfirmation(r)&&runHasFailedStep(r))return lfT('待确认 · 有节点失败','Awaiting confirmation · a step failed');
   if(failure==='parallel')return lfT('运行中 · 有节点失败','Running · a step has failed');
+  if(r?.status==='running'&&runAwaitsConfirmation(r))return lfT('运行中 · 有节点待确认','Running · a step awaits confirmation');
   return runStatus(r?.status);
 }
 // Only LOOP waiting states require confirmation; workspaces and retired groups do not.
-function runAwaitsConfirmation(r){return r?.kind!=='workspace'&&!runIsGroupMode(r)&&r?.status==='waiting'&&!r?.pauseRequested}
-function runDisplayStatusClass(r){return (r?.pauseRequested||r?.status==='paused')?'paused':runFailurePhase(r)==='settling'?'waiting':(r?.status||'')}
+// A step can stop at a human gate while a parallel branch keeps the run running.
+// A paused run parks nodes at waiting_approval too; the pause is a run-level
+// state (pauseRequested), so the run check above already covers it.
+function runAwaitsConfirmation(r){
+  if(r?.kind==='workspace'||runIsGroupMode(r)||r?.pauseRequested||r?.cancelRequested)return false;
+  if(r?.status==='waiting')return true;
+  return r?.status==='running'&&Object.values(r.nodes||{}).some(n=>n?.status==='waiting_approval');
+}
+// A failed step remains visible when other branches finish and the run waits at a gate.
+function runHasFailedStep(r){
+  const open=r?.status==='running'||(r?.status==='waiting'&&runAwaitsConfirmation(r));
+  return open&&!r.pauseRequested&&!r.cancelRequested&&Object.values(r.nodes||{}).some(n=>n?.status==='failed');
+}
+// failedstep: a step failed and the run is still open; waiting: a step needs a
+// human; active: steps are running by themselves. A failure is never hidden by
+// a sibling step that merely stops for a human.
+function runLiveState(r){
+  if(runHasFailedStep(r))return 'failedstep';
+  if(runAwaitsConfirmation(r))return 'waiting';
+  return runMatchesFilter(r,'active')?'active':'';
+}
+function runDisplayStatusClass(r){
+  if(r?.pauseRequested||r?.status==='paused')return 'paused';
+  if(runHasFailedStep(r))return 'failed';
+  if(runFailurePhase(r)==='settling'||runAwaitsConfirmation(r))return 'waiting';
+  return normalizeRunStatus(r?.status)||'';
+}
 function formatTokens(n){n=Number(n||0);if(n>=1000000)return `${(n/1000000).toFixed(n<10000000?1:0)}M`;return n>999?`${(n/1000).toFixed(n>9999?0:1)}k`:String(n)}
 function compactTelemetry(events){const out=[];for(const e of events||[]){const last=out[out.length-1];if(last&&last.nodeId===e.nodeId&&last.category===e.category&&last.name===e.name&&['reasoning','output'].includes(e.category)){last.message=(last.message||'')+(e.message||'');last.sequence=e.sequence;last.timestamp=e.timestamp}else out.push({...e})}return out}
 function toolInputHint(input){
@@ -954,14 +996,16 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
   return out;
 }
 function runKBDocMetaText(doc,useCitedLocators=false){
+  const tr=window.lfT||(zh=>zh);
   const src=doc.sourceName||doc.sourceId;
   const locs=useCitedLocators?(doc.citedLocators?.length?doc.citedLocators:doc.locators):doc.locators;
   const parts=[];
-  if(src&&src!==doc.label)parts.push(`知识库：${src}`);
-  if(locs?.length)parts.push(`片段：${locs.join('、')}`);
+  if(src&&src!==doc.label)parts.push(tr(`知识库：${src}`,`Knowledge base: ${src}`));
+  if(locs?.length)parts.push(tr(`片段：${locs.join('、')}`,`Excerpts: ${locs.join(', ')}`));
   return parts.join(' · ');
 }
 function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
+  const tr=window.lfT||(zh=>zh);
   const reads=nodeKnowledgeReadsForAttempt(nr);
   if(!reads.length)return '';
   const summary=precomputedSummary||summarizeRunKnowledgeReads(reads,[displayNodeOutput(nr?.output||'')],nodeArtifacts,{live:nr?.status==='running'});
@@ -975,12 +1019,12 @@ function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
   const refsHTML=referencedDocs.length?`<div class="run-kb-section"><div class="run-kb-label"><span>本轮检索/读取文档</span> (${referencedDocs.length})</div><ul class="run-kb-list">${referencedDocs.map((doc,idx)=>{
     const meta=runKBDocMetaText(doc,false);
     const tone=doc.used?'success':doc.readFull?'info':'neutral';
-    const badge=doc.used?`[${doc.citeIndex}] 已用于回答`:doc.readFull?'已读正文 · 未引用':'仅检索未采用';
+    const badge=doc.used?tr(`[${doc.citeIndex}] 已用于回答`,`[${doc.citeIndex}] Cited in the reply`):doc.readFull?'已读正文 · 未引用':'仅检索未采用';
     return `<li class="run-kb-item${idx>=limit?' is-extra':''}"${idx>=limit?' hidden':''}><div class="run-kb-doc"><strong data-i18n-data title="${escapeHTML(doc.label)}">${escapeHTML(doc.label)}</strong>${meta?`<small data-i18n-data title="${escapeHTML(meta)}">${escapeHTML(meta)}</small>`:''}</div><span class="hui-badge" data-size="sm" data-tone="${tone}">${escapeHTML(badge)}</span></li>`;
-  }).join('')}</ul>${hiddenCount?`<button type="button" class="run-kb-more" data-kb-toggle-refs="0" data-kb-hidden-count="${hiddenCount}"><span>展开其余</span> ${hiddenCount} 篇</button>`:''}</div>`:'';
-  const traceHTML=`<details class="run-kb-trace"><summary>检索调用明细 · ${reads.length}</summary>${reads.map(read=>{
+  }).join('')}</ul>${hiddenCount?`<button type="button" class="run-kb-more" data-kb-toggle-refs="0" data-kb-hidden-count="${hiddenCount}">${tr(`展开其余 ${hiddenCount} 篇`,`Show ${hiddenCount} more documents`)}</button>`:''}</div>`:'';
+  const traceHTML=`<details class="run-kb-trace"><summary>${tr(`检索调用明细 · ${reads.length}`,`Search calls (${reads.length})`)}</summary>${reads.map(read=>{
     const citedEvs=(read.evidences||[]).filter(ev=>ev?.cited);
-    const evPart=citedEvs.length?`<span>引用</span> ${citedEvs.length} 条`:read.evidences?.length?`<span>命中</span> ${read.evidences.length} 条`:read.targets?.length?`<span>命中：</span><span data-i18n-data>${escapeHTML(read.targets.join('、'))}</span>`:'';
+    const evPart=citedEvs.length?tr(`引用 ${citedEvs.length} 条`,`Cited: ${citedEvs.length}`):read.evidences?.length?tr(`命中 ${read.evidences.length} 条`,`Matches: ${read.evidences.length}`):read.targets?.length?`${tr("命中：","Matches: ")}<span data-i18n-data>${escapeHTML(read.targets.join(tr("、",", ")))}</span>`:'';
     const head=[read.serverId,read.query?`${read.tool} ("${read.query}")`:read.tool].filter(Boolean).join(' · ');
     const segs=[`<span data-i18n-data>${escapeHTML(head)}</span>`];
     if(evPart)segs.push(evPart);
@@ -989,16 +1033,17 @@ function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
     if(read.warning)segs.push(`<span data-i18n-data>${escapeHTML(read.warning)}</span>`);
     return `<p>${segs.join(' · ')}</p>`;
   }).join('')}</details>`;
-  return `<section class="run-kb-card" aria-label="知识库来源"><header class="run-kb-head"><b>知识库来源</b><span>实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇</span></header><div class="run-kb-section"><div class="run-kb-label">实际用于回答/产出</div>${usedHTML}</div>${refsHTML}${traceHTML}</section>`;
+  return `<section class="run-kb-card" aria-label="知识库来源"><header class="run-kb-head"><b>知识库来源</b><span>${tr(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`)}</span></header><div class="run-kb-section"><div class="run-kb-label">实际用于回答/产出</div>${usedHTML}</div>${refsHTML}${traceHTML}</section>`;
 }
 function artifactKnowledgeFooterHTML(reads,summary){
+  const tr=window.lfT||(zh=>zh);
   if(!reads?.length)return '';
   const {usedDocs,referencedDocs,allContentFailed,hasUnstructuredOnly}=summary;
   const body=usedDocs.length?`<ol class="run-kb-list">${usedDocs.map(doc=>{
     const meta=runKBDocMetaText(doc,true);
     return `<li class="run-kb-item is-used-row" data-kb-doc-index="${doc.citeIndex}"><span class="run-kb-index">[${doc.citeIndex}]</span><div class="run-kb-doc"><strong data-i18n-data>${escapeHTML(doc.label)}</strong>${meta?`<small data-i18n-data>${escapeHTML(meta)}</small>`:''}</div></li>`;
-  }).join('')}</ol>`:`<p class="run-kb-empty">${allContentFailed?'知识库检索调用失败，未能获取可用文档':referencedDocs.length?`本产物未显式标注引用标记 · 本轮共检索 ${referencedDocs.length} 篇`:hasUnstructuredOnly?'已检索到非结构化内容，未显式标注引用文档':'本轮检索未命中可用文档'}</p>`;
-  return `<section class="run-kb-artifact-cites" aria-label="产物引用来源"><header class="run-kb-head"><b>知识库引用来源</b><span>实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇</span></header>${body}</section>`;
+  }).join('')}</ol>`:`<p class="run-kb-empty">${allContentFailed?'知识库检索调用失败，未能获取可用文档':referencedDocs.length?tr(`本产物未显式标注引用标记 · 本轮共检索 ${referencedDocs.length} 篇`,`This artifact has no explicit citations. Retrieved documents: ${referencedDocs.length}.`):hasUnstructuredOnly?'已检索到非结构化内容，未显式标注引用文档':'本轮检索未命中可用文档'}</p>`;
+  return `<section class="run-kb-artifact-cites" aria-label="产物引用来源"><header class="run-kb-head"><b>知识库引用来源</b><span>${tr(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`)}</span></header>${body}</section>`;
 }
 function bindKnowledgeCiteInteractions(host){
   if(!host)return;
@@ -1023,7 +1068,7 @@ function bindKnowledgeCiteInteractions(host){
       const sec=btn.closest('.run-kb-section');
       sec?.querySelectorAll('.run-kb-item.is-extra').forEach(el=>{el.hidden=!next});
       const cnt=btn.dataset.kbHiddenCount||'0';
-      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more docs`);
+      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more documents`);
     };
   });
 }
@@ -1289,7 +1334,7 @@ function skipReasonText(nr,wf,node){
   parse(0,[node?.id],'',false);
   if(matches!==1||remaining<0)return raw;
   const current=node?.name||'';
-  return current&&text!==raw?`上游${text}，因此跳过 ${current}`:text;
+  return current&&text!==raw?lfT(`上游${text}，因此跳过 ${current}`,`Upstream ${text}; skipped ${current}`):text;
 }
 function gateResultCardHTML(nr,nodeType,wf,node){
   if(runRecoveryKind(nr))return '';
@@ -1394,7 +1439,7 @@ function displayNodeOutput(raw){
   return prettyIfJSON(chosen||text);
 }
 function inspectorNeedsRefresh(host,r){
-  const selected=state.selectedRunNode,nr=r.nodes?.[selected]||{};
+  const selected=state.selectedRunNode,nr=runNodeForDisplay(r,r.nodes?.[selected]);
   if((nr.status==='skipped')!==Boolean(host.querySelector('.node-skip-reason')))return true;
   if(Boolean(r.pauseRequested)!==Boolean(host.querySelector('.paused-run-callout')))return true;
   if(r.pauseRequested){
@@ -1439,6 +1484,7 @@ function patchRunLive(r){
   const usageHost=host.querySelector('[data-run-usage]');
   if(usageHost){const html=liveUsageHTML(r);if(usageHost.innerHTML!==html)usageHost.innerHTML=html}
   if(inspectorNeedsRefresh(host,r)){renderRunDetail(r);return}
+  refreshChildRuns(r);
   const displayedWorkflow=runDetailWorkflow(r);
   host.querySelectorAll('[data-run-edge-index]').forEach(path=>updateRunGraphEdge(path,r,displayedWorkflow));
   syncRunGraphEdges(host.querySelector('.run-graph-dependencies'));
@@ -1466,7 +1512,7 @@ function patchRunLive(r){
     let em=btn.querySelector('em');
     if(count){if(!em){em=document.createElement('em');btn.appendChild(em)}em.textContent=`${count} 产物`}else if(em)em.remove();
   });
-  const selected=state.selectedRunNode,nr=r.nodes?.[selected]||{};
+  const selected=state.selectedRunNode,nr=runNodeForDisplay(r,r.nodes?.[selected]);
   /** 保留现有元素，让连续日志更新不重启动效。 */
   const inspectorRunning=nodeInspectorIsRunning(r,selected);
   const inspectorStatus=host.querySelector('.node-inspector .status');if(inspectorStatus){inspectorStatus.className=`status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}`;inspectorStatus.textContent=runStepStatusText(nr)}
@@ -1678,8 +1724,9 @@ function previewPaneHTML(run){
     return stateCard('workspace-unavailable','error','alert','预览构建失败',escapeHTML(build.error||'请查看构建静态站点步骤的日志。'),{dataDesc:!!build.error});
   }
   if(info.status==='pending'||info.status==='archiving'){
-    const detail=info.repositorySites?'各前端仓库站点正在打包归档，完成后即可预览。':`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`;
-    return stateCard('workspace-loading','info','arc-spinner','正在生成前端预览',detail,{spin:true,action:'<button type="button" class="button ghost small" data-preview-refresh>刷新状态</button>'});
+    const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+    const detail=info.repositorySites?t('各前端仓库站点正在打包归档，完成后即可预览。','Packaging frontend repository sites. Preview will be available once complete.'):t(`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`,`Source: ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}. Available once packaging completes.`);
+    return stateCard('workspace-loading','info','arc-spinner',t('正在生成前端预览','Building frontend preview'),detail,{spin:true,action:`<button type="button" class="button ghost small" data-preview-refresh>${t('刷新状态','Refresh')}</button>`});
   }
   if(info.status==='failed'){
     return stateCard('workspace-unavailable','error','alert','预览生成失败',escapeHTML(info.error||'归档未能完成'),{dataDesc:!!info.error,note:'业务交付结果不受影响，工作区仍会按成功 Run 策略清理。'});
@@ -2373,28 +2420,45 @@ function runPageTarget(r,nodeId){
   return child?{runId:child,nodeId:'',child:true}:{runId:r?.id||'',nodeId:nodeId||'',child:false};
 }
 function childRunState(id){return state.childRuns?.[id]?.run||null}
-/** 子流程控制标记变化也要刷新父节点，及时停止或恢复活动动效。 */
-function childRunSignature(run){return `${run?.status}:${Boolean(run?.pauseRequested)}:${Boolean(run?.cancelRequested)}|${Object.entries(run?.nodes||{}).map(([k,v])=>`${k}:${v?.status}`).sort().join(',')}`}
+function syncChildRunCache(run){
+  if(!run?.id||!state.childRuns?.[run.id])return;
+  state.childRuns[run.id]={...(state.childRuns[run.id]||{}),run,at:Date.now(),loading:false};
+}
+// Background timestamps do not affect what the parent shows about this child.
+function childRunSignature(run){
+  const workflow=run.workflowSnapshot;
+  const nodes=(workflow?.nodes||[]).map(node=>{
+    const result=run.nodes?.[node.id];
+    return [node.id,node.name,result?.status,result?.attempt,result?.reworkCount,
+      runStepStatusText(result),runRecoveryKind(result),String(result?.error||'').slice(0,200)];
+  });
+  return JSON.stringify([run.status,run.pauseRequested,run.cancelRequested,workflow?.name||run.workflowId,nodes]);
+}
 // Where the child LOOP needs attention: a pending human decision first, then a failure, then the running node.
 function childRunFocus(child){
   if(!child)return null;
   const nodes=child.workflowSnapshot?.nodes||[];
-  const pick=status=>nodes.find(n=>child.nodes?.[n.id]?.status===status);
+  const pick=status=>nodes.find(n=>runNodeForDisplay(child,child.nodes?.[n.id]).status===status);
   for(const status of ['waiting_approval','failed','running']){const node=pick(status);if(node)return{status,node}}
-  return{status:child.status,node:null};
+  return{status:normalizeRunStatus(child.status),node:null};
+}
+function runNodeForDisplay(run,node){
+  // Keep the stored approval state available to retry when a cancelled run reopens.
+  if(normalizeRunStatus(run?.status)==='cancelled'&&node?.status==='waiting_approval')return {...node,status:'cancelled',activity:''};
+  return node||{};
 }
 function runStepStatusText(result){
-  if(result?.status==='succeeded')return /^人工(?:通过|跳过)/.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
-  if(result?.status==='waiting_approval'&&String(result.activity||'').includes('用户暂停'))return lfT('已暂停','Paused');
-  return statusText(result?.status)||'待执行';
+  if(result?.status==='succeeded')return /^(?:人工(?:通过|跳过)|已人工跳过|manually passed|passed by operator|skipped by operator)/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
+  if(result?.status==='waiting_approval'&&/用户暂停|paused by user/i.test(String(result.activity||'')))return lfT('已暂停','Paused');
+  return statusText(result?.status)||lfT('待执行','Pending');
 }
 function graphNodeView(r,nodeId){
-  const x=r.nodes?.[nodeId]||{};
+  const x=runNodeForDisplay(r,r.nodes?.[nodeId]);
   const view={cls:x.status||'pending',text:`${runStepStatusText(x)} · attempt ${x.attempt||0}`};
   const focus=x.childRunId&&x.status==='running'?childRunFocus(childRunState(x.childRunId)):null;
   if(focus?.node){
     if(focus.status!=='running')view.cls=focus.status;
-    view.text=`子 LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`;
+    view.text=lfT(`子 LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`,`Child LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`);
   }
   return view;
 }
@@ -2948,49 +3012,149 @@ function runNodeIcon(kind){
   const name=types[kind]?.icon||'bot';
   return typeof flowPalette!=='undefined'?flowPalette.icon(name,16):'';
 }
-function refreshChildRuns(r){
+const CHILD_RUN_POLL_MS=4000;
+function childRunParentNodeSignature(nodeResult){
+  if(!nodeResult)return '';
+  return `${nodeResult.status||''}:${nodeResult.attempt||0}:${nodeResult.finishedAt||''}`;
+}
+function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=false){
+  if(cached?.loading)return false;
+  if(!cached?.run)return true;
+  if(force)return true;
+  const childStatus=normalizeRunStatus(cached.run.status)||'';
+  const childLive=['running','waiting','queued'].includes(childStatus);
+  const parentLive=['running','waiting','queued'].includes(parentRun?.status||'');
+  const nodeSig=childRunParentNodeSignature(nodeResult);
+  // Force an immediate re-fetch (bypassing both !live and the 4s throttle) when
+  // the parent node changed state/attempt since the cached fetch, or when the
+  // parent/node reached a state that disagrees with the cached child status
+  // (e.g. a failed child later retried and recovered, or a parent cancel cascaded).
+  if(nodeSig&&cached.parentNodeSig!==undefined&&cached.parentNodeSig!==nodeSig)return true;
+  const nodeStatus=nodeResult?.status||'';
+  if(nodeStatus==='succeeded'&&childStatus!=='succeeded')return true;
+  if(nodeStatus==='cancelled'&&childStatus!=='cancelled')return true;
+  if(nodeStatus==='failed'&&childStatus!=='failed'&&childStatus!=='cancelled'){
+    return cached.parentNodeSig!==nodeSig||now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+  }
+  if(!parentLive&&childLive)return cached.parentNodeSig!==nodeSig||now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+  const canRetry=parentRun?.status==='failed'&&nodeStatus==='failed'&&childStatus==='failed';
+  return (childLive||canRetry)&&now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+}
+function shouldPollFailedParentAfterChildSucceeded(tick){
+  // Poll every 4s for the first 24s (ticks 0..5), then back off to 8s (ticks 6..17)
+  // and 16s thereafter, without stopping while the failed parent detail stays open.
+  if(tick<6)return true;
+  if(tick<18)return (tick-5)%2===0;
+  return (tick-17)%4===0;
+}
+function refreshFailedParentRun(id){
+  if(state.childParentLoad?.id===id)return;
+  const request={id};
+  state.childParentLoad=request;
+  void loadSelectedRunDetail(id,{background:true}).finally(()=>{
+    if(state.childParentLoad===request)state.childParentLoad=null;
+  });
+}
+function refreshChildRuns(r,{force=false}={}){
   state.childRuns=state.childRuns||{};
-  const ids=[...new Set(Object.values(r?.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
-  for(const id of ids){
+  const refs=new Map();
+  for(const nodeResult of Object.values(r?.nodes||{})){
+    if(nodeResult?.childRunId&&!refs.has(nodeResult.childRunId))refs.set(nodeResult.childRunId,nodeResult);
+  }
+  const ids=[...refs.keys()];
+  const now=Date.now();
+  for(const [id,nodeResult] of refs.entries()){
     const cached=state.childRuns[id];
-    const live=!cached?.run||['running','waiting','queued'].includes(cached.run.status);
-    if(cached?.loading||(cached&&(!live||Date.now()-cached.at<4000)))continue;
+    if(!childRunNeedsRefresh(r,nodeResult,cached,now,force))continue;
     const before=cached?.run?childRunSignature(cached.run):'';
-    state.childRuns[id]={...(cached||{}),loading:true,at:Date.now()};
+    const parentNodeSig=childRunParentNodeSignature(nodeResult);
+    const request={...(cached||{}),loading:true,at:now,parentNodeSig};
+    state.childRuns[id]=request;
     api(`/api/runs/${encodeURIComponent(id)}`,{silent:true}).then(run=>{
-      state.childRuns[id]={run,at:Date.now(),loading:false};
-      if(childRunSignature(run)!==before&&state.activeRun?.id===r.id&&state.selectedRun===r.id)renderRunDetail(state.activeRun);
-    }).catch(()=>{state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()}});
+      if(state.childRuns[id]!==request)return;
+      state.childRuns[id]={run,at:Date.now(),loading:false,parentNodeSig};
+      const parent=state.activeRun;
+      if(childRunSignature(run)===before||parent?.id!==r.id||state.selectedRun!==r.id||
+        !Object.values(parent.nodes||{}).some(n=>n?.childRunId===id))return;
+      renderRunDetail(parent);
+      if(cached?.run&&parent.status==='failed')refreshFailedParentRun(parent.id);
+    }).catch(()=>{
+      if(state.childRuns[id]===request)state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()};
+    });
   }
   return ids;
 }
+function hasUnsettledChildRuns(r,ids){
+  return ids.some(id=>{
+    const status=state.childRuns?.[id]?.run?.status;
+    return !status||['running','waiting','queued'].includes(status);
+  });
+}
 // A parent run's own stream stays quiet while its child waits or runs, so poll the child here.
+// When a parent reaches a terminal state (e.g. cancelled) while a cached child is still live,
+// keep a short bounded convergence poll until the child settles so the embedded panel does not freeze.
 function watchChildRuns(r){
   const ids=refreshChildRuns(r);
-  if(state.childRunTimer&&state.childRunWatch===r.id)return;
-  clearInterval(state.childRunTimer);state.childRunTimer=null;
-  if(!ids.length||!['queued','running','waiting'].includes(r.status))return;
+  const parentLive=['queued','running','waiting'].includes(r.status);
+  const recovering=r.status==='failed'&&Object.values(r.nodes||{}).some(n=>n?.status==='failed'&&n.childRunId);
+  const settling=!parentLive&&ids.length>0&&hasUnsettledChildRuns(r,ids);
+  const mode=parentLive?'live':recovering?'recovery':settling?'settling':'idle';
+  if(state.childRunTimer&&state.childRunWatch===r.id&&state.childRunWatchMode===mode)return;
+  clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+  if(!ids.length||mode==='idle')return;
   state.childRunWatch=r.id;
+  state.childRunWatchMode=mode;
+  let settleTicks=0;
+  let parentSettleTicks=0;
   state.childRunTimer=setInterval(()=>{
     const run=state.activeRun;
-    if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden)return;
-    if(!run||run.id!==r.id||state.selectedRun!==r.id||!['running','waiting'].includes(run.status)){clearInterval(state.childRunTimer);state.childRunTimer=null;return}
+    if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden||run?.id!==r.id||state.selectedRun!==r.id){
+      clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';return;
+    }
+    if(mode==='settling'){
+      const currentIds=[...new Set(Object.values(run.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
+      if(!hasUnsettledChildRuns(run,currentIds)||++settleTicks>6){
+        clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+        return;
+      }
+      refreshChildRuns(run,{force:true});
+      return;
+    }
+    if(mode==='live'&&!['queued','running','waiting'].includes(run.status)){
+      clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+      watchChildRuns(run);
+      return;
+    }
     refreshChildRuns(run);
+    if(mode==='recovery'){
+      // A child may resume or finish before its parent finishes restoring the workspace.
+      // Keep checking the parent while the detail stays open, backing off after 24s when
+      // the child already succeeded so long workspace restores still converge.
+      const statuses=Object.values(run.nodes||{}).filter(n=>n?.status==='failed'&&n.childRunId)
+        .map(n=>childRunState(n.childRunId)?.status);
+      const childLive=statuses.some(status=>['queued','running','waiting'].includes(status));
+      const childSucceeded=statuses.includes('succeeded');
+      if(childLive||!childSucceeded)parentSettleTicks=0;
+      if(childLive||(childSucceeded&&shouldPollFailedParentAfterChildSucceeded(parentSettleTicks++))){
+        refreshFailedParentRun(run.id);
+      }
+    }
     if(runPageTarget(run,state.selectedRunNode).child)refreshRunPagesDelta(run.id);
-  },4000);
+  },mode==='settling'?1200:CHILD_RUN_POLL_MS);
 }
 function childSOPPanelHTML(r,nodeId){
   const x=r?.nodes?.[nodeId];
   if(!x?.childRunId)return '';
   const child=childRunState(x.childRunId);
-  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">打开子 LOOP 运行</button>`;
-  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP 运行</b>${open}</div><p class="muted">正在加载子 LOOP 状态…</p></div>`;
+  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('打开子 LOOP 运行','Open child LOOP run')}</button>`;
+  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>${lfT('子 LOOP 运行','Child LOOP run')}</b>${open}</div><p class="muted">${lfT('正在加载子 LOOP 状态…','Loading child LOOP status…')}</p></div>`;
   const rows=(child.workflowSnapshot?.nodes||[]).map(n=>{
-    const result=child.nodes?.[n.id]||{};
+    const result=runNodeForDisplay(child,child.nodes?.[n.id]);
     const reason=runRecoveryGuidance(result)?.reason||(result.status==='failed'?String(result.error||'').slice(0,200):'');
-    return `<div class="child-sop-row"><span>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
+    return `<div class="child-sop-row"><span data-i18n-data>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
   }).join('');
-  return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP：${escapeHTML(child.workflowSnapshot?.name||child.workflowId||'')}</b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
+  const childName=child.workflowSnapshot?.name||child.workflowId||'';
+  return `<div class="child-sop-panel"><div class="child-sop-head"><b data-i18n-skip>${lfT('子 LOOP：','Child LOOP: ')}<span>${escapeHTML(childName)}</span></b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
 }
 function childSOPCalloutHTML(r){
   const out=[];
@@ -2999,7 +3163,12 @@ function childSOPCalloutHTML(r){
     if(x.status!=='running'&&!(x.status==='failed'&&r.status==='failed'))continue;
     const child=childRunState(x.childRunId);
     if(!child){
-      if(x.status==='failed'){const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;out.push(`<div class="child-sop-callout failed"><div><b>「${escapeHTML(parentName)}」里的子 LOOP 失败了</b><p>请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">查看子 LOOP 运行</button></div>`);}
+      if(x.status==='failed'){
+        const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;
+        const title=lfT(`「${parentName}」里的子 LOOP 失败了`,`Child LOOP inside “${parentName}” failed`);
+        const detail=lfT('请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。','Open the child LOOP to check the failure reason and recovery options. The parent LOOP resumes automatically once it recovers.');
+        out.push(`<div class="child-sop-callout failed"><div><b data-i18n-skip>${escapeHTML(title)}</b><p data-i18n-skip>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('查看子 LOOP 运行','View child LOOP run')}</button></div>`);
+      }
       continue;
     }
     const focus=childRunFocus(child);
@@ -3007,11 +3176,14 @@ function childSOPCalloutHTML(r){
     const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId,childName=child.workflowSnapshot?.name||child.workflowId||'';
     const nodeName=focus.node.name||focus.node.id,result=child.nodes?.[focus.node.id];
     const recovery=runRecoveryGuidance(result),review=focus.status==='waiting_approval'&&!recovery;
-    const title=review?`「${parentName}」里的子 LOOP 待人工确认`:`「${parentName}」里的子 LOOP 需要恢复执行`;
-    const reason=recovery?.reason||(result?.error?`失败原因 ${String(result.error).slice(0,200)}`:'');
-    const detail=review?`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`:
-      `子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`;
-    out.push(`<div class="child-sop-callout ${focus.status}"><div><b>${escapeHTML(title)}</b><p>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?'去确认':'查看子 LOOP 运行'}</button></div>`);
+    const title=review
+      ?lfT(`「${parentName}」里的子 LOOP 待人工确认`,`Child LOOP inside “${parentName}” awaits human approval`)
+      :lfT(`「${parentName}」里的子 LOOP 需要恢复执行`,`Child LOOP inside “${parentName}” needs recovery`);
+    const reason=recovery?.reason||(result?.error?lfT(`失败原因 ${String(result.error).slice(0,200)}`,`Failure reason: ${String(result.error).slice(0,200)}`):'');
+    const detail=review
+      ?lfT(`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`,`Step “${nodeName}” in child LOOP “${childName}” needs human confirmation. Handle it in the child LOOP run; the parent LOOP resumes automatically afterwards.`)
+      :lfT(`子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`,`Step “${nodeName}” in child LOOP “${childName}” stopped.${reason?` ${reason}`:''} Open the child LOOP to view recovery options.`);
+    out.push(`<div class="child-sop-callout ${focus.status}"><div><b data-i18n-skip>${escapeHTML(title)}</b><p data-i18n-skip>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?lfT('去确认','Review'):lfT('查看子 LOOP 运行','View child LOOP run')}</button></div>`);
   }
   return out.join('');
 }
@@ -3033,16 +3205,16 @@ function runFrozenSopNodes(r,wf){
 }
 function runProgressCellHTML(r,wf,progress,graphNodes){
   if(wf.groupCompletion){
-    return `<div class="run-progress-cell"><span>交付状态</span><b>用户已验收 · 交付闭环</b><small class="run-progress-pct">${progress.done} / ${progress.total} 节点已结束 · 执行进度不代表测试通过</small></div>`;
+    return `<div class="run-progress-cell"><span>${lfT('交付状态','Delivery status')}</span><b>${lfT('用户已验收 · 交付闭环','Accepted · Delivery closed')}</b><small class="run-progress-pct">${lfT(`${progress.done} / ${progress.total} 节点已结束 · 执行进度不代表测试通过`,`${progress.done} / ${progress.total} steps finished · progress does not imply tests passed`)}</small></div>`;
   }
   if(!runIsGroupMode(r)){
-    return `<div class="run-progress-cell"><span>执行进度</span><b>${progress.done} / ${progress.total} 节点已结束</b><div class="run-progress large"><i style="width:${progress.pct}%"></i></div><small class="run-progress-pct">${progress.pct}% 已完成</small></div>`;
+    return `<div class="run-progress-cell"><span>${lfT('执行进度','Progress')}</span><b>${lfT(`${progress.done} / ${progress.total} 节点已结束`,`${progress.done} / ${progress.total} steps finished`)}</b><div class="run-progress large"><i style="width:${progress.pct}%"></i></div><small class="run-progress-pct">${lfT(`${progress.pct}% 已完成`,`${progress.pct}% completed`)}</small></div>`;
   }
   const live=(wf.nodes||[]).filter(n=>n.requestId).length;
-  return `<div class="run-progress-cell"><span>协作模式</span><b>历史协作记录</b><small class="run-progress-pct">LOOP 主干已冷冻 · ${graphNodes.length} 步可展开 · 群内任务 ${live} 个</small></div>`;
+  return `<div class="run-progress-cell"><span>${lfT('协作模式','Collaboration')}</span><b>${lfT('历史协作记录','Past collaboration')}</b><small class="run-progress-pct">${lfT(`LOOP 主干已冷冻 · ${graphNodes.length} 步可展开 · 群内任务 ${live} 个`,`LOOP frozen · ${graphNodes.length} expandable steps · ${live} group tasks`)}</small></div>`;
 }
-function runModeChipHTML(r,wf){if(r?.kind==='workspace')return '<span class="run-meta-chip">对话工作区</span>';
-  if(runIsGroupMode(r))return `<span class="run-meta-chip">历史协作记录</span><span class="run-meta-chip">冷冻 LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}</span>`;
+function runModeChipHTML(r,wf){if(r?.kind==='workspace')return `<span class="run-meta-chip">${lfT('对话工作区','Chat workspace')}</span>`;
+  if(runIsGroupMode(r))return `<span class="run-meta-chip">${lfT('历史协作记录','Past collaboration')}</span><span class="run-meta-chip">${lfT(`冷冻 LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}`,`Frozen LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}`)}</span>`;
   return `<span class="run-meta-chip">LOOP v${wf.version||1}</span>`;
 }
 
@@ -3153,7 +3325,7 @@ function renderRunDetail(r){
   const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&previewFrameUrl&&(existingPreviewFrame.getAttribute('data-session-url')||existingPreviewFrame.getAttribute('src'))===previewFrameUrl);
   const wf=runDetailWorkflow(r),nodes=wf.nodes||[],graphNodes=runIsGroupMode(r)?runFrozenSopNodes(r,wf):nodes,progress=runProgress(r),ctx=runContext(r),usage=r.usage||{};
   const issueId=ctx.issue?.id||r.executionContext?.issueId||'';
-  const pickNodes=runIsGroupMode(r)?(graphNodes.length?graphNodes:nodes):nodes;if(!state.selectedRunNode||!pickNodes.some(n=>n.id===state.selectedRunNode)){state.selectedRunNode=pickNodes.find(n=>['running','waiting_approval','failed','cancelled'].includes(r.nodes?.[n.id]?.status))?.id||pickNodes.find(n=>r.nodes?.[n.id]?.status==='succeeded')?.id||pickNodes[0]?.id}const pg=runPageTarget(r,state.selectedRunNode);const selected=pickNodes.find(n=>n.id===state.selectedRunNode)||nodes.find(n=>n.id===state.selectedRunNode),nr=r.nodes?.[selected?.id]||{},nodeArtifacts=(r.artifacts||[]).filter(a=>a.nodeId===selected?.id),logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null,telAdapter=state.runTelemetryAdapter||'live',telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null,telemetry=compactTelemetry(telPage?.items||[]);
+  const pickNodes=runIsGroupMode(r)?(graphNodes.length?graphNodes:nodes):nodes;if(!state.selectedRunNode||!pickNodes.some(n=>n.id===state.selectedRunNode)){state.selectedRunNode=pickNodes.find(n=>['running','waiting_approval','failed','cancelled'].includes(r.nodes?.[n.id]?.status))?.id||pickNodes.find(n=>r.nodes?.[n.id]?.status==='succeeded')?.id||pickNodes[0]?.id}const pg=runPageTarget(r,state.selectedRunNode);const selected=pickNodes.find(n=>n.id===state.selectedRunNode)||nodes.find(n=>n.id===state.selectedRunNode),nr=runNodeForDisplay(r,r.nodes?.[selected?.id]),nodeArtifacts=(r.artifacts||[]).filter(a=>a.nodeId===selected?.id),logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null,telAdapter=state.runTelemetryAdapter||'live',telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null,telemetry=compactTelemetry(telPage?.items||[]);
   /** 首次渲染与实时更新使用同一节点活动判断。 */
   const inspectorRunning=nodeInspectorIsRunning(r,selected?.id);
   const issueRef=ctx.issue?escapeHTML(issueKeyFor(ctx.issue,ctx.project)):'独立运行';
@@ -3176,6 +3348,9 @@ function renderRunDetail(r){
   const runDescription = ctx.issue?.description || r.input;
   const descriptionExpanded = host.dataset.runId === r.id &&
     host.querySelector('.run-header-description')?.open;
+  const approval=host.dataset.runId===r.id?host.querySelector('[data-run-approval]'):null;
+  const note=approval?.querySelector('[data-human-context]');
+  const noteSelection=note&&document.activeElement===note?[note.selectionStart,note.selectionEnd,note.selectionDirection]:null;
   let workspacePane=host.querySelector('.run-detail-main > [data-run-pane="workspace"]');
   if(!workspacePane){
     host.innerHTML='<div class="run-detail-main"><div class="run-pane" data-run-pane="workspace" hidden></div></div>';
@@ -3187,7 +3362,7 @@ function renderRunDetail(r){
     if(child!==workspacePane)child.remove();
   }
   workspacePane.hidden=runDetailTab!=='workspace';
-  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)&&runFailurePhase(r)!=='settling'?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)?'<button class="button primary small" data-resume-run>↻ '+(failedNodeId(r)?'重试失败步骤':'重新启动运行')+'</button>':''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map(n=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `<button class="${graphNodeClass(r,n.id,gv)}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${gv.cls==='succeeded'&&runStepStatusText(r.nodes?.[n.id])===lfT('执行完成','Execution finished')?`<span class="run-step-done" aria-hidden="true">${huiIcon('check')}</span>`:''}${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${runStepStatusText(nr)}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div><div><span>Token</span><b>${formatTokens(nr.usage?.totalTokens)}</b></div><div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
+  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)&&runFailurePhase(r)!=='settling'?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)?`<button class="button primary small" data-resume-run>↻ ${failedNodeId(r)?lfT('重试失败步骤','Retry failed step'):lfT('重新启动运行','Restart run')}</button>`:''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map(n=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `<button class="${graphNodeClass(r,n.id,gv)}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${gv.cls==='succeeded'&&runStepStatusText(r.nodes?.[n.id])===lfT('执行完成','Execution finished')?`<span class="run-step-done" aria-hidden="true">${huiIcon('check')}</span>`:''}${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${runStepStatusText(nr)}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div><div><span>Token</span><b>${formatTokens(nr.usage?.totalTokens)}</b></div><div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
   workspacePane.insertAdjacentHTML('afterend',`${previewEnabled?`<div class="run-pane" data-run-pane="preview" ${runDetailTab==='preview'?'':'hidden'}>${previewPaneHTML(r)}</div>`:''}<div class="run-pane" data-run-pane="eval" ${runDetailTab==='eval'?'':'hidden'}>${runEvalPaneHTML(r)}</div>`);
   if(keepPreview){const fresh=host.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existingPreviewFrame);}
   const headerActions=host.querySelector('.run-header-actions');if(r.status==='running'&&runFailurePhase(r)!=='settling'&&headerActions)headerActions.querySelector('[data-cancel-run]')?.insertAdjacentHTML('beforebegin','<button class="button ghost small" data-pause-run>暂停运行</button>');
@@ -3258,6 +3433,17 @@ function renderRunDetail(r){
   bindChildSOPActions(host,r,pg);
   bindRunEvalPane(r,host);
   bindKnowledgeCiteInteractions(host);
+  if(note){
+    const current=host.querySelector('[data-run-approval]');
+    const field=current?.dataset.runApproval===approval.dataset.runApproval?current.querySelector('[data-human-context]'):null;
+    if(field){
+      field.value=note.value;
+      if(noteSelection){
+        field.focus({preventScroll:true});
+        field.setSelectionRange(...noteSelection);
+      }
+    }
+  }
   if(runDetailTab==='eval')loadRunEval(r.id);
 }
 function fallbackCopyText(value){
@@ -3308,10 +3494,10 @@ function defaultRunEval(){
 }
 
 const RUN_EVAL_STAGES=[
-  {id:'queued',label:'等待执行',description:'评测已提交，正在等待可用的执行名额。'},
-  {id:'collecting',label:'整理运行轨迹',description:'正在汇总本次运行的节点、工具调用和交付记录。'},
-  {id:'evaluating',label:'分析并评分',description:'正在检查流程、耗时、资源用量与交付质量。'},
-  {id:'validating',label:'校验并保存',description:'正在校验评分和建议，随后保存评测报告。'}
+  {id:'queued',label:'等待执行',labelEn:'Queued',description:'评测已提交，正在等待可用的执行名额。',descriptionEn:'Evaluation submitted; waiting for an available execution slot.'},
+  {id:'collecting',label:'整理运行轨迹',labelEn:'Collecting trace',description:'正在汇总本次运行的节点、工具调用和交付记录。',descriptionEn:'Collecting steps, tool calls, and delivery artifacts from this run.'},
+  {id:'evaluating',label:'分析并评分',labelEn:'Analyzing & scoring',description:'正在检查流程、耗时、资源用量与交付质量。',descriptionEn:'Inspecting workflow structure, duration, usage, and delivery quality.'},
+  {id:'validating',label:'校验并保存',labelEn:'Validating & saving',description:'正在校验评分和建议，随后保存评测报告。',descriptionEn:'Validating scores and recommendations before saving the report.'}
 ];
 const RUN_EVAL_ACTION_LABELS={
   'workflow.update_node':'调整节点策略',
@@ -3391,17 +3577,18 @@ function runEvalPaneHTML(run){
 }
 
 function runEvalStepsHTML(current){
-  return RUN_EVAL_STAGES.map(({label},index)=>`<li class="${index<current?'is-complete':''}" ${index===current?'aria-current="step"':''}>
+  return RUN_EVAL_STAGES.map((step,index)=>`<li class="${index<current?'is-complete':''}" ${index===current?'aria-current="step"':''}>
     <span class="run-eval-step-mark" aria-hidden="true">${index<current?runIconSlot('check',12):''}</span>
-    <span>${label}</span>
+    <span>${escapeHTML(lfT(step.label,step.labelEn))}</span>
   </li>`).join('');
 }
 
 function runEvalProgressMessage(stream,submitting){
-  if(submitting)return '正在提交评测…';
-  if(stream?.source.readyState===2)return '评测连接已断开。';
-  if(stream?.reconnecting)return '正在重新连接评测…';
-  return RUN_EVAL_STAGES[stream?.stage||0].description;
+  if(submitting)return lfT('正在提交评测…','Submitting evaluation…');
+  if(stream?.source.readyState===2)return lfT('评测连接已断开。','Evaluation stream disconnected.');
+  if(stream?.reconnecting)return lfT('正在重新连接评测…','Reconnecting to evaluation…');
+  const step=RUN_EVAL_STAGES[stream?.stage||0];
+  return lfT(step.description,step.descriptionEn);
 }
 
 function runEvalProgressHTML(stream,submitting){
