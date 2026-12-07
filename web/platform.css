@@ -286,6 +286,11 @@ button.issue-stat:hover{border-color:var(--line-strong);color:var(--text)}
 .global-progress.active::after{content:'';display:block;height:100%;width:40%;background:linear-gradient(90deg,transparent,var(--blue),transparent);animation:global-progress-slide 1s ease-in-out infinite}
 @keyframes global-progress-slide{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}
 
+/* 中文界面替代浏览器原生校验气泡（英文）的提示，样式接近浏览器自带气泡。 */
+.validation-notice{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1100;max-width:min(480px,calc(100vw - 32px));padding:10px 14px;border-radius:8px;border:1px solid color-mix(in srgb,var(--red) 40%,var(--line-strong));background:var(--panel-2);color:var(--ink);font-size:13px;line-height:1.45;box-shadow:0 8px 24px rgba(0,0,0,.18);pointer-events:none}
+.validation-notice[hidden]{display:none}
+.validation-notice::before{content:'!';display:inline-grid;place-items:center;width:16px;height:16px;margin-right:8px;border-radius:50%;background:var(--red);color:#fff;font-size:11px;font-weight:700;vertical-align:-2px}
+
 .toast.toast-ok{border-color:color-mix(in srgb,var(--green) 45%,var(--line-strong));background:color-mix(in srgb,var(--green) 12%,var(--panel-3))}
 .toast.toast-err{border-color:color-mix(in srgb,var(--red) 45%,var(--line-strong));background:color-mix(in srgb,var(--red) 12%,var(--panel-3))}
 .toast.toast-info{border-color:color-mix(in srgb,var(--blue) 35%,var(--line-strong))}

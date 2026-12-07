@@ -7,6 +7,89 @@ window.__AGENTFLOW_APP_DOMAIN__ = document.querySelector('meta[name="agentflow-a
 // Go serialises an unset time as 0001-01-01; treat that like no time at all.
 const knownTime = v => { const d = v ? new Date(v) : null; return d && d.getFullYear() > 1970 ? d : null; };
 const clone = v => v==null ? v : JSON.parse(JSON.stringify(v));
+// 浏览器原生表单校验气泡跟随浏览器语言，中文界面里仍是英文（"Please fill out this field."）。
+// 中文界面把 validationMessage 换成 lfT 中文并在提交该字段时展示；英文界面保留浏览器本地化文案。
+// 错误文案按 validity 状态取，不逐条翻译英文原文，因此浏览器语言不同也不影响。
+let validationNoticeTimer = 0;
+const validationNoticeMessages = () => ({
+  valueMissing: lfT('请填写此项', 'Please fill out this field.'),
+  badInput: lfT('请输入有效的值', 'Enter a valid value.'),
+  typeMismatch: (el) => el.type === 'email' ? lfT('请填写有效的邮箱地址', 'Enter an email address.') : lfT('请填写有效的网址', 'Enter a URL.'),
+  patternMismatch: lfT('请按提示的格式填写', 'Match the requested format.'),
+  rangeUnderflow: (el) => lfT(`数值不能小于 ${el.min}`, `Value must be greater than or equal to ${el.min}.`),
+  rangeOverflow: (el) => lfT(`数值不能大于 ${el.max}`, `Value must be less than or equal to ${el.max}.`),
+  stepMismatch: lfT('请按有效的步长输入', 'Enter a valid value.'),
+  tooLong: (el) => lfT(`最多 ${el.maxLength} 个字符`, `Use ${el.maxLength} characters or fewer.`),
+  tooShort: (el) => lfT(`至少 ${el.minLength} 个字符`, `Use ${el.minLength} characters or more.`),
+});
+function validationMessageFor(el){
+  const v = el?.validity;
+  if (!v || v.valid) return '';
+  const copy = validationNoticeMessages();
+  for (const key of ['valueMissing','badInput','typeMismatch','patternMismatch','rangeUnderflow','rangeOverflow','stepMismatch','tooLong','tooShort']) {
+    if (!v[key]) continue;
+    const text = copy[key];
+    return typeof text === 'function' ? text(el) : text;
+  }
+  return el.validationMessage || '';
+}
+// 原生气泡弹出时不触发任何事件，所以接管 validationMessage，再在聚焦/输入时补一个可读的提示。
+function showValidationNotice(el, message = el?.validationMessage){
+  if (!message) return;
+  const host = document.getElementById('validationNotice');
+  if (!host) return;
+  host.textContent = message;
+  host.hidden = false;
+  clearTimeout(validationNoticeTimer);
+  validationNoticeTimer = setTimeout(() => { host.hidden = true; }, 3000);
+}
+function localizeNativeValidation(){
+  if (typeof HTMLElement === 'undefined') return;
+  // validationMessage 定义在 HTMLInputElement / HTMLTextAreaElement / HTMLSelectElement 上，不在 HTMLElement。
+  const protos = ['HTMLInputElement','HTMLTextAreaElement','HTMLSelectElement'].map(name => globalThis[name]?.prototype).filter(Boolean);
+  // 只在中文界面替换文案；英文界面交还给浏览器（Chrome/Edge 会按系统语言显示）。
+  const active = () => document.documentElement.dataset.lang !== 'en';
+  for (const proto of protos) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, 'validationMessage');
+    if (!descriptor?.get || descriptor.set) continue;
+    const original = descriptor.get;
+    Object.defineProperty(proto, 'validationMessage', { configurable: true, get(){ return active() && this.willValidate && !this.validity.valid ? validationMessageFor(this) : original.call(this); } });
+    const nativeReport = proto.reportValidity;
+    if (nativeReport) proto.reportValidity = function(){ const ok = nativeReport.call(this); if (!ok && active()) showValidationNotice(this); return ok; };
+  }
+  if (!protos.length) return;
+  // 原生提交的气泡由浏览器进程自己绘制，读不到替换后的文案（不会经过页面 JS），也不触发可靠的 submit 事件；
+  // 中文界面改为在点击提交时同步检查表单，有字段未通过就用中文提示并拦下这次点击。
+  const validityProto = globalThis.ValidityState?.prototype;
+  const validityDescriptor = flag => validityProto && Object.getOwnPropertyDescriptor(validityProto, flag)?.get;
+  const nativeFlags = ['customError','badInput','patternMismatch','rangeOverflow','rangeUnderflow','stepMismatch','tooLong','tooShort','typeMismatch','valueMissing'].map(validityDescriptor).filter(Boolean);
+  const invalidField = form => [...form.elements].find(el => el.willValidate && nativeFlags.some(get => { try { return get.call(el.validity); } catch { return false; } }));
+  document.addEventListener('click', event => {
+    const button = event.target?.closest?.('button, input');
+    if (!button || !active() || (button.type !== 'submit' && button.type !== 'image')) return;
+    const form = button.form;
+    if (!form || form.noValidate) return;
+    // 按钮已经禁用（例如上次提交中）时浏览器不会提交，这里也不拦。
+    if (button.disabled) return;
+    const first = invalidField(form);
+    if (!first) return;
+    event.preventDefault();
+    first.focus();
+    showValidationNotice(first, validationMessageFor(first));
+  }, true);
+  // 键盘在输入框里按 Enter 同样会触发原生提交；focusin 后监听一次 submit 兜底（阻止默认提交即可，不需要原生气泡）。
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!active() || !form || !(form instanceof HTMLFormElement) || form.noValidate) return;
+    const first = invalidField(form);
+    if (!first) return;
+    event.preventDefault();
+    showValidationNotice(first, validationMessageFor(first));
+  }, true);
+  // 气泡出现后会随第一次输入消失；有提示时也在输入后收起自己。
+  document.addEventListener('input', () => { const host = document.getElementById('validationNotice'); if (host) host.hidden = true; }, true);
+}
+localizeNativeValidation();
 const state = {
   data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
