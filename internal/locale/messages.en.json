@@ -183,6 +183,8 @@
   "请选择要派发的 LOOP": "Select a LOOP to dispatch",
   "责任人 × 自然日": "Owner × day",
   "运行不存在": "Run not found",
+  "运行当前未暂停": "The run is not paused.",
+  "运行不在进行中": "Run is not active",
   "运行已取消": "Run canceled",
   "通用产品交付 LOOP": "Product delivery LOOP",
   "通用产品交付 SOP": "Product delivery LOOP",
