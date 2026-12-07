@@ -59,3 +59,39 @@ func TestRunnerWorkspaceReclaimRejectsUnsafeOwner(t *testing.T) {
 		t.Fatalf("unsafe owner was reclaimed: %d %q", response.Status, response.Error)
 	}
 }
+
+// The reclaim request the platform sends for a foreign bind carries only the
+// run id and the lease; both layouts must resolve to the run's own directory,
+// remove it whole, and leave sibling runs alone.
+func TestRunnerWorkspaceReclaimResolvesBothLayouts(t *testing.T) {
+	base := t.TempDir()
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: base}, runSandboxes: map[string]*runSandbox{}}
+	for _, layout := range []string{"", domain.RunnerWorkspaceLayoutShared} {
+		runID := "run-layout-" + layout
+		dir := filepath.Join(base, "runs", runID)
+		if layout != "" {
+			dir = filepath.Join(dir, "workspace")
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "repo"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "repo", "f.txt"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sibling := filepath.Join(base, "runs", runID+"-keep")
+		if err := os.MkdirAll(filepath.Join(sibling, "repo"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		request := domain.RunnerWorkspaceRequest{RunID: runID, WorkspaceLayout: layout, RunStatus: "failed", Operation: domain.RunnerWorkspaceOperationReclaim, CheckpointLease: "lease"}
+		response := d.readRunnerWorkspace(context.Background(), request)
+		if response.Status != 200 || response.Error != "" {
+			t.Fatalf("layout %q: reclaim answered %d %q", layout, response.Status, response.Error)
+		}
+		if _, err := os.Lstat(filepath.Join(base, "runs", runID)); !os.IsNotExist(err) {
+			t.Fatalf("layout %q: run directory kept: %v", layout, err)
+		}
+		if _, err := os.Stat(sibling); err != nil {
+			t.Fatalf("layout %q: sibling run directory touched: %v", layout, err)
+		}
+	}
+}
