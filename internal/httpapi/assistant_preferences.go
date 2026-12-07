@@ -87,8 +87,53 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 	c.JSON(200, saved.Sanitized())
 }
 
+// assistantBindableSkill is one entry of the settings page's skill picker.
+type assistantBindableSkill struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	ProjectID   string `json:"projectId,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	Shared      bool   `json:"shared"`
+}
+
+// skillBindable reports whether the user may bind skill to Main Bot: shared
+// skills, and skills of projects whose conversations the user can open,
+// since a project skill only loads in that project's conversations. The
+// settings picker (bindableSkills) and binding validation share this rule,
+// so every listed skill can be bound and every bound skill can load.
+func (h *assistantHandlers) skillBindable(c *gin.Context, skill domain.SkillDefinition, userID int64) bool {
+	if skill.Shared {
+		return true
+	}
+	return skill.ProjectID != "" && h.workbenchProjectAllowed(c, skill.ProjectID, userID)
+}
+
+// bindableSkills handles GET /api/assistant/preferences/skills: the skills
+// the signed-in user can bind to Main Bot.
+func (h *assistantHandlers) bindableSkills(c *gin.Context) {
+	lang := locale.Request(c.Request)
+	user, ok := h.requestUser(c.Request, true)
+	if !ok || user.ID <= 0 {
+		c.JSON(401, gin.H{"error": lang.Text("请先登录", "Sign in first.")})
+		return
+	}
+	projectNames := map[string]string{}
+	for _, p := range h.repo.Projects() {
+		projectNames[p.ID] = p.Name
+	}
+	out := []assistantBindableSkill{}
+	for _, skill := range h.repo.Skills() {
+		if !h.skillBindable(c, skill, user.ID) {
+			continue
+		}
+		out = append(out, assistantBindableSkill{ID: skill.ID, Name: skill.Name, Description: skill.Description, ProjectID: skill.ProjectID, ProjectName: projectNames[skill.ProjectID], Shared: skill.Shared})
+	}
+	c.JSON(200, out)
+}
+
 // assistantBindableSkills dedupes the skills to bind to Main Bot and keeps
-// them to ones the user can see: shared skills and skills of their projects.
+// them to ones skillBindable allows.
 func (h *assistantHandlers) assistantBindableSkills(c *gin.Context, userID int64, ids []string, lang locale.Language) ([]string, error) {
 	out := []string{}
 	seen := map[string]bool{}
@@ -99,7 +144,7 @@ func (h *assistantHandlers) assistantBindableSkills(c *gin.Context, userID int64
 		}
 		seen[id] = true
 		skill, ok := h.repo.Skill(id)
-		if !ok || (!skill.Shared && (skill.ProjectID == "" || !h.workbenchProjectAllowed(c, skill.ProjectID, userID))) {
+		if !ok || !h.skillBindable(c, skill, userID) {
 			return nil, fmt.Errorf(lang.Text("技能 %s 不存在或你没有权限使用", "Skill %s does not exist or you cannot use it."), id)
 		}
 		out = append(out, id)

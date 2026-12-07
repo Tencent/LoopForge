@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -42,13 +43,21 @@ func (h *agentToolGateway) saveMemory(session *AgentToolSession, raw json.RawMes
 	if !h.memoryToolOffered(session) {
 		return mcpToolTextResult(lang.Text("用户没有打开记忆，不能保存。", "The user has not turned on memory."), true), nil
 	}
-	var input struct {
-		Memory *string `json:"memory"`
+	var input map[string]json.RawMessage
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && string(trimmed) != "null" {
+		if err := json.Unmarshal(trimmed, &input); err != nil {
+			return mcpToolTextResult(lang.Text(`参数需要是 JSON 对象，例如 {"memory":"整理后的完整记忆"}。`, `Arguments must be a JSON object, for example {"memory":"the complete memory"}.`), true), nil
+		}
 	}
-	if err := json.Unmarshal(raw, &input); err != nil || input.Memory == nil {
-		return mcpToolTextResult(lang.Text("需要传入 memory 字符串。", "memory must be a string."), true), nil
+	value, ok := input["memory"]
+	if !ok || string(bytes.TrimSpace(value)) == "null" {
+		return mcpToolTextResult(lang.Text("缺少 memory 字段：传入整理后的完整记忆，传空字符串清空。", "memory is missing. Pass the complete memory, or an empty string to clear it."), true), nil
 	}
-	memory := strings.TrimSpace(*input.Memory)
+	var text string
+	if err := json.Unmarshal(value, &text); err != nil {
+		return mcpToolTextResult(lang.Text("memory 必须是字符串。", "memory must be a string."), true), nil
+	}
+	memory := strings.TrimSpace(text)
 	if utf8.RuneCountInString(memory) > domain.AssistantPreferencesMemoryMax {
 		return mcpToolTextResult(fmt.Sprintf(lang.Text("记忆最多 %d 字，请精简后重新保存。", "Memory cannot exceed %d characters. Shorten it and save again."), domain.AssistantPreferencesMemoryMax), true), nil
 	}

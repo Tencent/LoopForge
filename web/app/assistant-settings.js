@@ -199,12 +199,12 @@ function assistantPrefsDirty(form){
  }
  return false;
 }
-// Skills the user can bind: shared ones and those of projects they can open.
+// Skills the user can bind, as listed by /api/assistant/preferences/skills
+// with the same rule the save endpoint checks.
 function assistantSkillOptions(){
- const projects=new Map((state.data?.projects||[]).map(p=>[p.id,p.name||p.id]));
- return (assistantPrefsUI.skills||[]).filter(s=>s?.id&&(s.shared||projects.has(s.projectId))).map(s=>({
+ return (assistantPrefsUI.skills||[]).filter(s=>s?.id).map(s=>({
   id:s.id,name:s.name||s.id,description:String(s.description||'').trim(),
-  scope:s.shared?'共享技能':projects.get(s.projectId),
+  scope:s.shared?'共享技能':(s.projectName||s.projectId),
  }));
 }
 function assistantSavedSkillIds(saved){
@@ -883,7 +883,7 @@ async function loadAssistantSettings(){
  if(!assistantPrefsUI.saved)renderAssistantSettings();
  try{
   const loadModels=typeof AgentFlowAssistantModels!=='undefined'&&AgentFlowAssistantModels?.load?AgentFlowAssistantModels.load().catch(()=>null):Promise.resolve(null);
-  const loadSkills=api('/api/skills',{silent:true}).catch(()=>null);
+  const loadSkills=api('/api/assistant/preferences/skills',{silent:true}).catch(()=>null);
   const [saved,,skills]=await Promise.all([api('/api/assistant/preferences',{silent:true}),loadModels,loadSkills]);
   if(Array.isArray(skills))assistantPrefsUI.skills=skills;
   assistantPrefsUI.saved=saved;

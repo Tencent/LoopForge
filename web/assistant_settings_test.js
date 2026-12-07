@@ -159,17 +159,16 @@ assert.ok(crossOriginErr && crossOriginErr.message.includes('跨源变更'), 'cr
 const officialOriginChangeErr = mb.validateAssistantPrefsDraft({ approvalReviewMode: 'api', approvalReviewApi: { protocol: 'messages', model: 'claude-haiku-4-5', baseUrl: '', apiKey: '' } }, { approvalReviewApi: { protocol: 'chat', baseUrl: '', apiKeyConfigured: true } });
 assert.ok(officialOriginChangeErr && officialOriginChangeErr.message.includes('跨源变更'), 'switching official endpoint across providers must require new API key');
 
-// 6. Bound skills list only shared skills and skills of the user's projects; memory renders escaped.
-ctx.state.data = { projects: [{ id: 'p1', name: 'Alpha' }] };
+// 6. Bound skills list what /api/assistant/preferences/skills returns; memory renders escaped.
 mb.assistantPrefsUI.skills = [
   { id: 'shared-review', name: 'Review', shared: true, projectId: 'other' },
-  { id: 'p1-deploy', name: 'Deploy', projectId: 'p1', description: '发布 <prod>' },
-  { id: 'p2-secret', name: 'Secret', projectId: 'p2' },
+  { id: 'p1-deploy', name: 'Deploy', projectId: 'p1', projectName: 'Alpha', description: '发布 <prod>' },
 ];
 const skillsHtml = mb.assistantPrefsFormHTML({ skills: ['p1-deploy', 'p2-secret'], memoryEnabled: true, memory: '用英文 <commit>' });
 assert.match(skillsHtml, /name="boundSkill" value="shared-review" >/);
 assert.match(skillsHtml, /name="boundSkill" value="p1-deploy" checked>/);
-assert.doesNotMatch(skillsHtml, /p2-secret/, 'skills of projects the user cannot open stay hidden');
+assert.match(skillsHtml, /<em data-i18n-data>共享技能<\/em>/);
+assert.doesNotMatch(skillsHtml, /p2-secret/, 'a stale binding the endpoint no longer lists stays hidden');
 assert.match(skillsHtml, /<em data-i18n-data>Alpha<\/em> · <span data-i18n-data>发布 &lt;prod&gt;<\/span>/);
 assert.match(skillsHtml, /已选 1 \/ 20/);
 assert.match(skillsHtml, /id="assistantPrefsManageMcp"/);
