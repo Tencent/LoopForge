@@ -60,6 +60,31 @@ test("parseUnifiedDiff splits files, hunks and line numbers", () => {
   assert.equal(created.deletions, 0);
 });
 
+test.each([
+  ["query.sql", "-- old description", "-- new description", "SELECT 1;"],
+  ["notes.txt", "old", "++ next version", "next"],
+])("parseUnifiedDiff preserves header-like changes in %s", (path, oldText, newText, context) => {
+  const [file] = parseUnifiedDiff(
+    [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      "@@ -1,2 +1,2 @@",
+      `-${oldText}`,
+      `+${newText}`,
+      ` ${context}`,
+    ].join("\n"),
+  );
+
+  assert.deepEqual(file.hunks[0].lines, [
+    { kind: "del", text: oldText, oldNo: 1, newNo: 0 },
+    { kind: "add", text: newText, oldNo: 0, newNo: 1 },
+    { kind: "ctx", text: context, oldNo: 2, newNo: 2 },
+  ]);
+  assert.equal(file.additions, 1);
+  assert.equal(file.deletions, 1);
+});
+
 test("parseUnifiedDiff marks deleted and binary files", () => {
   const files = parseUnifiedDiff(
     [

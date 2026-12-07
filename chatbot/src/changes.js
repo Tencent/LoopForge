@@ -97,8 +97,6 @@ export function parseUnifiedDiff(text = "") {
       continue;
     }
     if (
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ") ||
       line.startsWith("index ") ||
       line.startsWith("similarity index") ||
       line.startsWith("old mode") ||
@@ -113,6 +111,7 @@ export function parseUnifiedDiff(text = "") {
       newNo = Number(header[2]);
       continue;
     }
+    // File headers are outside hunks; inside, "--- " and "+++ " are changes.
     if (!hunk) continue;
     if (line.startsWith("\\")) continue; // "\ No newline at end of file"
     const mark = line[0];
