@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 const webFile = name => fileURLToPath(new URL(`../../web/${name}`, import.meta.url));
 
 test('Stop stays under the pointer while the clarification transcript grows', async t => {
-  const browser = await chromium.launch({executablePath: process.env.E2E_CHROMIUM || undefined, args: ['--no-sandbox']});
+  const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.route('http://loopforge.test/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
