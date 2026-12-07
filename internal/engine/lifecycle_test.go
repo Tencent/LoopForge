@@ -163,6 +163,19 @@ func TestCancelWaitingRunWithoutScheduler(t *testing.T) {
 	}
 }
 
+func TestCancelRejectsCompletedFailure(t *testing.T) {
+	t.Parallel()
+	e, store := newRecoveryEngine(t)
+	run := leaseRun(t, store, "cancel-completed-failure", "failed", "failed")
+	if err := e.Cancel(run.ID); err == nil || err.Error() != "run is not active" {
+		t.Fatalf("cancel completed run error = %v", err)
+	}
+	got, _ := store.RunState(run.ID)
+	if got.Status != "failed" || got.CancelRequested {
+		t.Fatalf("rejected cancellation changed a completed run: status=%q cancel=%t", got.Status, got.CancelRequested)
+	}
+}
+
 func TestFinishStopsScheduler(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

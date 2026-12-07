@@ -138,6 +138,8 @@ type AgentCLIMCPOptions struct {
 	// ReadOnly denies the CLI's own shell, edit and web tools (AI 对话 runs on
 	// the control plane); MCP tools stay available.
 	ReadOnly bool
+	// SubagentBlockedTools are session tools reserved for the main agent.
+	SubagentBlockedTools []string
 }
 
 var dshServerNameRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -209,6 +211,12 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 		}
 		document = map[string]any{"$schema": "https://opencode.ai/config.json", "mcp": servers, "permission": permission, "autoupdate": false, "share": "disabled"}
 	case AgentCLIDeepSeek:
+		if len(options.SubagentBlockedTools) > 0 {
+			dshInserts = append(dshInserts, map[string]any{
+				"id": "loopforge-subagent-tool-policy", "name": dshSubagentToolPolicyURL,
+				"config": map[string]any{"subagentBlockedTools": options.SubagentBlockedTools},
+			})
+		}
 		if len(dshInserts) == 0 {
 			document = []any{}
 		} else {
@@ -577,6 +585,11 @@ var dshProjectCredentialModule []byte
 
 var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
 
+//go:embed dsh_subagent_tool_policy.mjs
+var dshSubagentToolPolicy []byte
+
+var dshSubagentToolPolicyURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshSubagentToolPolicy)
+
 // DSHGatewayModelEfforts returns the known levels for this gateway's model.
 func DSHGatewayModelEfforts(baseURL, model string) []string {
 	if model == "glm-5.3-flash" {
@@ -718,10 +731,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = root.Stat(filepath.Join(".dsh", "agentflow-mcp.json"))
-	root.Close()
-	if err == nil {
-		patches = append(patches, "--patch", homeEnv+"/.dsh/agentflow-mcp.json")
+	defer root.Close()
+	for _, rel := range []string{".dsh/agentflow-mcp.json", strings.TrimPrefix(ConversationDeepSeekRolePatch, "home/")} {
+		if _, err := root.Stat(rel); err == nil {
+			patches = append(patches, "--patch", homeEnv+"/"+rel)
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
 	}
 	head := append([]string{}, argv[:3]...)
 	argv = append(append(head, patches...), argv[3:]...)

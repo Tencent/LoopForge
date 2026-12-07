@@ -4776,14 +4776,20 @@ a.draft-title {
   cursor: default;
   background: #fff;
 }
-.image-lightbox-close {
+.image-lightbox-actions {
   position: absolute;
   top: 14px;
   right: 14px;
+  display: flex;
+  gap: 8px;
+}
+.image-lightbox-action {
   color: #fff;
   background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
 }
-.image-lightbox-close:hover {
+.image-lightbox-action:hover {
+  color: #fff;
   background: rgba(255, 255, 255, 0.24);
 }
 

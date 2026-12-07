@@ -19,6 +19,7 @@ import (
 )
 
 type assistantGenerationSinkKey struct{}
+type assistantCompleteActivityKey struct{}
 type assistantFreshCLIKey struct{}
 
 func (h *assistantHandlers) startGeneration(c *gin.Context) {
@@ -353,7 +354,14 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			diagUser = u
 		}
 	}
-	sink := rec.sink
+	activity := &assistantActivityLog{complete: true}
+	rec.completeActivity = activity
+	sink := func(kind string, value any) {
+		if event, ok := value.(assistantStreamEvent); kind == "thought" && ok {
+			value = publicAssistantEvent(event, diagUser)
+		}
+		rec.sink(kind, value)
+	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})
 	renewed := make(chan struct{})
@@ -432,6 +440,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		}()
 		body, _ := json.Marshal(req)
 		chatCtx := context.WithValue(ctx, assistantGenerationSinkKey{}, sink)
+		chatCtx = context.WithValue(chatCtx, assistantCompleteActivityKey{}, activity)
 		chatCtx = context.WithValue(chatCtx, assistantControlScopeKey{}, assistantControlScope{RunID: req.RunID, SessionID: g.SessionID, GenerationID: g.ID, MessageIndex: len(req.Messages) - 1})
 		chatCtx = engine.WithConversationWorkspaceToken(chatCtx, req.workspaceToken, req.RunID)
 		if actor != nil {
@@ -508,7 +517,15 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		// A stop or a mid-turn redirect keeps the paragraphs and tool rows
 		// written so far. The completed path already stored its own reply.
 		if g.Status != "completed" || steer != nil {
-			if err := h.commitTurnTranscript(g, steer, g.Status != "completed" && steer == nil); err != nil {
+			transcript := g
+			if g.Stream != nil && g.Status != "completed" {
+				if events := activity.snapshot(); len(events) > 0 {
+					stream := *g.Stream
+					stream.Activity = events
+					transcript.Stream = &stream
+				}
+			}
+			if err := h.commitTurnTranscript(transcript, steer, g.Status != "completed" && steer == nil); err != nil {
 				fmt.Printf("assistant transcript keep failed: %T\n", err)
 				steer = nil
 			}
