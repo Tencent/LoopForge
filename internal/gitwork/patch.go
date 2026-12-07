@@ -195,21 +195,7 @@ func nearestPatchBaseline(workspace, recorded string) string {
 	if !bestOK {
 		bestCount = int(^uint(0) >> 1)
 	}
-	refs, err := exec.Command("git", "-C", workspace, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/remotes/origin").Output()
-	if err != nil {
-		return best
-	}
-	for _, line := range strings.Split(string(refs), "\n") {
-		sha, name, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || sha == "" || sha == head {
-			continue
-		}
-		if strings.EqualFold(name, "origin/HEAD") {
-			continue
-		}
-		if exec.Command("git", "-C", workspace, "merge-base", "--is-ancestor", sha, head).Run() != nil {
-			continue
-		}
+	for _, sha := range patchBaselineCandidates(workspace, head, best, bestOK) {
 		n, ok := revListCount(workspace, sha, head)
 		if !ok {
 			continue
@@ -222,6 +208,54 @@ func nearestPatchBaseline(workspace, recorded string) string {
 		return recorded
 	}
 	return best
+}
+
+// patchBaselineCandidates lists the distinct origin tips HEAD already
+// contains, using one git process for the whole ref set instead of one
+// ancestry check per ref; checkouts can carry thousands of remote branches,
+// and this runs after every node. When the recorded baseline resolves, tips
+// it also contains are dropped: they cannot be nearer to HEAD than it is.
+func patchBaselineCandidates(workspace, head, recorded string, recordedOK bool) []string {
+	query := func(filters ...string) ([]byte, error) {
+		args := append([]string{"-C", workspace, "for-each-ref", "--format=%(objectname) %(refname)"}, filters...)
+		return exec.Command("git", append(args, "refs/remotes/origin")...).Output()
+	}
+	var refs []byte
+	err := exec.ErrNotFound
+	if recordedOK {
+		refs, err = query("--merged="+head, "--no-merged="+recorded)
+	}
+	if err != nil {
+		// Git before 2.29 rejects --merged together with --no-merged.
+		refs, err = query("--merged=" + head)
+	}
+	checkAncestry := false
+	if err != nil {
+		// Git without --merged: list every ref and check each one.
+		refs, err = query()
+		checkAncestry = true
+	}
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var candidates []string
+	for _, line := range strings.Split(string(refs), "\n") {
+		sha, name, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || sha == "" || sha == head || seen[sha] {
+			continue
+		}
+		// Compare the full name: the short form of origin/HEAD is "origin".
+		if name == "refs/remotes/origin/HEAD" {
+			continue
+		}
+		seen[sha] = true
+		if checkAncestry && exec.Command("git", "-C", workspace, "merge-base", "--is-ancestor", sha, head).Run() != nil {
+			continue
+		}
+		candidates = append(candidates, sha)
+	}
+	return candidates
 }
 
 func revListCount(workspace, from, to string) (int, bool) {
