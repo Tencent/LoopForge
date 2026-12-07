@@ -117,3 +117,25 @@ func TestTrackerReopenedIntoItsOwnStateUnblocksLocally(t *testing.T) {
 		t.Fatalf("a closed tracker must still ask to reopen externally, got %q", reason)
 	}
 }
+
+// A requirement created on the platform has no tracker state to compare
+// against: even when its close was recorded with CloseSource=external, it is
+// reopened here, not in a tracker it never came from.
+func TestLocalIssueClosedWithExternalSourceIsReopenedLocally(t *testing.T) {
+	for _, source := range []string{"", "local", "json"} {
+		issue := Issue{Source: source, Status: "closed", CloseSource: "external"}
+		reason := issue.ExecutionBlockedReason()
+		if strings.Contains(reason, "外部系统") || strings.Contains(reason, "外部状态已变化") {
+			t.Fatalf("source %q: local close answered with tracker guidance: %q", source, reason)
+		}
+		if !strings.Contains(reason, "重新打开") {
+			t.Fatalf("source %q: missing reopen hint: %q", source, reason)
+		}
+	}
+	// A tracker item whose state moved on keeps the platform-reopen hint only
+	// while the platform row is still closed.
+	github := Issue{Source: "github", Status: "closed", CloseSource: "external", ExternalRef: &ExternalRef{ExternalState: "open"}}
+	if reason := github.ExecutionBlockedReason(); !strings.Contains(reason, "平台") {
+		t.Fatalf("github reopen hint = %q", reason)
+	}
+}

@@ -248,6 +248,13 @@ func (i Issue) TrackerClosed() bool {
 	return state == "closed" || state == "已关闭"
 }
 
+// TrackerSynced reports whether the item came from a tracker the sync owns.
+// A requirement created on the platform has no tracker state to compare
+// against, so its close must be handled locally.
+func (i Issue) TrackerSynced() bool {
+	return i.Source == "gongfeng" || i.Source == "tapd" || i.Source == "github"
+}
+
 // DeliveryLocked reports whether a merged MR or completed delivery has made this work item final.
 // A user can explicitly reopen it to allow a follow-up run.
 func (i Issue) DeliveryLocked() bool {
@@ -370,11 +377,18 @@ func (i Issue) ExecutionBlockedReason() string {
 	// The tracker may reopen an item into any of its own non-closed states
 	// (TAPD uses progressing/new/status_N), so ask TrackerClosed instead of
 	// listing the state names the way the reopen endpoint already does.
-	if i.Status == "closed" && i.CloseSource == "external" && i.ExternalRef != nil && !i.TrackerClosed() {
+	// Only a synced tracker item can have been reopened elsewhere; a local
+	// requirement keeps its own close and must be reopened here.
+	if i.Status == "closed" && i.CloseSource == "external" && i.TrackerSynced() && !i.TrackerClosed() {
 		return "外部状态已变化，工作项在平台仍为关闭状态。请确认后在平台重新打开，再触发 LOOP"
 	}
-	if i.TrackerClosed() || (i.Status == "closed" && i.CloseSource == "external") {
+	if i.TrackerClosed() || (i.Status == "closed" && i.CloseSource == "external" && i.TrackerSynced()) {
 		return "外部工作项已关闭，请先在外部系统重新打开"
+	}
+	// A local requirement recorded as externally closed (its source was never
+	// a tracker) is closed here; the local reopen path already allows it.
+	if i.Status == "closed" && i.CloseSource == "external" {
+		return "工作项已关闭，请先重新打开后再触发 LOOP"
 	}
 	if i.DeliveryLocked() {
 		switch i.DeliveryLockedLabel() {

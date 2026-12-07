@@ -371,6 +371,9 @@ function issueExternalState(i){return String(i?.externalRef?.externalState||'').
 function issueExternalReopened(i){
   // Trackers reopen into their own states (TAPD: progressing/new/status_N),
   // so anything that is not closed counts, matching ReopenDeliveredIssue.
+  // Only a synced tracker item can have been reopened elsewhere: a local
+  // requirement (no gongfeng/tapd/github source) keeps its own close.
+  if(!['gongfeng','tapd','github'].includes(String(i?.source||'').toLowerCase()))return false;
   const s=issueExternalState(i);
   return i?.status==='closed'&&i.closeSource==='external'&&!!i.externalRef&&!['closed','已关闭'].includes(s);
 }
