@@ -428,7 +428,9 @@ func WriteKimiConversationAgent(path, systemPrompt string, readOnly bool) error 
 	if readOnly {
 		denied = strings.Join(kimiChatDisallowedTools, ", ")
 	}
-	content := "---\nname: agentflow-chat\ndescription: LoopForge AI 对话\ndisallowedTools: [" + denied + "]\n---\n" + body + "\n"
+	// Kimi binds this profile to the session. Let its catalog resolve role
+	// names at each launch so roles mentioned on later turns can be dispatched.
+	content := "---\nname: agentflow-chat\ndescription: LoopForge AI 对话\nsubagents: [\"*\"]\ndisallowedTools: [" + denied + "]\n---\n" + body + "\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
