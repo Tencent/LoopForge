@@ -627,7 +627,8 @@ export function RichContent({
 
 // Full-window viewer shared by chat images, artifact previews and LOOP node
 // files. Double-click an image to open; Esc closes.
-export function ImageLightbox({ src, alt, onClose }) {
+// An empty download name lets the server's Content-Disposition filename win.
+export function ImageLightbox({ src, alt, name = "", onClose }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -642,20 +643,32 @@ export function ImageLightbox({ src, alt, onClose }) {
       onClick={onClose}
     >
       <img src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
-      <button
-        type="button"
-        className="icon-button image-lightbox-close"
-        aria-label="关闭大图"
-        onClick={onClose}
-      >
-        <X size={18} />
-      </button>
+      <div className="image-lightbox-actions">
+        <a
+          className="icon-button image-lightbox-action"
+          href={src}
+          download={name}
+          aria-label={uiText("下载图片", "Download image")}
+          title={uiText("下载图片", "Download image")}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Download size={18} />
+        </a>
+        <button
+          type="button"
+          className="icon-button image-lightbox-action"
+          aria-label="关闭大图"
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      </div>
     </div>,
     document.body,
   );
 }
 
-export function ZoomableImage({ src, fullSrc = src, alt, className }) {
+export function ZoomableImage({ src, fullSrc = src, alt, name, className }) {
   const [zoom, setZoom] = useState(false);
   return (
     <>
@@ -667,7 +680,12 @@ export function ZoomableImage({ src, fullSrc = src, alt, className }) {
         onDoubleClick={() => setZoom(true)}
       />
       {zoom ? (
-        <ImageLightbox src={fullSrc} alt={alt} onClose={() => setZoom(false)} />
+        <ImageLightbox
+          src={fullSrc}
+          alt={alt}
+          name={name}
+          onClose={() => setZoom(false)}
+        />
       ) : null}
     </>
   );
@@ -797,6 +815,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         <ImageLightbox
           src={local || url}
           alt={attachment.name}
+          name={attachment.name}
           onClose={() => setZoom(false)}
         />
       ) : null}
@@ -1004,6 +1023,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             src={attachmentThumbnailURL(artifact.url, artifact.mimeType)}
             fullSrc={artifact.url}
             alt={artifact.name}
+            name={artifact.name}
           />
         ) : oversized ? (
           <p className="muted">文件较大，不在页面内预览，可通过右上角下载查看。</p>

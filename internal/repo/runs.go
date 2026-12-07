@@ -1140,6 +1140,11 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 	return r.writeRun(v)
 }
 
+type runWriteGuard struct {
+	revision      int
+	clearControls bool
+}
+
 // writeRun persists the run header plus whatever telemetry/logs/events arrived
 // since the last write. A run is the one entity written on a hot path, so the
 // header and its append-only children go in a single transaction.
@@ -1148,10 +1153,10 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 // turns out to claim one (new running run, restart of a released/unstarted
 // run) is rolled back and retried with its bucket locked first, so a bucket
 // lock is never awaited while a run row is held.
-func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
+func (r *RunsRepo) writeRun(run domain.Run, guard ...runWriteGuard) error {
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, expectedRevision...)
+		err := r.writeRunOnce(run, lockKey, guard...)
 		var need *admissionLockRequired
 		if errors.As(err, &need) && attempt < 3 {
 			lockKey = need.key
@@ -1161,7 +1166,7 @@ func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
 	}
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWriteGuard) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
@@ -1179,7 +1184,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
-			if len(expectedRevision) > 0 && current.Revision != expectedRevision[0] {
+			if len(guard) > 0 && current.Revision != guard[0].revision {
 				return ErrRunDecisionStale
 			}
 			if run.Generation != current.Generation {
@@ -1206,11 +1211,11 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return err
 			}
 		}
-		if len(expectedRevision) > 0 {
+		if len(guard) > 0 {
 			if err != nil {
 				return ErrRunDecisionStale
 			}
-			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
+			if guard[0].clearControls && (run.Status == "running" || (!run.PauseRequested && !run.CancelRequested)) {
 				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
 					"cancel_requested": false, "pause_requested": false,
 					"workspace_editor_id": 0, "workspace_edit_until": nil,
@@ -2314,7 +2319,17 @@ func sortSliceStable[T any](values []T, less func(a, b T) bool) {
 // PutRunAtRevision fences a chat-card decision against concurrent API/worker
 // writes. Control flags are cleared in the same guarded transaction.
 func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
+	return r.putGuardedRun(v, runWriteGuard{revision: revision, clearControls: true})
+}
+
+// PutRunSettlement protects the scheduler's final write from newer decisions
+// while preserving any durable control flags.
+func (r *RunsRepo) PutRunSettlement(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{revision: v.Revision})
+}
+
+func (r *RunsRepo) putGuardedRun(v domain.Run, guard runWriteGuard) error {
 	v.UpdatedAt = time.Now().UTC()
 	v.Revision++
-	return r.writeRun(v, revision)
+	return r.writeRun(v, guard)
 }

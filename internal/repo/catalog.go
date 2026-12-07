@@ -728,6 +728,9 @@ func (r *CatalogRepo) publishStoredWorkflow(id string) (domain.WorkflowDefinitio
 		return domain.WorkflowDefinition{}, errors.New("workflow not found")
 	}
 	if !workflowNeedsPublish(v) {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
 		return v, nil
 	}
 	v.Version = nextWorkflowVersion(v)
@@ -756,6 +759,11 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 		return err
 	}
 	v = normalizeWorkflowDefinition(v)
+	if publishing || v.Status == "published" {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return err
+		}
+	}
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
 			return fmt.Errorf("sandbox profile %q not found", v.SandboxProfileID)
