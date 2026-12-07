@@ -29,6 +29,8 @@ assert.equal(validationMessageFor(field({ tooLong: true }, { maxLength: 80 })), 
 assert.equal(validationMessageFor(field({ patternMismatch: true })), '请按提示的格式填写');
 assert.equal(validationMessageFor(field({ badInput: true })), '请输入有效的值');
 assert.equal(validationMessageFor({ validity: { valid: false }, type: 'text', validationMessage: 'Custom message' }), 'Custom message');
+// setCustomValidity 设置的自定义错误优先，保留原文。
+assert.equal(validationMessageFor(field({ valueMissing: true, customError: true }, { validationMessage: '请使用其他密钥名称' })), '请使用其他密钥名称');
 
 // 英文界面使用同一份字典的英文分支。
 context.document.documentElement.dataset.lang = 'en';
