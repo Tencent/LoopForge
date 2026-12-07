@@ -48,6 +48,11 @@ function skillhubCardState(item,skills){
 }
 function skillhubCount(n){
   n=Number(n)||0;
+  if(typeof lfLang==='function'&&lfLang()==='en'){
+    if(n>=1e6)return `${+(n/1e6).toFixed(1)}M`;
+    if(n>=1e3)return `${+(n/1e3).toFixed(1)}k`;
+    return String(n);
+  }
   if(n>=1e8)return `${+(n/1e8).toFixed(1)} 亿`;
   if(n>=1e4)return `${+(n/1e4).toFixed(1)} 万`;
   return String(n);
@@ -77,13 +82,13 @@ function skillhubProjectName(id){return (state.data?.projects||[]).find(p=>p.id=
 function skillhubCardHTML(item,index){
   const st=skillhubCardState(item);
   const labels=skillhubLabelBadges(item.labels).map(([tone,label])=>skillhubBadge(tone,label)).join('');
-  const status=st.state==='installed'?skillhubBadge('success',`已安装 v${st.version}`,huiIcon('check'))
-    :st.state==='update'?skillhubBadge('warn',`有新版本 v${item.version}`,skillhubLamp())
+  const status=st.state==='installed'?skillhubBadge('success',lfT(`已安装 v${st.version}`,`Installed v${st.version}`),huiIcon('check'))
+    :st.state==='update'?skillhubBadge('warn',lfT(`有新版本 v${item.version}`,`Update available v${item.version}`),skillhubLamp())
     :`<span class="asset-status">${escapeHTML(item.ownerName||item.namespace||'')}</span>`;
   const noProject=!state.projectFilter;
-  const action=st.state==='update'?`<button type="button" class="button ghost small" data-skillhub-update="${index}">${huiIcon('refresh')}更新</button>`
+  const action=st.state==='update'?`<button type="button" class="button ghost small" data-skillhub-update="${index}">${huiIcon('refresh')}${lfT('更新','Update')}</button>`
     :st.state==='installed'?''
-    :`<button type="button" class="button ghost small" data-skillhub-install="${index}"${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装</button>`;
+    :`<button type="button" class="button ghost small" data-skillhub-install="${index}"${noProject?` disabled title="${lfT('请先选择项目','Select a project first')}"`:''}>${huiIcon('plus')}${lfT('安装','Install')}</button>`;
   const details=`<button type="button" class="button small hui-btn-soft" data-skillhub-details="${index}">${lfT('查看详情','View details')}${huiIcon('chevron-right')}</button>`;
   return `<article class="asset-card skillhub-card" data-skillhub-open="${index}"><div class="asset-card-top"><span class="asset-tile skillhub-tile">${skillhubTile(item.name||item.slug)}</span><div class="asset-card-name"><h3 data-i18n-skip>${escapeHTML(item.name||item.slug)}</h3><code class="asset-mono">${escapeHTML(item.slug)}${item.version?` · v${escapeHTML(item.version)}`:''}</code></div></div><p class="asset-card-desc"${item.description?' data-i18n-skip':''}>${escapeHTML(item.description||'暂无说明')}</p><div class="asset-meta"><span>${huiIcon('download')}${escapeHTML(skillhubCount(item.downloads))}</span><span>${huiIcon('star')}${escapeHTML(skillhubCount(item.stars))}</span>${item.category?`<span>${huiIcon('layers')}${escapeHTML(skillhubCategoryName(item.category))}</span>`:''}${labels}</div><div class="asset-card-foot">${status}<div class="skillhub-card-actions">${action}${details}</div></div></article>`;
 }
@@ -94,12 +99,12 @@ function skillhubSecurityTone(row){if(row.safe)return 'success';return /maliciou
 function skillhubSecurityHTML(reports){
   const rows=skillhubSecurityRows(reports);
   if(!rows.length)return '<p class="skillhub-none">暂无安全认证信息</p>';
-  return `<div class="skillhub-panel skillhub-sec-list">${rows.map(r=>`<div class="skillhub-sec-row"><span class="skillhub-sec-who">${escapeHTML(r.vendor)}</span>${skillhubBadge(skillhubSecurityTone(r),r.text,huiIcon(r.safe?'check':'alert'))}${r.url?`<a href="${escapeHTML(r.url)}" target="_blank" rel="noopener noreferrer">查看报告${huiIcon('globe')}</a>`:''}</div>`).join('')}</div>`;
+  return `<div class="skillhub-panel skillhub-sec-list">${rows.map(r=>`<div class="skillhub-sec-row"><span class="skillhub-sec-who">${escapeHTML(r.vendor)}</span>${skillhubBadge(skillhubSecurityTone(r),r.text,huiIcon(r.safe?'check':'alert'))}${r.url?`<a href="${escapeHTML(r.url)}" target="_blank" rel="noopener noreferrer">${lfT('查看报告','View report')}${huiIcon('globe')}</a>`:''}</div>`).join('')}</div>`;
 }
 function skillhubSecuritySummary(reports){
   const rows=skillhubSecurityRows(reports);if(!rows.length)return skillhubBadge('muted','暂无');
   const bad=rows.filter(r=>!r.safe).length;
-  return bad?skillhubBadge('warn',`${bad} 家提示风险`,huiIcon('alert')):skillhubBadge('success',`${rows.length} 家通过`,huiIcon('gate'));
+  return bad?skillhubBadge('warn',lfT(`${bad} 家提示风险`,`${bad} flagged`),huiIcon('alert')):skillhubBadge('success',lfT(`${rows.length} 家通过`,`${rows.length} passed`),huiIcon('gate'));
 }
 function skillhubTraceHTML(evaluation,openKey){
   if(!evaluation?.available)return '<p class="skillhub-none">暂无质量评测</p>';
@@ -110,7 +115,7 @@ function skillhubTraceHTML(evaluation,openKey){
     const items=Object.entries(dim.items||{}).map(([k,x])=>{const v=skillhubScoreValue(x?.score);return `<li><span>${escapeHTML(SKILLHUB_TRACE_ITEMS[k]||k)} <small>${escapeHTML(k)}</small></span><b>${v===null?'—':v.toFixed(1)}</b><span class="skillhub-bar is-thin"><i style="width:${v===null?0:Math.max(0,Math.min(100,v/5*100))}%"></i></span>${x?.userReason?`<p>${escapeHTML(x.userReason)}</p>`:''}</li>`}).join('');
     return `<div class="skillhub-tl-sec${open?' is-open':''}" data-trace-dim="${key}"><button type="button" class="skillhub-tl-toggle" aria-expanded="${open}">${huiIcon(score!==null&&score>=4?'check':'alert')}<strong>${label}</strong><span class="skillhub-tl-en">${en}</span><span class="skillhub-bar"><i style="width:${score===null?0:Math.max(0,Math.min(100,score/5*100))}%"></i></span><span class="skillhub-tl-val">${score===null?'—':score.toFixed(1)}</span>${huiIcon('chevron-down')}</button><div class="skillhub-tl-fold"><div>${dim.userReason?`<p class="skillhub-tl-reason">${escapeHTML(dim.userReason)}</p>`:''}${items?`<ul class="skillhub-tl-items">${items}</ul>`:''}</div></div></div>`;
   }).join('');
-  return `<div class="skillhub-panel skillhub-tl"><header class="skillhub-tl-head"><span>${huiIcon('flask')}TRACE 质量评测</span><span class="skillhub-score"><b>${total===null?'—':total.toFixed(1)}</b><small>/ 5${evaluation.updatedAt?` · ${escapeHTML(skillhubDate(evaluation.updatedAt))}`:''}</small></span></header>${evaluation.userSummary?`<p class="skillhub-tl-summary">${escapeHTML(evaluation.userSummary)}</p>`:''}${dims}</div>`;
+  return `<div class="skillhub-panel skillhub-tl"><header class="skillhub-tl-head"><span>${huiIcon('flask')}${lfT('TRACE 质量评测','TRACE evaluation')}</span><span class="skillhub-score"><b>${total===null?'—':total.toFixed(1)}</b><small>/ 5${evaluation.updatedAt?` · ${escapeHTML(skillhubDate(evaluation.updatedAt))}`:''}</small></span></header>${evaluation.userSummary?`<p class="skillhub-tl-summary">${escapeHTML(evaluation.userSummary)}</p>`:''}${dims}</div>`;
 }
 function skillhubSplitFrontMatter(text){
   const m=/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(String(text||''));
@@ -119,10 +124,10 @@ function skillhubSplitFrontMatter(text){
 function skillhubFileWarnings(files){
   const list=files||[],out=[];
   const big=list.filter(f=>(Number(f.size)||0)>SKILL_FILE_MAX_BYTES);
-  if(big.length)out.push(`${big.map(f=>f.path).join('、')} 超过平台单文件 10MB 限额，安装会失败并提示原因。`);
-  if(list.length>SKILLHUB_FILE_COUNT_MAX)out.push(`技能包含 ${list.length} 个文件，超过单个技能最多 ${SKILLHUB_FILE_COUNT_MAX} 个文件的限额。`);
+  if(big.length)out.push(lfT(`${big.map(f=>f.path).join('、')} 超过平台单文件 10MB 限额，安装会失败并提示原因。`,`${big.map(f=>f.path).join(', ')} exceeds the 10 MB per-file limit and will fail to install.`));
+  if(list.length>SKILLHUB_FILE_COUNT_MAX)out.push(lfT(`技能包含 ${list.length} 个文件，超过单个技能最多 ${SKILLHUB_FILE_COUNT_MAX} 个文件的限额。`,`This skill contains ${list.length} files, exceeding the limit of ${SKILLHUB_FILE_COUNT_MAX} files per skill.`));
   const total=list.reduce((s,f)=>s+(Number(f.size)||0),0);
-  if(total>SKILLHUB_PACKAGE_MAX)out.push(`技能包共 ${fmtBytes(total)}，超过单个技能 64MB 的限额。`);
+  if(total>SKILLHUB_PACKAGE_MAX)out.push(lfT(`技能包共 ${fmtBytes(total)}，超过单个技能 64MB 的限额。`,`Package size (${fmtBytes(total)}) exceeds the 64 MB per-skill limit.`));
   return out;
 }
 // Client-side hint only; the server re-checks ids across every project.
@@ -131,7 +136,7 @@ function skillhubIdProblem(id,{skills=state.data?.skills}={}){
   if(!v)return '请填写技能标识';
   if(!SKILLHUB_ID_PATTERN.test(v))return '标识只能包含字母、数字、点、下划线和短横线，且以字母或数字开头';
   const hit=(skills||[]).find(s=>s.id===v);
-  if(hit)return `技能标识「${v}」已被${catalogOwned(hit.projectId)?'本项目':`项目「${skillhubProjectName(hit.projectId)}」`}使用，请换一个`;
+  if(hit)return lfT(`技能标识「${v}」已被${catalogOwned(hit.projectId)?'本项目':`项目「${skillhubProjectName(hit.projectId)}」`}使用，请换一个`,`Skill ID “${v}” is already used by ${catalogOwned(hit.projectId)?'this project':`project “${skillhubProjectName(hit.projectId)}”`}. Choose another ID.`);
   return '';
 }
 
@@ -184,7 +189,7 @@ function renderSkillhubPager(){
   host.hidden=s.loading||!!s.error||!s.items.length||pages<=1;
   if(host.hidden){host.innerHTML='';return}
   const p=Math.min(s.page,pages);
-  host.innerHTML=`<span>第 ${p} / ${pages.toLocaleString('zh-CN')} 页</span><div class="skillhub-pages"><button type="button" data-skillhub-page="${p-1}" aria-label="上一页"${p<=1?' disabled':''}>${huiIcon('chevron-left')}</button>${skillhubPageList(p,pages).map(x=>x==='…'?'<button type="button" disabled>…</button>':`<button type="button" data-skillhub-page="${x}"${x===p?' class="active" aria-current="page"':''}>${x}</button>`).join('')}<button type="button" data-skillhub-page="${p+1}" aria-label="下一页"${p>=pages?' disabled':''}>${huiIcon('chevron-right')}</button></div>`;
+  host.innerHTML=`<span>${lfT(`第 ${p} / ${pages.toLocaleString('zh-CN')} 页`,`Page ${p} of ${pages.toLocaleString('en')}`)}</span><div class="skillhub-pages"><button type="button" data-skillhub-page="${p-1}" aria-label="上一页"${p<=1?' disabled':''}>${huiIcon('chevron-left')}</button>${skillhubPageList(p,pages).map(x=>x==='…'?'<button type="button" disabled>…</button>':`<button type="button" data-skillhub-page="${x}"${x===p?' class="active" aria-current="page"':''}>${x}</button>`).join('')}<button type="button" data-skillhub-page="${p+1}" aria-label="下一页"${p>=pages?' disabled':''}>${huiIcon('chevron-right')}</button></div>`;
 }
 async function loadSkillhubMarket(){
   const s=skillhubState(),seq=++s.seq;
@@ -326,10 +331,10 @@ function skillhubDrawerView(d){
 function skillhubDrawerActionHTML(view,st){
   if(st.state==='none'){
     const noProject=!state.projectFilter;
-    return `<button type="button" class="button primary" data-skillhub-drawer-install${noProject?' disabled title="请先选择项目"':''}>${huiIcon('plus')}安装到本项目</button>`;
+    return `<button type="button" class="button primary" data-skillhub-drawer-install${noProject?` disabled title="${lfT('请先选择项目','Select a project first')}"`:''}>${huiIcon('plus')}${lfT('安装到本项目','Install to project')}</button>`;
   }
-  const go=`<button type="button" class="button" data-skillhub-goto="${escapeHTML(st.skill.id)}">查看技能${huiIcon('chevron-right')}</button>`;
-  if(view.latest&&st.version!==view.latest)return `${skillhubBadge('warn',`有新版本 v${view.latest}`,skillhubLamp())}${go}<button type="button" class="button primary" data-skillhub-drawer-update>${huiIcon('refresh')}更新</button>`;
+  const go=`<button type="button" class="button" data-skillhub-goto="${escapeHTML(st.skill.id)}">${lfT('查看技能','View skill')}${huiIcon('chevron-right')}</button>`;
+  if(view.latest&&st.version!==view.latest)return `${skillhubBadge('warn',lfT(`有新版本 v${view.latest}`,`Update available v${view.latest}`),skillhubLamp())}${go}<button type="button" class="button primary" data-skillhub-drawer-update>${huiIcon('refresh')}${lfT('更新','Update')}</button>`;
   return `${skillhubBadge('success','已是最新版本',huiIcon('check'))}${go}`;
 }
 // Package docs link to sibling files with relative paths. Left alone they
@@ -362,7 +367,7 @@ function skillhubPackageMarkdown(md,docPath){
 function openSkillhubPackageLink(d,path){
   if(!path)return toast('这个链接指向技能包以外，无法在预览中打开','warn');
   if(!d.files)return toast('文件列表还在加载，请稍后再试','info');
-  if(!d.files.some(f=>f.path===path))return toast(`技能包里没有 ${path}`,'warn');
+  if(!d.files.some(f=>f.path===path))return toast(lfT(`技能包里没有 ${path}`,`${path} is not in this skill package`),'warn');
   d.tab='files';
   const body=$('#skillhubDrawer .skillhub-dbody');if(body)body.scrollTop=0;
   openSkillhubFile(d,path);
@@ -394,7 +399,7 @@ function skillhubFileTreeHTML(files,active){
   return out.join('');
 }
 function skillhubFilesHTML(d){
-  if(d.errors.files)return `<p class="skillhub-none">文件列表加载失败：${escapeHTML(d.errors.files)}</p>`;
+  if(d.errors.files)return `<p class="skillhub-none">${lfT('文件列表加载失败：','Failed to load file list: ')}${escapeHTML(d.errors.files)}</p>`;
   if(!d.files)return '<div class="skillhub-loading">正在加载文件…</div>';
   if(!d.files.length)return '<p class="skillhub-none">该版本没有文件</p>';
   const f=d.fileData;let view;
@@ -413,12 +418,12 @@ function skillhubFilesHTML(d){
 function skillhubQualityHTML(d,view){
   const versionRow=view.versions.find(v=>v.version===d.version);
   const reports=versionRow?.securityReports||(d.version===view.latest?d.detail?.securityReports:null);
-  const trace=d.errors.evaluation?`<p class="skillhub-none">质量评测加载失败：${escapeHTML(d.errors.evaluation)}</p>`:d.evaluation?skillhubTraceHTML(d.evaluation,d.traceOpen):'<div class="skillhub-loading">正在加载质量评测…</div>';
-  const security=d.errors.versions&&!d.detail?`<p class="skillhub-none">安全认证加载失败：${escapeHTML(d.errors.versions)}</p>`:d.versions||d.detail?skillhubSecurityHTML(reports):'<div class="skillhub-loading">正在加载安全认证…</div>';
-  return `<div class="skillhub-sec">${trace}</div><div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('gate')}安全认证<span>${d.version?`v${escapeHTML(d.version)}`:''}</span></div>${security}</div>`;
+  const trace=d.errors.evaluation?`<p class="skillhub-none">${lfT('质量评测加载失败：','Failed to load quality evaluation: ')}${escapeHTML(d.errors.evaluation)}</p>`:d.evaluation?skillhubTraceHTML(d.evaluation,d.traceOpen):'<div class="skillhub-loading">正在加载质量评测…</div>';
+  const security=d.errors.versions&&!d.detail?`<p class="skillhub-none">${lfT('安全认证加载失败：','Failed to load security checks: ')}${escapeHTML(d.errors.versions)}</p>`:d.versions||d.detail?skillhubSecurityHTML(reports):'<div class="skillhub-loading">正在加载安全认证…</div>';
+  return `<div class="skillhub-sec">${trace}</div><div class="skillhub-sec"><div class="skillhub-sec-title">${huiIcon('gate')}${lfT('安全认证','Security checks')}<span>${d.version?`v${escapeHTML(d.version)}`:''}</span></div>${security}</div>`;
 }
 function skillhubVersionsHTML(d,view,installedVersion){
-  if(d.errors.versions)return `<p class="skillhub-none">版本列表加载失败：${escapeHTML(d.errors.versions)}</p>`;
+  if(d.errors.versions)return `<p class="skillhub-none">${lfT('版本列表加载失败：','Failed to load versions: ')}${escapeHTML(d.errors.versions)}</p>`;
   if(!d.versions)return '<div class="skillhub-loading">正在加载版本…</div>';
   if(!view.versions.length)return '<p class="skillhub-none">暂无版本信息</p>';
   return `<div class="skillhub-panel skillhub-versions">${view.versions.map(v=>{const latest=v.version===view.latest;const marks=(v.version===installedVersion?skillhubBadge('muted','本项目已安装'):'')+(latest?skillhubBadge('accent','最新'):'');return `<button type="button" class="skillhub-vrow${latest?' is-latest':''}${v.version===d.version?' is-current':''}" data-skillhub-version="${escapeHTML(v.version)}"><span class="skillhub-dot"></span><span class="skillhub-v">${escapeHTML(v.version)}</span><span class="skillhub-c">${escapeHTML(v.changelog||'无更新说明')}<small>${escapeHTML(skillhubDate(v.createdAt))}</small></span><span class="skillhub-marks">${marks}</span></button>`}).join('')}</div>`;
@@ -487,7 +492,7 @@ function renderSkillhubModal(){
   const fields=m.mode==='install'
     ?`<div class="skillhub-field"><label for="skillhubModalId">技能标识</label><input id="skillhubModalId" class="asset-input is-mono" value="${escapeHTML(m.id)}" autocomplete="off" spellcheck="false" required><div class="skillhub-field-err" data-skillhub-id-err hidden>${huiIcon('alert')}<span></span></div><div class="skillhub-field-help" data-skillhub-id-help>运行时目录名，全平台唯一。</div></div><div class="skillhub-field"><label for="skillhubModalName">名称</label><input id="skillhubModalName" class="asset-input" value="${escapeHTML(m.name)}" maxlength="100" autocomplete="off"></div>`
     :`<div class="skillhub-field"><label>更新内容</label><div class="skillhub-changelog">${escapeHTML(changelog||(m.versions?'无更新说明':'正在加载…'))}<small>更新会整批替换文件；标识、名称、角色绑定和共享状态不变。</small></div></div>`;
-  const ok=m.mode==='install'?`${huiIcon('plus')}安装`:`${huiIcon('refresh')}更新`;
+  const ok=m.mode==='install'?`${huiIcon('plus')}${lfT('安装','Install')}`:`${huiIcon('refresh')}${lfT('更新','Update')}`;
   host.innerHTML=`<form class="skillhub-mcard" novalidate><h3 id="skillhubModalTitle">${m.mode==='install'?`安装「${escapeHTML(name)}」到本项目`:`更新「${escapeHTML(name)}」`}</h3><p class="skillhub-msub">${m.mode==='install'?`保存所选版本的快照到「${escapeHTML(project)}」，安装后可在「角色定义」里绑定。`:`当前已安装 v${escapeHTML(m.installed||'?')}，选择要更新到的版本。`}</p><div class="skillhub-field"><label for="skillhubModalVersion">版本</label><div class="skillhub-full-select"><select id="skillhubModalVersion" aria-label="版本"${versions.length?'':' disabled'}>${opts||'<option value="">正在加载版本…</option>'}</select></div>${m.versionsError?`<div class="skillhub-field-help">版本列表加载失败，将安装最新版本：${escapeHTML(m.versionsError)}</div>`:''}</div>${fields}${m.error?`<div class="skillhub-callout is-error" role="alert">${huiIcon('alert')}${escapeHTML(m.error)}</div>`:''}<div class="skillhub-mact"><button type="button" class="button" data-skillhub-modal-cancel>取消</button><button type="submit" class="button primary" data-skillhub-modal-ok>${m.busy?(m.mode==='install'?'安装中…':'更新中…'):ok}</button></div></form>`;
   host.hidden=false;host.classList.add('is-open');
   const sel=host.querySelector('#skillhubModalVersion');
@@ -542,8 +547,8 @@ async function submitSkillhubModal(){
     const src=skillhubSourceOf(saved);
     if(src&&m.latest)skillhubState().latest[skillhubKey(src.namespace,src.slug)]=m.latest;
     m.busy=false;closeSkillhubModal();
-    if(m.mode==='install')toast(`已安装「${saved.name||saved.id}」，可在「本项目」中查看并绑定到角色`,'ok',4200);
-    else toast(`已更新到 v${src?.version||m.version}，角色绑定与共享状态不变`,'ok',4200);
+    if(m.mode==='install')toast(lfT(`已安装「${saved.name||saved.id}」，可在「本项目」中查看并绑定到角色`,`Installed “${saved.name||saved.id}”. View it under This Project to bind it to roles.`),'ok',4200);
+    else toast(lfT(`已更新到 v${src?.version||m.version}，角色绑定与共享状态不变`,`Updated to v${src?.version||m.version}. Role bindings and sharing settings are preserved.`),'ok',4200);
     renderAssets();
     renderSkillhubDrawer();
     if(typeof renderProperties==='function')renderProperties();
@@ -563,7 +568,7 @@ async function checkSkillhubUpdate(skill,btn){
     const latest=body.latestVersion?.version||'';
     if(latest)skillhubState().latest[skillhubKey(src.namespace,src.slug)]=latest;
     if(latest&&latest!==src.version)openSkillhubUpdate(skill,{latest,opener:btn});
-    else toast(`已是最新版本 v${src.version}`,'ok');
+    else toast(lfT(`已是最新版本 v${src.version}`,`Already on the latest version v${src.version}`),'ok');
     if(typeof refreshAssetAside==='function'&&state.selectedAsset===skill.id)refreshAssetAside(skill);
   }catch(err){toast(err.message||'检查更新失败','err')}
   finally{if(btn?.isConnected)btn.disabled=false}

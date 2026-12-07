@@ -194,16 +194,18 @@ function assistantPrefsSwitchRow(name,title,help,on){
 }
 function assistantReviewCliLabel(cli,catalogData,unconfigured){
  const name=catalogData.allEngines.get(cli)?.name||cli||'选择 CLI';
- return unconfigured?`${name}（未配置凭证）`:name;
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+ return unconfigured?t(`${name}（未配置凭证）`,`${name} (no credentials)`):name;
 }
 function assistantReviewCliMenuHTML(activeCli,catalogData){
  const engines=catalogData.engines;
  if(!engines.length){
   return '<p class="asst-picker-empty">暂无已配置的 CLI</p>';
  }
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  return engines.map(e=>{
   const count=(catalogData.modelsByEngine.get(e.id)||[]).length;
-  const meta=count?`${count} 个可用模型`:'可手动输入模型';
+  const meta=count?t(`${count} 个可用模型`,`${count} available ${count===1?'model':'models'}`):'可手动输入模型';
   const selected=e.id===activeCli;
   return `<button type="button" class="asst-picker-option${selected?' is-selected':''}" role="menuitemradio" aria-checked="${selected}" data-pick-cli="${escapeHTML(e.id)}">
    ${assistantReviewEngineIconHTML(e.id,e.name)}
@@ -742,7 +744,8 @@ function renderAssistantSettings(draftOverride){
    const empty=apiProbePanel.querySelector('#assistantPrefsApiProbeNoMatch');
    if(empty)empty.hidden=visible>0;
    const countEl=apiProbePanel.querySelector('#assistantPrefsApiProbeCount');
-   if(countEl)countEl.textContent=q?`匹配 ${visible} / ${items.length} 个模型`:`共 ${items.length} 个可用模型`;
+   const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+   if(countEl)countEl.textContent=q?t(`匹配 ${visible} / ${items.length} 个模型`,`Matched ${visible} / ${items.length} models`):t(`共 ${items.length} 个可用模型`,`${items.length} available models`);
   });
  }
  if(apiModelInput){
