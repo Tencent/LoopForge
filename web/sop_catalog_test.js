@@ -169,6 +169,8 @@ assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 1, 1).key, 'failing', '
 assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 0, 1, 0).key, 'waiting');
 assert.strictEqual(ctx.sopHealthTone({ label: 'A step failed' }).tone, 'error', 'English health labels keep their tone');
 assert.strictEqual(ctx.sopHealthTone({ label: '有节点失败' }).tone, 'error');
+assert.strictEqual(ctx.sopHealthTone({ label: 'Failed' }).tone, 'error', 'the shared English Failed label stays red');
+
 assert.strictEqual(ctx.sopHealthTone({ label: 'Running' }).tone, 'info');
 assert.strictEqual(ctx.sopHealthTone({ label: '从未运行' }).tone, ctx.sopHealthTone({ label: 'Never run' }).tone);
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));

@@ -152,7 +152,8 @@ function sopRunRequirementChips(w){
 const SOP_HEALTH_TONES={'运行中':{tone:'info',icon:'lamp'},'待确认':{tone:'warn',icon:'user-hold'},'有节点失败':{tone:'error',icon:'alert'},'已闭环':{tone:'success',icon:'check'},'有阻塞':{tone:'error',icon:'alert'},'未闭环':{tone:'error',icon:'alert'},'从未运行':{tone:'neutral',icon:'circle'}};
 // Health tones key on the localized label, so both languages' labels map here; without this
 // an English 有节点失败 card fell back to a neutral badge while its Chinese twin showed red.
-const SOP_HEALTH_EN={'Running':'运行中','Awaiting confirmation':'待确认','A step failed':'有节点失败','Completed':'已闭环','Blocked':'有阻塞','Incomplete':'未闭环','Never run':'从未运行'};
+// The labels metricHealth emits: 有阻塞 / 未闭环 share one English "Failed".
+const SOP_HEALTH_EN={'Running':'运行中','Awaiting confirmation':'待确认','A step failed':'有节点失败','Completed':'已闭环','Failed':'有阻塞','Never run':'从未运行'};
 function sopHealthTone(health){return SOP_HEALTH_TONES[SOP_HEALTH_EN[health?.label]||health?.label]||{tone:'neutral',icon:'circle'}}
 function sopBadge(label,tone,icon,title){
   const mark=icon==='lamp'?'<span class="sop-lamp" aria-hidden="true"><i></i></span>':icon?huiIcon(icon):'';
