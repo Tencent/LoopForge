@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,6 +65,48 @@ type NotificationBot struct {
 	// scope automatically; a different value moves the state to conflict.
 	TenantExpected   string `json:"tenantExpected,omitempty"`
 	TenantExpectedBy int64  `json:"tenantExpectedBy,omitempty"`
+
+	// Mentions are the group members a WeCom group webhook notification
+	// reminds (@). Other channels cannot mention members in proactive sends.
+	Mentions *BotMentions `json:"mentions,omitempty"`
+}
+
+// BotMentions lists who a WeCom group webhook message reminds. UserIDs are
+// plaintext WeCom userids, Mobiles the members' phone numbers, All reminds
+// everyone in the group.
+type BotMentions struct {
+	UserIDs []string `json:"userIds,omitempty"`
+	Mobiles []string `json:"mobiles,omitempty"`
+	All     bool     `json:"all,omitempty"`
+	// Events limits the reminder to these notification events (succeeded,
+	// failed, waiting); empty reminds on every event.
+	Events []string `json:"events,omitempty"`
+}
+
+// Empty reports whether nobody is reminded.
+func (m BotMentions) Empty() bool {
+	return len(m.UserIDs) == 0 && len(m.Mobiles) == 0 && !m.All
+}
+
+// For returns the reminder of one notification event; test messages always
+// carry it so the administrator can check who gets reminded.
+func (m *BotMentions) For(event string) BotMentions {
+	if m == nil {
+		return BotMentions{}
+	}
+	if event == NotificationEventWaitingReminder {
+		event = "waiting"
+	}
+	if event != "test" && len(m.Events) > 0 && !slices.Contains(m.Events, event) {
+		return BotMentions{}
+	}
+	return BotMentions{UserIDs: m.UserIDs, Mobiles: m.Mobiles, All: m.All}
+}
+
+// WeComWebhookTarget is the fixed receiver of a WeCom group webhook: the
+// group the webhook was added to. The webhook itself carries no chat ID.
+func WeComWebhookTarget() BotChat {
+	return BotChat{ID: "webhook", Name: "Webhook 所在群聊", Type: "group"}
 }
 
 // TenantCandidate is the enterprise scope observed on the first trusted
@@ -80,6 +123,9 @@ const (
 	BotChannelWeCom    = "wecom"
 	BotChannelFeishu   = "feishu"
 	BotChannelDingTalk = "dingtalk"
+	// BotChannelWeComWebhook is a WeCom group webhook (消息推送): send-only,
+	// bound to one group, and able to remind members.
+	BotChannelWeComWebhook = "wecom_webhook"
 
 	BotWriteReadOnly = "readonly"
 	BotWriteAuto     = "auto"
@@ -99,9 +145,16 @@ func (b NotificationBot) ChannelKind() string {
 		return BotChannelFeishu
 	case BotChannelDingTalk:
 		return BotChannelDingTalk
+	case BotChannelWeComWebhook:
+		return BotChannelWeComWebhook
 	default:
 		return BotChannelWeCom
 	}
+}
+
+// IsWebhook reports a send-only WeCom group webhook configuration.
+func (b NotificationBot) IsWebhook() bool {
+	return b.ChannelKind() == BotChannelWeComWebhook
 }
 
 // IdentityScope namespaces platform identities (bindings, message

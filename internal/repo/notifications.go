@@ -87,7 +87,7 @@ func (r *NotificationsRepo) decodeBots(rows []notificationBotRow) ([]domain.Noti
 			return nil, err
 		}
 		b.CredentialFormat = formats[row.ID]
-		if b.Target != nil && b.ChannelKind() != domain.BotChannelWeCom {
+		if b.Target != nil && b.ChannelKind() != domain.BotChannelWeCom && !b.IsWebhook() {
 			// The verification lives on the target's binding: revocation
 			// or re-binding clears it, so read it instead of the snapshot.
 			target := *b.Target
@@ -195,7 +195,7 @@ func (r *NotificationsRepo) saveNotificationBot(out *domain.NotificationBot, sec
 		} else {
 			b.ConfigVersion = 1
 			b.CredentialVersion = 0
-			if b.ChannelKind() != domain.BotChannelWeCom && b.TenantState == "" {
+			if b.ChannelKind() != domain.BotChannelWeCom && !b.IsWebhook() && b.TenantState == "" {
 				b.TenantState = domain.BotTenantAwaiting
 			}
 		}
