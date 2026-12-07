@@ -73,6 +73,7 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 			note += fmt.Sprintf(lang.Text("（完整 diff 未能另存：%v）", " (the full diff could not be saved: %v)"), err)
 		} else {
 			artifacts = append(artifacts, artifact)
+			note += undeliveredBaseHint(lang, work)
 		}
 		notes = append(notes, note)
 	}
@@ -83,8 +84,8 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 		strings.Join(notes, lang.Text("；", "; ")) + lang.Text("。", ".")
 	if len(artifacts) > 0 {
 		message += fmt.Sprintf(lang.Text(
-			"找回方式任选其一：下载运行产物 %s 里的完整 diff，在仓库里 git apply；或在运行详情点「恢复工作区」找回文件。之后再提交并推送。",
-			" To recover them, either download the full diff in the %s artifact and git apply it in the repository, or click Restore workspace on the run details page. Then commit and push."),
+			"找回方式任选其一：下载运行产物 %s 里的完整 diff，在仓库里检出上面注明的提交后 git apply；或在运行详情点「恢复工作区」找回文件。之后再提交并推送。",
+			" To recover them, either download the full diff in the %s artifact, check out the commit named above in the repository and git apply it, or click Restore workspace on the run details page. Then commit and push."),
 			undeliveredChangesArtifact)
 	} else {
 		message += lang.Text("可以在运行详情点「恢复工作区」找回文件，再提交并推送。", " Click Restore workspace on the run details page to recover the files, then commit and push.")
@@ -151,4 +152,21 @@ func undeliveredWorkNote(lang locale.Language, label string, work gitwork.Undeli
 		fmt.Fprintf(&b, lang.Text("：%s", ": %s"), strings.Join(paths, ", "))
 	}
 	return b.String()
+}
+
+// undeliveredBaseHint names the commit the archived diff applies to.
+func undeliveredBaseHint(lang locale.Language, work gitwork.UndeliveredWork) string {
+	if work.BaseCommit == "" {
+		return lang.Text("（diff 基于空仓库）", " (the diff applies to an empty repository)")
+	}
+	commit := work.BaseCommit
+	if len(commit) > 12 {
+		commit = commit[:12]
+	}
+	if ref := work.BaseRef; ref != "" {
+		return lang.Text(
+			fmt.Sprintf("（diff 基于 %s 上的提交 %s：git checkout %s 后 git apply）", ref, commit, commit),
+			fmt.Sprintf(" (the diff applies to commit %s on %s: git checkout %s, then git apply)", commit, ref, commit))
+	}
+	return fmt.Sprintf(lang.Text("（diff 基于提交 %s：git checkout %s 后 git apply）", " (the diff applies to commit %s: git checkout %s, then git apply)"), commit, commit)
 }

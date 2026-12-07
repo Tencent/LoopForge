@@ -97,7 +97,12 @@ func TestArchiveUndeliveredWorkKeepsDiffAndWarns(t *testing.T) {
 			warning = ev.Message
 		}
 	}
-	for _, want := range []string{"仓库 web 有 2 个文件改动", "app.js", "index.html", "任选其一", undeliveredChangesArtifact, "恢复工作区"} {
+	head, err := exec.Command("git", "-C", web, "rev-parse", "--short=12", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "origin/main 上的提交 " + strings.TrimSpace(string(head))
+	for _, want := range []string{"仓库 web 有 2 个文件改动", "app.js", "index.html", base, "任选其一", undeliveredChangesArtifact, "恢复工作区"} {
 		if !strings.Contains(warning, want) {
 			t.Fatalf("warning %q missing %q", warning, want)
 		}
@@ -183,7 +188,7 @@ func TestArchiveUndeliveredWorkWarnsInRunLanguage(t *testing.T) {
 			warning = ev.Message
 		}
 	}
-	for _, want := range []string{"repository web has 1 changed files", "app.js", undeliveredChangesArtifact, "Restore workspace"} {
+	for _, want := range []string{"repository web has 1 changed files", "app.js", "on origin/main: git checkout", undeliveredChangesArtifact, "Restore workspace"} {
 		if !strings.Contains(warning, want) {
 			t.Fatalf("warning %q missing %q", warning, want)
 		}

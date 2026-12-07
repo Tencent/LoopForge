@@ -157,6 +157,57 @@ func TestDetectUndeliveredWorkAfterMergingNewerRemoteAppliesToFreshClone(t *test
 	runGitTestCmd(t, clone, "apply", "--check", patch)
 }
 
+// The work branch was pushed, then both it and main moved on remotely. A
+// local commit merged with the newer main leaves two boundaries that share
+// only the old fork point; the patch is cut against one of them instead, and
+// names it so a checkout of that commit takes the patch.
+func TestDetectUndeliveredWorkAfterBothRemoteBranchesMovedNamesItsBase(t *testing.T) {
+	remote, work := undeliveredFixture(t)
+	runGitTestCmd(t, work, "checkout", "-b", "agentflow/issue-9")
+	writeUndeliveredFile(t, work, "src/branch.js", "export const w = 1\n")
+	runGitTestCmd(t, work, "add", ".")
+	runGitTestCmd(t, work, "commit", "-m", "pushed work")
+	runGitTestCmd(t, work, "push", "-u", "origin", "agentflow/issue-9")
+
+	upstream := filepath.Join(t.TempDir(), "upstream")
+	runGitTestCmd(t, filepath.Dir(upstream), "clone", remote, upstream)
+	writeUndeliveredFile(t, upstream, "src/main-new.js", "export const m = 1\n")
+	runGitTestCmd(t, upstream, "add", ".")
+	runGitTestCmd(t, upstream, "commit", "-m", "main moved on")
+	runGitTestCmd(t, upstream, "push", "origin", "main")
+	runGitTestCmd(t, upstream, "checkout", "-b", "agentflow/issue-9", "origin/agentflow/issue-9")
+	writeUndeliveredFile(t, upstream, "src/branch-new.js", "export const w2 = 1\n")
+	runGitTestCmd(t, upstream, "add", ".")
+	runGitTestCmd(t, upstream, "commit", "-m", "work branch moved on")
+	runGitTestCmd(t, upstream, "push", "origin", "agentflow/issue-9")
+
+	pushedWork := strings.TrimSpace(runGitTestCmd(t, work, "rev-parse", "HEAD"))
+	writeUndeliveredFile(t, work, "src/app.js", "export const a = 9\n")
+	runGitTestCmd(t, work, "commit", "-am", "local only")
+	runGitTestCmd(t, work, "fetch", "origin")
+	runGitTestCmd(t, work, "merge", "--no-edit", "origin/main")
+
+	got, err := DetectUndeliveredWork(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BaseCommit != pushedWork || got.Base != pushedWork || got.BaseRef != "origin/agentflow/issue-9" {
+		t.Fatalf("base = %q / %q on %q, want the pushed work commit %s on its upstream", got.Base, got.BaseCommit, got.BaseRef, pushedWork)
+	}
+	if statuses := undeliveredStatuses(got); statuses["src/branch.js"] != "" || statuses["src/app.js"] != "M" {
+		t.Fatalf("files = %+v, the pushed work branch file must not be in the patch", got.Files)
+	}
+
+	clone := filepath.Join(t.TempDir(), "clone")
+	runGitTestCmd(t, filepath.Dir(clone), "clone", remote, clone)
+	runGitTestCmd(t, clone, "checkout", "--detach", got.BaseCommit)
+	patch := filepath.Join(t.TempDir(), "undelivered.patch")
+	if err := os.WriteFile(patch, got.Diff, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, clone, "apply", "--check", patch)
+}
+
 func TestDetectUndeliveredWorkWithoutRemoteHistory(t *testing.T) {
 	work := t.TempDir()
 	runGitTestCmd(t, work, "init", "-b", "main")
