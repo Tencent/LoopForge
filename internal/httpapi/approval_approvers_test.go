@@ -71,7 +71,7 @@ func TestApprovalNodeDesignatedUsersDecide(t *testing.T) {
 	path := "/api/runs/approver-run"
 
 	detail := requestJSONAuthed[domain.Run](t, f.api, f.bystander, http.MethodGet, path, nil, http.StatusOK)
-	if got := detail.Nodes["gate"].Approvers; got == nil || !got.Allows(f.designated.ID) || got.Allows(f.bystander.ID) {
+	if got := detail.Nodes["gate"].Approvers; got == nil || !got.Allows(f.designated.ID, domain.Project{}, 0) || got.Allows(f.bystander.ID, domain.Project{}, 0) {
 		t.Fatalf("run detail approvers = %+v", got)
 	}
 	summaries := requestJSONAuthed[[]domain.Run](t, f.api, f.bystander, http.MethodGet, "/api/runs", nil, http.StatusOK)
@@ -79,7 +79,7 @@ func TestApprovalNodeDesignatedUsersDecide(t *testing.T) {
 	for _, run := range summaries {
 		if run.ID == "approver-run" {
 			found = true
-			if got := run.Nodes["gate"].Approvers; got == nil || !got.Allows(f.designated.ID) {
+			if got := run.Nodes["gate"].Approvers; got == nil || !got.Allows(f.designated.ID, domain.Project{}, 0) {
 				t.Fatalf("run summary approvers = %+v", got)
 			}
 			if len(run.WorkflowSnapshot.Nodes) != 0 {
@@ -132,6 +132,38 @@ func TestApprovalNodeApproversPlatformAdminAndOpenNodes(t *testing.T) {
 	requestJSONAuthed[map[string]any](t, f.api, f.owner, http.MethodPost, "/api/runs/approver-open-run/approve", map[string]any{"nodeId": "gate"}, http.StatusOK)
 }
 
+func TestApprovalNodeDesignatedRolesDecide(t *testing.T) {
+	f := newApproverFixture(t)
+	project, _ := f.store.Project("approver-project")
+	project.Members[0].Role = domain.ProjectRoleMaintainer
+	if err := f.store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	roleRun := func(id string) {
+		run := f.waitingRun(t, id)
+		run.ExecutionContext.ResponsibleUserID = f.bystander.ID
+		run.WorkflowSnapshot.Nodes[1].Approvers = &domain.NodeApprovers{Roles: []string{domain.ApproverRoleMaintainer, domain.ApproverRoleResponsible}}
+		if err := f.store.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roleRun("approver-role-run")
+	denied := requestJSONAuthed[map[string]any](t, f.api, f.owner, http.MethodPost, "/api/runs/approver-role-run/approve", map[string]any{"nodeId": "gate"}, http.StatusForbidden)
+	if msg, _ := denied["error"].(string); !strings.Contains(msg, "项目维护者、运行负责人（approver-bystander(bystander)）") {
+		t.Fatalf("role denial = %v", denied)
+	}
+	summaries := requestJSONAuthed[[]domain.Run](t, f.api, f.owner, http.MethodGet, "/api/runs", nil, http.StatusOK)
+	for _, run := range summaries {
+		if run.ID == "approver-role-run" && (run.Nodes["gate"].Approvers == nil || len(run.Nodes["gate"].Approvers.Roles) != 2) {
+			t.Fatalf("run summary role approvers = %+v", run.Nodes["gate"].Approvers)
+		}
+	}
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, "/api/runs/approver-role-run/approve", map[string]any{"nodeId": "gate"}, http.StatusOK)
+
+	roleRun("approver-responsible-run")
+	requestJSONAuthed[map[string]any](t, f.api, f.bystander, http.MethodPost, "/api/runs/approver-responsible-run/approve", map[string]any{"nodeId": "gate"}, http.StatusOK)
+}
+
 func TestWorkflowSaveValidatesApprovers(t *testing.T) {
 	f := newApproverFixture(t)
 	workflow := func(node domain.WorkflowNode) domain.WorkflowDefinition {
@@ -149,5 +181,13 @@ func TestWorkflowSaveValidatesApprovers(t *testing.T) {
 		workflow(domain.WorkflowNode{ID: "gate", Name: "研发交接", Type: "approval", Approvers: &domain.NodeApprovers{UserIDs: []int64{f.designated.ID, f.designated.ID}}}), http.StatusOK)
 	if got := saved.Nodes[0].Approvers; got == nil || len(got.UserIDs) != 1 || got.UserIDs[0] != f.designated.ID {
 		t.Fatalf("saved approvers = %+v", got)
+	}
+	requestJSONAuthed[map[string]any](t, f.api, f.owner, http.MethodPut, "/api/workflows",
+		workflow(domain.WorkflowNode{ID: "gate", Name: "研发交接", Type: "approval", Approvers: &domain.NodeApprovers{Roles: []string{"viewer"}}}), http.StatusBadRequest)
+	roles := workflow(domain.WorkflowNode{ID: "gate", Name: "研发交接", Type: "approval", Approvers: &domain.NodeApprovers{Roles: []string{"owner", "responsible", "owner"}}})
+	roles.Revision = saved.Revision
+	saved = requestJSONAuthed[domain.WorkflowDefinition](t, f.api, f.owner, http.MethodPut, "/api/workflows", roles, http.StatusOK)
+	if got := saved.Nodes[0].Approvers; got == nil || len(got.Roles) != 2 || got.UserIDs != nil {
+		t.Fatalf("saved role approvers = %+v", got)
 	}
 }

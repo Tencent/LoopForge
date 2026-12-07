@@ -200,29 +200,59 @@ function runDecisionBlock(run){
   return String(member.role||'').trim().toLowerCase()==='viewer'?'viewer':'';
 }
 function canDecideRun(run){return !runDecisionBlock(run)}
-// An approval node may name its approvers (node.approvers in a LOOP,
-// nodes[id].approvers in run views); the server (requireNodeApprover) then
-// refuses everyone else except platform administrators.
+// An approval node may name its approvers, by user or by role (node.approvers
+// in a LOOP, nodes[id].approvers in run views); the server
+// (requireNodeApprover) then refuses everyone else except platform admins.
+function approverRoleOptions(){
+  return [
+    {id:'owner',label:lfT('项目 Owner','Project owner')},
+    {id:'maintainer',label:lfT('项目维护者','Project maintainers')},
+    {id:'member',label:lfT('项目成员','Project members')},
+    {id:'responsible',label:lfT('运行负责人','Run owner')},
+  ];
+}
 function approverUserIds(approvers){return (approvers?.userIds||[]).map(Number).filter(id=>id>0)}
-function approverNamesText(ids){return ids.map(id=>userDisplay(userById(id))||`用户 ${id}`).join(lfT('、',', '))}
-function nodeApproverIds(run,nodeId){
+function approverRoles(approvers){const known=approverRoleOptions().map(r=>r.id);return (approvers?.roles||[]).filter(role=>known.includes(role))}
+function approversDesignated(approvers){return approverUserIds(approvers).length>0||approverRoles(approvers).length>0}
+// With a run, the run owner role also names who that is for this run.
+function approversText(approvers,run){
+  const responsible=userDisplay(userById(Number(run?.executionContext?.responsibleUserId)));
+  const roles=approverRoles(approvers).map(role=>{
+    const label=approverRoleOptions().find(r=>r.id===role).label;
+    return role==='responsible'&&responsible?lfT(`${label}（${responsible}）`,`${label} (${responsible})`):label;
+  });
+  const users=approverUserIds(approvers).map(id=>userDisplay(userById(id))||`用户 ${id}`);
+  return [...roles,...users].join(lfT('、',', '));
+}
+// Mirrors domain.NodeApprovers.Allows: roles resolve against the run's project
+// and its responsible user.
+function approversAllow(approvers,run,uid){
+  if(!(uid>0))return false;
+  if(approverUserIds(approvers).includes(uid))return true;
+  const project=(state.data?.projects||[]).find(p=>p.id===runWriteProjectId(run));
+  const memberRole=(project?.members||[]).filter(m=>Number(m.userId)===uid).map(m=>String(m.role||'').trim().toLowerCase()||'member')[0]||'';
+  return approverRoles(approvers).some(role=>role==='owner'?Number(project?.ownerId)===uid
+    :role==='responsible'?Number(run?.executionContext?.responsibleUserId)===uid
+    :memberRole===role);
+}
+function nodeApprovers(run,nodeId){
   const node=(run?.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId);
-  return approverUserIds(run?.nodes?.[nodeId]?.approvers||(node?.type==='approval'?node.approvers:null));
+  return run?.nodes?.[nodeId]?.approvers||(node?.type==='approval'?node.approvers:null)||null;
 }
 function nodeDecisionBlock(run,nodeId){
   const block=runDecisionBlock(run);
   if(block||!state.authRequired||state.currentUser?.isPlatformAdmin)return block;
-  const ids=nodeApproverIds(run,nodeId);
-  return ids.length&&!ids.includes(Number(state.currentUser?.id))?'approver':'';
+  const approvers=nodeApprovers(run,nodeId);
+  return approversDesignated(approvers)&&!approversAllow(approvers,run,Number(state.currentUser?.id))?'approver':'';
 }
 function nodeApproversHTML(run,nodeId){
-  const ids=nodeApproverIds(run,nodeId);
-  if(!ids.length)return '';
-  return `<div class="callout-section approval-assignees"><strong class="callout-label" data-i18n-data>${lfT('指定确认人','Designated approvers')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(approverNamesText(ids))}</p></div>`;
+  const approvers=nodeApprovers(run,nodeId);
+  if(!approversDesignated(approvers))return '';
+  return `<div class="callout-section approval-assignees"><strong class="callout-label" data-i18n-data>${lfT('指定确认人','Designated approvers')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(approversText(approvers,run))}</p></div>`;
 }
 function runReadOnlyHTML(run,nodeId){
   const block=nodeId?nodeDecisionBlock(run,nodeId):runDecisionBlock(run);
-  const names=block==='approver'?approverNamesText(nodeApproverIds(run,nodeId)):'';
+  const names=block==='approver'?approversText(nodeApprovers(run,nodeId),run):'';
   const text={
     guest:lfT('登录后才能审批或取消这次运行。','Sign in to approve or cancel this run.'),
     outsider:lfT('你不是该项目的成员，不能审批或取消这次运行。','You are not a member of this project, so you cannot approve or cancel this run.'),
@@ -708,8 +738,8 @@ function approvalItems(){
   if(!uid)return waiting;
   // 指定了确认人的人工门禁只进被指定人的「待我确认」，不再按运行责任人分派。
   return waiting.filter(r=>{
-    const approvers=(Object.values(r.nodes||{}).find(n=>n?.status==='waiting_approval')?.approvers?.userIds||[]).map(Number);
-    if(approvers.length)return approvers.includes(uid);
+    const approvers=Object.values(r.nodes||{}).find(n=>n?.status==='waiting_approval')?.approvers;
+    if(approvers?.userIds?.length||approvers?.roles?.length)return approversAllow(approvers,r,uid);
     const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid;
   });
 }

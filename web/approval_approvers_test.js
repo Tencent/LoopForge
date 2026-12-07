@@ -18,19 +18,21 @@ function context(currentUser) {
     turnsExhausted: () => false, clarificationEvidenceHTML: () => '',
   };
   vm.createContext(ctx);
-  for (const name of ['userById', 'userDisplay', 'approverUserIds', 'approverNamesText', 'waitingNodeId', 'runWriteProjectId',
-    'runDecisionBlock', 'canDecideRun', 'nodeApproverIds', 'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'approvalItems',
-    'approvalQuestionHTML', 'flowApproverCandidates']) vm.runInContext(source(name), ctx);
+  for (const name of ['userById', 'userDisplay', 'approverRoleOptions', 'approverUserIds', 'approverRoles', 'approversDesignated',
+    'approversText', 'approversAllow', 'waitingNodeId', 'runWriteProjectId', 'runDecisionBlock', 'canDecideRun', 'nodeApprovers',
+    'nodeDecisionBlock', 'nodeApproversHTML', 'runReadOnlyHTML', 'approvalItems', 'approvalQuestionHTML',
+    'flowApproverCandidates']) vm.runInContext(source(name), ctx);
   return ctx;
 }
 function run(id, approvers, responsibleUserId = 1) {
+  const designated = Array.isArray(approvers) ? {userIds: approvers} : approvers;
   return {id, status: 'waiting', workflowId: 'wf', executionContext: {projectId: 'p', responsibleUserId},
-    nodes: {gate: {status: 'waiting_approval', ...(approvers ? {approvers: {userIds: approvers}} : {})}}};
+    nodes: {gate: {status: 'waiting_approval', ...(designated ? {approvers: designated} : {})}}};
 }
 
 const pm = context({id: 2});
 const assigned = run('assigned', [2]);
-assert.deepEqual([...pm.nodeApproverIds(assigned, 'gate')], [2]);
+assert.deepEqual([...pm.approverUserIds(pm.nodeApprovers(assigned, 'gate'))], [2]);
 assert.equal(pm.nodeDecisionBlock(assigned, 'gate'), '', 'designated approver decides');
 assert.match(pm.nodeApproversHTML(assigned, 'gate'), /pm\(产品\)/);
 assert.equal(pm.nodeApproversHTML(run('open'), 'gate'), '', 'open gates show no assignee line');
@@ -48,10 +50,33 @@ assert.equal(admin.nodeDecisionBlock(assigned, 'gate'), '', 'platform admins can
 
 const snapshot = {...run('snapshot'), workflowSnapshot: {nodes: [{id: 'gate', type: 'approval', approvers: {userIds: [3]}}]}};
 delete snapshot.nodes.gate.approvers;
-assert.deepEqual([...owner.nodeApproverIds(snapshot, 'gate')], [3], 'full run views read the frozen node');
+assert.deepEqual([...owner.approverUserIds(owner.nodeApprovers(snapshot, 'gate'))], [3], 'full run views read the frozen node');
 
-const runs = [assigned, run('mine-open'), run('assigned-to-dev', [3]), run('other-open', null, 3)];
-for (const [user, ids] of [[1, ['mine-open']], [2, ['assigned']], [3, ['assigned-to-dev', 'other-open']]]) {
+// Roles resolve against the run's project (owner 1, maintainer 3, member 2,
+// viewer 4) and its responsible user.
+const byRole = (roles, responsible) => run('roles', {roles}, responsible);
+for (const [roles, responsible, allowed] of [
+  [['owner'], 0, [1]],
+  [['maintainer'], 0, [3]],
+  [['member'], 0, [2]],
+  [['responsible'], 4, [4]],
+  [['maintainer', 'responsible'], 2, [2, 3]],
+]) {
+  for (const uid of [1, 2, 3, 4]) {
+    const expected = allowed.includes(uid) && uid !== 4 ? '' : 'approver';
+    const ctx = context({id: uid});
+    if (uid === 4) assert.equal(ctx.nodeDecisionBlock(byRole(roles, responsible), 'gate'), 'viewer', 'viewers stay read-only even as run owner');
+    else assert.equal(ctx.nodeDecisionBlock(byRole(roles, responsible), 'gate'), expected, `roles ${roles} user ${uid}`);
+  }
+}
+assert.match(owner.runReadOnlyHTML(run('mixed', {roles: ['maintainer', 'responsible'], userIds: [2]}, 3), 'gate'),
+  /只能由指定确认人处理：项目维护者、运行负责人（dev）、pm\(产品\)/);
+assert.equal(owner.approversText({roles: ['responsible']}), '运行负责人', 'the editor has no run to resolve the run owner');
+assert.equal(owner.approversDesignated({roles: ['viewer']}), false, 'unknown roles designate nobody');
+
+const runs = [assigned, run('mine-open'), run('assigned-to-dev', [3]), run('other-open', null, 3), run('maintainers', {roles: ['maintainer']}),
+  run('run-owner', {roles: ['responsible']}, 2)];
+for (const [user, ids] of [[1, ['mine-open']], [2, ['assigned', 'run-owner']], [3, ['assigned-to-dev', 'other-open', 'maintainers']]]) {
   const ctx = context({id: user});
   ctx.state.data.runs = runs;
   assert.deepEqual(ctx.approvalItems().map(r => r.id), ids, `approval items for user ${user}`);

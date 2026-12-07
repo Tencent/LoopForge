@@ -244,11 +244,29 @@ func (d deps) nodeApproverAllowed(run domain.Run, nodeID string, userID int64, l
 		return true
 	}
 	approvers := run.WorkflowSnapshot.ApprovalNodeApprovers(nodeID)
-	if approvers == nil || approvers.Allows(userID) {
+	if approvers == nil {
+		return true
+	}
+	var project domain.Project
+	if len(approvers.Roles) > 0 {
+		project = d.runProject(run)
+	}
+	if approvers.Allows(userID, project, run.ExecutionContext.ResponsibleUserID) {
 		return true
 	}
 	login = strings.TrimSpace(login)
 	return login != "" && d.repo.IsPlatformAdmin(login)
+}
+
+// runProject returns the project whose roles apply to run, resolved the same
+// way as runWriteGuard.
+func (d deps) runProject(run domain.Run) domain.Project {
+	issueProject := ""
+	if issue, found := d.repo.Issue(run.ExecutionContext.IssueID); found {
+		issueProject = issue.ProjectID
+	}
+	project, _ := d.repo.Project(domain.RunProjectID(run, issueProject))
+	return project
 }
 
 // requireNodeApprover answers 403 when the request user is not a designated
@@ -286,28 +304,48 @@ func (d deps) nodeApproverDenied(run domain.Run, nodeID string) string {
 			name = fallbackName(node.Name, node.ID)
 		}
 	}
-	return "「" + name + "」只能由指定确认人处理：" + strings.Join(d.approverNames(run.WorkflowSnapshot.ApprovalNodeApprovers(nodeID)), "、")
+	return "「" + name + "」只能由指定确认人处理：" + strings.Join(d.approverNames(run.WorkflowSnapshot.ApprovalNodeApprovers(nodeID), run.ExecutionContext.ResponsibleUserID), "、")
 }
 
-func (d deps) approverNames(approvers *domain.NodeApprovers) []string {
+var approverRoleLabels = map[string]string{
+	domain.ApproverRoleOwner:       "项目 Owner",
+	domain.ApproverRoleMaintainer:  "项目维护者",
+	domain.ApproverRoleMember:      "项目成员",
+	domain.ApproverRoleResponsible: "运行负责人",
+}
+
+// approverNames lists the roles, then the users; the run owner role also names
+// responsibleUserID when the run has one.
+func (d deps) approverNames(approvers *domain.NodeApprovers, responsibleUserID int64) []string {
 	if approvers == nil {
 		return nil
 	}
-	names := make([]string, 0, len(approvers.UserIDs))
-	for _, id := range approvers.UserIDs {
-		user, found := d.repo.User(id)
-		switch {
-		case !found:
-			names = append(names, fmt.Sprintf("用户 %d", id))
-		case user.ChineseName != "" && user.LoginName != "":
-			names = append(names, user.LoginName+"("+user.ChineseName+")")
-		case user.LoginName != "":
-			names = append(names, user.LoginName)
-		default:
-			names = append(names, user.ChineseName)
+	names := make([]string, 0, len(approvers.Roles)+len(approvers.UserIDs))
+	for _, role := range approvers.Roles {
+		label := approverRoleLabels[role]
+		if role == domain.ApproverRoleResponsible && responsibleUserID > 0 {
+			label += "（" + d.approverUserName(responsibleUserID) + "）"
 		}
+		names = append(names, label)
+	}
+	for _, id := range approvers.UserIDs {
+		names = append(names, d.approverUserName(id))
 	}
 	return names
+}
+
+func (d deps) approverUserName(id int64) string {
+	user, found := d.repo.User(id)
+	switch {
+	case !found:
+		return fmt.Sprintf("用户 %d", id)
+	case user.ChineseName != "" && user.LoginName != "":
+		return user.LoginName + "(" + user.ChineseName + ")"
+	case user.LoginName != "":
+		return user.LoginName
+	default:
+		return user.ChineseName
+	}
 }
 
 func (d deps) requirePlatformAdmin(c *gin.Context) bool {

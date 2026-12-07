@@ -513,8 +513,7 @@ function nodeMeta(n){
     const tags=!n.sopWorkflowId?[{text:'未选择流程',warn:true}]:!wf?[{text:'流程不可用',warn:true}]:[{text:arts.length?`交给下一步：${arts.join('、')}`:'产物交给下一步'}];
     return {kind:'sop',subtitle:wf?.name||(n.sopWorkflowId?'流程不可用':'未选择流程'),tags};
   }
-  const approvers=approverUserIds(n.approvers);
-  return {kind:'approval',subtitle:'人工门禁',tags:[{text:approvers.length?`确认人：${approverNamesText(approvers)}`:'等待人工确认'}]};
+  return {kind:'approval',subtitle:'人工门禁',tags:[{text:approversDesignated(n.approvers)?`确认人：${approversText(n.approvers)}`:'等待人工确认'}]};
 }
 // Designation only narrows who decides, so offer the project's writers; LOOPs
 // without a member list (shared or open projects) offer every user.
@@ -526,16 +525,27 @@ function flowApproverCandidates(){
   return users.filter(u=>writers.has(Number(u.id)));
 }
 function flowApproverPane(n){
-  const ids=approverUserIds(n.approvers);
+  const ids=approverUserIds(n.approvers),roles=approverRoles(n.approvers);
+  const roleChecks=approverRoleOptions().map(r=>`<label class="fd-check"><input type="checkbox" data-approver-role="${r.id}" ${roles.includes(r.id)?'checked':''}><span>${escapeHTML(r.label)}</span></label>`).join('');
   const chips=ids.map(id=>`<span class="fd-approver" data-i18n-data>${escapeHTML(userDisplay(userById(id))||`用户 ${id}`)}<button type="button" data-approver-remove="${id}" aria-label="${escapeHTML(lfT('移除确认人','Remove approver'))}">${flowPalette.icon('x',11)}</button></span>`).join('');
   const options=flowApproverCandidates().filter(u=>!ids.includes(Number(u.id))).map(u=>`<option value="${escapeHTML(String(u.id))}" data-i18n-skip>${escapeHTML(userDisplay(u))}</option>`).join('');
-  return `<div class="fd-field"><label>${lfT('谁来确认','Who approves')}</label><div class="fd-approvers">${chips||`<span class="fd-approver-empty">${lfT('未指定：项目中有编辑权限的成员都可以确认','Not set: any project member with edit access can approve')}</span>`}</div><select class="select" id="addApprover"><option value="">${lfT('添加指定确认人','Add a designated approver')}</option>${options}</select><p class="prop-hint">${lfT('指定后，只有这些成员和平台管理员可以通过、退回或重跑这一步，并只进入他们的「待我确认」。被指定的人仍需在项目中有编辑权限。','Once set, only these members and platform admins can approve, send back, or rerun this step, and it appears only in their approvals. Designated members still need edit access to the project.')}</p></div>`;
+  const empty=!roles.length&&!ids.length?`<span class="fd-approver-empty">${lfT('未指定：项目中有编辑权限的成员都可以确认','Not set: any project member with edit access can approve')}</span>`:'';
+  return `<div class="fd-field"><label>${lfT('谁来确认','Who approves')}</label><span class="fd-approver-sub">${lfT('按角色','By role')}</span><div class="fd-approver-roles">${roleChecks}</div><span class="fd-approver-sub">${lfT('指定成员','Specific members')}</span><div class="fd-approvers">${chips||empty}</div><select class="select" id="addApprover"><option value="">${lfT('添加指定确认人','Add a designated approver')}</option>${options}</select><p class="prop-hint">${lfT('角色按每次运行解析：项目 Owner、维护者、成员取运行所属项目，运行负责人是发起运行或认领需求的人。指定后，只有命中角色或成员的人和平台管理员可以通过、退回或重跑这一步，并只进入他们的「待我确认」；被指定的人仍需在项目中有编辑权限。','Roles resolve for each run: owner, maintainers and members come from the run’s project, and the run owner is whoever started the run or picked up the requirement. Once set, only matching people and platform admins can approve, send back, or rerun this step, and it appears only in their approvals. Designated people still need edit access to the project.')}</p></div>`;
 }
 function bindFlowApproverPane(host,n){
-  const save=ids=>{flowHistory.record();if(ids.length)n.approvers={userIds:ids};else delete n.approvers;dirty();renderProperties();renderCanvas()};
+  const save=(ids,roles)=>{
+    flowHistory.record();
+    const next={...(ids.length?{userIds:ids}:{}),...(roles.length?{roles}:{})};
+    if(ids.length||roles.length)n.approvers=next;else delete n.approvers;
+    dirty();renderProperties();renderCanvas();
+  };
   const add=host.querySelector('#addApprover');
-  if(add)add.onchange=()=>{const id=Number(add.value);if(id>0)save([...approverUserIds(n.approvers),id])};
-  host.querySelectorAll('[data-approver-remove]').forEach(b=>b.onclick=()=>save(approverUserIds(n.approvers).filter(id=>id!==Number(b.dataset.approverRemove))));
+  if(add)add.onchange=()=>{const id=Number(add.value);if(id>0)save([...approverUserIds(n.approvers),id],approverRoles(n.approvers))};
+  host.querySelectorAll('[data-approver-remove]').forEach(b=>b.onclick=()=>save(approverUserIds(n.approvers).filter(id=>id!==Number(b.dataset.approverRemove)),approverRoles(n.approvers)));
+  host.querySelectorAll('[data-approver-role]').forEach(box=>box.onchange=()=>{
+    const picked=[...host.querySelectorAll('[data-approver-role]:checked')].map(el=>el.dataset.approverRole);
+    save(approverUserIds(n.approvers),approverRoleOptions().map(r=>r.id).filter(id=>picked.includes(id)));
+  });
 }
 function flowNodeHTML(n,run,ro){
   const m=nodeMeta(n),kind=m.kind,status=run?.nodes?.[n.id]?.status||'';
