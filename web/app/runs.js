@@ -307,7 +307,8 @@ function runStatusBadgeHTML(r){
   // the run's own status until the failure phase is known, so a failed step is not
   // demoted to a plain 待确认/running badge after its parallel sibling settles.
   const failed=runHasFailedStep(r)&&!(r?.status==='running'&&!runFailurePhase(r));
-  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failed?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?['待确认','user-hold']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[normalizeRunStatus(r?.status)])||[runStatus(r?.status),'circle'];
+  const plain={queued:'clock',running:'',waiting:'user-hold',succeeded:'check',failed:'alert',cancelled:'close'}[normalizeRunStatus(r?.status)];
+  const [label,icon]=paused?[runStatus('paused'),'pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?[lfT('已回收','Reclaimed'),'folder']:[lfT('工作区在线','Workspace online'),'chat']):[lfT('待指令','Awaiting instruction'),'chat']):failed?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?[runStatus('waiting'),'user-hold']:plain!==undefined?[runStatus(r.status),plain]:[runStatus(r?.status),'circle'];
   const mark=icon?runIconSlot(icon,12,'hui-badge-glyph'):'<span class="hui-lamp" aria-hidden="true"><i></i></span>';
   return `<span class="hui-badge" data-size="sm" data-tone="${RUN_BADGE_TONES[runStatusTone(r)]}" data-status="${escapeHTML(runDisplayStatusClass(r))}" title="${escapeHTML(runDisplayStatus(r))}">${mark}${escapeHTML(label)}</span>`;
 }
@@ -493,7 +494,9 @@ function runHeaderDescription(input, title, expanded) {
   </details>`;
 }
 function normalizeRunStatus(status){return status==='canceled'?'cancelled':status}
-function runStatus(s){return ({queued:'排队中',running:'运行中',waiting:'待确认',paused:'已暂停',succeeded:'已完成',failed:'失败',cancelled:'已取消'}[normalizeRunStatus(s)]||s)}
+// Run status labels are shared by the list badge, the run header and the workspace tabs, so
+// they localize here once instead of repeating a Chinese-only map at each call site.
+function runStatus(s){return lfT(...({'queued':['排队中','Queued'],running:['运行中','Running'],waiting:['待确认','Awaiting confirmation'],paused:['已暂停','Paused'],succeeded:['已完成','Completed'],failed:['失败','Failed'],cancelled:['已取消','Cancelled']}[normalizeRunStatus(s)]||[s]))}
 function runFailurePhase(r){
   if(r?.status!=='running'||r.pauseRequested||r.cancelRequested)return '';
   const steps=Object.values(r.nodes||{});
@@ -517,13 +520,16 @@ async function syncRunControlState(runId){
   return run;
 }
 function runDisplayStatus(r){
-  if(r?.pauseRequested||r?.status==='paused')return '已暂停';
-  if(r?.kind==='workspace')return '对话工作区';
+  if(r?.pauseRequested||r?.status==='paused')return runStatus('paused');
+  if(r?.kind==='workspace')return lfT('对话工作区','Conversation workspace');
   const failure=runFailurePhase(r);
   if(failure==='settling')return lfT('节点失败，正在收尾','A step failed. Finishing the run.');
   if((failure==='parallel'||r?.status==='waiting')&&runAwaitsConfirmation(r)&&runHasFailedStep(r))return lfT('待确认 · 有节点失败','Awaiting confirmation · a step failed');
   if(failure==='parallel')return lfT('运行中 · 有节点失败','Running · a step has failed');
   if(r?.status==='running'&&runAwaitsConfirmation(r))return lfT('运行中 · 有节点待确认','Running · a step awaits confirmation');
+  // A failed step beside a gate stays visible while a running run keeps the gate open;
+  // the run-failure phase alone does not cover a sibling gate (see runHasFailedStep).
+  if(r?.status==='running'&&failure==='parallel'&&runAwaitsConfirmation(r)&&runHasFailedStep(r))return lfT('运行中 · 有节点失败','Running · a step failed');
   return runStatus(r?.status);
 }
 // Only LOOP waiting states require confirmation; workspaces and retired groups do not.
