@@ -12,6 +12,7 @@ import {
 } from "./activity.js";
 import { actionName, draftName } from "./platform.js";
 import { knowledgeCitePattern } from "./knowledge-citations.js";
+import { uiText } from "./display-copy.js";
 
 const MAX_PROMPT_CHARS = 220;
 const MAX_PREVIEW_CHARS = 320;
@@ -132,7 +133,7 @@ function summarizeReplyMessage(message, generation, live) {
   if (message.unfinished) {
     return {
       text: truncateChars(
-        `本轮未完成 · ${collapseWhitespace(message.unfinished)}`,
+        uiText(`本轮未完成 · ${collapseWhitespace(message.unfinished)}`, `Unfinished turn · ${collapseWhitespace(message.unfinished)}`),
         MAX_PREVIEW_CHARS,
       ),
       fallback: false,
