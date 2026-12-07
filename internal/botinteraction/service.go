@@ -2,6 +2,7 @@ package botinteraction
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"crypto/rand"
@@ -423,19 +424,20 @@ func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item 
 		}
 		cancel()
 	}
+	lang := locale.ForMessage(item.Content)
 	if errors.Is(err, ErrCardActionDeferred) {
 		detail = ErrCardActionDeferred.Error()
 	} else if err != nil {
-		detail = "本次处理失败"
-		reply = "本次处理未完成，请稍后重试或到平台查看状态。"
+		detail = lang.Message("本次处理失败")
+		reply = lang.Text("本次处理未完成，请稍后重试或到平台查看状态。", "This request could not be completed. Try again later or check status on the platform.", "Yêu cầu lần này chưa hoàn tất. Vui lòng thử lại sau hoặc kiểm tra trạng thái trên nền tảng.")
 		if errors.Is(err, context.DeadlineExceeded) {
-			detail = "模型回复提交超时"
-			reply = "本次处理已超时，未能提交最终回复。请重新发送请求；若涉及修改操作，请先在平台核对状态，避免重复执行。"
+			detail = lang.Message("模型回复提交超时")
+			reply = lang.Text("本次处理已超时，未能提交最终回复。请重新发送请求；若涉及修改操作，请先在平台核对状态，避免重复执行。", "This request timed out before a reply was submitted. Please try again; if it modified data, check the platform first to avoid duplicates.", "Yêu cầu đã hết thời gian trước khi gửi phản hồi cuối. Vui lòng gửi lại; nếu có thao tác thay đổi dữ liệu, hãy kiểm tra trạng thái trên nền tảng để tránh thực thi trùng.")
 		}
 	}
 	if strings.TrimSpace(reply) == "" {
-		detail = "助手未提交回复"
-		reply = "本次没有得到有效回复，请稍后重试。"
+		detail = lang.Message("助手未提交回复")
+		reply = lang.Text("本次没有得到有效回复，请稍后重试。", "No valid reply was produced. Please try again later.", "Không nhận được phản hồi hợp lệ cho lượt này. Vui lòng thử lại sau.")
 	}
 	reply = domain.NotificationText(reply, 16000)
 	if reply, detail, err = s.saveReply(*item, lease, reply, detail); err != nil {

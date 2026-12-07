@@ -186,5 +186,22 @@
   "飞书开放平台地址（可选）": "Feishu Open API URL (Optional)",
   "请提供 projectId 和 GitHub 仓库地址 repoUrl，名称和仓库标识会自动识别": "Enter projectId and the GitHub repository URL (repoUrl). The repository name and ID are detected automatically.",
   "飞书知识库 / 云文档": "Feishu Wiki / Docs",
-  "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox."
+  "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox.",
+  "回环地址只有本机能打开，发到 IM 里点不开，仅适合本机联调": "Loopback addresses can only be opened on this machine and will not open from chat apps. Use only for local testing.",
+  "地址过长": "Address is too long",
+  "地址格式无法识别，请填写 http(s)://主机 形式": "Unrecognized address format. Use the form http(s)://host",
+  "地址必须以 http:// 或 https:// 开头": "Address must start with http:// or https://",
+  "地址缺少主机名": "Address is missing a hostname",
+  "地址不能包含用户名或密码": "Address cannot contain a username or password",
+  "地址不能包含查询参数或锚点": "Address cannot contain query parameters or fragments",
+  "地址不能包含路径，只填到主机和端口": "Address cannot contain a path; enter host and port only",
+  "端口格式不正确": "Invalid port format",
+  "端口必须为 1 到 65535": "Port must be between 1 and 65535",
+  "这是监听地址，不是访问地址，请填服务器的 IP 或域名": "This is a listen address, not a reachable URL. Enter the server IP or domain name",
+  "链路本地地址无法作为访问地址": "Link-local addresses cannot be used as a public address",
+  "只有平台管理员可以查看平台外部访问地址": "Only platform administrators can view the platform public address",
+  "本次处理失败": "Processing failed",
+  "本次处理未完成，请稍后重试或到平台查看状态。": "This request could not be completed. Try again later or check status on the platform.",
+  "模型回复提交超时": "Model reply submission timed out",
+  "助手未提交回复": "Assistant did not submit a reply"
 }

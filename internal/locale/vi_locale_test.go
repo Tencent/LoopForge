@@ -127,3 +127,18 @@ func TestClaudeCredentialPlatformErrorsAreKnownWithoutChangingRawProviderText(t 
 		t.Fatalf("raw provider diagnostic changed: %q", got)
 	}
 }
+
+func TestForMessageDetectsVietnameseEnglishAndChinese(t *testing.T) {
+	if got := ForMessage("xin chào, kiểm tra tiến độ"); got != Vietnamese {
+		t.Fatalf("Vietnamese message detected as %q", got)
+	}
+	if got := ForMessage("hello, check status"); got != English {
+		t.Fatalf("English message detected as %q", got)
+	}
+	if got := ForMessage("查看项目进度"); got != Chinese {
+		t.Fatalf("Chinese message detected as %q", got)
+	}
+	if got := ForMessage(""); got != Chinese {
+		t.Fatalf("Empty message detected as %q", got)
+	}
+}

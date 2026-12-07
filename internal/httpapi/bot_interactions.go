@@ -100,7 +100,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	}
 	user, err := h.botExecutionUser(bot, item.SenderID)
 	if err != nil {
-		return lang.Text("绑定的平台账号不可用或已失去项目权限，请在平台检查配置。", "The linked platform account is unavailable or cannot access this project. Check your platform settings."), nil
+		return lang.Text("绑定的平台账号不可用或已失去项目权限，请在平台检查配置。", "The linked platform account is unavailable or cannot access this project. Check your platform settings.", "Tài khoản nền tảng đã liên kết không khả dụng hoặc không còn quyền truy cập dự án này. Hãy kiểm tra cài đặt trên nền tảng."), nil
 	}
 	// Writes this turn makes run as user; the audit trail also names the IM
 	// sender that asked for them.
@@ -110,7 +110,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		if errors.Is(err, errFeatureModel) {
 			return err.Error(), nil
 		}
-		return lang.Text("你的平台账号尚未配置对应的模型凭据。", "Your platform account needs credentials for the selected model. ") + err.Error(), nil
+		return lang.Text("你的平台账号尚未配置对应的模型凭据。", "Your platform account needs credentials for the selected model. ", "Tài khoản nền tảng của bạn chưa cấu hình thông tin xác thực cho mô hình đã chọn. ") + err.Error(), nil
 	}
 	if reply, handled := h.botClarifyMessage(ctx, bot, conv, item, user); handled {
 		// Chat clarification: start, commands and answers.
@@ -118,7 +118,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	}
 	if engine, id := assistantModelEngine(model); engine == assistantEngineCodeBuddy &&
 		!codeBuddyIsDefaultModel(id) && !assistantCatalogLists(assistantModelsForRequest(ctx, user, id), id) {
-		return lang.Text("所选模型不可用，请在 Bot 管理中重新选择。", "The selected model is unavailable. Select a model in Bot settings."), nil
+		return lang.Text("所选模型不可用，请在 Bot 管理中重新选择。", "The selected model is unavailable. Select a model in Bot settings.", "Mô hình đã chọn không khả dụng. Hãy chọn mô hình khác trong phần cài đặt Bot."), nil
 	}
 	if err = ensureAssistantSessionDirs(user.ID); err != nil {
 		return "", err
@@ -163,6 +163,21 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			policy = "This Bot is read-only. Use read-only tools for project status, LOOP progress and pending work. For requested changes, direct the user to the platform."
 		}
 		full = h.turnPrompt(req, h.resolvedSourceRoot(), false) + "\nThis is a " + botChannelName(bot) + " chat (" + conv.ChatType + "). The current sender is linked to platform account " + user.LoginName + ". Use this account's access and credentials and the current project. Previous senders' permissions do not authorize this request. " + policy
+	} else if lang == locale.Vietnamese {
+		policy = "Thực hiện các thao tác đã được cấp quyền rõ ràng, hỏi lại khi mục tiêu chưa rõ, và trả lời kết quả bằng tiếng Việt."
+		if confirmWrites {
+			policy = "Bot này dùng chế độ xác nhận trên web. Chỉ đọc trực tiếp và tạo bản nháp (draft) cho thao tác ghi. Khi tạo yêu cầu mới, hãy tra workflowId và repositoryIds thực tế nếu được nêu; nếu không nêu rõ thì để trống theo mặc định dự án. Chỉ dùng issues_dispatch cho yêu cầu đã có. Dùng runs_approve hoặc runs_reject cho lượt chạy đang chờ. Tóm tắt kế hoạch bằng tiếng Việt và để nền tảng gửi kèm liên kết xác nhận."
+		}
+		if readOnly {
+			policy = "Bot này ở chế độ chỉ đọc. Chỉ dùng công cụ đọc để tra cứu trạng thái dự án, tiến độ LOOP và việc đang chờ. Khi người dùng yêu cầu sửa đổi dữ liệu, hướng dẫn họ thực hiện trên giao diện web nền tảng."
+		}
+		full = h.turnPrompt(req, h.resolvedSourceRoot(), false) + "\nĐây là hội thoại " + botChannelName(bot) + " (" + conv.ChatType + "). Người gửi hiện tại đã liên kết tài khoản nền tảng " + user.LoginName + ". Chỉ sử dụng quyền và thông tin xác thực của tài khoản này cho dự án hiện tại. " + policy
+	}
+	sysPrompt := assistantSystemPromptForMode(approval)
+	if lang == locale.English {
+		sysPrompt = assistantEnglishSystemPrompt(approval)
+	} else if lang == locale.Vietnamese {
+		sysPrompt = assistantEnglishSystemPrompt(approval) + assistantResponseLanguageInstruction("vi")
 	}
 	generate := h.generate
 	if generate == nil {
@@ -174,18 +189,18 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			if err := tracker.start(); err != nil {
 				return "", err
 			}
-			raw, nativeID, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: lang.Text(assistantSystemPromptForMode(approval), assistantEnglishSystemPrompt(approval))}, u, func(ev assistantStreamEvent) {
+			raw, nativeID, err := runAssistantCLI(callCtx, assistantCLIRequest{Prompt: prompt, Model: model, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: files.MCPConfig, Settings: files.Settings, SystemPrompt: sysPrompt}, u, func(ev assistantStreamEvent) {
 				switch ev.Kind {
 				case "tool":
 					if strings.Contains(ev.Tool, "submit_assistant_reply") {
-						botinteraction.ReportProgress(callCtx, lang.Text("正在整理回复", "Preparing the reply"))
+						botinteraction.ReportProgress(callCtx, lang.Text("正在整理回复", "Preparing the reply", "Đang soạn phản hồi"))
 					} else if strings.Contains(ev.Tool, "agentflow") {
-						botinteraction.ReportProgress(callCtx, lang.Text("正在查询或处理平台数据", "Querying or updating platform data"))
+						botinteraction.ReportProgress(callCtx, lang.Text("正在查询或处理平台数据", "Querying or updating platform data", "Đang truy vấn hoặc xử lý dữ liệu nền tảng"))
 					} else {
-						botinteraction.ReportProgress(callCtx, lang.Text("正在调用工具处理请求", "Using tools to handle the request"))
+						botinteraction.ReportProgress(callCtx, lang.Text("正在调用工具处理请求", "Using tools to handle the request", "Đang gọi công cụ xử lý yêu cầu"))
 					}
 				case "status", "thinking":
-					botinteraction.ReportProgress(callCtx, lang.Text("正在分析你的请求", "Reviewing your request"))
+					botinteraction.ReportProgress(callCtx, lang.Text("正在分析你的请求", "Reviewing your request", "Đang phân tích yêu cầu của bạn"))
 				}
 			})
 			tracker.finish(callCtx, nativeID, err)

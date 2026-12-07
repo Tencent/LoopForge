@@ -32,8 +32,8 @@ function platformPublicURLHTML() {
         </label>
         <div class="platform-shared-key-actions">
           <button type="button" class="button ghost" data-public-url-fill>${lfT('填入当前访问地址', 'Use the address I opened', "Dùng địa chỉ đang truy cập")}</button>
-          <button type="button" class="button ghost danger" data-public-url-clear hidden>${lfT('清除', 'Clear')}</button>
-          <button type="submit" class="button primary">${lfT('保存', 'Save')}</button>
+          <button type="button" class="button ghost danger" data-public-url-clear hidden>${lfT('清除', 'Clear', 'Xóa')}</button>
+          <button type="submit" class="button primary">${lfT('保存', 'Save', 'Lưu')}</button>
         </div>
       </form>
     </section>`;
@@ -52,8 +52,8 @@ async function loadPlatformPublicURL(host) {
 
   function sourceBadge(view) {
     if (view.source === 'settings') return `<span class="platform-source-badge source-default">${lfT('平台设置', 'Platform setting', "Cài đặt nền tảng")}</span>`;
-    if (view.source === 'env') return `<span class="platform-source-badge source-env">${lfT('环境变量', 'Environment')}</span>`;
-    return `<span class="platform-source-badge source-builtin">${lfT('未配置', 'Not configured')}</span>`;
+    if (view.source === 'env') return `<span class="platform-source-badge source-env">${lfT('环境变量', 'Environment', 'Biến môi trường')}</span>`;
+    return `<span class="platform-source-badge source-builtin">${lfT('未配置', 'Not configured', 'Chưa cấu hình')}</span>`;
   }
 
   function render(view) {
@@ -65,7 +65,8 @@ async function loadPlatformPublicURL(host) {
     if (view.source === 'env') {
       lines.push(`<small>${lfT('来自部署时的环境变量；在这里保存会覆盖它。', 'From the deployment environment; saving here overrides it.', "Lấy từ biến môi trường triển khai; lưu tại đây sẽ ghi đè giá trị đó.")}</small>`);
     }
-    if (view.warning) lines.push(`<small class="bot-record-error">${escapeHTML(view.warning)}</small>`);
+    const warningText = view.warning ? (window.lfServerErrorText?.(view.warning) ?? view.warning) : '';
+    if (warningText) lines.push(`<small class="bot-record-error">${escapeHTML(warningText)}</small>`);
     if (view.updatedBy) lines.push(`<small>${lfT('最后修改', 'Last changed by', "Sửa lần cuối bởi")}：${escapeHTML(view.updatedBy)}${view.updatedAt ? ` · ${escapeHTML(new Date(view.updatedAt).toLocaleString())}` : ''}</small>`);
     current.innerHTML = lines.join('');
     field.value = view.stored || '';
@@ -80,7 +81,7 @@ async function loadPlatformPublicURL(host) {
     try {
       render(await action());
     } catch (error) {
-      toast(error.message, 'err');
+      toast(window.lfServerErrorText?.(error.message) ?? error.message, 'err');
     } finally {
       [save, clear, fill].forEach(button => { button.disabled = false; });
       busy = false;
@@ -92,7 +93,8 @@ async function loadPlatformPublicURL(host) {
     event.preventDefault();
     change(async () => {
       const view = await api(platformPublicURLEndpoint, {method: 'PUT', body: JSON.stringify({value: field.value.trim()})});
-      toast(view.warning || lfT('外部访问地址已保存', 'Public address saved', "Đã lưu địa chỉ truy cập"), view.warning ? 'err' : 'ok');
+      const warningText = view.warning ? (window.lfServerErrorText?.(view.warning) ?? view.warning) : '';
+      toast(warningText || lfT('外部访问地址已保存', 'Public address saved', "Đã lưu địa chỉ truy cập"), warningText ? 'err' : 'ok');
       return view;
     });
   };
@@ -103,7 +105,7 @@ async function loadPlatformPublicURL(host) {
         '清除后将使用部署环境变量中的地址。如果环境变量未配置，平台将无法生成 IM 绑定和确认链接。',
         'Clearing the setting uses the deployment environment address. If it is unset, the platform cannot generate chat binding or confirmation links.', "Sau khi xóa, nền tảng sẽ dùng địa chỉ từ biến môi trường triển khai. Nếu chưa cấu hình, không thể tạo liên kết IM và xác nhận.",
       ),
-      confirmText: lfT('清除', 'Clear'),
+      confirmText: lfT('清除', 'Clear', 'Xóa'),
       danger: true,
     }) || !card.isConnected || clear.hidden) return;
     return change(async () => {
@@ -118,6 +120,6 @@ async function loadPlatformPublicURL(host) {
   try {
     render(await api(platformPublicURLEndpoint, {silent: true}));
   } catch (error) {
-    current.innerHTML = `<small class="bot-record-error">${escapeHTML(error.message)}</small>`;
+    current.innerHTML = `<small class="bot-record-error">${escapeHTML(window.lfServerErrorText?.(error.message) ?? error.message)}</small>`;
   }
 }

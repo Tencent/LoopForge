@@ -10177,5 +10177,23 @@ window.LF_I18N_EXACT_VI = {
 Object.assign(window.LF_I18N_VI, {
   "留空自动从 Bot Token 提取（或填写数字 Bot ID）": "Để trống để tự tách từ Bot Token (hoặc nhập Bot ID số)",
   "Telegram Bot Token 不能为空": "Không được để trống Telegram Bot Token",
-  "Bot ID 与 Token 不匹配": "Bot ID không khớp với Bot Token"
+  "Bot ID 与 Token 不匹配": "Bot ID không khớp với Bot Token",
+  "配置企业微信、飞书、钉钉、Telegram 机器人通道：在聊天中查询项目，并把任务进展发出去；在 LOOP 设置或定时任务中选用这些通道。点“添加通道”后在“渠道”中选择。": "Cấu hình kênh bot WeCom, Feishu, DingTalk và Telegram để truy vấn dự án trong hội thoại và gửi tiến độ tác vụ; dùng các kênh này trong cài đặt LOOP hoặc tác vụ theo lịch. Nhấn “Thêm kênh” rồi chọn loại kênh.",
+  "回环地址只有本机能打开，发到 IM 里点不开，仅适合本机联调": "Địa chỉ loopback chỉ mở được trên máy cục bộ, không mở được từ ứng dụng IM; chỉ phù hợp để kiểm thử cục bộ.",
+  "地址过长": "Địa chỉ quá dài",
+  "地址格式无法识别，请填写 http(s)://主机 形式": "Không nhận diện được định dạng địa chỉ, hãy nhập theo dạng http(s)://host",
+  "地址必须以 http:// 或 https:// 开头": "Địa chỉ phải bắt đầu bằng http:// hoặc https://",
+  "地址缺少主机名": "Địa chỉ thiếu tên máy chủ",
+  "地址不能包含用户名或密码": "Địa chỉ không được chứa tên người dùng hoặc mật khẩu",
+  "地址不能包含查询参数或锚点": "Địa chỉ không được chứa tham số truy vấn hoặc fragment (#)",
+  "地址不能包含路径，只填到主机和端口": "Địa chỉ không được chứa đường dẫn; chỉ nhập máy chủ và cổng",
+  "端口格式不正确": "Định dạng cổng không hợp lệ",
+  "端口必须为 1 到 65535": "Cổng phải nằm trong khoảng 1 đến 65535",
+  "这是监听地址，不是访问地址，请填服务器的 IP 或域名": "Đây là địa chỉ lắng nghe, không phải địa chỉ truy cập; hãy nhập IP hoặc tên miền của máy chủ",
+  "链路本地地址无法作为访问地址": "Địa chỉ link-local không thể dùng làm địa chỉ truy cập",
+  "只有平台管理员可以查看平台外部访问地址": "Chỉ quản trị viên nền tảng mới có quyền xem địa chỉ truy cập bên ngoài",
+  "本次处理失败": "Xử lý lần này thất bại",
+  "本次处理未完成，请稍后重试或到平台查看状态。": "Yêu cầu lần này chưa hoàn tất. Vui lòng thử lại sau hoặc kiểm tra trạng thái trên nền tảng.",
+  "模型回复提交超时": "Quá thời gian gửi phản hồi từ mô hình",
+  "助手未提交回复": "Trợ lý chưa gửi phản hồi"
 });

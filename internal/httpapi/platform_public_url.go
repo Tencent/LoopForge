@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,7 +56,11 @@ func (h *platformSettingsHandlers) env() string {
 	return strings.TrimRight(strings.TrimSpace(h.envPublicURL()), "/")
 }
 
-func (h *platformSettingsHandlers) view() publicURLView {
+func (h *platformSettingsHandlers) view(lang ...locale.Language) publicURLView {
+	l := locale.Chinese
+	if len(lang) > 0 {
+		l = lang[0]
+	}
 	settings := h.repo.PlatformSettings()
 	stored := strings.TrimRight(strings.TrimSpace(settings.PublicURL), "/")
 	out := publicURLView{Stored: stored, EnvValue: h.env(), UpdatedBy: settings.UpdatedBy, Source: publicURLSourceNone}
@@ -69,7 +74,7 @@ func (h *platformSettingsHandlers) view() publicURLView {
 		out.Value, out.Source = out.EnvValue, publicURLSourceEnv
 	}
 	if _, err := domain.NormalizePublicURL(out.Value); errors.Is(err, domain.ErrPublicURLLoopback) {
-		out.Warning = domain.ErrPublicURLLoopback.Error()
+		out.Warning = l.Message(domain.ErrPublicURLLoopback.Error())
 	}
 	return out
 }
@@ -77,6 +82,7 @@ func (h *platformSettingsHandlers) view() publicURLView {
 // publicURL serves the address: GET shows both sources and which one is in
 // use, PUT saves one, DELETE drops it so the environment applies again.
 func (h *platformSettingsHandlers) publicURL(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	switch c.Request.Method {
 	case http.MethodPut:
 		h.savePublicURL(c)
@@ -89,17 +95,18 @@ func (h *platformSettingsHandlers) publicURL(c *gin.Context) {
 		return
 	}
 	if !h.isPlatformAdmin(c.Request) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以查看平台外部访问地址"})
+		c.JSON(http.StatusForbidden, gin.H{"error": lang.Message("只有平台管理员可以查看平台外部访问地址")})
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, h.view())
+	c.JSON(http.StatusOK, h.view(lang))
 }
 
 func (h *platformSettingsHandlers) savePublicURL(c *gin.Context) {
 	if !h.platformAdminWrite(c) {
 		return
 	}
+	lang := locale.Request(c.Request)
 	var input struct {
 		Value string `json:"value"`
 	}
@@ -110,13 +117,14 @@ func (h *platformSettingsHandlers) savePublicURL(c *gin.Context) {
 	// sent to somebody's phone, but it is what a local trial uses.
 	normalized, err := domain.NormalizePublicURL(input.Value)
 	if err != nil && !errors.Is(err, domain.ErrPublicURLLoopback) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Message(err.Error())})
 		return
 	}
 	h.storePublicURL(c, normalized)
 }
 
 func (h *platformSettingsHandlers) storePublicURL(c *gin.Context, address string) {
+	lang := locale.Request(c.Request)
 	settings := h.repo.PlatformSettings()
 	settings.PublicURL = address
 	settings.UpdatedBy = ""
@@ -128,5 +136,5 @@ func (h *platformSettingsHandlers) storePublicURL(c *gin.Context, address string
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, h.view())
+	c.JSON(http.StatusOK, h.view(lang))
 }

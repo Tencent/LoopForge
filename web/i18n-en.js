@@ -6588,5 +6588,23 @@ window.LF_I18N_EXACT_EN = {
 Object.assign(window.LF_I18N_EN, {
   "留空自动从 Bot Token 提取（或填写数字 Bot ID）": "Leave blank to extract from Bot Token (or enter numeric Bot ID)",
   "Telegram Bot Token 不能为空": "Telegram Bot Token cannot be empty",
-  "Bot ID 与 Token 不匹配": "Bot ID does not match the Bot Token"
+  "Bot ID 与 Token 不匹配": "Bot ID does not match the Bot Token",
+  "配置企业微信、飞书、钉钉、Telegram 机器人通道：在聊天中查询项目，并把任务进展发出去；在 LOOP 设置或定时任务中选用这些通道。点“添加通道”后在“渠道”中选择。": "Configure WeCom, Feishu, DingTalk, and Telegram bot channels to query projects in chat and send progress updates. Use them in LOOP settings or scheduled tasks. Select Add channel, then choose Channel.",
+  "回环地址只有本机能打开，发到 IM 里点不开，仅适合本机联调": "Loopback addresses can only be opened on this machine and will not open from chat apps. Use only for local testing.",
+  "地址过长": "Address is too long",
+  "地址格式无法识别，请填写 http(s)://主机 形式": "Unrecognized address format. Use the form http(s)://host",
+  "地址必须以 http:// 或 https:// 开头": "Address must start with http:// or https://",
+  "地址缺少主机名": "Address is missing a hostname",
+  "地址不能包含用户名或密码": "Address cannot contain a username or password",
+  "地址不能包含查询参数或锚点": "Address cannot contain query parameters or fragments",
+  "地址不能包含路径，只填到主机和端口": "Address cannot contain a path; enter host and port only",
+  "端口格式不正确": "Invalid port format",
+  "端口必须为 1 到 65535": "Port must be between 1 and 65535",
+  "这是监听地址，不是访问地址，请填服务器的 IP 或域名": "This is a listen address, not a reachable URL. Enter the server IP or domain name",
+  "链路本地地址无法作为访问地址": "Link-local addresses cannot be used as a public address",
+  "只有平台管理员可以查看平台外部访问地址": "Only platform administrators can view the platform public address",
+  "本次处理失败": "Processing failed",
+  "本次处理未完成，请稍后重试或到平台查看状态。": "This request could not be completed. Try again later or check status on the platform.",
+  "模型回复提交超时": "Model reply submission timed out",
+  "助手未提交回复": "Assistant did not submit a reply"
 });

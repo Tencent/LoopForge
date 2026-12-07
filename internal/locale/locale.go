@@ -90,9 +90,18 @@ func ForMessage(text string) Language {
 	if strings.TrimSpace(text) == "" || ContainsHan(text) {
 		return Chinese
 	}
+	if ContainsVietnamese(text) {
+		return Vietnamese
+	}
 	return English
 }
 
 func ContainsHan(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+}
+
+const vietnameseDiacriticRunes = "ăâđêôơưĂÂĐÊÔƠƯàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ"
+
+func ContainsVietnamese(text string) bool {
+	return strings.ContainsAny(text, vietnameseDiacriticRunes)
 }

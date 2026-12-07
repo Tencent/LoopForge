@@ -507,20 +507,20 @@ function obsFilterBar(){
   const pName=obsUserText(projectName),pLabel=obsUserText(label);
   const chips=[];
   if(scope==='project')chips.push(`<span class="obs-chip" data-i18n-skip>${obsScopeChipText('project',pName,pLabel)}</span>`);
-  else if(selected&&me&&selected===me)chips.push(`<span class="obs-chip" data-i18n-skip>${lfT(`个人 · ${pLabel}（跨项目与个人对话）`, `Personal · ${pLabel} (all projects & personal chats)`)}</span>`);
-  else if(selected)chips.push(`<span class="obs-chip" data-i18n-skip>${lfT(`个人 · ${pLabel}（可见项目内，不含对方个人对话）`, `Personal · ${pLabel} (visible projects, excluding private chats)`)}${clear('user',me?lfT('回到我的统计','Back to my stats'):lfT('切回项目视图','Switch to project view'))}</span>`);
+  else if(selected&&me&&selected===me)chips.push(`<span class="obs-chip" data-i18n-skip>${lfT(`个人 · ${pLabel}（跨项目与个人对话）`, `Personal · ${pLabel} (all projects & personal chats)`, `Cá nhân · ${pLabel} (tất cả dự án & hội thoại cá nhân)`)}</span>`);
+  else if(selected)chips.push(`<span class="obs-chip" data-i18n-skip>${lfT(`个人 · ${pLabel}（可见项目内，不含对方个人对话）`, `Personal · ${pLabel} (visible projects, excluding private chats)`, `Cá nhân · ${pLabel} (các dự án được xem, không gồm chat riêng)`)}${clear('user',me?lfT('回到我的统计','Back to my stats','Quay lại thống kê của tôi'):lfT('切回项目视图','Switch to project view','Chuyển sang chế độ dự án'))}</span>`);
   else chips.push(`<span class="obs-chip" data-i18n-skip>${obsScopeChipText('user',pName,label?pLabel:'')}</span>`);
-  if(state.obsOriginFilter)chips.push(`<span class="obs-chip">${escapeHTML((originChoices.find(([v])=>v===state.obsOriginFilter)||[,state.obsOriginFilter])[1])}${clear('origin',lfT('清除执行来源','Clear run origin'))}</span>`);
-  if(state.obsSourceFilter)chips.push(`<span class="obs-chip">${escapeHTML(lfT(`${obsSourceLabel(state.obsSourceFilter)}需求`,`${obsSourceLabel(state.obsSourceFilter)} requirements`))}${clear('source',lfT('清除需求来源','Clear requirement source'))}</span>`);
+  if(state.obsOriginFilter)chips.push(`<span class="obs-chip">${escapeHTML((originChoices.find(([v])=>v===state.obsOriginFilter)||[,state.obsOriginFilter])[1])}${clear('origin',lfT('清除执行来源','Clear run origin','Xóa nguồn thực thi'))}</span>`);
+  if(state.obsSourceFilter)chips.push(`<span class="obs-chip">${escapeHTML(lfT(`${obsSourceLabel(state.obsSourceFilter)}需求`,`${obsSourceLabel(state.obsSourceFilter)} requirements`,`Yêu cầu ${obsSourceLabel(state.obsSourceFilter)}`))}${clear('source',lfT('清除需求来源','Clear requirement source','Xóa nguồn yêu cầu'))}</span>`);
   const cumulative=state.obsTab==='delivery';
   if(grain!=='all'&&!cumulative){
     const range=obsPeriodRange(obsPeriodKey(),grain);
     chips.push(`<span class="obs-chip">${escapeHTML(range?range.label:obsRangeCaption())}${clear('period',obsUi('回到全部','Xem toàn bộ'))}</span>`);
   }
   const manage=obsCanManageSources()?`<button class="obs-btn ghost" id="obsManageSources" type="button" title="${lfT('外部数据源','External sources','Nguồn bên ngoài')}" aria-label="${lfT('外部数据源','External sources','Nguồn bên ngoài')}">${obsIcon('integration')}<span>${lfT('外部数据源','External sources','Nguồn bên ngoài')}</span></button>`:'';
-  if(cumulative)chips.push(`<span class="obs-chip">${lfT('交付累计','All-time delivery')}</span>`);
+  if(cumulative)chips.push(`<span class="obs-chip">${lfT('交付累计','All-time delivery','Lũy kế bàn giao')}</span>`);
   const periodControls=cumulative?'':obsSeg('data-obs-grain',[['all',lfT('全部','All','Tất cả')],['day',lfT('日','Day','Ngày')],['week',lfT('周','Week','Tuần')],['month',lfT('月','Month','Tháng')]],grain)+obsPeriodPicker();
-  return `<div class="obs-fbar"><div class="obs-fbar-row">${obsSeg('data-obs-scope',[['user',lfT('个人','Personal','Cá nhân'),!canPersonal,canPersonal?'':lfT('请先登录或添加成员','Sign in to view personal stats'),'user'],['project',lfT('项目','Project','Dự án'),0,'','users']],scope)}${userFilter}${originFilter}${sourceFilter}<span class="obs-sp"></span>${periodControls}${manage}</div><div class="obs-scopeline">${chips.join('')}</div></div>`;
+  return `<div class="obs-fbar"><div class="obs-fbar-row">${obsSeg('data-obs-scope',[['user',lfT('个人','Personal','Cá nhân'),!canPersonal,canPersonal?'':lfT('请先登录或添加成员','Sign in to view personal stats','Đăng nhập hoặc thêm thành viên để xem'),'user'],['project',lfT('项目','Project','Dự án'),0,'','users']],scope)}${userFilter}${originFilter}${sourceFilter}<span class="obs-sp"></span>${periodControls}${manage}</div><div class="obs-scopeline">${chips.join('')}</div></div>`;
 }
 function obsFilteredRuns(){
   let runs=obsScope()==='user'?(state.data.runs||[]):scopedRuns(state.data.runs||[]);
@@ -529,7 +529,7 @@ function obsFilteredRuns(){
   return runs;
 }
 function obsProjectName(id){
-  if(!id||id==='unassigned')return lfT('个人对话（无项目）','Personal chats (no project)');
+  if(!id||id==='unassigned')return lfT('个人对话（无项目）','Personal chats (no project)','Hội thoại cá nhân (không thuộc dự án)');
   const project=(state.data.projects||[]).find(p=>p.id===id);
   return project?.name||project?.key||id;
 }
@@ -1707,8 +1707,8 @@ function obsReportScope(){
   const projectScope=obsScope()==='project';
   const dim=projectScope?lfT('项目','Project','Dự án'):lfT('个人','Personal','Cá nhân');
   const me=state.currentUser&&!state.currentUser.isGuest&&state.currentUser.id?String(state.currentUser.id):'';
-  const who=projectScope?(project?.name||project?.id||lfT('当前项目','Current project')):(state.obsUserFilter?obsUserName(state.obsUserFilter):lfT('全部成员','All members'));
-  const scopeProject=projectScope?(project?.name||project?.id||lfT('全部项目','All projects')):(me&&String(state.obsUserFilter||'')===me?lfT('全部项目（含个人对话）','All projects & personal chats'):lfT('可见项目','Visible projects'));
+  const who=projectScope?(project?.name||project?.id||lfT('当前项目','Current project','Dự án hiện tại')):(state.obsUserFilter?obsUserName(state.obsUserFilter):lfT('全部成员','All members','Tất cả thành viên'));
+  const scopeProject=projectScope?(project?.name||project?.id||lfT('全部项目','All projects','Tất cả dự án')):(me&&String(state.obsUserFilter||'')===me?lfT('全部项目（含个人对话）','All projects & personal chats','Tất cả dự án & hội thoại cá nhân'):lfT('可见项目','Visible projects','Các dự án được xem'));
   const source=(state.obsSourceFilter?obsSourceLabel(state.obsSourceFilter):lfT('全部需求来源','All requirement sources','Tất cả nguồn yêu cầu'))+' · '+(state.obsOriginFilter?({internal:lfT('平台内执行','In-platform runs'),external:lfT('外部工作流','External workflows')}[state.obsOriginFilter]||''):lfT('全部执行','All runs','Tất cả lượt chạy'));
   return {project:scopeProject, dim, who, source, at:new Date().toLocaleString(lfT('zh-CN','en','vi-VN'))};
 }
