@@ -304,8 +304,8 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	}
 	g.Events = events
 	c.Header("Cache-Control", "no-store")
-	if lang := locale.Request(c.Request); lang == locale.English {
-		g = assistantGenerationInEnglish(g)
+	if lang := locale.Request(c.Request); lang == locale.English || lang == locale.Vietnamese {
+		g = assistantGenerationLocalized(lang, g)
 	}
 	c.JSON(200, g)
 }
@@ -326,14 +326,16 @@ func (w *generationHTTPWriter) Write(p []byte) (int, error) {
 }
 func (w *generationHTTPWriter) Flush() {}
 
-func assistantGenerationInEnglish(g domain.AssistantGeneration) domain.AssistantGeneration {
+func assistantGenerationLocalized(lang locale.Language, g domain.AssistantGeneration) domain.AssistantGeneration {
 	if g.Failure != nil {
-		failure := localizeAssistantFailure(locale.English, *g.Failure)
+		failure := localizeAssistantFailure(lang, *g.Failure)
 		g.Failure = &failure
 		g.Error = failure.Message
 	} else if locale.ContainsHan(g.Error) {
 		if g.Status == "cancelled" {
-			g.Error = "The reply was stopped."
+			g.Error = lang.Text(g.Error, "The reply was stopped.", "Phản hồi đã bị dừng.")
+		} else if lang == locale.Vietnamese {
+			g.Error = lang.Message(g.Error)
 		} else {
 			g.Error = englishErrorMessage(g.Error, http.StatusBadRequest)
 		}
@@ -451,7 +453,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	workspaceWarning := ""
 	if req.workspaceToken != "" {
 		if result, err := h.engine.EndConversationWorkspaceUseAsync(ctx, req.RunID, req.workspaceToken); err != nil {
-			workspaceWarning = locale.FromContext(ctx).Text("工作区保存未完成，暂缓回收：", "Workspace snapshot pending; reclamation is deferred: ") + err.Error()
+			workspaceWarning = locale.FromContext(ctx).Text("工作区保存未完成，暂缓回收：", "Workspace snapshot pending; reclamation is deferred: ", "Chưa hoàn tất lưu ảnh chụp workspace, tạm hoãn thu hồi: ") + err.Error()
 		} else {
 			trackAssistantWorkspaceSave(req.RunID, result)
 		}
@@ -496,8 +498,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	if g.Status == "failed" && g.Failure == nil {
 		g.Failure = rec.diagnostics.failureForMessage(g.Error)
 	}
-	if locale.FromContext(ctx) == locale.English {
-		g = assistantGenerationInEnglish(g)
+	if lang := locale.FromContext(ctx); lang == locale.English || lang == locale.Vietnamese {
+		g = assistantGenerationLocalized(lang, g)
 	}
 	steer, finishErr := h.repo.CloseAssistantGenerationSteering(g.UserID, g.SessionID, g.ID)
 	if finishErr != nil {

@@ -329,7 +329,9 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			return
 		}
 		if err := gitwork.ValidateRemoteURL(v.CloneURL, !authRequired() || h.isPlatformAdmin(c.Request)); err != nil {
-			c.JSON(400, map[string]string{"error": "cloneUrl 无效：" + err.Error()})
+			lang := locale.Request(c.Request)
+			detail := lang.Text(err.Error(), englishErrorMessage(err.Error(), 400), lang.Message(err.Error()))
+			c.JSON(400, map[string]string{"error": lang.Text("cloneUrl 无效：", "Invalid cloneUrl: ", "cloneUrl không hợp lệ: ") + detail})
 			return
 		}
 	}
@@ -396,7 +398,9 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 					return
 				}
 			} else if err := domain.ValidateResourceID(v.ID); err != nil {
-				c.JSON(http.StatusBadRequest, map[string]string{"error": "角色" + err.Error()})
+				lang := locale.Request(c.Request)
+				detail := lang.Text(err.Error(), englishErrorMessage(err.Error(), 400), lang.Message(err.Error()))
+				c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色", "Role ", "Vai trò ") + detail})
 				return
 			}
 			if v.ProjectID == "" {
@@ -1381,7 +1385,8 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 
 			if id := v.Preview.SelectedExecutorID(); v.Preview.Static() && id != "" {
 				if _, supported := repo.BuiltInExecutor(id); !supported {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "前端预览使用了不支持的 CLI：" + id})
+					lang := locale.Request(c.Request)
+					c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("前端预览使用了不支持的 CLI：", "Frontend preview uses an unsupported CLI: ", "Bản xem trước frontend dùng CLI không được hỗ trợ: ") + id})
 					return
 				}
 			}

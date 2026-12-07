@@ -475,7 +475,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	hub := h.evalHub()
 	emit := func(event string, payload any) { job.publish(event, payload) }
 	lang := locale.FromContext(ctx)
-	emitRunEvalStage(emit, "queued", lang.Text("评测已提交，正在等待执行", "Evaluation submitted and waiting to run"))
+	emitRunEvalStage(emit, "queued", lang.Text("评测已提交，正在等待执行", "Evaluation submitted and waiting to run", "Đã gửi đánh giá, đang chờ thực thi"))
 	select {
 	case hub.tokens <- struct{}{}:
 		defer func() { <-hub.tokens }()
@@ -484,7 +484,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 		job.publish("error", map[string]string{"error": "评测排队超时"})
 		return
 	}
-	emitRunEvalStage(emit, "collecting", lang.Text("正在整理本次 LOOP 轨迹", "Collecting the LOOP trace"))
+	emitRunEvalStage(emit, "collecting", lang.Text("正在整理本次 LOOP 轨迹", "Collecting the LOOP trace", "Đang tổng hợp dấu vết lượt chạy LOOP"))
 	exec := currentRunEvalExec()
 	if exec == nil {
 		exec = h.executeRunEval
@@ -525,7 +525,7 @@ func (h *runsHandlers) executeRunEval(ctx context.Context, rec domain.RunEvalRec
 	if err != nil {
 		return domain.RunEvalResult{}, err
 	}
-	emitRunEvalStage(emit, "validating", lang.Text("正在校验评分并保存报告", "Validating the score and saving the report"))
+	emitRunEvalStage(emit, "validating", lang.Text("正在校验评分并保存报告", "Validating the score and saving the report", "Đang xác thực điểm số và lưu báo cáo"))
 	result, err := runeval.ParseModelResult(raw, rec.Policy)
 	if err != nil {
 		return domain.RunEvalResult{}, err

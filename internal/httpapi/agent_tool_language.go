@@ -26,7 +26,7 @@ var englishSessionToolDescriptions = map[string]string{
 
 func localizeSessionTool(s *AgentToolSession, tool agentToolDescriptor) agentToolDescriptor {
 	lang := sessionLanguage(s)
-	if lang != locale.English || tool.ServerID != "" {
+	if (lang != locale.English && lang != locale.Vietnamese) || tool.ServerID != "" {
 		return tool
 	}
 	if desc := englishSessionToolDescriptions[tool.Name]; desc != "" {

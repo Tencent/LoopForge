@@ -301,46 +301,46 @@ func (i Issue) IdentityBlockFor(lang locale.Language) string {
 	var b strings.Builder
 	b.WriteString(lang.Text(issueIdentityMarker, issueEnglishIdentityMarker))
 	b.WriteString(lang.Text("：\n", ":\n"))
-	b.WriteString(lang.Text("- 平台工作项：", "- Platform work item: "))
+	b.WriteString(lang.Text("- 平台工作项：", "- Platform work item: ", "- Hạng mục công việc nền tảng: "))
 	b.WriteString(id)
-	b.WriteString(lang.Text("\n- 来源：", "\n- Source: "))
+	b.WriteString(lang.Text("\n- 来源：", "\n- Source: ", "\n- Nguồn: "))
 	switch source {
 	case "tapd":
 		b.WriteString("TAPD")
 	case "gongfeng":
-		b.WriteString(lang.Text("工蜂", "Gongfeng"))
+		b.WriteString(lang.Text("工蜂", "Gongfeng", "Gongfeng"))
 	default:
-		b.WriteString(lang.Text("本地", "Local"))
+		b.WriteString(lang.Text("本地", "Local", "Cục bộ"))
 	}
 	b.WriteByte('\n')
 	ref := i.ExternalRef
 	if ref == nil {
 		if tapdID := i.RequirementTAPDID(); tapdID != "" {
-			b.WriteString(lang.Text("- 统计关联 TAPD ID：", "- TAPD ID for reporting: "))
+			b.WriteString(lang.Text("- 统计关联 TAPD ID：", "- TAPD ID for reporting: ", "- TAPD ID cho báo cáo thống kê: "))
 			b.WriteString(tapdID)
-			b.WriteString(lang.Text("（仅用于指标归集，不代表 TAPD 同步关系）\n", " (reporting only; no TAPD sync)\n"))
+			b.WriteString(lang.Text("（仅用于指标归集，不代表 TAPD 同步关系）\n", " (reporting only; no TAPD sync)\n", " (chỉ dùng tổng hợp chỉ số, không đồng bộ với TAPD)\n"))
 		} else {
-			b.WriteString(lang.Text("- 外部 ID：无\n", "- External ID: None\n"))
+			b.WriteString(lang.Text("- 外部 ID：无\n", "- External ID: None\n", "- External ID: Không có\n"))
 		}
 		return b.String()
 	}
 	if kind := strings.TrimSpace(ref.ExternalType); kind != "" {
-		b.WriteString(lang.Text("- 类型：", "- Type: "))
+		b.WriteString(lang.Text("- 类型：", "- Type: ", "- Loại: "))
 		b.WriteString(kind)
 		b.WriteByte('\n')
 	}
 	if extID := strings.TrimSpace(ref.ExternalID); extID != "" {
-		b.WriteString(lang.Text("- 外部 ID：", "- External ID: "))
+		b.WriteString(lang.Text("- 外部 ID：", "- External ID: ", "- External ID: "))
 		b.WriteString(extID)
 		b.WriteByte('\n')
 	}
 	if ref.ExternalIID != 0 {
-		b.WriteString(lang.Text("- 外部编号：", "- External number: "))
+		b.WriteString(lang.Text("- 外部编号：", "- External number: ", "- Mã bên ngoài: "))
 		b.WriteString(strconv.Itoa(ref.ExternalIID))
 		b.WriteByte('\n')
 	}
 	if url := strings.TrimSpace(ref.ExternalURL); url != "" {
-		b.WriteString(lang.Text("- 链接：", "- URL: "))
+		b.WriteString(lang.Text("- 链接：", "- URL: ", "- Liên kết: "))
 		b.WriteString(url)
 		b.WriteByte('\n')
 	}

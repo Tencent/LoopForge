@@ -405,7 +405,7 @@ function sandboxContextFiles(form){
     }
     if(files.has(path)){
       input.focus();
-      throw new Error(lfT(`文件路径「${path}」重复。`,`The file path "${path}" is duplicated.`));
+      throw new Error(lfT(`文件路径「${path}」重复。`, `The file path "${path}" is duplicated.`, `Đường dẫn tệp “${path}” bị trùng lặp.`));
     }
     files.set(path,content);
   }

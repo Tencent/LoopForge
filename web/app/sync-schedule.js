@@ -260,8 +260,8 @@ function scheduleMissingReferencesBadgeHTML(job){
   const missing=scheduleMissingReferences(job);
   if(!missing.length)return '';
   const detail=missing.map(scheduleReferenceDisplayName).join(lfT('、', ', ', ', '));
-  const title=lfT(`引用资产已删除或不可用：${detail}`,`Missing or unavailable references: ${detail}`);
-  const text=lfT(`引用失效 (${missing.length})`,`Missing refs (${missing.length})`);
+  const title=lfT(`引用资产已删除或不可用：${detail}`, `Missing or unavailable references: ${detail}`, `Tài sản tham chiếu đã bị xóa hoặc không khả dụng: ${detail}`);
+  const text=lfT(`引用失效 (${missing.length})`, `Missing refs (${missing.length})`, `Tham chiếu lỗi (${missing.length})`);
   return `<span class="hui-badge schedule-ref-warning-badge" data-tone="warn" data-size="sm" data-i18n-data title="${escapeHTML(title)}">${escapeHTML(text)}</span>`;
 }
 function renderScheduleReferenceWarning(){
@@ -276,8 +276,8 @@ function renderScheduleReferenceWarning(){
     ?lfT('订阅版本的共享引用已失效', 'Shared references in this subscription are unavailable', 'Tham chiếu dùng chung trong phiên bản đăng ký này không còn khả dụng')
     :lfT('部分引用资产已失效', 'Some referenced assets are unavailable', 'Một số tài nguyên được tham chiếu không còn khả dụng');
   const desc=isShared
-    ?lfT(`以下共享资产已被删除或取消共享：${items}。请由来源项目恢复共享或发布新版本后再执行。`,`The following shared assets were deleted or unshared: ${items}. Ask the source project to restore sharing or publish a new version.`)
-    :lfT(`以下引用资产已删除或不可用：${items}。其余有效引用不受影响；保存前请移除或重新选择失效引用。`,`The following referenced assets are missing or unavailable: ${items}. Other valid references remain intact; remove or replace invalid references before saving.`);
+    ?lfT(`以下共享资产已被删除或取消共享：${items}。请由来源项目恢复共享或发布新版本后再执行。`, `The following shared assets were deleted or unshared: ${items}. Ask the source project to restore sharing or publish a new version.`, `Các tài sản chia sẻ sau đã bị xóa hoặc hủy chia sẻ: ${items}. Hãy nhờ dự án nguồn khôi phục chia sẻ hoặc phát hành phiên bản mới.`)
+    :lfT(`以下引用资产已删除或不可用：${items}。其余有效引用不受影响；保存前请移除或重新选择失效引用。`, `The following referenced assets are missing or unavailable: ${items}. Other valid references remain intact; remove or replace invalid references before saving.`, `Các tài sản tham chiếu sau đã bị xóa hoặc không khả dụng: ${items}. Các tham chiếu hợp lệ khác không bị ảnh hưởng; hãy gỡ hoặc chọn lại trước khi lưu.`);
   const action=isShared?'':`<button type="button" class="button ghost small" data-remove-missing-schedule-refs>${lfT('移除已失效引用', 'Remove invalid references', 'Gỡ bỏ tham chiếu không khả dụng')}</button>`;
   host.hidden=false;
   host.innerHTML=`<div><b>${escapeHTML(title)}</b><span data-i18n-data>${escapeHTML(desc)}</span></div>${action}`;
@@ -362,8 +362,8 @@ function paintScheduleEngines(selected){
   select.replaceChildren(...list.map(e=>{
     const hasModel=e.id==='codebuddy'||scheduleEngineModels(e.id).length>0;
     const label=!e.configured
-      ?lfT(`${e.name}（缺少凭据）`,`${e.name} (credentials missing)`)
-      :hasModel?e.name:lfT(`${e.name}（暂无可选模型）`,`${e.name} (no models available)`);
+      ?lfT(`${e.name}（缺少凭据）`, `${e.name} (credentials missing)`, `${e.name} (thiếu thông tin xác thực)`)
+      :hasModel?e.name:lfT(`${e.name}（暂无可选模型）`, `${e.name} (no models available)`, `${e.name} (chưa có mô hình khả dụng)`);
     const option=new Option(label,e.id);
     option.setAttribute('data-i18n-skip','');
     option.disabled=!e.configured||!hasModel;
@@ -499,20 +499,20 @@ function finishScheduleTimingPreview(host,times,zone){
   const formatter=new Intl.DateTimeFormat(document.documentElement.lang||undefined,options);
   const dated=times.map(at=>formatter.format(new Date(at)));
   host.textContent=dated.length
-    ?lfT(`预计执行时间（${zone||scheduleTimeZoneLabel(new Date(times[0]))}）`, `Estimated runs (${zone||scheduleTimeZoneLabel(new Date(times[0]))})`)+` · ${dated.join(' · ')}`
+    ?lfT(`预计执行时间（${zone||scheduleTimeZoneLabel(new Date(times[0]))}）`, `Estimated runs (${zone||scheduleTimeZoneLabel(new Date(times[0]))})`, `Thời gian chạy dự kiến (${zone||scheduleTimeZoneLabel(new Date(times[0]))})`)+` · ${dated.join(' · ')}`
     :lfT('一年内没有符合此表达式的执行时间。', 'This expression has no matching time within the next year.', 'Không có thời điểm khớp biểu thức này trong vòng một năm tới.');
 }
 function scheduleCronMeaning(expression){
   const [minute,hour,day,month,weekday]=expression.split(/\s+/);
   if([hour,day,month,weekday].every(v=>v==='*')&&/^\d+$/.test(minute)){
-    return lfT(`每小时第 ${Number(minute)} 分钟执行。`,`Runs at minute ${Number(minute)} of every hour.`);
+    return lfT(`每小时第 ${Number(minute)} 分钟执行。`, `Runs at minute ${Number(minute)} of every hour.`, `Chạy vào phút thứ ${Number(minute)} mỗi giờ.`);
   }
   if(day==='*'&&month==='*'&&['*','1-5'].includes(weekday)&&[minute,hour].every(v=>/^\d+$/.test(v))){
     const time=`${String(Number(hour)).padStart(2,'0')}:${String(Number(minute)).padStart(2,'0')}`;
-    return weekday==='*'?lfT(`每天 ${time} 执行。`,`Runs daily at ${time}.`):lfT(`周一至周五 ${time} 执行。`,`Runs Monday to Friday at ${time}.`);
+    return weekday==='*'?lfT(`每天 ${time} 执行。`, `Runs daily at ${time}.`, `Chạy hằng ngày lúc ${time}.`):lfT(`周一至周五 ${time} 执行。`, `Runs Monday to Friday at ${time}.`, `Chạy từ Thứ Hai đến Thứ Sáu lúc ${time}.`);
   }
   const bothRestricted=!day.startsWith('*')&&!weekday.startsWith('*');
-  return lfT(`分钟 ${minute} · 小时 ${hour} · 日期 ${day} · 月份 ${month} · 星期 ${weekday}。`,`Minute ${minute} · Hour ${hour} · Day ${day} · Month ${month} · Weekday ${weekday}.`)
+  return lfT(`分钟 ${minute} · 小时 ${hour} · 日期 ${day} · 月份 ${month} · 星期 ${weekday}。`, `Minute ${minute} · Hour ${hour} · Day ${day} · Month ${month} · Weekday ${weekday}.`, `Phút ${minute} · Giờ ${hour} · Ngày ${day} · Tháng ${month} · Thứ ${weekday}.`)
     +(bothRestricted?lfT('日期和星期满足任一即可。', ' Either the day or the weekday can match.', ' Chỉ cần khớp ngày trong tháng hoặc thứ trong tuần.'):'');
 }
 function refreshScheduleTimingPreview(){
@@ -541,7 +541,7 @@ function refreshScheduleTimingPreview(){
       finishScheduleTimingPreview(host,preview.next,preview.timezone);
     }catch(error){
       if(controller.signal.aborted||version!==scheduleModalVersion)return;
-      host.textContent=lfT(`无法预览：${error.message}`,'Preview unavailable. Check the Cron expression and try again.');
+      host.textContent=lfT(`无法预览：${error.message}`, 'Preview unavailable. Check the Cron expression and try again.', "Không thể xem trước. Hãy kiểm tra biểu thức Cron rồi thử lại.");
     }
   },250);
 }

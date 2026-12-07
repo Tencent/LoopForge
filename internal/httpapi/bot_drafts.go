@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -616,7 +617,9 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 	case err != nil:
 		respond(c, err)
 	case invalid != "":
-		c.JSON(409, gin.H{"error": "操作已失效：" + invalid, "code": "draft_invalidated", "draft": h.botDraftView(current)})
+		lang := locale.Request(c.Request)
+		invalidMsg := lang.Text(invalid, englishErrorMessage(invalid, 409), lang.Message(invalid))
+		c.JSON(409, gin.H{"error": lang.Text("操作已失效：", "Operation is no longer valid: ", "Thao tác đã hết hiệu lực: ") + invalidMsg, "code": "draft_invalidated", "draft": h.botDraftView(current)})
 	default:
 		c.JSON(200, h.botDraftView(current))
 	}

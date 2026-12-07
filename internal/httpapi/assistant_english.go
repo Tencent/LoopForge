@@ -100,3 +100,13 @@ func englishScheduledPrompt(task assistantTask, mode assistantExecMode) string {
 	}
 	return prefix + "\nTask instructions:\n" + task.Prompt + domain.NotificationAIInstructions(task.Notifications, locale.English)
 }
+
+func vietnameseScheduledPrompt(task assistantTask, mode assistantExecMode) string {
+	prefix := "Chạy tác vụ định kỳ tự động «" + task.Name + "» trong dự án «" + task.ProjectID + "». Sử dụng trực tiếp các công cụ MCP đã cài và công cụ nền tảng agentflow__*. Khi gọi issues_save, đặt ID yêu cầu vào body.id. Không có người trực để trả lời hay xác nhận thao tác: khi có điểm chưa rõ hãy chọn giả định hợp lý ít rủi ro nhất và ghi rõ trong báo cáo, bỏ qua mục bị chặn và tiếp tục các mục khác. Chỉ thay đổi cấu hình dự án khi có yêu cầu rõ ràng. Với thao tác GitHub, hãy mở workspace và dùng gh với thông tin xác thực theo máy chủ; không bao giờ in thông tin xác thực. Báo cáo kết quả thực tế bằng tiếng Việt. "
+	if mode.DeferSOP {
+		prefix += "Không gọi issues_dispatch, runs_start, schedule_jobs_run hoặc schedule_jobs_save; hãy tạo tác vụ kích hoạt riêng khi cần chạy LOOP."
+	} else {
+		prefix += "Sử dụng quyền công cụ tương đương chế độ toàn quyền. Khi khởi tạo, giao việc hoặc thử lại LOOP hãy giữ lại run id. Để chờ kết quả, gọi agentflow__runs_wait với path.id. Chỉ tiếp tục chờ khi timedOut=true; báo cáo chính xác trạng thái kết thúc, chờ duyệt hoặc tạm dừng và dùng runs_get khi cần."
+	}
+	return prefix + "\nChỉ dẫn tác vụ:\n" + task.Prompt + domain.NotificationAIInstructions(task.Notifications, locale.Vietnamese)
+}

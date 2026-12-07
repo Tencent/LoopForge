@@ -130,9 +130,9 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	}
 	var missing assistantCLIMissingError
 	if errors.As(err, &missing) {
-		f.Code, f.Phase, f.Message = "CLI_NOT_INSTALLED", "setup", locale.FromContext(ctx).Text(missing.Error(), missing.english())
+		f.Code, f.Phase, f.Message = "CLI_NOT_INSTALLED", "setup", locale.FromContext(ctx).Text(missing.Error(), missing.english(), missing.english())
 		if runtime.OnDemandInstallable(missing.engine) {
-			f.Suggestion = locale.FromContext(ctx).Text("可在对话中安装此执行器，安装后重新发送。", "Install this executor from the conversation, then resend your message.")
+			f.Suggestion = locale.FromContext(ctx).Text("可在对话中安装此执行器，安装后重新发送。", "Install this executor from the conversation, then resend your message.", "Có thể cài đặt trình thực thi này ngay trong hội thoại rồi gửi lại.")
 		}
 		return f
 	}
@@ -141,9 +141,13 @@ func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFa
 	// sandbox notices) cannot outrank the real cause; stderr is the fallback.
 	f, _ = classifyAssistantFailureParts(f, err)
 	var credential assistantCredentialError
-	if lang := locale.FromContext(ctx); lang == locale.English && errors.As(err, &credential) && (f.Code == "AUTHENTICATION_FAILED" || f.Code == "PERMISSION_DENIED") {
+	if lang := locale.FromContext(ctx); (lang == locale.English || lang == locale.Vietnamese) && errors.As(err, &credential) && (f.Code == "AUTHENTICATION_FAILED" || f.Code == "PERMISSION_DENIED") {
 		f.Message = credential.english()
-		f.Suggestion = "Check the CLI's authentication settings and provider access."
+		if lang == locale.Vietnamese {
+			f.Suggestion = "Hãy kiểm tra cài đặt xác thực CLI và quyền truy cập nhà cung cấp mô hình."
+		} else {
+			f.Suggestion = "Check the CLI's authentication settings and provider access."
+		}
 	}
 	var compacted assistantContextCompactedError
 	if f.Code == "CONTEXT_LIMIT_EXCEEDED" && errors.As(err, &compacted) {

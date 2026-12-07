@@ -1008,7 +1008,7 @@
               <p class="kb-muted">可从上方常用知识库模板快速配置，或选择一个连接器类型接入你的自有知识库；配置仅对你本人可见，可在 AI 对话、SOP 节点与手动运行中引用。</p>
             </div>
           </div>
-          <span class="kb-panel-meta">${lfT(`支持 ${types.length} 种类型`, `${types.length} connector types`)}</span>
+          <span class="kb-panel-meta">${lfT(`支持 ${types.length} 种类型`, `${types.length} connector types`, `${types.length} loại trình kết nối`)}</span>
         </div>
         <div class="kb-type-grid">
           ${types.map(t => `

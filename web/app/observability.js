@@ -811,8 +811,8 @@ function obsInsights(view,kind){
       const waiting=active.filter(obsDeliveryAwaitsApproval).length;
       const running=active.length-waiting;
       const statuses=[
-        running?lfT(`${running} 单进行中`,`${running} in progress`):'',
-        waiting?lfT(`${waiting} 单待确认`,`${waiting} awaiting approval`):'',
+        running?lfT(`${running} 单进行中`, `${running} in progress`, `${running} đang chạy`):'',
+        waiting?lfT(`${waiting} 单待确认`, `${waiting} awaiting approval`, `${waiting} đang chờ duyệt`):'',
       ].filter(Boolean);
       items.push({text:[lfT(`${ratio} 单已交付`,`${ratio} delivered`,`${ratio} yêu cầu đã bàn giao`),...statuses].join(' · '),
         action:`data-obs-funnel="${waiting?'waiting':running?'in-progress':'all'}"`,label:lfT('查看','View','Xem')});
@@ -1405,7 +1405,7 @@ function obsTraceRows(traces){
     const runId=String(t.runId||''),traceId=String(t.traceId||t.runId||'');
     const relation=t.origin==='external'?`<code title="${escapeHTML(t.externalId||'')}">${lfT('外部执行','External run')} ${escapeHTML(t.externalId||'')}</code>`:`<div class="obs-trace-ids"><code title="${escapeHTML(runId)}">Run ${escapeHTML(runId.slice(-12))}</code><code title="${escapeHTML(traceId)}">Trace ${escapeHTML(traceId.slice(-12))}</code></div>`;
     const observed=(t.toolCallsSucceeded||0)+(t.toolCallsFailed||0);
-    const tools=observed?lfT(`${t.toolCallsSucceeded||0}/${observed} 成功`,`${t.toolCallsSucceeded||0}/${observed} succeeded`):(t.toolCalls?lfT(`${t.toolCalls} 次 · 结果未上报`,`${t.toolCalls} ${t.toolCalls===1?'call':'calls'} · results unreported`):'—');
+    const tools=observed?lfT(`${t.toolCallsSucceeded||0}/${observed} 成功`, `${t.toolCallsSucceeded||0}/${observed} succeeded`, `${t.toolCallsSucceeded||0}/${observed} thành công`):(t.toolCalls?lfT(`${t.toolCalls} 次 · 结果未上报`, `${t.toolCalls} ${t.toolCalls===1?'call':'calls'} · results unreported`, `${t.toolCalls} lần gọi · chưa có báo cáo kết quả`):'—');
     const error=t.errorMessage?`<span class="obs-trace-error" title="${escapeHTML(t.errorMessage)}">${escapeHTML(t.errorNodeId||'Run')} · ${escapeHTML(t.errorMessage)}</span>`:'—';
     return obsRow([issue,task,relation,obsTraceStatusHTML(t),t.durationMs?duration(t.durationMs):'—',formatTokens(t.tokens),costLabel(t.costCny,t.costKnown),tools,t.origin==='external'?'未上报':String(t.humanInterventions||0),error],t.origin==='external'?'':`data-open-run="${escapeHTML(runId)}"`,'run-row');
   });
@@ -1415,7 +1415,7 @@ function obsApprovalTraceRows(traces){
     const runId=escapeHTML(t.runId||'');
     const issue=escapeHTML(obsTraceLabel(t));
     const steps=(t.approvalSteps||[]).join(lfT('、', ', ', ', '));
-    const reason=steps?lfT(`等待人工处理 · ${steps}`,`Awaiting a decision · ${steps}`)
+    const reason=steps?lfT(`等待人工处理 · ${steps}`, `Awaiting a decision · ${steps}`, `Đang chờ quyết định · ${steps}`)
       :lfT('运行等待人工处理','The run is waiting for a decision');
     const open=`<button type="button" class="obs-btn">${lfT('查看待答事项','Review pending items')}</button>`;
     return obsRow([issue,`<code>${runId}</code>`,escapeHTML(reason),open],`data-open-run="${runId}"`,'run-row');
@@ -1482,7 +1482,7 @@ function obsUsageDetailGroups(view){
       {key:'recent',title:'最近运行',sub:'点击打开对应需求',tables:[recent]},
     ]},
     {group:'用量拆解',items:[
-      {key:'trend',title:'趋势明细',sub:lfT(`按${grainName}；点一行查看该时段`,`${{月:'Monthly',周:'Weekly',日:'Daily'}[grainName]} · select a row to view that period`),tables:[trendTable]},
+      {key:'trend',title:'趋势明细',sub:lfT(`按${grainName}；点一行查看该时段`, `${{月:'Monthly',周:'Weekly',日:'Daily'}[grainName]} · select a row to view that period`, `${{月:'Theo tháng',周:'Theo tuần',日:'Theo ngày'}[grainName]} · chọn một dòng để xem giai đoạn đó`),tables:[trendTable]},
       {key:'sops',title:'LOOP 一览',sub:'成功率、返工、取消和各流程占了多少 Token / 成本',tables:[sopTable]},
       {key:'models',title:'各模型用量',sub:'每个模型花了多少 Token 和钱',tables:[modelTable]},
       {key:'execution',title:lfT('执行用量','Execution usage'),sub:lfT('本筛选范围内累计','All time for the current filters'),tables:obsExecutionUsageTables(a.executors||[])},

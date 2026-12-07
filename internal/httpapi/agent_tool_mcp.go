@@ -169,13 +169,13 @@ func agentToolProtocolVersion(params json.RawMessage) string {
 func agentToolInstructions(mode AgentToolMode, lang locale.Language) string {
 	switch mode {
 	case AgentToolReport:
-		return lang.Text("只能基于提供的资料汇总本次 LOOP，完成后调用 submit_notification_report。普通文本不算提交。", "Summarize the LOOP from the supplied materials and call submit_notification_report to submit it.")
+		return lang.Text("只能基于提供的资料汇总本次 LOOP，完成后调用 submit_notification_report。普通文本不算提交。", "Summarize the LOOP from the supplied materials and call submit_notification_report to submit it.", "Chỉ tổng hợp LOOP dựa trên dữ liệu được cung cấp và gọi submit_notification_report để gửi. Văn bản thường không được tính là đã nộp.")
 	case AgentToolClarify:
-		return lang.Text("只读查询 LoopForge 及当前项目已安装的外部 MCP。本轮结束时调用 submit_clarification。", "Read LoopForge and installed project MCP data only. Submit with submit_clarification.")
+		return lang.Text("只读查询 LoopForge 及当前项目已安装的外部 MCP。本轮结束时调用 submit_clarification。", "Read LoopForge and installed project MCP data only. Submit with submit_clarification.", "Chỉ truy vấn chỉ đọc dữ liệu LoopForge và MCP ngoài đã cài trong dự án. Cuối lượt gọi submit_clarification.")
 	case AgentToolAssistant:
-		return lang.Text("查询平台和当前项目已安装的外部 MCP。平台写入可通过 submit_assistant_reply 提交草稿。外部 MCP 写入直接调用，由网关按本轮审批模式处理。普通问答和只读查询直接用自然语言回复，无需调用提交工具。", "Use the platform and project MCP tools. Submit confirmation-required platform writes as drafts. The gateway applies the current approval mode to external operations. Answer ordinary questions and read-only requests directly.")
+		return lang.Text("查询平台和当前项目已安装的外部 MCP。平台写入可通过 submit_assistant_reply 提交草稿。外部 MCP 写入直接调用，由网关按本轮审批模式处理。普通问答和只读查询直接用自然语言回复，无需调用提交工具。", "Use the platform and project MCP tools. Submit confirmation-required platform writes as drafts. The gateway applies the current approval mode to external operations. Answer ordinary questions and read-only requests directly.", "Tra cứu công cụ nền tảng và MCP dự án đã cài. Các thao tác ghi nền tảng cần xác nhận phải gửi dưới dạng bản nháp qua submit_assistant_reply; thao tác MCP ngoài áp dụng theo chế độ phê duyệt hiện tại. Hỏi đáp thường và truy vấn chỉ đọc thì trả lời trực tiếp bằng tiếng Việt.")
 	case AgentToolScheduled:
-		return lang.Text("使用当前项目和个人已安装的 MCP 以及 agentflow__* 直接读写，写入立即生效。完成后用自然语言汇报。", "Use installed project and personal MCP and agentflow__* tools. Writes take effect immediately. Report actual results in ordinary text.")
+		return lang.Text("使用当前项目和个人已安装的 MCP 以及 agentflow__* 直接读写，写入立即生效。完成后用自然语言汇报。", "Use installed project and personal MCP and agentflow__* tools. Writes take effect immediately. Report actual results in ordinary text.", "Dùng trực tiếp công cụ MCP đã cài trong dự án/cá nhân và agentflow__*; thao tác ghi có hiệu lực ngay. Sau khi xong hãy báo cáo kết quả bằng tiếng Việt.")
 	default:
 		return "LoopForge session MCP"
 	}

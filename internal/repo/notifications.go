@@ -542,7 +542,7 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 		for _, binding := range runNotificationBindings(run, node, runTrigger) {
 			trigger := nodeTrigger
 			nodeID := node.ID
-			labelPrefix := lang.Text("节点", "Node")
+			labelPrefix := lang.Text("节点", "Node", "Node")
 			if binding.Scope == "run" {
 				trigger = runTrigger
 				nodeID = ""
@@ -716,7 +716,7 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 	if kind == "run.succeeded" || kind == "run.failed" {
 		trigger = runTrigger
 	}
-	values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": workflowName, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, lang.Text("节点", "Node"), lang), "issue.title": lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu"), "error": event.Message}
+	values := map[string]string{"project": r.notificationProjectName(tx, projectID), "workflow": workflowName, "node": node.Name, "input": run.Input, "status": notificationStatus(trigger, lang.Text("节点", "Node", "Node"), lang), "issue.title": lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu"), "error": event.Message}
 	if run.ExecutionContext.IssueID != "" {
 		if issue, ok := r.issues.issueInTx(tx, run.ExecutionContext.IssueID); ok && issue.ProjectID == projectID {
 			values["issue.title"], values["issue.id"] = issue.Title, issue.ID
@@ -802,10 +802,10 @@ func (r *NotificationsRepo) enqueueTaskNotifications(tx *gorm.DB, sourceType, id
 		if !notificationEventSelected(binding, trigger) {
 			continue
 		}
-		values := map[string]string{"project": r.notificationProjectName(tx, projectID), "task.name": name, "status": notificationStatus(trigger, lang.Text("任务", "Task"), lang), "error": errorText, "issue.title": lang.Text("未关联需求", "No linked requirement")}
+		values := map[string]string{"project": r.notificationProjectName(tx, projectID), "task.name": name, "status": notificationStatus(trigger, lang.Text("任务", "Task", "Tác vụ"), lang), "error": errorText, "issue.title": lang.Text("未关联需求", "No linked requirement", "Chưa liên kết yêu cầu")}
 		item := domain.NotificationDelivery{ProjectID: projectID, BotID: binding.BotID, EventType: trigger, SourceType: sourceType, SourceID: id, SourceName: name}
 		key := fmt.Sprintf("%s:%s:%d:%s:%s", sourceType, id, at.UTC().UnixMilli(), trigger, binding.BotID)
-		context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: name + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the execution in LoopForge."), SourceType: sourceType}
+		context := domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: name + lang.Text("：", ": ") + values["status"] + lang.Text("。请在平台查看详情。", ". View the execution in LoopForge.", ". Hãy xem chi tiết trên nền tảng."), SourceType: sourceType}
 		if err := r.enqueueNotification(tx, key, binding, context, item, time.Time{}); err != nil {
 			return err
 		}

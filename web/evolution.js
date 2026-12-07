@@ -505,9 +505,9 @@ function evoAssetsHTML(){
 
 // ---------- 回归样本 ----------
 function evoSamplesHTML(){
-  const rows=(evo.samples||[]).map(s=>kbRow(kbText(evoRunLink(s.runId,s.runId),escapeHTML(s.note||lfT('无备注','No note'))+(s.workflowId?` · ${escapeHTML(s.workflowId)}`:'')),`${kbValue(relativeTime(s.createdAt))}<button type="button" class="kb-btn small" data-evo-unpin="${escapeHTML(s.runId)}">${lfT('移除','Remove')}</button>`));
-  const note=kbCaption(lfT('钉选样本每次提案都会回放，用来守住已知的好结果。在运行详情页点「钉为回归样本」添加。','Pinned samples replay on every proposal to guard known good results. Add one from a run detail page with "Pin as regression sample".'));
-  return kbPanel(kbPanelTitle(lfT('回归样本','Regression samples'),lfT(`${rows.length} 个`,`${rows.length}`, `${rows.length} mẫu`)),note+(rows.join('')||`<div class="kb-empty">${lfT('还没有钉选样本','No pinned samples yet', 'Chưa có mẫu nào được ghim')}</div>`),{label:lfT('回归样本','Regression samples')});
+  const rows=(evo.samples||[]).map(s=>kbRow(kbText(evoRunLink(s.runId,s.runId),escapeHTML(s.note||lfT('无备注', 'No note', "Không có ghi chú"))+(s.workflowId?` · ${escapeHTML(s.workflowId)}`:'')),`${kbValue(relativeTime(s.createdAt))}<button type="button" class="kb-btn small" data-evo-unpin="${escapeHTML(s.runId)}">${lfT('移除','Remove')}</button>`));
+  const note=kbCaption(lfT('钉选样本每次提案都会回放，用来守住已知的好结果。在运行详情页点「钉为回归样本」添加。', 'Pinned samples replay on every proposal to guard known good results. Add one from a run detail page with "Pin as regression sample".', "Mẫu đã ghim được chạy lại ở mỗi đề xuất để bảo vệ kết quả tốt đã biết. Ghim từ trang chi tiết lượt chạy bằng nút “Ghim làm mẫu hồi quy”."));
+  return kbPanel(kbPanelTitle(lfT('回归样本', 'Regression samples', "Mẫu hồi quy"),lfT(`${rows.length} 个`,`${rows.length}`, `${rows.length} mẫu`)),note+(rows.join('')||`<div class="kb-empty">${lfT('还没有钉选样本','No pinned samples yet', 'Chưa có mẫu nào được ghim')}</div>`),{label:lfT('回归样本', 'Regression samples', "Mẫu hồi quy")});
 }
 
 // ---------- 抽屉 ----------
@@ -1434,7 +1434,7 @@ async function evoSetLevel(kind,id,level){
 
 async function evoUnpin(runId,btn){
   if(btn)btn.disabled=true;
-  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast(lfT('已移除样本','Sample removed'),'ok');await evoAfterChange()}
+  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast(lfT('已移除样本', 'Sample removed', "Đã gỡ mẫu"),'ok');await evoAfterChange()}
   catch(err){toast(evoPinError(err),'err');if(btn)btn.disabled=false}
 }
 
@@ -1459,10 +1459,10 @@ function evoDecorateRunDetail(host,r){
   if((r.executionContext?.evolutionCanaryIds||[]).length)host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin',`<span class="run-meta-chip evo-replay-chip" title="${lfT('本次运行参与进化试用：受试资产使用修改稿正文，结果计入试用对比','This run joined an evolution trial: candidate assets ran the revised prompt and its result counts toward the trial comparison.', 'Lượt chạy này tham gia thử nghiệm tiến hóa: tài nguyên thử nghiệm dùng nội dung bản sửa và kết quả được tính vào đối chiếu.')}">${lfT('进化试用','Evolution trial', 'Thử nghiệm tiến hóa')}</span>`);
   if(!['succeeded','failed','cancelled'].includes(r.status)||!r.executionContext?.projectId)return;
   const actions=host.querySelector('.run-header-actions');if(!actions)return;
-  actions.insertAdjacentHTML('afterbegin',`<button class="button ghost small" data-evo-feedback="${escapeHTML(r.id)}" title="${lfT('把问题反馈给RSI工作台，参与角色与规则的诊断','Report the problem to the RSI workbench to help diagnose roles and rules.', 'Gửi phản hồi vấn đề tới không gian RSI để chẩn đoán vai trò và quy tắc.')}">${lfT('反馈问题','Report an issue')}</button><button class="button ghost small" data-evo-pin="${escapeHTML(r.id)}" title="${lfT('每次进化提案都会回放这次运行','Every evolution proposal replays this run.', 'Mỗi đề xuất tiến hóa đều sẽ chạy lại lượt chạy này.')}">${lfT('钉为回归样本','Pin as regression sample')}</button>`);
+  actions.insertAdjacentHTML('afterbegin',`<button class="button ghost small" data-evo-feedback="${escapeHTML(r.id)}" title="${lfT('把问题反馈给RSI工作台，参与角色与规则的诊断','Report the problem to the RSI workbench to help diagnose roles and rules.', 'Gửi phản hồi vấn đề tới không gian RSI để chẩn đoán vai trò và quy tắc.')}">${lfT('反馈问题', 'Report an issue', "Báo cáo vấn đề")}</button><button class="button ghost small" data-evo-pin="${escapeHTML(r.id)}" title="${lfT('每次进化提案都会回放这次运行','Every evolution proposal replays this run.', 'Mỗi đề xuất tiến hóa đều sẽ chạy lại lượt chạy này.')}">${lfT('钉为回归样本', 'Pin as regression sample', "Ghim làm mẫu hồi quy")}</button>`);
   actions.querySelector('[data-evo-feedback]')?.addEventListener('click',async ev=>{
     const btn=ev.currentTarget,nodeId=state.selectedRunNode||'';
-    const detail=await afPrompt({title:lfT('反馈问题','Report an issue'),message:lfT('请写清预期结果、实际结果和需要改进的地方。提交后会整理为关联角色的问题。','Describe the expected result, the actual result and what should improve. It is filed as an issue on the related role.'),defaultValue:'',multiline:true});
+    const detail=await afPrompt({title:lfT('反馈问题', 'Report an issue', "Báo cáo vấn đề"),message:lfT('请写清预期结果、实际结果和需要改进的地方。提交后会整理为关联角色的问题。', 'Describe the expected result, the actual result and what should improve. It is filed as an issue on the related role.', "Mô tả kết quả kỳ vọng, kết quả thực tế và điểm cần cải thiện. Báo cáo sẽ được tạo thành vấn đề trên vai trò liên quan."),defaultValue:'',multiline:true});
     if(!detail||!String(detail).trim())return;
     btn.disabled=true;
     try{
@@ -1474,16 +1474,16 @@ function evoDecorateRunDetail(host,r){
         notice.innerHTML=`<span>${escapeHTML(result.message||lfT('反馈已保存，请在RSI工作台检查最近运行后查看。','Feedback saved; check the RSI workbench after the recent runs.', 'Đã lưu phản hồi; hãy kiểm tra trong không gian làm việc RSI sau các lượt chạy gần đây.'))}</span>${result.findingId?`<button type="button">${lfT('查看问题 ↗','View issue ↗', 'Xem vấn đề ↗')}</button>`:''}`;
         notice.querySelector('button')?.addEventListener('click',()=>evoOpenFeedbackFinding(result));host.prepend(notice);
       }
-      toast(result.findingId?lfT('反馈已加入RSI工作台','Feedback filed in the RSI workbench', 'Đã đưa phản hồi vào không gian làm việc RSI'):lfT('反馈已保存，详见提示','Feedback saved; see the notice above'),'ok');
+      toast(result.findingId?lfT('反馈已加入RSI工作台','Feedback filed in the RSI workbench', 'Đã đưa phản hồi vào không gian làm việc RSI'):lfT('反馈已保存，详见提示', 'Feedback saved; see the notice above', "Đã lưu phản hồi; xem thông báo phía trên"),'ok');
     }catch(err){toast(err.message,'err')}
     finally{btn.disabled=false}
   });
   actions.querySelector('[data-evo-pin]')?.addEventListener('click',async ev=>{
     const btn=ev.currentTarget;
-    const note=await afPrompt({title:lfT('钉为回归样本','Pin as regression sample'),message:lfT('备注（可选），说明这次运行为什么值得守住：','Note (optional): why this run is worth keeping:'),defaultValue:''});
+    const note=await afPrompt({title:lfT('钉为回归样本', 'Pin as regression sample', "Ghim làm mẫu hồi quy"),message:lfT('备注（可选），说明这次运行为什么值得守住：', 'Note (optional): why this run is worth keeping:', "Ghi chú (tùy chọn): vì sao lượt chạy này đáng giữ lại:"),defaultValue:''});
     if(note===null||note===undefined)return;
     btn.disabled=true;
-    try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast(lfT('已钉为回归样本','Pinned as a regression sample'),'ok')}
+    try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast(lfT('已钉为回归样本', 'Pinned as a regression sample', "Đã ghim làm mẫu hồi quy"),'ok')}
     catch(err){toast(evoPinError(err),'err')}
     finally{btn.disabled=false}
   });

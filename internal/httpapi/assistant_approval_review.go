@@ -309,21 +309,21 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 		if notify == nil {
 			return
 		}
-		state := lang.Text("已拒绝", "Denied")
+		state := lang.Text("已拒绝", "Denied", "Đã từ chối")
 		switch {
 		case result.allows():
-			state = lang.Text("已批准", "Approved")
+			state = lang.Text("已批准", "Approved", "Đã phê duyệt")
 		case result.Outcome != "allow" && result.Outcome != "deny":
-			state = lang.Text("审查不可用", "Review unavailable")
+			state = lang.Text("审查不可用", "Review unavailable", "Không khả dụng để rà soát")
 		}
 		label := result.Model
 		switch label {
 		case assistantApprovalRuleModel:
-			label = lang.Text("规则快路径", "Policy check")
+			label = lang.Text("规则快路径", "Policy check", "Kiểm tra quy tắc nhanh")
 		case assistantApprovalPolicyModel:
-			label = lang.Text("熔断保护", "Write attempts paused")
+			label = lang.Text("熔断保护", "Write attempts paused", "Đã tạm ngắt bảo vệ")
 		}
-		notify(assistantStreamEvent{Kind: "status", Text: lang.Text("帮我批准：", "AI approval: ") + state, Detail: label + " · " + result.Rationale})
+		notify(assistantStreamEvent{Kind: "status", Text: lang.Text("帮我批准：", "AI approval: ", "AI phê duyệt: ") + state, Detail: label + " · " + result.Rationale})
 	}
 	return func(ctx context.Context, tool, description string, args map[string]any) assistantApprovalReview {
 		if fast, ok := h.evaluateApprovalFastPath(ctx, user, tool, args); ok {
@@ -347,7 +347,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				RiskLevel:         "high",
 				UserAuthorization: "unknown",
 				Model:             assistantApprovalPolicyModel,
-				Rationale:         lang.Text("本轮连续多次操作未通过审批，已停止后续写入尝试", "Several consecutive operations were denied. Further writes for this turn have stopped."),
+				Rationale:         lang.Text("本轮连续多次操作未通过审批，已停止后续写入尝试", "Several consecutive operations were denied. Further writes for this turn have stopped.", "Nhiều thao tác liên tiếp bị từ chối trong lượt này nên đã dừng các lần ghi tiếp theo."),
 			}
 			emitDecision(tripped)
 			return tripped
@@ -368,7 +368,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 			oversized := assistantApprovalReview{
 				Outcome:   "unavailable",
 				Model:     assistantApprovalPolicyModel,
-				Rationale: lang.Text("待审查操作参数超过安全审查大小上限，已停止本次自动审批", "The action is too large for automatic review. It was not performed."),
+				Rationale: lang.Text("待审查操作参数超过安全审查大小上限，已停止本次自动审批", "The action is too large for automatic review. It was not performed.", "Tham số thao tác vượt giới hạn kích thước kiểm duyệt an toàn nên đã dừng tự động phê duyệt."),
 			}
 			emitDecision(oversized)
 			return oversized
@@ -384,7 +384,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				break
 			}
 			if notify != nil {
-				notify(assistantStreamEvent{Kind: "status", Text: lang.Text("帮我批准：正在审查操作", "AI approval: Reviewing operation"), Detail: lang.Text("审查模型：", "Review model: ") + candidate.Model})
+				notify(assistantStreamEvent{Kind: "status", Text: lang.Text("帮我批准：正在审查操作", "AI approval: Reviewing operation", "AI phê duyệt: Đang rà soát thao tác"), Detail: lang.Text("审查模型：", "Review model: ", "Mô hình rà soát: ") + candidate.Model})
 			}
 			var err error
 			if h != nil && h.review != nil {
@@ -406,7 +406,7 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 				result = assistantApprovalReview{
 					Outcome:   "unavailable",
 					Model:     candidate.Model,
-					Rationale: lang.Text("自动审批被出站策略拒绝：", "The outbound policy blocked automatic approval: ") + policyErr.Error(),
+					Rationale: lang.Text("自动审批被出站策略拒绝：", "The outbound policy blocked automatic approval: ", "Chính sách outbound đã chặn tự động phê duyệt: ") + policyErr.Error(),
 				}
 				break
 			}
@@ -419,23 +419,23 @@ func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.U
 			var fatalErr errApprovalHTTPFatal
 			switch {
 			case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("自动审批已取消，操作未执行", "Automatic approval was cancelled. The action was not performed.")}
+				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("自动审批已取消，操作未执行", "Automatic approval was cancelled. The action was not performed.", "Tự động phê duyệt đã bị hủy; thao tác chưa được thực hiện.")}
 			case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("审查模型 ", "Review model ") + candidate.Model + lang.Text(" 超过 5 分钟未响应，操作未执行", " did not respond within five minutes. The action was not performed.")}
+				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("审查模型 ", "Review model ", "Mô hình rà soát ") + candidate.Model + lang.Text(" 超过 5 分钟未响应，操作未执行", " did not respond within five minutes. The action was not performed.", " không phản hồi quá 5 phút; thao tác chưa được thực hiện.")}
 			case errors.As(err, &fatalErr):
 				result = assistantApprovalReview{
 					Outcome:   "unavailable",
 					Model:     candidate.Model,
-					Rationale: fmt.Sprintf(lang.Text("审查模型 %s 接口返回 HTTP %d，操作未执行", "Review model %s returned HTTP %d. The action was not performed."), candidate.Model, fatalErr.status),
+					Rationale: fmt.Sprintf(lang.Text("审查模型 %s 接口返回 HTTP %d，操作未执行", "Review model %s returned HTTP %d. The action was not performed.", "API mô hình rà soát %s trả về HTTP %d; thao tác chưa được thực hiện."), candidate.Model, fatalErr.status),
 				}
 			default:
-				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("自动审批暂时不可用，操作未执行", "Automatic approval is temporarily unavailable. The action was not performed.")}
+				result = assistantApprovalReview{Outcome: "unavailable", Model: candidate.Model, Rationale: lang.Text("自动审批暂时不可用，操作未执行", "Automatic approval is temporarily unavailable. The action was not performed.", "Tự động phê duyệt tạm thời không khả dụng; thao tác chưa được thực hiện.")}
 			}
 		}
 		if result.Outcome == "" || errors.Is(ctx.Err(), context.Canceled) {
-			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批已取消，操作未执行", "Automatic approval was cancelled. The action was not performed.")}
+			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批已取消，操作未执行", "Automatic approval was cancelled. The action was not performed.", "Tự động phê duyệt đã bị hủy; thao tác chưa được thực hiện.")}
 		} else if ctx.Err() != nil && result.Rationale == "" {
-			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批超时，操作未执行", "Automatic approval timed out. The action was not performed.")}
+			result = assistantApprovalReview{Outcome: "unavailable", Rationale: lang.Text("自动审批超时，操作未执行", "Automatic approval timed out. The action was not performed.", "Quá thời gian tự động phê duyệt; thao tác chưa được thực hiện.")}
 		}
 		stateMu.Lock()
 		switch {

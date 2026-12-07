@@ -80,7 +80,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		if !job.SkipDispatch && strings.TrimSpace(job.Name) == "" {
-			job.Name = locale.Request(c.Request).Text("触发配置", "LOOP trigger")
+			job.Name = locale.Request(c.Request).Text("触发配置", "LOOP trigger", "Cấu hình kích hoạt")
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
@@ -334,7 +334,8 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 			if stopOnly() {
 				return false
 			}
-			c.JSON(400, gin.H{"error": "你还没有配置个人 CodeBuddy API Key，定时任务会使用平台共享 Key，只能选平台管理员允许的模型（" + strings.Join(shared, "、") + "）；要用其他模型，请先在个人配置中填写自己的 Key"})
+			lang := locale.Request(c.Request)
+			c.JSON(400, gin.H{"error": fmt.Sprintf(lang.Text("你还没有配置个人 CodeBuddy API Key，定时任务会使用平台共享 Key，只能选平台管理员允许的模型（%s）；要用其他模型，请先在个人配置中填写自己的 Key", "You have not configured a personal CodeBuddy API Key, so scheduled tasks use the platform shared key and only allow admin-approved models (%s). Enter your own Key in Personal settings to use other models.", "Bạn chưa cấu hình CodeBuddy API Key cá nhân, nên tác vụ theo lịch sẽ dùng khóa chia sẻ của nền tảng và chỉ chọn được các mô hình quản trị viên cho phép (%s). Hãy nhập khóa riêng trong Cài đặt cá nhân để dùng mô hình khác."), strings.Join(shared, lang.Text("、", ", ", ", ")))})
 			return false
 		}
 		job.AssistantModel = model

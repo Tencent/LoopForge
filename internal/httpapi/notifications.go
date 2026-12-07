@@ -289,7 +289,9 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			}
 			verified, err := adapter.Verify(c.Request.Context(), bot, botinteraction.Credential{Secret: req.Secret})
 			if err != nil {
-				c.JSON(400, gin.H{"error": "凭据校验失败：" + err.Error(), "code": "credential_invalid"})
+				reqLang := locale.Request(c.Request)
+				detail := reqLang.Text(err.Error(), englishErrorMessage(err.Error(), 400), reqLang.Message(err.Error()))
+				c.JSON(400, gin.H{"error": reqLang.Text("凭据校验失败：", "Credential verification failed: ", "Xác thực thông tin thất bại: ") + detail, "code": "credential_invalid"})
 				return
 			}
 			bot.Health = "ready"
@@ -616,7 +618,9 @@ func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 	var failed *notification.PushTargetError
 	switch {
 	case errors.As(err, &failed):
-		c.JSON(502, gin.H{"error": "试发未成功：" + failed.Error(), "code": "push_trial_failed", "outcome": failed.Result.Outcome})
+		detail := failed.Error()
+		detail = lang.Text(detail, englishErrorMessage(detail, 502), lang.Message(detail))
+		c.JSON(502, gin.H{"error": lang.Text("试发未成功：", "Trial message failed: ", "Gửi thử thất bại: ") + detail, "code": "push_trial_failed", "outcome": failed.Result.Outcome})
 	case errors.Is(err, notification.ErrPushTargetUnverified):
 		c.JSON(409, gin.H{"error": "只能试发给已在本 Bot 单聊中绑定平台账号的成员", "code": "push_target_unverified"})
 	case err != nil:
@@ -722,22 +726,34 @@ func (h *notificationHandlers) preview(c *gin.Context) {
 	}
 	project, _ := h.repo.Project(req.ProjectID)
 	lang := locale.Request(c.Request)
-	values := map[string]string{"project": project.Name, "workflow": lang.Text("需求交付流程", "Requirement delivery"), "node": lang.Text("实现功能", "Implement feature"), "status": lang.Text("节点已完成", "Node completed"), "issue.title": lang.Text("登录校验优化", "Improve sign-in validation"), "issue.id": lang.Text("示例需求", "example-1"), "task.name": lang.Text("每日进度汇总", "Daily progress summary"), "input": lang.Text("优化登录校验并完成验证", "Improve and verify sign-in validation"), "error": lang.Text("示例错误（仅失败时可用）", "Example failure detail")}
+	values := map[string]string{
+		"project":     project.Name,
+		"workflow":    lang.Text("需求交付流程", "Requirement delivery", "Quy trình bàn giao yêu cầu"),
+		"node":        lang.Text("实现功能", "Implement feature", "Triển khai tính năng"),
+		"status":      lang.Text("节点已完成", "Node completed", "Node đã hoàn thành"),
+		"issue.title": lang.Text("登录校验优化", "Improve sign-in validation", "Tối ưu xác thực đăng nhập"),
+		"issue.id":    lang.Text("示例需求", "example-1", "yeu-cau-mau"),
+		"task.name":   lang.Text("每日进度汇总", "Daily progress summary", "Tổng hợp tiến độ hằng ngày"),
+		"input":       lang.Text("优化登录校验并完成验证", "Improve and verify sign-in validation", "Tối ưu xác thực đăng nhập và hoàn tất kiểm chứng"),
+		"error":       lang.Text("示例错误（仅失败时可用）", "Example failure detail", "Chi tiết lỗi mẫu (chỉ có khi thất bại)"),
+	}
 	if req.Binding.Scope == "run" {
-		values["status"] = lang.Text("LOOP 已完成", "LOOP completed")
-		values["node"] = lang.Text("全部节点", "All nodes")
+		values["status"] = lang.Text("LOOP 已完成", "LOOP completed", "LOOP đã hoàn thành")
+		values["node"] = lang.Text("全部节点", "All nodes", "Tất cả node")
 	}
 	if req.SourceType == "schedule_job" || req.SourceType == "assistant_task" {
-		values["status"] = lang.Text("任务已完成", "Task completed")
+		values["status"] = lang.Text("任务已完成", "Task completed", "Tác vụ đã hoàn thành")
 	}
 	result := "已完成登录校验优化，并通过相关测试。\n\n```notification\n{\"title\":\"登录校验优化进展\",\"summary\":\"已完成校验优化，相关测试通过。\",\"body\":\"已完成校验优化，相关测试通过。后续可进行人工验收。\"}\n```"
 	if lang == locale.English {
 		result = "Sign-in validation was improved and verified.\n\n```notification\n{\"title\":\"Sign-in validation progress\",\"summary\":\"Validation updated and tested.\",\"body\":\"The implementation is ready for acceptance.\"}\n```"
+	} else if lang == locale.Vietnamese {
+		result = "Đã tối ưu xác thực đăng nhập và vượt qua các bài kiểm thử liên quan.\n\n```notification\n{\"title\":\"Tiến độ tối ưu đăng nhập\",\"summary\":\"Đã hoàn tất tối ưu xác thực và kiểm thử.\",\"body\":\"Đã hoàn tất phần triển khai và kiểm thử, sẵn sàng nghiệm thu thủ công.\"}\n```"
 	}
 	if req.Binding.Scope == "run" {
-		result = domain.BuildWorkflowNotificationResult(domain.Run{ExecutionContext: domain.TelemetryContext{Language: string(lang)}, WorkflowSnapshot: domain.WorkflowDefinition{Name: lang.Text("需求交付流程", "Requirement delivery"), Nodes: []domain.WorkflowNode{{ID: "plan", Name: lang.Text("需求分析", "Analyze requirement")}, {ID: "impl", Name: lang.Text("实现与验证", "Implement and verify")}}}, Nodes: map[string]*domain.NodeRun{"plan": {Status: "succeeded", Output: lang.Text("已明确验收标准", "Acceptance criteria confirmed")}, "impl": {Status: "succeeded", Output: result}}})
+		result = domain.BuildWorkflowNotificationResult(domain.Run{ExecutionContext: domain.TelemetryContext{Language: string(lang)}, WorkflowSnapshot: domain.WorkflowDefinition{Name: lang.Text("需求交付流程", "Requirement delivery", "Quy trình bàn giao yêu cầu"), Nodes: []domain.WorkflowNode{{ID: "plan", Name: lang.Text("需求分析", "Analyze requirement", "Phân tích yêu cầu")}, {ID: "impl", Name: lang.Text("实现与验证", "Implement and verify", "Triển khai & kiểm chứng")}}}, Nodes: map[string]*domain.NodeRun{"plan": {Status: "succeeded", Output: lang.Text("已明确验收标准", "Acceptance criteria confirmed", "Đã xác nhận tiêu chí nghiệm thu")}, "impl": {Status: "succeeded", Output: result}}})
 	}
-	content, source, err := domain.RenderNotification(req.Binding, domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: lang.Text("示例执行已完成", "Example execution completed"), SourceType: req.SourceType})
+	content, source, err := domain.RenderNotification(req.Binding, domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: lang.Text("示例执行已完成", "Example execution completed", "Thực thi mẫu đã hoàn tất"), SourceType: req.SourceType})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return

@@ -94,7 +94,7 @@ func (e *Engine) bindSOPConversationWorkspace(ec *domain.TelemetryContext, repos
 func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, repositories []domain.RepositoryContext, ec domain.TelemetryContext) (SOPRunPreflight, error) {
 	wf, ok := e.repo.Workflow(workflowID)
 	if !ok {
-		return SOPRunPreflight{WorkflowID: workflowID}, errors.New(locale.FromContext(ctx).Text("LOOP 不存在", "LOOP not found."))
+		return SOPRunPreflight{WorkflowID: workflowID}, errors.New(locale.FromContext(ctx).Text("LOOP 不存在", "LOOP not found.", "Không tìm thấy LOOP."))
 	}
 	return e.PreflightSOPDefinition(ctx, wf, repositories, ec)
 }
@@ -113,20 +113,20 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, ErrExecutionDisabled
 	}
 	if wf.Status == "archived" {
-		return out, errors.New(lang.Text("该 LOOP 已归档，请先恢复或选择其他流程", "This LOOP is archived. Restore it or select another LOOP."))
+		return out, errors.New(lang.Text("该 LOOP 已归档，请先恢复或选择其他流程", "This LOOP is archived. Restore it or select another LOOP.", "LOOP này đã được lưu trữ. Hãy khôi phục hoặc chọn LOOP khác."))
 	}
 	if len(wf.Nodes) == 0 {
-		return out, errors.New(lang.Text("LOOP 还没有步骤，请先在画布上添加步骤", "This LOOP has no steps. Add a step in the designer first."))
+		return out, errors.New(lang.Text("LOOP 还没有步骤，请先在画布上添加步骤", "This LOOP has no steps. Add a step in the designer first.", "LOOP này chưa có bước nào. Hãy thêm bước trong trình thiết kế trước."))
 	}
 	if wf.Generic && strings.TrimSpace(ec.ProjectID) == "" {
-		return out, errors.New(lang.Text("直接运行通用模板需要先选择项目", "Select a project to run a built-in template."))
+		return out, errors.New(lang.Text("直接运行通用模板需要先选择项目", "Select a project to run a built-in template.", "Hãy chọn một dự án trước khi chạy mẫu tích hợp."))
 	}
 	if wf.AutoSelectSandbox && !wf.Shared && !wf.Generic && wf.ProjectID != "" {
 		if ec.ProjectID == "" {
 			ec.ProjectID = wf.ProjectID
 		}
 		if ec.ProjectID != wf.ProjectID {
-			return out, errors.New(lang.Text("只能在当前项目运行其私有 LOOP", "Run this private LOOP in its own project."))
+			return out, errors.New(lang.Text("只能在当前项目运行其私有 LOOP", "Run this private LOOP in its own project.", "Chỉ có thể chạy LOOP riêng tư này trong chính dự án của nó."))
 		}
 	}
 	wf, err := e.prepareWorkflowForRun(wf)
@@ -142,7 +142,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	repositories = normalizeRepositories(repositories)
 	out.Repositories = make([]string, 0, len(repositories))
 	for _, repository := range repositories {
-		out.Repositories = append(out.Repositories, cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository")))
+		out.Repositories = append(out.Repositories, cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository", "Kho mã nguồn")))
 	}
 	if len(repositories) == 0 {
 		unconditional := unconditionalSOPSteps(wf)
@@ -150,9 +150,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			if node.Type != "approval" && normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
 				name := cmp.Or(node.Name, node.ID)
 				if unconditional[node.ID] {
-					return out, fmt.Errorf(lang.Text("步骤「%s」按仓库执行，请先绑定代码仓库", "Step %q runs per repository. Link a repository first."), name)
+					return out, fmt.Errorf(lang.Text("步骤「%s」按仓库执行，请先绑定代码仓库", "Step %q runs per repository. Link a repository first.", "Bước %q chạy theo từng kho mã. Hãy liên kết kho mã trước."), name)
 				}
-				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("如运行到步骤「%s」，需要绑定代码仓库。", "Step %q requires a linked repository if it runs."), name))
+				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("如运行到步骤「%s」，需要绑定代码仓库。", "Step %q requires a linked repository if it runs.", "Nếu quy trình chạy tới bước %q, cần phải liên kết kho mã."), name))
 			}
 		}
 	}
@@ -178,7 +178,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	default:
 		var found bool
 		if profile, found = e.repo.WorkflowSandbox(wf.SandboxProfileID); !found {
-			err = fmt.Errorf(lang.Text("沙箱 %q 已不可用，请在流程设置中选择可用沙箱", "Sandbox %q is unavailable. Select an available sandbox in the LOOP settings."), wf.SandboxProfileID)
+			err = fmt.Errorf(lang.Text("沙箱 %q 已不可用，请在流程设置中选择可用沙箱", "Sandbox %q is unavailable. Select an available sandbox in the LOOP settings.", "Sandbox %q không còn khả dụng. Hãy chọn sandbox khả dụng trong cài đặt LOOP."), wf.SandboxProfileID)
 		}
 	}
 	if err != nil {
@@ -190,12 +190,12 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	if autoAssign {
-		out.Machine = cmp.Or(candidates[0].runner.Name, candidates[0].runner.ID, lang.Text("平台服务端", "Platform server"))
+		out.Machine = cmp.Or(candidates[0].runner.Name, candidates[0].runner.ID, lang.Text("平台服务端", "Platform server", "Máy chủ nền tảng"))
 		ec = candidates[0].bind(ec)
 	} else if ec.ExecutionPool == domain.ExecutionModeCloud {
 		out.Target = "cloud_pool"
 		if ec.ExecutionRunnerID == "" {
-			out.Warnings = append(out.Warnings, lang.Text("平台执行机器池暂无在线机器，运行可能需要等待机器上线。", "The platform runner pool has no online machines. Runs may wait for a machine to come online."))
+			out.Warnings = append(out.Warnings, lang.Text("平台执行机器池暂无在线机器，运行可能需要等待机器上线。", "The platform runner pool has no online machines. Runs may wait for a machine to come online.", "Nhóm máy thực thi của nền tảng hiện chưa có máy trực tuyến; lượt chạy có thể phải chờ máy trực tuyến."))
 		} else if machine, found := e.repo.Runner(ec.ExecutionRunnerID); found {
 			out.Machine = cmp.Or(machine.Name, machine.ID)
 		}
@@ -205,18 +205,18 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			out.Target, out.Machine = "runner", cmp.Or(runner.Name, runner.ID)
 		}
 		if !found || runner.Status != domain.RunnerStatusOnline {
-			return out, errors.New(lang.Text("所选执行机器当前离线，请上线后重试或切换执行机器", "The selected runner is offline. Start it before retrying or select another runner."))
+			return out, errors.New(lang.Text("所选执行机器当前离线，请上线后重试或切换执行机器", "The selected runner is offline. Start it before retrying or select another runner.", "Máy thực thi đã chọn đang ngoại tuyến. Hãy bật máy rồi thử lại hoặc đổi máy khác."))
 		}
 		if profile.Driver != domain.SandboxDriverDocker && !runner.SupportsNativeSandbox(profile.Driver) {
-			return out, fmt.Errorf(lang.Text("所选执行机器不支持沙箱「%s」", "The selected runner does not support sandbox %q."), out.Sandbox)
+			return out, fmt.Errorf(lang.Text("所选执行机器不支持沙箱「%s」", "The selected runner does not support sandbox %q.", "Máy thực thi đã chọn không hỗ trợ sandbox %q."), out.Sandbox)
 		}
 	} else {
 		out.Target = "cloud"
 		if e.executes() && profile.Driver == domain.SandboxDriverDocker && !runtime.DockerReady() {
-			return out, errors.New(lang.Text("平台当前无法连接 Docker，请修复执行环境或选择其他沙箱", "The platform cannot connect to Docker. Repair the execution environment or select another sandbox."))
+			return out, errors.New(lang.Text("平台当前无法连接 Docker，请修复执行环境或选择其他沙箱", "The platform cannot connect to Docker. Repair the execution environment or select another sandbox.", "Nền tảng hiện không thể kết nối Docker. Hãy sửa môi trường thực thi hoặc chọn sandbox khác."))
 		}
 		if e.executes() && profile.Driver != domain.SandboxDriverDocker && !runtime.NativeSandboxAvailable(profile.Driver) {
-			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」", "The platform does not support sandbox %q."), out.Sandbox)
+			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」", "The platform does not support sandbox %q.", "Nền tảng hiện không hỗ trợ sandbox %q."), out.Sandbox)
 		}
 	}
 	if err := e.requireRunnerSandboxVersion(ec.ExecutionRunnerID, profile); err != nil {
@@ -234,8 +234,8 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	}
 	for _, executor := range out.Executors {
 		if !executor.Configured {
-			name := cmp.Or(executor.Name, executor.Kind, lang.Text("责任人的默认执行器", "the responsible user's default executor"))
-			out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("执行器「%s」在当前环境不可用。运行到对应步骤时会失败，可配置后重试。", "Executor %q is unavailable in this environment. Configure it before running the affected step."), name))
+			name := cmp.Or(executor.Name, executor.Kind, lang.Text("责任人的默认执行器", "the responsible user's default executor", "trình thực thi mặc định của người phụ trách"))
+			out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("执行器「%s」在当前环境不可用。运行到对应步骤时会失败，可配置后重试。", "Executor %q is unavailable in this environment. Configure it before running the affected step.", "Trình thực thi %q không khả dụng trong môi trường này. Hãy cấu hình trước khi chạy bước tương ứng."), name))
 		}
 	}
 	gitTokenStatus := "pending"
@@ -245,20 +245,20 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		configuredHTTP = e.repo.GitHTTPWorkspaceHosts(ec.ResponsibleUserID)
 	}
 	for _, repository := range repositories {
-		name := cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository"))
+		name := cmp.Or(repository.Name, repository.RepositoryID, lang.Text("代码仓库", "Repository", "Kho mã nguồn"))
 		remote := repositoryCheckoutRemote(repository)
 		if remote == "" {
 			continue
 		}
 		if gitwork.UsesSSH(withRepositoryGit(ctx, repository)) {
 			if key := e.repo.GitSSHKeysForRemotes(ec.ResponsibleUserID, []string{remote})[remote]; strings.TrimSpace(key) == "" {
-				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("仓库「%s」未找到匹配的个人 SSH 密钥，请核对检出权限。", "Repository %q has no matching personal SSH key. Check the checkout credentials."), name))
+				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("仓库「%s」未找到匹配的个人 SSH 密钥，请核对检出权限。", "Repository %q has no matching personal SSH key. Check the checkout credentials.", "Kho mã %q chưa có khóa SSH cá nhân phù hợp. Hãy kiểm tra thông tin xác thực checkout."), name))
 			}
 		} else if endpoint, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok {
 			checkedHTTPS++
 			if _, configured := configuredHTTP[endpoint.Scope()]; !configured {
 				missingHTTPS = true
-				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("仓库「%s」未配置匹配主机的 Git 令牌。公开仓库可能可以读取，私有仓库检出和推送需要凭据。", "Repository %q has no Git token for its host. Public repositories may allow reads. Checking out or pushing to a private repository requires credentials."), name))
+				out.Warnings = append(out.Warnings, fmt.Sprintf(lang.Text("仓库「%s」未配置匹配主机的 Git 令牌。公开仓库可能可以读取，私有仓库检出和推送需要凭据。", "Repository %q has no Git token for its host. Public repositories may allow reads. Checking out or pushing to a private repository requires credentials.", "Kho mã %q chưa cấu hình Git token cho máy chủ tương ứng. Kho công khai vẫn có thể đọc, nhưng checkout hoặc push kho riêng tư sẽ cần thông tin xác thực."), name))
 			}
 		}
 	}

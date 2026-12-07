@@ -79,7 +79,7 @@ func (h *assistantHandlers) workspaceRepositoryPrompt(s *AgentToolSession, root,
 	if confirmedHash == fileHash {
 		return "", "", nil
 	}
-	return fmt.Sprintf(lang.Text("当前项目登记的完整仓库清单位于 %q。每行一个 JSON 对象，以这个文件里的最新清单为准。需要定位或检出仓库时，先读取或搜索该文件，必要时分段读取。\n", "The current project repository list is in %q (one JSON object per line). Read or search it before selecting or checking out a repository.\n"), path), fileHash, nil
+	return fmt.Sprintf(lang.Text("当前项目登记的完整仓库清单位于 %q。每行一个 JSON 对象，以这个文件里的最新清单为准。需要定位或检出仓库时，先读取或搜索该文件，必要时分段读取。\n", "The current project repository list is in %q (one JSON object per line). Read or search it before selecting or checking out a repository.\n", "Danh sách đầy đủ kho mã của dự án nằm tại %q (mỗi dòng một JSON object). Hãy đọc hoặc tìm trong tệp này trước khi chọn hoặc checkout kho mã.\n"), path), fileHash, nil
 }
 
 // assistantHandoffAck is the visible text a phase ends with after a handoff.

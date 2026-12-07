@@ -297,7 +297,7 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 	now := time.Now().UTC()
 	lang := locale.FromContext(ctx)
 	prompt := assistantMessage{Role: "user", Content: scheduledAssistantPrompt(*task, mode, lang), AuthorID: user.ID, AuthorName: user.LoginName, CreatedAt: now, References: messageReferences}
-	pending := assistantConversation{ID: sessionID, Title: lang.Text("定时 · ", "Scheduled · ") + task.Name, ProjectID: task.ProjectID, Model: model, Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
+	pending := assistantConversation{ID: sessionID, Title: lang.Text("定时 · ", "Scheduled · ", "Định kỳ · ") + task.Name, ProjectID: task.ProjectID, Model: model, Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
 	// A pinned conversation continues while it belongs to this job and its
 	// bound runner remains authorized. A fresh conversation may use the fallback.
 	if id := policy.Continue; id != "" {
@@ -421,6 +421,9 @@ func (h *assistantHandlers) readScheduledTurn(user domain.User, task *assistantT
 func scheduledAssistantPrompt(task assistantTask, mode assistantExecMode, languages ...locale.Language) string {
 	if len(languages) > 0 && languages[0] == locale.English {
 		return englishScheduledPrompt(task, mode)
+	}
+	if len(languages) > 0 && languages[0] == locale.Vietnamese {
+		return vietnameseScheduledPrompt(task, mode)
 	}
 	prefix := "这是当前项目「" + task.ProjectID + "」下的无人值守定时任务「" + task.Name + "」。直接调用当前项目和个人已安装的 MCP，以及 agentflow__* 平台工具，读写立即生效。issues_save 把需求 id 放在 body.id（也可同时放 path.id）。" +
 		"运行期间没有人回答问题或确认操作：不要向用户提问或等待确认，有歧义时按最合理、影响最小的理解执行并在汇报里写明假设；某项条件不满足时跳过该项并说明原因，继续处理其余项。" +

@@ -205,7 +205,7 @@ function accessTokenSetupHTML({base,token,activeTokens,selectableTokens,selected
             const isSelected = canPick && t.id === selectedId;
             const meta = canPick
               ? `${t.prefix}••••`
-              : window.lfT(`${t.prefix}•••• · 旧密钥请新建`, `${t.prefix}•••• · legacy`);
+              : window.lfT(`${t.prefix}•••• · 旧密钥请新建`, `${t.prefix}•••• · legacy`, `${t.prefix}•••• · Khóa cũ (hãy tạo mới)`);
             return `<option value="${escapeHTML(t.id)}" data-i18n-skip data-option-icon="key" data-meta="${escapeHTML(meta)}"${isSelected ? ' selected' : ''}${canPick ? '' : ' disabled'}>${escapeHTML(t.name)} (${escapeHTML(t.prefix)}••••)</option>`;
           }).join('')}
         </select>
@@ -530,7 +530,7 @@ function renderCommandResults(keepSelection=false){
   const scopeFilter=$('#commandScopeFilter');
   if(scopeFilter){scopeFilter.querySelector('[value="project"]').disabled=!project;if(!project)scopeFilter.value='all'}
   if(scope)scope.textContent=scopeFilter?.value==='project'&&project
-    ? lfT(`${project.name||project.id} · 含共享流程和内置模板`,`${project.name||project.id} · Includes shared workflows and built-in templates`)
+    ? lfT(`${project.name||project.id} · 含共享流程和内置模板`, `${project.name||project.id} · Includes shared workflows and built-in templates`, `${project.name||project.id} · Gồm quy trình chia sẻ và mẫu tích hợp`)
     : lfT('所有可访问项目 · 含共享流程和内置模板', 'All accessible projects · Includes shared workflows and built-in templates', 'Mọi dự án có quyền truy cập · Bao gồm quy trình chia sẻ và mẫu có sẵn');
   const catalog=commandCatalog();
   const workflowQuery=/^(?:sops?|loops?|流程)$/.test(q);

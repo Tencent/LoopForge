@@ -236,7 +236,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		prompt := full
 		if attempt > 0 {
 			prompt = lang.Text(assistantNativeRetryPrompt()+"只提交上一轮已经形成的答案，不要重新查询、读取文件或重做操作。", "Submit the answer from the previous attempt. Do not repeat queries, file reads, or operations.")
-			botinteraction.ReportProgress(ctx, lang.Text("正在提交回复", "Submitting the reply"))
+			botinteraction.ReportProgress(ctx, lang.Text("正在提交回复", "Submitting the reply", "Đang gửi phản hồi"))
 			session.SetTerminalOnly()
 		}
 		raw, cliErr := generate(modelCtx, prompt, user)
@@ -256,7 +256,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 			if len(reply.Drafts) > 0 && readOnly {
 				// Read-only Bots never execute drafts; the user confirms
 				// writes on the platform page.
-				reply.Message = strings.TrimSpace(reply.Message) + lang.Text("\n当前 Bot 为只读模式，修改操作没有执行。请在平台页面确认并完成操作。", "\nThis Bot is read-only. To make the change, open the platform and confirm it there.")
+				reply.Message = strings.TrimSpace(reply.Message) + lang.Text("\n当前 Bot 为只读模式，修改操作没有执行。请在平台页面确认并完成操作。", "\nThis Bot is read-only. To make the change, open the platform and confirm it there.", "\nBot hiện ở chế độ chỉ đọc nên thao tác sửa đổi chưa được thực hiện. Hãy xác nhận trên nền tảng để hoàn tất.")
 				reply.Drafts = nil
 			}
 			if len(reply.Drafts) > 0 && confirmWrites {

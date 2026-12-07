@@ -488,12 +488,12 @@ function failedNodeRecoveryCalloutHTML(runId,node,nr,{run=cachedRun(runId),advan
   }
   const field=isScript?'':humanContextFieldHTML();
   const retryAction=`data-retry-node="${escapeHTML(runId)}" data-node="${escapeHTML(node?.id||'')}"`;
-  const retryLabel=recovery?.newRun?lfT('修复后重试原运行','Retry this run after repair', 'Thử lại lượt chạy sau khi sửa'):lfT('重试当前节点','Retry this step');
+  const retryLabel=recovery?.newRun?lfT('修复后重试原运行','Retry this run after repair', 'Thử lại lượt chạy sau khi sửa'):lfT('重试当前节点', 'Retry this step', "Thử lại node hiện tại");
   const retry=`<button type="button" class="button ${recovery?.newRun?'ghost':'primary'} small" ${retryAction} data-i18n-data>${retryLabel}</button>`;
   const issue=(state.data.issues||[]).find(item=>item.id===(run?.executionContext?.issueId||issueIdForRun(runId)));
   const allowed=canDecideRun(run)&&!run?.cancelRequested&&!issueExecutionBlocked(issue);
   const actions=allowed?`${field}<div class="ap-buttons">${recovery?.newRun&&run?restartWithCurrentConfigButtonHTML(run):''}${retry}</div>${advanced?advancedScriptRecoveryHTML(run,node):''}`:'';
-  return `<div class="approval-callout failed" data-human-context-root><div class="callout-head"><div class="callout-title-row"><span class="callout-badge failed">${lfT('执行异常','Execution problem')}</span><b class="callout-title" data-i18n-data>${waiting?lfT('需要恢复执行','Execution recovery needed'):lfT('节点已失败','Step failed')}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div><div class="callout-content">${sections.join('')}</div>${actions}${failureDiagnosticsHTML(nr?.error)}</div>`;
+  return `<div class="approval-callout failed" data-human-context-root><div class="callout-head"><div class="callout-title-row"><span class="callout-badge failed">${lfT('执行异常','Execution problem')}</span><b class="callout-title" data-i18n-data>${waiting?lfT('需要恢复执行', 'Execution recovery needed', "Cần khôi phục thực thi"):lfT('节点已失败','Step failed')}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div><div class="callout-content">${sections.join('')}</div>${actions}${failureDiagnosticsHTML(nr?.error)}</div>`;
 }
 async function passFailedNode(runId,nodeId,fromEl){
   if(!runId||!nodeId||fromEl?.disabled)return;

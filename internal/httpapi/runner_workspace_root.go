@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -31,7 +33,8 @@ func (h *runnersHandlers) runnerWorkspaceRoot(c *gin.Context) {
 		return
 	}
 	if !runner.SupportsWorkspaceRootSettings() {
-		c.JSON(http.StatusConflict, gin.H{"error": "在线设置工作区根目录需要 Runner " + domain.RunnerVersionWorkspaceRootSettings + " 或更新版本", "code": "runner_workspace_root_upgrade_required"})
+		lang := locale.Request(c.Request)
+		c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf(lang.Text("在线设置工作区根目录需要 Runner %s 或更新版本", "Changing the workspace root remotely requires Runner %s or newer.", "Thay đổi thư mục gốc workspace từ xa cần Runner %s hoặc mới hơn."), domain.RunnerVersionWorkspaceRootSettings), "code": "runner_workspace_root_upgrade_required"})
 		return
 	}
 	if runner.Status != domain.RunnerStatusOnline || h.runnerControls == nil {

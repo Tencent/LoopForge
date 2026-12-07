@@ -210,16 +210,16 @@ function renderSharedSchedulePublishPreflight(preview){
   const sections=[];
   if(blockers.length){
     host.classList.add('is-danger');
-    sections.push(`<b class="shared-schedule-preflight-title">${escapeHTML(lfT(`存在 ${blockers.length} 项不可共享依赖，暂无法发布`,`${blockers.length} blocking ${blockers.length===1?'dependency prevents':'dependencies prevent'} publishing`))}</b><ul class="shared-schedule-preflight-list">${blockers.map(b=>`<li><span class="hui-badge" data-tone="danger" data-size="sm">${escapeHTML(sharedSchedulePublishAssetTypeLabel(b.type))}</span><span data-i18n-data>${escapeHTML(b.message||b.name||b.id)}</span></li>`).join('')}</ul>`);
+    sections.push(`<b class="shared-schedule-preflight-title">${escapeHTML(lfT(`存在 ${blockers.length} 项不可共享依赖，暂无法发布`, `${blockers.length} blocking ${blockers.length===1?'dependency prevents':'dependencies prevent'} publishing`, `Có ${blockers.length} phần phụ thuộc không thể chia sẻ nên chưa thể phát hành`))}</b><ul class="shared-schedule-preflight-list">${blockers.map(b=>`<li><span class="hui-badge" data-tone="danger" data-size="sm">${escapeHTML(sharedSchedulePublishAssetTypeLabel(b.type))}</span><span data-i18n-data>${escapeHTML(b.message||b.name||b.id)}</span></li>`).join('')}</ul>`);
   }
   if(autoShared.length){
     if(!blockers.length)host.classList.add('is-warn');
-    const title=lfT(`以下 ${autoShared.length} 个私有资产将随本次发布自动设为全局共享：`,`The following ${autoShared.length} private ${autoShared.length===1?'asset':'assets'} will be shared globally on publish:`);
+    const title=lfT(`以下 ${autoShared.length} 个私有资产将随本次发布自动设为全局共享：`, `The following ${autoShared.length} private ${autoShared.length===1?'asset':'assets'} will be shared globally on publish:`, `${autoShared.length} tài sản riêng tư sau đây sẽ tự động chuyển thành chia sẻ toàn cục khi phát hành:`);
     const items=autoShared.map(a=>`<li><span class="hui-badge" data-tone="warn" data-size="sm">${escapeHTML(sharedSchedulePublishAssetTypeLabel(a.type))}</span><span data-i18n-skip>${escapeHTML(a.name||a.id)}</span>${a.via?`<span class="shared-schedule-preflight-via" data-i18n-data>（${escapeHTML(a.via)}）</span>`:''}</li>`).join('');
-    const confirm=blockers.length?'':`<label class="schedule-check shared-schedule-confirm"><input type="checkbox" id="sharedScheduleConfirmAutoShare"><span>${escapeHTML(lfT(`我已知晓以上 ${autoShared.length} 个私有资产将自动设为全局共享，其他项目成员将可见并使用它们`,`I understand that these ${autoShared.length} private ${autoShared.length===1?'asset':'assets'} will become shared globally across projects`))}</span></label>`;
+    const confirm=blockers.length?'':`<label class="schedule-check shared-schedule-confirm"><input type="checkbox" id="sharedScheduleConfirmAutoShare"><span>${escapeHTML(lfT(`我已知晓以上 ${autoShared.length} 个私有资产将自动设为全局共享，其他项目成员将可见并使用它们`, `I understand that these ${autoShared.length} private ${autoShared.length===1?'asset':'assets'} will become shared globally across projects`, `Tôi đã hiểu ${autoShared.length} tài sản riêng tư trên sẽ được chia sẻ toàn cục cho thành viên các dự án khác`))}</span></label>`;
     sections.push(`<b class="shared-schedule-preflight-title">${escapeHTML(title)}</b><ul class="shared-schedule-preflight-list">${items}</ul>${confirm}`);
   }else if(!blockers.length&&alreadyShared.length){
-    sections.push(`<span class="shared-schedule-preflight-via">${escapeHTML(lfT(`所引用的 ${alreadyShared.length} 个资产均已共享，本次发布不会变更其他资产的共享范围。`,`All ${alreadyShared.length} referenced ${alreadyShared.length===1?'asset is':'assets are'} already shared; no additional assets will be shared.`))}</span>`);
+    sections.push(`<span class="shared-schedule-preflight-via">${escapeHTML(lfT(`所引用的 ${alreadyShared.length} 个资产均已共享，本次发布不会变更其他资产的共享范围。`, `All ${alreadyShared.length} referenced ${alreadyShared.length===1?'asset is':'assets are'} already shared; no additional assets will be shared.`, `Tất cả ${alreadyShared.length} tài sản được tham chiếu đều đã chia sẻ; lần phát hành này không thay đổi phạm vi chia sẻ.`))}</span>`);
   }
   if(!sections.length){
     host.hidden=true;host.replaceChildren();
@@ -253,7 +253,7 @@ async function openSharedSchedulePublish(jobId){
     f.elements.prompt.value=prior?.prompt||job.assistantPrompt;f.elements.changeNote.value='';
     const references=$('#sharedSchedulePublishReferences');references.setAttribute('data-i18n-data','');references.textContent=sharedScheduleReferenceSummary(job);
     $('#sharedScheduleParameterRows').replaceChildren(...(prior?.parameters||[]).map(sharedScheduleParameterRow));
-    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${(prior?.version||0)+1}`,`Publish v${(prior?.version||0)+1}`);
+    f.querySelector('[type="submit"]').textContent=lfT(`发布 v${(prior?.version||0)+1}`, `Publish v${(prior?.version||0)+1}`, `Phát hành v${(prior?.version||0)+1}`);
     $('#sharedSchedulePublishError').textContent='';f.inert=false;
     renderSharedSchedulePublishPreflight(preview);
     f.elements.name.focus();
@@ -296,7 +296,7 @@ function paintSharedScheduleSaveLabel(){
   const expanded=!$('#sharedScheduleVersionEditor').hidden,choose=f.querySelector('[data-choose-shared-version]');
   if(choose){choose.textContent=expanded?lfT('收起版本对比','Hide version comparison'):lfT('查看 / 切换版本','View / switch version');choose.setAttribute('aria-expanded',String(expanded))}
   const changed=selected!==sharedScheduleEditorBaseVersion,upgrade=selected>sharedScheduleEditorBaseVersion;
-  f.querySelector('[type="submit"]').textContent=changed?lfT(`保存并${upgrade?'升级':'切换'}到 v${selected}`,`Save and ${upgrade?'upgrade':'switch'} to v${selected}`):lfT('保存 AI 定时任务','Save AI scheduled task');
+  f.querySelector('[type="submit"]').textContent=changed?lfT(`保存并${upgrade?'升级':'切换'}到 v${selected}`, `Save and ${upgrade?'upgrade':'switch'} to v${selected}`, `Lưu và ${upgrade?'nâng cấp':'chuyển'} sang v${selected}`):lfT('保存 AI 定时任务','Save AI scheduled task');
   $('#scheduleModalTitle').textContent=changed?lfT('更新共享任务订阅','Update shared task subscription'):lfT('共享任务版本','Shared task version');
   $('#scheduleModalHint').textContent=lfT('在这里对比版本、调整参数并保存。保存后，后续执行使用所选版本。','Compare versions, adjust parameters and save here. Later runs use the version you choose.');
 }
@@ -358,11 +358,11 @@ async function openSharedScheduleVersions(id,editing){
       host.querySelector('select').onchange=e=>paint(Number(e.target.value));
     };
     paint(versions[0].version);
-  }catch(err){if(request===sharedScheduleVersionRequest)host.textContent=lfT(`读取失败：${err.message}`,`Failed to load: ${err.message}`)}
+  }catch(err){if(request===sharedScheduleVersionRequest)host.textContent=lfT(`读取失败：${err.message}`, `Failed to load: ${err.message}`, `Tải thất bại: ${err.message}`)}
 }
 // Both summaries mix product words with labels and asset names the user typed:
 // render them with data-i18n-data so only the product words follow the language.
-function sharedScheduleParameterSummary(v){return (v.parameters||[]).map(p=>`${p.label} (${p.name}, ${p.type}${p.required?lfT(', 必填', ', required', ', bắt buộc'):''}${p.default?lfT(`, 默认 ${p.default}`,`, default ${p.default}`):''})`).join(lfT('；', '; ', '; '))||lfT('无业务参数','No parameters')}
+function sharedScheduleParameterSummary(v){return (v.parameters||[]).map(p=>`${p.label} (${p.name}, ${p.type}${p.required?lfT(', 必填', ', required', ', bắt buộc'):''}${p.default?lfT(`, 默认 ${p.default}`, `, default ${p.default}`, `, mặc định ${p.default}`):''})`).join(lfT('；', '; ', '; '))||lfT('无业务参数','No parameters')}
 function sharedScheduleReferenceSummary(v){return (v.references||[]).length?window.lfT('随版本共享的引用资产：','Assets shared with this version: ','Tài nguyên tham chiếu đi kèm phiên bản: ')+v.references.map(ref=>`${ref.name||ref.id} (${ref.type}${ref.missing?window.lfT(', 已失效',', missing',', không còn hiệu lực'):''})`).join(window.lfT('、',', ', ', ')):window.lfT('此版本没有引用资产','This version references no assets','Phiên bản này không có tài nguyên tham chiếu')}
 function sharedScheduleParameterCount(n){return lfT(`${n} 个参数`,`${n} ${n===1?'parameter':'parameters'}`,`${n} tham số`)}
 function bindSharedScheduleUI(){

@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -338,7 +339,8 @@ func (h *knowledgeHandlers) checkReferences(c *gin.Context) {
 				}
 				for _, id := range ref.Sources {
 					if !allowed[id] {
-						c.JSON(http.StatusBadRequest, gin.H{"error": "知识库来源失效或未授权：" + id})
+						lang := locale.Request(c.Request)
+						c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("知识库来源失效或未授权：", "Knowledge source unavailable or unauthorized: ", "Nguồn tri thức không hợp lệ hoặc chưa được cấp quyền: ") + id})
 						return
 					}
 				}

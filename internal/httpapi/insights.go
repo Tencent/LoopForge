@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -150,7 +151,9 @@ func decodeInsightJSON(c *gin.Context, dst any) bool {
 		if errors.As(err, &sizeErr) {
 			c.JSON(413, gin.H{"error": "请求不能超过 1 MiB"})
 		} else {
-			c.JSON(400, gin.H{"error": "无效的上报 JSON: " + err.Error()})
+			lang := locale.Request(c.Request)
+			detail := lang.Text(err.Error(), englishErrorMessage(err.Error(), 400), lang.Message(err.Error()))
+			c.JSON(400, gin.H{"error": lang.Text("无效的上报 JSON: ", "Invalid report JSON: ", "JSON báo cáo không hợp lệ: ") + detail})
 		}
 		return false
 	}

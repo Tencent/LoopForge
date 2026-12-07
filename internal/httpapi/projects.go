@@ -3,13 +3,14 @@ package httpapi
 import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"errors"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -52,7 +53,9 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		existing, exists := h.repo.Project(v.ID)
 		if !exists {
 			if err := domain.ValidateResourceID(v.ID); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "项目" + err.Error()})
+				lang := locale.Request(r)
+				detail := lang.Text(err.Error(), englishErrorMessage(err.Error(), 400), lang.Message(err.Error()))
+				c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("项目", "Project ", "Dự án ") + detail})
 				return
 			}
 		}
@@ -64,7 +67,8 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			v.BusinessDomainID = existing.BusinessDomainID
 		}
 		if exists && existing.ArchivedAt != nil && !body.CreateOnly {
-			c.JSON(http.StatusConflict, gin.H{"error": "项目「" + existing.Name + "」已删除，标识 " + existing.ID + " 仍被占用；请换一个标识，或先恢复该项目"})
+			lang := locale.Request(r)
+			c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf(lang.Text("项目「%s」已删除，标识 %s 仍被占用；请换一个标识，或先恢复该项目", "Project %q is deleted, and its ID %s is still reserved. Choose another ID or restore the project first.", "Dự án “%s” đã bị xóa, mã %s vẫn đang được giữ chỗ. Hãy chọn mã khác hoặc khôi phục dự án đó trước."), existing.Name, existing.ID)})
 			return
 		}
 		v.ArchivedAt, v.ArchivedBy = nil, 0
@@ -260,8 +264,10 @@ func (h *projectsHandlers) deleteProject(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "项目不存在或已删除"})
 		return
 	}
-	if blockers := h.projectDeleteBlockers(p.ID); len(blockers) > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "项目「" + p.Name + "」还有" + strings.Join(blockers, "、") + "，请先停止后再删除"})
+	lang := locale.Request(c.Request)
+	if blockers := h.projectDeleteBlockers(p.ID, lang); len(blockers) > 0 {
+		sep := lang.Text("、", ", ", ", ")
+		c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf(lang.Text("项目「%s」还有%s，请先停止后再删除", "Project %q still has %s; stop them before deleting.", "Dự án “%s” vẫn còn %s; hãy dừng trước khi xóa."), p.Name, strings.Join(blockers, sep))})
 		return
 	}
 	now := time.Now().UTC()
@@ -309,11 +315,15 @@ func (h *projectsHandlers) projectForArchive(c *gin.Context) (domain.Project, in
 	return p, user.ID, true
 }
 
-func (h *projectsHandlers) projectDeleteBlockers(projectID string) []string {
+func (h *projectsHandlers) projectDeleteBlockers(projectID string, languages ...locale.Language) []string {
+	lang := locale.Chinese
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
+	}
 	var out []string
 	runs, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{ProjectIDs: []string{projectID}}, "")
 	if err != nil {
-		return []string{"运行记录无法读取"}
+		return []string{lang.Text("运行记录无法读取", "unreadable run history", "không thể đọc lịch sử chạy")}
 	}
 	active := 0
 	for _, run := range h.repo.FilterRunsByProject(runs, projectID) {
@@ -322,16 +332,16 @@ func (h *projectsHandlers) projectDeleteBlockers(projectID string) []string {
 		}
 	}
 	if active > 0 {
-		out = append(out, strconv.Itoa(active)+" 个未结束的运行")
+		out = append(out, fmt.Sprintf(lang.Text("%d 个未结束的运行", "%d active run(s)", "%d lượt chạy chưa kết thúc"), active))
 	}
 	var jobs []string
 	for _, job := range h.repo.ScheduleJobs() {
 		if job.Enabled && job.ProjectID == projectID {
-			jobs = append(jobs, "「"+job.Name+"」")
+			jobs = append(jobs, lang.Text("「"+job.Name+"」", fmt.Sprintf("%q", job.Name), "“"+job.Name+"”"))
 		}
 	}
 	if len(jobs) > 0 {
-		out = append(out, "启用中的定时任务"+strings.Join(jobs, ""))
+		out = append(out, lang.Text("启用中的定时任务", "enabled scheduled task(s) ", "tác vụ theo lịch đang bật ")+strings.Join(jobs, lang.Text("", ", ", ", ")))
 	}
 	return out
 }
