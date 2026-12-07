@@ -41,6 +41,9 @@ function runDetailIsOpen(id){
 }
 function watchFinishedRun(id){
   if(state.finishedPollRunId===id&&state.poll)return;
+  // The child-run recovery watcher already reads a failed parent on a backing-off
+  // cadence; a second every-4s finished poll here would defeat that backoff.
+  if(state.childRunWatch===id&&state.childRunWatchMode==='recovery')return;
   stopLiveRun();
   if(runDetailIsOpen(id))startPollingFallback(id,{finished:true});
 }
@@ -3134,6 +3137,9 @@ function watchChildRuns(r){
   if(!ids.length||mode==='idle')return;
   state.childRunWatch=r.id;
   state.childRunWatchMode=mode;
+  // Entering recovery watch takes over parent reads from any finished-run
+  // poll started before this render, restoring the recovery backoff.
+  if(mode==='recovery'&&state.poll&&state.finishedPollRunId===r.id)stopLiveRun();
   let settleTicks=0;
   let parentSettleTicks=0;
   state.childRunTimer=setInterval(()=>{
