@@ -457,6 +457,9 @@ func (h *runsHandlers) run(c *gin.Context) {
 			NodeID string `json:"nodeId"`
 		}
 		if decode(c, &req) {
+			if !h.requireRunNodeApprover(c, id, req.NodeID) {
+				return
+			}
 			respond(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":

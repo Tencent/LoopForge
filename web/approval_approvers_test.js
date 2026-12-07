@@ -43,6 +43,7 @@ const owner = context({id: 1});
 assert.equal(owner.canDecideRun(assigned), true, 'run controls stay with project writers');
 assert.equal(owner.nodeDecisionBlock(assigned, 'gate'), 'approver');
 assert.match(owner.runReadOnlyHTML(assigned, 'gate'), /只能由指定确认人处理：pm\(产品\)/);
+assert.doesNotMatch(owner.runReadOnlyHTML(assigned, 'gate'), /只读成员/, 'a designated project writer is not called a read-only member');
 assert.equal(owner.nodeDecisionBlock(run('open'), 'gate'), '', 'gates without approvers keep the project rule');
 
 const admin = context({id: 3, isPlatformAdmin: true});

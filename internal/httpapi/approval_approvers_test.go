@@ -98,6 +98,8 @@ func TestApprovalNodeDesignatedUsersDecide(t *testing.T) {
 		{path + "/approve", map[string]any{"nodeId": "gate"}},
 		{path + "/reject", map[string]any{"nodeId": "gate", "targetId": "build", "reason": "no"}},
 		{path + "/retry", map[string]any{"nodeId": "gate"}},
+		// Declining a retry fails the node, so it is a decision like the rest.
+		{path + "/decline-retry", map[string]any{"nodeId": "gate"}},
 	} {
 		for _, user := range []domain.User{f.bystander, f.owner} {
 			resp := requestJSONAuthed[map[string]any](t, f.api, user, http.MethodPost, action.path, action.body, http.StatusForbidden)
@@ -110,8 +112,21 @@ func TestApprovalNodeDesignatedUsersDecide(t *testing.T) {
 		t.Fatalf("denied decisions changed the run: %+v", stored.Nodes["gate"])
 	}
 
-	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, path+"/approve", map[string]any{"nodeId": "gate"}, http.StatusOK)
-	if stored, _ := f.store.Run("approver-run"); stored.Nodes["gate"].Status != "succeeded" {
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, path+"/decline-retry", map[string]any{"nodeId": "gate"}, http.StatusOK)
+	if stored, _ := f.store.Run("approver-run"); stored.Nodes["gate"].Status != "failed" {
+		t.Fatalf("designated decline not recorded: %+v", stored.Nodes["gate"])
+	}
+
+	decline := f.waitingRun(t, "approver-decline-run")
+	requestJSONAuthed[map[string]any](t, f.api, f.owner, http.MethodPost, "/api/runs/approver-decline-run/decline-retry", map[string]any{"nodeId": "gate"}, http.StatusForbidden)
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, "/api/runs/approver-decline-run/decline-retry", map[string]any{"nodeId": "gate"}, http.StatusOK)
+	if stored, _ := f.store.Run(decline.ID); stored.Nodes["gate"].Status != "failed" {
+		t.Fatalf("decline-retry status = %+v", stored.Nodes["gate"])
+	}
+
+	approve := f.waitingRun(t, "approver-approve-run")
+	requestJSONAuthed[map[string]any](t, f.api, f.designated, http.MethodPost, "/api/runs/approver-approve-run/approve", map[string]any{"nodeId": "gate"}, http.StatusOK)
+	if stored, _ := f.store.Run(approve.ID); stored.Nodes["gate"].Status != "succeeded" {
 		t.Fatalf("designated approval not recorded: %+v", stored.Nodes["gate"])
 	}
 }
