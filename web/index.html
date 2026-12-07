@@ -375,7 +375,7 @@
       </div>
       <section class="run-panel" aria-label="运行列表">
         <div class="run-panel-head">
-          <div id="runFilters" class="run-filters" role="tablist" aria-label="按状态筛选" aria-describedby="runFilterScope"><button type="button" class="active" data-run-filter="all">全部<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="active">进行中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="queued">排队中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="paused">已暂停<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="waiting">待确认<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="succeeded">已完成<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failed">失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="cancelled">已取消<span class="sliding-tab-count">0</span></button></div>
+          <div id="runFilters" class="run-filters" role="tablist" aria-label="按状态筛选" aria-describedby="runFilterScope"><button type="button" class="active" data-run-filter="all">全部<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="active">进行中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failedstep">有节点失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="queued">排队中<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="paused">已暂停<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="waiting">待确认<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="succeeded">已完成<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="failed">失败<span class="sliding-tab-count">0</span></button><button type="button" data-run-filter="cancelled">已取消<span class="sliding-tab-count">0</span></button></div>
           <div class="run-tools">
             <label class="run-search"><span data-run-icon="search" aria-hidden="true"><svg width="14" height="14"></svg></span><input id="runSearch" type="search" placeholder="搜索需求标题或 LOOP" aria-label="搜索需求标题或 LOOP"></label>
             <button id="clearRunSearch" class="button ghost small" type="button" hidden></button>
@@ -427,7 +427,7 @@
         <button type="button" id="sopProjectDefault" class="button ghost small" data-i18n-data hidden></button>
         <div class="sop-toolbar">
           <div id="sopStats" class="issue-stats sop-stats"></div>
-          <div class="sop-toolbar-filters"><select id="sopHealthFilter" class="select"><option value="all">全部健康状态</option><option value="active">正在运行</option><option value="waiting">待确认</option><option value="closed">成功完成</option><option value="blocked">存在失败</option><option value="never">从未运行</option></select><select id="sopSort" class="select"><option value="recent">最近运行</option><option value="runs">运行次数</option><option value="closure">成功率</option><option value="failures">失败数</option></select></div>
+          <div class="sop-toolbar-filters"><select id="sopHealthFilter" class="select"><option value="all">全部健康状态</option><option value="active">正在运行</option><option value="waiting">待确认</option><option value="failing">有节点失败</option><option value="closed">成功完成</option><option value="blocked">存在失败</option><option value="never">从未运行</option></select><select id="sopSort" class="select"><option value="recent">最近运行</option><option value="runs">运行次数</option><option value="closure">成功率</option><option value="failures">失败数</option></select></div>
         </div>
         <div id="sopCatalog" class="sop-catalog"></div>
       </div>
@@ -921,7 +921,7 @@
       <button type="button" class="modal-close agent-close" aria-label="关闭">×</button>
       <header class="as-top">
         <div class="as-top-main">
-          <h2 id="agentWizardTitle">新建角色</h2>
+          <h2 id="agentWizardTitle" data-i18n-skip>新建角色</h2>
           <p class="as-top-copy agent-create-only">只需名称和模型，角色 prompt、产物与门禁、技能与工具可以创建后再补。</p>
           <div class="agent-edit-meta agent-edit-only"><span id="agentRuntimeMeta"></span><span aria-hidden="true">·</span><span id="agentVersion" class="as-version">v1</span><span aria-hidden="true">·</span><button id="agentHistory" class="agent-link" type="button">版本历史</button></div>
         </div>

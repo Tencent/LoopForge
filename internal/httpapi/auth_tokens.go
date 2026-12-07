@@ -15,6 +15,7 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -240,14 +241,15 @@ func (d deps) isPlatformAdmin(r *http.Request) bool {
 //
 //	g.POST("/api/auth/tokens", h.authTokens)
 func (h *tokenHandlers) authTokens(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	user, ok := h.interactiveTokenOwner(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理个人 Token"})
+		c.JSON(http.StatusUnauthorized, map[string]string{"error": lang.Text("请先登录后管理个人 Token", "Sign in to manage personal API tokens.")})
 		return
 	}
 	if user.ID <= 0 {
 		if err := h.repo.PutUser(user.ToDomain()); err != nil {
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": "保存登录用户失败"})
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": lang.Text("保存登录用户失败", "Could not save signed-in user.")})
 			return
 		}
 		if stored, exists := h.repo.UserByLoginName(user.LoginName); exists {
@@ -268,11 +270,11 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 		}
 		name := strings.TrimSpace(input.Name)
 		if name == "" {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "Token 名称不能为空"})
+			c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("Token 名称不能为空", "Token name is required.")})
 			return
 		}
 		if len([]rune(name)) > 128 {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "Token 名称不能超过 128 个字符"})
+			c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("Token 名称不能超过 128 个字符", "Token name cannot exceed 128 characters.")})
 			return
 		}
 		days := input.ExpiresInDays
@@ -280,12 +282,12 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 			days = 90
 		}
 		if days < 1 || days > 365 {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "有效期必须在 1 到 365 天之间"})
+			c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("有效期必须在 1 到 365 天之间", "Expiration must be between 1 and 365 days.")})
 			return
 		}
 		plain, err := newAPIToken()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": "生成 Token 失败"})
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": lang.Text("生成 Token 失败", "Could not generate token.")})
 			return
 		}
 		now := time.Now().UTC()
@@ -294,7 +296,7 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 		tokenID := "tok-" + randomID()
 		sealed, err := h.repo.SealAPIToken(user.ID, tokenID, plain)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": "加密 Token 失败"})
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": lang.Text("加密 Token 失败", "Could not encrypt token.")})
 			return
 		}
 		token := domain.APIToken{
@@ -309,7 +311,7 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 			CreatedAt:   now,
 		}
 		if err := h.repo.PutAPIToken(token); err != nil {
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": "保存 Token 失败"})
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": lang.Text("保存 Token 失败", "Could not save token.")})
 			return
 		}
 		c.JSON(http.StatusCreated, map[string]any{"token": plain, "metadata": token})
@@ -318,27 +320,28 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 
 // 路由: g.POST("/api/auth/tokens/:id/reveal", h.authTokenReveal)
 func (h *tokenHandlers) authTokenReveal(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	user, ok := h.interactiveTokenOwner(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理个人 Token"})
+		c.JSON(http.StatusUnauthorized, map[string]string{"error": lang.Text("请先登录后管理个人 Token", "Sign in to manage personal API tokens.")})
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
 	if id == "" {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "Token ID 不能为空"})
+		c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("Token ID 不能为空", "Token ID is required.")})
 		return
 	}
 	plain, err := h.repo.RevealAPIToken(id, user.ID, time.Now().UTC())
 	if err != nil {
 		switch {
 		case errors.Is(err, repo.ErrAPITokenNotFound):
-			c.JSON(http.StatusNotFound, map[string]string{"error": "访问密钥不存在或已失效"})
+			c.JSON(http.StatusNotFound, map[string]string{"error": lang.Text("访问密钥不存在或已失效", "Access key not found or expired.")})
 		case errors.Is(err, repo.ErrAPITokenNotRetrievable):
-			c.JSON(http.StatusConflict, map[string]string{"error": "该访问密钥未保存可取回密文，请重新创建"})
+			c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("该访问密钥未保存可取回密文，请重新创建", "This access key cannot be revealed because no encrypted copy was stored. Create a new key.")})
 		case errors.Is(err, repo.ErrAPITokenDecrypt):
-			c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "无法解密访问密钥，请检查平台加密密钥或重新创建"})
+			c.JSON(http.StatusServiceUnavailable, map[string]string{"error": lang.Text("无法解密访问密钥，请检查平台加密密钥或重新创建", "Could not decrypt the access key. Check the platform encryption key or create a new key.")})
 		default:
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": "读取访问密钥失败"})
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": lang.Text("读取访问密钥失败", "Could not read the access key.")})
 		}
 		return
 	}
@@ -347,18 +350,19 @@ func (h *tokenHandlers) authTokenReveal(c *gin.Context) {
 
 // 路由: g.DELETE("/api/auth/tokens/:id", h.authToken)
 func (h *tokenHandlers) authToken(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	user, ok := h.interactiveTokenOwner(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理个人 Token"})
+		c.JSON(http.StatusUnauthorized, map[string]string{"error": lang.Text("请先登录后管理个人 Token", "Sign in to manage personal API tokens.")})
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
 	if id == "" {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "Token ID 不能为空"})
+		c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("Token ID 不能为空", "Token ID is required.")})
 		return
 	}
 	if !h.repo.RevokeAPIToken(id, user.ID, time.Now().UTC()) {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "Token 不存在或已撤销"})
+		c.JSON(http.StatusNotFound, map[string]string{"error": lang.Text("Token 不存在或已撤销", "Token not found or already revoked.")})
 		return
 	}
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
