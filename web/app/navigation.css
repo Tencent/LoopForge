@@ -303,13 +303,13 @@ body.management-mode:is(.settings-sidebar-hidden, .settings-sidebar-entering) .p
 
   body.management-mode .platform-sidebar {
     position: fixed !important;
-    inset: 14px auto 14px calc(var(--rail-w) + var(--shell-inset-x)) !important;
+    /* Keep the 56px topbar available while the settings drawer is open. */
+    inset: 56px auto 14px calc(var(--rail-w) + var(--shell-inset-x)) !important;
     width: min(
       var(--sidebar-w),
       calc(100vw - var(--rail-w) - var(--shell-inset-x))
     ) !important;
-    height: calc(100vh - 28px) !important;
-    height: calc(100dvh - 28px) !important;
+    height: auto !important;
     max-width: min(
       var(--sidebar-w),
       calc(100vw - var(--rail-w) - var(--shell-inset-x))

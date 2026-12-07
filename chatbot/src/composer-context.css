@@ -35,6 +35,117 @@
   color: inherit;
 }
 
+.linked-issue-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--hui-warn, #b7791f) 24%, var(--hui-border, var(--line)));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--hui-warn, #b7791f) 5.5%, var(--hui-surface, var(--surface)));
+  box-shadow: var(--hui-ind-shadow, none);
+  color: var(--hui-text, var(--text));
+  font-size: 13px;
+  line-height: 1.45;
+  transition:
+    border-color 180ms var(--hui-ease-flow, ease),
+    background-color 180ms var(--hui-ease-flow, ease);
+}
+
+.linked-issue-notice-main {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+.linked-issue-notice-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--hui-warn, #b7791f) 13%, var(--hui-surface, var(--surface)));
+  color: var(--hui-warn, #b7791f);
+}
+
+.linked-issue-notice-text {
+  min-width: 0;
+  color: var(--hui-text, var(--text));
+}
+
+.linked-issue-notice-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.linked-issue-notice-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+.linked-issue-unlink {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--hui-secondary, var(--muted));
+}
+
+.linked-issue-unlink:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hui-text, var(--text)) 6%, transparent);
+  color: var(--hui-text, var(--text));
+}
+
+.linked-issue-relink {
+  border: 1px solid var(--hui-border-strong, var(--line));
+  background: var(--hui-surface, var(--surface));
+  color: var(--hui-text, var(--text));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+.linked-issue-relink:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--hui-accent, #7b61ff) 38%, var(--hui-border-strong, var(--line)));
+  background: var(--hui-accent-soft, var(--hover));
+  color: var(--hui-accent, var(--text));
+}
+
+.linked-issue-notice-actions > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+@media (pointer: coarse) {
+  .linked-issue-notice-actions > button {
+    min-height: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .linked-issue-notice,
+  .linked-issue-notice-actions > button {
+    transition: none;
+  }
+}
+
 @media (max-width: 850px) {
   .composer-column .composer-stack > .composer-context {
     gap: 5px;

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"gorm.io/gorm"
 )
@@ -446,7 +447,36 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 	return profiles
 }
 
+// SandboxDockerfiles reads the catalog's build inputs for image reclamation.
+// An unreadable recipe makes the keep set incomplete and must prevent deletion.
+func (r *CatalogRepo) SandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	var rows []sandboxRow
+	if err := r.DB.Select("id", "payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	dockerfiles := make([]domain.DockerfileDefinition, 0, len(rows)+1)
+	for _, row := range rows {
+		var payload struct {
+			Dockerfile *domain.SandboxDockerfile `json:"dockerfile"`
+		}
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode sandbox %q Dockerfile: %w", row.ID, err)
+		}
+		if d := payload.Dockerfile; d != nil && strings.TrimSpace(d.Content) != "" {
+			dockerfiles = append(dockerfiles, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
+		}
+	}
+	if fallback := domain.RunnerSandbox(GenericDockerSandbox()).Dockerfile; fallback != nil {
+		dockerfiles = append(dockerfiles, *fallback)
+	}
+	return dockerfiles, nil
+}
+
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.SandboxProfile{}, false
+	}
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
 		id = DefaultSandboxProfileID
@@ -478,6 +508,27 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 		profile.ID = DefaultSandboxProfileID
 	}
 	return platformSandboxProfile(profile), true
+}
+
+// WorkflowSandbox resolves a stored workflow's sandbox profile for execution.
+// Pre-041 workflows that still reference the removed built-in "local" default
+// fall back to DefaultSandboxProfileID only when no "local" row exists in the
+// catalog; a stored "local" row, corrupt payload, or database error is never
+// masked. An empty or blank id is a configuration error and stays not found.
+func (r *CatalogRepo) WorkflowSandbox(id string) (domain.SandboxProfile, bool) {
+	id = strings.TrimSpace(id)
+	if profile, ok := r.Sandbox(id); ok {
+		return profile, true
+	}
+	if !strings.EqualFold(id, domain.SandboxDriverLocal) {
+		return domain.SandboxProfile{}, false
+	}
+	var row struct{ ID string }
+	err := r.DB.Table("sandboxes").Select("id").Where("id = ?", id).Take(&row).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.SandboxProfile{}, false
+	}
+	return r.Sandbox(DefaultSandboxProfileID)
 }
 
 func isDefaultSandboxID(id string) bool {
@@ -549,6 +600,7 @@ func (r *CatalogRepo) PutSandbox(v domain.SandboxProfile) error {
 }
 
 func (r *CatalogRepo) DeleteSandbox(id string) error {
+	id = strings.TrimSpace(id)
 	reserved, err := r.IsReservedSandboxID(id)
 	if err != nil {
 		return err
@@ -556,8 +608,12 @@ func (r *CatalogRepo) DeleteSandbox(id string) error {
 	if reserved {
 		return errors.New("默认运行沙箱不能删除；可编辑配置或新建其他沙箱")
 	}
-	if _, ok := r.Sandbox(id); !ok {
+	profile, ok := r.Sandbox(id)
+	if !ok {
 		return fmt.Errorf("sandbox not found")
+	}
+	if profile.ID != "" {
+		id = profile.ID
 	}
 	return r.DB.Table("sandboxes").Where("id = ?", id).Delete(nil).Error
 }
@@ -672,6 +728,9 @@ func (r *CatalogRepo) publishStoredWorkflow(id string) (domain.WorkflowDefinitio
 		return domain.WorkflowDefinition{}, errors.New("workflow not found")
 	}
 	if !workflowNeedsPublish(v) {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
 		return v, nil
 	}
 	v.Version = nextWorkflowVersion(v)
@@ -696,10 +755,12 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
-	if err := domain.ValidateWorkflowApprovals(v); err != nil {
-		return err
-	}
 	v = normalizeWorkflowDefinition(v)
+	if publishing || v.Status == "published" {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return err
+		}
+	}
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
 			return fmt.Errorf("sandbox profile %q not found", v.SandboxProfileID)
@@ -822,10 +883,6 @@ func (r *CatalogRepo) Repositories() []domain.Repository {
 	return out
 }
 
-func (r *CatalogRepo) RepositoriesForProject(projectID string) []domain.Repository {
-	return payloadList[domain.Repository](r.DB, "repositories", "project_id = ?", projectID)
-}
-
 func (r *CatalogRepo) Repository(id string) (domain.Repository, bool) {
 	return payloadOne[domain.Repository](r.DB, "repositories", id)
 }
@@ -926,7 +983,7 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			if result == "" {
 				result = v.LastAssistantMessage
 			}
-			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError)
+			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError, locale.Language(v.Language))
 		}
 		return nil
 	})

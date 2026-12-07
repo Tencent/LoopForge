@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"strings"
 	"time"
 )
@@ -13,6 +14,7 @@ type User struct {
 	CodexBaseURL               string            `json:"codexBaseUrl,omitempty"`
 	ClaudeCodeAPIKey           string            `json:"claudeCodeApiKey,omitempty"`
 	ClaudeCodeAPIKeyConfigured bool              `json:"claudeCodeApiKeyConfigured,omitempty"`
+	ClaudeCodeAuthMode         string            `json:"claudeCodeAuthMode,omitempty"`
 	ClaudeCodeBaseURL          string            `json:"claudeCodeBaseUrl,omitempty"`
 	// CodexModels and ClaudeCodeModels are the model catalogs AI 对话 offers
 	// for that CLI, in display order. Empty follows the CLI's built-in models
@@ -54,6 +56,61 @@ type User struct {
 
 // Disabled reports whether the account has been 停用.
 func (u User) Disabled() bool { return u.DisabledAt != nil && !u.DisabledAt.IsZero() }
+
+const (
+	ClaudeCodeAuthAPIKey = "api-key"
+	ClaudeCodeAuthBearer = "bearer"
+)
+
+var (
+	ErrInvalidClaudeCodeAuthMode         = errors.New("请选择有效的 Claude Code 认证方式")
+	ErrInvalidClaudeCodeBearerCredential = errors.New("请填写有效的 Claude Code Bearer Token")
+	ErrClaudeCodeCredentialRequired      = errors.New("请先填写 Claude Code API Key 或 Bearer Token")
+)
+
+// SplitClaudeCodeCredential interprets an explicit Bearer prefix on a saved
+// Claude Code credential. A malformed Bearer value has no usable secret.
+func SplitClaudeCodeCredential(value string) (secret, mode string) {
+	value = strings.TrimSpace(value)
+	scheme, token, _ := strings.Cut(value, " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return value, ClaudeCodeAuthAPIKey
+	}
+	token = strings.TrimSpace(token)
+	if strings.ContainsAny(token, " \t\r\n\x00") {
+		return "", ClaudeCodeAuthBearer
+	}
+	return token, ClaudeCodeAuthBearer
+}
+
+// NormalizeClaudeCodeCredential applies the selected scheme using the existing
+// storage format. An empty mode keeps the legacy prefix-based behavior.
+func NormalizeClaudeCodeCredential(value, mode string) (string, error) {
+	secret, currentMode := SplitClaudeCodeCredential(value)
+	if currentMode == ClaudeCodeAuthBearer && secret == "" {
+		return "", ErrInvalidClaudeCodeBearerCredential
+	}
+	switch mode {
+	case "":
+		return strings.TrimSpace(value), nil
+	case ClaudeCodeAuthAPIKey, ClaudeCodeAuthBearer:
+	default:
+		return "", ErrInvalidClaudeCodeAuthMode
+	}
+	if secret == "" {
+		return "", ErrClaudeCodeCredentialRequired
+	}
+	if mode == ClaudeCodeAuthBearer {
+		if strings.ContainsAny(secret, " \t\r\n\x00") {
+			return "", ErrInvalidClaudeCodeBearerCredential
+		}
+		return "Bearer " + secret, nil
+	}
+	if strings.EqualFold(secret, "Bearer") {
+		return "", ErrInvalidClaudeCodeBearerCredential
+	}
+	return secret, nil
+}
 
 // HasExecutorCredential reports whether the user has their own key for a CLI.
 func (u User) HasExecutorCredential(kind string) bool {
@@ -108,7 +165,6 @@ type GitHTTPCredential struct {
 	Host     string `json:"host"`
 	Username string `json:"username,omitempty"`
 	Managed  bool   `json:"managed,omitempty"`
-	Active   bool   `json:"active,omitempty"` // The effective account for this endpoint.
 }
 
 // GitUsername is the Basic-auth user Git sends with the token.
@@ -162,9 +218,8 @@ type GitHTTPCredentialSecret struct {
 // Queued tasks and public management responses always remove these values.
 type GitHTTPExecutionCredential struct {
 	GitHTTPCredential
-	Token         string    `json:"token"`
-	ExpiresAt     time.Time `json:"expiresAt,omitempty"`
-	ProjectShared bool      `json:"projectShared,omitempty"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt,omitempty"`
 }
 
 // NormalizeGitPlatform reports ok=false for a platform outside the three kinds.
@@ -204,6 +259,10 @@ func PublicUser(u User) User {
 	u.CodexAPIKeyConfigured = strings.TrimSpace(u.CodexAPIKey) != ""
 	u.CodexAPIKey = ""
 	u.ClaudeCodeAPIKeyConfigured = strings.TrimSpace(u.ClaudeCodeAPIKey) != ""
+	u.ClaudeCodeAuthMode = ""
+	if u.ClaudeCodeAPIKeyConfigured {
+		_, u.ClaudeCodeAuthMode = SplitClaudeCodeCredential(u.ClaudeCodeAPIKey)
+	}
 	u.ClaudeCodeAPIKey = ""
 	u.GitTokenOAuth = strings.TrimSpace(u.GongfengRefreshToken) != ""
 	u.GitToken = ""

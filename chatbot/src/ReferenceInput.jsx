@@ -8,6 +8,7 @@ import MentionPicker from "./MentionPicker";
 import HarnessIcon from "./HarnessIcon";
 import { insertMention, mentionAt } from "./mentions.js";
 import { elementTitle } from "./element-context.js";
+import { uiText } from "./display-copy.js";
 
 // Shared by ordinary conversations and scheduled prompts. The parent owns the
 // draft; picking an asset always changes its text and structured references together.
@@ -22,6 +23,7 @@ export default forwardRef(function ReferenceInput(
     onError,
     editorRef,
     issueId,
+    issueUnavailable,
     canManageIssue,
     onManageIssue,
     textareaProps = {},
@@ -77,7 +79,7 @@ export default forwardRef(function ReferenceInput(
       (item) => item.type === asset.type && item.id === asset.id,
     );
     if (!exists && references.length >= 12) {
-      onError?.("每次最多引用 12 个对象。");
+      onError?.(uiText("每次最多引用 12 个对象。", "You can reference up to 12 items at once."));
       return;
     }
     const next = textareaProps.readOnly
@@ -109,6 +111,7 @@ export default forwardRef(function ReferenceInput(
           )?.focus({ preventScroll: true })
         }
         issueId={issueId}
+        issueUnavailable={issueUnavailable}
         canManageIssue={canManageIssue}
         onManageIssue={onManageIssue}
       />
