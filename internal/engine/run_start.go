@@ -177,7 +177,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&executionContext, repositories)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(locale.Language(executionContext.Language), &executionContext, repositories)
 		if err != nil {
 			return domain.Run{}, err
 		}

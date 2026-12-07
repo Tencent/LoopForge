@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -245,7 +246,11 @@ func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.Teleme
 	return e.planSOPExecutorSteps(wf, ec, preflight, nil)
 }
 
-func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool, steps []SOPPreflightStep) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool, steps []SOPPreflightStep, languages ...locale.Language) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
 	defaults := access.defaults()
@@ -286,7 +291,11 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 				if requirement.Configured {
 					requirement.CredentialSource = access.credentialSource(ex.Kind)
 				}
-				steps[index].Role, steps[index].Executor = role.Name, &requirement
+				roleName := role.Name
+				if lang == locale.English && (wf.Generic || wf.ID == BaselineAlignWorkflowID || roleIDs[role.ID]) {
+					roleName = role.LocalizedTemplateRole(lang).Name
+				}
+				steps[index].Role, steps[index].Executor = roleName, &requirement
 			}
 			if !seen[ex.Kind] {
 				seen[ex.Kind] = true
