@@ -855,7 +855,7 @@ global.state = {data: {executors: [
   {id: 'codex', name: 'Codex'},
   {id: 'claude', name: 'Claude Code'},
   {id: 'opencode', name: 'OpenCode'},
-  {id: 'cursor', name: 'Cursor CLI'},
+  {id: 'cursor', name: 'Cursor / Grok Build'},
   {id: 'agy', name: 'Antigravity'},
   {id: 'kimi', name: 'Kimi Code'},
   {id: 'pi', name: 'Pi'},

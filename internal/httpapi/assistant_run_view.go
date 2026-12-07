@@ -137,10 +137,14 @@ func agentCLICredentialRules() []assistantCredentialRule {
 	var rules []assistantCredentialRule
 	for _, kind := range domain.AgentCLIExecutorKinds {
 		name := assistantEngineLabel(kind)
+		pattern := regexp.QuoteMeta(name)
+		if kind == "cursor" {
+			pattern = "(?:" + pattern + "|Cursor CLI)"
+		}
 		label := name + " API Key"
 		rules = append(rules, assistantCredentialRule{
 			field: assistantEngineCredentialField(kind), label: label,
-			rule:  regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `[^。\n]{0,20}API Key`),
+			rule:  regexp.MustCompile(`(?i)\b` + pattern + `[^。\n]{0,20}API Key`),
 			steps: []string{"到「个人配置 → " + label + "」检查凭据，保存后重试"},
 		})
 	}

@@ -50,7 +50,7 @@ func TestResolveManagedPiBeforePATHAndPreserveOverrides(t *testing.T) {
 	// The integration image also installs Cursor globally. PATH and HOME
 	// isolation deliberately do not disable the supported global fallback.
 	global := found == "/usr/local/bin/cursor-agent" || found == "/usr/bin/cursor-agent"
-	if !global && (!errors.Is(err, errAssistantCLIMissing) || !strings.Contains(err.Error(), "Cursor CLI")) {
+	if !global && (!errors.Is(err, errAssistantCLIMissing) || !strings.Contains(err.Error(), domain.CursorExecutorName)) {
 		t.Fatalf("missing cursor-agent error: %v", err)
 	}
 	local := filepath.Join(home, ".local", "bin", "cursor-agent")

@@ -194,7 +194,7 @@ function runnerStatusLabel(status,lastSeen){
   const seen=lastSeen?` title="${escapeHTML(runnerLastSeen(lastSeen))}"`:'';
   return `<span class="runner-status${style}"${seen}><i aria-hidden="true"></i>${escapeHTML(label)}</span>`;
 }
-const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor CLI',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
+const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor / Grok Build',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
 // Getters: the page language is read when the copy is shown, not when this file loads.
 const runnerAuthLabel={get local(){return lfT('账号登录','Account login')},personal:'API Key'};
 const runnerAuthDescription={

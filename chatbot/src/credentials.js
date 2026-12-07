@@ -5,7 +5,7 @@ import { uiText } from "./display-copy.js";
 // the inputs there so the parent page can scroll to and focus the right card.
 // Keep the rules in sync with credentialHint in web/app/access.js.
 const agentCLIFields = EXECUTORS.filter(({ id }) => !["codebuddy", "codex", "claude-code"].includes(id))
-  .map(({ id, label }) => [`agentCli.${id}`, id === "cursor" ? "Cursor CLI" : label]);
+  .map(({ id, label }) => [`agentCli.${id}`, label]);
 
 export const CREDENTIALS = {
   executors: "执行器",
@@ -177,6 +177,7 @@ export function credentialFieldConfigured(user, field) {
 const RULES = [
   ["executors", /配置至少一个 CLI 的凭据|选择已配置个人凭据的执行器/],
   ...agentCLIFields.map(([field, name]) => [field, new RegExp(`\\b${name}[^。\\n]{0,20}API Key`, "i")]),
+  ["agentCli.cursor", /\bCursor CLI[^。\n]{0,20}API Key/i],
   ["codexApiKey", /Codex[^。\n]{0,64}(?:API Key|\b40[13]\b)|\b40[13]\b[^。\n]{0,64}Codex/i],
   ["claudeCodeApiKey", /Claude Code[^。\n]{0,16}API Key/i],
   [

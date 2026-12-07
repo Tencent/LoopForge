@@ -91,7 +91,7 @@ test("coding tool follows each reply's CLI, with a session fallback for legacy r
     ["codex", "Codex"],
     ["claude-code", "Claude Code"],
     ["opencode", "OpenCode"],
-    ["cursor", "Cursor"],
+    ["cursor", "Cursor / Grok Build"],
     ["agy", "Antigravity"],
     ["kimi", "Kimi Code"],
     ["pi", "Pi"],

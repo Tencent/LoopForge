@@ -102,6 +102,9 @@ func TestChatBareModelAndMissingCredentials(t *testing.T) {
 			t.Errorf("wrong credential for %s: %+v", kind, fix)
 		}
 	}
+	if fix := assistantCredentialProblem("Cursor CLI 拒绝了你的 API Key（401/403）", "owner"); fix == nil || fix.Field != "agentCli.cursor" || fix.Label != domain.CursorExecutorName+" API Key" {
+		t.Errorf("legacy Cursor credential error: %+v", fix)
+	}
 }
 
 // The platform workflow installs Codex before running this test. Its only

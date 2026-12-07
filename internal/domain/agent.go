@@ -22,6 +22,9 @@ var ExecutorEffortLevels = map[string][]string{
 	"zcode":       {"low", "high", "max"},
 }
 
+// CursorExecutorName is the display name of the built-in Cursor executor.
+const CursorExecutorName = "Cursor / Grok Build"
+
 // AgentCLIExecutorKinds are the agent CLIs beyond CodeBuddy / Codex / Claude
 // Code. Their model and MCP configuration lives in a private HOME, so they
 // only run with the responsible user's personal credentials.
