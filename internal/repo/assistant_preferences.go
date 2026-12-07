@@ -25,6 +25,11 @@ func (r *AssistantRepo) AssistantPreferences(userID int64) domain.AssistantPrefe
 	out.SteerOnSend = row.SteerOnSend
 	out.WorkspaceDriver = row.WorkspaceDriver
 	out.Instructions = row.Instructions
+	if row.Skills != nil && strings.TrimSpace(*row.Skills) != "" {
+		_ = json.Unmarshal([]byte(*row.Skills), &out.Skills)
+	}
+	out.MemoryEnabled = row.MemoryEnabled
+	out.Memory = row.Memory
 	out.ApprovalReviewMode = strings.TrimSpace(row.ApprovalReviewMode)
 	out.ApprovalReviewModel = strings.TrimSpace(row.ApprovalReviewModel)
 	if row.ApprovalReviewAPI != nil && strings.TrimSpace(*row.ApprovalReviewAPI) != "" {
@@ -69,6 +74,13 @@ func (r *AssistantRepo) PutAssistantPreferences(userID int64, p domain.Assistant
 			}
 		}
 	}
+	var skillsJSON *string
+	if len(p.Skills) > 0 {
+		if raw, err := json.Marshal(p.Skills); err == nil {
+			s := string(raw)
+			skillsJSON = &s
+		}
+	}
 	row := assistantPreferenceRow{
 		UserID:              userID,
 		ProactiveRoles:      p.ProactiveRoles,
@@ -76,6 +88,9 @@ func (r *AssistantRepo) PutAssistantPreferences(userID int64, p domain.Assistant
 		SteerOnSend:         p.SteerOnSend,
 		WorkspaceDriver:     strings.TrimSpace(p.WorkspaceDriver),
 		Instructions:        strings.TrimSpace(p.Instructions),
+		Skills:              skillsJSON,
+		MemoryEnabled:       p.MemoryEnabled,
+		Memory:              strings.TrimSpace(p.Memory),
 		ApprovalReviewMode:  p.EffectiveApprovalReviewMode(),
 		ApprovalReviewModel: strings.TrimSpace(p.ApprovalReviewModel),
 		ApprovalReviewAPI:   apiJSON,
@@ -85,4 +100,24 @@ func (r *AssistantRepo) PutAssistantPreferences(userID int64, p domain.Assistant
 		return p, err
 	}
 	return r.AssistantPreferences(userID), nil
+}
+
+// PutAssistantMemory replaces only what Main Bot remembers, so a memory
+// update during a turn never overwrites settings saved meanwhile. It fails
+// when the user has not turned memory on.
+func (r *AssistantRepo) PutAssistantMemory(userID int64, memory string) error {
+	if userID <= 0 {
+		return errors.New("user id is required")
+	}
+	now := time.Now().UTC()
+	res := r.DB.Model(&assistantPreferenceRow{}).
+		Where("user_id = ? AND memory_enabled = ?", userID, true).
+		Updates(map[string]any{"memory": strings.TrimSpace(memory), "updated_at": &now})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("memory is turned off")
+	}
+	return nil
 }

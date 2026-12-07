@@ -31,7 +31,10 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 	}
 	var request struct {
 		domain.AssistantPreferences
-		WorkspaceDriver *string `json:"workspaceDriver"`
+		WorkspaceDriver *string   `json:"workspaceDriver"`
+		Skills          *[]string `json:"skills"`
+		MemoryEnabled   *bool     `json:"memoryEnabled"`
+		Memory          *string   `json:"memory"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(400, gin.H{"error": lang.Text("设置格式不正确", "Invalid settings format.")})
@@ -51,6 +54,26 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 			return
 		}
 	}
+	// Clients that predate a field leave it out; keep what was saved.
+	body.Skills, body.MemoryEnabled, body.Memory = existing.Skills, existing.MemoryEnabled, existing.Memory
+	if request.MemoryEnabled != nil {
+		body.MemoryEnabled = *request.MemoryEnabled
+	}
+	if request.Memory != nil {
+		body.Memory = strings.TrimSpace(*request.Memory)
+		if utf8.RuneCountInString(body.Memory) > domain.AssistantPreferencesMemoryMax {
+			c.JSON(400, gin.H{"error": fmt.Sprintf(lang.Text("记忆最多 %d 字", "Memory cannot exceed %d characters."), domain.AssistantPreferencesMemoryMax)})
+			return
+		}
+	}
+	if request.Skills != nil {
+		skills, err := h.assistantBindableSkills(c, user.ID, *request.Skills, lang)
+		if err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		body.Skills = skills
+	}
 	normalized, err := normalizeAndValidateAssistantPreferences(body, existing, lang)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -62,6 +85,29 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		return
 	}
 	c.JSON(200, saved.Sanitized())
+}
+
+// assistantBindableSkills dedupes the skills to bind to Main Bot and keeps
+// them to ones the user can see: shared skills and skills of their projects.
+func (h *assistantHandlers) assistantBindableSkills(c *gin.Context, userID int64, ids []string, lang locale.Language) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		skill, ok := h.repo.Skill(id)
+		if !ok || (!skill.Shared && (skill.ProjectID == "" || !h.workbenchProjectAllowed(c, skill.ProjectID, userID))) {
+			return nil, fmt.Errorf(lang.Text("技能 %s 不存在或你没有权限使用", "Skill %s does not exist or you cannot use it."), id)
+		}
+		out = append(out, id)
+	}
+	if len(out) > domain.AssistantPreferencesSkillsMax {
+		return nil, fmt.Errorf(lang.Text("最多绑定 %d 个技能", "You can bind up to %d skills."), domain.AssistantPreferencesSkillsMax)
+	}
+	return out, nil
 }
 
 // probeApprovalReviewModels backs 「获取可用模型」 in the "帮我批准审查模型 →
