@@ -144,7 +144,7 @@ function clarificationEvidenceHTML(run,kind='approval'){
   const cls=kind==='run'?'run-meta-chip run-clarification-evidence':'approval-clarification';
   return `<span class="${cls}" data-i18n-data>${label}${clarification.revision?` · <code>${escapeHTML(clarification.revision)}</code>`:''}</span>`;
 }
-function approvalQuestionHTML(nr,run,node){
+function approvalQuestionHTML(nr,run,node,nodeId=node?.id){
   const gate=nr?.gateResult;
   const requested=String(gate?.actionRequired||'').trim();
   const exhausted=turnsExhausted(nr);
@@ -158,6 +158,7 @@ function approvalQuestionHTML(nr,run,node){
     ${items.length?`<div><b data-i18n-data>${lfT('待答事项','Items to answer')}</b><ul class="callout-findings" data-i18n-data>${items.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>`:''}
     ${why?`<div class="callout-section"><strong class="callout-label" data-i18n-data>${lfT('为什么需要人工确认','Why approval is needed')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(why)}</p></div>`:''}
     ${!question&&!summary&&!items.length&&!why?`<p data-i18n-data>${lfT('请核对交付物和依据，再决定下一步。','Review the deliverables and evidence before deciding how to continue.')}</p>`:''}
+    ${nodeApproversHTML(run,nodeId)}
     ${clarificationEvidenceHTML(run)}
   </div>`;
 }
@@ -199,12 +200,66 @@ function runDecisionBlock(run){
   return String(member.role||'').trim().toLowerCase()==='viewer'?'viewer':'';
 }
 function canDecideRun(run){return !runDecisionBlock(run)}
-function runReadOnlyHTML(run){
+// An approval node may name its approvers, by user or by role (node.approvers
+// in a LOOP, nodes[id].approvers in run views); the server
+// (requireNodeApprover) then refuses everyone else except platform admins.
+function approverRoleOptions(){
+  return [
+    {id:'owner',label:lfT('项目 Owner','Project owner')},
+    {id:'maintainer',label:lfT('项目维护者','Project maintainers')},
+    {id:'member',label:lfT('项目成员','Project members')},
+    {id:'responsible',label:lfT('运行负责人','Run owner')},
+  ];
+}
+function approverUserIds(approvers){return (approvers?.userIds||[]).map(Number).filter(id=>id>0)}
+function approverRoles(approvers){const known=approverRoleOptions().map(r=>r.id);return (approvers?.roles||[]).filter(role=>known.includes(role))}
+function approversDesignated(approvers){return approverUserIds(approvers).length>0||approverRoles(approvers).length>0}
+// With a run, the run owner role also names who that is for this run.
+function approversText(approvers,run){
+  const responsible=userDisplay(userById(Number(run?.executionContext?.responsibleUserId)));
+  const roles=approverRoles(approvers).map(role=>{
+    const label=approverRoleOptions().find(r=>r.id===role).label;
+    return role==='responsible'&&responsible?lfT(`${label}（${responsible}）`,`${label} (${responsible})`):label;
+  });
+  const users=approverUserIds(approvers).map(id=>userDisplay(userById(id))||`用户 ${id}`);
+  return [...roles,...users].join(lfT('、',', '));
+}
+// Mirrors domain.NodeApprovers.Allows: roles resolve against the run's project
+// and its responsible user.
+function approversAllow(approvers,run,uid){
+  if(!(uid>0))return false;
+  if(approverUserIds(approvers).includes(uid))return true;
+  const project=(state.data?.projects||[]).find(p=>p.id===runWriteProjectId(run));
+  const memberRole=(project?.members||[]).filter(m=>Number(m.userId)===uid).map(m=>String(m.role||'').trim().toLowerCase()||'member')[0]||'';
+  return approverRoles(approvers).some(role=>role==='owner'?Number(project?.ownerId)===uid
+    :role==='responsible'?Number(run?.executionContext?.responsibleUserId)===uid
+    :memberRole===role);
+}
+function nodeApprovers(run,nodeId){
+  const node=(run?.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId);
+  return run?.nodes?.[nodeId]?.approvers||(node?.type==='approval'?node.approvers:null)||null;
+}
+function nodeDecisionBlock(run,nodeId){
+  const block=runDecisionBlock(run);
+  if(block||!state.authRequired||state.currentUser?.isPlatformAdmin)return block;
+  const approvers=nodeApprovers(run,nodeId);
+  return approversDesignated(approvers)&&!approversAllow(approvers,run,Number(state.currentUser?.id))?'approver':'';
+}
+function nodeApproversHTML(run,nodeId){
+  const approvers=nodeApprovers(run,nodeId);
+  if(!approversDesignated(approvers))return '';
+  return `<div class="callout-section approval-assignees"><strong class="callout-label" data-i18n-data>${lfT('指定确认人','Designated approvers')}</strong><p class="callout-text" data-i18n-data>${escapeHTML(approversText(approvers,run))}</p></div>`;
+}
+function runReadOnlyHTML(run,nodeId){
+  const block=nodeId?nodeDecisionBlock(run,nodeId):runDecisionBlock(run);
+  const shown=nodeApprovers(run,nodeId);
+  const names=block==='approver'&&approversDesignated(shown)?approversText(shown,run):'';
   const text={
     guest:lfT('登录后才能审批或取消这次运行。','Sign in to approve or cancel this run.'),
     outsider:lfT('你不是该项目的成员，不能审批或取消这次运行。','You are not a member of this project, so you cannot approve or cancel this run.'),
     viewer:lfT('你是该项目的只读成员，不能审批或取消这次运行。','You are a read-only member of this project, so you cannot approve or cancel this run.'),
-  }[runDecisionBlock(run)]||'';
+    approver:lfT(`这一步只能由指定确认人处理：${names}。`,`Only the designated approvers can decide this step: ${names}.`),
+  }[block]||'';
   return `<div class="human-decision"><div class="human-gate-brief"><div class="callout-section"><strong class="callout-label">只读</strong><p class="callout-text" data-i18n-data>${text}</p></div></div></div>`;
 }
 // Waiting starts when the gate asked a human, not when the run started.
@@ -259,7 +314,7 @@ async function checkApprovalReminders(){
       const nodeId=waitingNodeId(run);
       if(run.status!=='waiting'||run.kind==='workspace'||run.workflowSnapshot?.collaborationMode==='group'||
         run.workflowId==='scheduled-baseline-align'||Number(run.executionContext?.responsibleUserId)!==Number(state.currentUser.id)||
-        !nodeId||run.pauseRequested||!canDecideRun(run))continue;
+        !nodeId||run.pauseRequested||nodeDecisionBlock(run,nodeId))continue;
       const node=run.nodes[nodeId];
       const marker=JSON.stringify([run.id,nodeId,node.attempt,node.reworkCount]);
       const late=approvalOverdue(run,nodeId);
@@ -339,8 +394,8 @@ function humanDecisionPanelHTML(runId,nodeId,nr,node,nodes,run=cachedRun(runId))
   if(run&&!run.pauseRequested&&runRecoveryKind(nr))return failedNodeRecoveryCalloutHTML(runId,node||{id:nodeId},nr,{run});
   const field=isScriptWorkflowNode(node)?'':humanContextFieldHTML(nr?.gateResult?.actionRequired||nr?.gateResult?.findings?.length||node?.taskPrompt);
   const buttons=waitingActionButtons(runId,nodeId,nr,node,nodes,run);
-  const actions=canDecideRun(run)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run);
-  return `<div class="human-decision" data-human-context-root>${approvalQuestionHTML(nr,run,node)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr)}</div>`;
+  const actions=!nodeDecisionBlock(run,nodeId)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run,nodeId);
+  return `<div class="human-decision" data-human-context-root>${approvalQuestionHTML(nr,run,node,nodeId)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr)}</div>`;
 }
 function failedNodeId(run){
   const nodes=run?.workflowSnapshot?.nodes||[];
@@ -580,9 +635,9 @@ function approvalCalloutHTML(node,nr,nodes,run=state.activeRun){
   const gate=nr?.gateResult;
   const buttons=waitingActionButtons(run?.id||'',node?.id||'',nr,node,nodes,run,false);
   const title=turnsExhausted(nr)?'对话轮次已用尽':(gate?.decision==='human'?'等待人工确认':'需要人工判断');
-  const actions=canDecideRun(run)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run);
+  const actions=!nodeDecisionBlock(run,node?.id)?(buttons?`${field}<div class="ap-buttons">${buttons}</div>${approvalActionScopeHTML(nr,node)}`:''):runReadOnlyHTML(run,node?.id);
   const approvalKey=JSON.stringify([node?.id,nr?.attempt||0,nr?.reworkCount||0,gate?.decision||'']);
-  return `<div class="approval-callout human" data-human-context-root data-run-approval="${escapeHTML(approvalKey)}"><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div>${approvalQuestionHTML(nr,run,node)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr)}</div>`;
+  return `<div class="approval-callout human" data-human-context-root data-run-approval="${escapeHTML(approvalKey)}"><div class="callout-head"><div class="callout-title-row"><span class="callout-badge human">待确认</span><b class="callout-title">${title}</b><span class="callout-node-name">${lfT('步骤：','Step: ')}<b data-i18n-data>${nodeTitle}</b></span></div></div>${approvalQuestionHTML(nr,run,node,node?.id)}${approvalReviewLinksHTML(run,node)}${actions}${humanGateSectionsHTML(nr)}</div>`;
 }
 async function retryWaitingNode(runId,nodeId,fromEl){
   if(queuedRunActionBlocked(runId))return;
@@ -682,7 +737,12 @@ function approvalItems(){
   // 登录用户只看分派给自己的流程；responsibleUserId 为 0 的历史/无主流程对所有人可见，
   // 避免升级后旧数据被藏没（可用新增的「取消流程」清理）。
   if(!uid)return waiting;
-  return waiting.filter(r=>{const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid});
+  // 指定了确认人的人工门禁只进被指定人的「待我确认」，不再按运行责任人分派。
+  return waiting.filter(r=>{
+    const approvers=Object.values(r.nodes||{}).find(n=>n?.status==='waiting_approval')?.approvers;
+    if(approvers?.userIds?.length||approvers?.roles?.length)return approversAllow(approvers,r,uid);
+    const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid;
+  });
 }
 // /api/bootstrap 不带 runs，首屏单独拉一次，否则徽标要等进了「待我确认」才出现。
 async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=runs;updateApprovalBadge()}}catch{}}
@@ -710,8 +770,9 @@ function approvalNodeDef(r){
   return (r?.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)||null;
 }
 function approvalSelectable(r){
-  if(!r||r.status!=='waiting'||!runAcceptsApproval(r)||!canDecideRun(r))return false;
+  if(!r||r.status!=='waiting'||!runAcceptsApproval(r))return false;
   const nodeId=waitingNodeId(r),nr=r.nodes?.[nodeId];
+  if(nodeDecisionBlock(r,nodeId))return false;
   return !!nodeId&&nr?.status==='waiting_approval'&&!turnsExhausted(nr)&&!runRecoveryKind(nr);
 }
 function approvalSelectedRuns(items){
