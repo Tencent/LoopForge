@@ -240,7 +240,7 @@ func TestOIDCLogin(t *testing.T) {
 		name, reason string
 		claims       map[string]any
 	}{
-		{"different subject case", "unlinked", map[string]any{"sub": "pilot-subject"}},
+
 		{"different issuer", "invalid", map[string]any{"iss": issuer + "/another-tenant"}},
 		{"different audience", "invalid", map[string]any{"aud": "another-app"}},
 		{"additional audience", "invalid", map[string]any{"aud": []string{"loopforge", "another-app"}, "azp": "loopforge"}},
@@ -255,6 +255,57 @@ func TestOIDCLogin(t *testing.T) {
 			}
 		})
 	}
+
+	// A first-time identity is provisioned on sign-in (the way new-api and
+	// mcphub enrol people) rather than bounced to a password form.
+	t.Run("first-time identity is provisioned", func(t *testing.T) {
+		callback, browser := start(t, auth.OIDCStartPath, "new-person", map[string]any{
+			"sub": "New-Person", "preferred_username": "New.Person", "name": "New Person",
+		})
+		rec := get(callback, browser)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+			t.Fatalf("first-time sign-in = %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		if oidcTestCookie(rec, authCookieName) == nil {
+			t.Fatal("first-time sign-in did not issue a session")
+		}
+		created, ok := store.UserByLoginName("new.person")
+		if !ok || created.ChineseName != "New Person" || created.ID == user.ID {
+			t.Fatalf("provisioned account = %+v ok=%v", created, ok)
+		}
+		// Signing in again lands on the same account, not a second one.
+		callback, browser = start(t, auth.OIDCStartPath, "new-person-again", map[string]any{"sub": "New-Person", "preferred_username": "New.Person"})
+		if rec := get(callback, browser); rec.Header().Get("Location") != "/" || rec.Code != http.StatusSeeOther {
+			t.Fatalf("second sign-in = %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		if again, err := store.UserByOIDCIdentity(t.Context(), issuer, "New-Person"); err != nil || again.ID != created.ID {
+			t.Fatalf("second sign-in did not reuse the account: %+v", again)
+		}
+	})
+
+	// Subject is case-sensitive and opaque, so a different spelling is a
+	// different person: it gets its own account instead of sharing one.
+	t.Run("subject case is a different identity", func(t *testing.T) {
+		callback, browser := start(t, auth.OIDCStartPath, "case-subject", map[string]any{"sub": "pilot-subject"})
+		rec := get(callback, browser)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+			t.Fatalf("case-different subject = %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		other, err := store.UserByOIDCIdentity(t.Context(), issuer, "pilot-subject")
+		if err != nil || other.ID == user.ID {
+			t.Fatalf("case-different subject reused the wrong account: %+v err=%v", other, err)
+		}
+	})
+
+	// A name another account already holds is refused, never attached: the
+	// provider name is a label, not a key.
+	t.Run("name taken is refused", func(t *testing.T) {
+		callback, browser := start(t, auth.OIDCStartPath, "name-taken", map[string]any{"sub": "Impostor", "preferred_username": "existing-user"})
+		rec := get(callback, browser)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != oidcLoginPage("/", "nametaken") || oidcTestCookie(rec, authCookieName) != nil {
+			t.Fatalf("name collision = %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+	})
 
 	// A 停用 account keeps its link but must not get a session: the password
 	// paths refuse it, and the provider path has to agree or 停用 stops meaning

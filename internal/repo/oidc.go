@@ -2,6 +2,8 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -128,6 +130,123 @@ func (r *UsersRepo) LinkOIDCIdentity(ctx context.Context, issuer, subject string
 		}
 		return err
 	})
+}
+
+// ErrOIDCLoginTaken reports that the name the identity wants to claim already
+// belongs to an account this identity is not linked to.
+var ErrOIDCLoginTaken = errors.New("该企业账号的用户名已被占用")
+
+// EnsureOIDCAccount resolves a verified identity to an account, provisioning
+// one on first sign-in. It is the auto-enrolment path (the way new-api and
+// mcphub behave): a first-time user does not have to create a password account
+// and link it afterwards.
+//
+// The identity is the only key. A name from the provider is a hint used to
+// label a new account; if that name already belongs to someone else the login
+// is refused rather than attached, because silently handing one person's
+// account to another is the one outcome that is never acceptable.
+func (r *UsersRepo) EnsureOIDCAccount(ctx context.Context, issuer, subject, loginHint, displayHint string) (domain.User, error) {
+	user, err := r.UserByOIDCIdentity(ctx, issuer, subject)
+	if err == nil {
+		return user, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.User{}, err
+	}
+	login := normaliseOIDCLogin(loginHint)
+	display := strings.TrimSpace(displayHint)
+	if display == "" {
+		display = login
+	}
+	var created domain.User
+	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Re-check under the transaction: two tabs finishing at once must
+		// converge on one account, not create two.
+		var existing oidcIdentityRow
+		err := r.locking(tx).Take(&existing, "issuer = ? AND subject = ?", issuer, subject).Error
+		if err == nil {
+			created, _ = r.User(existing.UserID)
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if login == "" {
+			// No usable name in the token: derive a stable one from the
+			// subject so the account is still identifiable and reproducible.
+			login = oidcSubjectLogin(subject)
+		}
+		var present int64
+		if err := tx.Model(&userRow{}).Where("login_name = ?", login).Count(&present).Error; err != nil {
+			return err
+		}
+		if present > 0 {
+			return ErrOIDCLoginTaken
+		}
+		now := time.Now().UTC()
+		// Not Create: userRow carries no auto-increment tag and GORM would
+		// otherwise try to write an explicit id of 0.
+		if err := tx.Exec("INSERT INTO users (login_name, chinese_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+			login, display, now, now).Error; err != nil {
+			lowered := strings.ToLower(err.Error())
+			if strings.Contains(lowered, "duplicate") || strings.Contains(lowered, "unique constraint") {
+				return ErrOIDCLoginTaken
+			}
+			return err
+		}
+		var row userRow
+		if err := tx.Take(&row, "login_name = ?", login).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&oidcIdentityRow{
+			Issuer: issuer, Subject: subject, UserID: row.ID, LinkedAt: &now, LinkedBy: "oidc-auto",
+		}).Error; err != nil {
+			lowered := strings.ToLower(err.Error())
+			if strings.Contains(lowered, "duplicate") || strings.Contains(lowered, "unique constraint") {
+				return ErrOIDCLoginTaken
+			}
+			return err
+		}
+		created = domain.User{ID: row.ID, LoginName: row.LoginName, ChineseName: row.ChineseName, CreatedAt: now}
+		return nil
+	})
+	if err != nil {
+		return domain.User{}, err
+	}
+	if created.ID == 0 {
+		// The transaction found the identity after the first lookup missed it;
+		// read the account back through the normal path.
+		return r.UserByOIDCIdentity(ctx, issuer, subject)
+	}
+	return created, nil
+}
+
+// normaliseOIDCLogin maps a provider name onto the platform's login alphabet.
+// Anything that cannot be represented is dropped rather than mangled, and the
+// caller falls back to the subject-derived name.
+func normaliseOIDCLogin(raw string) string {
+	var b strings.Builder
+	for _, c := range strings.TrimSpace(raw) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_', c == '.', c == '-':
+			b.WriteRune(c)
+		case c >= 'A' && c <= 'Z':
+			b.WriteRune(c + ('a' - 'A'))
+		}
+		if b.Len() >= 64 {
+			break
+		}
+	}
+	out := strings.TrimLeft(b.String(), "_.-")
+	if len(out) < 2 {
+		return ""
+	}
+	return out
+}
+
+func oidcSubjectLogin(subject string) string {
+	sum := sha256.Sum256([]byte(subject))
+	return "oidc-" + hex.EncodeToString(sum[:])[:16]
 }
 
 // OIDCIdentitiesByUser lists the links an account can sign in with.
