@@ -33,7 +33,9 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 		}
 		entries[id] = entry
 	}
-	if err := runtime.WriteAgentCLIMCPConfig(kind, runtime.AgentCLIHome{Base: o.Root, Rel: "home"}, entries, runtime.AgentCLIMCPOptions{ReadOnly: !o.Workspace}); err != nil {
+	if err := runtime.WriteAgentCLIMCPConfig(kind, runtime.AgentCLIHome{Base: o.Root, Rel: "home"}, entries, runtime.AgentCLIMCPOptions{
+		ReadOnly: !o.Workspace, SubagentBlockedTools: subagentBlockedTools,
+	}); err != nil {
 		return assistantCLIInvocation{}, err
 	}
 	resume := ""
@@ -98,6 +100,11 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 		credentials: runtime.RunCredentials{AgentCLI: map[string]runtime.ProviderCredential{kind: o.User}},
 		sessionRef:  resume,
 		translate: func(line string) []string {
+			if kind == runtime.AgentCLICursor {
+				if observed := runtime.CursorSubagentFrame(line); observed != "" {
+					return []string{observed}
+				}
+			}
 			out := translate(line)
 			for i, translated := range out {
 				var finished bool
