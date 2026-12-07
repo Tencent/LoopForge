@@ -24,6 +24,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/locale"
 	"agentflow/internal/mcpserver"
 	"agentflow/internal/notification"
 	"agentflow/internal/observability"
@@ -237,7 +238,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		}
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	})
-	g.Use(logging(), securityHeaders(), cors(), gzipMaybe())
+	g.Use(logging(), securityHeaders(), cors(), gzipMaybe(), requestLanguage())
 	g.Use(api.tokens.userAccessAuth())
 	if basicUser != "" && basicPass != "" {
 		g.Use(basicAuth(basicUser, basicPass))
@@ -258,6 +259,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	// --- auth & users ---
 	g.GET("/api/health", api.health)
+	g.GET("/api/platform/release", api.platformRelease)
 	g.GET("/api/auth/current", api.auth.authCurrent)
 	g.POST("/api/auth/password", api.auth.authPassword)
 	g.GET("/api/auth/setup", api.auth.authSetup)
@@ -279,6 +281,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/auth/photo/:spec/:username", api.auth.authPhoto)
 	g.GET("/api/auth/tokens", api.tokens.authTokens)
 	g.POST("/api/auth/tokens", api.tokens.authTokens)
+	g.POST("/api/auth/tokens/:id/reveal", api.tokens.authTokenReveal)
 	g.DELETE("/api/auth/tokens/:id", api.tokens.authToken)
 	g.GET("/api/users", api.users.users)
 	g.GET("/api/platform/admins", api.users.platformAdmins)
@@ -286,6 +289,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/platform/accounts", api.users.platformAccounts)
 	g.POST("/api/platform/accounts", api.users.platformAccounts)
 	g.PUT("/api/platform/accounts/:id/password", api.users.resetPlatformAccountPassword)
+	g.PUT("/api/platform/accounts/:id/disabled", api.users.setPlatformAccountDisabled)
 	g.GET("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.PUT("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.DELETE("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
@@ -462,6 +466,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/requirement", api.issues.issue)
 	g.Any("/api/issues/:id/sops", api.issues.issue)
 	g.Any("/api/issues/:id/dispatch", api.issues.issue)
+	g.POST("/api/issues/:id/dispatch-preflight", api.issues.issue)
 	rooms := &roomsHandlers{deps: d}
 	g.GET("/api/rooms", rooms.rooms)
 	g.POST("/api/rooms", rooms.rooms)
@@ -526,6 +531,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/mcp-servers", api.mcp.mcpServers)
 	g.DELETE("/api/mcp-servers", api.mcp.mcpServers)
 	g.POST("/api/mcp-servers/import", api.mcp.mcpImport)
+	g.POST("/api/mcp-servers/:id/probe", api.mcp.probeMCPServer)
 	g.POST("/api/mcp-servers/:id/files", api.mcp.mcpFiles)
 	g.GET("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
 	g.DELETE("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
@@ -610,6 +616,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// --- runs ---
 	g.GET("/api/runs", api.runs.runs)
 	g.POST("/api/runs", api.runs.runs)
+	g.POST("/api/runs/preflight", api.runs.runs)
 	g.GET("/api/runs/:id", api.runs.run)
 	g.GET("/api/runs/:id/wait", api.runs.waitRun)
 	g.DELETE("/api/runs/:id", api.runs.run)
@@ -653,6 +660,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runs/:id/preview", api.previews.runPreview)
 	g.GET("/api/runs/:id/preview/download", api.previews.downloadRunPreview)
 	g.PUT("/api/runs/:id/preview/backend", api.previews.updatePreviewBackend)
+	g.PUT("/api/runs/:id/preview/sites/:site/backend", api.previews.updatePreviewBackend)
 	g.POST("/api/runs/:id/preview/session", api.previews.runPreviewSession)
 	g.DELETE("/api/runs/:id/preview/session/:sid", api.previews.deletePreviewSession)
 	g.DELETE("/api/runs/:id/preview", api.previews.deletePreview)
@@ -668,8 +676,10 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/sync/create", api.syncAPI.syncCreate)
 	g.GET("/api/shared-schedule-tasks", api.schedule.sharedScheduleTasks)
 	g.GET("/api/shared-schedule-tasks/:id/versions", api.schedule.sharedScheduleVersions)
+	g.GET("/api/schedule-jobs/:id/publish-preview", api.schedule.previewPublishSharedSchedule)
 	g.POST("/api/schedule-jobs/:id/publish", api.schedule.publishSharedSchedule)
 	g.GET("/api/schedule-jobs", api.schedule.scheduleJobs)
+	g.GET("/api/schedule-jobs/cron-preview", api.schedule.previewScheduleCron)
 	g.PUT("/api/schedule-jobs", api.schedule.scheduleJobs)
 	g.POST("/api/schedule-jobs", api.schedule.scheduleJobs)
 	// master 子树语义：非 DELETE（或 DELETE 之外的方法）落到 handler 末尾
@@ -689,6 +699,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runners/default", api.runners.runnerDefault)
 	g.PUT("/api/runners/default", api.runners.runnerDefaultSet)
 	g.DELETE("/api/runners/:id", api.runners.runnerRemove)
+	g.PUT("/api/runners/:id/name", api.runners.runnerNameSet)
 	g.PUT("/api/runners/platform/run-limit", api.runners.platformRunnerRunLimitSet)
 	g.PUT("/api/runners/platform/privileged-sandbox", api.runners.platformRunnerPrivilegedSandboxSet)
 	g.PUT("/api/runners/:id/run-limit", api.runners.runnerRunLimitSet)
@@ -805,7 +816,27 @@ func serveBindCLIScript(c *gin.Context) {
 }
 
 func (s *Server) health(c *gin.Context) {
+	if c.Query("ready") == "1" {
+		s.ready(c)
+		return
+	}
 	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+}
+
+func (s *Server) ready(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if s.repo != nil {
+		db, err := s.repo.DB.DB()
+		if err == nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+			defer cancel()
+			if db.PingContext(ctx) == nil {
+				c.JSON(http.StatusOK, gin.H{"status": "ready"})
+				return
+			}
+		}
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 }
 
 func (s *Server) capabilities(c *gin.Context) {
@@ -872,6 +903,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 			break
 		}
 	}
+	catalogProjects := projects
 	projects = s.filterVisibleProjects(c.Request, projects)
 	if allowedProjects, restricted := s.visibleProjectIDSet(c.Request); restricted {
 		visibleRepos := make([]domain.Repository, 0, len(repositories))
@@ -895,11 +927,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	if len(sharedModels) > 0 {
 		sponsoredModel = sharedModels[0]
 	}
+	lang := locale.Request(c.Request)
 	c.JSON(200, map[string]any{
 		"businessDomains": businessDomains, "projects": domain.PublicProjects(projects), "repositories": domain.PublicRepositories(repositories),
-		"agents": catalogAgents(agents), "rules": rules, "skills": skills, "mcpServers": mcpServers,
+		"agents": catalogAgents(agents, lang), "rules": rules, "skills": skills, "mcpServers": mcpServers,
 		"executors": executors, "sandboxes": sandboxes,
-		"workflows": workflows, "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
+		"workflows": workflowCatalogEntries(workflows, catalogProjects, lang), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
 		"users":        domain.PublicUsers(users),
 		"storage":      s.repo.StorageInfo(),
 		"capabilities": map[string]bool{"docker": runtime.DockerReady()},
@@ -955,9 +988,23 @@ func isLoopbackAddr(remote string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func catalogAgents(agents []domain.AgentDefinition) []domain.AgentDefinition {
+func isBuiltInTemplateAgent(agent domain.AgentDefinition) bool {
+	// Only the platform-owned baseline align role lives in the agents table as a
+	// built-in catalog role; project roles may choose any ID including "generic-*".
+	projectID := strings.TrimSpace(agent.ProjectID)
+	return agent.ID == domain.BaselineAlignAgentID && (projectID == "" || projectID == "platform")
+}
+
+func catalogAgents(agents []domain.AgentDefinition, languages ...locale.Language) []domain.AgentDefinition {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	out := make([]domain.AgentDefinition, len(agents))
 	for i, agent := range agents {
+		if lang == locale.English && isBuiltInTemplateAgent(agent) {
+			agent = agent.LocalizedTemplateRole(lang)
+		}
 		out[i] = domain.AgentDefinition{
 			ID: agent.ID, Name: agent.Name, Version: agent.Version, ProjectID: agent.ProjectID, Shared: agent.Shared,
 			Description:     clipRunText(agent.Description, 160),

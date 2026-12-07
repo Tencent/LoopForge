@@ -26,6 +26,7 @@ const (
 	RunnerWorkspaceOperationTree              = "tree"
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
+	RunnerWorkspaceOperationReviewDiff        = "review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
@@ -114,6 +115,17 @@ type RunnerWorkspaceRequest struct {
 	Query           string              `json:"query,omitempty"`
 	Ref             string              `json:"ref,omitempty"`
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
+}
+
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
 }
 
 type RunnerWorkspaceRootSettings struct {

@@ -6,6 +6,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 )
 
 // Feedback remains a reader action. It may materialize its own problem, but
@@ -71,6 +72,7 @@ func (h *evolutionHandlers) feedbackFinding(run domain.Run, sig domain.EvoSignal
 		runs = append(runs, run)
 	}
 	in := h.diagnoseInput(sig.ProjectID, evoDefaultWindowDays, runs, h.repo.EvoLevel)
+	in.Language = locale.Language(run.ExecutionContext.Language)
 	for _, f := range evolution.Diagnose(in) {
 		if f.AssetKind != domain.EvoAssetAgent || f.AssetID != agent.ID {
 			continue

@@ -53,6 +53,17 @@ func (h *usersHandlers) user(c *gin.Context) {
 		}
 		body.CodeBuddyInternetEnvironment = &environment
 	}
+	if body.CodeBuddyInternetEnvironment == nil && !body.CodeBuddyAPIKeyClear && strings.TrimSpace(body.CodeBuddyAPIKey) != "" {
+		stored, _ := h.repo.User(id)
+		baseURL := stored.CodeBuddyBaseURL
+		if body.CodeBuddyBaseURL != nil {
+			baseURL = *body.CodeBuddyBaseURL
+		}
+		if strings.TrimSpace(stored.CodeBuddyAPIKey) == "" && strings.TrimSpace(baseURL) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择签发 CodeBuddy API Key 的站点"})
+			return
+		}
+	}
 	baseURLs := []*string{body.CodeBuddyBaseURL, body.CodexBaseURL, body.ClaudeCodeBaseURL}
 	for _, cred := range body.AgentCLICredentials {
 		baseURLs = append(baseURLs, cred.BaseURL)
@@ -93,7 +104,10 @@ func (h *usersHandlers) user(c *gin.Context) {
 	}
 	saved, err := h.repo.UpdateUserCredentials(id, body)
 	if err != nil {
-		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) {
+		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) ||
+			errors.Is(err, domain.ErrInvalidClaudeCodeAuthMode) ||
+			errors.Is(err, domain.ErrInvalidClaudeCodeBearerCredential) ||
+			errors.Is(err, domain.ErrClaudeCodeCredentialRequired) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}

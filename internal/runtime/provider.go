@@ -17,6 +17,8 @@ type SandboxRequirements struct {
 	BunFS            bool
 	// RunnerLoginRelay allows Docker Codex account login to reach the host refresh listener.
 	RunnerLoginRelay bool `json:",omitempty"`
+	// Kept outside the replaceable checkout and set by the workspace owner.
+	dependencyCacheRoot string
 }
 
 type CLIStateRequirement struct {

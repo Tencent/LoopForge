@@ -94,17 +94,17 @@ func TestRoutedBundleScansEachArchiveOnce(t *testing.T) {
 	svc := &Service{store: st, cfg: Config{MaxFiles: limits.MaxFiles, MaxCompressed: limits.MaxCompressed, MaxExpanded: limits.MaxExpanded}}
 	req := httptest.NewRequest("GET", "/preview/tok/", nil)
 	for range 2 {
-		if !svc.routedBundle(req, domain.RunPreview{StorageKey: "spa"}) {
+		if !svc.routedBundle(req, domain.RunPreview{StorageKey: "spa"}, "") {
 			t.Fatal("a bundle with a router must boot on the app path")
 		}
-		if svc.routedBundle(req, domain.RunPreview{ContentSHA256: "static"}) {
+		if svc.routedBundle(req, domain.RunPreview{ContentSHA256: "static"}, "") {
 			t.Fatal("a bundle without a router must keep the preview path")
 		}
 	}
 	if st.opens["spa"] != 1 || st.opens["static"] != 1 {
 		t.Fatalf("each bundle must be scanned once: %v", st.opens)
 	}
-	if !svc.routedBundle(req, domain.RunPreview{StorageKey: "gone"}) {
+	if !svc.routedBundle(req, domain.RunPreview{StorageKey: "gone"}, "") {
 		t.Fatal("an unreadable bundle must fall back to the router behaviour")
 	}
 }

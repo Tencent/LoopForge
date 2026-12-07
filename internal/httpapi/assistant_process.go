@@ -305,6 +305,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			if err != nil {
 				return "", err
 			}
+			if !prepared.RoleProfileFiles {
+				files = slices.DeleteFunc(files, func(file runtime.ConversationFile) bool {
+					return runtime.ConversationAgentCLIRoleAsset(file.Path)
+				})
+			}
 			if !prepared.PromptInputFiles {
 				for _, file := range files {
 					if runtime.ConversationPromptInputAsset(file.Path) {
@@ -750,11 +755,17 @@ func (h *assistantHandlers) testRunnerCLI(ctx context.Context, runnerID, provide
 		UserID: user.ID, ChatOwnerID: user.ID, ChatSessionID: newAssistantSessionID(), ExecutionRunnerID: runnerID,
 		RuntimeMode: domain.AssistantModePlatform, runnerLogin: runnerLogin, transient: true,
 	}
-	_, _, err = runAssistantCLI(ctx, assistantCLIRequest{
+	request := assistantConnectivityRequest(provider, model)
+	request.SessionRoot, request.RemoteBinary, request.RunnerLogin = root, true, runnerLogin
+	request.Execute = h.conversationExecutor(session, root)
+	_, _, err = runAssistantCLI(ctx, request, user, nil)
+	return err
+}
+
+func assistantConnectivityRequest(provider, model string) assistantCLIRequest {
+	return assistantCLIRequest{
 		Executor: provider, Model: model, Prompt: "Respond with OK.",
 		SystemPrompt: "You are a connectivity check. Reply in plain text. Do not use tools.",
-		SessionRoot:  root, ReviewOnly: true, RemoteBinary: true, RunnerLogin: runnerLogin,
-		Execute: h.conversationExecutor(session, root),
-	}, user, nil)
-	return err
+		ReviewOnly:   true,
+	}
 }

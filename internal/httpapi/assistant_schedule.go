@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 )
@@ -84,7 +85,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 	if h == nil || h.repo == nil {
 		return result, fmt.Errorf("未连接数据源")
 	}
-	ctx := withAssistantExecMode(context.Background(), assistantExecModeForApproval(AssistantApprovalAuto))
+	ctx := withAssistantExecMode(locale.WithContext(context.Background(), locale.Language(job.Language)), assistantExecModeForApproval(AssistantApprovalAuto))
 	prompt := strings.TrimSpace(job.AssistantPrompt)
 	if job.SharedTaskID != "" {
 		version, verr := h.repo.SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion)
@@ -256,7 +257,7 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 		if id == 0 || h.repo == nil {
 			return
 		}
-		if user, ok := h.repo.User(id); ok {
+		if user, ok := h.repo.User(id); ok && !user.Disabled() {
 			candidates = append(candidates, user)
 		}
 	}
@@ -292,6 +293,9 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 	user, ok := h.repo.User(job.RunAsUserID)
 	if !ok {
 		return domain.User{}, nil, fmt.Errorf("任务保存人 %s 的账号已不存在，请编辑并保存一次任务，以你的凭据执行", name)
+	}
+	if user.Disabled() {
+		return domain.User{}, nil, fmt.Errorf("任务保存人 %s 的账号已停用，请编辑并保存一次任务，以你的凭据执行", name)
 	}
 	if !scheduleProjectWriter(h.repo, job.ProjectID, user) {
 		return domain.User{}, nil, fmt.Errorf("%s 已不是该项目的可写成员，请编辑并保存一次任务，以你的凭据执行", name)
