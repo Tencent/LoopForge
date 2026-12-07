@@ -685,6 +685,41 @@ test('terminal, human-waiting, paused and cancelling runs stop inspector motion'
   }
 });
 
+test('cancelled runs show a previously waiting approval as cancelled without changing its retry state', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  renderActivityFixture(app);
+  app.evaluate(`
+    state.activeRun.workflowSnapshot.nodes[0].type='approval';
+    state.activeRun.workflowSnapshot.edges=[];
+    state.activeRun.nodes['node-1']={status:'waiting_approval',attempt:1,activity:'等待人工确认'};
+    state.activeRun.nodes['node-2']={status:'running',attempt:1};
+    renderRunDetail(state.activeRun);
+  `);
+  const host = app.document.querySelector('#runDetail');
+  const gateCard = () => host.querySelector('[data-run-node="node-1"]');
+  const nodeStatus = () => host.querySelector('.node-inspector-status');
+  assert.match(gateCard().textContent, /待确认/);
+  assert.equal(nodeStatus().textContent, '待确认');
+
+  app.evaluate(`
+    applyRunPayload({...state.activeRun,status:'cancelled',nodes:{...state.activeRun.nodes,
+      'node-2':{status:'cancelled',attempt:1}}},{list:false});
+  `);
+  assert.ok(gateCard().classList.contains('cancelled'));
+  assert.match(gateCard().textContent, /已取消/);
+  assert.equal(nodeStatus().textContent, '已取消');
+  assert.ok(nodeStatus().classList.contains('cancelled'));
+  assert.equal(host.querySelector('.node-activity-inline').hidden, true);
+  assert.equal(host.querySelector('[data-approve],[data-reject]'), null);
+  assert.match(host.querySelector('.run-progress-cell').textContent, /2 \/ 2 节点已结束/);
+  assert.equal(app.evaluate("state.activeRun.nodes['node-1'].status"), 'waiting_approval');
+
+  app.evaluate(`applyRunPayload({...state.activeRun,status:'waiting'},{list:false})`);
+  assert.equal(nodeStatus().textContent, '待确认');
+  assert.match(gateCard().textContent, /待确认/);
+});
+
 test('a parent node only animates while its child LOOP is executing', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -701,6 +736,10 @@ test('a parent node only animates while its child LOOP is executing', async (t) 
   assertInspectorMotion(app, true, 'child resumes execution');
   app.evaluate(`state.childRuns['child-activity'].run.nodes.review.status='waiting_approval';patchRunLive(state.activeRun)`);
   assertInspectorMotion(app, false, 'child approval node overrides its stale running status');
+
+  app.evaluate(`state.childRuns['child-activity'].run.status='cancelled';renderRunDetail(state.activeRun)`);
+  assert.equal(app.document.querySelector('.child-sop-row .status').textContent, '已取消');
+  assert.equal(app.document.querySelector('.child-sop-callout.waiting_approval'), null);
 });
 
 test('child pause and cancellation polling refreshes motion without parent stream events', async (t) => {

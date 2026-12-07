@@ -198,6 +198,9 @@ func (r *CatalogRepo) publishGenericWorkflow(id string) (domain.WorkflowDefiniti
 	if !ok {
 		return domain.WorkflowDefinition{}, errors.New("generic template not found")
 	}
+	if err := domain.ValidateWorkflowDAG(template.Workflow); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
 	if !workflowNeedsPublish(template.Workflow) {
 		return template.Workflow, nil
 	}

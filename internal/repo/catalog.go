@@ -727,6 +727,9 @@ func (r *CatalogRepo) publishStoredWorkflow(id string) (domain.WorkflowDefinitio
 	if !ok {
 		return domain.WorkflowDefinition{}, errors.New("workflow not found")
 	}
+	if err := domain.ValidateWorkflowDAG(v); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
 	if !workflowNeedsPublish(v) {
 		return v, nil
 	}

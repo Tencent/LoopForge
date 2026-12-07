@@ -315,7 +315,7 @@ function issueMatchesRunFilter(i,filter){
 }
 function issueHealthRank(i){if(issueNeedsMe(i))return 0;return ({attention:0,active:1,not_started:2,closed:3}[issueRunHealth(i)]??4)}
 function currentRunNode(i){
-  const {run,workflow}=issueExecution(i);if(!run||run.status==='queued')return null;
+  const {run,workflow}=issueExecution(i);if(!run||run.status==='queued'||run.status==='cancelled')return null;
   const defs=run.workflowSnapshot?.nodes||workflow?.nodes||[];
   const entries=Object.entries(run.nodes||{});
   const hit=entries.find(([,n])=>n.status==='failed')||entries.find(([,n])=>n.status==='waiting_approval')||entries.find(([,n])=>n.status==='running');
@@ -719,11 +719,14 @@ function issueCurrentStage(i){
     if(String(i.deliveryState||'').toLowerCase()==='reopened')return{key:'active',label:issueStatusLabel(i.status),hint:'已重新打开，当前状态以需求状态为准'};
     return{key:'closed',label:'交付闭环',hint:'全部节点已通过'};
   }
-  const nestedWait=issueNestedWaitingStage(i);
+  const nestedWait=run.status==='cancelled'?null:issueNestedWaitingStage(i);
   if(nestedWait)return nestedWait;
-  const definitions=run.workflowSnapshot?.nodes||workflow?.nodes||[],byID=new Map(definitions.map(n=>[n.id,n])),entries=Object.entries(run.nodes||{});
+  const definitions=run.workflowSnapshot?.nodes||workflow?.nodes||[],byID=new Map(definitions.map(n=>[n.id,n]));
+  const entries=Object.entries(run.nodes||{}).map(([id,node])=>[id,runNodeForDisplay(run,node)]);
   const ghost=isGhostRun(run);
-  const current=entries.find(([,n])=>n.status==='failed')||entries.find(([,n])=>n.status==='waiting_approval')||entries.find(([,n])=>n.status==='running')||entries.find(([,n])=>n.status==='pending_input')||entries.find(([,n])=>n.status==='cancelled');
+  const findStatus=status=>entries.find(([,n])=>n.status===status);
+  const current=run.status==='cancelled'?findStatus('cancelled'):
+    findStatus('failed')||findStatus('waiting_approval')||findStatus('running')||findStatus('pending_input')||findStatus('cancelled');
   if(current){
     const [id,node]=current,name=byID.get(id)?.name||id;
     if(node.status==='failed')return{key:'attention',label:`失败 · ${name}`,hint:String(node.error||'门禁失败').slice(0,120)};
