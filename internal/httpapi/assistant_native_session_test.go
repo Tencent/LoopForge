@@ -220,7 +220,7 @@ func TestSharedNativeSessionOffersMentionedRolesAsSubagents(t *testing.T) {
 	if err != nil || !strings.Contains(string(agent), "按 （运行时提供） 实现") {
 		t.Fatalf("role not offered as subagent: %s %v", agent, err)
 	}
-	if !strings.Contains(got[1].prompt(), "subagent_type=role-dev") {
+	if !strings.Contains(got[1].prompt(), "「开发工程师」→ role-dev") {
 		t.Fatal("dispatch hint missing for the mentioned role")
 	}
 	if strings.Contains(got[2].prompt(), "之前的主会话") {

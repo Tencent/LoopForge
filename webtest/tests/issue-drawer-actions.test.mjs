@@ -92,11 +92,14 @@ test('acceptance gates follow the LOOP edges, so a node inserted by a LOOP updat
     const html=acceptancePane(issue,{issue,run,task:null,requirement:null});
     const names=html.split('<span class="node-name">').slice(1).map(part=>part.split('<')[0]);
     const cyclic={...wf,edges:[...wf.edges,{source:'summary',target:'design'}]};
-    return {names,
+    const cancelled=acceptancePane(issue,{run:{...run,status:'cancelled'}});
+    return {names,cancelled,
       unordered:nodesInExecutionOrder({nodes:wf.nodes}).map(n=>n.id),
       cyclic:nodesInExecutionOrder(cyclic).map(n=>n.id)};
   })()`));
   assert.deepEqual(result.names, ['方案设计','测试验证','构建静态站点','人工验收','交付汇总']);
+  assert.match(result.cancelled, /status cancelled[^>]*>已取消/);
+  assert.doesNotMatch(result.cancelled, /等待人工判断/);
   assert.deepEqual(result.unordered, ['design','test','accept','summary','preview']);
   assert.equal(result.cyclic.length, 5);
   assert.deepEqual([...result.cyclic].sort(), ['accept','design','preview','summary','test']);
