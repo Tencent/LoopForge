@@ -742,6 +742,7 @@ export default function QuickAccessWizard({
   projectId = "",
   sponsoredModel = "",
   sponsoredModels = [],
+  sharedEngines = {},
   onClose,
   onCompleted,
   onCredentialsSaved,
@@ -1159,7 +1160,12 @@ export default function QuickAccessWizard({
   const selectedRepo = (bindRepoNow && parsedRepo) || parseSavedRepo(defaultRepo, gongfengHost);
   const repoAccess = gitAccess(selectedRepo);
   const readyCLIs = EXECUTORS.filter(cli => personalEngineConfigured(storedUser, cli.id));
-  const cliReady = readyCLIs.length > 0 || Boolean(sponsoredModel);
+  // CLIs the platform lends a key for, so a member without their own can run.
+  const sharedCLIs = EXECUTORS.filter(cli => (sharedEngines?.[cli.id] || []).length > 0);
+  const sharedCLIText = sponsoredModel
+    ? `平台共享模型（${sharedModelNames(sponsoredModels, sponsoredModel)}）`
+    : sharedCLIs.length ? `平台共享 ${sharedCLIs.map(cli => cli.label).join("、")} 凭据` : "";
+  const cliReady = readyCLIs.length > 0 || Boolean(sharedCLIText);
   const nodes =
     activeWorkflow?.nodes?.filter((node) => node.type === "agent") ||
     fallbackTemplate.nodes;
@@ -1617,13 +1623,15 @@ export default function QuickAccessWizard({
                               : uiText("未配置，克隆/推送私有仓库前可在个人配置补齐", "Set up credentials in Personal settings to clone or push to private repositories")}
                           </span>
                         </li>
-                        <li className={completedSummary?.cliNames?.length || sponsoredModel ? "is-ok" : "is-warn"}>
+                        <li className={completedSummary?.cliNames?.length || cliReady ? "is-ok" : "is-warn"}>
                           <HarnessIcon name={completedSummary?.cliNames?.length ? "check" : "info"} size={14} />
                           <span>
                             {uiText("模型 CLI · ", "Executor · ")}{completedSummary?.cliNames?.join(listSeparator()) ||
                               (sponsoredModel
                                 ? uiText(`平台共享模型（${sharedModels}）`, `Shared models (${sharedModels})`)
-                                : uiText("可在个人配置或执行机器设置中准备", "Configure in Personal settings or on the runner"))}
+                                : sharedCLIText
+                                  ? uiText(sharedCLIText, `Shared ${sharedCLIs.map(cli => cli.label).join(listSeparator())} credentials`)
+                                  : uiText("可在个人配置或执行机器设置中准备", "Configure in Personal settings or on the runner"))}
                           </span>
                         </li>
                         <li className="is-ok">
@@ -1730,7 +1738,9 @@ export default function QuickAccessWizard({
                           ? uiText("可以继续选择项目和仓库，也可以先补齐下面的配置。", "Continue to choose a project and repository, or finish the setup below first.")
                           : sponsoredModel
                             ? uiText("平台共享模型可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。", "You can continue with a shared model. Add Git credentials here if you need access to private repositories.")
-                            : uiText("配置任意一项即可继续。下一步选择项目和仓库。", "Configure at least one option below, then choose a project and repository.")}
+                            : sharedCLIText
+                              ? uiText(`${sharedCLIText}可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。`, "You can continue with shared CLI credentials. Add Git credentials here if you need access to private repositories.")
+                              : uiText("配置任意一项即可继续。下一步选择项目和仓库。", "Configure at least one option below, then choose a project and repository.")}
                       </p>
                     ) : null}
                   </header>
@@ -1800,7 +1810,7 @@ export default function QuickAccessWizard({
                         <header className="qa-cred-head">
                           <div>
                             <strong id="qa-executors-title">{uiText("执行器", "Executor")}</strong>
-                            <span>{readyCLIs.length ? readyCLIs.map(cli => cli.label).join(listSeparator()) : sponsoredModel ? uiText("可使用平台共享模型", "A shared model is available") : uiText("尚未配置执行器", "No executor configured")}</span>
+                            <span>{readyCLIs.length ? readyCLIs.map(cli => cli.label).join(listSeparator()) : sponsoredModel ? uiText("可使用平台共享模型", "A shared model is available") : sharedCLIText ? uiText(sharedCLIText, `Shared ${sharedCLIs.map(cli => cli.label).join(listSeparator())} credentials`) : uiText("尚未配置执行器", "No executor configured")}</span>
                           </div>
                           <StatusPill ok={cliReady} />
                         </header>
@@ -2212,7 +2222,7 @@ export default function QuickAccessWizard({
                               <span>
                                 {repoAccess.label} {repoAccess.ready ? uiText("已配置", "Configured") : uiText("未配置", "Not configured")} ·
                                 CLI · {readyCLIs.length ? readyCLIs.map(cli => cli.label).join(listSeparator()) :
-                                  sponsoredModel ? uiText("使用平台共享模型", "Using a shared model") : uiText("未配置", "Not configured")}
+                                  sponsoredModel ? uiText("使用平台共享模型", "Using a shared model") : sharedCLIText ? uiText(sharedCLIText, `Shared ${sharedCLIs.map(cli => cli.label).join(listSeparator())} credentials`) : uiText("未配置", "Not configured")}
                               </span>
                             </dd>
                           </div>
