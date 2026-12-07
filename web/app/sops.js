@@ -771,7 +771,9 @@ function renderSOPCatalog(){
   const metrics=new Map((state.data.workflowMetrics||[]).map(m=>[m.workflowId,m]));
   const live=liveRuns();
   const all=[...metrics.values()],totalRuns=all.reduce((n,m)=>n+(m.totalRuns||0),0),succeeded=all.reduce((n,m)=>n+(m.succeededRuns||0),0),failed=all.reduce((n,m)=>n+(m.failedRuns||0),0),tokens=all.reduce((n,m)=>n+(m.totalTokens||0),0);
-  const headerSummary=sopFailingSummary(live),{active,waiting,failing}=sopRunCounts(live);
+  // The header, the cards and the health filter share one failing count: open runs
+  // whose steps failed plus settled runs whose steps failed.
+  const headerSummary=sopFailingSummary(live),{active,waiting}=sopRunCounts(live),failing=headerSummary.failing;
   const scopeLabels={project:['项目','project'],shared:['共享','shared'],generic:['通用','built-in'],archived:['已归档','archived']};
   const [scopeZh,scopeEn]=scopeLabels[state.sopScope]||scopeLabels.project;
   const scopeCount=workflows.length;
@@ -781,9 +783,9 @@ function renderSOPCatalog(){
   if(waitingLink)waitingLink.onclick=()=>openScopedRunList('waiting');
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
   if(filter!=='all')workflows=workflows.filter(w=>{
-    const counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
-    if(['active','waiting','failing'].includes(filter))return counts[filter]>0;
-    return metricHealth(metrics.get(w.id),counts.active,counts.waiting,counts.failing).key===filter;
+    const mine=live.filter(r=>r.workflowId===w.id),counts=sopRunCounts(mine),summary=sopFailingSummary(mine);
+    if(['active','waiting','failing'].includes(filter))return(filter==='failing'?summary.failing:counts[filter])>0;
+    return metricHealth(metrics.get(w.id),counts.active,counts.waiting,summary.failing).key===filter;
   });
   workflows.sort((a,b)=>{const x=metrics.get(a.id)||{},y=metrics.get(b.id)||{};if(sort==='runs')return (y.totalRuns||0)-(x.totalRuns||0);if(sort==='closure')return (y.closureRate||0)-(x.closureRate||0);if(sort==='failures')return (y.failedRuns||0)-(x.failedRuns||0);return new Date(y.lastRunAt||0)-new Date(x.lastRunAt||0)});
   $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} LOOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} 已发布</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} 负责人</span>`;

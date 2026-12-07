@@ -29,9 +29,11 @@ const ctx = {
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
-  runLiveState: run => run.status === 'waiting' ? (run.nodes?.a?.status === 'failed' ? 'failedstep' : 'waiting') : run.nodes?.a?.status === 'failed' ? 'failedstep' : run.status === 'running' ? 'active' : '',
+  runLiveState: run => ['running','waiting'].includes(run.status) ? (run.nodes?.a?.status === 'failed' ? 'failedstep' : run.status === 'running' ? 'active' : 'waiting') : '',
+  sopSettledStepFailures: run => ['failed','cancelled'].includes(run.status) && Object.values(run.nodes || {}).some(n => n?.status === 'failed'),
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
+  Date,
   clock: 1000,
   performance: { now: () => ctx.clock },
 };
@@ -173,6 +175,14 @@ assert.strictEqual(ctx.sopHealthTone({ label: 'Failed' }).tone, 'error', 'the sh
 
 assert.strictEqual(ctx.sopHealthTone({ label: 'Running' }).tone, 'info');
 assert.strictEqual(ctx.sopHealthTone({ label: '从未运行' }).tone, ctx.sopHealthTone({ label: 'Never run' }).tone);
+// A settled run whose steps failed counts in the card and in the shared failing count.
+const settledOnly=[{workflowId:'own',status:'failed',nodes:{a:{status:'failed'}}}];
+assert.strictEqual(ctx.sopSettledFailureCount(settledOnly), 1);
+assert.strictEqual(ctx.sopSettledFailureCount([{workflowId:'own',status:'succeeded',nodes:{a:{status:'succeeded'}}}]), 0);
+assert.strictEqual(ctx.sopSettledFailureCount([{workflowId:'own',status:'running',nodes:{a:{status:'failed'},b:{status:'running'}}}]), 0, 'open failures are counted once, by sopRunCounts');
+const mixed=ctx.sopFailingSummary([...settledOnly,{workflowId:'own',status:'running',nodes:{a:{status:'failed'},b:{status:'running'}}}]);
+assert.strictEqual(mixed.open, 1); assert.strictEqual(mixed.settled, 1); assert.strictEqual(mixed.failing, 2);
+assert.match(ctx.sopRunKpis(wf('own'),{totalRuns:2,succeededRuns:0,failedRuns:1},{active:0,waiting:0,failing:mixed.failing,summary:mixed}), /data-sop-failing="own"[^>]*title="[^"]*1[^"]*"[^>]*><b>2<\/b>有节点失败/);
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');
