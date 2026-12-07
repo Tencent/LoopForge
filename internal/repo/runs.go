@@ -1106,6 +1106,11 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 	return r.writeRun(v)
 }
 
+type runWriteGuard struct {
+	revision      int
+	clearControls bool
+}
+
 // writeRun persists the run header plus whatever telemetry/logs/events arrived
 // since the last write. A run is the one entity written on a hot path, so the
 // header and its append-only children go in a single transaction.
@@ -1114,10 +1119,10 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 // turns out to claim one (new running run, restart of a released/unstarted
 // run) is rolled back and retried with its bucket locked first, so a bucket
 // lock is never awaited while a run row is held.
-func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
+func (r *RunsRepo) writeRun(run domain.Run, guard ...runWriteGuard) error {
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, expectedRevision...)
+		err := r.writeRunOnce(run, lockKey, guard...)
 		var need *admissionLockRequired
 		if errors.As(err, &need) && attempt < 3 {
 			lockKey = need.key
@@ -1127,7 +1132,7 @@ func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
 	}
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWriteGuard) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
@@ -1145,7 +1150,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
-			if len(expectedRevision) > 0 && current.Revision != expectedRevision[0] {
+			if len(guard) > 0 && current.Revision != guard[0].revision {
 				return ErrRunDecisionStale
 			}
 			if run.Generation != current.Generation {
@@ -1172,11 +1177,11 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return err
 			}
 		}
-		if len(expectedRevision) > 0 {
+		if len(guard) > 0 {
 			if err != nil {
 				return ErrRunDecisionStale
 			}
-			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
+			if guard[0].clearControls && (run.Status == "running" || (!run.PauseRequested && !run.CancelRequested)) {
 				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
 					"cancel_requested": false, "pause_requested": false,
 					"workspace_editor_id": 0, "workspace_edit_until": nil,
@@ -1474,16 +1479,23 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 
 // ParkRunForApproval applies a scheduler's waiting decision only to the
 // snapshot that still owns the lease and has not changed since the check.
-func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+// clearPause drops a pause flag that raced with the gate: with no pause
+// checkpoint parked anywhere, the gate supersedes the pause, and leaving the
+// flag set would block the very decision the gate is waiting for.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run, clearPause bool) (bool, error) {
 	now := time.Now().UTC()
+	updates := map[string]any{
+		"status":     "waiting",
+		"revision":   gorm.Expr("revision + 1"),
+		"updated_at": now,
+	}
+	if clearPause {
+		updates["pause_requested"] = false
+	}
 	res := r.DB.Model(&runRow{}).
 		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
 			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
-		Updates(map[string]any{
-			"status":     "waiting",
-			"revision":   gorm.Expr("revision + 1"),
-			"updated_at": now,
-		})
+		Updates(updates)
 	return res.RowsAffected == 1, res.Error
 }
 
@@ -2220,6 +2232,23 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 	})
 }
 
+// SettleRunPauseAtGate drops a superseded pause without rewriting any nodes.
+// A newer decision, cancellation or execution owner takes precedence.
+func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status IN ('running', 'waiting') AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
+			run.ID, run.Generation, run.Revision, true, false).
+		Where("COALESCE(owner_instance_id, '') = ? AND (COALESCE(owner_instance_id, '') = '' OR lease_until > ?)", run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":          "waiting",
+			"pause_requested": false,
+			"revision":        gorm.Expr("revision + 1"),
+			"updated_at":      now,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
 	now := time.Now().UTC()
 	allowed := "status IN ('running', 'waiting')"
@@ -2256,7 +2285,17 @@ func sortSliceStable[T any](values []T, less func(a, b T) bool) {
 // PutRunAtRevision fences a chat-card decision against concurrent API/worker
 // writes. Control flags are cleared in the same guarded transaction.
 func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
+	return r.putGuardedRun(v, runWriteGuard{revision: revision, clearControls: true})
+}
+
+// PutRunSettlement protects the scheduler's final write from newer decisions
+// while preserving any durable control flags.
+func (r *RunsRepo) PutRunSettlement(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{revision: v.Revision})
+}
+
+func (r *RunsRepo) putGuardedRun(v domain.Run, guard runWriteGuard) error {
 	v.UpdatedAt = time.Now().UTC()
 	v.Revision++
-	return r.writeRun(v, revision)
+	return r.writeRun(v, guard)
 }

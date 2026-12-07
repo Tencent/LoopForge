@@ -286,6 +286,17 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return fmt.Errorf("set origin url: %w", err)
 		}
 	}
+	// Both the direct clone and the repository-cache clone are single-branch,
+	// leaving remote.origin.fetch covering only the base branch. Git writes
+	// the remote-tracking ref of a pushed branch only when the branch matches
+	// the fetch refspec, so an agent's successful `git push -u origin <branch>`
+	// never creates refs/remotes/origin/<branch> and `gh pr create` then
+	// refuses to run ("you must first push the current branch to a remote, or
+	// use the --head flag"). Track every head: this only rewrites the refspec
+	// config, nothing is fetched here.
+	if _, err := gitC(ctx, workspace, "remote", "set-branches", "origin", "*"); err != nil {
+		return fmt.Errorf("track remote heads: %w", err)
+	}
 	// Clone and the authorized object cache already fetched this branch. The
 	// seed/fallback path may have cloned a different branch, so fetch the exact
 	// baseline refspec when its tracking ref is missing.

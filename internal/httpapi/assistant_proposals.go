@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 const (
@@ -174,17 +175,17 @@ func delegationContext(req *assistantRequest, prefs domain.AssistantPreferences,
 	}
 	var b strings.Builder
 	if prefs.ProactiveRoles || prefs.ProactiveSOPs {
-		b.WriteString(assistantDelegationHeading)
-		b.WriteString(assistantDelegationSelf)
-		b.WriteString(assistantDelegationSkill)
+		b.WriteString(req.language.Text(assistantDelegationHeading, "## Working directly, with skills, with roles, or with a LOOP\n"))
+		b.WriteString(req.language.Text(assistantDelegationSelf, "- Default to working directly for questions, explanations, read-only lookups, small changes, and explicit requests for direct work.\n"))
+		b.WriteString(req.language.Text(assistantDelegationSkill, "- Load a relevant skill using the current CLI's skill mechanism and follow its instructions. Loading does not require confirmation.\n"))
 		if prefs.ProactiveRoles {
-			b.WriteString(assistantDelegationRole)
-			b.WriteString(assistantDelegationRoleCheck)
+			b.WriteString(req.language.Text(assistantDelegationRole, "- Delegate substantial role-specific work, independent review of risky changes to payments, concurrency, permissions, migrations or public interfaces, or independent tasks that can run in parallel. Use the current CLI's native subagent tools and briefly tell the user who is taking the task and why.\n"))
+			b.WriteString(req.language.Text(assistantDelegationRoleCheck, "- Before reporting a risky code change, ask an available review or test role to check the relevant repository, files and risks. Verify its findings and report them.\n"))
 		}
 		if prefs.ProactiveSOPs {
-			b.WriteString(assistantDelegationSOP)
+			b.WriteString(req.language.Text(assistantDelegationSOP, "- Delegate a substantial new repository requirement or feature through a matching project LOOP before implementing it. Handle bug fixes and small changes directly.\n"))
 			if mode == AssistantApprovalAuto {
-				b.WriteString(assistantDelegationSOPAuto)
+				b.WriteString(req.language.Text(assistantDelegationSOPAuto, "In full access mode, save a new requirement bound to the LOOP with issues_save, or use issues_dispatch for an existing requirement. Explain which LOOP you used and why.\n"))
 			}
 		}
 	}
@@ -192,43 +193,43 @@ func delegationContext(req *assistantRequest, prefs domain.AssistantPreferences,
 		return b.String()
 	}
 	if mode == AssistantApprovalAssisted {
-		b.WriteString("## 交给 LOOP 的审批方式\n")
-		b.WriteString("当前是帮我批准：你自己决定走 LOOP 时直接调用写入工具（需求还没建时用绑定 LOOP 的 issues_save，已存在时用 issues_dispatch），由独立 AI 审查这件事是否该走 LOOP 并直接裁决，无需提交草稿卡片；若被拒绝，按拒绝原因调整或直接自己处理。\n")
+		b.WriteString(req.language.Text("## 交给 LOOP 的审批方式\n", "## Approval for LOOP delegation\n"))
+		b.WriteString(req.language.Text("当前是帮我批准：你自己决定走 LOOP 时直接调用写入工具（需求还没建时用绑定 LOOP 的 issues_save，已存在时用 issues_dispatch），由独立 AI 审查这件事是否该走 LOOP 并直接裁决，无需提交草稿卡片；若被拒绝，按拒绝原因调整或直接自己处理。\n", "In AI approval mode, call issues_save with a bound LOOP for a new requirement, or issues_dispatch for an existing one. The independent reviewer decides whether to allow it. If denied, adjust the plan or work directly.\n"))
 		return b.String()
 	}
-	b.WriteString("## 交给 LOOP 前先征得同意\n")
-	b.WriteString(assistantProposalRules)
+	b.WriteString(req.language.Text("## 交给 LOOP 前先征得同意\n", "## Request consent before delegation to a LOOP\n"))
+	b.WriteString(req.language.Text(assistantProposalRules, "When the user has neither named a LOOP nor requested the full workflow, your own decision to use one is a suggestion. Submit a draft with proposal={reason, timing}. For a new requirement, use issues_save with body.workflowId. For an existing requirement, use issues_dispatch. After the user accepts, proceed as authorized without another proposal.\n- General requests to deliver or implement are not explicit LOOP requests.\n- timing=start: do the minimum read-only investigation and submit the suggestion before starting work. The card displays the confirmation window.\n- timing=end: finish and report what you can do directly, then offer the follow-up. Deliver the work even if the user takes no action.\n- Suggest at most one LOOP per turn. Avoid suggestions partway through a task, for read-only questions, or for small changes.\n- If the user declines a start suggestion, complete the request directly on the next turn.\n"))
 	history := proposalHistory(req.Messages)
 	if history.Muted {
-		b.WriteString("用户已在本会话关闭 LOOP 建议：不要再提交任何带 proposal 的草稿，自己完成用户的请求。\n")
+		b.WriteString(req.language.Text("用户已在本会话关闭 LOOP 建议：不要再提交任何带 proposal 的草稿，自己完成用户的请求。\n", "The user turned off LOOP suggestions in this conversation. Complete the request directly and do not submit a draft with a proposal.\n"))
 	} else if len(history.Declined) > 0 {
 		labels := make([]string, 0, len(history.Declined))
 		for _, label := range history.Declined {
 			labels = append(labels, label)
 		}
-		b.WriteString("用户在本会话拒绝过这些建议，不要再提：" + strings.Join(labels, "、") + "。\n")
+		b.WriteString(req.language.Text("用户在本会话拒绝过这些建议，不要再提：", "The user declined these suggestions in this conversation. Do not repeat them: ") + strings.Join(labels, req.language.Text("、", ", ")) + req.language.Text("。\n", ".\n"))
 		if history.DeclinedEnd {
-			b.WriteString("用户在本会话拒绝过 timing=end 的后续建议：不要再提任何 timing=end 建议。\n")
+			b.WriteString(req.language.Text("用户在本会话拒绝过 timing=end 的后续建议：不要再提任何 timing=end 建议。\n", "The user declined end-of-turn suggestions in this conversation. Do not submit a timing=end suggestion.\n"))
 		}
 	}
 	return b.String()
 }
 
 // assistantInstructionsContext carries the user's own rules for Main Bot.
-func assistantInstructionsContext(prefs domain.AssistantPreferences) string {
+func assistantInstructionsContext(prefs domain.AssistantPreferences, lang locale.Language) string {
 	text := strings.TrimSpace(prefs.Instructions)
 	if text == "" {
 		return ""
 	}
-	return "## 用户给你的自定义规则\n以下是用户在「AI 助手」设置里写的规则，在不违反平台规则和审批模式的前提下照做：\n" + text + "\n"
+	return lang.Text("## 用户给你的自定义规则\n以下是用户在「AI 助手」设置里写的规则，在不违反平台规则和审批模式的前提下照做：\n", "## User instructions\nFollow these instructions from the user's AI assistant settings within the platform rules and approval mode:\n") + text + "\n"
 }
 
 const (
 	assistantDelegationHeading   = "## 自己做、用技能，还是交给角色或 LOOP\n"
 	assistantDelegationSelf      = "- 默认自己做：问答、解释、只读查询、小范围改动，以及用户说了“你来做”“直接改”的事。\n"
-	assistantDelegationSkill     = "- 技能：任务和某个技能的描述对得上时，先用 Skill 工具加载它，照它的说明做；加载技能不需要用户确认。\n"
-	assistantDelegationRole      = "- 派角色：用户要的整件事就是某个角色的本职（如独立评审、整套测试），且工作量不小；你这轮改了代码，改动碰到资金/积分、并发、鉴权权限、数据迁移或对外接口这类出错代价高的地方，需要评审或测试角色独立复核；有几块互不依赖的工作可以并行。符合时直接用 Agent 工具派给对应的子 Agent，不用征求同意；派发前用一句话告诉用户交给了谁、为什么。\n"
-	assistantDelegationRoleCheck = "- 收尾检查：回复前看一眼——这轮改了上面说的高风险代码、项目里又有评审或测试角色时，先用 Agent 工具派它独立复核（prompt 写清仓库、改动文件和要重点复核的点），核对它的结论后一起汇报；否则照常回复。\n"
+	assistantDelegationSkill     = "- 技能：任务和某个技能的描述对得上时，按当前 CLI 支持的方式加载它并遵循说明。加载技能不需要用户确认。\n"
+	assistantDelegationRole      = "- 派角色：用户要的整件事就是某个角色的本职（如独立评审、整套测试），且工作量不小；你这轮改了代码，改动碰到资金/积分、并发、鉴权权限、数据迁移或对外接口这类出错代价高的地方，需要评审或测试角色独立复核；有几块互不依赖的工作可以并行。符合时用当前 CLI 的原生工具派给对应的子 Agent，不用征求同意；派发前用一句话告诉用户交给了谁、为什么。\n"
+	assistantDelegationRoleCheck = "- 收尾检查：回复前看一眼——这轮改了上面说的高风险代码、项目里又有评审或测试角色时，先派子 Agent 独立复核（写清仓库、改动文件和要重点复核的点），核对它的结论后一起汇报；否则照常回复。\n"
 	assistantDelegationSOP       = "- 走 LOOP：用户提的是一条要落到仓库的新需求或新功能（不是修 bug、不是小改动），且项目里有用途对得上的 LOOP；用户说“推进/交付/做这个需求”就属于这种。动手实现前先交给 LOOP，不要自己做完再说。\n"
 	assistantDelegationSOPAuto   = "当前是完全权限：走 LOOP 时直接调用写入工具（需求还没建时用绑定 LOOP 的 issues_save，已存在时用 issues_dispatch），在回复里说明交给了哪个 LOOP、为什么。\n"
 

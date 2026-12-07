@@ -1,9 +1,11 @@
 const assert = require('assert');
 const fs = require('fs');
+const path = require('node:path');
 const vm = require('vm');
 
 // argv[2]: app/sops.js, argv[3]: app/dashboards.js
 const sopsSrc = fs.readFileSync(process.argv[2], 'utf8');
+const issueModelSrc = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'issue-model.js'), 'utf8');
 const dashboardsSrc = fs.readFileSync(process.argv[3], 'utf8');
 const metricHealthStart = dashboardsSrc.indexOf('function metricHealth(');
 assert.ok(metricHealthStart >= 0, 'metricHealth not found');
@@ -23,22 +25,25 @@ const ctx = {
   workflowPreviewExecutor: wf => wf?.preview?.executorId || 'codebuddy',
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
   isPlatformAdmin: () => ctx.admin,
+  projectMemberRole: role => role,
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
+  runLiveState: run => run.status === 'waiting' ? 'waiting' : run.failing ? 'failing' : run.status === 'running' ? 'active' : '',
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
   clock: 1000,
   performance: { now: () => ctx.clock },
 };
 vm.createContext(ctx);
+vm.runInContext(issueModelSrc, ctx);
 vm.runInContext(sopsSrc, ctx);
 vm.runInContext(metricHealthSrc, ctx);
 
 ctx.state = {
   projectFilter: 'p1',
   data: {
-    projects: [{ id: 'p1', name: '本项目' }, { id: 'p2', name: '平台基础设施' }],
+    projects: [{ id: 'p1', name: '本项目', ownerId: 1, members: [{ userId: 2, role: 'viewer' }] }, { id: 'p2', name: '平台基础设施' }],
     workflows: [
       { id: 'own', name: '研发交付', projectId: 'p1', shared: false, status: 'published', owner: 'example-owner', version: 7 },
       { id: 'own-shared', name: '已共享', projectId: 'p1', shared: true, status: 'draft' },
@@ -62,6 +67,13 @@ assert.ok(own.includes('aria-haspopup="menu" aria-expanded="false"'), own);
 assert.ok(!/data-(share|delete)-workflow/.test(own), 'share and delete live in the ⋯ menu');
 assert.ok(own.includes('<span class="is-bad"><b>1</b>失败</span>'), 'non-zero failures are red');
 assert.ok(own.includes('example-owner · v7 · 最近 T'), own);
+
+// ---------- A run with a failed step adds its own counter ----------
+const failing = ctx.sopRunKpis(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1 }, { active: 1, waiting: 1, failing: 2 });
+assert.ok(failing.includes('sop-run-kpis has-failing'), failing);
+assert.ok(failing.includes('data-sop-failing="own"') && failing.includes('<b>2</b>有节点失败'), failing);
+assert.ok(failing.endsWith('</button></div>'), 'the step-failed counter closes the strip');
+assert.ok(!ctx.sopRunKpis(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1 }, { active: 1, waiting: 1 }).includes('has-failing'));
 assert.strictEqual(count(own, 'data-hover-ink-control'), 2, 'primary and ⋯ carry hover ink');
 
 const foreign = ctx.sopCatalogCard(wf('foreign'), new Map(), []);
@@ -83,6 +95,22 @@ assert.ok(!/data-(run|edit)-generic/.test(generic), 'run / edit live in the ⋯ 
 const adopted = ctx.genericSOPCard(wf('gen2'));
 assert.ok(adopted.includes('data-open-sop="copy"') && adopted.includes('查看项目副本'), adopted);
 assert.ok(!adopted.includes('data-adopt-generic'), adopted);
+const initialState = ctx.state;
+ctx.state = { ...initialState, authRequired: true, currentUser: { id: 2 } };
+const viewerGeneric = ctx.genericSOPCard(wf('gen'));
+assert.ok(viewerGeneric.includes('data-view-generic="gen"') && viewerGeneric.includes('查看模板'), viewerGeneric);
+assert.ok(viewerGeneric.includes('aria-label="查看通用模板：通用研发交付"'), viewerGeneric);
+assert.ok(!viewerGeneric.includes('data-adopt-generic') && !viewerGeneric.includes('data-sop-menu'), viewerGeneric);
+const viewerCopy = ctx.genericSOPCard(wf('gen2'));
+assert.ok(viewerCopy.includes('data-open-sop="copy"'), viewerCopy);
+assert.match(ctx.sopCatalogEmptyMessage('project', false, true), /可以查看上方默认 LOOP/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, true), /可以.*复制/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('project', false, false), /新建|复制/);
+assert.match(ctx.sopCatalogEmptyMessage('project', true, true), /可以复制一个模板/);
+assert.match(ctx.sopCatalogEmptyMessage('project', true, false), /可以新建/);
+assert.match(ctx.sopCatalogEmptyMessage('shared', false, true), /其他项目共享的模板会显示在这里/);
+assert.doesNotMatch(ctx.sopCatalogEmptyMessage('shared', false, true), /把本项目模板设为共享/);
+ctx.state = initialState;
 
 // ---------- ⋯ menu items ----------
 const ownMenu = ctx.sopCardMenuHTML(wf('own'));
@@ -111,6 +139,17 @@ const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
 ]);
 assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
 assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
+assert.ok(!withLive.includes('data-sop-failing'), 'no failed-step entry without such runs');
+const withFailing = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'running',failing:true},
+  {workflowId:'own',status:'running'}
+]);
+assert.match(withFailing, /<span><b>1<\/b>执行中<\/span>/);
+assert.match(withFailing, /data-sop-failing="own"[^>]*><b>1<\/b>有节点失败/);
+assert.match(withFailing, /sop-badge tone-error[^"]*"[^>]*>.*有节点失败/);
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 0, 1).key, 'failing');
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 1, 1).key, 'failing', 'a failure is not hidden by a sibling wait');
+assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 0, 1, 0).key, 'waiting');
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');

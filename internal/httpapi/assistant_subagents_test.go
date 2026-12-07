@@ -11,11 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestPersonalConversationRunsInItsOwnRootWithProjectSkills(t *testing.T) {
@@ -138,7 +141,7 @@ func TestProjectConversationIsolatesReferencesAndOffersProjectRoles(t *testing.T
 		return req, h.prepareWorkbenchContext(c, &req, u)
 	}
 	req, err := prepare("workbench")
-	if err != nil || len(req.roles) != 1 || req.roles[0].Role.ID != "dev" || !strings.Contains(req.contextText, "subagent_type=role-<角色ID>") {
+	if err != nil || len(req.roles) != 1 || req.roles[0].Role.ID != "dev" || !strings.Contains(req.contextText, "当前 CLI 的原生子 Agent 工具") {
 		t.Fatalf("project roles not offered unmentioned: %+v %v", req.roles, err)
 	}
 	for _, ref := range []domain.AssistantReference{{Type: "agent", ID: "ops"}, {Type: "issue", ID: "other-issue"}} {
@@ -152,6 +155,67 @@ func TestProjectConversationIsolatesReferencesAndOffersProjectRoles(t *testing.T
 	}
 	if _, err := prepare("", domain.AssistantReference{Type: "issue", ID: "other-issue"}); err != nil {
 		t.Fatal("a personal conversation lost cross-project references", err)
+	}
+}
+
+func TestPiRoleMentionRunsInTheCurrentSession(t *testing.T) {
+	h, user := workbenchFixture(t)
+	h.deps.engine = engine.New(h.repo, runtime.NewManager(t.TempDir()))
+	role := domain.AgentDefinition{
+		ID: "review", Name: "Review", ProjectID: "workbench", Description: "Review for regressions.", Prompt: "Review the requested changes.",
+		Rules: []string{"review-rule"}, Skills: []string{"review-guide"},
+	}
+	history := domain.AgentDefinition{ID: "history", Name: "History", ProjectID: "workbench", Prompt: "Historical role only."}
+	if err := h.repo.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutAgent(history); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutRule(domain.RuleDefinition{ID: "review-rule", Name: "Evidence", ProjectID: "workbench", Content: "Cite the line for each finding."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.repo.PutSkill(domain.SkillDefinition{ID: "review-guide", Name: "Review guide", ProjectID: "workbench", Content: "Use the review checklist."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.repo.PutAssistantPreferences(user.ID, domain.AssistantPreferences{ProactiveRoles: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"pi:fixture", "codex:fixture"} {
+		t.Run(model, func(t *testing.T) {
+			ctx, _ := workbenchContext(user, "POST", "/", bytes.NewBuffer(nil))
+			req := assistantRequest{Model: model, ProjectID: "workbench", language: "en", Messages: []assistantMessage{
+				{Role: "user", Content: "Previous task", References: []domain.AssistantReference{{Type: "agent", ID: history.ID}}},
+				{Role: "assistant", Content: "Done"},
+				{Role: "user", Content: "Please review", References: []domain.AssistantReference{{Type: "agent", ID: role.ID}, {Type: "agent", ID: role.ID}}},
+			}}
+			if err := h.prepareWorkbenchContext(ctx, &req, user); err != nil {
+				t.Fatal(err)
+			}
+			text := req.contextText
+			if model != "pi:fixture" {
+				if !strings.Contains(text, "Delegate to those subagents using the current CLI's native tools.") {
+					t.Fatal("the other CLI lost its role dispatch instructions")
+				}
+				return
+			}
+			for _, want := range []string{"Do the work in this session", role.Description, role.Prompt, "Cite the line for each finding.", "Load the role's bound skills when needed. review-guide"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("Pi role context is missing %q", want)
+				}
+			}
+			for _, unwanted := range []string{"Delegate to those subagents", "Delegate substantial role-specific work", "role-review", history.Prompt} {
+				if strings.Contains(text, unwanted) {
+					t.Fatalf("Pi role context contains %q", unwanted)
+				}
+			}
+			if strings.Count(text, role.Prompt) != 1 {
+				t.Fatal("Pi received duplicate role instructions")
+			}
+			if !h.repo.AssistantPreferences(user.ID).ProactiveRoles {
+				t.Fatal("Pi's turn changed the saved role delegation preference")
+			}
+		})
 	}
 }
 
@@ -398,6 +462,93 @@ func TestSubagentStreamEventsCarryTheirDispatch(t *testing.T) {
 	}
 }
 
+func TestBackgroundSubagentsFinishOnNativeTaskOutcome(t *testing.T) {
+	var tasks assistantBackgroundTasks
+	var session AgentToolSession
+	consume := func(line string) []assistantStreamEvent {
+		events := assistantStreamEventsWithTasks(line, &tasks)
+		for _, event := range events {
+			session.trackDispatch(event)
+		}
+		return events
+	}
+	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"cb","input":{"subagent_type":"role-qa","run_in_background":true}},{"type":"tool_use","name":"Agent","id":"cc","input":{"subagent_type":"general-purpose","run_in_background":true}},{"type":"tool_use","name":"Agent","id":"fg","input":{"subagent_type":"role-dev"}}]}}`)
+	consume(`{"type":"system","subtype":"task_started","task_id":"agent-aa","task_type":"Agent"}`)
+	consume(`{"type":"system","subtype":"task_started","task_id":"agent-fg","tool_use_id":"fg"}`)
+	deferResult := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cb","content":[{"type":"text","text":"Spawned successfully.\nagent_id: qa@team\ntask_id: agent-aa\nThe agent is running now."}]},{"type":"tool_result","tool_use_id":"fg","content":"Agent ID: agent-fg\nDone."}]}}`)
+	if len(deferResult) != 1 || deferResult[0].ID != "fg" || !session.dispatchRunning() {
+		t.Fatalf("launch receipts closed background dispatches: %+v", deferResult)
+	}
+	if receipt := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cc","content":"Worker is active."}]},"tool_use_result":{"status":"async_launched","agentId":"ae2a"}}`); len(receipt) != 0 {
+		t.Fatalf("structured launch receipt was treated as a result: %+v", receipt)
+	}
+	done := consume(`{"type":"system","subtype":"task_updated","task_id":"agent-aa","patch":{"status":"completed"}}`)
+	if len(done) != 1 || done[0].ID != "cb" || done[0].AgentID != "agent-aa" || done[0].Failed || !session.dispatchRunning() {
+		t.Fatalf("CodeBuddy terminal event was not attributed: %+v", done)
+	}
+	if duplicate := consume(`{"type":"system","subtype":"task_notification","task_id":"agent-aa","tool_use_id":"cb","status":"completed"}`); len(duplicate) != 0 {
+		t.Fatalf("duplicate terminal notification: %+v", duplicate)
+	}
+	report := consume(`{"type":"system","subtype":"task_notification","task_id":"agent-aa","tool_use_id":"cb","status":"completed","summary":"Verified the file."}`)
+	if len(report) != 1 || report[0].ID != "cb" || report[0].Outcome != "completed" || report[0].Output != "Verified the file." {
+		t.Fatalf("report after terminal status was lost: %+v", report)
+	}
+	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TaskStop","id":"stop-cc","input":{"task_id":"ae2a"}}]}}`)
+	stopReceipt := consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"stop-cc","content":"Stop requested."}]}}`)
+	if len(stopReceipt) != 1 || stopReceipt[0].ID != "stop-cc" || !session.dispatchRunning() {
+		t.Fatalf("stop tool receipt closed the child instead of the stop call: %+v", stopReceipt)
+	}
+	done = consume(`{"type":"system","subtype":"task_notification","task_id":"ae2a","status":"failed","summary":"Could not read the file"}`)
+	if len(done) != 1 || done[0].ID != "cc" || done[0].AgentID != "ae2a" || !done[0].Failed || session.dispatchRunning() {
+		t.Fatalf("Claude Code terminal event was not attributed: %+v", done)
+	}
+	consume(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"fast","input":{"subagent_type":"test"}}]}}`)
+	if events := consume(`{"type":"system","subtype":"task_notification","task_id":"fast-task","status":"completed","summary":"Done before receipt"}`); len(events) != 0 {
+		t.Fatalf("an unbound outcome was emitted: %+v", events)
+	}
+	done = consume(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fast","content":"Worker launched"}]},"tool_use_result":{"isAsync":true,"agentId":"fast-task"}}`)
+	if len(done) != 1 || done[0].ID != "fast" || done[0].Output != "Done before receipt" || session.dispatchRunning() {
+		t.Fatalf("early outcome was not replayed on correlation: %+v", done)
+	}
+}
+
+func TestCodexRoleProfileStagesAsAConversationAsset(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	root := t.TempDir()
+	role := roleSubagent{
+		Role:   domain.AgentDefinition{ID: "qa", Name: "测试", Prompt: "验证 {{input}}\n第二行"},
+		Rules:  []domain.RuleDefinition{{Name: "Review", Content: "核对结果"}},
+		Skills: []domain.SkillDefinition{{ID: "check", Name: "check", Content: "本地测试"}},
+	}
+	req := assistantRequest{Model: "codex:gpt-5.5", workspaceMode: true, roles: []roleSubagent{role}}
+	if err := h.writeConversationAssets(root, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	files, err := conversationInputFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.Path != "home/.codex/agents/role-qa.toml" {
+			continue
+		}
+		var profile map[string]string
+		if err := toml.Unmarshal(file.Data, &profile); err != nil {
+			t.Fatal(err)
+		}
+		if profile["name"] != "role-qa" {
+			t.Fatalf("unexpected agent profile: %v", profile)
+		}
+		for _, want := range []string{"验证 （运行时提供）", "核对结果", "check", "同一工作区"} {
+			if !strings.Contains(profile["developer_instructions"], want) {
+				t.Fatalf("role instructions lack %q: %v", want, profile)
+			}
+		}
+		return
+	}
+	t.Fatal("Codex profile is missing from the runner assets")
+}
+
 func TestActivityLogKeepsSubagentThoughtsApart(t *testing.T) {
 	var log assistantActivityLog
 	log.add(assistantStreamEvent{Kind: "thinking", Text: "主"})
@@ -432,7 +583,7 @@ func TestRoleAgentIDsHintReuse(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &req, u); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(req.contextText, "agent ID agent-new") || !strings.Contains(req.contextText, "resume=<agent ID>") {
+	if !strings.Contains(req.contextText, "agent ID agent-new") || !strings.Contains(req.contextText, "复用已有子 Agent") {
 		t.Fatalf("reuse hint missing: %s", req.contextText)
 	}
 }
@@ -531,6 +682,126 @@ func TestRoleSubagentCannotSubmitTheReply(t *testing.T) {
 	}
 	if !strings.Contains(file, "不要自己提交回复或草稿") {
 		t.Fatalf("notes lack the hand-back rule:\n%s", file)
+	}
+}
+
+func TestDeepSeekConversationStagesSubagentToolPolicy(t *testing.T) {
+	for _, mode := range []string{domain.AssistantModePlatform, domain.AssistantModeWorkspace} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			config := filepath.Join(root, "mcp.json")
+			if err := os.WriteFile(config, []byte(`{"mcpServers":{"agentflow_session":{"url":"http://127.0.0.1:1/mcp"}}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			inv, err := prepareAssistantAgentCLIInvocation(runtime.AgentCLIDeepSeek, assistantEngineInvocationOpts{
+				Bin: "dsh", Root: root, Config: config, Prompt: "fixture", Workspace: mode == domain.AssistantModeWorkspace,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer inv.finish(false)
+			rel := "home/.dsh/agentflow-mcp.json"
+			patch, err := os.ReadFile(filepath.Join(root, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var staged []struct {
+				Insert []struct {
+					ID     string
+					Name   string
+					Config struct{ SubagentBlockedTools []string }
+				}
+			}
+			if err := json.Unmarshal(patch, &staged); err != nil || len(staged) != 1 || len(staged[0].Insert) != 2 {
+				t.Fatalf("invalid DeepSeek MCP patch: %s (%v)", patch, err)
+			}
+			policy := staged[0].Insert[1]
+			if policy.ID != "loopforge-subagent-tool-policy" || !strings.HasPrefix(policy.Name, "data:text/javascript;base64,") ||
+				!slices.Equal(policy.Config.SubagentBlockedTools, subagentBlockedTools) {
+				t.Fatalf("unexpected DeepSeek policy insert: %s", patch)
+			}
+			if allowed, _ := runtime.ConversationAsset(rel); !allowed || runtime.ConversationAgentCLIRoleAsset(rel) {
+				t.Fatal("DeepSeek tool policy must reach runners even without role profile sync")
+			}
+		})
+	}
+}
+
+func TestConversationNativeRoleAssetsReachRunner(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	role := roleSubagent{
+		Role:   domain.AgentDefinition{ID: "review", Name: "Review", Prompt: "Follow the role's review checklist."},
+		Rules:  []domain.RuleDefinition{{ID: "rule", Content: "Return the review verdict."}},
+		Skills: []domain.SkillDefinition{{ID: "review-guide", Content: "Review guide"}},
+	}
+	for _, tc := range []struct {
+		provider, path, metadata string
+	}{
+		{runtime.AgentCLICursor, "home/.cursor/loopforge-roles/agents/role-review.md", "name: role-review"},
+		{runtime.AgentCLIOpenCode, "home/.config/opencode/agents/role-review.md", "mode: subagent\npermission:"},
+		{runtime.AgentCLIAntigravity, "home/.gemini/config/agents/role-review.md", "subagent: true\nmainAgent: false"},
+		{runtime.AgentCLIKimi, "home/.kimi-code/agents/role-review.md", "name: role-review"},
+		{runtime.AgentCLIZCode, "home/.zcode/agents/role-review.md", "name: role-review"},
+		{runtime.AgentCLIDeepSeek, "home/.dsh/loopforge-roles/patch.json", `"allowedAgentPresets":["loopforge-default","role-review"]`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			source, runner := t.TempDir(), t.TempDir()
+			req := assistantRequest{Model: tc.provider + ":test", roles: []roleSubagent{role}, workspaceMode: true}
+			if err := h.writeConversationAssets(source, req, nil); err != nil {
+				t.Fatal(err)
+			}
+			files, err := conversationInputFiles(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool := &runtime.ConversationProcessPool{}
+			prepared, err := pool.Handle(t.Context(), runner, "", nil, runtime.ConversationProcessRequest{Operation: "prepare"}, nil)
+			if err != nil || !prepared.RoleProfileFiles {
+				t.Fatalf("runner did not advertise role profile support: %v", err)
+			}
+			request := runtime.ConversationProcessRequest{Operation: "sync", SourceRoot: source, Files: files}
+			if _, err := pool.Handle(t.Context(), runner, "", nil, request, nil); err != nil {
+				t.Fatal(err)
+			}
+			profile, err := os.ReadFile(filepath.Join(runner, tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{tc.metadata, role.Role.Prompt, role.Rules[0].Content, role.Skills[0].ID} {
+				if !strings.Contains(string(profile), want) {
+					t.Fatalf("missing %q in %s:\n%s", want, tc.path, profile)
+				}
+			}
+			if tc.provider != runtime.AgentCLIDeepSeek && !strings.Contains(string(profile), "workbench_platform_mode") {
+				t.Fatalf("role profile is missing the platform-mode tool restriction: %s", tc.path)
+			}
+			if tc.provider == runtime.AgentCLICursor {
+				manifest := filepath.Join(runner, runtime.ConversationCursorRolePlugin, ".cursor-plugin", "plugin.json")
+				if _, err := os.Stat(manifest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req.roles = nil
+			if err := h.writeConversationAssets(source, req, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(source, tc.path)); !os.IsNotExist(err) {
+				t.Fatalf("previous role file was retained: %v", err)
+			}
+			if _, err := pool.Handle(t.Context(), runner, "", nil, runtime.ConversationProcessRequest{Operation: "resetAssets"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(runner, tc.path)); !os.IsNotExist(err) {
+				t.Fatalf("runner kept a removed role file: %v", err)
+			}
+		})
+	}
+}
+
+func TestOpenCodeTaskKeepsNativeRoleIdentity(t *testing.T) {
+	event, ok := assistantToolStreamEvent("call", "task", json.RawMessage(`{"description":"Review","subagent_type":"role-review","prompt":"Check changes"}`))
+	if !ok || event.Subagent != "role-review" || event.Detail != "Review" {
+		t.Fatalf("OpenCode role was lost in the tool event: %+v", event)
 	}
 }
 
