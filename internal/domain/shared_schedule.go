@@ -47,6 +47,32 @@ type SharedScheduleAsset struct {
 	ProjectID string `json:"projectId,omitempty"`
 }
 
+// SharedSchedulePublishAsset describes one asset that publishing a shared
+// schedule will automatically promote to shared or reuse as already shared.
+type SharedSchedulePublishAsset struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Via  string `json:"via,omitempty"`
+}
+
+// SharedSchedulePublishBlocker describes one dependency that blocks publishing.
+type SharedSchedulePublishBlocker struct {
+	Type    string `json:"type,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Message string `json:"message"`
+}
+
+// SharedSchedulePublishPreview summarizes sharing side effects and blockers
+// before PublishSharedSchedule mutates any catalog record.
+type SharedSchedulePublishPreview struct {
+	CanPublish    bool                           `json:"canPublish"`
+	AutoShared    []SharedSchedulePublishAsset   `json:"autoShared"`
+	AlreadyShared []SharedSchedulePublishAsset   `json:"alreadyShared"`
+	Blockers      []SharedSchedulePublishBlocker `json:"blockers"`
+}
+
 func (v SharedScheduleVersion) HasAsset(typ, id string) bool {
 	for _, asset := range v.Assets {
 		if asset.Type == typ && asset.ID == id {

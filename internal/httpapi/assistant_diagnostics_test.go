@@ -300,6 +300,16 @@ func TestAssistantDiagnosticCapturesGatewayToolLifecycleAndRedactsSuccess(t *tes
 	if !bytes.Contains(raw, []byte("mcp.gateway_initialized")) || !bytes.Contains(raw, []byte("mcp.tools_listed")) {
 		t.Fatalf("missing gateway timeline milestones: %s", raw)
 	}
+	translated, _ := json.Marshal(englishDiagnosticTimeline(report.Timeline))
+	if !bytes.Contains(translated, []byte("CLI connected to the LoopForge session MCP gateway.")) ||
+		!bytes.Contains(translated, []byte("The gateway returned")) ||
+		bytes.Contains(translated, []byte("平台网关返回")) {
+		t.Fatalf("English diagnostic milestones were not localized: %s", translated)
+	}
+	original, _ := json.Marshal(report.Timeline)
+	if !bytes.Contains(original, []byte("平台网关返回")) {
+		t.Fatal("localizing diagnostics changed the original timeline")
+	}
 }
 
 func TestAssistantDiagnosticRecordsUserCancellationTermination(t *testing.T) {
