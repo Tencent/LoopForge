@@ -13,6 +13,7 @@ const runner = {
   runtimes: [
     { provider: 'codex', status: 'online', authMode: 'local', version: '1.0' },
     { provider: 'opencode', status: 'online', authMode: 'personal', version: '0.5' },
+    { provider: 'traecli', status: 'online', authMode: 'local', version: '1.0' },
   ],
 };
 const offline = { ...runner, id: 'runner-old', name: 'old-box', status: 'offline', runnerVersion: '0.1.0', runtimes: [], sharedProjectIds: [] };
@@ -80,6 +81,9 @@ test('English 执行机器 page renders whole English phrases, not mixed fragmen
   assert.equal(document.querySelector('.runner-platform-card .runner-load').textContent, 'Running 0 · Occupied 1 / 10');
   assert.equal(document.querySelector('.runner-platform-card .runner-card-name b').textContent, 'Platform runner (cloud)');
   assert.equal(document.querySelector('#runnerPoolStatus').textContent, 'Personal default · mac-mini');
+  const traeAuth = document.querySelector('[data-runner-auth="runner-mac|traecli"]');
+  assert.equal(traeAuth.getAttribute('aria-label'), 'TRAE CLI authentication');
+  assert.deepEqual([...traeAuth.options].map(option => option.textContent.trim()), ['Account login', 'API Key']);
   assert.equal(app.evaluate(`runnerConcurrencyLabel({runLimit:1})`), 'Up to 1 concurrent run');
   assert.equal(app.evaluate(`runnerDefaultBlocker({status:'online',runnerVersion:'0.1.0'})`), 'Runner version 0.1.0 is too old; upgrade to 0.8.0 or later');
   assert.equal(app.evaluate(`runnerLastSeen(new Date(Date.now()-120000).toISOString())`), '2 min ago');
