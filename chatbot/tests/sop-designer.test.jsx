@@ -217,7 +217,28 @@ describe("SopDesigner", () => {
     generation = { id: "g-role", status: "completed", events: [] };
     render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
     fireEvent.click(await screen.findByRole("button", { name: "配置并创建角色" }));
-    expect(posted.at(-1)).toEqual({ type: CONFIGURE_ROLE, projectId: "p1", workflowId: "sop-a", role });
+    expect(posted.at(-1)).toEqual({ type: CONFIGURE_ROLE, projectId: "p1", workflowId: "sop-a", tool: "agents_save", role });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { tool: "agents_save", changes: { prompt: "新版评审要求" }, label: "审阅并保存修改" },
+    { tool: "agents_delete", label: "审阅并删除角色" },
+  ])("hands $tool to the canvas only after the user opens review", async ({ tool, changes, label }) => {
+    const role = { id: "reviewer", name: "评审", projectId: "p1", updatedAt: "2026-11-17T08:00:00Z", ...(changes && { changes }) };
+    stored = {
+      id: "chat-role-review", projectId: "p1", workflowId: "sop-a",
+      messages: [{ role: "assistant", content: JSON.stringify({
+        message: "请审阅角色草稿", drafts: [{ tool, body: role }],
+      }) }],
+    };
+    generation = { id: "g-role-review", status: "completed", events: [] };
+    render(<SopDesigner search="?surface=sop-designer&projectId=p1&workflowId=sop-a" canvas={canvas} />);
+    const button = await screen.findByRole("button", { name: label });
+    expect(posted.some((item) => item.type === CONFIGURE_ROLE)).toBe(false);
+    if (changes) expect(screen.getByText(changes.prompt)).toBeTruthy();
+    fireEvent.click(button);
+    expect(posted.at(-1)).toEqual({ type: CONFIGURE_ROLE, projectId: "p1", workflowId: "sop-a", tool, role });
     expect(send).not.toHaveBeenCalled();
   });
 

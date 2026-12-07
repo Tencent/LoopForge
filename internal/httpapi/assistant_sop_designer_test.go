@@ -294,7 +294,7 @@ func TestSOPDesignerOperationsEditTheCanvas(t *testing.T) {
 		t.Fatal("operations leaked into the saved body")
 	}
 	plan := designerNode(body, "plan")
-	if plan["prompt"] != "写详细计划" || plan["agentId"] != nil || plan["position"].(map[string]any)["x"] != float64(10) {
+	if plan["nodePrompt"] != "写详细计划" || plan["prompt"] != nil || plan["agentId"] != nil || plan["position"].(map[string]any)["x"] != float64(10) {
 		t.Fatalf("update_node = %+v", plan)
 	}
 	if impl := designerNode(body, "impl"); impl["script"] != "make build" {
@@ -372,6 +372,91 @@ func TestSOPDesignerTerminalAppliesOperations(t *testing.T) {
 	body := string(final.Assistant.Drafts[0].Body)
 	if !strings.Contains(body, `"review"`) || !strings.Contains(body, `"make build"`) || !strings.Contains(body, `"position"`) {
 		t.Fatalf("expanded draft = %s", body)
+	}
+}
+
+func TestSOPDesignerLegacyPromptEditsPersistAsNodePrompt(t *testing.T) {
+	canvas := json.RawMessage(`{"id":"sop-a","projectId":"workbench","name":"Review","nodes":[{"id":"review","name":"Review","type":"agent","agentId":"reviewer","nodePrompt":"old instructions"}],"edges":[]}`)
+	raw := json.RawMessage(`{"message":"Edit review","drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"update_node","id":"review","set":{"prompt":"new instructions"}}]}}]}`)
+	out, err := expandSOPDesignerReply(raw, canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := parseSubmitAssistantReplyArgs(out, "workbench")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf domain.WorkflowDefinition
+	if err := json.Unmarshal(result.Drafts[0].Body, &wf); err != nil {
+		t.Fatal(err)
+	}
+	if wf.Nodes[0].NodePrompt != "new instructions" {
+		t.Fatalf("persisted nodePrompt = %q", wf.Nodes[0].NodePrompt)
+	}
+}
+
+func TestSOPDesignerCanProposeRoleDeletion(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	role := domain.AgentDefinition{ID: "unused-role", ProjectID: "workbench", Name: "Unused"}
+	if err := h.repo.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	gw := &agentToolGateway{deps: h.deps}
+	session := &AgentToolSession{Mode: AgentToolAssistant, Surface: assistantSurfaceSOPDesigner, ProjectID: role.ProjectID, ExpiresAt: time.Now().Add(time.Minute), Final: make(chan AgentTerminalResult, 1)}
+	raw := json.RawMessage(`{"message":"请确认删除","drafts":[{"tool":"agents_delete","path":{"id":"unused-role"}}]}`)
+	res, err := gw.callTerminal(session, submitAssistantReplyTool, raw)
+	if err != nil || res["isError"] == true || !session.finished() {
+		t.Fatalf("role deletion proposal rejected: %v %v", res, err)
+	}
+	if _, exists := h.repo.Agent(role.ID); !exists {
+		t.Fatal("submitting a proposal must leave the role in place")
+	}
+}
+
+func TestSOPDesignerRoleDraftScopeAndVersions(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	role := domain.AgentDefinition{ID: "content-role", ProjectID: "workbench", Name: "Reviewer"}
+	if err := h.repo.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := h.repo.Agent(role.ID)
+	edit := `{"message":"Review","drafts":[{"tool":"agents_save","body":{"id":"content-role","name":"Model supplied name","updatedAt":"2000-01-01T01:00:00Z","changes":{"prompt":"Check limits"}}}]}`
+	draft, ok := h.recoverSOPDesignerReply(edit, assistantRequest{ProjectID: role.ProjectID})
+	if !ok || len(draft.Drafts) != 1 {
+		t.Fatalf("could not recover role edit: %+v", draft)
+	}
+	var body struct {
+		domain.AgentDefinition
+		Changes domain.AgentContentChanges
+	}
+	if err := json.Unmarshal(draft.Drafts[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.ProjectID != role.ProjectID || body.Name != role.Name || !body.UpdatedAt.Equal(current.UpdatedAt) ||
+		body.Changes.Prompt == nil || *body.Changes.Prompt != "Check limits" {
+		t.Fatalf("draft must carry the stored role identity and version: %s", draft.Drafts[0].Body)
+	}
+	for _, raw := range []string{edit, `{"message":"Delete","drafts":[{"tool":"agents_delete","path":{"id":"content-role"}}]}`} {
+		if _, ok := h.recoverSOPDesignerReply(raw, assistantRequest{ProjectID: "other"}); ok {
+			t.Fatalf("accepted a role from another project: %s", raw)
+		}
+	}
+}
+
+func TestSOPDesignerRecoversNodeEditsFromPlainJSON(t *testing.T) {
+	h, _ := workbenchFixture(t)
+	req := assistantRequest{ProjectID: "workbench", Canvas: json.RawMessage(designerOpsCanvas)}
+	raw := `{"message":"Updated the plan","drafts":[{"tool":"workflows_save","body":{"operations":[{"op":"update_node","id":"plan","set":{"nodePrompt":"Review this plan"}},{"op":"remove_node","id":"old"}]}}]}`
+	reply, ok := h.recoverSOPDesignerReply(raw, req)
+	if !ok || len(reply.Drafts) != 1 {
+		t.Fatalf("could not recover edited canvas: %+v", reply)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(reply.Drafts[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if designerNode(body, "old") != nil || designerNode(body, "plan")["nodePrompt"] != "Review this plan" {
+		t.Fatalf("edits missing from recovered canvas: %s", reply.Drafts[0].Body)
 	}
 }
 

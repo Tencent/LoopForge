@@ -5233,7 +5233,26 @@ components:
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/AgentDefinition"
+            allOf:
+              - $ref: "#/components/schemas/AgentDefinition"
+              - type: object
+                properties:
+                  projectId:
+                    type: string
+                    description: Owning project of the role.
+                  changes:
+                    type: object
+                    description: A partial edit of role content. Include the owning projectId and the updatedAt from the role being reviewed.
+                    additionalProperties: false
+                    minProperties: 1
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                      description:
+                        type: string
+                      prompt:
+                        type: string
     RuleAsset:
       required: true
       content:

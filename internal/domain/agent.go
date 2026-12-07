@@ -98,6 +98,35 @@ type AgentDefinition struct {
 	UpdatedAt       time.Time                `json:"updatedAt"`
 }
 
+// AgentContentChanges updates role text while preserving its configuration.
+type AgentContentChanges struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Prompt      *string `json:"prompt,omitempty"`
+}
+
+func (c AgentContentChanges) Validate() error {
+	if c.Name == nil && c.Description == nil && c.Prompt == nil {
+		return errors.New("role changes require name, description or prompt")
+	}
+	if c.Name != nil && strings.TrimSpace(*c.Name) == "" {
+		return errors.New("role name cannot be empty")
+	}
+	return nil
+}
+
+func (c AgentContentChanges) Apply(v *AgentDefinition) {
+	if c.Name != nil {
+		v.Name = strings.TrimSpace(*c.Name)
+	}
+	if c.Description != nil {
+		v.Description = *c.Description
+	}
+	if c.Prompt != nil {
+		v.Prompt = *c.Prompt
+	}
+}
+
 // AgentHook is a role-scoped lifecycle script. The runtime compiles the common
 // subset into the native hook configuration of Claude Code, Codex, or CodeBuddy
 // only for invocations of this Agent.

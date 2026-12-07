@@ -103,6 +103,17 @@
   color: var(--hui-warn, #b7791f);
   line-height: 1.6;
 }
+.sop-designer-role-changes {
+  margin: 8px 0 0;
+}
+.sop-designer-role-changes dt {
+  color: var(--muted);
+}
+.sop-designer-role-changes dd {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .sop-designer-place {
   margin-top: 6px;
   padding-left: 0;

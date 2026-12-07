@@ -140,6 +140,57 @@ test('the chat learns when the canvas switches to another LOOP', async (t) => {
   assert.equal(posted.length, count, 'an unchanged LOOP is not announced again');
 });
 
+test('a completed edit can remove the final node and save an empty workflow draft', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow = {...state.workflow, nodes:[{id:'last', name:'Last step', type:'approval', position:{x:80,y:80}}], edges:[]};
+    state.selectedNode = 'last';
+    state.workflowDirty = false;
+    renderAll();
+  `);
+  app.document.querySelector('#openAIOrchestrator').click();
+  const { send } = bridge(app);
+  const before = plain(app.evaluate('state.workflow'));
+  await send({ type: 'agentflow-sop-designer-begin', requestId: 'remove-last' });
+  await send({ type: 'agentflow-sop-designer-reply', draft: {
+    tool: 'workflows_save', body: { ...before, nodes: [], edges: [] },
+  } });
+  assert.deepEqual(plain(app.evaluate('state.workflow.nodes')), []);
+  assert.equal(app.evaluate('state.selectedNode'), null);
+  assert.equal(app.evaluate('state.workflowDirty'), true);
+  app.router.put('/api/workflows', ({ body }) => body);
+  await app.evaluate('saveWorkflow()');
+  assert.deepEqual(app.router.calls.find(call => call.method === 'PUT' && call.path === '/api/workflows').body.nodes, []);
+});
+
+test('role updates and removals wait for confirmation and use the catalog APIs', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`switchView('flow');renderAll();afConfirm=async()=>window.allowRoleAction`);
+  app.document.querySelector('#openAIOrchestrator').click();
+  const { send } = bridge(app);
+  const workflowId = app.evaluate('state.workflow.id');
+  const role = { id: 'unused-role', projectId: 'project-1', name: 'Review', updatedAt: '2026-11-21T00:00:00Z', rules: ['rule-1'] };
+  app.router.get('/api/agents/unused-role', role);
+  app.router.put('/api/agents', { ...role, prompt: 'New instructions' });
+  app.router.delete('/api/agents/unused-role', {});
+  const action = (tool, body) => send({ type: 'agentflow-sop-designer-role', tool, role: body, projectId: 'project-1', workflowId });
+  await action('agents_save', { ...role, changes: { prompt: 'New instructions' } });
+  await action('agents_delete', role);
+  assert.equal(app.router.calls.some(call => ['PUT', 'DELETE'].includes(call.method)), false);
+  app.evaluate('window.allowRoleAction=true');
+  await action('agents_save', { ...role, changes: { prompt: 'New instructions' } });
+  assert.deepEqual(app.router.calls.find(call => call.method === 'PUT').body, {
+    id: role.id, name: role.name, projectId: role.projectId, updatedAt: role.updatedAt, changes: { prompt: 'New instructions' },
+  });
+  assert.equal(app.evaluate("state.data.agents.find(a=>a.id==='unused-role').prompt"), 'New instructions');
+  await action('agents_delete', role);
+  assert.equal(app.router.calls.filter(call => call.method === 'DELETE' && call.path === '/api/agents/unused-role').length, 1);
+  assert.equal(app.evaluate("state.data.agents.some(a=>a.id==='unused-role')"), false);
+});
+
 test('orchestration refreshes project roles and restores the canvas for an unavailable role', async (t) => {
   const app = await loadApp();
   t.after(app.close);

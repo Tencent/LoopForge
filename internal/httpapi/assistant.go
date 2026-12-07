@@ -856,6 +856,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	presentationRetries := 0
 	var recoveredReply assistantReply
 	hasRecoveredReply := false
+	recoverReply := func(raw string) (assistantReply, bool) {
+		if req.sopDesigner() {
+			return h.recoverSOPDesignerReply(raw, req)
+		}
+		return recoverNativeAssistantReply(raw, req.ProjectID)
+	}
 	for {
 		if ctx.Err() != nil {
 			fail(504, "生成已取消或超时，请重试")
@@ -886,11 +892,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		var reply assistantReply
 		if term, ok := toolSession.takeFinal(); ok && term.Assistant != nil {
 			reply = *term.Assistant
-		} else if cand, ok := recoverNativeAssistantReply(raw, req.ProjectID); err == nil && ok && len(cand.Drafts) == 0 {
+		} else if cand, ok := recoverReply(raw); err == nil && ok && len(cand.Drafts) == 0 {
 			// A completed conversational answer needs no terminal tool call.
 			reply = cand
 		} else {
-			if cand, ok := recoverNativeAssistantReply(raw, req.ProjectID); ok && !hasRecoveredReply {
+			if cand, ok := recoverReply(raw); ok && !hasRecoveredReply {
 				recoveredReply = cand
 				hasRecoveredReply = true
 			}
