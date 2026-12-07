@@ -143,7 +143,9 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
   const overview = app.document.querySelector('#sopOverview').textContent;
   assert.match(overview, /执行中1/);
   assert.match(overview, /待确认1/);
-  assert.match(overview, /另有 4 个未结束的运行有节点失败，1 个已结束的运行也失败过/);
+  // Open failures (step-failed, failed-beside-gate, failed-in-other-loop, failed-at-gate) plus the
+  // settled run are one count, named apart where it matters.
+  assert.match(overview, /另有 5 个未结束的运行有节点失败，1 个已结束的运行也失败过/);
 
   card.querySelector('[data-sop-failing]').click();
   assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
