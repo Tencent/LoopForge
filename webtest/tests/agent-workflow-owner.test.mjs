@@ -285,6 +285,23 @@ test('flow palette search matches every node using a role, beyond the summarized
   assert.deepEqual(visible(), ['pm']);
 });
 
+test('flow palette search follows node renames in the unsaved editor copy', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  // The editor works on a clone of the saved LOOP, so the rename only exists in the draft.
+  app.evaluate(`${sharedSeed}
+    state.workflow = JSON.parse(JSON.stringify(state.data.workflows[0]));
+    state.workflow.nodes.find(n => n.id === 'verify-api').name = '接口回归';
+    flowPalette.render()`);
+
+  const visible = () => [...app.document.querySelectorAll('#flowPaletteRoles .fd-pal-item')].filter((el) => !el.hidden).map((el) => el.dataset.agentId);
+  app.evaluate(`document.getElementById('flowPaletteQ').value = '接口回归'; flowPalette.render()`);
+  assert.deepEqual(visible(), ['qa-api'], 'the new node name finds the role before saving');
+  app.evaluate(`document.getElementById('flowPaletteQ').value = '验证接口'; flowPalette.render()`);
+  assert.deepEqual(visible(), [], 'the old name no longer matches');
+  assert.equal(app.evaluate(`state.data.workflows[0].nodes[0].name`), '验证接口', 'the saved LOOP is left untouched');
+});
+
 test('the role ID leads when it is all that tells two roles apart', async (t) => {
   const app = await loadApp();
   t.after(app.close);

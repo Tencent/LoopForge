@@ -843,9 +843,18 @@ function agentOwnerLabel(agent,referenced,excludeWorkflowId,includeSelf){
   if(owners.length)return owners.map(w=>w.name||w.id).join(' / ');
   return lfT('未被 LOOP 引用','Not used by any LOOP');
 }
+// The LOOP open in the editor is a copy (state.workflow); its unsaved node
+// renames stand in for the saved version.
 function agentReferenceNodes(){
-  const map=new Map();
-  (state.data?.workflows||[]).forEach(w=>{
+  const map=new Map(),draft=state.workflow;
+  let drafted=false;
+  const workflows=(state.data?.workflows||[]).map(w=>{
+    if(!draft||w.id!==draft.id)return w;
+    drafted=true;
+    return draft;
+  });
+  if(draft&&!drafted)workflows.push(draft);
+  workflows.forEach(w=>{
     if(catalogGeneric(w))return;
     (w.nodes||[]).forEach(n=>{if(n.agentId)map.set(n.agentId,[...(map.get(n.agentId)||[]),n])});
   });
