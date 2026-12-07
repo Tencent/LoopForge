@@ -109,6 +109,14 @@ func TestAssistantCodexGuard(t *testing.T) {
 		{tool: "multi_agent_v1wait_agent"},
 		{tool: "multi_agent_v1exec_command", subagents: true},
 		{tool: "other.multi_agent_v1wait_agent", subagents: true},
+		{tool: "spawn_agent", subagents: true, allowed: true},
+		{tool: "collaboration.spawn_agent", subagents: true, allowed: true},
+		{tool: "collaborationspawn_agent", subagents: true, allowed: true},
+		{tool: "collaborationwait_agent", subagents: true, allowed: true},
+		{tool: "collaborationspawn_agent"},
+		{tool: "collaborationexec_command", subagents: true},
+		{tool: "collaborationspawn_agent_extra", subagents: true},
+		{tool: "other.collaborationspawn_agent", subagents: true},
 	} {
 		args := []string{"-c", assistantCodexGuard}
 		if tc.subagents {
