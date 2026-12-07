@@ -176,7 +176,7 @@ func TestPassRejectsAgentNodeHTTP(t *testing.T) {
 	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
 	resp := requestJSON[map[string]any](t, h, http.MethodPost, "/api/runs/"+runID+"/pass", map[string]any{"nodeId": "agent"}, http.StatusBadRequest)
 	errMsg, _ := resp["error"].(string)
-	if !strings.Contains(errMsg, "script") {
+	if !strings.Contains(errMsg, "脚本节点") {
 		t.Fatalf("unexpected error: %+v", resp)
 	}
 }
@@ -194,7 +194,7 @@ func TestPassRejectsWaitingRunHTTP(t *testing.T) {
 	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
 	resp := requestJSON[map[string]any](t, h, http.MethodPost, "/api/runs/"+runID+"/pass", map[string]any{"nodeId": "gate"}, http.StatusBadRequest)
 	errMsg, _ := resp["error"].(string)
-	if !strings.Contains(errMsg, "still active") {
+	if !strings.Contains(errMsg, "运行仍在进行中") {
 		t.Fatalf("unexpected error: %+v", resp)
 	}
 }

@@ -326,7 +326,7 @@ func TestPassRejectsPausedAgentNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
-	if err := e.Pass(run.ID, "agent", ""); err == nil || !strings.Contains(err.Error(), "script") {
+	if err := e.Pass(run.ID, "agent", ""); err == nil || !strings.Contains(err.Error(), "脚本节点") {
 		t.Fatalf("Pass error = %v, want script-only", err)
 	}
 }
@@ -501,7 +501,7 @@ func TestRetryRejectsNodeWithUnfinishedUpstream(t *testing.T) {
 			if err := s.PutRun(run); err != nil {
 				t.Fatal(err)
 			}
-			if err := e.Retry(run.ID, "second", "", ""); err == nil || !strings.Contains(err.Error(), "upstream") {
+			if err := e.Retry(run.ID, "second", "", ""); err == nil || !strings.Contains(err.Error(), "上游节点尚未成功") {
 				t.Fatalf("expected upstream error, got %v", err)
 			}
 			got, _ := s.Run(run.ID)

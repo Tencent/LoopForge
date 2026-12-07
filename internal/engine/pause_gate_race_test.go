@@ -214,7 +214,7 @@ func TestApproveStaysBlockedWhenPauseParkedCheckpoint(t *testing.T) {
 	if _, err := s.RequestRunPause(pausedScript.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Approve(pausedScript.ID, "work", "批准"); err == nil || !strings.Contains(err.Error(), "not waiting for approval") {
+	if err := e.Approve(pausedScript.ID, "work", "批准"); err == nil || !strings.Contains(err.Error(), "不在等待人工确认") {
 		t.Fatalf("approve on user-paused node err = %v", err)
 	}
 	if err := e.ResumePaused(pausedScript.ID, "继续"); err != nil {
