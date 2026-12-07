@@ -870,26 +870,85 @@
           <li><span class="runner-step-no">2</span><div><b>执行接入命令</b><small>绑定码 10 分钟有效</small></div></li>
           <li><span class="runner-step-no">3</span><div><b>选择认证来源</b><small>Claude Code、Codex 和 Antigravity 可用账号登录</small></div></li>
         </ol>
-        <div class="runner-workspace-config">
-          <div class="runner-workspace-copy">
-            <label class="runner-workspace-label" for="bindWorkspaceRoot">工作区根目录（可选）</label>
-            <p class="runner-workspace-hint" id="bindWorkspaceHint">安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。</p>
+        <div class="runner-presets" role="group" aria-label="快速预设">
+          <span class="runner-presets-label">快速预设</span>
+          <button type="button" class="runner-preset-btn is-active" data-runner-preset="standard">标准单机</button>
+          <button type="button" class="runner-preset-btn" data-runner-preset="multi">同机多账号</button>
+          <button type="button" class="runner-preset-btn" data-runner-preset="high">高并发服务器</button>
+          <button type="button" class="runner-preset-btn" data-runner-preset="debug">前台调试</button>
+        </div>
+        <div class="runner-bind-grid">
+          <div class="runner-bind-field">
+            <label class="runner-workspace-label" for="bindRunnerName">机器名称（可选）</label>
+            <input id="bindRunnerName" class="input" type="text" placeholder="默认为主机名（如 agy-acc-2）" autocomplete="off" spellcheck="false" aria-errormessage="bindRunnerNameError">
+            <p class="runner-workspace-error" id="bindRunnerNameError" role="status" hidden>机器名称不能包含换行或控制字符。</p>
           </div>
-          <div class="runner-workspace-control">
-            <input id="bindWorkspaceRoot" class="input" type="text" placeholder="/mnt/loopforge-workspaces" autocomplete="off" spellcheck="false" aria-describedby="bindWorkspaceHint" aria-errormessage="bindWorkspaceError">
-            <p class="runner-workspace-error" id="bindWorkspaceError" role="status" hidden>请输入执行机器上的绝对路径。</p>
+          <div class="runner-bind-field">
+            <label class="runner-workspace-label" for="bindConcurrency">最大并发任务数</label>
+            <input id="bindConcurrency" class="input" type="number" inputmode="numeric" min="1" max="32" step="1" value="1" aria-errormessage="bindConcurrencyError">
+            <p class="runner-workspace-error" id="bindConcurrencyError" role="status" hidden>请输入 1 到 32 之间的整数。</p>
+          </div>
+          <div class="runner-bind-field">
+            <label class="runner-workspace-label" for="bindRunMode">运行方式</label>
+            <select id="bindRunMode" class="input">
+              <option value="service" selected>后台常驻服务（推荐）</option>
+              <option value="foreground">前台终端运行（Ctrl+C 停止）</option>
+              <option value="install-only">仅安装配置，稍后手动启动</option>
+            </select>
+          </div>
+          <div class="runner-bind-field">
+            <label class="runner-workspace-label" for="bindProfile">同机实例标识（多开可选）</label>
+            <input id="bindProfile" class="input mono" type="text" placeholder="留空单实例；多开如 acc-2" autocomplete="off" spellcheck="false" aria-errormessage="bindProfileError">
+            <p class="runner-workspace-hint" id="bindProfileHint">同机运行多个执行器时填写不同标识，自动隔离 state、systemd/launchd 服务与开机项。</p>
+            <p class="runner-workspace-error" id="bindProfileError" role="status" hidden>仅支持 1-48 位字母、数字、点、下划线或短横线，且须以字母或数字开头。</p>
           </div>
         </div>
+        <details class="runner-advanced-opts" id="bindAdvancedDetails">
+          <summary>高级隔离与运行选项（工作区、独立 HOME、标签、沙箱策略）</summary>
+          <div class="runner-advanced-body">
+            <div class="runner-workspace-config">
+              <div class="runner-workspace-copy">
+                <label class="runner-workspace-label" for="bindWorkspaceRoot">工作区根目录（可选）</label>
+                <p class="runner-workspace-hint" id="bindWorkspaceHint">安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。</p>
+              </div>
+              <div class="runner-workspace-control">
+                <input id="bindWorkspaceRoot" class="input" type="text" placeholder="/mnt/loopforge-workspaces" autocomplete="off" spellcheck="false" aria-describedby="bindWorkspaceHint" aria-errormessage="bindWorkspaceError">
+                <p class="runner-workspace-error" id="bindWorkspaceError" role="status" hidden>请输入执行机器上的绝对路径。</p>
+              </div>
+            </div>
+            <div class="runner-bind-grid">
+              <div class="runner-bind-field">
+                <label class="runner-workspace-label" for="bindProfileHome">独立 CLI HOME 目录（可选）</label>
+                <input id="bindProfileHome" class="input mono" type="text" placeholder="/home/ubuntu/runner-profiles/acc-2" autocomplete="off" spellcheck="false" aria-errormessage="bindProfileHomeError">
+                <p class="runner-workspace-hint">为本实例隔离 Claude / Codex 登录态、缓存与默认配置，适合同机多账号。</p>
+                <p class="runner-workspace-error" id="bindProfileHomeError" role="status" hidden>请输入执行机器上的绝对路径。</p>
+              </div>
+              <div class="runner-bind-field">
+                <label class="runner-workspace-label" for="bindLabels">路由标签（可选，逗号分隔）</label>
+                <input id="bindLabels" class="input mono" type="text" placeholder="gpu,linux,acc2" autocomplete="off" spellcheck="false" aria-errormessage="bindLabelsError">
+                <p class="runner-workspace-hint">作为调度标记随执行器注册上报（如 gpu、mac-arm64、acc2）。</p>
+                <p class="runner-workspace-error" id="bindLabelsError" role="status" hidden>标签不能包含换行或控制字符。</p>
+              </div>
+            </div>
+            <div class="runner-bind-checks">
+              <label class="runner-check-item"><input id="bindNoAutoUpdate" type="checkbox"><span>禁止从平台自动更新二进制（多实例或自定义环境推荐）</span></label>
+              <label class="runner-check-item"><input id="bindNoReuseSandbox" type="checkbox"><span>每个节点新建独立沙箱（关闭同轮 LOOP 沙箱复用）</span></label>
+            </div>
+          </div>
+        </details>
         <div class="runner-command-box">
-          <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service<span id="bindWorkspaceArg" data-i18n-data></span></pre>
-          <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
+          <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span><span id="bindModeArg" data-i18n-data> --service</span><span id="bindExtraArgs" data-i18n-data></span><span id="bindWorkspaceArg" data-i18n-data></span></pre>
+          <div class="runner-command-actions">
+            <button id="refreshBindCode" class="button ghost small" type="button">刷新绑定码</button>
+            <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
+          </div>
         </div>
         <div class="runner-command-foot">
           <p class="runner-command-note"><span aria-hidden="true">✓</span>仅主动连接平台，不开放本机端口</p>
           <details class="runner-uninstall">
             <summary>卸载执行器</summary>
             <div class="runner-command-box compact">
-              <pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>
+              <pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall<span id="uninstallProfileArg" data-i18n-data></span></pre>
               <button id="copyUninstallCommand" class="button ghost small" type="button">复制</button>
             </div>
           </details>

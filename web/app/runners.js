@@ -104,13 +104,20 @@ async function refreshRunners(silent){
   }catch(e){if(!silent)toast(e.message,'info',2600,{apiError:true})}
 }
 // 接入命令携带一次性绑定码（10 分钟有效）：复制即用，无需先创建访问密钥。
-async function ensureRunnerBindCode(silent){
+async function ensureRunnerBindCode(silent,force=false){
   const cached=state.runnerBindCode;
-  if(cached&&new Date(cached.expiresAt).getTime()>Date.now()+60_000)return;
+  if(!force&&cached&&new Date(cached.expiresAt).getTime()>Date.now()+60_000)return;
+  const refreshBtn=$('#refreshBindCode');
+  if(refreshBtn&&force)refreshBtn.disabled=true;
   try{
     const out=await api('/api/runners/bind-codes',{method:'POST',silent:true,body:'{}'});
-    if(out?.code){state.runnerBindCode=out;renderRunnersView()}
+    if(out?.code){
+      state.runnerBindCode=out;
+      renderRunnersView();
+      if(force)toast(lfT('已生成新的绑定码（10 分钟有效）','Generated a new bind code (valid for 10 minutes)','Đã tạo mã liên kết mới (hiệu lực 10 phút)'),'info',2200);
+    }
   }catch(e){if(!silent)toast(e.message,'info',2600,{apiError:true})}
+  finally{if(refreshBtn&&force)refreshBtn.disabled=false}
 }
 function runnerConcurrencyLabel(runner){
   const limit=Number(runner?.runLimit)||0;
@@ -350,8 +357,25 @@ function runnerCopyCommand(btn,text,message,sourceEl){
   }
   fallback();
 }
+function runnerShellQuote(value){
+  return "'"+String(value).replaceAll("'","'\"'\"'")+"'";
+}
 function runnerWorkspacePathValid(path){
   return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
+}
+function runnerProfileValid(profile){
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(profile);
+}
+function runnerNoControlChars(value){
+  return !/[\x00-\x1f\x7f-\x9f]/.test(value);
+}
+function runnerNextProfileSuggestion(){
+  const existing=new Set((state.runners||[]).map(r=>String(r.name||'').trim().toLowerCase()));
+  for(let idx=Math.max(1,(state.runners||[]).length+1);idx<=99;idx++){
+    const candidate=`acc-${idx}`;
+    if(!existing.has(candidate)&&!existing.has(`agy-${candidate}`)&&!existing.has(`runner-${candidate}`))return idx;
+  }
+  return (state.runners||[]).length+1;
 }
 function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
@@ -392,25 +416,144 @@ function renderRunnersView(){
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
   const copyBtn=$('#copyBindCommand');
+  const refreshCodeBtn=$('#refreshBindCode');
+  const nameInput=$('#bindRunnerName'),nameError=$('#bindRunnerNameError');
+  const concInput=$('#bindConcurrency'),concError=$('#bindConcurrencyError');
+  const modeSelect=$('#bindRunMode'),modeArg=$('#bindModeArg');
+  const profileInput=$('#bindProfile'),profileError=$('#bindProfileError');
+  const profileHomeInput=$('#bindProfileHome'),profileHomeError=$('#bindProfileHomeError');
+  const labelsInput=$('#bindLabels'),labelsError=$('#bindLabelsError');
+  const noAutoUpdateCheck=$('#bindNoAutoUpdate');
+  const noReuseSandboxCheck=$('#bindNoReuseSandbox');
+  const advancedDetails=$('#bindAdvancedDetails');
+  const extraArgsSpan=$('#bindExtraArgs');
   const workspaceInput=$('#bindWorkspaceRoot');
   const workspaceArg=$('#bindWorkspaceArg');
   const workspaceError=$('#bindWorkspaceError');
-  if(workspaceInput&&workspaceArg&&workspaceError){
-    const syncWorkspaceArg=()=>{
-      const path=workspaceInput.value.trim()?workspaceInput.value:'';
-      const valid=!path||runnerWorkspacePathValid(path);
-      workspaceInput.setAttribute('aria-invalid',String(!valid));
-      workspaceError.hidden=valid;
-      workspaceArg.textContent=path&&valid?" --workspace '"+path.replaceAll("'","'\"'\"'")+"'":'';
-      if(copyBtn)copyBtn.disabled=!valid;
-    };
-    workspaceInput.oninput=syncWorkspaceArg;
-    syncWorkspaceArg();
+  const uninstallProfileArg=$('#uninstallProfileArg');
+  const presetBtns=[...document.querySelectorAll('[data-runner-preset]')];
+  const setPresetActive=(key)=>presetBtns.forEach(b=>b.classList.toggle('is-active',b.dataset.runnerPreset===key));
+  const syncBindCommand=()=>{
+    const nameVal=nameInput?nameInput.value.trim():'';
+    const nameOK=!nameVal||runnerNoControlChars(nameVal);
+    if(nameInput&&nameError){
+      nameInput.setAttribute('aria-invalid',String(!nameOK));
+      nameError.hidden=nameOK;
+    }
+    const rawConc=concInput?concInput.value.trim():'1';
+    const concNum=rawConc===''?1:Number(rawConc);
+    const concOK=Number.isInteger(concNum)&&concNum>=1&&concNum<=32;
+    if(concInput&&concError){
+      concInput.setAttribute('aria-invalid',String(!concOK));
+      concError.hidden=concOK;
+    }
+    const profileVal=profileInput?profileInput.value.trim():'';
+    const profileOK=!profileVal||runnerProfileValid(profileVal);
+    if(profileInput&&profileError){
+      profileInput.setAttribute('aria-invalid',String(!profileOK));
+      profileError.hidden=profileOK;
+    }
+    const homeVal=profileHomeInput&&profileHomeInput.value.trim()?profileHomeInput.value.trim():'';
+    const homeOK=!homeVal||runnerWorkspacePathValid(homeVal);
+    if(profileHomeInput&&profileHomeError){
+      profileHomeInput.setAttribute('aria-invalid',String(!homeOK));
+      profileHomeError.hidden=homeOK;
+    }
+    const labelsVal=labelsInput?labelsInput.value.trim():'';
+    const labelsOK=!labelsVal||runnerNoControlChars(labelsVal);
+    if(labelsInput&&labelsError){
+      labelsInput.setAttribute('aria-invalid',String(!labelsOK));
+      labelsError.hidden=labelsOK;
+    }
+    const wsVal=workspaceInput&&workspaceInput.value.trim()?workspaceInput.value:'';
+    const wsOK=!wsVal||runnerWorkspacePathValid(wsVal);
+    if(workspaceInput&&workspaceError){
+      workspaceInput.setAttribute('aria-invalid',String(!wsOK));
+      workspaceError.hidden=wsOK;
+    }
+    const mode=modeSelect?modeSelect.value:'service';
+    if(modeArg){
+      modeArg.textContent=mode==='service'?' --service':mode==='install-only'?' --no-start':'';
+    }
+    const extra=[];
+    if(nameVal&&nameOK)extra.push(`--name ${runnerShellQuote(nameVal)}`);
+    if(concOK&&concNum>1)extra.push(`--concurrency ${concNum}`);
+    if(profileVal&&profileOK)extra.push(`--profile ${runnerShellQuote(profileVal)}`);
+    if(homeVal&&homeOK)extra.push(`--home ${runnerShellQuote(homeVal)}`);
+    if(labelsVal&&labelsOK)extra.push(`--labels ${runnerShellQuote(labelsVal)}`);
+    if(noAutoUpdateCheck?.checked)extra.push('--no-auto-update');
+    if(noReuseSandboxCheck?.checked)extra.push('--no-reuse-sandbox');
+    if(extraArgsSpan){
+      extraArgsSpan.textContent=extra.length?' '+extra.join(' '):'';
+    }
+    if(workspaceArg){
+      workspaceArg.textContent=wsVal&&wsOK?` --workspace ${runnerShellQuote(wsVal)}`:'';
+    }
+    if(uninstallProfileArg){
+      uninstallProfileArg.textContent=profileVal&&profileOK?` --profile ${runnerShellQuote(profileVal)}`:'';
+    }
+    if(copyBtn)copyBtn.disabled=!(nameOK&&concOK&&profileOK&&homeOK&&labelsOK&&wsOK);
+  };
+  const applyPreset=(key)=>{
+    setPresetActive(key);
+    if(key==='standard'){
+      if(nameInput)nameInput.value='';
+      if(concInput)concInput.value='1';
+      if(modeSelect)modeSelect.value='service';
+      if(profileInput)profileInput.value='';
+      if(workspaceInput)workspaceInput.value='';
+      if(profileHomeInput)profileHomeInput.value='';
+      if(labelsInput)labelsInput.value='';
+      if(noAutoUpdateCheck)noAutoUpdateCheck.checked=false;
+      if(noReuseSandboxCheck)noReuseSandboxCheck.checked=false;
+    }else if(key==='multi'){
+      const n=runnerNextProfileSuggestion();
+      if(nameInput)nameInput.value=`agy-acc-${n}`;
+      if(concInput)concInput.value='4';
+      if(modeSelect)modeSelect.value='service';
+      if(profileInput)profileInput.value=`acc-${n}`;
+      if(profileHomeInput)profileHomeInput.value=`/home/ubuntu/agy-profiles/acc-${n}`;
+      if(workspaceInput)workspaceInput.value=`/home/ubuntu/agy-profiles/acc-${n}/workspace`;
+      if(labelsInput)labelsInput.value=`acc-${n}`;
+      if(noAutoUpdateCheck)noAutoUpdateCheck.checked=true;
+      if(noReuseSandboxCheck)noReuseSandboxCheck.checked=false;
+      if(advancedDetails)advancedDetails.open=true;
+    }else if(key==='high'){
+      if(nameInput)nameInput.value='';
+      if(concInput)concInput.value='4';
+      if(modeSelect)modeSelect.value='service';
+      if(profileInput)profileInput.value='';
+      if(workspaceInput)workspaceInput.value='';
+      if(profileHomeInput)profileHomeInput.value='';
+      if(labelsInput)labelsInput.value='high-cpu';
+      if(noAutoUpdateCheck)noAutoUpdateCheck.checked=false;
+      if(noReuseSandboxCheck)noReuseSandboxCheck.checked=false;
+    }else if(key==='debug'){
+      if(nameInput)nameInput.value='';
+      if(concInput)concInput.value='1';
+      if(modeSelect)modeSelect.value='foreground';
+      if(profileInput)profileInput.value='';
+      if(workspaceInput)workspaceInput.value='';
+      if(profileHomeInput)profileHomeInput.value='';
+      if(labelsInput)labelsInput.value='debug';
+      if(noAutoUpdateCheck)noAutoUpdateCheck.checked=true;
+      if(noReuseSandboxCheck)noReuseSandboxCheck.checked=false;
+    }
+    syncBindCommand();
+  };
+  presetBtns.forEach(btn=>{btn.onclick=()=>applyPreset(btn.dataset.runnerPreset)});
+  for(const el of [nameInput,concInput,profileInput,profileHomeInput,labelsInput,workspaceInput]){
+    if(el)el.oninput=()=>{setPresetActive('');syncBindCommand()};
   }
+  for(const el of [modeSelect,noAutoUpdateCheck,noReuseSandboxCheck]){
+    if(el)el.onchange=()=>{setPresetActive('');syncBindCommand()};
+  }
+  syncBindCommand();
+  if(refreshCodeBtn)refreshCodeBtn.onclick=()=>void ensureRunnerBindCode(false,true);
   if(copyBtn)copyBtn.onclick=()=>{
     const pre=$('#bindCliCommand');
     const text=(pre?.textContent||'').trim();
-    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'),pre);
+    runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes','Đã sao chép; có hiệu lực 10 phút'),pre);
   };
   const uninstallInstallURL=$('#uninstallInstallURL');
   if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;

@@ -606,3 +606,55 @@ test('runner copy reports failure when the uninstall command is hidden before th
   assert.equal(toasts.childElementCount, toastCount + 1);
   assert.equal(toasts.lastElementChild.querySelector('.toast-item-msg').textContent, '复制失败，请手动选择复制');
 });
+
+test('runner onboarding presets, isolated profile options, and bind-code refresh build exact commands', async (t) => {
+  const app = await loadApp({ origin: 'https://runner.test' });
+  t.after(app.close);
+  let issuedCount = 0;
+  app.router.post('/api/runners/bind-codes', () => {
+    issuedCount += 1;
+    return { code: `BIND-NEW-${issuedCount}`, expiresAt: '2099-01-01T00:00:00Z' };
+  });
+  app.evaluate(`
+    state.currentUser = { id: 1, loginName: 'owner' };
+    state.runners = [{ id: 'r1', name: 'agy-acc-1', ownerUserId: 1 }];
+    state.runnerBindCode = { code: 'BIND-INIT-1', expiresAt: '2099-01-01T00:00:00Z' };
+    renderRunnersView();
+  `);
+
+  const bindPre = app.document.querySelector('#bindCliCommand');
+  const uninstallPre = app.document.querySelector('#uninstallCliCommand');
+  assert.equal(
+    bindPre.textContent.trim(),
+    "curl -fsSL 'https://runner.test/runners/install.sh' | bash -s -- --server 'https://runner.test' --token BIND-INIT-1 --service"
+  );
+
+  app.document.querySelector('[data-runner-preset="multi"]').click();
+  const multiCmd = bindPre.textContent.trim();
+  assert.match(multiCmd, /--service --name 'agy-acc-2' --concurrency 4 --profile 'acc-2' --home '\/home\/ubuntu\/agy-profiles\/acc-2' --labels 'acc-2' --no-auto-update --workspace '\/home\/ubuntu\/agy-profiles\/acc-2\/workspace'/);
+  assert.match(uninstallPre.textContent.trim(), /--uninstall --profile 'acc-2'$/);
+  assert.equal(app.document.querySelector('#bindAdvancedDetails').open, true);
+
+  app.document.querySelector('[data-runner-preset="debug"]').click();
+  const debugCmd = bindPre.textContent.trim();
+  assert.doesNotMatch(debugCmd, /--service/);
+  assert.doesNotMatch(debugCmd, /--profile/);
+  assert.match(debugCmd, /--labels 'debug' --no-auto-update$/);
+
+  app.document.querySelector('#bindNoReuseSandbox').checked = true;
+  app.document.querySelector('#bindNoReuseSandbox').dispatchEvent(new app.window.Event('change'));
+  assert.match(bindPre.textContent.trim(), /--no-reuse-sandbox/);
+
+  app.document.querySelector('#bindProfile').value = 'bad profile';
+  app.document.querySelector('#bindProfile').dispatchEvent(new app.window.Event('input'));
+  assert.equal(app.document.querySelector('#copyBindCommand').disabled, true);
+  assert.equal(app.document.querySelector('#bindProfileError').hidden, false);
+
+  app.document.querySelector('[data-runner-preset="standard"]').click();
+  assert.equal(app.document.querySelector('#copyBindCommand').disabled, false);
+
+  app.document.querySelector('#refreshBindCode').click();
+  await settle(6);
+  assert.equal(issuedCount, 1);
+  assert.equal(app.document.querySelector('#bindToken').textContent, 'BIND-NEW-1');
+});

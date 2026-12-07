@@ -13,6 +13,10 @@
 #   --name <名称>          机器显示名（默认主机名）
 #   --concurrency <N>      最大并发任务数（默认 1）
 #   --workspace <目录>     工作区根目录（绝对路径，默认 ~/.agentflow-runner/workspace）
+#   --profile <标识>       同机多实例标识（仅字母/数字/._-，隔离配置目录、state 与系统服务名）
+#   --home <目录>          独立 CLI HOME 目录（绝对路径，隔离本机 CLI 登录态与配置）
+#   --labels <a,b>         逗号分隔路由标签（传给 agentflow-runner -labels）
+#   --no-reuse-sandbox     每个节点使用独立沙箱（传给 agentflow-runner -reuse-run-sandbox=false）
 #   --bin-dir <目录>       二进制安装目录（默认 ~/.local/bin）
 #   --from <文件>          使用本地已编译的 agentflow-runner 二进制
 #   --download-url <URL>   从指定 URL 下载二进制（含 {os} {arch} 占位符）
@@ -35,6 +39,10 @@ TOKEN=""
 NAME=""
 CONCURRENCY="1"
 WORKSPACE_ROOT=""
+PROFILE=""
+PROFILE_HOME=""
+LABELS=""
+REUSE_SANDBOX=1
 BIN_DIR="${HOME}/.local/bin"
 LOCAL_BINARY=""
 DOWNLOAD_URL=""
@@ -58,6 +66,25 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       WORKSPACE_ROOT="$2"; shift 2 ;;
+    --profile)
+      if [[ ! "${2:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]]; then
+        echo "[bind-cli] 错误: --profile 仅支持 1-48 位字母、数字、点、下划线或短横线，且须以字母或数字开头" >&2
+        exit 1
+      fi
+      PROFILE="$2"; shift 2 ;;
+    --home)
+      if [[ "${2:-}" != /* || "${2:-}" == *[[:cntrl:]]* ]]; then
+        echo "[bind-cli] 错误: --home 需要执行机器上的绝对路径" >&2
+        exit 1
+      fi
+      PROFILE_HOME="$2"; shift 2 ;;
+    --labels)
+      if [[ "${2:-}" == *[[:cntrl:]]* ]]; then
+        echo "[bind-cli] 错误: --labels 不能包含控制字符" >&2
+        exit 1
+      fi
+      LABELS="${2:-}"; shift 2 ;;
+    --no-reuse-sandbox) REUSE_SANDBOX=0; shift ;;
     --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
     --from) LOCAL_BINARY="${2:-}"; shift 2 ;;
     --download-url) DOWNLOAD_URL="${2:-}"; shift 2 ;;
@@ -266,17 +293,27 @@ read_user_crontab() {
   return 1
 }
 
+crontab_has_tag() {
+  local tag="$1"
+  awk -v tag="$tag" 'length($0) >= length(tag) && substr($0, length($0) - length(tag) + 1) == tag { found=1; exit } END { exit(found ? 0 : 1) }' <<< "$CRONTAB_CURRENT"
+}
+
+crontab_filter_tag() {
+  local tag="$1"
+  awk -v tag="$tag" 'length($0) >= length(tag) && substr($0, length($0) - length(tag) + 1) == tag { next } { print }' <<< "$CRONTAB_CURRENT"
+}
+
 remove_background_reboot_hook() {
   command -v crontab >/dev/null 2>&1 || return 0
   local filtered
   if ! read_user_crontab; then
-    warn "读取 crontab 失败（${CRONTAB_ERROR}），未改动 crontab；如有 # agentflow-runner 开机项请手动删除"
+    warn "读取 crontab 失败（${CRONTAB_ERROR}），未改动 crontab；如有 ${CRONTAB_TAG} 开机项请手动删除"
     return 0
   fi
-  [[ "$CRONTAB_CURRENT" == *"# agentflow-runner"* ]] || return 0
-  filtered="$(printf '%s\n' "$CRONTAB_CURRENT" | grep -v '# agentflow-runner' || true)"
+  crontab_has_tag "$CRONTAB_TAG" || return 0
+  filtered="$(crontab_filter_tag "$CRONTAB_TAG" || true)"
   printf '%s\n' "$filtered" | crontab - >/dev/null 2>&1 ||
-    warn "写回 crontab 失败，请手动删除 # agentflow-runner 开机项"
+    warn "写回 crontab 失败，请手动删除 ${CRONTAB_TAG} 开机项"
 }
 
 install_background_reboot_hook() {
@@ -287,10 +324,10 @@ install_background_reboot_hook() {
     warn "读取 crontab 失败（${CRONTAB_ERROR}），为免覆盖已有定时任务，未安装开机自启；runner 本次仍在后台运行"
     return 0
   fi
-  entry="@reboot ${BACKGROUND_SCRIPT} >> ${RUNNER_HOME}/runner.log 2>&1 # agentflow-runner"
+  entry="@reboot ${BACKGROUND_SCRIPT} >> ${RUNNER_HOME}/runner.log 2>&1 ${CRONTAB_TAG}"
   {
     if [[ -n "$CRONTAB_CURRENT" ]]; then
-      printf '%s\n' "$CRONTAB_CURRENT" | grep -v '# agentflow-runner' || true
+      crontab_filter_tag "$CRONTAB_TAG" || true
     fi
     printf '%s\n' "$entry"
   } | crontab - >/dev/null 2>&1 ||
@@ -321,6 +358,9 @@ start_background_runner() {
     echo 'child=0'
     echo 'trap '\''if [[ "$child" != 0 ]]; then kill "$child" 2>/dev/null || true; fi; exit 0'\'' TERM INT'
     echo "export PATH=$(shell_quote "$USER_PATH")"
+    if [[ -n "$PROFILE_HOME" ]]; then
+      echo "export HOME=$(shell_quote "$PROFILE_HOME")"
+    fi
     echo "export AGENTFLOW_GATE_MCP_BINARY=$(shell_quote "$GATE_BINARY_PATTERN")"
     echo 'while true; do'
     printf '  %s' "$(shell_quote "$BINARY")"
@@ -401,13 +441,25 @@ macos_runner_arches() {
   printf '%s\n' "${arches:-$ARCH}"
 }
 
-RUNNER_HOME="${HOME}/.agentflow-runner"
+SERVICE_NAME="agentflow-runner"
+LAUNCHD_LABEL="com.agentflow.runner"
+CRONTAB_TAG="# agentflow-runner"
+if [[ -n "$PROFILE" ]]; then
+  SERVICE_NAME="agentflow-runner-${PROFILE}"
+  LAUNCHD_LABEL="com.agentflow.runner.${PROFILE}"
+  CRONTAB_TAG="# agentflow-runner:${PROFILE}"
+  RUNNER_HOME="${HOME}/.agentflow-runner-${PROFILE}"
+elif [[ -n "$PROFILE_HOME" ]]; then
+  RUNNER_HOME="${PROFILE_HOME}/.agentflow-runner"
+else
+  RUNNER_HOME="${HOME}/.agentflow-runner"
+fi
 ENV_FILE="${RUNNER_HOME}/env"
 STATE_FILE="${RUNNER_HOME}/state.json"
 BINARY="${BIN_DIR}/agentflow-runner"
 GATE_BINARY_PATTERN="${BIN_DIR}/agentflow-gate-mcp-{os}-{arch}"
-PLIST="${HOME}/Library/LaunchAgents/com.agentflow.runner.plist"
-UNIT="${HOME}/.config/systemd/user/agentflow-runner.service"
+PLIST="${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
+UNIT="${HOME}/.config/systemd/user/${SERVICE_NAME}.service"
 BACKGROUND_SCRIPT="${RUNNER_HOME}/run-service.sh"
 BACKGROUND_PID="${RUNNER_HOME}/service.pid"
 
@@ -417,7 +469,7 @@ fi
 
 # ---------- 卸载 ----------
 if [[ "$UNINSTALL" == "1" ]]; then
-  info "停止并移除 agentflow-runner..."
+  info "停止并移除 ${SERVICE_NAME}..."
 
   # 先停止 daemon，避免注销 API 返回后存活进程立即用 bootstrap token
   # 重新注册；state/env 暂时保留，供下面的注销请求使用。
@@ -426,9 +478,13 @@ if [[ "$UNINSTALL" == "1" ]]; then
   else
     stop_background_runner
     ensure_systemd_user_bus quiet || true
-    systemctl --user stop agentflow-runner.service >/dev/null 2>&1 || true
+    systemctl --user stop "${SERVICE_NAME}.service" >/dev/null 2>&1 || true
   fi
-  pkill -f 'agentflow-runner -server' >/dev/null 2>&1 || true
+  if [[ -z "$PROFILE" ]]; then
+    pkill -f 'agentflow-runner -server' >/dev/null 2>&1 || true
+  else
+    pkill -f "agentflow-runner .* -state ${STATE_FILE}" >/dev/null 2>&1 || true
+  fi
 
   # 先从 state.json 读取 server URL 和 session token，直接调 API 注销机器。
   # 这样不依赖 daemon 二进制版本：即使 daemon 是旧版（没有主动注销逻辑），
@@ -467,38 +523,40 @@ if [[ "$UNINSTALL" == "1" ]]; then
     fi
     if [[ -f "$UNIT" ]]; then
       ensure_systemd_user_bus quiet || true
-      systemctl --user disable --now agentflow-runner.service >/dev/null 2>&1 || true
+      systemctl --user disable --now "${SERVICE_NAME}.service" >/dev/null 2>&1 || true
       rm -f "$UNIT"
       systemctl --user daemon-reload >/dev/null 2>&1 || true
       info "已移除 systemd 服务"
     fi
   fi
-  # 回收异常退出时可能遗留的 runner 专属容器和临时镜像。名称严格
-  # 限定为 agentflow-rt-*，不会碰同机控制面或用户自己的容器。
-  if command -v docker >/dev/null 2>&1; then
-    while IFS= read -r container; do
-      [[ -n "$container" ]] || continue
-      docker rm -f "$container" >/dev/null 2>&1 || true
-    done < <(docker ps -aq --filter 'name=^/agentflow-rt-' 2>/dev/null || true)
-    while IFS= read -r image; do
-      [[ -n "$image" ]] || continue
-      docker rmi -f "$image" >/dev/null 2>&1 || true
-    done < <(docker images --format '{{.Repository}}' 2>/dev/null | awk '/^agentflow-tmp-rt-/' || true)
-    info "已清理 runner Docker 沙箱和临时镜像"
+  if [[ -z "$PROFILE" ]]; then
+    # 回收异常退出时可能遗留的 runner 专属容器和临时镜像。名称严格
+    # 限定为 agentflow-rt-*，不会碰同机控制面或用户自己的容器。
+    if command -v docker >/dev/null 2>&1; then
+      while IFS= read -r container; do
+        [[ -n "$container" ]] || continue
+        docker rm -f "$container" >/dev/null 2>&1 || true
+      done < <(docker ps -aq --filter 'name=^/agentflow-rt-' 2>/dev/null || true)
+      while IFS= read -r image; do
+        [[ -n "$image" ]] || continue
+        docker rmi -f "$image" >/dev/null 2>&1 || true
+      done < <(docker images --format '{{.Repository}}' 2>/dev/null | awk '/^agentflow-tmp-rt-/' || true)
+      info "已清理 runner Docker 沙箱和临时镜像"
+    fi
+    if [[ "$OS" == "darwin" ]]; then
+      read -r -a runner_arches <<< "$(macos_runner_arches "$BINARY")"
+      for runner_arch in "${runner_arches[@]}"; do
+        rm -f "${BIN_DIR}/agentflow-runner-linux-${runner_arch}"
+      done
+    fi
+    rm -f "$BINARY"
+    rm -f "${BIN_DIR}"/agentflow-gate-mcp-darwin-amd64 \
+      "${BIN_DIR}"/agentflow-gate-mcp-darwin-arm64 \
+      "${BIN_DIR}"/agentflow-gate-mcp-linux-amd64 \
+      "${BIN_DIR}"/agentflow-gate-mcp-linux-arm64
+    info "已删除二进制 ${BINARY}"
   fi
-  if [[ "$OS" == "darwin" ]]; then
-    read -r -a runner_arches <<< "$(macos_runner_arches "$BINARY")"
-    for runner_arch in "${runner_arches[@]}"; do
-      rm -f "${BIN_DIR}/agentflow-runner-linux-${runner_arch}"
-    done
-  fi
-  rm -f "$BINARY"
-  rm -f "${BIN_DIR}"/agentflow-gate-mcp-darwin-amd64 \
-    "${BIN_DIR}"/agentflow-gate-mcp-darwin-arm64 \
-    "${BIN_DIR}"/agentflow-gate-mcp-linux-amd64 \
-    "${BIN_DIR}"/agentflow-gate-mcp-linux-arm64
   rm -rf "$RUNNER_HOME"
-  info "已删除二进制 ${BINARY}"
   info "已删除配置目录 ${RUNNER_HOME}"
   info "卸载完成。"
   exit 0
@@ -924,7 +982,7 @@ if [[ "$UPGRADE" == "1" ]]; then
     info "已原地升级并重启 launchd 服务；机器绑定和工作区保持不变"
   elif [[ "$OS" == "linux" && -f "$UNIT" ]] && linux_has_systemd; then
     require_systemd_user_bus
-    systemctl --user restart agentflow-runner.service
+    systemctl --user restart "${SERVICE_NAME}.service"
     info "已原地升级并重启 systemd 服务；机器绑定和工作区保持不变"
   elif [[ "$OS" == "linux" && -x "$BACKGROUND_SCRIPT" ]]; then
     restart_background_runner
@@ -935,6 +993,9 @@ if [[ "$UPGRADE" == "1" ]]; then
 fi
 
 # ---------- 2. 写入配置 ----------
+if [[ -n "$PROFILE_HOME" ]]; then
+  mkdir -p "$PROFILE_HOME"
+fi
 mkdir -p "$RUNNER_HOME" "${WORKSPACE_ROOT:-$RUNNER_HOME/workspace}"
 chmod 700 "$RUNNER_HOME"
 cat > "$ENV_FILE" <<EOF
@@ -948,6 +1009,12 @@ EOF
 if [[ -n "$WORKSPACE_ROOT" ]]; then
   printf 'AGENTFLOW_RUNNER_WORKSPACE=%s\n' "$WORKSPACE_ROOT" >> "$ENV_FILE"
 fi
+if [[ -n "$PROFILE" ]]; then
+  printf 'AGENTFLOW_RUNNER_PROFILE=%s\n' "$PROFILE" >> "$ENV_FILE"
+fi
+if [[ -n "$LABELS" ]]; then
+  printf 'AGENTFLOW_RUNNER_LABELS=%s\n' "$LABELS" >> "$ENV_FILE"
+fi
 chmod 600 "$ENV_FILE"
 info "配置已写入 ${ENV_FILE}（权限 600）"
 export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
@@ -956,6 +1023,12 @@ export AGENTFLOW_GATE_MCP_BINARY="$GATE_BINARY_PATTERN"
 RUN_ARGS=(-server "$SERVER" -token "$TOKEN" -name "${NAME:-$(hostname)}" -concurrency "$CONCURRENCY" -state "$STATE_FILE")
 if [[ -n "$WORKSPACE_ROOT" ]]; then
   RUN_ARGS+=(--workspace "$WORKSPACE_ROOT")
+fi
+if [[ -n "$LABELS" ]]; then
+  RUN_ARGS+=(-labels "$LABELS")
+fi
+if [[ "$REUSE_SANDBOX" == "0" ]]; then
+  RUN_ARGS+=(-reuse-run-sandbox=false)
 fi
 if [[ "$AUTO_UPDATE" == "0" ]]; then
   RUN_ARGS+=(-auto-update=false)
@@ -974,21 +1047,26 @@ USER_PATH="${PATH}"
 if [[ "$NO_START" == "1" ]]; then
   info "已完成安装与配置（--no-start，未启动）。手动启动："
   runner_command=""
+  if [[ -n "$PROFILE_HOME" ]]; then
+    runner_command+="HOME=$(shell_quote "$PROFILE_HOME") "
+  fi
   if [[ "${AGENTFLOW_RUNNER_BINARY:-}" == *"{os}"* ]]; then
-    runner_command="AGENTFLOW_RUNNER_BINARY=$(shell_quote "$AGENTFLOW_RUNNER_BINARY") "
+    runner_command+="AGENTFLOW_RUNNER_BINARY=$(shell_quote "$AGENTFLOW_RUNNER_BINARY") "
   fi
   for arg in "${RUNNER_LAUNCH[@]}" "${RUN_ARGS[@]}"; do
     runner_command+="$(shell_quote "$arg") "
   done
   info "  ${runner_command% }"
-  info "常驻方式：追加 --service 重新执行本脚本；卸载：追加 --uninstall（--purge 删除全部配置）"
+  uninstall_hint="追加 --uninstall"
+  [[ -n "$PROFILE" ]] && uninstall_hint+=" --profile ${PROFILE}"
+  info "常驻方式：追加 --service 重新执行本脚本；卸载：${uninstall_hint}"
 elif [[ "$INSTALL_SERVICE" == "1" ]]; then
   if [[ "$OS" == "darwin" ]]; then
     cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.agentflow.runner</string>
+  <key>Label</key><string>${LAUNCHD_LABEL}</string>
   <key>ProgramArguments</key><array>
     <string>$(xml_escape "$BINARY")</string>
 EOF
@@ -999,6 +1077,11 @@ EOF
     <key>PATH</key><string>$(xml_escape "$USER_PATH")</string>
     <key>AGENTFLOW_GATE_MCP_BINARY</key><string>$(xml_escape "$GATE_BINARY_PATTERN")</string>
     <key>AGENTFLOW_RUNNER_BINARY</key><string>$(xml_escape "$AGENTFLOW_RUNNER_BINARY")</string>
+EOF
+    if [[ -n "$PROFILE_HOME" ]]; then
+      printf '    <key>HOME</key><string>%s</string>\n' "$(xml_escape "$PROFILE_HOME")" >> "$PLIST"
+    fi
+    cat >> "$PLIST" <<EOF
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -1008,16 +1091,19 @@ EOF
 EOF
     launchctl unload "$PLIST" >/dev/null 2>&1 || true
     launchctl load "$PLIST"
-    info "launchd 服务已安装并启动（日志: ${RUNNER_HOME}/runner.log）"
+    info "launchd 服务已安装并启动（服务: ${LAUNCHD_LABEL}，日志: ${RUNNER_HOME}/runner.log）"
   elif linux_has_systemd; then
     mkdir -p "$(dirname "$UNIT")"
     {
       echo "[Unit]"
-      echo "Description=AgentFlow CLI Runner"
+      echo "Description=AgentFlow CLI Runner${PROFILE:+ (${PROFILE})}"
       echo "After=network-online.target"
       echo ""
       echo "[Service]"
       echo "Environment=PATH=${USER_PATH}"
+      if [[ -n "$PROFILE_HOME" ]]; then
+        echo "Environment=HOME=${PROFILE_HOME}"
+      fi
       echo "Environment=AGENTFLOW_GATE_MCP_BINARY=${GATE_BINARY_PATTERN}"
       printf 'ExecStart=%s' "$(systemd_exec_arg "$BINARY")"
       for arg in "${RUN_ARGS[@]}"; do printf ' %s' "$(systemd_exec_arg "$arg")"; done
@@ -1030,14 +1116,21 @@ EOF
     } > "$UNIT"
     require_systemd_user_bus
     systemctl --user daemon-reload
-    systemctl --user enable agentflow-runner.service
-    systemctl --user restart agentflow-runner.service
-    info "systemd 服务已安装并启动（journalctl --user -u agentflow-runner -f 查看日志）"
+    systemctl --user enable "${SERVICE_NAME}.service"
+    systemctl --user restart "${SERVICE_NAME}.service"
+    info "systemd 服务已安装并启动（journalctl --user -u ${SERVICE_NAME} -f 查看日志）"
   else
     start_background_runner
   fi
-  info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall"
+  if [[ -n "$PROFILE" ]]; then
+    info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall --profile $(shell_quote "$PROFILE")"
+  else
+    info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall"
+  fi
 else
   info "前台启动 agentflow-runner（Ctrl+C 停止；常驻请加 --service）..."
+  if [[ -n "$PROFILE_HOME" ]]; then
+    export HOME="$PROFILE_HOME"
+  fi
   exec "${RUNNER_LAUNCH[@]}" "${RUN_ARGS[@]}"
 fi
