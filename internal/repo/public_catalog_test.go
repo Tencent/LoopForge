@@ -3,6 +3,7 @@ package repo
 import (
 	"agentflow/internal/domain"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,46 @@ import (
 	"strings"
 	"testing"
 )
+
+// sqlUnquote decodes a single-quoted SQL string literal (not a JSON value):
+// the quotes are dropped and every backslash is an escape that MySQL
+// interprets in its default SQL mode. Each escape is mapped here instead of
+// using strconv.Unquote, which also rejects raw bytes such as the UTF-8
+// carrying the Chinese prompt text.
+func sqlUnquote(quoted string) (string, error) {
+	var out strings.Builder
+	for i := 0; i < len(quoted); i++ {
+		c := quoted[i]
+		if c != '\\' {
+			out.WriteByte(c)
+			continue
+		}
+		if i+1 >= len(quoted) {
+			return "", fmt.Errorf("dangling backslash at end of %q", quoted)
+		}
+		i++
+		switch quoted[i] {
+		case '0':
+			out.WriteByte(0)
+		case 'b':
+			out.WriteByte('\b')
+		case 'n':
+			out.WriteByte('\n')
+		case 'r':
+			out.WriteByte('\r')
+		case 't':
+			out.WriteByte('\t')
+		case 'Z':
+			out.WriteByte('\x1a')
+		case '%', '_':
+			out.WriteByte('\\')
+			out.WriteByte(quoted[i])
+		default:
+			out.WriteByte(quoted[i])
+		}
+	}
+	return out.String(), nil
+}
 
 func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 	t.Helper()
@@ -24,8 +65,14 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 		if match == nil {
 			continue
 		}
+		payload, err := sqlUnquote(match[2])
+		if err != nil {
+			t.Fatalf("%s: %v", match[1], err)
+		}
+		if !json.Valid([]byte(payload)) {
+			t.Fatalf("%s: payload column is not valid JSON after the client decodes the literal", match[1])
+		}
 		var template GenericTemplate
-		payload := strings.NewReplacer(`\\`, `\`, `''`, `'`).Replace(match[2])
 		if err := json.Unmarshal([]byte(payload), &template); err != nil {
 			t.Fatal(err)
 		}
@@ -35,6 +82,26 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 		t.Fatalf("expected four public templates, got %d", len(templates))
 	}
 	return templates
+}
+
+// Built-in roles drive real runs. A literal "\n" or "''" reaching a prompt or
+// a gate command means the seed was over-escaped for the MySQL client, and a
+// shell command that is not the intended script breaks the MR gate.
+func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
+	for id, template := range publicCatalogTemplates(t) {
+		for _, agent := range template.Agents {
+			if strings.Contains(agent.Prompt, `\n`) || strings.Contains(agent.Prompt, `''`) {
+				t.Errorf("%s role %s prompt carries client-escaping residue", id, agent.ID)
+			}
+			for _, gate := range agent.Verification {
+				for _, command := range gate.Commands {
+					if strings.Contains(command, `\\`) {
+						t.Errorf("%s role %s gate %s command kept a double backslash: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					}
+				}
+			}
+		}
+	}
 }
 
 // The production catalog must pass the user's task to every executable role.
