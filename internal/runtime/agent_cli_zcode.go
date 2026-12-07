@@ -2,9 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"reflect"
 	"strings"
 
@@ -35,9 +33,8 @@ var zcodeHostEnv = []string{
 	"ZCODE_BASE_URL", "ZCODE_ENDPOINT_ORIGIN", "ZCODE_OFFICIAL_ENDPOINT", "ZCODE_OFFICIAL_ENDPOINT_TOKEN", "ZCODE_API_KEY", "ZCODE_MODEL",
 }
 
-// zcodeCleanupScript runs the CLI from "$@". The hook drops the key file once
-// ZCode has read it; the trap covers a run that exits before the hook fires
-// and removes the empty file ZCode recreates.
+// ZCode can rebuild its provider registry when a background agent starts or
+// its result wakes the main agent. Keep the per-invocation file until exit.
 var zcodeCleanupScript = "unset " + strings.Join(zcodeHostEnv, " ") + "; trap '" + zcodeRemoveKeyFile + `' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; "$@"`
 
 // zcodeMCPServer renders one MCP entry for ZCode, which drops a server that
@@ -71,8 +68,8 @@ func nonEmpty(value any) bool {
 }
 
 // applyZCodeCredential gives ZCode the key as a personal provider file that
-// exists only until ZCode has read it: ZCode accepts a literal key and
-// nothing else, and the key must not stay on disk.
+// is removed when the invocation exits. ZCode requires a literal key in
+// this private file, including when its background agents load the provider.
 func applyZCodeCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, argv []string) ([]string, map[string]string, error) {
 	// The private provider has no model of its own, so "CLI default" (sent as
 	// "default") must name a real one: BigModel's coding model on the default
@@ -131,9 +128,6 @@ func applyZCodeCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, mo
 	if err := writeAgentCLIFile(home, keyFile, providerConfig); err != nil {
 		return nil, nil, err
 	}
-	if err := addZCodeKeyCleanupHook(home); err != nil {
-		return nil, nil, err
-	}
 	env := map[string]string{
 		zcodePersonalFileEnv:  homeEnv + "/" + keyFile,
 		"ZCODE_DATA_BASE_DIR": homeEnv,
@@ -142,60 +136,97 @@ func applyZCodeCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, mo
 	return append([]string{"sh", "-c", zcodeCleanupScript, "zcode"}, argv...), env, nil
 }
 
-// addZCodeKeyCleanupHook merges a SessionStart hook into ZCode's config,
-// keeping whatever the MCP configuration put there.
-func addZCodeKeyCleanupHook(home AgentCLIHome) error {
-	document := map[string]any{}
-	root, err := openAgentCLIHome(home)
-	if err != nil {
-		return err
-	}
-	data, err := root.ReadFile(zcodeConfigPath)
-	root.Close()
-	if err == nil {
-		err = json.Unmarshal(data, &document)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	hooks, _ := document["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	events, _ := hooks["events"].(map[string]any)
-	if events == nil {
-		events = map[string]any{}
-	}
-	sessionStart, _ := events["SessionStart"].([]any)
-	events["SessionStart"] = append(sessionStart, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": zcodeRemoveKeyFile}}})
-	hooks["events"] = events
-	hooks["enabled"] = true
-	document["hooks"] = hooks
-	data, err = json.MarshalIndent(document, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeAgentCLIFile(home, zcodeConfigPath, data)
-}
-
 // zcodeStream: `zcode --output-format stream-json` prints one session event
 // per line; text and reasoning arrive as deltas closed by an _end event that
 // carries no text of its own.
 type zcodeStream struct {
-	started         bool
+	main     zcodeTextStream
+	children map[string]*zcodeChildStream
+	pending  map[string][]map[string]any
+}
+
+type zcodeChildStream struct {
+	stream ClaudeStream
+	text   zcodeTextStream
+}
+
+type zcodeTextStream struct {
 	text, reasoning strings.Builder
 }
 
 func (z *zcodeStream) translate(s *ClaudeStream, raw map[string]any) []string {
-	var out []string
-	if !z.started {
-		if session := stringValue(raw["sessionId"]); session != "" {
-			z.started = true
-			out = s.Init(session, "")
-		}
-	}
+	session := stringValue(raw["sessionId"])
+	kind := stringValue(raw["type"])
 	payload, _ := raw["payload"].(map[string]any)
-	switch stringValue(raw["type"]) {
+	if strings.HasPrefix(session, "sess_subagent_") {
+		if child := z.children[session]; child != nil {
+			return child.text.event(&child.stream, kind, payload)
+		}
+		// The child may start emitting before session.updated binds its ID.
+		if kind == "model.streaming" || kind == "tool.updated" || kind == "turn.completed" || kind == "turn.failed" {
+			if z.pending == nil {
+				z.pending = make(map[string][]map[string]any)
+			}
+			z.pending[session] = append(z.pending[session], raw)
+		}
+		return nil
+	}
+	var out []string
+	if s.SessionID == "" && session != "" {
+		out = s.Init(session, "")
+	}
+	if session != "" && session != s.SessionID {
+		return nil
+	}
+	if kind == "session.updated" && stringValue(payload["taskKind"]) == "subagent" {
+		return append(out, z.subagent(s, payload)...)
+	}
+	if kind == "result" {
+		usage, _ := raw["usage"].(map[string]any)
+		s.SetUsage(int64Value(usage["inputTokens"]), int64Value(usage["outputTokens"]), int64Value(usage["cacheReadTokens"]), int64Value(usage["cacheWriteTokens"]), int64Value(usage["reasoningTokens"]))
+		return append(out, s.Result(stringValue(raw["response"]), false)...)
+	}
+	return append(out, z.main.event(s, kind, payload)...)
+}
+
+func (z *zcodeStream) subagent(s *ClaudeStream, payload map[string]any) []string {
+	call, task := stringValue(payload["toolCallId"]), stringValue(payload["taskId"])
+	status, session := stringValue(payload["status"]), stringValue(payload["childSessionId"])
+	if call == "" || task == "" || !strings.HasPrefix(session, "sess_subagent_") {
+		return s.SubagentUpdate(call, task, status, "")
+	}
+	child := z.children[session]
+	var out []string
+	if child == nil {
+		if z.children == nil {
+			z.children = make(map[string]*zcodeChildStream)
+		}
+		child = &zcodeChildStream{stream: ClaudeStream{parent: call}}
+		z.children[session] = child
+		out = s.SubagentUpdate(call, task, "running", "")
+		for _, frame := range z.pending[session] {
+			childPayload, _ := frame["payload"].(map[string]any)
+			out = append(out, child.text.event(&child.stream, stringValue(frame["type"]), childPayload)...)
+		}
+		delete(z.pending, session)
+	}
+	if status == "running" {
+		return out
+	}
+	return append(out, s.SubagentUpdate(call, task, status, child.stream.LastText)...)
+}
+
+func (z *zcodeTextStream) event(s *ClaudeStream, kind string, payload map[string]any) []string {
+	call := stringValue(payload["toolCallId"])
+	if strings.HasPrefix(call, "tool_subagent_") && s.parent == "" {
+		// The root also mirrors child tools for its own terminal interface.
+		return nil
+	}
+	if call != "" && s.parent != "" {
+		call = s.parent + "/" + call
+	}
+	var out []string
+	switch kind {
 	case "model.streaming":
 		message := stringValue(payload["assistantMessageId"])
 		switch stringValue(payload["kind"]) {
@@ -214,13 +245,17 @@ func (z *zcodeStream) translate(s *ClaudeStream, raw map[string]any) []string {
 			out = append(out, s.Thinking(z.reasoning.String())...)
 			z.reasoning.Reset()
 		case "tool_call":
-			out = append(out, s.ToolUse(stringValue(payload["toolCallId"]), stringValue(payload["toolName"]), payload["input"])...)
+			out = append(out, s.ToolUse(call, stringValue(payload["toolName"]), payload["input"])...)
 		}
 	case "tool.updated":
 		if stringValue(payload["kind"]) == "result" {
 			result, _ := payload["result"].(map[string]any)
 			success, _ := result["success"].(bool)
-			out = append(out, s.ToolResult(stringValue(payload["toolCallId"]), !success, contentText(result["content"]))...)
+			out = append(out, s.ToolResult(call, !success, contentText(result["content"]))...)
+		}
+	case "turn.completed":
+		if s.parent != "" {
+			s.LastText = firstNonEmpty(stringValue(payload["response"]), s.LastText)
 		}
 	case "turn.failed":
 		failure, _ := payload["error"].(map[string]any)
@@ -232,11 +267,11 @@ func (z *zcodeStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		if attribution, _ := failure["attribution"].(map[string]any); int64Value(attribution["statusCode"]) == 401 {
 			message += " (HTTP 401)"
 		}
-		out = append(out, s.Result(message, true)...)
-	case "result":
-		usage, _ := raw["usage"].(map[string]any)
-		s.SetUsage(int64Value(usage["inputTokens"]), int64Value(usage["outputTokens"]), int64Value(usage["cacheReadTokens"]), int64Value(usage["cacheWriteTokens"]), int64Value(usage["reasoningTokens"]))
-		out = append(out, s.Result(stringValue(raw["response"]), false)...)
+		if s.parent == "" {
+			out = append(out, s.Result(message, true)...)
+		} else {
+			s.LastText = message
+		}
 	}
 	return out
 }

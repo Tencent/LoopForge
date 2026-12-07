@@ -158,7 +158,7 @@ describe("conversation hooks", () => {
       if (url === base + "/generation?after=0&savedReply=g") return {
         id: "g", status: "completed", events: [], sessionUpdatedAt: changed ? newer : revision,
       };
-      if (url === base + "?view=activity&index=0&ref=trace-ref") return [{ kind: "tool", detail: "full trace" }];
+      if (url === base + "?view=activity&index=0&ref=trace-ref&cursor=0") return { events: [{ kind: "tool", detail: "full trace" }], next: 1 };
       return original(url, options);
     });
     try {
@@ -170,10 +170,12 @@ describe("conversation hooks", () => {
       expect(urls.filter(url => url === base + "?view=transcript")).toHaveLength(changed ? 1 : 0);
       expect(urls.some(url => url.includes("view=activity"))).toBe(false);
       await act(async () => {
-        await Promise.all([result.current.loadActivity("compact", 0, "trace-ref"), result.current.loadActivity("compact", 0, "trace-ref")]);
+        const pages = await Promise.all([result.current.loadActivity("compact", 0, "trace-ref"), result.current.loadActivity("compact", 0, "trace-ref")]);
+        expect(pages[0]).toEqual({ events: [{ kind: "tool", detail: "full trace" }], next: 1 });
       });
       expect(apiMock.mock.calls.filter(([url]) => url.includes("view=activity"))).toHaveLength(1);
-      expect(result.current.session.messages[0].activity[0].detail).toBe("full trace");
+      expect(result.current.session.messages[0]).toMatchObject({ activityRef: "trace-ref" });
+      expect(result.current.session.messages[0].activity).toBeUndefined();
     } finally { apiMock.mockImplementation(original); }
   });
 
