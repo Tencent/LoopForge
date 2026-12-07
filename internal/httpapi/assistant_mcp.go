@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -172,7 +171,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 		input.Body = h.mergeIssueSaveBody(input.Body, input.Path)
 	}
 	if !op.ReadOnly {
-		input.Body = injectAssistantWriteProjectID(op.Name, input.Body, projectID)
+		input.Body = h.injectAssistantWriteProjectID(op.Name, input, projectID)
 	}
 	// fields=a,b selects result fields for read tools, and ids=a,b keeps only
 	// those items of a list; handlers never see either.
@@ -321,34 +320,89 @@ func assistantToolInput(call assistantMCPCall) mcpserver.ToolInput {
 	return input
 }
 
-// injectAssistantWriteProjectID scopes a save the model calls directly (auto
-// approval) the way injectAssistantDraftProjectID scopes a draft. Without it a
-// LOOP saved without projectId belongs to no project and never shows up in the
-// chat project's LOOP templates.
-func injectAssistantWriteProjectID(tool string, body any, projectID string) any {
-	var raw []byte
+// injectAssistantWriteProjectID gives a project asset the model creates with a
+// direct save (auto approval) the chat's project, the way drafts are scoped.
+// Without it a new LOOP saved without projectId belongs to no project and never
+// shows up in the chat project's LOOP templates. Updates to an existing asset
+// keep the body as sent so the save handler applies its own ownership rules,
+// and only projectId is touched so handlers still derive names themselves.
+func (h *assistantHandlers) injectAssistantWriteProjectID(tool string, input mcpserver.ToolInput, projectID string) any {
+	body := input.Body
+	if !assistantProjectScopedSaveTool(tool) {
+		return body
+	}
+	var obj map[string]any
 	switch v := body.(type) {
 	case nil:
 		return body
-	case string:
-		raw = []byte(v)
-	case json.RawMessage:
-		raw = v
+	case map[string]any:
+		obj = make(map[string]any, len(v))
+		for key, value := range v {
+			obj[key] = value
+		}
 	default:
-		var err error
-		if raw, err = json.Marshal(v); err != nil {
+		var raw []byte
+		switch b := v.(type) {
+		case string:
+			raw = []byte(b)
+		case json.RawMessage:
+			raw = b
+		default:
+			var err error
+			if raw, err = json.Marshal(b); err != nil {
+				return body
+			}
+		}
+		if json.Unmarshal(raw, &obj) != nil || obj == nil {
 			return body
 		}
 	}
-	scoped := injectAssistantDraftProjectID(tool, raw, projectID)
-	if bytes.Equal(scoped, raw) {
+	if !assistantGlobalSaveTool(tool) {
+		if existing, _ := obj["projectId"].(string); strings.TrimSpace(existing) != "" || strings.TrimSpace(projectID) == "" {
+			return body
+		}
+		if h.assistantSaveTargetExists(tool, input, obj) {
+			return body
+		}
+	}
+	if !scopeAssistantSaveProjectID(tool, obj, projectID) {
 		return body
 	}
-	var out map[string]any
-	if json.Unmarshal(scoped, &out) != nil {
-		return body
+	return obj
+}
+
+// assistantSaveTargetExists reports whether a save updates an asset that is
+// already stored.
+func (h *assistantHandlers) assistantSaveTargetExists(tool string, input mcpserver.ToolInput, body map[string]any) bool {
+	if tool != "workflows_clone" && strings.TrimSpace(input.Path["id"]) != "" {
+		return true
 	}
-	return out
+	id, _ := body["id"].(string)
+	if id = strings.TrimSpace(id); id == "" || h.deps == nil || h.repo == nil {
+		return false
+	}
+	var ok bool
+	switch tool {
+	case "workflows_save":
+		_, ok = h.repo.Workflow(id)
+	case "agents_save":
+		_, ok = h.repo.Agent(id)
+	case "rules_save":
+		_, ok = h.repo.Rule(id)
+	case "skills_save":
+		_, ok = h.repo.Skill(id)
+	case "mcp_servers_save":
+		_, ok = h.repo.MCPServer(id)
+	case "sandboxes_save":
+		_, ok = h.repo.Sandbox(id)
+	case "repositories_save":
+		_, ok = h.repo.Repository(id)
+	case "schedule_jobs_save":
+		_, ok = h.repo.ScheduleJob(id)
+	case "issues_save":
+		_, ok = h.repo.Issue(id)
+	}
+	return ok
 }
 
 func assistantRejectForeignProject(projectID string, body []byte, allowSharedWorkflow bool) error {
