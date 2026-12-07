@@ -173,9 +173,9 @@ esac
 	}
 }
 
-// A stopped container whose limits or mounts no longer match would normally be
+// A stopped container that lacks the git tools mount would normally be
 // rebuilt. Without the preloaded image it is started as it is instead, unless
-// its privilege boundary changed.
+// it does not enforce the current limits or privilege boundary.
 func TestStoppedSandboxStartsWithoutRuntimeImageWhenRebuildIsOptional(t *testing.T) {
 	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "loopforge-platform:tested")
 	workspace := t.TempDir()
@@ -210,15 +210,11 @@ esac
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("DOCKER_TEST_LOG", logfile)
 	definition := domain.DockerfileDefinition{Content: IsolatedDockerfile}
-	limits := dockerSandboxLimits{memoryBytes: 1 << 30}
 
 	t.Setenv("DOCKER_TEST_CONTAINER", inspection(false))
-	stopped := &dockerSandbox{id: "missing-image-rebuild-test", name: name, workspace: workspace, dockerfile: definition, limits: limits}
-	if err := stopped.BindWorkspace(t.Context()); err != nil {
-		t.Fatalf("a stopped container with stale limits needed the image to start: %v", err)
-	}
+	stopped := &dockerSandbox{id: "missing-image-rebuild-test", name: name, workspace: workspace, dockerfile: definition}
 	if err := RefreshWorkspaceGitTools(t.Context(), stopped); err != nil {
-		t.Fatalf("refreshing git tools without the image failed: %v", err)
+		t.Fatalf("a stopped container without git tools needed the image to start: %v", err)
 	}
 	commands, err := os.ReadFile(logfile)
 	if err != nil {
@@ -226,6 +222,12 @@ esac
 	}
 	if !strings.Contains(string(commands), "start "+name) || strings.Contains(string(commands), "\nrun ") {
 		t.Fatalf("the existing container was not reused: %s", commands)
+	}
+
+	limited := &dockerSandbox{id: "missing-image-rebuild-test", name: name, workspace: workspace, dockerfile: definition, limits: dockerSandboxLimits{memoryBytes: 1 << 30}}
+	err = limited.BindWorkspace(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "AGENTFLOW_ISOLATED_IMAGE") {
+		t.Fatalf("a container without the required limits must be rebuilt: %v", err)
 	}
 
 	t.Setenv("DOCKER_TEST_CONTAINER", inspection(true))

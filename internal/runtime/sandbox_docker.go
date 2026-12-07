@@ -936,8 +936,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	recreate := mode == dockerStartRecreate
 	// mustRecreate covers changes the existing container cannot be kept
-	// through: an explicit recreate, a different privilege boundary or the
-	// legacy mount layout.
+	// through: an explicit recreate, a different privilege boundary, resource
+	// limits it does not enforce or the legacy mount layout.
 	mustRecreate := recreate
 	hasGitTools := false
 	mappedUser := macDockerMappedUser()
@@ -946,8 +946,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
 		}
-		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || container.legacyMasks
-		recreate = mustRecreate || !s.limits.matches(container)
+		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || container.legacyMasks || !s.limits.matches(container)
+		recreate = mustRecreate
 		if container.dependencyCache != "" && !s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) {
 			recreate = true
 		}
@@ -997,9 +997,10 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 			return nil
 		}
 	}
-	// Rebuilding to pick up new limits, mounts or git tools needs the preloaded
-	// image, but starting the existing container does not. Without the image,
-	// keep the container as it is rather than failing the run.
+	// Rebuilding to pick up a new dependency cache mount, git tools or mapped
+	// user needs the preloaded image, but starting the existing container does
+	// not. Without the image, keep the container as it is rather than failing
+	// the run.
 	if container != nil && !mustRecreate && preloadedRuntimeImageMissing(ctx, s.dockerfile) && startExistingDockerWorkspace(ctx, name, p.Privileged) {
 		reuse()
 		return nil
