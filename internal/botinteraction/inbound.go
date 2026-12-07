@@ -3,6 +3,7 @@ package botinteraction
 import (
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"context"
 	"errors"
@@ -218,7 +219,7 @@ func (s *Service) acceptCardAction(bot domain.NotificationBot, item domain.BotIn
 // click is queued in the group conversation and answered there (threaded
 // under the card on Feishu), and the card shows who handled it.
 func (s *Service) acceptGroupCardAction(bot domain.NotificationBot, item domain.BotInteraction, ev InboundEvent, delivery domain.NotificationDelivery) (InboundAck, error) {
-	user, refusal := s.chatMember(bot, ev.SenderID)
+	user, refusal := s.chatMember(locale.ForMessage(delivery.Content), bot, ev.SenderID)
 	if refusal != "" {
 		return InboundAck{Ignored: "not_member", Toast: refusal}, nil
 	}
