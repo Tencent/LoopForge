@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 func TestWorkspaceCheckpointFilesRestoreReuseAndProtectPreviousArchive(t *testing.T) {
@@ -105,4 +107,68 @@ func TestWorkspaceCheckpointFilesRestoreReuseAndProtectPreviousArchive(t *testin
 		t.Fatalf("retired archive still present: %v", err)
 	}
 	assertArchive(legacy)
+}
+
+// A capture can outlive its lease heartbeat. Publishing covers the archive,
+// not the capture, so the holder keeps the publish and a takeover refuses it.
+func TestWorkspaceCheckpointFilesPublishWithLapsedLease(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspaces")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigureWorkspaceCheckpointDirectory(filepath.Join(base, "checkpoints"), root); err != nil {
+		t.Fatal(err)
+	}
+	runID := "checkpoint-file-lapsed"
+	if err := store.PutRun(domain.Run{ID: runID, Status: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.BeginWorkspaceUse(runID, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lapse := func() {
+		if err := store.DB.Model(&WorkspaceCheckpoint{}).Session(&gorm.Session{SkipHooks: true}).Where("run_id = ?", runID).
+			Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(token, content string) error {
+		return store.SaveCapturedWorkspaceCheckpoint(t.Context(), runID, token, func(file *os.File) error {
+			_, err := file.Write([]byte(content))
+			return err
+		})
+	}
+	// The capture outlives the lease heartbeat.
+	lapse()
+	if err := write(token, "slow capture"); err != nil {
+		t.Fatalf("publish after the lease lapsed: %v", err)
+	}
+	meta, _ := store.WorkspaceCheckpoint(runID)
+	if meta.LeaseUntil == nil || !meta.LeaseUntil.After(time.Now().UTC()) {
+		t.Fatalf("published lease still lapsed: %v", meta.LeaseUntil)
+	}
+	// Another holder takes over after the next lapse; the first holder's
+	// late publish must not overwrite it.
+	lapse()
+	taker, err := store.BeginWorkspaceUse(runID, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write(token, "late capture"); !errors.Is(err, ErrWorkspaceInUse) {
+		t.Fatalf("late publish after takeover: %v", err)
+	}
+	if err := write(taker, "taken tree"); err != nil {
+		t.Fatalf("takeover publish: %v", err)
+	}
+	got, err := store.WorkspaceCheckpointArchive(runID)
+	if err != nil || string(got) != "taken tree" {
+		t.Fatalf("restore: %q %v", got, err)
+	}
 }

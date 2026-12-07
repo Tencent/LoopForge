@@ -21,6 +21,10 @@ const (
 	workspaceCheckpointFilePrefix = "file-"
 	workspaceCheckpointFileSuffix = ".tar.gz"
 	workspaceCheckpointTempPrefix = "agentflow-checkpoint-save-"
+	// A capture may still be running when its lease lapses. Publishing covers
+	// the archive, not the capture, so the holder extends the lapsed lease by
+	// this long first, the same way a heartbeat would.
+	workspaceCheckpointFileLeaseExtension = 30 * time.Second
 )
 
 // ConfigureWorkspaceCheckpointDirectory is called before the server starts.
@@ -119,9 +123,23 @@ func (r *RunsRepo) publishWorkspaceCheckpointFile(ctx context.Context, runID, to
 		if _, err := r.takeRunForUpdate(tx, runID); err != nil {
 			return err
 		}
-		now := time.Now().UTC()
+		publishNow := time.Now().UTC()
+		now := publishNow
 		var current WorkspaceCheckpoint
 		err := r.locking(tx).Omit("archive").Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, now).Take(&current).Error
+		// A capture can outlive its lease heartbeat. Publishing covers the
+		// archive, not the capture, so the holder extends its lapsed lease
+		// and keeps the publish, as HandleWorkspaceUse does. Once another
+		// holder takes over, the token no longer matches and the late
+		// publish receives ErrWorkspaceInUse. Every other lookup error still
+		// refuses the publish, so a transient failure cannot write a stale
+		// tree over the current checkpoint.
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = r.advanceExpiredWorkspaceLease(tx, runID, token, publishNow)
+			if err == nil {
+				err = r.locking(tx).Omit("archive").Where("run_id = ? AND lease_token = ?", runID, token).Take(&current).Error
+			}
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && reuse && current.ArchiveID != archiveID {
 			return ErrWorkspaceInUse
 		}
@@ -145,6 +163,22 @@ func (r *RunsRepo) publishWorkspaceCheckpointFile(ctx context.Context, runID, to
 		}
 		return nil
 	})
+}
+
+func (r *RunsRepo) advanceExpiredWorkspaceLease(tx *gorm.DB, runID, token string, now time.Time) error {
+	// The row lock serializes this with BeginWorkspaceUse and other saves, so
+	// the lease cannot change between the lookup and the update. A holder
+	// that still started the capture therefore keeps the publish; once
+	// another holder takes over the token no longer matches.
+	result := tx.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ?", runID, token).
+		Update("lease_until", now.Add(workspaceCheckpointFileLeaseExtension))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *RunsRepo) installStoredFile(staging, name string, now time.Time) error {
