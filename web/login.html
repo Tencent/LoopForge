@@ -24,6 +24,15 @@
       color:var(--text);font-weight:600;text-decoration:none;justify-content:center;
     }
     .login-card .login-sso:hover { border-color:var(--blue);background:var(--blue-soft) }
+    /* The bind panel sits below the sign-in controls, so it needs a visible
+       gap and normal text rhythm. .login-rule is tuned for a hint directly
+       under an input (-12px top margin) and would ride up into the button. */
+    .login-card #oidcLinkForm { margin-top:20px;padding-top:20px;border-top:1px solid var(--line) }
+    .login-card .oidc-link-intro { margin:0 0 4px;font-size:12px;line-height:1.6;color:var(--muted) }
+    /* The submit button is full width (the shared rule above), so the unlink
+       link needs its own line instead of sitting beside it. */
+    .login-card #oidcUnlink { display:block;margin:10px auto 0 }
+    .login-card #oidcUnlink[hidden] { display:none }
     /* A refused enterprise sign-in must not look like a muted hint. */
     .login-card #oidcNotice.is-error {
       margin:0 0 16px;padding:10px 12px;border:1px solid rgba(248,113,113,.45);
@@ -53,7 +62,7 @@
     </form>
     <a id="oidcLogin" class="button login-sso" hidden>使用企业账号登录</a>
     <form id="oidcLinkForm" hidden>
-      <p class="login-rule">已登录。输入当前密码后跳转企业身份中心，把企业账号绑定到这个平台账号。</p>
+      <p class="oidc-link-intro">已登录。输入当前密码后跳转企业身份中心，把企业账号绑定到这个平台账号。</p>
       <label>当前密码<input name="password" type="password" autocomplete="current-password" required maxlength="72"></label>
       <p id="oidcLinkError" role="alert"></p>
       <button id="oidcLinkSubmit" class="button" type="submit">绑定企业账号</button>
