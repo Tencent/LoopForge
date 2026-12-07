@@ -22,9 +22,31 @@ const validationNoticeMessages = () => ({
   tooLong: (el) => lfT(`最多 ${el.maxLength} 个字符`, `Use ${el.maxLength} characters or fewer.`),
   tooShort: (el) => lfT(`至少 ${el.minLength} 个字符`, `Use ${el.minLength} characters or more.`),
 });
-function validationMessageFor(el, nativeMessage = el?.validationMessage || ''){
+// originalValidationMessage 由 localizeNativeValidation 注入，避免在接管后的 getter 里再读 validationMessage 递归。
+const defaultReadValidationMessage = el => el?.validationMessage || '';
+let originalValidationMessage = defaultReadValidationMessage;
+const nativeValidationGetters = new WeakMap();
+// localizeNativeValidation 在真实页面上注入原始 getter；Node 测试环境里定位元素原型，保持同一套读取逻辑。
+let localizedValidationMessage = false;
+const resolveOriginalValidationMessage = proto => {
+  // 真实页面上 localizeNativeValidation 把每个原型上的原始 getter 记在 nativeValidationGetters 里。
+  const bound = proto && nativeValidationGetters.get(proto);
+  if (bound) return bound;
+  if (typeof HTMLInputElement === 'undefined' || originalValidationMessage !== defaultReadValidationMessage) return originalValidationMessage;
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'validationMessage');
+  if (!descriptor?.get) return originalValidationMessage;
+  const original = descriptor.get;
+  // 原型上的原始 getter 必须以 el 调用（Illegal invocation），按原型记下来，中文界面只读它。
+  const resolved = el => original.call(el);
+  if (proto) nativeValidationGetters.set(proto, resolved);
+  localizedValidationMessage = true;
+  return resolved;
+};
+function validationMessageFor(el, rawMessage){
   const v = el?.validity;
   if (!v || v.valid) return '';
+  // 接管后的 getter 里不能读 el.validationMessage（会递归），只读注入的原始 getter。
+  const nativeMessage = rawMessage != null ? rawMessage : resolveOriginalValidationMessage(Object.getPrototypeOf(el))(el);
   if (v.customError) return nativeMessage;
   const copy = validationNoticeMessages();
   for (const key of ['valueMissing','badInput','typeMismatch','patternMismatch','rangeUnderflow','rangeOverflow','stepMismatch','tooLong','tooShort']) {
@@ -54,12 +76,12 @@ function localizeNativeValidation(){
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'validationMessage');
     if (!descriptor?.get || descriptor.set) continue;
     const original = descriptor.get;
+    nativeValidationGetters.set(proto, el => original.call(el));
     Object.defineProperty(proto, 'validationMessage', {
       configurable: true,
       get() {
-        const nativeMessage = original.call(this);
-        if (!active() || !this.willValidate || this.validity.valid) return nativeMessage;
-        return validationMessageFor(this, nativeMessage);
+        if (!active() || !this.willValidate || this.validity.valid) return original.call(this);
+        return validationMessageFor(this);
       },
     });
     const nativeReport = proto.reportValidity;

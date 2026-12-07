@@ -12,7 +12,7 @@ const source = bundle.slice(start, end).replace(/^localizeNativeValidation\(\);\
 // boot.js 定义的界面语言字典：中文界面取第一条，英文界面取第二条。
 const context = { document: { documentElement: { dataset: { lang: 'zh' } } }, lfT: (zh, en) => (context.document.documentElement.dataset.lang === 'en' && en !== undefined ? en : zh) };
 vm.createContext(context);
-vm.runInContext(source + '\nthis.api = { validationMessageFor, validationNoticeMessages };', context);
+vm.runInContext(source + '\nthis.api = { validationMessageFor, validationNoticeMessages, setOriginal: m => { originalValidationMessage = m; localizedValidationMessage = true; } };', context);
 const { validationMessageFor } = context.api;
 
 const field = (validity, extra = {}) => ({ validity: { valid: false, ...validity }, type: 'text', min: '', max: '', maxLength: 80, minLength: 0, validationMessage: 'Please fill out this field.', ...extra });
@@ -29,7 +29,9 @@ assert.equal(validationMessageFor(field({ tooLong: true }, { maxLength: 80 })), 
 assert.equal(validationMessageFor(field({ patternMismatch: true })), '请按提示的格式填写');
 assert.equal(validationMessageFor(field({ badInput: true })), '请输入有效的值');
 assert.equal(validationMessageFor({ validity: { valid: false }, type: 'text', validationMessage: 'Custom message' }), 'Custom message');
+// 接管后的 getter 会调用 validationMessageFor；没有注入原始 getter 时不能回头读 validationMessage（会无限递归）。
 // setCustomValidity 设置的自定义错误优先，保留原文。
+assert.equal(validationMessageFor(field({})), 'Please fill out this field.');
 assert.equal(validationMessageFor(field({ valueMissing: true, customError: true }, { validationMessage: '请使用其他密钥名称' })), '请使用其他密钥名称');
 
 // 英文界面使用同一份字典的英文分支。
