@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -167,7 +168,10 @@ func TestCancelRejectsCompletedFailure(t *testing.T) {
 	t.Parallel()
 	e, store := newRecoveryEngine(t)
 	run := leaseRun(t, store, "cancel-completed-failure", "failed", "failed")
-	if err := e.Cancel(run.ID); err == nil || err.Error() != "run is not active" {
+	// The rejection now follows the run's language (the locale default is
+	// Chinese), so this compares the meaning per language instead of the
+	// English text #1892 pinned.
+	if err := e.Cancel(run.ID); err == nil || err.Error() != locale.Language(run.ExecutionContext.Language).Text("运行不在进行中", "Run is not active") {
 		t.Fatalf("cancel completed run error = %v", err)
 	}
 	got, _ := store.RunState(run.ID)
