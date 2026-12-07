@@ -67,6 +67,13 @@ assert.ok(own.includes('aria-haspopup="menu" aria-expanded="false"'), own);
 assert.ok(!/data-(share|delete)-workflow/.test(own), 'share and delete live in the ⋯ menu');
 assert.ok(own.includes('<span class="is-bad"><b>1</b>失败</span>'), 'non-zero failures are red');
 assert.ok(own.includes('example-owner · v7 · 最近 T'), own);
+
+// ---------- A run with a failed step adds its own counter ----------
+const failing = ctx.sopRunKpis(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1 }, { active: 1, waiting: 1, failing: 2 });
+assert.ok(failing.includes('sop-run-kpis has-failing'), failing);
+assert.ok(failing.includes('data-sop-failing="own"') && failing.includes('<b>2</b>有节点失败'), failing);
+assert.ok(failing.endsWith('</button></div>'), 'the step-failed counter closes the strip');
+assert.ok(!ctx.sopRunKpis(wf('own'), { totalRuns: 4, succeededRuns: 3, failedRuns: 1 }, { active: 1, waiting: 1 }).includes('has-failing'));
 assert.strictEqual(count(own, 'data-hover-ink-control'), 2, 'primary and ⋯ carry hover ink');
 
 const foreign = ctx.sopCatalogCard(wf('foreign'), new Map(), []);
