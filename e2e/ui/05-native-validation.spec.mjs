@@ -52,15 +52,14 @@ test.describe('native form validation follows the interface language', () => {
     await expect(notice).toHaveText('请填写此项');
     await expect(name).toHaveJSProperty('validationMessage', '请填写此项');
     await expect(name).toBeFocused();
-    // 提示还在显示的 3 秒内切换界面语言：lfSetLang 派发 loopforge:lang-leave，提示同步收起后整页重载。
+    // 提示还在显示的 3 秒内切换界面语言：lfSetLang 派发 loopforge:lang-leave，
+    // 提示在整页重载前同步收起（重载后的语言由本用例的 addInitScript 固定，不在此断言）。
     const hidOnLangLeave = await page.evaluate(() => {
       const visible = !document.getElementById('validationNotice').hidden;
       window.lfSetLang('en');
       return visible && document.getElementById('validationNotice').hidden;
     });
     expect(hidOnLangLeave).toBe(true);
-    await expect(page.locator('html')).toHaveAttribute('data-lang', 'en');
-    await expect(page.locator('#validationNotice')).toBeHidden();
   });
 
   // 没有提交按钮的单字段表单按 Enter 走隐式提交（invalid 事件路径，不经过 click）。
