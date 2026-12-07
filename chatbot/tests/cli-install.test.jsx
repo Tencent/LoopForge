@@ -108,14 +108,14 @@ test("restores a measured download from the server and follows the change to ver
     ? { engine: "cursor", status: "installing", phase: "downloading", downloadedBytes: 512, totalBytes: 1024 }
     : { engine: "cursor", status: "installing", phase: "verifying" }));
   vi.stubGlobal("fetch", fetchMock);
-  render(<CLIInstallAction executor={{ engine: "cursor", label: "Cursor / Grok Build" }} />);
+  render(<CLIInstallAction executor={{ engine: "cursor", label: "Cursor CLI" }} />);
 
   const bar = await screen.findByRole("progressbar", { name: "安装脚本下载进度" });
   expect(bar).toHaveAttribute("aria-valuenow", "512");
   expect(bar).toHaveAttribute("aria-valuemax", "1024");
   expect(screen.getByText("512 B / 1 KB")).toBeInTheDocument();
   expect(screen.queryByRole("button")).toBeNull();
-  await screen.findByText("正在验证 Cursor / Grok Build…", {}, { timeout: 2500 });
+  await screen.findByText("正在验证 Cursor CLI…", {}, { timeout: 2500 });
   expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
   expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });
@@ -144,14 +144,14 @@ test("recovers the server result when the install request times out", async () =
   }));
   render(
     <CLIInstallAction
-      text="Cursor / Grok Build（cursor）没有安装在当前服务器上。安装后即可在对话里使用。"
+      text="Cursor CLI（cursor）没有安装在当前服务器上。安装后即可在对话里使用。"
       onResult={done}
     />,
   );
-  const install = await screen.findByRole("button", { name: "安装 Cursor / Grok Build" });
+  const install = await screen.findByRole("button", { name: "安装 Cursor CLI" });
   await waitFor(() => expect(install).toBeEnabled());
   await userEvent.click(install);
-  await waitFor(() => expect(done).toHaveBeenCalledWith("Cursor / Grok Build 已安装，请重新发送。", "cursor"));
+  await waitFor(() => expect(done).toHaveBeenCalledWith("Cursor CLI 已安装，请重新发送。", "cursor"));
   expect(screen.queryByText(/504/)).toBeNull();
 });
 

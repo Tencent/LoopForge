@@ -759,7 +759,7 @@ func AgentCLILabel(kind string) string {
 	case AgentCLIOpenCode:
 		return "OpenCode"
 	case AgentCLICursor:
-		return domain.CursorExecutorName
+		return "Cursor CLI"
 	case AgentCLIAntigravity:
 		return "Antigravity"
 	case AgentCLIKimi:

@@ -92,11 +92,7 @@ function credentialHint(text){
   const rule=CREDENTIAL_RULES.find(([,re])=>re.test(message));
   const owner=/责任人|Owner|该账号/i.test(message);
   if(rule)return {field:rule[0],label:CREDENTIAL_FIELDS[rule[0]],owner};
-  const cli=CREDENTIAL_KINDS.find(kind=>{
-    if(!kind.agentCli)return false;
-    const name=kind.agentCli==='cursor'?`(?:${kind.name}|Cursor CLI)`:kind.name;
-    return new RegExp(`\\b${name}[^。\\n]{0,20}API Key`,'i').test(message);
-  });
+  const cli=CREDENTIAL_KINDS.find(kind=>kind.agentCli&&new RegExp(`\\b${kind.name}[^。\\n]{0,20}API Key`,'i').test(message));
   return cli?{field:cli.key,label:cli.short,owner}:null;
 }
 function credentialActionHTML(text){

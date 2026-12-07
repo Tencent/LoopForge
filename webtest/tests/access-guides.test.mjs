@@ -76,12 +76,12 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   assert.equal(app.evaluate(`credentialHint('工蜂 Authentication failed，需由责任人处理').field`), 'gitToken');
   assert.match(app.evaluate(`credentialActionHTML('CodeBuddy API Key 被拒绝')`), /codeBuddyApiKey/);
 
-  for (const [id, label] of Object.entries({cursor:'Cursor / Grok Build', opencode:'OpenCode', agy:'Antigravity', kimi:'Kimi Code', pi:'Pi', dsh:'DeepSeek Harness', zcode:'ZCode'})) {
+  for (const [id, label] of Object.entries({cursor:'Cursor CLI', opencode:'OpenCode', agy:'Antigravity', kimi:'Kimi Code', pi:'Pi', dsh:'DeepSeek Harness', zcode:'ZCode'})) {
     assert.equal(app.evaluate(`credentialHint('${label} 拒绝了你的 API Key（401/403）').field`), 'agentCli.' + id);
   }
-  assert.equal(app.evaluate("credentialHint('Cursor CLI 拒绝了你的 API Key（401/403）').label"), 'Cursor / Grok Build API Key');
   const cursorGuide = app.evaluate("credentialKind('agentCli.cursor').guide");
   assert.equal(cursorGuide[0][1], 'https://grok.com/dashboard/api-keys');
+  assert.match(cursorGuide[1][0], /Sign in to the Cursor CLI and SDK/);
   assert.match(cursorGuide[2][0], /grok_.*crsr_/);
   assert.equal(app.evaluate("credentialHint('平台共享 CodeBuddy 支持以下模型（flash）。使用其他模型时，请选择已配置个人凭据的执行器').field"), 'executors');
   assert.equal(app.evaluate("credentialHint('拒绝了你的 API Key')"), null);
