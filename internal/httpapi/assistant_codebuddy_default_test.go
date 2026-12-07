@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -86,6 +88,62 @@ func TestCodeBuddyBaseURLSettingsAndCatalog(t *testing.T) {
 	set(map[string]any{"codeBuddyBaseUrl": baseURL}, http.StatusOK)
 	if saved := set(map[string]any{"codeBuddyApiKeyClear": true}, http.StatusOK); saved.CodeBuddyBaseURL != "" || saved.CodeBuddyAPIKeyConfigured {
 		t.Fatal("deleting the credential must remove the gateway")
+	}
+}
+
+func TestCodeBuddyEnterpriseCredentialsAndProbe(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	const script = `#!/bin/sh
+set -eu
+test "$CODEBUDDY_API_KEY" = ck_enterprise_fixture
+test -z "${CODEBUDDY_BASE_URL:-}"
+test "$1" = --settings
+test "$2" = '{"endpoint":"https://enterprise.example.test/tenant"}'
+case "$CODEBUDDY_INTERNET_ENVIRONMENT" in
+  cloudhosted|selfhosted) ;;
+  *) exit 1 ;;
+esac
+if [ "$3" = --help ]; then
+  printf 'Currently supported: (%s-model)\n' "$CODEBUDDY_INTERNET_ENVIRONMENT"
+else
+  printf '%s\n' '{"type":"result","result":"OK"}'
+fi
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	for _, environment := range []string{domain.CodeBuddyCloudHosted, domain.CodeBuddySelfHosted} {
+		t.Run(environment, func(t *testing.T) {
+			f := cvBNewHTTPFixture(t)
+			path := "/api/users/" + strconv.FormatInt(f.user.ID, 10)
+			send := func(method, suffix string, body map[string]any, wantStatus int, want string) string {
+				t.Helper()
+				res := cvBRequest(t, f, method, path+suffix, body, true)
+				text := res.Body.String()
+				if res.Code != wantStatus || !strings.Contains(text, want) || strings.Contains(text, "ck_enterprise_fixture") {
+					t.Fatalf("%s %s returned %d: %s", method, suffix, res.Code, text)
+				}
+				return text
+			}
+			body := map[string]any{"codeBuddyApiKey": "ck_enterprise_fixture", "codeBuddyInternetEnvironment": environment}
+			send(http.MethodPut, "/credentials", body, http.StatusBadRequest, "企业服务地址")
+			body["codeBuddyBaseUrl"] = "https://enterprise.example.test/tenant/"
+			send(http.MethodPut, "/credentials", body, http.StatusOK, `"codeBuddyInternetEnvironment":"`+environment+`"`)
+			send(http.MethodPut, "/credentials", map[string]any{"codeBuddyBaseUrl": ""}, http.StatusBadRequest, "企业服务地址")
+			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "baseUrl": ""}, http.StatusOK, "企业服务地址")
+			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "connectOnly": true}, http.StatusOK, `"connected":true`)
+			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy"}, http.StatusOK, `"id":"`+environment+`-model"`)
+			catalog := cvBRequest(t, f, http.MethodGet, "/api/assistant/models", nil, true)
+			if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"id":"`+environment+`-model"`) {
+				t.Fatalf("enterprise model missing from picker: %s", catalog.Body.String())
+			}
+			send(http.MethodPut, "/credentials", map[string]any{"codeBuddyApiKeyClear": true}, http.StatusOK, "")
+			saved, _ := f.s.User(f.user.ID)
+			if saved.CodeBuddyBaseURL != "" || saved.CodeBuddyInternetEnvironment != "" || saved.CodeBuddyAPIKey != "" {
+				t.Fatal("enterprise credential still set after deletion")
+			}
+		})
 	}
 }
 

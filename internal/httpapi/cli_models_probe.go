@@ -106,19 +106,30 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 			return
 		}
 	}
-	if engine == assistantEngineCodeBuddy && baseURL == "" {
+	enterprise := engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+	if enterprise && baseURL == "" {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: domain.ErrCodeBuddyEnterpriseEndpointRequired.Error()})
+		return
+	}
+	if engine == assistantEngineCodeBuddy && (baseURL == "" || enterprise) {
+		credential := runtime.CodeBuddyCredential{APIKey: apiKey, BaseURL: baseURL, InternetEnvironment: environment}
 		if req.ConnectOnly {
-			c.JSON(http.StatusOK, probeOfficialCodeBuddyConnection(c.Request.Context(), id, environment, apiKey))
+			c.JSON(http.StatusOK, probeCodeBuddyConnection(c.Request.Context(), id, credential))
 			return
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
-		var models []domain.CLIModel
-		for _, id := range discoverCLIModels(ctx, environment, apiKey) {
-			if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
-				models = append(models, domain.CLIModel{ID: id})
+		var ids []string
+		if enterprise {
+			if apiKey == "" {
+				c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"})
+				return
 			}
+			ids = discoverCodeBuddyCredentialModels(ctx, credential)
+		} else {
+			ids = discoverCLIModels(ctx, environment, apiKey)
 		}
+		models := cliModelsOf(codeBuddyDiscoveredModels(ids))
 		if len(models) == 0 {
 			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
 				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
@@ -192,13 +203,13 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
 }
 
-func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environment, apiKey string) cliModelProbeResult {
-	if apiKey == "" {
+func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runtime.CodeBuddyCredential) cliModelProbeResult {
+	if credential.APIKey == "" {
 		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, runnerRuntimeTestTimeout)
 	defer cancel()
-	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: environment, CodeBuddyAPIKey: apiKey}
+	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: credential.InternetEnvironment, CodeBuddyAPIKey: credential.APIKey, CodeBuddyBaseURL: credential.BaseURL}
 	request := assistantConnectivityRequest(assistantEngineCodeBuddy, assistantEngineCodeBuddy+":"+assistantDefaultModel)
 	_, _, err := runAssistantCLI(ctx, request, user, nil)
 	switch {

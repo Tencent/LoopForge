@@ -129,6 +129,9 @@ func assistantEngineCredential(user domain.User, engine string) (apiKey, baseURL
 // assistantEngineProtocol is the API protocol an agent CLI speaks; "" for
 // the other CLIs.
 func assistantEngineProtocol(user domain.User, engine string) string {
+	if engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		return strings.ToLower(strings.TrimSpace(user.CodeBuddyInternetEnvironment))
+	}
 	if !runtime.IsAgentCLI(engine) {
 		return ""
 	}
@@ -465,7 +468,7 @@ func assistantDiscoveryKey(engine, protocol, apiKey, baseURL string) string {
 }
 
 func invalidateAssistantEngineDiscoveryCache(user domain.User) {
-	for _, engine := range assistantCLIEngines() {
+	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		key, baseURL := assistantEngineCredential(user, engine)
 		if key == "" || baseURL == "" {
 			continue
@@ -490,7 +493,11 @@ func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKe
 	defer cancel()
 	var models []assistantDiscoveredModel
 	var err error
-	if protocol == runtime.AgentCLIProtocolGemini {
+	if engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(protocol) {
+		models = codeBuddyDiscoveredModels(discoverCodeBuddyCredentialModels(ctx, runtime.CodeBuddyCredential{
+			APIKey: apiKey, InternetEnvironment: protocol, BaseURL: baseURL,
+		}))
+	} else if protocol == runtime.AgentCLIProtocolGemini {
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else {
 		models, err = assistantEngineDiscover(ctx, engine, protocol == runtime.AgentCLIProtocolMessages, apiKey, baseURL)

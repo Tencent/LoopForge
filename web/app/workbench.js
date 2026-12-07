@@ -39,6 +39,8 @@ const CODEBUDDY_ENVIRONMENTS=[
   {value:'',label:lfT('国际站','International'),site:'codebuddy.ai',keyUrl:'https://www.codebuddy.ai/profile/keys'},
   {value:'internal',label:lfT('国内站','Mainland China'),site:'copilot.tencent.com',keyUrl:'https://copilot.tencent.com/profile/'},
   {value:'ioa',label:'iOA',site:'tencent.sso.copilot.tencent.com',keyUrl:'https://tencent.sso.copilot.tencent.com/profile/keys'},
+  {value:'cloudhosted',label:lfT('企业域 · 专享版','Enterprise domain · Dedicated'),enterprise:true},
+  {value:'selfhosted',label:lfT('企业域 · 私有化部署','Enterprise domain · Self-hosted'),enterprise:true},
 ];
 const CODEBUDDY_ENVIRONMENT_ALIASES={public:'',intl:'',international:'','国际站':'',china:'internal',cn:'internal','国内站':'internal'};
 const CODEBUDDY_SITE_UNSELECTED='__select_site__';
@@ -55,7 +57,9 @@ function codeBuddyEnvironmentIntent(value){
 }
 // A stored value the CLI does not take as written; it connects to 国际站 until it is saved again.
 function codeBuddyEnvironmentLegacy(value){const raw=String(value||'').trim();return !!raw&&!codeBuddyEnvironment(raw)}
-function codeBuddyKeyURL(value){return value===CODEBUDDY_SITE_UNSELECTED?'':(codeBuddyEnvironmentIntent(value)||CODEBUDDY_ENVIRONMENTS[0]).keyUrl}
+function codeBuddyKeyURL(value){return value===CODEBUDDY_SITE_UNSELECTED?'':((codeBuddyEnvironmentIntent(value)||CODEBUDDY_ENVIRONMENTS[0]).keyUrl||'')}
+function codeBuddyEnvironmentLabel(env){return env.site?env.label+' · '+env.site:env.label}
+function codeBuddyUsesEnterpriseEndpoint(value){return !!codeBuddyEnvironmentIntent(value)?.enterprise}
 function codeBuddyKeyLinkLabel(value){
   if(value===CODEBUDDY_SITE_UNSELECTED)return '';
   const site=(codeBuddyEnvironmentIntent(value)||CODEBUDDY_ENVIRONMENTS[0]).label;
@@ -75,7 +79,7 @@ const CREDENTIAL_KINDS=[
   {key:'codeBuddyApiKey',group:'model',name:'CodeBuddy',short:'CodeBuddy API Key',logo:'codebuddy',
     use:'AI 对话与 LOOP 的 CodeBuddy 执行器',
     description:'选择 CodeBuddy 的对话和 LOOP 节点使用此 Key。请选择签发 Key 的网络环境。',
-    guide:[['使用官方地址时，选择 CodeBuddy 账号所在的网络环境'],['登录该站点的 API Key 页面，新建 API Key',codeBuddyKeyURL,codeBuddyKeyLinkLabel],['使用自定义网关时，填写网关提供的 Base URL 和 API Key']],
+    guide:[['选择签发 CodeBuddy API Key 的网络环境'],['登录签发站点，新建 API Key',codeBuddyKeyURL,codeBuddyKeyLinkLabel],['企业域请填写企业提供的服务地址。使用自定义网关时，填写网关的 Base URL 和 API Key']],
     placeholder:lfT('请输入个人 ck_ key','Enter a personal ck_ key'),
     extra:{name:'codeBuddyInternetEnvironment',label:'网络环境',options:CODEBUDDY_ENVIRONMENTS},
     baseURL:'codeBuddyBaseUrl',
@@ -421,7 +425,7 @@ async function probeCredentialCatalog(row,catalog,button,connectOnly=false){
   const kind=credentialKind(row.dataset.credentialRow),form=row.querySelector('.credential-editor-form'),panel=catalog.querySelector('[data-catalog-probe]');
   const extra=form?.querySelector('input[name="baseUrl"], input[name="extra"]'),secret=form?.querySelector('[name="secret"]')?.value.trim()||'',protocol=form?.querySelector('select[name="protocol"]')?.value,environment=form?.querySelector('select[name="extra"]')?.value;
   const authMode=form?.querySelector('select[name="authMode"]')?.value;
-  const extraError=extra?(extra.name==='baseUrl'?credentialBaseURLError(extra.value):credentialExtraError(kind,extra.value,protocol)):'';
+  const extraError=extra?(extra.name==='baseUrl'?credentialBaseURLError(extra.value,environment):credentialExtraError(kind,extra.value,protocol)):'';
   if(extraError){toast(extraError,'err');extra.focus();return}
   const token=(catalog.probeToken||0)+1;catalog.probeToken=token;catalog.probe=null;
   panel.hidden=false;
@@ -588,11 +592,12 @@ function credentialExtraValue(kind,value){
   return value||kind?.extra?.fallback||'';
 }
 function credentialExtraLabel(kind,value){
-  if(kind.extra.options){const env=codeBuddyEnvironment(value)||CODEBUDDY_ENVIRONMENTS[0];return `${env.label} · ${env.site}`}
+  if(kind.extra.options)return codeBuddyEnvironmentLabel(codeBuddyEnvironment(value)||CODEBUDDY_ENVIRONMENTS[0]);
   return String(value||'').trim()||(kind.extra.url?'官方地址':kind.extra.fallback||'');
 }
 function codeBuddyEnvironmentHintHTML(selected,stored=''){
   if(selected===CODEBUDDY_SITE_UNSELECTED)return escapeHTML(lfT('选择签发 Key 的站点。使用自定义网关时可直接填写 Base URL。','Choose the site that issued the key. For a custom gateway, enter its Base URL.'));
+  if(codeBuddyUsesEnterpriseEndpoint(selected))return escapeHTML(lfT('使用该企业域签发的 API Key，并填写企业服务地址。','Use an API key issued by this enterprise domain and enter its service URL.'));
   const raw=String(stored||'').trim();
   const legacy=codeBuddyEnvironmentLegacy(raw)?lfT(`原来填写的「${raw}」无法识别，CodeBuddy 实际按国际站连接，点保存改为上面选择的环境。`,`The saved site "${raw}" is unrecognized. CodeBuddy uses the international site until you save a new selection.`):'';
   return `${legacy?`<span data-i18n-skip>${escapeHTML(legacy)}</span>`:''}${lfT('Key 只能在创建它的站点使用','Keys work only on the site that issued them')} · <a href="${escapeHTML(codeBuddyKeyURL(selected))}" target="_blank" rel="noopener noreferrer" data-credential-key-link>${escapeHTML(codeBuddyKeyLinkLabel(selected))} ↗</a>`;
@@ -600,12 +605,20 @@ function codeBuddyEnvironmentHintHTML(selected,stored=''){
 function credentialSelectFieldHTML(kind,stored,note=''){
   const selected=credentialExtraValue(kind,stored);
   const placeholder=selected===CODEBUDDY_SITE_UNSELECTED?`<option value="${CODEBUDDY_SITE_UNSELECTED}" disabled selected>${lfT('请选择签发站点','Choose issuing site')}</option>`:'';
-  const options=placeholder+kind.extra.options.map(option=>`<option value="${escapeHTML(option.value)}"${option.value===selected?' selected':''}>${escapeHTML(option.label)} · ${escapeHTML(option.site)}</option>`).join('');
+  const options=placeholder+kind.extra.options.map(option=>`<option value="${escapeHTML(option.value)}"${option.value===selected?' selected':''}>${escapeHTML(codeBuddyEnvironmentLabel(option))}</option>`).join('');
   return `<label class="credential-field"><span>${escapeHTML(kind.extra.label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input is-plain is-select"><select name="extra">${options}</select></div><small class="credential-env-hint" data-credential-env-hint>${codeBuddyEnvironmentHintHTML(selected,stored)}</small></label>`;
 }
 // Keeps the 获取 API Key links pointed at the edition that is selected now.
 function refreshCredentialEnvironmentLinks(scope,value){
   const hint=scope?.querySelector('[data-credential-env-hint]');if(hint)hint.innerHTML=codeBuddyEnvironmentHintHTML(value);
+  const base=scope?.querySelector('input[name="baseUrl"]');
+  if(base){
+    const field=codeBuddyBaseURLField(value);
+    base.required=field.required;
+    base.placeholder=field.placeholder;
+    const note=base.closest('label')?.querySelector('em');
+    if(note)note.textContent=field.note;
+  }
   const url=codeBuddyKeyURL(value);
   scope?.querySelectorAll('[data-wizard-link][data-environment-link]').forEach(link=>{link.hidden=!url;if(url)link.href=url;else link.removeAttribute('href');link.textContent=url?`${codeBuddyKeyLinkLabel(value)} ↗`:''});
 }
@@ -614,17 +627,21 @@ function credentialExtraError(kind,value,protocol){
   if(!text&&kind.extra?.required?.(protocol))return '请填写 Base URL';
   return kind.extra?.url?credentialBaseURLError(text):'';
 }
-function credentialBaseURLError(value){
+function credentialBaseURLError(value,environment){
   const text=String(value||'').trim();
-  if(!text)return '';
+  if(!text)return codeBuddyUsesEnterpriseEndpoint(environment)?lfT('请填写 CodeBuddy 企业服务地址','Enter the CodeBuddy enterprise service URL'):'';
   try{
     const url=new URL(text);
     if(/^https?:\/\//i.test(text)&&url.hostname&&!url.username&&!url.password&&!/[?#]/.test(text))return '';
   }catch{}
   return '请填写以 http:// 或 https:// 开头的地址，地址内不可包含账号密码、查询参数或片段';
 }
-function credentialBaseURLFieldHTML(value){
-  return credentialFieldHTML({label:'Base URL',note:'可选 · 留空使用网络环境的官方地址',name:'baseUrl',type:'url',value,placeholder:'https://gateway.example.com/v1'});
+function codeBuddyBaseURLField(environment){
+  if(codeBuddyUsesEnterpriseEndpoint(environment))return {required:true,note:lfT('必填 · 企业服务地址','Required · Enterprise service URL'),placeholder:'https://codebuddy.example.com'};
+  return {required:false,note:lfT('可选 · 留空使用网络环境的官方地址','Optional · leave blank to use the official endpoint'),placeholder:'https://gateway.example.com/v1'};
+}
+function credentialBaseURLFieldHTML(value,environment){
+  return credentialFieldHTML({label:'Base URL',name:'baseUrl',type:'url',value,...codeBuddyBaseURLField(environment)});
 }
 // Only the fields of one credential are sent; the server leaves the rest alone.
 function credentialSavePayload(kind,values={}){
@@ -687,6 +704,7 @@ function credentialSubline(kind,user){
   }
   if(kind.key==='codeBuddyApiKey'){
     const raw=String(user.codeBuddyInternetEnvironment||'').trim(),env=codeBuddyEnvironment(raw),baseUrl=user.codeBuddyBaseUrl;
+    if(env?.enterprise)return `<span>${escapeHTML(env.label)}</span>${dot}${baseUrl?`<span title="${escapeHTML(baseUrl)}">${escapeHTML(baseUrl)}</span>`:`<span class="is-err">${lfT('缺少企业服务地址','Missing enterprise service URL')}</span>`}`;
     if(baseUrl)return `<span title="${escapeHTML(baseUrl)}">${escapeHTML(baseUrl)}</span>`;
     return `<span>网络环境</span>${env?`<span>${escapeHTML(env.label)}</span>`:`<span class="is-err">「${escapeHTML(raw)}」无法识别，按国际站连接</span>`}`;
   }
@@ -698,11 +716,11 @@ function credentialSubline(kind,user){
   }
   return use;
 }
-function credentialFieldHTML({label,note='',name,type='password',value='',placeholder='',hint='',hintTone='',id='',multiline=false}){
+function credentialFieldHTML({label,note='',name,type='password',value='',placeholder='',hint='',hintTone='',id='',multiline=false,required=false}){
   if(multiline)return `<label class="credential-field"><span>${escapeHTML(label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input"><textarea${id?` id="${id}"`:''} name="${name}" rows="5" maxlength="16384" spellcheck="false" autocomplete="off" placeholder="${escapeHTML(placeholder)}"></textarea></div><small data-credential-hint="${name}" class="${hintTone?'is-'+hintTone:''}">${escapeHTML(hint)}</small></label>`;
   const secret=type==='password';
   // Secrets are never serialized into markup; callers assign input.value after rendering.
-  return `<label class="credential-field"><span>${escapeHTML(label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input${secret?'':' is-plain'}${hintTone?' is-'+(hintTone==='err'?'bad':hintTone==='ok'?'good':hintTone):''}"><input${id?` id="${id}"`:''} name="${name}" type="${type}" ${secret?'autocomplete="new-password"':'autocomplete="off" spellcheck="false"'}${secret?'':` value="${escapeHTML(value)}"`} placeholder="${escapeHTML(placeholder)}">${secret?`<button type="button" class="credential-eye" data-credential-eye aria-label="显示">${credentialGlyph('eye',15)}</button>`:''}</div>${hint!==null?`<small data-credential-hint="${name}"${hintTone?` class="is-${hintTone}"`:''}>${escapeHTML(hint)}</small>`:''}</label>`;
+  return `<label class="credential-field"><span>${escapeHTML(label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input${secret?'':' is-plain'}${hintTone?' is-'+(hintTone==='err'?'bad':hintTone==='ok'?'good':hintTone):''}"><input${id?` id="${id}"`:''} name="${name}" type="${type}"${required?' required':''} ${secret?'autocomplete="new-password"':'autocomplete="off" spellcheck="false"'}${secret?'':` value="${escapeHTML(value)}"`} placeholder="${escapeHTML(placeholder)}">${secret?`<button type="button" class="credential-eye" data-credential-eye aria-label="显示">${credentialGlyph('eye',15)}</button>`:''}</div>${hint!==null?`<small data-credential-hint="${name}"${hintTone?` class="is-${hintTone}"`:''}>${escapeHTML(hint)}</small>`:''}</label>`;
 }
 function credentialOAuthHTML(label,note){
   return (typeof githubConnectHTML==='function'?githubConnectHTML():'')+`<div class="credential-oauth" data-gongfeng-oauth${state.gongfengOAuthEnabled?'':' hidden'}><a class="credential-btn secondary credential-ink" href="/api/auth/gongfeng/start" target="_blank" rel="noopener noreferrer">${credentialLogo(credentialKind('gitToken'),'is-mini')}<span>${label}</span></a><small>${note}</small></div>`;
@@ -749,7 +767,7 @@ function credentialEditorHTML(kind,user){
   const extraStored=kind.extra?credentialValue(user,kind.extra.name):'';
   const extraValue=kind.extra?credentialExtraValue(kind,extraStored):'';
   const extraField=!kind.extra?''
-    :kind.extra.options?credentialSelectFieldHTML(kind,extraStored,'官方地址使用')
+    :kind.extra.options?credentialSelectFieldHTML(kind,extraStored)
     :credentialFieldHTML({label:kind.extra.label,note:kind.extra.note||(kind.extra.url?'留空使用官方地址':''),name:'extra',type:kind.extra.url?'url':'text',value:extraValue,placeholder:kind.extra.placeholder,hint:null});
   const protocolValue=kind.protocol?credentialProtocol(kind,user):'';
   const protocolField=kind.protocol?credentialProtocolHTML(kind,protocolValue):'';
@@ -759,7 +777,7 @@ function credentialEditorHTML(kind,user){
     ${authMode?credentialAuthModeHTML(authMode):''}
     ${credentialFieldHTML({label:kind.secretLabel||kind.short,note:'已配置 · 留空则不改',name:'secret',placeholder:'输入新值以替换',hint:kind.hint||''})}
     ${extraField}
-    ${kind.baseURL?credentialBaseURLFieldHTML(credentialValue(user,kind.baseURL)):''}
+    ${kind.baseURL?credentialBaseURLFieldHTML(credentialValue(user,kind.baseURL),extraValue):''}
     ${protocolField}
     ${kind.models?credentialCatalogHTML(kind,user):''}
     <div class="credential-swap">
@@ -1228,7 +1246,7 @@ async function submitCredentialEditor(row,button){
   const secret=form.querySelector('[name="secret"]').value.trim(),extra=form.querySelector('[name="extra"]'),protocol=form.querySelector('[name="protocol"]');
   const authMode=form.querySelector('select[name="authMode"]')?.value;
   const secretError=credentialSecretError(kind,secret,authMode),extraError=extra?credentialExtraError(kind,extra.value,protocol?.value):'';
-  const baseUrl=form.querySelector('[name="baseUrl"]'),baseValue=baseUrl?.value.trim(),baseError=credentialBaseURLError(baseValue);
+  const baseUrl=form.querySelector('[name="baseUrl"]'),baseValue=baseUrl?.value.trim(),baseError=credentialBaseURLError(baseValue,extra?.value);
   if(secretError){setCredentialHint(form,'secret',secretError,'err');return}
   if(extraError){toast(extraError,'err');extra.focus();return}
   if(baseError){setCredentialHint(form,'baseUrl',baseError,'err');baseUrl.focus();return}
@@ -1347,8 +1365,8 @@ function bindCredentialPanel(panel){
       const error=credentialSecretError(kind,secret,authMode),warning=credentialSecretWarning(kind,secret,baseUrl);
       setCredentialHint(form,'secret',error||warning||(kind.key==='gitToken'?GIT_TOKEN_REPLACE_HINT:kind.hint||''),error?'err':warning?'warn':'');
     }
-    if(event.target.name==='baseUrl'){
-      const error=credentialBaseURLError(event.target.value);setCredentialHint(form,'baseUrl',error,error?'err':'');
+    if(event.target.name==='baseUrl'||event.target.name==='extra'&&event.target.tagName==='SELECT'){
+      const error=credentialBaseURLError(form.querySelector('[name="baseUrl"]')?.value,form.querySelector('select[name="extra"]')?.value);setCredentialHint(form,'baseUrl',error,error?'err':'');
     }
     if(event.target.name==='extra'&&event.target.tagName==='SELECT')refreshCredentialEnvironmentLinks(form,event.target.value);
     updateCredentialEditorDirty(form);
@@ -1429,7 +1447,7 @@ function closeCredentialWizard(immediate=false){
 function credentialWizardValid(wizard=credentialWizard){
   const kind=credentialKind(wizard.kind);if(!kind)return {ok:false};
   const secret=String(wizard.secret||'').trim(),error=credentialSecretError(kind,secret,wizard.authMode)||(kind.extra?credentialExtraError(kind,wizard.extra,wizard.protocol):'');
-  const baseError=kind.baseURL?credentialBaseURLError(wizard.baseUrl):'';
+  const baseError=kind.baseURL?credentialBaseURLError(wizard.baseUrl,wizard.extra):'';
   const siteError=kind.key==='codeBuddyApiKey'&&!String(wizard.baseUrl||'').trim()&&wizard.extra===CODEBUDDY_SITE_UNSELECTED
     ?lfT('请选择签发 Key 的站点','Choose the site that issued the key') : '';
   return {ok:!!secret&&!error&&!baseError&&!siteError,error,baseError,siteError};
@@ -1466,7 +1484,7 @@ function credentialWizardStepTwoHTML(kind){
     :credentialFieldHTML({label:kind.extra.label,note:kind.extra.note||(kind.extra.url?'可选 · 留空使用官方地址':''),name:'extra',type:kind.extra.url?'url':'text',value:wizard.extra,placeholder:kind.extra.placeholder,hint:''});
   const protocolField=kind.protocol?credentialProtocolHTML(kind,wizard.protocol||credentialProtocol(kind,{})):'';
   // The network environment decides where the key comes from, so it is chosen first.
-  const baseField=kind.baseURL?credentialBaseURLFieldHTML(wizard.baseUrl):'';
+  const baseField=kind.baseURL?credentialBaseURLFieldHTML(wizard.baseUrl,wizard.extra):'';
   const connection=kind.key==='codeBuddyApiKey'?`<div class="credential-replace-acts"><button type="button" class="credential-btn secondary" data-wizard-test${!validity.ok?' disabled':''}>${lfT('测试连接','Test connection')}</button><button type="button" class="credential-btn ghost" data-wizard-source hidden>${lfT('检查配置','Check configuration')}</button></div><p role="status" data-wizard-test-result class="credential-vline" hidden></p>`:'';
   const authField=kind.authMode?credentialAuthModeHTML(wizard.authMode):'';
   const fields=authField+(kind.extra?.options?extraField+secretField:secretField+extraField+protocolField)+baseField+connection;
@@ -1593,7 +1611,7 @@ function credentialWizardInput(event){
   setCredentialHint(pane,'secret',hint.text,hint.tone);
   if(kind.extra?.options){if(input.name==='extra'||input.name==='baseUrl')refreshCredentialEnvironmentLinks(pane,wizard.extra)}
   else if(kind.extra){const extraError=credentialExtraError(kind,wizard.extra,wizard.protocol);setCredentialHint(pane,'extra',extraError,extraError?'err':'')}
-  if(input.name==='baseUrl')setCredentialHint(pane,'baseUrl',valid.baseError,valid.baseError?'err':'');
+  if(input.name==='baseUrl'||input.name==='extra'&&kind.extra?.options)setCredentialHint(pane,'baseUrl',valid.baseError,valid.baseError?'err':'');
   if(valid.ok)kind.guide.forEach((_,index)=>markCredentialGuide(index));
   const next=$('#credentialWizard [data-wizard-next]');if(next)next.disabled=!valid.ok;
   paintCredentialWizardProbe(pane,wizard);
@@ -2015,7 +2033,7 @@ function platformAccountsHTML(){
     </section>`;
 }
 function platformSharedKeyHTML(){
-  const envOptions=CODEBUDDY_ENVIRONMENTS.map(env=>`<option value="${escapeHTML(env.value)}">${escapeHTML(env.label)} · ${escapeHTML(env.site)}</option>`).join('');
+  const envOptions=CODEBUDDY_ENVIRONMENTS.filter(env=>!env.enterprise).map(env=>`<option value="${escapeHTML(env.value)}">${escapeHTML(codeBuddyEnvironmentLabel(env))}</option>`).join('');
   return `
     <section class="platform-admin-main-card" id="platformSharedKeyCard">
       <div class="platform-admin-head">

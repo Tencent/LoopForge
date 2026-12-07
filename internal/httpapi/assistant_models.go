@@ -94,6 +94,10 @@ func cliModelCacheKey(environment, apiKey string) string {
 }
 
 func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []string {
+	return discoverCodeBuddyCredentialModels(ctx, runtime.CodeBuddyCredential{InternetEnvironment: environment, APIKey: apiKey})
+}
+
+func discoverCodeBuddyCredentialModels(ctx context.Context, credential runtime.CodeBuddyCredential) []string {
 	bin, err := resolveCodeBuddyBin()
 	if err != nil {
 		return nil
@@ -105,17 +109,34 @@ func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--help")
+	env := map[string]string{}
+	argv, err := runtime.BindCodeBuddyCredential([]string{bin, "--help"}, env, credential, dir, "", false)
+	if err != nil {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CODEBUDDY_CONFIG_DIR=" + dir, "CODEBUDDY_INTERNET_ENVIRONMENT=" + environment}
-	if key := strings.TrimSpace(apiKey); key != "" {
-		cmd.Env = append(cmd.Env, "CODEBUDDY_API_KEY="+key)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CODEBUDDY_CONFIG_DIR=" + dir}
+	for name, value := range env {
+		if value != "" {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
 	}
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
 	return parseCodeBuddyModels(string(out))
+}
+
+func codeBuddyDiscoveredModels(ids []string) []assistantDiscoveredModel {
+	var models []assistantDiscoveredModel
+	for _, id := range ids {
+		if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
+			models = append(models, assistantDiscoveredModel{ID: id})
+		}
+	}
+	return models
 }
 
 func parseCodeBuddyModels(help string) []string {

@@ -342,6 +342,13 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	if update.CodeBuddyInternetEnvironment != nil {
 		user.CodeBuddyInternetEnvironment = strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
 	}
+	if domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		if update.CodeBuddyAPIKeyClear {
+			user.CodeBuddyInternetEnvironment = ""
+		} else if user.CodeBuddyBaseURL == "" && (update.CodeBuddyInternetEnvironment != nil || update.CodeBuddyBaseURL != nil || strings.TrimSpace(update.CodeBuddyAPIKey) != "") {
+			return domain.User{}, domain.ErrCodeBuddyEnterpriseEndpointRequired
+		}
+	}
 	if update.CodeBuddyModels != nil {
 		models, err := normalizeCLIModels(*update.CodeBuddyModels)
 		if err != nil {

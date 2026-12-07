@@ -438,10 +438,12 @@ In personal settings, choose the network environment belonging to the API key; t
 | International | empty | https://www.codebuddy.ai/profile/keys |
 | China | `internal` | https://copilot.tencent.com/profile/ |
 | iOA | `ioa` | https://tencent.sso.copilot.tencent.com/profile/keys |
+| Enterprise Dedicated | `cloudhosted` | Your enterprise CodeBuddy site |
+| Enterprise Self-hosted | `selfhosted` | Your enterprise CodeBuddy site |
 
-`PUT /api/users/:id/credentials` accepts only these values (`public` and `China` are also understood) and rejects anything else with HTTP 400, because the CLI silently falls back to the international edition for values it does not recognize.
+`PUT /api/users/:id/credentials` accepts these values (`public` and `China` are also understood). For an enterprise edition, set `codeBuddyBaseUrl` to the service URL supplied by your organization. LoopForge passes it to CodeBuddy as the CLI's `endpoint` for connection tests, model discovery and execution. Enterprise credentials on an execution machine require Runner 0.13.6 or later.
 
-Other dedicated/self-hosted configurations are described in the [official CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`; ordinary roles can select a model independently.
+For details about enterprise service addresses, see the [CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`. Roles can select a model independently.
 
 ## Isolated container acceptance
 

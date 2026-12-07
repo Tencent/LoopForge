@@ -240,9 +240,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				if len(projectCredentialEnv) > 0 && !runner.SupportsProjectCredentials() {
 					return preDispatchError(&runtime.ConversationWorkspaceSetupError{Cause: fmt.Errorf("执行机器需升级至 %s 才能使用项目凭据", domain.RunnerVersionProjectCredentials)})
 				}
-				if req.Command != nil && req.Command.Provider == assistantEngineCodeBuddy &&
-					req.Command.Credentials.CodeBuddy.BaseURL != "" && !runner.SupportsCodeBuddyBaseURL() {
-					return preDispatchError(fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", domain.RunnerVersionCodeBuddyBaseURL))
+				if req.Command != nil && req.Command.Provider == assistantEngineCodeBuddy {
+					credential := req.Command.Credentials.CodeBuddy
+					if err := runner.CheckCodeBuddyEndpoint(credential.InternetEnvironment, credential.BaseURL); err != nil {
+						return preDispatchError(err)
+					}
 				}
 				response, err = h.runnerControls.requestWorkspace(callCtx, s.ExecutionRunnerID, envelope)
 				// The runner returned 429 before handling the request. Retry
