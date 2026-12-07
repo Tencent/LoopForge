@@ -62,6 +62,48 @@ func TestFeatureModelPreservesExplicitChoice(t *testing.T) {
 	}
 }
 
+func TestChatBareModelAndMissingCredentials(t *testing.T) {
+	h := &assistantHandlers{}
+	only := domain.User{CodexAPIKey: "fixture", CodexModels: []domain.CLIModel{{ID: "flash"}}}
+	req := assistantRequest{Model: " flash "}
+	if got := h.assistantChatRequestModel(req, domain.AssistantSession{}, only); got != "codex:flash" {
+		t.Fatalf("new chat with one matching catalog = %q", got)
+	}
+	multiple := only
+	multiple.ClaudeCodeAPIKey, multiple.ClaudeCodeModels = "fixture", only.CodexModels
+	for _, tc := range []struct {
+		user             domain.User
+		model, wantError string
+	}{
+		{domain.User{}, "", errFeatureCredentials.Error()},
+		{multiple, "flash", "请指定执行器"},
+		{only, "uncatalogued", "请指定执行器"},
+		{only, "codebuddy:flash", "CodeBuddy API Key"},
+	} {
+		model := h.assistantChatRequestModel(assistantRequest{Model: tc.model}, domain.AssistantSession{}, tc.user)
+		if _, _, msg := h.assistantTurnUser(tc.user, model, false); !strings.Contains(msg, tc.wantError) {
+			t.Errorf("model %q, refusal %q; want %q", tc.model, msg, tc.wantError)
+		}
+	}
+	store, _ := sponsorFixture(t)
+	t.Setenv(assistantSponsorLoginEnv, "sponsor")
+	h.deps = &deps{repo: store}
+	if got := h.assistantChatRequestModel(req, domain.AssistantSession{}, only); got != "codex:flash" {
+		t.Fatalf("shared models shadowed the member's own model: %q", got)
+	}
+	model := h.assistantChatRequestModel(req, domain.AssistantSession{}, multiple)
+	_, _, refusal := h.assistantTurnUser(multiple, model, false)
+	if fix := assistantCredentialProblem(refusal, ""); fix == nil || fix.Field != "executors" {
+		t.Fatalf("ambiguous personal model with a shared key: %q", refusal)
+	}
+	for _, kind := range domain.AgentCLIExecutorKinds {
+		fix := assistantCredentialProblem(assistantCredentialError{engine: kind}.Error(), "owner")
+		if fix == nil || fix.Field != assistantEngineCredentialField(kind) {
+			t.Errorf("wrong credential for %s: %+v", kind, fix)
+		}
+	}
+}
+
 // The platform workflow installs Codex before running this test. Its only
 // model endpoint is a loopback Responses fixture and no CodeBuddy CLI or key
 // is present. MCP calls go through the actual session gateway.
@@ -92,6 +134,7 @@ func TestFeatureModelsWithoutCodeBuddy(t *testing.T) {
 	mcp := httptest.NewServer(router)
 	t.Cleanup(mcp.Close)
 	t.Setenv("AGENTFLOW_AGENT_TOOL_GATEWAY_URL", mcp.URL)
+	t.Setenv(approvalEgressAllowCIDRsEnv, "127.0.0.1/32,::1/128")
 	assistant := &assistantHandlers{deps: d, identities: &botIdentityHandlers{deps: d}}
 	stream := &streamHandlers{deps: d}
 	const project = "cli-acceptance"
@@ -188,13 +231,7 @@ func TestFeatureModelsWithoutCodeBuddy(t *testing.T) {
 			case "bot":
 				bot := domain.NotificationBot{ID: "fixture-bot", BotID: "fixture-bot-account", ProjectID: project, Model: selected, Enabled: true, InteractionEnabled: true}
 				must(store.SaveNotificationBot(bot, "fixture-secret"))
-				now := time.Now()
-				token, err := store.NewBotBindingChallenge(bot.BotID, "sender", now)
-				must(err)
-				code, err := store.ClaimBotBindingChallenge(token, user.ID, now)
-				must(err)
-				_, err = store.ConfirmBotUserBinding(bot.BotID, "sender", code, now)
-				must(err)
+				bindBotTestUser(t, store, bot, "sender", user.ID)
 				reply, err := assistant.generateBotReply(ctx, bot, domain.BotConversation{}, nil, domain.BotInteraction{SenderID: "sender", Content: "Hello from the fixture."})
 				if err != nil || reply != "bot accepted" {
 					t.Fatalf("reply=%q err=%v", reply, err)

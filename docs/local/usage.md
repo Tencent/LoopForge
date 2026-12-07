@@ -2,11 +2,11 @@
 
 English | [简体中文](usage.zh-CN.md)
 
-> **Legacy.** LoopForge Local runs built-in Classic and Portable workflows inside your coding assistant without a LoopForge server. You can keep using a published version for existing projects.
+> **Deprecated — planned sunset (Local only).** LoopForge Local (`loopforge-cli`) is planned to be sunset and is no longer actively maintained (no new features or releases are planned). This applies only to LoopForge Local; the self-hosted **LoopForge platform** is unaffected and continues active development. Existing projects can continue using a published version, and new setups are recommended to use the platform (with MCP integration below).
 
 ## Connect to LoopForge with MCP
 
-Use CodeBuddy with a running LoopForge instance to access projects, SOPs, and runs on that instance. If you need an instance, see the [deployment guide](../deployment.md).
+Use CodeBuddy with a running LoopForge instance to access projects, LOOPs, and runs on that instance. If you need an instance, see the [deployment guide](../deployment.md).
 
 1. Sign in to LoopForge and open **Access** (接入方式). Create a personal access token and select **CodeBuddy** for its MCP setup instructions.
 2. Apply the user-level configuration in CodeBuddy and confirm that the `agentflow` server is connected in the MCP settings. Ask CodeBuddy to list your LoopForge projects to verify access.

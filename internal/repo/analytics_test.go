@@ -44,6 +44,102 @@ func TestAnalyticsScopesRunsAndComputesOperationalMetrics(t *testing.T) {
 	}
 }
 
+func TestAnalyticsKeepsFailuresFromRetriedAttempts(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	start := time.Now().UTC().Add(-time.Minute)
+	workflow := domain.WorkflowDefinition{ID: "delivery", Nodes: []domain.WorkflowNode{{ID: "test", Type: "script"}}}
+	for _, fixture := range []struct {
+		id, project, status, message string
+		events                       []domain.RunEvent
+	}{
+		{"recovered", "alpha", "succeeded", "", []domain.RunEvent{
+			{NodeID: "test", Type: "node.retry", Message: "执行失败，准备重试：tests timed out", Timestamp: start},
+			{NodeID: "test", Type: "node.failed", Message: "assertion failed", Timestamp: start.Add(time.Second)},
+			{NodeID: "test", Type: "node.succeeded", Timestamp: start.Add(3 * time.Second)},
+		}},
+		{"failed", "alpha", "failed", "assertion failed", []domain.RunEvent{
+			{NodeID: "test", Type: "node.failed", Message: "assertion failed", Timestamp: start.Add(3 * time.Second)},
+		}},
+		{"legacy", "alpha", "failed", "legacy failure", nil},
+		{"outside", "beta", "succeeded", "", []domain.RunEvent{
+			{NodeID: "test", Type: "node.failed", Message: "outside project", Timestamp: start},
+		}},
+	} {
+		run := domain.Run{ID: fixture.id, WorkflowID: workflow.ID, WorkflowSnapshot: workflow,
+			Status: fixture.status, ExecutionContext: domain.TelemetryContext{ProjectID: fixture.project},
+			CreatedAt: start, UpdatedAt: start.Add(3 * time.Second), Events: fixture.events,
+			Nodes: map[string]*domain.NodeRun{"test": {NodeID: "test", Status: fixture.status, Error: fixture.message,
+				StartedAt: start.Add(2 * time.Second), FinishedAt: start.Add(3 * time.Second)}},
+		}
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.Analytics(domain.AnalyticsFilter{ProjectID: "alpha"})
+	if got.Summary.SucceededRuns != 1 || got.Summary.FailedRuns != 2 {
+		t.Fatalf("run outcomes changed: %+v", got.Summary)
+	}
+	if len(got.Failures) != 3 || got.Failures[0].Code != "assertion failed" || got.Failures[0].Count != 2 ||
+		got.Failures[1].Code != "legacy failure" || got.Failures[1].Count != 1 ||
+		got.Failures[2].Code != "tests timed out" || got.Failures[2].Count != 1 {
+		t.Fatalf("unexpected attempt failure history: %+v", got.Failures)
+	}
+}
+
+func TestAnalyticsWorkflowVersionsExcludePrePublicationRuns(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "trial-sop", Name: "Trial SOP", ProjectID: "alpha", Status: "draft"}); err != nil {
+		t.Fatal(err)
+	}
+	draft, _ := s.Workflow("trial-sop")
+	published, err := s.PublishWorkflow(draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := published
+	legacy.PublishedRevision = 0 // Historical published runs did not have the marker.
+	archived := draft
+	archived.Status = "archived"
+	now := time.Now().UTC().Add(-time.Minute)
+	for _, tc := range []struct {
+		id, status string
+		snapshot   domain.WorkflowDefinition
+	}{
+		{"failed-trial", "failed", draft},
+		{"archived-trial", "failed", archived},
+		{"published-v1", "succeeded", published},
+		{"legacy-published-v1", "succeeded", legacy},
+	} {
+		if err := s.PutRun(domain.Run{
+			ID: tc.id, WorkflowID: draft.ID, WorkflowSnapshot: tc.snapshot, Status: tc.status,
+			ExecutionContext: domain.TelemetryContext{ProjectID: draft.ProjectID}, CreatedAt: now, UpdatedAt: now.Add(time.Second),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scope := range []string{"", "overview"} {
+		got := s.Analytics(domain.AnalyticsFilter{ProjectID: draft.ProjectID, WorkflowID: draft.ID, Scope: scope})
+		if got.Summary.TotalRuns != 4 || got.Summary.FailedRuns != 2 {
+			t.Fatalf("scope %q: trial runs missing from overall summary: %+v", scope, got.Summary)
+		}
+		if len(got.WorkflowVersions) != 1 {
+			t.Fatalf("scope %q: expected one published version: %+v", scope, got.WorkflowVersions)
+		}
+		v1 := got.WorkflowVersions[0]
+		if v1.Version != 1 || v1.Runs != 2 || v1.Succeeded != 2 || v1.Failed != 0 || v1.SuccessRate != 100 {
+			t.Fatalf("scope %q: unexpected v1 metrics: %+v", scope, v1)
+		}
+	}
+}
+
 func TestAnalyticsBuildsLoopDemoMetricsAndTraceChain(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

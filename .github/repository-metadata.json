@@ -4,7 +4,7 @@
     "ai-agents",
     "multi-agent",
     "agentic-workflow",
-    "sop",
+    "loop",
     "workflow-automation",
     "software-engineering",
     "human-on-the-loop",
@@ -32,6 +32,31 @@
       "name": "needs-triage",
       "color": "fbca04",
       "description": "Awaiting maintainer classification"
+    },
+    {
+      "name": "need more info",
+      "color": "d876e3",
+      "description": "More information or reproduction needed"
+    },
+    {
+      "name": "discussion",
+      "color": "fef2c0",
+      "description": "Under design or roadmap discussion"
+    },
+    {
+      "name": "pending",
+      "color": "d93f0b",
+      "description": "On hold or blocked by prerequisite work"
+    },
+    {
+      "name": "accepted",
+      "color": "0e8a16",
+      "description": "Confirmed and ready to be worked on"
+    },
+    {
+      "name": "in progress",
+      "color": "006b75",
+      "description": "Someone is actively working on this"
     },
     {
       "name": "area:platform",

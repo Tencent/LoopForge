@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 
 	"bytes"
@@ -77,20 +78,12 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		return
 	}
 	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
-	if old.ID != "" && old.ExecutionLocked() {
-		if req.ExecutionTarget != nil && *req.ExecutionTarget != old.Execution() {
-			c.JSON(409, gin.H{"error": "会话执行机器已固定，不能更换"})
-			return
-		}
-		target := old.Execution()
-		req.ExecutionTarget = &target
-	} else {
-		var targetErr error
-		req.ExecutionTarget, targetErr = h.newExecutionTarget(stored.ID, req.ProjectID, draftExecutionTarget(old, req.ExecutionTarget))
-		if targetErr != nil {
-			c.JSON(400, gin.H{"error": targetErr.Error()})
-			return
-		}
+	if !restoreAssistantActivities(req.Messages, old.Messages) {
+		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
+		return
+	}
+	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
+		return
 	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
@@ -236,13 +229,16 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		})
 	}
 	_, sharedModels, _ := h.assistantChatUser(stored)
-	h.scheduleAssistantTitle(h.helperExecutionContext(parent, ownerID, req.ExecutionTarget), ownerID, user, old, req.SessionID, req.Messages, req.Model, sharedModels)
+	h.scheduleAssistantTitle(h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget), ownerID, user, old, req.SessionID, req.Messages, req.Model, sharedModels)
 	done := inflightTasks.Add()
 	go func() {
 		defer done()
 		h.executeGeneration(parent, req, g, current)
 	}()
-	c.JSON(http.StatusAccepted, gin.H{"id": g.ID, "sessionId": g.SessionID, "status": g.Status, "executionTarget": req.ExecutionTarget})
+	c.JSON(http.StatusAccepted, gin.H{
+		"id": g.ID, "sessionId": g.SessionID, "status": g.Status,
+		"executionTarget": req.ExecutionTarget, "issueUnavailable": req.issueUnavailable,
+	})
 }
 func (h *assistantHandlers) generation(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
@@ -260,6 +256,17 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	if err != nil {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
+	}
+	saved := c.Query("savedReply")
+	if c.Request.Method == "GET" && c.Query("stream") != "1" && saved != "" {
+		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
+			c.Header("Cache-Control", "no-store")
+			c.JSON(200, struct {
+				domain.AssistantGeneration
+				SessionUpdatedAt time.Time `json:"sessionUpdatedAt"`
+			}{status, updatedAt})
+			return
+		}
 	}
 	g, ok := h.currentGeneration(ownerID, c.Param("id"))
 	if !ok {
@@ -297,6 +304,9 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	}
 	g.Events = events
 	c.Header("Cache-Control", "no-store")
+	if lang := locale.Request(c.Request); lang == locale.English {
+		g = assistantGenerationInEnglish(g)
+	}
 	c.JSON(200, g)
 }
 
@@ -315,6 +325,21 @@ func (w *generationHTTPWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (w *generationHTTPWriter) Flush() {}
+
+func assistantGenerationInEnglish(g domain.AssistantGeneration) domain.AssistantGeneration {
+	if g.Failure != nil {
+		failure := localizeAssistantFailure(locale.English, *g.Failure)
+		g.Failure = &failure
+		g.Error = failure.Message
+	} else if locale.ContainsHan(g.Error) {
+		if g.Status == "cancelled" {
+			g.Error = "The reply was stopped."
+		} else {
+			g.Error = englishErrorMessage(g.Error, http.StatusBadRequest)
+		}
+	}
+	return g
+}
 
 func (h *assistantHandlers) executeGeneration(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User) {
 	ctx, cancel := context.WithCancel(parent)
@@ -359,6 +384,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		var lastVersion uint64
+		var lastCheckpoint time.Time
 		for {
 			select {
 			case <-stopped:
@@ -368,6 +395,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 				if ok && old.ID == g.ID && old.Steer != nil {
 					rec.mu.Lock()
 					rec.g.Steer = old.Steer
+					rec.version++
 					rec.mu.Unlock()
 				}
 				if !ok || old.ID != g.ID {
@@ -384,8 +412,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 					}
 					rec.live.cancel()
 				}
-				snapshot := rec.snapshot()
-				if err := h.checkpointRunningGeneration(snapshot, rec.diagnostics); err != nil {
+				snapshot, version := rec.snapshotWithVersion()
+				if err := h.tickRunningGeneration(snapshot, version, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
 					rec.diagnostics.terminate("CHECKPOINT_FAILED", "保存生成检查点失败："+err.Error(), diagUser)
 					cancel()
 				}
@@ -398,7 +426,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			if recover() != nil {
 				rec.diagnostics.terminate("SERVER_PANIC", "服务端处理生成时发生未捕获异常", diagUser)
 				failure := &domain.AssistantFailure{Code: "INTERNAL_ERROR", Phase: "server", Message: "生成异常中断，请重试", Suggestion: "请携带诊断编号联系管理员排查服务端日志。"}
-				sink("error", gin.H{"error": failure.Message, "failure": failure})
+				localized := localizeAssistantFailure(locale.FromContext(ctx), *failure)
+				sink("error", gin.H{"error": localized.Message, "failure": &localized})
 			}
 		}()
 		body, _ := json.Marshal(req)
@@ -422,7 +451,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	workspaceWarning := ""
 	if req.workspaceToken != "" {
 		if result, err := h.engine.EndConversationWorkspaceUseAsync(ctx, req.RunID, req.workspaceToken); err != nil {
-			workspaceWarning = "工作区保存未完成，暂缓回收：" + err.Error()
+			workspaceWarning = locale.FromContext(ctx).Text("工作区保存未完成，暂缓回收：", "Workspace snapshot pending; reclamation is deferred: ") + err.Error()
 		} else {
 			trackAssistantWorkspaceSave(req.RunID, result)
 		}
@@ -466,6 +495,9 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	}
 	if g.Status == "failed" && g.Failure == nil {
 		g.Failure = rec.diagnostics.failureForMessage(g.Error)
+	}
+	if locale.FromContext(ctx) == locale.English {
+		g = assistantGenerationInEnglish(g)
 	}
 	steer, finishErr := h.repo.CloseAssistantGenerationSteering(g.UserID, g.SessionID, g.ID)
 	if finishErr != nil {
@@ -545,6 +577,13 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "会话不存在"})
 		return
 	}
+	target := session.Execution()
+	// The follow-up to a scheduled turn inherits the schedule's access policy.
+	requireShare := session.Source == domain.AssistantSourceScheduled
+	if !h.canUseBoundExecutionTarget(target, session.ProjectID, stored.ID, requireShare) {
+		c.JSON(403, gin.H{"error": errAssistantRunnerAccessRevoked.Error()})
+		return
+	}
 	// The saved conversation selects the CLI for steering. Bare model IDs
 	// use that CLI, and an explicit CLI prefix must match it.
 	executor := h.forkExecutor(c, session, stored.ID)
@@ -564,7 +603,6 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 		c.JSON(409, gin.H{"error": refusal})
 		return
 	}
-	target := session.Execution()
 	loginRunner := h.assistantLoginRunner(stored.ID, &target, cliEngine)
 	runnerLogin := loginRunner.ID != ""
 	user, model, refusal := h.assistantTurnUser(stored, model, runnerLogin)
@@ -669,6 +707,7 @@ func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, s
 	if session.Shared {
 		return h.repo.CommitAssistantTranscript(g.UserID, g.ID, session)
 	}
+	session.TitleEdited = false
 	return saveAssistantConversation(h.repo, g.UserID, session)
 }
 

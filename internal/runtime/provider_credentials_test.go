@@ -32,7 +32,7 @@ func TestProviderCredentialBindingIsolation(t *testing.T) {
 			if strings.Contains(strings.Join(bound.Argv, " "), "user-secret") {
 				t.Fatal("key leaked into command arguments")
 			}
-			if bound.environment["OPENAI_API_KEY"] != "" || (kind != "claude-code" && bound.environment["ANTHROPIC_AUTH_TOKEN"] != "") {
+			if bound.environment["OPENAI_API_KEY"] != "" || bound.environment["ANTHROPIC_AUTH_TOKEN"] != "" {
 				t.Fatal("host credentials not cleared")
 			}
 			home := bound.environment["HOME"]
@@ -56,10 +56,10 @@ func TestProviderCredentialBindingIsolation(t *testing.T) {
 				}
 				bound.Argv = []string{"sh", "-c", `test "$CODEX_API_KEY" = codex-user-secret && test -z "$ANTHROPIC_API_KEY" && test -z "$OPENAI_API_KEY" && printf ok`}
 			} else {
-				if bound.environment["ANTHROPIC_API_KEY"] != "claude-user-secret" || bound.environment["ANTHROPIC_AUTH_TOKEN"] != "claude-user-secret" || bound.environment["ANTHROPIC_BASE_URL"] != "https://claude.example" || bound.environment["CODEX_API_KEY"] != "" || bound.environment["CLAUDE_CONFIG_DIR"] != filepath.Join(home, ".claude") {
+				if bound.environment["ANTHROPIC_API_KEY"] != "claude-user-secret" || bound.environment["ANTHROPIC_BASE_URL"] != "https://claude.example" || bound.environment["CODEX_API_KEY"] != "" || bound.environment["CLAUDE_CONFIG_DIR"] != filepath.Join(home, ".claude") {
 					t.Fatal("Claude credential routing failed")
 				}
-				bound.Argv = []string{"sh", "-c", `test "$ANTHROPIC_API_KEY" = claude-user-secret && test "$ANTHROPIC_AUTH_TOKEN" = claude-user-secret && test -z "$CODEX_API_KEY" && printf ok`}
+				bound.Argv = []string{"sh", "-c", `test "$ANTHROPIC_API_KEY" = claude-user-secret && test -z "$CODEX_API_KEY" && test -z "$ANTHROPIC_AUTH_TOKEN" && printf ok`}
 			}
 			output, err := sb.Exec(context.Background(), bound, nil)
 			if err != nil || strings.TrimSpace(output) != "ok" {
@@ -84,6 +84,32 @@ func TestProviderCredentialBindingIsolation(t *testing.T) {
 	redacted := compactCommand([]string{"docker", "exec", "-e", "CODEX_API_KEY=codex-user-secret", "-e", "ANTHROPIC_API_KEY=claude-user-secret"})
 	if strings.Contains(redacted, "user-secret") {
 		t.Fatal("process telemetry leaked provider credentials")
+	}
+}
+
+func TestClaudeCodeBearerCredentialBinding(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "host-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "host-token")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-login")
+	workspace := t.TempDir()
+	sandbox := &localSandbox{workspace: workspace}
+	command := CommandSpec{
+		Argv:     []string{"sh", "-c", `test "$ANTHROPIC_AUTH_TOKEN" = fixture-gateway-token && test -z "$ANTHROPIC_API_KEY" && test -z "$CLAUDE_CODE_OAUTH_TOKEN"`},
+		Provider: "claude-code", CredentialBindings: []CredentialBinding{BindClaudeCode},
+	}
+	creds := RunCredentials{ClaudeCode: ProviderCredential{APIKey: " bEaReR  fixture-gateway-token ", BaseURL: "https://gateway.example/anthropic"}}
+	bound, err := bindCommand(t.Context(), sandbox, workspace, command, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.environment["ANTHROPIC_BASE_URL"] != creds.ClaudeCode.BaseURL {
+		t.Fatal("Claude gateway endpoint was lost")
+	}
+	if _, err := sandbox.Exec(t.Context(), bound, nil); err != nil {
+		t.Fatalf("subprocess did not receive exactly the personal Bearer token: %v", err)
+	}
+	if strings.Contains(compactCommand([]string{"docker", "exec", "-e", "ANTHROPIC_AUTH_TOKEN=fixture-gateway-token"}), "fixture-gateway-token") {
+		t.Fatal("process telemetry exposed the Bearer token")
 	}
 }
 

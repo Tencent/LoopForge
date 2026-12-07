@@ -1,6 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { loadApp, settle } from '../lib/load-app.mjs';
+
+test('stacked charts announce each category and its actual series value', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const echarts = await readFile(new URL('../../web/vendor/echarts/echarts.min.js', import.meta.url), 'utf8');
+  app.evaluate(echarts);
+  const labels = app.evaluate(`(() => {
+    echarts.setPlatformAPI({measureText: text => ({width: String(text).length * 7})});
+    const points = [{date: '2026-12', sopRuns: 15, approvals: 7, rejections: 2, retries: 0}];
+    const options = [
+      obsDashboardOption('human', points, {metric: 'count', reduced: true}),
+      obsOwnersOption([{name: 'Alice', delivered: 7, active: 2, undelivered: 0}], {reduced: true}),
+      obsDashboardOption('human', points, {metric: 'normalized', reduced: true}),
+    ];
+    return options.map(option => {
+      const el = document.body.appendChild(document.createElement('div'));
+      const chart = echarts.init(el, null, {renderer: 'svg', width: 420, height: 240, locale: 'ZH'});
+      chart.setOption(option);
+      const label = el.getAttribute('aria-label');
+      chart.dispose();
+      el.remove();
+      return label;
+    });
+  })()`);
+  for (const [label, category] of [[labels[0], '12月'], [labels[1], 'Alice']]) {
+    assert.doesNotMatch(label, /NaN/);
+    const values = Array.from(label.matchAll(new RegExp(category + '的数据是(\\d+)[；。]', 'g')), match => Number(match[1]));
+    assert.deepEqual(values, [7, 2, 0]);
+  }
+  assert.match(labels[2], /12月的数据是46\.7；/);
+  assert.match(labels[2], /12月的数据是13\.3；/);
+});
 
 test('observability chart options expose meaningful series, labels, tooltips, and statistics', async (t) => {
   const app = await loadApp();
@@ -28,7 +61,7 @@ test('observability chart options expose meaningful series, labels, tooltips, an
       breakdownTip:breakdown.tooltip.formatter({name:'GPT',value:21}),
       heatCells:heat.series[0].data.length,heatTip:heat.tooltip.formatter({value:[9,1,3],data:{runs:3,tokens:100}}),
       peak:obsHeatPeak([{weekday:2,hour:11,runs:4,tokens:50},{weekday:3,hour:8,runs:1,tokens:90}],'tokens'),
-      funnel:obsFunnelStats([{name:'需求',value:10},{name:'运行',value:8},{name:'交付',value:3}]),
+      funnelValues:funnel.series[0].data.map(s=>s.value),
       funnelLabel:funnel.series[0].label.formatter({dataIndex:2}),
       ownerTip:owners.tooltip.formatter([{dataIndex:0}]),
       escaped:obsEsc('<x>'),
@@ -46,8 +79,8 @@ test('observability chart options expose meaningful series, labels, tooltips, an
   assert.equal(result.heatCells, 168);
   assert.match(result.heatTip, /周二 09:00|100 tok/);
   assert.equal(JSON.stringify(result.peak), JSON.stringify({ weekday: 3, hour: 8, value: 90 }));
-  assert.equal(result.funnel.worst, 2);
-  assert.match(result.funnelLabel, /最大流失/);
+  assert.equal(JSON.stringify(result.funnelValues), JSON.stringify([10,8,3]));
+  assert.equal(result.funnelLabel, '3');
   assert.match(result.ownerTip, /Alice|400 tok/);
   assert.equal(result.escaped, '&lt;x&gt;');
   assert.equal(result.theme, 'light');

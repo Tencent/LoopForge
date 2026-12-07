@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -178,7 +179,7 @@ func TestFitAssistantToolResultLeavesDefinitionsAndTextUnchanged(t *testing.T) {
 	// Indented JSON that fits once compacted keeps every item.
 	short := make([]map[string]any, 0, 20)
 	for i := 0; i < 20; i++ {
-		short = append(short, map[string]any{"id": fmt.Sprintf("wf%d", i), "name": "SOP", "status": "published"})
+		short = append(short, map[string]any{"id": fmt.Sprintf("wf%d", i), "name": "LOOP", "status": "published"})
 	}
 	indented, _ := json.MarshalIndent(map[string]any{"items": short}, strings.Repeat(" ", 600), "\t")
 	if len(indented) <= assistantToolResultBudget {
@@ -320,12 +321,12 @@ func TestAssistantPromptExplainsLargeResultsWithoutRestrictingSubAgents(t *testi
 // would read like pending work.
 func TestConversationWorkspaceDescribedByEnvironment(t *testing.T) {
 	run := domain.Run{ID: "run-ws", Kind: domain.RunKindWorkspace, Input: "对话改代码：只读解析 JSON", WorkflowSnapshot: domain.WorkflowDefinition{SandboxProfileID: "generic-docker"}}
-	got := describeConversationWorkspace(run)
+	got := describeConversationWorkspace(run, locale.Chinese)
 	if got != "对话工作区 run-ws（运行环境 generic-docker，在线）" {
 		t.Fatalf("workspace description=%s", got)
 	}
 	run.Repositories = []domain.RepositoryContext{{Name: "web"}}
-	if got := describeConversationWorkspace(run); !strings.Contains(got, "预检出仓库 web") {
+	if got := describeConversationWorkspace(run, locale.Chinese); !strings.Contains(got, "预检出仓库 web") {
 		t.Fatalf("legacy workspace description=%s", got)
 	}
 }

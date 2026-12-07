@@ -18,7 +18,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" "$AGENTFLOW_URL/api/projects"
 
 ### `POST|PUT /api/projects`
 
-两种方法语义相同，按 `id` 新建或整体更新。请求是 `Project`，附加可选清除开关：
+两种方法语义相同，默认按 `id` 新建或整体更新。提交 `createOnly: true` 时只创建。标识已存在时返回 `409` 和 `code: "project_id_conflict"`，原项目保留。请求是 `Project`，可附加清除开关。
 
 ```json
 {
@@ -66,6 +66,11 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
   "$AGENTFLOW_URL/api/repositories"
 ```
 
+可用 `workBranchNaming` 设置 SOP 自动新建工作分支的命名方式。更新时省略该字段会保留已保存的配置，新仓库缺省使用 `feature/`。
+
+- `{"mode":"prefix","prefix":"feat/"}` 为原有分支名主体加上指定前缀。`prefix` 留空时直接使用分支名主体。
+- `{"mode":"ai","executorId":"codebuddy","model":"hy4std","prompt":"用小写英文概括改动，带上需求编号"}` 使用指定的 CLI 和模型生成完整分支名。`executorId` 和 `model` 必填，`prompt` 可留空。调用使用 SOP 责任人的凭据或已授权执行机器的登录。平台能访问远端仓库时，会在遇到同名分支后按原命名要求重新生成。节点重试沿用已保存的分支名。
+
 ### `DELETE /api/repositories?id={id}`
 
 `id` 必填。成功删除仓库，并清除引用它的项目默认仓库设置，返回 `200 {"status":"deleted"}`；缺少 `id` 或存储错误为 `400`。
@@ -79,8 +84,8 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 - `priority`、`kind`（`requirement|issue`）、`assigneeType`、`assigneeId`
 - `workflowId`、`repositoryId`、`repositoryIds`、`baseBranch`、`repositoryBranches`、`latestTaskId`
 - `source`（`local|gongfeng|tapd`）、`externalRef`
-- `clarification`：`summary`、`status`（`analyzing|in_progress|ready`；历史数据可能是 `needs_user`）、`history`、`questions`、写回字段。澄清是可选步骤，不打分、不自动开始，也不阻止派发 SOP。
-- 交付字段 `deliveryState`、`deliveryMrUrl`、`deliveryMrState`、`deliveryMrs`、`deliveryUpdatedAt`。`deliveryMrs` 每个仓库一项（`repositoryId`、`repository`、`project`、`iid`、`url`、`state`、`targetBranch`），由 SOP 成功时按仓库工作分支向工蜂查询 MR 得出，查不到才回退到 MR 类产物里同项目的链接；`deliveryMrUrl` 为第一项，`deliveryMrState` 为聚合状态（全部合入默认分支才是 `merged`）。
+- `clarification`：`summary`、`status`（`analyzing|in_progress|ready`；历史数据可能是 `needs_user`）、`history`、`questions`、写回字段。澄清是可选步骤，不打分、不自动开始，也不阻止派发 LOOP。
+- 交付字段 `deliveryState`、`deliveryMrUrl`、`deliveryMrState`、`deliveryMrs`、`deliveryUpdatedAt`。`deliveryMrs` 每个仓库一项（`repositoryId`、`repository`、`project`、`iid`、`url`、`state`、`targetBranch`），由 LOOP 成功时按仓库工作分支向工蜂查询 MR 得出，查不到才回退到 MR 类产物里同项目的链接；`deliveryMrUrl` 为第一项，`deliveryMrState` 为聚合状态（全部合入默认分支才是 `merged`）。
 
 ### `GET /api/issues`
 
@@ -197,11 +202,13 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 
 ### `POST /api/issues/{issueId}/dispatch`
 
-启动绑定的 SOP。请求体可省略；可选：
+启动绑定的 LOOP。请求体可省略；可选：
 
 ```json
-{"rerun":false}
+{"rerun":false,"workflowId":"generic-backend-delivery","clarification":"问：限流按用户还是按 IP？\n答：按用户，每分钟 10 次"}
 ```
+
+`clarification` 是在对话里和用户确认的澄清结论与逐条答复（最多 16384 字节，超出返回 `400`）。需求只保存澄清结论，不保存对话里的答复，所以只有传进来的内容才会冻结进运行输入，排在已保存的澄清结论之后。这时运行的 `executionContext.clarificationInput` 为 `{"status":"included","source":"conversation"}`。
 
 成功 `201` 返回 `Task`，含 `id`、`issueId`、`workflowId`、`runId`、`status`、`dispatchMode`、`triggerOrigin` 和冻结的 `repository`。
 
@@ -217,7 +224,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
   "$AGENTFLOW_URL/api/issues/issue-1/dispatch"
 ```
 
-这是长任务的“启动”接口，只等待 run 创建，不等待 SOP 完成。后续使用 `/api/runs/{runId}/stream` 或轮询 run。
+这是长任务的“启动”接口，只等待 run 创建，不等待 LOOP 完成。后续使用 `/api/runs/{runId}/stream` 或轮询 run。
 
 ### `POST /api/issues/{issueId}/reopen`
 

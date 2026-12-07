@@ -1,12 +1,16 @@
+import { uiText } from "./display-copy.js";
+
+export const isWorkflowDocument = (name) => /\.(?:md|markdown|txt|ya?ml|json)$/i.test(name || "");
+
 export const actionNames = {
-  runs_start: "启动 SOP",
+  runs_start: "启动 LOOP",
   runs_approve: "批准节点",
   runs_reject: "退回节点",
   runs_retry: "重试节点",
   runs_cancel: "取消运行",
   runs_pause: "暂停运行",
   runs_resume: "继续运行",
-  issues_dispatch: "派发 SOP",
+  issues_dispatch: "派发 LOOP",
   issues_save: "保存需求",
   issues_import_tapd: "导入 TAPD 需求",
   issues_chat_clarify: "发起 AI 需求澄清",
@@ -14,15 +18,15 @@ export const actionNames = {
   issues_delete: "删除需求",
   issues_comments_add: "添加需求评论",
   issues_reopen: "重新打开需求",
-  workflows_save: "保存 SOP",
-  workflows_clone: "复制 SOP",
-  workflows_publish: "发布 SOP",
+  workflows_save: "保存 LOOP",
+  workflows_clone: "复制 LOOP",
+  workflows_publish: "发布 LOOP",
   agents_save: "保存角色",
   assistant_tasks_save: "保存定时任务",
 };
 const entities = {
   agents: "角色",
-  workflows: "SOP",
+  workflows: "LOOP",
   projects: "项目",
   repositories: "仓库",
   rules: "规则",
@@ -32,9 +36,7 @@ const entities = {
   assistant_tasks: "助手定时任务",
   runs: "运行",
   issues: "需求",
-  environments: "环境",
   sandboxes: "沙箱",
-  dockerfiles: "Dockerfile",
   executors: "执行器",
 };
 const verbs = {
@@ -60,10 +62,19 @@ export const actionName = (tool) => {
       ? `执行 ${tool}`
       : "未指定操作";
 };
+// The name a draft saves. A requirement's name is its title: an issue has no
+// name field, so a "name" a model adds to an issues_* body is never stored.
+export const draftName = (draft) => {
+  const body = draft?.body || {};
+  return draft?.tool?.startsWith("issues_") ? body.title : body.name || body.title;
+};
 export const visibleSidebarArtifact = (a) =>
   !a.draft ||
   !!definitionTarget(a) ||
-  (!a.draft.saved && !a.draft.resolved && !a.draft.inherited);
+  (!a.draft.saved &&
+    !a.draft.resolved &&
+    !a.draft.inherited &&
+    a.draft.decision !== "rejected");
 
 export function definitionTarget(artifact, projectId = "") {
   if (!["sop", "role"].includes(artifact?.kind)) return null;
@@ -77,7 +88,7 @@ export function definitionTarget(artifact, projectId = "") {
   return {
     id: asset.id,
     href: `/${project ? `?projectId=${encodeURIComponent(project)}` : ""}#/${artifact.kind === "sop" ? "flow" : "agents"}/${encodeURIComponent(asset.id)}`,
-    label: artifact.kind === "sop" ? "打开 SOP 编排" : "打开角色定义",
+    label: artifact.kind === "sop" ? uiText("打开 LOOP 编排", "Open the LOOP designer") : uiText("打开角色定义", "Open the role definition"),
   };
 }
 
@@ -91,7 +102,7 @@ export function projectEntryTarget(draft, currentProjectId = "") {
   if (!id || id === currentProjectId) return null;
   return {
     href: `/?projectId=${encodeURIComponent(id)}#/collaboration`,
-    label: `进入项目「${saved.name || draft.body?.name || id}」继续对话`,
+    label: uiText(`进入项目「${saved.name || draft.body?.name || id}」继续对话`, `Open project “${saved.name || draft.body?.name || id}” to continue chatting`),
   };
 }
 

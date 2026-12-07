@@ -56,6 +56,8 @@ func ValidateAgentEffort(effort, executorKind string) error {
 // not be reused for this job.
 const BaselineAlignAgentID = "baseline-align-resolver"
 
+const BaselineAlignWorkflowID = "scheduled-baseline-align"
+
 // PlatformMCPServerID is the reserved id of AgentFlow's own platform MCP
 // server (Streamable HTTP at /mcp). It is a synthetic binding resolved by the
 // engine at run time, never a row in the mcp_servers table.
@@ -112,7 +114,7 @@ type AgentHook struct {
 	ExecutionScope string `json:"executionScope,omitempty"`
 }
 
-// AgentLoopPolicy belongs to the reusable Agent role rather than an SOP node.
+// AgentLoopPolicy belongs to the reusable Agent role rather than a LOOP node.
 // A node may still cap attempts, while this policy controls self-correction
 // inside one Agent invocation and one sandbox workspace.
 type AgentLoopPolicy struct {
