@@ -191,14 +191,11 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 	if strings.TrimSpace(wf.SandboxProfileID) == "" {
 		return fmt.Errorf("workflow sandbox profile is required")
 	}
-	ids := map[string]bool{}
+	if err := domain.ValidateWorkflowDAG(wf); err != nil {
+		return err
+	}
+	ids := make(map[string]bool, len(wf.Nodes))
 	for _, n := range wf.Nodes {
-		if n.ID == "" {
-			return fmt.Errorf("node id is required")
-		}
-		if ids[n.ID] {
-			return fmt.Errorf("duplicate node %s", n.ID)
-		}
 		ids[n.ID] = true
 		if err := validateNode(wf.ID, n); err != nil {
 			return err
@@ -212,16 +209,10 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 			return fmt.Errorf("node %s reject target is required", n.ID)
 		}
 	}
-	var routingErr error
 	if st != nil {
-		routingErr = ValidateWorkflowRoutingWithStore(st, wf)
-	} else {
-		routingErr = validateRouting(wf)
+		return ValidateWorkflowRoutingWithStore(st, wf)
 	}
-	if routingErr != nil {
-		return routingErr
-	}
-	return validateDAG(ids, wf.Edges)
+	return validateRouting(wf)
 }
 
 // validateNode checks one node's own fields: its type-specific settings, the
@@ -277,42 +268,6 @@ func validateNode(workflowID string, n domain.WorkflowNode) error {
 			return fmt.Errorf("node %s has duplicate artifact %s", n.ID, contract.Name)
 		}
 		artifactNames[contract.Name] = true
-	}
-	return nil
-}
-
-// validateDAG rejects edges that reference unknown node ids and, via Kahn's
-// topological sort, any cycle among the nodes in ids.
-func validateDAG(ids map[string]bool, edges []domain.WorkflowEdge) error {
-	indegree := map[string]int{}
-	adj := map[string][]string{}
-	for _, e := range edges {
-		if !ids[e.Source] || !ids[e.Target] {
-			return fmt.Errorf("edge references missing node")
-		}
-		indegree[e.Target]++
-		adj[e.Source] = append(adj[e.Source], e.Target)
-	}
-	q := []string{}
-	for id := range ids {
-		if indegree[id] == 0 {
-			q = append(q, id)
-		}
-	}
-	seen := 0
-	for len(q) > 0 {
-		x := q[0]
-		q = q[1:]
-		seen++
-		for _, v := range adj[x] {
-			indegree[v]--
-			if indegree[v] == 0 {
-				q = append(q, v)
-			}
-		}
-	}
-	if seen != len(ids) {
-		return fmt.Errorf("workflow must be a DAG; use rejectTo for controlled rework")
 	}
 	return nil
 }
