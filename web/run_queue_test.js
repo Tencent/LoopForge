@@ -24,8 +24,9 @@ function load(context, names) {
 }
 async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
-  const statuses = load({}, ['runStatus','runFailurePhase','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
+  const statuses = load({}, ['normalizeRunStatus','runStatus','runFailurePhase','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
   assert.equal(statuses.runStatus('queued'), '排队中');
+  assert.equal(statuses.runStatus('canceled'), '已取消');
   assert.equal(statuses.runDisplayStatusClass({status:'queued'}), 'queued');
   assert.match(statuses.runControlToast({status:'queued'},'continued'), /排队/);
   assert.notEqual(statuses.runControlSignature({status:'queued'}), statuses.runControlSignature({status:'running'}));
@@ -52,7 +53,11 @@ async function main() {
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
   const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runFailurePhase','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
+  load(control, [
+    'cachedRun', 'queuedRunActionBlocked', 'patchCachedRun', 'paintRunControl',
+    'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runDisplayStatus', 'runControlToast',
+    'sortRunsDescending', 'syncRunControlState', 'resumePausedRun',
+  ]);
   control.$=()=>null;
   vm.runInContext('const runActivationRequests=new Map();',control);
   load(control,['paintRunActivationProgress','requestRunActivation']);
@@ -119,7 +124,7 @@ async function main() {
   }
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
   const polling={state:liveState,api:async()=>({id:'r',status}),setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(polling,['startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
+  load(polling,['normalizeRunStatus','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
   status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);
 
@@ -171,7 +176,10 @@ async function main() {
   for (const bad of ['0.5','-2',String(Number.MAX_SAFE_INTEGER+1),'abc']) await saver.saveRunnerRunLimit('m',bad);
   assert.equal(saves.length,2,'invalid values are not sent');assert.equal(refreshed,6);
 
-  const nodes=load({issueExecution:()=>({run:{status:'queued',nodes:{old:{status:'failed'}}}})},['currentRunNode']);
+  let issueRunStatus = 'queued';
+  const nodes = load({issueExecution:() => ({run:{status:issueRunStatus,nodes:{old:{status:'failed'}}}})}, ['normalizeRunStatus','currentRunNode']);
+  assert.equal(nodes.currentRunNode({}),null);
+  issueRunStatus = 'canceled';
   assert.equal(nodes.currentRunNode({}),null);
 }
 main().catch(err=>{console.error(err);process.exit(1)});
