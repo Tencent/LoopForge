@@ -23,7 +23,12 @@ const flowViewport=(()=>{
   function toWorld(clientX,clientY){const r=rect();return {x:(clientX-r.left-vp.x)/vp.zoom,y:(clientY-r.top-vp.y)/vp.zoom}}
   function drawerWidth(){
     const wrap=byId('flowStageWrap');if(!wrap||!wrap.classList.contains('has-drawer'))return 0;
-    const open=aiDrawerOpen()?byId('aiOrchestrator'):wrap.querySelector('.fd-drawer.open');
+    // The assistant's width is its CSS value (368px, 55% on narrow stages). Its
+    // measurement reads zero while it is hidden or in its entry animation, and
+    // visible() then claims the whole canvas is free, so a fit starts from the
+    // wrong frame.
+    if(aiDrawerOpen())return 368;
+    const open=wrap.querySelector('.fd-drawer.open');
     return open?open.offsetWidth:368;
   }
   // Visible canvas size, minus the drawer that overlays its right edge.
