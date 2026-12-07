@@ -150,7 +150,10 @@ function sopRunRequirementChips(w){
 // --- 流程模板卡片 -------------------------------------------------------------
 // Each card exposes one primary action; the rest live in the ⋯ popover.
 const SOP_HEALTH_TONES={'运行中':{tone:'info',icon:'lamp'},'待确认':{tone:'warn',icon:'user-hold'},'有节点失败':{tone:'error',icon:'alert'},'已闭环':{tone:'success',icon:'check'},'有阻塞':{tone:'error',icon:'alert'},'未闭环':{tone:'error',icon:'alert'},'从未运行':{tone:'neutral',icon:'circle'}};
-function sopHealthTone(health){return SOP_HEALTH_TONES[health?.label]||{tone:'neutral',icon:'circle'}}
+// Health tones key on the localized label, so both languages' labels map here; without this
+// an English 有节点失败 card fell back to a neutral badge while its Chinese twin showed red.
+const SOP_HEALTH_EN={'Running':'运行中','Awaiting confirmation':'待确认','A step failed':'有节点失败','Completed':'已闭环','Blocked':'有阻塞','Incomplete':'未闭环','Never run':'从未运行'};
+function sopHealthTone(health){return SOP_HEALTH_TONES[SOP_HEALTH_EN[health?.label]||health?.label]||{tone:'neutral',icon:'circle'}}
 function sopBadge(label,tone,icon,title){
   const mark=icon==='lamp'?'<span class="sop-lamp" aria-hidden="true"><i></i></span>':icon?huiIcon(icon):'';
   return `<span class="sop-badge tone-${tone}"${title?` title="${escapeHTML(title)}"`:''}>${mark}<span class="sop-badge-label">${escapeHTML(label)}</span></span>`;
@@ -175,7 +178,7 @@ function sopCardPrimary(attr,id,label,icon='',title=''){return `<button type="bu
 function sopCardMoreButton(w){if(catalogGeneric(w)&&!issueProjectWritable(state.projectFilter))return '';return `<button type="button" class="sop-card-more" data-sop-menu="${escapeHTML(w.id)}" data-hover-ink-control aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" title="更多操作">${huiIcon('more-horizontal')}</button>`}
 function sopRunCounts(runs){
   const counts={active:0,waiting:0,failing:0};
-  for(const run of runs){const key=runLiveState(run);if(key==='failedstep')counts.failing++;else if(key)counts[key]++}
+  for(const run of runs){const key=runLiveState(run);if(key==='failedstep')counts.failing++;else if(key==='active'||key==='waiting')counts[key]++}
   return counts;
 }
 function sopWaitingKpi(w,count){
@@ -756,7 +759,7 @@ function renderSOPCatalog(){
   const [scopeZh,scopeEn]=scopeLabels[state.sopScope]||scopeLabels.project;
   const scopeCount=workflows.length;
   const scopeSummary=lfT(`${scopeCount} 条${scopeZh} LOOP`,`${scopeCount} ${scopeEn} ${scopeCount===1?'LOOP':'LOOPs'}`);
-  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>本项目运行</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>已闭环</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):'暂无运行'}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>失败运行</span><b>${failed}</b><small>${failing?lfT(`另有 ${failing} 个未结束的运行有节点失败`,`${failing} open ${failing===1?'run has':'runs have'} a failed step`):totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>Token 消耗</span><b>${formatTokens(tokens)}</b><small>当前项目累计</small></div>`;
+  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>${lfT('本项目运行','Runs in this project')}</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>${lfT('已闭环','Completed')}</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):lfT('暂无运行','No runs yet')}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>${lfT('失败运行','Failed runs')}</span><b>${failed}</b><small>${failing?lfT(`另有 ${failing} 个未结束的运行有节点失败`,`${failing} open ${failing===1?'run has':'runs have'} a failed step`):totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>${lfT('Token 消耗','Token usage')}</span><b>${formatTokens(tokens)}</b><small>${lfT('当前项目累计','Project total')}</small></div>`;
   const waitingLink=$('#sopOverview [data-project-waiting]');
   if(waitingLink)waitingLink.onclick=()=>openScopedRunList('waiting');
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';

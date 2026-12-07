@@ -38,6 +38,49 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
       name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
 });
 
+test('a LOOP card files a run that is only finishing after a failed step under the failure', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  await app.evaluate(`
+    const flow = state.data.workflows[0];
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter},kind:'loop',projectId:state.projectFilter};
+    state.data.runs=[
+      {...base,id:'settling',status:'running',nodes:{a:{status:'failed'}}},
+      {...base,id:'active',status:'running',nodes:{a:{status:'running'}}}
+    ];
+    switchView('sops');
+  `);
+  // Only the healthy run is executing; the settling run is the failure the card reports.
+  const counts = JSON.parse(JSON.stringify(app.evaluate('sopRunCounts(state.data.runs)')));
+  assert.deepEqual(counts, { active: 1, waiting: 0, failing: 1 });
+  const hint = app.document.querySelector('#sopCatalog [data-sop="flow-1"] .sop-card-hint').textContent;
+  assert.equal(hint, '1 个实例有节点失败');
+});
+
+test('English LOOP cards keep the step-failed state readable and colored', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  await app.evaluate(`
+    const flow = state.data.workflows[0];
+    flow.status='published';
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter},kind:'loop',projectId:state.projectFilter};
+    state.data.runs=[{...base,id:'settling',status:'running',nodes:{a:{status:'failed'}}}];
+    switchView('sops');
+  `);
+  const card = app.document.querySelector('#sopCatalog [data-sop="flow-1"]');
+  // The badge of a LOOP with a failed step is translated and keeps the error tone.
+  assert.equal(card.querySelector('.sop-card-hint').textContent, '1 with a failed step');
+  const tones = [...card.querySelectorAll('[class*="tone-"]')].map(n => n.className);
+  assert.ok(tones.includes('sop-badge tone-error'), tones.join(' | '));
+  assert.match(card.textContent, /Step failed|step failed/);
+  // Run status labels in the list were translated as well.
+  assert.equal(app.evaluate(`runStatus('running')`), 'Running');
+  assert.equal(app.evaluate(`runStatus('succeeded')`), 'Completed');
+  assert.equal(app.evaluate(`runDisplayStatus({id:'w',kind:'workspace',status:'running'})`), 'Conversation workspace');
+});
+
 test('a failed step beside a gate stays visible after a sibling step finishes', async t => {
   const app = await loadApp();
   t.after(app.close);
