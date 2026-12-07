@@ -72,7 +72,10 @@ const flowPalette=(()=>{
     const input=document.getElementById('flowPaletteQ'),raw=(input?.value||'').trim(),q=raw.toLowerCase();
     const available=workflowAgents();
     const owners=agentOwnerLabels(available);
-    const roles=available.map(a=>({id:a.id,name:a.name||a.id,desc:roleDesc(a,owners)})).filter(r=>matches(q,r.name,r.desc));
+    // The owner label lists only the first nodes using a role; search covers all of them.
+    const nodes=q?agentReferenceNodes():new Map();
+    const nodeNames=id=>owners.has(id)?(nodes.get(id)||[]).map(n=>n.name||n.id).join(' '):'';
+    const roles=available.map(a=>({id:a.id,name:a.name||a.id,desc:roleDesc(a,owners)})).filter(r=>matches(q,r.name,r.desc,nodeNames(r.id)));
     const all=available.length;
     host.innerHTML=roles.map(r=>`<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(r.id)}" data-tip="${escapeHTML(owners.has(r.id)?`${r.name} · ${r.desc}`:r.name)}"><span class="fd-tile" style="--tint:${roleTint(r.id)}">${escapeHTML(initial(r.name))}</span><div class="fd-pal-text"><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.desc)}</small></div><span class="fd-grip">${icon('grip',14)}</span></div>`).join('')
       ||(!q&&!all?`<div class="fd-pal-none">${state.workflow?(globalThis.lfT?.('这个项目还没有角色','This project has no roles yet')||'这个项目还没有角色'):'先选择一条 LOOP'}${state.workflow&&!catalogGeneric(state.workflow)?'<button type="button" class="fd-link" data-pal-agents>去角色定义</button>':''}</div>`:'');

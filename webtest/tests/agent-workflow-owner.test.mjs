@@ -261,6 +261,22 @@ test('flow palette tells shared same-named roles apart and finds them by node', 
   assert.deepEqual(found, ['qa-api']);
 });
 
+test('flow palette search matches every node using a role, beyond the summarized label', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`${sharedSeed}
+    state.workflow.nodes.push(
+      { id: 'verify-api-auth', type: 'agent', name: '验证鉴权', agentId: 'qa-api', position: { x: 560, y: 100 }, config: {} },
+      { id: 'verify-api-billing', type: 'agent', name: '验证计费', agentId: 'qa-api', position: { x: 780, y: 100 }, config: {} });
+    flowPalette.render()`);
+
+  const desc = app.document.querySelector('#flowPaletteRoles [data-agent-id="qa-api"] small').textContent;
+  assert.match(desc, /^联合验收 LOOP \/ 验证接口、验证鉴权 \+1 · /, 'the list keeps the summary');
+  app.evaluate(`document.getElementById('flowPaletteQ').value = '验证计费'; flowPalette.render()`);
+  const found = [...app.document.querySelectorAll('#flowPaletteRoles .fd-pal-item')].map((el) => el.dataset.agentId);
+  assert.deepEqual(found, ['qa-api']);
+});
+
 test('the role ID leads when it is all that tells two roles apart', async (t) => {
   const app = await loadApp();
   t.after(app.close);
