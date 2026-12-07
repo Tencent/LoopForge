@@ -81,7 +81,7 @@ func dockerImageCacheKey(dockerfile domain.DockerfileDefinition) []byte {
 func (c dockerImageCache) acquire(ctx context.Context, workspace string, dockerfile domain.DockerfileDefinition) (string, func(), error) {
 	if image := isolatedRuntimeImage(dockerfile); image != "" {
 		if !dockerImageExists(ctx, image) {
-			return "", nil, fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon", image)
+			return "", nil, RuntimeImageMissingError(image)
 		}
 		return image, func() {}, nil
 	}
