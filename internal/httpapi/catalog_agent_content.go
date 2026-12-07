@@ -50,8 +50,14 @@ func (h *catalogHandlers) editAgentContent(c *gin.Context, id, projectID string,
 		respond(c, err)
 		return
 	}
-	user, _ := h.requestUser(c.Request, true)
-	saved, err := h.repo.EditAgentContent(current, changes, user.ID)
+	// The catalog PUT runs without a signed-in user when auth is not
+	// required, so a missing editor is recorded as the zero user, as for
+	// rule content edits.
+	var editorID int64
+	if user, ok := h.requestUser(c.Request, true); ok {
+		editorID = user.ID
+	}
+	saved, err := h.repo.EditAgentContent(current, changes, editorID)
 	if err != nil {
 		respond(c, err)
 		return
@@ -65,6 +71,9 @@ func (h *catalogHandlers) recordAgentPromptEdit(c *gin.Context, previous, update
 		return
 	}
 	source, note := catalogEditSource(c.Request.Context())
-	user, _ := h.requestUser(c.Request, true)
-	_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetAgent, updated.ID, previous.Prompt, updated.Prompt, source, note, user.ID)
+	var uid int64
+	if user, ok := h.requestUser(c.Request, true); ok {
+		uid = user.ID
+	}
+	_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetAgent, updated.ID, previous.Prompt, updated.Prompt, source, note, uid)
 }

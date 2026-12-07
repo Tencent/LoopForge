@@ -54,6 +54,35 @@ func TestAgentContentEditPreservesConfigurationAndHistory(t *testing.T) {
 	}
 }
 
+func TestAgentContentEditWithoutSignedInUser(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	role := domain.AgentDefinition{
+		ID: "anon-reviewer", ProjectID: "platform", Name: "Reviewer", Version: 1,
+		Prompt: "Old instructions", ExecutorID: "codebuddy", Model: "test-model",
+	}
+	if err := f.s.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.s.Agent(role.ID)
+	// With auth not required the catalog PUT arrives without a signed-in
+	// user; the edit must still save and record the prompt change instead of
+	// dereferencing a nil editor.
+	res := cvBRequest(t, f, http.MethodPut, "/api/agents", map[string]any{
+		"id": role.ID, "projectId": role.ProjectID, "updatedAt": before.UpdatedAt,
+		"changes": map[string]any{"prompt": "Check rate limits"},
+	}, false)
+	if res.Code != http.StatusOK {
+		t.Fatalf("anonymous role edit: HTTP %d: %s", res.Code, res.Body)
+	}
+	var saved domain.AgentDefinition
+	if err := json.Unmarshal(res.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Prompt != "Check rate limits" || saved.Version != before.Version+1 {
+		t.Fatalf("anonymous role edit not saved: %+v", saved)
+	}
+}
+
 func TestAgentContentEditUpdatesRoleBindings(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	role := domain.AgentDefinition{
