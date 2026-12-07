@@ -123,6 +123,20 @@ func (e *Engine) Cancel(runID string) error {
 	return nil
 }
 
+// pauseError answers a pause the run cannot take in the run's own language.
+// Only a settled (or otherwise non-live) run reaches this path: a missing run
+// keeps the sentinel the HTTP layer localizes from the request.
+func (e *Engine) pauseError(runID string, err error) error {
+	if err.Error() != "run is not active" {
+		return err
+	}
+	lang := locale.Language("")
+	if current, ok := e.repo.RunState(runID); ok {
+		lang = locale.Language(current.ExecutionContext.Language)
+	}
+	return errors.New(lang.Text("运行不在进行中", "Run is not active"))
+}
+
 // Pause interrupts the active node without finalising the Run or destroying
 // its workspace. The worker settles at a human decision point where an
 // operator can add context and continue the interrupted node.
@@ -135,7 +149,7 @@ func (e *Engine) Pause(runID string) error {
 	}
 	r, err := e.repo.RequestRunPause(runID)
 	if err != nil {
-		return err
+		return e.pauseError(runID, err)
 	}
 	lang := locale.Language(r.ExecutionContext.Language)
 	full, _ := e.repo.RunState(runID)

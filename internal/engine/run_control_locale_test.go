@@ -74,6 +74,11 @@ func TestRunControlRejectionsFollowRunLanguage(t *testing.T) {
 			notPaused := localeRun(t, store, prefix+"-failed", string(lang), "failed", "failed")
 			expect("resume", engine.ResumePausedContext(context.Background(), notPaused.ID, ""))
 
+			// Pause used to pass the repository's "run is not active" through
+			// untouched, so a settled run answered in English on a Chinese UI.
+			expect("pause", engine.Pause(notPaused.ID))
+			expect("cancel", engine.Cancel(notPaused.ID))
+
 			gate := localeRun(t, store, prefix+"-gate", string(lang), "waiting", "waiting_approval")
 			expect("pause", engine.Pause(gate.ID))
 		})
