@@ -22,6 +22,15 @@ func RequireNewRemoteWorkBranch(ctx context.Context, workspace, branch string) e
 	return verifyNewRemoteWorkBranch(branch, out, err)
 }
 
+// FetchWorkBranchHistoryIfExists resumes a published generated branch. An
+// unused name leaves the checkout shallow so it can branch from the base.
+func FetchWorkBranchHistoryIfExists(ctx context.Context, workspace, branch string) error {
+	if err := RequireNewRemoteWorkBranch(ctx, workspace, branch); !errors.Is(err, ErrWorkBranchExists) {
+		return err
+	}
+	return FetchBranchHistory(ctx, workspace, branch)
+}
+
 // RequireNewWorkBranchOnRemote checks an explicit remote without a checkout.
 func RequireNewWorkBranchOnRemote(ctx context.Context, remote, branch string) error {
 	if err := ValidateRemoteURL(remote, true); err != nil {
@@ -289,7 +298,7 @@ func fetchExistingWorkBranch(ctx context.Context, workspace, branch string) (str
 		return "", fmt.Errorf("继续已有分支时必须指定工作分支")
 	}
 	trackingRef := "refs/remotes/origin/" + branch
-	if _, err := C(ctx, workspace, "fetch", "--no-tags", "origin", "+refs/heads/"+branch+":"+trackingRef); err != nil {
+	if err := FetchBranchHistory(ctx, workspace, branch, "--no-tags"); err != nil {
 		return "", fmt.Errorf("无法读取已有远端分支 %s，请确认分支存在且有访问权限: %w", branch, err)
 	}
 	sha, ok := RevParse(ctx, workspace, trackingRef)
