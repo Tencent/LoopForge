@@ -25,6 +25,8 @@ type TelemetrySource struct {
 
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
+	// Language is pinned when the run starts so retries and child runs use the same language.
+	Language        string `json:"language,omitempty"`
 	ExecutionPinned bool   `json:"executionPinned,omitempty"`
 	ProjectID       string `json:"projectId,omitempty"`
 	IssueID         string `json:"issueId,omitempty"`
@@ -39,9 +41,8 @@ type TelemetryContext struct {
 	// ExecutionMode and ExecutionRunnerID freeze the execution target when a
 	// run starts. Retries reconnect to this target instead of following a
 	// user's later default-runner changes.
-	ExecutionMode        string `json:"executionMode,omitempty"` // cloud, runner
-	ExecutionRunnerID    string `json:"executionRunnerId,omitempty"`
-	WorkflowRunnerPinned bool   `json:"workflowRunnerPinned,omitempty"`
+	ExecutionMode     string `json:"executionMode,omitempty"` // cloud, runner
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
 	// ExecutionPool records cloud-pool or automatic project assignment.
 	// A project-auto run without an ExecutionMode still awaits assignment.
 	ExecutionPool string `json:"executionPool,omitempty"`
@@ -57,11 +58,10 @@ type TelemetryContext struct {
 	// BotOriginID is the chat origin (bot_chat_origins) a top-level run was
 	// started from, stored with the run so that its first events already
 	// go back to that chat.
-	BotOriginID     string              `json:"botOriginId,omitempty"`
-	AssistantOrigin *AssistantRunOrigin `json:"assistantOrigin,omitempty"`
-	RunID           string              `json:"runId"`
-	ParentRunID     string              `json:"parentRunId,omitempty"`
-	ParentNodeID    string              `json:"parentNodeId,omitempty"`
+	BotOriginID  string `json:"botOriginId,omitempty"`
+	RunID        string `json:"runId"`
+	ParentRunID  string `json:"parentRunId,omitempty"`
+	ParentNodeID string `json:"parentNodeId,omitempty"`
 	// WorkspaceRunID names the run that owns the checkout, either a
 	// conversation workspace or the root LOOP in a nested run. Empty means
 	// this run owns its workspace.
@@ -94,6 +94,9 @@ type TelemetryContext struct {
 type ClarificationInput struct {
 	Status   string `json:"status"` // included, not_ready, missing
 	Revision string `json:"revision,omitempty"`
+	// Source is "conversation" when the dispatch carried a clarification
+	// agreed in an AI workspace conversation.
+	Source string `json:"source,omitempty"`
 }
 
 type MetricPoint struct {

@@ -305,6 +305,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			if err != nil {
 				return "", err
 			}
+			if !prepared.RoleProfileFiles {
+				files = slices.DeleteFunc(files, func(file runtime.ConversationFile) bool {
+					return runtime.ConversationAgentCLIRoleAsset(file.Path)
+				})
+			}
 			if !prepared.PromptInputFiles {
 				for _, file := range files {
 					if runtime.ConversationPromptInputAsset(file.Path) {
@@ -611,14 +616,6 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 	}
 	credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(s.User.ID)
 	hosts := h.repo.GitHTTPWorkspaceHosts(s.User.ID)
-	for _, host := range h.repo.ProjectGitCredentialWorkspaceHosts(ctx, s.ProjectID, s.User.ID) {
-		if _, configured := hosts[host]; !configured {
-			if hosts == nil {
-				hosts = map[string]string{}
-			}
-			hosts[host] = domain.GitPlatformOther
-		}
-	}
 	if len(hosts) > 0 && s.ExecutionRunnerID != "" {
 		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
 		if !runner.SupportsGitPlainHTTP() {

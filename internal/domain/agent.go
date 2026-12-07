@@ -56,6 +56,8 @@ func ValidateAgentEffort(effort, executorKind string) error {
 // not be reused for this job.
 const BaselineAlignAgentID = "baseline-align-resolver"
 
+const BaselineAlignWorkflowID = "scheduled-baseline-align"
+
 // PlatformMCPServerID is the reserved id of AgentFlow's own platform MCP
 // server (Streamable HTTP at /mcp). It is a synthetic binding resolved by the
 // engine at run time, never a row in the mcp_servers table.
@@ -84,17 +86,16 @@ type AgentDefinition struct {
 	// KnowledgeBase binds the reserved read-only agentflow-knowledge MCP and
 	// the built-in knowledge usage rule. Upstream credentials stay on the
 	// platform; the role only receives a short-lived project-scoped token.
-	KnowledgeBase     bool                     `json:"knowledgeBase,omitempty"`
-	Hooks             []AgentHook              `json:"hooks,omitempty"`
-	ExecutionRunnerID string                   `json:"executionRunnerId,omitempty"` // project-scoped default for LOOP nodes
-	ExecutorID        string                   `json:"executorId,omitempty"`
-	Model             string                   `json:"model,omitempty"`
-	Effort            string                   `json:"effort,omitempty"`
-	Loop              AgentLoopPolicy          `json:"loop"`
-	Interventions     []HumanInterventionPoint `json:"interventions,omitempty"`
-	ArtifactOutputs   []ArtifactContract       `json:"artifactOutputs,omitempty"`
-	Verification      []VerificationGate       `json:"verification"`
-	UpdatedAt         time.Time                `json:"updatedAt"`
+	KnowledgeBase   bool                     `json:"knowledgeBase,omitempty"`
+	Hooks           []AgentHook              `json:"hooks,omitempty"`
+	ExecutorID      string                   `json:"executorId,omitempty"`
+	Model           string                   `json:"model,omitempty"`
+	Effort          string                   `json:"effort,omitempty"`
+	Loop            AgentLoopPolicy          `json:"loop"`
+	Interventions   []HumanInterventionPoint `json:"interventions,omitempty"`
+	ArtifactOutputs []ArtifactContract       `json:"artifactOutputs,omitempty"`
+	Verification    []VerificationGate       `json:"verification"`
+	UpdatedAt       time.Time                `json:"updatedAt"`
 }
 
 // AgentHook is a role-scoped lifecycle script. The runtime compiles the common

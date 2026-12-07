@@ -227,6 +227,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		RunID:                         run.ID,
 		NodeID:                        node.ID,
 		InvocationID:                  invocationID,
+		Language:                      run.ExecutionContext.Language,
 		ResumeSessionID:               resumeSessionID,
 		Executor:                      ex,
 		Agent:                         agent,
@@ -299,6 +300,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		if path := strings.TrimSpace(options.GateResultPath); path != "" {
 			invocation.OutputFiles = append(invocation.OutputFiles, path)
 		}
+		reported.requireFreshOutputs(invocation)
 		invocation.RecoverOutputs = invocation.RepositoryPreview == nil && normalizeExecutionScope(node.ExecutionScope) != domain.ExecutionScopeRepositories
 	}
 	invocation.MCPCallServers = e.resolveRunScriptMCPAssets(run).MCPServers
@@ -497,6 +499,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 				invocation.OutputFiles = append(invocation.OutputFiles, rel)
 			}
 		}
+		reported.requireFreshOutputs(invocation)
 		invocation.RecoverOutputs = strings.TrimSpace(artifactDirectory) == ""
 	}
 	task := domain.RunnerTask{
@@ -568,6 +571,7 @@ func (e *Engine) setRunnerArtifactInputs(run domain.Run, nodeID string, inv *dom
 	if reported != nil {
 		inv.ArtifactTransfer = reported.transfer
 		inv.Inputs = reported.inputs
+		inv.StaleInputs = reported.staleInputs
 	}
 	if inv.ArtifactTransfer {
 		inv.Inputs = append(e.runnerArchivedInputs(run, nodeID), inv.Inputs...)
@@ -784,7 +788,7 @@ func (e *Engine) gateCommandInvocation(run domain.Run, nodeID string) *domain.Ru
 		RunID: run.ID, NodeID: nodeID, Assets: assets, MCPCallServers: assets.MCPServers}
 	var creds map[string]domain.GitHTTPExecutionCredential
 	if e.repo != nil && run.ExecutionContext.ResponsibleUserID > 0 {
-		creds = RunGitHTTPCredentials(context.Background(), e.repo, run, run.ExecutionContext.ResponsibleUserID)
+		creds = e.repo.GitHTTPCredentialSecrets(context.Background(), run.ExecutionContext.ResponsibleUserID)
 	}
 	identity := e.resolveGitIdentityForRun(run, creds)
 	bindRunnerRepositories(invocation, run, identity.name, identity.email)

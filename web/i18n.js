@@ -9,6 +9,7 @@
     const value = next === 'en' ? 'en' : 'zh';
     const current = root.dataset.lang === 'en' ? 'en' : 'zh';
     if (value === current || root.classList.contains('lang-leaving')) return;
+    window.lfLanguageCookie?.(value);
     try { localStorage.setItem('loopforge.lang', value); } catch { /* A blocked store keeps the previous language after reload. */ }
     // Pages that hold unsaved input (the login form) stash it before the reload.
     try { window.dispatchEvent(new Event('loopforge:lang-leave')); } catch { /* Listeners must not block the switch. */ }
@@ -26,7 +27,7 @@
     root.classList.add('lang-leaving');
     let done = false;
     const finish = () => { if (!done) { done = true; location.reload(); } };
-    const indicator = groups[0]?.querySelector(':scope > [data-sliding-indicator]');
+    const indicator = groups.find(group => group.getClientRects().length)?.querySelector(':scope > [data-sliding-indicator]');
     if (indicator) {
       indicator.addEventListener('transitionend', event => {
         if (event.target === indicator && (event.propertyName === 'transform' || event.propertyName === 'width')) finish();
@@ -39,8 +40,14 @@
   function bindLangSwitch() {
     const current = root.dataset.lang === 'en' ? 'en' : 'zh';
     document.querySelectorAll('.lang-switch').forEach(group => {
+      if (current === 'en') group.setAttribute('aria-label', 'Language');
       group.querySelectorAll('[data-lang-value]').forEach(btn => {
         const on = btn.dataset.langValue === current;
+        if (current === 'en') {
+          const chinese = btn.dataset.langValue === 'zh';
+          if (chinese && btn.textContent.trim() === '中') btn.textContent = 'ZH';
+          btn.setAttribute('aria-label', chinese ? 'Chinese' : 'English');
+        }
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-checked', String(on));
         btn.tabIndex = on ? 0 : -1;
@@ -87,7 +94,8 @@
 
   if (lang !== 'en') return;
 
-  const dict = window.LF_I18N_EN || {};
+  const fragmentsDict = window.LF_I18N_EN || {};
+  const dict = {...window.LF_I18N_EXACT_EN, ...fragmentsDict};
   const HAN = /[\u3400-\u9fff\u300c\u300d\uff0c\u3002\uff1a\uff08\uff09\u3001\uff1b\uff01\uff1f]/;
   const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE', 'NOSCRIPT']);
   const SKIP_SEL = '[data-i18n-skip],.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"]';
@@ -102,11 +110,36 @@
   // data-i18n-skip-attrs="title" leaves those attributes untouched: the page
   // already wrote them in the active language around a name people typed.
   const skipAttr = (el, name) => (el.getAttribute('data-i18n-skip-attrs') || '').split(/\s+/).includes(name);
-  const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const fragments = Object.keys(dict).filter(k => k.length > 1).sort((a, b) => b.length - a.length);
-  const fragmentRE = fragments.length ? new RegExp('(?<![\\u3400-\\u9fff])(?:' + fragments.map(escape).join('|') + ')(?![\\u3400-\\u9fff])', 'g') : null;
-  const sentences = fragments.filter(k => k.length >= 6 && HAN.test(k));
-  const sentenceRE = sentences.length ? new RegExp(sentences.map(escape).join('|'), 'g') : null;
+  const fragmentKeys = Object.keys(fragmentsDict).filter(key => key.length > 1).sort((a, b) => b.length - a.length);
+  const fragmentHan = /[\u3400-\u9fff]/;
+  const groupFragments = keys => {
+    const groups = new Map();
+    for (const key of keys) {
+      const candidates = groups.get(key[0]) || [];
+      candidates.push(key);
+      groups.set(key[0], candidates);
+    }
+    return groups;
+  };
+  const fragments = groupFragments(fragmentKeys);
+  const sentences = groupFragments(fragmentKeys.filter(key => key.length >= 6 && HAN.test(key)));
+  // Keep the previous left-to-right, longest-match behavior without compiling
+  // every dictionary phrase into one large regular expression.
+  function replaceFragments(text, groups, bounded) {
+    let out = '';
+    let previousEnd = 0;
+    for (let i = 0; i < text.length; i++) {
+      const candidates = groups.get(text[i]);
+      if (!candidates || (bounded && i > 0 && fragmentHan.test(text[i - 1]))) continue;
+      const key = candidates.find(candidate => text.startsWith(candidate, i) &&
+        (!bounded || !fragmentHan.test(text[i + candidate.length] || '')));
+      if (!key) continue;
+      out += text.slice(previousEnd, i) + fragmentsDict[key];
+      previousEnd = i + key.length;
+      i = previousEnd - 1;
+    }
+    return previousEnd ? out + text.slice(previousEnd) : text;
+  }
   const punct = [[/，/g, ', '], [/。/g, '. '], [/：/g, ': '], [/；/g, '; '], [/、/g, ', '], [/！/g, '! '], [/？/g, '? '], [/（/g, ' ('], [/）/g, ') '], [/「|」/g, '"'], [/『|』/g, '"']];
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const UNITS = {次: ['time', 'times'], 步: ['step', 'steps'], 轮: ['round', 'rounds'], 项: ['item', 'items'], 个: ['', ''], 台: ['', ''], 条: ['', ''], 篇: ['doc', 'docs']};
@@ -127,6 +160,8 @@
     // LOOP trace detection summary (internal/runeval/sop_detection.go): the fixed
     // wording survives whole-string lookup, the count needs a pattern.
     [/发现\s*(\d+)\s*条运行轨迹问题/g, (_, n) => `Found ${n} run trace issue${n === '1' ? '' : 's'}`],
+    // Before the generic 步 counter, or "第 3 步，共 3 步" becomes "第 3 steps, 3 steps".
+    [/第\s*(\d+)\s*步[，,]\s*共\s*(\d+)\s*步/g, (_, step, total) => `Step ${step} of ${total}`],
     [/第\s*(\d+)\s*(?:阶段|Stage)/g, 'Stage $1'],
     [/第\s*(\d+)\s*(?:轮|Round)/g, 'Round $1'],
     [/ · (高|中|低) · /g, (_, p) => ` · ${{高: 'High', 中: 'Medium', 低: 'Low'}[p]} · `],
@@ -234,9 +269,13 @@
   }
   const cache = new Map();
 
+  // Labels added for product chrome. A requirement or role titled the same way
+  // stays as typed; product surfaces still go through translate().
+  const productOnly = window.LF_I18N_PRODUCT_ONLY || {};
   function translateExact(text) {
     const trimmed = text && text.trim();
-    return trimmed && Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
+    if (!trimmed || Object.prototype.hasOwnProperty.call(productOnly, trimmed)) return text;
+    return Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
   }
 
   // Output of translateWrapped can still hold user names in Chinese. Writing it back to a text
@@ -261,8 +300,8 @@
     } else {
       out = text;
       for (const [re, rep] of countedNouns) out = out.replace(re, rep);
-      if (fragmentRE) out = out.replace(fragmentRE, m => dict[m]);
-      if (sentenceRE && HAN.test(out)) out = out.replace(sentenceRE, m => dict[m]);
+      out = replaceFragments(out, fragments, true);
+      if (HAN.test(out)) out = replaceFragments(out, sentences, false);
       for (const [re, rep] of patterns) out = out.replace(re, rep);
     }
     if (out !== text) {
@@ -276,6 +315,7 @@
     return out;
   }
   window.lfTranslate = translate;
+  window.lfTranslateExact = translateExact;
 
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));
@@ -295,7 +335,9 @@
       if (el.getAttribute && skipAttr(el, name)) continue;
       const value = el.getAttribute && el.getAttribute(name);
       if (value && HAN.test(value)) {
-        const next = dataAttr(el, name) ? translateExact(value) : translate(value);
+        const buildTitle = name === 'title' && el.classList.contains('loopforge-build');
+        const next = buildTitle ? value.replace(/^镜像版本 /, 'Build commit ')
+          : dataAttr(el, name) ? translateExact(value) : translate(value);
         if (next !== value) el.setAttribute(name, next);
       }
     }
@@ -320,10 +362,14 @@
       else if (r.type === 'attributes') translateAttrs(r.target);
     }
   });
+  window.lfTranslateRoot = node => {
+    if (node.nodeType === 11) node.childNodes.forEach(walk);
+    else walk(node);
+    observer.observe(node, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS});
+  };
   function start() {
-    walk(document.body);
+    window.lfTranslateRoot(document.body);
     translateTitle();
-    observer.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS});
     const title = document.querySelector('title');
     if (title) new MutationObserver(translateTitle).observe(title, {childList: true, characterData: true, subtree: true});
   }
