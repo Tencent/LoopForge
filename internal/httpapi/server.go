@@ -37,6 +37,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// newOIDCClientFromEnv returns nil when AGENTFLOW_OIDC_* is unset or invalid,
+// so an installation without enterprise sign-in behaves exactly as before.
+func newOIDCClientFromEnv() *auth.OIDCClient {
+	client, err := auth.NewOIDCClientFromEnv()
+	if err != nil {
+		log.Printf("[auth] enterprise sign-in disabled: %v", err)
+		return nil
+	}
+	if client == nil {
+		return nil
+	}
+	return client
+}
+
 // deps 聚合所有领域 handler 共享的基础依赖与跨领域行为。
 type deps struct {
 	repo          *repo.Store
@@ -166,7 +180,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	api := &Server{
 		deps:            d,
 		notifications:   &notificationHandlers{deps: d, service: notifications},
-		auth:            &authHandlers{deps: d},
+		auth:            &authHandlers{deps: d, oidc: newOIDCClientFromEnv()},
 		github:          newGitHubHandlers(d),
 		users:           &usersHandlers{deps: d},
 		sshHostTrust:    &sshHostTrustHandlers{deps: d, hosts: s.SSHHostTrustRepo, runnerControls: runnerControls},
@@ -274,6 +288,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/auth/github/device", api.github.start)
 	g.POST("/api/auth/github/poll", api.github.poll)
 	g.GET("/api/auth/github/repositories", api.github.repositories)
+	// Enterprise OIDC sign-in and self-service account linking. Registered
+	// unconditionally; each handler answers 404 while unconfigured.
+	g.GET(auth.OIDCStartPath, api.auth.oidcStart)
+	g.GET(auth.OIDCCallbackPath, api.auth.oidcCallback)
+	g.POST("/api/auth/oidc/link", api.auth.oidcLinkStart)
+	g.GET("/api/auth/oidc/identities", api.users.oidcLinks)
+	g.DELETE("/api/auth/oidc/identities", api.users.oidcUnlink)
 	g.GET("/api/auth/exchange", api.auth.authExchange)
 	g.POST("/api/auth/exchange", api.auth.authExchange)
 	g.POST("/api/auth/logout", api.auth.authLogout)

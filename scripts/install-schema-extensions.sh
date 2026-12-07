@@ -19,4 +19,5 @@ cat migrations/seed/*.sql \
   migrations/033_generic_sop_mr_node.sql \
   migrations/038_generic_sop_host_credentials.sql \
   migrations/043_loop_terminology.sql \
+  migrations/054_oidc_login.sql \
   | docker_access compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge'
