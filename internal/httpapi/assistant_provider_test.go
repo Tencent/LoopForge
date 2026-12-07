@@ -93,17 +93,57 @@ func TestAssistantProviderCredentialBoundary(t *testing.T) {
 }
 
 func TestAssistantCodexGuard(t *testing.T) {
-	for _, name := range []string{"mcp__agentflow_session__submit_assistant_reply", "shell_command", "apply_patch", "exec_command", "", "mcp__other__write"} {
-		cmd := exec.Command("python3", "-c", assistantCodexGuard)
-		body, _ := json.Marshal(map[string]string{"tool_name": name})
+	for _, tc := range []struct {
+		tool      string
+		subagents bool
+		allowed   bool
+	}{
+		{tool: "mcp__agentflow_session__submit_assistant_reply", allowed: true},
+		{tool: "shell_command"},
+		{tool: "apply_patch"},
+		{tool: "exec_command"},
+		{tool: ""},
+		{tool: "mcp__other__write"},
+		{tool: "multi_agent_v1wait_agent", subagents: true, allowed: true},
+		{tool: "multi_agent_v1close_agent", subagents: true, allowed: true},
+		{tool: "multi_agent_v1wait_agent"},
+		{tool: "multi_agent_v1exec_command", subagents: true},
+		{tool: "other.multi_agent_v1wait_agent", subagents: true},
+	} {
+		args := []string{"-c", assistantCodexGuard}
+		if tc.subagents {
+			args = append(args, "allow-subagents")
+		}
+		cmd := exec.Command("python3", args...)
+		body, _ := json.Marshal(map[string]string{"tool_name": tc.tool})
 		cmd.Stdin = strings.NewReader(string(body))
 		out, err := cmd.CombinedOutput()
-		allowed := strings.HasPrefix(name, "mcp__agentflow_session__")
-		if allowed && err != nil {
-			t.Fatal(err)
+		if tc.allowed && err != nil {
+			t.Errorf("%q was denied: %s (%v)", tc.tool, out, err)
 		}
-		if !allowed && (err == nil || !strings.Contains(string(out), `"permissionDecision": "deny"`)) {
-			t.Fatalf("%s was not denied", name)
+		if !tc.allowed && (err == nil || !bytes.Contains(out, []byte(`"permissionDecision": "deny"`))) {
+			t.Errorf("%q was not denied: %s (%v)", tc.tool, out, err)
+		}
+	}
+}
+
+func TestAssistantCodexGuardBlocksSubagentTurnControls(t *testing.T) {
+	args := append([]string{"-c", assistantCodexGuard, "allow-subagents"}, subagentBlockedTools...)
+	for _, name := range append(append([]string{}, subagentBlockedTools...), "mcp__agentflow_session__workbench_publish_artifact") {
+		for _, agentID := range []string{"", "child-thread"} {
+			command := exec.Command("python3", args...)
+			input, _ := json.Marshal(map[string]string{"tool_name": name, "agent_id": agentID})
+			command.Stdin = bytes.NewReader(input)
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
+			out, err := command.Output()
+			allowed := agentID == "" || name == "mcp__agentflow_session__workbench_publish_artifact"
+			if allowed && err != nil {
+				t.Fatalf("allowed tool %s was blocked for %q: %s (%v)", name, agentID, &stderr, err)
+			}
+			if !allowed && (err == nil || !bytes.Contains(out, []byte(`"permissionDecision": "deny"`)) || !strings.Contains(stderr.String(), "Only Main Bot")) {
+				t.Fatalf("subagent tool %s was not blocked: stdout=%s stderr=%s (%v)", name, out, &stderr, err)
+			}
 		}
 	}
 }
@@ -211,7 +251,10 @@ func TestAssistantNativeProviderGateway(t *testing.T) {
 				}
 				tools, _ := json.Marshal(body["tools"])
 				if provider == "codex" {
-					for _, name := range []string{"view_image", "shell_command", "exec_command", "apply_patch", "spawn_agent", "create_goal"} {
+					if !bytes.Contains(tools, []byte(`"name":"spawn_agent"`)) {
+						t.Error("native Codex dispatch tool not available")
+					}
+					for _, name := range []string{"view_image", "shell_command", "exec_command", "apply_patch", "create_goal"} {
 						if strings.Contains(string(tools), `"name":"`+name+`"`) {
 							t.Errorf("native tool exposed: %s", name)
 						}
