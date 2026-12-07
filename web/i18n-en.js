@@ -4118,7 +4118,7 @@ window.LF_I18N_EXACT_EN = {
   "最大": "Max",
   "最新标题和描述并写入当前项目。": " latest title and description into the current project.",
   "最近发布": "Recent releases",
-  "最近同步": "Last sync ",
+  "最近同步": "Last synced ",
   "最近对话": "Recent conversations",
   "最近检索": "Recent retrievals",
   "月份": "Month",

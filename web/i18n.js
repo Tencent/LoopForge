@@ -210,15 +210,19 @@
   // sentence ending in 失败 never does. Trailing dots are left to the
   // punctuation cleanup.
   const HINTTIME = String.raw`(?=\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2})\d{4}(?:年\d{1,2}月\d{1,2}日|[/.-]\d{1,2}[/.-]\d{1,2}) \d{1,2}:\d{2}(?::\d{2})?|(?=\d{1,2}/\d{1,2}/\d{4})\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d{2}(?::\d{2})? [AP]M)?|(?=\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2})\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?`;
-  // The dictionary only has the bare 最近同步 prefix (its value "Last sync "
-  // ends in a space); the timestamp holds dictionary keys such as 年月, so it
-  // is never looked up.
+  // The dictionary only has the bare 最近同步 prefix (its value "Last synced "
+  // ends in a space, the same copy workbench.js renders through lfT); the
+  // timestamp holds dictionary keys such as 年月, so it is never looked up.
+  // workbench.js renders the result through lfT('成功','Succeeded') /
+  // lfT('失败','Failed'); the swept hint must read exactly like the rendered
+  // one instead of the bare dictionary word (成功 → "Success").
+  const HINT_RESULTS = { '成功': 'Succeeded', '失败': 'Failed' };
   const syncHint = (text, result) => {
     const time = text.slice('最近同步'.length).trim();
     // The hint rewrites the same text node on every refresh, so the copy must
     // not match the rule again (the dictionary suggests 下方 for the word itself).
     const hint = `${dict['最近同步'].trimEnd()} ${time}`;
-    return result ? `${hint} · ${dict[result]}` : hint;
+    return result ? `${hint} · ${HINT_RESULTS[result]}` : hint;
   };
   // A sync log row (web/app/workbench.js): "<time> · <result>[ <message>]".
   const feedRow = (_, head, result, detail) => `${head}${dict[result]}${detail ? ` ${translate(detail.trim())}` : ''}`;

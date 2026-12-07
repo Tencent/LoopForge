@@ -42,9 +42,9 @@ test('English mode translates the dashboard empty state and the sync hint, with 
   assert.equal(doc.querySelector('#dashActive').textContent.trim(), 'Nothing is in progress right now');
 
   const cases = [
-    [`最近同步 ${TS}`, `Last sync ${TS}`],
-    [`最近同步 ${TS} · 成功`, `Last sync ${TS} · Success`],
-    [`最近同步 ${TS} · 失败`, `Last sync ${TS} · Failed`],
+    [`最近同步 ${TS}`, `Last synced ${TS}`],
+    [`最近同步 ${TS} · 成功`, `Last synced ${TS} · Succeeded`],
+    [`最近同步 ${TS} · 失败`, `Last synced ${TS} · Failed`],
   ];
   for (const [zh, en] of cases) {
     hint.textContent = zh;
@@ -58,7 +58,7 @@ test('English mode translates the dashboard empty state and the sync hint, with 
   await settle(dom);
   hint.textContent = `最近同步 ${TS} · 失败`;
   await settle(dom);
-  assert.equal(hint.textContent, `Last sync ${TS} · Failed`);
+  assert.equal(hint.textContent, `Last synced ${TS} · Failed`);
   // Only the runtime timestamp (2026年… here) may keep its characters; no product copy is left.
   assert.ok(!/[㐀-鿿]/.test(hint.textContent.replace(TS, '')));
   dom.window.close();
@@ -71,8 +71,8 @@ test('English mode translates the sync result whatever the timestamp format', as
   const hint = dom.window.document.querySelector('#dashFeedHint');
 
   for (const [zh, en] of [
-    ['最近同步 2026/12/6 18:58:55 · 成功', 'Last sync 2026/12/6 18:58:55 · Success'],
-    ['最近同步 12/6/2026, 6:58:55 PM · 失败', 'Last sync 12/6/2026, 6:58:55 PM · Failed'],
+    ['最近同步 2026/12/6 18:58:55 · 成功', 'Last synced 2026/12/6 18:58:55 · Succeeded'],
+    ['最近同步 12/6/2026, 6:58:55 PM · 失败', 'Last synced 12/6/2026, 6:58:55 PM · Failed'],
   ]) {
     hint.textContent = zh;
     await settle(dom);
@@ -134,9 +134,9 @@ test('English mode keeps the sync hint stable across repeated refreshes and the 
   const hint = dom.window.document.querySelector('#dashFeedHint');
 
   for (const [zh, en] of [
-    [`最近同步 ${TS}`, `Last sync ${TS}`],
-    [`最近同步 ${TS} · 成功`, `Last sync ${TS} · Success`],
-    [`最近同步 ${TS} · 失败`, `Last sync ${TS} · Failed`],
+    [`最近同步 ${TS}`, `Last synced ${TS}`],
+    [`最近同步 ${TS} · 成功`, `Last synced ${TS} · Succeeded`],
+    [`最近同步 ${TS} · 失败`, `Last synced ${TS} · Failed`],
     ['从未同步', 'Never synced'],
   ]) {
     for (let pass = 0; pass < 3; pass += 1) {
