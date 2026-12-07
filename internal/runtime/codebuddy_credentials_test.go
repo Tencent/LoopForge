@@ -18,7 +18,7 @@ func TestBindCodeBuddyEnterpriseCredentialPreservesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const original = `{"hooks":{"PreToolUse":[{"matcher":"Bash"}]},"endpoint":"https://old.example"}`
+	const original = `{"hooks":{"PreToolUse":[{"matcher":"Bash"}]},"endpoint":"https://old.example","env":{"CODEBUDDY_INTERNET_ENVIRONMENT":"internal","EXISTING_SETTING":"keep"}}`
 	settings := filepath.Join(dir, "settings.json")
 	if err := os.WriteFile(settings, []byte(original), 0600); err != nil {
 		t.Fatal(err)
@@ -55,6 +55,7 @@ func TestBindCodeBuddyEnterpriseCredentialPreservesSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(doc["endpoint"]) != `"https://enterprise.example"` || string(doc["hooks"]) != `{"PreToolUse":[{"matcher":"Bash"}]}` ||
+			string(doc["env"]) != `{"CODEBUDDY_INTERNET_ENVIRONMENT":"selfhosted","EXISTING_SETTING":"keep"}` ||
 			env["CODEBUDDY_API_KEY"] != credential.APIKey || env["CODEBUDDY_INTERNET_ENVIRONMENT"] != domain.CodeBuddySelfHosted ||
 			env["CODEBUDDY_AUTH_TOKEN"] != "" || env["CODEBUDDY_BASE_URL"] != "" || strings.Contains(string(raw), credential.APIKey) {
 			t.Fatal("enterprise binding did not preserve hooks or isolate the credential")

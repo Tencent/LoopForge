@@ -95,26 +95,49 @@ func TestCodeBuddyEnterpriseCredentialsAndProbe(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "codebuddy")
 	const script = `#!/bin/sh
 set -eu
+if [ "${1:-}" = --help ] || [ "${3:-}" = --help ]; then
+  printf '%s\n' 'Currently supported: (codewise-chat)'
+  exit 0
+fi
 test "$CODEBUDDY_API_KEY" = ck_enterprise_fixture
 test -z "${CODEBUDDY_BASE_URL:-}"
 test "$1" = --settings
-test "$2" = '{"endpoint":"https://enterprise.example.test/tenant"}'
+test "$2" = "{\"endpoint\":\"$LOOPFORGE_ENTERPRISE_FIXTURE_URL\",\"env\":{\"CODEBUDDY_INTERNET_ENVIRONMENT\":\"$CODEBUDDY_INTERNET_ENVIRONMENT\"}}"
 case "$CODEBUDDY_INTERNET_ENVIRONMENT" in
   cloudhosted|selfhosted) ;;
   *) exit 1 ;;
 esac
-if [ "$3" = --help ]; then
-  printf 'Currently supported: (%s-model)\n' "$CODEBUDDY_INTERNET_ENVIRONMENT"
-else
-  printf '%s\n' '{"type":"result","result":"OK"}'
-fi
+printf '%s\n' '{"type":"result","result":"OK"}'
 `
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	t.Setenv("AGENTFLOW_ASSISTANT_MODELS", "public-fixture")
 	for _, environment := range []string{domain.CodeBuddyCloudHosted, domain.CodeBuddySelfHosted} {
 		t.Run(environment, func(t *testing.T) {
+			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer ck_enterprise_fixture" || r.Header.Get("X-Api-Key") != "ck_enterprise_fixture" {
+					t.Error("enterprise catalog request must use the enterprise key")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				switch r.URL.Path {
+				case "/tenant/v3/config":
+					_, _ = io.WriteString(w, `{"code":0,"data":{"models":[{"id":"other-agent-model"},{"id":"second","name":"Second"},{"id":"first","name":"First"}],"agents":[{"name":"cli","models":["default","first","second","first"]}]}}`)
+				case "/offline/v3/config":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "/denied/v3/config":
+					w.WriteHeader(http.StatusUnauthorized)
+				case "/redirect/v3/config":
+					http.Redirect(w, r, "/tenant/v3/config", http.StatusFound)
+				default:
+					t.Errorf("unexpected enterprise request: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(service.Close)
+			t.Setenv("LOOPFORGE_ENTERPRISE_FIXTURE_URL", service.URL+"/tenant")
 			f := cvBNewHTTPFixture(t)
 			path := "/api/users/" + strconv.FormatInt(f.user.ID, 10)
 			send := func(method, suffix string, body map[string]any, wantStatus int, want string) string {
@@ -128,15 +151,30 @@ fi
 			}
 			body := map[string]any{"codeBuddyApiKey": "ck_enterprise_fixture", "codeBuddyInternetEnvironment": environment}
 			send(http.MethodPut, "/credentials", body, http.StatusBadRequest, "企业服务地址")
-			body["codeBuddyBaseUrl"] = "https://enterprise.example.test/tenant/"
+			body["codeBuddyBaseUrl"] = service.URL + "/tenant/"
 			send(http.MethodPut, "/credentials", body, http.StatusOK, `"codeBuddyInternetEnvironment":"`+environment+`"`)
 			send(http.MethodPut, "/credentials", map[string]any{"codeBuddyBaseUrl": ""}, http.StatusBadRequest, "企业服务地址")
 			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "baseUrl": ""}, http.StatusOK, "企业服务地址")
 			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "connectOnly": true}, http.StatusOK, `"connected":true`)
-			send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy"}, http.StatusOK, `"id":"`+environment+`-model"`)
+			raw := send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy"}, http.StatusOK, `"source":"enterprise"`)
+			var models cliModelProbeResult
+			if err := json.Unmarshal([]byte(raw), &models); err != nil || len(models.Models) != 2 || models.Models[0].ID != "first" || models.Models[0].Name != "First" || models.Models[1].ID != "second" {
+				t.Fatalf("enterprise catalog did not follow the published CLI models: %s", raw)
+			}
+			for suffix, want := range map[string]string{"/offline": "HTTP 503", "/denied": "credential_rejected", "/redirect": "HTTP 302"} {
+				raw := send(http.MethodPost, "/cli-models/probe", map[string]any{"engine": "codebuddy", "baseUrl": service.URL + suffix}, http.StatusOK, want)
+				if strings.Contains(raw, "codewise-chat") || strings.Contains(raw, `"source":"official"`) {
+					t.Fatalf("failed enterprise discovery returned an official fallback: %s", raw)
+				}
+			}
 			catalog := cvBRequest(t, f, http.MethodGet, "/api/assistant/models", nil, true)
-			if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"id":"`+environment+`-model"`) {
+			if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"id":"first"`) || strings.Contains(catalog.Body.String(), "public-fixture") {
 				t.Fatalf("enterprise model missing from picker: %s", catalog.Body.String())
+			}
+			send(http.MethodPut, "/credentials", map[string]any{"codeBuddyBaseUrl": service.URL + "/offline"}, http.StatusOK, "/offline")
+			catalog = cvBRequest(t, f, http.MethodGet, "/api/assistant/models", nil, true)
+			if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"default":"default"`) || strings.Contains(catalog.Body.String(), "codewise-chat") || strings.Contains(catalog.Body.String(), "public-fixture") {
+				t.Fatalf("failed enterprise discovery exposed unverified models: %s", catalog.Body.String())
 			}
 			send(http.MethodPut, "/credentials", map[string]any{"codeBuddyApiKeyClear": true}, http.StatusOK, "")
 			saved, _ := f.s.User(f.user.ID)
@@ -144,6 +182,49 @@ fi
 				t.Fatal("enterprise credential still set after deletion")
 			}
 		})
+	}
+}
+
+func TestCodeBuddyLeavingEnterpriseKeepsOnlyExplicitGateway(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	path := "/api/users/" + strconv.FormatInt(f.user.ID, 10)
+	const enterpriseURL = "https://enterprise.example.test"
+	const gatewayURL = "https://gateway.example.test/v1"
+	save := func(fields map[string]any) domain.User {
+		t.Helper()
+		res := cvBRequest(t, f, http.MethodPut, path+"/credentials", fields, true)
+		var user domain.User
+		if err := json.Unmarshal(res.Body.Bytes(), &user); res.Code != http.StatusOK || err != nil {
+			t.Fatalf("save returned %d: %s", res.Code, res.Body)
+		}
+		return user
+	}
+	enterprise := map[string]any{"codeBuddyApiKey": "ck_edition_fixture", "codeBuddyInternetEnvironment": "cloudhosted", "codeBuddyBaseUrl": enterpriseURL}
+	save(enterprise)
+	oldDiscover := discoverCLIModels
+	discoverCLIModels = func(_ context.Context, environment, apiKey string) []string {
+		if environment != "ioa" || apiKey != "ck_edition_fixture" {
+			t.Error("the new issuing site should use the official CLI path")
+		}
+		return []string{"official-model"}
+	}
+	t.Cleanup(func() { discoverCLIModels = oldDiscover })
+	probe := cvBRequest(t, f, http.MethodPost, path+"/cli-models/probe", map[string]any{"engine": "codebuddy", "environment": "ioa"}, true)
+	if probe.Code != http.StatusOK || !strings.Contains(probe.Body.String(), `"id":"official-model"`) {
+		t.Fatalf("probe inherited the enterprise endpoint: %s", probe.Body)
+	}
+	if stored, _ := f.s.User(f.user.ID); stored.CodeBuddyBaseURL != enterpriseURL {
+		t.Fatal("probe changed the stored enterprise credential")
+	}
+	if saved := save(map[string]any{"codeBuddyInternetEnvironment": "ioa"}); saved.CodeBuddyBaseURL != "" || !saved.CodeBuddyAPIKeyConfigured {
+		t.Fatal("switching to iOA should clear the enterprise endpoint and keep the key")
+	}
+	save(enterprise)
+	if saved := save(map[string]any{"codeBuddyInternetEnvironment": "ioa", "codeBuddyBaseUrl": gatewayURL}); saved.CodeBuddyBaseURL != gatewayURL {
+		t.Fatal("switching to iOA lost the explicit gateway")
+	}
+	if saved := save(map[string]any{"codeBuddyInternetEnvironment": "internal"}); saved.CodeBuddyBaseURL != gatewayURL {
+		t.Fatal("switching between official sites lost the configured gateway")
 	}
 }
 

@@ -264,6 +264,7 @@ function credentialCatalogCopy(mode,kind){
     :{title:'跟随服务发布的模型',reset:'清空目录，改回跟随服务发布的模型',restored:'已恢复默认，保存后跟随服务发布的模型'};
 }
 function credentialCatalogDetailHTML(mode,kind,protocol){
+  if(mode==='enterprise')return escapeHTML(lfT('目录为空时，AI 对话使用企业服务发布的模型。','With an empty catalog, AI chat uses models published by the enterprise service.'));
   const copy=credentialCatalogCopy(mode,kind);
   return mode!=='remote'?escapeHTML(copy.detail):lfT(`目录为空时，AI 对话列出 Base URL 的 <code data-catalog-endpoint>${escapeHTML(credentialModelsEndpoint(kind,protocol))}</code> 返回的模型。`,`When empty, AI chat lists models returned by <code data-catalog-endpoint>${escapeHTML(credentialModelsEndpoint(kind,protocol))}</code> on the Base URL.`);
 }
@@ -271,7 +272,8 @@ function credentialCatalogHTML(kind,user,{runnerLogin=false,label='模型目录'
   const baseUrl=credentialValue(user,kind.baseURL||(kind.extra?.url?kind.extra.name:'')),protocol=credentialProtocol(kind,user);
   const cursorAutomatic=kind.agentCli==='cursor'&&!user?.agentCliCredentials?.cursor?.modelsCustomized;
   const models=credentialCatalogModels(cursorAutomatic?[]:savedModels),empty=!models.length;
-  const mode=runnerLogin?'runner':!String(baseUrl||'').trim()?'official':'remote';
+  const enterprise=kind.key==='codeBuddyApiKey'&&codeBuddyUsesEnterpriseEndpoint(user?.codeBuddyInternetEnvironment);
+  const mode=runnerLogin?'runner':enterprise?'enterprise':!String(baseUrl||'').trim()?'official':'remote';
   const copy=credentialCatalogCopy(mode,kind);
   return `<section class="credential-catalog" data-credential-catalog data-catalog-engine="${escapeHTML(kind.models.engine)}" data-catalog-mode="${mode}" data-catalog-protocol="${escapeHTML(protocol)}" data-original-key="${escapeHTML(credentialCatalogKey(models))}" data-catalog-source="${escapeHTML(credentialCatalogSource(baseUrl))}" aria-label="模型目录">
     <div class="credential-catalog-body" data-catalog-body>
@@ -307,6 +309,7 @@ function readCredentialCatalog(catalog){return credentialCatalogModels(credentia
 function credentialCatalogMode(catalog){
   const form=catalog?.closest('.credential-editor-form'),extra=form?.querySelector('input[name="baseUrl"], input[name="extra"]');
   if(!extra||catalog.dataset.catalogMode==='runner')return catalog.dataset.catalogMode;
+  if(catalog.dataset.catalogEngine==='codebuddy'&&codeBuddyUsesEnterpriseEndpoint(form.querySelector('select[name="extra"]')?.value))return 'enterprise';
   return extra.value.trim()?'remote':'official';
 }
 function credentialCatalogDirty(catalog){return !!catalog&&credentialCatalogKey(readCredentialCatalog(catalog))!==catalog.dataset.originalKey}
@@ -395,7 +398,7 @@ function credentialCatalogProbeHTML(catalog,kind){
     return `<label class="credential-catalog-pick" data-pick="${escapeHTML((model.id+' '+(model.name||'')).toLowerCase())}"><input type="checkbox" value="${escapeHTML(model.id)}"${checked?' checked':''}><code>${escapeHTML(model.id)}</code>${model.name&&model.name!==model.id?`<small>${escapeHTML(model.name)}</small>`:''}${listed?'<em>已在目录</em>':''}</label>`;
   }).join('');
   const protocol=catalog.closest('.credential-editor-form')?.querySelector('select[name="protocol"]')?.value||catalog.dataset.catalogProtocol;
-  const sources={builtin:'CLI 内置模型',official:'来自官方服务',runner:'来自这台机器的账号登录'};
+  const sources={builtin:'CLI 内置模型',official:'来自官方服务',runner:'来自这台机器的账号登录',enterprise:lfT('来自企业服务','From the enterprise service')};
   const source=sources[probe.source]||lfT(`来自 Base URL 的 ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`,`From Base URL ${escapeHTML(credentialModelsEndpoint(kind,protocol))}`);
   return `<div class="credential-catalog-probe-top"><span class="credential-input is-plain is-search">${credentialGlyph('search',14)}<input data-catalog-search placeholder="搜索模型" aria-label="搜索模型" autocomplete="off" spellcheck="false"></span><span class="credential-catalog-picked" data-catalog-picked></span><button type="button" class="credential-btn link credential-ink" data-catalog-act="toggle-all">全选</button></div>
     <div class="credential-catalog-probe-list" role="group" aria-label="可用模型">${items}</div>
@@ -609,11 +612,12 @@ function credentialSelectFieldHTML(kind,stored,note=''){
   return `<label class="credential-field"><span>${escapeHTML(kind.extra.label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input is-plain is-select"><select name="extra">${options}</select></div><small class="credential-env-hint" data-credential-env-hint>${codeBuddyEnvironmentHintHTML(selected,stored)}</small></label>`;
 }
 // Keeps the 获取 API Key links pointed at the edition that is selected now.
-function refreshCredentialEnvironmentLinks(scope,value){
+function refreshCredentialEnvironmentLinks(scope,value,{clearEnterpriseAddress=false}={}){
   const hint=scope?.querySelector('[data-credential-env-hint]');if(hint)hint.innerHTML=codeBuddyEnvironmentHintHTML(value);
   const base=scope?.querySelector('input[name="baseUrl"]');
   if(base){
     const field=codeBuddyBaseURLField(value);
+    if(clearEnterpriseAddress&&base.required&&!field.required)base.value='';
     base.required=field.required;
     base.placeholder=field.placeholder;
     const note=base.closest('label')?.querySelector('em');
@@ -621,6 +625,7 @@ function refreshCredentialEnvironmentLinks(scope,value){
   }
   const url=codeBuddyKeyURL(value);
   scope?.querySelectorAll('[data-wizard-link][data-environment-link]').forEach(link=>{link.hidden=!url;if(url)link.href=url;else link.removeAttribute('href');link.textContent=url?`${codeBuddyKeyLinkLabel(value)} ↗`:''});
+  return base?.value;
 }
 function credentialExtraError(kind,value,protocol){
   const text=String(value||'').trim();
@@ -1267,7 +1272,8 @@ async function submitCredentialEditor(row,button){
       return;
     }
     const authChanged=authMode!==form.dataset.originalAuthMode;
-    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue?baseValue:undefined,protocol:protocol?.value,authMode:secret||authChanged?authMode:undefined,models});
+    const leftEnterprise=kind.extra?.options&&codeBuddyUsesEnterpriseEndpoint(form.dataset.original)&&!codeBuddyUsesEnterpriseEndpoint(extra?.value);
+    await saveCredential(key,{secret,extra:extra?.value,baseUrl:baseValue!==baseUrl?.defaultValue||leftEnterprise?baseValue:undefined,protocol:protocol?.value,authMode:secret||authChanged?authMode:undefined,models});
     credentialSaved(key,lfT(`${kind.name} 配置已保存`,`${kind.name} settings saved`));
   }catch(err){toast(err.message,'err');setCredentialButtonBusy(button,'')}
 }
@@ -1348,6 +1354,8 @@ function bindCredentialPanel(panel){
   };
   panel.oninput=event=>{
     const form=event.target.closest?.('.credential-editor-form');if(!form)return;
+    const editionChanged=event.target.name==='extra'&&event.target.tagName==='SELECT';
+    if(editionChanged)refreshCredentialEnvironmentLinks(form,event.target.value,{clearEnterpriseAddress:true});
     const catalog=event.target.closest('[data-credential-catalog]');
     if(catalog){
       if(event.target.closest('[data-catalog-probe]'))return syncCredentialCatalogProbe(catalog);
@@ -1359,16 +1367,15 @@ function bindCredentialPanel(panel){
       const catalogBox=form.querySelector('[data-credential-catalog]');
       if(catalogBox&&!catalogBox.querySelector('[data-catalog-probe]').hidden)closeCredentialCatalogProbe(catalogBox);
     }
-    if(['secret','baseUrl','authMode'].includes(event.target.name)){
+    if(editionChanged||['secret','baseUrl','authMode'].includes(event.target.name)){
       const kind=credentialKind(form.closest('[data-credential-row]').dataset.credentialRow),secret=form.querySelector('[name="secret"]').value,baseUrl=form.querySelector('[name="baseUrl"]')?.value;
       const authMode=form.querySelector('select[name="authMode"]')?.value;
       const error=credentialSecretError(kind,secret,authMode),warning=credentialSecretWarning(kind,secret,baseUrl);
       setCredentialHint(form,'secret',error||warning||(kind.key==='gitToken'?GIT_TOKEN_REPLACE_HINT:kind.hint||''),error?'err':warning?'warn':'');
     }
-    if(event.target.name==='baseUrl'||event.target.name==='extra'&&event.target.tagName==='SELECT'){
+    if(event.target.name==='baseUrl'||editionChanged){
       const error=credentialBaseURLError(form.querySelector('[name="baseUrl"]')?.value,form.querySelector('select[name="extra"]')?.value);setCredentialHint(form,'baseUrl',error,error?'err':'');
     }
-    if(event.target.name==='extra'&&event.target.tagName==='SELECT')refreshCredentialEnvironmentLinks(form,event.target.value);
     updateCredentialEditorDirty(form);
   };
 }
@@ -1601,7 +1608,10 @@ function markCredentialGuide(index){
 function credentialWizardInput(event){
   const wizard=credentialWizard,input=event.target;if(!wizard||!input.name)return;
   const kind=credentialKind(wizard.kind),pane=input.closest('.credential-pane');
-  if(input.name==='extra')wizard.extra=input.value;
+  if(input.name==='extra'){
+    wizard.extra=input.value;
+    if(kind.extra?.options)wizard.baseUrl=refreshCredentialEnvironmentLinks(pane,wizard.extra,{clearEnterpriseAddress:true})??wizard.baseUrl;
+  }
   if(input.name==='baseUrl')wizard.baseUrl=input.value;
   if(input.name==='protocol')wizard.protocol=input.value;
   if(input.name==='authMode')wizard.authMode=input.value;
@@ -1609,8 +1619,7 @@ function credentialWizardInput(event){
   wizard.connection=null;
   const valid=credentialWizardValid(),hint=credentialWizardSecretHint(kind,wizard,valid);
   setCredentialHint(pane,'secret',hint.text,hint.tone);
-  if(kind.extra?.options){if(input.name==='extra'||input.name==='baseUrl')refreshCredentialEnvironmentLinks(pane,wizard.extra)}
-  else if(kind.extra){const extraError=credentialExtraError(kind,wizard.extra,wizard.protocol);setCredentialHint(pane,'extra',extraError,extraError?'err':'')}
+  if(kind.extra&&!kind.extra.options){const extraError=credentialExtraError(kind,wizard.extra,wizard.protocol);setCredentialHint(pane,'extra',extraError,extraError?'err':'')}
   if(input.name==='baseUrl'||input.name==='extra'&&kind.extra?.options)setCredentialHint(pane,'baseUrl',valid.baseError,valid.baseError?'err':'');
   if(valid.ok)kind.guide.forEach((_,index)=>markCredentialGuide(index));
   const next=$('#credentialWizard [data-wizard-next]');if(next)next.disabled=!valid.ok;

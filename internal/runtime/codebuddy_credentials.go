@@ -32,11 +32,12 @@ func BindCodeBuddyCredential(argv []string, env map[string]string, credential Co
 	}
 	env["CODEBUDDY_BASE_URL"] = ""
 	env["CODEBUDDY_AUTH_TOKEN"] = ""
-	env["CODEBUDDY_INTERNET_ENVIRONMENT"] = strings.ToLower(environment)
-	return codeBuddyEndpointArgv(argv, strings.TrimRight(baseURL, "/"), workspace, configRoot, docker)
+	environment = strings.ToLower(environment)
+	env["CODEBUDDY_INTERNET_ENVIRONMENT"] = environment
+	return codeBuddyEndpointArgv(argv, strings.TrimRight(baseURL, "/"), environment, workspace, configRoot, docker)
 }
 
-func codeBuddyEndpointArgv(argv []string, endpoint, workspace, configRoot string, docker bool) ([]string, error) {
+func codeBuddyEndpointArgv(argv []string, endpoint, environment, workspace, configRoot string, docker bool) ([]string, error) {
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("CodeBuddy 命令为空")
 	}
@@ -67,6 +68,19 @@ func codeBuddyEndpointArgv(argv []string, endpoint, workspace, configRoot string
 			return nil, fmt.Errorf("CodeBuddy CLI 配置必须是 JSON 对象")
 		}
 	}
+	// CodeBuddy also reads the network environment from --settings. Keep it
+	// authoritative there when an existing Agent config contains another site.
+	var settingsEnv map[string]json.RawMessage
+	if raw := settings["env"]; raw != nil {
+		if err := json.Unmarshal(raw, &settingsEnv); err != nil {
+			return nil, fmt.Errorf("CodeBuddy CLI 配置的 env 必须是 JSON 对象")
+		}
+	}
+	if settingsEnv == nil {
+		settingsEnv = make(map[string]json.RawMessage)
+	}
+	settingsEnv["CODEBUDDY_INTERNET_ENVIRONMENT"], _ = json.Marshal(environment)
+	settings["env"], _ = json.Marshal(settingsEnv)
 	settings["endpoint"], _ = json.Marshal(endpoint)
 	data, err := json.Marshal(settings)
 	if err != nil {

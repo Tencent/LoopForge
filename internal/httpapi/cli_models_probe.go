@@ -23,7 +23,7 @@ import (
 
 type cliModelProbeResult struct {
 	Models []domain.CLIModel `json:"models"`
-	// Source identifies the configured gateway, official provider, Runner or built-in catalog.
+	// Source identifies the service or CLI that published the catalog.
 	Source string `json:"source,omitempty"`
 	// Connected means the provider answered a live model request.
 	Connected bool   `json:"connected,omitempty"`
@@ -86,7 +86,6 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	if req.BaseURL != nil {
 		baseURL = strings.TrimSpace(*req.BaseURL)
 	}
-	configuredBaseURL := baseURL
 	if req.Protocol != nil && runtime.IsAgentCLI(engine) {
 		protocol = runtime.AgentCLIProtocol(engine, *req.Protocol)
 	}
@@ -99,13 +98,17 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 	}
 	if engine == assistantEngineCodeBuddy && req.Environment != nil {
-		var ok bool
-		environment, ok = domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
+		selected, ok := domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
 		if !ok {
 			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "请选择有效的 CodeBuddy 网络环境"})
 			return
 		}
+		if req.BaseURL == nil && domain.CodeBuddyUsesEnterpriseEndpoint(environment) && !domain.CodeBuddyUsesEnterpriseEndpoint(selected) {
+			baseURL = ""
+		}
+		environment = selected
 	}
+	configuredBaseURL := baseURL
 	enterprise := engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(environment)
 	if enterprise && baseURL == "" {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: domain.ErrCodeBuddyEnterpriseEndpointRequired.Error()})
@@ -119,17 +122,11 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
-		var ids []string
 		if enterprise {
-			if apiKey == "" {
-				c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"})
-				return
-			}
-			ids = discoverCodeBuddyCredentialModels(ctx, credential)
-		} else {
-			ids = discoverCLIModels(ctx, environment, apiKey)
+			c.JSON(http.StatusOK, probeEnterpriseCodeBuddyModels(ctx, credential))
+			return
 		}
-		models := cliModelsOf(codeBuddyDiscoveredModels(ids))
+		models := cliModelsOf(codeBuddyDiscoveredModels(discoverCLIModels(ctx, environment, apiKey)))
 		if len(models) == 0 {
 			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
 				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
@@ -203,6 +200,24 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
 }
 
+func probeEnterpriseCodeBuddyModels(ctx context.Context, credential runtime.CodeBuddyCredential) cliModelProbeResult {
+	if credential.APIKey == "" {
+		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
+	}
+	models, err := discoverEnterpriseCodeBuddyModels(ctx, credential.APIKey, credential.BaseURL)
+	if err != nil {
+		status := assistantHTTPStatus(err.Error())
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(credential, status)}
+		}
+		return cliModelProbeResult{Error: err.Error()}
+	}
+	if len(models) == 0 {
+		return cliModelProbeResult{Error: "CodeBuddy 企业服务没有返回可用模型，可以手动添加模型"}
+	}
+	return cliModelProbeResult{Models: cliModelsWithEfforts(assistantEngineCodeBuddy, cliModelsOf(models), ""), Source: "enterprise"}
+}
+
 func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runtime.CodeBuddyCredential) cliModelProbeResult {
 	if credential.APIKey == "" {
 		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
@@ -214,6 +229,9 @@ func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runt
 	_, _, err := runAssistantCLI(ctx, request, user, nil)
 	switch {
 	case err == nil:
+		if domain.CodeBuddyUsesEnterpriseEndpoint(credential.InternetEnvironment) {
+			return cliModelProbeResult{Connected: true, Source: "enterprise"}
+		}
 		return cliModelProbeResult{Connected: true, Source: "official"}
 	case errors.Is(err, errAssistantCredentialRejected):
 		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}

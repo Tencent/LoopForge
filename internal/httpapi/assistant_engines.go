@@ -494,9 +494,7 @@ func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKe
 	var models []assistantDiscoveredModel
 	var err error
 	if engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(protocol) {
-		models = codeBuddyDiscoveredModels(discoverCodeBuddyCredentialModels(ctx, runtime.CodeBuddyCredential{
-			APIKey: apiKey, InternetEnvironment: protocol, BaseURL: baseURL,
-		}))
+		models, err = discoverEnterpriseCodeBuddyModels(ctx, apiKey, baseURL)
 	} else if protocol == runtime.AgentCLIProtocolGemini {
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else {

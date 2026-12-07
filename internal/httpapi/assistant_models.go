@@ -94,10 +94,6 @@ func cliModelCacheKey(environment, apiKey string) string {
 }
 
 func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []string {
-	return discoverCodeBuddyCredentialModels(ctx, runtime.CodeBuddyCredential{InternetEnvironment: environment, APIKey: apiKey})
-}
-
-func discoverCodeBuddyCredentialModels(ctx context.Context, credential runtime.CodeBuddyCredential) []string {
 	bin, err := resolveCodeBuddyBin()
 	if err != nil {
 		return nil
@@ -109,18 +105,11 @@ func discoverCodeBuddyCredentialModels(ctx context.Context, credential runtime.C
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	env := map[string]string{}
-	argv, err := runtime.BindCodeBuddyCredential([]string{bin, "--help"}, env, credential, dir, "", false)
-	if err != nil {
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, bin, "--help")
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CODEBUDDY_CONFIG_DIR=" + dir}
-	for name, value := range env {
-		if value != "" {
-			cmd.Env = append(cmd.Env, name+"="+value)
-		}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CODEBUDDY_CONFIG_DIR=" + dir, "CODEBUDDY_INTERNET_ENVIRONMENT=" + environment}
+	if key := strings.TrimSpace(apiKey); key != "" {
+		cmd.Env = append(cmd.Env, "CODEBUDDY_API_KEY="+key)
 	}
 	out, err := cmd.Output()
 	if err != nil {
@@ -200,7 +189,7 @@ func forgetCLIModels() {
 }
 
 func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
-	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" && !domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
 		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
 	}
 }
@@ -447,6 +436,9 @@ func assistantChatCatalog(environment, apiKey string, shared []string) assistant
 // loadAssistantModels never blocks on discovery; validation accepts models the
 // caller's environment has advertised.
 func loadAssistantModels(environment, apiKey string) assistantModelCatalog {
+	if domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
+		return assistantModelCatalog{Default: assistantDefaultModel}
+	}
 	catalog := assistantFixedCatalog()
 	seen := map[string]bool{}
 	for _, model := range catalog.Models {

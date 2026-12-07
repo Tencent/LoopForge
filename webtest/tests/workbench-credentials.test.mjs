@@ -209,9 +209,12 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
     assert.equal(guideLink().hidden, true);
     assert.equal(hintLink(), null);
   }
+  endpoint.value = 'https://enterprise.example.test';
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   select.value = 'internal';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   assert.equal(endpoint.required, false);
+  assert.equal(endpoint.value, '');
   assert.equal(guideLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
   assert.match(guideLink().textContent, /国内站/);
   assert.equal(hintLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
@@ -298,6 +301,45 @@ test('CodeBuddy inline editor changes only the network environment and keeps the
   await settle(6);
   const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
   assert.deepEqual(saved.body, { codeBuddyApiKey: '', codeBuddyInternetEnvironment: '' });
+});
+
+test('CodeBuddy catalog identifies the enterprise source and switching to an official site drops the enterprise URL', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const baseUrl = 'https://enterprise.example.test';
+  const credentials = '/api/users/1/credentials';
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, ({ body }) => body.connectOnly ? { connected: true } : {
+    models: [{ id: 'tenant-model', name: 'Tenant model' }], source: 'enterprise',
+  });
+  app.router.put(credentials, { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa' });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:${JSON.stringify(baseUrl)}};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  const select = row.querySelector('select[name="extra"]');
+  const endpoint = row.querySelector('[name="baseUrl"]');
+  assert.equal(endpoint.value, baseUrl);
+  assert.match(row.querySelector('[data-catalog-empty-detail]').textContent, /企业服务发布的模型/);
+  row.querySelector('[data-catalog-act="probe"]').click();
+  await settle(6);
+  assert.match(row.querySelector('[data-catalog-probe]').textContent, /来自企业服务/);
+  select.value = 'ioa';
+  select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.value, '');
+  row.querySelector('[data-catalog-act="connection"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.findLast((call) => call.path === probe)?.body, {
+    engine: 'codebuddy', apiKey: '', environment: 'ioa', baseUrl: '', connectOnly: true,
+  });
+  row.querySelector('[data-credential-act="save"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === credentials)?.body, {
+    codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'ioa', codeBuddyBaseUrl: '',
+  });
 });
 
 test('CodeBuddy inline editor rewrites an old china value to internal without retyping the key', async (t) => {
