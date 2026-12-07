@@ -58,6 +58,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
     try{requirement=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true})}catch(e){}
     let run=null;
     if(runId){
+      if(stale())return;
       try{run=await api(`/api/runs/${runId}`)}catch(e){}
       if(run?.id){
         if(!state.data.runs)state.data.runs=[];
@@ -67,6 +68,10 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
         if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
       }
     }
+    // Every await above can leave the request stale (another issue clicked, the
+    // project switched, the drawer reopened). Stop before the side effects below:
+    // a live stream and run cache for this issue must not outlive a discarded load.
+    if(stale())return;
     let deletionTask=null;
     if(issue.deletionBlock?.taskId&&!issue.deletionBlock.runId){
       try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}
