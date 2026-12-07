@@ -123,7 +123,7 @@ func (h *authHandlers) oidcCallback(c *gin.Context) {
 		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "invalid"))
 		return
 	}
-	issuer, subject, err := h.oidc.Exchange(ctx, code, login.Nonce, login.Verifier)
+	claims, err := h.oidc.Exchange(ctx, code, login.Nonce, login.Verifier)
 	if err != nil {
 		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "invalid"))
 		return
@@ -131,16 +131,20 @@ func (h *authHandlers) oidcCallback(c *gin.Context) {
 	if login.LinkUserID != 0 {
 		// A link round-trip carries an account id and must never issue a
 		// session: the account already proved its password before the redirect.
-		if err := h.repo.LinkOIDCIdentity(ctx, issuer, subject, login.LinkUserID, "self-service", time.Now().UTC()); err != nil {
+		if err := h.repo.LinkOIDCIdentity(ctx, claims.Issuer, claims.Subject, login.LinkUserID, "self-service", time.Now().UTC()); err != nil {
 			c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "linkfailed"))
 			return
 		}
 		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "linked"))
 		return
 	}
-	user, err := h.repo.UserByOIDCIdentity(ctx, issuer, subject)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "unlinked"))
+	// Signing in provisions the account on first use, the way the other
+	// internal services do, instead of making people create a password account
+	// and link it afterwards. The provider identity is the key; the login
+	// name in the token only labels the new account.
+	user, err := h.repo.EnsureOIDCAccount(ctx, claims.Issuer, claims.Subject, claims.LoginName, claims.DisplayName)
+	if errors.Is(err, repo.ErrOIDCLoginTaken) {
+		c.Redirect(http.StatusSeeOther, oidcLoginPage(login.ReturnPath, "nametaken"))
 		return
 	}
 	if err != nil {

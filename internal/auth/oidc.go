@@ -150,32 +150,47 @@ func (c *OIDCClient) AuthorizationURL(ctx context.Context, state, nonce, verifie
 	return endpoints.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
 }
 
-func (c *OIDCClient) Exchange(ctx context.Context, code, nonce, verifier string) (issuer, subject string, err error) {
+// OIDCClaims is the verified identity a sign-in produces. Only Issuer and
+// Subject identify the account; the rest is display data that a caller may use
+// to label a newly provisioned account and must never key one on.
+type OIDCClaims struct {
+	Issuer      string
+	Subject     string
+	LoginName   string
+	DisplayName string
+}
+
+func (c *OIDCClient) Exchange(ctx context.Context, code, nonce, verifier string) (OIDCClaims, error) {
 	endpoints, err := c.discover(ctx)
 	if err != nil {
-		return "", "", err
+		return OIDCClaims{}, err
 	}
 	token, err := endpoints.oauth.Exchange(oidc.ClientContext(ctx, c.httpClient), code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return "", "", err
+		return OIDCClaims{}, err
 	}
 	raw, _ := token.Extra("id_token").(string)
 	if raw == "" {
-		return "", "", errors.New("OIDC response did not include an ID token")
+		return OIDCClaims{}, errors.New("OIDC response did not include an ID token")
 	}
 	idToken, err := endpoints.verifier.Verify(ctx, raw)
 	if err != nil {
-		return "", "", err
+		return OIDCClaims{}, err
 	}
 	var claims struct {
 		AuthorizedParty string `json:"azp"`
+		PreferredUser   string `json:"preferred_username"`
+		Name            string `json:"name"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
-		return "", "", err
+		return OIDCClaims{}, err
 	}
 	if idToken.Issuer != c.issuer || idToken.Nonce != nonce || idToken.Subject == "" || len(idToken.Subject) > 255 ||
 		len(idToken.Audience) != 1 || (claims.AuthorizedParty != "" && claims.AuthorizedParty != c.oauth.ClientID) {
-		return "", "", errors.New("OIDC ID token identity or login transaction did not match")
+		return OIDCClaims{}, errors.New("OIDC ID token identity or login transaction did not match")
 	}
-	return idToken.Issuer, idToken.Subject, nil
+	return OIDCClaims{
+		Issuer: idToken.Issuer, Subject: idToken.Subject,
+		LoginName: claims.PreferredUser, DisplayName: claims.Name,
+	}, nil
 }

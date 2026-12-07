@@ -108,7 +108,7 @@ $('loginForm').onsubmit = async event => {
 
 const OIDC_ERRORS = {
   invalid: () => t('企业登录校验失败，请重新尝试', 'Enterprise sign-in could not be verified. Try again.'),
-  unlinked: () => t('该企业账号尚未关联平台账号：请先用密码登录，然后绑定企业账号', 'This enterprise account is not linked to a platform account. Sign in with your password, then link it.'),
+  nametaken: () => t('企业账号的用户名已被平台占用，无法自动创建账号。请联系平台管理员', 'The enterprise account name is already taken on this platform, so an account could not be created. Contact a platform administrator.'),
   linkfailed: () => t('绑定失败：该企业账号可能已关联到其他平台账号', 'Linking failed: the enterprise account may already belong to another platform account.'),
   unavailable: () => t('企业登录暂时不可用，请联系管理员', 'Enterprise sign-in is temporarily unavailable. Contact an administrator.'),
   disabled: () => t('账号已停用，请联系平台管理员', 'This account has been disabled. Contact a platform administrator.'),
