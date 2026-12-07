@@ -184,7 +184,7 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
-	command, err = projectCommandEnvironment(ctx, command, s.profile.Environment)
+	command, err = sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
@@ -267,7 +267,7 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	if s.profile.Privileged {
 		return "", fmt.Errorf("%w: 特权 Docker 沙箱不允许执行网络隔离门禁命令", errProcessNotStarted)
 	}
-	command, err := projectCommandEnvironment(ctx, command, s.profile.Environment)
+	command, err := sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
