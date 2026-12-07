@@ -22,16 +22,17 @@ const validationNoticeMessages = () => ({
   tooLong: (el) => lfT(`最多 ${el.maxLength} 个字符`, `Use ${el.maxLength} characters or fewer.`),
   tooShort: (el) => lfT(`至少 ${el.minLength} 个字符`, `Use ${el.minLength} characters or more.`),
 });
-function validationMessageFor(el){
+function validationMessageFor(el, nativeMessage = el?.validationMessage || ''){
   const v = el?.validity;
   if (!v || v.valid) return '';
+  if (v.customError) return nativeMessage;
   const copy = validationNoticeMessages();
   for (const key of ['valueMissing','badInput','typeMismatch','patternMismatch','rangeUnderflow','rangeOverflow','stepMismatch','tooLong','tooShort']) {
     if (!v[key]) continue;
     const text = copy[key];
     return typeof text === 'function' ? text(el) : text;
   }
-  return el.validationMessage || '';
+  return nativeMessage;
 }
 // 原生气泡弹出时不触发任何事件，所以接管 validationMessage，再在聚焦/输入时补一个可读的提示。
 function showValidationNotice(el, message = el?.validationMessage){
@@ -53,7 +54,14 @@ function localizeNativeValidation(){
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'validationMessage');
     if (!descriptor?.get || descriptor.set) continue;
     const original = descriptor.get;
-    Object.defineProperty(proto, 'validationMessage', { configurable: true, get(){ return active() && this.willValidate && !this.validity.valid ? validationMessageFor(this) : original.call(this); } });
+    Object.defineProperty(proto, 'validationMessage', {
+      configurable: true,
+      get() {
+        const nativeMessage = original.call(this);
+        if (!active() || !this.willValidate || this.validity.valid) return nativeMessage;
+        return validationMessageFor(this, nativeMessage);
+      },
+    });
     const nativeReport = proto.reportValidity;
     if (nativeReport) proto.reportValidity = function(){ const ok = nativeReport.call(this); if (!ok && active()) showValidationNotice(this); return ok; };
   }
@@ -75,7 +83,7 @@ function localizeNativeValidation(){
     if (!first) return;
     event.preventDefault();
     first.focus();
-    showValidationNotice(first, validationMessageFor(first));
+    showValidationNotice(first);
   }, true);
   // 键盘在输入框里按 Enter 同样会触发原生提交；focusin 后监听一次 submit 兜底（阻止默认提交即可，不需要原生气泡）。
   document.addEventListener('submit', event => {
@@ -84,7 +92,7 @@ function localizeNativeValidation(){
     const first = invalidField(form);
     if (!first) return;
     event.preventDefault();
-    showValidationNotice(first, validationMessageFor(first));
+    showValidationNotice(first);
   }, true);
   // 气泡出现后会随第一次输入消失；有提示时也在输入后收起自己。
   document.addEventListener('input', () => { const host = document.getElementById('validationNotice'); if (host) host.hidden = true; }, true);

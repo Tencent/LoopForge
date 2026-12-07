@@ -17,6 +17,12 @@ test.describe('native form validation follows the interface language', () => {
     // 填入内容后提示收起，提交可以继续。
     await name.fill('e2e validation probe');
     await expect(notice).toBeHidden();
+
+    await name.evaluate(input => input.setCustomValidity('请使用其他密钥名称'));
+    await page.locator('#accessTokenForm button[type="submit"]').click();
+    await expect(name).toHaveJSProperty('validationMessage', '请使用其他密钥名称');
+    await expect(notice).toHaveText('请使用其他密钥名称');
+    await expect(notice).toBeVisible();
     expect(errors).toEqual([]);
   });
 
