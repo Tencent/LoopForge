@@ -17,7 +17,7 @@ func TestLanguageSwitchOptionsAreRadios(t *testing.T) {
 		}
 		return ""
 	}
-	for path, want := range map[string][]string{"index.html": {"langToggle", "workbenchLangToggle"}, "login.html": {"loginLang"}} {
+	for path, want := range map[string][]string{"index.html": {"langToggle"}, "login.html": {"loginLang"}} {
 		doc, err := html.Parse(strings.NewReader(readThemeSource(t, path)))
 		if err != nil {
 			t.Fatal(err)

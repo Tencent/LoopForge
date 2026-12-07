@@ -14,6 +14,7 @@
   "Agent 浏览器尚未启动：工作区文件预览需要它所在的执行环境": "Start the agent browser to preview files from its workspace.",
   "Base URL 必须以 http:// 或 https:// 开头": "Base URL must start with http:// or https://",
   "CLI 异常退出，未完成本轮回复": "The CLI exited before completing the reply.",
+  "回复已提交，平台结束 CLI 进程": "The reply was submitted and the platform stopped the CLI process.",
   "CLI 默认模型": "CLI default model",
   "Git SSH 密钥": "Git SSH keys",
   "LOOP 轨迹效率异常": "Unusual LOOP trajectory efficiency",
@@ -152,6 +153,8 @@
   "该用户名已被使用": "This username is already in use.",
   "省 Token": "Fewer tokens",
   "等待人工确认": "Awaiting human approval",
+  "运行正在等待人工确认，无需暂停": "This run is already waiting for human approval.",
+  "已解除暂停：运行仍在等待人工确认": "Pause cleared. The run is still waiting for human approval.",
   "管理员已确认收到": "An admin confirmed receipt",
   "绑定链接无效": "This binding link is invalid",
   "继续开发分支": "Continue a branch",
@@ -203,5 +206,7 @@
   "飞书开放平台地址（可选）": "Feishu Open API URL (Optional)",
   "请提供 projectId 和 GitHub 仓库地址 repoUrl，名称和仓库标识会自动识别": "Enter projectId and the GitHub repository URL (repoUrl). The repository name and ID are detected automatically.",
   "飞书知识库 / 云文档": "Feishu Wiki / Docs",
+  "Docker 隔离沙箱": "Docker sandbox",
+  "通用后端容器沙箱": "Docker sandbox",
   "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox."
 }

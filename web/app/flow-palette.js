@@ -65,7 +65,7 @@ const flowPalette=(()=>{
         :`${model} · 本项目`;
     }
     const owner=(state.data?.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
-    return `${model} · 共享自 ${owner}`;
+    return lfT(`${model} · 共享自 ${owner}`,`${model} · Shared from ${owner}`);
   }
   const matches=(q,...texts)=>!q||texts.join(' ').toLowerCase().includes(q);
 

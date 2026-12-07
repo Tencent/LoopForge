@@ -255,7 +255,11 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					continue
 				}
 				e.stateMu.Lock()
-				parked, err := e.repo.ParkRunForApproval(r)
+				// A pause flag set just before this park (between the tick's
+				// pause check and here) is superseded by the gate when no
+				// pause checkpoint exists: clear it in the same guarded update
+				// instead of leaving it to block the gate decision.
+				parked, err := e.repo.ParkRunForApproval(r, len(pauseCheckpoints(r)) == 0)
 				e.stateMu.Unlock()
 				if err != nil {
 					log.Printf("park run %s for approval: %v", runID, err)
@@ -413,6 +417,12 @@ func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerS
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
+	// The built-in recipe runs on the platform image and is never built. When
+	// that image is missing from the daemon the node fails immediately, so a
+	// "first run: building" notice would be a lie.
+	if runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) && runtime.IsolatedRuntimeImage() != "" {
+		return false
+	}
 	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
@@ -432,6 +442,9 @@ func formatElapsedCN(d time.Duration) string {
 	return fmt.Sprintf("%d 分 %d 秒", min, rem)
 }
 
+// A missing preloaded image only matters when the sandbox has to create its
+// container; the runtime reports it there, so a sandbox that is already running
+// keeps serving the following nodes.
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
 	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
