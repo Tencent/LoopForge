@@ -166,6 +166,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
+			Squad         *domain.StartSquadRequest  `json:"squad,omitempty"`
 			WorkflowID    string                     `json:"workflowId"`
 			Input         string                     `json:"input"`
 			ProjectID     string                     `json:"projectId"`
@@ -183,6 +184,11 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
 		req.WorkflowID = strings.TrimSpace(req.WorkflowID)
+		scope := scheduledAssetsFrom(r.Context())
+		if req.Squad != nil && (preflight || req.Draft != nil || req.ProjectID == "" || req.WorkflowID != "" || scope.Version.ID != "") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "小队须在指定项目中独立发起"})
+			return
+		}
 		var project domain.Project
 		if req.ProjectID != "" {
 			var ok bool
@@ -197,7 +203,6 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if workflowFound && !workflow.Shared && !workflow.Generic {
 			workflowProject = workflow.ProjectID
 		}
-		scope := scheduledAssetsFrom(r.Context())
 		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", req.WorkflowID)
 		if scopedWorkflow {
 			if err := h.repo.ValidateSharedScheduleAssets(scope.Version); err != nil {
@@ -232,7 +237,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		var repositoryID string
 		if req.RepositoryID != nil {
 			repositoryID = strings.TrimSpace(*req.RepositoryID)
-		} else if workflow.Generic {
+		} else if req.Squad != nil || workflow.Generic {
 			repositoryID = strings.TrimSpace(project.DefaultRepositoryID)
 		}
 		if repositoryID != "" {
@@ -265,7 +270,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			c.JSON(http.StatusOK, check)
 			return
 		}
-		v, err := h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
+		var v domain.Run
+		var err error
+		if req.Squad != nil {
+			v, err = h.engine.StartSquad(r.Context(), *req.Squad, req.Input, repositories, executionContext)
+		} else {
+			v, err = h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
+		}
 		if err != nil {
 			if errors.Is(err, repo.ErrWorkspaceInUse) {
 				respond(c, HTTPError{http.StatusConflict, err.Error()})
@@ -554,7 +565,13 @@ func publicRun(run domain.Run, summary bool, languages ...locale.Language) domai
 		cp.FailureKind = n.RecoveryKind()
 		cp.RecoveryState = n.EffectiveRecoveryState()
 		cp.Error = gitwork.Redact(cp.Error)
+		if cp.SquadDecision != nil {
+			d := *cp.SquadDecision
+			d.Summary = gitwork.Redact(d.Summary)
+			cp.SquadDecision = &d
+		}
 		if summary {
+			cp.SquadDecision = nil
 			cp.Output = ""
 			cp.OutputTail = ""
 			cp.Error = clipRunText(cp.Error, 160)
@@ -604,7 +621,7 @@ func publicLiveRun(run domain.Run) domain.Run {
 	// events from it before the detail view's history cap is applied.
 	events := run.Events
 	run = publicRun(run, false)
-	if run.WorkflowSnapshot.CollaborationMode != "group" {
+	if run.WorkflowSnapshot.CollaborationMode != "group" && run.WorkflowSnapshot.Squad == nil {
 		run.Events = nil
 		for _, event := range events {
 			if event.Type == domain.RunEventSandboxSelected {
