@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -44,7 +45,8 @@ func NewOIDCClientFromEnv() (*OIDCClient, error) {
 	if issuer == "" && clientID == "" && secret == "" && callback == "" && method == "" {
 		return nil, nil
 	}
-	if !validOIDCURL(issuer) || len(issuer) > 512 || clientID == "" || secret == "" || !validOIDCURL(callback) {
+	allowHTTP := oidcHTTPAllowed()
+	if !validOIDCURL(issuer, allowHTTP) || len(issuer) > 512 || clientID == "" || secret == "" || !validOIDCURL(callback, allowHTTP) {
 		return nil, errors.New("OIDC requires a valid issuer, client ID, client secret and redirect URL")
 	}
 	redirect, _ := url.Parse(callback)
@@ -71,11 +73,20 @@ func NewOIDCClientFromEnv() (*OIDCClient, error) {
 	}, nil
 }
 
-func validOIDCURL(raw string) bool {
-	return !strings.ContainsAny(raw, "?#") && validOIDCEndpoint(raw, true)
+// oidcHTTPAllowed reports whether plain HTTP endpoints beyond loopback are
+// accepted. HTTPS stays the default; an operator on a trusted LAN can turn it
+// on with AGENTFLOW_OIDC_ALLOW_HTTP=true instead of issuing certificates for
+// every internal host.
+func oidcHTTPAllowed() bool {
+	enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("AGENTFLOW_OIDC_ALLOW_HTTP")))
+	return err == nil && enabled
 }
 
-func validOIDCEndpoint(raw string, allowLoopbackHTTP bool) bool {
+func validOIDCURL(raw string, allowHTTP bool) bool {
+	return !strings.ContainsAny(raw, "?#") && validOIDCEndpoint(raw, allowHTTP)
+}
+
+func validOIDCEndpoint(raw string, allowHTTP bool) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || strings.Contains(raw, "#") {
 		return false
@@ -84,7 +95,10 @@ func validOIDCEndpoint(raw string, allowLoopbackHTTP bool) bool {
 		return true
 	}
 	ip := net.ParseIP(u.Hostname())
-	return allowLoopbackHTTP && u.Scheme == "http" && (strings.EqualFold(u.Hostname(), "localhost") || ip.IsLoopback())
+	if strings.EqualFold(u.Hostname(), "localhost") || ip.IsLoopback() {
+		return true
+	}
+	return allowHTTP && u.Scheme == "http"
 }
 
 func (c *OIDCClient) Origin() string {
@@ -118,8 +132,9 @@ func (c *OIDCClient) discover(ctx context.Context) (*oidcEndpoints, error) {
 	if err := provider.Claims(&metadata); err != nil {
 		return nil, err
 	}
+	allowHTTP := strings.HasPrefix(c.issuer, "http://")
 	for _, endpoint := range []string{config.Endpoint.AuthURL, config.Endpoint.TokenURL, metadata.JWKSURL} {
-		if !validOIDCEndpoint(endpoint, strings.HasPrefix(c.issuer, "http://")) {
+		if !validOIDCEndpoint(endpoint, allowHTTP) {
 			return nil, errors.New("OIDC discovery returned an invalid endpoint")
 		}
 	}
