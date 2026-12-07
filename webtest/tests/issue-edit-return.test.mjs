@@ -43,6 +43,58 @@ test('choosing a LOOP for a direct requirement saves LOOP delivery before start 
   app.document.querySelector('#confirmCancelBtn').click();
 });
 
+test('starting a LOOP from the editor waits for an attachment upload still in flight', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const flow = { id: 'project-delivery', name: 'Project delivery', projectId: issue.projectId, status: 'published', publishedRevision: 1 };
+  const withFlow = { ...issue, workflowId: flow.id, sopMode: 'sop' };
+  const order = [];
+  let finishUpload;
+  app.router.post('/api/issues/edit-detail/attachments', () => {
+    order.push('upload');
+    return new Promise(resolve => { finishUpload = resolve; });
+  });
+  app.router.put('/api/issues', call => { order.push('save'); return { ...withFlow, ...call.body }; });
+  app.router.post('/api/issues/edit-detail/dispatch-preflight', () => {
+    order.push('preflight');
+    return { workflowId: flow.id, steps: [], repositories: [] };
+  });
+  app.evaluate(`
+    state.projectFilter='project-1';
+    state.data.issues=[${JSON.stringify(withFlow)}];
+    state.data.workflows=[${JSON.stringify(flow)}];
+    openIssue(state.data.issues[0]);
+    void addIssueEditFiles([new File(['<p>prototype</p>'],'prototype.html',{type:'text/html'})]);
+  `);
+  await settle(2);
+  const dispatch = app.document.querySelector('#dispatchIssue');
+  dispatch.click();
+  await settle(4);
+  assert.deepEqual(order, ['upload'], 'nothing is saved or started while the upload runs');
+  assert.equal(dispatch.textContent, 'Uploading attachments…');
+
+  finishUpload([{ id: 'att-1', name: 'prototype.html', kind: 'html', size: 16 }]);
+  await settle(6);
+  assert.deepEqual(order, ['upload', 'save', 'preflight']);
+  app.document.querySelector('#confirmCancelBtn').click();
+  await settle(2);
+
+  order.length = 0;
+  app.router.post('/api/issues/edit-detail/attachments', () => {
+    order.push('upload');
+    return new Promise(resolve => { finishUpload = resolve; });
+  });
+  app.evaluate(`void addIssueEditFiles([new File(['<p>second</p>'],'second.html',{type:'text/html'})])`);
+  await settle(2);
+  dispatch.click();
+  await settle(2);
+  finishUpload({ status: 500, body: { error: 'attachment upload failed' } });
+  await settle(6);
+  assert.deepEqual(order, ['upload'], 'a failed upload does not start the run');
+  assert.match(app.document.querySelector('#toastContainer').textContent, /attachment upload failed/);
+  assert.equal(dispatch.disabled, false);
+});
+
 test('saving an edit started from the detail drawer reopens that drawer on its tab', async (t) => {
   const app = await loadApp();
   t.after(app.close);

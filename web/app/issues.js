@@ -676,10 +676,10 @@ function openIssue(issue=null){
   setupIssueEditRichInput(issue);
   $('#issueModal').classList.add('open');
 }
-let issueEditAttachmentsState={issueId:'',items:[]};
+let issueEditAttachmentsState={issueId:'',items:[],uploads:new Set()};
 function resetIssueEditAttachments(issueId=''){
   issueEditAttachmentsState.items.forEach(item=>{if(item.isPending&&item.url)URL.revokeObjectURL(item.url)});
-  issueEditAttachmentsState={issueId,items:[]};
+  issueEditAttachmentsState={issueId,items:[],uploads:new Set()};
   return issueEditAttachmentsState;
 }
 async function updateIssueEditAttachments(issueId, update, message){
@@ -755,15 +755,22 @@ async function addIssueEditFiles(files){
   if(issueId){
     const form=new FormData();
     accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
-    try{
-      const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form})||[];
-      const addedIDs=new Set(added.map(a=>a.id));
-      await updateIssueEditAttachments(issueId,items=>[...items.filter(a=>!addedIDs.has(a.id)),...added],`已上传 ${added.length} 个附件`);
-    }catch(err){
-      if(edit===issueEditAttachmentsState)toast(err.message,'err');
-    }finally{
-      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-    }
+    // Resolves to false on failure. A run freezes attachments when it is created, so starting one waits for these.
+    const upload=(async()=>{
+      try{
+        const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form})||[];
+        const addedIDs=new Set(added.map(a=>a.id));
+        await updateIssueEditAttachments(issueId,items=>[...items.filter(a=>!addedIDs.has(a.id)),...added],`已上传 ${added.length} 个附件`);
+        return true;
+      }catch(err){
+        if(edit===issueEditAttachmentsState)toast(err.message,'err');
+        return false;
+      }finally{
+        accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      }
+    })();
+    edit.uploads.add(upload);
+    try{await upload}finally{edit.uploads.delete(upload)}
     return;
   }
   accepted.forEach(item=>{item.isPending=true});
@@ -1048,6 +1055,11 @@ async function dispatchIssue(){
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
     if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
+    const uploads=[...issueEditAttachmentsState.uploads];
+    if(uploads.length){
+      button.textContent=lfT('正在上传附件…','Uploading attachments…');
+      if((await Promise.all(uploads)).includes(false))return;
+    }
     button.textContent=lfT('正在保存…','Saving…');
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;
