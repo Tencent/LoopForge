@@ -86,10 +86,21 @@ func TestRunControlMissingRunKeepsSentinel(t *testing.T) {
 	t.Parallel()
 	_, store := retryEngine(t)
 	engine := New(store, runtime.NewManager(t.TempDir()))
-	if err := engine.ResumePausedContext(context.Background(), "missing-run", ""); err == nil || err.Error() != "run not found" {
-		t.Fatalf("err = %v, want run not found", err)
+	ctx := context.Background()
+	checks := map[string]func() error{
+		"approve":       func() error { return engine.Approve("missing-run", "n", "") },
+		"pass":          func() error { return engine.Pass("missing-run", "n", "") },
+		"reject":        func() error { return engine.Reject("missing-run", domain.RejectRequest{NodeID: "n"}) },
+		"retry":         func() error { return engine.RetryContext(ctx, "missing-run", "n", "", "") },
+		"decline-retry": func() error { return engine.DeclineRetry("missing-run", "n") },
+		"cancel":        func() error { return engine.Cancel("missing-run") },
+		"pause":         func() error { return engine.Pause("missing-run") },
+		"resume":        func() error { return engine.ResumePausedContext(ctx, "missing-run", "") },
+		"refresh-sop":   func() error { return engine.RefreshRunSOP("missing-run") },
 	}
-	if err := engine.Approve("missing-run", "n", ""); err == nil || err.Error() != "run not found" {
-		t.Fatalf("err = %v, want run not found", err)
+	for name, call := range checks {
+		if err := call(); err == nil || err.Error() != "run not found" {
+			t.Errorf("%s: err = %v, want run not found", name, err)
+		}
 	}
 }

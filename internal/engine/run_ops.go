@@ -58,6 +58,13 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 func (e *Engine) Cancel(runID string) error {
 	cancelled, err := e.repo.CancelQueuedRun(runID)
 	if err != nil {
+		// The queued fast path reads the row through gorm, which reports a
+		// missing run as a raw "record not found". Answer with the same
+		// sentinel the other run-control entry points use so the HTTP layer
+		// can localize it per request.
+		if _, ok := e.repo.RunState(runID); !ok {
+			return runNotFoundError()
+		}
 		return err
 	}
 	if cancelled {
