@@ -77,7 +77,7 @@ func TestSOPCatalogMarksFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<div class="overview-metric danger${failed>0?' is-bad':''}"><span>失败运行</span>`,
+		`<div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>失败运行</span>`,
 		`<span${m.failedRuns>0?' class="is-bad"':''}><b>${m.failedRuns||0}</b>${lfT('失败','Failed')}</span>`,
 	} {
 		if !strings.Contains(string(src), want) {
