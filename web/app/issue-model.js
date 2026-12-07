@@ -198,7 +198,7 @@ function clientIssueLanes(issue){
     lane.latestRunId=run.id;
     const nodeFailed=Object.values(run.nodes||{}).some(n=>n?.status==='failed');
     const nodeWait=Object.values(run.nodes||{}).some(n=>n?.status==='waiting_approval');
-    lane.status=run.status==='queued'?'active':nodeFailed||run.status==='failed'||run.status==='cancelled'?'attention':nodeWait||run.status==='waiting'?'waiting':run.status==='succeeded'?'succeeded':['running','queued'].includes(run.status)?'active':'active';
+    lane.status=run.status==='queued'?'active':nodeFailed||run.status==='failed'||normalizeRunStatus(run.status)==='cancelled'?'attention':nodeWait||run.status==='waiting'?'waiting':run.status==='succeeded'?'succeeded':['running','queued'].includes(run.status)?'active':'active';
   });
   tasks.forEach(task=>{
     if(!task.workflowId)return;
@@ -287,7 +287,7 @@ function issueRunHealth(i){
   if(isGhostRun(run))return'active';
   if(run?.status==='succeeded')return'closed';
   // A run the user cancelled ended on purpose: it can be triggered again but is not a to-do.
-  if(run?.status==='cancelled')return'not_started';
+  if(normalizeRunStatus(run?.status)==='cancelled')return'not_started';
   if(run?.status==='failed'||issueHasFailedNode(run))return'attention';
   if(issueClarifying(i.id))return'active';
   if(clarificationNeedsConfirm(i))return'attention';
@@ -315,7 +315,7 @@ function issueMatchesRunFilter(i,filter){
 }
 function issueHealthRank(i){if(issueNeedsMe(i))return 0;return ({attention:0,active:1,not_started:2,closed:3}[issueRunHealth(i)]??4)}
 function currentRunNode(i){
-  const {run,workflow}=issueExecution(i);if(!run||run.status==='queued')return null;
+  const {run,workflow}=issueExecution(i);if(!run||run.status==='queued'||normalizeRunStatus(run.status)==='cancelled')return null;
   const defs=run.workflowSnapshot?.nodes||workflow?.nodes||[];
   const entries=Object.entries(run.nodes||{});
   const hit=entries.find(([,n])=>n.status==='failed')||entries.find(([,n])=>n.status==='waiting_approval')||entries.find(([,n])=>n.status==='running');
@@ -350,7 +350,7 @@ function issueOutcome(i){
     return{key:'confirm',short:'待确认',title:'请确认澄清结论并写回原单',body:'结论已追加到平台说明。确认写回原单（追加评论）后，即可开始触发需求执行 LOOP。'};
   }
   if(conversationWorkspaceIssue(i)){const c=conversationIssueStage(i);return{key:c.ended?'idle':c.key==='closed'?'closed':'active',short:c.short,title:`对话交付 · ${c.label}`,body:c.hint};}
-  if(latestIssueRun(i)?.status==='cancelled')return{key:'idle',short:'已取消',title:'运行已取消',body:'这次运行已结束且工作区已清理，不能接着原记录重试。可以重新触发整条 LOOP。'};
+  if(normalizeRunStatus(latestIssueRun(i)?.status)==='cancelled')return{key:'idle',short:'已取消',title:'运行已取消',body:'这次运行已结束且工作区已清理，不能接着原记录重试。可以重新触发整条 LOOP。'};
   if(health==='attention')return{key:'attention',short:'失败',title:'运行失败',body:`停在「${stage.label}」。可从失败节点重试，或整条重新触发。`};
   if(stage.key==='waiting')return{key:'waiting',short:'待确认',title:'等待确认',body:`「${stage.label}」需要批准后才会继续。`};
   if(health==='active')return{key:'active',short:'进行中',title:'进行中',body:`当前在「${stage.label}」。`};
@@ -490,7 +490,7 @@ function canRetriggerIssue(issue,run){
   const current=run||latestIssueRun(issue);
   if(current&&['queued','running','waiting'].includes(current.status))return false;
   if(deliveryLocked(issue))return true;
-  return ['succeeded','failed','cancelled'].includes(current?.status);
+  return ['succeeded','failed','cancelled'].includes(normalizeRunStatus(current?.status));
 }
 function retriggerButton(issue,run,{ghost=false,cls}={}){
   if(!canRetriggerIssue(issue,run))return'';
@@ -514,7 +514,7 @@ function issueActionButtons(i){
   if(issueClarifying(i.id))return `<button type="button" class="issue-act" data-open-issue="${escapeHTML(i.id)}" data-dtab="clarify">查看分析</button>${more}`;
   if(clarificationNeedsConfirm(i))return `<button type="button" class="issue-act primary" data-open-issue="${escapeHTML(i.id)}" data-dtab="clarify">确认结论</button>${more}`;
   if(stage.key==='waiting')return `<button type="button" class="issue-act primary" data-open-issue="${escapeHTML(i.id)}" data-dtab="sop">${run?.pauseRequested?'继续流程':'去确认'}</button>${more}`;
-  if(run?.status==='cancelled')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
+  if(normalizeRunStatus(run?.status)==='cancelled')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
   if(run?.status==='failed'){
     return `<button type="button" class="issue-act danger" data-open-issue="${escapeHTML(i.id)}" data-dtab="sop" title="查看失败原因并选择恢复方式">处理失败</button>${more}`;
   }
@@ -731,11 +731,14 @@ function issueCurrentStage(i){
     if(String(i.deliveryState||'').toLowerCase()==='reopened')return{key:'active',label:issueStatusLabel(i.status),hint:'已重新打开，当前状态以需求状态为准'};
     return{key:'closed',label:'交付闭环',hint:'全部节点已通过'};
   }
-  const nestedWait=issueNestedWaitingStage(i);
+  const nestedWait=normalizeRunStatus(run.status)==='cancelled'?null:issueNestedWaitingStage(i);
   if(nestedWait)return nestedWait;
-  const definitions=run.workflowSnapshot?.nodes||workflow?.nodes||[],byID=new Map(definitions.map(n=>[n.id,n])),entries=Object.entries(run.nodes||{});
+  const definitions=run.workflowSnapshot?.nodes||workflow?.nodes||[],byID=new Map(definitions.map(n=>[n.id,n]));
+  const entries=Object.entries(run.nodes||{}).map(([id,node])=>[id,runNodeForDisplay(run,node)]);
   const ghost=isGhostRun(run);
-  const current=entries.find(([,n])=>n.status==='failed')||entries.find(([,n])=>n.status==='waiting_approval')||entries.find(([,n])=>n.status==='running')||entries.find(([,n])=>n.status==='pending_input')||entries.find(([,n])=>n.status==='cancelled');
+  const findStatus=status=>entries.find(([,n])=>n.status===status);
+  const current=normalizeRunStatus(run.status)==='cancelled'?findStatus('cancelled'):
+    findStatus('failed')||findStatus('waiting_approval')||findStatus('running')||findStatus('pending_input')||findStatus('cancelled');
   if(current){
     const [id,node]=current,name=byID.get(id)?.name||id;
     if(node.status==='failed')return{key:'attention',label:`失败 · ${name}`,hint:String(node.error||'门禁失败').slice(0,120)};
@@ -748,6 +751,6 @@ function issueCurrentStage(i){
     return{key:'active',label:name,hint:'Agent 正在执行'};
   }
   if(run.status==='failed')return{key:'attention',label:'运行失败',hint:'打开查看失败原因'};
-  if(run.status==='cancelled')return{key:'attention',label:'运行已取消',hint:'可重新触发整条 LOOP，不能接着这次运行重试'};
+  if(normalizeRunStatus(run.status)==='cancelled')return{key:'attention',label:'运行已取消',hint:'可重新触发整条 LOOP，不能接着这次运行重试'};
   const last=[...entries].reverse().find(([,n])=>n.status==='succeeded');return{key:'not_started',label:last?(byID.get(last[0])?.name||last[0]):'等待调度',hint:last?'等待下一节点':'尚未开始'}
 }
