@@ -63,7 +63,7 @@ const flowPalette=(()=>{
     const lead=owners?.has(a.id)?`${owners.get(a.id)} · `:'';
     if(a.projectId===projectId)return lead?`${lead}${model}`:`${model} · 本项目`;
     const owner=(state.data?.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
-    return `${lead}${model} · 共享自 ${owner}`;
+    return lead+lfT(`${model} · 共享自 ${owner}`,`${model} · Shared from ${owner}`);
   }
   const matches=(q,...texts)=>!q||texts.join(' ').toLowerCase().includes(q);
 

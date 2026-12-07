@@ -11,7 +11,7 @@ const modifiers = (e) =>
 const keyText = { Enter: "\r", Tab: "\t" };
 const buttonName = (b) => (b === 1 ? "middle" : b === 2 ? "right" : "left");
 const deniedError = "无权操作";
-const startingText = "正在启动 Agent 浏览器…";
+const startingLabel = () => uiText("正在启动 Agent 浏览器…", "Starting Agent Browser…");
 
 // AgentBrowser is the side panel's 浏览器 tab. Dev server addresses
 // (http://localhost:PORT) and workspace files (file:///workspace/…) open
@@ -635,7 +635,7 @@ function ScreencastBrowser({
 
     function notify(message) {
       if (!alive || !message) return;
-      if (message.includes(deniedError)) {
+      if (message.includes(deniedError) || /permission denied/i.test(message)) {
         // Viewers of the project see the browser but cannot drive it.
         readOnly = true;
         queue = [];
@@ -652,7 +652,7 @@ function ScreencastBrowser({
       if (!alive || !next) return;
       state = next;
       if (!next.available) {
-        if (starting && Date.now() - starting < 240000) setOverlay({ text: startingText, tone: "idle" });
+        if (starting && Date.now() - starting < 240000) setOverlay({ text: startingLabel(), tone: "idle" });
         else {
           starting = 0;
           setOverlay({ text: next.reason || "Agent 浏览器尚未启动", tone: "idle", start: !readOnly });
@@ -709,7 +709,7 @@ function ScreencastBrowser({
     async function startBrowser(body = { operation: "start" }) {
       if (readOnly || starting) return;
       starting = Date.now();
-      setOverlay({ text: startingText, tone: "idle" });
+      setOverlay({ text: startingLabel(), tone: "idle" });
       if (send({ ...body, ensure: true })) return;
       try {
         const next = await call({ ...body, ensure: true, after: seq });
@@ -725,7 +725,7 @@ function ScreencastBrowser({
     }
     function navigate(url) {
       if (readOnly) {
-        notify(deniedError);
+        notify(uiText("无权操作", "Permission denied"));
         return;
       }
       if (state?.available) command({ operation: "navigate", url });

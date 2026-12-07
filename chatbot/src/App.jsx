@@ -576,7 +576,7 @@ export default function App() {
     try {
       localStorage.setItem(key, JSON.stringify(draft));
     } catch {
-      chat.setError("浏览器存储空间不足，草稿仍保留在当前页面。请移除较大的附件后重试。");
+      chat.setError(uiText("浏览器存储空间不足，草稿仍保留在当前页面。请移除较大的附件后重试。", "Browser storage is full. Your draft is still on this page; remove large attachments and try again."));
     }
   }
   function clearDraftIfUnchanged(key, snapshot) {
@@ -769,7 +769,10 @@ export default function App() {
     const project = chat.projects.find((p) => p.id === id);
     if (project && !canChatInProject(project, chat.user)) {
       chat.setError(
-        `你还不是「${project.name}」的成员，不能在这个项目里对话。请项目 Owner 把你加入项目，或先用「个人对话」。`,
+        uiText(
+          `你还不是「${project.name}」的成员，不能在这个项目里对话。请项目 Owner 把你加入项目，或先用「个人对话」。`,
+          `You are not a member of “${project.name}” yet. Ask the project owner to add you, or use Personal chat first.`,
+        ),
       );
       return;
     }
@@ -1204,10 +1207,10 @@ export default function App() {
     if (!files.length) return;
     const completed = files.filter(file => !incompleteDownload.test(file.name.trim()));
     if (completed.length !== files.length)
-      chat.setError("有文件尚未下载完成。请等待下载结束后再上传。");
+      chat.setError(uiText("有文件尚未下载完成。请等待下载结束后再上传。", "Some files are still downloading. Wait for downloads to finish before uploading."));
     if (!completed.length) return;
     if (completed.length + attachments.length > maxMessageAttachments) {
-      chat.setError("每轮最多上传 8 个文件。");
+      chat.setError(uiText("每轮最多上传 8 个文件。", "You can upload up to 8 files per turn."));
       return;
     }
     const origin = visibleDraft.current.key;
@@ -1215,7 +1218,7 @@ export default function App() {
     const results = [];
     try {
       for (const file of completed) {
-        if (file.size > 10 * 1024 * 1024) throw Error("单个附件不能超过 10 MB");
+        if (file.size > 10 * 1024 * 1024) throw Error(uiText("单个附件不能超过 10 MB", "Attachments must be 10 MB or smaller"));
         // Show the picture as soon as it is pasted or dropped. A filename
         // chip alone leaves people unable to tell which screenshot is queued.
         const previewURL =
@@ -1225,7 +1228,7 @@ export default function App() {
         const slot = previewURL
           ? {
               id: localId("pending"),
-              name: file.name || "粘贴的图片",
+              name: file.name || uiText("粘贴的图片", "Pasted image"),
               mimeType: file.type,
               size: file.size,
               previewURL,
@@ -1241,7 +1244,7 @@ export default function App() {
               const reader = new FileReader();
               reader.onload = () => resolve(reader.result);
               reader.onerror = () =>
-                reject(Error("文件读取失败，请重新选择。"));
+                reject(Error(uiText("文件读取失败，请重新选择。", "Failed to read file. Please choose it again.")));
               reader.readAsDataURL(file);
             });
             results.push({
@@ -1292,7 +1295,7 @@ export default function App() {
   // rides along as a reference chip, without a token in the text.
   function addElementReference(ref) {
     if (references.length >= 12) {
-      chat.setError("每轮最多引用 12 个对象。");
+      chat.setError(uiText("每轮最多引用 12 个对象。", "You can reference up to 12 items per turn."));
       return;
     }
     setReferences((old) => [...old, ref]);
@@ -1369,7 +1372,7 @@ export default function App() {
         chat.open(saved.lastSessionId);
       }
     } catch (err) {
-      chat.setError(err?.message || "立即执行定时任务失败");
+      chat.setError(err?.message || uiText("立即执行定时任务失败", "Failed to run scheduled task now"));
     } finally {
       setRunningScheduleId("");
     }
@@ -1633,7 +1636,7 @@ export default function App() {
           <span
             className="session-run"
             data-run-state={runState.state}
-            title={`运行状态：${runState.label}`}
+            title={uiText(`运行状态：${runState.label}`, `Run status: ${displayCopy(runState.label)}`)}
           >
             {runState.label}
           </span>
@@ -1818,7 +1821,10 @@ export default function App() {
               {pinnedExecutor ? (
                 <span
                   className="conversation-engine"
-                  title={`本对话使用 ${pinnedExecutor.label}，对话开始后不能切换 CLI；换 CLI 请新建对话`}
+                  title={uiText(
+                    `本对话使用 ${pinnedExecutor.label}，对话开始后不能切换 CLI；换 CLI 请新建对话`,
+                    `This conversation uses ${pinnedExecutor.label}. Start a new conversation to switch CLIs.`,
+                  )}
                 >
                   <ModelProviderIcon
                     brand={engineBrand(pinnedExecutor.id)}
@@ -1848,8 +1854,8 @@ export default function App() {
                     ref={headerProjectPicker}
                     type="button"
                     className="conversation-project"
-                    title={`当前项目：${projectName}，点击切换项目`}
-                    aria-label={`当前项目：${projectName}，切换项目`}
+                    title={uiText(`当前项目：${projectName}，点击切换项目`, `Project: ${projectName} — click to switch`)}
+                    aria-label={uiText(`当前项目：${projectName}，切换项目`, `Project: ${projectName}, switch project`)}
                     aria-haspopup="listbox"
                     aria-expanded={menu?.type === "header-project"}
                     onClick={() =>
@@ -2020,7 +2026,7 @@ export default function App() {
           </div>
           <SlidingTabs
             className="sidebar-bucket-tabs"
-            aria-label="会话来源分栏"
+            aria-label={uiText("会话来源分栏", "Conversation source tabs")}
           >
             <button
               type="button"
@@ -2051,15 +2057,15 @@ export default function App() {
                 <span
                   className="sidebar-tab-dot"
                   data-tone="running"
-                  title={`${sidebarTabBadges.scheduled.running} 个运行中`}
-                  aria-label={`${sidebarTabBadges.scheduled.running} 个运行中`}
+                  title={uiText(`${sidebarTabBadges.scheduled.running} 个运行中`, `${sidebarTabBadges.scheduled.running} running`)}
+                  aria-label={uiText(`${sidebarTabBadges.scheduled.running} 个运行中`, `${sidebarTabBadges.scheduled.running} running`)}
                 />
               ) : sidebarTabBadges.scheduled.failed > 0 ? (
                 <span
                   className="sidebar-tab-dot"
                   data-tone="failed"
-                  title={`${sidebarTabBadges.scheduled.failed} 个失败`}
-                  aria-label={`${sidebarTabBadges.scheduled.failed} 个失败`}
+                  title={uiText(`${sidebarTabBadges.scheduled.failed} 个失败`, `${sidebarTabBadges.scheduled.failed} failed`)}
+                  aria-label={uiText(`${sidebarTabBadges.scheduled.failed} 个失败`, `${sidebarTabBadges.scheduled.failed} failed`)}
                 />
               ) : sidebarTab !== "scheduled" && sidebarTabBadges.scheduled.unread > 0 ? (
                 <span
@@ -2127,7 +2133,7 @@ export default function App() {
                         <section
                           key={group.key}
                           className="sidebar-project-section"
-                          aria-label={`定时任务 ${group.title} 的会话`}
+                          aria-label={uiText(`定时任务 ${group.title} 的会话`, `Conversations for scheduled task ${group.title}`)}
                         >
                           <div className="sidebar-task-head">
                             <button
@@ -2721,7 +2727,10 @@ export default function App() {
               <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
                 <span role="status" data-i18n-skip="">
-                  {displayCopy(`${chat.missingServerCLI.name} 未安装在平台服务器上。${chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}`)}
+                  {uiText(
+                    `${chat.missingServerCLI.name} 未安装在平台服务器上。${chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}`,
+                    `${chat.missingServerCLI.name} is not installed on the platform server.${chat.missingServerCLI.serverInstallable ? "" : " Ask an administrator to install it."}`,
+                  )}
                 </span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
@@ -2807,7 +2816,10 @@ export default function App() {
                       <button
                         ref={projectPicker}
                         className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
-                        title={`需求、仓库、角色和 LOOP 随项目切换。 ${conversationVisibility}`}
+                        title={uiText(
+                          `需求、仓库、角色和 LOOP 随项目切换。 ${conversationVisibility}`,
+                          `Requirements, repositories, roles, and LOOPs switch with the project. ${displayCopy(conversationVisibility)}`,
+                        )}
                         aria-label="选择项目"
                         aria-haspopup="listbox"
                         aria-expanded={menu?.type === "project"}
@@ -2863,7 +2875,7 @@ export default function App() {
                         <span
                           key={a.id}
                           className="composer-attachment-thumb is-uploading"
-                          title={`正在上传 ${a.name}`}
+                          title={uiText(`正在上传 ${a.name}`, `Uploading ${a.name}`)}
                         >
                           <span className="composer-attachment-preview">
                             <img src={a.previewURL} alt={a.name} />
@@ -2879,8 +2891,8 @@ export default function App() {
                             <button
                               type="button"
                               className="composer-attachment-preview"
-                              title={`${a.name} · 点击查看大图`}
-                              aria-label={`查看图片 ${a.name}`}
+                              title={uiText(`${a.name} · 点击查看大图`, `${a.name} · Click to view full image`)}
+                              aria-label={uiText(`查看图片 ${a.name}`, `View image ${a.name}`)}
                               onClick={() =>
                                 setImagePreview({ src: url, name: a.name })
                               }
@@ -2890,8 +2902,8 @@ export default function App() {
                             <button
                               type="button"
                               className="composer-attachment-remove"
-                              aria-label={`移除 ${a.name}`}
-                              title={`移除 ${a.name}`}
+                              aria-label={uiText(`移除 ${a.name}`, `Remove ${a.name}`)}
+                              title={uiText(`移除 ${a.name}`, `Remove ${a.name}`)}
                               onClick={() => removeAttachment(a)}
                             >
                               <HarnessIcon name="close" size={11} />
@@ -3280,7 +3292,7 @@ export default function App() {
                 {searchGroups.map((group) => (
                   <section
                     key={group.projectId}
-                    aria-label={`${group.name}的搜索结果`}
+                    aria-label={uiText(`${group.name}的搜索结果`, `Search results in ${group.name}`)}
                   >
                     <div className="date-label" data-i18n-skip={group.projectId ? "" : undefined}>{group.name}</div>
                     {group.sessions.map((s) => (
@@ -3318,8 +3330,10 @@ export default function App() {
             </>
           ) : dialog.type === "delete" ? (
             <p>
-              删除“<span data-i18n-skip="">{dialog.session.title}</span>”的聊天记录？本对话里还没提交 MR
-              的需求单会一并删除，已提交 MR 的需求和已保存的 LOOP 会保留。
+              {uiText(
+                <>删除“<span data-i18n-skip="">{dialog.session.title}</span>”的聊天记录？本对话里还没提交 MR 的需求单会一并删除，已提交 MR 的需求和已保存的 LOOP 会保留。</>,
+                <>Delete conversation “<span data-i18n-skip="">{dialog.session.title}</span>”? Unsubmitted requirements created in this chat will also be deleted; requirements with a PR/MR and saved LOOPs are kept.</>,
+              )}
             </p>
           ) : dialog.type === "edit" ? (
             <>
