@@ -3262,7 +3262,8 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runsView .runs-layout{flex:1 1 auto}
 #runsView .runs-layout:has(>.run-list>.run-list-empty){display:flex;flex-direction:column}
 #runsView .run-list:has(>.run-list-empty){flex:1 1 auto;display:flex;flex-direction:column}
-#runsView .run-row{box-sizing:border-box;display:grid;grid-template-columns:28px minmax(0,1fr) 104px 148px 64px 64px;gap:16px;align-items:center;width:100%;min-height:72px;margin:0;padding:14px 16px;border:0;border-radius:0;background:transparent;box-shadow:inset 0 -1px 0 var(--rl-line-soft);color:var(--rl-text);text-align:left;cursor:pointer;transition:background-color .18s}
+/* A status column narrower than its longest label ("待确认 · 有节点失败") takes the room from the title column, not from the rest of the row. */
+#runsView .run-row{box-sizing:border-box;display:grid;grid-template-columns:28px minmax(0,1fr) minmax(104px,max-content) 148px 64px 64px;gap:16px;align-items:center;width:100%;min-height:72px;margin:0;padding:14px 16px;border:0;border-radius:0;background:transparent;box-shadow:inset 0 -1px 0 var(--rl-line-soft);color:var(--rl-text);text-align:left;cursor:pointer;transition:background-color .18s}
 #runsView .run-row:hover,#runsView .run-row:focus-within{background:var(--rl-hover)}
 #runsView .run-row:focus-visible{outline:2px solid color-mix(in srgb,var(--rl-focus) 60%,transparent);outline-offset:-2px}
 #runsView .run-glyph{box-sizing:border-box;display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--rl-line-soft);border-radius:8px;background:var(--rl-neutral-fill);color:var(--rl-muted);transition:color .18s}
@@ -3310,7 +3311,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 @media(max-width:860px){
   #runsView .run-kpis{order:3;width:100%;margin-left:0}
   #runsView #refreshRuns{margin-left:auto}
-  #runsView .run-row{grid-template-columns:28px minmax(0,1fr) auto}
+  #runsView .run-row{grid-template-columns:28px minmax(0,1fr) max-content}
   #runsView .run-row-progress,#runsView .run-row-time,#runsView .run-row-actions{display:none}
 }
 @media(prefers-reduced-motion:reduce){

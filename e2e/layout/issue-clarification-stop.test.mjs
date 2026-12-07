@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 const webFile = name => fileURLToPath(new URL(`../../web/${name}`, import.meta.url));
 
 test('Stop stays under the pointer while the clarification transcript grows', async t => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({executablePath: process.env.E2E_CHROMIUM || undefined, args: ['--no-sandbox']});
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.route('http://loopforge.test/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
@@ -21,7 +21,7 @@ test('Stop stays under the pointer while the clarification transcript grows', as
   for (const css of ['styles.css', 'platform.css', 'product-v4.css']) {
     await page.addStyleTag({ path: webFile(css) });
   }
-  for (const js of ['app.js', 'app/composer.js', 'app/sync-schedule.js', 'app/issue-drawer.js']) {
+  for (const js of ['i18n-en.js', 'i18n.js', 'app/issue-model.js', 'app.js', 'app/composer.js', 'app/sync-schedule.js', 'app/issue-drawer.js']) {
     await page.addScriptTag({ path: webFile(js) });
   }
 
