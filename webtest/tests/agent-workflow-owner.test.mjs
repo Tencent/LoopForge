@@ -272,9 +272,17 @@ test('flow palette search matches every node using a role, beyond the summarized
 
   const desc = app.document.querySelector('#flowPaletteRoles [data-agent-id="qa-api"] small').textContent;
   assert.match(desc, /^联合验收 LOOP \/ 验证接口、验证鉴权 \+1 · /, 'the list keeps the summary');
+  const visible = () => [...app.document.querySelectorAll('#flowPaletteRoles .fd-pal-item')].filter((el) => !el.hidden).map((el) => el.dataset.agentId);
   app.evaluate(`document.getElementById('flowPaletteQ').value = '验证计费'; flowPalette.render()`);
-  const found = [...app.document.querySelectorAll('#flowPaletteRoles .fd-pal-item')].map((el) => el.dataset.agentId);
-  assert.deepEqual(found, ['qa-api']);
+  assert.deepEqual(visible(), ['qa-api']);
+  assert.equal(app.document.querySelector('[data-pal-group="role"]').hidden, false);
+
+  // A role without a same-named twin shows no node names, but is still found by them.
+  app.evaluate(`state.data.agents.push({ id: 'pm', projectId: 'project-b', name: '产品经理', description: 'pm', prompt: '',
+      rules: [], skills: [], mcpServers: [], artifactOutputs: [], verification: [] });
+    state.workflow.nodes.push({ id: 'scope', type: 'agent', name: '确认范围', agentId: 'pm', position: { x: 1000, y: 100 }, config: {} });
+    document.getElementById('flowPaletteQ').value = '确认范围'; flowPalette.render()`);
+  assert.deepEqual(visible(), ['pm']);
 });
 
 test('the role ID leads when it is all that tells two roles apart', async (t) => {
