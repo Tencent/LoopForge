@@ -3,11 +3,43 @@ package runtime
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestDeepSeekSubagentToolPolicyUsesExecutingAgent(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	const script = `
+import assert from 'node:assert/strict';
+const {apply} = await import(process.argv[1]);
+const reserved = [
+  'mcp__agentflow_session__submit_assistant_reply',
+  'mcp__agentflow_session__workbench_workspace_open',
+  'mcp__agentflow_session__workbench_platform_mode',
+];
+let guard;
+apply({tools: {guard: (check) => { guard = check; }}}, {subagentBlockedTools: reserved});
+const root = {session: {header: {id: 'main'}}};
+const child = {session: {header: {origin: 'subagent', id: 'child'}}};
+const resumed = {session: {header: {delegationDepth: 1, id: 'resumed'}}};
+for (const name of reserved) {
+  assert.match(guard({name, agent: child}), /Only Main Bot/);
+  assert.match(guard({name, agent: resumed}), /Only Main Bot/);
+  assert.match(guard({name}), /Only Main Bot/);
+  assert.equal(guard({name, agent: root}), undefined);
+}
+assert.equal(guard({name: 'mcp__agentflow_session__workbench_publish_artifact', agent: child}), undefined);
+`
+	if out, err := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", script, dshSubagentToolPolicyURL).CombinedOutput(); err != nil {
+		t.Fatalf("DeepSeek subagent tool policy: %v\n%s", err, out)
+	}
+}
 
 func TestDeepSeekOversizedPromptReachesCLIOnStdin(t *testing.T) {
 	dir := t.TempDir()
