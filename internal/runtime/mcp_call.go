@@ -618,7 +618,8 @@ func stdioMCPCall(server mcpCallServer, tool string, args map[string]any) (strin
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
-		IsError bool `json:"isError"`
+		StructuredContent json.RawMessage `json:"structuredContent"`
+		IsError           bool            `json:"isError"`
 	}
 	if json.Unmarshal(raw, &result) != nil {
 		return strings.TrimSpace(string(raw)), nil
@@ -632,7 +633,13 @@ func stdioMCPCall(server mcpCallServer, tool string, args map[string]any) (strin
 	if result.IsError {
 		return "", fmt.Errorf("mcp tool %s: %s", tool, strings.Join(blocks, "\n"))
 	}
-	return strings.Join(blocks, "\n"), nil
+	text := strings.Join(blocks, "\n")
+	// Same fallback as the HTTP client: a result may carry only structuredContent.
+	structured := strings.TrimSpace(string(result.StructuredContent))
+	if strings.TrimSpace(text) == "" && structured != "" && structured != "null" {
+		return structured, nil
+	}
+	return text, nil
 }
 
 func stdioMCPTools(server mcpCallServer) ([]string, error) {
