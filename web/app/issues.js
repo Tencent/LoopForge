@@ -185,7 +185,41 @@ function issueListEmptyState({noProjects,filtered}){
   if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。'];
   if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。'];
   if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.')];
-  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.')];
+  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('按上方「完成第一次交付」的步骤开始：新建需求并选择 LOOP，触发后在这里跟踪进度和产物。也可以同步已连接的 GitHub 仓库。','Follow “Complete your first delivery” above: create a requirement, choose a LOOP, then track its progress and artifacts here after you trigger it. You can also sync a connected GitHub repository.'),true];
+}
+let firstDeliveryGuideTouched=false;
+function firstDeliveryPrepItems(project){
+  const workflow=project?.workflowId&&(state.data.workflows||[]).find(w=>w.id===project.workflowId);
+  const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
+  const items=[];
+  items.push(workflow
+    ?{tone:'ok',title:lfT('LOOP 流程','LOOP'),html:`${lfT('默认 LOOP：','Default LOOP: ')}<b data-i18n-skip>${escapeHTML(workflowDisplayName(workflow))}</b>${lfT('。新建需求时也可以改选其他 LOOP。','. You can pick another LOOP when creating a requirement.')}`}
+    :{tone:'todo',title:lfT('LOOP 流程','LOOP'),html:lfT('项目还没有默认 LOOP。新建需求时选一套，或先在「流程模板」复制一套内置 LOOP。','This project has no default LOOP. Choose one when creating a requirement, or copy a built-in LOOP from Templates first.')});
+  items.push(repoCount
+    ?{tone:'ok',title:lfT('代码仓库','Repository'),html:lfT(`已绑定 ${repoCount} 个代码仓库。改代码、提 PR 的 LOOP 还需要你在「个人配置」里配好 Git 凭证。`,`${repoCount} ${repoCount===1?'repository is':'repositories are'} bound. LOOPs that change code or open PRs also need your Git credential in Personal settings.`)}
+    :{tone:'optional',title:lfT('代码仓库','Repository'),html:lfT('还没有绑定代码仓库。只产出文档的 LOOP 可以跳过；要改代码或提 PR，先在「项目配置」添加仓库。','No repository is bound. LOOPs that only produce documents can skip this; to change code or open PRs, add a repository in Project settings first.')});
+  items.push({tone:'info',title:lfT('模型与执行机器','Model and runner'),html:lfT('Agent 步骤需要所选 CLI 的模型凭证，在「个人配置」里填写；已有订阅账号时，选用已登录该 CLI 的执行机器。','Agent steps need a model credential for the chosen CLI, set in Personal settings. If you have a subscription, use a runner where that CLI is signed in.')});
+  return items;
+}
+function renderFirstDeliveryGuide(project,projectIssues,ready){
+  const guide=$('#issueFirstDelivery'),entry=$('#firstDeliveryEntry'),prep=$('#firstDeliveryPrep');
+  if(!guide)return;
+  if(!guide.dataset.bound){
+    guide.dataset.bound='true';
+    guide.querySelector('summary')?.addEventListener('click',()=>{firstDeliveryGuideTouched=true});
+    guide.addEventListener('toggle',()=>entry?.setAttribute('aria-expanded',String(guide.open)));
+    if(entry)entry.onclick=()=>{
+      firstDeliveryGuideTouched=true;
+      guide.open=true;
+      guide.scrollIntoView({block:'nearest',behavior:'smooth'});
+      guide.querySelector('summary')?.focus({preventScroll:true});
+    };
+  }
+  if(ready&&!firstDeliveryGuideTouched)guide.open=!projectIssues.length;
+  entry?.setAttribute('aria-expanded',String(guide.open));
+  const tags={ok:lfT('已就绪','Ready'),todo:lfT('待准备','To do'),optional:lfT('按需','If needed'),info:lfT('按需','If needed')};
+  const icons={ok:'check',todo:'alert',optional:'info',info:'info'};
+  if(prep)prep.innerHTML=firstDeliveryPrepItems(project).map(item=>`<li class="is-${item.tone}">${huiIcon(icons[item.tone])}<div><b>${item.title}<span class="issue-first-delivery-tag">${tags[item.tone]}</span></b><p>${item.html}</p></div></li>`).join('');
 }
 
 function renderIssues(){
@@ -199,6 +233,7 @@ function renderIssues(){
     ?(state.data.issues||[]).filter(i=>i.projectId===state.projectFilter)
     :(state.data.issues||[]).filter(i=>!i.projectId||accessibleProjectIds.has(i.projectId));
   renderProjectContext(projectIssues, state.issueSnapshotReady);
+  renderFirstDeliveryGuide((state.data.projects||[]).find(p=>p.id===state.projectFilter),projectIssues,state.issueSnapshotReady&&!state.issueSnapshotError);
   renderIssueAssigneeFilter(projectIssues);
   const loadStatus=$('#issueLoadStatus');
   const board=$('#issueBoard');
@@ -229,8 +264,9 @@ function renderIssues(){
   board.classList.toggle('kanban-mode',state.issueView==='kanban');
   const noProjects=!(state.data.projects||[]).length;
   const filtered=!!(state.sourceFilter||state.issueAssigneeFilter||state.issueStatusFilter||state.issueRunFilter);
-  const [emptyTitle,emptyHint]=issueListEmptyState({noProjects,filtered});
-  const empty=`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`;
+  const [emptyTitle,emptyHint,firstRequirement]=issueListEmptyState({noProjects,filtered});
+  const emptyAction=firstRequirement&&canCreate?`<button type="button" class="button primary small" data-issue-empty-new>${huiIcon('plus')}${lfT('新建需求','New requirement')}</button>`:'';
+  const empty=`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p>${emptyAction}</div>`;
   if(state.issueView==='kanban'){
     if(!issues.length&&(filtered||state.issueQuery||noProjects)){
       board.classList.remove('kanban-mode');
@@ -246,6 +282,7 @@ function renderIssues(){
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
   board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
   $$('.issue-table-row[data-id]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.id));
+  const emptyNew=board.querySelector('[data-issue-empty-new]');if(emptyNew)emptyNew.onclick=()=>$('#newIssue')?.click();
   bindIssueRowActions(board);
   bindPager(board);
   bindIssueSelection(visibleIssues);

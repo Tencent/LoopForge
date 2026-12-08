@@ -307,7 +307,7 @@
     <!-- 需求与 Issue -->
     <section id="issuesView" class="view page-view">
       <div class="page-heading issue-heading">
-        <div><p class="eyebrow">需求与缺陷</p><h1>需求列表</h1><p>新建需求并选择 LOOP，可按步骤交付文档、代码或 PR。点击已有需求的标题查看进度和产物。</p></div>
+        <div><p class="eyebrow">需求与缺陷</p><h1>需求列表</h1><p>需求交给 LOOP 后按步骤产出文档、代码或 PR，遇到人工确认会停下，确认后继续。建单不会立即执行；点击需求标题可查看进度、产物和失败原因。</p></div>
         <div class="heading-actions issue-heading-actions">
           <button id="refreshIssues" class="button ghost hui-icon-button" type="button" aria-label="刷新" title="刷新"><svg class="agent-icon harness-icon" data-icon="refresh" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           <div class="hui-menu-anchor">
@@ -324,15 +324,30 @@
       </div>
 
       <div class="project-context-bar">
-        <div class="project-context-main"><span id="projectContextMark" class="project-context-mark">P</span><div><small>当前项目</small><b id="projectContextName">选择项目</b><p id="projectContextDescription">在顶栏切换项目：需求、模板、角色、运行和用量会按项目切换</p></div></div>
+        <div class="project-context-main"><span id="projectContextMark" class="project-context-mark">P</span><div><small>当前项目</small><b id="projectContextName">选择项目</b><p id="projectContextDescription">在顶栏切换项目：需求、模板、角色、运行和用量会按项目切换</p><button id="firstDeliveryEntry" class="project-first-delivery-entry" type="button" aria-controls="issueFirstDelivery" aria-expanded="false"><svg class="agent-icon harness-icon" data-icon="workflow" width="13" height="13" aria-hidden="true" focusable="false"></svg>首次使用：查看交付步骤与准备条件</button></div></div>
         <div id="projectContextMetrics" class="project-context-metrics"></div>
       </div>
       <div class="issue-first-delivery">
-        <details>
+        <details id="issueFirstDelivery">
           <summary>完成第一次交付</summary>
-          <ol><li>新建需求，写明目标与验收条件。要修改代码时选上目标仓库。</li><li>选择 LOOP 并查看步骤、产物和运行条件。支持本机登录的 CLI 可使用订阅账号已登录的执行机器。</li><li>在需求详情触发 LOOP。遇到人工确认时，确认后流程会继续，产物和 PR 可在需求详情查看。</li></ol>
+          <div class="issue-first-delivery-body">
+            <section aria-labelledby="firstDeliveryStepsTitle">
+              <h3 id="firstDeliveryStepsTitle">交付步骤</h3>
+              <ol class="issue-first-delivery-steps">
+                <li><b>新建需求</b><span>写明目标与验收条件，要修改代码时选上目标仓库。建单不会立即执行，也可以只建单后去对话澄清。</span></li>
+                <li><b>选择 LOOP</b><span>在新建窗口展开「查看步骤、产物和运行条件」，确认这套 LOOP 会产出哪些文档、代码或 PR。</span></li>
+                <li><b>触发执行</b><span>在列表行或需求详情点「触发」，LOOP 按步骤运行。失败时点「处理失败」查看原因，再重试或修改。</span></li>
+                <li><b>人工确认</b><span>流程停在人工确认节点时，到「待我确认」或需求详情处理，确认后流程继续。</span></li>
+                <li><b>查看产物</b><span>点击需求标题，在详情里查看每一步的产物和 PR。</span></li>
+              </ol>
+            </section>
+            <section aria-labelledby="firstDeliveryPrepTitle">
+              <h3 id="firstDeliveryPrepTitle">准备条件</h3>
+              <ul id="firstDeliveryPrep" class="issue-first-delivery-prep"></ul>
+            </section>
+          </div>
         </details>
-        <div class="issue-first-delivery-links"><button type="button" class="button ghost small" data-jump="sops">查看流程模板</button><button type="button" class="button ghost small" data-jump="settings">准备个人配置</button></div>
+        <div class="issue-first-delivery-links"><button type="button" class="button ghost small" data-jump="sops">查看流程模板</button><button type="button" class="button ghost small" data-jump="settings">准备个人配置</button><button type="button" class="button ghost small" data-jump="approvals">待我确认</button></div>
       </div>
 
       <div class="issue-toolbar">
