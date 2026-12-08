@@ -440,10 +440,16 @@ In personal settings, choose the network environment belonging to the API key; t
 | International | empty | https://www.codebuddy.ai/profile/keys |
 | China | `internal` | https://copilot.tencent.com/profile/ |
 | iOA | `ioa` | https://tencent.sso.copilot.tencent.com/profile/keys |
+| Enterprise Dedicated | `cloudhosted` | Your enterprise CodeBuddy site |
+| Enterprise Self-hosted | `selfhosted` | Your enterprise CodeBuddy site |
 
-`PUT /api/users/:id/credentials` accepts only these values (`public` and `China` are also understood) and rejects anything else with HTTP 400, because the CLI silently falls back to the international edition for values it does not recognize.
+`PUT /api/users/:id/credentials` accepts these values (`public` and `China` are also understood). For an enterprise edition, set `codeBuddyBaseUrl` to the service URL supplied by your organization. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored address if the request omits `codeBuddyBaseUrl`. Connection tests and execution pass the service URL and edition to the CLI. Enterprise credentials on an execution machine require Runner 0.13.6 or later.
 
-Other dedicated/self-hosted configurations are described in the [official CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`; ordinary roles can select a model independently.
+The platform server runs the connection test in personal settings and fetches the model catalog from the enterprise's `/v3/config` endpoint. If the service is reachable only from the Runner, add the model IDs manually in the personal model catalog. During a temporary catalog outage, chat requests keep an explicitly selected model and pass it to the CLI for validation.
+
+When a command already has `--settings`, LoopForge writes the merged settings under `.agentflow/codebuddy-settings/`. Identical contents share a filename. Workspace reclamation removes these files, and workspace checkpoints exclude the directory.
+
+For details about enterprise service addresses, see the [CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`. Roles can select a model independently.
 
 ## Isolated container acceptance
 

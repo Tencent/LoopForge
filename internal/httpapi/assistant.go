@@ -1699,6 +1699,18 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			return "", "", err
 		}
 		defer os.RemoveAll(root)
+		if engine == assistantEngineCodeBuddy && req.Settings != "" && domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+			// Reports have a separate ephemeral CLI home. Stage their generated
+			// permissions so endpoint binding can read them within that root.
+			data, err := os.ReadFile(req.Settings)
+			if err != nil {
+				return "", "", err
+			}
+			req.Settings = filepath.Join(root, "settings.json")
+			if err := os.WriteFile(req.Settings, data, 0600); err != nil {
+				return "", "", err
+			}
+		}
 		req.SessionRoot = root
 	}
 	if req.Execute == nil {
@@ -2082,6 +2094,11 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		return "", runtime.ErrMaxTurns
 	}
 	if processErr != nil {
+		// An error result names the cause (such as "Prompt is too long")
+		// that the exit status alone does not.
+		if text := strings.TrimSpace(final); resultError && text != "" && !errors.Is(processErr, runtime.ErrConversationNotStarted) {
+			processErr = fmt.Errorf("%w: %s", processErr, truncateRunes(text, 500))
+		}
 		if len(stderr) > 0 {
 			return "", fmt.Errorf("%w; stderr=%s", processErr, strings.Join(stderr, " | "))
 		}
