@@ -5,7 +5,7 @@ function evoReviewVersionHTML(asset,p,finding){
   if(!asset)return '';
   const version=p?.baseVersion?`v${p.baseVersion}`:'修改前',after=p?.releasedVersion?`v${p.releasedVersion}`:'修改稿';
   const workflows=evoFindingWorkflows(finding).map(w=>w.name);
-  const object=`${evoKindLabel(asset.assetKind)} · ${asset.assetName||asset.assetId}`;
+  const object=`${evoKindLabel(asset.assetKind)} · ${evoProductName(asset.assetName||asset.assetId,asset.assetKind,asset.assetId)}`;
   const workflow=workflows.length===1?`<span>LOOP · ${escapeHTML(workflows[0])}</span>`:workflows.length>1?`<span data-tooltip="${escapeHTML(workflows.join('、'))}">${workflows.length} 个 LOOP</span>`:'';
   return `${workflow}<span>${escapeHTML(object)}</span>${p?`<span>${version}</span>${evoReviewIcon('arrow-right')}<span>${after}</span>`:''}`;
 }
@@ -36,8 +36,8 @@ function evoReviewChangeHTML(m,p){
     evoDiffHTML(p.baseContent||'',p.candidateContent,!!m.diffContext,false,!m.diffContext,titles);
   const reason=p?.review?.reason||p?.review?.changes?.[0]?.reason||p?.rationale||'';
   const contextLabel=m.diffContext?'收起未修改内容':'显示未修改内容';
-  return `<header class="evo-review-filebar"><h2>${evoReviewIcon('edit')}指令修改</h2>${hasChange?`<div>
-      <span class="evo-good" aria-label="新增 ${stats.add} 行">+${stats.add}</span><span class="evo-bad" aria-label="删除 ${stats.del} 行">−${stats.del}</span>
+  return `<header class="evo-review-filebar"><h2>${evoReviewIcon('edit')}${lfT('指令修改','Prompt changes')}</h2>${hasChange?`<div>
+      <span class="evo-good" aria-label="${escapeHTML(lfT(`新增 ${stats.add} 行`,`Added ${stats.add} lines`))}">+${stats.add}</span><span class="evo-bad" aria-label="${escapeHTML(lfT(`删除 ${stats.del} 行`,`Removed ${stats.del} lines`))}">−${stats.del}</span>
       <button type="button" class="kb-btn quiet small" data-evo-diff-expand aria-expanded="${!!open}" aria-controls="evoReviewDiff">${open?'收起 Diff':'完整 Diff'}</button>
     </div>`:''}</header>
     ${reason?`<p class="evo-story-change-reason" data-tooltip="${escapeHTML(reason)}">${escapeHTML(evoStoryBrief(reason,100))}</p>`:''}
@@ -50,8 +50,8 @@ function evoReviewChangeHTML(m,p){
 function evoReviewProblemsHTML(m,p){
   const r=m.row,issues=evoStoryCurrentIssues(m,p);
   const list=issues.map(issue=>`<button type="button" class="evo-review-problem" data-tooltip="${escapeHTML(issue.title)}" data-evo-related-finding="${escapeHTML(issue.f.id)}" data-cluster="${escapeHTML(issue.key)}" aria-pressed="${issue.f.id===r?.f.id&&issue.key===r?.key}">${evoReviewIcon('alert')}<span><b>${escapeHTML(issue.title)}</b><small>${issue.c.runs||0} 次运行</small></span>${evoReviewIcon('arrow-right')}</button>`).join('');
-  const records=r?`<details class="evo-detail-more" id="evoRunDetails"><summary>运行记录</summary><div id="evoRunPreview" class="evo-run-preview"></div><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<div class="evo-finding-actions">${evoIssueState(r.f)==='done'?`<span>${escapeHTML(r.f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(r.f.id)}" data-days="${evoSnoozed(r.f)?0:EVO_SNOOZE_DAYS}"${r.f.status!=='open'?' disabled':''}>${evoSnoozed(r.f)?'取消暂缓':'暂缓 7 天'}</button>${evoDismissButtonHTML(r.f)}`}</div></details>`:'';
-  return `<header class="evo-review-filebar"><span>${evoReviewIcon('alert')}问题</span><span class="evo-muted">${issues.length}</span></header>${list||'<div class="evo-review-empty">未关联问题</div>'}<div class="evo-review-records">${records}</div>`;
+  const records=r?`<details class="evo-detail-more" id="evoRunDetails"><summary>运行记录</summary><div id="evoRunPreview" class="evo-run-preview"></div><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<div class="evo-finding-actions">${evoIssueState(r.f)==='done'?`<span>${escapeHTML(r.f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(r.f.id)}" data-days="${evoSnoozed(r.f)?0:EVO_SNOOZE_DAYS}"${r.f.status!=='open'?' disabled':''}>${evoSnoozed(r.f)?lfT('取消暂缓','Unsnooze'):lfT('暂缓 7 天','Snooze 7 days')}</button>${evoDismissButtonHTML(r.f)}`}</div></details>`:'';
+  return `<header class="evo-review-filebar"><span>${evoReviewIcon('alert')}${lfT('问题','Issues')}</span><span class="evo-muted">${issues.length}</span></header>${list||'<div class="evo-review-empty">未关联问题</div>'}<div class="evo-review-records">${records}</div>`;
 }
 // 保留验证时的整次运行评分；待完成 / 阻塞不能被默认 score=0 画成失败。
 function evoReviewScoreHTML(score,ready=true){
@@ -63,7 +63,7 @@ function evoReviewReplayTable(m,wide=false){
   const records=m.proposal?.replays||[],visible=records.filter(r=>m.compareFilter==='all'||r.outcome===m.compareFilter);
   if(!records.length)return '<div class="evo-review-empty">暂无验证样本</div>';
   return `<table class="evo-review-results"><caption class="evo-review-sr">验证时的原运行评分与回放评分</caption><thead><tr><th>样例</th><th data-tooltip="创建验证时保存的原运行评分">原运行</th><th>回放</th>${wide?'<th>结果</th>':''}</tr></thead><tbody>${visible.map((replay,index)=>{
-    const record=m.data?.items?.find(r=>r.runId===replay.sourceRunId),label=record?.issueTitle||replay.sourceRunId?.slice(-10)||`样例 ${index+1}`;
+    const record=m.data?.items?.find(r=>r.runId===replay.sourceRunId),label=record?.issueTitle||replay.sourceRunId?.slice(-10)||lfT(`样例 ${index+1}`,`Sample ${index+1}`);
     const ready=!!evoTime(replay.finishedAt)&&!!replay.outcome&&replay.outcome!=='blocked';
     return `<tr class="${m.evidence?.type==='replay'&&m.evidence.id===replay.id?'is-selected':''}"><td><button type="button" data-evo-evidence-replay="${escapeHTML(replay.id)}" aria-pressed="${m.evidence?.type==='replay'&&m.evidence.id===replay.id}" data-tooltip="${escapeHTML(label)} · ${escapeHTML(replay.sourceRunId||label)}">${evoReviewIcon('doc')}<span>${escapeHTML(label)}</span></button></td><td>${evoReviewScoreHTML(replay.sourceScore)}</td><td>${evoReviewScoreHTML(replay.score,ready)}</td>${wide?`<td>${replay.outcome?evoStatusBadge(EVO_OUTCOMES,replay.outcome):'<span class="evo-muted">待判定</span>'}</td>`:''}</tr>`;
   }).join('')||`<tr><td colspan="${wide?4:3}" class="evo-muted">无此类结果</td></tr>`}</tbody></table>`;
@@ -71,7 +71,7 @@ function evoReviewReplayTable(m,wide=false){
 function evoReviewValidationHTML(p){
   const s=p?.summary||{},records=p?.replays||[];
   const counts=[['all','全部',records.length],['fixed','修复',s.fixed],['regressed','退化',s.regressed],['unchanged','保持',s.unchanged],['changed','结论改变',s.changed],['blocked','阻塞',s.blocked]].filter(([key,,n])=>key==='all'||n);
-  return `<header class="evo-review-filebar"><span>${evoReviewIcon('flask')}历史验证</span><span class="${s.passed?'evo-good':'evo-muted'}">${s.passed?evoReviewIcon('check'):evoReviewIcon('clock')}${s.finished||0} / ${s.total||records.length}</span></header><div class="evo-sample-filters" role="group" aria-label="验证样本筛选">${counts.map(([key,label,n])=>`<button type="button" data-evo-sample-filter="${key}" aria-pressed="${(evo.modal?.compareFilter||'all')===key}">${label}<span>${n||0}</span></button>`).join('')}</div><div id="evoValidationList"></div><details class="evo-review-reason"><summary>验证口径</summary><p>评分为创建验证时的整次运行结果。评分改善表示本样本改善；“保持”不表示输出完全相同。</p><p>下方节点输出为当前可读取的记录，原运行重试后可能变化。</p>${s.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}${p?.error?`<p class="evo-bad">${escapeHTML(p.error)}</p>`:''}</details>`;
+  return `<header class="evo-review-filebar"><span>${evoReviewIcon('flask')}${lfT('历史验证','Replay validation')}</span><span class="${s.passed?'evo-good':'evo-muted'}">${s.passed?evoReviewIcon('check'):evoReviewIcon('clock')}${s.finished||0} / ${s.total||records.length}</span></header><div class="evo-sample-filters" role="group" aria-label="验证样本筛选">${counts.map(([key,label,n])=>`<button type="button" data-evo-sample-filter="${key}" aria-pressed="${(evo.modal?.compareFilter||'all')===key}">${label}<span>${n||0}</span></button>`).join('')}</div><div id="evoValidationList"></div><details class="evo-review-reason"><summary>验证口径</summary><p>评分为创建验证时的整次运行结果。评分改善表示本样本改善；“保持”不表示输出完全相同。</p><p>下方节点输出为当前可读取的记录，原运行重试后可能变化。</p>${s.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}${p?.error?`<p class="evo-bad">${escapeHTML(p.error)}</p>`:''}</details>`;
 }
 function evoReviewTrafficHTML(p){
   const c=p.canary,activeTrial=p.status==='canary'&&!!c,percent=activeTrial?Number(c.percent)||0:100;
@@ -81,10 +81,10 @@ function evoReviewTrafficHTML(p){
     <button type="button" class="kb-btn quiet small" data-evo-traffic-apply="${escapeHTML(p.id)}" disabled>调整比例</button>
   </div>`:'';
   return `<div id="evoTrafficBlock" hidden>
-    <div class="evo-traffic-track" role="img" aria-label="${percent}% 新运行使用${activeTrial?'修改稿':'新版本'}">
+    <div class="evo-traffic-track" role="img" aria-label="${escapeHTML(lfT(`${percent}% 新运行使用${activeTrial?'修改稿':'新版本'}`,`${percent}% of new runs use the ${activeTrial?'draft':'new version'}`))}">
       <span style="width:${Math.max(0,Math.min(100,percent))}%"></span>
     </div>
-    <div class="evo-traffic-legend"><span>${activeTrial?'试用版':'新版'} ${percent}%</span><span>原版 ${100-percent}%</span></div>
+    <div class="evo-traffic-legend"><span>${activeTrial?lfT(`试用版 ${percent}%`,`Canary ${percent}%`):lfT(`新版 ${percent}%`,`New ${percent}%`)}</span><span>${lfT(`原版 ${100-percent}%`,`Current ${100-percent}%`)}</span></div>
     ${setting}
   </div>`;
 }
@@ -97,7 +97,7 @@ function evoReviewTrialHTML(p){
 function evoReviewDetailHTML(m,p){return evoStoryDetailHTML(m,p)}
 
 function evoReviewOutputHTML(node,error){
-  if(error)return `<p class="evo-muted">记录不可用：${escapeHTML(error)}</p>`;
+  if(error)return `<p class="evo-muted">${lfT('记录不可用：','Record unavailable: ')}${escapeHTML(error)}</p>`;
   if(!node)return '<p class="evo-muted">未跑到此节点或无记录</p>';
   const text=node.output||node.error||node.gateResult?.summary||node.feedback||'',long=text.length>400||text.split('\n').length>8;
   return `${evoNodeSideHTML({status:node.status,rework:node.reworkCount,decision:node.gateResult?.decision})}${text?`<div class="evo-review-output"><pre class="evo-output-excerpt" tabindex="0">${escapeHTML(text)}</pre>${long?'<button type="button" class="evo-review-expand" data-evo-output-expand aria-expanded="false">展开记录</button>':''}</div>`:'<p class="evo-muted">未记录输出</p>'}`;

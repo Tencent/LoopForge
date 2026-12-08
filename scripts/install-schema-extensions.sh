@@ -22,7 +22,7 @@ done
 
 for sql in migrations/001_run_obs_generated_columns.sql migrations/seed/*.sql \
            migrations/033_generic_sop_mr_node.sql migrations/038_generic_sop_host_credentials.sql \
-           migrations/043_loop_terminology.sql; do
+           migrations/043_loop_terminology.sql migrations/044_product_delivery_review_rework.sql; do
   printf 'Applying %s\n' "$sql"
   if ! "${client[@]}" < "$sql"; then
     printf 'Failed to apply %s. Correct the error and rerun initialization.\n' "$sql" >&2

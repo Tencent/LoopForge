@@ -184,15 +184,19 @@ func nativeApprovalPhase(token string) string {
 func (h *agentToolGateway) approveNativeTool(ctx context.Context, s *AgentToolSession, raw json.RawMessage) nativeToolApprovalResult {
 	deny := func(reason string) nativeToolApprovalResult { return nativeToolApprovalResult{Reason: reason} }
 	var action struct {
-		ID    string          `json:"id"`
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		ID       string          `json:"id"`
+		Name     string          `json:"name"`
+		Input    json.RawMessage `json:"input"`
+		Subagent bool            `json:"subagent"`
 	}
 	if len(raw) > 256<<10 || json.Unmarshal(raw, &action) != nil || strings.TrimSpace(action.Name) == "" || len(action.ID) > 128 {
 		return deny("原生工具审批参数无效")
 	}
 	if !h.nativeToolTurnActive(ctx, s) {
 		return deny("会话正在停止或交接，请结束本阶段")
+	}
+	if action.Subagent && slices.Contains(subagentBlockedTools, strings.TrimSpace(action.Name)) {
+		return deny("这个工具只能由 Main Bot 调用，请将所需操作汇报给 Main Bot")
 	}
 	if h.nativeGatewayTool(ctx, s, action.Name, action.Input) {
 		return nativeToolApprovalResult{Allow: true}

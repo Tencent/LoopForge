@@ -32,6 +32,39 @@ func TestDecodeDefaultLimit(t *testing.T) {
 	}
 }
 
+func TestPeekJSONBoundsAndReplaysBody(t *testing.T) {
+	const body = `{"projectId":"project"}`
+	padded := body + strings.Repeat(" ", defaultJSONBodyLimit-len(body))
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{name: "at limit", body: padded, want: http.StatusOK},
+		{name: "over limit", body: padded + " ", want: http.StatusRequestEntityTooLarge},
+		{name: "malformed", body: "{", want: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPut, "/test", strings.NewReader(tc.body))
+			c.Request.ContentLength = -1
+			var scope struct {
+				ProjectID string `json:"projectId"`
+			}
+			if parsed := peekJSON(c, &scope); parsed != (tc.want == http.StatusOK) || rec.Code != tc.want {
+				t.Fatalf("peekJSON = %t, status %d, want %d", parsed, rec.Code, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				var handlerInput map[string]string
+				if !decode(c, &handlerInput) || handlerInput["projectId"] != scope.ProjectID || scope.ProjectID != "project" {
+					t.Fatalf("scope or replay changed: %q, %v", scope.ProjectID, handlerInput)
+				}
+			}
+		})
+	}
+}
+
 // A handler that set a stricter limit before decode keeps it: decode wraps the
 // body again, and the inner reader still stops at the smaller limit.
 func TestDecodeKeepsCallerStricterLimit(t *testing.T) {

@@ -978,6 +978,9 @@ func TestPrepareRepositoryChecksOutExistingRemoteWorkBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCheckedOutWorkBranch(t, workspace, ctx.WorkBranch, "fix\n")
+	if shallow, err := gitwork.IsShallowRepository(t.Context(), workspace); err != nil || shallow {
+		t.Fatalf("published work branch should have full history: shallow=%t err=%v", shallow, err)
+	}
 }
 
 // A single-branch workspace clone must not leave remote.origin.fetch so
@@ -993,6 +996,9 @@ func TestPrepareRepositoryTracksPushedWorkBranch(t *testing.T) {
 	ctx := domain.RepositoryContext{RepositoryID: "skillhub", CloneURL: remote, BaseBranch: "master", WorkBranch: "feature/agent-work"}
 	if err := prepareRepository(context.Background(), workspace, ctx); err != nil {
 		t.Fatal(err)
+	}
+	if shallow, err := gitwork.IsShallowRepository(t.Context(), workspace); err != nil || !shallow {
+		t.Fatalf("new work branch should be shallow: shallow=%t err=%v", shallow, err)
 	}
 	mustGit(t, workspace, "config", "user.email", "test@example.com")
 	mustGit(t, workspace, "config", "user.name", "Test")
@@ -3203,7 +3209,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	if err := os.WriteFile(e2e, []byte("package httpapi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, err := collectRepositoryPatch(workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3291,7 +3297,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("merge integrate: %v: %s", err, output)
 	}
 
-	patch, err := collectRepositoryPatch(work)
+	patch, err := collectRepositoryPatch(work, work)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3588,7 +3594,7 @@ func TestCollectRepositoryPatchExcludesMultiLanguageDependencies(t *testing.T) {
 		}
 	}
 
-	patch, err := collectRepositoryPatch(workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
