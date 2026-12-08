@@ -242,11 +242,16 @@ export function CodeBlock({
         isReference,
         visual:
           !isReference &&
-          ["svg", "mermaid", "html", "slides", "ppt"].includes(normalizedLang),
+          ["svg", "mermaid", "html", "htm", "slides", "ppt"].includes(normalizedLang),
       };
     }
-    return parseCodeBlockMeta(language);
+    const parsed = parseCodeBlockMeta(language);
+    if (parsed.language === "htm" && !parsed.isReference) {
+      return { ...parsed, visual: true };
+    }
+    return parsed;
   }, [language, filePath, rawFilePath, startLine, endLine, isReference]);
+  const isHtml = meta.language === "html" || meta.language === "htm";
 
   const [preview, setPreview] = useState(meta.visual);
   useEffect(() => {
@@ -266,7 +271,9 @@ export function CodeBlock({
   const languageLabel = meta.language || uiText("文本", "Text");
   const fullTitle = meta.filePath
     ? `${meta.rawPath || meta.filePath}${lineRange ? `:${lineRange}` : ""}`
-    : languageLabel;
+    : isHtml
+      ? uiText("HTML 原型", "HTML prototype")
+      : languageLabel;
 
   return (
     <div className="code-block">
@@ -285,6 +292,8 @@ export function CodeBlock({
                 ) : null}
               </span>
             </>
+          ) : isHtml ? (
+            "HTML 原型"
           ) : (
             languageLabel
           )}
@@ -308,7 +317,7 @@ export function CodeBlock({
         />
       ) : preview && meta.language === "mermaid" ? (
         <Diagram source={source} />
-      ) : preview && meta.language === "html" ? (
+      ) : preview && isHtml ? (
         <iframe
           title={uiText("HTML 产物预览", "HTML artifact preview")}
           className="html-preview"
@@ -849,16 +858,18 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   };
   const readable =
     !artifact?.mimeType ||
-    /^(text\/|application\/(json|javascript|xml))/.test(artifact.mimeType);
+    /^(text\/|application\/(json|javascript|xml))/.test(artifact.mimeType) ||
+    /\.html?$/i.test(artifact?.name || "");
   const oversized =
     Boolean(artifact?.url) && (artifact?.size || 0) > PREVIEW_MAX_BYTES;
-  // An attached HTML file (e.g. a demo from the workspace) previews in the same
-  // script-only sandbox as an html code block.
-  const kind =
-    artifact?.kind === "attachment" &&
-    /^text\/html\b/i.test(artifact.mimeType || "")
-      ? "html"
-      : artifact?.kind;
+  // An attached HTML file (e.g. a demo or prototype from the workspace) previews
+  // in the same script-only sandbox as an html code block.
+  const declaredHtml =
+    artifact?.kind === "html" ||
+    (artifact?.kind === "attachment" &&
+      (/^text\/html\b/i.test(artifact.mimeType || "") ||
+        /\.html?$/i.test(artifact.name || "")));
+  const kind = declaredHtml ? "html" : artifact?.kind;
   useEffect(() => {
     let current = true;
     setText(null);
@@ -905,13 +916,21 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   const binary = Boolean(artifact.url && text) && looksBinary(text);
   const hasSource =
     typeof source === "string" && source.length > 0 && !error && !binary;
+  const effectiveKind =
+    kind === "attachment" &&
+    hasSource &&
+    /^\s*(?:<!doctype\s+html\b|<html[\s>])/i.test(source)
+      ? "html"
+      : kind;
   const isMarkdown =
-    artifact.mimeType?.startsWith("text/markdown") ||
-    ["markdown", "md"].includes(artifact.language?.toLowerCase()) ||
-    /\.mdx?$/i.test(artifact.name || "");
+    effectiveKind !== "html" &&
+    (artifact.mimeType?.startsWith("text/markdown") ||
+      ["markdown", "md"].includes(artifact.language?.toLowerCase()) ||
+      /\.mdx?$/i.test(artifact.name || ""));
   const canPreview =
     hasSource &&
-    (["svg", "mermaid", "html", "slides", "ppt"].includes(kind) || isMarkdown);
+    (["svg", "mermaid", "html", "slides", "ppt"].includes(effectiveKind) ||
+      isMarkdown);
   const filteredReads = useMemo(
     () =>
       filterKnowledgeReadsForAttempt(
@@ -1045,7 +1064,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           />
         ) : artifact.kind === "mermaid" ? (
           <Diagram source={source} />
-        ) : kind === "html" ? (
+        ) : effectiveKind === "html" ? (
           <iframe
             title="HTML 产物预览"
             className="html-preview"

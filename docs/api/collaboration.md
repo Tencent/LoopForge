@@ -85,6 +85,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 - `workflowId`、`repositoryId`、`repositoryIds`、`baseBranch`、`repositoryBranches`、`latestTaskId`
 - `source`（`local|gongfeng|tapd`）、`externalRef`
 - `clarification`：`summary`、`status`（`analyzing|in_progress|ready`；历史数据可能是 `needs_user`）、`history`、`questions`、写回字段。澄清是可选步骤，不打分、不自动开始，也不阻止派发 LOOP。
+- 需求拆解字段 `parentId`、`dependsOn`、`autoDispatch`：见下方「需求拆解与依赖」。
 - 交付字段 `deliveryState`、`deliveryMrUrl`、`deliveryMrState`、`deliveryMrs`、`deliveryUpdatedAt`。`deliveryMrs` 每个仓库一项（`repositoryId`、`repository`、`project`、`iid`、`url`、`state`、`targetBranch`），由 LOOP 成功时按仓库工作分支向工蜂查询 MR 得出，查不到才回退到 MR 类产物里同项目的链接；`deliveryMrUrl` 为第一项，`deliveryMrState` 为聚合状态（全部合入默认分支才是 `merged`）。
 
 ### `GET /api/issues`
@@ -118,6 +119,14 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 `projectId`、`title` 必填且项目必须存在。`status` 默认 `backlog`，`priority` 默认 `medium`；未指定仓库时继承项目默认仓库，指定仓库必须属于项目。单仓库可通过 `baseBranch` 继续已有功能分支；留空则从配置主分支新建工作分支。
 
 多仓库用 `repositoryBranches` 按仓库 ID 分别指定已有功能分支，例如 `{"repositoryIds":["api","web"],"repositoryBranches":{"api":"feature/api","web":"feature/web"}}`。该映射优先于 `baseBranch`；未指定或留空的仓库从各自配置的主分支新建工作分支。继续已有分支时，MR 仍以该仓库配置的主分支为目标。映射中的仓库必须已绑定，且不能直接在主分支或集成分支上开发。更新或重新导入 TAPD 时省略映射会保留仍绑定仓库的分支，显式 `{}` 清空全部选择；修改任一仓库分支会重置代码澄清会话并保留业务回答。
+
+#### 需求拆解与依赖
+
+- `parentId`：父需求（同项目）。父需求等待全部子需求完成，适合挂集成验收 LOOP；已取消的子需求不再阻塞父需求。
+- `dependsOn`：必须先完成的同项目需求 ID 列表（去重，最多 50 个）。未完成的前置需求（含已取消）阻塞启动。
+- `autoDispatch`：前置需求和子需求全部完成（`done|closed|completed`）后，平台每 30 秒检查一次并自动派发绑定的 LOOP，task 的 `triggerOrigin` 为 `dependency`。启动或失败都写入操作日志，失败只记一次。
+
+不能把需求挂到自己或自己的子孙下面，不能依赖自己或不存在的需求，也不能形成循环等待，否则返回 `400`，例如 `依赖会形成循环等待：#2 → #4 → #2`。更新时省略这三个字段保留原值，显式 `""`、`[]`、`false` 清空。外部同步覆盖需求时保留这三个字段。定时 LOOP 跳过仍有前置未完成的需求。
 
 新 Issue 必须绑定外部 tracker：若请求未带有效 `source/externalRef`，`syncTarget` 必须为 `gongfeng` 或 `tapd`，服务会同步创建后保存；工蜂还要求仓库。更新时多个空字段会继承原值。成功 `200` 返回 Issue；校验/同步错误通常为 `400`。
 
@@ -216,6 +225,7 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
 - 已执行过时必须显式 `rerun:true`，此时创建新 task；尚未执行却传 `rerun:true` 返回 `400`。
 - 工作流按 Issue、来源/类型默认值、项目默认值依次解析；仍为空返回 `400`。
 - 已运行、手动导入/新建需求澄清未通过、交付已锁定或外部工蜂 Issue 已关闭等状态返回 `409`。外部同步进来的需求不走澄清闸门，可以直接派发。
+- 前置需求或子需求未完成返回 `409`，`error` 列出未完成项，例如 `前置需求未完成：#2 登录（进行中）`。
 - Issue 不存在 `404`；执行被实例禁用可返回 `403`；其他引擎错误通常 `400`。
 
 ```bash

@@ -96,6 +96,12 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 				issueData["boundSops"] = bound
 			}
 		}
+		if atts, err := h.repo.IssueAttachments(v.ID); err == nil && len(atts) > 0 {
+			issueData["attachments"] = atts
+		}
+		if imgs, err := h.repo.IssueImages(v.ID); err == nil && len(imgs) > 0 {
+			issueData["images"] = imgs
+		}
 		data = issueData
 	case "sop":
 		v, ok := h.repo.Workflow(ref.ID)
@@ -267,6 +273,9 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			req.issueUnavailable = true
 			context.WriteString(req.language.Text("原关联主需求当前不可用。可根据会话历史继续对话；用户要求操作原需求时，先说明其不可用，由用户指定有效目标。\n", "The linked primary requirement is unavailable. Continue using the conversation history. If the user requests work on that requirement, explain that it is unavailable and ask for a valid target.\n"))
 		} else {
+			if !slices.Contains(req.referencedIssueIDs, s.IssueID) {
+				req.referencedIssueIDs = append(req.referencedIssueIDs, s.IssueID)
+			}
 			context.WriteString(req.language.Text("当前会话关联的主需求（每轮从平台读取的最新数据）：", "Primary requirement linked to this conversation (fresh platform data): ") + data + req.language.Text("\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n", "\nThis is ongoing context. Other mentioned requirements are references for the current message. Linking does not start or dispatch a run or change who can see the conversation.\n"))
 		}
 	}
@@ -384,10 +393,15 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 					mentionedSOPs = append(mentionedSOPs, wf.LocalizedTemplate(req.language))
 				}
 			}
-			if ref.Type == "issue" && req.ProjectID != "" {
-				if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
-					if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
-						issueSOPs = append(issueSOPs, wf.LocalizedTemplate(req.language))
+			if ref.Type == "issue" {
+				if !slices.Contains(req.referencedIssueIDs, ref.ID) {
+					req.referencedIssueIDs = append(req.referencedIssueIDs, ref.ID)
+				}
+				if req.ProjectID != "" {
+					if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
+						if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
+							issueSOPs = append(issueSOPs, wf.LocalizedTemplate(req.language))
+						}
 					}
 				}
 			}
@@ -730,6 +744,7 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 	}
 	global := c.Query("scope") == "all"
 	q := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	listWorkflows := workflowKindQuery(q)
 	kindFilter := c.Query("type")
 	allowedProjects := map[string]bool{}
 	projectNames := map[string]string{}
@@ -752,7 +767,7 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		} else if project == "" || (objectProject != project && !shared) {
 			return
 		}
-		if q != "" && !strings.Contains(strings.ToLower(name+" "+id+" "+projectNames[objectProject]), q) {
+		if q != "" && !(kind == "sop" && listWorkflows) && !strings.Contains(strings.ToLower(name+" "+id+" "+projectNames[objectProject]), q) {
 			return
 		}
 		out = append(out, domain.AssistantReference{Type: kind, ID: id, Name: name, ProjectID: objectProject, ProjectName: projectNames[objectProject]})
@@ -807,6 +822,18 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		return
 	}
 	c.JSON(200, out)
+}
+
+// workflowKindQuery reports whether a lowercased reference query names the
+// LOOP kind itself rather than one LOOP. LOOPs were called SOPs before the
+// rename and their names rarely contain either word, so such a query lists
+// every visible LOOP. Keep in sync with the command palette in web/app/access.js.
+func workflowKindQuery(q string) bool {
+	switch q {
+	case "sop", "sops", "loop", "loops", "流程", "工作流程":
+		return true
+	}
+	return false
 }
 
 // workbenchReferencePageSize is the page size of the global reference picker.
