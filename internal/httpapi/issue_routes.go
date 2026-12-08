@@ -25,7 +25,15 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images})
+	attachments, err := h.repo.IssueAttachments(issue.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if attachments == nil {
+		attachments = []repo.IssueAttachment{}
+	}
+	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images, "attachments": attachments})
 }
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
@@ -85,6 +93,8 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 	if !decode(c, &request) {
 		return
 	}
+	lang := locale.Request(c.Request)
+	issue.Clarification.Language = string(lang)
 	issue, err := applyClarificationSubmission(issue, request)
 	if err != nil {
 		respond(c, err)
@@ -103,6 +113,9 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			if err := h.sync.WriteBackClarification(h.repo, issue, body); err != nil {
 				assessment.WriteBackStatus = "failed"
 				assessment.WriteBackError = err.Error()
+				if lang == locale.English {
+					assessment.WriteBackError = englishErrorMessage(err.Error(), http.StatusBadGateway)
+				}
 			} else {
 				assessment.WriteBackStatus = "succeeded"
 				assessment.WriteBackError = ""
@@ -161,7 +174,7 @@ func applyClarificationSubmission(issue domain.Issue, request clarificationSubmi
 	}
 	issue.Clarification = assessment
 	if request.Ready || request.Retry {
-		issue.Description = appendClarificationDescription(issue.Description, assessment.Summary)
+		issue.Description = appendClarificationDescription(locale.Language(assessment.Language), issue.Description, assessment.Summary)
 	}
 	return issue, nil
 }
@@ -349,7 +362,7 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
-		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))
 		if err != nil {
 			respond(c, err)
 			return

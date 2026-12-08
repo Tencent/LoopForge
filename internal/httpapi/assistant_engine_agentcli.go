@@ -33,7 +33,7 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 		}
 		entries[id] = entry
 	}
-	mcpOptions := runtime.AgentCLIMCPOptions{ReadOnly: !o.Workspace}
+	mcpOptions := runtime.AgentCLIMCPOptions{ReadOnly: !o.Workspace, SubagentBlockedTools: subagentBlockedTools}
 	if mcpOptions.ReadOnly {
 		// The prompt hands attachments over by their path under the session
 		// root (conversationAttachmentNote), outside the CLI's ws directory.
@@ -104,6 +104,11 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 		credentials: runtime.RunCredentials{AgentCLI: map[string]runtime.ProviderCredential{kind: o.User}},
 		sessionRef:  resume,
 		translate: func(line string) []string {
+			if kind == runtime.AgentCLICursor {
+				if observed := runtime.CursorSubagentFrame(line); observed != "" {
+					return []string{observed}
+				}
+			}
 			out := translate(line)
 			for i, translated := range out {
 				var finished bool

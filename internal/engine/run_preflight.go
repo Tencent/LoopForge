@@ -51,6 +51,9 @@ type SOPRequirementCheck struct {
 }
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
+		return wf, err
+	}
 	wf = defaultWorkflowSandboxProfile(wf)
 	wf, err := configureBaselineAlignCLI(wf)
 	if err != nil {
@@ -63,25 +66,25 @@ func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.Wor
 	return wf, validateWithStore(e.repo, wf)
 }
 
-func (e *Engine) bindSOPConversationWorkspace(ec *domain.TelemetryContext, repositories []domain.RepositoryContext) (string, error) {
+func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.TelemetryContext, repositories []domain.RepositoryContext) (string, error) {
 	owner, err := e.sopConversationWorkspace(*ec)
 	if err != nil {
 		return "", err
 	}
 	if domain.TerminalRunStatus(owner.Status) || owner.CancelRequested {
-		return "", fmt.Errorf("对话工作区已结束")
+		return "", errors.New(lang.Text("对话工作区已结束", "The conversation workspace has already ended."))
 	}
 	ec.ExecutionRunnerID = e.defaultExecutionRunner(owner)
 	if ec.ExecutionRunnerID != "" {
 		runner, ok := e.repo.Runner(ec.ExecutionRunnerID)
 		if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
-			return "", fmt.Errorf("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区")
+			return "", errors.New(lang.Text("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区", "The original runner or workspace does not support a shared checkout directory. Update the runner and reopen the workspace."))
 		}
 		if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID) {
 			return "", apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
 		}
 		if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
-			return "", fmt.Errorf("复用对话中的仓库检出需要执行机器升级至 %s", domain.RunnerVersionConversationSOPWorkspace)
+			return "", fmt.Errorf(lang.Text("复用对话中的仓库检出需要执行机器升级至 %s", "Reusing the conversation repository checkout requires upgrading the runner to %s."), domain.RunnerVersionConversationSOPWorkspace)
 		}
 	}
 	ec.ExecutionPinned = true
@@ -133,6 +136,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if err != nil {
 		return out, err
 	}
+	wf = wf.LocalizedTemplate(lang)
 	for _, node := range wf.Nodes {
 		out.Steps = append(out.Steps, SOPPreflightStep{ID: node.ID, Name: node.Name, Type: node.Type})
 	}
@@ -158,10 +162,13 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	}
 	var workspaceSandboxID string
 	if ec.WorkspaceRunID != "" {
-		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&ec, repositories)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(lang, &ec, repositories)
 		if err != nil {
 			return out, err
 		}
+	}
+	if err := e.applyWorkflowRunnerBinding(wf, &ec); err != nil {
+		return out, err
 	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
@@ -186,6 +193,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	}
 	out.AutoSandbox = wf.AutoSelectSandbox
 	out.Sandbox = cmp.Or(profile.Name, profile.ID)
+	if profile.ID == repo.GenericDockerSandboxID {
+		out.Sandbox = lang.Message(out.Sandbox)
+	}
 	if _, err := resolveSandbox(profile); err != nil {
 		return out, err
 	}
@@ -228,7 +238,10 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
 		return out, err
 	}
-	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps)
+	if err := e.requireRunnerExecutors(wf, ec); err != nil {
+		return out, err
+	}
+	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps, lang)
 	if err != nil {
 		return out, err
 	}

@@ -138,6 +138,34 @@ func assistantGlobalSaveTool(tool string) bool {
 	}
 }
 
+// assistantProjectScopedSaveTool 报告该写入工具的请求体是否带项目归属。
+func assistantProjectScopedSaveTool(tool string) bool {
+	tool = strings.TrimSpace(tool)
+	return tool != "assistant_tasks_save" && (strings.HasSuffix(tool, "_save") || tool == "workflows_clone")
+}
+
+// scopeAssistantSaveProjectID 处理保存请求体的 projectId：平台级资源去掉
+// 误填的 projectId，项目资源在缺失或为空时补上会话项目，显式值不动。
+// 返回请求体是否被修改。
+func scopeAssistantSaveProjectID(tool string, obj map[string]any, projectID string) bool {
+	projectID = strings.TrimSpace(projectID)
+	if assistantGlobalSaveTool(tool) {
+		if _, exists := obj["projectId"]; exists {
+			delete(obj, "projectId")
+			return true
+		}
+		return false
+	}
+	if projectID == "" {
+		return false
+	}
+	if raw, exists := obj["projectId"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
+		obj["projectId"] = projectID
+		return true
+	}
+	return false
+}
+
 // injectAssistantDraftProjectID 给保存类草稿补上缺失的 projectId 与 name。
 // 模型有时省略这些字段（校验只在字段存在时才比对），平台保存端点却必填；
 // 自动执行前注入可避免必然失败的写入。平台级资源不归属会话所在项目：
@@ -145,26 +173,14 @@ func assistantGlobalSaveTool(tool string) bool {
 // “项目：<当前项目>”。
 func injectAssistantDraftProjectID(tool string, body json.RawMessage, projectID string) json.RawMessage {
 	tool = strings.TrimSpace(tool)
-	projectID = strings.TrimSpace(projectID)
-	if tool == "assistant_tasks_save" || (!strings.HasSuffix(tool, "_save") && tool != "workflows_clone") || len(body) == 0 {
+	if !assistantProjectScopedSaveTool(tool) || len(body) == 0 {
 		return body
 	}
 	var obj map[string]any
 	if json.Unmarshal(body, &obj) != nil || obj == nil {
 		return body
 	}
-	changed := false
-	if assistantGlobalSaveTool(tool) {
-		if _, exists := obj["projectId"]; exists {
-			delete(obj, "projectId")
-			changed = true
-		}
-	} else if projectID != "" {
-		if raw, exists := obj["projectId"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
-			obj["projectId"] = projectID
-			changed = true
-		}
-	}
+	changed := scopeAssistantSaveProjectID(tool, obj, projectID)
 	if raw, exists := obj["name"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
 		if id, _ := obj["id"].(string); strings.TrimSpace(id) != "" {
 			obj["name"] = id
