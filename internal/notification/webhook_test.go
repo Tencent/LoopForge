@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // webhookFixture: a WeCom group webhook that reminds zhangsan on failures
@@ -66,6 +67,48 @@ func TestWebhookDeliversMarkdownAndRemindsOnSelectedEvents(t *testing.T) {
 		if reminded := strings.Join(msg.Mentions.UserIDs, ","); failed != (reminded == "zhangsan") {
 			t.Fatalf("failed=%t reminded %q", failed, reminded)
 		}
+	}
+}
+
+func TestWebhookNotificationChoosesItsOwnMembers(t *testing.T) {
+	svc, fake, bot := webhookFixture(t)
+	run := domain.Run{ID: "r", ExecutionContext: domain.TelemetryContext{ProjectID: "p"}, Status: "succeeded", Nodes: map[string]*domain.NodeRun{"a": {NodeID: "a", Status: "failed", Attempt: 1}}}
+	run.WorkflowSnapshot.Name = "交付"
+	run.WorkflowSnapshot.Nodes = []domain.WorkflowNode{{ID: "a", Name: "节点a", Type: "agent"}}
+	run.WorkflowSnapshot.Notifications = []domain.NotificationBinding{{BotID: bot.ID, Scope: "run", Events: []string{"succeeded", "failed"},
+		Mentions: &domain.BotMentions{UserIDs: []string{" lisi ", "lisi"}, Mobiles: []string{"138-0000-0000"}}}}
+	now := time.Now().UTC()
+	run.Events = []domain.RunEvent{{ID: "ea", NodeID: "a", Type: "node.failed", Timestamp: now}, {ID: "eb", Type: "run.succeeded", Timestamp: now}}
+	if err := svc.Store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, svc)
+	got := deliveries(t, svc)
+	if got["succeeded"].Status != "sent" || got["failed"].Status != "sent" || len(fake.sent) != 2 {
+		t.Fatalf("deliveries = %+v, pushes = %d", got, len(fake.sent))
+	}
+	// The notification's own members replace the bot's failed-only zhangsan on every event it sends.
+	for _, msg := range fake.sent {
+		if strings.Join(msg.Mentions.UserIDs, ",") != "lisi" || strings.Join(msg.Mentions.Mobiles, ",") != "13800000000" {
+			t.Fatalf("reminded %+v in %s", msg.Mentions, msg.InteractionID)
+		}
+	}
+
+	other := domain.NotificationBot{ID: "cfg-feishu", ProjectID: "p", OwnerID: 42, Name: "飞书", Channel: "feishu", BotID: "cli_x", Enabled: true, Target: &domain.BotChat{ID: "oc_1", Type: "group"}}
+	if err := svc.Store.SaveNotificationBot(other, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	reminder := []domain.NotificationBinding{{BotID: other.ID, Events: []string{"failed"}, Mentions: &domain.BotMentions{UserIDs: []string{"lisi"}}}}
+	if err := svc.Store.ValidateNotificationBindings("p", reminder, true); err == nil || !strings.Contains(err.Error(), "企业微信群机器人") {
+		t.Fatalf("feishu binding with members = %v", err)
+	}
+	reminder[0].BotID = bot.ID
+	if err := svc.Store.ValidateNotificationBindings("p", reminder, true); err != nil {
+		t.Fatalf("webhook binding with members = %v", err)
+	}
+	reminder[0].Mentions = &domain.BotMentions{UserIDs: []string{"bad id"}}
+	if err := svc.Store.ValidateNotificationBindings("p", reminder, true); err == nil {
+		t.Fatal("invalid member accepted")
 	}
 }
 

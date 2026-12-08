@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,6 +14,18 @@ var (
 	botMentionUserIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 	botMentionMobilePattern = regexp.MustCompile(`^\+?[0-9]{5,20}$`)
 )
+
+// DeliveryMentions returns who a webhook delivery reminds: the members its
+// notification chose, otherwise the bot's own setting for the event.
+func DeliveryMentions(item NotificationDelivery, bot NotificationBot) BotMentions {
+	if item.Mentions != "" {
+		var chosen BotMentions
+		if err := json.Unmarshal([]byte(item.Mentions), &chosen); err == nil {
+			return chosen.For(item.EventType)
+		}
+	}
+	return bot.Mentions.For(item.EventType)
+}
 
 // NormalizeBotMentions trims, de-duplicates and validates the reminder of a
 // WeCom group webhook. A configuration that reminds nobody returns nil.

@@ -194,7 +194,7 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 		msg.ChatType = "group"
 	}
 	if bot.IsWebhook() {
-		msg.Markdown, msg.Mentions = content, bot.Mentions.For(item.EventType)
+		msg.Markdown, msg.Mentions = content, domain.DeliveryMentions(*item, bot)
 	}
 	// Waiting and failed nodes get an action card when the Bot receives
 	// messages (the click comes back on its connection).

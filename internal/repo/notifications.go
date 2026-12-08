@@ -839,6 +839,19 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	if item.WaitingPolicy == "" {
 		item.WaitingPolicy = "actionable"
 	}
+	if binding.Mentions != nil && bot.IsWebhook() {
+		mentions, err := domain.NormalizeBotMentions(*binding.Mentions)
+		if err != nil {
+			return err
+		}
+		if mentions != nil {
+			raw, err := json.Marshal(mentions)
+			if err != nil {
+				return err
+			}
+			item.Mentions = string(raw)
+		}
+	}
 	item.Content = content
 	item.ContentSource = source
 	item.Status = "pending"
@@ -893,6 +906,9 @@ func (r *NotificationsRepo) validateNotificationBindings(db *gorm.DB, projectID 
 		}
 		if bot.Target == nil {
 			return fmt.Errorf("请先为通知 Bot 绑定接收会话")
+		}
+		if binding.Mentions != nil && !binding.Mentions.Empty() && !bot.IsWebhook() {
+			return fmt.Errorf("只有企业微信群机器人可以在通知里提醒成员")
 		}
 	}
 	return nil
