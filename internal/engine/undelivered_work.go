@@ -43,11 +43,12 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 	owner, attempt := lastFinishedNode(r)
 	var artifacts []domain.Artifact
 	var notes []string
+	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
 	for _, rc := range r.RepositoryContexts() {
 		if rc.ReadOnly || strings.TrimSpace(rc.CloneURL) == "" {
 			continue
 		}
-		work, err := gitwork.DetectUndeliveredWork(repositoryWorkspacePath(workspace, rc))
+		work, err := gitwork.DetectUndeliveredWorkContext(ctx, repositoryWorkspacePath(workspace, rc))
 		if err != nil {
 			log.Printf("detect undelivered work %s/%s: %v", r.ID, rc.Name, err)
 			continue
