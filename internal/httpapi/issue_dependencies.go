@@ -95,13 +95,16 @@ func (h issuesHandlers) dispatchReadyDependents(reported map[string]string) []do
 
 // autoDispatchReady reports whether issue opted into an automatic start,
 // declares at least one prerequisite and none of them is still unfinished.
+// A cancelled child left the parent's scope, so it is not something the
+// parent waited for: a parent whose children were all cancelled has nothing
+// delivered to integrate.
 func autoDispatchReady(issue domain.Issue, projectIssues []domain.Issue) bool {
 	if !issue.AutoDispatch || issue.Completed() || issue.Status == "cancelled" || issue.WithoutSOP() || issue.ExecutionBlockedReason() != "" {
 		return false
 	}
 	declared := len(issue.DependsOn) > 0
 	for _, other := range projectIssues {
-		if !declared && strings.TrimSpace(other.ParentID) == issue.ID && other.ID != issue.ID {
+		if !declared && strings.TrimSpace(other.ParentID) == issue.ID && other.ID != issue.ID && other.Status != "cancelled" {
 			declared = true
 		}
 	}

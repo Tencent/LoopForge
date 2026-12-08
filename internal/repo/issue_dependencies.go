@@ -4,18 +4,25 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
 
 // ProjectIssues returns every requirement of one project, the scope parent
 // and prerequisite links are resolved in.
 func (r *IssuesRepo) ProjectIssues(projectID string) []domain.Issue {
+	issues, _ := projectIssues(r.DB, projectID)
+	return issues
+}
+
+func projectIssues(db *gorm.DB, projectID string) ([]domain.Issue, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return nil
+		return nil, nil
 	}
 	var rows []issueRow
-	if err := r.DB.Where("project_id = ?", projectID).Find(&rows).Error; err != nil {
-		return nil
+	if err := db.Where("project_id = ?", projectID).Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	out := make([]domain.Issue, 0, len(rows))
 	for _, row := range rows {
@@ -29,7 +36,37 @@ func (r *IssuesRepo) ProjectIssues(projectID string) []domain.Issue {
 		}
 		out = append(out, issue)
 	}
-	return out
+	return out, nil
+}
+
+// PutIssueWithRelations saves issue, with images when it is new, while it
+// holds its project's row lock. relate settles the parent and prerequisites
+// against the project's requirements as they are under that lock, so two
+// concurrent saves cannot each pass on a stale graph and together form a
+// cycle. An error from relate aborts the save and is returned unchanged.
+func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueImage, relate func(*domain.Issue, []domain.Issue) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	issue, err := r.prepareIssueForSave(issue, false, false)
+	if err != nil {
+		return err
+	}
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.locking(tx).Select("id").Where("id = ?", issue.ProjectID).Take(&projectRow{}).Error; err != nil {
+			return err
+		}
+		current, err := projectIssues(tx, issue.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err := relate(&issue, current); err != nil {
+			return err
+		}
+		if len(images) == 0 {
+			return upsert(tx, "issues", issueValues(issue))
+		}
+		return createIssueWithImages(tx, issue, images)
+	})
 }
 
 // UnmetIssuePrerequisites lists the unfinished requirements issue still

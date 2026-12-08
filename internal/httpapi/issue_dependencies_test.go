@@ -15,6 +15,18 @@ import (
 	"agentflow/internal/tracker"
 )
 
+func TestAutoDispatchWaitsForAChildThatWasNotCancelled(t *testing.T) {
+	parent := domain.Issue{ID: "parent", ProjectID: "p", Status: "todo", AutoDispatch: true}
+	cancelled := domain.Issue{ID: "dropped", ProjectID: "p", ParentID: parent.ID, Status: "cancelled"}
+	if autoDispatchReady(parent, []domain.Issue{parent, cancelled}) {
+		t.Fatal("a parent whose only child was cancelled started automatically")
+	}
+	done := domain.Issue{ID: "built", ProjectID: "p", ParentID: parent.ID, Status: "done"}
+	if !autoDispatchReady(parent, []domain.Issue{parent, cancelled, done}) {
+		t.Fatal("a parent whose remaining child completed must start")
+	}
+}
+
 func TestRequirementBreakdownBlocksAndStartsDependents(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {

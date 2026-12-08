@@ -380,15 +380,28 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
 			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
-		var err error
+		var images []repo.IssueImage
 		if len(files) > 0 {
-			images, ok := readIssueImages(c, files)
-			if !ok {
+			if images, ok = readIssueImages(c, files); !ok {
 				return
 			}
-			err = h.repo.CreateIssueWithImages(v, images)
-		} else {
-			err = h.repo.PutIssue(v)
+		}
+		var invalid error
+		err := h.repo.PutIssueWithRelations(v, images, func(v *domain.Issue, projectIssues []domain.Issue) error {
+			stored, found := domain.Issue{}, false
+			for _, other := range projectIssues {
+				if other.ID == v.ID {
+					stored, found = other, true
+					break
+				}
+			}
+			applyIssueRelationEdit(v, req, stored, found)
+			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
+			return invalid
+		})
+		if invalid != nil {
+			c.JSON(400, map[string]string{"error": invalid.Error()})
+			return
 		}
 		if err != nil {
 			respond(c, err)
