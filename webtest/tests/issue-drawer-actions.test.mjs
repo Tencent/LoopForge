@@ -71,6 +71,28 @@ test('drawer clarification, activity, delivery, and operation helpers render mea
   assert.match(result.acceptance, /门禁失败/);
   assert.deepEqual(result.labels, ['节点失败','运行 · custom','重新打开']);
   assert.equal(result.badTime, '—');
+
+  // HTML prototype deliverables render inline preview in artifactsPane & approvals.
+  const protoResult = structuredClone(app.evaluate(`(() => {
+    const run = {
+      ...state.issueDetailData.run,
+      workflowSnapshot: { id: 'flow-1', nodes: [{ id: 'design', name: '需求原型设计', type: 'agent' }, { id: 'approve', name: '原型确认', type: 'approval' }], edges: [{ source: 'design', target: 'approve' }] },
+      nodes: { design: { status: 'succeeded', attempt: 1 }, approve: { status: 'waiting_approval', attempt: 1 } },
+      artifacts: [
+        { id: 'a-proto', nodeId: 'design', name: '结账页原型', path: 'checkout-proto.html', mediaType: 'text/html', attempt: 1, size: 1024, sha256: 'deadbeef1234' },
+        { id: 'a-prd', nodeId: 'design', name: 'prd.md', path: 'prd.md', mediaType: 'text/markdown', attempt: 1, size: 512, sha256: 'cafebabe5678' }
+      ]
+    };
+    const artifactsHtml = artifactsPane({ issue: state.issueDetailData.issue, run, attachments: [] });
+    const approvalHtml = approvalArtifactLinksHTML(run, run.workflowSnapshot.nodes[1]);
+    return { artifactsHtml, approvalHtml };
+  })()`));
+  assert.match(protoResult.artifactsHtml, /issue-proto-section/);
+  assert.match(protoResult.artifactsHtml, /sandbox="allow-scripts allow-forms"/);
+  assert.match(protoResult.artifactsHtml, /\/api\/runs\/run-x\/artifacts\/a-proto/);
+  assert.match(protoResult.artifactsHtml, /HTML 原型/);
+  assert.match(protoResult.approvalHtml, /approval-proto-details/);
+  assert.match(protoResult.approvalHtml, /HTML 原型/);
 });
 
 test('acceptance gates follow the LOOP edges, so a node inserted by a LOOP update shows where it runs', async (t) => {

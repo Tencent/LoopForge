@@ -340,7 +340,20 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		user.CodeBuddyBaseURL = strings.TrimSpace(*update.CodeBuddyBaseURL)
 	}
 	if update.CodeBuddyInternetEnvironment != nil {
-		user.CodeBuddyInternetEnvironment = strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		environment := strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) != domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+		if update.CodeBuddyBaseURL == nil && endpointTypeChanged {
+			// The stored URL belongs to its original endpoint type.
+			user.CodeBuddyBaseURL = ""
+		}
+		user.CodeBuddyInternetEnvironment = environment
+	}
+	if domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		if update.CodeBuddyAPIKeyClear {
+			user.CodeBuddyInternetEnvironment = ""
+		} else if user.CodeBuddyBaseURL == "" && (update.CodeBuddyInternetEnvironment != nil || update.CodeBuddyBaseURL != nil || strings.TrimSpace(update.CodeBuddyAPIKey) != "") {
+			return domain.User{}, domain.ErrCodeBuddyEnterpriseEndpointRequired
+		}
 	}
 	if update.CodeBuddyModels != nil {
 		models, err := normalizeCLIModels(*update.CodeBuddyModels)
@@ -492,6 +505,14 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 				return fmt.Errorf("%s 不支持协议 %s", kind, protocol)
 			}
 			cred.Protocol = protocol
+		}
+		if kind == "agy" && (update.BaseURL != nil || update.Protocol != nil) &&
+			domain.NormalizeAgentCLIProtocol(kind, cred.Protocol) == domain.AgentCLIProtocolGemini {
+			baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return err
+			}
+			cred.BaseURL = baseURL
 		}
 		discovered := update.DiscoveredForKey != ""
 		if update.Models != nil && (!discovered || (!cred.ModelsCustomized && cred.APIKey == update.DiscoveredForKey)) {

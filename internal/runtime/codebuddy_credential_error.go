@@ -7,11 +7,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"agentflow/internal/domain"
 )
 
 // CodeBuddyCredentialRejectionMessage identifies the attempted issuing site
 // without repeating provider text or any part of the credential.
 func CodeBuddyCredentialRejectionMessage(credential CodeBuddyCredential, status int) string {
+	if domain.CodeBuddyUsesEnterpriseEndpoint(strings.TrimSpace(credential.InternetEnvironment)) {
+		return fmt.Sprintf("CodeBuddy 企业服务拒绝了 API Key（HTTP %d）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。", status)
+	}
 	if strings.TrimSpace(credential.BaseURL) != "" {
 		return fmt.Sprintf("自定义网关拒绝了 CodeBuddy API Key（HTTP %d）。请核对网关的 Base URL、密钥和模型权限，再测试连接。", status)
 	}
