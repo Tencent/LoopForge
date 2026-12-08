@@ -339,7 +339,7 @@ After upgrading, the machine owner can resume a conversation already bound to th
 
 ## Observability schema
 
-After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql` and `043_loop_terminology.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
+After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
 
 For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
 
@@ -403,6 +403,8 @@ Migration 033 checks that the node graph and 交付汇总 position still match t
 
 The installer and `./start.sh pull` apply `043_loop_terminology.sql` to update the four built-in template names, their default MR guidance and the stock demo project description. On an existing non-Compose deployment, apply that SQL file directly to the LoopForge database after the catalog updates above. It is repeatable and preserves custom template names, project copies and run history.
 
+They also apply `044_product_delivery_review_rework.sql`, so a REJECT from 独立评审 in the built-in product LOOP sends `design.md` back to 方案设计 (up to two reworks) instead of failing the run. It changes the template only while its review node is unedited, has no rework target, has a rework budget that is absent or 0 (the value written when the application re-saves the template), and still follows 方案设计 directly. Existing project copies of the LOOP keep their own graph. On a non-Compose deployment, apply the file directly after `043_loop_terminology.sql`. The file is safe to apply again, so a deployment that applied an earlier version of it should apply it once more to pick up a template the application has re-saved.
+
 ## GitHub credentials
 
 Users can choose **Connect GitHub** in personal credentials or while adding a repository, copy the displayed PIN, and approve it on GitHub. The platform saves the grant to that signed-in user's existing Git credential slot. The repository picker lists repositories owned by the account, shared with it, or accessible through its organizations, supports pagination and search over loaded repositories, and copies the selected repository's real default branch into the form. PAT entry remains available.
@@ -438,10 +440,16 @@ In personal settings, choose the network environment belonging to the API key; t
 | International | empty | https://www.codebuddy.ai/profile/keys |
 | China | `internal` | https://copilot.tencent.com/profile/ |
 | iOA | `ioa` | https://tencent.sso.copilot.tencent.com/profile/keys |
+| Enterprise Dedicated | `cloudhosted` | Your enterprise CodeBuddy site |
+| Enterprise Self-hosted | `selfhosted` | Your enterprise CodeBuddy site |
 
-`PUT /api/users/:id/credentials` accepts only these values (`public` and `China` are also understood) and rejects anything else with HTTP 400, because the CLI silently falls back to the international edition for values it does not recognize.
+`PUT /api/users/:id/credentials` accepts these values (`public` and `China` are also understood). For an enterprise edition, set `codeBuddyBaseUrl` to the service URL supplied by your organization. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored address if the request omits `codeBuddyBaseUrl`. Connection tests and execution pass the service URL and edition to the CLI. Enterprise credentials on an execution machine require Runner 0.13.6 or later.
 
-Other dedicated/self-hosted configurations are described in the [official CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`; ordinary roles can select a model independently.
+The platform server runs the connection test in personal settings and fetches the model catalog from the enterprise's `/v3/config` endpoint. If the service is reachable only from the Runner, add the model IDs manually in the personal model catalog. During a temporary catalog outage, chat requests keep an explicitly selected model and pass it to the CLI for validation.
+
+When a command already has `--settings`, LoopForge writes the merged settings under `.agentflow/codebuddy-settings/`. Identical contents share a filename. Workspace reclamation removes these files, and workspace checkpoints exclude the directory.
+
+For details about enterprise service addresses, see the [CodeBuddy identity documentation](https://www.codebuddy.ai/docs/cli/iam). Configure the model catalog with `AGENTFLOW_ASSISTANT_MODEL` and `AGENTFLOW_ASSISTANT_MODELS`. Roles can select a model independently.
 
 ## Isolated container acceptance
 

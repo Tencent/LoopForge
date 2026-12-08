@@ -143,3 +143,46 @@ func RevParse(ctx context.Context, workspace, ref string) (string, bool) {
 	}
 	return strings.TrimSpace(out), true
 }
+
+// FetchBranch updates the exact origin tracking ref, regardless of the clone's
+// fetch refspec.
+func FetchBranch(ctx context.Context, workspace, branch string, options ...string) error {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return nil
+	}
+	args := append([]string{"fetch"}, options...)
+	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
+	_, err := C(ctx, workspace, append(args, "origin", refspec)...)
+	return err
+}
+
+func IsShallowRepository(ctx context.Context, workspace string) (bool, error) {
+	shallow, err := C(ctx, workspace, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, fmt.Errorf("check Git history depth: %w", err)
+	}
+	return shallow == "true", nil
+}
+
+// FetchBranchHistory restores ancestry before operations that depend on it.
+// On a full checkout it runs the same fetch as FetchBranch.
+func FetchBranchHistory(ctx context.Context, workspace, branch string, options ...string) error {
+	shallow, err := IsShallowRepository(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if shallow {
+		options = append([]string{"--unshallow"}, options...)
+	}
+	return FetchBranch(ctx, workspace, branch, options...)
+}
+
+// TrackRemoteBranches lets push -u create the remote-tracking ref for a work
+// branch even when the clone fetched only the base branch.
+func TrackRemoteBranches(ctx context.Context, workspace string) error {
+	if _, err := C(ctx, workspace, "remote", "set-branches", "origin", "*"); err != nil {
+		return fmt.Errorf("track remote heads: %w", err)
+	}
+	return nil
+}

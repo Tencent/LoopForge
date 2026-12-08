@@ -21,6 +21,18 @@ const (
 	maxRedirects     = 5
 )
 
+var (
+	// ErrInit wraps every failure that happens before the session is ready.
+	ErrInit = errors.New("mcp init")
+	// ErrCrossOriginRedirect rejects a redirect that leaves the endpoint's origin.
+	ErrCrossOriginRedirect = errors.New("mcp refuses cross-origin redirect")
+	// ErrAddressNotAllowed rejects link-local, metadata and other special-use addresses.
+	ErrAddressNotAllowed = errors.New("mcp address is not allowed")
+	// ErrNotToolList marks a tools/list reply that is not a JSON-RPC 2.0
+	// result carrying a tools array.
+	ErrNotToolList = errors.New("mcp tools/list reply is not a JSON-RPC tool list")
+)
+
 // HTTPError is returned when the MCP gateway answers with a non-2xx status.
 // It keeps the WWW-Authenticate challenge so callers can start an OAuth
 // discovery flow, and redacts credential-looking body fragments in Error().
@@ -103,7 +115,7 @@ func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
 	}
 	origin := via[0].URL
 	if origin == nil || !strings.EqualFold(req.URL.Scheme, origin.Scheme) || !strings.EqualFold(req.URL.Host, origin.Host) {
-		return errors.New("mcp refuses cross-origin redirect")
+		return ErrCrossOriginRedirect
 	}
 	return nil
 }
@@ -291,60 +303,92 @@ func (c *Client) ListToolsContext(ctx context.Context) ([]Tool, error) {
 	return result.Tools, nil
 }
 
+// VerifyToolsContext lists tools like ListToolsContext but accepts only a
+// JSON-RPC 2.0 reply to this tools/list request whose result holds a tools
+// array, which may be empty.
+// ListToolsContext stays lenient for gateways in real use; a connection check
+// must not report an ordinary JSON API as a working MCP.
+func (c *Client) VerifyToolsContext(ctx context.Context) ([]Tool, error) {
+	resp, requestID, err := c.callRPCEnvelope(ctx, "tools/list", map[string]any{}, "tools/list")
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Tools json.RawMessage `json:"tools"`
+	}
+	if resp.JSONRPC != "2.0" || resp.ID != requestID || json.Unmarshal(resp.Result, &result) != nil || !bytes.HasPrefix(bytes.TrimSpace(result.Tools), []byte("[")) {
+		return nil, ErrNotToolList
+	}
+	var tools []Tool
+	if err := json.Unmarshal(result.Tools, &tools); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotToolList, err)
+	}
+	return tools, nil
+}
+
 // callRPC runs one JSON-RPC request after initialize. A 404 while a session
 // id is held means the gateway dropped the session: the client re-handshakes
 // once and retries so a rolling gateway restart does not fail the call.
 func (c *Client) callRPC(ctx context.Context, method string, params any, label string) (json.RawMessage, error) {
+	resp, _, err := c.callRPCEnvelope(ctx, method, params, label)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Result, nil
+}
+
+// callRPCEnvelope also returns the id of the request that got the reply.
+func (c *Client) callRPCEnvelope(ctx context.Context, method string, params any, label string) (rpcResponse, int64, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := c.ensureInit(ctx); err != nil {
-			return nil, fmt.Errorf("mcp init: %w", err)
+			return rpcResponse{}, 0, fmt.Errorf("%w: %w", ErrInit, err)
 		}
 		session, generation := c.snapshotSession()
-		raw, err := c.doRPC(ctx, method, params, session)
+		raw, id, err := c.doRPC(ctx, method, params, session)
 		if err == nil {
 			var rpcResp rpcResponse
 			if uerr := json.Unmarshal(raw, &rpcResp); uerr != nil {
-				return nil, fmt.Errorf("mcp decode %s: %w (body: %s)", label, uerr, string(raw))
+				return rpcResponse{}, 0, fmt.Errorf("mcp decode %s: %w (body: %s)", label, uerr, string(raw))
 			}
 			if rpcResp.Error != nil {
-				return nil, &RPCError{Code: rpcResp.Error.Code, Message: rpcResp.Error.Message, Label: label}
+				return rpcResponse{}, 0, &RPCError{Code: rpcResp.Error.Code, Message: rpcResp.Error.Message, Label: label}
 			}
-			return rpcResp.Result, nil
+			return rpcResp, id, nil
 		}
 		var he *HTTPError
 		if attempt == 0 && errorsAsHTTP(err, &he) && he.StatusCode == http.StatusNotFound && session != "" {
 			c.resetSessionIf(session, generation)
 			continue
 		}
-		return nil, err
+		return rpcResponse{}, 0, err
 	}
-	return nil, fmt.Errorf("mcp %s: session retry exhausted", label)
+	return rpcResponse{}, 0, fmt.Errorf("mcp %s: session retry exhausted", label)
 }
 
 // doRPC posts one JSON-RPC request with the session generation captured by the
-// caller and returns the result envelope bytes.
-func (c *Client) doRPC(ctx context.Context, method string, params any, session string) (json.RawMessage, error) {
+// caller and returns the result envelope bytes with the request id.
+func (c *Client) doRPC(ctx context.Context, method string, params any, session string) (json.RawMessage, int64, error) {
 	id := c.nextRequestID()
 	req := rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return nil, err
+		return nil, id, err
 	}
 	httpReq, err := c.newHTTPRequest(ctx, body, session)
 	if err != nil {
-		return nil, err
+		return nil, id, err
 	}
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("mcp request %s: %w", method, err)
+		return nil, id, fmt.Errorf("mcp request %s: %w", method, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
-		return nil, &HTTPError{
+		return nil, id, &HTTPError{
 			StatusCode:      resp.StatusCode,
 			WWWAuthenticate: resp.Header.Get("WWW-Authenticate"),
 			RetryAfter:      resp.Header.Get("Retry-After"),
@@ -353,7 +397,7 @@ func (c *Client) doRPC(ctx context.Context, method string, params any, session s
 	}
 	raw, err := c.readResponse(resp)
 	if err != nil {
-		return nil, fmt.Errorf("mcp response %s: %w", method, err)
+		return nil, id, fmt.Errorf("mcp response %s: %w", method, err)
 	}
 	// A JSON body shaped like {"error": "..."} with neither result nor id is a
 	// gateway-level error, not a JSON-RPC envelope.
@@ -365,12 +409,12 @@ func (c *Client) doRPC(ctx context.Context, method string, params any, session s
 		if json.Unmarshal(raw, &check) == nil {
 			if _, hasResult := check["result"]; !hasResult {
 				if _, hasID := check["id"]; !hasID {
-					return nil, fmt.Errorf("mcp gateway error: %s", gatewayErr.Error)
+					return nil, id, fmt.Errorf("mcp gateway error: %s", gatewayErr.Error)
 				}
 			}
 		}
 	}
-	return raw, nil
+	return raw, id, nil
 }
 
 func errorsAsHTTP(err error, target **HTTPError) bool {

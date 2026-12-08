@@ -670,6 +670,23 @@ assert.equal(calls.length, 0);
   assert.ok(cbStepTwo.indexOf('<select name="extra">') < cbStepTwo.indexOf('name="secret"'), 'the network environment is picked before the key');
   assert.ok(cbStepTwo.includes('href="https://tencent.sso.copilot.tencent.com/profile/keys" target="_blank" rel="noopener noreferrer" data-wizard-link="1" data-environment-link>前往iOA获取 API Key'));
   assert.ok(!cbStepTwo.includes('https://www.codebuddy.ai/"'));
+  const enterpriseURL = 'https://enterprise.example.test';
+  assert.ok(cbStepTwo.includes('value="cloudhosted"') && cbStepTwo.includes('value="selfhosted"'));
+  for (const edition of ['cloudhosted', 'selfhosted']) {
+    cred.wizard.extra = edition;
+    cred.wizard.secret = 'ck_fixture';
+    cred.wizard.baseUrl = '';
+    assert.match(credentialWizardStepTwoHTML(cbKind), /name="baseUrl" type="url" required/);
+    assert.equal(codeBuddyKeyURL(edition), '');
+    assert.equal(credentialWizardValid().ok, false);
+    cred.wizard.baseUrl = enterpriseURL;
+    assert.equal(credentialWizardValid().ok, true);
+    assert.deepEqual(credentialSavePayload(cbKind, cred.wizard), {
+      codeBuddyApiKey: 'ck_fixture', codeBuddyInternetEnvironment: edition, codeBuddyBaseUrl: enterpriseURL,
+    });
+  }
+  cred.wizard.secret = '';
+  cred.wizard.baseUrl = '';
   cred.wizard.extra = '';
   assert.ok(credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey')).includes('新增 CodeBuddy'));
   assert.ok(credentialWizardFootHTML().includes('保存执行器'));
@@ -2799,7 +2816,7 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
-	for _, want := range []string{"Object.assign(state.data,{issues,tasks,runs});state.issueSnapshotReady=true;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
 		if !strings.Contains(issues, want) {
 			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
 		}

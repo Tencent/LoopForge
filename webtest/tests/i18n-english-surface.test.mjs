@@ -456,14 +456,15 @@ test('notification Bot options take the chat type and state from the data', asyn
 test('each image removal button announces its own file name', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
-  app.evaluate(`reqImages.push({file:{name:'分支.png'},url:'blob:a'},{file:{name:'Branch.png'},url:'blob:b'});renderReqImages()`);
+  app.evaluate(`reqAttachments.push({kind:'image',name:'分支.png',url:'blob:a',size:1},{kind:'image',name:'Branch.png',url:'blob:b',size:1});renderReqAttachments()`);
   const markup = app.document.getElementById('reqImages').innerHTML;
   const window = await englishWindow();
   const list = window.document.createElement('ul');
   list.innerHTML = markup;
   window.document.body.append(list);
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual([...list.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')), ['Remove image 分支.png', 'Remove image Branch.png']);
+  assert.deepEqual([...list.querySelectorAll('.req-att-remove')].map((b) => b.getAttribute('aria-label')), ['Remove 分支.png', 'Remove Branch.png']);
+  assert.deepEqual([...list.querySelectorAll('.req-att-thumb-btn')].map((b) => b.getAttribute('aria-label')), ['Preview image 分支.png', 'Preview image Branch.png']);
   window.close();
 });
 
