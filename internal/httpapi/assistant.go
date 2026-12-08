@@ -2082,6 +2082,11 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		return "", runtime.ErrMaxTurns
 	}
 	if processErr != nil {
+		// An error result names the cause (such as "Prompt is too long")
+		// that the exit status alone does not.
+		if text := strings.TrimSpace(final); resultError && text != "" && !errors.Is(processErr, runtime.ErrConversationNotStarted) {
+			processErr = fmt.Errorf("%w: %s", processErr, truncateRunes(text, 500))
+		}
 		if len(stderr) > 0 {
 			return "", fmt.Errorf("%w; stderr=%s", processErr, strings.Join(stderr, " | "))
 		}
