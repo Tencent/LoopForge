@@ -67,6 +67,25 @@ func TestRunnerCloneKeepsItsTotalLimitConfigurable(t *testing.T) {
 	}
 }
 
+func TestRunnerCloneFallsBackWhenDepthIsUnsupported(t *testing.T) {
+	remote := bareRemoteWithBaseline(t)
+	installFakeRunnerClone(t, `    for flag in "$@"; do
+      if [ "$flag" = "--depth=1" ]; then
+        echo "fatal: dumb http transport does not support shallow capabilities" >&2
+        exit 128
+      fi
+    done
+    break`)
+	workspace := t.TempDir()
+	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated", ShallowClone: true}
+	if err := cloneRepository(t.Context(), workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	if shallow := runGitT(t, workspace, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("fallback checkout should have full history: %s", shallow)
+	}
+}
+
 func TestRunnerRepositoryCacheDoesNotRetryAStoppedTransfer(t *testing.T) {
 	t.Setenv(gitwork.CloneTimeoutEnv, "500ms")
 	calls := filepath.Join(t.TempDir(), "clone-calls")

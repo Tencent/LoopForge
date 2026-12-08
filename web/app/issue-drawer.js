@@ -232,6 +232,7 @@ function renderIssueDetailTab(){
     rememberIssueEditReturn(issue.id,scrollTop);
   });
   host.querySelectorAll('[data-dispatch-issue]').forEach(b=>b.onclick=()=>triggerIssue(b.dataset.dispatchIssue,b.dataset.workflow));
+  host.querySelectorAll('[data-breakdown-issue]').forEach(b=>b.onclick=()=>openIssueDetail(b.dataset.breakdownIssue,'overview'));
   host.querySelectorAll('[data-retrigger-issue]').forEach(b=>b.onclick=()=>retriggerIssue(b.dataset.retriggerIssue,b.dataset.workflow));
   host.querySelectorAll('[data-chat-issue]').forEach(b=>b.onclick=()=>openIssueInChatById(b.dataset.chatIssue));
   const noSOPWorkflow=()=>host.querySelector('[data-no-sop-workflow]')?.value||'';
@@ -779,7 +780,26 @@ function overviewPane(issue,data){
   </section>`;
 
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${facts}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
+}
+// The parent, children and prerequisites of a requirement, each one click
+// away, with what still blocks it.
+function issueBreakdownSection(issue){
+  const all=state.data.issues||[];
+  const parent=issue.parentId&&all.find(x=>x.id===issue.parentId&&x.projectId===issue.projectId);
+  const children=issueChildren(issue);
+  const deps=(issue.dependsOn||[]).map(id=>all.find(x=>x.id===id&&x.projectId===issue.projectId)).filter(Boolean);
+  if(!parent&&!children.length&&!deps.length)return'';
+  const item=x=>{
+    const done=issueStatusCompleted(x),tone=done?'success':x.status==='cancelled'?'neutral':'warn';
+    return `<li><button type="button" class="issue-breakdown-link" data-breakdown-issue="${escapeHTML(x.id)}"><span class="issue-breakdown-key">${escapeHTML(issueKeyLabel(x))}</span><span class="issue-breakdown-title" data-i18n-skip>${escapeHTML(x.title||'')}</span></button><span class="hui-badge" data-tone="${tone}"><span class="hui-badge-label">${escapeHTML(issueStatusLabel(x.status||'backlog'))}</span></span></li>`;
+  };
+  const group=(title,list)=>list.length?`<div class="issue-breakdown-group"><span>${title}</span><ul>${list.map(item).join('')}</ul></div>`:'';
+  const finished=children.filter(c=>issueStatusCompleted(c)||c.status==='cancelled').length;
+  const reason=issuePrerequisiteBlockReason(issue);
+  const note=reason?`<p class="issue-breakdown-note is-blocked">${escapeHTML(reason)}${issue.autoDispatch?escapeHTML(lfT('。全部完成后自动启动 LOOP','. The LOOP starts automatically once they finish')):''}</p>`
+    :(children.length||deps.length)?`<p class="issue-breakdown-note">${escapeHTML(issue.autoDispatch&&!latestIssueTask(issue)?lfT('前置需求已全部完成，平台会自动启动 LOOP','All prerequisites finished; the platform starts the LOOP automatically'):lfT('前置需求已全部完成，可以启动 LOOP','All prerequisites finished; the LOOP can start'))}</p>`:'';
+  return `<h3 class="issue-breakdown-head">${lfT('需求拆解','Requirement breakdown')}</h3><div class="issue-breakdown">${parent?group(lfT('父需求','Parent requirement'),[parent]):''}${group(lfT(`子需求（已完成 ${finished}/${children.length}）`,`Child requirements (${finished}/${children.length} finished)`),children)}${group(lfT('前置需求（必须先完成）','Prerequisites (must finish first)'),deps)}${note}</div>`;
 }
 function clarifyHistoryHTML(c){
   const rows=[];
@@ -1044,9 +1064,10 @@ function sopPane(issue,data){
     const nodeRows=stageRows(plannedSOPNodes(lane,wf),0);
     const singleSOP=effectiveIssueSOPBindings(issue).length<=1;
     const actionWorkflow=singleSOP&&String(issue.workflowId||'').trim()?issue.workflowId:lane.workflowId;
+    const waitingFor=actionWorkflow&&!lane.started&&issuePrerequisiteBlockReason(issue);
     const canStart=actionWorkflow&&!issueExecutionBlocked(issue)&&!clarificationNeedsConfirm(issue)&&!lane.started;
     const canRetriggerLane=actionWorkflow&&lane.started&&!issueManuallyClosed(issue)&&!issueTrackerClosed(issue)&&!clarificationNeedsConfirm(issue);
-    const trigger=canStart?`<button class="button primary small" data-dispatch-issue="${escapeHTML(issue.id)}" data-workflow="${escapeHTML(actionWorkflow)}">触发</button>`:(canRetriggerLane?`<button class="button ghost small" data-retrigger-issue="${escapeHTML(issue.id)}" data-workflow="${escapeHTML(actionWorkflow)}">重新触发</button>`:'');
+    const trigger=waitingFor?prerequisiteWaitHint(issue):canStart?`<button class="button primary small" data-dispatch-issue="${escapeHTML(issue.id)}" data-workflow="${escapeHTML(actionWorkflow)}">触发</button>`:(canRetriggerLane?`<button class="button ghost small" data-retrigger-issue="${escapeHTML(issue.id)}" data-workflow="${escapeHTML(actionWorkflow)}">重新触发</button>`:'');
     const ownerName=userDisplay(userById(lane.assigneeUserId||issue.assigneeUserId))||'需求跟进人';
     const hint=lane.started?`${lane.runCount||0} 次 · ${formatTokens(lane.tokens||0)}`:'展开可看节点';
     return `<article class="req-lane-card req-sop-row ${escapeHTML(lane.status||'')} ${open?'is-open':''}" data-toggle-sop-row="${escapeHTML(lane.workflowId||'')}">

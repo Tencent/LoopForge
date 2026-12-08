@@ -88,26 +88,30 @@ func (r *IssuesRepo) CreateIssueWithAssets(issue domain.Issue, images []IssueIma
 		return err
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
+		return createIssueWithAssets(tx, issue, images, attachments)
+	})
+}
+
+func createIssueWithAssets(tx *gorm.DB, issue domain.Issue, images []IssueImage, attachments []IssueAttachment) error {
+	if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
+		return err
+	}
+	for position, image := range images {
+		row := issueImageRow{IssueID: issue.ID, IssueImage: image, Position: position}
+		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
-		for position, image := range images {
-			row := issueImageRow{IssueID: issue.ID, IssueImage: image, Position: position}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
+	}
+	for position, att := range attachments {
+		if att.Size == 0 && len(att.Data) > 0 {
+			att.Size = int64(len(att.Data))
 		}
-		for position, att := range attachments {
-			if att.Size == 0 && len(att.Data) > 0 {
-				att.Size = int64(len(att.Data))
-			}
-			row := issueAttachmentRow{IssueID: issue.ID, IssueAttachment: att, Position: position}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
+		row := issueAttachmentRow{IssueID: issue.ID, IssueAttachment: att, Position: position}
+		if err := tx.Create(&row).Error; err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (r *IssuesRepo) AddIssueAttachments(issueID string, attachments []IssueAttachment, maxCount int, maxTotalBytes int64) ([]IssueAttachment, error) {

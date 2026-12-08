@@ -931,8 +931,24 @@ async function hydrateGenericWorkflowRoles(wf=state.workflow){
     return false;
   }
 }
+function workflowTemplateSource(wf){return (wf?.tags||[]).find(tag=>tag.startsWith('generic-source:'))?.slice('generic-source:'.length)||''}
+// A copied LOOP keeps every role packaged with its source template, including
+// roles no template node references any more; the engine matches against that list.
+async function hydrateTemplateSourceRoles(wf=state.workflow){
+  const source=catalogGeneric(wf)?'':workflowTemplateSource(wf);
+  if(!source||state.templateSourceRoles?.source===source)return false;
+  try{
+    const agents=await api(`/api/workflows/${encodeURIComponent(source)}/agents`,{silent:true});
+    if(workflowTemplateSource(state.workflow)!==source||!Array.isArray(agents))return false;
+    state.templateSourceRoles={source,ids:agents.map(a=>a.id)};
+    return true;
+  }catch{
+    return false;
+  }
+}
 async function refreshGenericWorkflowRoles(){
-  if(await hydrateGenericWorkflowRoles()){
+  const [generic,source]=await Promise.all([hydrateGenericWorkflowRoles(),hydrateTemplateSourceRoles()]);
+  if(generic||source){
     renderCanvas();
     renderProperties();
   }

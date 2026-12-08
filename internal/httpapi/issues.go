@@ -308,6 +308,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
+		applyIssueRelationEdit(&v, req, existing, found)
+		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
+			c.JSON(400, map[string]string{"error": err.Error()})
+			return
+		}
 		h.bindRequirementPlaybook(&v)
 		if v.AssigneeUserID > 0 {
 			if _, ok := h.repo.User(v.AssigneeUserID); !ok {
@@ -377,27 +382,34 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
 			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
-		var err error
-		if len(imageFiles) > 0 || len(attachmentFiles) > 0 {
-			var images []repo.IssueImage
-			if len(imageFiles) > 0 {
-				var ok bool
-				images, ok = readIssueImages(c, imageFiles)
-				if !ok {
-					return
+		var images []repo.IssueImage
+		if len(imageFiles) > 0 {
+			if images, ok = readIssueImages(c, imageFiles); !ok {
+				return
+			}
+		}
+		var attachments []repo.IssueAttachment
+		if len(attachmentFiles) > 0 {
+			if attachments, ok = readIssueAttachments(c, attachmentFiles); !ok {
+				return
+			}
+		}
+		var invalid error
+		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
+			stored, found := domain.Issue{}, false
+			for _, other := range projectIssues {
+				if other.ID == v.ID {
+					stored, found = other, true
+					break
 				}
 			}
-			var attachments []repo.IssueAttachment
-			if len(attachmentFiles) > 0 {
-				var ok bool
-				attachments, ok = readIssueAttachments(c, attachmentFiles)
-				if !ok {
-					return
-				}
-			}
-			err = h.repo.CreateIssueWithAssets(v, images, attachments)
-		} else {
-			err = h.repo.PutIssue(v)
+			applyIssueRelationEdit(v, req, stored, found)
+			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
+			return invalid
+		})
+		if invalid != nil {
+			c.JSON(400, map[string]string{"error": invalid.Error()})
+			return
 		}
 		if err != nil {
 			respond(c, err)
@@ -682,6 +694,17 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 	}
 	change("优先级", before.Priority, after.Priority)
 	change("项目", before.ProjectID, after.ProjectID)
+	change("父需求", before.ParentID, after.ParentID)
+	change("前置需求", strings.Join(before.DependsOn, "、"), strings.Join(after.DependsOn, "、"))
+	if before.AutoDispatch != after.AutoDispatch {
+		auto := func(on bool) string {
+			if on {
+				return "前置完成后自动启动"
+			}
+			return "手动启动"
+		}
+		change("启动方式", auto(before.AutoDispatch), auto(after.AutoDispatch))
+	}
 	if before.AutomationState != after.AutomationState {
 		state := func(value string) string {
 			if value == "ignored" {
