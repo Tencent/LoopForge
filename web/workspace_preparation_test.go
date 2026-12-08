@@ -54,7 +54,7 @@ func TestIDEStartupReusesPreparedEnvironment(t *testing.T) {
 const assert = require('node:assert/strict');
 const { createDOM } = require('./hui_fake_dom.js');
 
-async function openIDE({ status, readOnly = false, preparation, language, editorReady, restore = false }) {
+async function openIDE({ status, readOnly = false, preparation, language, editorReady, restore = false, tree }) {
   const dom = createDOM();
   const { document, window } = dom;
   const host = dom.html('<div id="workbench"></div>');
@@ -103,7 +103,7 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
       case '/api/runs/test/workspace/use':
         return response({});
       case '/api/runs/test/workspace/tree?path=':
-        return response({ entries: [{ path: 'readme.md', type: 'file' }] });
+        return tree ? await tree : response({ entries: [{ path: 'readme.md', type: 'file' }] });
       case '/api/runs/test/workspace/file?path=readme.md':
         return response({ content: '# Safe text' });
       case '/api/runs/test/workspace/preparation':
@@ -155,6 +155,20 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   slow.startWorkbench();
   await slow.settle();
   assert.match(slow.status.textContent, /可编辑/, 'a late editor still takes over from the fallback');
+
+  let finishTree;
+  const late = await openIDE({ status: 'ready', tree: new Promise(resolve => { finishTree = resolve; }) });
+  late.advance(12000);
+  await late.settle();
+  late.document.querySelectorAll('.vscode-boot button')[1].onclick();
+  await late.settle();
+  late.startWorkbench();
+  await late.settle();
+  finishTree({ ok: false, status: 503, json: async () => ({ error: 'runner offline' }) });
+  await late.settle();
+  assert.equal(late.document.querySelector('.vscode-error')?.textContent ?? '', '', 'a late read-only failure must not cover the ready editor');
+  assert.equal(late.document.querySelector('.vscode-boot').hidden, true);
+  assert.match(late.status.textContent, /任务 IDE · 可编辑/);
 
   let finishPreparation;
   const preparation = new Promise(resolve => { finishPreparation = resolve; });

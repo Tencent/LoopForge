@@ -480,6 +480,8 @@
     });
     window.agentflowIDEWorkbench = workbench;
     clearTimeout(slowStart);
+    // Late read-only browser responses must not cover the editor.
+    browserRequest++;
     view = 'ready';
     screen.hidden = true;
     paintToolbar();
