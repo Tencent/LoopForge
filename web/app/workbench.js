@@ -883,7 +883,7 @@ function credentialPanelHTML(user){
   return `<div class="credential-list">
     <div class="credential-task-preparation" data-i18n-skip>
       <div><b data-credential-configured-count>${credentialConfiguredCount(user)}</b>
-      <p>${lfT('按任务和执行方式选择所需凭据。访问私有仓库或推送代码时，检查对应仓库的授权。','Add credentials as needed for the task and execution method. Check repository access when using a private repository or pushing code.')}</p></div>
+      <p>${lfT('按本次任务和执行方式选配，无需配齐全部凭据。任务用到私有仓库或需要推送代码时，再配置对应仓库的授权。','Add only what this task and execution method need; you do not have to set up every credential. Set up repository access when the task uses a private repository or pushes code.')}</p></div>
       <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
     </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}
@@ -891,8 +891,10 @@ function credentialPanelHTML(user){
   </div>`;
 }
 function credentialConfiguredCount(user){
-  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)).length;
-  return lfT(`已添加 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} configured`);
+  // A GitHub token is saved as a Git HTTPS token, so it sets both flags.
+  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)&&!(kind.key==='gitToken'&&user.gitHttpCredentialsConfigured)).length;
+  if(!count)return lfT('尚未保存个人凭据','No personal credentials saved yet');
+  return lfT(`已保存 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} saved`);
 }
 function credentialGitRowsHTML(http,ssh,showGitHub){
   return [...http.filter(item=>item.host!=='github.com'||!showGitHub).map(item=>({...item,kind:'http'})),...ssh.map(item=>({...item,kind:'ssh'}))].map(item=>{
