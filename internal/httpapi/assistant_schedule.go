@@ -128,6 +128,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 		Prompt:        prompt,
 		References:    refs,
 		Model:         model,
+		Connection:    job.AssistantConnection,
 		ProjectID:     job.ProjectID,
 		Notifications: domain.CloneNotificationBindings(job.Notifications),
 	}

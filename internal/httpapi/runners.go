@@ -620,6 +620,9 @@ func (h *runnersHandlers) runnerRuntimeStatus(c *gin.Context) {
 		Provider string `json:"provider"`
 		Status   string `json:"status"`
 		AuthMode string `json:"authMode"`
+		// ConnectionID picks which of the user's connections this runtime runs;
+		// an explicit empty string goes back to the default connection.
+		ConnectionID *string `json:"connectionId"`
 	}
 	if !decode(c, &input) {
 		return
@@ -672,6 +675,17 @@ func (h *runnersHandlers) runnerRuntimeStatus(c *gin.Context) {
 		}
 	}
 	runner, _ = h.repo.Runner(input.RunnerID)
+	if input.ConnectionID != nil {
+		if err := h.repo.SetRunnerRuntimeConnection(input.RunnerID, input.Provider, *input.ConnectionID, now); err != nil {
+			if err == repo.ErrRunnerNotFound {
+				c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
+				return
+			}
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		runner, _ = h.repo.Runner(input.RunnerID)
+	}
 	c.JSON(http.StatusOK, domain.PublicRunner(runner))
 }
 

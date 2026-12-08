@@ -471,6 +471,22 @@ func (r Runner) RuntimeAuthMode(provider string) string {
 	return RuntimeAuthLocal
 }
 
+// RuntimeConnectionID returns the connection this machine runs for a provider,
+// or "" when it follows the user's default. A machine on local login ignores
+// the choice: no personal credential is injected at all.
+func (r Runner) RuntimeConnectionID(provider string) string {
+	if r.RuntimeAuthMode(provider) == RuntimeAuthLocal {
+		return ""
+	}
+	provider = strings.TrimSpace(provider)
+	for _, rt := range r.Runtimes {
+		if strings.EqualFold(rt.Provider, provider) {
+			return strings.TrimSpace(rt.ConnectionID)
+		}
+	}
+	return ""
+}
+
 // RuntimeAuthModeForUser keeps a user-bound machine's account login with its owner.
 func (r Runner) RuntimeAuthModeForUser(provider string, userID int64) string {
 	if r.OwnerUserID > 0 && r.OwnerUserID != userID && SupportsRunnerLogin(provider) {
@@ -519,6 +535,9 @@ type RunnerRuntime struct {
 	// AuthMode is controlled by the platform. "local" uses the CLI login
 	// state on this machine; "personal" injects task-scoped user credentials.
 	AuthMode string `json:"authMode,omitempty"`
+	// ConnectionID picks which of the responsible user's connections this
+	// machine runs when AuthMode is personal. Empty means the default one.
+	ConnectionID string `json:"connectionId,omitempty"`
 }
 
 type RunnerTask struct {

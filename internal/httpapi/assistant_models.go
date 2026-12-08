@@ -51,9 +51,81 @@ type assistantModelCatalog struct {
 	Engines             []assistantEngineOption   `json:"engines,omitempty"`
 	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
 	CursorModelsPending bool                      `json:"cursorModelsPending,omitempty"`
+	// Connections lists the models of each saved connection when the CLI has
+	// more than one, so the composer can group the picker and send the chosen
+	// connection with the turn. Models stays authoritative for the default.
+	Connections []assistantModelConnection `json:"connections,omitempty"`
+}
+
+// assistantModelConnection is one saved connection with the models it offers.
+// Two connections can share an address and differ only by key, so the picker
+// groups by this entry rather than by the endpoint.
+type assistantModelConnection struct {
+	ID          string           `json:"id"`
+	Name        string           `json:"name,omitempty"`
+	Default     bool             `json:"default,omitempty"`
+	BaseURL     string           `json:"baseUrl,omitempty"`
+	Personal    bool             `json:"personal"`
+	CustomModel bool             `json:"customModel,omitempty"`
+	Models      []assistantModel `json:"models"`
+}
+
+// assistantConnectionCatalogs lists each saved connection's models for the
+// composer. A single connection returns nothing: the flat list already is it.
+func assistantConnectionCatalogs(ctx context.Context, user domain.User, engine string, flat []assistantModel, custom bool) []assistantModelConnection {
+	list := user.AgentCLIConnections[engine]
+	if len(list) < 2 {
+		return nil
+	}
+	out := make([]assistantModelConnection, 0, len(list))
+	for _, conn := range list {
+		entry := assistantModelConnection{
+			ID:          conn.ID,
+			Name:        conn.Name,
+			Default:     conn.Default,
+			BaseURL:     strings.TrimSpace(conn.BaseURL),
+			Personal:    strings.TrimSpace(conn.APIKey) != "",
+			CustomModel: custom,
+		}
+		if conn.Default {
+			// The flat list was resolved from the default connection's key.
+			entry.Models = flat
+		} else {
+			entry.Models, _ = assistantModelsForEngine(ctx, userOnConnection(user, engine, conn), engine, false)
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func prefetchAssistantModels() {}
+
+// assistantEngineConnections lists a CLI's saved connections with the models
+// each one remembers. The chat catalog is fetched once for every CLI, so the
+// menu's grouping has to travel with it; reading the stored lists keeps that
+// request free of a second model discovery.
+func assistantEngineConnections(user domain.User, engine string) []assistantModelConnection {
+	list := user.AgentCLIConnections[engine]
+	if len(list) < 2 {
+		return nil
+	}
+	out := make([]assistantModelConnection, 0, len(list))
+	for _, conn := range list {
+		models := make([]assistantModel, 0, len(conn.Models))
+		for _, model := range conn.Models {
+			models = append(models, assistantModel{ID: model.ID, Name: model.Name, Engine: engine})
+		}
+		out = append(out, assistantModelConnection{
+			ID:       conn.ID,
+			Name:     conn.Name,
+			Default:  conn.Default,
+			BaseURL:  strings.TrimSpace(conn.BaseURL),
+			Personal: strings.TrimSpace(conn.APIKey) != "",
+			Models:   models,
+		})
+	}
+	return out
+}
 
 // CodeBuddy publishes the models available in each network environment in its
 // --help output; the list differs between international, internal and iOA.
@@ -250,6 +322,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if len(models) > 0 {
 			result.Default = models[0].ID
 		}
+		result.Connections = assistantConnectionCatalogs(c.Request.Context(), user, engine, models, result.CustomModel)
 		c.JSON(200, result)
 		return
 	}
@@ -299,6 +372,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		for i := range catalog.Engines {
+			catalog.Engines[i].Connections = assistantEngineConnections(user, catalog.Engines[i].ID)
+		}
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool, _ = h.engine.CloudPoolStatus()

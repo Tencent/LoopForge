@@ -2409,6 +2409,7 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
 .credential-add-row+.credential-subscription,
 .credential-default-field+.credential-default-field{border-top:1px solid var(--hui-border)}
 .credential-row .credential-row-who b .credential-default-badge{display:inline-flex;margin-left:7px;padding:1px 6px;border-radius:5px;background:var(--hui-accent-soft);color:var(--hui-accent);font-size:11px;font-weight:550}
+.credential-conn-chip .credential-default-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:5px;background:var(--hui-accent-soft);color:var(--hui-accent);font-size:11px;font-weight:550}
 .credential-group-body .credential-subscription{margin:0;padding-inline:0;border-radius:0;text-decoration:none}
 .credential-subscription:is(:hover,:focus-visible){background:color-mix(in srgb,var(--hui-text) 4%,transparent)}
 .credential-subscription:hover .credential-row-action{color:var(--hui-accent-hover)}
@@ -2489,6 +2490,17 @@ html[data-theme="dark"] .credential-logo.monochrome img{filter:invert(1)}
 .credential-row:not(.is-open) .credential-editor-inner{visibility:hidden;transition:opacity .22s,transform .34s var(--cr-fold),visibility 0s .34s}
 .credential-editor-form{display:grid;gap:14px;max-width:560px;padding-left:14px;border-left:1px solid color-mix(in srgb,var(--cr-line-strong) 80%,transparent)}
 .credential-editor-form.has-catalog{max-width:680px}
+.credential-conn-bar{display:grid;gap:8px;padding-bottom:2px}
+.credential-conn-label{font-size:12px;color:var(--hui-tertiary)}
+.credential-conn-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.credential-conn-list{display:inline-flex}
+.credential-conn-add{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border:1px dashed var(--hui-border-strong);border-radius:6px;background:transparent;color:var(--hui-muted);font-size:13px;cursor:pointer}
+.credential-conn-add:hover{color:var(--hui-text);border-color:color-mix(in srgb,var(--hui-accent) 30%,var(--hui-border-strong))}
+.credential-conn-add:focus-visible{outline:2px solid color-mix(in srgb,var(--hui-accent) 55%,transparent);outline-offset:1px}
+.credential-conn-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.credential-conn-name{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--hui-tertiary)}
+.credential-conn-name input{height:28px;min-width:200px;padding:0 10px;border:1px solid var(--hui-border-strong);border-radius:8px;background:var(--hui-surface);color:var(--hui-text);font-size:12.5px}
+.credential-conn-name input:focus{outline:0;border-color:var(--hui-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--hui-accent) 14%,transparent)}
 .credential-field{display:grid;gap:6px;margin:0}
 .git-http-dialog .credential-field[hidden]{display:none}
 .credential-field>span{display:flex;align-items:baseline;justify-content:space-between;gap:8px;color:var(--cr-text-2);font-size:12px;font-weight:500}

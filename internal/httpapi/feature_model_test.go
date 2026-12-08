@@ -292,3 +292,31 @@ func writeFeatureResponses(w http.ResponseWriter, step int32, item map[string]an
 		"usage": map[string]int{"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
 	}})
 }
+
+func TestAssistantTurnConnectionFollowsTheNamedConnection(t *testing.T) {
+	user := domain.User{
+		AgentCLIConnections: map[string][]domain.AgentCLIConnection{
+			"dsh": {
+				{ID: "官方", Name: "官方", APIKey: "sk-a", Default: true},
+				{ID: "公司网关", Name: "公司网关", APIKey: "sk-b"},
+			},
+		},
+		AgentCLICredentials: map[string]domain.AgentCLICredential{"dsh": {APIKey: "sk-a"}},
+	}
+	resolved, refusal := assistantTurnConnection(user, "dsh", "公司网关")
+	if refusal != "" || resolved.AgentCLICredentials["dsh"].APIKey != "sk-b" {
+		t.Fatalf("named connection not applied: %q %+v", refusal, resolved.AgentCLICredentials["dsh"])
+	}
+	if _, refusal := assistantTurnConnection(user, "dsh", "已删除"); !strings.Contains(refusal, "已删除") {
+		t.Fatalf("a missing connection must be refused, got %q", refusal)
+	}
+	if kept, refusal := assistantTurnConnection(user, "dsh", ""); refusal != "" || kept.AgentCLICredentials["dsh"].APIKey != "sk-a" {
+		t.Fatalf("an empty connection must keep the default: %q", refusal)
+	}
+	if name := assistantTurnConnectionName("", domain.AssistantSession{Connection: "公司网关"}); name != "公司网关" {
+		t.Fatalf("conversation choice not inherited: %q", name)
+	}
+	if name := assistantTurnConnectionName("官方", domain.AssistantSession{Connection: "公司网关"}); name != "官方" {
+		t.Fatalf("request choice must win: %q", name)
+	}
+}

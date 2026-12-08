@@ -131,6 +131,31 @@ func TestRunnerHeartbeatPreservesRuntimeAuthMode(t *testing.T) {
 	}
 }
 
+func TestRunnerHeartbeatPreservesChosenConnection(t *testing.T) {
+	s := newTestRunner(t)
+	now := time.Now().UTC()
+	if err := s.PutRunner(domain.Runner{ID: "runner-conn", Status: domain.RunnerStatusOnline, Runtimes: []domain.RunnerRuntime{{Provider: "opencode", Status: domain.RuntimeStatusOnline}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunnerRuntimeConnection("runner-conn", "opencode", "oc-2", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunnerHeartbeat("runner-conn", []domain.RunnerRuntime{{Provider: "opencode", Status: domain.RuntimeStatusOnline}}, "", false, now.Add(time.Second), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	runner, _ := s.Runner("runner-conn")
+	if got := runner.RuntimeConnectionID("opencode"); got != "oc-2" {
+		t.Fatalf("connection after heartbeat = %q, want oc-2", got)
+	}
+	if err := s.SetRunnerRuntimeConnection("runner-conn", "opencode", "", now); err != nil {
+		t.Fatal(err)
+	}
+	runner, _ = s.Runner("runner-conn")
+	if got := runner.RuntimeConnectionID("opencode"); got != "" {
+		t.Fatalf("cleared connection = %q, want empty", got)
+	}
+}
+
 func TestAgentCLIHeartbeatForcesPersonalAuth(t *testing.T) {
 	s := newTestRunner(t)
 	now := time.Now().UTC()

@@ -199,7 +199,7 @@ const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'
 const runnerAuthLabel={get local(){return lfT('账号登录','Account login')},personal:'API Key'};
 const runnerAuthDescription={
   get local(){return lfT('Claude Code、Codex 和 Antigravity 可以使用运行 Runner 的系统账号在这台机器上的已有登录，对话与 LOOP 的 native、Docker 沙箱均可复用。共享对话中，只有机器所有者发言时会使用此登录。','Claude Code, Codex and Antigravity can reuse the login of the system user running the Runner, in both native and Docker sandboxes for chats and LOOPs. In a shared chat, that login applies to messages from the machine owner.')},
-  get personal(){return lfT('读取「个人配置」中保存的 API Key。对话使用当前发言人的 Key，LOOP 使用运行责任人的 Key。Antigravity 的 Gemini API Key 按 API 单独计费。','Uses the API Key saved in Personal settings. Chats use the current speaker\'s key; LOOPs use the run owner\'s key. Antigravity\'s Gemini API Key is billed separately per API call.')},
+  get personal(){return lfT('这台机器上无人值守的运行使用哪条连接：LOOP 节点未手动选择连接时按它取凭据；对话和定时任务未手动选择连接时仍使用该 CLI 的默认连接，已手动选择的各用各的。选「账号登录」则改用运行 Runner 的系统账号。Antigravity 的 Gemini API Key 按 API 单独计费。','Which connection unattended runs on this machine use: a LOOP node that did not choose a connection explicitly takes its credential from it; chats and scheduled jobs that did not choose one keep using the CLI default, and an explicit choice stays with its owner. Account login uses the system user running the Runner instead. Antigravity\'s Gemini API Key is billed separately per API call.')},
 };
 const runnerOSLabels={darwin:'macOS',linux:'Linux',windows:'Windows'};
 function runnerKeyDescription(provider){
@@ -219,15 +219,43 @@ function runnerRuntimeSupportsLogin(runtime){
 function runnerRuntimeAuthMode(runtime){
   return runnerRuntimeSupportsLogin(runtime)&&runtime.authMode!=='personal'?'local':'personal';
 }
+function runnerProviderConnections(provider){
+  const user=userById(state.currentUser?.id)||{};
+  const list=user.agentCliConnections?.[provider];
+  return Array.isArray(list)?list:[];
+}
+function runnerSelectedConnection(runtime){
+  const list=runnerProviderConnections(runtime.provider),chosen=runtime.connectionId||'';
+  return list.find(item=>item.id===chosen)||list.find(item=>item.default)||list[0]||null;
+}
 function runnerAuthHTML(runtime,key,busy,shared){
   const supportsLogin=runnerRuntimeSupportsLogin(runtime);
   const mode=shared?'personal':runnerAuthChanges.get(key)||runnerRuntimeAuthMode(runtime);
   const missing=mode==='personal'&&!runnerPersonalCredentialConfigured(runtime.provider);
   const title=missing?` title="${lfT('请在个人配置中填写 API Key','Enter an API Key in Personal settings')}"`:'';
-  if(!shared&&supportsLogin)return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('认证方式','authentication')}"${title} ${busy?'disabled':''}>
-    <option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>
-    <option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>
-  </select>`;
+  const connections=runnerProviderConnections(runtime.provider),selected=runnerSelectedConnection(runtime);
+  const label=lfT('认证方式','authentication');
+  if(!shared&&(supportsLogin||connections.length>1)){
+    // One connection per option: the machine remembers which one it runs, so
+    // the same address with another key is a separate choice. The cell is 120px
+    // wide, so the default marker in the option text is only "· 默认" and the
+    // full "无人值守默认" reading lives in the title and the help dialog.
+    const personal=connections.length>1
+      ?connections.map(conn=>`<option value="personal:${escapeHTML(conn.id)}" ${mode==='personal'&&selected?.id===conn.id?'selected':''}>${escapeHTML(conn.name||conn.id)}${conn.default?` · ${lfT('默认','default')}`:''}</option>`).join('')
+      :`<option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>`;
+    // Several connections get the two groups the design calls for; a single
+    // connection keeps the flat "Account login / API Key" list it has today.
+    const grouped=connections.length>1;
+    const login=supportsLogin?`<option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>`:'';
+    const chosen=!title&&mode==='personal'&&selected
+      ?` title="${escapeHTML(`${selected.name||selected.id}${selected.default?` · ${lfT('无人值守默认','unattended default')}`:''}`)}"`
+      :title;
+    return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${label}"${chosen} ${busy?'disabled':''}>
+      ${grouped&&login?`<optgroup label="${lfT('账号登录','Account login')}">${login}</optgroup>`:login}
+      ${grouped?`<optgroup label="${lfT('个人配置','Personal settings')}">${personal}</optgroup>`:personal}
+      <option value="manage" data-runner-auth-manage>${lfT('管理连接…','Manage connections…')}</option>
+    </select>`;
+  }
   const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('API Key 说明','API Key help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
   return `<span class="runner-auth-fixed"${title}><span>${runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
 }
@@ -551,13 +579,45 @@ function renderRunnersView(){
       if(input.dataset.runnerPrivilegedSandbox===focusedPrivilege&&!input.disabled)input.focus({preventScroll:true});
     });
   }
-  list.querySelectorAll('[data-runner-auth]').forEach(select=>select.onchange=()=>{
-    const [runnerId,provider]=select.dataset.runnerAuth.split('|');
-    setRunnerRuntimeAuth(runnerId,provider,select.value);
+  // The last entry edits the connections instead of choosing one: the list is
+  // owned by Personal settings, so the cell opens it rather than growing a
+  // second form. The cell keeps showing the connection it runs on.
+  const openConnectionSettings=()=>{
+    if(typeof switchView!=='function')return;
+    switchView('settings');
+    // The settings view mounts after the drawer transition, so the section is
+    // looked up a few frames before giving up on scrolling to it.
+    let tries=0;
+    const reveal=()=>{
+      const group=document.querySelector('#personalSettingsContent [data-credential-group="model"]');
+      if(group)group.scrollIntoView({block:'nearest',behavior:'instant'});
+      else if(tries++<40)requestAnimationFrame(reveal);
+    };
+    requestAnimationFrame(reveal);
+  };
+  list.querySelectorAll('[data-runner-auth]').forEach(select=>{
+    select.onfocus=()=>{select.dataset.runnerAuthAt=String(select.selectedIndex)};
+    select.onchange=()=>{
+      const [runnerId,provider]=select.dataset.runnerAuth.split('|'),value=select.value;
+      if(value==='manage'){
+        // Put the cell back on the choice it had: the entry only navigates.
+        if(select.dataset.runnerAuthAt!==undefined)select.selectedIndex=Number(select.dataset.runnerAuthAt);
+        else{
+          const current=select.querySelector('option[selected]');
+          if(current)select.value=current.value;
+        }
+        openConnectionSettings();
+        return;
+      }
+      if(value.startsWith('personal:'))setRunnerRuntimeAuth(runnerId,provider,'personal',value.slice('personal:'.length));
+      else setRunnerRuntimeAuth(runnerId,provider,value,'');
+    };
   });
   list.querySelectorAll('[data-runner-auth-help]').forEach(btn=>btn.onclick=()=>afAlert({
     title:lfT('模型认证方式','Model authentication'),
-    message:`${runnerAuthLabel.local}\n${runnerAuthDescription.local}\n\n${runnerAuthLabel.personal}\n${runnerAuthDescription.personal}`
+    // The personal block is headed by what the choice means on a machine, not
+    // by the key it carries: this row decides the unattended default.
+    message:`${runnerAuthLabel.local}\n${runnerAuthDescription.local}\n\n${lfT('默认连接（无人值守）','Default connection (unattended)')}\n${runnerAuthDescription.personal}`
   }));
   list.querySelectorAll('[data-runner-key-help]').forEach(btn=>btn.onclick=()=>{
     const provider=btn.dataset.runnerKeyHelp;
@@ -711,12 +771,14 @@ async function runnerRuntimeRequest(runnerId,provider,status){
     toast(status==='online'?lfT(`${runnerCLILabels[provider]||provider} 已启用`,`${runnerCLILabels[provider]||provider} enabled`):lfT(`${runnerCLILabels[provider]||provider} 已停用`,`${runnerCLILabels[provider]||provider} disabled`),'ok');refreshRunners(true);
   }catch(err){toast(err.message);refreshRunners(true)}
 }
-async function setRunnerRuntimeAuth(runnerId,provider,authMode){
+async function setRunnerRuntimeAuth(runnerId,provider,authMode,connectionId){
   const key=`${runnerId}|${provider}`;
   runnerAuthChanges.set(key,authMode);
   renderRunnersView();
   try{
-    await api('/api/runners/runtimes',{method:'PUT',body:JSON.stringify({runnerId,provider,authMode})});
+    const body={runnerId,provider,authMode};
+    if(connectionId!==undefined)body.connectionId=authMode==='personal'?connectionId:'';
+    await api('/api/runners/runtimes',{method:'PUT',body:JSON.stringify(body)});
     const ready=runnerPersonalCredentialConfigured(provider);
     toast(authMode==='personal'
       ?(ready?lfT('将使用「个人配置」中的 API Key','Will use the API Key from Personal settings'):lfT('已切换，请先到「个人配置」补充该 CLI 的 API Key','Switched; add an API Key for this CLI in Personal settings'))

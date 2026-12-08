@@ -962,6 +962,7 @@
                 <div class="as-field"><span>模型</span>
                   <div class="clarify-model-field" id="agentModelPicker" data-clarify-model>
                     <input type="hidden" name="modelChoice">
+                    <input type="hidden" name="connectionChoice">
                     <button type="button" class="ai-model-toggle" data-model-toggle aria-haspopup="listbox" aria-expanded="false">
                       <span class="ai-model-icon"></span><span data-model-label>选择模型</span><span class="ai-model-caret" aria-hidden="true"></span>
                     </button>
@@ -1252,6 +1253,7 @@
           <input type="hidden" name="sharedTaskId">
           <input type="hidden" name="sharedTaskVersion">
           <input type="hidden" name="assistantModel" value="default">
+          <input type="hidden" name="assistantConnection">
           <div class="schedule-fields">
             <section id="scheduleLatestExecBar" class="schedule-latest-exec" data-schedule-kind="assistant" hidden aria-label="最近一次执行"></section>
             <div data-schedule-kind="assistant" hidden>
