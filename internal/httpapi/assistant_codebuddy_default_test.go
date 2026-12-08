@@ -340,3 +340,74 @@ func TestCodeBuddyPersonalModelsDefaultMatchesPicker(t *testing.T) {
 		t.Fatalf("scheduled run with a saved model = %q, %v", model, err)
 	}
 }
+
+func TestCodeBuddySwitchToInternationalDropsEnterpriseURL(t *testing.T) {
+	oldService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("international probe contacted the old enterprise service at %s", r.URL.Path)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(oldService.Close)
+
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	script := `#!/bin/sh
+set -eu
+test -z "${CODEBUDDY_INTERNET_ENVIRONMENT:-}"
+test -z "${CODEBUDDY_BASE_URL:-}"
+test "$CODEBUDDY_API_KEY" = "ck_international_fixture"
+printf '%s\n' '{"type":"result","result":"OK"}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	oldDiscover := discoverCLIModels
+	discoverCLIModels = func(_ context.Context, environment, apiKey string) []string {
+		if environment != "" || apiKey != "ck_international_fixture" {
+			t.Error("model discovery did not use the international site")
+		}
+		return []string{"international-fixture"}
+	}
+	t.Cleanup(func() { discoverCLIModels = oldDiscover })
+
+	for _, tc := range []struct {
+		name, environment string
+		explicitEmpty     bool
+	}{
+		{name: "alias with omitted URL", environment: "public"},
+		{name: "alias with empty URL", environment: "public", explicitEmpty: true},
+		{name: "official option with empty URL", explicitEmpty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cvBNewHTTPFixture(t)
+			path := "/api/users/" + strconv.FormatInt(f.user.ID, 10)
+			res := cvBRequest(t, f, http.MethodPut, path+"/credentials", map[string]any{
+				"codeBuddyApiKey": "ck_international_fixture", "codeBuddyInternetEnvironment": "cloudhosted", "codeBuddyBaseUrl": oldService.URL,
+			}, true)
+			if res.Code != http.StatusOK {
+				t.Fatalf("save enterprise credential: %d %s", res.Code, res.Body)
+			}
+			probe := map[string]any{"engine": "codebuddy", "environment": tc.environment}
+			save := map[string]any{"codeBuddyInternetEnvironment": tc.environment}
+			if tc.explicitEmpty {
+				probe["baseUrl"], save["codeBuddyBaseUrl"] = "", ""
+			}
+			res = cvBRequest(t, f, http.MethodPost, path+"/cli-models/probe", probe, true)
+			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"international-fixture"`) {
+				t.Fatalf("fetch international models: %d %s", res.Code, res.Body)
+			}
+			probe["connectOnly"] = true
+			res = cvBRequest(t, f, http.MethodPost, path+"/cli-models/probe", probe, true)
+			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"connected":true`) {
+				t.Fatalf("test international connection: %d %s", res.Code, res.Body)
+			}
+			if stored, _ := f.s.User(f.user.ID); stored.CodeBuddyBaseURL != oldService.URL {
+				t.Fatal("probing a different site changed the stored enterprise URL")
+			}
+			res = cvBRequest(t, f, http.MethodPut, path+"/credentials", save, true)
+			stored, _ := f.s.User(f.user.ID)
+			if res.Code != http.StatusOK || stored.CodeBuddyInternetEnvironment != "" || stored.CodeBuddyBaseURL != "" {
+				t.Fatalf("save international credential and clear the old URL: %d %s", res.Code, res.Body)
+			}
+		})
+	}
+}
