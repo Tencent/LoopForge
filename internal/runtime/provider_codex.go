@@ -80,7 +80,7 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 			return CommandSpec{}, err
 		}
 	}
-	if !command.NetworkIsolated {
+	if !command.NetworkIsolated && len(in.Options.ProjectCredentialNames) > 0 {
 		command.Argv = withCodexShellEnv(command.Argv, in.Options.ProjectCredentialNames)
 	}
 	return command, nil
