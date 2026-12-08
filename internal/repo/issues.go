@@ -164,14 +164,6 @@ func (r *IssuesRepo) PutIssue(v domain.Issue) error {
 	return r.putIssueLocked(v)
 }
 
-// UpdateIssueWithAudit records changes against the normalized issue that will be
-// written. The audit entry and edited issue share one database write.
-func (r *IssuesRepo) UpdateIssueWithAudit(v domain.Issue, audit func(domain.Issue, *domain.Issue)) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.saveIssueLocked(v, false, true, audit)
-}
-
 // ReserveIssueDispatch holds the issue row lock through task reservation so
 // dispatch and the final delete cannot both succeed.
 func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, error) {
@@ -201,7 +193,7 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 func (r *IssuesRepo) PutSyncedIssue(v domain.Issue) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.saveIssueLocked(v, true, false, nil)
+	return r.saveIssueLocked(v, true, false)
 }
 
 // PatchIssue loads the current row, applies fn, and writes it back under the
@@ -223,7 +215,7 @@ func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain
 	if err := fn(&issue); err != nil {
 		return issue, err
 	}
-	if err := r.saveIssueLocked(issue, false, true, nil); err != nil {
+	if err := r.saveIssueLocked(issue, false, true); err != nil {
 		return issue, err
 	}
 	stored, ok := r.Issue(id)
@@ -234,11 +226,11 @@ func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain
 }
 
 func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
-	return r.saveIssueLocked(v, false, false, nil)
+	return r.saveIssueLocked(v, false, false)
 }
 
-func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool, audit func(domain.Issue, *domain.Issue)) error {
-	v, err := r.prepareIssueForSave(v, fromSync, existingOnly, audit)
+func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
+	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
 	if err != nil {
 		return err
 	}
@@ -252,7 +244,7 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 	return r.writeIssue(v)
 }
 
-func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool, audit func(domain.Issue, *domain.Issue)) (domain.Issue, error) {
+func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
 	now := time.Now().UTC()
 	old, ok := r.Issue(v.ID)
 	if existingOnly && !ok {
@@ -264,6 +256,8 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			v.Status = old.Status
 			v.CloseSource = old.CloseSource
 			v.AutomationState = old.AutomationState
+			// Trackers know nothing of the platform's requirement breakdown.
+			v.ParentID, v.DependsOn, v.AutoDispatch = old.ParentID, old.DependsOn, old.AutoDispatch
 		}
 		v.CreatedAt = old.CreatedAt
 		if v.Number == 0 {
@@ -351,10 +345,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		v.SOPMode = ""
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
-	if audit != nil && ok {
-		v.Operations = old.Operations
-		audit(old, &v)
-	}
+	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
 	return v, nil
 }

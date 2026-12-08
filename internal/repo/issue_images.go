@@ -37,21 +37,12 @@ func (r *IssuesRepo) IssueImage(issueID, imageID string) (IssueImage, error) {
 func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueImage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false, nil)
+	issue, err := r.prepareIssueForSave(issue, false, false)
 	if err != nil {
 		return err
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
-			return err
-		}
-		for position, image := range images {
-			row := issueImageRow{IssueID: issue.ID, IssueImage: image, Position: position}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return createIssueWithAssets(tx, issue, images, nil)
 	})
 }
 
@@ -60,7 +51,7 @@ func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueIma
 func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false, nil)
+	issue, err := r.prepareIssueForSave(issue, false, false)
 	if err != nil {
 		return err
 	}
@@ -78,6 +69,6 @@ func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID str
 				return err
 			}
 		}
-		return nil
+		return copyIssueAttachmentsTx(tx, previousID, issue.ID)
 	})
 }
