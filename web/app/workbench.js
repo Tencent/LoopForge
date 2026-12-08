@@ -941,12 +941,14 @@ function credentialDefaultsHeader(){
     <span class="credential-default-feedback" role="status" data-default-feedback></span>
   </header>`;
 }
-function credentialDefaultField(label,name,icon,options=''){
+function credentialDefaultField(label,name,icon,options='',hint=''){
   const id=`credentialDefault-${name}`;
+  const description=hint?` aria-describedby="${id}-hint"`:'';
   return `<div class="credential-default-field">
     <label class="credential-default-label" id="${id}-label" for="${id}">${credentialGlyph(icon,16)}<span>${label}</span></label>
-    <select class="select credential-default-select" id="${id}" name="${name}" data-align="end" data-min-width="${name==='model'?280:216}" data-reveal-selected>${options}</select>
-  </div>`;
+    <select class="select credential-default-select" id="${id}" name="${name}" data-align="end" data-min-width="${name==='model'?280:216}" data-reveal-selected${description}>${options}</select>
+  </div>
+  ${hint?`<p class="credential-group-note credential-default-hint" id="${id}-hint">${escapeHTML(hint)}</p>`:''}`;
 }
 function credentialDefaultValues(form){
   const {executor,model,effort,approval}=form.elements;
@@ -968,12 +970,16 @@ function paintCredentialDefaults(host,catalog){
   if(!engine)return;
   const prefs=catalog.preferences||{};
   const executorOptions=engines.map(item=>credentialOptionHTML({...credentialKind(item.credential),id:item.id,name:item.name},engine.id)).join('');
+  const modelHint=lfT(
+    '用于新对话和未指定模型的 AI 功能。LOOP 中选择「跟随责任人默认执行器」的角色，优先使用本次运行责任人的个人默认模型。',
+    "Used for new chats and AI features with no model selected. LOOP roles set to “Owner's default executor” use the run owner's personal default model when available."
+  );
   host.innerHTML=`${credentialDefaultsHeader()}
     <form class="credential-default-form" data-ai-defaults-form>
       <fieldset>
         <div class="credential-group-body">
           ${credentialDefaultField('默认执行器','executor','terminal',executorOptions)}
-          ${credentialDefaultField('默认模型','model','sparkles')}
+          ${credentialDefaultField('默认模型','model','sparkles','',modelHint)}
           ${credentialDefaultField('思考强度','effort','brain')}
           ${credentialDefaultField('操作确认方式','approval','gate',credentialDefaultOptions(ASSISTANT_APPROVAL_CHOICES,prefs.approval||'confirm'))}
         </div>
@@ -1009,6 +1015,8 @@ function paintCredentialDefaults(host,catalog){
     const value=menu.trigger.querySelector('.hui-select-value');
     value.id=`${select.id}-value`;
     menu.trigger.setAttribute('aria-labelledby',`${select.id}-label ${value.id}`);
+    const description=select.getAttribute('aria-describedby');
+    if(description)menu.trigger.setAttribute('aria-describedby',description);
   }
   form.dataset.initial=JSON.stringify(credentialDefaultValues(form));
   form.onchange=event=>{
