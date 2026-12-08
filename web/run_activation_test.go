@@ -113,6 +113,8 @@ const document={
 };
 const window={addEventListener(){}};
 const lfT=zh=>zh,escapeHTML=value=>String(value).replaceAll('<','&lt;');
+const activeViewName=()=> 'runs';
+const setInterval=()=>1,clearInterval=()=>{};
 const setTimeout=callback=>timers.push(callback);
 const patchCachedRun=(_,run)=>{state.activeRun=run};
 const paintRunControl=()=>{};

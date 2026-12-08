@@ -169,6 +169,85 @@ test('the LOOP card and run list distinguish open and ended runs with failed ste
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running'], 'a run with a failed step is not filed as merely awaiting confirmation');
 });
 
+test('a finished LOOP follows reruns from another tab and exits when deleted', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const ticks = new Map();
+  let timer = 10000;
+  const nativeSetInterval = app.window.setInterval.bind(app.window);
+  const nativeClearInterval = app.window.clearInterval.bind(app.window);
+  app.window.setInterval = (fn, delay, ...args) => {
+    if (delay !== 4000) return nativeSetInterval(fn, delay, ...args);
+    ticks.set(++timer, fn);
+    return timer;
+  };
+  app.window.clearInterval = (id) => {
+    if (!ticks.delete(id)) nativeClearInterval(id);
+  };
+
+  const id = 'run-statement-parent';
+  const now = new Date().toISOString();
+  const parent = {
+    id, status: 'succeeded', revision: 5, workflowId: 'statement-parent', createdAt: now,
+    workflowSnapshot: {
+      id: 'statement-parent', name: 'Statement handoff',
+      nodes: [{ id: 'audit', name: 'Audit statement', type: 'sop', sopWorkflowId: 'statement-child' }],
+      edges: [],
+    },
+    nodes: { audit: { status: 'succeeded', attempt: 1, childRunId: 'run-child-original' } },
+  };
+  const child = (id, name, status) => ({
+    id, workflowId: 'statement-child', status,
+    workflowSnapshot: {
+      id: 'statement-child', name,
+      nodes: [{ id: 'signoff', name: 'Confirm the totals', type: 'approval' }], edges: [],
+    },
+    nodes: { signoff: { status: status === 'waiting' ? 'waiting_approval' : 'succeeded', attempt: 1 } },
+  });
+  let serverParent = parent;
+  app.router.get('/api/runs/' + id, () => serverParent);
+  app.router.get('/api/runs/run-child-original', () => child('run-child-original', 'Original audit', 'succeeded'));
+  app.router.get('/api/runs/run-child-completed', () => child('run-child-completed', 'Completed rerun', 'succeeded'));
+  app.router.get('/api/runs/run-child-current', () => child('run-child-current', 'Current audit', 'waiting'));
+  app.evaluate(`switchView('runs');showRunDetail('${id}')`);
+  await settle(8);
+  const panel = () => app.document.querySelector('#runDetail .child-sop-panel')?.textContent || '';
+  assert.match(panel(), /Original audit/);
+  const poll = async () => {
+    const tick = ticks.get(app.evaluate('state.poll'));
+    assert.equal(typeof tick, 'function', 'open finished detail has a snapshot poll');
+    tick();
+    await settle(8);
+  };
+
+  // This rerun completed between polls. The parent status stayed the same,
+  // but its child link and the associated panel have to move to the new attempt.
+  serverParent = { ...parent, revision: 6, nodes: {
+    audit: { status: 'succeeded', attempt: 2, childRunId: 'run-child-completed' },
+  } };
+  await poll();
+  assert.match(panel(), /Completed rerun/);
+  assert.doesNotMatch(panel(), /Original audit/);
+
+  serverParent = { ...parent, status: 'running', revision: 7, nodes: {
+    audit: { status: 'running', attempt: 3, childRunId: 'run-child-current' },
+  } };
+  await poll();
+  assert.match(panel(), /Current audit/);
+  assert.match(app.evaluate('state.runStream?.url'), /run-statement-parent\/stream/);
+  assert.equal(app.evaluate('state.poll'), null);
+
+  // A live connection that sees the run finish hands it back to the same watch.
+  const stream = app.evaluate('state.runStream');
+  stream.emit(JSON.stringify({ run: { ...serverParent, status: 'succeeded', revision: 8 } }), 'run');
+  app.router.get('/api/runs/' + id, { error: 'run not found' }, 404);
+  await poll();
+  assert.equal(app.evaluate('state.selectedRun'), null);
+  assert.equal(app.evaluate('state.poll'), null);
+  assert.equal(app.evaluate(`state.data.runs.some(run=>run.id==='${id}')`), false);
+  assert.equal(app.document.querySelector('#runsListSection').hidden, false);
+});
+
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
   const app = await loadApp();
   t.after(app.close);
