@@ -204,6 +204,7 @@
   const placeholder = name => PLACEHOLDERS.has(name) && Object.prototype.hasOwnProperty.call(dict, name) ? dict[name] : name;
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;
+  const CODEBUDDY_SITE_LABELS = { 国际站: 'International', 国内站: 'Mainland China', iOA: 'iOA' };
   const wrapped = [
     // First, so a cause ending in 不存在 etc. is not taken for a reference by the rules below.
     [new RegExp(`共享任务引用资产不可用：共享 ${REF} 失败：(.+?)(?=\\s*$)`), (_, ref, cause) => `${SHARED_REF}failed to share ${ref}: ${shareCause(cause)}`],
@@ -215,6 +216,16 @@
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist`],
     [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => `${SHARED_REF}a task can reference up to ${n} assets`],
     [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => `${SHARED_REF}the referenced assets don't match the shared version`],
+    [/CodeBuddy 企业服务拒绝了 API Key（HTTP (\d{3})）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。(?=\s*$)/, (_, status) => `The CodeBuddy enterprise service rejected the API key (HTTP ${status}). Check the edition, service URL, API key, and model permissions, then test the connection again.`],
+    [/自定义网关拒绝了 CodeBuddy API Key（HTTP (\d{3})）。请核对网关的 Base URL、密钥和模型权限，再测试连接。(?=\s*$)/, (_, status) => `The custom gateway rejected the CodeBuddy API key (HTTP ${status}). Check the gateway Base URL, API key, and model permissions, then test the connection again.`],
+    [/(国际站|国内站|iOA)拒绝平台共享 CodeBuddy API Key（HTTP (\d{3})）。请联系管理员检查签发站点与模型权限。(?=\s*$)/, (_, site, status) => `The ${CODEBUDDY_SITE_LABELS[site]} site rejected the shared CodeBuddy API key (HTTP ${status}). Ask a platform administrator to check the issuing site and model permissions.`],
+    [/CodeBuddy API Key 在(国际站|国内站|iOA)(鉴权失败|拒绝访问，请同时确认 Key 的模型权限)（HTTP (\d{3})）。Key 只在签发站点有效。请在个人配置核对站点和密钥，再测试连接。(?=\s*$)/, (_, site, detail, status) => {
+      const denied = detail.startsWith('拒绝访问');
+      const result = denied ? 'denied access' : 'could not authenticate the API key';
+      const checks = denied ? 'issuing site, API key, and model permissions' : 'issuing site and API key';
+      return `The CodeBuddy ${CODEBUDDY_SITE_LABELS[site]} site ${result} (HTTP ${status}). CodeBuddy keys only work on the site that issued them. In Personal settings, check the ${checks}, then test the connection again.`;
+    }],
+    [/执行机器需升级至 (\S+) 才能使用 CodeBuddy 企业域(?=\s*$)/, (_, version) => `Update Runner to ${version} or later to use CodeBuddy enterprise domains`],
     // Chat home: the count or the name is filled in, so no dictionary key can match.
     [/^执行机器：(.+)$/, (_, name) => `Runner: ${placeholder(name)}`],
     [/^运行环境：(.+)$/, (_, name) => `Environment: ${placeholder(name)}`],
