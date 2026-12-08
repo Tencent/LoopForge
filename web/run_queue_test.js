@@ -24,11 +24,49 @@ function load(context, names) {
 }
 async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
-  const statuses = load({}, ['runStatus','runFailurePhase','runDisplayStatus','runDisplayStatusClass','runControlSignature','runControlToast']);
+  const statuses = load({}, [
+    'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runIsGroupMode',
+    'runAwaitsConfirmation', 'runHasFailedStep', 'runLiveState', 'runMatchesFilter',
+    'runDisplayStatus', 'runDisplayStatusClass', 'runControlSignature', 'runControlToast',
+  ]);
   assert.equal(statuses.runStatus('queued'), '排队中');
+  assert.equal(statuses.runStatus('canceled'), '已取消');
   assert.equal(statuses.runDisplayStatusClass({status:'queued'}), 'queued');
   assert.match(statuses.runControlToast({status:'queued'},'continued'), /排队/);
   assert.notEqual(statuses.runControlSignature({status:'queued'}), statuses.runControlSignature({status:'running'}));
+  const parallelGate={status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'running'}}};
+  assert.equal(statuses.runDisplayStatus(parallelGate), '运行中 · 有节点待确认');
+  assert.equal(statuses.runDisplayStatusClass(parallelGate), 'waiting');
+  const canceledParallelGate = {...parallelGate, status:'canceled'};
+  assert.equal(statuses.runDisplayStatusClass(canceledParallelGate), 'cancelled');
+  assert.equal(statuses.runMatchesFilter(canceledParallelGate, 'waiting'), false);
+  assert.equal(statuses.runMatchesFilter(canceledParallelGate, 'cancelled'), true);
+  assert.notEqual(statuses.runControlSignature(parallelGate), statuses.runControlSignature({status:'running',nodes:{build:{status:'running'}}}));
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',pauseRequested:true,nodes:{gate:{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}}), false, 'a user pause is not a confirmation');
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',cancelRequested:true,nodes:{gate:{status:'waiting_approval'}}}), false);
+  assert.equal(statuses.runAwaitsConfirmation({status:'running',nodes:{gate:{status:'waiting_approval',activity:'Execution paused by the user'}}}), true, 'pause detection does not depend on display copy');
+  // A failed sibling step must stay visible next to a human gate.
+  const failedBesideGate={status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'failed'},long:{status:'running'}}};
+  assert.equal(statuses.runHasFailedStep(failedBesideGate), true);
+  assert.equal(statuses.runLiveState(failedBesideGate), 'failedstep', 'a failure is never hidden by a sibling wait');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'waiting'), false, 'the failed run is not filed under waiting');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'failedstep'), true, 'the failed run has its own live list');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'active'), false, 'it is not counted as running by itself');
+  assert.equal(statuses.runDisplayStatusClass(failedBesideGate), 'failed');
+  assert.equal(statuses.runDisplayStatus(failedBesideGate), '待确认 · 有节点失败');
+  assert.equal(statuses.runDisplayStatus({status:'running',nodes:{build:{status:'failed'}}}), '节点失败，正在收尾', 'a failure with nothing else left is settling');
+  assert.equal(statuses.runDisplayStatus({status:'running',nodes:{gate:{status:'waiting_approval'},build:{status:'failed'}}}), '待确认 · 有节点失败', 'a gate still open next to a failure is neither settling nor hidden');
+  assert.equal(statuses.runFailurePhase({status:'running',nodes:{build:{status:'failed'}}}), 'settling');
+  assert.equal(statuses.runLiveState(parallelGate), 'waiting');
+  assert.equal(statuses.runLiveState({status:'running',nodes:{build:{status:'running'}}}), 'active');
+  assert.equal(statuses.runHasFailedStep({status:'running',nodes:{build:{status:'failed'}}}), true);
+  const parkedBesideFailure={...failedBesideGate,status:'waiting',nodes:{...failedBesideGate.nodes,long:{status:'succeeded'}}};
+  assert.equal(statuses.runHasFailedStep(parkedBesideFailure), true);
+  assert.equal(statuses.runLiveState(parkedBesideFailure), 'failedstep');
+  assert.equal(statuses.runDisplayStatusClass(parkedBesideFailure), 'failed');
+  assert.equal(statuses.runDisplayStatus(parkedBesideFailure), '待确认 · 有节点失败');
+  assert.equal(statuses.runHasFailedStep({...parkedBesideFailure,status:'failed'}), false, 'terminal failures have their own filter');
+  assert.equal(statuses.runHasFailedStep({status:'running',pauseRequested:true,nodes:{build:{status:'failed'}}}), false);
   const host={dataset:{runId:'r',controlSignature:statuses.runControlSignature({status:'queued'})},querySelectorAll:()=>[],querySelector:()=>null};
   const paint=load({$:()=>host,runControlSignature:statuses.runControlSignature,runPreviewDeclared:()=>false},['shouldPatchRunLive']);
   assert.equal(paint.shouldPatchRunLive({id:'r',status:'queued'}),true);
@@ -52,7 +90,12 @@ async function main() {
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
   const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(control,['cachedRun','queuedRunActionBlocked','patchCachedRun','paintRunControl','runStatus','runFailurePhase','runDisplayStatus','runControlToast','sortRunsDescending','syncRunControlState','resumePausedRun']);
+  load(control, [
+    'cachedRun', 'queuedRunActionBlocked', 'patchCachedRun', 'paintRunControl',
+    'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runIsGroupMode',
+    'runAwaitsConfirmation', 'runHasFailedStep', 'runDisplayStatus', 'runControlToast',
+    'sortRunsDescending', 'syncRunControlState', 'resumePausedRun',
+  ]);
   control.$=()=>null;
   vm.runInContext('const runActivationRequests=new Map();',control);
   load(control,['paintRunActivationProgress','requestRunActivation']);
@@ -119,7 +162,7 @@ async function main() {
   }
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
   const polling={state:liveState,api:async()=>({id:'r',status}),setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(polling,['startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
+  load(polling,['normalizeRunStatus','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
   status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);
 
@@ -171,7 +214,10 @@ async function main() {
   for (const bad of ['0.5','-2',String(Number.MAX_SAFE_INTEGER+1),'abc']) await saver.saveRunnerRunLimit('m',bad);
   assert.equal(saves.length,2,'invalid values are not sent');assert.equal(refreshed,6);
 
-  const nodes=load({issueExecution:()=>({run:{status:'queued',nodes:{old:{status:'failed'}}}})},['currentRunNode']);
+  let issueRunStatus = 'queued';
+  const nodes = load({issueExecution:() => ({run:{status:issueRunStatus,nodes:{old:{status:'failed'}}}})}, ['normalizeRunStatus','currentRunNode']);
+  assert.equal(nodes.currentRunNode({}),null);
+  issueRunStatus = 'canceled';
   assert.equal(nodes.currentRunNode({}),null);
 }
 main().catch(err=>{console.error(err);process.exit(1)});

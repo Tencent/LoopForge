@@ -68,12 +68,24 @@ func TestParseMCPImportShapes(t *testing.T) {
 	}
 }
 
-func TestPublicMCPServerMasksCredentialEnvironmentOnly(t *testing.T) {
-	got := PublicMCPServer(MCPServerDefinition{Environment: map[string]string{"GATEWAY_API_TOKEN": "x", "DB_PASSWORD": "y", "PATH": "/usr/bin", "LOG_LEVEL": "debug", "GH_TOKEN": "${secret:GH}"}})
-	if got.Environment["GATEWAY_API_TOKEN"] != MaskedSecretValue || got.Environment["DB_PASSWORD"] != MaskedSecretValue {
-		t.Fatalf("credentials not masked: %v", got.Environment)
+func TestPublicMCPServerMasksLiteralEnvironmentValues(t *testing.T) {
+	server := MCPServerDefinition{Environment: map[string]string{
+		"API_TOKEN": "saved-value",
+		"SERVICE":   "example.test",
+		"COMPOSITE": "saved-value:${secret:EXAMPLE}",
+		"REFERENCE": "${secret:EXAMPLE}",
+		"EMPTY":     "",
+	}}
+	got := PublicMCPServer(server)
+	for _, key := range []string{"API_TOKEN", "SERVICE", "COMPOSITE"} {
+		if got.Environment[key] != MaskedSecretValue {
+			t.Errorf("literal %s was not masked: %q", key, got.Environment[key])
+		}
 	}
-	if got.Environment["PATH"] != "/usr/bin" || got.Environment["LOG_LEVEL"] != "debug" || got.Environment["GH_TOKEN"] != "${secret:GH}" {
-		t.Fatalf("non-secret values changed: %v", got.Environment)
+	if got.Environment["REFERENCE"] != server.Environment["REFERENCE"] || got.Environment["EMPTY"] != "" {
+		t.Errorf("secret reference or empty value changed: %v", got.Environment)
+	}
+	if server.Environment["SERVICE"] != "example.test" {
+		t.Error("masking modified the stored definition")
 	}
 }

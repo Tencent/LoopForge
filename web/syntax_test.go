@@ -88,6 +88,7 @@ const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='comman
 const cachedRun = () => null;
 let projectWritable = true;
 const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -669,6 +670,23 @@ assert.equal(calls.length, 0);
   assert.ok(cbStepTwo.indexOf('<select name="extra">') < cbStepTwo.indexOf('name="secret"'), 'the network environment is picked before the key');
   assert.ok(cbStepTwo.includes('href="https://tencent.sso.copilot.tencent.com/profile/keys" target="_blank" rel="noopener noreferrer" data-wizard-link="1" data-environment-link>前往iOA获取 API Key'));
   assert.ok(!cbStepTwo.includes('https://www.codebuddy.ai/"'));
+  const enterpriseURL = 'https://enterprise.example.test';
+  assert.ok(cbStepTwo.includes('value="cloudhosted"') && cbStepTwo.includes('value="selfhosted"'));
+  for (const edition of ['cloudhosted', 'selfhosted']) {
+    cred.wizard.extra = edition;
+    cred.wizard.secret = 'ck_fixture';
+    cred.wizard.baseUrl = '';
+    assert.match(credentialWizardStepTwoHTML(cbKind), /name="baseUrl" type="url" required/);
+    assert.equal(codeBuddyKeyURL(edition), '');
+    assert.equal(credentialWizardValid().ok, false);
+    cred.wizard.baseUrl = enterpriseURL;
+    assert.equal(credentialWizardValid().ok, true);
+    assert.deepEqual(credentialSavePayload(cbKind, cred.wizard), {
+      codeBuddyApiKey: 'ck_fixture', codeBuddyInternetEnvironment: edition, codeBuddyBaseUrl: enterpriseURL,
+    });
+  }
+  cred.wizard.secret = '';
+  cred.wizard.baseUrl = '';
   cred.wizard.extra = '';
   assert.ok(credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey')).includes('新增 CodeBuddy'));
   assert.ok(credentialWizardFootHTML().includes('保存执行器'));
@@ -2379,6 +2397,7 @@ func TestRunElapsedShowsExecutionTimeNotWallClock(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 eval(code.slice(code.indexOf('function duration('), code.indexOf('function metricsIssueSource(')));
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function runFinishedAt('), code.indexOf('function relativeTime(')));
 const hour = 3600000, created = new Date(Date.now() - 45 * hour).toISOString();
 const settled = {status:'succeeded', createdAt:created, timing:{executionMs:5*hour, wallMs:45*hour, waitingMs:40*hour, asOf:new Date(Date.now()-hour).toISOString()}};
@@ -2793,7 +2812,7 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
-	for _, want := range []string{"Object.assign(state.data,{issues,tasks,runs});state.issueSnapshotReady=true;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
 		if !strings.Contains(issues, want) {
 			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
 		}

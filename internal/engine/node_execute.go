@@ -238,6 +238,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				if rework {
 					continue
 				}
+				e.recordUndeliveredWork(runID)
 				e.finishAt(runID, generation, "succeeded", lang.Text("流水线执行完成", "LOOP completed."))
 				return
 			}
@@ -417,6 +418,12 @@ func (e *Engine) dockerImageNeedsBuild(ctx context.Context, snap *domain.RunnerS
 	if snap == nil || snap.Dockerfile == nil || strings.TrimSpace(snap.Dockerfile.Content) == "" {
 		return true
 	}
+	// The built-in recipe runs on the platform image and is never built. When
+	// that image is missing from the daemon the node fails immediately, so a
+	// "first run: building" notice would be a lie.
+	if runtime.DockerfileReusesRuntimeImage(snap.Dockerfile.Content) && runtime.IsolatedRuntimeImage() != "" {
+		return false
+	}
 	return !e.sandboxes.DockerImageCached(ctx, *snap.Dockerfile)
 }
 
@@ -436,6 +443,9 @@ func formatElapsedCN(d time.Duration) string {
 	return fmt.Sprintf("%d 分 %d 秒", min, rem)
 }
 
+// A missing preloaded image only matters when the sandbox has to create its
+// container; the runtime reports it there, so a sandbox that is already running
+// keeps serving the following nodes.
 func (e *Engine) bindDockerWorkspace(ctx context.Context, runID, nodeID string, snap *domain.RunnerSandboxSpec, sb *runEnvironment) error {
 	building := e.dockerImageNeedsBuild(ctx, snap)
 	if building {
@@ -790,12 +800,23 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		failNode(err, false)
 		return
 	}
+	var issueAssets []repo.RunIssueAsset
+	if current.ExecutionContext.IssueID != "" {
+		issueAssets, err = e.repo.RunIssueAssets(runID)
+		if err != nil {
+			failNode(fmt.Errorf("load frozen issue attachments: %w", err), nodeRejects(node))
+			return
+		}
+	}
 	var reported *reportedOutputs
 	artifactContext := ""
 	if runnerFound && runner.SupportsReportedOutputs() {
 		var inputs []domain.RunnerInputFile
 		var staleInputs []string
 		artifactContext, inputs, staleInputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
+		issueAssetCtx, issueAssetFiles := runnerIssueAssetInputs(issueAssets, runner.SupportsArtifactTransfer())
+		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
+		inputs = append(inputs, issueAssetFiles...)
 		reported = sb.beginReportedOutputs(node.ID, inputs)
 		reported.transfer = runner.SupportsArtifactTransfer()
 		reported.staleInputs = staleInputs
@@ -817,6 +838,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			failNode(fmt.Errorf("artifact handoff: %w", err), nodeRejects(node))
 			return
 		}
+		issueAssetCtx, err := materializeIssueAssets(sb.Workspace(), issueAssets)
+		if err != nil {
+			failNode(fmt.Errorf("issue attachments handoff: %w", err), nodeRejects(node))
+			return
+		}
+		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
 		if err := writeHumanContextFile(sb.Workspace(), current.HumanContext); err != nil {
 			failNode(fmt.Errorf("write human context: %w", err), nodeRejects(node))
 			return

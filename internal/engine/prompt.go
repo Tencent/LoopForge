@@ -69,6 +69,13 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 			}
 		}
 	}
+	for _, repository := range repositories {
+		if repository.CloneURL != "" && shouldShallowClone(repository) {
+			prompt += lang.Text("\n\n如需查看旧提交或在本地跨分支合并，先在对应仓库运行 `git rev-parse --is-shallow-repository`。结果为 `true` 时，运行 `git fetch --unshallow origin` 补齐历史。",
+				"\n\nWhen you need older commits or a local cross-branch merge, run `git rev-parse --is-shallow-repository` in that repository. If it returns `true`, run `git fetch --unshallow origin` to retrieve the history.")
+			break
+		}
+	}
 	pipelineURL := lang.Text("未配置 Pipeline", "No pipeline is configured")
 	if run.Repository.PipelineURLPattern != "" {
 		pipelineURL = strings.ReplaceAll(run.Repository.PipelineURLPattern, "{build_id}", "current")

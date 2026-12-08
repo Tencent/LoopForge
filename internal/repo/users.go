@@ -340,7 +340,20 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		user.CodeBuddyBaseURL = strings.TrimSpace(*update.CodeBuddyBaseURL)
 	}
 	if update.CodeBuddyInternetEnvironment != nil {
-		user.CodeBuddyInternetEnvironment = strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		environment := strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) != domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+		if update.CodeBuddyBaseURL == nil && endpointTypeChanged {
+			// The stored URL belongs to its original endpoint type.
+			user.CodeBuddyBaseURL = ""
+		}
+		user.CodeBuddyInternetEnvironment = environment
+	}
+	if domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		if update.CodeBuddyAPIKeyClear {
+			user.CodeBuddyInternetEnvironment = ""
+		} else if user.CodeBuddyBaseURL == "" && (update.CodeBuddyInternetEnvironment != nil || update.CodeBuddyBaseURL != nil || strings.TrimSpace(update.CodeBuddyAPIKey) != "") {
+			return domain.User{}, domain.ErrCodeBuddyEnterpriseEndpointRequired
+		}
 	}
 	if update.CodeBuddyModels != nil {
 		models, err := normalizeCLIModels(*update.CodeBuddyModels)
@@ -493,6 +506,14 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 			}
 			cred.Protocol = protocol
 		}
+		if kind == "agy" && (update.BaseURL != nil || update.Protocol != nil) &&
+			domain.NormalizeAgentCLIProtocol(kind, cred.Protocol) == domain.AgentCLIProtocolGemini {
+			baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return err
+			}
+			cred.BaseURL = baseURL
+		}
 		discovered := update.DiscoveredForKey != ""
 		if update.Models != nil && (!discovered || (!cred.ModelsCustomized && cred.APIKey == update.DiscoveredForKey)) {
 			models, err := normalizeCLIModels(*update.Models)
@@ -529,7 +550,8 @@ func encodeAgentCLICredentials(creds map[string]domain.AgentCLICredential) any {
 }
 
 const (
-	maxCLIModels        = 100
+	// MaxCLIModels limits the number of entries in a saved CLI model catalog.
+	MaxCLIModels        = 100
 	maxCLIModelNameRune = 64
 )
 
@@ -556,8 +578,8 @@ func encodeCLIModels(models []domain.CLIModel) any {
 }
 
 func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
-	if len(models) > maxCLIModels {
-		return nil, fmt.Errorf("模型目录最多 %d 个", maxCLIModels)
+	if len(models) > MaxCLIModels {
+		return nil, fmt.Errorf("模型目录最多 %d 个", MaxCLIModels)
 	}
 	out := make([]domain.CLIModel, 0, len(models))
 	seen := map[string]bool{}

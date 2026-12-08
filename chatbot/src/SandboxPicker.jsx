@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { SelectMenu } from "./ui";
 import HarnessIcon from "./HarnessIcon";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, isEnglishUI, uiText } from "./display-copy.js";
 import "./sandbox-picker.css";
 
 const SANDBOX_KINDS = ["docker", "native"];
@@ -22,7 +22,12 @@ function sandboxKind(sandbox) {
 
 function sandboxDisplayName(sandbox) {
   const name = sandbox?.name || sandbox?.id;
-  return sandbox?.id === "generic-docker" && name === "Docker 隔离沙箱" ? displayCopy(name) : name;
+  if (sandbox?.id === "generic-docker" && (name === "Docker 隔离沙箱" || name === "通用后端容器沙箱")) {
+    if (isEnglishUI()) return "Docker sandbox";
+    const translated = displayCopy("Docker 隔离沙箱");
+    return translated !== "Docker 隔离沙箱" ? translated : name;
+  }
+  return name;
 }
 
 export function conversationSandboxOptions(sandboxes, project, selected = "") {
@@ -36,7 +41,7 @@ export function conversationSandboxOptions(sandboxes, project, selected = "") {
   if (selected && !available.some((s) => s.id === selected)) {
     options.push({
       value: selected,
-      label: `环境已不可用 · ${selected}`,
+      label: uiText(`环境已不可用 · ${selected}`, `Environment unavailable · ${selected}`),
       disabled: true,
     });
   }
