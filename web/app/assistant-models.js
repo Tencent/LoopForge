@@ -71,7 +71,7 @@
     const value = id || DEFAULT_MODEL;
     const listed = catalog.models.find(m => m.id === value || ('codebuddy:' + m.id === value && !m.engine));
     if (listed) return {...listed, id: value};
-    return {id: value, family: familyOf(value), name: value === DEFAULT_MODEL ? '默认' : value};
+    return {id: value, family: familyOf(value), name: value === DEFAULT_MODEL ? lfT('默认', 'Default') : value};
   }
   function concreteModelId(id) {
     const value = String(id || '').trim();
@@ -105,7 +105,8 @@
     const icon = toggle.querySelector('.ai-model-icon');
     if (icon) fillModelIcon(icon, meta.family || familyOf(meta.id), meta.id);
     const label = toggle.querySelector('[data-model-label]');
-    if (label) label.textContent = meta.name || meta.id;
+    // A custom model name is user data: two models must not read alike.
+    if (label) { label.textContent = meta.name || meta.id; label.setAttribute('data-i18n-skip', ''); }
     const credits = creditLabel(meta);
     toggle.title = credits ? `${meta.name || meta.id} ${credits}` : (meta.id || '');
   }
@@ -117,7 +118,8 @@
     const icon = toggle.querySelector('.ai-model-icon');
     if (icon) fillModelIcon(icon, item?.family || familyOf(id), id);
     const label = toggle.querySelector('[data-model-label]');
-    if (label) label.textContent = item?.name || id || '选择模型';
+    // Either a name someone typed or copy already in the page language.
+    if (label) { label.textContent = item?.name || id || lfT('选择模型', 'Select a model'); label.setAttribute('data-i18n-skip', ''); }
     const credits = creditLabel(item);
     toggle.title = credits ? `${item?.name || id} ${credits}` : (item?.name || id || '');
   }
@@ -141,6 +143,7 @@
       }
       const label = document.createElement('span');
       label.className = 'ai-model-name';
+      label.setAttribute('data-i18n-skip', '');
       label.textContent = item.name || item.id;
       label.title = item.name ? `${item.name} (${item.id})` : item.id;
       const credits = document.createElement('span');
@@ -211,12 +214,16 @@
         engine = engines.find(item => item.id === source.preferences?.executor && item.models.length && !item.unavailable) ||
           engines.find(item => item.models.length && !item.unavailable) || engines[0];
       }
+      executor.setAttribute('data-i18n-skip', '');
+      models.setAttribute('data-i18n-skip', '');
       executor.replaceChildren(...engines.map(item => {
-        const option = new Option(item.unavailable ? `${item.name}（未配置）` : item.name, item.id);
+        const option = new Option(item.unavailable ? lfT(`${item.name}（未配置）`, `${item.name} (not configured)`) : item.name, item.id);
+        // hui-select copies this per option when it paints the popup.
+        option.setAttribute('data-i18n-skip', '');
         option.disabled = item.unavailable || !item.models.length;
         return option;
       }));
-      if (!engine) executor.prepend(new Option('暂无可用执行器', ''));
+      if (!engine) executor.prepend(new Option(lfT('暂无可用执行器', 'No executor available'), ''));
       executor.value = engine?.id || '';
       executor.disabled = readOnly || !engines.some(item => item.models.length && !item.unavailable);
 
@@ -224,8 +231,12 @@
       const paintModels = (current, value) => {
         const items = current?.models || [];
         const next = value || preferredFeatureModel(source, current?.id, items);
-        models.replaceChildren(...items.map(item => new Option(item.name || item.id, item.id)));
-        if (!items.length) models.append(new Option('暂无可选模型', ''));
+        models.replaceChildren(...items.map(item => {
+          const option = new Option(item.name || item.id, item.id);
+          option.setAttribute('data-i18n-skip', '');
+          return option;
+        }));
+        if (!items.length) models.append(new Option(lfT('暂无可选模型', 'No models to choose'), ''));
         models.value = next;
         models.disabled = readOnly || current?.unavailable || !items.length;
       };
@@ -239,14 +250,14 @@
       models.onchange = () => onChange?.(models.value);
     }).catch(() => {
       if (!host.isConnected) return;
-      executor.options[0].text = '暂无可用执行器';
-      models.options[0].text = '暂无可选模型';
+      executor.options[0].text = lfT('暂无可用执行器', 'No executor available');
+      models.options[0].text = lfT('暂无可选模型', 'No models to choose');
     });
     return host.modelPickerReady;
   }
   async function fetchCatalog(path = '/api/assistant/models') {
     const resp = await fetch(path, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
-    if (!resp.ok) throw new Error(`模型列表加载失败（${resp.status}）`);
+    if (!resp.ok) throw new Error(typeof lfT === 'function' ? lfT(`模型列表加载失败（${resp.status}）`, `Failed to load models (${resp.status})`) : `模型列表加载失败（${resp.status}）`);
     return resp.json();
   }
   // Share the in-flight request and retain the last catalog on a refresh failure.

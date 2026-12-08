@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/tracker"
 )
@@ -84,6 +85,47 @@ var clarifyQuestionsRound = map[string]any{"summary": "需要确认验收和短�
 }}
 
 var clarifyReadyRound = map[string]any{"summary": "只做手机号加短信验证码登录，接口回归验收。", "ready": true, "questions": []any{}}
+
+func TestEnglishBotClarificationPersistsAcrossRounds(t *testing.T) {
+	f := newClarifyChatFixture(t, domain.BotChannelDingTalk)
+	issue, _ := f.s.Issue("iss-7")
+	issue.Title, issue.Description = "CSV export", "Export the customer list."
+	if err := f.s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	f.rounds = []map[string]any{
+		{"summary": "Confirm the row cap.", "ready": false, "questions": []any{
+			map[string]any{"id": "q1", "question": "What cap should we use?", "options": []any{"1000", "2000"}},
+		}},
+		{"summary": "Cap the export at 1000 rows.", "ready": true},
+	}
+	reply, item := f.say(t, "single", "cid-p2p", "ou_owner", "/clarify LOOP-7")
+	if locale.ContainsHan(reply) || !strings.Contains(reply, "Clarification started") {
+		t.Fatalf("start reply: %s", reply)
+	}
+	asking := f.waitStatus(t, item.ConversationID, domain.BotClarifyAsking)
+	if asking.Language != string(locale.English) {
+		t.Fatalf("stored session language: %q", asking.Language)
+	}
+	reply, _ = f.say(t, "single", "cid-p2p", "ou_owner", "1000")
+	if locale.ContainsHan(reply) || !strings.Contains(reply, "round 2") {
+		t.Fatalf("next reply: %s", reply)
+	}
+	f.waitStatus(t, item.ConversationID, domain.BotClarifyConcluded)
+	for _, post := range f.waitPosts(t, item.ConversationID, 2) {
+		if locale.ContainsHan(post.Content) {
+			t.Fatalf("unexpected Chinese in post: %s", post.Content)
+		}
+	}
+	reply, _ = f.say(t, "single", "cid-p2p", "ou_owner", "/clarify save")
+	if locale.ContainsHan(reply) || !strings.Contains(reply, "saved") {
+		t.Fatalf("save reply: %s", reply)
+	}
+	saved, _ := f.s.Issue(issue.ID)
+	if !strings.Contains(saved.Description, englishClarificationHeading) || locale.ContainsHan(saved.Description) {
+		t.Fatalf("saved clarification: %s", saved.Description)
+	}
+}
 
 // message persists a chat message and returns it with its conversation.
 func (f *clarifyChatFixture) message(t *testing.T, kind, chat, sender, text string) (domain.BotInteraction, domain.BotConversation) {
@@ -598,16 +640,24 @@ func TestChatClarificationEdgePaths(t *testing.T) {
 	}
 	// End while analyzing cancels the round; nothing is posted afterwards.
 	f.rounds = []map[string]any{clarifyQuestionsRound}
-	block := make(chan struct{})
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
 	f.h.clarify.clarifyRun = func(ctx context.Context, issue domain.Issue, request chatClarifyRequest, emit func(string, any)) (any, string, map[string]any, error) {
+		close(started)
 		<-ctx.Done()
-		close(block)
+		close(cancelled)
 		return nil, "", nil, ctx.Err()
 	}
 	issue.Clarification.Status = domain.ClarificationInProgress
 	f.s.PutIssue(issue)
 	if reply, _ := f.say(t, "single", "oc_p2p_edge", "ou_member", "澄清 LOOP-7"); !strings.Contains(reply, "已开始澄清") {
 		t.Fatalf("restart = %q", reply)
+	}
+	// A round cancelled before entering the executor never calls the stub.
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("analysis did not start")
 	}
 	if reply, _ := f.say(t, "single", "oc_p2p_edge", "ou_member", "随便说一句"); !strings.Contains(reply, "AI 正在分析") {
 		t.Fatalf("during analysis = %q", reply)
@@ -616,7 +666,7 @@ func TestChatClarificationEdgePaths(t *testing.T) {
 		t.Fatalf("end = %q", reply)
 	}
 	select {
-	case <-block:
+	case <-cancelled:
 	case <-time.After(5 * time.Second):
 		t.Fatal("analysis not cancelled")
 	}
@@ -717,19 +767,19 @@ func TestChatClarificationKeysOfSyncedGitHubIssues(t *testing.T) {
 		t.Fatalf("platform requirement label = %q, want LOOP-7", got)
 	}
 	for ref, want := range map[string]string{"LOOP-7": "iss-7", "loop-7": "iss-7", "#7": "gh-repo-7", "导出报表超时": "gh-repo-7"} {
-		issue, refusal := f.h.findBotClarifyIssue(f.bot, domain.BotConversation{}, ref)
+		issue, refusal := f.h.findBotClarifyIssue(locale.Chinese, f.bot, domain.BotConversation{}, ref)
 		if refusal != "" || issue.ID != want {
 			t.Fatalf("ref %q = %q (%s), want %s", ref, issue.ID, refusal, want)
 		}
 	}
-	if _, refusal := f.h.findBotClarifyIssue(f.bot, domain.BotConversation{}, "7"); !strings.Contains(refusal, "对应多个需求") {
+	if _, refusal := f.h.findBotClarifyIssue(locale.Chinese, f.bot, domain.BotConversation{}, "7"); !strings.Contains(refusal, "对应多个需求") {
 		t.Fatalf("bare number refusal = %q", refusal)
 	}
 	// Without a platform requirement of that number the old key still resolves.
 	if err := f.s.DeleteIssue("iss-7"); err != nil {
 		t.Fatal(err)
 	}
-	if issue, refusal := f.h.findBotClarifyIssue(f.bot, domain.BotConversation{}, "LOOP-7"); refusal != "" || issue.ID != "gh-repo-7" {
+	if issue, refusal := f.h.findBotClarifyIssue(locale.Chinese, f.bot, domain.BotConversation{}, "LOOP-7"); refusal != "" || issue.ID != "gh-repo-7" {
 		t.Fatalf("legacy key = %q (%s)", issue.ID, refusal)
 	}
 }

@@ -667,7 +667,8 @@
 #mcpView .mcp-catalog-entry{display:grid;align-content:start;justify-items:start;gap:6px;padding:10px;border:1px solid var(--hui-border);border-radius:8px;background:var(--hui-surface)}
 #mcpView .mcp-catalog-entry p,#mcpView .mcp-stdio-help p{margin:0;color:var(--hui-secondary);overflow-wrap:anywhere}
 #mcpView .mcp-catalog-entry summary,#mcpView .mcp-stdio-help summary{cursor:pointer;color:var(--hui-accent)}
-#mcpView .mcp-probe-output:empty{display:none}
+#mcpView .mcp-market-card>.mcp-probe-output{flex:none;display:block;margin:12px 0 0;overflow:visible;-webkit-line-clamp:unset;white-space:pre-line;overflow-wrap:anywhere;font-size:12.5px;line-height:1.6}
+#mcpView .mcp-market-card>.mcp-probe-output:empty{display:none}
 #mcpView .mcp-probe-output[data-result="ok"]{color:var(--hui-success)}
 #mcpView .mcp-probe-output[data-result="error"]{color:var(--hui-error)}
 #assetsView .sandbox-context-files{display:grid;gap:8px;margin-bottom:8px}

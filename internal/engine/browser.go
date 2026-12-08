@@ -52,7 +52,11 @@ func (e *Engine) ForwardBrowserRequest(ctx context.Context, run domain.Run, req 
 }
 
 func browserWorkspaceRequest(run domain.Run, req *domain.BrowserRequest) domain.RunnerWorkspaceRequest {
-	return domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationBrowser, Browser: req}
+	request := domain.RunnerWorkspaceRequest{RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationBrowser, Browser: req}
+	if request.IsBrowserPreview() && request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
+		request.WorkspaceRunID = WorkspaceRunID(run)
+	}
+	return request
 }
 
 // BrowserWorkspaceRequest builds the runner request for a browser call. A
