@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,9 +66,15 @@ func AgentCLINeedsBaseURL(kind, protocol string) bool {
 	return false
 }
 
-// agentCLIModelOptional reports whether a CLI picks its own model when
-// neither the executor nor the chat names one: Cursor and Antigravity always
-// can, DeepSeek Harness on the official endpoint.
+// AgentCLIRequiresExplicitModel reports whether an agent CLI needs a model
+// even when its credential uses the default endpoint.
+func AgentCLIRequiresExplicitModel(kind string) bool {
+	return IsAgentCLI(kind) && !agentCLIModelOptional(kind, "")
+}
+
+// agentCLIModelOptional reports whether a CLI can select a model when the
+// invocation omits one. For Antigravity and DeepSeek Harness this depends on
+// using the default endpoint.
 func agentCLIModelOptional(kind, baseURL string) bool {
 	switch kind {
 	case AgentCLICursor, AgentCLIZCode:
@@ -129,6 +138,8 @@ type AgentCLIMCPOptions struct {
 	// ReadOnly denies the CLI's own shell, edit and web tools (AI 对话 runs on
 	// the control plane); MCP tools stay available.
 	ReadOnly bool
+	// SubagentBlockedTools are session tools reserved for the main agent.
+	SubagentBlockedTools []string
 }
 
 var dshServerNameRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -200,6 +211,12 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 		}
 		document = map[string]any{"$schema": "https://opencode.ai/config.json", "mcp": servers, "permission": permission, "autoupdate": false, "share": "disabled"}
 	case AgentCLIDeepSeek:
+		if len(options.SubagentBlockedTools) > 0 {
+			dshInserts = append(dshInserts, map[string]any{
+				"id": "loopforge-subagent-tool-policy", "name": dshSubagentToolPolicyURL,
+				"config": map[string]any{"subagentBlockedTools": options.SubagentBlockedTools},
+			})
+		}
 		if len(dshInserts) == 0 {
 			document = []any{}
 		} else {
@@ -382,7 +399,16 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	if key == "" {
 		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
 	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
+	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if kind == AgentCLIAntigravity {
+		if protocol == AgentCLIProtocolGemini {
+			var err error
+			baseURL, err = domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		// A crashed account-login invocation may leave a credential copy.
 		// API-key execution must not retain or inherit that account.
 		login, _ := runnerLoginSpec(kind)
@@ -390,12 +416,13 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 			return nil, nil, err
 		}
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
-	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if baseURL == "" && AgentCLINeedsBaseURL(kind, protocol) {
 		return nil, nil, fmt.Errorf("%s 需要在个人配置中填写 Base URL", AgentCLILabel(kind))
 	}
 	model := strings.TrimSpace(options.Model)
+	if kind == AgentCLIDeepSeek && (model == "default" || model == AgentCLIDeepSeek+":default") {
+		model = ""
+	}
 	if model == "" && !agentCLIModelOptional(kind, baseURL) {
 		return nil, nil, fmt.Errorf("%s 需要指定模型", AgentCLILabel(kind))
 	}
@@ -416,6 +443,12 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		if options.ImageInput {
 			modelConfig["attachment"] = true
 			modelConfig["modalities"] = map[string][]string{"input": {"text", "image"}, "output": {"text"}}
+		}
+		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
+			// OpenCode defaults to 32000 max output tokens. The official Zhipu
+			// endpoint rejects a request above the model's own limit with a
+			// gateway 400, so tell OpenCode both the context and the limit.
+			modelConfig["limit"] = map[string]any{"context": zhipuFlashContext, "output": outputLimit}
 		}
 		config := map[string]any{
 			"provider": map[string]any{"agentflow": map[string]any{
@@ -533,7 +566,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env[agentCLIKeyEnv] = key
 		env["PI_CODING_AGENT_DIR"] = homeEnv + "/.pi/agent"
 	case AgentCLIDeepSeek:
-		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), options.ImageInput, argv)
+		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, options, argv)
 	case AgentCLIZCode:
 		return applyZCodeCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), argv)
 	default:
@@ -548,17 +581,96 @@ func agentCLIPiAPI(protocol string) string {
 	return map[string]string{AgentCLIProtocolChat: "openai-completions", AgentCLIProtocolResponses: "openai-responses", AgentCLIProtocolMessages: "anthropic-messages"}[protocol]
 }
 
-// applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
+//go:embed dsh_reasoning.mjs
+var dshReasoningModule []byte
+
+// A self-contained ESM URL also works when a runner or sandbox has a different HOME.
+var dshReasoningModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshReasoningModule)
+
+//go:embed dsh_project_credentials.mjs
+var dshProjectCredentialModule []byte
+
+var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
+
+//go:embed dsh_subagent_tool_policy.mjs
+var dshSubagentToolPolicy []byte
+
+var dshSubagentToolPolicyURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshSubagentToolPolicy)
+
+// DSHGatewayModelEfforts returns the known levels for this gateway's model.
+func DSHGatewayModelEfforts(baseURL, model string) []string {
+	if model == "glm-5.3-flash" {
+		u, err := url.Parse(baseURL)
+		if err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "open.bigmodel.cn") &&
+			strings.TrimRight(u.Path, "/") == "/api/paas/v4" {
+			return []string{"low", "high", "max"}
+		}
+	}
+	return nil
+}
+
+// zhipuFlashContext is the shared context window of the Zhipu Flash models
+// with a known output limit. OpenCode's model limit object requires a context
+// alongside the output limit; the value matches the endpoint's documentation.
+const zhipuFlashContext = 131072
+
+// zhipuFlashOutputLimit reports the output-token limit the official Zhipu
+// endpoint enforces for the Flash models whose limit differs from the CLI
+// defaults. Only the official https endpoint over the chat protocol carries
+// these per-model limits.
+func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || endpoint.Scheme != "https" || !strings.EqualFold(endpoint.Hostname(), "open.bigmodel.cn") ||
+		protocol != AgentCLIProtocolChat {
+		return 0, false
+	}
+	// Zhipu model ids are case-insensitive, so a hand-typed GLM-4.5-Flash hits the same limit.
+	switch strings.ToLower(model) {
+	case "glm-4-flash-250414":
+		return 16384, true
+	case "glm-z1-flash":
+		return 32768, true
+	case "glm-4.5-flash":
+		return 98304, true
+	}
+	return 0, false
+}
+
+const dshOfficialDefaultModel = "deepseek-flash"
+
+// applyDeepSeekCredential writes the DeepSeek Harness invocation patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
-func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
-	env := map[string]string{}
-	patch := []any{}
+func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model string, options AgentCLIOptions, argv []string) ([]string, map[string]string, error) {
+	env := map[string]string{dshProjectCredentialKeysEnv: ""}
+	patch := []any{map[string]any{"insert": []map[string]string{
+		{"id": "loopforge-reasoning-stream", "name": dshReasoningModuleURL},
+		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
+	}}}
+	if options.ReadOnly {
+		// Platform turns use the MCP gateway. Shell commands run in a workspace.
+		// These plugin IDs come from the bundled dsh 0.2.2-rc.1 headless profile.
+		patch = append(patch,
+			map[string]any{"id": "tool-bash", "disabled": true},
+			map[string]any{"id": "tool-pwsh", "disabled": true},
+		)
+	}
+	effort := strings.TrimSpace(options.Effort)
 	selection := map[string]any{}
-	deepSeekModel := model == "deepseek-flash" || model == "deepseek-v4-pro"
-	if baseURL == "" && (deepSeekModel || model == "") && effort == "" {
+	if baseURL == "" && model == "" && (effort != "" || slices.Contains(argv, "--session-id")) {
+		// A selection patch needs the bundled default model when setting an
+		// effort, including when resetting effort on resume.
+		model = dshOfficialDefaultModel
+	}
+	deepSeekModel := model == dshOfficialDefaultModel || model == "deepseek-v4-pro"
+	if baseURL == "" && deepSeekModel && effort == "" {
 		// Headless resumes reuse the saved selection unless the patch names
 		// an effort. Restore the built-in route's default for a blank choice.
 		effort = "high"
+	}
+	// Existing roles can store "none". The official Zhipu Flash endpoint
+	// accepts its default route with no effort override.
+	if effort == "none" && protocol == AgentCLIProtocolChat && DSHGatewayModelEfforts(baseURL, model) != nil {
+		effort = ""
 	}
 	if effort != "" {
 		if err := domain.ValidateAgentEffort(effort, AgentCLIDeepSeek); err != nil {
@@ -583,14 +695,11 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		env[agentCLIKeyEnv] = key
 		provider := "agentflow"
 		modelConfig := map[string]any{"id": model}
-		// The official Zhipu Flash endpoint rejects the Harness default output
-		// limit for this model. Keep custom gateways on their own defaults.
-		if endpoint, err := url.Parse(baseURL); err == nil &&
-			endpoint.Scheme == "https" && strings.EqualFold(endpoint.Hostname(), "open.bigmodel.cn") &&
-			model == "glm-4-flash-250414" && protocol == AgentCLIProtocolChat {
-			modelConfig["maxTokens"] = 16384
+		// The official Zhipu endpoint enforces a different output limit for each Flash model.
+		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
+			modelConfig["maxTokens"] = outputLimit
 		}
-		if imageInput {
+		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
 		}
 		if effort != "" {
@@ -600,6 +709,18 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 			modelConfig["reasoningEfforts"] = map[string]any{"off": nil, "low": "low", "high": "high", "max": "max"}
 			if api == "openai-completions" && deepSeekModel {
 				modelConfig["compat"] = map[string]any{"thinkingFormat": "deepseek"}
+			}
+			if levels := DSHGatewayModelEfforts(baseURL, model); api == "openai-completions" && levels != nil {
+				if !slices.Contains(levels, effort) {
+					return nil, nil, fmt.Errorf("%s 不支持所选思考强度 %q", model, effort)
+				}
+				// pi-ai's Z.AI defaults toggle thinking but omit the effort field.
+				wireLevels := make(map[string]string, len(levels))
+				for _, level := range levels {
+					wireLevels[level] = level
+				}
+				modelConfig["reasoningEfforts"] = wireLevels
+				modelConfig["compat"] = map[string]any{"thinkingFormat": "zai", "supportsReasoningEffort": true}
 			}
 		}
 		patch = append(patch, map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{provider: map[string]any{
@@ -626,10 +747,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = root.Stat(filepath.Join(".dsh", "agentflow-mcp.json"))
-	root.Close()
-	if err == nil {
-		patches = append(patches, "--patch", homeEnv+"/.dsh/agentflow-mcp.json")
+	defer root.Close()
+	for _, rel := range []string{".dsh/agentflow-mcp.json", strings.TrimPrefix(ConversationDeepSeekRolePatch, "home/")} {
+		if _, err := root.Stat(rel); err == nil {
+			patches = append(patches, "--patch", homeEnv+"/"+rel)
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
 	}
 	head := append([]string{}, argv[:3]...)
 	argv = append(append(head, patches...), argv[3:]...)

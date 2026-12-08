@@ -1,6 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
+
+test('the version notice waits for the background check only for administrators', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const meta = app.document.createElement('meta');
+  meta.name = 'loopforge-release-version';
+  meta.content = 'v0.4.3';
+  app.document.head.append(meta);
+  let checks = 0;
+  app.router.get('/api/platform/release', () => ++checks === 1
+    ? { checking: true }
+    : { version: 'v0.4.5', url: 'https://github.com/Tencent/LoopForge/releases/tag/v0.4.5' });
+  app.evaluate(`state.currentUser={id:1,loginName:'member'};renderUserProfilePopover()`);
+  assert.equal(checks, 0);
+  const notice = () => app.document.querySelector('[data-platform-release]');
+  assert.equal(notice().hidden, true);
+  app.evaluate(`state.currentUser.isPlatformAdmin=true;renderUserProfilePopover();renderUserProfilePopover()`);
+  assert.equal(notice().hidden, true);
+  await app.evaluate('platformReleaseRequest');
+  assert.equal(checks, 2);
+  assert.equal(notice().hidden, false);
+  assert.match(notice().textContent, /v0\.4\.5/);
+});
 
 test('personal settings lists a managed Git credential even without personal Git records', async (t) => {
   const app = await loadApp();
@@ -37,6 +62,10 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   const secret = wizard().querySelector('input[name="secret"]');
   secret.value = 'placeholder-codebuddy-key';
   secret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(wizard().querySelector('[data-wizard-next]').disabled, true);
+  const site = wizard().querySelector('select[name="extra"]');
+  site.value = ''; // An explicit selection of International still saves the legacy empty value.
+  site.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   wizard().querySelector('[data-wizard-next]').click();
   await settle(3);
   wizard().querySelector('[data-wizard-next]').click();
@@ -44,6 +73,126 @@ test('credential wizard selects a provider, validates input, saves, and finishes
   assert.match(wizard().textContent, /已保存/);
   wizard().querySelector('[data-wizard-done]').click();
   assert.ok(app.router.calls.some((call) => call.path === '/api/users/1/credentials'));
+});
+
+test('English executor setup localizes each provider form and key guide', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = await readFile(path.join(WEB_ROOT, 'i18n.js'), 'utf8');
+  app.evaluate(`state.currentUser={id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings()`);
+  const providers = app.evaluate("CREDENTIAL_KINDS.filter(kind => kind.group === 'model').map(({key,name}) => ({key,name}))");
+  for (const { key, name } of providers) {
+    app.evaluate(`openCredentialWizard(${JSON.stringify(key)})`);
+    app.evaluate(translate);
+    const dialog = app.document.querySelector('#credentialWizard [role="dialog"]');
+    assert.equal(dialog.getAttribute('aria-label'), `Add ${name}`);
+    assert.equal(dialog.querySelector('h3').textContent, `Add ${name}`);
+    assert.equal(dialog.querySelector('[data-wizard-next]').textContent, 'Save executor');
+    assert.equal(dialog.querySelector('summary').textContent, 'How to get an API Key');
+    const copy = [dialog.textContent, ...Array.from(dialog.querySelectorAll('[placeholder]'), el => el.placeholder)];
+    assert.doesNotMatch(copy.join('\n'), /\p{Script=Han}/u, name);
+    if (key === 'codeBuddyApiKey') {
+      assert.match(dialog.querySelector('.credential-guide').textContent, /enter the service URL provided by your organization/);
+    }
+  }
+});
+
+test('Antigravity shows the Base URL guidance for the selected protocol in setup and edit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.currentUser={id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings();openCredentialWizard('agentCli.agy')");
+  const gemini = 'https://generativelanguage.googleapis.com';
+  const gateway = 'https://gateway.example.com/v1';
+  const enter = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const baseURL = (form, placeholder, note) => {
+    const input = form.querySelector('input[name="extra"]');
+    assert.equal(input.placeholder, placeholder);
+    assert.match(input.closest('label').querySelector('em').textContent, note);
+    return input;
+  };
+  const wizard = app.document.querySelector('#credentialWizard');
+  const wizardProtocol = wizard.querySelector('select[name="protocol"]');
+  assert.equal(wizardProtocol.value, 'gemini');
+  baseURL(wizard, gemini, /留空直连官方服务.*\/v1beta/);
+  enter(wizardProtocol, 'chat');
+  const wizardURL = baseURL(wizard, gateway, /OpenAI 兼容网关必填/);
+  enter(wizardURL, 'https://proxy.example.test/gemini');
+  enter(wizardProtocol, 'gemini');
+  assert.equal(baseURL(wizard, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/gemini');
+
+  app.evaluate("closeCredentialWizard(true);state.currentUser.agentCliCredentials={agy:{apiKeyConfigured:true,protocol:'chat',baseUrl:'https://proxy.example.test/v1'}};renderPersonalSettings()");
+  const row = app.document.querySelector('[data-credential-row="agentCli.agy"]');
+  row.querySelector('.credential-row-main').click();
+  const editProtocol = row.querySelector('select[name="protocol"]');
+  baseURL(row, gateway, /OpenAI 兼容网关必填/);
+  enter(editProtocol, 'gemini');
+  assert.equal(baseURL(row, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/v1');
+  row.querySelector('[data-credential-act="cancel"]').click();
+  assert.equal(editProtocol.value, 'chat');
+  baseURL(row, gateway, /OpenAI 兼容网关必填/);
+});
+
+test('Claude Code credentials show and save the chosen auth method on setup and edit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings();openCredentialWizard('claudeCodeApiKey')");
+  const url = 'https://gateway.example/anthropic';
+  const credentials = '/api/users/1/credentials';
+  app.router.put(credentials, ({ body }) => ({
+    id: 1, claudeCodeApiKeyConfigured: true, claudeCodeBaseUrl: url, claudeCodeAuthMode: body.claudeCodeAuthMode,
+  }));
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, { connected: true });
+  const wizard = app.document.querySelector('#credentialWizard');
+  const hint = wizard.querySelector('[data-credential-hint="secret"]');
+  const mode = wizard.querySelector('select[name="authMode"]');
+  assert.equal(mode.value, 'api-key');
+  assert.deepEqual(Array.from(mode.options, (option) => option.textContent), [
+    'API Key (x-api-key)', 'Bearer Token (Authorization: Bearer)',
+  ]);
+  const secret = wizard.querySelector('input[name="secret"]');
+  const endpoint = wizard.querySelector('input[name="extra"]');
+  const save = wizard.querySelector('[data-wizard-next]');
+  const enter = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  enter(endpoint, url);
+  enter(mode, 'bearer');
+  enter(secret, 'Bearer ');
+  assert.equal(save.disabled, true);
+  assert.equal(hint.className, 'is-err');
+  enter(secret, 'fixture-gateway-token');
+  assert.equal(save.disabled, false);
+  save.click();
+  await settle(6);
+  const saves = () => app.router.calls.filter((call) => call.method === 'PUT' && call.path === credentials);
+  assert.deepEqual(saves()[0]?.body, { claudeCodeApiKey: 'fixture-gateway-token', claudeCodeAuthMode: 'bearer', claudeCodeBaseUrl: url });
+  const row = () => app.document.querySelector('[data-credential-row="claudeCodeApiKey"]');
+  const summary = () => row().querySelector('.credential-row-who small').textContent;
+  assert.match(summary(), /^Bearer Token/);
+  row().querySelector('.credential-row-main').click();
+  const editorMode = row().querySelector('select[name="authMode"]');
+  const editSave = row().querySelector('[data-credential-act="save"]');
+  assert.equal(editorMode.value, 'bearer');
+  assert.equal(editSave.disabled, true);
+  enter(editorMode, 'api-key');
+  assert.equal(editSave.disabled, false);
+  row().querySelector('[data-catalog-act="connection"]').click();
+  await settle(4);
+  assert.equal(app.router.calls.find((call) => call.path === probe)?.body.claudeCodeAuthMode, 'api-key');
+  row().querySelector('[data-credential-act="cancel"]').click();
+  assert.equal(editorMode.value, 'bearer');
+  assert.equal(editSave.disabled, true);
+  row().querySelector('.credential-row-main').click();
+  enter(editorMode, 'api-key');
+  editSave.click();
+  await settle(6);
+  assert.deepEqual(saves()[1]?.body, { claudeCodeApiKey: '', claudeCodeAuthMode: 'api-key', claudeCodeBaseUrl: url });
+  assert.match(summary(), /^API Key/);
 });
 
 test('credential wizard focuses the first field on its own but never pulls focus from a field the user picked', async (t) => {
@@ -84,12 +233,26 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   const select = pane().querySelector('select[name="extra"]');
   assert.ok(select, 'network environment is a list, not free text');
   assert.equal(pane().querySelector('input[name="extra"]'), null);
-  assert.deepEqual([...select.options].map((option) => option.value), ['', 'internal', 'ioa']);
+  assert.deepEqual([...select.options].slice(1).map((option) => option.value), ['', 'internal', 'ioa', 'cloudhosted', 'selfhosted']);
+  assert.equal(select.selectedIndex, 0);
   const guideLink = () => pane().querySelector('[data-environment-link]');
   const hintLink = () => pane().querySelector('[data-credential-key-link]');
-  assert.equal(guideLink().getAttribute('href'), 'https://www.codebuddy.ai/profile/keys');
+  const endpoint = pane().querySelector('input[name="baseUrl"]');
+  assert.equal(guideLink().getAttribute('href'), null);
+  assert.equal(guideLink().hidden, true);
+  for (const environment of ['cloudhosted', 'selfhosted']) {
+    select.value = environment;
+    select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    assert.equal(endpoint.required, true);
+    assert.equal(guideLink().hidden, true);
+    assert.equal(hintLink(), null);
+  }
+  endpoint.value = 'https://enterprise.example.test';
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   select.value = 'internal';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.required, false);
+  assert.equal(endpoint.value, '');
   assert.equal(guideLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
   assert.match(guideLink().textContent, /国内站/);
   assert.equal(hintLink().getAttribute('href'), 'https://copilot.tencent.com/profile/');
@@ -102,7 +265,6 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   assert.match(hint.textContent, /第三方/);
   const next = app.document.querySelector('#credentialWizard [data-wizard-next]');
   assert.equal(next.disabled, false, 'the warning never blocks saving');
-  const endpoint = pane().querySelector('input[name="baseUrl"]');
   assert.equal(endpoint.value, '');
   endpoint.value = 'ftp://gateway.example';
   endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
@@ -116,6 +278,40 @@ test('CodeBuddy wizard supports a custom Base URL alongside its network environm
   assert.equal(app.document.querySelector('#credentialWizard'), null);
   const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
   assert.deepEqual(saved.body, { codeBuddyApiKey: 'sk-third-party', codeBuddyInternetEnvironment: 'internal', codeBuddyBaseUrl: baseUrl });
+});
+
+test('new CodeBuddy credential can test the selected site and retry in place', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.data.users[0].id=1;state.currentUser={...state.data.users[0],id:1,isGuest:false};state.data.users[0]=state.currentUser`);
+  const endpoint = '/api/users/1/cli-models/probe';
+  app.router.post(endpoint, ({ body }) => body.environment === 'internal'
+    ? { code: 'credential_rejected', error: '国内站拒绝 Key（HTTP 401）' } : { connected: true });
+  app.router.put('/api/users/1/credentials', { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa' });
+  await app.evaluate('renderPersonalSettings();openCredentialWizard("codeBuddyApiKey")');
+  const pane = () => app.document.querySelector('#credentialWizard .credential-pane:not(.is-leaving)');
+  const edit = (selector, value) => {
+    const field = pane().querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const testConnection = () => pane().querySelector('[data-wizard-test]');
+  edit('input[name="secret"]', 'ck_fixture');
+  assert.equal(testConnection().disabled, true);
+  edit('select[name="extra"]', 'internal');
+  testConnection().click();
+  await settle(6);
+  assert.match(pane().querySelector('[data-wizard-test-result]').textContent, /国内站.*401/);
+  assert.match(testConnection().textContent, /重试/);
+  pane().querySelector('[data-wizard-source]').click();
+  assert.equal(app.document.activeElement.name, 'extra');
+  edit('select[name="extra"]', 'ioa');
+  testConnection().click();
+  await settle(6);
+  assert.match(pane().querySelector('[data-wizard-test-result]').textContent, /连接成功/);
+  app.document.querySelector('#credentialWizard [data-wizard-next]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.filter((entry) => entry.path === endpoint).map((entry) => [entry.body.environment, entry.body.connectOnly]), [['internal', true], ['ioa', true]]);
 });
 
 test('CodeBuddy inline editor changes only the network environment and keeps the key link in step', async (t) => {
@@ -143,6 +339,111 @@ test('CodeBuddy inline editor changes only the network environment and keeps the
   await settle(6);
   const saved = app.router.calls.find((call) => call.path === '/api/users/1/credentials');
   assert.deepEqual(saved.body, { codeBuddyApiKey: '', codeBuddyInternetEnvironment: '' });
+});
+
+test('CodeBuddy catalog identifies the enterprise source and switching to an official site drops the enterprise URL', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const baseUrl = 'https://enterprise.example.test';
+  const credentials = '/api/users/1/credentials';
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, ({ body }) => body.connectOnly ? { connected: true } : {
+    models: [{ id: 'tenant-model', name: 'Tenant model' }], source: 'enterprise',
+  });
+  app.router.put(credentials, { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa' });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:${JSON.stringify(baseUrl)}};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  const select = row.querySelector('select[name="extra"]');
+  const endpoint = row.querySelector('[name="baseUrl"]');
+  assert.equal(endpoint.value, baseUrl);
+  assert.match(row.querySelector('[data-catalog-empty-detail]').textContent, /企业服务发布的模型/);
+  row.querySelector('[data-catalog-act="probe"]').click();
+  await settle(6);
+  assert.match(row.querySelector('[data-catalog-probe]').textContent, /来自企业服务/);
+  select.value = 'ioa';
+  select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.value, '');
+  row.querySelector('[data-catalog-act="connection"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.findLast((call) => call.path === probe)?.body, {
+    engine: 'codebuddy', apiKey: '', environment: 'ioa', baseUrl: '', connectOnly: true,
+  });
+  row.querySelector('[data-credential-act="save"]').click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === credentials)?.body, {
+    codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'ioa', codeBuddyBaseUrl: '',
+  });
+});
+
+test('CodeBuddy enterprise catalog outage points to manual model entry', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.router.post('/api/users/1/cli-models/probe', {
+    code: 'enterprise_catalog_unavailable',
+    error: 'The enterprise configuration endpoint returned HTTP 503',
+  });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:'https://enterprise.example.test'};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  assert.match(row.querySelector('[data-credential-env-hint]').textContent, /platform server runs the connection test/);
+  row.querySelector('[data-catalog-act="probe"]').click();
+  await settle(6);
+  assert.match(row.querySelector('[data-catalog-probe]').textContent, /Use Add model to enter a model ID/);
+  row.querySelector('[data-catalog-act="add"]').click();
+  assert.equal(app.document.activeElement.dataset.catalogField, 'id');
+});
+
+test('switching CodeBuddy from iOA to enterprise requires re-entering the service URL', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const baseUrl = 'https://gateway.example.test/v1';
+  const credentials = '/api/users/1/credentials';
+  const probe = '/api/users/1/cli-models/probe';
+  app.router.post(probe, { connected: true });
+  app.router.put(credentials, { id: 1, codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'selfhosted', codeBuddyBaseUrl: baseUrl });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'ioa',codeBuddyBaseUrl:${JSON.stringify(baseUrl)}};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  const select = row.querySelector('select[name="extra"]');
+  const endpoint = row.querySelector('[name="baseUrl"]');
+  const connection = row.querySelector('[data-catalog-act="connection"]');
+  const save = row.querySelector('[data-credential-act="save"]');
+  assert.equal(endpoint.value, baseUrl);
+  select.value = 'selfhosted';
+  select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(endpoint.value, '');
+  assert.equal(endpoint.required, true);
+  assert.match(row.querySelector('[data-credential-hint="baseUrl"]').textContent, /请填写 CodeBuddy 企业服务地址/);
+  connection.click();
+  save.click();
+  await settle(6);
+  assert.equal(app.router.calls.some((call) => call.path === probe || call.path === credentials), false);
+
+  endpoint.value = baseUrl;
+  endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  connection.click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === probe)?.body, {
+    engine: 'codebuddy', apiKey: '', environment: 'selfhosted', baseUrl, connectOnly: true,
+  });
+  save.click();
+  await settle(6);
+  assert.deepEqual(app.router.calls.find((call) => call.path === credentials)?.body, {
+    codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'selfhosted', codeBuddyBaseUrl: baseUrl,
+  });
 });
 
 test('CodeBuddy inline editor rewrites an old china value to internal without retyping the key', async (t) => {

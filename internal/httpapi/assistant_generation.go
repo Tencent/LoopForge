@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 
 	"bytes"
@@ -18,6 +19,7 @@ import (
 )
 
 type assistantGenerationSinkKey struct{}
+type assistantCompleteActivityKey struct{}
 type assistantFreshCLIKey struct{}
 
 func (h *assistantHandlers) startGeneration(c *gin.Context) {
@@ -234,7 +236,10 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		defer done()
 		h.executeGeneration(parent, req, g, current)
 	}()
-	c.JSON(http.StatusAccepted, gin.H{"id": g.ID, "sessionId": g.SessionID, "status": g.Status, "executionTarget": req.ExecutionTarget})
+	c.JSON(http.StatusAccepted, gin.H{
+		"id": g.ID, "sessionId": g.SessionID, "status": g.Status,
+		"executionTarget": req.ExecutionTarget, "issueUnavailable": req.issueUnavailable,
+	})
 }
 func (h *assistantHandlers) generation(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
@@ -300,6 +305,9 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	}
 	g.Events = events
 	c.Header("Cache-Control", "no-store")
+	if lang := locale.Request(c.Request); lang == locale.English {
+		g = assistantGenerationInEnglish(g)
+	}
 	c.JSON(200, g)
 }
 
@@ -319,6 +327,21 @@ func (w *generationHTTPWriter) Write(p []byte) (int, error) {
 }
 func (w *generationHTTPWriter) Flush() {}
 
+func assistantGenerationInEnglish(g domain.AssistantGeneration) domain.AssistantGeneration {
+	if g.Failure != nil {
+		failure := localizeAssistantFailure(locale.English, *g.Failure)
+		g.Failure = &failure
+		g.Error = failure.Message
+	} else if locale.ContainsHan(g.Error) {
+		if g.Status == "cancelled" {
+			g.Error = "The reply was stopped."
+		} else {
+			g.Error = englishErrorMessage(g.Error, http.StatusBadRequest)
+		}
+	}
+	return g
+}
+
 func (h *assistantHandlers) executeGeneration(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -331,7 +354,14 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			diagUser = u
 		}
 	}
-	sink := rec.sink
+	activity := &assistantActivityLog{complete: true}
+	rec.completeActivity = activity
+	sink := func(kind string, value any) {
+		if event, ok := value.(assistantStreamEvent); kind == "thought" && ok {
+			value = publicAssistantEvent(event, diagUser)
+		}
+		rec.sink(kind, value)
+	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})
 	renewed := make(chan struct{})
@@ -362,6 +392,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+		var lastVersion uint64
+		var lastCheckpoint time.Time
 		for {
 			select {
 			case <-stopped:
@@ -371,6 +403,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 				if ok && old.ID == g.ID && old.Steer != nil {
 					rec.mu.Lock()
 					rec.g.Steer = old.Steer
+					rec.version++
 					rec.mu.Unlock()
 				}
 				if !ok || old.ID != g.ID {
@@ -387,8 +420,8 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 					}
 					rec.live.cancel()
 				}
-				snapshot := rec.snapshot()
-				if err := h.checkpointRunningGeneration(snapshot, rec.diagnostics); err != nil {
+				snapshot, version := rec.snapshotWithVersion()
+				if err := h.tickRunningGeneration(snapshot, version, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
 					rec.diagnostics.terminate("CHECKPOINT_FAILED", "保存生成检查点失败："+err.Error(), diagUser)
 					cancel()
 				}
@@ -401,11 +434,13 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			if recover() != nil {
 				rec.diagnostics.terminate("SERVER_PANIC", "服务端处理生成时发生未捕获异常", diagUser)
 				failure := &domain.AssistantFailure{Code: "INTERNAL_ERROR", Phase: "server", Message: "生成异常中断，请重试", Suggestion: "请携带诊断编号联系管理员排查服务端日志。"}
-				sink("error", gin.H{"error": failure.Message, "failure": failure})
+				localized := localizeAssistantFailure(locale.FromContext(ctx), *failure)
+				sink("error", gin.H{"error": localized.Message, "failure": &localized})
 			}
 		}()
 		body, _ := json.Marshal(req)
 		chatCtx := context.WithValue(ctx, assistantGenerationSinkKey{}, sink)
+		chatCtx = context.WithValue(chatCtx, assistantCompleteActivityKey{}, activity)
 		chatCtx = context.WithValue(chatCtx, assistantControlScopeKey{}, assistantControlScope{RunID: req.RunID, SessionID: g.SessionID, GenerationID: g.ID, MessageIndex: len(req.Messages) - 1})
 		chatCtx = engine.WithConversationWorkspaceToken(chatCtx, req.workspaceToken, req.RunID)
 		if actor != nil {
@@ -425,7 +460,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	workspaceWarning := ""
 	if req.workspaceToken != "" {
 		if result, err := h.engine.EndConversationWorkspaceUseAsync(ctx, req.RunID, req.workspaceToken); err != nil {
-			workspaceWarning = "工作区保存未完成，暂缓回收：" + err.Error()
+			workspaceWarning = locale.FromContext(ctx).Text("工作区保存未完成，暂缓回收：", "Workspace snapshot pending; reclamation is deferred: ") + err.Error()
 		} else {
 			trackAssistantWorkspaceSave(req.RunID, result)
 		}
@@ -470,6 +505,9 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	if g.Status == "failed" && g.Failure == nil {
 		g.Failure = rec.diagnostics.failureForMessage(g.Error)
 	}
+	if locale.FromContext(ctx) == locale.English {
+		g = assistantGenerationInEnglish(g)
+	}
 	steer, finishErr := h.repo.CloseAssistantGenerationSteering(g.UserID, g.SessionID, g.ID)
 	if finishErr != nil {
 		fmt.Printf("assistant generation steering close failed: %T\n", finishErr)
@@ -479,7 +517,15 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 		// A stop or a mid-turn redirect keeps the paragraphs and tool rows
 		// written so far. The completed path already stored its own reply.
 		if g.Status != "completed" || steer != nil {
-			if err := h.commitTurnTranscript(g, steer, g.Status != "completed" && steer == nil); err != nil {
+			transcript := g
+			if g.Stream != nil && g.Status != "completed" {
+				if events := activity.snapshot(); len(events) > 0 {
+					stream := *g.Stream
+					stream.Activity = events
+					transcript.Stream = &stream
+				}
+			}
+			if err := h.commitTurnTranscript(transcript, steer, g.Status != "completed" && steer == nil); err != nil {
 				fmt.Printf("assistant transcript keep failed: %T\n", err)
 				steer = nil
 			}

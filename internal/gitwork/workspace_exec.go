@@ -49,6 +49,16 @@ func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand)
 	return string(out), err
 }
 
+// ReadWorkspaceGit preserves raw porcelain, file and diff output, including
+// NUL separators and leading or trailing whitespace. Discovered conversation
+// checkouts use the workspace's own sandbox executor.
+func ReadWorkspaceGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	out, err := RunWorkspaceCommand(ctx, dir, WorkspaceCommand{
+		Args: append([]string{"--no-optional-locks"}, args...), StdoutOnly: true,
+	})
+	return []byte(out), err
+}
+
 // WorkspaceRemote returns the expected transport endpoint for the command.
 // Fetches and pushes naming origin use the repository selected by the caller.
 func WorkspaceRemote(ctx context.Context, args []string) string {

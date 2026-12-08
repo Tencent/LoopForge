@@ -24,7 +24,6 @@ assert "ZCODE_BASE_URL" not in os.environ
 if sys.argv[1:]==["app-server","--stdio"]:
     source=os.environ["ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"]
     with open(source) as f: assert json.load(f)["config"]["defaultModelSelection"]["modelId"]=="new/model$literal"
-    os.unlink(source) # The real SessionStart hook removes its credential file.
     for line in sys.stdin:
         req=json.loads(line)
         assert req["params"]["sessionId"]=="sess_original"
@@ -93,7 +92,7 @@ else:
 					t.Fatal("preparatory credential retained")
 				}
 			}
-			if !rejected && len(files) != 0 {
+			if len(files) != 0 {
 				t.Fatal("prompt credential retained")
 			}
 		})

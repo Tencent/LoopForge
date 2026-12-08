@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 var (
@@ -70,7 +71,24 @@ func readWorkspaceOutput(file io.Reader) ([]byte, error) {
 
 type archivedWorkspaceOutputs struct {
 	workspaceOutputs
-	save func(string, io.Reader) (domain.ArtifactBlob, error)
+	baseline runtime.ArtifactOutputBaseline
+	save     func(string, io.Reader) (domain.ArtifactBlob, error)
+}
+
+func (w archivedWorkspaceOutputs) openFile(rel string) (*os.File, int64, error) {
+	file, size, err := w.workspaceOutputs.openFile(rel)
+	if err != nil || w.baseline[rel] == nil {
+		return file, size, err
+	}
+	info, err := file.Stat()
+	if err == nil && w.baseline.Unchanged(rel, info) {
+		err = runtime.ErrStaleArtifactOutput
+	}
+	if err != nil {
+		file.Close()
+		return nil, 0, err
+	}
+	return file, size, nil
 }
 
 func (w archivedWorkspaceOutputs) archiveFile(rel, id string) ([]byte, domain.ArtifactBlob, error) {
@@ -120,6 +138,20 @@ func collectOutputFile(outputs nodeOutputs, rel, id string) ([]byte, domain.Arti
 	return content, domain.ArtifactBlob{}, err
 }
 
+func recoverNodeOutputs(outputs nodeOutputs, workspace, hostLocalPath string, node domain.WorkflowNode) []string {
+	switch out := outputs.(type) {
+	case *reportedOutputs:
+		return out.takeRecovered()
+	case archivedWorkspaceOutputs:
+		if len(out.baseline) != 0 {
+			// A same-named file elsewhere in the shared workspace has no
+			// evidence that it was written for this replay.
+			return nil
+		}
+	}
+	return recoverMisplacedArtifacts(workspace, hostLocalPath, node)
+}
+
 func (w workspaceOutputs) repositoryPatch(dir string) ([]byte, error) {
 	return collectRepositoryPatch(repositoryWorkspacePath(string(w), domain.RepositoryContext{WorkspaceDir: dir}))
 }
@@ -128,9 +160,12 @@ func (w workspaceOutputs) repositoryPatch(dir string) ([]byte, error) {
 // invocation of one node. It replaces the control-plane copy of the
 // workspace for artifact validation, registration, and the gate result.
 type reportedOutputs struct {
-	inputs   []domain.RunnerInputFile
-	transfer bool
-	openBlob func(string) (io.ReadCloser, error)
+	inputs          []domain.RunnerInputFile
+	staleInputs     []string
+	previousOutputs map[string]map[string]bool
+	freshOutputs    map[string]string
+	transfer        bool
+	openBlob        func(string) (io.ReadCloser, error)
 
 	mu        sync.Mutex
 	files     map[string]string
@@ -142,7 +177,7 @@ type reportedOutputs struct {
 }
 
 func newReportedOutputs(inputs []domain.RunnerInputFile) *reportedOutputs {
-	r := &reportedOutputs{inputs: inputs}
+	r := &reportedOutputs{inputs: inputs, freshOutputs: map[string]string{}}
 	r.reset()
 	return r
 }
@@ -168,13 +203,25 @@ func (r *reportedOutputs) absorb(outputs *domain.RunnerTaskOutputs) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	fresh := make(map[string]bool, len(outputs.FreshOutputFiles))
+	for _, rel := range outputs.FreshOutputFiles {
+		fresh[rel] = true
+	}
 	for rel, content := range outputs.Files {
 		r.clearFile(rel)
-		r.files[rel] = content
+		if r.outputIsStale(rel, runtime.WorkspaceContentSHA(content), fresh[rel]) {
+			r.errors[rel] = runtime.ErrStaleArtifactOutput.Error()
+		} else {
+			r.files[rel] = content
+		}
 	}
 	for rel, blob := range outputs.FileBlobs {
 		r.clearFile(rel)
-		r.blobs[rel] = blob
+		if r.outputIsStale(rel, blob.SHA256, fresh[rel]) {
+			r.errors[rel] = runtime.ErrStaleArtifactOutput.Error()
+		} else {
+			r.blobs[rel] = blob
+		}
 	}
 	for rel, message := range outputs.FileErrors {
 		r.clearFile(rel)
@@ -188,6 +235,33 @@ func (r *reportedOutputs) absorb(outputs *domain.RunnerTaskOutputs) {
 		r.patches[dir] = patch
 	}
 	r.recovered = append(r.recovered, outputs.Recovered...)
+}
+
+// Older runners do not report file identity. An unchanged digest from a
+// previous attempt is insufficient evidence that they produced a new output.
+func (r *reportedOutputs) outputIsStale(rel, digest string, fresh bool) bool {
+	if fresh {
+		r.freshOutputs[rel] = digest
+		return false
+	}
+	return r.previousOutputs[rel][digest] && r.freshOutputs[rel] != digest
+}
+
+func (r *reportedOutputs) requireFreshOutputs(inv *domain.RunnerInvocation) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, rel := range inv.OutputFiles {
+		if _, tracked := r.previousOutputs[rel]; !tracked {
+			continue
+		}
+		inv.FreshOutputFiles = append(inv.FreshOutputFiles, rel)
+		if digest := r.freshOutputs[rel]; digest != "" {
+			if inv.RetainedOutputSHA256 == nil {
+				inv.RetainedOutputSHA256 = map[string]string{}
+			}
+			inv.RetainedOutputSHA256[rel] = digest
+		}
+	}
 }
 
 func (r *reportedOutputs) clearFile(rel string) {
@@ -284,21 +358,50 @@ func artifactOutputFiles(run domain.Run, node domain.WorkflowNode) []string {
 	return out
 }
 
+func trackReplayedOutputs(outputs nodeOutputs, run domain.Run, node domain.WorkflowNode) (nodeOutputs, error) {
+	nr := run.Nodes[node.ID]
+	if nr == nil || nr.Attempt < 2 || len(node.ArtifactOutputs) == 0 {
+		return outputs, nil
+	}
+	// A cancelled execution can leave an output on disk without archiving it.
+	paths := artifactOutputFiles(run, node)
+	switch out := outputs.(type) {
+	case archivedWorkspaceOutputs:
+		baseline, err := runtime.SnapshotArtifactOutputs(string(out.workspaceOutputs), paths)
+		out.baseline = baseline
+		return out, err
+	case *reportedOutputs:
+		out.previousOutputs = make(map[string]map[string]bool, len(paths))
+		for _, path := range paths {
+			out.previousOutputs[path] = make(map[string]bool)
+		}
+		for _, artifact := range run.Artifacts {
+			if artifact.NodeID != node.ID || artifact.Attempt >= nr.Attempt || artifact.Name == "repository-patch" {
+				continue
+			}
+			rel, ok := artifactRelPath(artifact.RepositoryDir, artifact.Path)
+			if digests := out.previousOutputs[rel]; ok && digests != nil {
+				digest := artifact.SHA256
+				if digest == "" {
+					digest = runtime.WorkspaceContentSHA(artifact.Content)
+				}
+				digests[digest] = true
+			}
+		}
+	}
+	return outputs, nil
+}
+
 // runnerArtifactInputs is materializeInputs for an execution machine: the
 // same selection and prompt manifest, returned as files for the runner to
 // write instead of being written into a control-plane workspace. Repository
 // patches are never applied; the runner's checkout is the source of truth.
-func runnerArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run, stream ...bool) (string, []domain.RunnerInputFile) {
+func runnerArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run, stream ...bool) (string, []domain.RunnerInputFile, []string) {
 	transfer := len(stream) != 0 && stream[0]
-	sources := map[string]bool{}
-	for _, edge := range wf.Edges {
-		if edge.Target == node.ID {
-			sources[edge.Source] = true
-		}
-	}
+	sources, selected, stale := selectArtifactInputs(wf, node, run)
 	var manifest strings.Builder
 	var files []domain.RunnerInputFile
-	for _, artifact := range latestInputArtifacts(run.Artifacts, sources, ancestors(wf, node.ID)) {
+	for _, artifact := range selected {
 		if artifact.Name == "repository-patch" {
 			if !sources[artifact.NodeID] {
 				continue
@@ -313,7 +416,7 @@ func runnerArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode
 	handoffManifest, handoffFiles := sopHandoffInputs(run, transfer)
 	manifest.WriteString(handoffManifest)
 	files = append(files, handoffFiles...)
-	return strings.TrimSpace(manifest.String()), files
+	return strings.TrimSpace(manifest.String()), files, stale
 }
 
 func runnerInputFile(artifact domain.Artifact, rel string, stream bool) domain.RunnerInputFile {

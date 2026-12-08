@@ -14,7 +14,7 @@ const HAN = /[㐀-鿿]/;
 const COPY = [
   '平台所有项目共用执行名额，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。',
   '超出名额后按排队顺序启动。开启自动分配的 LOOP 等待兼容的执行机器，子 LOOP 共用父流程名额。',
-  '失败、暂停、待确认的 LOOP 空闲 1 小时后自动归档工作区并释放名额，继续或重试时自动恢复。已开始的 LOOP 取消后，工作区清理完成即释放名额。',
+  '失败、暂停、待确认的 LOOP 默认空闲 1 小时后自动归档工作区并释放名额，继续或重试时自动恢复。已开始的 LOOP 取消后，工作区清理完成即释放名额。',
   '暂无进行中的运行',
   '换个关键词，或到需求列表查看对应需求的执行结果。',
   '项目是需求、仓库、团队和默认 LOOP 的统一边界。点击项目进入详情配置。',
@@ -52,7 +52,7 @@ test('English mode translates the page copy and empty states of every tested pag
   const window = dom.window;
   const untranslated = COPY.filter(zh => HAN.test(window.lfTranslate(zh)));
   assert.deepEqual(untranslated, []);
-  assert.equal(window.lfTranslate('暂无进行中的运行'), 'No LOOPs in progress');
+  assert.equal(window.lfTranslate('暂无进行中的运行'), 'No runs in progress');
   assert.equal(window.lfTranslate('批量操作'), 'Bulk actions');
   assert.equal(window.lfTranslate('我参与的'), "I'm in");
   window.close();
@@ -162,7 +162,8 @@ test('English mode keeps styled sibling blocks on their own lines', async () => 
 
   const sec = d.getElementById('sec');
   assert.equal(sec.children.length, 3, `section head collapsed into: ${sec.innerHTML}`);
-  assert.equal(sec.querySelector('b').textContent, 'LOOP 通知');
+  assert.equal(sec.querySelector('b').textContent, 'LOOP notifications');
+  assert.equal(sec.querySelector('small').textContent, 'Pick a Bot to receive alerts and completion reports');
   assert.ok(sec.querySelector('span.sec-dot'));
 
   const label = d.getElementById('label');

@@ -16,10 +16,12 @@ import KnowledgeSources from "./KnowledgeSources";
 import SlidingTabs from "./SlidingTabs";
 import { attachmentURL, attachmentThumbnailURL, visibleText } from "./api";
 import { definitionTarget } from "./platform.js";
+import { uiText } from "./display-copy.js";
 import {
   AgentBrowserLinks,
   agentBrowserTarget,
   remarkWorkspaceLinks,
+  reservedExampleAddress,
 } from "./agent-browser-links.js";
 import {
   buildKnowledgeSummary,
@@ -43,6 +45,12 @@ import {
   presentationTitle,
   exportPresentation,
 } from "./presentation.js";
+import {
+  formatLineRange,
+  highlightCodeNodes,
+  parseCodeBlockMeta,
+  splitPathParts,
+} from "./code-block.js";
 import "./artifact-preview.css";
 
 const Check = (props) => <HarnessIcon name="check" {...props} />;
@@ -69,7 +77,7 @@ export function download(name, content, type = "text/plain") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function CopyButton({ value, label = "复制", className = "" }) {
+export function CopyButton({ value, label = uiText("复制", "Copy"), className = "" }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -93,8 +101,8 @@ export function CopyButton({ value, label = "复制", className = "" }) {
     <button
       className={`icon-button ${className}`}
       type="button"
-      aria-label={copied ? "已复制" : label}
-      title={copied ? "已复制" : label}
+      aria-label={copied ? uiText("已复制", "Copied") : label}
+      title={copied ? uiText("已复制", "Copied") : label}
       onClick={copy}
     >
       {copied ? <Check size={15} /> : <Copy size={15} />}
@@ -133,7 +141,7 @@ export function Diagram({ source }) {
         if (current)
           setResult({
             svg: "",
-            error: "图表语法需要调整，原始定义保留在下方。",
+            error: uiText("图表语法需要调整，原始定义保留在下方。", "The diagram syntax needs fixing. The original definition is below."),
           });
       }
     })();
@@ -142,11 +150,11 @@ export function Diagram({ source }) {
     };
   }, [source, id]);
   return result.svg ? (
-    <div className="diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+    <div className="diagram" data-i18n-skip="" dangerouslySetInnerHTML={{ __html: result.svg }} />
   ) : (
     <div className="diagram-loading">
-      {result.error || "正在绘制图表…"}
-      {result.error ? <pre>{source}</pre> : null}
+      {result.error || uiText("正在绘制图表…", "Rendering diagram…")}
+      {result.error ? <pre data-i18n-skip="">{source}</pre> : null}
     </div>
   );
 }
@@ -160,10 +168,12 @@ export function Slides({ source }) {
     <div className="slides">
       <div
         className={`slide ${currentPage === 0 ? "slide-cover" : ""}`}
-        aria-label={`幻灯片 ${currentPage + 1}`}
+        aria-label={uiText(`幻灯片 ${currentPage + 1}`, `Slide ${currentPage + 1}`)}
       >
-        <div className="slide-eyebrow">{presentationTitle(source)}</div>
-        <Markdown remarkPlugins={[remarkGfm]}>{slides[currentPage]}</Markdown>
+        <div data-i18n-skip="">
+          <div className="slide-eyebrow">{presentationTitle(source)}</div>
+          <Markdown remarkPlugins={[remarkGfm]}>{slides[currentPage]}</Markdown>
+        </div>
         <small className="slide-page">
           {currentPage + 1} / {slides.length}
         </small>
@@ -173,7 +183,7 @@ export function Slides({ source }) {
           disabled={!currentPage}
           onClick={() => setPage(currentPage - 1)}
         >
-          上一页
+          {uiText("上一页", "Previous slide")}
         </button>
         <span>
           {currentPage + 1} / {slides.length}
@@ -182,7 +192,7 @@ export function Slides({ source }) {
           disabled={currentPage === slides.length - 1}
           onClick={() => setPage(currentPage + 1)}
         >
-          下一页
+          {uiText("下一页", "Next slide")}
         </button>
         <button
           className="slide-export"
@@ -193,14 +203,14 @@ export function Slides({ source }) {
             try {
               await exportPresentation(source);
             } catch {
-              setError("PPT 导出失败，请重试；内容已保留。");
+              setError(uiText("PPT 导出失败，请重试；内容已保留。", "PowerPoint export failed. Your content is still available. Try again."));
             } finally {
               setExporting(false);
             }
           }}
         >
           <Download size={14} />
-          {exporting ? "正在导出…" : "下载 PowerPoint"}
+          {exporting ? uiText("正在导出…", "Exporting…") : uiText("下载 PowerPoint", "Download PowerPoint")}
         </button>
       </div>
       {error ? (
@@ -211,34 +221,105 @@ export function Slides({ source }) {
     </div>
   );
 }
-export function CodeBlock({ language, source }) {
-  const [preview, setPreview] = useState(
-    ["svg", "mermaid", "html", "slides", "ppt"].includes(language),
+export function CodeBlock({
+  language = "",
+  source = "",
+  filePath = "",
+  rawFilePath = "",
+  startLine = null,
+  endLine = null,
+  isReference = false,
+}) {
+  const meta = useMemo(() => {
+    if (filePath || isReference) {
+      const normalizedLang = String(language || "").toLowerCase();
+      return {
+        language: normalizedLang,
+        filePath,
+        rawPath: rawFilePath || filePath,
+        startLine,
+        endLine,
+        isReference,
+        visual:
+          !isReference &&
+          ["svg", "mermaid", "html", "htm", "slides", "ppt"].includes(normalizedLang),
+      };
+    }
+    const parsed = parseCodeBlockMeta(language);
+    if (parsed.language === "htm" && !parsed.isReference) {
+      return { ...parsed, visual: true };
+    }
+    return parsed;
+  }, [language, filePath, rawFilePath, startLine, endLine, isReference]);
+  const isHtml = meta.language === "html" || meta.language === "htm";
+
+  const [preview, setPreview] = useState(meta.visual);
+  useEffect(() => {
+    setPreview(meta.visual);
+  }, [meta.visual]);
+
+  const highlighted = useMemo(
+    () =>
+      preview && meta.visual
+        ? null
+        : highlightCodeNodes(source, meta.language),
+    [preview, meta.visual, meta.language, source],
   );
-  const visual = ["svg", "mermaid", "html", "slides", "ppt"].includes(language);
+
+  const lineRange = formatLineRange(meta.startLine, meta.endLine);
+  const pathParts = meta.filePath ? splitPathParts(meta.filePath) : null;
+  const languageLabel = meta.language || uiText("文本", "Text");
+  const fullTitle = meta.filePath
+    ? `${meta.rawPath || meta.filePath}${lineRange ? `:${lineRange}` : ""}`
+    : isHtml
+      ? uiText("HTML 原型", "HTML prototype")
+      : languageLabel;
+
   return (
     <div className="code-block">
       <div className="code-toolbar">
-        <span>{language || "文本"}</span>
-        <div>
-          {visual ? (
-            <button onClick={() => setPreview(!preview)}>
-              {preview ? "查看源码" : "预览"}
+        <span className="code-toolbar-title" title={fullTitle}>
+          {pathParts ? (
+            <>
+              <FileText size={12} className="code-toolbar-icon" />
+              <span className="code-toolbar-ref">
+                {pathParts.dir ? (
+                  <span className="code-toolbar-dir">{pathParts.dir}</span>
+                ) : null}
+                <span className="code-toolbar-file">{pathParts.file}</span>
+                {lineRange ? (
+                  <span className="code-toolbar-lines">:{lineRange}</span>
+                ) : null}
+              </span>
+            </>
+          ) : isHtml ? (
+            "HTML 原型"
+          ) : (
+            languageLabel
+          )}
+        </span>
+        <div className="code-toolbar-actions">
+          {pathParts && meta.language ? (
+            <span className="code-toolbar-lang">{meta.language}</span>
+          ) : null}
+          {meta.visual ? (
+            <button type="button" onClick={() => setPreview(!preview)}>
+              {preview ? uiText("查看源码", "View source") : uiText("预览", "Preview")}
             </button>
           ) : null}
-          <CopyButton value={source} label="复制代码" />
+          <CopyButton value={source} label={uiText("复制代码", "Copy code")} />
         </div>
       </div>
-      {preview && language === "svg" ? (
+      {preview && meta.language === "svg" ? (
         <div
           className="svg-preview"
           dangerouslySetInnerHTML={{ __html: safeSVG(source) }}
         />
-      ) : preview && language === "mermaid" ? (
+      ) : preview && meta.language === "mermaid" ? (
         <Diagram source={source} />
-      ) : preview && language === "html" ? (
+      ) : preview && isHtml ? (
         <iframe
-          title="HTML 产物预览"
+          title={uiText("HTML 产物预览", "HTML artifact preview")}
           className="html-preview"
           sandbox="allow-scripts"
           key={source}
@@ -250,11 +331,17 @@ export function CodeBlock({ language, source }) {
             )
           }
         />
-      ) : preview && ["slides", "ppt"].includes(language) ? (
+      ) : preview && ["slides", "ppt"].includes(meta.language) ? (
         <Slides source={source} />
       ) : (
         <pre>
-          <code>{source}</code>
+          <code
+            className={
+              highlighted ? `hljs language-${highlighted.language}` : undefined
+            }
+          >
+            {highlighted ? highlighted.nodes : source}
+          </code>
         </pre>
       )}
     </div>
@@ -284,7 +371,7 @@ function AgentBrowserLink({ target, open, children }) {
       <button
         type="button"
         className="agent-browser-link"
-        title={`在 Agent 浏览器中打开 ${target}`}
+        title={uiText(`在 Agent 浏览器中打开 ${target}`, `Open ${target} in the agent browser`)}
         onClick={() => open(target)}
       >
         {children}
@@ -297,16 +384,31 @@ function AgentBrowserLink({ target, open, children }) {
     </InsideLink.Provider>
   );
 }
+function ExampleAddress({ children }) {
+  return <InsideLink.Provider value><span className="example-address">
+    {children} <small>{uiText("示例地址", "Example address")}</small>
+  </span></InsideLink.Provider>;
+}
 const markdownComponents = {
   pre: ({ children }) => <>{children}</>,
-  code: ({ className, children }) => {
+  code: ({ node, className, children }) => {
     const { assets, projectId } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
     const insideLink = useContext(InsideLink);
-    const source = String(children).replace(/\n$/, "");
-    const language = /language-([^\s]+)/.exec(className || "")?.[1];
+    const raw = String(children).replace(/\n$/, "");
+    const source = raw.replace(/^(?:[ \t]*\r?\n)+(?=[ \t]*\S)/, "");
+    const rawLang =
+      String(className || "")
+        .split(/\s+/)
+        .find((c) => c.startsWith("language-"))
+        ?.slice("language-".length) || "";
+    const rawMeta = node?.data?.meta ? String(node.data.meta).trim() : "";
+    const parsed = parseCodeBlockMeta(rawLang, rawMeta);
+    const hasFenceInfo = Boolean(rawLang || rawMeta);
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && reservedExampleAddress(source))
+      return <ExampleAddress><code>{source}</code></ExampleAddress>;
     const browserTarget =
-      openInBrowser && !insideLink && !language && !source.includes("\n")
+      openInBrowser && !insideLink && !hasFenceInfo && !source.includes("\n")
         ? agentBrowserTarget(source)
         : "";
     if (browserTarget)
@@ -315,8 +417,10 @@ const markdownComponents = {
           <code>{source}</code>
         </AgentBrowserLink>
       );
+    if (!insideLink && !hasFenceInfo && !source.includes("\n") && /^file:\/\//i.test(source))
+      return <code title={uiText("请在对话产物里打开已发布的文件", "Open published files in conversation artifacts")}>{source}</code>;
     const target =
-      !language && !source.includes("\n")
+      !hasFenceInfo && !source.includes("\n")
         ? assets
             .map((a) => definitionTarget(a, projectId))
             .find((a) => a?.id === source)
@@ -333,8 +437,16 @@ const markdownComponents = {
           <code>{children}</code>
         </a>
       );
-    return language || source.includes("\n") ? (
-      <CodeBlock language={language || ""} source={source} />
+    return hasFenceInfo || source.includes("\n") ? (
+      <CodeBlock
+        language={parsed.language}
+        source={source}
+        filePath={parsed.filePath}
+        rawFilePath={parsed.rawPath}
+        startLine={parsed.startLine}
+        endLine={parsed.endLine}
+        isReference={parsed.isReference}
+      />
     ) : (
       <code>{children}</code>
     );
@@ -348,6 +460,7 @@ const markdownComponents = {
       onCitationClick,
     } = useContext(MarkdownAssets);
     const openInBrowser = useContext(AgentBrowserLinks);
+    if (!href) return <span>{children}</span>;
     if (citationsEnabled && String(href || "").startsWith(knowledgeCitePrefix)) {
       const citeId = href.slice(knowledgeCitePrefix.length);
       const hasReads = Array.isArray(knowledgeReads) && knowledgeReads.length > 0;
@@ -357,7 +470,7 @@ const markdownComponents = {
           return (
             <sup
               className="knowledge-cite-sup is-unresolved"
-              title="未匹配到有效知识库证据"
+              title={uiText("未匹配到有效知识库证据", "No matching knowledge source")}
             >
               ?
             </sup>
@@ -377,7 +490,7 @@ const markdownComponents = {
               className="knowledge-cite-sup"
               data-cite-index={entry.citeIndex}
               title={tooltip || entry.doc.label}
-              aria-label={`引用 [${entry.citeIndex}] ${entry.doc.label}`}
+              aria-label={uiText(`引用 [${entry.citeIndex}] ${entry.doc.label}`, `Citation [${entry.citeIndex}] ${entry.doc.label}`)}
               onClick={() => onCitationClick?.(entry.citeIndex)}
             >
               {entry.citeIndex}
@@ -389,7 +502,7 @@ const markdownComponents = {
       return (
         <sup
           className="knowledge-cite-sup is-streaming"
-          title="知识库引用（生成完成后显示文档详情）"
+          title={uiText("知识库引用（生成完成后显示文档详情）", "Knowledge citation. Document details appear after the reply finishes.")}
         >
           {streamNum}
         </sup>
@@ -402,7 +515,9 @@ const markdownComponents = {
           {children}
         </AgentBrowserLink>
       );
-    if (/^file:/i.test(href || "")) return <span>{children}</span>;
+    if (reservedExampleAddress(href)) return <ExampleAddress>{children}</ExampleAddress>;
+    if (/^file:/i.test(href || ""))
+      return <span title={uiText("请在对话产物里打开已发布的文件", "Open published files in conversation artifacts")}>{children}</span>;
     return (
       <InsideLink.Provider value>
         <a href={href} target="_blank" rel="noopener noreferrer">
@@ -413,10 +528,10 @@ const markdownComponents = {
   },
   img: ({ src, alt }) =>
     src?.startsWith("/api/assistant/attachments/") ? (
-      <ZoomableImage src={src} alt={alt || "图片"} />
+      <ZoomableImage src={src} alt={alt || uiText("图片", "Image")} />
     ) : (
       <span className="unavailable-image">
-        {alt || "图片"} · 请在产物中查看
+        {alt || uiText("图片", "Image")} · {uiText("请在产物中查看", "View in artifacts")}
       </span>
     ),
   table: ({ children }) => (
@@ -514,14 +629,15 @@ export function RichContent({
   );
   return (
     <MarkdownAssets.Provider value={contextValue}>
-      <div className="markdown">{markdown}</div>
+      <div className="markdown" data-i18n-skip="">{markdown}</div>
     </MarkdownAssets.Provider>
   );
 }
 
 // Full-window viewer shared by chat images, artifact previews and LOOP node
 // files. Double-click an image to open; Esc closes.
-export function ImageLightbox({ src, alt, onClose }) {
+// An empty download name lets the server's Content-Disposition filename win.
+export function ImageLightbox({ src, alt, name = "", onClose }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -532,24 +648,36 @@ export function ImageLightbox({ src, alt, onClose }) {
       className="image-lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={`查看大图 ${alt || ""}`}
+      aria-label={uiText(`查看大图 ${alt || ""}`, `View full image ${alt || ""}`)}
       onClick={onClose}
     >
       <img src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
-      <button
-        type="button"
-        className="icon-button image-lightbox-close"
-        aria-label="关闭大图"
-        onClick={onClose}
-      >
-        <X size={18} />
-      </button>
+      <div className="image-lightbox-actions">
+        <a
+          className="icon-button image-lightbox-action"
+          href={src}
+          download={name}
+          aria-label={uiText("下载图片", "Download image")}
+          title={uiText("下载图片", "Download image")}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Download size={18} />
+        </a>
+        <button
+          type="button"
+          className="icon-button image-lightbox-action"
+          aria-label="关闭大图"
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      </div>
     </div>,
     document.body,
   );
 }
 
-export function ZoomableImage({ src, fullSrc = src, alt, className }) {
+export function ZoomableImage({ src, fullSrc = src, alt, name, className }) {
   const [zoom, setZoom] = useState(false);
   return (
     <>
@@ -561,7 +689,12 @@ export function ZoomableImage({ src, fullSrc = src, alt, className }) {
         onDoubleClick={() => setZoom(true)}
       />
       {zoom ? (
-        <ImageLightbox src={fullSrc} alt={alt} onClose={() => setZoom(false)} />
+        <ImageLightbox
+          src={fullSrc}
+          alt={alt}
+          name={name}
+          onClose={() => setZoom(false)}
+        />
       ) : null}
     </>
   );
@@ -683,7 +816,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         ) : (
           <>
             <FileText size={18} />
-            <span>{attachment.name}</span>
+            <span data-i18n-skip="">{attachment.name}</span>
           </>
         )}
       </button>
@@ -691,6 +824,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         <ImageLightbox
           src={local || url}
           alt={attachment.name}
+          name={attachment.name}
           onClose={() => setZoom(false)}
         />
       ) : null}
@@ -707,7 +841,7 @@ function looksBinary(content) {
   return (head.match(/\uFFFD/g) || []).length > head.length * 0.1;
 }
 export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState("preview");
   const [highlightedCite, setHighlightedCite] = useState(null);
@@ -724,19 +858,21 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   };
   const readable =
     !artifact?.mimeType ||
-    /^(text\/|application\/(json|javascript|xml))/.test(artifact.mimeType);
+    /^(text\/|application\/(json|javascript|xml))/.test(artifact.mimeType) ||
+    /\.html?$/i.test(artifact?.name || "");
   const oversized =
     Boolean(artifact?.url) && (artifact?.size || 0) > PREVIEW_MAX_BYTES;
-  // An attached HTML file (e.g. a demo from the workspace) previews in the same
-  // script-only sandbox as an html code block.
-  const kind =
-    artifact?.kind === "attachment" &&
-    /^text\/html\b/i.test(artifact.mimeType || "")
-      ? "html"
-      : artifact?.kind;
+  // An attached HTML file (e.g. a demo or prototype from the workspace) previews
+  // in the same script-only sandbox as an html code block.
+  const declaredHtml =
+    artifact?.kind === "html" ||
+    (artifact?.kind === "attachment" &&
+      (/^text\/html\b/i.test(artifact.mimeType || "") ||
+        /\.html?$/i.test(artifact.name || "")));
+  const kind = declaredHtml ? "html" : artifact?.kind;
   useEffect(() => {
     let current = true;
-    setText("");
+    setText(null);
     setError("");
     setMode("preview");
     if (
@@ -777,16 +913,24 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   }, [artifact?.id, artifact?.url, artifact?.localDataUrl, readable, oversized]);
   if (!artifact) return null;
   const source = artifact.url ? text : (artifact.content ?? text);
-  const binary = Boolean(artifact.url) && looksBinary(text);
+  const binary = Boolean(artifact.url && text) && looksBinary(text);
   const hasSource =
     typeof source === "string" && source.length > 0 && !error && !binary;
+  const effectiveKind =
+    kind === "attachment" &&
+    hasSource &&
+    /^\s*(?:<!doctype\s+html\b|<html[\s>])/i.test(source)
+      ? "html"
+      : kind;
   const isMarkdown =
-    artifact.mimeType?.startsWith("text/markdown") ||
-    ["markdown", "md"].includes(artifact.language?.toLowerCase()) ||
-    /\.mdx?$/i.test(artifact.name || "");
+    effectiveKind !== "html" &&
+    (artifact.mimeType?.startsWith("text/markdown") ||
+      ["markdown", "md"].includes(artifact.language?.toLowerCase()) ||
+      /\.mdx?$/i.test(artifact.name || ""));
   const canPreview =
     hasSource &&
-    (["svg", "mermaid", "html", "slides", "ppt"].includes(kind) || isMarkdown);
+    (["svg", "mermaid", "html", "slides", "ppt"].includes(effectiveKind) ||
+      isMarkdown);
   const filteredReads = useMemo(
     () =>
       filterKnowledgeReadsForAttempt(
@@ -811,7 +955,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         <div className="artifact-preview-file-row">
           <FileText size={17} />
           <div className="artifact-preview-file-identity">
-            <p className="artifact-preview-file-name" title={artifact.name}>
+            <p className="artifact-preview-file-name" data-i18n-skip="" title={artifact.name}>
               {artifact.name}
             </p>
             {artifact.source ? (
@@ -898,23 +1042,29 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             src={attachmentThumbnailURL(artifact.url, artifact.mimeType)}
             fullSrc={artifact.url}
             alt={artifact.name}
+            name={artifact.name}
           />
         ) : oversized ? (
           <p className="muted">文件较大，不在页面内预览，可通过右上角下载查看。</p>
-        ) : binary ? (
+        ) : binary || (artifact.url && !readable) ? (
           <p className="muted">此类型文件可通过右上角下载查看。</p>
+        ) : source === null && (artifact.url || artifact.localDataUrl) ? (
+          <p className="muted" role="status">{uiText("正在加载预览…", "Loading preview…")}</p>
+        ) : !hasSource ? (
+          <p className="muted">{uiText("此文件为空。", "This file is empty.")}</p>
         ) : mode === "source" && canPreview ? (
-          <pre className="artifact-source">
+          <pre className="artifact-source" data-i18n-skip="">
             <code>{source}</code>
           </pre>
         ) : artifact.kind === "svg" ? (
           <div
             className="svg-preview"
+            data-i18n-skip=""
             dangerouslySetInnerHTML={{ __html: safeSVG(source) }}
           />
         ) : artifact.kind === "mermaid" ? (
           <Diagram source={source} />
-        ) : kind === "html" ? (
+        ) : effectiveKind === "html" ? (
           <iframe
             title="HTML 产物预览"
             className="html-preview"
@@ -930,8 +1080,6 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           />
         ) : ["slides", "ppt"].includes(artifact.kind) ? (
           <Slides source={source} />
-        ) : artifact.url && !readable ? (
-          <p className="muted">此类型文件可通过右上角下载查看。</p>
         ) : isMarkdown ? (
           <>
             <RichContent
@@ -952,7 +1100,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             ) : null}
           </>
         ) : (
-          <pre className="artifact-source">{source || "正在加载…"}</pre>
+          <pre className="artifact-source" data-i18n-skip="">{source}</pre>
         )}
       </div>
     </article>

@@ -21,6 +21,7 @@ var (
 	ErrRunnerTaskNotClaimable = errors.New("runner task is not claimable")
 	ErrRunnerTaskLeaseLost    = errors.New("runner task lease ownership changed")
 	ErrRunnerNotFound         = errors.New("runner not found")
+	ErrRunnerRenameForbidden  = errors.New("只能重命名自己绑定的执行机器")
 )
 
 type runnerTaskPayload struct {
@@ -244,6 +245,31 @@ func runnerWriteValues(v domain.Runner) (map[string]any, error) {
 	}, nil
 }
 
+// SetRunnerDisplayName updates the owner's label independently of the name
+// sent by the daemon at registration.
+func (r *RunnersRepo) SetRunnerDisplayName(id string, ownerUserID int64, name string) error {
+	if ownerUserID <= 0 {
+		return ErrRunnerRenameForbidden
+	}
+	result := r.DB.Model(&runnerRow{}).Where("id = ? AND owner_user_id = ?", id, ownerUserID).
+		Updates(map[string]any{"display_name": name, "updated_at": time.Now().UTC()})
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	// MySQL can report zero changes for an idempotent update.
+	var row runnerRow
+	if err := r.DB.Select("owner_user_id").Where("id = ?", id).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRunnerNotFound
+		}
+		return err
+	}
+	if row.OwnerUserID == nil || *row.OwnerUserID != ownerUserID {
+		return ErrRunnerRenameForbidden
+	}
+	return nil
+}
+
 // SetRunnerRunLimit updates the owner-configured limit. PutRunner sets the
 // initial limit on insert, and re-registration preserves the stored value.
 // It takes only this machine's admission bucket so a limit change cannot
@@ -323,6 +349,9 @@ func runnerFromRow(row runnerRow) domain.Runner {
 		NativeSandboxAvailable: row.NativeSandboxAvailable,
 		AllowPrivilegedSandbox: row.AllowPrivilegedSandbox,
 		SessionTokenHash:       row.SessionTokenHash,
+	}
+	if row.DisplayName != "" {
+		v.Name = row.DisplayName
 	}
 	if row.OwnerUserID != nil {
 		v.OwnerUserID = *row.OwnerUserID
@@ -830,9 +859,12 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 }
 
 // ExpireRunnerTasks recovers tasks whose lease was never renewed (runner
-// slept, crashed, or lost network). Retryable tasks go back to QUEUED;
-// exhausted tasks fail. Returns the recovered tasks for observability.
+// slept, crashed, or lost network), and fails queued execution tasks whose
+// assigned runner has gone offline or been removed. Retryable leased tasks go
+// back to QUEUED; exhausted tasks fail. Returns the recovered tasks for
+// observability.
 func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, error) {
+	const queuedOfflineGrace = 2 * time.Minute
 	var recovered []domain.RunnerTask
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var rows []runnerTaskRow
@@ -860,6 +892,57 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 				return err
 			}
 			recovered = append(recovered, task)
+		}
+		// Fail queued non-cleanup tasks whose assigned runner is offline/missing
+		// past the grace period so awaitRunnerTask does not hang forever with no logs.
+		var queuedRows []runnerTaskRow
+		cutoff := now.Add(-queuedOfflineGrace)
+		if err := r.locking(tx).
+			Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
+			Find(&queuedRows).Error; err != nil {
+			return err
+		}
+		if len(queuedRows) > 0 {
+			runnerIDs := make([]string, 0, len(queuedRows))
+			seen := map[string]bool{}
+			for _, row := range queuedRows {
+				if !seen[row.RunnerID] {
+					seen[row.RunnerID] = true
+					runnerIDs = append(runnerIDs, row.RunnerID)
+				}
+			}
+			var runners []runnerRow
+			if err := tx.Where("id IN ?", runnerIDs).Find(&runners).Error; err != nil {
+				return err
+			}
+			online := make(map[string]bool, len(runners))
+			for _, rr := range runners {
+				if rr.Status == domain.RunnerStatusOnline {
+					online[rr.ID] = true
+				}
+			}
+			for _, row := range queuedRows {
+				if online[row.RunnerID] {
+					continue
+				}
+				task := runnerTaskFromRow(row)
+				if task.Action == domain.RunnerTaskActionCleanupRun {
+					continue
+				}
+				task.Status = domain.RunnerTaskFailed
+				task.Error = "execution machine went offline before claiming task"
+				completed := now
+				task.CompletedAt = &completed
+				task.LeaseOwner = ""
+				task.LeaseUntil = nil
+				task.DesiredState = ""
+				task.UpdatedAt = now
+				scrubRunnerTaskCredentials(&task)
+				if err := tx.Model(&runnerTaskRow{}).Where("id = ?", task.ID).Updates(runnerTaskRowValues(task)).Error; err != nil {
+					return err
+				}
+				recovered = append(recovered, task)
+			}
 		}
 		return nil
 	})

@@ -18,7 +18,7 @@ func TestProjectEnvironmentAssetsIncludeSharedGlobalDefaults(t *testing.T) {
 		{ID: "global-shared", Shared: true},
 		{ID: "global-private"},
 	}
-	visible := filterEnvironmentAssets(profiles, "project", func(profile domain.SandboxProfile) (string, bool) {
+	visible := filterProjectCatalog(profiles, "project", func(profile domain.SandboxProfile) (string, bool) {
 		return profile.ProjectID, profile.Shared
 	})
 	var ids []string
@@ -38,10 +38,10 @@ func TestDockerSandboxLimitsRoundTrip(t *testing.T) {
 	}
 	profile := domain.SandboxProfile{
 		ID: "sandbox-limits", Name: "Limited Docker sandbox", ProjectID: projectID, Driver: domain.SandboxDriverDocker,
-		Dockerfile: &domain.SandboxDockerfile{Content: "FROM alpine:3.20"}, CPUMillicores: 1250, MemoryMiB: 1536,
+		Dockerfile: &domain.SandboxDockerfile{Content: "FROM alpine:3.20"},
 	}
-	for _, limits := range [][2]int64{{1250, 1536}, {0, 0}} {
-		profile.CPUMillicores, profile.MemoryMiB = limits[0], limits[1]
+	for _, limits := range [][3]int64{{1250, 1536, 8192}, {0, 0, 0}} {
+		profile.CPUMillicores, profile.MemoryMiB, profile.StorageMiB = limits[0], limits[1], limits[2]
 		saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", profile, true)
 		if saved.Code != http.StatusOK {
 			t.Fatalf("save limits %v: HTTP %d %s", limits, saved.Code, saved.Body.String())
@@ -55,8 +55,8 @@ func TestDockerSandboxLimitsRoundTrip(t *testing.T) {
 		for _, p := range profiles {
 			if p.ID == profile.ID {
 				found = true
-				if p.CPUMillicores != limits[0] || p.MemoryMiB != limits[1] {
-					t.Fatalf("saved limits = %d/%d, want %v", p.CPUMillicores, p.MemoryMiB, limits)
+				if got := [3]int64{p.CPUMillicores, p.MemoryMiB, p.StorageMiB}; got != limits {
+					t.Fatalf("saved limits = %v, want %v", got, limits)
 				}
 			}
 		}
@@ -68,6 +68,11 @@ func TestDockerSandboxLimitsRoundTrip(t *testing.T) {
 	saved := cvBRequest(t, f, http.MethodPut, "/api/sandboxes", profile, true)
 	if saved.Code != http.StatusBadRequest {
 		t.Fatalf("native sandbox accepted a memory limit: HTTP %d %s", saved.Code, saved.Body.String())
+	}
+	profile.MemoryMiB, profile.StorageMiB = 0, 8192
+	saved = cvBRequest(t, f, http.MethodPut, "/api/sandboxes", profile, true)
+	if saved.Code != http.StatusBadRequest {
+		t.Fatalf("native sandbox accepted a storage limit: HTTP %d %s", saved.Code, saved.Body.String())
 	}
 }
 
