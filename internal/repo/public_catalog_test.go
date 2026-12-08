@@ -98,6 +98,13 @@ func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
 					if strings.Contains(command, `\\`) {
 						t.Errorf("%s role %s gate %s command kept a double backslash: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
+					// The client already consumed one escape level on the way
+					// into storage, so a backslash-t left here is a doubled
+					// escape: the shell then hands printf a raw tab and the
+					// gate splits every line into the wrong fields.
+					if strings.Contains(command, "$(printf") && strings.ContainsRune(command, '\t') {
+						t.Errorf("%s role %s gate %s command kept a tab where printf needs its escape: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					}
 				}
 			}
 		}
