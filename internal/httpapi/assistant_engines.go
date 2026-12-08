@@ -585,11 +585,9 @@ func cachedCursorModels(apiKey string) ([]assistantDiscoveredModel, bool) {
 	return stale, true
 }
 
-// saveCursorCatalog keeps the user's freshly listed Cursor models, folded
-// families with their effort→ID mapping included, in their Cursor
-// credential. Effort checks and the --model of chat turns and LOOP nodes
-// resolve from that saved list, so a family keeps working on every instance
-// and after a restart, and each user resolves against their own CLI's list.
+// saveCursorCatalog stores as many discovered Cursor models as the credential
+// catalog accepts. Chat turns and LOOP nodes use the saved effort-to-ID mappings
+// across instances and restarts.
 func (h *assistantHandlers) saveCursorCatalog(user domain.User) {
 	if h == nil || h.repo == nil || user.ID <= 0 || user.AgentCLICredentials[runtime.AgentCLICursor].ModelsCustomized {
 		return
@@ -601,6 +599,9 @@ func (h *assistantHandlers) saveCursorCatalog(user domain.User) {
 	fresh, _ := cachedCursorModels(key)
 	if len(fresh) == 0 {
 		return
+	}
+	if len(fresh) > repo.MaxCLIModels {
+		fresh = fresh[:repo.MaxCLIModels]
 	}
 	models := cliModelsOf(fresh)
 	if cursorCatalogEqual(models, assistantCursorCatalog(user)) {
@@ -709,6 +710,7 @@ func assistantModelListPageURL(endpoint string, anthropic bool, cursor string) (
 func discoverAssistantEngineModelPages(ctx context.Context, client *http.Client, endpoint string, anthropic bool, scheme, apiKey string) ([]assistantDiscoveredModel, error) {
 	var out []assistantDiscoveredModel
 	seen := map[string]bool{}
+	seenCursors := map[string]bool{}
 	cursor := ""
 	for page := 1; ; page++ {
 		pageURL, err := assistantModelListPageURL(endpoint, anthropic, cursor)
@@ -797,12 +799,13 @@ func discoverAssistantEngineModelPages(ctx context.Context, client *http.Client,
 		if next == "" {
 			return nil, fmt.Errorf("%s 声明还有更多模型但未返回分页游标", endpoint)
 		}
-		if next == cursor {
+		if seenCursors[next] {
 			return nil, fmt.Errorf("%s 返回了重复的分页游标 %q", endpoint, next)
 		}
 		if page >= assistantDiscoveryMaxPages {
 			return nil, fmt.Errorf("%s 的模型分页超过 %d 页", endpoint, assistantDiscoveryMaxPages)
 		}
+		seenCursors[next] = true
 		cursor = next
 	}
 }
