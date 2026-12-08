@@ -481,6 +481,33 @@ function issueExecutionBlocked(i){
   if(blocked)return blocked;
   return'';
 }
+// Mirrors domain.UnmetIssuePrerequisites: a requirement waits for the
+// requirements it lists in dependsOn, and a parent for its children. A
+// cancelled child left the parent's scope; a deleted prerequisite no longer blocks.
+function issueStatusCompleted(i){return ['done','closed','completed'].includes(String(i?.status||'').trim().toLowerCase())}
+function issueChildren(issue){
+  if(!issue?.id)return[];
+  return (state.data.issues||[]).filter(x=>x.id!==issue.id&&x.projectId===issue.projectId&&x.parentId===issue.id).sort((a,b)=>(a.number||0)-(b.number||0));
+}
+function issueUnmetPrerequisites(issue){
+  if(!issue?.id)return[];
+  const byId=new Map((state.data.issues||[]).filter(x=>x.projectId===issue.projectId).map(x=>[x.id,x]));
+  const deps=(issue.dependsOn||[]).map(id=>byId.get(id)).filter(dep=>dep&&dep.id!==issue.id&&!issueStatusCompleted(dep)).map(dep=>({issue:dep,relation:'dependency'}));
+  const children=issueChildren(issue).filter(child=>!issueStatusCompleted(child)&&child.status!=='cancelled').map(child=>({issue:child,relation:'child'}));
+  return [...deps,...children];
+}
+function issuePrerequisiteLabel(issue){return `${issueKeyLabel(issue)} ${issue.title||''}（${issueStatusLabel(issue.status||'backlog')}）`}
+function issuePrerequisiteBlockReason(issue){
+  const unmet=issueUnmetPrerequisites(issue);
+  if(!unmet.length)return'';
+  const deps=unmet.filter(p=>p.relation==='dependency').map(p=>issuePrerequisiteLabel(p.issue));
+  const children=unmet.filter(p=>p.relation==='child').map(p=>issuePrerequisiteLabel(p.issue));
+  return [deps.length?lfT('前置需求未完成：','Prerequisites not completed: ')+deps.join(lfT('、',', ')):'',children.length?lfT('子需求未完成：','Child requirements not completed: ')+children.join(lfT('、',', ')):''].filter(Boolean).join(lfT('；','; '));
+}
+function prerequisiteWaitHint(issue){
+  const reason=issuePrerequisiteBlockReason(issue);
+  return `<span class="muted" title="${escapeHTML(reason)}">${escapeHTML(issue.autoDispatch?lfT('前置完成后自动启动','Starts once prerequisites finish'):lfT('等待前置需求完成','Waiting for prerequisites'))}</span>`;
+}
 function closedTrackerHint(issue){if(issueExternalReopened(issue))return `<span class="muted">${escapeHTML(issueExecutionBlocked(issue))}</span>`;const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
 function deliveredHint(issue){const label=deliveryLockedLabel(issue);return `<span class="muted" title="${escapeHTML(label)}，请在详情中重新打开后才可触发">${escapeHTML(label)}</span>`}
 function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(!issueCanReopen(issue))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
@@ -502,6 +529,7 @@ function triggerSOPButton(issue,{ghost=false,cls='button primary small',text='�
   if(issueWithoutSOP(issue))return `<button class="${ghost?'button ghost small':cls}" data-chat-issue="${escapeHTML(issue.id)}" title="这条需求不使用 LOOP">去对话处理</button>`;
   if(issueExecutionBlocked(issue))return issueTrackerClosed(issue)&&!issueManuallyClosed(issue)?closedTrackerHint(issue):deliveredHint(issue);
   if(clarificationNeedsConfirm(issue))return `<button class="${ghost?'button ghost small':cls}" data-start-clarify title="请先确认澄清结论并写回原单">去确认结论</button>`;
+  if(issuePrerequisiteBlockReason(issue))return prerequisiteWaitHint(issue);
   return `<button class="${ghost?'button ghost small':cls}" data-dispatch-issue="${escapeHTML(issue.id)}">${text}</button>`;
 }
 function issueActionButtons(i){
@@ -521,6 +549,8 @@ function issueActionButtons(i){
   if(health==='active'||health==='attention')return `<button type="button" class="issue-act" data-view-run="${escapeHTML(run?.id||'')}">查看</button>${more}`;
   if(health==='closed')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
+  const waitingFor=!run&&issuePrerequisiteBlockReason(i);
+  if(waitingFor)return `<button type="button" class="issue-act" data-open-issue="${escapeHTML(i.id)}" data-dtab="overview" title="${escapeHTML(waitingFor)}">${lfT('查看前置','View prerequisites')}</button>${more}`;
   return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" title="${i.workflowId?'整条 LOOP 从头执行':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
 }
 function setIssueRunFilter(value,toggle=true){
@@ -711,6 +741,8 @@ function issueCurrentStage(i){
       return{key:'active',label:task.status==='queued'?'排队中':'运行中',hint:lfT('任务已调度，正在准备执行工作区与 Agent 环境','Task scheduled; preparing workspace and Agent environment')};
     }
     if((i.status||'')==='done')return{key:'closed',label:'已完成',hint:'需求已完成'};
+    const waitingFor=issuePrerequisiteBlockReason(i);
+    if(waitingFor)return{key:'prerequisites',label:lfT('等待前置需求','Waiting for prerequisites'),hint:i.autoDispatch?`${waitingFor}${lfT('。全部完成后自动启动 LOOP','. The LOOP starts automatically once they finish')}`:waitingFor};
     // Questions are waiting for answers. Informational only: it neither
     // counts as 需要介入 nor blocks triggering the LOOP.
     if(i.clarification?.status==='in_progress'&&(i.clarification.questions||[]).length){
