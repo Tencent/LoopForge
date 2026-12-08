@@ -268,6 +268,41 @@ func TestPrepareOpenCodeCommandStopsApprovalWhenVersionUnknown(t *testing.T) {
 	}
 }
 
+// A deployment can pin the generation. The override has to win over the probe
+// in both directions, otherwise a broken probe still blocks the run.
+func TestPrepareOpenCodeCommandHonorsVersionOverride(t *testing.T) {
+	home := t.TempDir()
+	command := CommandSpec{
+		Provider:    AgentCLIOpenCode,
+		Argv:        []string{"opencode", "run", "--format", "json", "--thinking", "-m", "agentflow/m", "--variant", "high", "hello"},
+		AgentCLI:    AgentCLIOptions{Model: "m", Effort: "high"},
+		environment: map[string]string{"HOME": home, openCodeApprovalVersionEnv: "1"},
+	}
+
+	t.Setenv(openCodeVersionOverrideEnv, "2")
+	got, err := prepareOpenCodeCommand(command, func() string { return "" })
+	if err != nil {
+		t.Fatalf("override did not replace a failed probe: %v", err)
+	}
+	if joined := strings.Join(got.Argv, " "); strings.Contains(joined, "--variant") || !strings.Contains(joined, "agentflow/m#high") {
+		t.Fatalf("override 2 did not rewrite argv: %v", got.Argv)
+	}
+
+	t.Setenv(openCodeVersionOverrideEnv, "1")
+	kept, err := prepareOpenCodeCommand(command, func() string { return "2.4.4" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(kept.Argv, " "), "--variant high") {
+		t.Fatalf("override 1 did not keep the V1 argv: %v", kept.Argv)
+	}
+
+	t.Setenv(openCodeVersionOverrideEnv, "3")
+	if _, err := prepareOpenCodeCommand(command, func() string { return "2.4.4" }); err == nil {
+		t.Fatal("invalid override accepted")
+	}
+}
+
 func mustReadFile(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
