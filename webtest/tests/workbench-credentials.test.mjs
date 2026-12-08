@@ -383,9 +383,10 @@ test('English CodeBuddy setup translates server-side credential errors', async (
     row.querySelector(`[data-catalog-act="${action}"]`).click();
     await settle(6);
     app.evaluate(translate);
-    const message = row.querySelector('[data-catalog-probe] [role="status"], [data-catalog-probe] [role="alert"]').textContent;
+    const panel = row.querySelector('[data-catalog-probe]');
+    const message = panel.querySelector('[role="status"], [role="alert"]').textContent;
     assert.ok(message.includes(expected), message);
-    assert.doesNotMatch(message, /\p{Script=Han}/u);
+    assert.doesNotMatch(panel.textContent, /\p{Script=Han}/u);
   };
   const cases = [
     ['connection', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 401）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', 'rejected the API key (HTTP 401). Check the edition, service URL, API key, and model permissions'],
@@ -408,8 +409,14 @@ test('English CodeBuddy setup translates server-side credential errors', async (
       `自定义网关拒绝了 CodeBuddy API Key（HTTP ${status}）。请核对网关的 Base URL、密钥和模型权限，再测试连接。`,
       `The custom gateway rejected the CodeBuddy API key (HTTP ${status})`);
   }
+  await expectProbeError('probe', '', '服务没有返回可用模型，可以手动添加模型',
+    'The service returned no models. You can add models manually.');
 
   setInput('baseUrl', '');
+  await expectProbeError('probe', '', 'CodeBuddy CLI 没有返回模型，请检查 CLI 和个人凭据',
+    'The CodeBuddy CLI returned no models. Check the CLI and your personal credentials.');
+  await expectProbeError('probe', '', 'CodeBuddy（codebuddy）没有安装在当前服务器上。安装后即可在对话里使用。',
+    'CodeBuddy (codebuddy) is not installed on this server');
   for (const [value, site, label] of [['', '国际站', 'International'], ['internal', '国内站', 'Mainland China'], ['ioa', 'iOA', 'iOA']]) {
     setInput('extra', value);
     for (const status of [401, 403]) {
@@ -427,6 +434,9 @@ test('English CodeBuddy setup translates server-side credential errors', async (
     }
   }
 
+  assert.equal(app.evaluate('lfTranslate("请选择有效的 CodeBuddy 网络环境")'), 'Select a valid CodeBuddy network environment');
+  assert.equal(app.evaluate('lfTranslate("Base URL 必须为 HTTP(S) 服务地址，不能包含账号密码、查询参数或片段")'),
+    'The Base URL must be an HTTP(S) service URL without a username, password, query, or fragment');
   assert.equal(app.evaluate('lfTranslate("请填写 CodeBuddy 企业服务地址")'), 'Enter the CodeBuddy enterprise service URL');
   assert.equal(app.evaluate('lfTranslate("执行机器需升级至 0.13.6 才能使用 CodeBuddy 企业域")'),
     'Update Runner to 0.13.6 or later to use CodeBuddy enterprise domains');
