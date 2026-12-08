@@ -197,6 +197,8 @@ func TestCodeBuddyExplicitModelSurvivesEnterpriseDiscoveryOutage(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		case "/available/v3/config":
 			_, _ = io.WriteString(w, `{"data":{"models":[{"id":"company-other-model"}]}}`)
+		case "/published/v3/config":
+			_, _ = io.WriteString(w, `{"data":{"models":[{"id":"company-model"},{"id":"codex:company-model"}]}}`)
 		case "/empty/v3/config":
 			_, _ = io.WriteString(w, `{"data":{"models":[]}}`)
 		default:
@@ -212,17 +214,22 @@ func TestCodeBuddyExplicitModelSurvivesEnterpriseDiscoveryOutage(t *testing.T) {
 		user.CodeBuddyBaseURL = service.URL + path
 		return withCodeBuddyPersonalModels(ctx, loadAssistantModels(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey), user)
 	}
-	for _, exact := range []bool{true, false} {
-		catalog := catalogAt("/offline")
-		model, err := assistantTurnCatalogModel(requested, catalog, user, exact)
-		engine, id := assistantModelEngine(model)
-		if err != nil || engine != assistantEngineCodeBuddy || id != "company-model" {
-			t.Fatalf("preserve the selected model during a catalog outage (exact %t): %q, %v", exact, model, err)
+	for _, path := range []string{"/offline", "/published"} {
+		catalog := catalogAt(path)
+		for _, tc := range []struct{ request, want string }{
+			{request: "company-model", want: "company-model"},
+			{request: requested, want: "company-model"},
+			{request: "codebuddy:codex:company-model", want: "codebuddy:codex:company-model"},
+		} {
+			model, err := assistantTurnCatalogModel(tc.request, catalog, user, true)
+			if err != nil || model != tc.want {
+				t.Fatalf("model %q with %s catalog = %q, %v; want %q", tc.request, path, model, err, tc.want)
+			}
 		}
 	}
 	catalog := catalogAt("/offline")
-	if model, err := assistantTurnCatalogModel("codebuddy:codex:company-model", catalog, user, true); err != nil || model != "codebuddy:codex:company-model" {
-		t.Fatalf("preserve the executor when the model contains a prefix: %q, %v", model, err)
+	if model, err := assistantTurnCatalogModel(requested, catalog, user, false); err != nil || model != "company-model" {
+		t.Fatalf("preserve the model for a non-exact request during an outage: %q, %v", model, err)
 	}
 	if model, err := assistantTurnCatalogModel("", catalog, user, true); err != nil || model != assistantDefaultModel {
 		t.Fatalf("a request without a model keeps the CLI default: %q, %v", model, err)

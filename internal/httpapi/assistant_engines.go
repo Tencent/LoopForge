@@ -306,10 +306,16 @@ func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, 
 func assistantAllowedUserModel(id string, catalog assistantModelCatalog, user domain.User) string {
 	engine, model := assistantModelEngine(id)
 	if engine == assistantEngineCodeBuddy {
-		if catalog.codeBuddyDiscoveryUnavailable && !codeBuddyIsDefaultModel(model) && assistantValidEngineModel(model) {
-			return strings.TrimSpace(id)
+		useRequested := catalog.codeBuddyDiscoveryUnavailable && !codeBuddyIsDefaultModel(model) && assistantValidEngineModel(model)
+		if !useRequested {
+			model = assistantAllowedModel(model, catalog)
 		}
-		return assistantAllowedModel(model, catalog)
+		// Bare IDs imply CodeBuddy. Qualify a literal ID that begins with a
+		// recognized CLI prefix so parsing still selects CodeBuddy and the full ID.
+		if assistantModelHasEnginePrefix(model) {
+			return assistantEngineCodeBuddy + ":" + model
+		}
+		return model
 	}
 	if key, _ := assistantEngineCredential(user, engine); key == "" || !assistantValidEngineModel(model) {
 		return catalog.Default
