@@ -419,7 +419,7 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
-			if !h.validateRoleRunnerBinding(c, v) {
+			if !h.validateRoleRunnerBinding(c, v, true) {
 				return
 			}
 			if err := domain.ValidateVerificationGates(v.Verification); err != nil {
@@ -556,7 +556,7 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		restored.ID, restored.ProjectID = current.ID, current.ProjectID
-		if !h.validateRoleRunnerBinding(c, restored) {
+		if !h.validateRoleRunnerBinding(c, restored, false) {
 			return
 		}
 		if current.Shared && !restored.Shared {
@@ -1338,7 +1338,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					return
 				}
 			}
-			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) {
+			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v, true) {
 				return
 			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
@@ -1519,7 +1519,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored, false) {
 			return
 		}
 		if v.Shared && !restored.Shared && h.blockSharedScheduleUnshare(c, "sop", id, locale.Request(c.Request).Text("该 LOOP 仍被共享任务引用，不能取消共享", "This LOOP is still referenced by a shared task and cannot be unshared.")) {

@@ -157,6 +157,67 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	}
 }
 
+func TestCatalogRunnerBindingEditsKeepStoredMachineAfterCLIChange(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "runner-cli-edit", Name: "Runner CLI edit", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Runner{ID: "cli-edit-box", Name: "Edit box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path string, body any, status int) string {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPut, path, body, true)
+		if rec.Code != status {
+			t.Fatalf("PUT %s = %d, want %d: %s", path, rec.Code, status, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	role := domain.AgentDefinition{ID: "cli-edit-role", Name: "Codex role", ProjectID: project.ID, ExecutorID: "codex", ExecutionRunnerID: machine.ID, Prompt: "x"}
+	var saved domain.AgentDefinition
+	if err := json.Unmarshal([]byte(put("/api/agents", role, http.StatusOK)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	workflow := domain.WorkflowDefinition{
+		ID: "cli-edit-loop", Name: "Role LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "dev", Name: "Develop", Type: "agent", AgentID: role.ID}},
+	}
+	var savedWorkflow domain.WorkflowDefinition
+	if err := json.Unmarshal([]byte(put("/api/workflows", workflow, http.StatusOK)), &savedWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	// The machine now only reports Claude Code; stored bindings stay valid.
+	machine.Runtimes = []domain.RunnerRuntime{{Provider: "claude", Status: domain.RuntimeStatusOnline}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	saved.Prompt = "edited prompt only"
+	put("/api/agents", saved, http.StatusOK)
+	// A changed binding is still checked against the machine's CLIs.
+	moved := saved
+	moved.ExecutionRunnerID = ""
+	put("/api/agents", moved, http.StatusOK)
+	moved.ExecutionRunnerID = machine.ID
+	moved.Prompt = "edited again"
+	if body := put("/api/agents", moved, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("re-binding a role to a machine without its CLI = %s", body)
+	}
+	savedWorkflow.Name = "Renamed role LOOP"
+	put("/api/workflows", savedWorkflow, http.StatusOK)
+	rename := savedWorkflow
+	rename.Name = "Renamed again"
+	rename.Nodes[0].ExecutionRunnerID = "cli-edit-other"
+	if body := put("/api/workflows", rename, http.StatusForbidden); !strings.Contains(body, "只能绑定已共享给当前项目的执行机器") {
+		t.Fatalf("step bound to an unknown machine = %s", body)
+	}
+}
+
 func TestExecutorModelsFollowRequestedRunner(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	project := domain.Project{ID: "runner-models", Name: "Runner models", OwnerID: f.user.ID}

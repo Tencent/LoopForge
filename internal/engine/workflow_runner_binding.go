@@ -120,6 +120,14 @@ func workflowStepLabel(wf domain.WorkflowDefinition, node domain.WorkflowNode) s
 // this one as a nested LOOP are checked when they start. Machines that never
 // reported their CLIs are checked again at start.
 func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) error {
+	return e.ValidateWorkflowRunnerBindings(wf, domain.WorkflowDefinition{}, false)
+}
+
+// ValidateWorkflowRunnerBindings is the save-time check for a project LOOP.
+// With checkAll false it only checks the bindings the save adds or changes,
+// naming the previous LOOP; keeping a stored binding never blocks an edit
+// after the machine drops a CLI (the run checks it at start).
+func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefinition, known bool) error {
 	projectID := strings.TrimSpace(wf.ProjectID)
 	if projectID == "" {
 		return nil
@@ -136,16 +144,62 @@ func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) err
 	if !ok || len(runner.Runtimes) == 0 {
 		return nil
 	}
+	changed := map[string]string{}
+	if !known || previous.ProjectID != projectID || strings.TrimSpace(previous.ID) == "" {
+		known = false
+	} else {
+		before := e.workflowRunnerBindingIDs(previous, projectID)
+		after := e.workflowRunnerBindingIDs(wf, projectID)
+		for key, runnerID := range after {
+			if before[key] != runnerID {
+				changed[key] = runnerID
+			}
+		}
+	}
 	noCLI := len(RunnerEnabledCLIs(runner)) == 0
-	return e.walkRunnerAgentSteps(wf, projectID, func(step string, ex domain.ExecutorDefinition, followsDefault bool) error {
-		if followsDefault {
+	view := e.storedGraph()
+	return e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		if node.Type != "agent" {
+			return nil
+		}
+		if known && changed[workflowBindingKey(current, node)] != binding.runnerID {
+			return nil
+		}
+		role, found := view.roles(current, node.AgentID)
+		if !found {
+			return nil
+		}
+		step := workflowStepLabel(current, node)
+		if usesSOPExecutorDefault(templateSOPRoleIDs(e.repo, current), current, node, role) {
 			if noCLI {
 				return runnerWithoutCLIError(step, runner)
 			}
 			return nil
 		}
+		ex, err := resolveNodeExecutor(e.repo, node, role)
+		if err != nil {
+			return nil
+		}
 		return RunnerExecutorMismatch(runner, ex, step)
 	})
+}
+
+// workflowBindingKey names one node of a LOOP graph for change detection.
+func workflowBindingKey(wf domain.WorkflowDefinition, node domain.WorkflowNode) string {
+	return wf.ID + "\x00" + node.ID
+}
+
+// workflowRunnerBindingIDs maps each node of the graph to the machine it binds.
+func (e *Engine) workflowRunnerBindingIDs(wf domain.WorkflowDefinition, projectID string) map[string]string {
+	out := make(map[string]string)
+	view := e.storedGraph()
+	_ = e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		if runnerID := nodeRunnerBinding(current, node, projectID, view); runnerID != "" {
+			out[workflowBindingKey(current, node)] = runnerID
+		}
+		return nil
+	})
+	return out
 }
 
 // walkRunnerAgentSteps visits each agent step of the run graph with the CLI it

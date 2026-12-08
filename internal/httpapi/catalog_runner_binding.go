@@ -29,7 +29,7 @@ func (h *catalogHandlers) requireRunnerBinding(c *gin.Context, projectID, runner
 	return true
 }
 
-func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf domain.WorkflowDefinition) bool {
+func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf domain.WorkflowDefinition, bindingChanged bool) bool {
 	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic {
 		wf.Generic = true
 	}
@@ -55,7 +55,7 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 	}
 	// An archived LOOP does not run; restoring it saves again and re-checks.
 	if h.engine != nil && !wf.Generic && wf.Status != "archived" {
-		if err := h.engine.ValidateWorkflowRunnerBinding(wf); err != nil {
+		if err := h.engine.ValidateWorkflowRunnerBindings(wf, previous, bindingChanged && previous.ID != ""); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return false
 		}
@@ -65,15 +65,19 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 
 // validateRoleRunnerBinding checks the machine against the project and the
 // role's CLI.
-func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition) bool {
+func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition, checkCLI bool) bool {
 	var stored string
 	if previous, found := h.repo.Agent(role.ID); found && previous.ProjectID == role.ProjectID {
-		stored = previous.ExecutionRunnerID
+		stored = strings.TrimSpace(previous.ExecutionRunnerID)
+		// Keeping the stored machine leaves the CLI check to the LOOP start.
+		checkCLI = checkCLI && stored != role.ExecutionRunnerID
 	}
 	if !h.requireRunnerBinding(c, role.ProjectID, role.ExecutionRunnerID, stored) {
 		return false
 	}
-	if h.engine == nil {
+	// The role's CLI only matters when its machine binding is new or changed;
+	// editing unrelated fields keeps saving after the machine drops the CLI.
+	if h.engine == nil || !checkCLI {
 		return true
 	}
 	if err := h.engine.ValidateRoleRunnerBinding(role); err != nil {
