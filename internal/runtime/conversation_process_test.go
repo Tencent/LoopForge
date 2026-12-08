@@ -63,6 +63,26 @@ func TestConversationRelayKeepsPendingToolCallOpen(t *testing.T) {
 	}
 }
 
+func TestKimiApprovedSubagentStreamsBeforeBufferedToolResult(t *testing.T) {
+	request := json.RawMessage(`{"method":"agentflow/nativeApproval","params":{"name":"Agent","toolCallId":"kimi-call","input":{"subagent_type":"coder"}}}`)
+	if line := kimiApprovedSubagent(request, json.RawMessage(`{"result":{"pending":true}}`)); line != "" {
+		t.Fatalf("pending approval emitted a tool start: %s", line)
+	}
+	line := kimiApprovedSubagent(request, json.RawMessage(`{"result":{"allow":true}}`))
+	translate := NewAgentCLITranslator(AgentCLIKimi)
+	opened := strings.Join(translate(line), "\n")
+	if !strings.Contains(opened, `"name":"Agent"`) || !strings.Contains(opened, `"id":"kimi-call"`) {
+		t.Fatalf("approval did not open the native dispatch: %s", opened)
+	}
+	if duplicate := translate(line); len(duplicate) != 0 {
+		t.Fatalf("duplicate tool call emitted another start: %v", duplicate)
+	}
+	result := strings.Join(translate(`{"role":"tool","tool_call_id":"kimi-call","content":"agent_id: child\nstatus: completed\n\nDone"}`), "\n")
+	if !strings.Contains(result, `"tool_use_id":"kimi-call"`) || !strings.Contains(result, `"status":"completed"`) {
+		t.Fatalf("native result did not close the same dispatch: %s", result)
+	}
+}
+
 func TestConversationStdinRemapsQuotedCodexWorkspace(t *testing.T) {
 	source, root := `/api/state "chat"`, `/runner/state "chat"\one`
 	workspace := `/runner/workspaces "project"\two`
@@ -104,6 +124,43 @@ func conversationPoll(t *testing.T, p *ConversationProcessPool, ctx context.Cont
 		}
 	}
 }
+
+func TestCursorConversationLoadsSyncedRolePlugin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	pool := &ConversationProcessPool{}
+	manifest := ConversationCursorRolePlugin + "/.cursor-plugin/plugin.json"
+	if _, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+		Operation: "sync",
+		Files:     []ConversationFile{{Path: manifest, Data: []byte(`{"name":"loopforge-roles"}`), Mode: 0o644}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "cursor-agent")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '[%s]' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if !want {
+			if _, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "resetAssets"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+			Operation: "start",
+			Command:   &ConversationCommand{Provider: AgentCLICursor, Argv: []string{binary, "-p", "Review."}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := conversationPoll(t, pool, ctx, root, result.ID)
+		if strings.Contains(out, "[--plugin-dir]["+filepath.Join(root, ConversationCursorRolePlugin)+"]") != want {
+			t.Fatalf("Cursor plugin arguments with role assets %t: %q", want, out)
+		}
+	}
+}
+
 func TestConversationProcessBidirectionalAndRootFence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

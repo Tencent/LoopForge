@@ -16,6 +16,17 @@ const maxSOPNesting = 6
 
 var errSOPArtifactWrite = errors.New("保存子 LOOP 产物失败")
 
+type sopArtifactWriteError struct {
+	msg   string
+	cause error
+}
+
+func (e sopArtifactWriteError) Error() string { return e.msg + ": " + e.cause.Error() }
+func (e sopArtifactWriteError) Unwrap() error { return e.cause }
+func (e sopArtifactWriteError) Is(target error) bool {
+	return target == errSOPArtifactWrite
+}
+
 func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.WorkflowDefinition, node domain.WorkflowNode, attempt, generation int) {
 	fail := func(err error) {
 		if err == nil {
@@ -124,7 +135,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			Attributes: map[string]any{"childRunId": child.ID, "sopWorkflowId": childID},
 		})
 	}
-	finished, err := e.waitChildRun(ctx, runID, child.ID)
+	finished, err := e.waitChildRun(ctx, runID, child.ID, lang)
 	if err != nil {
 		fail(err)
 		return
@@ -133,7 +144,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(fmt.Errorf(lang.Text("子 LOOP %s %s", "Child LOOP %s finished with status %s."), childID, finished.Status))
 		return
 	}
-	imported, err := importChildArtifacts(parent.ID, node, attempt, finished)
+	imported, err := importChildArtifacts(parent.ID, node, attempt, finished, lang)
 	if err != nil {
 		fail(err)
 		return
@@ -158,7 +169,8 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			e.nodeFailedAt(runID, node, attempt, generation, fmt.Errorf("%w：%w", errSOPArtifactWrite, err), false)
+			prefix := lang.Text(errSOPArtifactWrite.Error(), "Could not save child LOOP artifacts")
+			e.nodeFailedAt(runID, node, attempt, generation, sopArtifactWriteError{msg: prefix, cause: err}, false)
 		}
 		return
 	}
@@ -171,6 +183,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 }
 
 func (e *Engine) guardSOPCycle(parent domain.Run, childWorkflowID string) error {
+	lang := locale.Language(parent.ExecutionContext.Language)
 	childWorkflowID = strings.TrimSpace(childWorkflowID)
 	seen := map[string]bool{}
 	depth := 0
@@ -179,16 +192,16 @@ func (e *Engine) guardSOPCycle(parent domain.Run, childWorkflowID string) error 
 		wfID := strings.TrimSpace(current.WorkflowID)
 		if wfID != "" {
 			if wfID == childWorkflowID {
-				return fmt.Errorf("LOOP 节点不能循环引用流程 %q", childWorkflowID)
+				return fmt.Errorf(lang.Text("LOOP 节点不能循环引用流程 %q", "LOOP node cannot circularly reference workflow %q."), childWorkflowID)
 			}
 			if seen[wfID] {
-				return fmt.Errorf("LOOP 嵌套链出现循环")
+				return errors.New(lang.Text("LOOP 嵌套链出现循环", "Circular LOOP nesting detected."))
 			}
 			seen[wfID] = true
 		}
 		depth++
 		if depth >= maxSOPNesting {
-			return fmt.Errorf("LOOP 嵌套超过 %d 层", maxSOPNesting)
+			return fmt.Errorf(lang.Text("LOOP 嵌套超过 %d 层", "LOOP nesting exceeds the limit of %d levels."), maxSOPNesting)
 		}
 		parentID := strings.TrimSpace(current.ExecutionContext.ParentRunID)
 		if parentID == "" {
@@ -241,7 +254,11 @@ func joinArtifactNames(contracts []domain.ArtifactContract) string {
 	return strings.Join(names, ", ")
 }
 
-func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string) (domain.Run, error) {
+func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, languages ...locale.Language) (domain.Run, error) {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -256,16 +273,16 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string) (do
 		case <-ticker.C:
 			if parent, ok := e.repo.RunProgress(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
 				_ = e.Cancel(childID)
-				return domain.Run{}, fmt.Errorf("父流程已取消")
+				return domain.Run{}, errors.New(lang.Text("父流程已取消", "Parent LOOP was canceled."))
 			}
 			// Poll without artifact bodies; the handoff reads them once.
 			child, ok := e.repo.RunProgress(childID)
 			if !ok {
-				return domain.Run{}, fmt.Errorf("子 LOOP 运行消失")
+				return domain.Run{}, errors.New(lang.Text("子 LOOP 运行消失", "Child LOOP run was not found."))
 			}
 			if domain.TerminalRunStatus(child.Status) {
 				if child, ok = e.repo.RunState(childID); !ok {
-					return domain.Run{}, fmt.Errorf("读取子 LOOP %s 的产物失败", childID)
+					return domain.Run{}, fmt.Errorf(lang.Text("读取子 LOOP %s 的产物失败", "Could not read artifacts from child LOOP %s."), childID)
 				}
 				return child, nil
 			}
@@ -273,7 +290,11 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string) (do
 	}
 }
 
-func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int, child domain.Run) ([]domain.Artifact, error) {
+func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int, child domain.Run, languages ...locale.Language) ([]domain.Artifact, error) {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	want := map[string]bool{}
 	for _, contract := range node.ArtifactOutputs {
 		if name := strings.TrimSpace(contract.Name); name != "" {
@@ -320,7 +341,7 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 	}
 	for name := range want {
 		if !have[name] {
-			return nil, fmt.Errorf("子 LOOP 没有交出产物 %q", name)
+			return nil, fmt.Errorf(lang.Text("子 LOOP 没有交出产物 %q", "Child LOOP did not produce required artifact %q."), name)
 		}
 	}
 	return imported, nil

@@ -196,6 +196,48 @@ func TestApplyAgentCLICredential(t *testing.T) {
 	}
 }
 
+func TestDeepSeekShellToolsFollowConversationMode(t *testing.T) {
+	home := t.TempDir()
+	for _, tc := range []struct {
+		name         string
+		options      AgentCLICommandOptions
+		wantDisabled bool
+	}{
+		{"platform", AgentCLICommandOptions{Chat: true}, true},
+		{"workspace", AgentCLICommandOptions{Chat: true, Workspace: true, Resume: "session-1"}, false},
+		{"return to platform", AgentCLICommandOptions{Chat: true, Resume: "session-1"}, true},
+		{"loop role", AgentCLICommandOptions{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := AgentCLICommand(AgentCLIDeepSeek, tc.options)
+			_, _, err := ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "fixture"}, command.AgentCLI, HostAgentCLIHome(home), home, command.Argv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(home, ".dsh", "agentflow-model.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var patch []struct {
+				ID       string `json:"id"`
+				Disabled bool   `json:"disabled"`
+			}
+			if err := json.Unmarshal(data, &patch); err != nil {
+				t.Fatal(err)
+			}
+			disabled := map[string]bool{}
+			for _, item := range patch {
+				disabled[item.ID] = item.Disabled
+			}
+			for _, id := range []string{"tool-bash", "tool-pwsh"} {
+				if got := disabled[id]; got != tc.wantDisabled {
+					t.Errorf("%s disabled = %v, want %v", id, got, tc.wantDisabled)
+				}
+			}
+		})
+	}
+}
+
 // OpenCode defaults to 32000 max output tokens. The official Zhipu endpoint
 // rejects a request above the model's own limit with a gateway 400, so the
 // generated config must carry the per-Flash-model limit DeepSeek Harness
@@ -304,7 +346,7 @@ func TestWriteKimiChatAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	if text := string(data); !strings.HasPrefix(text, "---\nname: agentflow-chat\n") || !strings.Contains(text, "disallowedTools: [Bash, Edit, Write") || !strings.HasSuffix(text, "---\nBe terse.\n") {
+	if text := string(data); !strings.HasPrefix(text, "---\nname: agentflow-chat\n") || !strings.Contains(text, "disallowedTools: [Bash, Edit, Write") || !strings.Contains(text, `subagents: ["*"]`) || !strings.HasSuffix(text, "---\nBe terse.\n") {
 		t.Fatalf("kimi agent:\n%s", text)
 	}
 }
