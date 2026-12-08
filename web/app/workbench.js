@@ -2518,13 +2518,28 @@ function wireOidcBindBlock(popover){
   button.onclick=async()=>{
     error.textContent='';
     if(button.dataset.oidcAction==='unlink'){
+      // Unlinking detaches the only enterprise identity from the account, so a
+      // stray click would end enterprise sign-in for it. The shared dialog
+      // starts on 取消, so a single Enter press cannot confirm it.
+      if(!await afConfirm({
+        title:lfT('解除企业账号绑定','Unlink enterprise account'),
+        message:lfT('解除后，这个平台账号将不能再用企业账号登录；本地账号和密码仍然可以登录，之后也可以重新绑定。','After unlinking, this account can no longer sign in with the enterprise account. The local password still works, and you can bind it again later.'),
+        confirmText:lfT('解除绑定','Unlink'),
+        danger:true,
+      }))return;
       button.disabled=true;
       try{
         await api('/api/auth/oidc/identities',{method:'DELETE'});
         oidcIdentitiesCache=[];
         toast(lfT('已解除绑定','Unlinked'),'ok');
         applyOidcBindState({button,status,passwordLabel,go,error});
-      }catch(err){error.textContent=err.message;button.disabled=false}
+      }catch(err){
+        // Opening the dialog closes the profile popover, so the inline error
+        // would be invisible; report the failure where the person can see it.
+        error.textContent=err.message;
+        toast(err.message,'err');
+        button.disabled=false;
+      }
       return;
     }
     // Binding proves the account with its password first, so a hijacked tab

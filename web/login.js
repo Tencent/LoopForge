@@ -195,13 +195,51 @@ async function wireOidcLink() {
     } catch (err) { error.textContent = err.message; submit.disabled = false; }
   };
   unlink.onclick = async () => {
+    if (!(await askOidcUnlink())) return;
     unlink.disabled = true;
     try {
       const response = await fetch('/api/auth/oidc/identities', {method: 'DELETE'});
       if (!response.ok) throw new Error(t('解除绑定失败', 'Could not unlink'));
       await refresh();
-    } catch (err) { error.textContent = err.message; unlink.disabled = false; }
+    } catch (err) { error.textContent = err.message; }
+    finally { unlink.disabled = false; }
   };
+}
+
+// Confirm before unlinking: one click here ends enterprise sign-in for the
+// account, and binding it again needs another provider round-trip. The app's
+// shared dialog lives in app.js, which this page does not load, so this drives
+// the .modal markup in login.html. 取消 takes the initial focus so a stray
+// Enter cannot confirm, Escape and the backdrop cancel, and Tab wraps inside.
+function askOidcUnlink() {
+  return new Promise(resolve => {
+    const modal = $('oidcUnlinkModal'), confirmButton = $('oidcUnlinkConfirm'), cancelButton = $('oidcUnlinkCancel');
+    if (!modal || !confirmButton || !cancelButton) { resolve(false); return; }
+    const opener = document.activeElement;
+    let settled = false;
+    const close = value => {
+      if (settled) return;
+      settled = true;
+      modal.classList.remove('open');
+      confirmButton.onclick = cancelButton.onclick = modal.onclick = null;
+      document.removeEventListener('keydown', onKey, true);
+      if (!value && opener && typeof opener.focus === 'function') opener.focus();
+      resolve(value);
+    };
+    const onKey = event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); return; }
+      if (event.key !== 'Tab') return;
+      const active = document.activeElement;
+      if (event.shiftKey && active === cancelButton) { event.preventDefault(); confirmButton.focus(); }
+      else if (!event.shiftKey && active === confirmButton) { event.preventDefault(); cancelButton.focus(); }
+    };
+    confirmButton.onclick = () => close(true);
+    cancelButton.onclick = () => close(false);
+    modal.onclick = event => { if (event.target === modal) close(false); };
+    document.addEventListener('keydown', onKey, true);
+    modal.classList.add('open');
+    cancelButton.focus();
+  });
 }
 
 showOidcNotice();
