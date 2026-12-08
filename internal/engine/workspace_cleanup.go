@@ -413,19 +413,19 @@ func (e *Engine) workBranchReview(ctx context.Context, run domain.Run, rc domain
 		found bool
 		err   error
 	)
-	switch {
-	case e.FindRunBranchMR != nil:
-		query := domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: branch, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID}
-		if strings.HasPrefix(project, "github:") && run.ExecutionContext.ResponsibleUserID > 0 {
-			if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, run.ExecutionContext.ResponsibleUserID, "github.com"); ok {
-				query.GitToken = credential.Token
-			}
-		}
-		mr, found, err = e.FindRunBranchMR(query)
-	case e.FindBranchMR != nil:
-		mr, found, err = e.FindBranchMR(project, branch)
-	default:
+	if e.FindRunBranchMR == nil && e.FindBranchMR == nil {
 		return domain.DeliveryMR{}, false, nil
+	}
+	query := domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: branch, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID}
+	if strings.HasPrefix(project, "github:") && run.ExecutionContext.ResponsibleUserID > 0 {
+		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, run.ExecutionContext.ResponsibleUserID, "github.com"); ok {
+			query.GitToken = credential.Token
+		}
+	}
+	if e.FindRunBranchMR != nil {
+		mr, found, err = e.FindRunBranchMR(query)
+	} else {
+		mr, found, err = e.FindBranchMR(project, branch, query.GitToken)
 	}
 	if err != nil {
 		log.Printf("keep cancelled run %s branch %s on %s: MR lookup failed: %v", run.ID, branch, rc.Name, err)

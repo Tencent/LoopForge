@@ -111,7 +111,7 @@ func TestCancelledRunBranchCleanupDeletesUnreviewedBranch(t *testing.T) {
 	remote := cancelledBranchRemote(t)
 	run := putCancelledRun(t, store, remote, "")
 	eng := New(store, nil)
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		return domain.DeliveryMR{}, false, nil
 	}
 
@@ -158,7 +158,7 @@ func TestCancelledRunBranchCleanupKeepsBranchWithReviewOnCodeHost(t *testing.T) 
 	run := putCancelledRun(t, store, remote, "")
 	eng := New(store, nil)
 	var asked []string
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		asked = append(asked, project+" "+branch)
 		return domain.DeliveryMR{Project: project, IID: 5, URL: "https://github.com/acme/demo/pull/5", GongfengState: "opened"}, true, nil
 	}
@@ -182,7 +182,7 @@ func TestCancelledRunBranchCleanupKeepsBranchWhenReviewLookupFails(t *testing.T)
 	remote := cancelledBranchRemote(t)
 	run := putCancelledRun(t, store, remote, "")
 	eng := New(store, nil)
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		return domain.DeliveryMR{}, false, errors.New("github: 502 bad gateway")
 	}
 
@@ -239,7 +239,7 @@ func pendingBranchRetries(e *Engine) int {
 func TestCancelledRunBranchCleanupRetriesTransientLookupFailure(t *testing.T) {
 	store, eng, run, remote := cancelledBranchEngine(t)
 	lookups := 0
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		lookups++
 		if lookups == 1 {
 			return domain.DeliveryMR{}, false, errors.New("dial tcp: i/o timeout")
@@ -278,7 +278,7 @@ func TestCancelledRunBranchCleanupRetriesTransientLookupFailure(t *testing.T) {
 func TestCancelledRunBranchCleanupGivesUpAfterRetryWindow(t *testing.T) {
 	store, eng, run, remote := cancelledBranchEngine(t)
 	lookups := 0
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		lookups++
 		return domain.DeliveryMR{}, false, errors.New("github: 502 bad gateway")
 	}
@@ -352,7 +352,7 @@ func TestCancelledRunBranchCleanupReportsUnavailableLookup(t *testing.T) {
 // cancelled inside the retry window again.
 func TestCancelledRunBranchCleanupRetryResumesAfterRestart(t *testing.T) {
 	store, eng, run, remote := cancelledBranchEngine(t)
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		return domain.DeliveryMR{}, false, errors.New("dial tcp: i/o timeout")
 	}
 	eng.cleanupRunWorkspace(run.ID)
@@ -362,7 +362,7 @@ func TestCancelledRunBranchCleanupRetryResumesAfterRestart(t *testing.T) {
 
 	restarted := New(store, runtime.NewManager(t.TempDir()))
 	lookups := 0
-	restarted.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	restarted.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		lookups++
 		return domain.DeliveryMR{}, false, nil
 	}
@@ -373,7 +373,7 @@ func TestCancelledRunBranchCleanupRetryResumesAfterRestart(t *testing.T) {
 	}
 
 	again := New(store, runtime.NewManager(t.TempDir()))
-	again.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	again.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		t.Fatal("a settled run must not be taken up again after another restart")
 		return domain.DeliveryMR{}, false, nil
 	}
@@ -384,13 +384,13 @@ func TestCancelledRunBranchCleanupRetryResumesAfterRestart(t *testing.T) {
 // looked up again after a restart.
 func TestCancelledRunBranchRestartSkipsSettledRuns(t *testing.T) {
 	store, eng, run, remote := cancelledBranchEngine(t)
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		return domain.DeliveryMR{URL: "https://github.com/acme/demo/pull/3"}, true, nil
 	}
 	eng.cleanupRunWorkspace(run.ID)
 
 	restarted := New(store, runtime.NewManager(t.TempDir()))
-	restarted.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	restarted.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		t.Fatal("restart looked up a run without a pending retry")
 		return domain.DeliveryMR{}, false, nil
 	}
@@ -405,7 +405,7 @@ func TestCancelledRunBranchRestartSkipsSettledRuns(t *testing.T) {
 func TestCancelledRunBranchRetryDropsRunThatChanged(t *testing.T) {
 	store, eng, run, remote := cancelledBranchEngine(t)
 	lookups := 0
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		lookups++
 		if lookups == 1 {
 			return domain.DeliveryMR{}, false, errors.New("dial tcp: i/o timeout")
@@ -444,7 +444,7 @@ func TestCancelledRunBranchCleanupLooksUpWithRunCredentials(t *testing.T) {
 		asked = append(asked, q)
 		return domain.DeliveryMR{URL: "https://github.com/acme/demo/pull/9"}, true, nil
 	}
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		t.Fatal("the Owner-token lookup must not be used when the run-credential lookup exists")
 		return domain.DeliveryMR{}, false, nil
 	}

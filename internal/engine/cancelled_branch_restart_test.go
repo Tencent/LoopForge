@@ -15,7 +15,7 @@ import (
 // cleanup was claimed.
 func cancelledBranchRetryLeftPending(t *testing.T, eng *Engine, runID string) time.Time {
 	t.Helper()
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		return domain.DeliveryMR{}, false, errors.New("dial tcp: i/o timeout")
 	}
 	eng.cleanupRunWorkspace(runID)
@@ -45,7 +45,7 @@ func TestCancelledRunBranchRestartPastRetryWindowSettlesPendingRetry(t *testing.
 
 			restarted := New(store, runtime.NewManager(t.TempDir()))
 			lookups := 0
-			restarted.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+			restarted.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 				lookups++
 				if tc.review {
 					return domain.DeliveryMR{URL: "https://github.com/acme/demo/pull/9"}, true, nil
@@ -77,7 +77,7 @@ func TestCancelledRunBranchRestartPastRetryWindowReportsKeptBranch(t *testing.T)
 
 	restarted := New(store, runtime.NewManager(t.TempDir()))
 	lookups := 0
-	restarted.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	restarted.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		lookups++
 		return domain.DeliveryMR{}, false, errors.New("github: 502 bad gateway")
 	}
@@ -93,7 +93,7 @@ func TestCancelledRunBranchRestartPastRetryWindowReportsKeptBranch(t *testing.T)
 	}
 
 	again := New(store, runtime.NewManager(t.TempDir()))
-	again.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	again.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		t.Fatal("a run that gave up must not be looked up after another restart")
 		return domain.DeliveryMR{}, false, nil
 	}
@@ -104,14 +104,14 @@ func TestCancelledRunBranchRestartPastRetryWindowReportsKeptBranch(t *testing.T)
 // the restart scan, however old they are.
 func TestCancelledRunBranchRestartPastRetryWindowSkipsSettledRuns(t *testing.T) {
 	store, eng, run, remote := cancelledBranchEngine(t)
-	eng.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	eng.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		return domain.DeliveryMR{URL: "https://github.com/acme/demo/pull/3"}, true, nil
 	}
 	eng.cleanupRunWorkspace(run.ID)
 	stored, _ := store.RunProgress(run.ID)
 
 	restarted := New(store, runtime.NewManager(t.TempDir()))
-	restarted.FindBranchMR = func(project, branch string) (domain.DeliveryMR, bool, error) {
+	restarted.FindBranchMR = func(project, branch, _ string) (domain.DeliveryMR, bool, error) {
 		t.Fatal("restart looked up a run without a pending retry")
 		return domain.DeliveryMR{}, false, nil
 	}
