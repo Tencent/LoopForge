@@ -3,6 +3,7 @@ import HarnessIcon from "./HarnessIcon";
 import { IconButton } from "./ui";
 import { branchCompareUrl } from "./changes";
 import { isWorkflowDocument } from "./platform.js";
+import { uiText } from "./display-copy.js";
 import "./changes-panel.css";
 
 // Rendering a huge generated file line by line is slower than it is useful.
@@ -71,10 +72,10 @@ function BranchEntry({ repository }) {
   return (
     <>
       <small className="changes-branch">
-        工作分支 <code data-i18n-skip="">{repository.workBranch}</code>
+        {uiText("工作分支 ", "Work branch ")}<code data-i18n-skip="">{repository.workBranch}</code>
         {repository.baseBranch && repository.baseBranch !== repository.workBranch ? (
           <>
-            ，基线 <code data-i18n-skip="">{repository.baseBranch}</code>
+            {uiText("，基线 ", ", base ")}<code data-i18n-skip="">{repository.baseBranch}</code>
           </>
         ) : null}
       </small>
@@ -150,7 +151,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
       <span className="changes-summary">
         {files.length ? (
           <>
-            <strong>{files.length}</strong> 个文件
+            <strong>{files.length}</strong>{uiText(" 个文件", files.length === 1 ? " file" : " files")}
             <i className="is-add">+{changes.additions || 0}</i>
             <i className="is-del">−{changes.deletions || 0}</i>
           </>
@@ -223,7 +224,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
               </div>
               {rows.length > shown.length ? (
                 <p className="changes-note">
-                  改动较大，仅展示前 {MAX_LINES} 行（共 {rows.length} 行）。
+                  {uiText(`改动较大，仅展示前 ${MAX_LINES} 行（共 ${rows.length} 行）。`, `Showing the first ${MAX_LINES} of ${rows.length} lines.`)}
                 </p>
               ) : null}
             </>
@@ -269,7 +270,7 @@ export default function ChangesPanel({ changes, onPrepareWorkflowDraft }) {
             />
           ))}
         </div>
-      ) : (
+      ) : changes?.gitUnavailable ? null : (
         <EmptyChanges repository={repository} />
       )}
       {changes?.truncated ? (

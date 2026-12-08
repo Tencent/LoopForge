@@ -16,7 +16,7 @@ import {
   nodeConversationItems,
 } from "./node-conversation.js";
 import { approvalWaitReason, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, uiText } from "./display-copy.js";
 export { loopRunStatus as runStatus } from "./runs.js";
 
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
@@ -31,16 +31,20 @@ const Clock3 = (props) => <HarnessIcon name="clock" {...props} />;
 const ChevronLeft = (props) => <HarnessIcon name="chevron-left" {...props} />;
 const ChevronRight = (props) => <HarnessIcon name="chevron-right" {...props} />;
 const FileText = (props) => <HarnessIcon name="doc" {...props} />;
+const Globe = (props) => <HarnessIcon name="globe" {...props} />;
 const MessageSquare = (props) => <HarnessIcon name="chat" {...props} />;
 const FileImage = (props) => <HarnessIcon name="image" {...props} />;
 const Download = (props) => <HarnessIcon name="download" {...props} />;
 
 function runArtifact(run, artifact) {
-  const path = artifact.path || artifact.name;
+  const path = artifact.path || artifact.name || "";
   const name = String(artifact.name || "").trim();
   const title = name && !/[\\/]/.test(name) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name)
-    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || "节点产物";
-  const kind = /\.html?$/i.test(path)
+    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || uiText("节点产物", "Step artifact");
+  const isHtml =
+    /^text\/html\b/i.test(artifact.mediaType || "") ||
+    /\.html?$/i.test(path);
+  const kind = isHtml
     ? "html"
     : /\.svg$/i.test(path)
       ? "svg"
@@ -53,7 +57,7 @@ function runArtifact(run, artifact) {
     kind,
     url: `/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`,
     mimeType: artifact.mediaType,
-    source: "节点产物",
+    source: isHtml ? "HTML 原型" : "节点产物",
   };
 }
 
@@ -81,6 +85,13 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
   }
   function row(artifact, final = false) {
     const file = runArtifact(run, artifact);
+    const isHtml = file.kind === "html";
+    const details = [
+      isHtml && uiText("HTML 原型", "HTML prototype"),
+      final && uiText("最终版", "Final"),
+      artifact.attempt && uiText(`第 ${artifact.attempt} 次执行`, `Attempt ${artifact.attempt}`),
+      artifact.size != null && uiText(`${artifact.size} 字节`, `${artifact.size} ${artifact.size === 1 ? "byte" : "bytes"}`),
+    ].filter(Boolean).join(" · ");
     return (
       <button
         type="button"
@@ -90,12 +101,12 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
         title={artifact.path}
         onClick={() => onPreview(file)}
       >
-        <FileText size={17} />
+        {isHtml ? <Globe size={17} /> : <FileText size={17} />}
         <span>
           <strong data-i18n-skip="">{file.name}</strong>
-          <small>{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
+          {details ? <small>{details}</small> : null}
         </span>
-        <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
+        <span className="node-deliverable-preview">{isHtml ? "交互预览" : "预览"} <ChevronRight size={14} /></span>
       </button>
     );
   }
@@ -116,6 +127,7 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
 function NodeArtifact({ run, artifact, onPreview }) {
   const file = runArtifact(run, artifact);
   const image = file.mimeType?.startsWith("image/");
+  const isHtml = file.kind === "html";
   const [zoom, setZoom] = useState(false);
   return (
     <div className="node-inline-artifact" data-artifact-id={artifact.id}>
@@ -123,6 +135,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
         <ImageLightbox
           src={file.url}
           alt={file.name}
+          name={file.name}
           onClose={() => setZoom(false)}
         />
       ) : null}
@@ -136,11 +149,17 @@ function NodeArtifact({ run, artifact, onPreview }) {
       >
         {image ? <img src={file.url} alt={file.name} loading="lazy" /> : null}
         <span className="node-artifact-file">
-          {image ? <FileImage size={18} /> : <FileText size={18} />}
+          {image ? (
+            <FileImage size={18} />
+          ) : isHtml ? (
+            <Globe size={18} />
+          ) : (
+            <FileText size={18} />
+          )}
           <span>
             <strong data-i18n-skip="">{file.name}</strong>
             <small>
-              {image ? "图片" : "文件"}
+              {image ? "图片" : isHtml ? "HTML 原型" : "文件"}
               {file.size
                 ? ` · ${file.size < 1024 ? `${file.size} B` : `${Math.ceil(file.size / 1024)} KB`}`
                 : ""}
@@ -398,7 +417,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
               ? "为什么需要人工确认"
               : "人工门禁"}
           </strong>
-          <p>{approvalWaitReason(run, node.nodeId || definition.id)}</p>
+          <p data-i18n-skip="">{approvalWaitReason(run, node.nodeId || definition.id)}</p>
         </article>
       ) : !items.length && !loading ? (
         <p className="muted">
@@ -482,7 +501,7 @@ export default function SopRunPanel({
             ariaLabel="选择会话关联运行"
             value={run.id}
             onChange={(e) => setRunId(e.target.value)}
-            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id }))}
+            options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id, asTyped: true }))}
           />
         ) : null}
         {!nodeId ? (
@@ -491,9 +510,7 @@ export default function SopRunPanel({
             <span className={`sop-status status-${run.status}`}>
               {loopRunStatusLabel(run)}
             </span>
-            <small>
-              {completed} / {nodes.length} 个节点已完成
-            </small>
+            <small>{uiText(`${completed} / ${nodes.length} 个节点已完成`, `${completed} / ${nodes.length} steps complete`)}</small>
             <div className="sop-progress">
               <i
                 style={{

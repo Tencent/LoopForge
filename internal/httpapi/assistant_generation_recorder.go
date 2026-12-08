@@ -19,14 +19,15 @@ var assistantGenerationHeartbeatInterval = 10 * time.Second
 // its generation record and publishes them to live SSE readers. Chat turns and
 // scheduled runs share it so both stream to the conversation page the same way.
 type assistantGenerationRecorder struct {
-	mu          sync.Mutex
-	g           domain.AssistantGeneration
-	version     uint64
-	sequence    int
-	eventBytes  int
-	projection  assistantStreamProjection
-	live        *assistantLiveGeneration
-	diagnostics *assistantDiagnosticsCollector
+	mu               sync.Mutex
+	g                domain.AssistantGeneration
+	version          uint64
+	sequence         int
+	eventBytes       int
+	projection       assistantStreamProjection
+	completeActivity *assistantActivityLog
+	live             *assistantLiveGeneration
+	diagnostics      *assistantDiagnosticsCollector
 }
 
 // newAssistantGenerationRecorder registers g as live; call close when the
@@ -94,6 +95,12 @@ func (r *assistantGenerationRecorder) sink(kind string, value any) {
 			r.version++
 		}
 	case "thought":
+		if r.completeActivity != nil {
+			event, ok := value.(assistantStreamEvent)
+			if ok || json.Unmarshal(raw, &event) == nil {
+				r.completeActivity.add(event)
+			}
+		}
 		if len(raw) > 256<<10 {
 			return
 		}

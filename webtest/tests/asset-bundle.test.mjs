@@ -4,7 +4,7 @@ import { loadApp, settle } from '../lib/load-app.mjs';
 
 // The project asset bundle dialog on the LOOP page: who may open it, what it
 // offers to export, and what the preview/import notes tell the user to do next.
-async function bundleApp(t, { user = { id: 'user-1', isPlatformAdmin: true }, project = {}, lang = '' } = {}) {
+async function bundleApp(t, { user = { id: 'user-1', isPlatformAdmin: true }, project = {}, lang = 'zh' } = {}) {
   const app = await loadApp({ lang });
   t.after(app.close);
   app.evaluate(`

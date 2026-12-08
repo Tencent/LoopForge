@@ -24,9 +24,11 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/knowledge"
+	"agentflow/internal/locale"
 	"agentflow/internal/mcpserver"
 	"agentflow/internal/notification"
 	"agentflow/internal/observability"
+	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/schedule"
@@ -219,6 +221,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
 	if bg != nil && bg.sopDetectionContext != nil {
 		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
+		runAfterGate(bg.gate(), func() { api.issues.startDependencyDispatcher(bg.sopDetectionContext) })
 	}
 	runAfterGate(bg.gate(), stream.recoverClarifyJobs)
 	g := gin.New()
@@ -239,7 +242,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		}
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	})
-	g.Use(logging(), securityHeaders(), cors(), gzipMaybe())
+	g.Use(logging(), securityHeaders(), cors(), gzipMaybe(), requestLanguage())
 	g.Use(api.tokens.userAccessAuth())
 	if basicUser != "" && basicPass != "" {
 		g.Use(basicAuth(basicUser, basicPass))
@@ -384,6 +387,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/assistant/sessions/:id/proposals", asst.decideProposal)
 	g.GET("/api/assistant/preferences", asst.preferences)
 	g.PUT("/api/assistant/preferences", asst.preferences)
+	g.GET("/api/assistant/preferences/skills", asst.bindableSkills)
 	g.POST("/api/assistant/approval-review/probe", asst.probeApprovalReviewModels)
 	g.GET("/api/assistant/models", asst.models)
 	g.POST("/api/assistant/cli-install", asst.installCLI)
@@ -458,6 +462,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// gin 用 Any 注册 + handler 内方法分派复刻该语义。
 	g.Any("/api/issues/:id", api.issues.issue)
 	g.GET("/api/issues/:id/images/:imageId", api.issues.issue)
+	g.Any("/api/issues/:id/attachments", api.issues.issue)
+	g.Any("/api/issues/:id/attachments/:attachmentId", api.issues.issue)
 	g.Any("/api/issues/:id/comments", api.issues.issue)
 	g.Any("/api/issues/:id/runs", api.issues.issue)
 	g.Any("/api/issues/:id/clarification", api.issues.issue)
@@ -680,6 +686,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/sync/create", api.syncAPI.syncCreate)
 	g.GET("/api/shared-schedule-tasks", api.schedule.sharedScheduleTasks)
 	g.GET("/api/shared-schedule-tasks/:id/versions", api.schedule.sharedScheduleVersions)
+	g.GET("/api/schedule-jobs/:id/publish-preview", api.schedule.previewPublishSharedSchedule)
 	g.POST("/api/schedule-jobs/:id/publish", api.schedule.publishSharedSchedule)
 	g.GET("/api/schedule-jobs", api.schedule.scheduleJobs)
 	g.GET("/api/schedule-jobs/cron-preview", api.schedule.previewScheduleCron)
@@ -702,6 +709,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runners/default", api.runners.runnerDefault)
 	g.PUT("/api/runners/default", api.runners.runnerDefaultSet)
 	g.DELETE("/api/runners/:id", api.runners.runnerRemove)
+	g.PUT("/api/runners/:id/name", api.runners.runnerNameSet)
 	g.PUT("/api/runners/platform/run-limit", api.runners.platformRunnerRunLimitSet)
 	g.PUT("/api/runners/platform/privileged-sandbox", api.runners.platformRunnerPrivilegedSandboxSet)
 	g.PUT("/api/runners/:id/run-limit", api.runners.runnerRunLimitSet)
@@ -739,6 +747,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/runners/agentflow-gate-mcp", serveGateMCPBinary)
 	g.GET("/runners/health", api.health)
 	g.GET("/runners/connect", api.runners.runnerControlConnect)
+	g.GET(preview.RunnerTunnelPath, api.runners.runnerPreviewConnect)
 	g.POST("/runners/register", api.runners.runnerRegister)
 	g.POST("/runners/deregister", api.runners.runnerDeregister)
 	g.POST("/runners/disconnect", api.runners.runnerDisconnect)
@@ -818,7 +827,27 @@ func serveBindCLIScript(c *gin.Context) {
 }
 
 func (s *Server) health(c *gin.Context) {
+	if c.Query("ready") == "1" {
+		s.ready(c)
+		return
+	}
 	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+}
+
+func (s *Server) ready(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if s.repo != nil {
+		db, err := s.repo.DB.DB()
+		if err == nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+			defer cancel()
+			if db.PingContext(ctx) == nil {
+				c.JSON(http.StatusOK, gin.H{"status": "ready"})
+				return
+			}
+		}
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 }
 
 func (s *Server) capabilities(c *gin.Context) {
@@ -909,11 +938,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	if len(sharedModels) > 0 {
 		sponsoredModel = sharedModels[0]
 	}
+	lang := locale.Request(c.Request)
 	c.JSON(200, map[string]any{
 		"businessDomains": businessDomains, "projects": domain.PublicProjects(projects), "repositories": domain.PublicRepositories(repositories),
-		"agents": catalogAgents(agents), "rules": rules, "skills": skills, "mcpServers": mcpServers,
+		"agents": catalogAgents(agents, lang), "rules": rules, "skills": skills, "mcpServers": mcpServers,
 		"executors": executors, "sandboxes": sandboxes,
-		"workflows": workflowCatalogEntries(workflows, catalogProjects), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
+		"workflows": workflowCatalogEntries(workflows, catalogProjects, lang), "syncConfig": syncConfig, "scheduleJobs": scheduleJobs, "schedulerEnabled": schedulerEnabled(),
 		"users":        domain.PublicUsers(users),
 		"storage":      s.repo.StorageInfo(),
 		"capabilities": map[string]bool{"docker": runtime.DockerReady()},
@@ -969,9 +999,23 @@ func isLoopbackAddr(remote string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func catalogAgents(agents []domain.AgentDefinition) []domain.AgentDefinition {
+func isBuiltInTemplateAgent(agent domain.AgentDefinition) bool {
+	// Only the platform-owned baseline align role lives in the agents table as a
+	// built-in catalog role; project roles may choose any ID including "generic-*".
+	projectID := strings.TrimSpace(agent.ProjectID)
+	return agent.ID == domain.BaselineAlignAgentID && (projectID == "" || projectID == "platform")
+}
+
+func catalogAgents(agents []domain.AgentDefinition, languages ...locale.Language) []domain.AgentDefinition {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	out := make([]domain.AgentDefinition, len(agents))
 	for i, agent := range agents {
+		if lang == locale.English && isBuiltInTemplateAgent(agent) {
+			agent = agent.LocalizedTemplateRole(lang)
+		}
 		out[i] = domain.AgentDefinition{
 			ID: agent.ID, Name: agent.Name, Version: agent.Version, ProjectID: agent.ProjectID, Shared: agent.Shared,
 			Description:     clipRunText(agent.Description, 160),
