@@ -640,6 +640,32 @@ function fillIssueRelations(projectId,issue={}){
   f.elements.autoDispatch.checked=!!issue.autoDispatch;
 }
 function selectedIssueDependencies(){return [...document.querySelectorAll('#issueDependsOnChecks input[type="checkbox"]:checked')].map(input=>input.value)}
+// The relation controls as the editor opened them. A save sends a relation
+// field only when it differs from this snapshot, so an editor that did not
+// touch the links cannot overwrite a link saved after it read the issue:
+// the omitted field keeps whatever the server holds under its save lock.
+let issueRelationsBaseline=null;
+function snapshotIssueRelations(){
+  const f=$('#issueForm');
+  if(!f?.elements.parentId&&!$('#issueDependsOnChecks')&&!f?.elements.autoDispatch)return null;
+  return{
+    parentId:String(f.elements.parentId?.value||''),
+    deps:selectedIssueDependencies().sort().join('\n'),
+    autoDispatch:!!f.elements.autoDispatch?.checked
+  };
+}
+function issueRelationPayload(f){
+  const base=issueRelationsBaseline;
+  const parentId=f.elements.parentId?String(f.elements.parentId.value):'';
+  const deps=$('#issueDependsOnChecks')?selectedIssueDependencies().sort().join('\n'):'';
+  const autoDispatch=f.elements.autoDispatch?!!f.elements.autoDispatch.checked:false;
+  if(!base)return{parentId,dependsOn:deps?deps.split('\n'):[],autoDispatch};
+  const out={parentId:undefined,dependsOn:undefined,autoDispatch:undefined};
+  if(parentId!==base.parentId)out.parentId=parentId;
+  if(deps!==base.deps)out.dependsOn=deps?deps.split('\n'):[];
+  if(autoDispatch!==base.autoDispatch)out.autoDispatch=autoDispatch;
+  return out;
+}
 function fillIssueAssignees(projectId,value=''){
   const f=$('#issueForm'),picker=$('#issueAssigneePicker');if(!f||!picker)return;
   const project=(state.data.projects||[]).find(p=>p.id===projectId),selected=Number(value)||Number(state.currentUser?.id)||Number(project?.ownerId)||0;
@@ -672,6 +698,9 @@ function openIssue(issue=null){
   fillIssueRepositories(v.projectId,(v.repositoryIds&&v.repositoryIds.length)?v.repositoryIds:(v.repositoryId?[v.repositoryId]:null));
   fillIssueAssignees(v.projectId,v.assigneeUserId||'');
   fillIssueRelations(v.projectId,v);
+  // Snapshot after the controls render: the baseline the editor opened with,
+  // kept as-is across a project switch so a move still clears the links.
+  issueRelationsBaseline=v.id?snapshotIssueRelations():null;
   f.elements.workflowId.disabled=false;
   if(!f.elements.workflowId.value)f.elements.workflowId.value=defaultSOPForIssue(v);
   let workflowTouched=Boolean(v.workflowId);
@@ -723,7 +752,8 @@ function issueFromForm(){
   const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
-  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
+  const relations=issueRelationPayload(f);
+  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:undefined,dependsOn:undefined,autoDispatch:undefined,...relations};
 }
 
 // ParseGongfengRepoURL 与后端 domain.ParseGongfengRepoURL 保持一致：把粘贴的
