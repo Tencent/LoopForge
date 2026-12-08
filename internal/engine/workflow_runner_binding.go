@@ -124,9 +124,13 @@ func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) err
 }
 
 // ValidateWorkflowRunnerBindings is the save-time check for a project LOOP.
-// With checkAll false it only checks the bindings the save adds or changes,
-// naming the previous LOOP; keeping a stored binding never blocks an edit
-// after the machine drops a CLI (the run checks it at start).
+// With known false it checks every step of the graph. With known true,
+// previous is the stored LOOP and only the steps this save changes are
+// checked: a step whose machine binding the save adds or moves, and a step of
+// the saved LOOP itself whose CLI ask the save changes. A save that keeps both
+// never blocks an edit after the machine drops a CLI (the run checks it at
+// start), while a changed binding or a changed CLI ask is checked as fully as
+// before.
 func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefinition, known bool) error {
 	projectID := strings.TrimSpace(wf.ProjectID)
 	if projectID == "" {
@@ -137,6 +141,12 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 	if attached, err := domain.AttachPreviewBuild(wf); err == nil {
 		wf = attached
 	}
+	prev := previous
+	if !known || prev.ProjectID != projectID || strings.TrimSpace(prev.ID) == "" {
+		known = false
+	} else if attached, err := domain.AttachPreviewBuild(prev); err == nil {
+		prev = attached
+	}
 	binding, err := e.workflowRunnerBinding(wf, projectID)
 	if err != nil || binding.runnerID == "" {
 		return err
@@ -146,25 +156,32 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 		return nil
 	}
 	changed := map[string]string{}
-	if !known || previous.ProjectID != projectID || strings.TrimSpace(previous.ID) == "" {
-		known = false
-	} else {
-		before := e.workflowRunnerBindingIDs(previous, projectID)
-		after := e.workflowRunnerBindingIDs(wf, projectID)
+	if known {
+		before := e.storedWorkflowGraph(prev, projectID)
+		after := e.storedWorkflowGraph(wf, projectID)
 		for key, runnerID := range after {
 			if before[key] != runnerID {
 				changed[key] = runnerID
 			}
 		}
 	}
-	noCLI := len(RunnerEnabledCLIs(runner)) == 0
 	view := e.storedGraph()
 	return e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
 		if node.Type != "agent" {
 			return nil
 		}
-		if known && changed[graphPathFrom(root, current.ID, node.ID)] != binding.runnerID {
-			return nil
+		if known {
+			if _, rebound := changed[graphPathFrom(root, current.ID, node.ID)]; !rebound {
+				// The step keeps its machine. A save that also keeps the CLI it
+				// asks for is not blocked by a machine that has since dropped
+				// that CLI (the run checks it at start); a save that changes
+				// what the step asks of the machine is checked below. A step
+				// of a nested LOOP is read from the repository, so only the
+				// saved LOOP's own steps can change with this save.
+				if current.ID != wf.ID || e.nodeCLIUnchanged(prev, current, node) {
+					return nil
+				}
+			}
 		}
 		role, found := view.roles(current, node.AgentID)
 		if !found {
@@ -172,7 +189,7 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 		}
 		step := workflowStepLabel(current, node)
 		if usesSOPExecutorDefault(templateSOPRoleIDs(e.repo, current), current, node, role) {
-			if noCLI {
+			if len(RunnerEnabledCLIs(runner)) == 0 {
 				return runnerWithoutCLIError(step, runner)
 			}
 			return nil
@@ -197,11 +214,24 @@ func graphPathFrom(root, wfID, nodeID string) string {
 	return wfID + "\x00" + nodeID
 }
 
-// workflowRunnerBindingIDs maps each node of the graph to the machine it binds.
-func (e *Engine) workflowRunnerBindingIDs(wf domain.WorkflowDefinition, projectID string) map[string]string {
+// storedWorkflowGraph maps each step of the graph to the machine it binds.
+// The saved LOOP's own definition comes from the save; nested LOOPs resolve
+// from the repository, so a parent save compares what it stores, not its own
+// proposal.
+func (e *Engine) storedWorkflowGraph(wf domain.WorkflowDefinition, projectID string) map[string]string {
 	out := make(map[string]string)
 	root := strings.TrimSpace(wf.ID)
-	view := e.storedGraph()
+	view := graphView{
+		roles: func(current domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+			return workflowAgent(e.repo, current, id)
+		},
+		workflows: func(id string) (domain.WorkflowDefinition, bool) {
+			if root != "" && id == root {
+				return wf, true
+			}
+			return e.repo.Workflow(id)
+		},
+	}
 	_ = e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
 		if runnerID := nodeRunnerBinding(current, node, projectID, view); runnerID != "" {
 			out[graphPathFrom(root, current.ID, node.ID)] = runnerID
@@ -209,6 +239,29 @@ func (e *Engine) workflowRunnerBindingIDs(wf domain.WorkflowDefinition, projectI
 		return nil
 	})
 	return out
+}
+
+// previousStep finds the stored LOOP's version of one of its own nodes.
+func previousStep(previous, current domain.WorkflowDefinition, node domain.WorkflowNode) *domain.WorkflowNode {
+	if current.ID != previous.ID {
+		return nil
+	}
+	for i := range previous.Nodes {
+		if previous.Nodes[i].ID == node.ID {
+			return &previous.Nodes[i]
+		}
+	}
+	return nil
+}
+
+// nodeCLIUnchanged reports a step of the saved LOOP whose ask of its machine
+// did not change with this save: the type, the role and the executor it names
+// (a node override or the role's own) match the stored LOOP. The role itself
+// is read from the repository here, so a role edit of its own save is checked
+// there, not by this save.
+func (e *Engine) nodeCLIUnchanged(previous, current domain.WorkflowDefinition, node domain.WorkflowNode) bool {
+	old := previousStep(previous, current, node)
+	return old != nil && old.Type == node.Type && old.AgentID == node.AgentID && old.ExecutorID == node.ExecutorID
 }
 
 // walkRunnerAgentSteps visits each agent step of the run graph with the CLI it

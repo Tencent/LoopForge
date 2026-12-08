@@ -33,7 +33,9 @@ func TestCatalogRunnerBindingsRequireProjectSharing(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
-	put("/api/agents", role, http.StatusForbidden)
+	if body := string(put("/api/agents", role, http.StatusForbidden)); !strings.Contains(body, "「"+machine.ID+"」还没有共享给这个项目") {
+		t.Fatalf("the owner is not told which machine to share: %s", body)
+	}
 	put("/api/workflows", workflow, http.StatusForbidden)
 	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
 		t.Fatal(err)
@@ -199,6 +201,33 @@ func TestCatalogRunnerBindingEditsKeepStoredMachineAfterCLIChange(t *testing.T) 
 	}
 	saved.Prompt = "edited prompt only"
 	put("/api/agents", saved, http.StatusOK)
+	// A role that keeps its machine but changes the CLI it asks for is still
+	// checked: the save changed the ask, not the machine's CLI list.
+	askChanged := saved
+	askChanged.Model = "gpt-5.1-codex"
+	if body := put("/api/agents", askChanged, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("changing what the role asks of the stored machine = %s", body)
+	}
+	// A LOOP that keeps its steps' bindings and CLI asks still saves after the
+	// machine dropped the CLI; the run checks it at start.
+	savedWorkflow.Name = "Renamed role LOOP"
+	var renamed domain.WorkflowDefinition
+	if err := json.Unmarshal([]byte(put("/api/workflows", savedWorkflow, http.StatusOK)), &renamed); err != nil {
+		t.Fatal(err)
+	}
+	// A step that keeps its machine but changes the CLI it asks for is still
+	// checked against that machine.
+	switchCLI := renamed
+	switchCLI.Name = "Switched CLI LOOP"
+	switchCLI.Nodes = append([]domain.WorkflowNode(nil), renamed.Nodes...)
+	switchCLI.Nodes[0].ExecutorID = "claude"
+	if body := put("/api/workflows", switchCLI, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("a step that switches its CLI on the stored machine = %s", body)
+	}
+	var restored domain.WorkflowDefinition
+	if err := json.Unmarshal([]byte(put("/api/workflows", renamed, http.StatusOK)), &restored); err != nil {
+		t.Fatal(err)
+	}
 	// A changed binding is still checked against the machine's CLIs.
 	moved := saved
 	moved.ExecutionRunnerID = ""
@@ -208,9 +237,7 @@ func TestCatalogRunnerBindingEditsKeepStoredMachineAfterCLIChange(t *testing.T) 
 	if body := put("/api/agents", moved, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
 		t.Fatalf("re-binding a role to a machine without its CLI = %s", body)
 	}
-	savedWorkflow.Name = "Renamed role LOOP"
-	put("/api/workflows", savedWorkflow, http.StatusOK)
-	rename := savedWorkflow
+	rename := restored
 	rename.Name = "Renamed again"
 	rename.Nodes[0].ExecutionRunnerID = "cli-edit-other"
 	if body := put("/api/workflows", rename, http.StatusForbidden); !strings.Contains(body, "只能绑定已共享给当前项目的执行机器") {
