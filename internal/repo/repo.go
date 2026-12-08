@@ -77,6 +77,18 @@ func (d *deps) locking(q *gorm.DB) *gorm.DB {
 	return q
 }
 
+// lockingSkipLocked takes row locks but leaves rows another transaction holds
+// alone. Background sweeps use it: skipping an expired row that a lease renewal
+// or claim is already updating avoids the lock-order cycle between the sweep's
+// lease-index range and the renewal's primary-key update, and it keeps a task
+// that is being renewed right now from being expired underneath the runner.
+func (d *deps) lockingSkipLocked(q *gorm.DB) *gorm.DB {
+	if d.isMySQL() {
+		return q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+	}
+	return q
+}
+
 // CatalogRepo owns the reusable definitions: agents, rules, skills, MCP
 // servers, executors, sandboxes (with their Dockerfile or install), workflows,
 // repositories, sync config, schedule jobs and definition revisions.
