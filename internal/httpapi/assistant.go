@@ -1468,7 +1468,7 @@ func validateAssistantDraft(d *assistantDraft, projectID string) error {
 		}
 		args["body"] = body
 	}
-	if err := mcpserver.ValidateToolInput(op, args); err != nil {
+	if err := mcpserver.ValidateToolInput(op, mcpserver.NormalizeToolArguments(op, args)); err != nil {
 		return err
 	}
 	d.Body = stripAssistantDraftSecrets(d.Tool, d.Body)
@@ -2083,6 +2083,11 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		return "", runtime.ErrMaxTurns
 	}
 	if processErr != nil {
+		// An error result names the cause (such as "Prompt is too long")
+		// that the exit status alone does not.
+		if text := strings.TrimSpace(final); resultError && text != "" && !errors.Is(processErr, runtime.ErrConversationNotStarted) {
+			processErr = fmt.Errorf("%w: %s", processErr, truncateRunes(text, 500))
+		}
 		if len(stderr) > 0 {
 			return "", fmt.Errorf("%w; stderr=%s", processErr, strings.Join(stderr, " | "))
 		}

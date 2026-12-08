@@ -171,6 +171,7 @@ type NodeRun struct {
 	Error           string          `json:"error,omitempty"`
 	RecoveryState   string          `json:"recoveryState,omitempty"`
 	FailureKind     string          `json:"failureKind,omitempty"` // derived for public run views
+	Approvers       *NodeApprovers  `json:"approvers,omitempty"`   // derived for public run views
 	Provider        string          `json:"provider,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	SessionID       string          `json:"sessionId,omitempty"`
@@ -299,8 +300,9 @@ type TelemetryEvent struct {
 }
 
 const (
-	RunEventSandboxSelected = "sandbox.selected"
-	RunEventFailed          = "run.failed"
+	RunEventSandboxSelected    = "sandbox.selected"
+	RunEventFailed             = "run.failed"
+	RunEventUndeliveredChanges = "workspace.undelivered_changes"
 )
 
 type RunEvent struct {
