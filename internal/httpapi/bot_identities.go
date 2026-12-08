@@ -216,7 +216,7 @@ func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.Bo
 		}
 		return true, lang.Text("已绑定平台账号「", "Linked platform account \u201c", "Đã liên kết tài khoản nền tảng \u201c") + user.LoginName + lang.Text("」。后续操作将使用你的身份、个人凭据和项目权限。请重新发送刚才的请求。", "\u201d. Future operations use your identity, credentials, and project permissions. Send your request again.", "\u201d. Các thao tác tiếp theo sẽ dùng danh tính, thông tin xác thực và quyền dự án của bạn. Hãy gửi lại yêu cầu."), nil
 	}
-	explicit := text == "绑定账号" || text == "/bind"
+	explicit := text == "绑定账号" || text == "/bind" || strings.EqualFold(text, "bind account")
 	if explicit {
 		if binding, err := h.repo.BotUserBinding(scope, item.SenderID); err == nil {
 			if user, ok := h.repo.User(binding.UserID); ok {

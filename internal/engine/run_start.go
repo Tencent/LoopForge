@@ -117,6 +117,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			executionContext.Language = string(requestedLanguage)
 		}
 	}
+	if wf.ID == BaselineAlignWorkflowID {
+		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
+	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
@@ -177,7 +180,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&executionContext, repositories)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(locale.Language(executionContext.Language), &executionContext, repositories)
 		if err != nil {
 			return domain.Run{}, err
 		}

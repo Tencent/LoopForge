@@ -27,6 +27,11 @@ type issueWriteRequest struct {
 	SyncTarget string  `json:"syncTarget"`
 	TapdID     *string `json:"tapdId"`
 	BaseBranch *string `json:"baseBranch"`
+	// Omitted relation fields keep the stored values on edits; explicit
+	// empty values clear them.
+	ParentID     *string   `json:"parentId"`
+	DependsOn    *[]string `json:"dependsOn"`
+	AutoDispatch *bool     `json:"autoDispatch"`
 }
 
 func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.FileHeader, bool) {

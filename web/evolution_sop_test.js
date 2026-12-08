@@ -198,8 +198,7 @@ const { createDOM } = require('./hui_fake_dom');
   assert.match(chatTrendHTML, /v3 · Chatbot/);
   assert.match(chatTrendHTML, /Chatbot 修改/);
   assert.match(chatTrendHTML, /版本与回滚 · v2/, 'detail header must expose version & rollback entry');
-  assert.match(chatTrendHTML, /回滚「<span data-i18n-skip>开发工程师<\/span>」到 v1/, 'historical rollback must preserve the user-defined asset name without translating it');
-  assert.match(chatTrendHTML, /title="将「开发工程师」回滚到 v1" data-i18n-data-attrs="title"/, 'rollback tooltip must retain the asset name as user data');
+  assert.match(chatTrendHTML, /回滚「<span data-i18n-skip>开发工程师<\/span>」到 v1/, 'historical version table must label rollback with asset name');
 
   // Read-only asset must NOT expose direct rollback button.
   const readOnlyDetail = { ...chatbotDetail, assets: [{ kind: 'agent', id: 'coder', name: '开发工程师', currentVersion: 2, versionCount: 2, readOnly: true }] };

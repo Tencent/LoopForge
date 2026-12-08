@@ -1,6 +1,6 @@
-import { chatT, chatLocale } from "./locale.js";
 import { useEffect, useMemo, useState } from "react";
 import { api, parseReply } from "./api.js";
+import { isEnglishUI, uiText } from "./display-copy.js";
 
 export const loopRunStatus = {
   succeeded: "已完成", running: "运行中", waiting: "待确认",
@@ -11,10 +11,12 @@ export const loopRunStatus = {
 
 export function loopRunStatusLabel(item, { step = false } = {}) {
   if (item?.pauseRequested) return loopRunStatus.paused;
-  if (step && item?.status === "waiting_approval" && item.activity?.includes("用户暂停"))
+  if (step && item?.status === "waiting_approval" && /用户暂停|paused by user/i.test(item.activity || ""))
     return loopRunStatus.paused;
   if (step && item?.status === "succeeded")
-    return /^人工(?:通过|跳过)/.test(item.activity || "") ? "人工跳过" : "执行完成";
+    return /^(?:人工(?:通过|跳过)|已人工跳过|manually passed|passed by operator|skipped by operator)/i.test(item.activity || "")
+      ? uiText("人工跳过", "Skipped manually")
+      : uiText("执行完成", "Execution finished");
   return loopRunStatus[item?.status] || item?.status;
 }
 
@@ -78,19 +80,19 @@ export function runProblems(run) {
       reason =
         (node.error || "").trim() ||
         (gate.reason || "").trim() ||
-        chatT("节点失败但没有记录错误，可以打开节点查看执行过程", "Nút thất bại nhưng không ghi lỗi; mở nút để xem quá trình thực thi");
+        "节点失败但没有记录错误，可以打开节点查看执行过程";
     else
       reason =
         [gate.reason, gate.actionRequired]
           .map((s) => (s || "").trim())
           .filter(Boolean)
-          .join(chatT("；需要处理：", "; cần xử lý: ")) ||
+          .join("；需要处理：") ||
         (node.error || "")
           .replace(/^\s*agent requested human confirmation:\s*/i, "")
           .trim() ||
         (def.type === "approval"
           ? approvalWaitReason(run, id)
-          : chatT("等待人工确认", "Chờ xác nhận thủ công"));
+          : "等待人工确认");
     const waiting = node.status === "waiting_approval" && !recovery && !run.pauseRequested;
     if (node.status === "waiting_approval" && !waiting && !recovery) continue;
     out.push({
@@ -121,42 +123,47 @@ export function approvalWaitReason(run, nodeId) {
   const nodes = wf.nodes || [];
   const edges = wf.edges || [];
   const index = nodes.findIndex((n) => n.id === nodeId);
-  if (index < 0) return chatT("等待人工确认", "Chờ xác nhận thủ công");
+  if (index < 0) return uiText("等待人工确认", "Waiting for human approval");
   const node = nodes[index];
-  const name = (id) => `「${nodes.find((n) => n.id === id)?.name || id}」`;
+  const name = (id) => nodes.find((n) => n.id === id)?.name || id;
   let upstream = edges
     .filter((e) => e.target === nodeId && e.source)
     .map((e) => e.source);
   let downstream = edges
     .filter((e) => e.source === nodeId && e.target)
-    .map((e) => name(e.target));
+    .map((e) => e.target);
   if (!edges.length) {
     upstream = index > 0 ? [nodes[index - 1].id] : [];
-    downstream = index + 1 < nodes.length ? [name(nodes[index + 1].id)] : [];
+    downstream = index + 1 < nodes.length ? [nodes[index + 1].id] : [];
   }
   const completedUpstream = upstream
-    .filter((id) => run?.nodes?.[id]?.status === "succeeded")
-    .map(name);
-  if (chatLocale() === "vi") {
-    const sop = (wf.name || "").trim() ? `LOOP «${wf.name.trim()}»` : "LOOP này";
-    let text = `${sop} đặt điều kiện phê duyệt thủ công tại bước này`;
-    text += completedUpstream.length ? `: ${completedUpstream.join(", ")} đã hoàn tất; thành viên có quyền cần kiểm tra kết quả và xác nhận` : "; thành viên có quyền cần xác nhận";
-    text += downstream.length ? `; sau xác nhận, tiếp tục ${downstream.join(", ")}` : "; sau xác nhận, lượt chạy kết thúc";
-    if (node.rejectTo) text += `; nếu không đạt, có thể trả về ${name(node.rejectTo)} để làm lại`;
-    const instructions = (node.taskPrompt || "").trim();
-    return text + "." + (instructions ? ` Yêu cầu xác nhận: ${instructions}` : "");
+    .filter((id) => run?.nodes?.[id]?.status === "succeeded");
+  const title = (wf.name || "").trim();
+  const instructions = (node.taskPrompt || "").trim();
+  if (isEnglishUI()) {
+    const quote = (id) => `“${name(id)}”`;
+    const workflow = title ? `The LOOP “${title}”` : "This LOOP";
+    const ready = completedUpstream.length
+      ? ` Review the results from ${completedUpstream.map(quote).join(", ")}.`
+      : "";
+    const next = downstream.length
+      ? ` Approving continues to ${downstream.map(quote).join(", ")}.`
+      : " Approving completes the run.";
+    const rework = node.rejectTo ? ` Send the work back to ${quote(node.rejectTo)} if it needs changes.` : "";
+    const requirements = instructions ? ` Approval requirements: ${instructions}` : "";
+    return `${workflow} is waiting for approval at this step.${ready}${next}${rework}${requirements}`;
   }
-  const sop = (wf.name || "").trim() ? `LOOP「${wf.name.trim()}」` : "该 LOOP";
+  const quote = (id) => `「${name(id)}」`;
+  const sop = title ? `LOOP「${title}」` : "该 LOOP";
   let text = `${sop}在这一步设置了人工门禁`;
   text += completedUpstream.length
-    ? `：${completedUpstream.join("、")}已完成，需要有权限的成员检查结果后确认`
+    ? `：${completedUpstream.map(quote).join("、")}已完成，需要有权限的成员检查结果后确认`
     : "，需要有权限的成员确认";
   text += downstream.length
-    ? `，确认后继续${downstream.join("、")}`
+    ? `，确认后继续${downstream.map(quote).join("、")}`
     : "，确认后运行结束";
-  if (node.rejectTo) text += `；不通过可打回到${name(node.rejectTo)}重做`;
+  if (node.rejectTo) text += `；不通过可打回到${quote(node.rejectTo)}重做`;
   text += "。";
-  const instructions = (node.taskPrompt || "").trim();
   if (instructions) text += `确认要求：${instructions}`;
   return text;
 }

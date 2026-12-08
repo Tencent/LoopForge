@@ -453,7 +453,7 @@ function obsChartFallback(el,spec){
   el.classList.add('is-fallback');
   el.style.height='auto';
   const head=el.closest('[data-obs-card]')?.querySelector('.obs-card-head');
-  if(head&&!head.querySelector('.obs-fallback-badge'))head.querySelector('.obs-card-tools')?.insertAdjacentHTML('afterbegin','<span class="obs-fallback-badge" title="图表库未加载，显示简版图表">简版图表</span>');
+  if(head&&!head.querySelector('.obs-fallback-badge'))head.querySelector('.obs-card-tools')?.insertAdjacentHTML('afterbegin',`<span class="obs-fallback-badge" title="${lfT('图表库未加载，显示简版图表','Chart library unavailable; showing simplified chart')}">${lfT('简版图表','Basic chart')}</span>`);
 }
 function obsDisposeChart(key){
   const entry=obsCharts.get(key);

@@ -1342,8 +1342,8 @@ paths:
                   $ref: "#/components/schemas/AssistantDefaults"
                 codeBuddyApiKey: {type: string, writeOnly: true}
                 codeBuddyApiKeyClear: {type: boolean}
-                codeBuddyBaseUrl: {type: string, description: "HTTP(S) CodeBuddy gateway base URL. Omitted preserves the value; empty uses the official endpoint for the selected edition."}
-                codeBuddyInternetEnvironment: {type: string, description: "Edition that issued the CodeBuddy key: empty for International, \"internal\" for China, \"ioa\" for iOA (\"public\" and \"China\" are also accepted). Any other value is rejected with 400."}
+                codeBuddyBaseUrl: {type: string, description: "HTTP(S) gateway base URL or enterprise service endpoint. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored URL if this field is omitted. Within the same endpoint type, omission preserves the stored URL."}
+                codeBuddyInternetEnvironment: {type: string, description: "Edition that issued the CodeBuddy key. Use empty for International, internal for China, ioa for iOA, cloudhosted for Enterprise Dedicated, or selfhosted for Enterprise Self-hosted. The public and China aliases are also accepted."}
                 codexApiKey: {type: string, writeOnly: true, description: "Blank preserves the stored key."}
                 codexApiKeyClear: {type: boolean}
                 codexBaseUrl: {type: string, description: "HTTP(S) Responses API base URL. Omitted preserves the value; empty uses the official endpoint."}

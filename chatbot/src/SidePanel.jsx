@@ -1,4 +1,3 @@
-import { chatT } from "./locale";
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
@@ -7,6 +6,7 @@ import { api, write, collectArtifacts } from "./api";
 import { ArtifactPreview, download } from "./RichContent";
 import { IconButton } from "./ui";
 import { loopRunStatusLabel } from "./runs.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import {
   actionName,
   definitionTarget,
@@ -258,21 +258,21 @@ export function DraftCard({
               : ""}
             {declined
               ? draft.decision === "muted"
-                ? chatT("未采纳，本会话不再建议", "Không chấp nhận, không đề xuất lại trong cuộc trò chuyện này")
+                ? uiText("未采纳，本会话不再建议", "Dismissed; won’t suggest again in this chat")
                 : draft.decision === "expired"
-                  ? chatT("已超时", "Đã hết thời gian")
+                  ? uiText("已超时", "Timed out")
                   : draft.decision === "rejected"
-                    ? chatT("AI 已拒绝", "AI đã từ chối", "AI rejected")
-                    : chatT("未采纳", "Không chấp nhận", "Not accepted")
+                    ? uiText("AI 已拒绝", "Rejected by AI")
+                    : uiText("未采纳", "Declined")
               : draft.saved
-              ? chatT("已执行", "Đã thực thi")
+              ? uiText("已执行", "Applied")
               : draft.resolved
-                ? chatT("已完成", "Đã hoàn tất")
+                ? uiText("已完成", "Completed")
                 : draft.inherited
-                  ? chatT("继承的历史记录", "Bản ghi lịch sử kế thừa")
+                  ? uiText("继承的历史记录", "Inherited from earlier")
                   : draft.proposal
-                    ? chatT("AI 助手的建议", "Đề xuất của trợ lý AI")
-                    : chatT("待确认", "Chờ xác nhận")}
+                    ? uiText("AI 助手的建议", "AI suggestion")
+                    : uiText("待确认", "Pending confirmation")}
           </small>
         </span>
         {target ? <ExternalLink size={16} /> : <ChevronRight size={16} />}
@@ -281,20 +281,20 @@ export function DraftCard({
         {draft.proposal?.reason ? (
           <p className="proposal-reason">
             {draft.proposal.timing !== "start"
-              ? chatT("可选的后续工作", "Công việc tiếp theo tùy chọn")
-              : chatT("建议整件事走 LOOP", "Đề xuất thực hiện toàn bộ công việc qua LOOP")}
-            ：{draft.proposal.reason}
+              ? uiText("可选的后续工作", "Optional follow-up")
+              : uiText("建议整件事走 LOOP", "Suggested LOOP")}
+            {uiText("：", ": ")}{draft.proposal.reason}
           </p>
         ) : null}
         {remaining !== null ? (
           <p className="proposal-countdown" role="timer">
             {remaining > 0
-              ? chatT(`${formatCountdown(remaining)} 后未确认，AI 助手将直接执行`, `Sau ${formatCountdown(remaining)} nếu chưa xác nhận, trợ lý AI sẽ trực tiếp thực thi`)
-              : chatT("已超时，AI 助手即将直接执行", "Đã hết thời gian, trợ lý AI sắp trực tiếp thực thi")}
+              ? uiText(`${formatCountdown(remaining)} 后未确认，AI 助手将直接执行`, `AI will run automatically in ${formatCountdown(remaining)} if not confirmed`)
+              : uiText("已超时，AI 助手即将直接执行", "Timed out; AI is executing automatically")}
           </p>
         ) : null}
         {draft.review ? (
-          <p className="muted">{chatT("帮我批准 ·", "Phê duyệt thay tôi ·")} {draft.review.model || chatT("AI 审查", "AI rà soát")}：{draft.review.rationale}</p>
+          <p className="muted">{uiText(`帮我批准 · ${draft.review.model || "AI 审查"}：`, `Assisted approval · ${draft.review.model || "AI review"}: `)}{draft.review.rationale}</p>
         ) : null}
         <p>{summary.effect}</p>
         {summary.fields.length ? (
@@ -309,7 +309,7 @@ export function DraftCard({
         ) : null}
         {isImport ? (
           <fieldset className="operation-repositories">
-            <legend>{chatT("关联代码仓库（必选）", "Liên kết kho mã (bắt buộc)")}</legend>
+            <legend>关联代码仓库（必选）</legend>
             {repositories.map((repository) => (
               <label key={repository.id}>
                 <input
@@ -335,9 +335,9 @@ export function DraftCard({
             {!repositories.length ? (
               <p className="muted">
                 {loadingRepositories
-                  ? chatT("正在读取代码仓库…", "Đang đọc kho mã…")
+                  ? uiText("正在读取代码仓库…", "Loading repositories…")
                   : repositoryError ||
-                    chatT("尚无可选仓库，请检查目标项目的仓库配置。", "Chưa có kho mã để chọn, kiểm tra cấu hình kho mã của dự án đích.")}
+                    uiText("尚无可选仓库，请检查目标项目的仓库配置。", "No repositories available. Check repository settings for the target project.")}
               </p>
             ) : null}
           </fieldset>
@@ -348,7 +348,7 @@ export function DraftCard({
           </p>
         ) : null}
         <details className="operation-parameters">
-          <summary>{chatT("查看完整操作参数", "Xem tham số thao tác đầy đủ")}</summary>
+          <summary>查看完整操作参数</summary>
           <pre className="artifact-source">
             {JSON.stringify(
               {
@@ -376,7 +376,7 @@ export function DraftCard({
       {error ? <p className="error">{error}</p> : null}
       {draft.decision === "expired" && !draft.inherited ? (
         <button type="button" className="quiet-button" disabled>
-          {chatT("已超时，AI 助手直接执行", "Đã hết thời gian, trợ lý AI trực tiếp thực thi")}
+          已超时，AI 助手直接执行
         </button>
       ) : null}
       {!draft.inherited && !target && onApply && !declined ? (
@@ -407,18 +407,18 @@ export function DraftCard({
           }}
         >
           {draft.resolved ? (
-            chatT("已完成", "Đã hoàn tất")
+            "已完成"
           ) : draft.saved ? (
             <>
               <Check size={14} />
-              {chatT("已执行", "Đã thực thi")}
+              已执行
             </>
           ) : busy ? (
-            chatT("执行中…", "Đang thực thi…")
+            "执行中…"
           ) : draft.proposal ? (
-            draft.tool === "issues_save" ? chatT("建需求并走 LOOP", "Tạo yêu cầu và chạy LOOP") : chatT("走 LOOP", "Chạy LOOP")
+            draft.tool === "issues_save" ? "建需求并走 LOOP" : "走 LOOP"
           ) : (
-            chatT(`确认${summary.title}`, `Xác nhận ${summary.title}`)
+            uiText(`确认${summary.title}`, displayCopy(summary.title))
           )}
         </button>
       ) : null}
@@ -430,7 +430,7 @@ export function DraftCard({
             disabled={busy}
             onClick={() => decide("declined")}
           >
-            {draft.proposal.timing === "start" ? chatT("让 AI 助手自己做", "Để trợ lý AI tự làm") : chatT("不需要", "Không cần")}
+            {draft.proposal.timing === "start" ? "让 AI 助手自己做" : "不需要"}
           </button>
           <button
             type="button"
@@ -438,7 +438,7 @@ export function DraftCard({
             disabled={busy}
             onClick={() => decide("muted")}
           >
-            {chatT("本会话不再建议", "Không đề xuất lại trong cuộc trò chuyện này")}
+            本会话不再建议
           </button>
         </div>
       ) : null}
@@ -460,8 +460,8 @@ export function DraftCard({
           }}
         >
           {context.issueId === savedIssue.id
-            ? chatT("已关联到当前会话", "Đã liên kết với cuộc trò chuyện hiện tại")
-            : chatT("关联到当前会话", "Liên kết với cuộc trò chuyện hiện tại")}
+            ? uiText("已关联到当前会话", "Linked to this conversation")
+            : uiText("关联到当前会话", "Link to this conversation")}
         </button>
       ) : null}
     </div>
@@ -528,11 +528,11 @@ export default function SidePanel({
   async function action(kind) {
     setError("");
     if (!projectId) {
-      setError(chatT("请先点右上角的项目名称选择或绑定项目。", "Trước tiên nhấp tên dự án ở góc trên bên phải để chọn hoặc liên kết dự án."));
+      setError(uiText("请先点右上角的项目名称选择或绑定项目。", "Select or bind a project from the top right first."));
       return;
     }
     if (!workflowId || !name.trim()) {
-      setError(chatT("请填写名称并选择流程模板。", "Vui lòng điền tên và chọn mẫu quy trình."));
+      setError(uiText("请填写名称并选择流程模板。", "Enter a name and select a LOOP template."));
       return;
     }
     setBusy(true);
@@ -556,7 +556,7 @@ export default function SidePanel({
           throw Error(
             response.error?.message ||
               response.result?.content?.[0]?.text ||
-              chatT("创建失败", "Tạo thất bại"),
+              uiText("创建失败", "Creation failed"),
           );
         setWorkflowId(id);
       } else {
@@ -588,9 +588,9 @@ export default function SidePanel({
     }
   }
   return (
-    <aside className="side-panel" aria-label={chatT("产物与 LOOP", "Sản phẩm đầu ra và LOOP")}>
+    <aside className="side-panel" aria-label="产物与 LOOP">
       <header className="panel-tabs">
-        <SlidingTabs aria-label={chatT("右侧面板", "Bảng bên phải")}>
+        <SlidingTabs aria-label="右侧面板">
           <button
             role="tab"
             aria-selected={tab === "files"}
@@ -600,7 +600,7 @@ export default function SidePanel({
             }}
           >
             <Folder size={14} />
-            {chatT("产物", "Sản phẩm đầu ra")}
+            产物
             {artifacts.length ? (
               <span className="count">{artifacts.length}</span>
             ) : null}
@@ -617,7 +617,7 @@ export default function SidePanel({
             LOOP
           </button>
         </SlidingTabs>
-        <IconButton label={chatT("关闭侧边栏", "Đóng thanh bên")} onClick={onClose}>
+        <IconButton label="关闭侧边栏" onClick={onClose}>
           <X size={17} />
         </IconButton>
       </header>
@@ -625,7 +625,7 @@ export default function SidePanel({
         {selected ? (
           <>
             <button className="back-link" onClick={() => setSelected(null)}>
-              {chatT("← 所有产物", "← Mọi sản phẩm đầu ra")}
+              ← 所有产物
             </button>
             <ArtifactPreview
               artifact={selected}
@@ -643,18 +643,19 @@ export default function SidePanel({
         ) : tab === "files" ? (
           <>
             <div className="panel-heading">
-              <h2>{chatT("会话产物", "Sản phẩm đầu ra cuộc trò chuyện")}</h2>
+              <h2>会话产物</h2>
               <small>
                 {chat.projects.find((p) => p.id === projectId)?.name ||
-                  chatT("个人对话", "Cuộc trò chuyện cá nhân")}
+                  "个人对话"}
               </small>
             </div>
             {!artifacts.length ? (
               <div className="panel-empty">
                 <File size={28} />
-                <h3>{chatT("产物会显示在这里", "Sản phẩm đầu ra sẽ xuất hiện tại đây")}</h3>
+                <h3>产物会显示在这里</h3>
                 <p>
-                  {chatT("对话中的图片、文件、图表、代码和 LOOP 草稿会自动汇集，点击即可查看。", "Hình ảnh, tệp, biểu đồ, mã và bản nháp LOOP trong cuộc trò chuyện được tự động tập hợp tại đây. Nhấp để xem.")}
+                  对话中的图片、文件、图表、代码和 LOOP
+                  草稿会自动汇集，点击即可查看。
                 </p>
               </div>
             ) : (
@@ -691,40 +692,40 @@ export default function SidePanel({
           <>
             <div className="panel-heading">
               <h2>LOOP</h2>
-              <IconButton label={chatT("刷新 LOOP 与运行", "Làm mới LOOP và lượt chạy")} onClick={() => void load()}>
+              <IconButton label="刷新 LOOP 与运行" onClick={() => void load()}>
                 <RefreshCw size={16} />
               </IconButton>
             </div>
             <label className="field">
-              {chatT("项目", "Dự án")}
+              项目
               <div className="project-static">
                 <Folder size={14} />
                 {chat.projects.find((p) => p.id === projectId)?.name ||
-                  chatT("尚未绑定项目", "Chưa liên kết dự án")}
+                  uiText("尚未绑定项目", "No project bound")}
               </div>
             </label>
             <label className="field">
-              {chatT("名称", "Tên")}
+              名称
               <input
-                placeholder={chatT("新流程或这次要做的事", "Quy trình mới hoặc việc cần làm lần này")}
+                placeholder={uiText("新流程或这次要做的事", "New LOOP or task name")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <label className="field">
-              {chatT("说明", "Mô tả")}
+              说明
               <textarea
                 rows={3}
-                placeholder={chatT("派发时会成为需求说明", "Sẽ trở thành mô tả yêu cầu khi điều phối")}
+                placeholder={uiText("派发时会成为需求说明", "Used as the requirement description when dispatched")}
                 value={detail}
                 onChange={(e) => setDetail(e.target.value)}
               />
             </label>
             <label className="field">
-              {chatT("流程模板", "Mẫu quy trình")}
+              流程模板
               <HarnessSelect
                 value={workflowId}
-                ariaLabel={chatT("流程模板", "Mẫu quy trình")}
+                ariaLabel="流程模板"
                 onChange={(e) => setWorkflowId(e.target.value)}
                 options={workflows.map((w) => ({ value: w.id, label: w.name, asTyped: true }))}
               />
@@ -737,19 +738,19 @@ export default function SidePanel({
                     id: "workflow-" + workflowId,
                     name:
                       workflows.find((w) => w.id === workflowId)?.name ||
-                      chatT("LOOP 定义", "Định nghĩa LOOP"),
+                      uiText("LOOP 定义", "LOOP definition"),
                     kind: "sop",
                     content: JSON.stringify(
                       workflows.find((w) => w.id === workflowId),
                       null,
                       2,
                     ),
-                    source: chatT("项目 LOOP", "LOOP của dự án"),
+                    source: "项目 LOOP",
                   })
                 }
               >
                 <ChevronRight size={14} />
-                {chatT("查看 LOOP 定义", "Xem định nghĩa LOOP")}
+                查看 LOOP 定义
               </button>
             ) : null}
             <div className="button-row">
@@ -758,7 +759,7 @@ export default function SidePanel({
                 className="quiet-button"
                 onClick={() => action("clone")}
               >
-                {chatT("创建 LOOP", "Tạo LOOP")}
+                创建 LOOP
               </button>
               <button
                 disabled={busy}
@@ -766,7 +767,7 @@ export default function SidePanel({
                 onClick={() => action("dispatch")}
               >
                 <Play size={13} />
-                {busy ? chatT("处理中…", "Đang xử lý…") : chatT("派发 LOOP", "Điều phối LOOP")}
+                {busy ? "处理中…" : "派发 LOOP"}
               </button>
             </div>
             {error ? (
@@ -775,7 +776,7 @@ export default function SidePanel({
               </p>
             ) : null}
             <section className="panel-section">
-              <h3>{chatT("聊天生成的操作草稿", "Bản nháp thao tác tạo qua trò chuyện")}</h3>
+              <h3>聊天生成的操作草稿</h3>
               {artifacts
                 .filter((a) => a.kind === "sop")
                 .map((a) => (
@@ -792,12 +793,12 @@ export default function SidePanel({
                 ))}
               {!artifacts.some((a) => a.kind === "sop") ? (
                 <p className="muted">
-                  {chatT("在聊天中描述要创建或派发的 LOOP，草稿将在这里等待确认。", "Mô tả LOOP cần tạo hoặc điều phối trong trò chuyện; bản nháp sẽ chờ xác nhận tại đây.")}
+                  在聊天中描述要创建或派发的 LOOP，草稿将在这里等待确认。
                 </p>
               ) : null}
             </section>
             <section className="panel-section">
-              <h3>{chatT("项目运行", "Lượt chạy dự án")}</h3>
+              <h3>项目运行</h3>
               {runs.map((run) => (
                 <button
                   className="run-row"
@@ -815,7 +816,7 @@ export default function SidePanel({
                 </button>
               ))}
               {!runs.length ? (
-                <p className="muted">{chatT("这个项目暂时没有运行。", "Dự án này hiện chưa có lượt chạy.")}</p>
+                <p className="muted">这个项目暂时没有运行。</p>
               ) : null}
             </section>
             {openRun ? (
@@ -829,7 +830,7 @@ export default function SidePanel({
                         ?.name || id}
                       <small>{loopRunStatusLabel(node, { step: true })}</small>
                     </summary>
-                    <pre>{node.output || chatT("暂无输出", "Chưa có đầu ra")}</pre>
+                    <pre>{node.output || "暂无输出"}</pre>
                   </details>
                 ))}
                 {openRun.artifacts?.map((a) => (
@@ -841,7 +842,7 @@ export default function SidePanel({
                         ...a,
                         mimeType: a.mediaType,
                         kind: a.mediaType === "image/svg+xml" ? "svg" : "code",
-                        source: chatT("LOOP 运行产物", "Sản phẩm đầu ra của lượt chạy LOOP"),
+                        source: uiText("LOOP 运行产物", "LOOP run artifact"),
                         url: `/api/runs/${encodeURIComponent(openRun.id)}/artifacts/${encodeURIComponent(a.id)}`,
                       })
                     }

@@ -1,26 +1,3 @@
-import { chatT } from "./locale.js";
-const builtinDisplay = (value) => chatT(value, Object.hasOwn(BUILTIN_VI, value) ? BUILTIN_VI[value] : value);
-const quickAccessListSeparator = () => chatT("、", ", ");
-const BUILTIN_VI = {
-  "需求定型": "Định hình yêu cầu",
-  "方案设计": "Thiết kế giải pháp",
-  "代码实现": "Triển khai mã",
-  "独立评审": "Rà soát độc lập",
-  "测试验证": "Xác minh kiểm thử",
-  "发起 MR": "Mở MR",
-  "交付汇总": "Tổng kết bàn giao",
-  "通用后端交付 SOP": "SOP bàn giao backend chung",
-  "后端交付 SOP": "SOP bàn giao backend",
-  "通用后端交付 LOOP": "LOOP bàn giao backend chung",
-  "后端交付 LOOP": "LOOP bàn giao backend",
-  "澄清需求边界与验收标准": "Làm rõ phạm vi yêu cầu và tiêu chí nghiệm thu",
-  "产出技术方案与实现计划": "Tạo phương án kỹ thuật và kế hoạch triển khai",
-  "在工作分支实现并自测": "Triển khai và tự kiểm thử trên nhánh làm việc",
-  "审查改动质量与规范": "Rà soát chất lượng và quy chuẩn thay đổi",
-  "运行测试并给出验收结论": "Chạy kiểm thử và đưa kết luận nghiệm thu",
-  "推送分支并创建合并请求": "Push nhánh và tạo yêu cầu hợp nhất",
-  "汇总产物与沉淀知识": "Tổng hợp sản phẩm đầu ra và lưu tri thức"
-};
 import React, {
   useCallback,
   useEffect,
@@ -30,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { displayProjectName } from "./display-copy.js";
 import { createPortal } from "react-dom";
 import "../../web/app/git-ssh.js";
 import HarnessIcon from "./HarnessIcon";
@@ -38,129 +16,158 @@ import { api, canChatInProject, canManageProjectRepos, write } from "./api";
 import { usePanelPresence } from "./usePanelPresence";
 import { EXECUTORS, personalEngineConfigured } from "./engines.js";
 import { openCredentialSettings } from "./credentials";
+import { uiText } from "./display-copy.js";
 import "./quick-access-wizard.css";
 
 const DEFAULT_SOP_ID = "generic-backend-delivery";
-const CREDENTIALS_REQUIRED = chatT("请先添加一个 Git 凭据或执行器。", "Trước tiên thêm một thông tin xác thực Git hoặc trình thực thi.");
+const DEFAULT_SOP_NAME_ZH = "通用后端交付 LOOP";
+const defaultSopName = () => uiText(DEFAULT_SOP_NAME_ZH, "Backend delivery LOOP");
+const credentialsRequired = () => uiText(
+  "请先添加一个 Git 凭据或执行器。",
+  "Add a Git credential or configure an executor to continue.",
+);
+const listSeparator = () => uiText("、", ", ");
 
 // Display names for the models users without their own key may use.
 export function sharedModelNames(models, fallback = "") {
   const list = Array.isArray(models) && models.length ? models : fallback ? [fallback] : [];
   return list
     .map((id) => (id === "deepseek-v4.1-flash" ? "Deepseek-V4.1-Flash" : id))
-    .join(quickAccessListSeparator());
+    .join(listSeparator());
 }
 
-const STEPS = [
+const wizardSteps = () => [
   {
     id: "auth",
-    title: chatT("凭据与授权", "Thông tin xác thực và cấp quyền"),
-    desc: chatT("仓库访问与执行器", "Truy cập kho mã và trình thực thi"),
+    title: uiText("凭据与授权", "Credentials and access"),
+    desc: uiText("仓库访问与执行器", "Repository access and executors"),
   },
   {
     id: "project",
-    title: chatT("项目与仓库", "Dự án và kho mã"),
-    desc: chatT("选择或新建项目，绑定 Git 仓库", "Chọn hoặc tạo dự án mới, liên kết kho Git"),
+    title: uiText("项目与仓库", "Projects & repositories"),
+    desc: uiText("选择或新建项目，绑定 Git 仓库", "Choose or create a project and link a Git repository"),
   },
   {
     id: "workflow",
-    title: chatT("默认角色与 LOOP", "Vai trò và LOOP mặc định"),
-    desc: chatT("使用平台默认角色与通用交付流程", "Dùng vai trò mặc định của nền tảng và quy trình bàn giao chung"),
+    title: uiText("默认角色与 LOOP", "Default roles and LOOP"),
+    desc: uiText("使用平台默认角色与通用交付流程", "Use the platform's default roles and delivery LOOP"),
   },
   {
     id: "done",
-    title: chatT("完成", "Hoàn tất"),
-    desc: chatT("保存配置，直接开始使用", "Lưu cấu hình, bắt đầu sử dụng ngay"),
+    title: uiText("完成", "Done"),
+    desc: uiText("保存配置，直接开始使用", "Save and start"),
   },
 ];
 
-// Vietnamese prompts are generated only when provisioning a new fallback SOP.
-// IDs, output artifact paths and template variables stay protocol-stable.
-const FALLBACK_ROLE_PROMPTS_VI = {
-  "loopforge-requirement": "Dựa trên yêu cầu đầu vào và hiện trạng kho mã, xác nhận mục tiêu, phạm vi, hạng mục loại trừ và tiêu chí nghiệm thu. Tạo tài liệu yêu cầu có cấu trúc cùng kế hoạch thực hiện.\n\nĐầu vào tác vụ: {{input}}",
-  "loopforge-design": "Phân tích mô-đun bị ảnh hưởng và chuỗi lời gọi; thiết kế giao diện, mô hình dữ liệu và phương án thay đổi tối thiểu. Nêu rõ rủi ro và phạm vi kiểm chứng.\n\nĐầu vào tác vụ: {{input}}",
-  "loopforge-implement": "Triển khai mã theo phương án và kế hoạch, chạy kiểm thử đơn vị của các mô-đun bị ảnh hưởng và ghi báo cáo thay đổi.\n\nĐầu vào tác vụ: {{input}}",
-  "loopforge-review": "Rà soát độc lập tính đúng đắn của thay đổi mã, nguy cơ hồi quy, ranh giới bảo mật và bằng chứng kiểm thử. Đưa ra kết luận rà soát.\n\nĐầu vào tác vụ: {{input}}",
-  "loopforge-test": "Thực hiện kiểm thử tự động hoặc kiểm thử hồi quy theo tiêu chí nghiệm thu. Đối chiếu từng tiêu chí và xuất báo cáo kiểm thử.\n\nĐầu vào tác vụ: {{input}}",
-  "loopforge-mr": "Đẩy nhánh làm việc lên kho mã, tạo hoặc cập nhật Pull Request và tổng hợp nội dung thay đổi.\n\nĐầu vào tác vụ: {{input}}",
-  "loopforge-summary": "Tổng hợp thay đổi đã bàn giao, kết quả xác minh và liên kết MR, đồng thời đúc kết kinh nghiệm dự án có thể tái sử dụng.\n\nĐầu vào tác vụ: {{input}}",
-};
-const fallbackRolePrompt = role => chatT(role.prompt, FALLBACK_ROLE_PROMPTS_VI[role.id] || role.prompt);
-
-const FALLBACK_ROLES = [
+const buildFallbackRoles = () => [
   {
     id: "loopforge-requirement",
-    name: "需求定型",
-    description: "澄清需求边界与验收标准",
-    prompt: "根据需求输入与代码库现状，确认目标、范围、排除项与验收标准，产出结构化需求说明与执行计划。\n\n任务输入：{{input}}",
+    name: uiText("需求定型", "Requirements clarification"),
+    description: uiText("澄清需求边界与验收标准", "Clarify scope and acceptance criteria"),
+    prompt: uiText(
+      "根据需求输入与代码库现状，确认目标、范围、排除项与验收标准，产出结构化需求说明与执行计划。\n\n任务输入：{{input}}",
+      "Review the request and codebase. Confirm the goals, scope, exclusions, and acceptance criteria. Produce a structured requirements document and execution plan in English.\n\nTask input: {{input}}",
+    ),
     artifactId: "requirement-report",
     artifactPath: "requirement-report.md",
   },
   {
     id: "loopforge-design",
-    name: "方案设计",
-    description: "产出技术方案与实现计划",
-    prompt: "分析受影响模块与调用链，设计接口、数据模型与最小改动方案，明确风险与验证范围。\n\n任务输入：{{input}}",
+    name: uiText("方案设计", "Technical design"),
+    description: uiText("产出技术方案与实现计划", "Produce a technical design and implementation plan"),
+    prompt: uiText(
+      "分析受影响模块与调用链，设计接口、数据模型与最小改动方案，明确风险与验证范围。\n\n任务输入：{{input}}",
+      "Analyze the affected modules and call paths. Design the interfaces, data model, and smallest viable change. Document the risks and validation scope in English.\n\nTask input: {{input}}",
+    ),
     artifactId: "tech-design",
     artifactPath: "tech-design.md",
   },
   {
     id: "loopforge-implement",
-    name: "代码实现",
-    description: "在工作分支实现并自测",
-    prompt: "按方案与计划完成代码实现，运行受影响模块的单元测试并记录变更报告。\n\n任务输入：{{input}}",
+    name: uiText("代码实现", "Implementation"),
+    description: uiText("在工作分支实现并自测", "Implement and test the changes on the working branch"),
+    prompt: uiText(
+      "按方案与计划完成代码实现，运行受影响模块的单元测试并记录变更报告。\n\n任务输入：{{input}}",
+      "Implement the design on the working branch, run unit tests for the affected modules, and write a change report in English.\n\nTask input: {{input}}",
+    ),
     artifactId: "change-report",
     artifactPath: "change-report.md",
   },
   {
     id: "loopforge-review",
-    name: "独立评审",
-    description: "审查改动质量与规范",
-    prompt: "独立审查代码改动的正确性、回归风险、安全边界与测试证据，给出评审结论。\n\n任务输入：{{input}}",
+    name: uiText("独立评审", "Independent review"),
+    description: uiText("审查改动质量与规范", "Review the changes for quality and conformance"),
+    prompt: uiText(
+      "独立审查代码改动的正确性、回归风险、安全边界与测试证据，给出评审结论。\n\n任务输入：{{input}}",
+      "Independently review the changes for correctness, regression risk, and security boundaries. Assess the test evidence and write your findings and verdict in English.\n\nTask input: {{input}}",
+    ),
     artifactId: "review-report",
     artifactPath: "review-report.md",
   },
   {
     id: "loopforge-test",
-    name: "测试验证",
-    description: "运行测试并给出验收结论",
-    prompt: "按验收标准执行自动化或回归测试，核对每条验收项并输出测试报告。\n\n任务输入：{{input}}",
+    name: uiText("测试验证", "Test validation"),
+    description: uiText("运行测试并给出验收结论", "Run tests and report the acceptance results"),
+    prompt: uiText(
+      "按验收标准执行自动化或回归测试，核对每条验收项并输出测试报告。\n\n任务输入：{{input}}",
+      "Run automated or regression tests against the acceptance criteria. Verify each criterion and write the test report in English.\n\nTask input: {{input}}",
+    ),
     artifactId: "test-report",
     artifactPath: "test-report.md",
   },
   {
     id: "loopforge-mr",
-    name: "发起 MR",
-    description: "推送分支并创建合并请求",
-    prompt: "将工作分支推送到代码仓库，创建或更新 Pull Request 并整理变更摘要。\n\n任务输入：{{input}}",
+    name: uiText("发起 MR", "Open a pull request"),
+    description: uiText("推送分支并创建合并请求", "Push the branch and open a pull request"),
+    prompt: uiText(
+      "将工作分支推送到代码仓库，创建或更新 Pull Request 并整理变更摘要。\n\n任务输入：{{input}}",
+      "Push the working branch to the repository. Open or update its pull request and describe the changes in English.\n\nTask input: {{input}}",
+    ),
     artifactId: "mr-body",
     artifactPath: "mr-body.md",
   },
   {
     id: "loopforge-summary",
-    name: "交付汇总",
-    description: "汇总产物与沉淀知识",
-    prompt: "汇总本次交付的改动、验证结果与 MR 链接，提炼可复用的项目经验。\n\n任务输入：{{input}}",
+    name: uiText("交付汇总", "Delivery summary"),
+    description: uiText("汇总产物与沉淀知识", "Summarize the artifacts and capture reusable findings"),
+    prompt: uiText(
+      "汇总本次交付的改动、验证结果与 MR 链接，提炼可复用的项目经验。\n\n任务输入：{{input}}",
+      "Summarize the changes, validation results, and pull request links in English. Record what the project can reuse in future work.\n\nTask input: {{input}}",
+    ),
     artifactId: "summary-report",
     artifactPath: "summary-report.md",
   },
 ];
 
-const FALLBACK_NODES = [
-  { id: "requirement", name: "需求定型", type: "agent", agentId: "loopforge-requirement", metricStage: "clarification" },
-  { id: "design", name: "方案设计", type: "agent", agentId: "loopforge-design", metricStage: "development" },
-  { id: "implement", name: "代码实现", type: "agent", agentId: "loopforge-implement", metricStage: "development" },
-  { id: "review", name: "独立评审", type: "agent", agentId: "loopforge-review", metricStage: "testing" },
-  { id: "test", name: "测试验证", type: "agent", agentId: "loopforge-test", metricStage: "testing" },
-  { id: "mr", name: "发起 MR", type: "agent", agentId: "loopforge-mr", metricStage: "development" },
-  { id: "summary", name: "交付汇总", type: "agent", agentId: "loopforge-summary", metricStage: "none" },
+const FALLBACK_STAGES = [
+  { id: "requirement", metricStage: "clarification" },
+  { id: "design", metricStage: "development" },
+  { id: "implement", metricStage: "development" },
+  { id: "review", metricStage: "testing" },
+  { id: "test", metricStage: "testing" },
+  { id: "mr", metricStage: "development" },
+  { id: "summary", metricStage: "none" },
 ];
 
-const BRANCH_OPTIONS = [
-  { value: "main", label: "main", hint: chatT("GitHub 默认主分支", "Nhánh chính mặc định của GitHub") },
-  { value: "master", label: "master", hint: chatT("传统主分支", "Nhánh chính truyền thống") },
-  { value: "preview", label: "preview", hint: chatT("预发验证分支", "Nhánh xác minh trước phát hành") },
-  { value: "develop", label: "develop", hint: chatT("开发集成分支", "Nhánh tích hợp phát triển") },
+function buildFallbackTemplate() {
+  const roles = buildFallbackRoles();
+  const nodes = FALLBACK_STAGES.map((node) => {
+    const agentId = `loopforge-${node.id}`;
+    return {
+      ...node,
+      agentId,
+      type: "agent",
+      name: roles.find((role) => role.id === agentId).name,
+    };
+  });
+  return { roles, nodes };
+}
+
+const branchOptions = () => [
+  { value: "main", label: "main", hint: uiText("GitHub 默认主分支", "GitHub's default branch") },
+  { value: "master", label: "master", hint: uiText("传统主分支", "Traditional default branch") },
+  { value: "preview", label: "preview", hint: uiText("预发验证分支", "Pre-release validation branch") },
+  { value: "develop", label: "develop", hint: uiText("开发集成分支", "Development integration branch") },
 ];
 
 let closeActiveSelect = null;
@@ -174,10 +181,10 @@ export function HarnessSelect({
   value,
   options = [],
   onChange,
-  placeholder = chatT("请选择", "Vui lòng chọn"),
+  placeholder = uiText("请选择", "Select an option"),
   ariaLabel,
   searchable = false,
-  searchPlaceholder = chatT("搜索选项…", "Tìm tùy chọn…"),
+  searchPlaceholder = uiText("搜索选项…", "Search options…"),
   allowCustom = false,
   disabled = false,
 }) {
@@ -230,8 +237,8 @@ export function HarnessSelect({
       ? [
           {
             value: trimmed,
-            label: chatT(`使用 "${trimmed}"`, `Dùng "${trimmed}"`),
-            hint: chatT("自定义", "Tùy chỉnh"),
+            label: uiText(`使用 "${trimmed}"`, `Use "${trimmed}"`),
+            hint: uiText("自定义", "Custom"),
             custom: true,
           },
         ]
@@ -458,7 +465,7 @@ export function HarnessSelect({
                       >
                         <span
                           className="qa-select-option-label"
-                          data-i18n-skip={row.custom ? undefined : ""}
+                          data-i18n-skip=""
                         >
                           {row.label}
                         </span>
@@ -479,7 +486,7 @@ export function HarnessSelect({
                     );
                   })
                 ) : (
-                  <p className="qa-select-empty">{chatT("没有匹配的选项", "Không có tùy chọn phù hợp")}</p>
+                  <p className="qa-select-empty">{uiText("没有匹配的选项", "No matching options")}</p>
                 )}
               </div>
             </div>,
@@ -510,7 +517,7 @@ export function HarnessSwitch({ checked, onChange, disabled = false, label }) {
 }
 
 /** Pill whose dot pops once each time `ok` flips; alternating keyframe names restart it. */
-function StatusPill({ ok, okLabel = chatT("已就绪", "Đã sẵn sàng"), needLabel = chatT("待配置", "Chờ cấu hình") }) {
+function StatusPill({ ok, okLabel = uiText("已就绪", "Ready"), needLabel = uiText("待配置", "Not configured") }) {
   const previous = useRef(ok);
   const [pops, setPops] = useState(0);
   useEffect(() => {
@@ -529,9 +536,10 @@ function StatusPill({ ok, okLabel = chatT("已就绪", "Đã sẵn sàng"), need
 }
 
 function VerifyMessage({ result, okText }) {
+  const missing = (result.missing || []).join(listSeparator());
   const text = result.valid
     ? okText
-    : result.error || chatT(`缺少权限：${(result.missing || []).join(quickAccessListSeparator())}`, `Thiếu quyền: ${(result.missing || []).join(", ")}`);
+    : result.error || uiText(`缺少权限：${missing}`, `Missing permissions: ${missing}`);
   return (
     <p
       key={text}
@@ -635,13 +643,13 @@ function deriveProjectKey(value) {
   return clean || "PROJ";
 }
 
-async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
+async function provisionFallbackProjectSOP(projectId, workflowId, owner, template) {
   const sandboxId = `local-${projectId}`.slice(0, 60);
   await write(
     "/api/sandboxes",
     {
       id: sandboxId,
-      name: chatT("本地开发沙箱", "Sandbox phát triển cục bộ"),
+      name: uiText("本地开发沙箱", "Local development sandbox"),
       projectId,
       driver: "native",
       shared: false,
@@ -650,18 +658,18 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
   );
 
   const agentIdMap = {};
-  for (const role of FALLBACK_ROLES) {
+  for (const role of template.roles) {
     const agentId = `${role.id}-${projectId}`.slice(0, 60);
     agentIdMap[role.id] = agentId;
     await write(
       "/api/agents",
       {
         id: agentId,
-        name: builtinDisplay(role.name),
+        name: role.name,
         projectId,
         version: 1,
-        description: builtinDisplay(role.description),
-        prompt: fallbackRolePrompt(role),
+        description: role.description,
+        prompt: role.prompt,
         artifactOutputs: [
           {
             name: role.artifactId,
@@ -675,9 +683,9 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
     );
   }
 
-  const nodes = FALLBACK_NODES.map((node, index) => ({
+  const nodes = template.nodes.map((node, index) => ({
     id: node.id,
-    name: builtinDisplay(node.name),
+    name: node.name,
     type: "agent",
     agentId: agentIdMap[node.agentId] || node.agentId,
     metricStage: node.metricStage || "development",
@@ -705,7 +713,7 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
     "/api/workflows",
     {
       id: workflowId,
-      name: builtinDisplay("后端交付 LOOP"),
+      name: uiText("后端交付 LOOP", "Backend delivery LOOP"),
       projectId,
       owner,
       status: "draft",
@@ -713,11 +721,9 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
       revision: 0,
       sopLane: "backend",
       sandboxProfileId: sandboxId,
-      tags: [chatT("快速接入", "Kết nối nhanh"), `generic-source:${DEFAULT_SOP_ID}`],
-      description: chatT(
-        "从需求定型、方案设计、代码实现、独立评审、测试验证到发起 MR 的标准交付流程。",
-        "Quy trình bàn giao tiêu chuẩn từ định hình yêu cầu, thiết kế giải pháp, triển khai mã, rà soát độc lập và kiểm thử xác minh đến mở MR.",
-      ),
+      tags: [uiText("快速接入", "quick-setup"), `generic-source:${DEFAULT_SOP_ID}`],
+      description:
+        uiText("从需求定型、方案设计、代码实现、独立评审、测试验证到发起 MR 的标准交付流程。", "A standard delivery workflow for clarification, design, implementation, review, testing, and pull request creation."),
       nodes,
       edges,
     },
@@ -782,6 +788,9 @@ export default function QuickAccessWizard({
   const bodyRef = useRef(null);
   const presence = usePanelPresence(open, 300);
   const reopenedWhileClosing = presence.phase === "closing";
+  const fallbackTemplate = useMemo(buildFallbackTemplate, []);
+  const branches = useMemo(branchOptions, []);
+  const sharedModels = sharedModelNames(sponsoredModels, sponsoredModel);
 
   const editableProjects = useMemo(
     () =>
@@ -795,7 +804,7 @@ export default function QuickAccessWizard({
     () =>
       editableProjects.map((project) => ({
         value: project.id,
-        label: project.name,
+        label: displayProjectName(project.id, project.name),
         asTyped: true,
         hint: project.key || project.id,
       })),
@@ -809,14 +818,14 @@ export default function QuickAccessWizard({
       : [
           {
             id: DEFAULT_SOP_ID,
-            name: "通用后端交付 LOOP",
+            name: defaultSopName(),
             description:
-              "从需求定型、方案设计、代码实现、独立评审、测试验证到发起 MR 的标准交付链路。",
+              uiText("从需求定型、方案设计、代码实现、独立评审、测试验证到发起 MR 的标准交付链路。", "A standard delivery workflow for clarification, design, implementation, review, testing, and pull request creation."),
             generic: true,
-            nodes: FALLBACK_NODES,
+            nodes: fallbackTemplate.nodes,
           },
         ];
-  }, [workflows]);
+  }, [workflows, fallbackTemplate.nodes]);
 
   const currentProject = useMemo(
     () =>
@@ -874,26 +883,26 @@ export default function QuickAccessWizard({
   const sopSelectOptions = useMemo(
     () =>
       availableWorkflows.map((workflow) => {
-        const stageCount = (workflow.nodes || FALLBACK_NODES).filter(
+        const stageCount = (workflow.nodes || fallbackTemplate.nodes).filter(
           (n) => n.type === "agent",
         ).length;
         const scopeLabel = workflow.generic
-          ? chatT("平台默认模板", "Mẫu mặc định nền tảng", "Platform default template")
+          ? uiText("平台默认模板", "Platform template")
           : projectMode === "existing" &&
               workflow.projectId === currentProject?.id
-            ? chatT("本项目已有 LOOP（直接复用）", "LOOP hiện có của dự án (dùng lại trực tiếp)", "Existing project LOOP (reuse directly)")
-            : chatT("共享 LOOP", "LOOP dùng chung", "Shared LOOP");
+            ? uiText("本项目已有 LOOP（直接复用）", "Existing project LOOP")
+            : uiText("共享 LOOP", "Shared LOOP");
         return {
           value: workflow.id,
-          label: workflow.generic && workflow.id === DEFAULT_SOP_ID &&
-            ["通用后端交付 LOOP", "LOOP bàn giao backend chung"].includes(workflow.name)
-              ? chatT("通用后端交付 LOOP", "LOOP bàn giao backend chung", "General backend delivery LOOP")
-              : workflow.name,
+          label: workflow.name,
           asTyped: true,
-          hint: chatT(`${stageCount} 个阶段 · ${scopeLabel}`, `${stageCount} giai đoạn · ${scopeLabel}`, `${stageCount} ${stageCount === 1 ? "stage" : "stages"} · ${scopeLabel}`),
+          hint: uiText(
+            `${stageCount} 个阶段 · ${scopeLabel}`,
+            `${stageCount} ${stageCount === 1 ? "stage" : "stages"} · ${scopeLabel}`,
+          ),
         };
       }),
-    [availableWorkflows, currentProject, projectMode],
+    [availableWorkflows, currentProject, projectMode, fallbackTemplate.nodes],
   );
 
   const activeWorkflow = useMemo(
@@ -975,7 +984,7 @@ export default function QuickAccessWizard({
         } else {
           setProjectMode("create");
           const login = loginName || "team";
-          const suggestedName = chatT(`${chineseName || login} 的项目`, `Dự án của ${chineseName || login}`);
+          const suggestedName = uiText(`${chineseName || login} 的项目`, `${login}'s project`);
           setNewProjectName(suggestedName);
           setNewProjectId(slugifyProjectId(`${login}-project`) || "my-project");
           setNewProjectKey(deriveProjectKey(login));
@@ -1033,7 +1042,7 @@ export default function QuickAccessWizard({
       }
       if (event.data?.type !== "agentflow-credentials-changed") return;
       setCredentialsPending(true);
-      setError(previous => previous === CREDENTIALS_REQUIRED ? "" : previous);
+      setError(previous => previous === credentialsRequired() ? "" : previous);
       refresh();
     };
     refresh();
@@ -1123,15 +1132,16 @@ export default function QuickAccessWizard({
       );
       if (matched.length) return matched;
     }
-    return templateAgents.length ? templateAgents : FALLBACK_ROLES;
-  }, [activeWorkflow, projectAgents, currentProject?.id, templateAgents]);
+    return templateAgents.length ? templateAgents : fallbackTemplate.roles;
+  }, [activeWorkflow, projectAgents, currentProject?.id, templateAgents, fallbackTemplate.roles]);
 
   if (!presence.mounted) return null;
 
   const closing = presence.phase === "closing";
-  const activeStepIndex = phase === "success" ? STEPS.length - 1 : step;
-  const activeStep = STEPS[activeStepIndex] || STEPS[0];
-  const wizardStepCount = STEPS.length - 1;
+  const steps = wizardSteps();
+  const activeStepIndex = phase === "success" ? steps.length - 1 : step;
+  const activeStep = steps[activeStepIndex] || steps[0];
+  const wizardStepCount = steps.length - 1;
   const gitHubReady = Boolean(storedUser?.gitHubCredentialConfigured);
   const gongfengReady = Boolean(storedUser?.gitTokenOAuth);
   const hasGit = gitHubReady || gongfengReady || Boolean(storedUser?.gitSshKeyConfigured) || gitHttpHosts.length > 0;
@@ -1143,7 +1153,7 @@ export default function QuickAccessWizard({
     if (repo?.provider === "ssh") return { label: "Git SSH", ready: hasSSHKey(repo) };
     if (["http", "https"].includes(repo?.provider)) return { label: `Git ${repo.provider.toUpperCase()}`, ready: gitHttpHosts.includes(repo.host) };
     if (repo?.provider === "github") return { label: "GitHub", ready: gitHubReady };
-    if (repo?.provider === "gongfeng") return { label: chatT("工蜂", "Gongfeng"), ready: gongfengReady };
+    if (repo?.provider === "gongfeng") return { label: uiText("工蜂", "Gongfeng"), ready: gongfengReady };
     return { label: "Git", ready: hasGit };
   };
   const selectedRepo = (bindRepoNow && parsedRepo) || parseSavedRepo(defaultRepo, gongfengHost);
@@ -1152,7 +1162,7 @@ export default function QuickAccessWizard({
   const cliReady = readyCLIs.length > 0 || Boolean(sponsoredModel);
   const nodes =
     activeWorkflow?.nodes?.filter((node) => node.type === "agent") ||
-    FALLBACK_NODES;
+    fallbackTemplate.nodes;
 
   function goToStep(next) {
     setDirection(next < step ? "back" : "forward");
@@ -1202,11 +1212,11 @@ export default function QuickAccessWizard({
     if (activeStep.id === "auth") {
       if (gitToken.trim()) {
         if (!(await verifyGit())) {
-          setError(chatT("GitHub 令牌未保存，请检查校验结果。", "Token GitHub chưa lưu; kiểm tra kết quả xác minh."));
+          setError(uiText("GitHub 令牌未保存，请检查校验结果。", "Your GitHub token was not saved. Check the verification result."));
           return;
         }
       } else if (!hasGit && !cliReady) {
-        setError(CREDENTIALS_REQUIRED);
+        setError(credentialsRequired());
         return;
       }
       goToStep(1);
@@ -1216,30 +1226,32 @@ export default function QuickAccessWizard({
       if (projectMode === "create") {
         const id = slugifyProjectId(newProjectId || newProjectName);
         if (!id || !newProjectName.trim()) {
-          setError(chatT("请填写项目名称和项目标识。", "Vui lòng điền tên và định danh dự án."));
+          setError(uiText("请填写项目名称和项目标识。", "Enter a project name and ID."));
           return;
         }
         // Saving a project with an existing id replaces it (members, TAPD
         // settings), so "new project" must never land on an existing one.
         if (catalogProjects.some((item) => item.id === id)) {
-          setError(
-            chatT(`项目标识「${id}」已被现有项目使用。请换一个标识，或切换到「选择已有项目」。`, `Định danh dự án “${id}” đã được dùng. Dùng định danh khác hoặc chuyển sang “Chọn dự án hiện có”.`),
-          );
+          setError(uiText(
+            `项目标识「${id}」已被现有项目使用。请换一个标识，或切换到「选择已有项目」。`,
+            `A project already uses the ID "${id}". Choose a different ID or select the existing project.`,
+          ));
           return;
         }
       } else if (!currentProject) {
-        setError(chatT("请选择一个项目，或切换到新建项目。", "Chọn một dự án hoặc chuyển sang tạo dự án mới."));
+        setError(uiText("请选择一个项目，或切换到新建项目。", "Choose an existing project or create a new one."));
         return;
       }
       if (bindRepoNow && repoUrl.trim() && repoBindBlocked) {
-        setError(
-          chatT(`你不是「${currentProject?.name || "该项目"}」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。`, `Bạn không phải chủ sở hữu của “${currentProject?.name || "dự án này"}”, nên không thể liên kết kho mã. Tạo dự án riêng và liên kết, hoặc tắt “Liên kết kho mã” để tiếp tục trải nghiệm.`),
-        );
+        setError(uiText(
+          `你不是「${currentProject?.name || "该项目"}」的 Owner，不能为它绑定仓库。请新建自己的项目并绑定，或关闭「绑定仓库」继续体验。`,
+          "Only project owners and platform administrators can link a repository. Create your own project or continue without linking one.",
+        ));
         return;
       }
       if (bindRepoNow && repoUrl.trim() && !parsedRepo) {
         setError(
-          chatT("请输入 Git HTTP(S) 仓库链接或 Git SSH 克隆地址。", "Nhập liên kết kho Git HTTP(S) hoặc địa chỉ clone Git SSH."),
+          uiText("请输入 Git HTTP(S) 仓库链接或 Git SSH 克隆地址。", "Enter a Git HTTP(S) repository URL or a Git SSH clone URL."),
         );
         return;
       }
@@ -1263,9 +1275,10 @@ export default function QuickAccessWizard({
         const id = slugifyProjectId(newProjectId || newProjectName);
         const key = deriveProjectKey(newProjectKey || id);
         if (catalogProjects.some((item) => item.id === id))
-          throw new Error(
-            chatT(`项目标识「${id}」已被现有项目使用，请换一个标识。`, `Định danh dự án “${id}” đã được dùng; chọn định danh khác.`),
-          );
+          throw new Error(uiText(
+            `项目标识「${id}」已被现有项目使用，请换一个标识。`,
+            `A project already uses the ID "${id}". Choose a different ID.`,
+          ));
         targetProject = await write(
           "/api/projects",
           {
@@ -1344,7 +1357,7 @@ export default function QuickAccessWizard({
               item.projectId === targetProject.id &&
               ((item.tags || []).includes(`generic-source:${sopId}`) ||
                 item.id === `${sopId}-${targetProject.id}` ||
-                item.name === (activeWorkflow?.name || "通用后端交付 LOOP")),
+                item.name === (activeWorkflow?.name || DEFAULT_SOP_NAME_ZH)),
           );
         if (existingProjectSop) {
           provisionedWorkflow = existingProjectSop;
@@ -1354,17 +1367,14 @@ export default function QuickAccessWizard({
           );
           const cloneId = `${sopId}-${targetProject.id}`.slice(0, 60);
           const ownerName =
-            user?.chineseName || user?.loginName || "平台";
+            user?.chineseName || user?.loginName || uiText("平台", "Platform");
           if (hasStoredGeneric) {
             try {
               const cloned = await write(
                 `/api/workflows/${encodeURIComponent(sopId)}/clone`,
                 {
                   id: cloneId,
-                  name: (activeWorkflow?.name || "通用后端交付 LOOP").replace(
-                    /^通用/,
-                    "",
-                  ),
+                  name: (activeWorkflow?.name || defaultSopName()).replace(/^通用/, ""),
                   owner: ownerName,
                   projectId: targetProject.id,
                 },
@@ -1378,6 +1388,7 @@ export default function QuickAccessWizard({
                 targetProject.id,
                 cloneId,
                 ownerName,
+                fallbackTemplate,
               );
             }
           } else {
@@ -1385,6 +1396,7 @@ export default function QuickAccessWizard({
               targetProject.id,
               cloneId,
               ownerName,
+              fallbackTemplate,
             );
           }
         }
@@ -1423,7 +1435,10 @@ export default function QuickAccessWizard({
         );
 
       setCompletedSummary({
-        project: targetProject,
+        project: targetProject && {
+          ...targetProject,
+          name: displayProjectName(targetProject.id, targetProject.name),
+        },
         repository: boundRepo,
         workflow: provisionedWorkflow || activeWorkflow,
         roles: roles.map(({ id, name }) => ({ id, name })),
@@ -1433,7 +1448,7 @@ export default function QuickAccessWizard({
       setPhase("success");
       await onCompleted?.(targetProject?.id || "");
     } catch (err) {
-      setError(err.message || chatT("保存快速接入配置失败", "Lưu cấu hình kết nối nhanh thất bại"));
+      setError(err.message || uiText("保存快速接入配置失败", "Could not save the quick setup configuration."));
     } finally {
       setSaving(false);
     }
@@ -1457,16 +1472,16 @@ export default function QuickAccessWizard({
         aria-modal="true"
         aria-labelledby="qa-wizard-title"
       >
-        <aside className="qa-rail" aria-label={chatT("快速接入步骤", "Các bước kết nối nhanh")}>
+        <aside className="qa-rail" aria-label={uiText("快速接入步骤", "Quick setup steps")}>
           <div className="qa-rail-head">
             <div className="qa-brand-mark">
               <HarnessIcon name="sparkles" size={20} />
             </div>
-            <h2 id="qa-wizard-title">{chatT("快速接入", "Kết nối nhanh")}</h2>
-            <p>{chatT("提供最低限度的鉴权与仓库，直接使用默认角色和 LOOP。", "Cung cấp xác thực và kho mã tối thiểu để dùng ngay vai trò và LOOP mặc định.")}</p>
+            <h2 id="qa-wizard-title">{uiText("快速接入", "Quick setup")}</h2>
+            <p>{uiText("提供最低限度的鉴权与仓库，直接使用默认角色和 LOOP。", "Set up the credentials and repository you need to use the default roles and LOOP.")}</p>
           </div>
           <ol className="qa-steps">
-            {STEPS.map((item, index) => {
+            {steps.map((item, index) => {
               const done = index < activeStepIndex;
               const current = index === activeStepIndex;
               return (
@@ -1504,14 +1519,14 @@ export default function QuickAccessWizard({
               );
             })}
           </ol>
-          <p className="qa-rail-foot">{chatT("所有配置之后都能在个人配置与项目配置里修改。", "Có thể sửa mọi cấu hình sau này trong Cài đặt cá nhân và Cài đặt dự án.")}</p>
+          <p className="qa-rail-foot">{uiText("所有配置之后都能在个人配置与项目配置里修改。", "You can change these options later in Personal settings and Project settings.")}</p>
         </aside>
 
         <div className="qa-main">
           <button
             type="button"
             className="qa-close"
-            aria-label={chatT("关闭快速接入", "Đóng kết nối nhanh")}
+            aria-label={uiText("关闭快速接入", "Close quick setup")}
             disabled={saving || verifyingGit}
             onClick={onClose}
           >
@@ -1545,10 +1560,12 @@ export default function QuickAccessWizard({
                       className="qa-title qa-success-item"
                       style={{ "--i": 0 }}
                     >
-                      {chatT("快速接入已完成", "Đã hoàn tất kết nối nhanh")}
+                      {uiText("快速接入已完成", "Quick setup complete")}
                     </h3>
                     <p className="qa-lede qa-success-item" style={{ "--i": 1 }}>
-                      {chatT(`已关联默认角色与「${builtinDisplay(completedSummary?.workflow?.name || "通用后端交付 LOOP")}」，现在可以直接在工作台对话或派发需求。`, `Đã liên kết vai trò mặc định và “${builtinDisplay(completedSummary?.workflow?.name || "通用后端交付 LOOP")}”; có thể trực tiếp trò chuyện hoặc điều phối yêu cầu trong bàn làm việc.`)}
+                      {uiText("已关联默认角色与「", "Linked the default roles and ")}
+                      <span data-i18n-skip="">{completedSummary?.workflow?.name || defaultSopName()}</span>
+                      {uiText("」，现在可以直接在工作台对话或派发需求。", ". You can now chat or dispatch an issue from the workbench.")}
                     </p>
                   </div>
 
@@ -1557,25 +1574,23 @@ export default function QuickAccessWizard({
                       className="qa-card qa-success-item"
                       style={{ "--i": 2 }}
                     >
-                      <div className="qa-card-title">{chatT("默认角色与流程", "Vai trò và quy trình mặc định")}</div>
+                      <div className="qa-card-title">{uiText("默认角色与流程", "Default roles and workflow")}</div>
                       <ul className="qa-role-list">
                         {(completedSummary?.roles || []).map((role) => (
                           <li key={role.id}>
                             <span className="qa-avatar" data-i18n-skip="">
-                              {(builtinDisplay(role.name) || chatT("角", "V", "R")).slice(0, 1)}
+                              {(role.name || uiText("角", "R")).slice(0, 1)}
                             </span>
-                            <span data-i18n-skip="">{builtinDisplay(role.name)}</span>
-                            <small>{chatT("默认角色", "Vai trò mặc định", "Default role")}</small>
+                            <span data-i18n-skip="">{role.name}</span>
+                            <small>{uiText("默认角色", "Default role")}</small>
                           </li>
                         ))}
                         <li>
                           <span className="qa-avatar is-flow">
                             <HarnessIcon name="workflow" size={13} />
                           </span>
-                          <span>
-                            {builtinDisplay(completedSummary?.workflow?.name || "通用后端交付 LOOP")}
-                          </span>
-                          <small>{chatT("已绑定", "Đã liên kết")}</small>
+                          <span data-i18n-skip="">{completedSummary?.workflow?.name || defaultSopName()}</span>
+                          <small>{uiText("已绑定", "Linked")}</small>
                         </li>
                       </ul>
                     </section>
@@ -1584,7 +1599,7 @@ export default function QuickAccessWizard({
                       className="qa-card qa-success-item"
                       style={{ "--i": 3 }}
                     >
-                      <div className="qa-card-title">{chatT("已生效配置", "Cấu hình đã có hiệu lực")}</div>
+                      <div className="qa-card-title">{uiText("已生效配置", "Active configuration")}</div>
                       <ul className="qa-status-list">
                         <li
                           className={
@@ -1596,34 +1611,34 @@ export default function QuickAccessWizard({
                             size={14}
                           />
                           <span>
-                            {completedSummary?.gitAccess.label || "Git"} {chatT("访问：", "truy cập:")}
+                            {completedSummary?.gitAccess.label || "Git"}{uiText(" 访问：", " access: ")}
                             {completedSummary?.gitAccess.ready
-                              ? chatT("已就绪", "Đã sẵn sàng")
-                              : chatT("未配置，克隆/推送私有仓库前可在个人配置补齐", "Chưa cấu hình; có thể bổ sung trong Cài đặt cá nhân trước khi clone/push kho riêng")}
+                              ? uiText("已就绪", "Ready")
+                              : uiText("未配置，克隆/推送私有仓库前可在个人配置补齐", "Set up credentials in Personal settings to clone or push to private repositories")}
                           </span>
                         </li>
                         <li className={completedSummary?.cliNames?.length || sponsoredModel ? "is-ok" : "is-warn"}>
                           <HarnessIcon name={completedSummary?.cliNames?.length ? "check" : "info"} size={14} />
                           <span>
-                            {chatT("模型 CLI ·", "CLI mô hình ·")} {completedSummary?.cliNames?.join(quickAccessListSeparator()) ||
+                            {uiText("模型 CLI · ", "Executor · ")}{completedSummary?.cliNames?.join(listSeparator()) ||
                               (sponsoredModel
-                                ? chatT(`平台共享模型（${sharedModelNames(sponsoredModels, sponsoredModel)}）`, `Mô hình dùng chung nền tảng (${sharedModelNames(sponsoredModels, sponsoredModel)})`)
-                                : chatT("可在个人配置或执行机器设置中准备", "Có thể thiết lập trong Cài đặt cá nhân hoặc cài đặt máy thực thi"))}
+                                ? uiText(`平台共享模型（${sharedModels}）`, `Shared models (${sharedModels})`)
+                                : uiText("可在个人配置或执行机器设置中准备", "Configure in Personal settings or on the runner"))}
                           </span>
                         </li>
                         <li className="is-ok">
                           <HarnessIcon name="check" size={14} />
                           <span>
-                            {chatT("项目：", "Dự án:", "Project:")}
+                            {uiText("项目：", "Project: ")}
                             {completedSummary?.project?.name ? (
                               <span data-i18n-skip="">{completedSummary.project.name}</span>
-                            ) : chatT("当前项目", "Dự án hiện tại", "Current project")}
+                            ) : uiText("当前项目", "Current project")}
                             {completedSummary?.repository?.name ? (
                               <>
-                                {chatT(" · 仓库 ", " · Kho mã ", " · Repository ")}
+                                {uiText(" · 仓库 ", " · Repository ")}
                                 <span data-i18n-skip="">{completedSummary.repository.name}</span>
                               </>
-                            ) : chatT(" · 仓库可在运行时指定", " · Có thể chỉ định kho mã khi chạy", " · Repository can be selected at run time")}
+                            ) : uiText(" · 仓库可在运行时指定", " · Choose a repository at run time")}
                           </span>
                         </li>
                       </ul>
@@ -1639,9 +1654,9 @@ export default function QuickAccessWizard({
                         <HarnessIcon name="play" size={16} />
                       </span>
                       <span className="qa-action-copy">
-                        <strong>{chatT("开始第一条需求", "Bắt đầu yêu cầu đầu tiên")}</strong>
+                        <strong>{uiText("开始第一条需求", "Start your first issue")}</strong>
                         <small>
-                          {chatT("回到工作台输入框，直接描述要做的需求或问题", "Quay lại ô nhập bàn làm việc và mô tả trực tiếp yêu cầu hoặc vấn đề cần xử lý")}
+                          {uiText("回到工作台输入框，直接描述要做的需求或问题", "Return to the workbench and describe the work you want to do.")}
                         </small>
                       </span>
                       <HarnessIcon
@@ -1664,9 +1679,9 @@ export default function QuickAccessWizard({
                         <HarnessIcon name="workflow" size={16} />
                       </span>
                       <span className="qa-action-copy">
-                        <strong>{chatT("查看或修改 LOOP", "Xem hoặc sửa LOOP")}</strong>
+                        <strong>{uiText("查看或修改 LOOP", "View or edit the LOOP")}</strong>
                         <small>
-                          {chatT("在流程模板里查看默认 LOOP，或复制到项目自由调整", "Xem LOOP mặc định trong mẫu quy trình hoặc sao chép vào dự án để tùy chỉnh")}
+                          {uiText("在流程模板里查看默认 LOOP，或复制到项目自由调整", "View the default LOOP in the workflow catalog or copy it to a project to customize it.")}
                         </small>
                       </span>
                       <HarnessIcon
@@ -1686,7 +1701,7 @@ export default function QuickAccessWizard({
                   data-hover-ink-control=""
                   onClick={onClose}
                 >
-                  {chatT("关闭", "Đóng")}
+                  {uiText("关闭", "Close")}
                 </button>
               </footer>
             </>
@@ -1700,8 +1715,11 @@ export default function QuickAccessWizard({
                 >
                   <header className="qa-stage-heading">
                     <div className="qa-kicker">
-                      <span className="qa-kicker-name" aria-hidden="true">{chatT("快速接入", "Kết nối nhanh")}</span>
-                      {chatT(`第 ${activeStepIndex + 1} 步，共 ${wizardStepCount} 步`, `Bước ${activeStepIndex + 1}/${wizardStepCount}`)}
+                      <span className="qa-kicker-name" aria-hidden="true">{uiText("快速接入", "Quick setup")}</span>
+                      {uiText(
+                        `第 ${activeStepIndex + 1} 步，共 ${wizardStepCount} 步`,
+                        `Step ${activeStepIndex + 1} of ${wizardStepCount}`,
+                      )}
                     </div>
                     <h3 ref={headingRef} tabIndex={-1} className="qa-title">
                       {activeStep.title}
@@ -1709,10 +1727,10 @@ export default function QuickAccessWizard({
                     {activeStep.id === "auth" ? (
                       <p className="qa-lede">
                         {hasGit || readyCLIs.length
-                          ? chatT("可以继续选择项目和仓库，也可以先补齐下面的配置。", "Có thể tiếp tục chọn dự án và kho mã hoặc hoàn tất cấu hình bên dưới trước.")
+                          ? uiText("可以继续选择项目和仓库，也可以先补齐下面的配置。", "Continue to choose a project and repository, or finish the setup below first.")
                           : sponsoredModel
-                            ? chatT("平台共享模型可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。", "Mô hình dùng chung của nền tảng khả dụng, có thể tiếp tục ngay. Khi cần thao tác kho riêng, thêm thông tin xác thực Git tại đây.")
-                            : chatT("配置任意一项即可继续。下一步选择项目和仓库。", "Cấu hình một mục bất kỳ để tiếp tục. Bước tiếp theo chọn dự án và kho mã.")}
+                            ? uiText("平台共享模型可用，可直接继续。需要操作私有仓库时，可以在这里添加 Git 凭据。", "You can continue with a shared model. Add Git credentials here if you need access to private repositories.")
+                            : uiText("配置任意一项即可继续。下一步选择项目和仓库。", "Configure at least one option below, then choose a project and repository.")}
                       </p>
                     ) : null}
                   </header>
@@ -1729,51 +1747,66 @@ export default function QuickAccessWizard({
                       <section className="qa-cred-card" aria-labelledby="qa-github-title">
                         <header className="qa-cred-head">
                           <div>
-                            <strong id="qa-github-title">{chatT("GitHub 代码仓库授权", "Cấp quyền kho mã GitHub")}</strong>
-                            <span>{chatT("用于克隆私有仓库、创建分支、推送代码与发起 PR", "Dùng clone kho riêng, tạo nhánh, push mã và mở PR")}</span>
+                            <strong id="qa-github-title">{uiText("GitHub 代码仓库授权", "GitHub repository access")}</strong>
+                            <span>{uiText("用于克隆私有仓库、创建分支、推送代码与发起 PR", "Clone private repositories, create branches, push code, and open pull requests.")}</span>
                           </div>
                           <StatusPill ok={gitHubReady} />
                         </header>
                         <div className="qa-cred-body">
                           <button type="button" className="qa-btn qa-btn-primary qa-btn-sm" disabled={verifyingGit} onClick={() => openCredentialSettings("gitToken")}>
-                            {gitHubReady ? chatT("管理 GitHub 授权", "Quản lý quyền GitHub") : chatT("连接 GitHub", "Kết nối GitHub")}
+                            {gitHubReady ? uiText("管理 GitHub 授权", "Manage GitHub access") : uiText("连接 GitHub", "Connect GitHub")}
                           </button>
-                          <p className="qa-hint">{chatT("在个人配置中完成授权，返回后继续。", "Hoàn tất cấp quyền trong Cài đặt cá nhân, rồi quay lại tiếp tục.")}</p>
-                          <p className="qa-hint">{chatT("GitLab 等 SSH 仓库：", "Kho SSH như GitLab:")}<button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitSshKey")}>{storedUser?.gitSshKeyConfigured ? chatT("管理 Git SSH 密钥", "Quản lý khóa Git SSH") : chatT("配置 Git SSH 密钥", "Cấu hình khóa Git SSH")}</button></p>
-                          <p className="qa-hint">{chatT("GitLab、GitHub Enterprise 等 HTTPS 主机：", "Host HTTPS như GitLab, GitHub Enterprise:")}<button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitHttpCredentials")}>{storedUser?.gitHttpCredentialsConfigured ? chatT("管理 Git 访问令牌", "Quản lý token truy cập Git") : chatT("配置 Git 访问令牌", "Cấu hình token truy cập Git")}</button></p>
+                          <p className="qa-hint">{uiText("在个人配置中完成授权，返回后继续。", "Set up access in Personal settings, then return here to continue.")}</p>
+                          <p className="qa-hint">
+                            {uiText("GitLab 等 SSH 仓库：", "SSH repositories such as GitLab: ")}
+                            <button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitSshKey")}>
+                              {storedUser?.gitSshKeyConfigured ? uiText("管理 Git SSH 密钥", "Manage Git SSH keys") : uiText("配置 Git SSH 密钥", "Configure a Git SSH key")}
+                            </button>
+                          </p>
+                          <p className="qa-hint">
+                            {uiText("GitLab、GitHub Enterprise 等 HTTPS 主机：", "HTTPS hosts such as GitLab and GitHub Enterprise: ")}
+                            <button type="button" className="qa-link-btn" disabled={verifyingGit} onClick={() => openCredentialSettings("gitHttpCredentials")}>
+                              {storedUser?.gitHttpCredentialsConfigured ? uiText("管理 Git 访问令牌", "Manage Git access tokens") : uiText("配置 Git 访问令牌", "Configure a Git access token")}
+                            </button>
+                          </p>
                           <details>
-                            <summary>{chatT("使用访问令牌（高级）", "Dùng token truy cập (nâng cao)")}</summary>
+                            <summary>{uiText("使用访问令牌（高级）", "Use an access token (advanced)")}</summary>
                             <div className="qa-input-row">
                               <input
                                 type="password"
                                 className="qa-input"
                                 value={gitToken}
                                 onChange={(event) => { setGitToken(event.target.value); setGitVerify(null); }}
-                                placeholder={gitHubReady ? chatT("已配置，留空保持不变", "Đã cấu hình; để trống để giữ nguyên") : chatT("GitHub 个人访问令牌（PAT）", "Token truy cập cá nhân GitHub (PAT)")}
-                                aria-label={chatT("GitHub 个人访问令牌", "Token truy cập cá nhân GitHub")}
+                                placeholder={gitHubReady ? uiText("已配置，留空保持不变", "Configured. Leave blank to keep the current token.") : uiText("GitHub 个人访问令牌（PAT）", "GitHub personal access token (PAT)")}
+                                aria-label={uiText("GitHub 个人访问令牌", "GitHub personal access token")}
                                 autoComplete="new-password"
                                 disabled={verifyingGit}
                               />
                               <button type="button" className="qa-btn qa-btn-outline qa-btn-sm qa-btn-field" data-hover-ink-control="" disabled={!userId || verifyingGit || (!gitToken.trim() && !gitHubReady)} aria-busy={verifyingGit || undefined} onClick={verifyGit}>
-                                <BusyLabel busy={verifyingGit} busyLabel={chatT("校验中…", "Đang xác minh…")}>{chatT("校验", "Xác minh")}</BusyLabel>
+                                <BusyLabel busy={verifyingGit} busyLabel={uiText("校验中…", "Verifying…")}>{uiText("校验", "Verify")}</BusyLabel>
                               </button>
-                              <a className="qa-link" data-hover-ink-control="" href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">{chatT("申请令牌 ↗", "Lấy token ↗")}</a>
+                              <a className="qa-link" data-hover-ink-control="" href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">{uiText("申请令牌 ↗", "Create a token ↗")}</a>
                             </div>
-                            {gitVerify ? <VerifyMessage result={gitVerify} okText={chatT(`令牌有效${gitVerify.login ? `（${gitVerify.login}）` : ""}`, `Token hợp lệ${gitVerify.login ? ` (${gitVerify.login})` : ""}`)} /> : null}
+                            {gitVerify ? (
+                              <VerifyMessage result={gitVerify} okText={uiText(
+                                `令牌有效${gitVerify.login ? `（${gitVerify.login}）` : ""}`,
+                                `Token verified${gitVerify.login ? ` (${gitVerify.login})` : ""}`,
+                              )} />
+                            ) : null}
                           </details>
                         </div>
                       </section>
                       <section className="qa-cred-card" aria-labelledby="qa-executors-title">
                         <header className="qa-cred-head">
                           <div>
-                            <strong id="qa-executors-title">{chatT("执行器", "Trình thực thi")}</strong>
-                            <span>{readyCLIs.length ? readyCLIs.map(cli => cli.label).join(quickAccessListSeparator()) : sponsoredModel ? chatT("可使用平台共享模型", "Có thể dùng mô hình dùng chung của nền tảng") : chatT("尚未配置执行器", "Chưa cấu hình trình thực thi")}</span>
+                            <strong id="qa-executors-title">{uiText("执行器", "Executor")}</strong>
+                            <span>{readyCLIs.length ? readyCLIs.map(cli => cli.label).join(listSeparator()) : sponsoredModel ? uiText("可使用平台共享模型", "A shared model is available") : uiText("尚未配置执行器", "No executor configured")}</span>
                           </div>
                           <StatusPill ok={cliReady} />
                         </header>
                         <div className="qa-cred-body">
-                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{chatT("执行器配置", "Cấu hình trình thực thi")}</button>
-                          <p className="qa-hint">{chatT("在个人配置中保存后，点击「返回快速接入」继续。", "Sau khi lưu trong Cài đặt cá nhân, nhấp “Quay lại kết nối nhanh” để tiếp tục.")}</p>
+                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{uiText("执行器配置", "Configure executors")}</button>
+                          <p className="qa-hint">{uiText("在个人配置中保存后，点击「返回快速接入」继续。", "Save in Personal settings, then select Back to quick setup.")}</p>
                         </div>
                       </section>
                     </div>
@@ -1784,7 +1817,7 @@ export default function QuickAccessWizard({
                       {editableProjects.length ? (
                         <SlidingTabs
                           className="qa-sliding-tabs qa-sliding-tabs-inline"
-                          aria-label={chatT("项目选择方式", "Cách chọn dự án")}
+                          aria-label={uiText("项目选择方式", "Project selection")}
                         >
                           <button
                             type="button"
@@ -1793,7 +1826,7 @@ export default function QuickAccessWizard({
                             onClick={() => setProjectMode("existing")}
                           >
                             <HarnessIcon name="folder" size={14} />
-                            {chatT("选择已有项目", "Chọn dự án hiện có")}
+                            {uiText("选择已有项目", "Choose an existing project")}
                             <span className="sliding-tab-count">
                               {editableProjects.length}
                             </span>
@@ -1805,7 +1838,7 @@ export default function QuickAccessWizard({
                             onClick={() => setProjectMode("create")}
                           >
                             <HarnessIcon name="sparkles" size={14} />
-                            {chatT("新建项目", "Tạo dự án mới")}
+                            {uiText("新建项目", "Create a project")}
                           </button>
                         </SlidingTabs>
                       ) : null}
@@ -1816,14 +1849,14 @@ export default function QuickAccessWizard({
                           className="qa-section qa-fade-in"
                         >
                           <div className="qa-field">
-                            <span className="qa-label">{chatT("选择项目", "Chọn dự án")}</span>
+                            <span className="qa-label">{uiText("选择项目", "Choose a project")}</span>
                             <HarnessSelect
                               value={currentProject?.id || ""}
                               options={projectSelectOptions}
                               onChange={setSelectedProjectId}
                               searchable={projectSelectOptions.length > 4}
-                              searchPlaceholder={chatT("搜索项目名称或 Key…", "Tìm tên dự án hoặc key…")}
-                              ariaLabel={chatT("选择项目", "Chọn dự án")}
+                              searchPlaceholder={uiText("搜索项目名称或 Key…", "Search by project name or key…")}
+                              ariaLabel={uiText("选择项目", "Choose a project")}
                             />
                           </div>
                           {projectRepos.length ? (
@@ -1838,10 +1871,10 @@ export default function QuickAccessWizard({
                                     <span
                                       className={`qa-status-pill ${isDef ? "is-ok" : ""}`}
                                     >
-                                      {isDef ? chatT("默认仓库", "Kho mã mặc định") : chatT("已关联仓库", "Kho mã đã liên kết")}
+                                      {isDef ? uiText("默认仓库", "Default repository") : uiText("已关联仓库", "Linked repository")}
                                     </span>
                                     <strong data-i18n-skip="">{repo.name}</strong>
-                                    <code>
+                                    <code data-i18n-skip="">
                                       {repo.provider === "github" && repo.webUrl
                                         ? repo.webUrl.replace(
                                             /^https?:\/\//,
@@ -1849,7 +1882,7 @@ export default function QuickAccessWizard({
                                           )
                                         : repo.gongfengProjectId || repo.webUrl || repo.cloneUrl}
                                     </code>
-                                    <small>
+                                    <small data-i18n-skip="">
                                       {repo.defaultBranch || "main"}
                                     </small>
                                   </div>
@@ -1865,7 +1898,7 @@ export default function QuickAccessWizard({
                         >
                           <label className="qa-field">
                             <span className="qa-label">
-                              {chatT("项目名称", "Tên dự án")} <em>*</em>
+                              {uiText("项目名称", "Project name")} <em>*</em>
                             </span>
                             <input
                               className="qa-input"
@@ -1880,12 +1913,12 @@ export default function QuickAccessWizard({
                                 if (!keyTouched)
                                   setNewProjectKey(deriveProjectKey(value));
                               }}
-                              placeholder={chatT("例如：智能网关", "Ví dụ: Gateway thông minh")}
+                              placeholder={uiText("例如：智能网关", "Example: API Gateway")}
                             />
                           </label>
                           <label className="qa-field">
                             <span className="qa-label">
-                              {chatT("项目标识", "Định danh dự án")} <em>*</em>
+                              {uiText("项目标识", "Project ID")} <em>*</em>
                             </span>
                             <input
                               className="qa-input qa-mono"
@@ -1898,7 +1931,7 @@ export default function QuickAccessWizard({
                             />
                           </label>
                           <label className="qa-field">
-                            <span className="qa-label">{chatT("项目 Key", "Key dự án")}</span>
+                            <span className="qa-label">{uiText("项目 Key", "Project key")}</span>
                             <input
                               className="qa-input qa-mono"
                               value={newProjectKey}
@@ -1919,8 +1952,8 @@ export default function QuickAccessWizard({
                           <div>
                             <strong>
                               {projectMode === "existing" && projectRepos.length
-                                ? chatT("为该项目添加 GitHub 仓库", "Thêm kho GitHub cho dự án này")
-                                : chatT("绑定默认 GitHub 仓库", "Liên kết kho GitHub mặc định")}
+                                ? uiText("为该项目添加 GitHub 仓库", "Add a repository to this project")
+                                : uiText("绑定默认 GitHub 仓库", "Link a default repository")}
                             </strong>
                             <span
                               key={String(bindRepoNow)}
@@ -1928,17 +1961,17 @@ export default function QuickAccessWizard({
                             >
                               {projectMode === "existing" && projectRepos.length
                                 ? bindRepoNow
-                                  ? chatT("旧项目可直接追加新仓库，复用已有流程与角色；留空则沿用现有仓库", "Dự án cũ có thể thêm trực tiếp kho mã mới, dùng lại quy trình và vai trò hiện có; để trống để dùng kho hiện tại")
-                                  : chatT("沿用项目现有仓库与流程", "Dùng kho mã và quy trình hiện có của dự án")
+                                  ? uiText("旧项目可直接追加新仓库，复用已有流程与角色；留空则沿用现有仓库", "Add a repository and reuse the project's workflows and roles. Leave the URL blank to keep its current repositories.")
+                                  : uiText("沿用项目现有仓库与流程", "Keep this project's repositories and workflows.")
                                 : bindRepoNow
-                                  ? chatT("粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库", "Dán liên kết Git HTTP(S) hoặc địa chỉ Git SSH, tự đặt làm kho mã mặc định của dự án")
-                                  : chatT("已跳过，可在派发需求或项目配置中再绑定", "Đã bỏ qua; có thể liên kết khi điều phối yêu cầu hoặc trong Cài đặt dự án")}
+                                  ? uiText("粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库", "Paste a Git HTTP(S) or SSH clone URL to set the project's default repository.")
+                                  : uiText("已跳过，可在派发需求或项目配置中再绑定", "You can link a repository later when dispatching an issue or in Project settings.")}
                             </span>
                           </div>
                           <HarnessSwitch
                             checked={bindRepoNow}
                             onChange={setBindRepoNow}
-                            label={chatT("添加或绑定代码仓库", "Thêm hoặc liên kết kho mã")}
+                            label={uiText("添加或绑定代码仓库", "Add or link a repository")}
                           />
                         </header>
 
@@ -1955,9 +1988,9 @@ export default function QuickAccessWizard({
                                   role="note"
                                 >
                                   <p>
-                                    {chatT("「", "“", "“")}
+                                    {uiText("「", "Only project owners and platform administrators can link repositories to ")}
                                     <span data-i18n-skip="">{currentProject?.name}</span>
-                                    {chatT("」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：", "” là dự án hiện có. Chỉ Owner hoặc quản trị viên nền tảng mới có thể liên kết kho mã. Bạn có thể:", "” is an existing project. Only its Owner or a platform administrator can link a repository. You can:")}
+                                    {uiText("」是已有项目，只有它的 Owner 或平台管理员可以绑定仓库。你可以：", ".")}
                                   </p>
                                   <div className="qa-repo-permission-actions">
                                     <button
@@ -1968,7 +2001,7 @@ export default function QuickAccessWizard({
                                         setProjectMode("create");
                                       }}
                                     >
-                                      {chatT("新建自己的项目并绑定", "Tạo dự án riêng và liên kết")}
+                                      {uiText("新建自己的项目并绑定", "Create a project to link a repository")}
                                     </button>
                                     <button
                                       type="button"
@@ -1978,7 +2011,7 @@ export default function QuickAccessWizard({
                                         setBindRepoNow(false);
                                       }}
                                     >
-                                      {chatT("跳过绑定，继续体验", "Bỏ qua liên kết, tiếp tục trải nghiệm")}
+                                      {uiText("跳过绑定，继续体验", "Continue without linking a repository")}
                                     </button>
                                   </div>
                                 </div>
@@ -1988,8 +2021,8 @@ export default function QuickAccessWizard({
                                   <span className="qa-label">
                                     {projectMode === "existing" &&
                                     projectRepos.length
-                                      ? chatT("新增仓库地址（可选）", "Địa chỉ kho mã mới (tùy chọn)")
-                                      : chatT("Git HTTP(S) 链接或 Git SSH 地址", "Liên kết Git HTTP(S) hoặc địa chỉ Git SSH")}
+                                      ? uiText("新增仓库地址（可选）", "New repository URL (optional)")
+                                      : uiText("Git HTTP(S) 链接或 Git SSH 地址", "Git HTTP(S) or SSH clone URL")}
                                   </span>
                                   <input
                                     className="qa-input qa-mono"
@@ -1999,15 +2032,15 @@ export default function QuickAccessWizard({
                                   />
                                 </label>
                                 <div className="qa-field">
-                                  <span className="qa-label">{chatT("默认分支", "Nhánh mặc định")}</span>
+                                  <span className="qa-label">{uiText("默认分支", "Default branch")}</span>
                                   <HarnessSelect
                                     value={repoBranch}
-                                    options={BRANCH_OPTIONS}
+                                    options={branches}
                                     onChange={setRepoBranch}
                                     searchable
                                     allowCustom
-                                    searchPlaceholder={chatT("选择或输入分支名…", "Chọn hoặc nhập tên nhánh…")}
-                                    ariaLabel={chatT("默认分支", "Nhánh mặc định")}
+                                    searchPlaceholder={uiText("选择或输入分支名…", "Select or enter a branch name…")}
+                                    ariaLabel={uiText("默认分支", "Default branch")}
                                   />
                                 </div>
                               </div>
@@ -2016,13 +2049,13 @@ export default function QuickAccessWizard({
                               parsedRepo ? (
                                 <div className="qa-repo-default-row qa-msg-in">
                                   <span>
-                                    {chatT("已识别", "Đã nhận diện")} <code>{parsedRepo.project}</code>
-                                    {chatT("，同时设为项目默认仓库", ", đồng thời đặt làm kho mã mặc định của dự án")}
+                                    {uiText("已识别 ", "Recognized ")}<code data-i18n-skip="">{parsedRepo.project}</code>
+                                    {uiText("，同时设为项目默认仓库", ". You can set it as the default repository.")}
                                   </span>
                                   <HarnessSwitch
                                     checked={makeDefaultRepo}
                                     onChange={setMakeDefaultRepo}
-                                    label={chatT("设为项目默认仓库", "Đặt làm kho mã mặc định của dự án")}
+                                    label={uiText("设为项目默认仓库", "Set as the project's default repository")}
                                   />
                                 </div>
                               ) : parsedRepo ? (
@@ -2030,18 +2063,24 @@ export default function QuickAccessWizard({
                                   key="recognized"
                                   className="qa-hint is-ok qa-msg-in"
                                 >
-                                  {chatT("已识别仓库：", "Kho mã đã nhận diện:")}
-                                  <code>{parsedRepo.project}</code>
-                                  {chatT("（仓库名", "(Tên kho mã")} <code>{parsedRepo.name}</code>{chatT("）", ")")}
+                                  {uiText("已识别仓库：", "Recognized repository: ")}
+                                  <code data-i18n-skip="">{parsedRepo.project}</code>
+                                  {uiText("（仓库名 ", " (name: ")}<code data-i18n-skip="">{parsedRepo.name}</code>{uiText("）", ")")}
                                 </p>
                               ) : (
                                 <p key="help" className="qa-hint">
-                                  {chatT("支持 Git HTTP(S) 链接或 Git SSH 地址，例如", "Hỗ trợ liên kết Git HTTP(S) hoặc địa chỉ Git SSH, ví dụ")} <code>git@gitlab.com:group/repo.git</code>。
+                                  {uiText("支持 Git HTTP(S) 链接或 Git SSH 地址，例如 ", "Enter a Git HTTP(S) or SSH clone URL, such as ")}
+                                  <code>git@gitlab.com:group/repo.git</code>{uiText("。", ".")}
                                 </p>
                               )}
                               {selectedRepo?.provider === "ssh" && sshKeysLoaded && !repoAccess.ready ? (
                                 <p className="qa-hint is-error" role="alert">
-                                  {sshCredentials.error ? chatT("无法读取 SSH 密钥配置，请稍后重试。", "Không đọc được cấu hình khóa SSH; thử lại sau.") : chatT(`尚未配置 ${selectedRepo.host} 的 SSH 密钥，可返回上一步添加，也可稍后在个人配置中添加。`, `Chưa cấu hình khóa SSH của ${selectedRepo.host}; quay lại bước trước để thêm hoặc thêm sau trong Cài đặt cá nhân.`)}
+                                  {sshCredentials.error
+                                    ? uiText("无法读取 SSH 密钥配置，请稍后重试。", "Could not load SSH keys. Try again later.")
+                                    : uiText(
+                                        `尚未配置 ${selectedRepo.host} 的 SSH 密钥，可返回上一步添加，也可稍后在个人配置中添加。`,
+                                        `No SSH key is configured for ${selectedRepo.host}. Add one in the previous step or later in Personal settings.`,
+                                      )}
                                 </p>
                               ) : null}
                             </div>
@@ -2054,12 +2093,12 @@ export default function QuickAccessWizard({
                   {activeStep.id === "workflow" ? (
                     <div className="qa-pane">
                       <div className="qa-field">
-                        <span className="qa-label">{chatT("默认交付 LOOP", "LOOP bàn giao mặc định")}</span>
+                        <span className="qa-label">{uiText("默认交付 LOOP", "Default delivery LOOP")}</span>
                         <HarnessSelect
                           value={activeWorkflow?.id || DEFAULT_SOP_ID}
                           options={sopSelectOptions}
                           onChange={setSelectedWorkflowId}
-                          ariaLabel={chatT("默认交付 LOOP", "LOOP bàn giao mặc định")}
+                          ariaLabel={uiText("默认交付 LOOP", "Default delivery LOOP")}
                         />
                       </div>
 
@@ -2067,7 +2106,7 @@ export default function QuickAccessWizard({
                         <div className="qa-canvas-head">
                           <SlidingTabs
                             className="qa-sliding-tabs qa-sliding-tabs-inline"
-                            aria-label={chatT("流程与角色预览", "Xem trước quy trình và vai trò")}
+                            aria-label={uiText("流程与角色预览", "Workflow and role preview")}
                           >
                             <button
                               type="button"
@@ -2076,7 +2115,7 @@ export default function QuickAccessWizard({
                               onClick={() => setPreviewTab("stages")}
                             >
                               <HarnessIcon name="workflow" size={14} />
-                              {chatT("阶段链路", "Chuỗi giai đoạn")}
+                              {uiText("阶段链路", "Stages")}
                               <span className="sliding-tab-count">
                                 {nodes.length}
                               </span>
@@ -2088,7 +2127,7 @@ export default function QuickAccessWizard({
                               onClick={() => setPreviewTab("roles")}
                             >
                               <HarnessIcon name="user" size={14} />
-                              {chatT("默认角色", "Vai trò mặc định")}
+                              {uiText("默认角色", "Default roles")}
                               <span className="sliding-tab-count">
                                 {roles.length}
                               </span>
@@ -2100,14 +2139,14 @@ export default function QuickAccessWizard({
                           <div
                             key="stages"
                             className="qa-flow-track qa-stagger"
-                            aria-label={chatT("LOOP 阶段预览", "Xem trước giai đoạn LOOP")}
+                            aria-label={uiText("LOOP 阶段预览", "LOOP stage preview")}
                           >
                             <div
                               className="qa-flow-node is-edge"
                               style={{ "--i": 0 }}
                             >
-                              <strong>{chatT("开始", "Bắt đầu")}</strong>
-                              <span>{chatT("需求输入", "Đầu vào yêu cầu")}</span>
+                              <strong>{uiText("开始", "Start")}</strong>
+                              <span>{uiText("需求输入", "Issue input")}</span>
                             </div>
                             {nodes.map((node, index) => (
                               <React.Fragment key={node.id || index}>
@@ -2122,8 +2161,8 @@ export default function QuickAccessWizard({
                                   className="qa-flow-node"
                                   style={{ "--i": index * 2 + 2 }}
                                 >
-                                  <strong data-i18n-skip="">{builtinDisplay(node.name)}</strong>
-                                  <span>{chatT(`阶段 ${index + 1}`, `Giai đoạn ${index + 1}`, `Stage ${index + 1}`)}</span>
+                                  <strong data-i18n-skip="">{node.name}</strong>
+                                  <span>{uiText(`阶段 ${index + 1}`, `Stage ${index + 1}`)}</span>
                                 </div>
                               </React.Fragment>
                             ))}
@@ -2138,8 +2177,8 @@ export default function QuickAccessWizard({
                               className="qa-flow-node is-edge"
                               style={{ "--i": nodes.length * 2 + 2 }}
                             >
-                              <strong>{chatT("完成", "Hoàn tất")}</strong>
-                              <span>{chatT("MR 与产物", "MR và sản phẩm đầu ra")}</span>
+                              <strong>{uiText("完成", "Done")}</strong>
+                              <span>{uiText("MR 与产物", "Pull request and artifacts")}</span>
                             </div>
                           </div>
                         ) : (
@@ -2150,10 +2189,10 @@ export default function QuickAccessWizard({
                                 className="qa-role-chip"
                                 style={{ "--i": index }}
                               >
-                                <i data-i18n-skip="">{(builtinDisplay(role.name) || chatT("角", "V", "R")).slice(0, 1)}</i>
-                                <b data-i18n-skip="">{builtinDisplay(role.name)}</b>
+                                <i data-i18n-skip="">{(role.name || uiText("角", "R")).slice(0, 1)}</i>
+                                <b data-i18n-skip="">{role.name}</b>
                                 {role.description ? (
-                                  <small data-i18n-skip="">{builtinDisplay(role.description)}</small>
+                                  <small>{role.description}</small>
                                 ) : null}
                               </span>
                             ))}
@@ -2162,44 +2201,54 @@ export default function QuickAccessWizard({
                       </section>
 
                       <section className="qa-card">
-                        <div className="qa-card-title">{chatT("将要生效的配置", "Cấu hình sắp có hiệu lực")}</div>
+                        <div className="qa-card-title">{uiText("将要生效的配置", "Configuration summary")}</div>
                         <dl className="qa-summary">
                           <div>
-                            <dt>{chatT("凭据", "Thông tin xác thực")}</dt>
+                            <dt>{uiText("凭据", "Credentials")}</dt>
                             <dd>
                               <span
                                 className={`qa-dot ${repoAccess.ready && cliReady ? "is-ok" : ""}`}
                               />
                               <span>
-                                {repoAccess.label} {repoAccess.ready ? chatT("已配置", "Đã cấu hình") : chatT("未配置", "Chưa cấu hình")} ·
-                                CLI · {readyCLIs.length ? readyCLIs.map(cli => cli.label).join(quickAccessListSeparator()) :
-                                  sponsoredModel ? chatT("使用平台共享模型", "Dùng mô hình dùng chung của nền tảng") : chatT("未配置", "Chưa cấu hình")}
+                                {repoAccess.label} {repoAccess.ready ? uiText("已配置", "Configured") : uiText("未配置", "Not configured")} ·
+                                CLI · {readyCLIs.length ? readyCLIs.map(cli => cli.label).join(listSeparator()) :
+                                  sponsoredModel ? uiText("使用平台共享模型", "Using a shared model") : uiText("未配置", "Not configured")}
                               </span>
                             </dd>
                           </div>
                           <div>
-                            <dt>{chatT("项目与仓库", "Dự án và kho mã")}</dt>
+                            <dt>{uiText("项目与仓库", "Projects & repositories")}</dt>
                             <dd>
                               <span className="qa-dot is-ok" />
                               <span>
                                 {projectMode === "create"
-                                  ? chatT(`新建项目「${newProjectName || "新项目"}」`, `Tạo dự án “${newProjectName || "Dự án mới"}”`)
-                                  : chatT(`使用已有项目「${currentProject?.name || "当前项目"}」`, `Dùng dự án hiện có “${currentProject?.name || "Dự án hiện tại"}”`)}
+                                  ? uiText("新建项目「", "New project: ")
+                                  : uiText("使用已有项目「", "Existing project: ")}
+                                <span data-i18n-skip="">
+                                  {projectMode === "create"
+                                    ? newProjectName || uiText("新项目", "New project")
+                                    : currentProject?.name || uiText("当前项目", "Current project")}
+                                </span>
+                                {uiText("」", "")}
                                 {" · "}
                                 {bindRepoNow && parsedRepo && !repoBindBlocked
-                                  ? chatT(`绑定 ${parsedRepo.name}`, `Liên kết ${parsedRepo.name}`, `Link ${parsedRepo.name}`)
+                                  ? <>{uiText("绑定 ", "Link ")}<span data-i18n-skip="">{parsedRepo.name}</span></>
                                   : defaultRepo?.name
                                     ? <span data-i18n-skip="">{defaultRepo.name}</span>
-                                    : chatT("运行时指定仓库", "Chỉ định kho mã khi chạy", "Choose repository at run time")}
+                                    : uiText("运行时指定仓库", "Choose a repository at run time")}
                               </span>
                             </dd>
                           </div>
                           <div>
-                            <dt>{chatT("默认 LOOP", "LOOP mặc định")}</dt>
+                            <dt>{uiText("默认 LOOP", "Default LOOP")}</dt>
                             <dd>
                               <span className="qa-dot is-ok" />
                               <span>
-                                {chatT(`${builtinDisplay(activeWorkflow?.name || "通用后端交付 LOOP")}（${roles.length} 个默认角色）`, `${builtinDisplay(activeWorkflow?.name || "通用后端交付 LOOP")} (${roles.length} vai trò mặc định)`)}
+                                <span data-i18n-skip="">{activeWorkflow?.name || defaultSopName()}</span>
+                                {uiText(
+                                  `（${roles.length} 个默认角色）`,
+                                  ` (${roles.length} default ${roles.length === 1 ? "role" : "roles"})`,
+                                )}
                               </span>
                             </dd>
                           </div>
@@ -2218,7 +2267,7 @@ export default function QuickAccessWizard({
                   disabled={saving}
                   onClick={onClose}
                 >
-                  {chatT("稍后再说", "Để sau")}
+                  {uiText("稍后再说", "Later")}
                 </button>
                 <div className="qa-footer-spacer" />
                 {step > 0 ? (
@@ -2233,7 +2282,7 @@ export default function QuickAccessWizard({
                     }}
                   >
                     <HarnessIcon name="chevron-left" size={14} />
-                    {chatT("上一步", "Bước trước")}
+                    {uiText("上一步", "Back")}
                   </button>
                 ) : null}
                 <button
@@ -2243,8 +2292,8 @@ export default function QuickAccessWizard({
                   disabled={verifyingGit || ((loading || (activeStep.id === "auth" && credentialsPending)) && !saving)}
                   onClick={nextStep}
                 >
-                  <BusyLabel busy={saving} busyLabel={chatT("正在保存…", "Đang lưu…")}>
-                    {activeStep.id === "workflow" ? chatT("完成接入", "Hoàn tất kết nối") : chatT("下一步", "Bước tiếp theo")}
+                  <BusyLabel busy={saving} busyLabel={uiText("正在保存…", "Saving…")}>
+                    {activeStep.id === "workflow" ? uiText("完成接入", "Finish setup") : uiText("下一步", "Next")}
                     <HarnessIcon
                       name={
                         activeStep.id === "workflow"

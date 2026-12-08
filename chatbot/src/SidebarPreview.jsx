@@ -1,8 +1,6 @@
 import React from "react";
 import HarnessIcon from "./HarnessIcon";
-import { chatT } from "./locale.js";
-
-const sidebarSectionAriaLabel = title => chatT(`${title}的会话`, `Hội thoại của ${title}`);
+import { uiText } from "./display-copy.js";
 
 export function SidebarSection({
   title,
@@ -17,7 +15,7 @@ export function SidebarSection({
   return (
     <section
       className={`sidebar-project-section ${className}`.trim()}
-      aria-label={sidebarSectionAriaLabel(title)}
+      aria-label={uiText(`${title}的会话`, `${title} conversations`)}
     >
       <button
         type="button"

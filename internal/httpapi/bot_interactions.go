@@ -331,6 +331,9 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	if node == nil {
 		return lang.Text("节点已不存在。", "The node no longer exists.", "Node không còn tồn tại."), nil
 	}
+	if (item.Action == "approve" || item.Action == "reject" || item.Action == "retry" || item.Action == "decline") && !h.nodeApproverAllowed(run, delivery.NodeID, user.ID, user.LoginName) {
+		return h.nodeApproverDenied(run, delivery.NodeID) + "。", nil
+	}
 	expected := engine.NodeExpectation{NodeID: delivery.NodeID, Status: node.Status, Attempt: delivery.Attempt, ReworkCount: delivery.ReworkCount}
 	note := botChannelName(bot) + lang.Text("操作，平台账号：", " action, platform account: ", " thao tác, tài khoản nền tảng: ") + user.LoginName + lang.Text("，发送者：", ", sender: ", ", người gửi: ") + h.botSenderNote(bot, item)
 	switch item.Action {

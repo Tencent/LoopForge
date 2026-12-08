@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"agentflow/internal/locale"
 	"strconv"
 	"strings"
 	"time"
+
+	"agentflow/internal/locale"
 )
 
 type Issue struct {
@@ -57,6 +58,16 @@ type Issue struct {
 	// It does not create a tracker binding or authorize TAPD write-back.
 	TapdID      string       `json:"tapdId,omitempty"`
 	ExternalRef *ExternalRef `json:"externalRef,omitempty"`
+	// ParentID places this requirement under a system-level parent in the same
+	// project. A parent is the integration acceptance of its children and
+	// cannot start a LOOP until every child has completed.
+	ParentID string `json:"parentId,omitempty"`
+	// DependsOn lists requirements in the same project that must complete
+	// before this one may start a LOOP.
+	DependsOn []string `json:"dependsOn,omitempty"`
+	// AutoDispatch starts the bound LOOP once every prerequisite (DependsOn
+	// and, for a parent, its children) has completed.
+	AutoDispatch bool `json:"autoDispatch,omitempty"`
 	// ConversationSessionID is the conversation that identified and created
 	// this requirement while changing code directly, without a LOOP.
 	ConversationSessionID string    `json:"conversationSessionId,omitempty"`
@@ -170,7 +181,8 @@ func (i Issue) WorkBranchForRepository(repositoryID string) string {
 
 type ClarificationAssessment struct {
 	Summary              string                  `json:"summary,omitempty"`
-	Status               string                  `json:"status,omitempty"` // analyzing, in_progress, ready, needs_user
+	Status               string                  `json:"status,omitempty"`   // analyzing, in_progress, ready, needs_user
+	Language             string                  `json:"language,omitempty"` // language of the latest analysis round
 	History              []ClarificationMessage  `json:"history,omitempty"`
 	Questions            []ClarificationQuestion `json:"questions,omitempty"`
 	SessionID            string                  `json:"sessionId,omitempty"`

@@ -189,7 +189,7 @@ function botDeliveryExtraHTML(item){
 }
 // send_unknown: the administrator checks the chat, then confirms receipt or
 // sends again (a new generation and key).
-function botDeliveryActionHTML(item){const bot=botUI.items.find(b=>b.id===item.botId);if(!bot||!canManageBot(bot)||item.contentSource==='invalid'||item.contentSource==='purged')return '';const id=escapeHTML(item.id);if(item.status==='send_unknown')return `<button type="button" class="button small hui-btn-soft" data-delivery-confirm="${id}">${botIcon('check')}确认已收到</button><button type="button" class="button small hui-btn-soft" data-delivery-retry="${id}">${botIcon('refresh')}再次发送</button>`;return ['failed','awaiting_authorization','target_unavailable'].includes(item.status)?`<button type="button" class="button small hui-btn-soft" data-delivery-retry="${id}">${botIcon('refresh')}重试</button>`:''}
+function botDeliveryActionHTML(item){const bot=botUI.items.find(b=>b.id===item.botId);if(!bot||!canManageBot(bot)||item.contentSource==='invalid'||item.contentSource==='purged')return '';const id=escapeHTML(item.id);if(item.status==='send_unknown')return `<button type="button" class="button small hui-btn-soft" data-delivery-confirm="${id}">${botIcon('check')}${lfT('确认已收到','Confirm received')}</button><button type="button" class="button small hui-btn-soft" data-delivery-retry="${id}">${botIcon('refresh')}${lfT('再次发送','Resend')}</button>`;return ['failed','awaiting_authorization','target_unavailable'].includes(item.status)?`<button type="button" class="button small hui-btn-soft" data-delivery-retry="${id}">${botIcon('refresh')}${lfT('重试','Retry')}</button>`:''}
 function botDeliveryHTML(){
  if(!botUI.deliveries.length)return '<p class="bot-empty">暂无发送记录。Agent 节点触发通知后，会在这里展示发送状态。</p>';
  return `<div class="bot-table-wrap"><table class="bot-table bot-record-table"><thead><tr><th>时间</th><th class="bot-col-sub">Bot</th><th class="bot-col-sub">接收会话</th><th>来源 / 触发条件</th><th>状态</th><th></th></tr></thead><tbody>${botUI.deliveries.map(item=>{const bot=botUI.items.find(b=>b.id===item.botId);return `<tr data-delivery-row="${escapeHTML(item.id)}"><td class="bot-nowrap bot-time">${escapeHTML(new Date(item.createdAt).toLocaleString())}</td><td class="bot-col-sub">${escapeHTML(bot?.name||'已删除的 Bot')}</td><td class="bot-col-sub">${escapeHTML(item.targetName)}</td><td>${escapeHTML(item.sourceName||'')}<small class="bot-source-label">${escapeHTML(({schedule_job:'定时任务',assistant_task:'AI 助手任务',run:'流程'})[item.sourceType]||'流程')} · ${escapeHTML(({succeeded:'完成',failed:'失败',waiting:'人工处理',waiting_reminder:lfT('待确认超时提醒', 'Overdue approval reminder', 'Nhắc quá hạn chờ xác nhận'),test:'测试通知'})[item.eventType]||item.eventType)}</small>${item.contentSource&&item.contentSource!=='template'?`<small class="bot-source-label">${escapeHTML(({ai:'AI 内容',simulated_ai:'模拟 AI 内容',result_fallback:'执行结果回退',context_fallback:'状态摘要回退',invalid:'内容格式异常',fallback:'标准消息回退',purged:'正文已按保留期清理'})[item.contentSource]||item.contentSource)}</small>`:''}</td><td data-delivery-status>${botStatusBadge(item.status)}<span data-delivery-extra>${botDeliveryExtraHTML(item)}</span></td><td class="bot-nowrap" data-delivery-action>${botDeliveryActionHTML(item)}</td></tr>`}).join('')}</tbody></table></div>`;
@@ -212,11 +212,11 @@ function botInteractionActionsHTML(m,bot){
  const id=escapeHTML(m.id),buttons=[];
  // Text removed by the retention cleanup cannot be sent again.
  if(m.bodyPurgedAt)return '';
- if(m.status==='reply_unknown')buttons.push(`<button type="button" class="button small hui-btn-soft" data-interaction-confirm="${id}">${botIcon('check')}确认已收到</button>`);
- if((m.status==='reply_unknown'||m.status==='reply_failed')&&m.terminalReason!=='route_expired'&&!String(m.terminalReason||'').startsWith('bot_deleted'))buttons.push(`<button type="button" class="button small hui-btn-soft" data-interaction-resend="${id}">${botIcon('refresh')}再次发送</button>`);
+ if(m.status==='reply_unknown')buttons.push(`<button type="button" class="button small hui-btn-soft" data-interaction-confirm="${id}">${botIcon('check')}${lfT('确认已收到','Confirm received')}</button>`);
+ if((m.status==='reply_unknown'||m.status==='reply_failed')&&m.terminalReason!=='route_expired'&&!String(m.terminalReason||'').startsWith('bot_deleted'))buttons.push(`<button type="button" class="button small hui-btn-soft" data-interaction-resend="${id}">${botIcon('refresh')}${lfT('再次发送','Resend')}</button>`);
  // An expired DingTalk reply can go out as a proactive private message to
  // its original sender once that member passed a trial send.
- if(botChannel(bot)==='dingtalk'&&m.status==='reply_failed'&&m.terminalReason==='route_expired')buttons.push(m.pushResendAvailable?`<button type="button" class="button small hui-btn-soft" data-interaction-push-resend="${id}">${botIcon('send')}改用主动单聊发送</button>`:`<button type="button" class="button small hui-btn-soft" data-interaction-push-verify="${escapeHTML(m.senderId||'')}">${botIcon('send')}试发给原发送者</button>`);
+ if(botChannel(bot)==='dingtalk'&&m.status==='reply_failed'&&m.terminalReason==='route_expired')buttons.push(m.pushResendAvailable?`<button type="button" class="button small hui-btn-soft" data-interaction-push-resend="${id}">${botIcon('send')}${lfT('改用主动单聊发送','Send via direct message')}</button>`:`<button type="button" class="button small hui-btn-soft" data-interaction-push-verify="${escapeHTML(m.senderId||'')}">${botIcon('send')}${lfT('试发给原发送者','Send trial to sender')}</button>`);
  return buttons.length?`<div class="bot-entry-actions">${buttons.join('')}</div>`:'';
 }
 async function botInteractionAction(id,kind,button){
@@ -469,7 +469,7 @@ function bindBotEditor(host){
   if(botUI.busy)return;
   if(botCredentialsDirty(botUI.selected)){toast('请先保存新的凭据','warn');return}
   const id=botUI.selected.id,revision=botUI.revision;botUI.busy=true;botUI.busyAction='sessions';botUI.sessions=[];renderBots();
-  try{const result=await api(`/api/notification-bots/${encodeURIComponent(id)}/sessions`);if(revision!==botUI.revision||botUI.selected?.id!==id)return;botUI.sessions=result.sessions;botUI.error='';botUI.selected.health='ready';const stored=botUI.items.find(b=>b.id===id);if(stored)stored.health='ready';botMotion('sessions');toast(`已刷新 ${result.total} 个可发送会话`,'ok')}
+  try{const result=await api(`/api/notification-bots/${encodeURIComponent(id)}/sessions`);if(revision!==botUI.revision||botUI.selected?.id!==id)return;botUI.sessions=result.sessions;botUI.error='';botUI.selected.health='ready';const stored=botUI.items.find(b=>b.id===id);if(stored)stored.health='ready';botMotion('sessions');toast(lfT(`已刷新 ${result.total} 个可发送会话`,`Refreshed ${result.total} available chats`),'ok')}
   catch(e){if(revision===botUI.revision)botUI.error=e.message}
   finally{botUI.busy=false;botUI.busyAction='';renderBots()}
  });
@@ -501,7 +501,7 @@ function bindBotEditor(host){
   const bot=botUI.selected;if(botUI.busy||!bot?.id)return;
   if(bot._targetChanged||botCredentialsDirty(bot)){toast('请先保存设置，再发送测试通知','warn');return}
   const id=bot.id,projectId=botUI.projectId,revision=botUI.revision;botUI.busy=true;botUI.busyAction='test';botUI.testResult='';renderBots();
-  try{const result=await api(`/api/notification-bots/${encodeURIComponent(id)}/test`,{method:'POST'});toast(`测试通知已发送到 ${result.targetName}`,'ok');if(revision===botUI.revision&&botUI.selected?.id===id){botUI.testResult=result.targetName||bot.target?.name||'';botUI.error='';botMotion('result')}try{const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true});if(revision===botUI.revision){botUI.deliveries=records;botUI.watchCount=0;botWatchDeliveries()}}catch{}}
+  try{const result=await api(`/api/notification-bots/${encodeURIComponent(id)}/test`,{method:'POST'});toast(lfT(`测试通知已发送到 ${result.targetName}`,`Test notification sent to ${result.targetName}`),'ok');if(revision===botUI.revision&&botUI.selected?.id===id){botUI.testResult=result.targetName||bot.target?.name||'';botUI.error='';botMotion('result')}try{const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true});if(revision===botUI.revision){botUI.deliveries=records;botUI.watchCount=0;botWatchDeliveries()}}catch{}}
   catch(e){if(revision===botUI.revision)botUI.error=e.message}finally{botUI.busy=false;botUI.busyAction='';renderBots()}
  });
 }
@@ -524,7 +524,7 @@ async function botTenantAction(rediscover){
 function bindBotSessionSelection(host){host.querySelectorAll('[name="targetId"]').forEach(el=>el.onchange=()=>{botUI.selected.target=structuredClone(botUI.sessions.find(chat=>chat.id===el.value));botUI.selected._targetChanged=botStoredBot(botUI.selected)?.target?.id!==el.value;botMotion('pick');renderBots()})}
 async function botDelete(bot,row){
  if(!bot?.id||botUI.busy||botUI.deletingId===bot.id)return;
- if(!await afConfirm(`确定删除「${bot.name}」？已有节点绑定将无法继续发送。`))return;
+ if(!await afConfirm(lfT(`确定删除「${bot.name}」？已有节点绑定将无法继续发送。`,`Delete “${bot.name}”? Existing step bindings will stop sending notifications.`)))return;
  if(botUI.deletingId===bot.id)return;
  const projectId=botUI.projectId,revision=botUI.revision;botUI.deletingId=bot.id;
  try{await botDeleteRequest(bot,row,projectId,revision)}

@@ -53,7 +53,7 @@ async function startGitHubConnect(host){
   const poll=async()=>{
     if(!active)return;
     if(!host.isConnected||Number(state.currentUser?.id)!==actor){finish();return}
-    if(Date.now()>=deadline){fail(new Error(globalThis.window?.lfLang?.()==='vi'?'Phiên cấp quyền đã hết hạn. Hãy kết nối lại.':'授权已过期，请重新连接'));return}
+    if(Date.now()>=deadline){fail(new Error('授权已过期，请重新连接'));return}
     try{
       const result=await api('/api/auth/github/poll',{method:'POST',body:JSON.stringify({flowId:flow.flowId})});
       if(!active)return;
@@ -62,24 +62,24 @@ async function startGitHubConnect(host){
         if(typeof storeCredentialUser==='function')storeCredentialUser(result.user);
         if(typeof notifyCredentialsChanged==='function')notifyCredentialsChanged();
         state.gitTokenVerify=null;
-        status.textContent=globalThis.window?.lfLang?.()==='vi'?`Đã kết nối GitHub · ${result.login}`:`已连接 GitHub · ${result.login}`;
+        status.textContent=`已连接 GitHub · ${result.login}`;
         finish();
         host.dispatchEvent(new CustomEvent('github-connected',{bubbles:true}));
         if(typeof credentialWizard!=='undefined'&&credentialWizard?.kind==='gitToken')closeCredentialWizard(true);
         if(document.querySelector('#credentialPanel')&&typeof renderCredentialPanel==='function')renderCredentialPanel();
-        toast(globalThis.window?.lfLang?.()==='vi'?`Đã lưu quyền truy cập GitHub · ${result.login}`:`GitHub 授权已保存 · ${result.login}`,'ok',2600,globalThis.window?.lfLang?.()==='vi');
+        toast(lfT(`GitHub 授权已保存 · ${result.login}`,`GitHub connected · ${result.login}`),'ok');
         return;
       }
       timer=setTimeout(poll,Math.max(5,result.interval||5)*1000);
     }catch(error){fail(error)}
   };
   try{
-    status.textContent='正在获取 GitHub 授权码…';
+    status.textContent=lfT('正在获取 GitHub 授权码…','Requesting GitHub device code…');
     flow=await api('/api/auth/github/device',{method:'POST',body:'{}'});
     if(!host.isConnected||Number(state.currentUser?.id)!==actor){finish();return}
     deadline=Date.now()+flow.expiresIn*1000;
     status.replaceChildren();
-    const instruction=document.createElement('p');instruction.textContent='复制授权码，然后在 GitHub 确认：';
+    const instruction=document.createElement('p');instruction.textContent=lfT('复制授权码，然后在 GitHub 确认：','Copy the code and confirm it on GitHub:');
     const code=document.createElement('strong');code.className='github-device-code';code.textContent=flow.userCode;instruction.append(code);
     const copy=document.createElement('button');copy.type='button';copy.className='button ghost small';copy.textContent='复制授权码';
     const copyCode=async trigger=>{
@@ -87,7 +87,7 @@ async function startGitHubConnect(host){
       selectGitHubDeviceCode(code);copy.textContent='已选中，按 Ctrl/⌘+C 复制';
     };
     copy.onclick=()=>copyCode(copy);
-    const link=document.createElement('a');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';link.className='button primary small';link.textContent='复制并前往 GitHub 授权';link.onclick=()=>{void copyCode(link)};
+    const link=document.createElement('a');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';link.className='button primary small';link.textContent=lfT('复制并前往 GitHub 授权','Copy & authorize on GitHub');link.onclick=()=>{void copyCode(link)};
     const cancel=document.createElement('button');cancel.type='button';cancel.className='button ghost small';cancel.textContent='取消';cancel.onclick=()=>{finish();status.replaceChildren()};
     status.append(instruction,copy,link,cancel);
     timer=setTimeout(poll,Math.max(5,flow.interval)*1000);
@@ -107,7 +107,7 @@ function mountGitHubRepoPicker(host,onSelect){
     const filter=()=>{
       select.replaceChildren(new Option('请选择仓库',''));
       const visible=repositories.filter(repo=>repo.full_name.toLowerCase().includes(search.value.toLowerCase()));
-      for(const repository of visible){const option=document.createElement('option');option.value=repository.full_name;option.textContent=repository.full_name+(repository.private?(globalThis.window?.lfLang?.()==='vi'?' · Riêng tư':' · 私有'):'');select.append(option)}
+      for(const repository of visible){const option=document.createElement('option');option.value=repository.full_name;option.textContent=repository.full_name+(repository.private?' · 私有':'');select.append(option)}
       empty.hidden=visible.length>0;
     };
     search.oninput=filter;

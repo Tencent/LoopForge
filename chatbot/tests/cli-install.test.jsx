@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { CLIInstallAction, cliInstallHint } from "../src/cli-install.jsx";
+import { CLIInstallAction, cliInstallHint, displayCLIInstallNotice, isCLIInstallNotice } from "../src/cli-install.jsx";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -20,6 +22,37 @@ test("offers install only for a missing CLI failure", () => {
       "Claude Code（claude-code）没有安装在当前服务器上。安装后即可在对话里使用。",
     ),
   ).toEqual({ label: "Claude Code", engine: "claude-code" });
+});
+
+test("shows English installation progress, retry, and completion notices", async () => {
+  const previous = document.documentElement.dataset.lang;
+  document.documentElement.dataset.lang = "en";
+  const error = "Could not download the installation script (HTTP 503)";
+  const startedAt = new Date(Date.now() - 5000).toISOString();
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "missing" }))
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "installing", phase: "downloading", downloadedBytes: 512, totalBytes: 1024, startedAt }, 202))
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "failed", phase: "downloading", error }))
+    .mockResolvedValueOnce(jsonResponse({ engine: "pi", status: "installed" }));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const done = vi.fn();
+    const action = userEvent.setup();
+    render(<CLIInstallAction executor={{ engine: "pi", label: "Pi" }} onResult={done} />);
+    await action.click(await screen.findByRole("button", { name: "Install Pi" }));
+    expect(screen.getByRole("progressbar", { name: "Installation script download progress" })).toHaveAttribute("aria-valuenow", "512");
+    expect(screen.getByText("Downloading the installation script…")).toBeInTheDocument();
+    expect(screen.getByText(/Elapsed time:/)).toBeInTheDocument();
+    expect(await screen.findByText(error, {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(screen.getByText("Download and installation failed")).toBeInTheDocument();
+    await action.click(screen.getByRole("button", { name: "Retry installation" }));
+    expect(screen.getByText("Pi is installed. Send your message again.")).toBeInTheDocument();
+    expect(done).toHaveBeenCalledWith("Pi 已安装，请重新发送。", "pi");
+    expect(displayCLIInstallNotice("Pi 已安装，请重新发送。")).toBe("Pi is installed. Send your message again.");
+  } finally {
+    if (previous) document.documentElement.dataset.lang = previous;
+    else delete document.documentElement.dataset.lang;
+  }
 });
 
 test("acknowledges the click, follows the install and asks to send again", async () => {
@@ -189,30 +222,46 @@ test("a failed status request offers another check before it offers installation
   expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });
 
-test("Vietnamese install progress preserves the engine and canonical result", async () => {
-  const old = localStorage.getItem("loopforge.lang");
-  localStorage.setItem("loopforge.lang", "vi");
+test("the install action and its notice are English in English mode", async () => {
+  const previousLang = document.documentElement.dataset.lang;
+  document.documentElement.dataset.lang = "en";
+  window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n-en.js"), "utf8"));
+  window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n.js"), "utf8"));
+  let acknowledge;
+  const submission = new Promise((resolve) => { acknowledge = resolve; });
+  let started = false;
+  vi.stubGlobal("fetch", vi.fn(async (_url, options) => {
+    if (options?.method === "POST") {
+      started = true;
+      return submission;
+    }
+    return jsonResponse({ engine: "opencode", status: started ? "installed" : "missing" });
+  }));
+  const done = vi.fn();
+  const view = render(
+    <CLIInstallAction
+      text="OpenCode（opencode）没有安装在当前服务器上。安装后即可在对话里使用。"
+      onResult={done}
+    />,
+  );
   try {
-    const done = vi.fn();
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ engine: "opencode", status: "installed" })));
-    render(<CLIInstallAction executor={{ engine: "opencode", label: "OpenCode" }} onResult={done} />);
-    expect(await screen.findByText("Đã cài OpenCode, vui lòng gửi lại.")).toBeInTheDocument();
-    expect(done).toHaveBeenCalledWith("OpenCode 已安装，请重新发送。", "opencode");
+    const install = await screen.findByRole("button", { name: "Install OpenCode" });
+    await userEvent.click(install);
+    acknowledge(jsonResponse({
+      engine: "opencode", status: "installing", phase: "installing",
+      startedAt: new Date(Date.now() - 8000).toISOString(),
+    }, 202));
+    await waitFor(() => expect(done).toHaveBeenCalledWith(
+      "OpenCode 已安装，请重新发送。", "opencode",
+    ), { timeout: 2500 });
+    expect(screen.queryByRole("button", { name: "安装 OpenCode" })).toBeNull();
+    expect(isCLIInstallNotice("OpenCode installed. Send your message again.")).toBe(true);
+    expect(isCLIInstallNotice("OpenCode 已安装，请重新发送。")).toBe(true);
+    expect(displayCLIInstallNotice("OpenCode 已安装，请重新发送。")).toBe("OpenCode is installed. Send your message again.");
+    expect(displayCLIInstallNotice("OpenCode installed. Send your message again.")).toBe("OpenCode installed. Send your message again.");
+    expect(isCLIInstallNotice("Something else went wrong.")).toBe(false);
   } finally {
-    if (old === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", old);
-  }
-});
-
-
-test("Vietnamese unavailable install status is localized with a retry action", async () => {
-  const old = localStorage.getItem("loopforge.lang");
-  localStorage.setItem("loopforge.lang", "vi");
-  try {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
-    render(<CLIInstallAction executor={{ engine: "pi", label: "Pi" }} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Tạm thời không thể kiểm tra trạng thái cài đặt.");
-    expect(screen.getByRole("button", { name: "Kiểm tra lại" })).toBeEnabled();
-  } finally {
-    if (old === null) localStorage.removeItem("loopforge.lang"); else localStorage.setItem("loopforge.lang", old);
+    view.unmount();
+    document.documentElement.dataset.lang = previousLang || "";
   }
 });

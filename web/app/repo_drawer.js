@@ -1,7 +1,5 @@
 // Repository add/edit drawer for the project detail page. Saves write straight
 // to /api/repositories; #repositoryModal stays for its other callers.
-function repoDrawerVI(){return typeof window!=='undefined'&&window.lfLang?.()==='vi'}
-function repoDrawerCopy(zh,vi){return repoDrawerVI()?vi:zh}
 const repoDrawerState={projectId:'',repoId:'',nameTouched:false,saving:false,returnFocus:null,branchExecutorId:''};
 function repoDrawerOpen(){return !!$('#repoDrawer')?.classList.contains('open')}
 // Generic captions are set here rather than through the dictionary, where they would also rewrite a repository or LOOP named the same.
@@ -50,10 +48,10 @@ function fillRepoBranchExecutors(form,selected=''){
   const executors=(state.data.executors||[]).filter(executor=>executor.kind);
   const usable=executors.filter(executor=>executorConfigured(executor.id));
   const icon=executor=>window.AgentFlowAssistantModels.cliIcon(executor.kind);
-  const options=[new Option(usable.length||selected?lfT('选择 CLI','Choose a CLI'):executorModelCatalogRequest?lfT('检查配置中…','Checking configuration…', "Đang kiểm tra cấu hình…"):lfT('无可用 CLI，请先在个人配置中配置','No configured CLI. Configure one in Settings.', "Chưa có CLI khả dụng. Hãy cấu hình trong cài đặt cá nhân."),'')];
+  const options=[new Option(usable.length||selected?lfT('选择 CLI','Choose a CLI'):executorModelCatalogRequest?lfT('检查配置中…','Checking configuration…'):lfT('无可用 CLI，请先在个人配置中配置','No configured CLI. Configure one in Settings.'),'')];
   if(selected&&!usable.some(executor=>executor.id===selected)){
     const saved=executors.find(executor=>executor.id===selected);
-    const status=executorModelCatalogRequest?lfT('检查配置中','checking', "Đang kiểm tra"):lfT('未配置','not configured');
+    const status=executorModelCatalogRequest?lfT('检查配置中','checking'):lfT('未配置','not configured');
     const option=repoBranchOption(selected,`${saved?.name||selected}（${status}）`,saved?icon(saved):'');
     option.disabled=true;
     options.push(option);
@@ -131,8 +129,8 @@ function openRepoDrawer(repoId=''){
   const sandbox=f.elements.preferredSandboxId;
   const available=(state.data.sandboxes||[]).filter(profile=>(profile.shared||profile.projectId===projectId)&&!profile.privileged&&['docker','native','seatbelt','bwrap'].includes(profile.driver));
   const preferred=repo?.preferredSandboxId||'';
-  sandbox.innerHTML=`<option value="">${lfT('跟随 LOOP 的设置', 'Use the LOOP setting', 'Theo cài đặt của LOOP')}</option>`+available.map(profile=>`<option value="${escapeHTML(profile.id)}" data-i18n-skip>${escapeHTML(profile.name||profile.id)}</option>`).join('');
-  if(preferred&&!available.some(profile=>profile.id===preferred))sandbox.insertAdjacentHTML('beforeend',`<option value="${escapeHTML(preferred)}">${escapeHTML(lfT(`已不可用 · ${preferred}`, `Unavailable · ${preferred}`, `Không khả dụng · ${preferred}`))}</option>`);
+  sandbox.innerHTML=`<option value="">${lfT('跟随 LOOP 的设置','Use the LOOP setting','Theo cài đặt của LOOP')}</option>`+available.map(profile=>`<option value="${escapeHTML(profile.id)}" data-i18n-skip>${escapeHTML(typeof sopSandboxLabel==='function'?sopSandboxLabel(profile):(profile.name||profile.id))}</option>`).join('');
+  if(preferred&&!available.some(profile=>profile.id===preferred))sandbox.insertAdjacentHTML('beforeend',`<option value="${escapeHTML(preferred)}">${escapeHTML(lfT(`已不可用 · ${preferred}`,`Unavailable · ${preferred}`))}</option>`);
   sandbox.value=preferred;
   fillRepoBranchNaming(f,repo?.workBranchNaming);
   f.elements.localPath.value=repo?.localPath||'';
@@ -194,12 +192,12 @@ async function saveRepoDrawer(e){
     return toast('请输入自定义前缀，或选择无前缀','warn');
   }
   if(payload.workBranchNaming.mode==='ai'&&(!payload.workBranchNaming.executorId||!payload.workBranchNaming.model)){
-    return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming', "Chọn CLI và mô hình để AI đặt tên nhánh"),'warn');
+    return toast(lfT('请选择 AI 分支命名的 CLI 和模型','Choose the CLI and model for AI branch naming'),'warn');
   }
   const branchExecutor=payload.workBranchNaming.executorId;
   if(payload.workBranchNaming.mode==='ai'&&branchExecutor!==repoDrawerState.branchExecutorId&&!executorConfigured(branchExecutor)){
     f.elements.workBranchExecutorId.focus();
-    return toast(executorModelCatalogRequest?lfT('正在检查执行器配置，请稍后再试','Checking executor configuration, try again shortly', "Đang kiểm tra cấu hình bộ thực thi, vui lòng thử lại sau"):lfT('请选用已配置的 CLI','Choose a configured CLI', "Chọn CLI đã được cấu hình"),'warn');
+    return toast(executorModelCatalogRequest?lfT('正在检查执行器配置，请稍后再试','Checking executor configuration, try again shortly'):lfT('请选用已配置的 CLI','Choose a configured CLI'),'warn');
   }
   repoDrawerState.saving=true;$('#repoDrawerSave').disabled=true;
   try{
@@ -211,12 +209,12 @@ async function saveRepoDrawer(e){
     let defaultError='';
     if(nextDefault!==(project.defaultRepositoryId||'')){
       try{await saveProjectDefaultRepository(project,nextDefault)}
-      catch(err){defaultError=repoDrawerCopy(`仓库已保存，${makeDefault?'设为默认':'取消默认'}失败：${err.message}`,`Đã lưu kho mã nhưng không thể ${makeDefault?'đặt làm mặc định':'bỏ mặc định'}: ${err.message}`)}
+      catch(err){defaultError=`仓库已保存，${makeDefault?'设为默认':'取消默认'}失败：${err.message}`}
     }
     closeRepoDrawer({restoreFocus:false});
     renderAll();
     refreshProjectAdminRepos(repo.id);
-    toast(defaultError||(editing?repoDrawerCopy('仓库已保存','Đã lưu kho mã'):repoDrawerCopy(`仓库已添加${makeDefault&&!wasDefault?'，并设为默认':''}`,`Đã thêm kho mã${makeDefault&&!wasDefault?' và đặt làm mặc định':''}`)),defaultError?'err':'ok',2600,repoDrawerVI());
+    toast(defaultError||(editing?'仓库已保存':`仓库已添加${makeDefault&&!wasDefault?'，并设为默认':''}`),defaultError?'err':'ok');
   }catch(err){toast(err.message,'err')}
   finally{repoDrawerState.saving=false;const btn=$('#repoDrawerSave');if(btn)btn.disabled=false}
 }

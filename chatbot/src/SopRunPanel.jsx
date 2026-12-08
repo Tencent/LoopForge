@@ -16,7 +16,7 @@ import {
   nodeConversationItems,
 } from "./node-conversation.js";
 import { approvalWaitReason, loopRunStatusLabel, openLoopRun, runFailureGuidance } from "./runs.js";
-import { chatT } from "./locale.js";
+import { displayCopy, uiText } from "./display-copy.js";
 export { loopRunStatus as runStatus } from "./runs.js";
 
 const GitBranch = (props) => <HarnessIcon name="workflow" {...props} />;
@@ -39,7 +39,7 @@ function runArtifact(run, artifact) {
   const path = artifact.path || artifact.name;
   const name = String(artifact.name || "").trim();
   const title = name && !/[\\/]/.test(name) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(name)
-    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || chatT("节点产物", "Sản phẩm bước", "Step artifact");
+    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || uiText("节点产物", "Step artifact");
   const kind = /\.html?$/i.test(path)
     ? "html"
     : /\.svg$/i.test(path)
@@ -53,7 +53,7 @@ function runArtifact(run, artifact) {
     kind,
     url: `/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifact.id)}`,
     mimeType: artifact.mediaType,
-    source: chatT("节点产物", "Sản phẩm bước", "Step artifact"),
+    source: "节点产物",
   };
 }
 
@@ -81,6 +81,11 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
   }
   function row(artifact, final = false) {
     const file = runArtifact(run, artifact);
+    const details = [
+      final && uiText("最终版", "Final"),
+      artifact.attempt && uiText(`第 ${artifact.attempt} 次执行`, `Attempt ${artifact.attempt}`),
+      artifact.size != null && uiText(`${artifact.size} 字节`, `${artifact.size} ${artifact.size === 1 ? "byte" : "bytes"}`),
+    ].filter(Boolean).join(" · ");
     return (
       <button
         type="button"
@@ -93,22 +98,22 @@ function NodeDeliverables({ run, node, artifacts, onPreview }) {
         <FileText size={17} />
         <span>
           <strong data-i18n-skip="">{file.name}</strong>
-          <small>{final ? chatT("最终版 · ", "Bản cuối · ", "Final · ") : ""}{artifact.attempt ? chatT(`第 ${artifact.attempt} 次执行 · `, `Lần thực thi ${artifact.attempt} · `, `Attempt ${artifact.attempt} · `) : ""}{artifact.size} {chatT("字节", "byte", "bytes")}</small>
+          {details ? <small>{details}</small> : null}
         </span>
-        <span className="node-deliverable-preview">{chatT("预览", "Xem trước", "Preview")} <ChevronRight size={14} /></span>
+        <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
       </button>
     );
   }
   return (
     <div className="node-artifacts">
       {[...current.values()].map((artifact) => row(artifact, node.status === "succeeded"))}
-      {[[history, chatT("历史快照", "Ảnh chụp trước", "Historical snapshots")], [retrospectives, chatT("执行复盘", "Tổng kết thực thi", "Execution retrospective")]].map(([items, label]) => items.length ? (
+      {[[history, "历史快照"], [retrospectives, "执行复盘"]].map(([items, label]) => items.length ? (
         <details className="node-artifact-history" key={label}>
           <summary>{label} · {items.length}</summary>
           {items.map((artifact) => row(artifact))}
         </details>
       ) : null)}
-      {!artifacts.length ? <p className="muted">{chatT("这个节点尚未生成产物。", "Bước này chưa tạo sản phẩm đầu ra.", "This step has not produced any artifacts.")}</p> : null}
+      {!artifacts.length ? <p className="muted">这个节点尚未生成产物。</p> : null}
     </div>
   );
 }
@@ -123,6 +128,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
         <ImageLightbox
           src={file.url}
           alt={file.name}
+          name={file.name}
           onClose={() => setZoom(false)}
         />
       ) : null}
@@ -130,9 +136,9 @@ function NodeArtifact({ run, artifact, onPreview }) {
         className="node-artifact-open"
         onClick={() => onPreview(file)}
         onDoubleClick={image ? () => setZoom(true) : undefined}
-        title={image ? chatT("单击预览，双击查看大图", "Nhấp để xem trước, nhấp đúp để xem ảnh lớn", "Click to preview; double-click to enlarge") : undefined}
+        title={image ? "单击预览，双击查看大图" : undefined}
         data-i18n-skip-attrs="aria-label"
-        aria-label={`${chatT("预览", "Xem trước", "Preview")} ${file.name}`}
+        aria-label={`${displayCopy("预览")} ${file.name}`}
       >
         {image ? <img src={file.url} alt={file.name} loading="lazy" /> : null}
         <span className="node-artifact-file">
@@ -140,7 +146,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
           <span>
             <strong data-i18n-skip="">{file.name}</strong>
             <small>
-              {image ? chatT("图片", "Hình ảnh", "Image") : chatT("文件", "Tệp", "File")}
+              {image ? "图片" : "文件"}
               {file.size
                 ? ` · ${file.size < 1024 ? `${file.size} B` : `${Math.ceil(file.size / 1024)} KB`}`
                 : ""}
@@ -154,7 +160,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
         href={file.url}
         download={file.name}
         data-i18n-skip-attrs="aria-label"
-        aria-label={`${chatT("下载", "Tải xuống", "Download")} ${file.name}`}
+        aria-label={`${displayCopy("下载")} ${file.name}`}
       >
         <Download size={15} />
       </a>
@@ -306,17 +312,17 @@ function NodeConversation({ run, node, definition, onPreview }) {
     <div className="node-conversation">
       {recovery ? (
         <article className="node-message node-message-assistant node-approval-reason">
-          <strong>{chatT("执行恢复", "Khôi phục thực thi", "Execution recovery")}</strong>
+          <strong>执行恢复</strong>
           <p>{recovery.reason}</p>
           <p>{recovery.next}</p>
-          <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>{chatT("查看运行与恢复方式", "Xem lượt chạy và cách khôi phục", "View run and recovery")}</button>
-          {node.error ? <details><summary>{chatT("技术诊断", "Chẩn đoán kỹ thuật", "Technical diagnostics")}</summary><pre data-i18n-skip="">{node.error}</pre></details> : null}
+          <button type="button" className="quiet-button" onClick={() => openLoopRun(run.id)}>查看运行与恢复方式</button>
+          {node.error ? <details><summary>技术诊断</summary><pre data-i18n-skip="">{node.error}</pre></details> : null}
         </article>
       ) : null}
       {opening || handoffs.length ? (
         <article
           className="node-message node-message-user"
-          aria-label={chatT("收到的消息", "Tin nhắn nhận được", "Received messages")}
+          aria-label="收到的消息"
         >
           {opening ? <RichContent message={opening} /> : null}
           {handoffs.map((source) => (
@@ -348,7 +354,7 @@ function NodeConversation({ run, node, definition, onPreview }) {
         ) : item.type === "reply" ? (
           <article
             className="node-message node-message-assistant node-result"
-            aria-label={chatT("节点回复", "Phản hồi bước", "Step replies")}
+            aria-label="节点回复"
             key={item.key}
           >
             <RichContent
@@ -385,26 +391,26 @@ function NodeConversation({ run, node, definition, onPreview }) {
           disabled={loading}
           onClick={() => void loadRef.current?.()}
         >
-          {loading ? chatT("正在读取完整会话…", "Đang tải toàn bộ cuộc trò chuyện…", "Loading full conversation…") : chatT("加载更多执行记录", "Tải thêm lịch sử thực thi", "Load more run history")}
+          {loading ? "正在读取完整会话…" : "加载更多执行记录"}
         </button>
       ) : null}
       {definition?.type === "approval" && node.status !== "pending" ? (
         <article
           className="node-message node-message-assistant node-approval-reason"
-          aria-label={chatT("人工门禁说明", "Giải thích bước kiểm duyệt thủ công", "Manual gate explanation")}
+          aria-label="人工门禁说明"
         >
           <strong>
             {node.status === "waiting_approval"
-              ? chatT("为什么需要人工确认", "Vì sao cần xác nhận thủ công", "Why manual approval is required")
-              : chatT("人工门禁", "Bước kiểm duyệt thủ công", "Manual gate")}
+              ? "为什么需要人工确认"
+              : "人工门禁"}
           </strong>
-          <p>{approvalWaitReason(run, node.nodeId || definition.id)}</p>
+          <p data-i18n-skip="">{approvalWaitReason(run, node.nodeId || definition.id)}</p>
         </article>
       ) : !items.length && !loading ? (
         <p className="muted">
           {node.status === "pending"
-            ? chatT("节点尚未开始。", "Bước chưa bắt đầu.", "Step has not started.")
-            : chatT("暂无可读取的执行记录。", "Chưa có lịch sử thực thi để xem.", "No readable run history yet.")}
+            ? "节点尚未开始。"
+            : "暂无可读取的执行记录。"}
         </p>
       ) : null}
       {nodeReads.length > 0 ? (
@@ -458,20 +464,20 @@ export default function SopRunPanel({
   const artifacts = (run.artifacts || []).filter(
     (a) => !nodeId || a.nodeId === nodeId,
   );
-  const title = run.workflowSnapshot?.name || chatT("LOOP 运行", "Lượt chạy LOOP", "LOOP run");
+  const title = run.workflowSnapshot?.name || "LOOP 运行";
   const Container = embedded ? "section" : "aside";
   return (
     <Container
       className={`${embedded ? "sop-run-embedded" : "side-panel"} sop-run-panel ${nodeId ? "node-conversation-view" : ""}`}
-      aria-label={chatT("LOOP 运行过程", "Tiến trình LOOP", "LOOP execution progress")}
+      aria-label="LOOP 运行过程"
     >
       {!embedded ? (
         <header className="sop-panel-header">
           <span>
             <GitBranch size={16} />
-            {chatT("LOOP 运行", "Lượt chạy LOOP", "LOOP run")}
+            LOOP 运行
           </span>
-          <IconButton label={chatT("关闭运行侧边栏", "Đóng thanh bên lượt chạy", "Close run sidebar")} onClick={onClose}>
+          <IconButton label="关闭运行侧边栏" onClick={onClose}>
             <X size={16} />
           </IconButton>
         </header>
@@ -479,7 +485,7 @@ export default function SopRunPanel({
       <div className="sop-panel-scroll">
         {runs.length > 1 ? (
           <HarnessSelect
-            ariaLabel={chatT("选择会话关联运行", "Chọn lượt chạy của cuộc trò chuyện", "Select linked conversation run")}
+            ariaLabel="选择会话关联运行"
             value={run.id}
             onChange={(e) => setRunId(e.target.value)}
             options={runs.map((r) => ({ value: r.id, label: r.workflowSnapshot?.name || r.id, asTyped: true }))}
@@ -491,9 +497,7 @@ export default function SopRunPanel({
             <span className={`sop-status status-${run.status}`}>
               {loopRunStatusLabel(run)}
             </span>
-            <small>
-              {chatT(`${completed} / ${nodes.length} 个节点已完成`, `Đã hoàn tất ${completed} / ${nodes.length} bước`, `${completed} / ${nodes.length} steps completed`)}
-            </small>
+            <small>{uiText(`${completed} / ${nodes.length} 个节点已完成`, `${completed} / ${nodes.length} steps complete`)}</small>
             <div className="sop-progress">
               <i
                 style={{
@@ -507,7 +511,7 @@ export default function SopRunPanel({
           <>
             <button className="back-link" onClick={() => setArtifact(null)}>
               <ChevronLeft size={14} />
-              {tab === "conversation" ? chatT("返回会话", "Quay lại cuộc trò chuyện", "Back to conversation") : chatT("返回节点产物", "Quay lại sản phẩm", "Back to artifacts")}
+              {tab === "conversation" ? "返回会话" : "返回节点产物"}
             </button>
             <ArtifactPreview
               artifact={artifact}
@@ -520,17 +524,17 @@ export default function SopRunPanel({
             {!embedded ? (
               <button className="back-link" onClick={() => setNodeId(null)}>
                 <ChevronLeft size={14} />
-                {chatT("全部流程节点", "Tất cả bước", "All workflow steps")}
+                全部流程节点
               </button>
             ) : null}
-            <SlidingTabs className="node-tabs" aria-label={chatT("节点详情", "Chi tiết bước", "Step details")}>
+            <SlidingTabs className="node-tabs" aria-label="节点详情">
               <button
                 role="tab"
                 aria-selected={tab === "conversation"}
                 onClick={() => setTab("conversation")}
               >
                 <MessageSquare size={14} />
-                {chatT("会话过程", "Diễn biến cuộc trò chuyện", "Conversation progress")}
+                会话过程
               </button>
               <button
                 role="tab"
@@ -538,7 +542,7 @@ export default function SopRunPanel({
                 onClick={() => setTab("artifacts")}
               >
                 <FileText size={14} />
-                {chatT("产物", "Sản phẩm", "Artifacts")} {artifacts.length || ""}
+                产物 {artifacts.length || ""}
               </button>
             </SlidingTabs>
             {tab === "conversation" ? (

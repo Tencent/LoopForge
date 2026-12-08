@@ -1,4 +1,3 @@
-import { chatT } from "./locale";
 import React, {
   createContext,
   useContext,
@@ -17,6 +16,7 @@ import KnowledgeSources from "./KnowledgeSources";
 import SlidingTabs from "./SlidingTabs";
 import { attachmentURL, attachmentThumbnailURL, visibleText } from "./api";
 import { definitionTarget } from "./platform.js";
+import { uiText } from "./display-copy.js";
 import {
   AgentBrowserLinks,
   agentBrowserTarget,
@@ -77,7 +77,7 @@ export function download(name, content, type = "text/plain") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function CopyButton({ value, label = chatT("复制", "Sao chép"), className = "" }) {
+export function CopyButton({ value, label = uiText("复制", "Copy"), className = "" }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -101,8 +101,8 @@ export function CopyButton({ value, label = chatT("复制", "Sao chép"), classN
     <button
       className={`icon-button ${className}`}
       type="button"
-      aria-label={copied ? chatT("已复制", "Đã sao chép") : label}
-      title={copied ? chatT("已复制", "Đã sao chép") : label}
+      aria-label={copied ? uiText("已复制", "Copied") : label}
+      title={copied ? uiText("已复制", "Copied") : label}
       onClick={copy}
     >
       {copied ? <Check size={15} /> : <Copy size={15} />}
@@ -141,7 +141,7 @@ export function Diagram({ source }) {
         if (current)
           setResult({
             svg: "",
-            error: chatT("图表语法需要调整，原始定义保留在下方。", "Cần điều chỉnh cú pháp sơ đồ; định nghĩa gốc được giữ bên dưới."),
+            error: uiText("图表语法需要调整，原始定义保留在下方。", "The diagram syntax needs fixing. The original definition is below."),
           });
       }
     })();
@@ -153,7 +153,7 @@ export function Diagram({ source }) {
     <div className="diagram" data-i18n-skip="" dangerouslySetInnerHTML={{ __html: result.svg }} />
   ) : (
     <div className="diagram-loading">
-      {result.error || chatT("正在绘制图表…", "Đang vẽ sơ đồ…")}
+      {result.error || uiText("正在绘制图表…", "Rendering diagram…")}
       {result.error ? <pre data-i18n-skip="">{source}</pre> : null}
     </div>
   );
@@ -168,7 +168,7 @@ export function Slides({ source }) {
     <div className="slides">
       <div
         className={`slide ${currentPage === 0 ? "slide-cover" : ""}`}
-        aria-label={chatT(`幻灯片 ${currentPage + 1}`, `Trang chiếu ${currentPage + 1}`)}
+        aria-label={uiText(`幻灯片 ${currentPage + 1}`, `Slide ${currentPage + 1}`)}
       >
         <div data-i18n-skip="">
           <div className="slide-eyebrow">{presentationTitle(source)}</div>
@@ -183,7 +183,7 @@ export function Slides({ source }) {
           disabled={!currentPage}
           onClick={() => setPage(currentPage - 1)}
         >
-          {chatT("上一页", "Trang trước")}
+          {uiText("上一页", "Previous slide")}
         </button>
         <span>
           {currentPage + 1} / {slides.length}
@@ -192,7 +192,7 @@ export function Slides({ source }) {
           disabled={currentPage === slides.length - 1}
           onClick={() => setPage(currentPage + 1)}
         >
-          {chatT("下一页", "Trang sau")}
+          {uiText("下一页", "Next slide")}
         </button>
         <button
           className="slide-export"
@@ -203,14 +203,14 @@ export function Slides({ source }) {
             try {
               await exportPresentation(source);
             } catch {
-              setError(chatT("PPT 导出失败，请重试；内容已保留。", "Xuất PPT thất bại, hãy thử lại; nội dung đã được giữ."));
+              setError(uiText("PPT 导出失败，请重试；内容已保留。", "PowerPoint export failed. Your content is still available. Try again."));
             } finally {
               setExporting(false);
             }
           }}
         >
           <Download size={14} />
-          {exporting ? chatT("正在导出…", "Đang xuất…") : chatT("下载 PowerPoint", "Tải PowerPoint")}
+          {exporting ? uiText("正在导出…", "Exporting…") : uiText("下载 PowerPoint", "Download PowerPoint")}
         </button>
       </div>
       {error ? (
@@ -263,9 +263,10 @@ export function CodeBlock({
 
   const lineRange = formatLineRange(meta.startLine, meta.endLine);
   const pathParts = meta.filePath ? splitPathParts(meta.filePath) : null;
+  const languageLabel = meta.language || uiText("文本", "Text");
   const fullTitle = meta.filePath
     ? `${meta.rawPath || meta.filePath}${lineRange ? `:${lineRange}` : ""}`
-    : meta.language || chatT("文本", "Văn bản");
+    : languageLabel;
 
   return (
     <div className="code-block">
@@ -285,7 +286,7 @@ export function CodeBlock({
               </span>
             </>
           ) : (
-            meta.language || chatT("文本", "Văn bản")
+            languageLabel
           )}
         </span>
         <div className="code-toolbar-actions">
@@ -294,10 +295,10 @@ export function CodeBlock({
           ) : null}
           {meta.visual ? (
             <button type="button" onClick={() => setPreview(!preview)}>
-              {preview ? chatT("查看源码", "Xem mã nguồn") : chatT("预览", "Xem trước")}
+              {preview ? uiText("查看源码", "View source") : uiText("预览", "Preview")}
             </button>
           ) : null}
-          <CopyButton value={source} label={chatT("复制代码", "Sao chép mã")} />
+          <CopyButton value={source} label={uiText("复制代码", "Copy code")} />
         </div>
       </div>
       {preview && meta.language === "svg" ? (
@@ -309,7 +310,7 @@ export function CodeBlock({
         <Diagram source={source} />
       ) : preview && meta.language === "html" ? (
         <iframe
-          title={chatT("HTML 产物预览", "Xem trước đầu ra HTML")}
+          title={uiText("HTML 产物预览", "HTML artifact preview")}
           className="html-preview"
           sandbox="allow-scripts"
           key={source}
@@ -361,7 +362,7 @@ function AgentBrowserLink({ target, open, children }) {
       <button
         type="button"
         className="agent-browser-link"
-        title={chatT(`在 Agent 浏览器中打开 ${target}`, `Mở ${target} trong trình duyệt tác tử`)}
+        title={uiText(`在 Agent 浏览器中打开 ${target}`, `Open ${target} in the agent browser`)}
         onClick={() => open(target)}
       >
         {children}
@@ -376,7 +377,7 @@ function AgentBrowserLink({ target, open, children }) {
 }
 function ExampleAddress({ children }) {
   return <InsideLink.Provider value><span className="example-address">
-    {children} <small>{chatT("示例地址", "Địa chỉ ví dụ", "Example address")}</small>
+    {children} <small>{uiText("示例地址", "Example address")}</small>
   </span></InsideLink.Provider>;
 }
 const markdownComponents = {
@@ -408,7 +409,7 @@ const markdownComponents = {
         </AgentBrowserLink>
       );
     if (!insideLink && !hasFenceInfo && !source.includes("\n") && /^file:\/\//i.test(source))
-      return <code title={chatT("请在对话产物里打开已发布的文件", "Mở tệp đã xuất bản trong phần đầu ra của cuộc trò chuyện", "Open the published file in conversation artifacts")}>{source}</code>;
+      return <code title={uiText("请在对话产物里打开已发布的文件", "Open published files in conversation artifacts")}>{source}</code>;
     const target =
       !hasFenceInfo && !source.includes("\n")
         ? assets
@@ -460,7 +461,7 @@ const markdownComponents = {
           return (
             <sup
               className="knowledge-cite-sup is-unresolved"
-              title={chatT("未匹配到有效知识库证据","Không tìm thấy bằng chứng tri thức phù hợp","No matching knowledge evidence")}
+              title={uiText("未匹配到有效知识库证据", "No matching knowledge source")}
             >
               ?
             </sup>
@@ -480,7 +481,7 @@ const markdownComponents = {
               className="knowledge-cite-sup"
               data-cite-index={entry.citeIndex}
               title={tooltip || entry.doc.label}
-              aria-label={chatT(`引用 [${entry.citeIndex}] ${entry.doc.label}`,`Trích dẫn [${entry.citeIndex}] ${entry.doc.label}`,`Citation [${entry.citeIndex}] ${entry.doc.label}`)}
+              aria-label={uiText(`引用 [${entry.citeIndex}] ${entry.doc.label}`, `Citation [${entry.citeIndex}] ${entry.doc.label}`)}
               onClick={() => onCitationClick?.(entry.citeIndex)}
             >
               {entry.citeIndex}
@@ -492,7 +493,7 @@ const markdownComponents = {
       return (
         <sup
           className="knowledge-cite-sup is-streaming"
-          title={chatT("知识库引用（生成完成后显示文档详情）","Trích dẫn tri thức (chi tiết hiển thị sau khi tạo xong)","Knowledge citation (details after generation)")}
+          title={uiText("知识库引用（生成完成后显示文档详情）", "Knowledge citation. Document details appear after the reply finishes.")}
         >
           {streamNum}
         </sup>
@@ -507,7 +508,7 @@ const markdownComponents = {
       );
     if (reservedExampleAddress(href)) return <ExampleAddress>{children}</ExampleAddress>;
     if (/^file:/i.test(href || ""))
-      return <span title={chatT("请在对话产物里打开已发布的文件", "Mở tệp đã xuất bản trong phần đầu ra của cuộc trò chuyện", "Open the published file in conversation artifacts")}>{children}</span>;
+      return <span title={uiText("请在对话产物里打开已发布的文件", "Open published files in conversation artifacts")}>{children}</span>;
     return (
       <InsideLink.Provider value>
         <a href={href} target="_blank" rel="noopener noreferrer">
@@ -518,10 +519,10 @@ const markdownComponents = {
   },
   img: ({ src, alt }) =>
     src?.startsWith("/api/assistant/attachments/") ? (
-      <ZoomableImage src={src} alt={alt || chatT("图片", "Hình ảnh")} />
+      <ZoomableImage src={src} alt={alt || uiText("图片", "Image")} />
     ) : (
       <span className="unavailable-image">
-        {alt || chatT("图片", "Hình ảnh")} · {chatT("请在产物中查看", "Vui lòng xem trong sản phẩm đầu ra")}
+        {alt || uiText("图片", "Image")} · {uiText("请在产物中查看", "View in artifacts")}
       </span>
     ),
   table: ({ children }) => (
@@ -626,7 +627,8 @@ export function RichContent({
 
 // Full-window viewer shared by chat images, artifact previews and LOOP node
 // files. Double-click an image to open; Esc closes.
-export function ImageLightbox({ src, alt, onClose }) {
+// An empty download name lets the server's Content-Disposition filename win.
+export function ImageLightbox({ src, alt, name = "", onClose }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -637,24 +639,36 @@ export function ImageLightbox({ src, alt, onClose }) {
       className="image-lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={chatT(`查看大图 ${alt || ""}`, `Xem ảnh lớn ${alt || ""}`)}
+      aria-label={uiText(`查看大图 ${alt || ""}`, `View full image ${alt || ""}`)}
       onClick={onClose}
     >
       <img src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
-      <button
-        type="button"
-        className="icon-button image-lightbox-close"
-        aria-label={chatT("关闭大图", "Đóng ảnh lớn")}
-        onClick={onClose}
-      >
-        <X size={18} />
-      </button>
+      <div className="image-lightbox-actions">
+        <a
+          className="icon-button image-lightbox-action"
+          href={src}
+          download={name}
+          aria-label={uiText("下载图片", "Download image")}
+          title={uiText("下载图片", "Download image")}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Download size={18} />
+        </a>
+        <button
+          type="button"
+          className="icon-button image-lightbox-action"
+          aria-label="关闭大图"
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      </div>
     </div>,
     document.body,
   );
 }
 
-export function ZoomableImage({ src, fullSrc = src, alt, className }) {
+export function ZoomableImage({ src, fullSrc = src, alt, name, className }) {
   const [zoom, setZoom] = useState(false);
   return (
     <>
@@ -662,11 +676,16 @@ export function ZoomableImage({ src, fullSrc = src, alt, className }) {
         className={className}
         src={src}
         alt={alt}
-        title={chatT("双击查看大图", "Nhấp đúp để xem ảnh lớn")}
+        title="双击查看大图"
         onDoubleClick={() => setZoom(true)}
       />
       {zoom ? (
-        <ImageLightbox src={fullSrc} alt={alt} onClose={() => setZoom(false)} />
+        <ImageLightbox
+          src={fullSrc}
+          alt={alt}
+          name={name}
+          onClose={() => setZoom(false)}
+        />
       ) : null}
     </>
   );
@@ -720,7 +739,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         // The card shows no caption, so the hover title names the file.
         title={
           image
-            ? `${attachment.name}\n${failed ? chatT("单击在产物栏打开", "Nhấp để mở trong thanh đầu ra") : chatT("单击查看大图", "Nhấp để xem ảnh lớn")}`
+            ? `${attachment.name}\n${failed ? "单击在产物栏打开" : "单击查看大图"}`
             : undefined
         }
         onClick={(e) => {
@@ -733,7 +752,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
             ...attachment,
             url,
             kind: "attachment",
-            source: chatT("会话附件", "Tệp đính kèm cuộc trò chuyện"),
+            source: "会话附件",
           });
         }}
       >
@@ -761,18 +780,18 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
             {shown === "loading" ? (
               <span className="message-image-placeholder">
                 <Spinner size={22} motion="busy" />
-                <span className="message-image-hidden-label">{chatT("图片加载中", "Đang tải hình ảnh")}</span>
+                <span className="message-image-hidden-label">图片加载中</span>
               </span>
             ) : null}
             {failed ? (
               <span className="message-image-placeholder">
                 <ImageOff size={22} />
-                <span>{chatT("图片加载失败", "Tải hình ảnh thất bại")}</span>
+                <span>图片加载失败</span>
                 <span
                   className="message-image-retry"
                   role="button"
                   tabIndex={0}
-                  aria-label={chatT("重试加载图片", "Thử tải lại hình ảnh")}
+                  aria-label="重试加载图片"
                   onClick={retry}
                   onDoubleClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => {
@@ -780,7 +799,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
                   }}
                 >
                   <Refresh size={14} />
-                  <span>{chatT("重试", "Thử lại")}</span>
+                  <span>重试</span>
                 </span>
               </span>
             ) : null}
@@ -796,6 +815,7 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
         <ImageLightbox
           src={local || url}
           alt={attachment.name}
+          name={attachment.name}
           onClose={() => setZoom(false)}
         />
       ) : null}
@@ -812,7 +832,7 @@ function looksBinary(content) {
   return (head.match(/\uFFFD/g) || []).length > head.length * 0.1;
 }
 export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState("preview");
   const [highlightedCite, setHighlightedCite] = useState(null);
@@ -841,7 +861,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
       : artifact?.kind;
   useEffect(() => {
     let current = true;
-    setText("");
+    setText(null);
     setError("");
     setMode("preview");
     if (
@@ -858,7 +878,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         );
         setText(new TextDecoder().decode(bytes));
       } catch {
-        setError(chatT("文件读取失败", "Đọc tệp thất bại"));
+        setError("文件读取失败");
       }
       return () => {
         current = false;
@@ -867,7 +887,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
     if (artifact?.url && readable && !oversized)
       fetch(artifact.url)
         .then((r) => {
-          if (!r.ok) throw Error(chatT("文件读取失败", "Đọc tệp thất bại"));
+          if (!r.ok) throw Error("文件读取失败");
           return r.text();
         })
         .then((value) => {
@@ -882,7 +902,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   }, [artifact?.id, artifact?.url, artifact?.localDataUrl, readable, oversized]);
   if (!artifact) return null;
   const source = artifact.url ? text : (artifact.content ?? text);
-  const binary = Boolean(artifact.url) && looksBinary(text);
+  const binary = Boolean(artifact.url && text) && looksBinary(text);
   const hasSource =
     typeof source === "string" && source.length > 0 && !error && !binary;
   const isMarkdown =
@@ -924,11 +944,11 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             ) : null}
           </div>
         </div>
-        <div className="artifact-preview-toolbar" aria-label={chatT("产物工具栏", "Thanh công cụ đầu ra")}>
+        <div className="artifact-preview-toolbar" aria-label="产物工具栏">
           {canPreview ? (
             <SlidingTabs
               className="artifact-preview-view-options"
-              aria-label={chatT("产物显示方式", "Chế độ hiển thị đầu ra")}
+              aria-label="产物显示方式"
             >
               <button
                 type="button"
@@ -937,7 +957,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
                 aria-selected={mode === "preview"}
                 onClick={() => setMode("preview")}
               >
-                {chatT("预览", "Xem trước")}
+                预览
               </button>
               <button
                 type="button"
@@ -946,27 +966,27 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
                 aria-selected={mode === "source"}
                 onClick={() => setMode("source")}
               >
-                {chatT("源码", "Mã nguồn")}
+                源码
               </button>
             </SlidingTabs>
           ) : null}
           <div
             className="artifact-preview-actions"
             role="group"
-            aria-label={chatT("产物操作", "Thao tác đầu ra")}
+            aria-label="产物操作"
           >
             {hasSource ? (
               <CopyButton
                 className="artifact-preview-icon-action"
                 value={copyValue}
-                label={chatT("复制正文", "Sao chép nội dung")}
+                label="复制正文"
               />
             ) : null}
             {artifact.url ? (
               <a
                 className="icon-button artifact-preview-icon-action"
-                aria-label={chatT("下载文件", "Tải tệp xuống")}
-                title={chatT("下载文件", "Tải tệp xuống")}
+                aria-label="下载文件"
+                title="下载文件"
                 href={artifact.url}
                 download={artifact.name}
               >
@@ -976,8 +996,8 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
               <button
                 type="button"
                 className="icon-button artifact-preview-icon-action"
-                aria-label={chatT("下载文件", "Tải tệp xuống")}
-                title={chatT("下载文件", "Tải tệp xuống")}
+                aria-label="下载文件"
+                title="下载文件"
                 onClick={() =>
                   ["slides", "ppt"].includes(artifact.kind)
                     ? exportPresentation(source)
@@ -1003,11 +1023,16 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             src={attachmentThumbnailURL(artifact.url, artifact.mimeType)}
             fullSrc={artifact.url}
             alt={artifact.name}
+            name={artifact.name}
           />
         ) : oversized ? (
-          <p className="muted">{chatT("文件较大，不在页面内预览，可通过右上角下载查看。","Tệp quá lớn để xem trước trên trang. Hãy tải xuống bằng nút ở góc trên bên phải.","File too large to preview. Download it from the top right.")}</p>
-        ) : binary ? (
-          <p className="muted">{chatT("此类型文件可通过右上角下载查看。","Hãy tải loại tệp này xuống bằng nút ở góc trên bên phải để xem.","Download this file type from the top right to view it.")}</p>
+          <p className="muted">文件较大，不在页面内预览，可通过右上角下载查看。</p>
+        ) : binary || (artifact.url && !readable) ? (
+          <p className="muted">此类型文件可通过右上角下载查看。</p>
+        ) : source === null && (artifact.url || artifact.localDataUrl) ? (
+          <p className="muted" role="status">{uiText("正在加载预览…", "Loading preview…")}</p>
+        ) : !hasSource ? (
+          <p className="muted">{uiText("此文件为空。", "This file is empty.")}</p>
         ) : mode === "source" && canPreview ? (
           <pre className="artifact-source" data-i18n-skip="">
             <code>{source}</code>
@@ -1022,7 +1047,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           <Diagram source={source} />
         ) : kind === "html" ? (
           <iframe
-            title={chatT("HTML 产物预览", "Xem trước đầu ra HTML")}
+            title="HTML 产物预览"
             className="html-preview"
             sandbox="allow-scripts"
             key={source}
@@ -1036,8 +1061,6 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
           />
         ) : ["slides", "ppt"].includes(artifact.kind) ? (
           <Slides source={source} />
-        ) : artifact.url && !readable ? (
-          <p className="muted">{chatT("此类型文件可通过右上角下载查看。", "Có thể tải loại tệp này ở góc trên bên phải để xem.")}</p>
         ) : isMarkdown ? (
           <>
             <RichContent
@@ -1052,13 +1075,13 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
                 summary={artSummary}
                 highlightedIndex={highlightedCite}
                 containerRef={sourcesRef}
-                title={chatT("产物引用来源","Nguồn trích dẫn của đầu ra","Artifact citations")}
-                usedLabel={chatT("实际用于产出","Đã dùng để tạo đầu ra","Used in artifact")}
+                title="产物引用来源"
+                usedLabel="实际用于产出"
               />
             ) : null}
           </>
         ) : (
-          <pre className="artifact-source" data-i18n-skip={source ? "" : undefined}>{source || chatT("正在加载…", "Đang tải…")}</pre>
+          <pre className="artifact-source" data-i18n-skip="">{source}</pre>
         )}
       </div>
     </article>

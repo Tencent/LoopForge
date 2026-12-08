@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
+import { confirmationCaption } from "../src/api.js";
 import MessageHistory from "../src/MessageHistory.jsx";
 import TurnNavigator from "../src/TurnNavigator.jsx";
 import {
@@ -483,4 +484,45 @@ describe("MessageHistory integration", () => {
       else localStorage.setItem("loopforge.lang", prevStoredLang);
     }
   });
+});
+
+test("the confirmation receipt caption is English in English mode", async () => {
+  const previousLang = document.documentElement.dataset.lang;
+  document.documentElement.dataset.lang = "en";
+  window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n-en.js"), "utf8"));
+  window.eval(readFileSync(path.resolve(process.cwd(), "../web/i18n.js"), "utf8"));
+  try {
+    const previous = {
+      role: "assistant",
+      content: JSON.stringify({
+        message: "Ready to approve.",
+        drafts: [{ tool: "runs_approve", saved: true }],
+      }),
+    };
+    const message = {
+      role: "user",
+      content:
+        "已确认并执行 runs_approve。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。",
+    };
+    expect(confirmationCaption(message, previous)).toBe(
+      'Confirmed “Approve step”. Continuing.',
+    );
+    const savePrevious = {
+      role: "assistant",
+      content: JSON.stringify({
+        message: "Draft ready.",
+        drafts: [{ tool: "issues_save", saved: true }],
+      }),
+    };
+    const saveMessage = {
+      role: "user",
+      content:
+        "已确认并执行 issues_save。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。",
+    };
+    expect(confirmationCaption(saveMessage, savePrevious)).toBe(
+      'Confirmed “Save requirement”. Continuing.',
+    );
+  } finally {
+    document.documentElement.dataset.lang = previousLang || "";
+  }
 });

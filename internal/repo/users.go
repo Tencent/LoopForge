@@ -340,7 +340,20 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		user.CodeBuddyBaseURL = strings.TrimSpace(*update.CodeBuddyBaseURL)
 	}
 	if update.CodeBuddyInternetEnvironment != nil {
-		user.CodeBuddyInternetEnvironment = strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		environment := strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) != domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+		if update.CodeBuddyBaseURL == nil && endpointTypeChanged {
+			// The stored URL belongs to its original endpoint type.
+			user.CodeBuddyBaseURL = ""
+		}
+		user.CodeBuddyInternetEnvironment = environment
+	}
+	if domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		if update.CodeBuddyAPIKeyClear {
+			user.CodeBuddyInternetEnvironment = ""
+		} else if user.CodeBuddyBaseURL == "" && (update.CodeBuddyInternetEnvironment != nil || update.CodeBuddyBaseURL != nil || strings.TrimSpace(update.CodeBuddyAPIKey) != "") {
+			return domain.User{}, domain.ErrCodeBuddyEnterpriseEndpointRequired
+		}
 	}
 	if update.CodeBuddyModels != nil {
 		models, err := normalizeCLIModels(*update.CodeBuddyModels)

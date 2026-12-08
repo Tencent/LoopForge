@@ -1,5 +1,5 @@
-import { chatT, chatLocale } from "./locale.js";
 import { actionName, draftName } from "./platform.js";
+import { displayCopy, uiText } from "./display-copy.js";
 
 const canonical = (value) =>
   Array.isArray(value)
@@ -24,7 +24,7 @@ export function reviewedOperation(draft, review = {}) {
     JSON.stringify(canonical(actual)) !==
       JSON.stringify(canonical(review.expected))
   )
-    throw Object.assign(Error(chatT("操作内容已更新，请重新核对后再确认。", "Nội dung thao tác đã thay đổi, hãy kiểm tra lại trước khi xác nhận.")), {
+    throw Object.assign(Error("操作内容已更新，请重新核对后再确认。"), {
       draftChanged: true,
     });
   const result =
@@ -44,17 +44,17 @@ export function reviewedOperation(draft, review = {}) {
 }
 
 export function operationValidation(draft) {
-  if (!draft?.tool) return chatT("缺少操作名称，无法执行。", "Thiếu tên thao tác, không thể thực thi.");
+  if (!draft?.tool) return "缺少操作名称，无法执行。";
   if (draft.tool === "issues_import_tapd") {
     if (
       typeof draft.body?.projectId !== "string" ||
       !draft.body.projectId.trim()
     )
-      return chatT("请先指定导入的目标项目。", "Hãy chỉ định dự án đích để nhập.");
+      return "请先指定导入的目标项目。";
     if (typeof draft.body?.url !== "string" || !draft.body.url.trim())
-      return chatT("缺少 TAPD 需求链接。", "Thiếu liên kết yêu cầu TAPD.");
+      return "缺少 TAPD 需求链接。";
     if (!repositoryIds(draft.body).length)
-      return chatT("请至少选择一个代码仓库后再确认导入。", "Chọn ít nhất một kho mã trước khi xác nhận nhập.");
+      return "请至少选择一个代码仓库后再确认导入。";
   }
   return "";
 }
@@ -102,11 +102,11 @@ export function operationSummary(
       .trim()
       .toLowerCase() === "none";
   const sop = withoutSOP
-    ? chatT("不使用 LOOP", "Không dùng LOOP")
+    ? "不使用 LOOP"
     : body.workflowId
       ? named("sop", body.workflowId)
       : draft.tool === "projects_save" && !existingProject
-        ? `${references.find((r) => r.type === "sop" && r.id === DEFAULT_PROJECT_WORKFLOW)?.name || chatT("通用后端交付 LOOP", "LOOP bàn giao backend dùng chung")}${chatT("（默认）", " (mặc định)")}`
+        ? `${references.find((r) => r.type === "sop" && r.id === DEFAULT_PROJECT_WORKFLOW)?.name || "通用后端交付 LOOP"}（默认）`
         : "";
   const targetType = targetReferenceType(draft.tool);
   // A run of this conversation is already loaded with its LOOP snapshot.
@@ -128,45 +128,49 @@ export function operationSummary(
       body.nodeId);
   const fields = [
     [
-      chatT("项目", "Dự án"),
+      "项目",
       project ? projects.find((p) => p.id === project)?.name || project : "",
     ],
-    [chatT("名称", "Tên", "Name"), name],
+    ["名称", name],
     // A resolved target that repeats the name says nothing new.
     [
-      chatT("目标", "Đích", "Target"),
-      targetName === (name) && targetName !== target
+      uiText("目标", "Target"),
+      targetName === name && targetName !== target
         ? ""
         : targetName,
     ],
-    [chatT("TAPD 链接", "Liên kết TAPD", "TAPD link"), body.url],
+    ["TAPD 链接", body.url],
     [
-      chatT("代码仓库", "Kho mã"),
+      "代码仓库",
       repositoryIds(body)
         .map((id) => named("repository", id))
         .join("、"),
     ],
     ["LOOP", sop],
-    [chatT("节点", "Nút", "Step"), nodeName],
-    [chatT("说明", "Mô tả", "Description"), body.description || body.reason],
-    [chatT("澄清结论", "Kết luận làm rõ"), draft.tool === "issues_dispatch" ? body.clarification : ""],
+    ["节点", nodeName],
+    ["说明", body.description || body.reason],
+    ["澄清结论", draft.tool === "issues_dispatch" ? body.clarification : ""],
   ].filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
   );
+  const title = actionName(draft.tool);
   const effect =
     {
       issues_import_tapd:
-        chatT("从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。", "Nhập yêu cầu từ TAPD và liên kết kho mã đã chọn, sau đó tiếp tục hội thoại hiện tại."),
-      issues_dispatch: chatT("为这条需求派发 LOOP，创建新的运行。", "Điều phối LOOP cho yêu cầu này và tạo lượt chạy mới."),
-      runs_start: chatT("启动一次新的 LOOP 运行。", "Khởi tạo lượt chạy LOOP mới."),
-      runs_approve: chatT("批准此节点，流程将继续执行后续节点。", "Phê duyệt nút này để quy trình tiếp tục thực thi các nút sau."),
-      runs_reject: chatT("退回此节点，流程将按 LOOP 的退回路径继续。", "Trả lại nút này; quy trình tiếp tục theo đường quay lại của LOOP."),
-      issues_clarification_save: chatT("保存澄清结果，并回写需求的外部来源。", "Lưu kết quả làm rõ và ghi lại vào nguồn yêu cầu bên ngoài."),
+        "从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。",
+      issues_dispatch: "为这条需求派发 LOOP，创建新的运行。",
+      runs_start: "启动一次新的 LOOP 运行。",
+      runs_approve: "批准此节点，流程将继续执行后续节点。",
+      runs_reject: "退回此节点，流程将按 LOOP 的退回路径继续。",
+      issues_clarification_save: "保存澄清结果，并回写需求的外部来源。",
       projects_save: existingProject
-        ? chatT("修改这个项目的设置。", "Thay đổi cài đặt dự án này.")
-        : chatT("新建一个独立项目，不归属当前对话所在的项目。", "Tạo dự án độc lập, không thuộc dự án của hội thoại hiện tại."),
-    }[draft.tool] || `${actionName(draft.tool)}${chatT("，使用下方列出的目标与参数。", ": sử dụng đích và tham số được liệt kê bên dưới.")}`;
-  return { title: actionName(draft.tool), fields, effect };
+        ? "修改这个项目的设置。"
+        : "新建一个独立项目，不归属当前对话所在的项目。",
+    }[draft.tool] || uiText(
+      `${title}，使用下方列出的目标与参数。`,
+      `${displayCopy(title)} using the target and parameters below.`,
+    );
+  return { title, fields, effect };
 }
 // The object an operation acts on, as the reference type the workbench
 // reference API returns. Projects come from the project list instead.
@@ -223,7 +227,7 @@ export function operationTargetReference(draft) {
 }
 export function operationError(value) {
   const text =
-    value instanceof Error ? value.message : String(value || chatT("操作失败", "Thao tác thất bại"));
+    value instanceof Error ? value.message : String(value || "操作失败");
   try {
     const data = JSON.parse(text);
     if (typeof data.error === "string") return data.error;

@@ -57,7 +57,8 @@ function pagerHTML(key, p){
     buttons+=`<button type="button" class="pager-page${n===page?' active':''}" data-page-key="${escapeHTML(key)}" data-page="${n}">${n}</button>`;
     prev=n;
   }
-  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="分页"><span class="pager-meta">第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="${t('分页','Pagination')}"><span class="pager-meta">${t(`第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条`,`${p.start+1}–${p.end} of ${p.total}`)}</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
 }
 function goListPage(key, page){
   if(!state.listPages)state.listPages={};
@@ -91,6 +92,9 @@ async function api(path, options={}) {
   try{
     const request={...fetchOpts};
     if(!request.headers&&!(request.body instanceof FormData))request.headers={'Content-Type':'application/json'};
+    if(typeof path==='string'&&path.startsWith('/api/')&&window.lfLang){
+      request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
+    }
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
@@ -110,14 +114,10 @@ const toastActions=new Map();
 // opts.data: the message already quotes user data (a step or LOOP name) in the
 // current language, so English mode must not re-translate pieces of it.
 function toast(message, type='info', duration=2600, opts={}){
-  const rawMessage=message;
-  if(opts?.apiError)message=window.lfServerErrorText?.(message)??message;
-  const messageLocalized=opts===true || opts?.data===true || opts?.apiError===true;
   const container=$('#artifactModal[open] #artifactToastContainer')||$('#toastContainer');
   const legacy=$('#toast');
   if(!container&&legacy){
     const kind=type==='ok'||type==='err'?type:'info';
-    if(messageLocalized)legacy.setAttribute('data-i18n-skip','');else legacy.removeAttribute?.('data-i18n-skip');
     legacy.textContent=message;
     legacy.className=`toast show toast-${kind}`;
     clearTimeout(toastTimer);
@@ -131,8 +131,8 @@ function toast(message, type='info', duration=2600, opts={}){
   const item=document.createElement('div');
   item.className=`toast-item toast-${kind}`;
   item.setAttribute('role','status');
-  item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${messageLocalized?' data-i18n-skip data-i18n-data':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
-  const action=opts?.action || toastActions.get(rawMessage);
+  item.innerHTML=`<span class="toast-item-icon"><svg class="agent-icon harness-icon" data-icon="${icons[kind]}" width="16" height="16" aria-hidden="true" focusable="false"></svg></span><span class="toast-item-msg"${opts.data?' data-i18n-data':''}>${escapeHTML(message)}</span><button type="button" class="toast-item-close" title="关闭" aria-label="关闭"><svg class="agent-icon harness-icon" data-icon="close" width="14" height="14" aria-hidden="true" focusable="false"></svg></button>`;
+  const action=opts.action||toastActions.get(message);
   if(action){
     const button=document.createElement('button');button.type='button';button.className='button primary small toast-item-action';button.textContent=action.label;
     button.onclick=()=>{remove();action.run()};item.insertBefore(button,item.querySelector('.toast-item-close'));duration=Math.max(duration,8000);
@@ -224,7 +224,6 @@ function afNextDialog(){
   // translate normally.
   for(const sel of ['#confirmMessage','#confirmTitle','#confirmPromptLabel'])$(sel)?.removeAttribute('data-i18n-data');
   let opened;
-  for(const id of ['#confirmTitle','#confirmMessage','#confirmPromptLabel'])$(id)?.removeAttribute?.('data-i18n-skip');
   try{opened=job.setup(modal)||{}}catch(err){job.resolve(null);console.error(err);return afNextDialog()}
   window.HuiPopover?.closeAll?.();
   window.HuiTooltip?.hide?.();
@@ -291,7 +290,6 @@ function afConfirm(options){
   return afOpenDialog(()=>{
     const danger=!!opt.danger;
     $('#confirmTitle').textContent=opt.title||(danger?'危险操作确认':'操作确认');
-    if(opt.messageLocalized)$('#confirmMessage').setAttribute('data-i18n-skip','');
     // messageData: the message quotes user data (a name), so English mode only takes whole-message dictionary hits.
     const message=$('#confirmMessage');
     if(opt.messageData)message.setAttribute('data-i18n-data','');
@@ -312,8 +310,6 @@ function afPrompt(options, defaultVal=''){
   const opt=typeof options==='string'?{message:options, defaultValue:defaultVal}:(options||{});
   return afOpenDialog(()=>{
     const title=opt.title||'请输入内容';
-    if(opt.titleLocalized)$('#confirmTitle').setAttribute('data-i18n-skip','');
-    if(opt.messageLocalized)$('#confirmMessage').setAttribute('data-i18n-skip','');
     // titleData: the title quotes user data (a step name), so English mode takes whole-title hits only.
     if(opt.titleData)$('#confirmTitle').setAttribute('data-i18n-data','');
     $('#confirmTitle').textContent=title;
@@ -328,7 +324,6 @@ function afPrompt(options, defaultVal=''){
     multi.hidden=!opt.multiline;
     const promptLabel=$('#confirmPromptLabel');
     $('#confirmPromptWrap').hidden=false;
-    if(opt.titleLocalized&&!opt.label)promptLabel.setAttribute('data-i18n-skip','');
     // The label repeats the title when no label is given, so it carries the same user data.
     if(opt.titleData&&!opt.label)promptLabel.setAttribute('data-i18n-data','');
     promptLabel.textContent=opt.label||title;
@@ -677,10 +672,7 @@ function openCodeEditorModal({ title, subtitle, language='shell', value='', onSa
     const beforeCursor=text.slice(0, selStart);
     const curLine=beforeCursor.split('\n').length;
     const curCol=selStart - beforeCursor.lastIndexOf('\n');
-    stats.textContent=lfT(
-      `行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`,
-      `Line ${curLine}, Column ${curCol} · ${lineCount} lines total · ${text.length} characters`,
-      `Dòng ${curLine}, Cột ${curCol} · Tổng ${lineCount} dòng · ${text.length} ký tự`);
+    stats.textContent=lfT(`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`,`Ln ${curLine}, Col ${curCol} · ${lineCount} lines · ${text.length} chars`);
     syncScroll();
   }
 
@@ -737,9 +729,9 @@ function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?val
 // its API, so it must fit the 64-character column and avoid URL delimiters.
 function resourceIdProblem(id){
   const value=String(id||'');
-  if(!value)return '标识不能为空';
-  if([...value].length>64)return '标识不能超过 64 个字符';
-  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return '标识不能包含空格或 / \\ ? # % 字符';
+  if(!value)return lfT('标识不能为空','ID cannot be empty');
+  if([...value].length>64)return lfT('标识不能超过 64 个字符','ID cannot exceed 64 characters');
+  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return lfT('标识不能包含空格或 / \\ ? # % 字符','ID cannot contain spaces or / \\ ? # % characters');
   return '';
 }
 function uid(prefix){return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`}
@@ -753,81 +745,6 @@ function catalogVisible(projectId,shared){return catalogOwned(projectId)||catalo
 function isPlatformAdmin(){return !!(state.currentUser&&!state.currentUser.isGuest&&state.currentUser.isPlatformAdmin)}
 function canEditGeneric(wf){return catalogGeneric(wf)&&isPlatformAdmin()}
 function catalogGeneric(item){return !!item?.generic}
-// The backend may persist Chinese legacy names or Vietnamese public seed names.
-// Localize only verified template provenance, canonical IDs and unchanged names.
-const SOP_SEED_TEMPLATE_IDS=['generic-backend-delivery','generic-frontend-delivery',
-  'issue-fix-production','generic-product-delivery'];
-const SOP_SEED_WORKFLOW_COPY={
-  'generic-backend-delivery':['通用后端交付 SOP','Generic backend delivery SOP','SOP bàn giao backend chung'],
-  'generic-frontend-delivery':['通用前端交付 SOP','Generic frontend delivery SOP','SOP bàn giao frontend chung'],
-  'issue-fix-production':['通用缺陷修复 SOP','Generic bug-fix SOP','SOP sửa lỗi chung'],
-  'generic-product-delivery':['通用产品方案 SOP','Generic product proposal SOP','SOP đề xuất sản phẩm chung'],
-};
-// Adopted project copies carry generic-source:<id>. Translate generated Chinese
-// or Vietnamese canonical names only while still untouched; an explicit rename wins.
-const SOP_SEED_CLONE_COPY={
-  'generic-backend-delivery':['后端交付 SOP','Backend delivery SOP','SOP bàn giao backend'],
-  'generic-frontend-delivery':['前端交付 SOP','Frontend delivery SOP','SOP bàn giao frontend'],
-  'issue-fix-production':['缺陷修复 SOP','Bug-fix SOP','SOP sửa lỗi'],
-  'generic-product-delivery':['产品方案 SOP','Product proposal SOP','SOP đề xuất sản phẩm'],
-};
-function sopSeedWorkflowDisplayName(wf){
-  const source=sopSeedTemplateId(wf);
-  const copy=wf?.generic?SOP_SEED_WORKFLOW_COPY[source]:SOP_SEED_CLONE_COPY[source];
-  if(!copy)return wf?.name||'';
-  if(wf.name===copy[0]||wf.name===copy[2])return window.lfT(...copy);
-  const current=copy.map(name=>name.replace(/\bSOP\b/g,'LOOP'));
-  return wf.name===current[0]||wf.name===current[2]?window.lfT(...current):wf.name||'';
-}
-const SOP_SEED_STAGE_COPY={
-  clarify:['需求定型','Requirement scoping','Chốt yêu cầu'],
-  design:['方案设计','Solution design','Thiết kế giải pháp'],
-  implement:['开发实现','Implementation','Triển khai'],
-  review:['独立评审','Independent review','Rà soát độc lập'],
-  test:['测试验证','Testing and verification','Kiểm thử và xác minh'],
-  accept:['人工验收','Human acceptance','Nghiệm thu thủ công'],
-  deliver:['交付汇总','Delivery summary','Tổng hợp bàn giao'],
-  mr:['发起 MR','Create Merge Request','Tạo Merge Request'],
-};
-// Previously shipped templates may retain their older Chinese step text.
-// Accept aliases only alongside a verified seed ID and workflow provenance.
-const SOP_SEED_LEGACY_STAGE_NAMES={implement:['实施'],review:['独立审查']};
-function sopSeedNameMatches(stage,name){
-  const copy=SOP_SEED_STAGE_COPY[stage];
-  return !!copy&&(name===copy[0]||name===copy[2]||(SOP_SEED_LEGACY_STAGE_NAMES[stage]||[]).includes(name));
-}
-function sopSeedTemplateId(wf){
-  if(!wf)return '';
-  if(wf.generic&&SOP_SEED_TEMPLATE_IDS.includes(wf.id))return wf.id;
-  const tag=(wf.tags||[]).find(t=>typeof t==='string'&&t.startsWith('generic-source:'));
-  const id=tag?.slice('generic-source:'.length);
-  return SOP_SEED_TEMPLATE_IDS.includes(id)?id:'';
-}
-function sopSeedNodeDisplayName(n,wf=state.workflow){
-  if(wf?.preview?.enabled&&n?.id==='af-preview-build'&&n.type==='agent'&&n.agentId==='af-preview-builder'&&n.name==='构建静态站点')return window.lfT('构建静态站点','Build static site','Xây dựng trang web tĩnh');
-  const copy=SOP_SEED_STAGE_COPY[n?.id];
-  if(!copy||!sopSeedTemplateId(wf)||!sopSeedNameMatches(n.id,n.name)||
-     n.type!==(n.id==='accept'?'approval':'agent'))return n?.name||'';
-  return window.lfT(n.name===copy[2]?copy[0]:n.name,copy[1],copy[2]);
-}
-function sopSeedRoleDisplayName(a,wf=null){
-  if(!a)return '';
-  const source=wf?sopSeedTemplateId(wf):'';
-  const ids=wf?(source?[source]:[]):SOP_SEED_TEMPLATE_IDS;
-  for(const id of ids){
-    for(const [stage,copy] of Object.entries(SOP_SEED_STAGE_COPY)){
-      if(stage==='accept'||!sopSeedNameMatches(stage,a.name))continue;
-      const seedId=id+'-'+stage,roleId=String(a.id||'');
-      // Project-cloned roles can use the unchanged ID, a project suffix or a
-      // collision suffix; changed user-authored names always take precedence.
-      if(roleId!==seedId&&!(a.projectId&&roleId.startsWith(seedId+'-')))continue;
-      if(wf&&wf.projectId&&a.projectId!==wf.projectId)continue;
-      if(wf&&wf.generic&&a.projectId)continue;
-      return window.lfT(a.name===copy[2]?copy[0]:a.name,copy[1],copy[2]);
-    }
-  }
-  return a.name||'';
-}
 // Generic roles live in generic_templates, but the first project that
 // adopted a template often reused the same role id. Looking the wizard
 // subject up in the project catalog then marks that role as foreign and
@@ -926,6 +843,43 @@ function agentOwnerLabel(agent,referenced,excludeWorkflowId,includeSelf){
   if(owners.length)return owners.map(w=>w.name||w.id).join(' / ');
   return lfT('未被 LOOP 引用','Not used by any LOOP','Chưa được LOOP tham chiếu');
 }
+// The LOOP open in the editor is a copy (state.workflow); its unsaved node
+// renames stand in for the saved version.
+function agentReferenceNodes(){
+  const map=new Map(),draft=state.workflow;
+  let drafted=false;
+  const workflows=(state.data?.workflows||[]).map(w=>{
+    if(!draft||w.id!==draft.id)return w;
+    drafted=true;
+    return draft;
+  });
+  if(draft&&!drafted)workflows.push(draft);
+  workflows.forEach(w=>{
+    if(catalogGeneric(w))return;
+    (w.nodes||[]).forEach(n=>{if(n.agentId)map.set(n.agentId,[...(map.get(n.agentId)||[]),n])});
+  });
+  return map;
+}
+// Owner label for each same-named role in one list. One LOOP can reference two
+// roles with the same name, so a label that still repeats also names the nodes
+// using the role, and finally leads with the role ID so truncation keeps it.
+function agentOwnerLabels(agents,referenced){
+  const referencedMap=referenced||agentReferenceWorkflows(),colliding=agentsNeedingOwnerLabel(agents),labels=new Map();
+  const roles=(agents||[]).filter(a=>colliding.has(normalizeRoleName(a.name)));
+  roles.forEach(a=>labels.set(a.id,agentOwnerLabel(a,referencedMap,null,true)));
+  const repeated=()=>{
+    const groups=new Map();
+    roles.forEach(a=>{const key=`${normalizeRoleName(a.name)}\n${labels.get(a.id)}`;groups.set(key,[...(groups.get(key)||[]),a])});
+    return [...groups.values()].filter(group=>group.length>1).flat();
+  };
+  const nodes=agentReferenceNodes();
+  repeated().forEach(a=>{
+    const names=(nodes.get(a.id)||[]).map(n=>n.name||n.id);
+    if(names.length)labels.set(a.id,`${labels.get(a.id)} / ${names.slice(0,2).join('、')}${names.length>2?` +${names.length-2}`:''}`);
+  });
+  repeated().forEach(a=>labels.set(a.id,`${a.id} / ${labels.get(a.id)}`));
+  return labels;
+}
 async function refreshWorkflowAgents(){
   const wf=state.workflow;
   if(catalogGeneric(wf))return hydrateGenericWorkflowRoles(wf);
@@ -958,13 +912,26 @@ async function hydrateGenericWorkflowRoles(wf=state.workflow){
     return false;
   }
 }
+function workflowTemplateSource(wf){return (wf?.tags||[]).find(tag=>tag.startsWith('generic-source:'))?.slice('generic-source:'.length)||''}
+// A copied LOOP keeps every role packaged with its source template, including
+// roles no template node references any more; the engine matches against that list.
+async function hydrateTemplateSourceRoles(wf=state.workflow){
+  const source=catalogGeneric(wf)?'':workflowTemplateSource(wf);
+  if(!source||state.templateSourceRoles?.source===source)return false;
+  try{
+    const agents=await api(`/api/workflows/${encodeURIComponent(source)}/agents`,{silent:true});
+    if(workflowTemplateSource(state.workflow)!==source||!Array.isArray(agents))return false;
+    state.templateSourceRoles={source,ids:agents.map(a=>a.id)};
+    return true;
+  }catch{
+    return false;
+  }
+}
 async function refreshGenericWorkflowRoles(){
-  if(await hydrateGenericWorkflowRoles()){
+  const [generic,source]=await Promise.all([hydrateGenericWorkflowRoles(),hydrateTemplateSourceRoles()]);
+  if(generic||source){
     renderCanvas();
     renderProperties();
-    // The palette is an independent renderer: the API response updates roles,
-    // but MutationObserver cannot create rows that were never rendered.
-    if(typeof flowPalette!=='undefined')flowPalette.render();
   }
 }
 function scopedAgents(){const all=state.data?.agents||[];return state.agentScope==='shared'?all.filter(a=>catalogShared(a.projectId,a.shared)):all.filter(a=>catalogOwned(a.projectId))}
@@ -2304,10 +2271,10 @@ function missingWorkflowLinkToast(){
   const pinned=pinnedProjectId();
   if(wf&&pinned&&wf.projectId&&wf.projectId!==pinned&&!catalogGeneric(wf)){
     const name=(state.data?.projects||[]).find(p=>p.id===wf.projectId)?.name||wf.projectId;
-    toast(lfT(`链接中的 LOOP 属于另一个项目（${name}），地址里指定了项目，已保留当前项目的 LOOP；去掉地址里的 projectId 可打开它`,`The linked LOOP belongs to another project (${name}); the URL pins a project, so the current LOOP is kept`, `LOOP được liên kết thuộc dự án khác (${name}); URL đã chỉ định dự án nên giữ nguyên LOOP hiện tại. Bỏ projectId khỏi URL để mở LOOP đó.`),'warn');
+    toast(lfT(`链接中的 LOOP 属于另一个项目（${name}），地址里指定了项目，已保留当前项目的 LOOP；去掉地址里的 projectId 可打开它`,`The linked LOOP belongs to another project (${name}); the URL pins a project, so the current LOOP is kept`),'warn');
     return;
   }
-  toast(lfT('链接中的 LOOP 不存在，或不在你可访问的项目中','The linked LOOP does not exist or is not in a project you can access', "LOOP được liên kết không tồn tại hoặc không thuộc dự án bạn có quyền truy cập"),'warn');
+  toast(lfT('链接中的 LOOP 不存在，或不在你可访问的项目中','The linked LOOP does not exist or is not in a project you can access'),'warn');
 }
 function savedWorkflowId(){
   const id=state.workflow?.id||'';
@@ -2454,12 +2421,17 @@ function switchView(name){
       switchView(name);
     });
   }
+  // Settings remember where they were entered from. 统计 or 待我确认 return to
+  // the workbench in the project shown there, never in one kept from an
+  // earlier visit to settings.
   if(isSettingsManagementView(name)&&!settingsRouteApplying){
-    if(previous==='collaboration'){
+    if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    else if(previous&&!isSettingsManagementView(previous)){
       workbenchReturnProjectId=nativeChatProjectId();
       issueListSettingsReturn=undefined;
-    }else if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    }
   }else if(!isSettingsManagementView(name)&&isSettingsManagementView(previous)){
+    workbenchReturnProjectId=undefined;
     issueListSettingsReturn=undefined;
   }
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();

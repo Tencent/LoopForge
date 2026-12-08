@@ -436,7 +436,7 @@ async function createPersonalToken(e){
   finally{if(submit&&submit.isConnected)submit.disabled=false}
 }
 async function revokePersonalToken(id){
-  if(!(await afConfirm({title:'撤销访问密钥',message:'撤销后，正在使用这个访问密钥的 API 和 MCP 客户端会立即失效。确定撤销？',danger:true,confirmText:'确定撤销'})))return;
+  if(!(await afConfirm({title:lfT('撤销访问密钥','Revoke access key'),message:lfT('撤销后，正在使用这个访问密钥的 API 和 MCP 客户端会立即失效。确定撤销？','API and MCP clients using this access key will stop working immediately. Revoke it?'),danger:true,confirmText:lfT('确定撤销','Revoke')})))return;
   try{
     await api(`/api/auth/tokens/${encodeURIComponent(id)}`,{method:'DELETE'});
     accessRevealedSecrets.delete(id);

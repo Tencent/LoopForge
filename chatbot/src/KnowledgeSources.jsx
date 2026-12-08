@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { chatT } from "./locale";
 import HarnessIcon from "./HarnessIcon";
 import { buildKnowledgeSummary } from "./knowledge-citations.js";
+import { uiText } from "./display-copy.js";
 
 const DEFAULT_REF_LIMIT = 6;
 
@@ -13,15 +13,15 @@ function formatDocMeta(doc, useCitedLocators = false) {
       : doc.locators
     : doc.locators;
   const parts = [];
-  if (source && source !== doc.label) parts.push(chatT(`知识库：${source}`,`Kho tri thức: ${source}`,`Knowledge base: ${source}`));
-  if (locators?.length) parts.push(chatT(`片段：${locators.join("、")}`,`Đoạn: ${locators.join(", ")}`,`Excerpts: ${locators.join(", ")}`));
+  if (source && source !== doc.label) parts.push(uiText(`知识库：${source}`, `Knowledge base: ${source}`));
+  if (locators?.length) parts.push(uiText(`片段：${locators.join("、")}`, `Excerpts: ${locators.join(", ")}`));
   return parts.join(" · ");
 }
 
 function docStatusLabel(doc) {
-  if (doc.used) return chatT(`[${doc.citeIndex}] 已用于回答`,`[${doc.citeIndex}] Đã dùng để trả lời`,`[${doc.citeIndex}] Used in answer`);
-  if (doc.readFull) return chatT("已读正文 · 未引用","Đã đọc toàn văn · Chưa trích dẫn","Full text read · Not cited");
-  return chatT("仅检索未采用","Chỉ truy xuất · Chưa sử dụng","Retrieved only · Not used");
+  if (doc.used) return uiText(`[${doc.citeIndex}] 已用于回答`, `[${doc.citeIndex}] Cited in the reply`);
+  if (doc.readFull) return uiText("已读正文 · 未引用", "Read in full · Uncited");
+  return uiText("仅检索未采用", "Retrieved · Unused");
 }
 
 function docStatusClass(doc) {
@@ -36,15 +36,15 @@ function emptyUsedMessage({
   referencedCount,
   hasCatalogOnly,
 }) {
-  if (allContentFailed) return chatT("知识库检索调用失败，未能获取可用文档","Truy xuất kho tri thức thất bại, không lấy được tài liệu khả dụng","Knowledge retrieval failed; no usable documents");
+  if (allContentFailed) return uiText("知识库检索调用失败，未能获取可用文档", "The knowledge search failed and returned no usable documents.");
   if (referencedCount > 0) {
-    return chatT("未显式标注具体引用文档（以下为本轮检索/读取的候选文档）","Không có trích dẫn tài liệu cụ thể (dưới đây là tài liệu được tìm/đọc trong lượt này)","No explicit citation (candidate documents retrieved/read this turn)");
+    return uiText("未显式标注具体引用文档（以下为本轮检索/读取的候选文档）", "The reply contains no explicit citations. The retrieved documents are listed below.");
   }
   if (hasUnstructuredOnly) {
-    return chatT("已检索到非结构化内容，未显式标注引用文档","Đã truy xuất nội dung phi cấu trúc, không nêu tài liệu trích dẫn","Unstructured content retrieved with no explicit document citation");
+    return uiText("已检索到非结构化内容，未显式标注引用文档", "The search retrieved unstructured content without explicit citations.");
   }
-  if (hasCatalogOnly) return chatT("仅执行了知识库目录查询，未读取具体文档","Chỉ truy vấn danh mục kho tri thức, chưa đọc tài liệu","Only catalog queried; no documents read");
-  return chatT("本次检索未命中可用文档","Không tìm thấy tài liệu khả dụng","No usable documents found");
+  if (hasCatalogOnly) return uiText("仅执行了知识库目录查询，未读取具体文档", "The search only looked up the knowledge catalog.");
+  return uiText("本次检索未命中可用文档", "The search found no usable documents.");
 }
 
 export default function KnowledgeSources({
@@ -53,8 +53,8 @@ export default function KnowledgeSources({
   summary: precomputedSummary = null,
   highlightedIndex = null,
   containerRef = null,
-  title = chatT("知识库来源","Nguồn tri thức","Knowledge sources"),
-  usedLabel = chatT("实际用于回答","Đã dùng để trả lời","Used in answer"),
+  title = uiText("知识库来源", "Knowledge sources"),
+  usedLabel = uiText("实际用于回答", "Cited in the reply"),
   defaultOpen = false,
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -126,7 +126,10 @@ export default function KnowledgeSources({
           <span>{title}</span>
         </span>
         <span className="knowledge-sources-counts">
-          {chatT(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Đã dùng ${usedDocs.length} tài liệu · Đã tìm/đọc ${referencedDocs.length} tài liệu`,`Used ${usedDocs.length} · Retrieved/read ${referencedDocs.length}`)}
+          {uiText(
+            `实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,
+            `Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`,
+          )}
         </span>
       </button>
 
@@ -152,7 +155,7 @@ export default function KnowledgeSources({
                         [{doc.citeIndex}]
                       </span>
                       <span className="knowledge-doc-main">
-                        <span className="knowledge-doc-name" title={doc.label}>
+                        <span className="knowledge-doc-name" title={doc.label} data-i18n-skip="">
                           <HarnessIcon
                             name="doc"
                             size={12}
@@ -161,14 +164,14 @@ export default function KnowledgeSources({
                           <span>{doc.label}</span>
                         </span>
                         {meta ? (
-                          <span className="knowledge-doc-meta" title={meta}>
+                          <span className="knowledge-doc-meta" title={meta} data-i18n-skip="">
                             {meta}
                           </span>
                         ) : null}
                       </span>
                       {doc.readFull ? (
                         <span className="knowledge-doc-tag is-read">
-                          {chatT("已读正文","Đã đọc toàn văn","Full text read")}
+                          {uiText("已读正文", "Read in full")}
                         </span>
                       ) : null}
                     </li>
@@ -190,7 +193,7 @@ export default function KnowledgeSources({
           {referencedDocs.length > 0 ? (
             <div className="knowledge-sources-group">
               <div className="knowledge-sources-label">
-                {chatT(`本轮检索/读取文档（${referencedDocs.length}）`,`Tài liệu tìm/đọc trong lượt này (${referencedDocs.length})`,`Documents retrieved/read this turn (${referencedDocs.length})`)}
+                {uiText(`本轮检索/读取文档（${referencedDocs.length}）`, `Retrieved documents (${referencedDocs.length})`)}
               </div>
               <ul className="knowledge-doc-list">
                 {visibleRefs.map((doc) => {
@@ -198,7 +201,7 @@ export default function KnowledgeSources({
                   return (
                     <li key={doc.key} className="knowledge-doc-row">
                       <span className="knowledge-doc-main">
-                        <span className="knowledge-doc-name" title={doc.label}>
+                        <span className="knowledge-doc-name" title={doc.label} data-i18n-skip="">
                           <HarnessIcon
                             name="doc"
                             size={12}
@@ -207,7 +210,7 @@ export default function KnowledgeSources({
                           <span>{doc.label}</span>
                         </span>
                         {meta ? (
-                          <span className="knowledge-doc-meta" title={meta}>
+                          <span className="knowledge-doc-meta" title={meta} data-i18n-skip="">
                             {meta}
                           </span>
                         ) : null}
@@ -227,31 +230,33 @@ export default function KnowledgeSources({
                   className="knowledge-sources-more"
                   onClick={() => setExpandedRefs((v) => !v)}
                 >
-                  {expandedRefs ? chatT("收起","Thu gọn","Collapse") : chatT(`展开其余 ${hiddenCount} 篇`,`Hiện ${hiddenCount} tài liệu còn lại`,`Show ${hiddenCount} more`)}
+                  {expandedRefs
+                    ? uiText("收起", "Collapse")
+                    : uiText(`展开其余 ${hiddenCount} 篇`, `Show ${hiddenCount} more`)}
                 </button>
               ) : null}
             </div>
           ) : null}
 
           <details className="knowledge-reads knowledge-reads-trace">
-            <summary>{chatT(`检索调用明细 · ${knowledgeReads.length}`,`Chi tiết lượt truy xuất · ${knowledgeReads.length}`,`Retrieval details · ${knowledgeReads.length}`)}</summary>
+            <summary>{uiText(`检索调用明细 · ${knowledgeReads.length}`, `Search calls (${knowledgeReads.length})`)}</summary>
             {knowledgeReads.map((read) => {
               const citedEvs = (read.evidences || []).filter((ev) => ev.cited);
               const evText = citedEvs.length
-                ? chatT(`引用 ${citedEvs.length} 条`,`Trích dẫn ${citedEvs.length} mục`,`Cited ${citedEvs.length}`)
+                ? uiText(`引用 ${citedEvs.length} 条`, `Cited: ${citedEvs.length}`)
                 : read.evidences?.length
-                  ? chatT(`命中 ${read.evidences.length} 条`,`Tìm thấy ${read.evidences.length} mục`,`Found ${read.evidences.length}`)
+                  ? uiText(`命中 ${read.evidences.length} 条`, `Matches: ${read.evidences.length}`)
                   : read.targets?.length
-                    ? chatT(`命中：${read.targets.join("、")}`,`Tìm thấy: ${read.targets.join(", ")}`,`Found: ${read.targets.join(", ")}`)
+                    ? uiText(`命中：${read.targets.join("、")}`, `Matches: ${read.targets.join(", ")}`)
                     : "";
               return (
-                <p key={read.id}>
+                <p key={read.id} data-i18n-skip="">
                   {[
                     read.serverId,
                     read.query ? `${read.tool} ("${read.query}")` : read.tool,
                     evText,
                     read.status,
-                    read.cited ? chatT("回答已引用","Đã được trích dẫn trong câu trả lời","Cited in answer") : "",
+                    read.cited ? uiText("回答已引用", "Cited in the reply") : "",
                     read.warning,
                   ]
                     .filter(Boolean)

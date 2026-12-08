@@ -1,5 +1,3 @@
-function reqUIVI(){return typeof window!=='undefined'&&window.lfLang?.()==='vi'}
-function reqUICopy(zh,vi){return reqUIVI()?vi:zh}
 function reqIcon(name,size=13){
   return `<svg class="agent-icon harness-icon" data-icon="${name}" width="${size}" height="${size}" aria-hidden="true"></svg>`;
 }
@@ -20,7 +18,7 @@ function setReqPreview(show){
   preview.hidden=!show;
   $('#chatInput').hidden=show;
   $('#reqPreviewToggle').setAttribute('aria-pressed',String(show));
-  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||('<p class="req-preview-empty">' + escapeHTML(lfT('暂无文字描述','Nothing to preview yet','Chưa có mô tả bằng văn bản')) + '</p>');
+  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||`<p class="req-preview-empty">${typeof lfT==='function'?lfT('暂无文字描述','Nothing to preview yet','Chưa có mô tả bằng văn bản'):'暂无文字描述'}</p>`;
   else preview.replaceChildren();
 }
 function renderReqImages(){
@@ -29,7 +27,7 @@ function renderReqImages(){
   list.innerHTML=reqImages.map(({file,url},index)=>{
     const label=file.name||(typeof lfT==='function'?lfT('图片','Image','Ảnh'):'图片');
     const name=escapeHTML(label);
-    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`,`Xóa ảnh ${file.name||'Ảnh'}`):`移除图片 ${file.name||'图片'}`);
+    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`):`移除图片 ${file.name||'图片'}`);
     return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="${remove}" data-i18n-skip-attrs="aria-label">${reqIcon('close',12)}</button></li>`;
   }).join('');
   const buttons=list.querySelectorAll('[data-remove-req-image]');
@@ -135,13 +133,13 @@ function renderReqWorkflowPreview(){
   const checks=selected.length?selected:[''];
   const artifacts=sopDeclaredArtifacts(workflow);
   host.innerHTML=`<h3>${lfT('流程步骤','Workflow steps')}</h3>${workflowStepsHTML(workflow)}
-    <h3>${lfT('已声明产物','Declared artifacts', 'Sản phẩm đã khai báo')}</h3>
-    ${artifacts.length?`<ul>${artifacts.map(({name})=>`<li>${escapeHTML(name)}</li>`).join('')}</ul>`:`<p>${lfT('所选流程没有显式声明产物。','This workflow has no declared artifacts.', 'Quy trình đã chọn chưa khai báo sản phẩm cụ thể.')}</p>`}
+    <h3>${lfT('已声明产物','Declared artifacts','Sản phẩm đã khai báo')}</h3>
+    ${artifacts.length?`<ul>${artifacts.map(({name})=>`<li>${escapeHTML(name)}</li>`).join('')}</ul>`:`<p>${lfT('所选流程没有显式声明产物。','This workflow has no declared artifacts.','Quy trình đã chọn chưa khai báo sản phẩm cụ thể.')}</p>`}
     ${checks.map(()=>'<div class="sop-readiness req-workflow-check" data-req-workflow-check></div>').join('')}`;
   host.querySelectorAll('[data-req-workflow-check]').forEach((check,index)=>{
     const repositoryId=checks[index];
     const repo=repositories.find(item=>item.id===repositoryId);
-    const heading=checks.length>1?lfT(`运行条件 · ${repo?.name||repositoryId}`,`Run requirements · ${repo?.name||repositoryId}`, `Điều kiện chạy · ${repo?.name||repositoryId}`):undefined;
+    const heading=checks.length>1?lfT(`运行条件 · ${repo?.name||repositoryId}`,`Run requirements · ${repo?.name||repositoryId}`):undefined;
     void renderWorkflowStartPreflight(check,workflow,{projectId:state.projectFilter,repositoryId,hideSteps:true,heading});
   });
 }
@@ -231,7 +229,7 @@ function syncReqBaseBranch(){
   updateIssueBaseBranchInput(input,hint,selectedReqRepositoryIds());
   if(!input||!hint)return;
   input.title=hint.textContent||'';
-  hint.textContent=input.disabled?reqUICopy('只选一个仓库时可指定分支，否则从各自主分支新建','Chỉ một kho mã mới có thể chỉ định nhánh; nếu chọn nhiều, tạo nhánh mới từ nhánh chính của từng kho mã'):'';
+  hint.textContent=input.disabled?'只选一个仓库时可指定分支，否则从各自主分支新建':'';
   hint.hidden=!hint.textContent;
 }
 function selectedReqBaseBranch(){
@@ -240,8 +238,9 @@ function selectedReqBaseBranch(){
 function reqRepoNames(ids){
   const repos=reqProjectRepositories();
   const names=(ids||[]).map(id=>repos.find(r=>r.id===id)?.name||id);
-  if(!names.length)return reqUICopy('未选择','Chưa chọn');
-  return names.length===1?names[0]:reqUICopy(`${names[0]} 等 ${names.length} 个`,`${names[0]} và ${names.length-1} kho mã khác`);
+  if(!names.length)return '未选择';
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return names.length===1?names[0]:t(`${names[0]} 等 ${names.length} 个`,`${names[0]} +${names.length-1}`);
 }
 function renderReqRepoChip(){
   const chip=$('#reqRepoChip');
@@ -250,7 +249,7 @@ function renderReqRepoChip(){
   const label=$('#reqRepoChipLabel');
   if(!label)return;
   const branch=selectedReqBaseBranch();
-  label.innerHTML=`${reqUICopy('仓库','Kho mã')} <b data-i18n-skip>${escapeHTML(reqRepoNames(selectedReqRepositoryIds()))}</b>${branch?` · <span data-i18n-skip>${escapeHTML(branch)}</span>`:''}`;
+  label.innerHTML=`仓库 <b>${escapeHTML(reqRepoNames(selectedReqRepositoryIds()))}</b>${branch?` · ${escapeHTML(branch)}`:''}`;
 }
 function toggleReqRepoPopover(open){
   const pop=$('#reqRepoPopover');
@@ -283,7 +282,9 @@ function renderReqFooter(){
   if(create){
     create.disabled=creating||!!reason;
     create.title=reason;
-    create.innerHTML=creating==='issue'?'<span class="req-spin" aria-hidden="true"></span>正在创建…':'创建需求';
+    create.innerHTML=creating==='issue'
+      ? `<span class="req-spin" aria-hidden="true"></span>${lfT('正在创建…','Creating…')}`
+      : lfT('创建需求','Create requirement');
   }
   if(chat){
     chat.disabled=creating||!!reason;
@@ -324,7 +325,7 @@ function setReqTarget(target){
 }
 function updateReqCharCount(){
   const count=$('#reqCharCount'),len=($('#chatInput')?.value||'').length;
-  if(count)count.textContent=len?reqUICopy(`${len} 字`,`${len} ký tự`):'';
+  if(count)count.textContent=len?lfT(`${len} 字`,`${len} chars`):'';
 }
 function onReqDescriptionInput(){
   updateReqCharCount();
@@ -482,8 +483,7 @@ async function pushIssueToTAPDFromDetail(issueId){
     if(!projectTAPDReady((state.data.projects||[]).find(p=>p.id===current.projectId)))return toast('当前项目未配置 TAPD，无法同步');
     const updated=await pushExistingIssueToTAPD(current);
     renderIssues();
-    const externalId=updated.externalRef?.externalId||'';
-    toast(lfT(`已在 TAPD 创建需求 ${externalId}`,`Created TAPD requirement ${externalId}`,`Đã tạo yêu cầu TAPD ${externalId}`),'ok',2600,{data:true});
+    toast(lfT(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,`Created requirement ${updated.externalRef?.externalId||''} in TAPD`),'ok');
     if(state.drawerOpen)openIssueDetail(updated.id);
   }catch(e){toast(e.message,'err')}
 }
@@ -537,7 +537,7 @@ async function createIssueFromChat(target,mode){
     resetRequirementComposer();
     renderIssues();
     if(syncError)toast('已在平台建单，TAPD 同步失败：'+syncError,'err');
-    else if(target==='tapd')toast(window.lfLang?.()==='vi'?`Đã tạo yêu cầu và đồng bộ TAPD ${issue.externalRef?.externalId||''}`:`已创建需求并同步 TAPD ${issue.externalRef?.externalId||''}`,'ok',2600,window.lfLang?.()==='vi');
+    else if(target==='tapd')toast(lfT(`已创建需求并同步 TAPD ${issue.externalRef?.externalId||''}`,`Requirement created and synced to TAPD ${issue.externalRef?.externalId||''}`),'ok');
     else toast(toChat?'已创建需求，在对话里继续澄清':(useSOP?'已在平台创建需求，可在详情里触发 LOOP':'已创建需求（不使用 LOOP）'),'ok');
     if(toChat)openIssueInChat(issue,{intent:'clarify'});
     else openIssueDetail(issue.id);

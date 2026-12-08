@@ -24,7 +24,7 @@ func assistantModelEfforts(ctx context.Context, user domain.User, model string) 
 	if engine == runtime.AgentCLIKimi && baseURL != "" {
 		return nil
 	}
-	models, _ := assistantDiscoveredModelsFor(ctx, user, engine)
+	models := assistantDiscoveredModelsFor(ctx, user, engine).models
 	return assistantModelEffortsForBaseURL(model, cliModelsOf(models), baseURL)
 }
 

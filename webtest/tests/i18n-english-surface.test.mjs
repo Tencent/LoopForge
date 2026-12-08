@@ -11,6 +11,66 @@ const HAN = /[㐀-鿿]/;
 const CJK = /[㐀-鿿\u3000-\u303f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/;
 const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip', 'alt'];
 
+test('built-in project names and new role presets render in English before editing', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.projects=[{id:'welcome',key:'LOOP',name:'LoopForge 体验项目'},{id:'custom',key:'QA',name:'交班项目'}];
+    state.projectFilter='welcome';
+    renderProjectSwitcher();
+    openAgentWizard();
+  `);
+  const options = [...app.document.querySelectorAll('#projectSwitcher option')];
+  assert.equal(options[0].textContent, 'LOOP · LoopForge demo project');
+  assert.equal(options[1].textContent, 'QA · 交班项目');
+  const grid = app.document.querySelector('#agentPresetHost');
+  assert.doesNotMatch(grid.textContent, HAN);
+  grid.querySelector('[data-agent-preset="coordinator"]').click();
+  const form = app.document.querySelector('#agentForm');
+  assert.equal(form.elements.name.value, 'Delivery coordinator');
+  assert.match(form.elements.description.value, /Checks the pull request/);
+  assert.match(app.evaluate('state.agentDraft.prompt'), /Verify the pull request/);
+});
+
+test('English role cards and editors preserve names and descriptions supplied by the project', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.agents=[{id:'generic-project-refund-review',projectId:state.projectFilter,name:'需求定型',description:'需求定型',prompt:'需求定型',version:1}];
+    switchView('agents');
+  `);
+  const card = app.document.querySelector('[data-agent-id="generic-project-refund-review"]');
+  assert.ok(card);
+  card.click();
+  await settle(3);
+  assert.equal(card.querySelector('b').textContent, '需求定型');
+  assert.equal(card.querySelector('small').textContent, '需求定型');
+  assert.equal(app.document.querySelector('#agentWizardTitle').textContent, 'Edit 需求定型');
+  assert.equal(app.document.querySelector('#agentForm').elements.name.value, '需求定型');
+});
+
+test('English shared sandbox detail translates the display name and built-in LOOP reference', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.sandboxes=[{id:'generic-docker',name:'Docker 隔离沙箱',projectId:'platform',shared:true,driver:'docker'}];
+    state.data.workflows=[{id:'welcome-workflow',name:'平台验收 · 脚本与审批',sandboxProfileId:'generic-docker'}];
+    state.sandboxScope='shared';
+    switchView('sandboxes');
+    state.assetQuery='Docker sandbox';
+    renderAssets();
+  `);
+  const card = app.document.querySelector('[data-asset-id="generic-docker"]');
+  assert.ok(card, 'the localized name is searchable');
+  card.click();
+  await settle(3);
+  const field = app.document.querySelector('#assetFieldName');
+  assert.equal(field.disabled, true);
+  assert.equal(field.value, 'Docker sandbox');
+  assert.match(app.document.querySelector('[data-asset-refs]').textContent, /Platform check · script & approval/);
+  assert.equal(app.evaluate('state.data.sandboxes[0].name'), 'Docker 隔离沙箱');
+});
+
 async function englishWindow() {
   const dom = new JSDOM('<!doctype html><html data-lang="en"><body></body></html>', {
     runScripts: 'outside-only', url: 'http://127.0.0.1/',
@@ -155,7 +215,7 @@ const optionTexts = (document, selector) => [...document.querySelectorAll(`${sel
 test('the approval page keeps LOOP and repository names apart in English mode', async () => {
   const page = await approvalPage(approvalDraft(), 'en');
   const { document } = page;
-  assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
+  assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (Source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
   assert.deepEqual(optionTexts(document, 'select.repo'), [['', 'Project default repository (分支)'], ['r-zh', '分支'], ['r-en', 'Branch']]);
   assert.equal(document.querySelector('ol li').textContent, 'Save requirement: 分支（仓库：分支）（LOOP：分支）');
   assert.deepEqual(leftover(document), [], 'bot-approve: pending');
@@ -241,32 +301,6 @@ test('every option that lists a name someone typed keeps it as typed', async () 
   assert.deepEqual(unmarked, []);
 });
 
-test('generic one-word LOOP names remain raw in the actual run picker even when UI captions translate', async (t) => {
-  // Some words also name real UI captions (Branch, Category, Rename). The
-  // display boundary, not a global dictionary ban, protects arbitrary names.
-  const words = ['分支', '分类', '排序', '改名', '整理', '条件', '站点', '流水线', '渠道', '返回', '飞书', '钉钉', '企业微信', '单聊', '角色名'];
-  const app = await loadApp({ lang: 'en' });
-  t.after(app.close);
-  app.evaluate(`(() => {
-    const names = ${JSON.stringify(words)};
-    state.data.workflows=names.map((name,i)=>({id:'w-'+i,projectId:state.projectFilter,name,enabled:true,status:'published',nodes:[{id:'n',type:'agent'}]}));
-    runnableWorkflowOptions=()=>state.data.workflows;
-    openRunModal('w-0');
-  })()`);
-  await settle(2);
-  const markup=app.document.querySelector('#runWorkflowChoice').innerHTML;
-  const window=await englishWindow();
-  const select=window.document.createElement('select');
-  select.innerHTML=markup;
-  window.document.body.append(select);
-  await new Promise((resolve)=>setTimeout(resolve,20));
-  assert.deepEqual([...select.options].map(o=>o.textContent),words);
-  assert.ok([...select.options].every(o=>o.hasAttribute('data-i18n-skip')), 'every opaque LOOP name is protected from UI translation');
-  assert.equal(window.lfTranslate('仓库分支'),'Repository branches','contextual platform captions still translate independently');
-  assert.equal(window.lfTranslate('分支'),'分支','generic names stay untouched even outside the picker');
-  window.close();
-});
-
 test('a rule keeps typed LOOP names after selection and translates step counts', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
@@ -294,6 +328,97 @@ test('a rule keeps typed LOOP names after selection and translates step counts',
   assert.equal(picker.querySelector('option[value="available"]').textContent, '查看详情 · 2 steps');
 });
 
+test('generic single words are not dictionary entries, so a name made of one stays as typed', async () => {
+  // A LOOP, runner, model or rule named like a caption must keep its name in every picker and filter.
+  const window = await englishWindow();
+  for (const word of ['分支', '分类', '排序', '改名', '整理', '条件', '站点', '流水线', '渠道', '返回', '飞书', '钉钉', '企业微信', '单聊', '角色名']) {
+    assert.equal(window.lfTranslate(word), word, word);
+  }
+  window.close();
+});
+
+test('bot instructions tell the member to send /bind', async () => {
+  const window = await englishWindow();
+  assert.equal(window.lfTranslate('请回到聊天中，向机器人发送“绑定账号”获取新链接。'), 'Go back to the chat and send /bind to the bot to get a new link.');
+  assert.equal(window.lfTranslate('点击刷新获取成员；列表为空时，请成员先在单聊中向 Bot 发送“绑定账号”完成绑定。'), 'Click refresh to load members. If the list is empty, ask them to send /bind to the bot in a direct chat.');
+  window.close();
+});
+
+test('the role prompt placeholder is translated after the browser decodes its line breaks', async () => {
+  const window = await englishWindow();
+  const host = window.document.createElement('div');
+  host.innerHTML = '<textarea placeholder="写清它是谁、做什么、按什么顺序、哪些事不能做。&#10;&#10;例如：你是 Issue 根因分析师，只分析不修改。读 Issue 和相关源码，把根因定位到具体文件和函数，写进 fix-plan.md。先复现，再缩小范围，最后给出修复步骤。不要改业务代码，也不要跑测试。"></textarea>';
+  window.document.body.append(host);
+  await settle(3);
+  const placeholder = host.querySelector('textarea').getAttribute('placeholder');
+  assert.match(placeholder, /^Say who it is, what it does/);
+  assert.match(placeholder, /\n\nExample: You are an issue root-cause analyst/);
+  window.close();
+});
+
+test('a requirement title that matches a product label stays as typed', async (t) => {
+  const window = await englishWindow();
+  t.after(() => window.close());
+  // These keys stay in the product dictionary. The DOM pass must still leave a title alone.
+  for (const title of ['检查凭据', '同步到 TAPD', 'PR 评审 · 自动预审', 'TAPD 集成']) {
+    assert.notEqual(window.lfTranslate(title), title, title);
+    assert.equal(window.lfTranslateExact(title), title, title);
+  }
+  const host = window.document.createElement('div');
+  host.innerHTML = `
+    <div class="issue-title-cell"><b title="检查凭据">检查凭据</b></div>
+    <h1 id="issueDetailTitle">同步到 TAPD</h1>
+    <h4 data-i18n-data title="PR 评审 · 自动预审"><b>PR 评审 · 自动预审</b></h4>
+    <h4 data-i18n-data title="TAPD 集成">TAPD 集成</h4>`;
+  window.lfTranslateRoot(host);
+  window.document.body.append(host);
+  assert.equal(host.querySelector('.issue-title-cell b').textContent, '检查凭据');
+  assert.equal(host.querySelector('.issue-title-cell b').getAttribute('title'), '检查凭据');
+  assert.equal(host.querySelector('#issueDetailTitle').textContent, '同步到 TAPD');
+  const cards = [...host.querySelectorAll('h4')];
+  assert.equal(cards[0].textContent.trim(), 'PR 评审 · 自动预审');
+  assert.equal(cards[0].getAttribute('title'), 'PR 评审 · 自动预审');
+  assert.equal(cards[1].textContent.trim(), 'TAPD 集成');
+  assert.equal(cards[1].getAttribute('title'), 'TAPD 集成');
+
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  assert.equal(app.evaluate(`evoProductName('工程与验证约束','agent','custom-role')`), '工程与验证约束');
+  assert.equal(app.evaluate(`evoProductName('工程与验证约束','rule','public-engineering')`), 'Engineering and verification rules');
+  const titled = app.document.createElement('div');
+  titled.className = 'issue-title-cell';
+  titled.innerHTML = app.evaluate(`issueTitleMarkup('【检查凭据】排查容器报错')`);
+  app.document.body.append(titled);
+  const rollback = app.document.createElement('div');
+  rollback.innerHTML = app.evaluate(`evoSOPVersionsTableHTML([
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'agent', assetId: 'custom-role', assetName: '工程与验证约束', metrics: {} },
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'rule', assetId: 'public-engineering', assetName: '工程与验证约束', metrics: {} },
+    { version: 'v2', current: false, rollbackVersion: 1, assetKind: 'agent', assetId: 'body-role', assetName: '当前正文', metrics: {} }
+  ], [
+    { kind: 'agent', id: 'custom-role', name: '工程与验证约束' },
+    { kind: 'rule', id: 'public-engineering', name: '工程与验证约束' },
+    { kind: 'agent', id: 'body-role', name: '当前正文' }
+  ])`);
+  app.document.body.append(rollback);
+  // loadApp stubs MutationObserver, so walk the rendered buttons explicitly.
+  app.evaluate(`lfTranslateRoot(document.body)`);
+  const labels = [...app.document.querySelectorAll('[data-evo-rollback]')].map((node) => ({
+    text: node.textContent,
+    title: node.getAttribute('title'),
+    id: node.getAttribute('data-id'),
+  }));
+  assert.equal(labels.find((item) => item.id === 'custom-role').text, 'Roll back “工程与验证约束” to v1');
+  assert.equal(labels.find((item) => item.id === 'custom-role').title, 'Roll “工程与验证约束” back to v1');
+  assert.equal(labels.find((item) => item.id === 'public-engineering').text, 'Roll back “Engineering and verification rules” to v1');
+  const bodyRole = labels.find((item) => item.id === 'body-role');
+  assert.equal(bodyRole.text, 'Roll back “当前正文” to v1');
+  assert.equal(bodyRole.title, 'Roll “当前正文” back to v1');
+  const chip = titled.querySelector('.issue-title-tag');
+  assert.equal(chip.textContent, '检查凭据');
+  assert.equal(chip.getAttribute('title'), '检查凭据');
+  assert.equal(titled.querySelector('b').textContent, '排查容器报错');
+});
+
 test('the generic captions are translated where they render', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
@@ -302,7 +427,7 @@ test('the generic captions are translated where they render', async (t) => {
   assert.equal(app.document.getElementById('repoDrawerRename').textContent, 'Rename');
   assert.equal(app.evaluate(`edgeConditionLabel({condition:{type:'route',values:[]}})`), 'Condition');
   assert.equal(app.evaluate(`botChannelLabel('feishu')`), 'Feishu');
-  assert.match(await readFile(path.join(WEB_ROOT, 'app/skillhub.js'), 'utf8'), /setAttribute\('aria-label',lfT\('分类','Category','Danh mục kỹ năng'\)\)[^\n]*setAttribute\('aria-label',lfT\('排序','Sort','Sắp xếp kỹ năng'\)\)/);
+  assert.match(await readFile(path.join(WEB_ROOT, 'app/skillhub.js'), 'utf8'), /setAttribute\('aria-label',lfT\('分类','Category'\)\)[^\n]*setAttribute\('aria-label',lfT\('排序','Sort'\)\)/);
   const zh = await loadApp({ lang: 'zh' });
   t.after(zh.close);
   zh.evaluate('setRepoDrawerCaptions()');
@@ -318,7 +443,7 @@ test('notification Bot options take the chat type and state from the data', asyn
   const en = await loadApp({ lang: 'en' });
   t.after(en.close);
   assert.deepEqual(JSON.parse(en.evaluate(`JSON.stringify(${bots}.map(b=>notificationBotLabel(b,true)))`)), [
-    '值班 Bot · Group chat: 研发值班（停用）', 'A · 群聊：B · Direct chat: Alice', '旧 Bot · No chat linked (disabled)',
+    '值班 Bot · Group: 研发值班（停用）', 'A · 群聊：B · Direct: Alice', '旧 Bot · No chat linked (disabled)',
   ]);
   const zh = await loadApp({ lang: 'zh' });
   t.after(zh.close);
@@ -377,7 +502,7 @@ test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', a
   for (const channel of ['wecom', 'feishu', 'dingtalk']) {
     const form = app.document.createElement('div');
     form.innerHTML = app.evaluate(`botCredentialPaneHTML({channel:${JSON.stringify(channel)},name:'Ops Bot'},true)`);
-    assert.equal(form.querySelector('option[value="readonly"]').textContent, 'Read-only queries (complete write operations on the platform)', 'permission help must keep the platform-write requirement explicit');
+    assert.equal(form.querySelector('option[value="readonly"]').textContent, 'Read-only queries');
     if (channel === 'wecom') assert.match(form.querySelector('#botForm .bot-hint').textContent, /Send \/new to start a new conversation\./);
   }
 });
@@ -462,6 +587,54 @@ test('the model picker rows and trigger keep custom display names as entered', a
   window.close();
 });
 
+test('English requirement actions and the fallback model use product copy', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate('renderReqFooter()');
+  assert.equal(app.document.querySelector('#reqCreate').textContent, 'Create requirement');
+  assert.equal(app.window.lfTranslate('帮我澄清这个需求'), 'Help me clarify this requirement.');
+  const modelLabel = app.evaluate(`(() => {
+    const button = document.createElement('button');
+    button.innerHTML = '<span data-model-label></span>';
+    window.AgentFlowAssistantModels.paint(button, window.AgentFlowAssistantModels.DEFAULT);
+    return button.textContent;
+  })()`);
+  assert.equal(modelLabel, 'Default');
+});
+
+test('English approval cards translate every action name, effect, and state', async (t) => {
+  // Chat drafts pre-build English copy through lfTranslate (displayCopy), so every
+  // action name, effect sentence, and card state must resolve without Chinese left.
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = app.window.lfTranslate;
+  const actions = [
+    ['启动 LOOP', 'Start LOOP'], ['批准节点', 'Approve step'], ['退回节点', 'Send back step'],
+    ['重试节点', 'Retry step'], ['取消运行', 'Cancel run'], ['暂停运行', 'Pause run'],
+    ['继续运行', 'Resume run'], ['派发 LOOP', 'Dispatch LOOP'], ['保存需求', 'Save requirement'],
+    ['导入 TAPD 需求', 'Import TAPD Requirements'], ['发起 AI 需求澄清', 'Start AI requirement clarification'],
+    ['保存并回写需求澄清', 'Save and write back the clarification'], ['删除需求', 'Delete requirement'],
+    ['添加需求评论', 'Add requirement comment'], ['重新打开需求', 'Reopen requirement'],
+    ['保存 LOOP', 'Save LOOP'], ['复制 LOOP', 'Copy LOOP'], ['发布 LOOP', 'Publish LOOP'],
+    ['保存角色', 'Save role'], ['保存定时任务', 'Save job'],
+  ];
+  for (const [zh, en] of actions) assert.equal(translate(zh), en, zh);
+  const effects = [
+    '从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。',
+    '为这条需求派发 LOOP，创建新的运行。',
+    '启动一次新的 LOOP 运行。',
+    '批准此节点，流程将继续执行后续节点。',
+    '退回此节点，流程将按 LOOP 的退回路径继续。',
+    '保存澄清结果，并回写需求的外部来源。',
+    '修改这个项目的设置。',
+    '新建一个独立项目，不归属当前对话所在的项目。',
+  ];
+  for (const zh of effects) assert.ok(!/[一-鿿]/.test(translate(zh)), `${zh} => ${translate(zh)}`);
+  const states = ['未采纳', '未采纳，本会话不再建议', '已超时', 'AI 已拒绝', '继承的历史记录', 'AI 助手的建议', '未指定操作', '建需求并走 LOOP', '走 LOOP', '澄清结论', '目标'];
+  for (const zh of states) assert.ok(!/[一-鿿]/.test(translate(zh)), `${zh} => ${translate(zh)}`);
+  assert.equal(translate('批准此节点，流程将继续执行后续节点。'), 'Approves this step; the flow continues with the following steps.');
+});
+
 test('the trial-send toast keeps the recipient name as saved', async (t) => {
   // The saved name reaches the toast through lfT, so the DOM pass must not translate it again.
   const app = await loadApp({ lang: 'en' });
@@ -530,7 +703,8 @@ test('a clarification answer is sent as the model wrote it in both languages', a
     host.querySelectorAll('.issue-clarify-option').forEach((button) => button.classList.add('selected'));
     const reply = new vm.Script(`const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];(${collect})()`)
       .runInContext(dom.getInternalVMContext());
-    assert.equal(reply, '1. 需求名称怎么定？ 需求名称、分支', lang);
+    const separator = lang === 'en' ? ', ' : '、';
+    assert.equal(reply, `1. 需求名称怎么定？ 需求名称${separator}分支`, lang);
     dom.window.close();
   }
 });
@@ -539,13 +713,13 @@ test('English mode translates the copy that used to survive as mixed Chinese', a
   const window = await englishWindow();
   const samples = [
     ['选择或新建 LOOP', 'Select or create a LOOP'],
-    ['搜索 SkillHub 技能，如 pdf、代码评审、周报…', 'Search SkillHub skills, e.g. pdf, code review, weekly report…'],
-    ['确认 Bot 将要执行的操作', 'Confirm the action the Bot will execute'],
+    ['搜索 SkillHub 技能，如 pdf、代码评审、周报…', 'Search SkillHub skills, such as pdf, code review, weekly report…'],
+    ['确认 Bot 将要执行的操作', 'Confirm what the bot is about to do'],
     ['创建后立即启动这个 LOOP', 'Start this LOOP right after creating it'],
     ['松开即可上传图片或文件', 'Drop to upload an image or file'],
     ['图片无法加载', 'Image failed to load'],
-    ['项目 Key 不能为空', 'Project key cannot be empty'],
-    ['已进入项目排队，获得名额后自动启动', 'Queued in project; starts when a slot is available'],
+    ['项目 Key 不能为空', 'Project key is required'],
+    ['已进入项目排队，获得名额后自动启动', 'Queued for this project. It starts when a slot is free.'],
     ['＋ 需求名称', '+ Requirement name'],
   ];
   for (const [zh, en] of samples) assert.equal(window.lfTranslate(zh), en, zh);

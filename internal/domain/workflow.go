@@ -42,6 +42,8 @@ type WorkflowNode struct {
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.
 	TaskPrompt string `json:"taskPrompt,omitempty"`
+	// Approvers restricts who may decide an approval node.
+	Approvers *NodeApprovers `json:"approvers,omitempty"`
 	// NodePrompt adds execution-specific instructions after the bound role
 	// prompt. Approval nodes keep using TaskPrompt for their human question.
 	NodePrompt   string   `json:"nodePrompt,omitempty"`

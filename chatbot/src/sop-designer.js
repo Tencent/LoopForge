@@ -1,9 +1,9 @@
-import { chatT } from "./locale.js";
 // LOOP designer surface of the chatbot. The LOOP canvas (web/orchestrate.js)
 // embeds /chatbot/?surface=sop-designer in its side panel. The canvas owns the
 // graph and its build animation; this surface owns the conversation and talks
 // to the canvas only through the window messages below.
 import { parseReply } from "./api.js";
+import { uiText } from "./display-copy.js";
 
 export const SURFACE = "sop-designer";
 export const MODEL_KEY = "agentflow.orchestratorModel";
@@ -22,22 +22,21 @@ export const CONFIGURE_ROLE = "agentflow-sop-designer-role";
 export const PLACE = "agentflow-sop-designer-place"; // {draft}
 export const RESET = "agentflow-sop-designer-reset";
 
-export const SCENARIOS = () => [
-  [chatT("需求交付 · 澄清到放行", "Bàn giao yêu cầu · làm rõ đến phát hành"), chatT("搭一条需求交付流程：需求澄清、方案设计、编码实现、代码评审、人工放行，按顺序连起来", "Tạo quy trình bàn giao yêu cầu: làm rõ, thiết kế phương án, lập trình, rà soát mã và phê duyệt phát hành thủ công, nối theo thứ tự")],
-  [chatT("缺陷修复 · 定位到确认", "Sửa lỗi · xác định đến xác nhận"), chatT("搭一条缺陷修复流程：定位问题、修改代码、跑单测和 lint、人工确认", "Tạo quy trình sửa lỗi: xác định vấn đề, sửa mã, chạy kiểm thử đơn vị và lint, xác nhận thủ công")],
-  [chatT("发布前检查 · 变更清单", "Kiểm tra trước phát hành · danh sách thay đổi"), chatT("搭一条发布前检查：整理变更说明、回归检查、人工批准发布", "Tạo quy trình kiểm tra trước phát hành: tổng hợp mô tả thay đổi, kiểm tra hồi quy, phê duyệt phát hành thủ công")],
-  [chatT("PR 评审 · 自动预审", "Rà soát PR · kiểm tra sơ bộ tự động"), chatT("搭一条 PR 评审流程：读取变更、AI 预审给出问题清单、人工复核", "Tạo quy trình rà soát PR: đọc thay đổi, AI kiểm tra sơ bộ và liệt kê vấn đề, người dùng rà soát lại")],
-  [chatT("前后端并行开发", "Phát triển frontend/backend song song"), chatT("搭一条流程：需求拆解后，前端实现和后端实现并行，再汇合做联调测试和人工验收", "Tạo quy trình: phân rã yêu cầu, triển khai frontend và backend song song, rồi hợp nhất để kiểm thử tích hợp và nghiệm thu thủ công")],
-  [chatT("技术方案评审", "Rà soát phương án kỹ thuật"), chatT("搭一条技术方案流程：调研现状、输出方案文档、架构评审、人工拍板", "Tạo quy trình phương án kỹ thuật: khảo sát hiện trạng, xuất tài liệu phương án, rà soát kiến trúc, quyết định thủ công")],
-  [chatT("线上问题复盘", "Tổng kết sự cố production"), chatT("搭一条复盘流程：收集日志与时间线、根因分析、改进项整理、人工确认", "Tạo quy trình tổng kết: thu thập nhật ký và dòng thời gian, phân tích nguyên nhân gốc, tổng hợp cải tiến, xác nhận thủ công")],
-  [chatT("文档与测试补齐", "Bổ sung tài liệu và kiểm thử"), chatT("搭一条流程：阅读代码、补充单元测试、补充接口文档、评审", "Tạo quy trình: đọc mã, bổ sung kiểm thử đơn vị, bổ sung tài liệu API, rà soát")],
+export const SCENARIOS = [
+  ["需求交付 · 澄清到放行", "搭一条需求交付流程：需求澄清、方案设计、编码实现、代码评审、人工放行，按顺序连起来"],
+  ["缺陷修复 · 定位到确认", "搭一条缺陷修复流程：定位问题、修改代码、跑单测和 lint、人工确认"],
+  ["发布前检查 · 变更清单", "搭一条发布前检查：整理变更说明、回归检查、人工批准发布"],
+  ["PR 评审 · 自动预审", "搭一条 PR 评审流程：读取变更、AI 预审给出问题清单、人工复核"],
+  ["前后端并行开发", "搭一条流程：需求拆解后，前端实现和后端实现并行，再汇合做联调测试和人工验收"],
+  ["技术方案评审", "搭一条技术方案流程：调研现状、输出方案文档、架构评审、人工拍板"],
+  ["线上问题复盘", "搭一条复盘流程：收集日志与时间线、根因分析、改进项整理、人工确认"],
+  ["文档与测试补齐", "搭一条流程：阅读代码、补充单元测试、补充接口文档、评审"],
 ];
 
 export function scenarioPage(page, size = 4) {
-  const scenarios = SCENARIOS();
-  const pages = Math.ceil(scenarios.length / size);
+  const pages = Math.ceil(SCENARIOS.length / size);
   const start = (((page % pages) + pages) % pages) * size;
-  return scenarios.slice(start, start + size);
+  return SCENARIOS.slice(start, start + size);
 }
 
 export function designerParams(search) {
@@ -77,10 +76,13 @@ export function replyDraft(message) {
 }
 
 export function draftSummary(draft) {
-  if (draft.tool === "agents_save") return chatT("角色草稿 · ", "Bản nháp vai trò · ") + draft.body.name;
+  if (draft.tool === "agents_save") return uiText("角色草稿 · " + draft.body.name, "Role draft · " + draft.body.name);
   const nodes = Array.isArray(draft?.body?.nodes) ? draft.body.nodes.length : 0;
   const edges = Array.isArray(draft?.body?.edges) ? draft.body.edges.length : 0;
-  return chatT(`${draft?.body?.name || "LOOP 草稿"} · ${nodes} 个节点 · ${edges} 条连线`, `${draft?.body?.name || "Bản nháp LOOP"} · ${nodes} nút · ${edges} đường nối`);
+  return uiText(
+    `${draft?.body?.name || "LOOP 草稿"} · ${nodes} 个节点 · ${edges} 条连线`,
+    `${draft?.body?.name || "LOOP draft"} · ${nodes} ${nodes === 1 ? "step" : "steps"} · ${edges} ${edges === 1 ? "edge" : "edges"}`,
+  );
 }
 
 export function requestId() {
@@ -102,7 +104,7 @@ export function beginOnCanvas(target, self = window, timeout = 3000) {
       if (event.source !== target || event.origin !== self.location.origin) return;
       if (event.data?.type === BEGUN && event.data.requestId === id) done(event.data);
     };
-    const timer = setTimeout(() => done({ ok: false, error: chatT("画布没有响应，请刷新页面后重试", "Canvas không phản hồi; hãy làm mới trang và thử lại") }), timeout);
+    const timer = setTimeout(() => done({ ok: false, error: "画布没有响应，请刷新页面后重试" }), timeout);
     self.addEventListener("message", onMessage);
     target.postMessage({ type: BEGIN, requestId: id }, self.location.origin);
   });

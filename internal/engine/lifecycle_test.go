@@ -163,6 +163,19 @@ func TestCancelWaitingRunWithoutScheduler(t *testing.T) {
 	}
 }
 
+func TestCancelRejectsCompletedFailure(t *testing.T) {
+	t.Parallel()
+	e, store := newRecoveryEngine(t)
+	run := leaseRun(t, store, "cancel-completed-failure", "failed", "failed")
+	if err := e.Cancel(run.ID); err == nil || err.Error() != "run is not active" {
+		t.Fatalf("cancel completed run error = %v", err)
+	}
+	got, _ := store.RunState(run.ID)
+	if got.Status != "failed" || got.CancelRequested {
+		t.Fatalf("rejected cancellation changed a completed run: status=%q cancel=%t", got.Status, got.CancelRequested)
+	}
+}
+
 func TestFinishStopsScheduler(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -570,7 +583,14 @@ func TestResumePausedAfterLastStepWithoutInterruptedNode(t *testing.T) {
 	if err := s.PutRun(gated); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.ResumePaused(gated.ID, ""); err == nil || !strings.Contains(err.Error(), "paused node not found") {
-		t.Fatalf("human gate resume err = %v", err)
+	// A pause flag left on a run parked at an ordinary gate is stale: resume
+	// drops the flag so the gate decision becomes available again, without
+	// approving the gate itself.
+	if err := e.ResumePaused(gated.ID, ""); err != nil {
+		t.Fatalf("stale pause at gate resume err = %v", err)
+	}
+	gotGate, _ := s.Run(gated.ID)
+	if gotGate.PauseRequested || gotGate.Status != "waiting" || gotGate.Nodes["close"].Status != "waiting_approval" {
+		t.Fatalf("stale pause at gate not dropped: status=%s pause=%v node=%s", gotGate.Status, gotGate.PauseRequested, gotGate.Nodes["close"].Status)
 	}
 }

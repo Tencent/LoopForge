@@ -36,7 +36,7 @@ function evoHomeRowHTML(row){
   const problem=evoHomeProblem(row),rawProblem=p?.review?.problem||r?.title||p?.title||problem;
   const change=p?.review?.changes?.[0]?.title||(p?.status!=='drafting'&&p?.title!==rawProblem?p?.title:'')||'';
   const workflows=evoFindingWorkflows(r?.f);
-  const related=workflows.length===1?`LOOP · ${workflows[0].name}`:workflows.length>1?`${workflows.length} 个 LOOP`:asset.assetName||asset.assetId||'未知对象';
+  const related=workflows.length===1?`LOOP · ${workflows[0].name}`:workflows.length>1?`${workflows.length} 个 LOOP`:evoProductName(asset.assetName||asset.assetId||'未知对象',asset.assetKind,asset.assetId);
   const glyph=r?.c?.kind==='user_feedback'?'user':'alert';
   const updated=evoHomeUpdated(row),date=updated?new Date(updated):null;
   const time=date&&!Number.isNaN(+date)?`<time datetime="${escapeHTML(updated)}" data-tooltip="${escapeHTML(date.toLocaleString())}">${escapeHTML(evoIssueDate(updated))}</time>`:'—';
@@ -56,8 +56,8 @@ function evoHomeRowHTML(row){
 }
 function evoHomeStatusHTML(){
   const check=evoHomeCheck();
-  const checkNote=check?`<p class="evo-home-check-note" role="status">${evoReviewIcon('check')}上次检查 ${check.runs} 次运行 · ${check.findings} 个问题<span>${escapeHTML(relativeTime(check.at))}</span></p>`:'';
-  const error=evo.checkError?`<div class="evo-home-check-error" role="alert">检查失败：${escapeHTML(evo.checkError)}${evoHomeButton('重试','data-evo-home-check')}</div>`:'';
+  const checkNote=check?`<p class="evo-home-check-note" role="status">${evoReviewIcon('check')}${lfT(`上次检查 ${check.runs} 次运行 · ${check.findings} 个问题`,`Last checked ${check.runs} runs · ${check.findings} issues`)}<span>${escapeHTML(relativeTime(check.at))}</span></p>`:'';
+  const error=evo.checkError?`<div class="evo-home-check-error" role="alert">${lfT('检查失败：','Check failed: ')}${escapeHTML(evo.checkError)}${evoHomeButton(lfT('重试','Retry'),'data-evo-home-check')}</div>`:'';
   return error+checkNote;
 }
 function evoReadErrorHTML(){

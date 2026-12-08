@@ -8,7 +8,7 @@ import MentionPicker from "./MentionPicker";
 import HarnessIcon from "./HarnessIcon";
 import { insertMention, mentionAt } from "./mentions.js";
 import { elementTitle } from "./element-context.js";
-import { chatT } from "./locale.js";
+import { uiText } from "./display-copy.js";
 
 // Shared by ordinary conversations and scheduled prompts. The parent owns the
 // draft; picking an asset always changes its text and structured references together.
@@ -79,7 +79,7 @@ export default forwardRef(function ReferenceInput(
       (item) => item.type === asset.type && item.id === asset.id,
     );
     if (!exists && references.length >= 12) {
-      onError?.(chatT("每次最多引用 12 个对象。", "Mỗi lượt chỉ được tham chiếu tối đa 12 đối tượng."));
+      onError?.(uiText("每次最多引用 12 个对象。", "You can reference up to 12 items at once."));
       return;
     }
     const next = textareaProps.readOnly
@@ -133,7 +133,7 @@ export default forwardRef(function ReferenceInput(
                 <button
                   type="button"
                   data-reference-remove={`${asset.type}:${asset.id}`}
-                  aria-label={chatT(`移除引用 ${asset.name || asset.id}`, `Xóa tham chiếu ${asset.name || asset.id}`)}
+                  aria-label={`移除引用 ${asset.name || asset.id}`}
                   onClick={() => {
                     onChange({
                       text: textareaProps.readOnly

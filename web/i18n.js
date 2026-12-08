@@ -27,7 +27,7 @@
     root.classList.add('lang-leaving');
     let done = false;
     const finish = () => { if (!done) { done = true; location.reload(); } };
-    const indicator = groups[0]?.querySelector(':scope > [data-sliding-indicator]');
+    const indicator = groups.find(group => group.getClientRects().length)?.querySelector(':scope > [data-sliding-indicator]');
     if (indicator) {
       indicator.addEventListener('transitionend', event => {
         if (event.target === indicator && (event.propertyName === 'transform' || event.propertyName === 'width')) finish();
@@ -227,6 +227,10 @@
       [/^SOP ([A-Za-z0-9._:\/-]+) 不存在$/, (_, id) => `Không tìm thấy SOP ${id}`],
       [/^SOP ([A-Za-z0-9._:\/-]+) 不属于当前项目$/, (_, id) => `SOP ${id} không thuộc dự án hiện tại`],
     ] : []),
+    // LOOP trace detection summary (internal/runeval/sop_detection.go)
+    [/发现\s*(\d+)\s*条运行轨迹问题/g, (_, n) => isVi ? `Phát hiện ${n} vấn đề trong dấu vết chạy` : `Found ${n} run trace issue${n === '1' ? '' : 's'}`],
+    // Before the generic step counter, or it becomes half-translated.
+    [/第\s*(\d+)\s*步[，,]\s*共\s*(\d+)\s*步/g, (_, step, total) => isVi ? `Bước ${step} / ${total}` : `Step ${step} of ${total}`],
     [/第\s*(\d+)\s*(?:阶段|Stage)/g, isVi ? 'Giai đoạn $1' : 'Stage $1'],
     [/第\s*(\d+)\s*(?:轮|Round)/g, isVi ? 'Lượt $1' : 'Round $1'],
     [/ · (高|中|低) · /g, (_, p) => ` · ${(isVi ? {高: 'Cao', 中: 'Trung bình', 低: 'Thấp'} : {高: 'High', 中: 'Medium', 低: 'Low'})[p]} · `],
@@ -335,6 +339,15 @@
   }
   const cache = new Map();
 
+  // Labels added for product chrome. A requirement or role titled the same way
+  // stays as typed; product surfaces still go through translate().
+  const productOnly = window.LF_I18N_PRODUCT_ONLY || {};
+  function translateExact(text) {
+    const trimmed = text && text.trim();
+    if (!trimmed || Object.prototype.hasOwnProperty.call(productOnly, trimmed)) return text;
+    return Object.prototype.hasOwnProperty.call(dict, trimmed) ? text.replace(trimmed, dict[trimmed]) : text;
+  }
+
   // Output of translateWrapped can still hold user names in Chinese. Writing it back to a text
   // node fires the observer again, and that second pass must not run the fragment rules over it.
   const wrappedDone = new Set();
@@ -374,6 +387,7 @@
     return out;
   }
   window.lfTranslate = translate;
+  window.lfTranslateExact = translateExact;
 
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));

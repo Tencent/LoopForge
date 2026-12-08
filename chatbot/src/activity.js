@@ -1,4 +1,5 @@
-import { chatT, chatLocale, approvalReviewStatusText, isApprovalReviewStatus } from "./locale.js";
+import { displayCopy, isEnglishUI, uiText } from "./display-copy.js";
+
 // Both the live stream and saved message metadata use this reducer. Tool updates
 // retain their original position; completion events never create duplicate rows.
 export function mergeActivity(previous = [], events = []) {
@@ -133,38 +134,29 @@ export function mergeActivity(previous = [], events = []) {
     if (event.kind === "toolDone") {
       const step = steps.find((step) => step.id === event.id);
       if (step) {
-        step.finishedAt = at || "done";
+        step.finishedAt ||= at || "done";
         step.failed = !!event.failed;
+        if (event.outcome) step.outcome = event.outcome;
         if (event.agentId) step.agentId = event.agentId;
         if (event.output) step.output = event.output;
       } else if (event.failed)
         steps.push({
           id: event.id,
           kind: "tool",
-          tool: chatT("工具调用", "Lời gọi công cụ"),
-          text: chatT("工具调用失败", "Lời gọi công cụ thất bại"),
+          tool: uiText("工具调用", "Tool call"),
+          text: uiText("工具调用失败", "Tool call failed"),
           failed: true,
           finishedAt: at || "done",
         });
     }
     if (event.kind === "status" && event.text) {
-      const approval = isApprovalReviewStatus(event.text);
-      const last = steps.at(-1);
-      // Keep distinct approval decisions/model attempts; ordinary connection
-      // status events retain their previous text-only deduplication.
-      if (approval && last?.kind === "status" && last.text === event.text &&
-          last.detail === (event.detail || "")) continue;
       closeThinking(at);
-      if (approval || last?.kind !== "status" || last?.text !== event.text)
+      if (steps.at(-1)?.kind !== "status" || steps.at(-1)?.text !== event.text)
         steps.push({
           id: `status-${sequence ?? steps.length}`,
           kind: "status",
           text: event.text,
           startedAt: at,
-          ...(approval ? {
-            detail: event.detail || "",
-            ...(event.text === "帮我批准：正在审查操作" ? {} : { finishedAt: at || "done" }),
-          } : {}),
         });
     }
   }
@@ -261,7 +253,7 @@ export function finalReply(full, steps = []) {
   }
   return last;
 }
-// Paragraphs and tool rounds, retaining approval review but hiding connection status and
+// Paragraphs and the tool rounds between them, without connection status and
 // empty finished thoughts.
 function visibleBlocks(steps, live) {
   return replyBlocks(steps)
@@ -269,7 +261,7 @@ function visibleBlocks(steps, live) {
       if (block.type !== "activity") return block;
       const kept = block.steps.filter(
         (step) =>
-          (step.kind !== "status" || isApprovalReviewStatus(step.text)) &&
+          step.kind !== "status" &&
           (step.kind !== "thinking" ||
             step.text ||
             (live && !step.finishedAt)),
@@ -281,10 +273,22 @@ function visibleBlocks(steps, live) {
 // processBlocks lists a subagent's whole process, its report included: unlike
 // Main Bot's trace, no paragraph is lifted out as the answer.
 export function processBlocks(steps = [], { live = false } = {}) {
-  return visibleBlocks(steps, live);
+  const blocks = visibleBlocks(steps, live);
+  if (live && blocks.at(-1)?.type === "activity") blocks.at(-1).active = true;
+  return blocks;
 }
 export const isDispatch = (step) =>
   step?.kind === "tool" && /^(task|agent)$/i.test(step.tool || "");
+export function subagentDispatchStatus(step, live) {
+  if (step?.outcome === "cancelled") return { label: uiText("已取消", "Cancelled"), tone: "interrupted" };
+  if (step?.outcome === "stopped") return { label: uiText("已停止", "Stopped"), tone: "interrupted" };
+  if (step?.outcome === "interrupted") return { label: uiText("已中断", "Interrupted"), tone: "interrupted" };
+  if (step?.failed) return { label: uiText("失败", "Failed"), tone: "failed" };
+  if (step?.finishedAt) return { label: uiText("已完成", "Completed"), tone: "done" };
+  return live && step?.messageIndex == null
+    ? { label: uiText("运行中", "Running"), tone: "running" }
+    : { label: uiText("已中断", "Interrupted"), tone: "interrupted" };
+}
 // A resume that did not take: the CLI finished the dispatch under another
 // agent than the one Main Bot asked to continue.
 export const resumeMissed = (step) =>
@@ -316,8 +320,7 @@ export function collectSubagents(messages = [], liveSteps = [], liveModel = "", 
     const model = String(step.ranModel || step.model || replyModel || "").trim();
     if (model) agent.models[step.id] = model;
     agent.model = model || agent.model;
-    agent.dispatches.push(step);
-    if (activityRef && !agent.deferredActivity) agent.deferredActivity = { index: messageIndex, activityRef };
+    agent.dispatches.push(messageIndex == null ? step : { ...step, messageIndex, activityRef });
     // What it published, and the role deliverables the platform collected
     // when it finished (a required one it did not write is marked missing).
     // A later dispatch that delivers the same file replaces the earlier row.
@@ -384,30 +387,50 @@ const groupNouns = {
   浏览: "浏览网页",
   查看: "查看文件",
 };
-export function activityGroupSummary(steps = [], { active = false } = {}) {
-  const review = steps.findLast(step => step.kind === "status" && isApprovalReviewStatus(step.text));
-  if (review && !steps.some(step => step.kind !== "thinking" && step.kind !== "status"))
-    return approvalReviewStatusText(review.text);
-  if (chatLocale() === "vi") {
-    const nouns = { "chạy": "chạy lệnh", "đọc": "đọc tệp", "chỉnh sửa": "chỉnh sửa tệp", "tìm kiếm": "tìm kiếm mã", "xem": "xem tệp" };
-    const parts = [...new Set(steps.filter(step => step.kind !== "thinking" && step.kind !== "status").map(step => {
-      const label = activityFace(step).done.replace(/^Đã /, "");
-      const part = label.charAt(0).toLowerCase() + label.slice(1);
-      return nouns[part] || part;
-    }))];
-    return (active ? "Đang " : "Đã ") + (parts.length ? parts.slice(0, 3).join(", ") + (parts.length > 3 ? ", v.v." : "") : "suy nghĩ");
-  }
+const englishGroupActions = {
+  Running: "Running commands",
+  Ran: "Ran commands",
+  Reading: "Reading files",
+  Read: "Read files",
+  Editing: "Editing files",
+  Edited: "Edited files",
+  Browsing: "Browsing the web",
+  Browsed: "Browsed the web",
+  Inspecting: "Inspecting files",
+  Inspected: "Inspected files",
+};
+export function activityGroupSummary(steps = [], { active = false, live = active } = {}) {
+  const english = isEnglishUI();
   const parts = [];
+  const dispatches = new Map();
   for (const step of steps) {
     if (step.kind === "thinking" || step.kind === "status") continue;
-    const label = activityFace(step).done.replace(/^已/, "");
-    const part = groupNouns[label] || label;
+    if (isDispatch(step)) {
+      const name = step.role || step.subagent;
+      const { label } = subagentDispatchStatus(step, live);
+      const summary = english
+        ? `${name ? `"${name}"` : "Subagent"} ${label.toLowerCase()}`
+        : name ? `「${name}」${label}` : `子 Agent ${label}`;
+      dispatches.set(summary, (dispatches.get(summary) || 0) + 1);
+      continue;
+    }
+    const { busy, done } = activityFace(step, english);
+    const label = english ? (active ? busy : done) : done.replace(/^已/, "");
+    const part = (english ? englishGroupActions[label] : groupNouns[label]) || label;
     if (!parts.includes(part)) parts.push(part);
   }
-  if (!parts.length) return active ? "正在思考" : "已思考";
-  const text =
-    parts.length > 3 ? `${parts.slice(0, 3).join("、")}等` : parts.join("、");
-  return active ? `正在${text}` : `已${text}`;
+  const labels = [...dispatches].map(([label, count]) => count > 1 ? `${label} ×${count}` : label);
+  const separator = english ? ", " : "、";
+  const more = english ? " and more" : "等";
+  if (parts.length) {
+    const text = parts.slice(0, 3).join(separator) + (parts.length > 3 ? more : "");
+    labels.unshift(english ? text : `${active ? "正在" : "已"}${text}`);
+  }
+  if (!labels.length) {
+    const { busy, done } = activityFace({ kind: "thinking" }, english);
+    return active ? busy : done;
+  }
+  return labels.slice(0, 3).join(separator) + (labels.length > 3 ? more : "");
 }
 // The icon of the most frequent kind in a group.
 export function activityGroupKind(steps = []) {
@@ -418,7 +441,7 @@ export function activityGroupKind(steps = []) {
     counts[kind] = (counts[kind] || 0) + 1;
   }
   const [kind] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0] || [
-    steps.some(step => step.kind === "status" && isApprovalReviewStatus(step.text)) ? "status" : "thinking",
+    "thinking",
   ];
   return kind;
 }
@@ -477,63 +500,84 @@ export function activityForReply(message, generation, liveSteps = []) {
     return liveSteps;
   return [];
 }
-function platformDescription(type, action) {
-  const noun = { workflows: "SOP", agents: "vai trò", issues: "yêu cầu", runs: "lượt chạy", repositories: "kho mã", rules: "quy tắc", skills: "kỹ năng" }[type];
-  return ({ list: "xem danh sách", get: "đọc", save: "lưu", clone: "sao chép", publish: "phát hành" }[action]) + " " + noun;
-}
-export function activityFace(step) {
+
+// Status events retain their original text when saved. Translate them here so
+// the same text in a user-authored title stays outside the status translations.
+const englishActivityStatuses = new Map([
+  ["已连接模型，开始思考…", "Connected to the model. Thinking…"],
+  ["正在提交回答…", "Submitting the reply…"],
+  ["继续执行尚未完成的步骤…", "Continuing the remaining steps…"],
+  ["工作区启动失败，已回到平台模式，继续本轮对话。", "The workspace failed to start. This reply is continuing in platform mode."],
+  ["对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。", "The conversation is nearing its context limit. Earlier messages were condensed and the session restarted so the reply can continue."],
+  ["部分执行记录超过保存上限，已省略。", "Some activity details were omitted because they exceeded the storage limit."],
+]);
+
+export function activityFace(step, english = isEnglishUI()) {
+  const face = (kind, busy, done, englishBusy, englishDone) => ({
+    kind,
+    busy: english ? englishBusy : busy,
+    done: english ? englishDone : done,
+  });
   if (step.kind === "thinking")
-    return { kind: "thinking", busy: chatT("正在思考", "Đang suy nghĩ"), done: chatT("已思考", "Đã suy nghĩ") };
-  if (step.kind === "status")
-    return { kind: "status", busy: approvalReviewStatusText(step.text), done: approvalReviewStatusText(step.text) };
+    return face("thinking", "正在思考", "已思考", "Thinking", "Thought");
+  if (step.kind === "status") {
+    let label = step.text;
+    if (english) {
+      const pageCount = label?.match(/^正在调整为要求的 (\d+) 页…$/)?.[1];
+      label = pageCount
+        ? `Adjusting to the requested ${pageCount} ${pageCount === "1" ? "page" : "pages"}…`
+        : englishActivityStatuses.get(label) ?? displayCopy(label);
+    }
+    return { kind: "status", busy: label, done: label };
+  }
   const tool = (step.tool || "")
     .replace(/^mcp__agentflow_session__/, "")
     .replace(/^agentflow__/, "");
   const name = tool.toLowerCase();
   if (name === "verification")
-    return { kind: "verify", busy: chatT("正在验证", "Đang xác minh"), done: chatT("已验证", "Đã xác minh") };
+    return face("verify", "正在验证", "已验证", "Verifying", "Verified");
   if (/submit_gate_result/.test(name))
-    return { kind: "verify", busy: chatT("正在提交节点结果", "Đang gửi kết quả nút"), done: chatT("已提交节点结果", "Đã gửi kết quả nút") };
+    return face("verify", "正在提交节点结果", "已提交节点结果", "Submitting node result", "Submitted node result");
   if (/workbench_workspace_open/.test(name))
-    return { kind: "workflow", busy: chatT("正在打开工作区", "Đang mở workspace"), done: chatT("已打开工作区", "Đã mở workspace") };
+    return face("workflow", "正在打开工作区", "已打开工作区", "Opening workspace", "Opened workspace");
   if (name === "workspace_docker_build")
-    return { kind: "workflow", busy: chatT("正在构建 Docker 镜像", "Đang build image Docker"), done: chatT("已构建 Docker 镜像", "Đã build image Docker") };
+    return face("workflow", "正在构建 Docker 镜像", "已构建 Docker 镜像", "Building Docker image", "Built Docker image");
   if (/workbench_delivery_register/.test(name))
-    return { kind: "workflow", busy: chatT("正在登记交付", "Đang đăng ký bàn giao"), done: chatT("已登记交付", "Đã đăng ký bàn giao") };
+    return face("workflow", "正在登记交付", "已登记交付", "Registering delivery", "Registered delivery");
   if (/workbench_publish_artifact/.test(name))
-    return { kind: "tool", busy: chatT("正在发布产物", "Đang phát hành sản phẩm đầu ra"), done: chatT("已发布产物", "Đã phát hành sản phẩm đầu ra") };
+    return face("tool", "正在发布产物", "已发布产物", "Publishing artifact", "Published artifact");
   if (/todo/.test(name))
-    return { kind: "plan", busy: chatT("正在更新计划", "Đang cập nhật kế hoạch"), done: chatT("已更新计划", "Đã cập nhật kế hoạch") };
+    return face("plan", "正在更新计划", "已更新计划", "Updating plan", "Updated plan");
   if (/^(task|agent)$/.test(name)) {
     const who = step.role || step.subagent;
     return who
-      ? { kind: "role", busy: chatT(`「${who}」正在处理`, `Đang xử lý: ${who}`), done: chatT(`「${who}」已完成`, `Đã hoàn tất: ${who}`) }
-      : { kind: "role", busy: chatT("正在委派子任务", "Đang giao tác vụ con"), done: chatT("已委派子任务", "Đã giao tác vụ con") };
+      ? face("role", `「${who}」正在处理`, `「${who}」已完成`, `${who} is working`, `${who} finished`)
+      : face("role", "正在委派子任务", "已委派子任务", "Delegating subtask", "Delegated subtask");
   }
   if (/toolsearch|search_tools|tools_search/.test(name))
-    return { kind: "search", busy: chatT("正在查找工具", "Đang tìm công cụ"), done: chatT("已查找工具", "Đã tìm công cụ") };
+    return face("search", "正在查找工具", "已查找工具", "Finding tools", "Found tools");
   if (/tool_schema|lookup_tool_param_schema/.test(name))
-    return { kind: "search", busy: chatT("正在查看工具说明", "Đang xem mô tả công cụ"), done: chatT("已查看工具说明", "Đã xem mô tả công cụ") };
+    return face("search", "正在查看工具说明", "已查看工具说明", "Reading tool documentation", "Read tool documentation");
   const platform = name.match(
     /^(workflows|agents|issues|runs|repositories|rules|skills)_(list|get|save|clone|publish)$/,
   );
   if (platform) {
     const [, type, action] = platform;
-    const noun = {
-      workflows: "LOOP",
-      agents: "角色",
-      issues: "需求",
-      runs: "运行",
-      repositories: "仓库",
-      rules: "规则",
-      skills: "技能",
+    const [noun, one, many] = {
+      workflows: ["LOOP", "LOOP", "LOOPs"],
+      agents: ["角色", "role", "roles"],
+      issues: ["需求", "issue", "issues"],
+      runs: ["运行", "run", "runs"],
+      repositories: ["仓库", "repository", "repositories"],
+      rules: ["规则", "rule", "rules"],
+      skills: ["技能", "skill", "skills"],
     }[type];
     const verb = {
-      list: ["查看", `${noun}${type === "workflows" ? " " : ""}列表`],
-      get: ["读取", noun],
-      save: ["保存", noun],
-      clone: ["复制", noun],
-      publish: ["发布", noun],
+      list: ["查看", `${noun}${type === "workflows" ? " " : ""}列表`, `Listing ${many}`, `Listed ${many}`],
+      get: ["读取", noun, `Reading ${one}`, `Read ${one}`],
+      save: ["保存", noun, `Saving ${one}`, `Saved ${one}`],
+      clone: ["复制", noun, `Copying ${one}`, `Copied ${one}`],
+      publish: ["发布", noun, `Publishing ${one}`, `Published ${one}`],
     }[action];
     return {
       kind:
@@ -546,37 +590,33 @@ export function activityFace(step) {
               : action === "list"
                 ? "search"
                 : "tool",
-      busy: chatT(`正在${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`, "Đang " + platformDescription(type, action)),
-      done: chatT(`已${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`, "Đã " + platformDescription(type, action)),
+      busy: english ? verb[2] : `正在${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`,
+      done: english ? verb[3] : `已${verb[0]}${type === "workflows" ? " " : ""}${verb[1]}`,
     };
   }
   if (/bash|shell|command|terminal|^exec/.test(name))
-    return { kind: "command", busy: chatT("正在运行", "Đang chạy"), done: chatT("已运行", "Đã chạy") };
+    return face("command", "正在运行", "已运行", "Running", "Ran");
   if (/imagegen|generate.?image|生图|画图/.test(name))
-    return { kind: "image", busy: chatT("正在生成图片", "Đang tạo hình ảnh"), done: chatT("已生成图片", "Đã tạo hình ảnh") };
+    return face("image", "正在生成图片", "已生成图片", "Generating an image", "Generated an image");
   if (/kb_fetch|read_document/.test(name))
-    return { kind: "read", busy: chatT("正在读取", "Đang đọc"), done: chatT("已读取", "Đã đọc") };
+    return face("read", "正在读取", "已读取", "Reading", "Read");
   if (/search_knowledge|kb_search/.test(name))
-    return { kind: "search", busy: chatT("正在搜索", "Đang tìm kiếm"), done: chatT("已搜索", "Đã tìm kiếm") };
+    return face("search", "正在搜索", "已搜索", "Searching", "Searched");
   if (/knowledge/.test(name))
-    return { kind: "read", busy: chatT("正在读取", "Đang đọc"), done: chatT("已读取", "Đã đọc") };
+    return face("read", "正在读取", "已读取", "Reading", "Read");
   if (/browser|fetch|web.?search|navigate/.test(name))
-    return { kind: "web", busy: chatT("正在浏览", "Đang duyệt web"), done: chatT("已浏览", "Đã duyệt web") };
+    return face("web", "正在浏览", "已浏览", "Browsing", "Browsed");
   if (/write|edit|patch/.test(name))
-    return { kind: "edit", busy: chatT("正在编辑", "Đang chỉnh sửa"), done: chatT("已编辑", "Đã chỉnh sửa") };
+    return face("edit", "正在编辑", "已编辑", "Editing", "Edited");
   if (/read|attachment/.test(name))
-    return { kind: "read", busy: chatT("正在读取", "Đang đọc"), done: chatT("已读取", "Đã đọc") };
+    return face("read", "正在读取", "已读取", "Reading", "Read");
   if (/search|grep|glob|find/.test(name))
-    return { kind: "search", busy: chatT("正在搜索", "Đang tìm kiếm"), done: chatT("已搜索", "Đã tìm kiếm") };
+    return face("search", "正在搜索", "已搜索", "Searching", "Searched");
   if (/workflow|sop/.test(name))
-    return { kind: "workflow", busy: chatT("正在处理 LOOP", "Đang xử lý LOOP"), done: chatT("已处理 LOOP", "Đã xử lý LOOP") };
+    return face("workflow", "正在处理 LOOP", "已处理 LOOP", "Processing LOOP", "Processed LOOP");
   if (/list|tree/.test(name))
-    return { kind: "search", busy: chatT("正在查看", "Đang xem"), done: chatT("已查看", "Đã xem") };
-  return {
-    kind: "tool",
-    busy: chatT("正在调用工具", "Đang gọi công cụ"),
-    done: chatT("已调用工具", "Đã gọi công cụ"),
-  };
+    return face("search", "正在查看", "已查看", "Inspecting", "Inspected");
+  return face("tool", "正在调用工具", "已调用工具", "Calling tool", "Called tool");
 }
 
 // Keep the full payload in the expanded record; the row shows only its subject.

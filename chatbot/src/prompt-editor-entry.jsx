@@ -2,7 +2,7 @@ import React, { useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import ReferenceInput from "./ReferenceInput";
-import { chatT } from "./locale.js";
+import { uiText } from "./display-copy.js";
 import inputStyles from "./reference-input.css?inline";
 import mentionStyles from "./mention-context.css?inline";
 import iconStyles from "./harness-icons.css?inline";
@@ -14,7 +14,7 @@ function PromptEditor({ value, onChange, onError }) {
     editor = useRef(null);
   return (
     <div className="chat-shell schedule-prompt-shell">
-      <label htmlFor="schedule-prompt">{chatT("提示词", "Câu lệnh")}</label>
+      <label htmlFor="schedule-prompt">提示词</label>
       <div
         className="composer"
         onKeyDown={(event) => {
@@ -35,18 +35,18 @@ function PromptEditor({ value, onChange, onError }) {
           onError={onError}
           textareaProps={{
             id: "schedule-prompt",
-            "aria-label": chatT("提示词", "Câu lệnh"),
+            "aria-label": "提示词",
             "aria-describedby": "schedule-prompt-hint",
             rows: 4,
             placeholder:
-              chatT("到点后助手要做的事，原文执行。例如：给能确定仓库的 backlog 绑仓库；没把握的标 ignored。", "Mô tả việc trợ lý cần làm theo lịch. Ví dụ: liên kết kho mã cho các yêu cầu xác định được kho; đánh dấu ignored nếu chưa chắc chắn."),
+              "到点后助手要做的事，原文执行。例如：给能确定仓库的 backlog 绑仓库；没把握的标 ignored。",
             readOnly: value.readOnly,
             required: !value.readOnly,
           }}
         />
         <footer className="prompt-toolbar">
           {value.readOnly ? (
-            <span>{chatT("提示词和引用资产由共享任务版本维护", "Câu lệnh và tài nguyên tham chiếu được quản lý trong phiên bản tác vụ dùng chung")}</span>
+            <span>提示词和引用资产由共享任务版本维护</span>
           ) : (
             <button
               type="button"
@@ -56,13 +56,16 @@ function PromptEditor({ value, onChange, onError }) {
                 editor.current.openReferences(event.currentTarget)
               }
             >
-              {chatT("＋ 引用项目资产", "＋ Tham chiếu tài nguyên dự án")}
+              ＋ 引用项目资产
             </button>
           )}
         </footer>
       </div>
       <p id="schedule-prompt-hint" className="schedule-field-hint">
-        {chatT("到点以与主页 AI 对话相同的完全权限执行提示词，可按需读写平台、启动 LOOP、操作工作区及浏览器。", "Theo lịch, trợ lý thực thi câu lệnh với đầy đủ quyền như cuộc trò chuyện AI chính; có thể đọc và chỉnh sửa dữ liệu, chạy LOOP và thao tác trong môi trường làm việc hoặc trình duyệt.")}
+        {uiText(
+          "到点以与主页 AI 对话相同的完全权限执行提示词，可按需读写平台、启动 LOOP、操作工作区及浏览器。",
+          "Runs at the scheduled time with the same full permissions as main AI chat — can read/write platform data, start LOOPs, and use workspaces and browser.",
+        )}
       </p>
     </div>
   );
