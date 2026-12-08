@@ -232,8 +232,8 @@ func TestPublicProductReviewReworksDesign(t *testing.T) {
 	t.Fatal("product review node missing")
 }
 
-// scriptFile writes a stored gate command to a file so the shell that runs it
-// sees exactly the decoded text, without another `-c` parsing layer.
+// scriptFile writes a script to a file so a shell can run it without another
+// `-c` parsing layer of its own.
 func scriptFile(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gate.sh")
@@ -243,7 +243,9 @@ func scriptFile(t *testing.T, script string) string {
 	return path
 }
 
-func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
+// publicMRGate returns the stored separator gate of the backend MR role.
+func publicMRGate(t *testing.T) string {
+	t.Helper()
 	var gate string
 	for _, agent := range publicCatalogTemplates(t)[GenericBackendDeliveryWorkflowID].Agents {
 		if agent.ID == GenericBackendDeliveryWorkflowID+"-mr" {
@@ -253,6 +255,32 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 	if gate == "" {
 		t.Fatal("mr gate missing")
 	}
+	return gate
+}
+
+// A fresh install has no account when the platform creates the schema, so it
+// re-runs the stored seed and the shell copies one more layer off the command
+// before a run executes it. printf ”\t” survives that copy (one backslash is
+// left), while a single printf '\t' arrives doubled and the shell prints the
+// format backslash before the tab, so the manifest stops splitting. Pin the
+// doubled form here: TestPublicMRGateRequiresTheRunWorkBranchPushed runs the
+// command through that extra layer, so on its own it would not catch this.
+func TestPublicMRGateKeepsItsSeparatorThroughTheSeedRerun(t *testing.T) {
+	gate := publicMRGate(t)
+	start := strings.Index(gate, "$(printf ")
+	if start < 0 {
+		t.Fatalf("mr gate must take its separator from printf: %q", gate[:min(len(gate), 80)])
+	}
+	rest := gate[start+len("$(printf "):]
+	if !strings.HasPrefix(rest, "''") {
+		t.Fatalf("mr gate separator %q must survive the seed re-run as printf ''\\t'': %q", rest[:min(len(rest), 12)], gate[:min(len(gate), 80)])
+	}
+}
+
+// A code LOOP's MR gate blocks while a checkout has unpushed work, so the
+// run cannot report success before its work branch is on origin.
+func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
+	gate := publicMRGate(t)
 	git := func(dir string, args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
@@ -271,23 +299,23 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 		}
 	}
 	workspace := t.TempDir()
-	// The client decoded the seed once on import, so the run gets a gate whose
-	// separator is printf '\t' and a manifest with real tabs. Run the gate as
-	// a script through a shell that copies the arguments verbatim: passing it
-	// through `sh -c` would decode one more layer and leave printf a literal t.
+	// A run gets the command the client loaded from the seed, then the
+	// platform hands it to `sh -lc`, which parses it once more. The seed keeps
+	// the separator doubled so that extra layer leaves printf its backslash.
 	passes := func(manifest ...string) bool {
 		t.Helper()
-		cmd := exec.Command("/bin/bash", scriptFile(t, gate))
+		doubled := strings.ReplaceAll(gate, `\`, `\\`)
+		cmd := exec.Command("sh", "-lc", doubled)
 		cmd.Dir = workspace
-		env := []string{}
-		for _, entry := range os.Environ() {
-			if !strings.HasPrefix(entry, "AGENTFLOW_WORK_BRANCHES=") {
-				env = append(env, entry)
-			}
+		cmd.Env = []string{
+			"HOME=" + t.TempDir(),
+			"PATH=" + os.Getenv("PATH"),
+			"GIT_CONFIG_NOSYSTEM=1",
+			"AGENTFLOW_WORK_BRANCHES=" + strings.Join(manifest, "\n"),
 		}
-		cmd.Env = append(env, "AGENTFLOW_WORK_BRANCHES="+strings.Join(manifest, "\n"))
 		return cmd.Run() == nil
 	}
+
 	root := t.TempDir()
 	remote := filepath.Join(root, "remote.git")
 	git(root, "init", "-q", "--bare", remote)
