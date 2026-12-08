@@ -136,7 +136,19 @@ func (r *RunsRepo) HandoffWorkspaceUseToSave(runID, token string, now time.Time)
 func (r *RunsRepo) BeginWorkspaceCheckpointSave(runID string, now time.Time) (string, error) {
 	return r.beginWorkspaceLease(runID, now, false, false, false)
 }
+
+// BeginWorkspaceSlotReleaseUse leases the workspace of a cleanup that only
+// hands back the slot while a preview hold keeps the files. A pending save
+// backoff postpones the archive, never the slot.
+func (r *RunsRepo) BeginWorkspaceSlotReleaseUse(runID string, now time.Time) (string, error) {
+	return r.beginWorkspaceLeaseOpts(runID, now, false, false, false, true)
+}
+
 func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, restoring, sopPreparation bool, preempted ...*string) (string, error) {
+	return r.beginWorkspaceLeaseOpts(runID, now, touch, restoring, sopPreparation, false, preempted...)
+}
+
+func (r *RunsRepo) beginWorkspaceLeaseOpts(runID string, now time.Time, touch, restoring, sopPreparation, ignoreBackoff bool, preempted ...*string) (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -166,7 +178,7 @@ func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, resto
 			token = ""
 			return nil
 		}
-		if !touch && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
+		if !touch && !ignoreBackoff && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
 			return ErrWorkspaceCheckpointBackoff
 		}
 		until := now.Add(workspaceUseTerm)
