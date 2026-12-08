@@ -8,11 +8,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
+
+	"gorm.io/gorm"
 )
 
 func putMemoryTestSkills(t *testing.T, h *assistantHandlers) {
@@ -65,6 +68,41 @@ func TestAssistantPreferencesBindSkillsAndMemory(t *testing.T) {
 	code, saved = savePreferences(t, h, user, `{"skills":[],"memoryEnabled":false}`)
 	if code != 200 || len(saved.Skills) != 0 || saved.MemoryEnabled || saved.Memory != "用 Go" {
 		t.Fatalf("unbinding: %d %+v", code, saved)
+	}
+}
+
+// A memory Main Bot saves after a settings request has read the stored
+// preferences survives that request when it leaves memory out.
+func TestPreferencesSaveKeepsMemoryWrittenDuringTheRequest(t *testing.T) {
+	h, user := workbenchFixture(t)
+	putMemoryTestSkills(t, h)
+	if code, _ := savePreferences(t, h, user, `{"skills":["workbench-deploy"],"memoryEnabled":true,"memory":"旧记忆","instructions":"旧规则"}`); code != 200 {
+		t.Fatalf("seed preferences: %d", code)
+	}
+	var armed atomic.Bool
+	var botErr error
+	const callback = "test:bot_memory_during_preferences_save"
+	queries := h.repo.DB.Callback().Query()
+	if err := queries.After("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "assistant_preferences" && armed.CompareAndSwap(true, false) {
+			botErr = h.repo.PutAssistantMemory(user.ID, "Bot 刚写的记忆")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer queries.Remove(callback)
+	armed.Store(true)
+	code, saved := savePreferences(t, h, user, `{"instructions":"新规则"}`)
+	if botErr != nil || armed.Load() {
+		t.Fatalf("Bot memory write did not run during the request: %v", botErr)
+	}
+	stored := h.repo.AssistantPreferences(user.ID)
+	if code != 200 || saved.Memory != "Bot 刚写的记忆" || stored.Memory != "Bot 刚写的记忆" || stored.Instructions != "新规则" || !stored.MemoryEnabled || !slices.Equal(stored.Skills, []string{"workbench-deploy"}) {
+		t.Fatalf("saving rules replaced the newer memory: %d %+v, stored %+v", code, saved, stored)
+	}
+	armed.Store(true)
+	if code, saved := savePreferences(t, h, user, `{"memory":"用户改的记忆"}`); code != 200 || saved.Memory != "用户改的记忆" {
+		t.Fatalf("a memory the user sends is saved: %d %+v", code, saved)
 	}
 }
 

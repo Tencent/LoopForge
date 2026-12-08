@@ -87,6 +87,24 @@ func TestAssistantSkillsAndMemoryPreference(t *testing.T) {
 			if got.Memory != "提交信息用英文" || got.Instructions != "keep" || len(got.Skills) != 2 {
 				t.Fatalf("memory update touched other settings: %+v", got)
 			}
+			stale := saved
+			stale.Instructions = "changed"
+			stale.Skills = nil
+			if _, err := st.SaveAssistantPreferences(userID, stale, AssistantPreferencesKeep{Skills: true, MemoryEnabled: true, Memory: true}); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.AssistantPreferences(userID); got.Memory != "提交信息用英文" || got.Instructions != "changed" || len(got.Skills) != 2 || !got.MemoryEnabled {
+				t.Fatalf("a save that keeps memory and skills replaced them: %+v", got)
+			}
+			const fresh = userID + 1
+			st.DB.Where("user_id = ?", fresh).Delete(&assistantPreferenceRow{})
+			t.Cleanup(func() { st.DB.Where("user_id = ?", fresh).Delete(&assistantPreferenceRow{}) })
+			if _, err := st.SaveAssistantPreferences(fresh, domain.AssistantPreferences{MemoryEnabled: true, Memory: "first", Instructions: "new row"}, AssistantPreferencesKeep{Memory: true}); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.AssistantPreferences(fresh); got.Memory != "first" || got.Instructions != "new row" || !got.MemoryEnabled {
+				t.Fatalf("a new row takes the saved values: %+v", got)
+			}
 			if _, err := st.PutAssistantPreferences(userID, domain.AssistantPreferences{Memory: got.Memory}); err != nil {
 				t.Fatal(err)
 			}

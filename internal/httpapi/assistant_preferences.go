@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -79,7 +80,8 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	saved, err := h.repo.PutAssistantPreferences(user.ID, normalized)
+	keep := repo.AssistantPreferencesKeep{Skills: request.Skills == nil, MemoryEnabled: request.MemoryEnabled == nil, Memory: request.Memory == nil}
+	saved, err := h.repo.SaveAssistantPreferences(user.ID, normalized, keep)
 	if err != nil {
 		c.JSON(500, gin.H{"error": lang.Text("保存设置失败，请重试", "Could not save settings. Try again.")})
 		return
