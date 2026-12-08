@@ -48,7 +48,7 @@ test-mysql:
 	@until docker exec $(MYSQL_CONTAINER) mysql -uroot -proot -e "SELECT 1" >/dev/null 2>&1; do sleep 1; done
 	@sleep 3
 	AGENTFLOW_TEST_MYSQL_DSN="root:root@tcp(127.0.0.1:$(MYSQL_PORT))/$(MYSQL_TEST_DB)" \
-		GOCACHE=$(GOCACHE) go test -p=1 ./internal/repo/ -count=1 -timeout=180s
+		GOCACHE=$(GOCACHE) go test -p=1 ./internal/repo/ -count=1 -timeout=360s
 	$(MAKE) clean-mysql
 
 clean-mysql:

@@ -1,11 +1,13 @@
 package repo
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	mysqldriver "github.com/go-sql-driver/mysql"
 )
 
 func TestAnalyticsScopesRunsAndComputesOperationalMetrics(t *testing.T) {
@@ -672,5 +674,84 @@ func TestAnalyticsWeekHourBucketsByTimeZone(t *testing.T) {
 	}
 	if empty := s.Analytics(domain.AnalyticsFilter{ProjectID: "nobody", Scope: "overview"}); len(empty.WeekHour) != 0 {
 		t.Fatalf("no runs must omit weekHour: %#v", empty.WeekHour)
+	}
+}
+
+func TestAnalyticsCoveragePayloadFallbackAndReadFailure(t *testing.T) {
+	if !coverageGeneratedColumnMissing(fmt.Errorf("scan: %w", &mysqldriver.MySQLError{Number: 1054, Message: "Unknown column 'adapter'"})) {
+		t.Fatal("missing generated column error 1054 must fall back to payload projection")
+	}
+	for _, err := range []error{&mysqldriver.MySQLError{Number: 1146}, &mysqldriver.MySQLError{Number: 1205}, fmt.Errorf("driver: bad connection"), nil} {
+		if coverageGeneratedColumnMissing(err) {
+			t.Fatalf("%v must not be treated as a missing generated column", err)
+		}
+	}
+
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Now().UTC()
+	run := domain.Run{
+		ID:                "coverage-run",
+		WorkflowID:        "coverage-flow",
+		Status:            "succeeded",
+		ExecutionContext:  domain.TelemetryContext{ProjectID: "coverage-proj"},
+		TelemetrySequence: 2,
+		Telemetry: []domain.TelemetryEvent{
+			{ID: "t1", Sequence: 1, Source: domain.TelemetrySource{Adapter: ""}},
+			{ID: "t2", Sequence: 2, Source: domain.TelemetrySource{Adapter: "hooks"}},
+		},
+		LogSequence: 2,
+		Logs: []domain.LogRecord{
+			{ID: "l1", Sequence: 1, Level: ""},
+			{ID: "l2", Sequence: 2, Level: "warn"},
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Analytics(domain.AnalyticsFilter{ProjectID: "coverage-proj"})
+	if len(got.DataErrors) > 0 || got.Coverage.AdapterEvents["unknown"] != 1 || got.Coverage.AdapterEvents["hooks"] != 1 || got.Coverage.LogLevels["info"] != 1 || got.Coverage.LogLevels["warn"] != 1 {
+		t.Fatalf("unexpected coverage aggregation: %+v (errors=%v)", got.Coverage, got.DataErrors)
+	}
+	// Verify multi-batch accumulation (>500 run IDs) never overflows SQLite/MySQL placeholders or overwrites prior batch counts.
+	batchedIDs := make([]string, 505)
+	for i := range batchedIDs {
+		batchedIDs[i] = fmt.Sprintf("pad-%d", i)
+	}
+	batchedIDs[0] = "coverage-run"
+	batchedRun2 := domain.Run{
+		ID:                "coverage-run-2",
+		WorkflowID:        "coverage-flow",
+		Status:            "succeeded",
+		ExecutionContext:  domain.TelemetryContext{ProjectID: "coverage-proj"},
+		TelemetrySequence: 1,
+		Telemetry:         []domain.TelemetryEvent{{ID: "t3", Sequence: 1, Source: domain.TelemetrySource{Adapter: "hooks"}}},
+		LogSequence:       1,
+		Logs:              []domain.LogRecord{{ID: "l3", Sequence: 1, Level: "warn"}},
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
+	if err := s.PutRun(batchedRun2); err != nil {
+		t.Fatal(err)
+	}
+	batchedIDs[504] = "coverage-run-2"
+	batchedCoverage := domain.AnalyticsCoverage{AdapterEvents: map[string]int{}, LogLevels: map[string]int{}}
+	if err := s.AnalyticsRepo.loadAnalyticsCoverage(batchedIDs, &batchedCoverage); err != nil {
+		t.Fatalf("batched coverage failed: %v", err)
+	}
+	if batchedCoverage.AdapterEvents["hooks"] != 2 || batchedCoverage.AdapterEvents["unknown"] != 1 || batchedCoverage.LogLevels["warn"] != 2 || batchedCoverage.LogLevels["info"] != 1 {
+		t.Fatalf("batched coverage lost counts across chunks: %+v", batchedCoverage)
+	}
+	if err := s.DB.Migrator().DropTable("run_logs"); err != nil {
+		t.Fatal(err)
+	}
+	failed := s.Analytics(domain.AnalyticsFilter{ProjectID: "coverage-proj"})
+	if len(failed.DataErrors) == 0 {
+		t.Fatalf("coverage read failure must record DataErrors, got %+v", failed.Coverage)
 	}
 }

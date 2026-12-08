@@ -34,7 +34,21 @@ func TestMySQLChatOriginsAndClarifySessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		runIDs := []string{"run-failed", "run-done", "run-platform", "run-early", "run-child", "run-plain"}
+		for _, table := range []string{"run_events", "run_nodes"} {
+			_ = s.DB.Table(table).Where("run_id IN ?", runIDs).Delete(map[string]any{}).Error
+		}
+		_ = s.DB.Where("id IN ?", runIDs).Delete(&runRow{}).Error
+		_ = s.DB.Exec(`DELETE FROM notification_deliveries WHERE project_id = ?`, "p-origin").Error
+		_ = s.DB.Exec(`DELETE FROM bot_chat_origins WHERE project_id = ?`, "p-origin").Error
+		_ = s.DB.Exec(`DELETE FROM notification_bots WHERE id = ?`, "bot-origin").Error
+		_ = s.DB.Exec(`DELETE FROM issues WHERE project_id = ?`, "p-origin").Error
+		_ = s.DB.Exec(`DELETE FROM projects WHERE id = ?`, "p-origin").Error
+		_ = s.DB.Exec(`DELETE FROM bot_clarify_sessions WHERE config_id = ?`, "b").Error
+		_ = s.DB.Exec(`DELETE FROM bot_interactions WHERE id = ?`, "post-1").Error
+		s.Close()
+	})
 	testRunOrigins(t, s)
 	testClarifySessions(t, s)
 }

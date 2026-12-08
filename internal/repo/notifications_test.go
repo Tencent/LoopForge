@@ -179,11 +179,16 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
 	bot, run := notificationFixture(t, s, fmt.Sprint(time.Now().UnixNano()))
 	t.Cleanup(func() {
+		for _, table := range []string{"run_events", "run_nodes"} {
+			_ = s.DB.Table(table).Where("run_id = ?", run.ID).Delete(map[string]any{}).Error
+		}
+		_ = s.DB.Where("id = ?", run.ID).Delete(&runRow{}).Error
 		_ = s.DeleteNotificationBot(bot.ID)
-		_ = s.DB.Where("project_id = ?", bot.ProjectID).Delete(&domain.NotificationDelivery{}).Error
+		_ = s.DB.Exec(`DELETE FROM notification_deliveries WHERE project_id = ?`, bot.ProjectID).Error
+		_ = s.DB.Exec(`DELETE FROM projects WHERE id = ?`, bot.ProjectID).Error
+		s.Close()
 	})
 	if err = s.PutRun(run); err != nil {
 		t.Fatal(err)
