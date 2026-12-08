@@ -47,7 +47,7 @@ func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.File
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) || errors.Is(err, multipart.ErrMessageTooLarge) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": fmt.Sprintf("需求的附件或图片超出上限：附件合计最多 %d MB，图片合计最多 %d MB", issueAttachmentTotalLimit>>20, issueImageTotalLimit>>20)})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": fmt.Sprintf("本次上传的内容过大：需求附件合计最多 %d MB，图片合计最多 %d MB", issueAttachmentTotalLimit>>20, issueImageTotalLimit>>20)})
 		} else {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取需求和附件"})
 		}
@@ -69,9 +69,13 @@ func readIssueImages(c *gin.Context, files []*multipart.FileHeader) ([]repo.Issu
 	images := make([]repo.IssueImage, 0, len(files))
 	var total int64
 	for _, header := range files {
+		if header.Size > issueImageLimit {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": fmt.Sprintf("单张图片最多 %d MB", issueImageLimit>>20)})
+			return nil, false
+		}
 		total += header.Size
-		if header.Size > issueImageLimit || total > issueImageTotalLimit {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "单张图片最多 10 MB，合计最多 20 MB"})
+		if total > issueImageTotalLimit {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": fmt.Sprintf("需求图片合计最多 %d MB", issueImageTotalLimit>>20)})
 			return nil, false
 		}
 		file, err := header.Open()

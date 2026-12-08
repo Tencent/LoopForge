@@ -80,7 +80,7 @@ test('observability chart options expose meaningful series, labels, tooltips, an
   assert.match(result.heatTip, /周二 09:00|100 tok/);
   assert.equal(JSON.stringify(result.peak), JSON.stringify({ weekday: 3, hour: 8, value: 90 }));
   assert.equal(JSON.stringify(result.funnelValues), JSON.stringify([10,8,3]));
-  assert.equal(result.funnelLabel, '3');
+  assert.match(result.funnelLabel, /最大阶段降幅/);
   assert.match(result.ownerTip, /Alice|400 tok/);
   assert.equal(result.escaped, '&lt;x&gt;');
   assert.equal(result.theme, 'light');

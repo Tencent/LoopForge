@@ -58,7 +58,7 @@ const ctx = {
     ctx.renderReqRepositoryPicker();
   },
   projectTAPDReady: () => true,
-  renderIssues: () => {}, openIssueDetail: (id, tab) => opened.push([id, tab || ""]), openIssueInChat: (issue, opts) => chats.push([issue.id, opts?.intent || ""]),
+  renderIssues: () => {}, invalidateIssueSnapshots: () => {}, openIssueDetail: (id, tab) => opened.push([id, tab || ""]), openIssueInChat: (issue, opts) => chats.push([issue.id, opts?.intent || ""]),
   toast: message => notices.push(message),
   api: async (url, init) => {
     const body = JSON.parse(init.body);

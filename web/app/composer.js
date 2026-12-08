@@ -520,6 +520,7 @@ function rememberIssue(saved, prevId){
   }
   const idx=state.data.issues.findIndex(i=>i.id===saved.id);
   if(idx>=0)state.data.issues[idx]=saved;else state.data.issues.unshift(saved);
+  invalidateIssueSnapshots();
   return saved;
 }
 async function pushExistingIssueToTAPD(issue){

@@ -385,28 +385,33 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
 			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
-		var err error
-		if len(imageFiles) > 0 || len(attachmentFiles) > 0 {
-			var images []repo.IssueImage
-			if len(imageFiles) > 0 {
-				var ok bool
-				images, ok = readIssueImages(c, imageFiles)
-				if !ok {
-					return
-				}
+		var images []repo.IssueImage
+		if len(imageFiles) > 0 {
+			var ok bool
+			images, ok = readIssueImages(c, imageFiles)
+			if !ok {
+				return
 			}
-			var attachments []repo.IssueAttachment
-			if len(attachmentFiles) > 0 {
-				var readErr error
-				attachments, readErr = readIssueAttachments(c, attachmentFiles)
-				if readErr != nil {
-					return
-				}
-			}
-			err = h.repo.CreateIssueWithAssets(v, images, attachments)
-		} else {
-			err = h.repo.PutIssue(v)
 		}
+		var attachments []repo.IssueAttachment
+		if len(attachmentFiles) > 0 {
+			var readErr error
+			attachments, readErr = readIssueAttachments(c, attachmentFiles)
+			if readErr != nil {
+				return
+			}
+		}
+		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
+			stored, found := domain.Issue{}, false
+			for _, other := range projectIssues {
+				if other.ID == v.ID {
+					stored, found = other, true
+					break
+				}
+			}
+			applyIssueRelationEdit(v, req, stored, found)
+			return domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
+		})
 		if err != nil {
 			respond(c, err)
 			return

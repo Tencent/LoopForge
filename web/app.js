@@ -989,9 +989,9 @@ function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.stat
 function staleRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(isStaleRun))}
 async function refreshDashboard(){
   try{
-    const opt={silent:true};
+    const opt={silent:true},ticket=issueSnapshotTicket();
     const [runs,tasks,issues]=await Promise.all([api('/api/runs',opt),api('/api/tasks',opt),api('/api/issues',opt)]);
-    state.data.runs=runs;state.data.tasks=tasks;state.data.issues=issues;
+    applyIssueSnapshot(ticket,{runs,tasks,issues});
     renderDashboard();
   }catch{}
 }
