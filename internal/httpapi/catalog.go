@@ -418,6 +418,10 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
+			if !h.validateRoleRunnerBinding(c, v) {
+				return
+			}
 			if err := domain.ValidateVerificationGates(v.Verification); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -551,6 +555,10 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid agent revision"})
 			return
 		}
+		restored.ID, restored.ProjectID = current.ID, current.ProjectID
+		if !h.validateRoleRunnerBinding(c, restored) {
+			return
+		}
 		if current.Shared && !restored.Shared {
 			if h.sharedWorkflowUsesAgent(current) {
 				c.JSON(http.StatusConflict, map[string]string{"error": "该角色仍被共享 LOOP 引用，不能取消共享"})
@@ -630,6 +638,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		v.ID, v.Name = req.ID, req.Name
+		if v.ProjectID != targetProject {
+			v.ExecutionRunnerID = ""
+		}
 		v.ProjectID = targetProject
 		v.MCPServers = mcpServers
 		v.Shared = false
@@ -1312,6 +1323,9 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			if !h.validateWorkflowApprovers(c, v) {
+				return
+			}
 			engine.NormalizeWorkflowRoutingEdgeIDs(&v)
 			if err := engine.ValidateWorkflowRoutingWithStore(h.repo, v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1324,7 +1338,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					return
 				}
 			}
-			if !h.validateWorkflowProjectCredentials(c, v) {
+			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) {
 				return
 			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
@@ -1505,7 +1519,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) {
 			return
 		}
 		if v.Shared && !restored.Shared && h.blockSharedScheduleUnshare(c, "sop", id, locale.Request(c.Request).Text("该 LOOP 仍被共享任务引用，不能取消共享", "This LOOP is still referenced by a shared task and cannot be unshared.")) {
@@ -1556,6 +1570,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		}
 		var agent domain.AgentDefinition
 		if !decode(c, &agent) {
+			return
+		}
+		if !h.requireRunnerBinding(c, "", agent.ExecutionRunnerID, "") {
 			return
 		}
 		if err := validateCatalogAgentExecutor(&agent); err != nil {
@@ -1664,6 +1681,11 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			return
 		}
 		v.ID, v.Name, v.Owner = req.ID, req.Name, req.Owner
+		if v.ProjectID != req.ProjectID {
+			for i := range v.Nodes {
+				v.Nodes[i].ExecutionRunnerID = ""
+			}
+		}
 		v.ProjectID = req.ProjectID
 		v.Shared = false
 		v.ProjectCredentialIDs = nil
@@ -1697,6 +1719,25 @@ func (h *catalogHandlers) validateWorkflowProjectCredentials(c *gin.Context, wf 
 	if _, err := h.repo.ProjectCredentialVariableNames(c.Request.Context(), wf.ProjectID, wf.ProjectCredentialIDs); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return false
+	}
+	return true
+}
+
+func (h *catalogHandlers) validateWorkflowApprovers(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	if err := domain.ValidateWorkflowApprovers(wf); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	for _, node := range wf.Nodes {
+		if node.Approvers == nil {
+			continue
+		}
+		for _, id := range node.Approvers.UserIDs {
+			if _, found := h.repo.User(id); !found {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("「%s」指定的确认人（用户 %d）不存在，请重新选择", fallbackName(node.Name, node.ID), id)})
+				return false
+			}
+		}
 	}
 	return true
 }

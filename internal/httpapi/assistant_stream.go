@@ -167,7 +167,10 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 		ToolUseResult json.RawMessage `json:"tool_use_result"`
 		// Set on lines a sub-agent (Agent/Task tool) produced.
 		ParentToolUseID string `json:"parent_tool_use_id"`
-		Message         struct {
+		// Claude Code tags an assistant message it synthesized from an API
+		// error (for example "invalid_request" for "Prompt is too long").
+		Error   json.RawMessage `json:"error"`
+		Message struct {
 			// Model is the model that produced this message. On a subagent's
 			// line it is the model the subagent actually runs on.
 			Model   string `json:"model"`
@@ -213,6 +216,10 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 			// assistantStreamEvents puts it under the dispatch (Parent).
 			out = append(out, assistantStreamEvent{Kind: "agentModel", Model: truncateRunes(model, 128)})
 		}
+		// The CLI's own error text is not a reply and not model progress: the
+		// error result reports it, and counting it as progress would keep a
+		// turn from rebuilding a journal that overflowed the context window.
+		cliErrorText := !subAgent && (assistantPlaceholderModel(strings.TrimSpace(evt.Message.Model)) || assistantJSONErrorSet(evt.Error))
 		for _, block := range evt.Message.Content {
 			switch block.Type {
 			case "thinking":
@@ -221,7 +228,7 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 				}
 			case "text":
 				text := strings.TrimSpace(block.Text)
-				if text == "" || (!subAgent && strings.HasPrefix(text, "{")) || assistantCLINoticeText(text) {
+				if text == "" || cliErrorText || (!subAgent && strings.HasPrefix(text, "{")) || assistantCLINoticeText(text) {
 					continue
 				}
 				if subAgent {
@@ -367,6 +374,11 @@ var assistantAgentIDRe = regexp.MustCompile(`Agent ID:\s*(agent-[A-Za-z0-9-]+)`)
 // model produced, such as "<synthetic>" on a synthesized assistant message.
 func assistantPlaceholderModel(model string) bool {
 	return strings.HasPrefix(model, "<") && strings.HasSuffix(model, ">")
+}
+
+func assistantJSONErrorSet(raw json.RawMessage) bool {
+	value := strings.TrimSpace(string(raw))
+	return value != "" && value != "null" && value != `""` && value != "false"
 }
 
 // assistantDispatchModel is the model an Agent call names for its subagent.

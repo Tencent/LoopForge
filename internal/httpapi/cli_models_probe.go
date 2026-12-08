@@ -23,7 +23,7 @@ import (
 
 type cliModelProbeResult struct {
 	Models []domain.CLIModel `json:"models"`
-	// Source identifies the configured gateway, official provider, Runner or built-in catalog.
+	// Source identifies the service or CLI that published the catalog.
 	Source string `json:"source,omitempty"`
 	// Connected means the provider answered a live model request.
 	Connected bool   `json:"connected,omitempty"`
@@ -86,7 +86,6 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	if req.BaseURL != nil {
 		baseURL = strings.TrimSpace(*req.BaseURL)
 	}
-	configuredBaseURL := baseURL
 	if req.Protocol != nil && runtime.IsAgentCLI(engine) {
 		protocol = runtime.AgentCLIProtocol(engine, *req.Protocol)
 	}
@@ -99,26 +98,36 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		}
 	}
 	if engine == assistantEngineCodeBuddy && req.Environment != nil {
-		var ok bool
-		environment, ok = domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
+		selected, ok := domain.NormalizeCodeBuddyInternetEnvironment(*req.Environment)
 		if !ok {
 			c.JSON(http.StatusBadRequest, cliModelProbeResult{Error: "请选择有效的 CodeBuddy 网络环境"})
 			return
 		}
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(environment) != domain.CodeBuddyUsesEnterpriseEndpoint(selected)
+		if req.BaseURL == nil && endpointTypeChanged {
+			baseURL = ""
+		}
+		environment = selected
 	}
-	if engine == assistantEngineCodeBuddy && baseURL == "" {
+	configuredBaseURL := baseURL
+	enterprise := engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+	if enterprise && baseURL == "" {
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: domain.ErrCodeBuddyEnterpriseEndpointRequired.Error()})
+		return
+	}
+	if engine == assistantEngineCodeBuddy && (baseURL == "" || enterprise) {
+		credential := runtime.CodeBuddyCredential{APIKey: apiKey, BaseURL: baseURL, InternetEnvironment: environment}
 		if req.ConnectOnly {
-			c.JSON(http.StatusOK, probeOfficialCodeBuddyConnection(c.Request.Context(), id, environment, apiKey))
+			c.JSON(http.StatusOK, probeCodeBuddyConnection(c.Request.Context(), id, credential))
 			return
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
-		var models []domain.CLIModel
-		for _, id := range discoverCLIModels(ctx, environment, apiKey) {
-			if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
-				models = append(models, domain.CLIModel{ID: id})
-			}
+		if enterprise {
+			c.JSON(http.StatusOK, probeEnterpriseCodeBuddyModels(ctx, credential))
+			return
 		}
+		models := cliModelsOf(codeBuddyDiscoveredModels(discoverCLIModels(ctx, environment, apiKey)))
 		if len(models) == 0 {
 			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
 				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
@@ -167,9 +176,6 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	}
 	var models []assistantDiscoveredModel
 	if engine == runtime.AgentCLIAntigravity && protocol == runtime.AgentCLIProtocolGemini {
-		if baseURL == "" {
-			baseURL = "https://generativelanguage.googleapis.com"
-		}
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else if baseURL != "" {
 		models, err = assistantEngineDiscover(ctx, engine, anthropic, apiKey, baseURL)
@@ -192,17 +198,42 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
 }
 
-func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environment, apiKey string) cliModelProbeResult {
-	if apiKey == "" {
+func probeEnterpriseCodeBuddyModels(ctx context.Context, credential runtime.CodeBuddyCredential) cliModelProbeResult {
+	if credential.APIKey == "" {
+		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
+	}
+	models, err := discoverEnterpriseCodeBuddyModels(ctx, credential.APIKey, credential.BaseURL)
+	if err != nil {
+		var unavailable codeBuddyEnterpriseCatalogUnavailable
+		if errors.As(err, &unavailable) {
+			return cliModelProbeResult{Code: "enterprise_catalog_unavailable", Error: err.Error()}
+		}
+		status := assistantHTTPStatus(err.Error())
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(credential, status)}
+		}
+		return cliModelProbeResult{Error: err.Error()}
+	}
+	if len(models) == 0 {
+		return cliModelProbeResult{Error: "CodeBuddy 企业服务没有返回可用模型，可以手动添加模型"}
+	}
+	return cliModelProbeResult{Models: cliModelsWithEfforts(assistantEngineCodeBuddy, cliModelsOf(models), ""), Source: "enterprise"}
+}
+
+func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runtime.CodeBuddyCredential) cliModelProbeResult {
+	if credential.APIKey == "" {
 		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, runnerRuntimeTestTimeout)
 	defer cancel()
-	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: environment, CodeBuddyAPIKey: apiKey}
+	user := domain.User{ID: userID, CodeBuddyInternetEnvironment: credential.InternetEnvironment, CodeBuddyAPIKey: credential.APIKey, CodeBuddyBaseURL: credential.BaseURL}
 	request := assistantConnectivityRequest(assistantEngineCodeBuddy, assistantEngineCodeBuddy+":"+assistantDefaultModel)
 	_, _, err := runAssistantCLI(ctx, request, user, nil)
 	switch {
 	case err == nil:
+		if domain.CodeBuddyUsesEnterpriseEndpoint(credential.InternetEnvironment) {
+			return cliModelProbeResult{Connected: true, Source: "enterprise"}
+		}
 		return cliModelProbeResult{Connected: true, Source: "official"}
 	case errors.Is(err, errAssistantCredentialRejected):
 		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}
@@ -216,6 +247,13 @@ func probeOfficialCodeBuddyConnection(ctx context.Context, userID int64, environ
 }
 
 func discoverGeminiModels(ctx context.Context, key, baseURL string) ([]assistantDiscoveredModel, error) {
+	baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if baseURL == "" {
+		baseURL = domain.GeminiAPIBaseURL
+	}
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return discoverGeminiModelsWithClient(ctx, &client, key, baseURL)
@@ -227,7 +265,6 @@ func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, ke
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &c
 	}
-	baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1beta/models?pageSize=1000", nil)
 	if err != nil {
 		return nil, err

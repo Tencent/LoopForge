@@ -522,6 +522,18 @@ html[data-theme="dark"] .issue-title-tag.tone-cyan{color:#67e8f9}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .detail-fact{border-bottom:1px solid var(--line);padding:9px 2px}
 .detail-fact span,.detail-fact b{display:block}
+.detail-section>h3.issue-breakdown-head{margin-top:18px}
+.issue-breakdown{display:grid;gap:12px;margin:0 0 4px}
+.issue-breakdown-group>span{display:block;margin-bottom:6px;font-size:9px;color:var(--muted-2);text-transform:uppercase;letter-spacing:.05em}
+.issue-breakdown-group ul{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.issue-breakdown-group li{display:flex;align-items:center;gap:10px;padding:7px 10px}
+.issue-breakdown-group li+li{border-top:1px solid var(--line)}
+.issue-breakdown-link{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--text);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.issue-breakdown-link:hover .issue-breakdown-title{color:var(--blue)}
+.issue-breakdown-key{flex:none;color:var(--muted);font-family:var(--hui-mono,ui-monospace,monospace);font-size:12px}
+.issue-breakdown-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.issue-breakdown-note{margin:0;padding:8px 11px;border-radius:8px;background:var(--panel);color:var(--muted);font-size:12px;line-height:1.6}
+.issue-breakdown-note.is-blocked{background:color-mix(in srgb,var(--hui-warn,#b45309) 10%,transparent);color:var(--hui-warn,#b45309)}
 .delivery-repo+.delivery-repo{margin-top:12px}
 .delivery-repo-name{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--text)}
 .detail-fact span{font-size:9px;color:var(--muted-2);text-transform:uppercase;letter-spacing:.05em}
@@ -2104,6 +2116,7 @@ html[data-theme="dark"] .edge-delete-btn:hover path{stroke:#ffffff !important}
 .issue-modal-card label.toggle-row{display:flex;align-items:center;gap:7px}
 .issue-modal-card .toggle-row input[type="checkbox"]{width:auto;flex:0 0 auto;margin:0;padding:0}
 .issue-modal-card textarea{resize:vertical}
+.issue-modal-card .issue-runner-hint{align-self:end;padding-bottom:6px;color:var(--muted);font-size:11px;line-height:1.5}
 /* 长表单滚动时，取消/启动 SOP/保存始终固定在弹窗底部可见 */
 .issue-modal-card>.modal-actions{position:sticky;bottom:calc(-1 * var(--sp-6));z-index:4;margin:var(--sp-4) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6));padding:12px var(--sp-6) var(--sp-6);background:var(--v3-surface,var(--panel));border-top:1px solid var(--line-strong)}
 
@@ -2407,7 +2420,8 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
 .credential-rows .credential-row+[data-credential-git-rows]>.credential-row:first-child,
 .credential-rows:has(.credential-row)+:is(.credential-add-row,.credential-subscription),
 .credential-add-row+.credential-subscription,
-.credential-default-field+.credential-default-field{border-top:1px solid var(--hui-border)}
+.credential-default-field+.credential-default-field,
+.credential-default-hint+.credential-default-field{border-top:1px solid var(--hui-border)}
 .credential-row .credential-row-who b .credential-default-badge{display:inline-flex;margin-left:7px;padding:1px 6px;border-radius:5px;background:var(--hui-accent-soft);color:var(--hui-accent);font-size:11px;font-weight:550}
 .credential-group-body .credential-subscription{margin:0;padding-inline:0;border-radius:0;text-decoration:none}
 .credential-subscription:is(:hover,:focus-visible){background:color-mix(in srgb,var(--hui-text) 4%,transparent)}
@@ -2420,6 +2434,7 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
 .credential-default-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,60%);align-items:center;gap:12px;min-height:46px}
 .credential-default-label{display:flex;align-items:center;gap:10px;min-width:0;color:var(--hui-text);font-size:13.5px;font-weight:500;line-height:1.4}
 .credential-default-label svg{flex:none;margin-inline:9px;color:var(--hui-muted)}
+.credential-default-hint{margin:0 9px 9px 44px}
 .credential-default-field .hui-select-trigger,.credential-default-select{justify-self:end;min-width:0;max-width:100%;color:var(--hui-secondary);font-size:13px}
 .credential-default-field .hui-select-trigger:is(:hover,[aria-expanded="true"]){color:var(--hui-text)}
 .credential-default-field .hui-select-trigger:disabled::after{content:none}
@@ -2436,6 +2451,7 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
   .credential-default-field{grid-template-columns:minmax(88px,auto) minmax(0,1fr);gap:8px}
   .credential-default-label{gap:6px;font-size:13px}
   .credential-default-label svg{margin:0}
+  .credential-default-hint{margin-inline:22px 0}
   .credential-default-field .hui-select-trigger{gap:5px}
 }
 
