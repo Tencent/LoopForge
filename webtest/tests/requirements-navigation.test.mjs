@@ -97,6 +97,43 @@ test('a requirement refresh during an older read reloads, and older snapshots ne
   assert.match(board.textContent, /Improve dashboard/);
 });
 
+test('a list read sent before an edit was saved does not roll the saved edit back', async t => {
+  const { issues, tasks, runs, ...shell } = sampleBootstrap();
+  const reads = [];
+  const app = await loadApp({ hash: '/issues', routes: [
+    { path: '/api/bootstrap', body: shell },
+    { path: '/api/issues', body: issues },
+    { path: '/api/tasks', body: tasks },
+    { path: '/api/runs', body: runs },
+  ] });
+  t.after(app.close);
+  const board = app.document.querySelector('#issueBoard');
+  await settle();
+  assert.match(board.textContent, /Improve dashboard/);
+
+  app.router.get('/api/issues', () => new Promise(resolve => reads.push(resolve)));
+  app.evaluate('refreshIssues()');
+  assert.equal(reads.length, 1);
+  const renamed = { ...issues[0], title: 'Dashboard v2' };
+  app.router.put('/api/issues', () => renamed);
+  app.evaluate(`openIssue(state.data.issues.find(i=>i.id===${JSON.stringify(issues[0].id)}))`);
+  const form = app.document.querySelector('#issueForm');
+  form.elements.title.value = renamed.title;
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+  assert.ok(app.router.calls.some(call => call.method === 'PUT' && call.path === '/api/issues'));
+  assert.match(board.textContent, /Dashboard v2/);
+
+  reads[0](issues);
+  await settle();
+  assert.match(board.textContent, /Dashboard v2/, 'the read sent before the save is discarded');
+  assert.doesNotMatch(board.textContent, /Improve dashboard/);
+  assert.equal(reads.length, 2, 'the save reads the list again after the discarded read');
+  reads[1]([renamed]);
+  await settle();
+  assert.match(board.textContent, /Dashboard v2/);
+});
+
 test('return from settings restores the originating project and requirement searches', async t => {
   const shell = sampleBootstrap();
   shell.projects.push({ id: 'project-2', name: 'Another project', key: 'OTHER' });

@@ -503,6 +503,7 @@ async function retryIssueClarificationWriteBack(){
     state.issueDetailData.issue=updated;
     const idx=(state.data.issues||[]).findIndex(x=>x.id===updated.id);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     renderIssueDetailTab();
     renderIssues();
     toast(updated.clarification?.writeBackStatus==='succeeded'?'已写回原单评论，现在可以触发需求了！':updated.clarification?.writeBackStatus==='pending'?'结论已保存，尚未写回原单':`写回仍未成功：${updated.clarification?.writeBackError||'未知错误'}`,updated.clarification?.writeBackStatus==='succeeded'?'ok':'err');
@@ -523,6 +524,7 @@ async function closeIssueById(issueId){
     const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/close`,{method:'POST'});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issueId);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     if(state.issueDetailData?.issue?.id===issueId){
       state.issueDetailData.issue=updated;
       renderIssueDetailTab();
@@ -541,6 +543,7 @@ async function resyncTAPDIssueById(issueId){
     const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/resync-tapd`,{method:'POST'});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issueId);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     if(state.issueDetailData?.issue?.id===issueId){
       state.issueDetailData.issue=updated;
       renderIssueDetailTab();
@@ -1137,6 +1140,7 @@ async function deleteIssueById(issueId){
   try{
     await api(issueDeletePath(issueId,force),{method:'DELETE'});
     state.data.issues=(state.data.issues||[]).filter(i=>i.id!==issueId);
+    invalidateIssueSnapshots();
     state.issueSelection?.delete(issueId);
     if(state.issueDetailData?.issue?.id===issueId){closeIssueDrawer();state.issueDetailData=null;state.selectedIssue=null;}
     state.data.tasks=(state.data.tasks||[]).filter(t=>t.issueId!==issueId);

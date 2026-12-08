@@ -550,6 +550,13 @@ function applyIssueSnapshot(ticket,data){
   state.issueSnapshotAt=Date.now();
   return true;
 }
+// A successful local write is newer than every snapshot requested before it,
+// so none of those may roll it back. A read still in flight is followed by a
+// fresh one, so the list still catches up with the server.
+function invalidateIssueSnapshots(){
+  issueSnapshotApplied=++issueSnapshotIssued;
+  if(refreshIssuesPending)refreshIssues();
+}
 let refreshIssuesPending=null,refreshIssuesQueued=null;
 function refreshIssues(){
   // Callers refresh right after changing requirements; a read already in
@@ -862,6 +869,7 @@ async function importTAPDStory(e){
     const issue=await api('/api/issues/import-tapd',{method:'POST',body:JSON.stringify({projectId:state.projectFilter,url,workflowId:workflowId||undefined,repositoryIds,repositoryId:repositoryIds[0],baseBranch,repositoryBranches})});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issue.id);
     if(idx>=0)state.data.issues[idx]=issue;else (state.data.issues||(state.data.issues=[])).unshift(issue);
+    invalidateIssueSnapshots();
     $('#importTAPDModal').classList.remove('open');
     renderIssues();
     toast(`已导入 TAPD 工作项：${issue.title||issue.id}`,'ok');
@@ -1094,6 +1102,7 @@ async function saveIssueSOPS(issueId,bindings){
   const issue=await api(`/api/issues/${encodeURIComponent(issueId)}/sops`,{method:'PUT',body:JSON.stringify({bindings})});
   const idx=(state.data.issues||[]).findIndex(i=>i.id===issue.id);
   if(idx>=0)state.data.issues[idx]=issue;
+  invalidateIssueSnapshots();
   if(state.issueDetailData?.issue?.id===issue.id){
     state.issueDetailData.issue=issue;
     try{const snap=await api(`/api/issues/${encodeURIComponent(issue.id)}/requirement`,{silent:true});if(snap)state.issueDetailData.requirement=snap}catch(e){}
@@ -1161,6 +1170,7 @@ async function reopenDeliveredIssueSilent(issueId){
   const issue=await api(`/api/issues/${encodeURIComponent(issueId)}/reopen`,{method:'POST',body:'{}'});
   const idx=(state.data.issues||[]).findIndex(i=>i.id===issue.id);
   if(idx>=0)state.data.issues[idx]=issue;
+  invalidateIssueSnapshots();
   return issue;
 }
 async function reopenDeliveredIssue(issueId){
