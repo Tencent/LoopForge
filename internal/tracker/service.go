@@ -961,6 +961,21 @@ func (s *Service) pullTAPDBugs(client *MCPClient, store IssueStoreAdapter, pool 
 	return count, nil
 }
 
+// FindTAPDRecord returns the locally stored issue a TAPD web URL refers to —
+// the same record ImportTAPDStory would refresh. Importers use it to tell a
+// LOOP binding the story already had from one the import itself picks.
+func (s *Service) FindTAPDRecord(store IssueStoreAdapter, rawURL string) (domain.Issue, bool) {
+	ref, err := ParseTAPDStoryURL(rawURL)
+	if err != nil {
+		return domain.Issue{}, false
+	}
+	externalType := "story"
+	if ref.Kind == "bug" || ref.Kind == "task" {
+		externalType = ref.Kind
+	}
+	return findTAPDRecord(store, ref.StoryID, externalType, ref.WorkspaceID)
+}
+
 // ImportTAPDStory fetches one TAPD story, bug or task by pasted web URL and upserts it into
 // the given AgentFlow project. The story does not need to belong to the
 // project's configured iteration pool. fallbackUserID is used as the issue
