@@ -258,7 +258,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		catalog.RunnerDisabled = boundRunner != nil && !boundRunner.SupportsProvider(engine)
 		catalog.Personal = key != ""
 		catalogs[id] = catalog
-		models, _ := assistantDiscoveredModelsFor(c.Request.Context(), user, engine)
+		models := assistantDiscoveredModelsFor(c.Request.Context(), user, engine).models
 		if len(models) == 0 {
 			if engine != assistantEngineCodeBuddy && !assistantUsesBuiltinModels(user, engine) {
 				catalog.Models = []executorModelInfo{}
