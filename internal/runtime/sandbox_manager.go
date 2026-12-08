@@ -500,7 +500,16 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 // createDriverSandbox builds the sandbox for profile.Driver. kind only names
 // the caller in the unsupported-driver error.
 func createDriverSandbox(ctx context.Context, kind, id, workspace string, profile domain.SandboxProfile, requirements SandboxRequirements, dockerfile domain.DockerfileDefinition) (Sandbox, error) {
-	switch strings.TrimSpace(profile.Driver) {
+	switch driver := strings.TrimSpace(profile.Driver); driver {
+	case domain.SandboxDriverNative:
+		// The catalog stores host isolation as "native"; resolve it to this
+		// host's mechanism here, as Manager.open does for its other callers.
+		resolved, err := domain.ResolveSandboxDriver(driver, goruntime.GOOS)
+		if err != nil {
+			return nil, err
+		}
+		profile.Driver = resolved
+		return createDriverSandbox(ctx, kind, id, workspace, profile, requirements, dockerfile)
 	case "", "local":
 		return &localSandbox{id: id, workspace: workspace, environment: profile.Environment}, nil
 	case "seatbelt":
