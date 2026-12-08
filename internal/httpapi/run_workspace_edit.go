@@ -119,9 +119,6 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 			if err != nil {
 				return fmt.Errorf("执行端写入失败：%w", err)
 			}
-			if response.Status == http.StatusTooManyRequests {
-				return runtime.ErrWorkspaceRequestLimit
-			}
 			if response.Error != "" {
 				return fmt.Errorf("%s", response.Error)
 			}
@@ -143,11 +140,7 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 		return err
 	})
 	if err != nil {
-		status := http.StatusConflict
-		if errors.Is(err, runtime.ErrWorkspaceRequestLimit) {
-			status = http.StatusTooManyRequests
-		}
-		c.JSON(status, gin.H{"error": err.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
 	if h.engine != nil {

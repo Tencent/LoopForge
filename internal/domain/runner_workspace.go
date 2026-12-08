@@ -192,7 +192,7 @@ func (r RunnerWorkspaceRequest) IsFileOperation() bool {
 // CancelWithCaller marks synchronous requests that stop when their caller
 // leaves. Conversation processes have their own stop protocol.
 func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
-	return r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
+	return r.IsFileOperation() || r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
 }
 
 // IsCancelableRunnerWorkspaceOperation identifies operations that always

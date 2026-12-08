@@ -152,7 +152,7 @@ func (h *runnerControlHub) sendLegacyPreview(ctx context.Context, conn *runnerCo
 	defer retry.Stop()
 	for {
 		response, sent, err := h.send(ctx, conn, request)
-		if err != nil || response.Status != http.StatusTooManyRequests || response.Error != "too many workspace requests" {
+		if err != nil || !runnerWorkspaceAtCapacity(response) {
 			return response, sent, err
 		}
 		// Legacy runners reject this request before handling it. Only that

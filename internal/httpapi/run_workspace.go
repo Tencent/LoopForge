@@ -179,9 +179,9 @@ type workspaceCommitFile struct {
 const workspaceLogLimit = 80
 
 func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) func() {
-	release := h.workspaceFiles.TryAcquire(ownerID)
-	if release == nil {
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": runtime.ErrWorkspaceRequestLimit.Error()})
+	release, err := h.workspaceFiles.Acquire(c.Request.Context(), ownerID)
+	if err != nil {
+		c.JSON(http.StatusRequestTimeout, gin.H{"error": err.Error()})
 	}
 	return release
 }

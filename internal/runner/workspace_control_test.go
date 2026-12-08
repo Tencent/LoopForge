@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 )
 
 func TestRunnerWorkspaceFileSlotsAreIndependent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	root := t.TempDir()
 	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}}
 	for _, id := range []string{"busy", "available"} {
@@ -23,47 +26,55 @@ func TestRunnerWorkspaceFileSlotsAreIndependent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var held []func()
 	for range 8 {
-		release := d.workspaceRequests.TryAcquire("busy")
-		if release == nil {
-			t.Fatal("workspace did not receive eight slots")
+		release, err := d.workspaceRequests.Acquire(ctx, "busy")
+		if err != nil {
+			t.Fatal(err)
 		}
+		release = sync.OnceFunc(release)
+		held = append(held, release)
 		t.Cleanup(release)
 	}
 
 	result := make(chan error, 1)
 	conn := controlTestServer(t, func(peer *websocket.Conn) {
 		_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
-		for _, tc := range []struct {
-			runID, workspaceID, operation string
-			status                        int
-		}{
-			{"busy", "", domain.RunnerWorkspaceOperationTree, http.StatusTooManyRequests},
-			{"child", "busy", domain.RunnerWorkspaceOperationWrite, http.StatusTooManyRequests},
-			{"available", "", domain.RunnerWorkspaceOperationTree, http.StatusOK},
+		tree := func(runID, owner string) controlMessage {
+			return controlMessage{Type: "workspace.request", RequestID: runID, WorkspaceRequest: &domain.RunnerWorkspaceRequest{
+				RunID: runID, WorkspaceRunID: owner,
+				WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationTree,
+			}}
+		}
+		write := controlMessage{Type: "workspace.request", RequestID: "canceled-write", WorkspaceRequest: &domain.RunnerWorkspaceRequest{
+			RunID: "busy", RunStatus: "succeeded", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+			Operation: domain.RunnerWorkspaceOperationWrite, Path: "canceled.txt", Content: "must not be written", ExpectedSHA256: "missing",
+		}}
+		for _, message := range []controlMessage{
+			tree("busy", ""), tree("child", "busy"), write,
+			{Type: "workspace.cancel", RequestID: write.RequestID}, tree("available", ""),
 		} {
-			request := domain.RunnerWorkspaceRequest{
-				RunID: tc.runID, WorkspaceRunID: tc.workspaceID,
-				WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: tc.operation,
-			}
-			if err := peer.WriteJSON(controlMessage{Type: "workspace.request", RequestID: tc.runID, WorkspaceRequest: &request}); err != nil {
+			if err := peer.WriteJSON(message); err != nil {
 				result <- err
 				return
 			}
+		}
+		for _, wantID := range []string{"available", "busy", "child"} {
 			var reply controlMessage
 			if err := peer.ReadJSON(&reply); err != nil {
 				result <- err
 				return
 			}
-			if reply.RequestID != tc.runID || reply.WorkspaceResponse == nil || reply.WorkspaceResponse.Status != tc.status {
-				result <- fmt.Errorf("workspace %s got %+v, want status %d", tc.runID, reply.WorkspaceResponse, tc.status)
+			if reply.RequestID != wantID || reply.WorkspaceResponse == nil || reply.WorkspaceResponse.Status != http.StatusOK {
+				result <- fmt.Errorf("got workspace %s with response %+v, want successful response for %s", reply.RequestID, reply.WorkspaceResponse, wantID)
 				return
+			}
+			if wantID == "available" {
+				held[0]()
 			}
 		}
 		result <- nil
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	finished := make(chan error, 1)
 	go func() { finished <- d.readControls(ctx, conn) }()
 	select {
@@ -76,6 +87,9 @@ func TestRunnerWorkspaceFileSlotsAreIndependent(t *testing.T) {
 	}
 	cancel()
 	<-finished
+	if _, err := os.Stat(filepath.Join(root, "runs", "busy", "workspace", "canceled.txt")); !os.IsNotExist(err) {
+		t.Fatalf("canceled queued write left a file: %v", err)
+	}
 }
 
 func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
