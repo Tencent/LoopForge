@@ -113,6 +113,10 @@ const CREDENTIAL_KINDS=[
       ['粘贴 grok_ 或已有的 crsr_ 个人密钥并保存']]}),
   agentCliCredentialKind('agy',{name:'Antigravity',logo:'antigravity',baseUrl:'https://gateway.example.com/v1',required:protocol=>protocol==='chat',
     note:'默认连接 Gemini 官方服务；选择 OpenAI 兼容网关时需要填写 Base URL。',extraNote:'OpenAI 兼容网关必填',
+    extraByProtocol:{gemini:{
+      placeholder:'https://generativelanguage.googleapis.com',
+      get note(){return lfT('留空直连官方服务 · 代理地址去掉 /v1beta 等接口路径','Leave blank for Google · Omit API paths such as /v1beta')},
+    }},
     guide:[['在 Google AI Studio 创建 Gemini API Key，或准备 OpenAI 兼容网关的 Key','https://aistudio.google.com/apikey','前往 Google AI Studio'],['走网关时记下网关地址'],['粘贴 Key，选择协议；保存后可在模型目录里挑选 AI 对话的模型']],
     protocols:[['gemini','Gemini 官方 API'],['chat','OpenAI 兼容网关（Chat Completions）']]}),
   agentCliCredentialKind('kimi',{name:'Kimi Code',logo:'kimi-code.png',baseUrl:'https://api.kimi.com/coding/v1',
@@ -132,7 +136,7 @@ function agentCliCredentialKind(cli,o){
     guide:o.guide||[['在模型服务商控制台创建 API Key'],['记下服务地址和它提供的接口协议'],['粘贴 Key，按需填写 Base URL 并选择协议；保存后可在模型目录里挑选 AI 对话的模型']],
     get placeholder(){return lfT(`请输入 ${o.name} API Key`,`Enter your ${o.name} API Key`)},
     ...(configurable?{
-      extra:{name:field+'baseUrl',label:'Base URL',placeholder:o.baseUrl,url:true,clearWithKey:true,required:o.required,note:o.extraNote||(o.required?'必填':'')},
+      extra:{name:field+'baseUrl',label:'Base URL',placeholder:o.baseUrl,url:true,clearWithKey:true,required:o.required,note:o.extraNote||(o.required?'必填':''),byProtocol:o.extraByProtocol},
       protocol:{name:field+'protocol',options:o.protocols},
     }:{}),
     models:{name:field+'models',engine:cli},
@@ -637,6 +641,17 @@ function credentialExtraError(kind,value,protocol){
   if(!text&&kind.extra?.required?.(protocol))return '请填写 Base URL';
   return kind.extra?.url?credentialBaseURLError(text):'';
 }
+function credentialExtraFieldOptions(kind,protocol,optionalNote=''){
+  const field=kind.extra.byProtocol?.[protocol]||kind.extra;
+  return {placeholder:field.placeholder,note:field.note||(kind.extra.url?optionalNote:'')};
+}
+function refreshCredentialProtocolField(scope,kind,protocol){
+  if(!kind?.extra?.byProtocol)return;
+  const input=scope.querySelector('input[name="extra"]');
+  const {placeholder,note}=credentialExtraFieldOptions(kind,protocol);
+  input.placeholder=placeholder;
+  input.closest('label').querySelector('em').textContent=note;
+}
 function credentialBaseURLError(value,environment){
   const text=String(value||'').trim();
   if(!text)return codeBuddyUsesEnterpriseEndpoint(environment)?lfT('请填写 CodeBuddy 企业服务地址','Enter the CodeBuddy enterprise service URL'):'';
@@ -776,10 +791,10 @@ function credentialEditorHTML(kind,user){
   if(kind.key==='gitToken')return gitTokenEditorHTML(kind,user);
   const extraStored=kind.extra?credentialValue(user,kind.extra.name):'';
   const extraValue=kind.extra?credentialExtraValue(kind,extraStored):'';
+  const protocolValue=credentialProtocol(kind,user);
   const extraField=!kind.extra?''
     :kind.extra.options?credentialSelectFieldHTML(kind,extraStored)
-    :credentialFieldHTML({label:kind.extra.label,note:kind.extra.note||(kind.extra.url?'留空使用官方地址':''),name:'extra',type:kind.extra.url?'url':'text',value:extraValue,placeholder:kind.extra.placeholder,hint:null});
-  const protocolValue=kind.protocol?credentialProtocol(kind,user):'';
+    :credentialFieldHTML({label:kind.extra.label,...credentialExtraFieldOptions(kind,protocolValue,'留空使用官方地址'),name:'extra',type:kind.extra.url?'url':'text',value:extraValue,hint:null});
   const protocolField=kind.protocol?credentialProtocolHTML(kind,protocolValue):'';
   const authMode=credentialAuthMode(kind,user);
   const legacy=!!(kind.extra?.options&&codeBuddyEnvironmentLegacy(user[kind.extra.name]));
@@ -1134,7 +1149,11 @@ function resetCredentialEditor(row){
   const baseUrl=form.querySelector('[name="baseUrl"]');
   if(baseUrl){baseUrl.value=baseUrl.defaultValue;setCredentialHint(form,'baseUrl','')}
   if(extra?.tagName==='SELECT')refreshCredentialEnvironmentLinks(form,extra.value);
-  const protocol=form.querySelector('select[name="protocol"]');if(protocol)protocol.value=form.dataset.originalProtocol||'';
+  const protocol=form.querySelector('select[name="protocol"]');
+  if(protocol){
+    protocol.value=form.dataset.originalProtocol||'';
+    refreshCredentialProtocolField(form,credentialKind(row.dataset.credentialRow),protocol.value);
+  }
   const authMode=form.querySelector('select[name="authMode"]');if(authMode)authMode.value=form.dataset.originalAuthMode;
   resetCredentialCatalog(row);
   if(row.dataset.credentialRow==='gitToken'){
@@ -1363,6 +1382,7 @@ function bindCredentialPanel(panel){
     const form=event.target.closest?.('.credential-editor-form');if(!form)return;
     const editionChanged=event.target.name==='extra'&&event.target.tagName==='SELECT';
     if(editionChanged)refreshCredentialEnvironmentLinks(form,event.target.value,{clearAddressOnEndpointTypeChange:true});
+    if(event.target.name==='protocol')refreshCredentialProtocolField(form,credentialKind(form.closest('[data-credential-row]').dataset.credentialRow),event.target.value);
     const catalog=event.target.closest('[data-credential-catalog]');
     if(catalog){
       if(event.target.closest('[data-catalog-probe]'))return syncCredentialCatalogProbe(catalog);
@@ -1495,7 +1515,7 @@ function credentialWizardStepTwoHTML(kind){
   const secretField=credentialFieldHTML({label:github?'个人访问令牌（PAT）':kind.secretLabel||kind.short,name:'secret',id:'credentialWizardSecret',placeholder:kind.placeholder,hint:secretHint,hintTone:secretTone});
   const extraField=!kind.extra?''
     :kind.extra.options?credentialSelectFieldHTML(kind,wizard.extra)
-    :credentialFieldHTML({label:kind.extra.label,note:kind.extra.note||(kind.extra.url?'可选 · 留空使用官方地址':''),name:'extra',type:kind.extra.url?'url':'text',value:wizard.extra,placeholder:kind.extra.placeholder,hint:''});
+    :credentialFieldHTML({label:kind.extra.label,...credentialExtraFieldOptions(kind,wizard.protocol,'可选 · 留空使用官方地址'),name:'extra',type:kind.extra.url?'url':'text',value:wizard.extra,hint:''});
   const protocolField=kind.protocol?credentialProtocolHTML(kind,wizard.protocol||credentialProtocol(kind,{})):'';
   // The network environment decides where the key comes from, so it is chosen first.
   const baseField=kind.baseURL?credentialBaseURLFieldHTML(wizard.baseUrl,wizard.extra):'';
@@ -1620,7 +1640,10 @@ function credentialWizardInput(event){
     if(kind.extra?.options)wizard.baseUrl=refreshCredentialEnvironmentLinks(pane,wizard.extra,{clearAddressOnEndpointTypeChange:true})??wizard.baseUrl;
   }
   if(input.name==='baseUrl')wizard.baseUrl=input.value;
-  if(input.name==='protocol')wizard.protocol=input.value;
+  if(input.name==='protocol'){
+    wizard.protocol=input.value;
+    refreshCredentialProtocolField(pane,kind,wizard.protocol);
+  }
   if(input.name==='authMode')wizard.authMode=input.value;
   if(input.name==='secret')wizard.secret=input.value;
   wizard.connection=null;
