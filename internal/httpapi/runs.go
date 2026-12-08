@@ -318,6 +318,16 @@ func (h *runsHandlers) authorizePreflightDraft(c *gin.Context, draft *domain.Wor
 	return true
 }
 
+// respondRunControl answers a run-control action. The engine already reports in
+// the run's own language; a run that no longer exists has no language of its
+// own, so its fixed "run not found" becomes the request language here.
+func respondRunControl(c *gin.Context, err error) {
+	if err != nil && err.Error() == "run not found" {
+		err = errors.New(locale.Request(c.Request).Text("运行不存在", "Run not found"))
+	}
+	respond(c, err)
+}
+
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
 	switch c.FullPath() {
@@ -455,7 +465,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -463,7 +473,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/retry":
 		var req domain.HumanDecision
@@ -474,7 +484,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/decline-retry":
 		var req struct {
@@ -484,12 +494,12 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.DeclineRetry(id, req.NodeID))
+			respondRunControl(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":
-		respond(c, h.engine.Cancel(id))
+		respondRunControl(c, h.engine.Cancel(id))
 	case "/api/runs/:id/pause":
-		respond(c, h.engine.Pause(id))
+		respondRunControl(c, h.engine.Pause(id))
 	case "/api/runs/:id/resume":
 		var req domain.HumanDecision
 		if decode(c, &req) {
@@ -499,17 +509,17 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.ResumePausedContext(c.Request.Context(), id, req.Context))
+			respondRunControl(c, h.engine.ResumePausedContext(c.Request.Context(), id, req.Context))
 		}
 	case "/api/runs/:id/refresh-sop":
-		respond(c, h.engine.RefreshRunSOP(id))
+		respondRunControl(c, h.engine.RefreshRunSOP(id))
 	case "/api/runs/:id/pass":
 		var req domain.HumanDecision
 		if decode(c, &req) {
 			if rejectBlockedIssueRun(h.deps, c, id) {
 				return
 			}
-			respond(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	default:
 		c.Status(http.StatusNotFound)

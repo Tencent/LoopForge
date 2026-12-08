@@ -1900,7 +1900,7 @@ func TestRetryCancelledRunFromNodeAfterImmediateCleanup(t *testing.T) {
 	}
 	waitFor(t, s, r.ID, "cancelled")
 	current = waitForWorkspaceCleanup(t, s, r.ID)
-	if err := e.Retry(r.ID, "", "", ""); err == nil || !strings.Contains(err.Error(), "workspace has been cleaned") {
+	if err := e.Retry(r.ID, "", "", ""); err == nil || !strings.Contains(err.Error(), "工作区已被清理") {
 		t.Fatalf("retry error = %v", err)
 	}
 	if err := e.Retry(r.ID, "fix", "从指定节点重跑", "确认上游方案后继续"); err != nil {
@@ -2374,7 +2374,7 @@ func TestPassRejectsAgentNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
-	if err := e.Pass(run.ID, "agent", "补充信息"); err == nil || !strings.Contains(err.Error(), "script") {
+	if err := e.Pass(run.ID, "agent", "补充信息"); err == nil || !strings.Contains(err.Error(), "脚本节点") {
 		t.Fatalf("Pass error = %v, want script-only", err)
 	}
 }
@@ -2393,7 +2393,7 @@ func TestPassRejectsActiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
-	if err := e.Pass(run.ID, "gate", ""); err == nil || !strings.Contains(err.Error(), "still active") {
+	if err := e.Pass(run.ID, "gate", ""); err == nil || !strings.Contains(err.Error(), "运行仍在进行中") {
 		t.Fatalf("Pass error = %v, want still active", err)
 	}
 }

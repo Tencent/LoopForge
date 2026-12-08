@@ -74,7 +74,7 @@ func TestRunOpsApproveRejectRetryDecline(t *testing.T) {
 		"after": {NodeID: "after", Status: "pending"},
 	}
 	cvEPutRun(t, e, limit)
-	if err := e.Reject(limit.ID, domain.RejectRequest{NodeID: "gate"}); err == nil || !strings.Contains(err.Error(), "limit") {
+	if err := e.Reject(limit.ID, domain.RejectRequest{NodeID: "gate"}); err == nil || !strings.Contains(err.Error(), "返工次数上限") {
 		t.Fatalf("rework limit = %v", err)
 	}
 
