@@ -488,7 +488,7 @@ func TestTestCodeBuddyConnectionNamesInvalidModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
-	result := testOfficialCodeBuddyConnection(context.Background(), "ioa", "test-private-key", mistypedCodeBuddyModel)
+	result := probeCodeBuddyConnectionWithModel(context.Background(), "ioa", "test-private-key", mistypedCodeBuddyModel)
 	if result.Connected || result.Error == "" {
 		t.Fatalf("mistyped model reported as connected: %+v", result)
 	}
@@ -518,7 +518,7 @@ func TestTestCodeBuddyConnectionNamesProviderFailureLines(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
-			result := testOfficialCodeBuddyConnection(context.Background(), "ioa", "test-private-key", "manual-model")
+			result := probeCodeBuddyConnectionWithModel(context.Background(), "ioa", "test-private-key", "manual-model")
 			if result.Connected || !strings.Contains(result.Error, tc.want) {
 				t.Fatalf("error %q, want %q", result.Error, tc.want)
 			}

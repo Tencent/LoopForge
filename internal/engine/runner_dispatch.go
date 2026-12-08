@@ -268,8 +268,8 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			if strings.TrimSpace(credential.APIKey) == "" {
 				return "", errors.New("当前责任人未配置 CodeBuddy API Key：请先在个人配置中配置")
 			}
-			if credential.BaseURL != "" && !runner.SupportsCodeBuddyBaseURL() {
-				return "", fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", domain.RunnerVersionCodeBuddyBaseURL)
+			if err := runner.CheckCodeBuddyEndpoint(credential.InternetEnvironment, credential.BaseURL); err != nil {
+				return "", err
 			}
 			invocation.CodeBuddyAPIKey = credential.APIKey
 			invocation.CodeBuddyBaseURL = credential.BaseURL
@@ -432,6 +432,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			WorkBranch:                run.Repository.WorkBranch,
 			RequireExistingWorkBranch: run.Repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       run.Repository.CreateNewWorkBranch,
+			ShallowClone:              shouldShallowClone(run.Repository),
 			PreserveCheckout:          run.UsesConversationWorkspace(),
 			UseSSH:                    run.Repository.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(run.Repository.CloneURL),
 		}
@@ -448,6 +449,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			WorkBranch:                rc.WorkBranch,
 			RequireExistingWorkBranch: rc.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       rc.CreateNewWorkBranch,
+			ShallowClone:              shouldShallowClone(rc),
 			PreserveCheckout:          run.UsesConversationWorkspace(),
 			UseSSH:                    rc.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(rc.CloneURL),
 			Dir:                       rc.WorkspaceDir,
