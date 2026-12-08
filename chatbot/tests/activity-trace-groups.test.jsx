@@ -1,5 +1,5 @@
 import React from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import ActivityTrace, { ReplyTimeline } from "../src/ActivityTrace.jsx";
@@ -75,6 +75,10 @@ describe("Codex-style activity trace", () => {
       .mockResolvedValueOnce({ events: [{ ...completed, output: "Full archived report" }] });
     render(<SubagentSession agent={agent} sessionId="s" loadActivity={loadActivity} />);
     expect(await screen.findByText("Assignment")).toBeInTheDocument();
+    // The observer is mounted only once the first page has loaded; acting on
+    // nextPage before that races the load and fails as "nextPage is not a
+    // function" on slower CI machines.
+    await waitFor(() => expect(typeof nextPage).toBe("function"));
     expect(screen.queryByRole("article", { name: "子 Agent 汇报" })).toBeNull();
     act(() => nextPage([{ isIntersecting: true }]));
     expect(await screen.findByText("Full archived report")).toBeInTheDocument();
