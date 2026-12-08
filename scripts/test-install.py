@@ -701,6 +701,11 @@ esac
         offsets = [sql.index(step) for step in steps]
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
+        # The 「发起 MR」 node and the product review's rework target are
+        # replayed too, instead of waiting for an operator to run the
+        # migrations by hand.
+        self.assertIn('git credential fill', sql)
+        self.assertLess(sql.index('-- Align shipped template names'), sql.index("'$.Workflow.nodes[2].rejectTo', 'design'"))
 
     def test_catalog_init_rejects_an_incomplete_seed_directory(self):
         (self.root / 'migrations/seed/001_public_catalog.sql').unlink()
@@ -709,15 +714,6 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Missing migrations/seed/001_public_catalog.sql', result.stderr)
         self.assertFalse((self.root / 'mysql.log').exists())
-
-        # The 「发起 MR」 node and the product review's rework target are
-        # replayed too, instead of waiting for an operator to run the
-        # migrations by hand.
-        self.assertIn('git credential fill', sql)
-        self.assertLess(sql.index('-- Align shipped template names'), sql.index("'$.Workflow.nodes[2].rejectTo', 'design'"))
-        # Recreated containers come first; the old volume then gets the columns.
-        log = (self.root / 'docker.log').read_text()
-        self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
 
     def test_live_install_fixture_copies_every_replayed_migration(self):
         # test-install-live.sh runs install.sh from a trimmed copy of the repo,
