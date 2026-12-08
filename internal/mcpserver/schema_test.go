@@ -90,3 +90,35 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 		t.Fatal("undocumented sopMode accepted")
 	}
 }
+
+// An MCP client cannot send multipart files, so skills_save must point it to
+// the upload endpoint, and both must match the HTTP behavior.
+func TestSkillToolsDescribeFileUpload(t *testing.T) {
+	var save application.Operation
+	for _, op := range application.PublicOperations() {
+		if op.Name == "skills_save" {
+			save = op
+		}
+	}
+	for _, want := range []string{"/api/skills/{id}/files", "multipart/form-data", "replaces all files", ".zip"} {
+		if !strings.Contains(save.Description, want) {
+			t.Errorf("skills_save description lacks %q", want)
+		}
+	}
+	// Metadata-only updates and file-only skills omit content.
+	if err := ValidateToolInput(save, map[string]any{"body": map[string]any{"id": "s", "name": "S", "projectId": "p"}}); err != nil {
+		t.Fatalf("metadata save rejected: %v", err)
+	}
+	if err := ValidateToolInput(save, map[string]any{"body": map[string]any{"id": "s", "name": "S"}}); err == nil {
+		t.Fatal("save without projectId accepted")
+	}
+	paths := contractObject(contract["paths"])
+	upload := contractObject(contractObject(paths["/api/skills/{id}/files"])["post"])
+	if upload["operationId"] != "uploadSkillFiles" {
+		t.Fatalf("upload contract missing: %v", upload)
+	}
+	file := contractObject(paths["/api/skills/{id}/files/{path}"])
+	if file["get"] == nil || file["delete"] == nil {
+		t.Fatal("single file contract missing")
+	}
+}
