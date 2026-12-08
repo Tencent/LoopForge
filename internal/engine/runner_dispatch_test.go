@@ -94,3 +94,39 @@ func TestBindRunnerRepositoriesUsesConfiguredMainBranchWhenBaseIsEmpty(t *testin
 		}
 	}
 }
+
+func TestBindRunnerRepositoriesCarriesShallowCloneDecision(t *testing.T) {
+	for _, tt := range []struct {
+		name, branch                         string
+		readOnly, alignOnly, requireExisting bool
+		shallow                              bool
+	}{
+		{name: "new work branch", branch: "feature/work", shallow: true},
+		{name: "base", branch: "release"},
+		{name: "configured default", branch: "trunk"},
+		{name: "integration", branch: "integration"},
+		{name: "main", branch: "main"},
+		{name: "master", branch: "master"},
+		{name: "no work branch"},
+		{name: "read only", branch: "feature/work", readOnly: true},
+		{name: "align only", branch: "feature/work", alignOnly: true},
+		{name: "existing work branch", branch: "feature/work", requireExisting: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := domain.RepositoryContext{
+				RepositoryID: "repo", CloneURL: "https://example.test/service.git",
+				BaseBranch: "release", DefaultBranch: "trunk", IntegrateBranch: "integration",
+				WorkBranch: tt.branch, ReadOnly: tt.readOnly, AlignOnly: tt.alignOnly,
+				RequireExistingWorkBranch: tt.requireExisting,
+			}
+			invocation := &domain.RunnerInvocation{}
+			bindRunnerRepositories(invocation, domain.Run{Repository: repository}, "", "")
+			if len(invocation.Repositories) != 1 || invocation.Repositories[0].ShallowClone != tt.shallow {
+				t.Fatalf("runner repository should use shallow = %t: %+v", tt.shallow, invocation.Repositories)
+			}
+			if invocation.Repository == nil || invocation.Repository.ShallowClone != tt.shallow {
+				t.Fatalf("legacy binding should use shallow = %t: %+v", tt.shallow, invocation.Repository)
+			}
+		})
+	}
+}
