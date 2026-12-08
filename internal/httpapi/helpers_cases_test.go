@@ -343,7 +343,7 @@ func TestRunAndTaskPureBranches(t *testing.T) {
 		want     string
 	}{
 		{domain.Artifact{Name: "checklist.csv", MediaType: "text/csv"}, "checklist.csv"},
-		{domain.Artifact{Name: "流程", Path: "out/flow.mmd"}, "流程.mmd"},
+		{domain.Artifact{Name: "流程", Path: "out/流程.mmd"}, "流程.mmd"},
 		{domain.Artifact{Name: "report", MediaType: "text/markdown"}, "report.md"},
 	} {
 		if got := runArtifactFilename(tt.artifact); got != tt.want {
