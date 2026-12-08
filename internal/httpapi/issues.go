@@ -324,6 +324,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return
 		}
+		if !h.bindIssueRunner(c, &v, req.ExecutionRunnerID, existing, found) {
+			return
+		}
 		if found {
 			h.invalidateIssueClarifySessionOnRepositoryChange(&v, existing)
 		}
@@ -692,6 +695,13 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 			change("工作分支（"+repository+"）", branch(before.RepositoryBranches[repository]), branch(after.RepositoryBranches[repository]))
 		}
 	}
+	runner := func(id string) string {
+		if id == "" {
+			return "跟随 LOOP"
+		}
+		return id
+	}
+	change("执行机器", runner(before.ExecutionRunnerID), runner(after.ExecutionRunnerID))
 	change("优先级", before.Priority, after.Priority)
 	change("项目", before.ProjectID, after.ProjectID)
 	change("父需求", before.ParentID, after.ParentID)
