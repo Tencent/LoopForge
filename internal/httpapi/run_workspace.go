@@ -178,6 +178,14 @@ type workspaceCommitFile struct {
 
 const workspaceLogLimit = 80
 
+func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) func() {
+	release := h.workspaceFiles.TryAcquire(ownerID)
+	if release == nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": runtime.ErrWorkspaceRequestLimit.Error()})
+	}
+	return release
+}
+
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	run, ok := h.repo.RunState(c.Param("id"))
 	if !ok {
@@ -223,6 +231,13 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 
 	browseCtx := c.Request.Context()
 	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
+	if read.IsFileOperation() {
+		release := h.acquireWorkspaceFileSlot(c, owner.ID)
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	var isolatedGit, gitUnavailable bool
 	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {

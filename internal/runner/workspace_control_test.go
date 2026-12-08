@@ -15,6 +15,69 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestRunnerWorkspaceFileSlotsAreIndependent(t *testing.T) {
+	root := t.TempDir()
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}}
+	for _, id := range []string{"busy", "available"} {
+		if err := os.MkdirAll(filepath.Join(root, "runs", id, "workspace"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 8 {
+		release := d.workspaceRequests.TryAcquire("busy")
+		if release == nil {
+			t.Fatal("workspace did not receive eight slots")
+		}
+		t.Cleanup(release)
+	}
+
+	result := make(chan error, 1)
+	conn := controlTestServer(t, func(peer *websocket.Conn) {
+		_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+		for _, tc := range []struct {
+			runID, workspaceID, operation string
+			status                        int
+		}{
+			{"busy", "", domain.RunnerWorkspaceOperationTree, http.StatusTooManyRequests},
+			{"child", "busy", domain.RunnerWorkspaceOperationWrite, http.StatusTooManyRequests},
+			{"available", "", domain.RunnerWorkspaceOperationTree, http.StatusOK},
+		} {
+			request := domain.RunnerWorkspaceRequest{
+				RunID: tc.runID, WorkspaceRunID: tc.workspaceID,
+				WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: tc.operation,
+			}
+			if err := peer.WriteJSON(controlMessage{Type: "workspace.request", RequestID: tc.runID, WorkspaceRequest: &request}); err != nil {
+				result <- err
+				return
+			}
+			var reply controlMessage
+			if err := peer.ReadJSON(&reply); err != nil {
+				result <- err
+				return
+			}
+			if reply.RequestID != tc.runID || reply.WorkspaceResponse == nil || reply.WorkspaceResponse.Status != tc.status {
+				result <- fmt.Errorf("workspace %s got %+v, want status %d", tc.runID, reply.WorkspaceResponse, tc.status)
+				return
+			}
+		}
+		result <- nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- d.readControls(ctx, conn) }()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-ctx.Done():
+		t.Error("control requests timed out")
+	}
+	cancel()
+	<-finished
+}
+
 func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 	d, request, root := runnerPreparationFixture(t)
 	request.Workflow.Nodes[0].Script = "touch preparation-started; sleep 2"

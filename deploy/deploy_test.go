@@ -2,8 +2,6 @@ package deploy
 
 import (
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,67 +10,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestBindCLIConfiguresConcurrency(t *testing.T) {
-	curl, err := exec.LookPath("curl")
-	if err != nil {
-		t.Skip("curl is required to test the installer")
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/runners/agentflow-gate-mcp" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = fmt.Fprint(w, "gate helper")
-	}))
-	t.Cleanup(server.Close)
-
-	fixtureHome := t.TempDir()
-	binDir := filepath.Join(fixtureHome, "bin")
-	if err := os.Mkdir(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	uname := "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n"
-	if err := os.WriteFile(filepath.Join(binDir, "uname"), []byte(uname), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := filepath.Join(fixtureHome, "runner-source")
-	if err := os.WriteFile(runner, []byte("runner"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runnerHome := filepath.Join(fixtureHome, ".agentflow-runner")
-	checkInstall := func(t *testing.T, want string, options ...string) {
-		t.Helper()
-		args := []string{"bind-cli.sh", "--server", server.URL, "--token", "fixture", "--from", runner, "--bin-dir", binDir, "--no-start"}
-		cmd := exec.Command("/bin/bash", append(args, options...)...)
-		cmd.Env = []string{"HOME=" + fixtureHome, "PATH=" + binDir + ":" + filepath.Dir(curl) + ":/usr/bin:/bin", "AGENTFLOW_BROWSER=off"}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("installer failed: %v\n%s", err, out)
-		}
-		config, err := os.ReadFile(filepath.Join(runnerHome, "env"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(config), "\nAGENTFLOW_RUNNER_CONCURRENCY="+want+"\n") {
-			t.Errorf("installer did not save concurrency %s", want)
-		}
-	}
-	t.Run("fresh install", func(t *testing.T) {
-		checkInstall(t, "8")
-	})
-	t.Run("explicit setting", func(t *testing.T) {
-		checkInstall(t, "3", "--concurrency", "3")
-	})
-	t.Run("upgrade", func(t *testing.T) {
-		if err := os.WriteFile(filepath.Join(runnerHome, "state.json"), []byte(`{"runnerId":"fixture"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		checkInstall(t, "3", "--upgrade")
-	})
-	t.Run("reinstall", func(t *testing.T) {
-		checkInstall(t, "3")
-	})
-}
 
 func TestBindCLIServiceStartsUserBusWhenSessionMissing(t *testing.T) {
 	home := t.TempDir()

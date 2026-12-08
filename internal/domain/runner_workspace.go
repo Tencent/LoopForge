@@ -180,6 +180,15 @@ func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
 		(r.Browser.Operation == "http" || r.Browser.Operation == "file")
 }
 
+func (r RunnerWorkspaceRequest) IsFileOperation() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch:
+		return true
+	default:
+		return false
+	}
+}
+
 // CancelWithCaller marks synchronous requests that stop when their caller
 // leaves. Conversation processes have their own stop protocol.
 func (r RunnerWorkspaceRequest) CancelWithCaller() bool {

@@ -124,7 +124,6 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 		return d.forwardConversationTool(ctx, callCtx, writeMessage, token, body)
 	}
 	d.conversationMu.Unlock()
-	slots := make(chan struct{}, 8)
 	defer func() { cancel(); _ = conn.Close(); requests.Wait(); d.checkpointTransfers.Close() }()
 	done := make(chan struct{})
 	go func() {
@@ -171,10 +170,14 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			continue
 		}
 		if message.Type == "workspace.request" && message.WorkspaceRequest != nil {
-			select {
-			case slots <- struct{}{}:
-			default:
-				response := domain.RunnerWorkspaceResponse{Status: 429, Error: "too many workspace requests"}
+			// Other control operations share the Runner-wide budget keyed by an empty string.
+			workspace := ""
+			if message.WorkspaceRequest.IsFileOperation() {
+				workspace = requestGateKey(*message.WorkspaceRequest)
+			}
+			release := d.workspaceRequests.TryAcquire(workspace)
+			if release == nil {
+				response := domain.RunnerWorkspaceResponse{Status: 429, Error: runtime.ErrWorkspaceRequestLimit.Error()}
 				err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response})
 				if err != nil {
 					return err
@@ -192,7 +195,7 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			requests.Add(1)
 			go func(message controlMessage, requestCtx context.Context, stopRequest context.CancelFunc) {
 				defer requests.Done()
-				defer func() { <-slots }()
+				defer release()
 				defer func() {
 					stopRequest()
 					workspaceCancelMu.Lock()

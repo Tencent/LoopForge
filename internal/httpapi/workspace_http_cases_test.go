@@ -10,8 +10,54 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/notification"
 	afruntime "agentflow/internal/runtime"
 )
+
+func TestPlatformWorkspaceFileSlotsAreIndependent(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	var runs *runsHandlers
+	f.h = newWithNotifications(f.s, f.e, nil, "", "", notification.New(f.s), nil, func(_ *assistantHandlers, h *runsHandlers) {
+		runs = h
+	})
+	for _, id := range []string{"workspace-busy", "workspace-available", "workspace-child"} {
+		run := domain.Run{ID: id, Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}}
+		if id == "workspace-child" {
+			run.ExecutionContext.ParentRunID = "workspace-busy"
+			run.ExecutionContext.WorkspaceRunID = "workspace-busy"
+		}
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(f.e.RunWorkspace(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 8 {
+		release := runs.workspaceFiles.TryAcquire("workspace-busy")
+		if release == nil {
+			t.Fatal("workspace did not receive eight slots")
+		}
+		t.Cleanup(release)
+	}
+	write := map[string]string{"path": "note.txt", "content": "hello", "expectedSha256": "missing"}
+	for _, tc := range []struct {
+		method, path string
+		body         any
+		status       int
+	}{
+		{http.MethodGet, "/api/runs/workspace-busy/workspace/tree", nil, http.StatusTooManyRequests},
+		{http.MethodGet, "/api/runs/workspace-child/workspace/file?path=note.txt", nil, http.StatusTooManyRequests},
+		{http.MethodPut, "/api/runs/workspace-busy/workspace/file", write, http.StatusTooManyRequests},
+		{http.MethodGet, "/api/runs/workspace-available/workspace/tree", nil, http.StatusOK},
+		{http.MethodPut, "/api/runs/workspace-available/workspace/file", write, http.StatusOK},
+	} {
+		response := cvBRequest(t, f, tc.method, tc.path, tc.body, true)
+		if response.Code != tc.status {
+			t.Errorf("%s %s got %d, want %d: %s", tc.method, tc.path, response.Code, tc.status, response.Body.String())
+		}
+	}
+}
 
 func TestWorkspaceBrowseErrorAndSuccessBranches(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
