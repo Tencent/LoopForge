@@ -77,6 +77,10 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[]}}`, body.ID)
 				return
 			}
+			if r.URL.Path == "/other-id" {
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[]}}`, body.ID+100)
+				return
+			}
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"test-probe-token"}]}}`, body.ID)
 		default:
 			t.Errorf("unexpected probe method %q", body.Method)
@@ -84,7 +88,7 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		}
 	}))
 	t.Cleanup(remote.Close)
-	for _, id := range []string{"reachable", "unauthorized", "protocol-error", "web-page", "json-api", "no-tools", "empty"} {
+	for _, id := range []string{"reachable", "unauthorized", "protocol-error", "web-page", "json-api", "no-tools", "empty", "other-id"} {
 		server := domain.MCPServerDefinition{
 			ID: id, Name: id, Scope: "personal", OwnerUserID: 81,
 			Transport: "http", URL: remote.URL + "/" + id,
@@ -149,6 +153,7 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		{"json-api", `{"code":"response","endpoint":"` + remote.URL + `/json-api","stage":"tools/list"}`},
 		{"no-tools", `{"code":"response","endpoint":"` + remote.URL + `/no-tools","stage":"tools/list"}`},
 		{"empty", `{"code":"ok","endpoint":"` + remote.URL + `/empty","toolCount":0}`},
+		{"other-id", `{"code":"response","endpoint":"` + remote.URL + `/other-id","stage":"tools/list"}`},
 		{"refused", `{"code":"connection","endpoint":"` + closedURL + `","reason":"refused","stage":"initialize"}`},
 		{"metadata", `{"code":"egress","endpoint":"http://169.254.169.254/mcp","stage":"initialize"}`},
 	} {
