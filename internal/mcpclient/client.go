@@ -21,6 +21,15 @@ const (
 	maxRedirects     = 5
 )
 
+var (
+	// ErrInit wraps every failure that happens before the session is ready.
+	ErrInit = errors.New("mcp init")
+	// ErrCrossOriginRedirect rejects a redirect that leaves the endpoint's origin.
+	ErrCrossOriginRedirect = errors.New("mcp refuses cross-origin redirect")
+	// ErrAddressNotAllowed rejects link-local, metadata and other special-use addresses.
+	ErrAddressNotAllowed = errors.New("mcp address is not allowed")
+)
+
 // HTTPError is returned when the MCP gateway answers with a non-2xx status.
 // It keeps the WWW-Authenticate challenge so callers can start an OAuth
 // discovery flow, and redacts credential-looking body fragments in Error().
@@ -103,7 +112,7 @@ func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
 	}
 	origin := via[0].URL
 	if origin == nil || !strings.EqualFold(req.URL.Scheme, origin.Scheme) || !strings.EqualFold(req.URL.Host, origin.Host) {
-		return errors.New("mcp refuses cross-origin redirect")
+		return ErrCrossOriginRedirect
 	}
 	return nil
 }
@@ -300,7 +309,7 @@ func (c *Client) callRPC(ctx context.Context, method string, params any, label s
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := c.ensureInit(ctx); err != nil {
-			return nil, fmt.Errorf("mcp init: %w", err)
+			return nil, fmt.Errorf("%w: %w", ErrInit, err)
 		}
 		session, generation := c.snapshotSession()
 		raw, err := c.doRPC(ctx, method, params, session)
