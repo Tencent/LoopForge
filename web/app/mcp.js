@@ -159,10 +159,20 @@ function mcpParseJSONText(raw){
   const fragment=text.replace(/;\s*$/,'').replace(/,\s*$/,'');
   try{return JSON.parse(`{${fragment}}`)}catch{throw new Error('无法解析配置：请检查 JSON 引号、逗号和括号')}
 }
+function mcpArgumentsText(args){
+  return args.some(arg=>!arg||arg.trim()!==arg||/[\r\n]/.test(arg))?JSON.stringify(args,null,2):args.join('\n');
+}
+function mcpParseArguments(text){
+  if(!text.trim().startsWith('['))return lines(text);
+  let args;
+  try{args=JSON.parse(text)}catch{throw new Error(lfT('Arguments 的 JSON 字符串数组格式无效','Arguments must be a valid JSON string array'))}
+  if(!Array.isArray(args)||args.some(arg=>typeof arg!=='string'))throw new Error(lfT('Arguments 必须是 JSON 字符串数组','Arguments must be a JSON string array'));
+  return args;
+}
 function mcpApplyImportedServer(server){
   const form=$('#customMcpForm');if(!form)return;
   if(!state.editingMCPId)form.elements.id.value=server.id;
-  form.elements.name.value=server.name;form.elements.description.value=server.description;form.elements.transport.value=server.transport;form.elements.timeoutSecHttp.value=server.timeoutSec;form.elements.timeoutSecStdio.value=server.timeoutSec;form.elements.url.value=server.url;form.elements.authType.value=server.authType;form.elements.command.value=server.command;form.elements.args.value=server.args.join('\n');form.elements.installScript.value=server.installScript;form.elements.workingDirectory.value=server.workingDirectory;form.elements.pathEntries.value=server.pathEntries.join('\n');
+  form.elements.name.value=server.name;form.elements.description.value=server.description;form.elements.transport.value=server.transport;form.elements.timeoutSecHttp.value=server.timeoutSec;form.elements.timeoutSecStdio.value=server.timeoutSec;form.elements.url.value=server.url;form.elements.authType.value=server.authType;form.elements.command.value=server.command;form.elements.args.value=mcpArgumentsText(server.args);form.elements.installScript.value=server.installScript;form.elements.workingDirectory.value=server.workingDirectory;form.elements.pathEntries.value=server.pathEntries.join('\n');
   mcpRenderKV('headers',server.headers);mcpRenderKV('environment',server.environment);mcpSetTransport(server.transport);
 }
 async function importMCPJSONText(text){
@@ -180,7 +190,7 @@ function openCustomMCPModal(item=null,{importConfig=false}={}){
   const revision=++mcpFormRevision;
   const form=$('#customMcpForm'),editing=Boolean(item?.id);state.editingMCPId=editing?item.id:'';form.reset();
   const jsonImport=$('#mcpJsonImport');if(jsonImport)jsonImport.open=importConfig;
-  form.elements.scope.value=editing?item.scope:state.mcpScope;form.elements.id.value=editing?item.id:'';form.elements.name.value=editing?item.name||'':'';form.elements.transport.value=editing?item.transport||'http':'http';form.elements.description.value=editing?item.description||'':'';form.elements.authType.value=editing?item.authType||'':'';form.elements.timeoutSecHttp.value=editing?item.timeoutSec||60:60;form.elements.timeoutSecStdio.value=editing?item.timeoutSec||60:60;form.elements.url.value=editing?item.url||'':'';form.elements.command.value=editing?item.command||'':'';form.elements.args.value=editing?(item.args||[]).join('\n'):'';form.elements.installScript.value=editing?item.installScript||'':'';form.elements.workingDirectory.value=editing?item.workingDirectory||'':'';form.elements.pathEntries.value=editing?(item.pathEntries||[]).join('\n'):'';
+  form.elements.scope.value=editing?item.scope:state.mcpScope;form.elements.id.value=editing?item.id:'';form.elements.name.value=editing?item.name||'':'';form.elements.transport.value=editing?item.transport||'http':'http';form.elements.description.value=editing?item.description||'':'';form.elements.authType.value=editing?item.authType||'':'';form.elements.timeoutSecHttp.value=editing?item.timeoutSec||60:60;form.elements.timeoutSecStdio.value=editing?item.timeoutSec||60:60;form.elements.url.value=editing?item.url||'':'';form.elements.command.value=editing?item.command||'':'';form.elements.args.value=editing?mcpArgumentsText(item.args||[]):'';form.elements.installScript.value=editing?item.installScript||'':'';form.elements.workingDirectory.value=editing?item.workingDirectory||'':'';form.elements.pathEntries.value=editing?(item.pathEntries||[]).join('\n'):'';
   mcpRenderKV('environment',editing?item.environment||{}:{});mcpRenderKV('headers',editing?item.headers||{}:{});mcpSetTransport(form.elements.transport.value);mcpUpdateFileSummary(null,editing?item.fileRefs||[]:[]);
   form.elements.scope.disabled=editing;form.elements.id.disabled=editing;$('#customMcpTitle').textContent=editing?'修改自定义 MCP':'添加自定义 MCP';$('#customMcpSubmit').textContent=editing?'保存修改':'添加 MCP';
   $('#customMcpSubmit').disabled=false;
@@ -217,7 +227,8 @@ function prepareMCPFormHints(){
     if(value.value==='******')value.select();
   };
   const addHelp=(label,title)=>{if(label?.querySelector('.field-help'))return;const help=document.createElement('span');help.className='field-help';help.tabIndex=0;help.textContent='?';help.title=title;help.setAttribute('aria-label',title);label.append(' ',help)};
-  args.placeholder='server.py\n--stdio';addHelp(args.previousElementSibling,'文件路径相对于上传内容根目录。例如上传根目录中有 server.py，这里填写 server.py。');
+  const argsFormat=args.previousElementSibling?.querySelector('small');if(argsFormat)argsFormat.textContent=lfT('每行一个或 JSON 字符串数组','One per line or a JSON string array');
+  args.placeholder='server.py\n--stdio';addHelp(args.previousElementSibling,lfT('文件路径相对于上传内容根目录。例如上传根目录中有 server.py，这里填写 server.py。参数含换行、首尾空格或空字符串时，使用 JSON 字符串数组。','File paths are relative to the uploaded root. For example, use server.py for a file at that root. Use a JSON string array for arguments containing line breaks, surrounding spaces or empty strings.'));
   const cwdLabel=cwd.previousElementSibling;cwd.placeholder='通常留空；例如 packages/my-mcp';addHelp(cwdLabel,'通常留空。上传 MCP 时相对于上传内容根目录，仅在入口程序依赖子目录作为当前目录时填写。');
   const envLabel=Array.from(advanced.children).find(el=>el.tagName==='LABEL'&&el.textContent.includes('Environment Variables'));if(!envLabel)return;
   advanced.insertBefore(cwdLabel,envLabel);advanced.insertBefore(cwd,envLabel);let hint=advanced.querySelector('[data-mcp-cwd-hint]');if(!hint){hint=document.createElement('div');hint.className='json-help';hint.dataset.mcpCwdHint='';hint.textContent='上传文件时默认以内容根目录启动；这里填写的目录也相对于该根目录。';advanced.insertBefore(hint,envLabel)}
@@ -240,9 +251,11 @@ async function saveCustomMCP(e){
   const folderFiles=$('#mcpFolderPick').files;
   const files=transport==='stdio'?Array.from(folderFiles.length?folderFiles:$('#mcpZipPick').files):[];
   const sameModal=()=>revision===mcpFormRevision&&modal.classList.contains('open');
+  let args=[];
+  if(transport==='stdio'){try{args=mcpParseArguments(form.elements.args.value)}catch(err){return toast(err.message,'err')}}
   const server={id:form.elements.id.value.trim(),name:form.elements.name.value.trim(),description:form.elements.description.value.trim(),transport,timeoutSec:Number((transport==='http'?form.elements.timeoutSecHttp:form.elements.timeoutSecStdio).value||60)};
   if(transport==='http')Object.assign(server,{authType:form.elements.authType.value,url:form.elements.url.value.trim(),headers:mcpCollectKV('headers')});
-  else Object.assign(server,{command:form.elements.command.value.trim(),args:lines(form.elements.args.value),installScript:form.elements.installScript.value,workingDirectory:form.elements.workingDirectory.value.trim(),pathEntries:lines(form.elements.pathEntries.value),environment:mcpCollectKV('environment')});
+  else Object.assign(server,{command:form.elements.command.value.trim(),args,installScript:form.elements.installScript.value,workingDirectory:form.elements.workingDirectory.value.trim(),pathEntries:lines(form.elements.pathEntries.value),environment:mcpCollectKV('environment')});
   if(editing?.authType==='credential'&&transport==='http'&&!server.authType&&!Object.keys(server.headers||{}).some(key=>key.toLowerCase()==='authorization')){
     Object.assign(server,{authType:editing.authType,credentialKind:editing.credentialKind});
   }
