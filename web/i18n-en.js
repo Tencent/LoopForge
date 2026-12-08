@@ -978,6 +978,7 @@ Object.assign(window.LF_I18N_EN,{
   "选择签发 CodeBuddy API Key 的网络环境": "Choose the network that issued your CodeBuddy API key",
   "登录签发站点，新建 API Key": "Sign in to the issuing site and create an API key",
   "企业域请填写企业提供的服务地址。使用自定义网关时，填写网关的 Base URL 和 API Key": "For an enterprise domain, enter the service URL provided by your organization. For a custom gateway, use its Base URL and API key.",
+  "请先填写 CodeBuddy API Key": "Enter a CodeBuddy API key first",
   "请填写 CodeBuddy 企业服务地址": "Enter the CodeBuddy enterprise service URL",
   "CodeBuddy 企业服务地址必须是有效的 HTTP(S) 地址": "Enter a valid HTTP(S) URL for the CodeBuddy enterprise service",
   "CodeBuddy 连接测试超时，请检查网络后重试": "The CodeBuddy connection test timed out. Check the network and try again.",

@@ -364,7 +364,7 @@ test('CodeBuddy enterprise catalog outage points to manual model entry', async (
   assert.equal(app.document.activeElement.dataset.catalogField, 'id');
 });
 
-test('English CodeBuddy enterprise setup translates server-side credential errors', async (t) => {
+test('English CodeBuddy setup translates server-side credential errors', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
   const translate = await readFile(path.join(WEB_ROOT, 'i18n.js'), 'utf8');
@@ -378,20 +378,53 @@ test('English CodeBuddy enterprise setup translates server-side credential error
   const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
   row.querySelector('.credential-row-main').click();
 
-  const cases = [
-    ['connection', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 401）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', /rejected the API key \(HTTP 401\).*model permissions/],
-    ['probe', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 403）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', /rejected the API key \(HTTP 403\).*model permissions/],
-    ['connection', '', 'CodeBuddy 连接测试超时，请检查网络后重试', /connection test timed out/],
-    ['probe', 'enterprise_catalog_unavailable', '无法读取 CodeBuddy 企业模型目录', /Unable to read the CodeBuddy enterprise model catalog/],
-  ];
-  for (const [action, code, error, expected] of cases) {
+  const expectProbeError = async (action, code, error, expected) => {
     response = { code, error };
     row.querySelector(`[data-catalog-act="${action}"]`).click();
     await settle(6);
     app.evaluate(translate);
     const message = row.querySelector('[data-catalog-probe] [role="status"], [data-catalog-probe] [role="alert"]').textContent;
-    assert.match(message, expected);
+    assert.ok(message.includes(expected), message);
     assert.doesNotMatch(message, /\p{Script=Han}/u);
+  };
+  const cases = [
+    ['connection', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 401）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', 'rejected the API key (HTTP 401). Check the edition, service URL, API key, and model permissions'],
+    ['probe', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 403）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', 'rejected the API key (HTTP 403). Check the edition, service URL, API key, and model permissions'],
+    ['connection', '', 'CodeBuddy 连接测试超时，请检查网络后重试', 'connection test timed out'],
+    ['probe', 'enterprise_catalog_unavailable', '无法读取 CodeBuddy 企业模型目录', 'Unable to read the CodeBuddy enterprise model catalog'],
+    ['connection', '', '请先填写 CodeBuddy API Key', 'Enter a CodeBuddy API key first'],
+  ];
+  for (const testCase of cases) await expectProbeError(...testCase);
+
+  const setInput = (name, value) => {
+    const field = row.querySelector(`[name="${name}"]`);
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  setInput('extra', 'ioa');
+  setInput('baseUrl', 'https://gateway.example.test/v1');
+  for (const status of [401, 403]) {
+    await expectProbeError('probe', 'credential_rejected',
+      `自定义网关拒绝了 CodeBuddy API Key（HTTP ${status}）。请核对网关的 Base URL、密钥和模型权限，再测试连接。`,
+      `The custom gateway rejected the CodeBuddy API key (HTTP ${status})`);
+  }
+
+  setInput('baseUrl', '');
+  for (const [value, site, label] of [['', '国际站', 'International'], ['internal', '国内站', 'Mainland China'], ['ioa', 'iOA', 'iOA']]) {
+    setInput('extra', value);
+    for (const status of [401, 403]) {
+      const detail = status === 403 ? '拒绝访问，请同时确认 Key 的模型权限' : '鉴权失败';
+      const reason = status === 403 ? 'denied access' : 'could not authenticate the API key';
+      await expectProbeError('connection', 'credential_rejected',
+        `CodeBuddy API Key 在${site}${detail}（HTTP ${status}）。Key 只在签发站点有效。请在个人配置核对站点和密钥，再测试连接。`,
+        `The CodeBuddy ${label} site ${reason} (HTTP ${status})`);
+
+      // Shared-key failures occur in chat and runs, outside personal settings.
+      const source = `${site}拒绝平台共享 CodeBuddy API Key（HTTP ${status}）。请联系管理员检查签发站点与模型权限。`;
+      const shared = app.evaluate(`lfTranslate(${JSON.stringify(source)})`);
+      assert.ok(shared.includes(`The ${label} site rejected the shared CodeBuddy API key (HTTP ${status})`), shared);
+      assert.doesNotMatch(shared, /\p{Script=Han}/u);
+    }
   }
 
   assert.equal(app.evaluate('lfTranslate("请填写 CodeBuddy 企业服务地址")'), 'Enter the CodeBuddy enterprise service URL');
