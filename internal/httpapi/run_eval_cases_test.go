@@ -370,7 +370,7 @@ func TestRunEvalActiveRowRecoveryAndJobReplacement(t *testing.T) {
 	if err := f.s.PutRunEval(rec); err != nil {
 		t.Fatal(err)
 	}
-	h.launchRunEval(rec, run, f.user)
+	h.launchRunEval(context.Background(), rec, run, f.user)
 	job := h.evalJobs.jobs[run.ID]
 	select {
 	case <-oldCancelled:

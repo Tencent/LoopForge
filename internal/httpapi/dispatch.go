@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
 type dispatchRequest struct {
+	Language                                          string
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
 	WorkspaceRunID                                    string
 	Rerun                                             bool
@@ -22,6 +24,9 @@ type dispatchRequest struct {
 	// ChatOrigin is the IM conversation the start was requested in; the
 	// run's progress goes back there.
 	ChatOrigin *domain.BotChatOrigin
+	// Clarification is what the user and the assistant settled in a
+	// conversation before dispatching.
+	Clarification string
 }
 
 type botStartOriginKey struct{}
@@ -44,13 +49,16 @@ type issueDispatchPlan struct {
 	execution    domain.TelemetryContext
 }
 
-func loadIssueForDispatch(d *deps, issueID string, afterReopen bool) (domain.Issue, int64, error) {
+func loadIssueForDispatch(d *deps, issueID string, afterReopen bool, lang locale.Language) (domain.Issue, int64, error) {
 	issue, ok := d.repo.Issue(issueID)
 	if !ok {
 		return domain.Issue{}, 0, HTTPError{http.StatusNotFound, "issue not found"}
 	}
 	if reason := issue.ExecutionBlockedReason(); reason != "" &&
 		!(afterReopen && issue.DeliveryLocked() && !issue.ManuallyClosed() && !issue.TrackerClosed() && issue.CloseSource != "external") {
+		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
+	}
+	if reason := domain.IssuePrerequisitesBlockedReason(d.repo.UnmetIssuePrerequisites(issue), lang); reason != "" {
 		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
 	}
 	responsible, err := d.repo.ResponsibleUser(issue)
@@ -163,38 +171,66 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		repositories = append(repositories, rc)
 	}
 	execution := domain.TelemetryContext{
+		Language:  req.Language,
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
 	}
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
 	}, nil
 }
 
-func issueRunInput(issue domain.Issue) (string, domain.ClarificationInput) {
+// maxDispatchClarificationBytes bounds the conversation clarification a
+// dispatch freezes into the run input.
+const maxDispatchClarificationBytes = 16 << 10
+
+// issueRunInput freezes the requirement for a run. agreed is the
+// clarification settled in a conversation; the issue does not store it, so
+// without it the run only sees the saved summary.
+func issueRunInput(issue domain.Issue, agreed string, languages ...locale.Language) (string, domain.ClarificationInput) {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	description, embedded := splitClarificationDescription(issue.Description)
 	input := issue.Title + "\n\n" + description
-	if block := issue.IdentityBlock(); block != "" {
+	if block := issue.IdentityBlockFor(lang); block != "" {
 		input += "\n\n" + block
 	}
 	status := issue.Clarification.Status
-	if status != domain.ClarificationReady && status != "" {
+	ready := status == domain.ClarificationReady || status == ""
+	clarified := ""
+	if ready {
+		summary := strings.TrimSpace(issue.Clarification.Summary)
+		if summary == "" {
+			summary = embedded // Older issues may only have a conclusion in the description.
+		}
+		if summary != "" {
+			clarified = "\n\nClarification summary:\n" + summary
+		}
+	}
+	agreed = strings.TrimSpace(agreed)
+	if agreed != "" {
+		clarified += "\n\nClarification agreed with the user in the AI workspace conversation (the user's answers are part of the requirement; do not ask them again):\n" + agreed
+	}
+	switch {
+	case clarified != "":
+	case !ready:
 		return input, domain.ClarificationInput{Status: "not_ready"}
-	}
-	summary := strings.TrimSpace(issue.Clarification.Summary)
-	if summary == "" {
-		summary = embedded // Older issues may only have a conclusion in the description.
-	}
-	if summary == "" {
+	default:
 		return input, domain.ClarificationInput{Status: "missing"}
 	}
-	revision := sha256.Sum256([]byte(summary))
-	return input + "\n\nClarification summary:\n" + summary,
-		domain.ClarificationInput{Status: "included", Revision: fmt.Sprintf("%x", revision[:6])}
+	revision := sha256.Sum256([]byte(clarified))
+	out := domain.ClarificationInput{Status: "included", Revision: fmt.Sprintf("%x", revision[:6])}
+	if agreed != "" {
+		out.Source = "conversation"
+	}
+	return input + clarified, out
 }
 
 func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
-	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false)
+	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false, locale.Language(req.Language))
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -218,7 +254,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
-	input, clarification := issueRunInput(issue)
+	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
 	// Assign workspace directories before building the prompt so the Agent
 	// sees the real per-repository directories. The engine re-assigns the
 	// same values.
