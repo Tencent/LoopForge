@@ -13,6 +13,7 @@
   const workspaceURL = `/api/runs/${encodeURIComponent(runId)}/workspace`;
   const workspaceTimeLimit = 18000;
   const workbenchTimeLimit = 30000;
+  const workbenchSlowNotice = 12000;
   if (embedded) document.body.classList.add('embed');
   const toolbar=document.createElement('header');toolbar.className='vscode-toolbar';
   // Like an AI IDE, the workspace is editable whenever the server allows it,
@@ -120,6 +121,9 @@
     }
   }
   let currentInfo=null,editing=false;
+  // What the IDE area shows: connecting, restoring, starting, stalled,
+  // files (read-only fallback), error or ready (VS Code visible).
+  let view='connecting';
   async function action(name,body={},timeout=workspaceTimeLimit){
     return workspaceRequest('/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},timeout);
   }
@@ -128,7 +132,14 @@
     const preparing = preparingEnvironment || environmentState?.status === 'preparing';
     terminal.disabled = !editing || !window.agentflowIDEWorkbench || busy || preparing;
     const details = [t('任务 IDE','Task IDE')];
-    if (currentInfo?.available) details.push(editing && !editor.hidden ? t('可编辑','Editable') : t('只读','Read-only'));
+    // Only claim Editable once the files are actually on screen.
+    if (view === 'ready' && currentInfo?.available) details.push(editing ? t('可编辑','Editable') : t('只读','Read-only'));
+    else if (view === 'files') details.push(t('只读','Read-only'));
+    else details.push({
+      connecting: t('正在连接…','Connecting…'),
+      restoring: t('正在恢复…','Restoring…'),
+      starting: t('正在加载内容…','Loading content…')
+    }[view] || t('内容未显示','Content not shown'));
     if (globalThis.navigator?.onLine === false) details.push(t('浏览器已离线','Browser offline'));
     if (editing && busy) details.push(t('等待工作区空闲…','Waiting for the workspace…'));
     else if (editing && preparing) details.push(t('正在准备终端环境…','Preparing the terminal…'));
@@ -216,11 +227,26 @@
   function retryButton() {
     return workspaceButton(t('重试','Retry'),()=>location.reload());
   }
+  function browseButton() {
+    return workspaceButton(t('只读浏览文件','Browse files read-only'),()=>void browseFiles());
+  }
   function showError(title, message) {
+    clearTimeout(slowStart);
+    view = 'error';
     editor.hidden = true;
     const buttons = runId ? [retryButton()] : [];
-    if (currentInfo?.available) buttons.push(workspaceButton(t('只读浏览文件','Browse files read-only'),()=>void browseFiles()));
+    if (currentInfo?.available) buttons.push(browseButton());
     showStatus(title,message,false,buttons);
+    paintToolbar();
+  }
+  let slowStart = 0;
+  function showSlowStart() {
+    if (view !== 'starting') return;
+    view = 'stalled';
+    const detail = t('编辑器仍在加载，可以重试加载，或先只读浏览文件。','The editor is still loading. Retry, or browse the files read-only for now.');
+    const popout = embedded ? ' '+t('也可以用右上角「新窗口打开」在独立窗口查看。','You can also use Open in new window at the top right.') : '';
+    showStatus(t('工作区内容尚未显示','Workspace content is not shown yet'),detail+popout,true,
+      [workspaceButton(t('重试加载','Retry loading'),()=>location.reload()),browseButton()]);
     paintToolbar();
   }
   async function workspaceRequest(path='', options={}, timeout=workspaceTimeLimit) {
@@ -251,6 +277,8 @@
   let browserRequest = 0;
   async function browseFiles(dir='') {
     const request = ++browserRequest;
+    view = 'files';
+    paintToolbar();
     const back = workspaceButton(t('重试打开 IDE','Retry IDE'),()=>location.reload());
     showStatus(t('正在加载文件…','Loading files…'),'',true,[back]);
     try {
@@ -325,6 +353,8 @@
   }
 
   async function restoreWorkspace() {
+    view = 'restoring';
+    paintToolbar();
     showStatus(t('正在恢复工作区…','Restoring the workspace…'),'',true);
     const response = await workspaceRequest('/restore',{
       method:'POST',headers:{'Content-Type':'application/json',Prefer:'respond-async'},body:'{}'
@@ -349,6 +379,7 @@
   }
 
   showStatus(t('正在连接工作区…','Connecting to the workspace…'),'',true);
+  paintToolbar();
 
   const baseUrl = `${location.origin}/vscode-web`;
 
@@ -371,6 +402,8 @@
       currentInfo = info;
       workspaceReadOnly = info.readOnly !== false;
       editing = !workspaceReadOnly;
+      view = 'starting';
+      slowStart = setTimeout(showSlowStart, workbenchSlowNotice);
       paintToolbar();
       void action('use').catch(()=>{});
       if (editing) {
@@ -446,6 +479,8 @@
       },fail);
     });
     window.agentflowIDEWorkbench = workbench;
+    clearTimeout(slowStart);
+    view = 'ready';
     screen.hidden = true;
     paintToolbar();
   })().catch(err => {

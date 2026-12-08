@@ -124,7 +124,7 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   return {
     terminal: document.querySelector(language === 'en' ? 'button[aria-label="New terminal"]' : 'button[aria-label="新建终端"]'),
     status: document.querySelector('.vscode-toolbar-status'),
-    preparationMethods, restoreMethods, commands, startWorkbench, settle: dom.settle, document
+    preparationMethods, restoreMethods, commands, startWorkbench, settle: dom.settle, advance: dom.advance, document
   };
 }
 
@@ -132,11 +132,29 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   const warm = await openIDE({ status: 'ready' });
   assert.deepEqual(warm.preparationMethods, ['GET'], 'a ready environment needs no preparation POST');
   assert.equal(warm.terminal.disabled, true, 'the terminal command needs the workbench');
+  assert.match(warm.status.textContent, /正在加载内容/);
+  assert.doesNotMatch(warm.status.textContent, /可编辑/, 'the toolbar must not claim Editable before the files are shown');
   warm.startWorkbench();
   await warm.settle();
   assert.equal(warm.terminal.disabled, false);
+  assert.match(warm.status.textContent, /任务 IDE · 可编辑/);
   warm.terminal.onclick();
   assert.deepEqual(warm.commands, ['agentflow.newTerminal']);
+
+  const slow = await openIDE({ status: 'ready' });
+  slow.advance(12000);
+  await slow.settle();
+  assert.match(slow.document.querySelector('.vscode-boot').textContent, /工作区内容尚未显示.*新窗口打开/, 'a slow start explains the blank area and points to the new window');
+  assert.match(slow.status.textContent, /内容未显示/);
+  const [retryLoad, browse] = slow.document.querySelectorAll('.vscode-boot button');
+  assert.equal(retryLoad.textContent, '重试加载');
+  browse.onclick();
+  await slow.settle();
+  assert.equal(slow.document.querySelector('.vscode-files li button').textContent, 'readme.md');
+  assert.match(slow.status.textContent, /只读/);
+  slow.startWorkbench();
+  await slow.settle();
+  assert.match(slow.status.textContent, /可编辑/, 'a late editor still takes over from the fallback');
 
   let finishPreparation;
   const preparation = new Promise(resolve => { finishPreparation = resolve; });
@@ -171,6 +189,7 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   rejectEditor(new Error('file provider unavailable'));
   await english.settle();
   assert.match(english.document.querySelector('.vscode-error').textContent,/Could not start VS Code.*file provider unavailable/);
+  assert.match(english.status.textContent,/Content not shown/);
   const buttons = english.document.querySelectorAll('.vscode-error button');
   buttons[1].onclick();
   await english.settle();
