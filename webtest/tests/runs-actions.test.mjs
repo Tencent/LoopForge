@@ -247,8 +247,47 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   artifactModal.close();
   await app.evaluate(`previewArtifact(state.activeRun,'art-ndjson')`);
   assert.match(app.document.querySelector('#artifactPreview .artifact-content').textContent, /"id":1/);
-  app.window.HTMLAnchorElement.prototype.click = clickAnchor;
   artifactModal.close();
+
+  // Interactive HTML prototype deliverable preview + viewport switch + source mode.
+  app.router.get('/api/runs/run-x/artifacts/art-html', {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    body: '<!doctype html><html><body><button>Pay</button></body></html>',
+  });
+  app.router.get('/api/runs/run-x/artifacts/art-md-proto', {
+    status: 200,
+    headers: { 'content-type': 'text/markdown; charset=utf-8' },
+    body: '# PRD\n\n```html filename=checkout.html\n<!doctype html><button>Buy</button>\n```',
+  });
+  app.evaluate(`
+    state.activeRun.artifacts.push(
+      {id:'art-html',nodeId:'b',name:'交互原型',path:'out/prototype.html',attempt:2,size:512,sha256:'cafe',mediaType:'text/html'},
+      {id:'art-md-proto',nodeId:'b',name:'prd.md',path:'out/prd.md',attempt:2,size:256,sha256:'beef',mediaType:'text/markdown'}
+    );
+  `);
+  await app.evaluate(`previewArtifact(state.activeRun,'art-html')`);
+  assert.equal(artifactModal.open, true);
+  assert.equal(app.document.querySelector('#artifactPreviewHeading .artifact-preview-icon').textContent, 'HTML');
+  const htmlFrame = artifactModal.querySelector('.req-proto-frame');
+  assert.ok(htmlFrame, 'HTML prototype artifact should render a sandboxed iframe');
+  assert.equal(htmlFrame.getAttribute('sandbox'), 'allow-scripts allow-forms');
+  assert.equal(htmlFrame.getAttribute('src'), '/api/runs/run-x/artifacts/art-html');
+  artifactModal.querySelector('[data-vp="mobile"]').click();
+  assert.ok(artifactModal.querySelector('.req-proto-stage.is-mobile'), 'viewport switcher updates stage class');
+  artifactModal.querySelector('[data-mode="source"]').click();
+  assert.match(artifactModal.querySelector('.artifact-content').textContent, /<button>Pay<\/button>/);
+  artifactModal.close();
+
+  // Markdown deliverable with embedded ```html prototype auto-enhances into interactive preview.
+  await app.evaluate(`previewArtifact(state.activeRun,'art-md-proto')`);
+  const embeddedFrame = artifactModal.querySelector('.md-html-preview-frame');
+  assert.ok(embeddedFrame, 'Markdown deliverable HTML code block should render interactive preview iframe');
+  assert.equal(embeddedFrame.getAttribute('sandbox'), 'allow-scripts');
+  assert.match(artifactModal.querySelector('.md-code-lang').textContent, /checkout\.html/);
+  artifactModal.close();
+
+  app.window.HTMLAnchorElement.prototype.click = clickAnchor;
   app.evaluate(`toast('Outside artifact preview')`);
   assert.match(app.document.querySelector('#toastContainer').textContent, /Outside artifact preview/);
   app.evaluate(`
