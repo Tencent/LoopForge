@@ -60,7 +60,7 @@ func (h *mcpHandlers) probeMCPServer(c *gin.Context) {
 	// plain-HTTP endpoints are reachable, special-use addresses are not. It
 	// only initializes a session and lists tools, with no tool calls.
 	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(mcpProbeTimeout)
-	tools, err := client.ListToolsContext(ctx)
+	tools, err := client.VerifyToolsContext(ctx)
 	endpoint := mcpProbeEndpoint(bound.URL)
 	if err != nil {
 		out := mcpProbeFailure(err)
@@ -114,7 +114,7 @@ func mcpProbeFailure(err error) gin.H {
 func mcpProbeBadResponse(err error) bool {
 	var syntaxErr *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
-	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr) ||
+	return errors.Is(err, mcpclient.ErrNotToolList) || errors.As(err, &syntaxErr) || errors.As(err, &typeErr) ||
 		strings.Contains(err.Error(), "no data in SSE stream")
 }
 

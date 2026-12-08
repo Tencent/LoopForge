@@ -55,6 +55,10 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/json-api" {
+			_, _ = w.Write([]byte(`{"status":"ok","result":{"name":"test-probe-token"}}`))
+			return
+		}
 		switch body.Method {
 		case "initialize":
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{}}`, body.ID)
@@ -65,6 +69,14 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"test-probe-token"}}`, body.ID)
 				return
 			}
+			if r.URL.Path == "/no-tools" {
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"items":["test-probe-token"]}}`, body.ID)
+				return
+			}
+			if r.URL.Path == "/empty" {
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[]}}`, body.ID)
+				return
+			}
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"test-probe-token"}]}}`, body.ID)
 		default:
 			t.Errorf("unexpected probe method %q", body.Method)
@@ -72,7 +84,7 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		}
 	}))
 	t.Cleanup(remote.Close)
-	for _, id := range []string{"reachable", "unauthorized", "protocol-error", "web-page"} {
+	for _, id := range []string{"reachable", "unauthorized", "protocol-error", "web-page", "json-api", "no-tools", "empty"} {
 		server := domain.MCPServerDefinition{
 			ID: id, Name: id, Scope: "personal", OwnerUserID: 81,
 			Transport: "http", URL: remote.URL + "/" + id,
@@ -134,6 +146,9 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		{"unauthorized", `{"code":"http","endpoint":"` + remote.URL + `/unauthorized","httpStatus":401,"stage":"initialize"}`},
 		{"protocol-error", `{"code":"protocol","endpoint":"` + remote.URL + `/protocol-error","rpcCode":-32601,"stage":"tools/list"}`},
 		{"web-page", `{"code":"response","endpoint":"` + remote.URL + `/web-page","stage":"tools/list"}`},
+		{"json-api", `{"code":"response","endpoint":"` + remote.URL + `/json-api","stage":"tools/list"}`},
+		{"no-tools", `{"code":"response","endpoint":"` + remote.URL + `/no-tools","stage":"tools/list"}`},
+		{"empty", `{"code":"ok","endpoint":"` + remote.URL + `/empty","toolCount":0}`},
 		{"refused", `{"code":"connection","endpoint":"` + closedURL + `","reason":"refused","stage":"initialize"}`},
 		{"metadata", `{"code":"egress","endpoint":"http://169.254.169.254/mcp","stage":"initialize"}`},
 	} {
