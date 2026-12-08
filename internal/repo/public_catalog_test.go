@@ -99,18 +99,22 @@ func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
 						t.Errorf("%s role %s gate %s command kept a double backslash: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
 					// The client already consumed one escape level on the way
-					// into storage, so a backslash-t left here is a doubled
-					// escape: the shell then hands printf a raw tab and the
-					// gate splits every line into the wrong fields.
-					if strings.Contains(command, "$(printf") && strings.ContainsRune(command, '\t') {
+					// into storage, so a raw tab left as the printf argument is
+					// a doubled escape: the gate splits every line into the
+					// wrong fields. A backslash-t between quotes is the script
+					// the gate needs, so only an unquoted tab is residue.
+					if strings.Contains(command, "$(printf") && strings.ContainsRune(command, '\t') && !strings.Contains(command, `'`+"\t"+`'`) {
 						t.Errorf("%s role %s gate %s command kept a tab where printf needs its escape: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
 					// A double-quoted printf argument makes the shell turn the
-					// backslash-t into a raw tab before printf sees it, so the
-					// separator has to come from single quotes the shell copies
-					// verbatim.
-					if strings.Contains(command, string(`printf "\t"`)) {
-						t.Errorf("%s role %s gate %s command builds its separator with a double-quoted printf: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					// backslash-t into a raw tab before printf sees it, and one
+					// more escaping layer inside single quotes leaves printf a
+					// literal t: either way the gate splits every manifest line
+					// into the wrong fields and blocks a run that did push its
+					// work branch. The separator has to come from single quotes
+					// the shell copies verbatim.
+					if strings.Contains(command, string(`printf ''`)) || strings.Contains(command, string(`printf "\t"`)) {
+						t.Errorf("%s role %s gate %s command builds its separator with a quoted printf: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
 				}
 			}
