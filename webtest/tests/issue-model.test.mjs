@@ -239,3 +239,23 @@ test('a discarded drawer load leaves no cached run or live stream for the issue'
   assert.notEqual(after.run, 'run-for-slow-live');
   assert.doesNotMatch(after.body, /加载失败/);
 });
+
+test('a synced issue keeps its local status until the user reopens it', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = structuredClone(app.evaluate(`(() => {
+    const issue = {id:'sync-local',title:'Local status',source:'github',status:'in_progress',closeSource:'external',
+      externalRef:{externalState:'open'},projectId:state.projectFilter};
+    const closed={...issue,externalRef:{externalState:'closed'}};
+    return {
+      reopen: reopenDeliveredButton(issue),
+      before: reopenDeliveredButton(closed),
+      stage: issueCurrentStage(issue).key,
+      hint: issueExecutionBlocked(issue),
+    };
+  })()`));
+  assert.equal(result.before, '');
+  assert.match(result.reopen, /data-reopen-issue/);
+  assert.equal(result.stage, 'closed');
+  assert.match(result.hint, /在平台重新打开/);
+});

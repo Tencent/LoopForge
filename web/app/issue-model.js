@@ -372,7 +372,7 @@ function issueExternalReopened(i){
   // Trackers reopen into their own states (TAPD: progressing/new/status_N),
   // so anything that is not closed counts, matching ReopenDeliveredIssue.
   const s=issueExternalState(i);
-  return i?.status==='closed'&&i.closeSource==='external'&&!!i.externalRef&&!['closed','已关闭'].includes(s);
+  return i?.closeSource==='external'&&!!i.externalRef&&!['closed','已关闭'].includes(s);
 }
 function issueCanReopen(i){
   return issueExternalReopened(i)||(!issueTrackerClosed(i)&&(issueManuallyClosed(i)||deliveryLocked(i)));

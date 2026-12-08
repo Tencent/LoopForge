@@ -532,3 +532,42 @@ func TestReconcileDeliveryMRStatesMigratesLegacySingleMR(t *testing.T) {
 		t.Fatalf("legacy MR not migrated into deliveryMrs: %+v", got)
 	}
 }
+
+func TestReopenSyncedIssueWithLocalStatus(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	issue := domain.Issue{ID: "synced-local-status", ProjectID: "platform", Source: "github",
+		Status: "in_progress", CloseSource: "external",
+		ExternalRef: &domain.ExternalRef{Source: "github", ExternalState: "closed"}}
+	// Store an existing row from a deployment that retained the local status.
+	if err := s.IssuesRepo.writeIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReopenDeliveredIssue(issue.ID); err == nil {
+		t.Fatal("local reopen must wait until the tracker is open")
+	}
+
+	stored, _ := s.Issue(issue.ID)
+	stored.ExternalRef.ExternalState = "open"
+	if err := s.PutSyncedIssue(stored); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ = s.Issue(issue.ID)
+	if stored.Status != "in_progress" || stored.CloseSource != "external" {
+		t.Fatalf("sync did not preserve the local issue state: %+v", stored)
+	}
+	if _, err := s.ReopenDeliveredIssue(issue.ID); err != nil {
+		t.Fatalf("local reopen should now succeed: %v", err)
+	}
+	if reason := stored.ExecutionBlockedReason(); !strings.Contains(reason, "在平台重新打开") {
+		t.Errorf("wrong reopen instruction before the local reopen: %q", reason)
+	}
+	reopened, _ := s.Issue(issue.ID)
+	if reopened.Status != "todo" || reopened.CloseSource != "" || reopened.ExecutionBlockedReason() != "" {
+		t.Fatalf("local reopen did not unlock dispatch: %+v", reopened)
+	}
+}

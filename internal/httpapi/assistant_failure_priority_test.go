@@ -230,8 +230,15 @@ func TestAssistantFailureMissingBaseURL(t *testing.T) {
 		{"other personal config hint", errors.New("项目共享执行机器需要当前责任人的 Codex API Key，请在个人配置中填写"), "GENERATION_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyAssistantFailure(context.Background(), tc.err).Code; got != tc.want {
+			f := classifyAssistantFailure(context.Background(), tc.err)
+			if got := f.Code; got != tc.want {
 				t.Fatalf("code=%s want %s", got, tc.want)
+			}
+			// The missing-Base-URL hint must stay specific instead of
+			// falling back to the generic diagnostics suggestion; a
+			// main-merge conflict resolution once dropped it silently.
+			if tc.want == "MODEL_CONFIG_INCOMPLETE" && !strings.Contains(f.Suggestion, "Base URL") {
+				t.Fatalf("%s: suggestion = %q, want the Base URL hint", tc.name, f.Suggestion)
 			}
 		})
 	}
