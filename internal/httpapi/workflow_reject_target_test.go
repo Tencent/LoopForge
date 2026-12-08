@@ -55,4 +55,17 @@ func TestWorkflowSaveRejectsNonAncestorRejectTo(t *testing.T) {
 	if !strings.Contains(got["error"], "上游") {
 		t.Fatalf("publish error=%q", got["error"])
 	}
+
+	// The built-in baseline-align LOOP reworks its resolver in place, so a
+	// self target is refused on every other LOOP and accepted on this one.
+	exempt := wf("g")
+	exempt.ID = engine.BaselineAlignWorkflowID
+	saved = requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", exempt, http.StatusOK)
+	if saved.Nodes[1].RejectTo != "g" {
+		t.Fatalf("baseline-align self target was refused: %+v", saved.Nodes[1])
+	}
+	published := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPost, "/api/workflows/"+engine.BaselineAlignWorkflowID+"/publish", nil, http.StatusOK)
+	if published.Nodes[1].RejectTo != "g" || published.Status != "published" {
+		t.Fatalf("baseline-align publish: %+v", published)
+	}
 }

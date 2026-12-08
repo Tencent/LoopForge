@@ -137,3 +137,79 @@ func TestRunnerReportedOutputsKeepFailedNodeArtifacts(t *testing.T) {
 		t.Fatalf("failed node lost its artifact: %+v, %v", diagnosis, ok)
 	}
 }
+
+func TestRunnerReworkRetiresOptionalArtifactHandoff(t *testing.T) {
+	server, store, e := newDaemonTestServer(t)
+	startReportingRunner(t, store, server.URL)
+	wf := domain.WorkflowDefinition{
+		ID: "runner-rework-artifact", Name: "Runner rework artifact", SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{
+			{ID: "review", Name: "评审", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+				Script: `set -eu
+if [ -f decision.md ]; then
+  touch -r decision.md .decision-mtime
+  printf report > decision.md
+  touch -r .decision-mtime decision.md
+else
+  printf report > decision.md
+  printf report > review.md
+fi`,
+				ArtifactOutputs: []domain.ArtifactContract{
+					{Name: "review", Path: "review.md"},
+					{Name: "decision", Path: "decision.md", Required: true},
+				}},
+			{ID: "check", Name: "测试", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+				Script: `set -eu
+input=.agentflow/inputs/review/review.md
+test "$(cat .agentflow/inputs/review/decision.md)" = report
+if [ -f checked ]; then
+  test ! -e "$input"
+else
+  test "$(cat "$input")" = report
+  touch checked
+fi`},
+			{ID: "approve", Name: "确认", Type: "approval", RejectTo: "review", MaxReworks: 1},
+		},
+		Edges: []domain.WorkflowEdge{
+			{ID: "review-check", Source: "review", Target: "check", When: "success"},
+			{ID: "check-approve", Source: "check", Target: "approve", When: "success"},
+		},
+	}
+	if err := store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.StartWithExecutionContext(wf.ID, "", domain.RepositoryContext{}, domain.TelemetryContext{ResponsibleUserID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "first approval", func() bool {
+		current, ok := store.Run(run.ID)
+		return ok && current.Status == "waiting"
+	})
+	if err := e.Reject(run.ID, domain.RejectRequest{NodeID: "approve", TargetID: "review", Reason: "redo review"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "second approval", func() bool {
+		current, ok := store.Run(run.ID)
+		return ok && current.Nodes["check"].Attempt == 2 && (current.Status == "waiting" || current.Status == "failed")
+	})
+	final, _ := store.RunView(run.ID)
+	if final.Status != "waiting" || final.Nodes["check"].Status != "succeeded" {
+		t.Fatalf("second check failed to run without the retired input: %+v", final.Nodes["check"])
+	}
+	review, ok := latestArtifact(final, "review", "review")
+	if !ok || review.Attempt != 1 || final.Nodes["review"].Attempt != 2 || !review.Stale {
+		t.Fatalf("optional artifact history = %+v (found %v)", review, ok)
+	}
+	decision, ok := latestArtifact(final, "review", "decision")
+	if !ok || decision.Attempt != 2 || decision.Stale {
+		t.Fatalf("in-place rewritten artifact = %+v (found %v)", decision, ok)
+	}
+	if err := e.Approve(run.ID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "run completion", func() bool {
+		current, ok := store.Run(run.ID)
+		return ok && current.Status == "succeeded"
+	})
+}

@@ -259,6 +259,8 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			v.Status = old.Status
 			v.CloseSource = old.CloseSource
 			v.AutomationState = old.AutomationState
+			// Trackers know nothing of the platform's requirement breakdown.
+			v.ParentID, v.DependsOn, v.AutoDispatch = old.ParentID, old.DependsOn, old.AutoDispatch
 		}
 		v.CreatedAt = old.CreatedAt
 		switch {
@@ -345,6 +347,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		v.SOPMode = ""
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
+	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
 	return v, assignNumber, nil
 }

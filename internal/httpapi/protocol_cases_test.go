@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func TestAgentToolCatalogAndProtocolHelpers(t *testing.T) {
@@ -145,7 +146,7 @@ func TestClarifyMCPAndTerminalValidation(t *testing.T) {
 	}
 
 	valid := json.RawMessage(`{"summary":"","ready":false,"questions":[{"id":" q ","question":" choose ","options":[" a "," b "]}]}`)
-	result, err := parseSubmitClarificationArgs(valid)
+	result, err := parseSubmitClarificationArgs(locale.Chinese, valid)
 	if err != nil || len(result.Questions) != 1 || result.Questions[0].ID != "q" {
 		t.Fatalf("clarification=%+v %v", result, err)
 	}
@@ -157,7 +158,7 @@ func TestClarifyMCPAndTerminalValidation(t *testing.T) {
 		`{"summary":"","ready":false,"questions":[{"id":"q","question":"x","freeText":true,"options":["a"]}]}`,
 		`{"summary":"","ready":false,"mcpCalls":[],"questions":[{"id":"q","question":"x","options":["a","b"]}]}`,
 	} {
-		if _, err := parseSubmitClarificationArgs(json.RawMessage(raw)); err == nil {
+		if _, err := parseSubmitClarificationArgs(locale.Chinese, json.RawMessage(raw)); err == nil {
 			t.Fatalf("invalid clarification accepted: %s", raw)
 		}
 	}
@@ -335,7 +336,7 @@ func TestWorkbenchDeckAndClarifySessionHelpers(t *testing.T) {
 	if captureClarifySessionID(`{"session_id":" abc "}`) != "abc" || captureClarifySessionID("bad") != "" {
 		t.Fatal("session capture")
 	}
-	if !strings.Contains(clarifyResumeTurnPrompt("", "", 0), "继续澄清") || !isClarifyProtocolObject(map[string]any{"ready": true}) || isClarifyProtocolObject("x") {
+	if !strings.Contains(clarifyResumeTurnPrompt(locale.Chinese, "", "", 0), "继续澄清") || !isClarifyProtocolObject(map[string]any{"ready": true}) || isClarifyProtocolObject("x") {
 		t.Fatal("clarify protocol helpers")
 	}
 	for msg, want := range map[string]string{

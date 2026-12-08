@@ -54,6 +54,14 @@ describe("splitSidebarSections", () => {
     ]);
   });
 
+  test("a pinned conversation stays visible in its project when archived", () => {
+    const archived = session("handoff", { archived: true });
+    const options = { pinned: [archived.id], archived: true };
+    const { pinnedSessions, groups } = split([archived], options);
+    expect(pinnedSessions).toEqual([]);
+    expect(groups.flatMap((group) => group.sessions)).toEqual([archived]);
+  });
+
   test("pinned sessions get their own block and never repeat below", () => {
     const pinned = session("pinned");
     const other = session("other");
