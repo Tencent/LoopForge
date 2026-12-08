@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,26 @@ var openCodeRunArgs = []string{"run", "--format", "json", "--thinking"}
 
 const openCodeApprovalVersionEnv = "AGENTFLOW_OPENCODE_APPROVAL_VERSION"
 
+// openCodeVersionOverrideEnv pins the generation a deployment drives. The probe
+// reads the real binary and is right most of the time, but it can fail (a
+// security sandbox that swallows --version) or lag behind a fork. An operator
+// who knows the installed generation sets this and the probe is skipped.
+// Accepted values: empty or "auto" (probe), "1", "2" (a leading major version
+// such as "2.4.4" also works).
+const openCodeVersionOverrideEnv = "AGENTFLOW_OPENCODE_CLI_VERSION"
+
+func openCodeVersionOverride() (int, error) {
+	raw := strings.TrimSpace(os.Getenv(openCodeVersionOverrideEnv))
+	if raw == "" || raw == "auto" {
+		return 0, nil
+	}
+	major, _, _ := strings.Cut(raw, ".")
+	if major == "1" || major == "2" {
+		return strconv.Atoi(major)
+	}
+	return 0, fmt.Errorf("%s 只能填 1、2、auto 或留空，当前是 %q", openCodeVersionOverrideEnv, raw)
+}
+
 // The command keeps the V1 variant flag so older runners can still launch it.
 // The executing machine rewrites argv and the generated configuration once it
 // knows which binary will run, and that lookup now happens on every run.
@@ -22,8 +43,14 @@ func prepareOpenCodeCommand(command CommandSpec, version func() string) (Command
 		return command, nil
 	}
 	_, approval := command.environment[openCodeApprovalVersionEnv]
-	major, _, _ := strings.Cut(version(), ".")
-	number, err := strconv.Atoi(major)
+	number, err := openCodeVersionOverride()
+	if err != nil {
+		return command, err
+	}
+	if number == 0 {
+		major, _, _ := strings.Cut(version(), ".")
+		number, err = strconv.Atoi(major)
+	}
 	if err != nil {
 		if approval {
 			// 2.x drops the V1 plugin export without a word, and a run with no
