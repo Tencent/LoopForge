@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func TestNormalizeSOPPreferencesAndBatchSize(t *testing.T) {
@@ -119,10 +120,10 @@ func TestDetermineSOPStageAndChangeFiles(t *testing.T) {
 func TestSOPPreferencePriorityGuidanceAndSampleRanking(t *testing.T) {
 	now := time.Now().UTC()
 	prefs := []string{domain.EvoPrefTools, domain.EvoPrefDuration, domain.EvoPrefTokens}
-	if got := SOPPreferencePriorityText(prefs); got != "P1 减少工具调用次数 > P2 缩短执行耗时 > P3 减少 Token 消耗" {
+	if got := SOPPreferencePriorityText(locale.Chinese, prefs); got != "P1 减少工具调用次数 > P2 缩短执行耗时 > P3 减少 Token 消耗" {
 		t.Fatalf("unexpected priority text: %q", got)
 	}
-	guidance := SOPPreferencePromptGuidance(prefs)
+	guidance := SOPPreferencePromptGuidance(locale.Chinese, prefs)
 	if !strings.Contains(guidance, "P1 减少工具调用次数") || !strings.Contains(guidance, "冲突") {
 		t.Fatalf("expected tiered conflict guidance, got: %q", guidance)
 	}
@@ -132,7 +133,7 @@ func TestSOPPreferencePriorityGuidanceAndSampleRanking(t *testing.T) {
 		{ID: "r-tie-tools-fast", Status: "succeeded", CreatedAt: now, ToolCalls: 20, Usage: domain.TokenUsage{TotalTokens: 500000}, Timing: &domain.RunTiming{ExecutionMs: 30000}},
 		{ID: "r-tie-tools-slow", Status: "succeeded", CreatedAt: now, ToolCalls: 20, Usage: domain.TokenUsage{TotalTokens: 100000}, Timing: &domain.RunTiming{ExecutionMs: 120000}},
 	}
-	finding := BuildSOPPreferenceFinding(
+	finding := BuildSOPPreferenceFinding(locale.Chinese,
 		"p1",
 		domain.WorkflowDefinition{ID: "wf-1", Name: "测试 SOP"},
 		domain.EvoAssetAgent, "a1", "角色 A", "n1",

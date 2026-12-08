@@ -170,6 +170,12 @@ function shellForAIWorkflow(raw) {
         Number.isFinite(raw.revision) ? raw.revision : 0
       )
     : 0;
+  const requestedSandbox = String(raw.sandboxProfileId || '').trim();
+  const autoSelectSandbox = raw.autoSelectSandbox === true
+    || (raw.autoSelectSandbox == null && !requestedSandbox && Boolean(current?.autoSelectSandbox));
+  const chosenSandbox = requestedSandbox || String(current?.sandboxProfileId || '').trim();
+  const fallbackSandbox = typeof defaultSOPSandbox === 'function' ? defaultSOPSandbox()?.id : '';
+  const sandboxProfileId = autoSelectSandbox ? '' : (chosenSandbox || fallbackSandbox || 'generic-docker');
   const shell = existing ? clone(existing) : {
     id: raw.id || uid('sop'),
     name: raw.name || 'AI 编排 LOOP',
@@ -181,7 +187,8 @@ function shellForAIWorkflow(raw) {
     owner: raw.owner || '',
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     description: raw.description || '',
-    sandboxProfileId: raw.sandboxProfileId || 'local',
+    sandboxProfileId,
+    ...(autoSelectSandbox ? {autoSelectSandbox: true} : {}),
     nodes: [],
     edges: []
   };
@@ -194,11 +201,14 @@ function shellForAIWorkflow(raw) {
   return shell;
 }
 
-function setAIBuildStatus(text) {
+function setAIBuildStatus(text, failed=false) {
   const status = $('#aiBuildStatus');
   if (!status) return;
   status.hidden = !text;
   status.textContent = text || '';
+  if (failed) {
+    status.insertAdjacentHTML('beforeend', credentialActionHTML(text));
+  }
 }
 
 function aiOrchestratorFrame() {
@@ -235,9 +245,13 @@ function setAIOrchestratorOpen(open) {
   const panel = $('#aiOrchestrator');
   if (!panel) return;
   const changed = panel.hidden === open;
+  if (changed && open) flowViewport.saveBeforeAIDrawer();
   panel.hidden = !open;
   if (typeof syncFlowDrawerLayout === 'function') syncFlowDrawerLayout();
-  if (changed && state.workflow?.nodes?.length) flowViewport.fitAfterDrawerChange();
+  if (changed) {
+    if (open && state.workflow?.nodes?.length) flowViewport.fitAfterDrawerChange();
+    if (!open) flowViewport.restoreAfterAIDrawer();
+  }
   if (open) {
     syncAIOrchestratorFrame();
     aiOrchestratorFrame()?.focus();
@@ -321,7 +335,7 @@ async function handleAIOrchestratorMessage(event) {
       return;
     case AI_MESSAGES.end:
       abortAIBuild();
-      if (data.error) setAIBuildStatus(data.error);
+      if (data.error) setAIBuildStatus(data.error, true);
       return;
     case AI_MESSAGES.place:
       if (!aiBuild && data.draft) await playAIDraft(data.draft);
@@ -560,6 +574,17 @@ async function completeAIBuild(build, finalRaw) {
     });
     if (finalRaw.description) state.workflow.description = finalRaw.description;
     if (finalRaw.preview) state.workflow.preview = aiClone(finalRaw.preview);
+    if (finalRaw.autoSelectSandbox === true) {
+      state.workflow.autoSelectSandbox = true;
+      state.workflow.sandboxProfileId = '';
+    } else if (typeof finalRaw.sandboxProfileId === 'string' && finalRaw.sandboxProfileId.trim()) {
+      const candidate = finalRaw.sandboxProfileId.trim();
+      const choices = typeof sopSandboxChoices === 'function' ? sopSandboxChoices() : null;
+      if (!choices || !choices.length || choices.some(s => s.id === candidate)) {
+        state.workflow.sandboxProfileId = candidate;
+        delete state.workflow.autoSelectSandbox;
+      }
+    }
   }
   if (!await validateAIBuildRoles(build)) return false;
   build.ghostHidden = true;
@@ -598,9 +623,9 @@ async function validateAIBuildRoles(build) {
   if (!isCurrentAIBuild(build)) return false;
   const missing = unavailable();
   if (!missing.length) return true;
-  const names = missing.map(node => node.name + '（' + (node.agentId || '未绑定') + '）');
+  const names = missing.map(node => node.name + lfT('（' + (node.agentId || '未绑定') + '）', ' (' + (node.agentId || 'unbound') + ')'));
   abortAIBuild();
-  setAIBuildStatus('草稿引用了当前流程不可用的角色：' + names.join('、') + '。请先创建角色，或选择已有角色。');
+  setAIBuildStatus(lfT('草稿引用了当前流程不可用的角色：' + names.join('、') + '。请先创建角色，或选择已有角色。', 'Draft references unavailable roles: ' + names.join(', ') + '. Create them first or pick existing roles.'));
   return false;
 }
 
@@ -639,6 +664,22 @@ function mergeAIEdit(base, incoming) {
     .filter(edge => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target);
   const shell = {...(base || {}), ...(incoming || {}), nodes, edges};
   shell.name = incoming?.name || base?.name;
+  const incomingSandbox = String(incoming?.sandboxProfileId || '').trim();
+  if (incoming?.autoSelectSandbox === true) {
+    shell.autoSelectSandbox = true;
+    shell.sandboxProfileId = '';
+  } else if (incomingSandbox) {
+    shell.sandboxProfileId = incomingSandbox;
+    delete shell.autoSelectSandbox;
+  } else if (base) {
+    if (base.autoSelectSandbox) {
+      shell.autoSelectSandbox = true;
+      shell.sandboxProfileId = '';
+    } else if (base.sandboxProfileId) {
+      shell.sandboxProfileId = base.sandboxProfileId;
+      delete shell.autoSelectSandbox;
+    }
+  }
   // Preserve server revision & lifecycle metadata from the active workflow so
   // AI drafts or replayed earlier drafts never overwrite it with a stale revision.
   if (base) {
@@ -680,6 +721,7 @@ async function beginAIOrchestration() {
     name: current?.name || 'AI 编排中…',
     projectId: current?.projectId,
     sandboxProfileId: current?.sandboxProfileId,
+    autoSelectSandbox: current?.autoSelectSandbox,
     revision: current?.revision,
     version: current?.version,
     owner: current?.owner,

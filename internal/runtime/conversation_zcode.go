@@ -41,8 +41,8 @@ def select_model():
     desired=json.loads(config)["config"]["defaultModelSelection"]
     child_env=dict(os.environ)
     for name in __HOST_ENV__: child_env.pop(name,None)
-    # SessionStart removes its credential input. Give this preparatory process
-    # its own copy so the actual prompt still receives its per-call file.
+    # Keep the model-selection process and the actual prompt on independent
+    # provider files so shutting down one cannot affect the other.
     fd,temporary=tempfile.mkstemp(prefix="provider_config.preflight-",suffix=".json",dir=os.path.dirname(source))
     proc=None
     try:
@@ -111,6 +111,8 @@ def select_model():
 try:
     select_model()
 except Exception:
+    try: os.unlink(os.environ["ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"])
+    except FileNotFoundError: pass
     print("ZCode 原生会话模型设置失败；历史已保留，请检查官方 CLI 及模型配置",file=sys.stderr)
     sys.exit(1)
 os.execvpe(sys.argv[4],sys.argv[4:],os.environ)

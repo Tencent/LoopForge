@@ -168,6 +168,7 @@ type NotificationBinding struct {
 type NodeNotification = NotificationBinding
 
 const DefaultNotificationReportModel = "default"
+const NotificationEventWaitingReminder = "waiting_reminder"
 
 type NotificationReportRequest struct {
 	Binding NotificationBinding

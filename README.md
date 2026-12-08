@@ -88,6 +88,8 @@ MIRROR=ghcr.io ./start.sh
 MIRROR=ghcr.nju.edu.cn ./start.sh pull
 ```
 
+Online installs and upgrades also prefetch the enabled browser sidecar before startup. Tagged `ghcr.io` sidecars follow `MIRROR` and keep their configured name locally.
+
 Open the address printed by the installer and create your account; the first one becomes the administrator. The service listens on `0.0.0.0:8090` by default. On a cloud host, the installer reads the public IP from the provider's metadata service and prints it; allow the port in your security group, or put an HTTPS reverse proxy in front. Restrict access to your own IP until the administrator account exists. The home page's quick-access guide walks you through adding a model key, connecting a repository and choosing a LOOP.
 
 For GitLab, Gitea, Gogs and other Git hosts, [set up Git SSH](docs/deployment.md#git-repositories-over-ssh) to check out and push branches with a personal key. PR/MR and Issue automation requires a hosting API token or a separately configured MCP.
