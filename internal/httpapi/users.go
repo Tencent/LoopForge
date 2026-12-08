@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -48,7 +47,7 @@ func (h *usersHandlers) user(c *gin.Context) {
 	if raw := body.CodeBuddyInternetEnvironment; raw != nil {
 		environment, ok := domain.NormalizeCodeBuddyInternetEnvironment(*raw)
 		if !ok {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "CodeBuddy 网络环境只能是国际站（留空）、国内站（internal）或 iOA（ioa）"})
+			c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择有效的 CodeBuddy 网络环境"})
 			return
 		}
 		body.CodeBuddyInternetEnvironment = &environment
@@ -105,6 +104,8 @@ func (h *usersHandlers) user(c *gin.Context) {
 	saved, err := h.repo.UpdateUserCredentials(id, body)
 	if err != nil {
 		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) ||
+			errors.Is(err, domain.ErrCodeBuddyEnterpriseEndpointRequired) ||
+			errors.Is(err, domain.ErrInvalidAntigravityGeminiBaseURL) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeAuthMode) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeBearerCredential) ||
 			errors.Is(err, domain.ErrClaudeCodeCredentialRequired) {
@@ -122,12 +123,7 @@ const errInvalidCLIBaseURL = "Base URL 必须为 HTTP(S) 服务地址，不能�
 // validCLIBaseURL accepts an empty value (the CLI's official endpoint) or a
 // plain HTTP(S) service address.
 func validCLIBaseURL(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return true
-	}
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(raw) <= 2048
+	return domain.ValidCLIBaseURL(raw)
 }
 
 func (h *usersHandlers) platformAdmins(c *gin.Context) {

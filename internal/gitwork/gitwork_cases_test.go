@@ -135,7 +135,7 @@ func TestGitPathClassifiers(t *testing.T) {
 	if onWorkBranch(context.Background(), dir, "") || onWorkBranch(context.Background(), t.TempDir(), "main") {
 		t.Fatal("invalid workspace treated as work branch")
 	}
-	if _, err := fetchExistingWorkBranch(context.Background(), dir, ""); err == nil {
+	if _, err := fetchExistingWorkBranch(context.Background(), dir, "", false); err == nil {
 		t.Fatal("empty existing branch accepted")
 	}
 	if _, err := PushExistingWorkBranch(context.Background(), dir, "", "x"); err == nil {

@@ -21,7 +21,7 @@ test('Stop stays under the pointer while the clarification transcript grows', as
   for (const css of ['styles.css', 'platform.css', 'product-v4.css']) {
     await page.addStyleTag({ path: webFile(css) });
   }
-  for (const js of ['app.js', 'app/composer.js', 'app/sync-schedule.js', 'app/issue-drawer.js']) {
+  for (const js of ['app.js', 'app/issue-model.js', 'app/composer.js', 'app/sync-schedule.js', 'app/issue-drawer.js']) {
     await page.addScriptTag({ path: webFile(js) });
   }
 

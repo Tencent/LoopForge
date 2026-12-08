@@ -108,13 +108,18 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 	for _, binding := range command.CredentialBindings {
 		switch binding {
 		case BindCodeBuddy:
-			// Clearing an endpoint restores CodeBuddy's official address for this edition.
-			bound.environment["CODEBUDDY_API_KEY"] = strings.TrimSpace(credentials.CodeBuddy.APIKey)
-			if bound.environment["CODEBUDDY_API_KEY"] == "" {
+			if strings.TrimSpace(credentials.CodeBuddy.APIKey) == "" {
 				return CommandSpec{}, fmt.Errorf("需求责任人未配置 CodeBuddy API Key，请在个人配置中配置")
 			}
-			bound.environment["CODEBUDDY_INTERNET_ENVIRONMENT"] = strings.TrimSpace(credentials.CodeBuddy.InternetEnvironment)
-			bound.environment["CODEBUDDY_BASE_URL"] = strings.TrimSpace(credentials.CodeBuddy.BaseURL)
+			var settingsRoot string
+			if !command.PrivateHome && filepath.IsAbs(bound.environment["HOME"]) {
+				settingsRoot = filepath.Dir(bound.environment["HOME"])
+			}
+			argv, err := BindCodeBuddyCredential(bound.Argv, bound.environment, credentials.CodeBuddy, workspace, settingsRoot, sandboxDriver(sandbox) == "docker")
+			if err != nil {
+				return CommandSpec{}, err
+			}
+			bound.Argv = argv
 		case BindGit, BindGitWorkspace:
 			if err := bindWorkspaceGitEnvironment(ctx, sandbox, workspace, bound.environment, credentials); err != nil {
 				return CommandSpec{}, err
