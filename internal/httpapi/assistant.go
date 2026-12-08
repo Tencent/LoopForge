@@ -93,12 +93,13 @@ type assistantRequest struct {
 	roles []roleSubagent
 	// skills are skills mentioned in the conversation, written to the CLI
 	// home with the project's skills even when they are shared.
-	skills           []domain.SkillDefinition
-	attachmentIDs    map[string]bool
-	attachmentOwners map[string]int64
-	workspaceMode    bool
-	MCPServerIDs     []string           `json:"mcpServerIds,omitempty"`
-	Messages         []assistantMessage `json:"messages"`
+	skills             []domain.SkillDefinition
+	attachmentIDs      map[string]bool
+	attachmentOwners   map[string]int64
+	referencedIssueIDs []string
+	workspaceMode      bool
+	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
+	Messages           []assistantMessage `json:"messages"`
 }
 type assistantHandlers struct {
 	runnerControls        *runnerControlHub
@@ -323,7 +324,10 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	var emit func(string, any)
-	var activity assistantActivityLog
+	activity, _ := ctx.Value(assistantCompleteActivityKey{}).(*assistantActivityLog)
+	if activity == nil {
+		activity = &assistantActivityLog{complete: true}
+	}
 	reviewRequest := req
 	reviewRequest.Model = cliModel
 	reviewer := h.approvalReviewer(reviewRequest, user, func(event assistantStreamEvent) {
@@ -479,7 +483,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		secretStream := assistantSecretStream{projectSecrets: toolSession.projectSecrets}
 		publish := func(events []assistantStreamEvent) {
 			for _, event := range events {
-				activity.add(event)
+				// Background generations record all events in their sink, including
+				// callers that emit directly. Direct chat streams record here.
+				if sink == nil {
+					activity.add(event)
+				}
 				forward("thought", event)
 			}
 		}
@@ -636,7 +644,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					return "", err
 				}
 				system := assistantSystemPromptForRequest(req, approvalMode)
-				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine)
+				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine) + conversationIssueAttachmentNote(cliRoot, h.repo, req, turnEngine)
 				projectCredentialNote := projectCredentialNotes.changes
 				if !resume && projectCredentialNote == "" {
 					projectCredentialNote = projectCredentialNotes.initial
@@ -2769,7 +2777,7 @@ func validateAssistantDraft(d *assistantDraft, projectID string) error {
 		}
 		args["body"] = body
 	}
-	if err := mcpserver.ValidateToolInput(op, args); err != nil {
+	if err := mcpserver.ValidateToolInput(op, mcpserver.NormalizeToolArguments(op, args)); err != nil {
 		return err
 	}
 	d.Body = stripAssistantDraftSecrets(d.Tool, d.Body)
@@ -3001,6 +3009,18 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			return "", "", err
 		}
 		defer os.RemoveAll(root)
+		if engine == assistantEngineCodeBuddy && req.Settings != "" && domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+			// Reports have a separate ephemeral CLI home. Stage their generated
+			// permissions so endpoint binding can read them within that root.
+			data, err := os.ReadFile(req.Settings)
+			if err != nil {
+				return "", "", err
+			}
+			req.Settings = filepath.Join(root, "settings.json")
+			if err := os.WriteFile(req.Settings, data, 0600); err != nil {
+				return "", "", err
+			}
+		}
 		req.SessionRoot = root
 	}
 	if req.Execute == nil {
@@ -3101,6 +3121,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	captureClaudeText := engine == assistantEngineClaude && req.Native
 	var streamError error
 	var streamFilter assistantStreamFilter
+	var backgroundTasks assistantBackgroundTasks
 	var stderrTail []string
 	var missingSession, modelStarted bool
 	var credentialRejection string
@@ -3147,7 +3168,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			streamError = failure
 		}
 		if onEvent != nil {
-			for _, ev := range assistantStreamEvents(line) {
+			for _, ev := range assistantStreamEventsWithTasks(line, &backgroundTasks) {
 				if !streamFilter.accept(ev) {
 					continue
 				}
@@ -3383,6 +3404,11 @@ func decodeAssistantCLIResult(final string, resultError bool, processErr error, 
 		return "", runtime.ErrMaxTurns
 	}
 	if processErr != nil {
+		// An error result names the cause (such as "Prompt is too long")
+		// that the exit status alone does not.
+		if text := strings.TrimSpace(final); resultError && text != "" && !errors.Is(processErr, runtime.ErrConversationNotStarted) {
+			processErr = fmt.Errorf("%w: %s", processErr, truncateRunes(text, 500))
+		}
 		if len(stderr) > 0 {
 			return "", fmt.Errorf("%w; stderr=%s", processErr, strings.Join(stderr, " | "))
 		}

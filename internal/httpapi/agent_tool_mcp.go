@@ -297,6 +297,9 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 	if name == "workbench_publish_artifact" {
 		return h.publishArtifact(ctx, session, params.Arguments)
 	}
+	if name == assistantMemoryTool {
+		return h.saveMemory(session, params.Arguments)
+	}
 	catalog := h.buildCatalog(ctx, session)
 	tool, ok := lookupAgentTool(catalog, name)
 	if !ok {
@@ -373,7 +376,8 @@ func (h *agentToolGateway) callTerminal(session *AgentToolSession, name string, 
 		}
 		return mcpToolTextResult("报告提交成功，本轮结束。", false), nil
 	case name == submitClarificationTool && session.Mode == AgentToolClarify:
-		result, err := parseSubmitClarificationArgs(raw)
+		lang := sessionLanguage(session)
+		result, err := parseSubmitClarificationArgs(lang, raw)
 		if err != nil {
 			logAgentToolEvent("terminal-invalid", "mode="+string(session.Mode), "tool="+name, "err="+truncateRunes(err.Error(), 160))
 			return mcpToolTextResult(err.Error(), true), nil
@@ -381,7 +385,7 @@ func (h *agentToolGateway) callTerminal(session *AgentToolSession, name string, 
 		if err := session.commitFinal(AgentTerminalResult{Kind: AgentTerminalClarification, Clarification: &result}); err != nil {
 			return nil, err
 		}
-		return mcpToolTextResult("提交成功，本轮结束。", false), nil
+		return mcpToolTextResult(lang.Text("提交成功，本轮结束。", "Clarification submitted. This round is complete."), false), nil
 	case name == submitAssistantReplyTool && session.Mode == AgentToolAssistant:
 		if session.ExecMode.ReviewWrites && !session.sopDesigner() {
 			return mcpToolTextResult("当前为「帮我批准」模式，不需要人工审批草稿。请直接调用对应的平台写入工具（由 AI 独立审查并直接决定放行或拒绝），或用自然语言直接回复用户说明执行结果或被拒原因。", true), nil

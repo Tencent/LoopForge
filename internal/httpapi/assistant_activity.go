@@ -9,14 +9,19 @@ import (
 	"unicode"
 )
 
+const assistantActivityByteLimit = 512 << 10
+
 // Coalesce token deltas while retaining the order of thinking, tools and status.
-// Bound transcript metadata independently of the live generation event window.
+// Bound trace detail independently of the live generation event window.
+// Tool lifecycle events are retained even after the detail budget is exhausted.
 type assistantActivityLog struct {
 	mu           sync.Mutex
 	events       []domain.AssistantActivityEvent
+	tail         strings.Builder
 	leadingSpace string
 	bytes        int
 	truncated    bool
+	complete     bool
 	// round and roundText mark where the current CLI run began: events from
 	// index round on, plus text appended to a text event that ended at
 	// roundText, belong to it. See startRound.
@@ -55,30 +60,46 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 		if event.Full && strings.Contains(last.Text, strings.TrimSpace(event.Text)) {
 			return
 		}
-		if len(last.Text)+len(event.Text) > 32000 || l.bytes+len(event.Text) > 512<<10 {
+		if !l.complete && (len(last.Text)+len(event.Text) > 32000 || l.bytes+len(event.Text) > assistantActivityByteLimit) {
 			l.truncated = true
 			return
 		}
-		last.Text += event.Text
-		l.bytes += len(event.Text)
+		l.appendActivityTextLocked(last, event.Text)
 		return
 	}
 	if event.Kind == "agentText" {
-		for _, existing := range l.events {
-			if existing.Kind == "agentText" && existing.Parent == event.Parent && existing.Text == event.Text {
+		if len(l.events) > 0 && !event.Full {
+			last := &l.events[len(l.events)-1]
+			if last.Kind == event.Kind && last.Parent == event.Parent && last.ID == event.ID && !last.Full {
+				if !l.complete && (len(last.Text)+len(event.Text) > 32000 || l.bytes+len(event.Text) > assistantActivityByteLimit) {
+					l.truncated = true
+					return
+				}
+				l.appendActivityTextLocked(last, event.Text)
 				return
 			}
 		}
+		if event.Full {
+			for _, existing := range l.events {
+				if existing.Kind == "agentText" && existing.Parent == event.Parent && existing.Text == event.Text {
+					return
+				}
+			}
+		}
 	}
-	event.Input = truncateRunes(event.Input, 8000)
-	event.Output = truncateRunes(event.Output, 8000)
+	if !l.complete {
+		event.Input = truncateRunes(event.Input, 8000)
+		event.Output = truncateRunes(event.Output, 8000)
+		event.Text = truncateRunes(event.Text, 32000)
+		event.Detail = truncateRunes(event.Detail, 4000)
+	}
 	if event.Kind == "tool" && event.Tool == assistantDockerBuildTool && event.ID != "" {
 		for i := len(l.events) - 1; i >= 0; i-- {
 			step := &l.events[i]
 			if step.Kind == "tool" && step.Tool == event.Tool && step.ID == event.ID {
-				detail := truncateRunes(event.Detail, 4000)
+				detail := event.Detail
 				bytes := l.bytes - len(step.Detail) + len(detail)
-				if bytes > 512<<10 {
+				if !l.complete && bytes > assistantActivityByteLimit {
 					l.truncated = true
 					return
 				}
@@ -88,16 +109,48 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 			}
 		}
 	}
-	size := len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
-	if len(l.events) >= 512 || l.bytes+size > 512<<10 {
-		l.truncated = true
-		return
+	if event.Kind != "agentText" {
+		event.Full = false
 	}
-	event.Text = truncateRunes(event.Text, 32000)
-	event.Detail = truncateRunes(event.Detail, 4000)
-	event.Full = false
+	size := assistantActivityDetailBytes(event)
+	if !l.complete && l.bytes+size > assistantActivityByteLimit {
+		l.truncated = true
+		if !assistantActivityKeepsToolState(event.Kind) {
+			return
+		}
+		// Keep the identity, timing and outcome when the optional detail does not fit.
+		event.Text, event.Detail, event.Input, event.Output = "", "", "", ""
+		size = 0
+	}
+	l.appendActivityEventLocked(event, size)
+}
+
+func (l *assistantActivityLog) appendActivityEventLocked(event assistantStreamEvent, size int) {
+	l.tail.Reset()
 	l.events = append(l.events, event)
-	l.bytes += len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
+	l.bytes += size
+}
+
+func (l *assistantActivityLog) appendActivityTextLocked(last *assistantStreamEvent, text string) {
+	if l.tail.Len() == 0 {
+		l.tail.WriteString(last.Text)
+	}
+	l.tail.WriteString(text)
+	last.Text = l.tail.String()
+	l.bytes += len(text)
+}
+
+func assistantActivityKeepsToolState(kind string) bool {
+	return kind == "tool" || kind == "toolDone" || kind == "agentModel"
+}
+
+func assistantActivityDetailBytes(event domain.AssistantActivityEvent) int {
+	size := len(event.Text) + len(event.Detail) + len(event.Input) + len(event.Output)
+	if !assistantActivityKeepsToolState(event.Kind) {
+		// Count identifiers on detail records, even on an empty thinking start.
+		size += len(event.Kind) + len(event.ID) + len(event.Parent)
+	}
+	return size
 }
 
 // Text written between tool calls stays in the transcript, in order. A later
@@ -112,7 +165,7 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 	// The first delta may contain only the indentation of a code block.
 	// Keep it until there is text to record. A complete block has its own indentation.
 	if !continues && trimmed == "" {
-		if !event.Full && len(l.leadingSpace)+len(text) <= 32000 {
+		if !event.Full && (l.complete || len(l.leadingSpace)+len(text) <= 32000) {
 			l.leadingSpace += text
 		}
 		return
@@ -134,11 +187,12 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 			last := &l.events[len(l.events)-1]
 			previous := strings.TrimSpace(last.Text)
 			if previous != "" && (strings.HasPrefix(trimmed, previous) || strings.HasPrefix(replyCompact(trimmed), replyCompact(previous))) {
-				if len(text) > 32000 || l.bytes-len(last.Text)+len(text) > 512<<10 {
+				if !l.complete && (len(text) > 32000 || l.bytes-len(last.Text)+len(text) > assistantActivityByteLimit) {
 					l.truncated = true
 					return
 				}
 				l.bytes += len(text) - len(last.Text)
+				l.tail.Reset()
 				last.Text = text
 				return
 			}
@@ -146,28 +200,30 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 	}
 	if continues {
 		last := &l.events[len(l.events)-1]
-		if len(last.Text)+len(text) > 32000 || l.bytes+len(text) > 512<<10 {
+		if !l.complete && (len(last.Text)+len(text) > 32000 || l.bytes+len(text) > assistantActivityByteLimit) {
 			l.truncated = true
 			return
 		}
-		last.Text += text
-		l.bytes += len(text)
-		return
-	}
-	if len(l.events) >= 512 || l.bytes+len(text) > 512<<10 {
-		l.truncated = true
+		l.appendActivityTextLocked(last, text)
 		return
 	}
 	event.Kind = "text"
 	event.Full = false
 	event.Tool = ""
 	event.Detail = ""
-	event.Text = limitRunes(text, 32000)
+	event.Text = text
+	if !l.complete {
+		event.Text = limitRunes(text, 32000)
+	}
 	if event.ID == "" {
 		event.ID = fmt.Sprintf("text-%d", len(l.events))
 	}
-	l.events = append(l.events, event)
-	l.bytes += len(event.Text)
+	size := assistantActivityDetailBytes(event)
+	if !l.complete && l.bytes+size > assistantActivityByteLimit {
+		l.truncated = true
+		return
+	}
+	l.appendActivityEventLocked(event, size)
 }
 
 func (l *assistantActivityLog) dropTextLocked() {
@@ -178,7 +234,7 @@ func (l *assistantActivityLog) dropTextLocked() {
 			continue
 		}
 		kept = append(kept, event)
-		used += len(event.Text) + len(event.Detail)
+		used += assistantActivityDetailBytes(event)
 		if i < l.round {
 			round++
 		}
@@ -186,6 +242,7 @@ func (l *assistantActivityLog) dropTextLocked() {
 	l.round, l.roundText = round, ""
 	l.events = kept
 	l.bytes = used
+	l.tail.Reset()
 	l.leadingSpace = ""
 }
 
@@ -395,6 +452,7 @@ func assistantPromptMessages(messages []assistantMessage) []assistantMessage {
 	out := append([]assistantMessage(nil), messages...)
 	for i := range out {
 		out[i].Activity = nil
+		out[i].ActivityRef = ""
 		out[i].RunIDs = nil
 		out[i].Assets = nil
 		out[i].KnowledgeReads = nil

@@ -38,6 +38,8 @@ type executorModelCatalog struct {
 	CustomModel bool                   `json:"customModel,omitempty"`
 	Models      []executorModelInfo    `json:"models"`
 	Efforts     []executorEffortOption `json:"efforts"`
+	// RunnerDisabled marks a CLI the requested machine does not enable.
+	RunnerDisabled bool `json:"runnerDisabled,omitempty"`
 }
 
 type builtinExecutorModel struct {
@@ -237,6 +239,14 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	if h.engine != nil {
 		hasCredential = h.engine.ExecutorCredentials(user.ID, projectID)
 	}
+	// A role or step bound to a machine runs only the CLIs that machine enables.
+	var boundRunner *domain.Runner
+	if runnerID := strings.TrimSpace(c.Query("runnerId")); runnerID != "" && projectID != "" {
+		if runner, found := h.repo.Runner(runnerID); found && h.repo.CanUseRunner(runner, projectID, user.ID) {
+			boundRunner = &runner
+			hasCredential = engine.RunnerExecutorAccess(h.repo, user.ID, projectID, runner.ID)
+		}
+	}
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		id := engine
 		if engine == assistantEngineClaude {
@@ -245,9 +255,10 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		catalog := catalogs[id]
 		key, baseURL := assistantEngineCredential(user, engine)
 		catalog.Configured = hasCredential(engine)
+		catalog.RunnerDisabled = boundRunner != nil && !boundRunner.SupportsProvider(engine)
 		catalog.Personal = key != ""
 		catalogs[id] = catalog
-		models, _ := assistantDiscoveredModelsFor(c.Request.Context(), user, engine)
+		models := assistantDiscoveredModelsFor(c.Request.Context(), user, engine).models
 		if len(models) == 0 {
 			if engine != assistantEngineCodeBuddy && !assistantUsesBuiltinModels(user, engine) {
 				catalog.Models = []executorModelInfo{}

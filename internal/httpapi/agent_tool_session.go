@@ -543,7 +543,7 @@ func (s *AgentToolSession) trackDispatch(event assistantStreamEvent) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
-	case event.Kind == "tool" && (event.Tool == "Agent" || event.Tool == "Task"):
+	case event.Kind == "tool" && assistantDispatchTool(event.Tool):
 		if s.dispatches == nil {
 			s.dispatches = map[string]string{}
 		}
