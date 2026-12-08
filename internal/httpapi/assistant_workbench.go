@@ -730,6 +730,7 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 	}
 	global := c.Query("scope") == "all"
 	q := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	listWorkflows := workflowKindQuery(q)
 	kindFilter := c.Query("type")
 	allowedProjects := map[string]bool{}
 	projectNames := map[string]string{}
@@ -752,7 +753,7 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		} else if project == "" || (objectProject != project && !shared) {
 			return
 		}
-		if q != "" && !strings.Contains(strings.ToLower(name+" "+id+" "+projectNames[objectProject]), q) {
+		if q != "" && !(kind == "sop" && listWorkflows) && !strings.Contains(strings.ToLower(name+" "+id+" "+projectNames[objectProject]), q) {
 			return
 		}
 		out = append(out, domain.AssistantReference{Type: kind, ID: id, Name: name, ProjectID: objectProject, ProjectName: projectNames[objectProject]})
@@ -807,6 +808,18 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		return
 	}
 	c.JSON(200, out)
+}
+
+// workflowKindQuery reports whether a lowercased reference query names the
+// LOOP kind itself rather than one LOOP. LOOPs were called SOPs before the
+// rename and their names rarely contain either word, so such a query lists
+// every visible LOOP. Keep in sync with the command palette in web/app/access.js.
+func workflowKindQuery(q string) bool {
+	switch q {
+	case "sop", "sops", "loop", "loops", "流程", "工作流程":
+		return true
+	}
+	return false
 }
 
 // workbenchReferencePageSize is the page size of the global reference picker.
