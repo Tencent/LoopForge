@@ -2,14 +2,25 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
-## Unreleased — upstream v0.4.5 sync
+## 0.12.0 — Upstream v0.4.5 sync: English UI, multi-repository previews and runner renaming
 
-This section covers the merge of upstream LoopForge `v0.4.5` (0c98b64a, the 79 upstream commits after 88de4c63). The version number is set at release.
+Released: 2026-12-08
+
+This release merges upstream LoopForge `v0.4.5` (0c98b64a, the 79 upstream commits after 88de4c63, #91) into the fork.
+
+**Before you upgrade (from 0.11.0, PostgreSQL or MySQL)**. Installations on 0.10.0 or earlier upgrade to 0.11.0 first, following its notes below (the project-membership notice and the 0.10.0 Bot steps).
+
+- **Back up the database and `.env` yourself**, with the same commands as under 0.11.0 (file name `loopforge-0.11.0.sql`). The upgrade writes no automatic dump, and rolling back needs one.
+- **Idle sandbox containers of finished runs are now removed after 30 minutes** (upstream #1776): succeeded and cancelled runs as well as failed ones, while their workspace is kept. Waiting runs keep 2 hours. The next retry, approval or workspace open recreates the container and reruns environment installation, so the first action after a long pause takes longer. Nothing is deleted from the workspace.
+- **Custom Docker sandbox images get per-installation cache tags** (upstream #1746). The first run after the upgrade reuses an existing `agentflow-img-*` image by adding a scoped tag instead of rebuilding it. The old tags stay on the daemon; `docs/deployment.md` (「Docker image cache compatibility」) describes how to list and remove them once every engine and runner on that daemon is upgraded.
 
 **Upgrading an existing installation (from 0.11.0)**:
-1. `./start.sh pull` as usual. **No manual SQL is needed** on either database. Upstream's three new migrations are additive DDL that startup AutoMigrate also creates. They are renumbered after the fork's 064: 051→**065** `api_tokens.sealed_token`, 052→**066** `run_previews.site_backends`, 053→**067** `runners.display_name`. Repeatable MySQL scripts are in `migrations/` and PostgreSQL versions in `migrations/postgres/`, for external databases (optional).
-2. Execution machines: the fork runner now reports **0.17.0** (upstream runner 0.13.5 plus the fork-only 0.14.x capabilities). Runners on auto-update install it before their next task and keep their id. Fork 0.16.x runners keep working and are treated as upstream 0.13.3.
-3. The built-in Docker image and the seeded `generic-docker` sandbox now include `gh` (upstream #1646). The fork's `python3-pip`/`python3-venv` stay. Installations that already have a stored `generic-docker` Dockerfile keep it, and it still runs on the platform runtime image.
+1. `git fetch --tags && git checkout v0.12.0 && ./start.sh pull`. It keeps the existing `.env`, pulls `ghcr.io/goodloris/loopforge:0.12.0` and the browser sidecar `ghcr.io/goodloris/loopforge:browser-0.12.0`, starts 0.12.0 and replays the seeds through `scripts/install-schema-extensions.sh`. **No manual SQL is needed** on either database. Upstream's three new migrations are additive DDL that startup AutoMigrate also creates. They are renumbered after the fork's 064: 051→**065** `api_tokens.sealed_token`, 052→**066** `run_previews.site_backends`, 053→**067** `runners.display_name`. Repeatable MySQL scripts are in `migrations/` and PostgreSQL versions in `migrations/postgres/`, for external databases (optional; running them again changes nothing). No new `.env` variable is required.
+2. Execution machines: the fork runner now reports **0.17.0** (upstream runner 0.13.5 plus the fork-only 0.14.x capabilities). Runners on auto-update (the default) install it before their next claimed task and keep their id. Fork 0.16.x runners keep working and are treated as upstream 0.13.3; they lack upstream's rework artifact cleanup (0.13.5). Upgrade them in place with `curl -fsSL <platform>/runners/install.sh | bash -s -- --upgrade`.
+3. The built-in Docker image and the seeded `generic-docker` sandbox now include `gh` (upstream #1646). The fork's `python3-pip`/`python3-venv` stay. An installation that already has a stored `generic-docker` Dockerfile keeps it; it still runs on the platform runtime image, which now has `gh`.
+4. Access keys created on 0.12.0 can be copied again later by their owner from 「访问密钥」 (upstream #1716). The platform now stores them encrypted with `AGENTFLOW_CREDENTIAL_KEYS` (or `AGENTFLOW_SESSION_SECRET` when that is unset) next to the hash, so a database dump together with `.env` can recover them: keep both backups private. Keys created earlier have only a hash and cannot be copied again; create a new key if you need its MCP prompt. Revoking a key clears the stored copy.
+
+**Rolling back to 0.11.0**: keep the platform stopped (`./start.sh stop platform`), recreate the database and load the dump taken before the upgrade, then `git checkout v0.11.0 && ./start.sh`. Work done on 0.12.0 after the dump is lost. Runners already on 0.17.0 reinstall 0.16.0 from the platform before their next task and keep their id.
 
 ### Changes
 
