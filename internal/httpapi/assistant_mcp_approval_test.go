@@ -23,7 +23,7 @@ const mcpApprovalWriteRequest = `{"jsonrpc":"2.0","id":1,"method":"tools/call","
 func mcpApprovalSession(t *testing.T, store *repo.Store, owner int64, actor domain.User, sessionID, projectID, runnerID, mode string) (*AgentToolSession, <-chan json.RawMessage) {
 	t.Helper()
 	calls := make(chan json.RawMessage, 10)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var request agentToolRPCRequest
 		if json.NewDecoder(r.Body).Decode(&request) != nil {
 			w.WriteHeader(http.StatusBadRequest)

@@ -268,7 +268,7 @@ func TestWeKnoraConnectorReadOnlyScopeAndEvidence(t *testing.T) {
 }
 
 func TestMCPConnectorReadOnlyFilterAndCustomRegistryExtension(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
 			Method string         `json:"method"`
@@ -389,7 +389,7 @@ func TestProxyTokenSignVerify(t *testing.T) {
 
 func TestMCPConnectorAllowedToolsAndVendorAdapters(t *testing.T) {
 	var lastRetrievalArgs map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
 			Method string         `json:"method"`

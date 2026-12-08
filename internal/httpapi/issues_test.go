@@ -1701,7 +1701,7 @@ func TestImportTAPDIssueFromURL(t *testing.T) {
 	}
 	repoID := putPlatformImportRepo(t, s)
 	payload := `{"data":[{"id":"1010000000100000555","name":"国际站取回绑定套餐域名逻辑对齐国内站","status":"status_38","priority":"3"}]}`
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`
@@ -2039,7 +2039,7 @@ func TestImportTAPDIssueUsesHandlerThenImporter(t *testing.T) {
 
 func newTAPDImportHandler(t *testing.T, s *repo.Store, root, payload string) http.Handler {
 	t.Helper()
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`

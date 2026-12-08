@@ -107,7 +107,7 @@ func TestUpsertTAPDBug(t *testing.T) {
 func mockTAPDMultiGateway(t *testing.T, storiesPayload, bugsPayload string, calls *atomic.Int32, lastArgs *map[string]any) *httptest.Server {
 	t.Helper()
 	var initialized atomic.Bool
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`

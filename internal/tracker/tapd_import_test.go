@@ -242,7 +242,7 @@ func TestSyncTAPDStoryDoesNotScoreOrGate(t *testing.T) {
 func mockTAPDStoriesGateway(t *testing.T, payload string) *httptest.Server {
 	t.Helper()
 	var initialized atomic.Bool
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64           `json:"id"`
 			Method string          `json:"method"`

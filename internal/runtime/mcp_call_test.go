@@ -43,7 +43,7 @@ func TestMCPCallAliasesMatchURLAndInstallID(t *testing.T) {
 }
 
 func TestMCPCallCLIInvokesBoundHTTPServer(t *testing.T) {
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer mcp-token" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

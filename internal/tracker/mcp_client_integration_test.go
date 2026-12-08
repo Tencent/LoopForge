@@ -11,7 +11,7 @@ import (
 
 func TestMCPClientHandshakeAuthAndToolCall(t *testing.T) {
 	var initialized atomic.Bool
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -54,7 +54,7 @@ func TestMCPClientHandshakeAuthAndToolCall(t *testing.T) {
 
 func TestMCPClientReadsSSEResponseAndToolErrors(t *testing.T) {
 	var calls atomic.Int32
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`

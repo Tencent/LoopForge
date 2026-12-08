@@ -35,7 +35,7 @@ func TestKnowledgeToolDescriptionAndCatalogPromptContext(t *testing.T) {
 
 	var listDocsCalls atomic.Int32
 	gate := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var rpc struct {
 			ID     any    `json:"id"`
 			Method string `json:"method"`
@@ -113,7 +113,7 @@ func TestKnowledgeToolDescriptionAndCatalogPromptContext(t *testing.T) {
 }
 
 func TestKnowledgeProxyRPCHandleInitializeAndToolsList(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var rpc struct {
 			ID     any    `json:"id"`
 			Method string `json:"method"`

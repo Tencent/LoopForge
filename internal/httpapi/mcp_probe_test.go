@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/mcpclient"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,7 +26,7 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 		}
 	}
 	var calls atomic.Int32
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	remote := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Header.Get("Authorization") != "Bearer test-probe-token" {
 			t.Error("probe did not attach the saved header")
@@ -120,5 +121,59 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 	before := calls.Load()
 	if out := probe(81, "reachable"); out.Code != http.StatusOK || strings.TrimSpace(out.Body.String()) != `{"code":"egress"}` || calls.Load() != before {
 		t.Fatalf("blocked probe = %d %s, remote calls = %d (was %d)", out.Code, out.Body.String(), calls.Load(), before)
+	}
+}
+
+func TestMCPProbeDiscoversStatelessToolsWithoutCallingThem(t *testing.T) {
+	_, st := newTestAuthServer(t, nil)
+	t.Setenv(approvalEgressAllowCIDRsEnv, "127.0.0.1/32")
+	const ownerID = 81
+	if err := st.PutUser(domain.User{ID: ownerID, LoginName: "discovery-probe-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	var discoveries, lists, unexpected atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.Header.Get("Mcp-Method") != request.Method || r.Header.Get("Authorization") != "Bearer discovery-probe-fixture" {
+			t.Error("probe omitted saved credentials or protocol method metadata")
+		}
+		var result any
+		switch request.Method {
+		case "server/discover":
+			discoveries.Add(1)
+			result = map[string]any{"resultType": "complete", "supportedVersions": []string{mcpclient.ModernProtocolVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			lists.Add(1)
+			result = map[string]any{"resultType": "complete", "tools": []map[string]any{{"name": "search"}, {"name": "write"}}}
+		default:
+			unexpected.Add(1)
+			t.Errorf("probe sent unexpected method %q", request.Method)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+	}))
+	t.Cleanup(remote.Close)
+	if err := st.PutMCPServer(domain.MCPServerDefinition{ID: "discovery-probe", Name: "Discovery", Scope: "personal", OwnerUserID: ownerID, Transport: "http", URL: remote.URL, Headers: map[string]string{"Authorization": "Bearer discovery-probe-fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	h := &mcpHandlers{deps: &deps{repo: st}}
+	route := gin.New()
+	route.POST("/api/mcp-servers/:id/probe", h.probeMCPServer)
+	request := httptest.NewRequest(http.MethodPost, "/api/mcp-servers/discovery-probe/probe", nil)
+	request = request.WithContext(context.WithValue(request.Context(), requestUserContextKey{}, &auth.User{ID: ownerID}))
+	response := httptest.NewRecorder()
+	route.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != `{"code":"ok","toolCount":2}` || discoveries.Load() != 1 || lists.Load() != 1 || unexpected.Load() != 0 {
+		t.Fatalf("probe = %d %s; discoveries=%d lists=%d unexpected=%d", response.Code, response.Body.String(), discoveries.Load(), lists.Load(), unexpected.Load())
 	}
 }

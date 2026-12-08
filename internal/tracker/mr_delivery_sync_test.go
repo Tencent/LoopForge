@@ -111,7 +111,7 @@ func TestSyncMRDeliveryStatesKeepsMergedRowsOnLookupFailure(t *testing.T) {
 }
 
 func TestDiscoverPromoteMRsRegistersBaselineToDefault(t *testing.T) {
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`

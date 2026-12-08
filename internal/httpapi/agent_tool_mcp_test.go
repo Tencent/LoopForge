@@ -32,7 +32,7 @@ func TestAgentToolMCPProtocolAndSecurity(t *testing.T) {
 	if !ok {
 		t.Fatal("seed user")
 	}
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Method string `json:"method"`
@@ -283,7 +283,7 @@ func TestScheduledAgentToolAllowsExternalTAPDWrite(t *testing.T) {
 		t.Fatal("seed user")
 	}
 	var inner string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Method string `json:"method"`
@@ -332,7 +332,7 @@ func TestScheduledAgentToolAllowsExternalTAPDWrite(t *testing.T) {
 }
 
 func TestMCPClientPreservesInputSchema(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Method string `json:"method"`
@@ -371,7 +371,7 @@ func TestConversationMCPFollowsApprovalModeOnly(t *testing.T) {
 		t.Fatal("seed user")
 	}
 	var called []string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Method string `json:"method"`
@@ -476,7 +476,7 @@ func TestAgentToolGatewayToolListOmitsOutputSchema(t *testing.T) {
 	if !ok {
 		t.Fatal("seed user")
 	}
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(legacyMCPHandler(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Method string `json:"method"`

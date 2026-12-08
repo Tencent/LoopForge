@@ -12,8 +12,10 @@ set -euo pipefail
 "$@" install chromium
 
 if getent hosts archive.ubuntu.com >/dev/null || getent hosts azure.archive.ubuntu.com >/dev/null; then
-  "$@" install-deps chromium && exit 0
-  echo "::warning::Playwright system dependencies failed to install" >&2
+  # A reachable mirror may still stall during apt downloads. Bound that wait
+  # so the library check below can run before the entire CI job times out.
+  timeout --kill-after=30s 180s "$@" install-deps chromium && exit 0
+  echo "::warning::Playwright system dependencies failed to install or timed out" >&2
 else
   echo "::warning::Ubuntu archives do not resolve; skipping Playwright system dependencies" >&2
 fi

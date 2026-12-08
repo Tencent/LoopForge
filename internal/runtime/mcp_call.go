@@ -449,6 +449,12 @@ func mcpCallMain(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "serve":
+		if err := mcpCallServe(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			return 1
+		}
+		return 0
 	case "call":
 		if err := mcpCallInvoke(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
@@ -476,7 +482,8 @@ func mcpCallMain(args []string) int {
 const mcpCallUsage = `用法:
   agentflow mcp call <server> <tool> [json-args]
   agentflow mcp tools <server>
-  agentflow mcp list`
+  agentflow mcp list
+  agentflow mcp serve <server-id>`
 
 func mcpCallInvoke(args []string) error {
 	if len(args) < 2 {
@@ -507,8 +514,13 @@ func mcpCallInvoke(args []string) error {
 	if rawArgs == "" {
 		rawArgs = "{}"
 	}
+	if !json.Valid([]byte(rawArgs)) {
+		return fmt.Errorf("工具参数必须是有效 JSON 对象")
+	}
 	var parsed map[string]any
-	if err := json.Unmarshal([]byte(rawArgs), &parsed); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(rawArgs))
+	decoder.UseNumber()
+	if err := decoder.Decode(&parsed); err != nil {
 		return fmt.Errorf("工具参数必须是 JSON 对象: %w", err)
 	}
 	var text string

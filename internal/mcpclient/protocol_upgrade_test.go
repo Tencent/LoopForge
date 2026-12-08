@@ -21,6 +21,9 @@ func TestInitializeFallbackAndStructuredContent(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if rejectDiscovery(w, int64(req.ID.(float64)), req.Method) {
+			return
+		}
 		switch req.Method {
 		case "initialize":
 			v, _ := req.Params["protocolVersion"].(string)

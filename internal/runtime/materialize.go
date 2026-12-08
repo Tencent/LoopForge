@@ -199,6 +199,10 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		return compiled, err
 	}
 	runtimeMCP := prepareMCPServersForDriver(mergedMCP, driver)
+	runtimeMCP, err = prepareHTTPMCPForCLI(workspace, configRoot, driver, runtimeMCP)
+	if err != nil {
+		return compiled, err
+	}
 	entries, err := mcpConfigEntries(runtimeMCP)
 	if err != nil {
 		return compiled, err

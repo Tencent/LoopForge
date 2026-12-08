@@ -3,8 +3,10 @@ package httpapi
 import (
 	"agentflow/internal/knowledge"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -314,11 +316,12 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		session.mu.Unlock()
 		return terminalToolDescriptors(session.Mode, session.ExecMode)
 	}
-	if len(session.catalog) > 0 {
+	if len(session.catalog) > 0 && (len(session.MCPServers) == 0 || time.Now().Before(session.catalogExpiresAt)) {
 		out := append([]agentToolDescriptor{}, session.catalog...)
 		session.mu.Unlock()
 		return out
 	}
+	session.catalogExpiresAt = time.Now().Add(agentToolCatalogTTL)
 	clarifyRepos := len(session.clarifyRepos) > 0
 	session.mu.Unlock()
 
@@ -439,10 +442,6 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 }
 
 func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *AgentToolSession, server domain.MCPServerDefinition) ([]mcpclient.Tool, error) {
-	key := strings.TrimSpace(server.ID) + "|" + strings.TrimSpace(server.URL)
-	if tools, ok := agentToolUpstreamCache.get(key); ok {
-		return tools, nil
-	}
 	caller := session.User
 	if server.Scope != "personal" && session.Mode == AgentToolClarify {
 		caller = h.clarifyMCPUser(domain.Issue{ProjectID: session.ProjectID}, session.User)
@@ -451,13 +450,27 @@ func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *Agent
 	if err != nil {
 		return nil, err
 	}
-	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(20 * time.Second)
-	tools, err := client.ListToolsContext(ctx)
-	if err != nil {
-		return nil, err
+	definition, _ := json.Marshal(bound)
+	key := fmt.Sprintf("%d|%s|%x", caller.ID, session.ProjectID, sha256.Sum256(definition))
+	snapshot, ok := agentToolUpstreamCache.getSnapshot(key)
+	if !ok {
+		client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(20 * time.Second)
+		defer client.Close()
+		var err error
+		snapshot, err = client.ListToolsSnapshotContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		agentToolUpstreamCache.putSnapshot(key, snapshot)
 	}
-	agentToolUpstreamCache.put(key, tools)
-	return tools, nil
+	session.mu.Lock()
+	if !snapshot.Cacheable {
+		session.catalogExpiresAt = time.Now()
+	} else if snapshot.ExpiresAt.Before(session.catalogExpiresAt) {
+		session.catalogExpiresAt = snapshot.ExpiresAt
+	}
+	session.mu.Unlock()
+	return snapshot.Tools, nil
 }
 
 func (c *agentToolCatalogCache) get(key string) ([]mcpclient.Tool, bool) {
@@ -627,4 +640,26 @@ func sopDesignerCatalog(session *AgentToolSession) []agentToolDescriptor {
 	out = append(out, agentToolDescriptor{Name: "workbench_tool_schema", Description: "读取平台工具的准确参数契约。提交 workflows_save 草稿前先读取它的 schema；不要猜字段或参数包装。", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}`), Kind: "workbench"})
 	out = append(out, terminalToolDescriptors(session.Mode, session.ExecMode)...)
 	return out
+}
+
+func (c *agentToolCatalogCache) getSnapshot(key string) (mcpclient.ToolsSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	item, ok := c.items[key]
+	if !ok || !time.Now().Before(item.expiresAt) {
+		return mcpclient.ToolsSnapshot{}, false
+	}
+	return mcpclient.ToolsSnapshot{Tools: item.tools, Cacheable: true, ExpiresAt: item.expiresAt}, true
+}
+func (c *agentToolCatalogCache) putSnapshot(key string, snapshot mcpclient.ToolsSnapshot) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !snapshot.Cacheable || !time.Now().Before(snapshot.ExpiresAt) {
+		delete(c.items, key)
+		return
+	}
+	if c.items == nil {
+		c.items = map[string]agentToolCatalogCacheEntry{}
+	}
+	c.items[key] = agentToolCatalogCacheEntry{tools: snapshot.Tools, expiresAt: snapshot.ExpiresAt}
 }
