@@ -13,8 +13,26 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
+
+func TestWorkspacePromptGuidesShallowClones(t *testing.T) {
+	for _, lang := range []locale.Language{locale.Chinese, locale.English} {
+		t.Run(string(lang), func(t *testing.T) {
+			session := &AgentToolSession{
+				RuntimeMode: domain.AssistantModeWorkspace,
+				ctx:         locale.WithContext(t.Context(), lang),
+			}
+			prompt := agentToolSessionInstructions(session)
+			for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches --add origin " + lang.Text("<新分支>", "<new-branch>")} {
+				if !strings.Contains(prompt, command) {
+					t.Errorf("workspace instructions omit %q", command)
+				}
+			}
+		})
+	}
+}
 
 func TestRuntimeModeSwitchDoesNotNarrateInternalHandoff(t *testing.T) {
 	s := &AgentToolSession{}

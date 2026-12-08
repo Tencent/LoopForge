@@ -55,6 +55,8 @@ const COPY = {
     '依赖私有仓库的 LOOP 将无法克隆或推送仓库。',
     '使用 CodeBuddy 自带的模型',
     '目录为空时，AI 对话列出 Cursor CLI 支持的模型。获取可用模型可以改成自己的目录，也可以手动添加。',
+    '为新密钥启用 Sign in to the Cursor CLI and SDK 权限',
+    '粘贴 grok_ 或已有的 crsr_ 个人密钥并保存',
     'AI 对话将不能再切换到 Pi，以 Pi 运行的 LOOP 节点将无法执行，Base URL、协议与模型目录一并清空。',
   ],
 };
