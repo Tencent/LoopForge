@@ -1,4 +1,5 @@
-import { actionName } from "./platform.js";
+import { actionName, draftName } from "./platform.js";
+import { displayCopy, uiText } from "./display-copy.js";
 
 const canonical = (value) =>
   Array.isArray(value)
@@ -102,6 +103,7 @@ export function operationSummary(
   const named = (type, id) =>
     references.find((r) => r.type === type && r.id === id)?.name || id;
   const target = draft.path?.id || body.id;
+  const name = draftName(draft);
   const existingProject =
     draft.tool === "projects_save" && projects.some((p) => p.id === target);
   // Mirrors saveProject: a new project without a workflowId is bound to the
@@ -142,11 +144,11 @@ export function operationSummary(
       "项目",
       project ? projects.find((p) => p.id === project)?.name || project : "",
     ],
-    ["名称", body.name || body.title],
+    ["名称", name],
     // A resolved target that repeats the name says nothing new.
     [
-      "目标",
-      targetName === (body.name || body.title) && targetName !== target
+      uiText("目标", "Target"),
+      targetName === name && targetName !== target
         ? ""
         : targetName,
     ],
@@ -164,9 +166,11 @@ export function operationSummary(
     ],
     ["节点", nodeName],
     ["说明", body.description || body.reason],
+    ["澄清结论", draft.tool === "issues_dispatch" ? body.clarification : ""],
   ].filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
   );
+  const title = actionName(draft.tool);
   const effect =
     {
       issues_import_tapd:
@@ -179,8 +183,11 @@ export function operationSummary(
       projects_save: existingProject
         ? "修改这个项目的设置。"
         : "新建一个独立项目，不归属当前对话所在的项目。",
-    }[draft.tool] || `${actionName(draft.tool)}，使用下方列出的目标与参数。`;
-  return { title: actionName(draft.tool), fields, effect };
+    }[draft.tool] || uiText(
+      `${title}，使用下方列出的目标与参数。`,
+      `${displayCopy(title)} using the target and parameters below.`,
+    );
+  return { title, fields, effect };
 }
 // The object an operation acts on, as the reference type the workbench
 // reference API returns. Projects come from the project list instead.
@@ -223,9 +230,17 @@ export function operationReferenceLookups(draft) {
   add("sop", body.workflowId);
   if (draft.tool !== "issues_import_tapd")
     for (const id of repositoryIds(body)) add("repository", id);
-  const type = targetReferenceType(draft.tool);
-  if (type) add(type, draft.path?.id || body.id);
+  const target = operationTargetReference(draft);
+  if (target) add(target.type, target.id);
   return out;
+}
+// The object an operation writes or acts on, as a reference lookup; null when
+// the draft names none (a new object whose ID the platform will assign).
+export function operationTargetReference(draft) {
+  const type = targetReferenceType(draft?.tool);
+  const raw = draft?.path?.id || draft?.body?.id;
+  const id = typeof raw === "string" ? raw.trim() : "";
+  return type && id ? { type, id } : null;
 }
 export function operationError(value) {
   const text =

@@ -25,6 +25,8 @@ type userWithConfig struct {
 	DeptID                       int        `gorm:"column:dept_id"`
 	DeptName                     string     `gorm:"column:dept_name"`
 	PlatformRole                 string     `gorm:"column:platform_role"`
+	DisabledAt                   *time.Time `gorm:"column:disabled_at"`
+	DisabledBy                   string     `gorm:"column:disabled_by"`
 	GitToken                     *string    `gorm:"column:git_token"`
 	GitSSHKeyConfigured          bool       `gorm:"column:git_ssh_key_configured"`
 	GitHTTPCredentialsConfigured bool       `gorm:"column:git_http_credentials_configured"`
@@ -48,7 +50,7 @@ type userWithConfig struct {
 }
 
 const userSelectColumns = `u.id, u.staff_id, u.login_name, u.chinese_name, u.dept_id, u.dept_name,
-	COALESCE(u.platform_role, '') AS platform_role,
+	COALESCE(u.platform_role, '') AS platform_role, u.disabled_at, COALESCE(u.disabled_by, '') AS disabled_by,
 	c.git_token, EXISTS (SELECT 1 FROM user_git_ssh_keys k WHERE k.user_id = u.id) AS git_ssh_key_configured,
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id) AS git_http_credentials_configured,
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id AND h.host = 'github.com') AS github_credential_configured,
@@ -62,6 +64,7 @@ func (r userWithConfig) toDomain() domain.User {
 	u := domain.User{
 		ID: r.ID, StaffID: r.StaffID, LoginName: r.LoginName, ChineseName: r.ChineseName,
 		DeptID: r.DeptID, DeptName: r.DeptName, PlatformRole: r.PlatformRole,
+		DisabledAt: r.DisabledAt, DisabledBy: r.DisabledBy,
 		CodeBuddyInternetEnvironment: r.CodeBuddyInternetEnvironment,
 		CodeBuddyModels:              decodeCLIModels(r.CodeBuddyModels),
 		GitSSHKeyConfigured:          r.GitSSHKeyConfigured,
@@ -276,6 +279,7 @@ type UserCredentialUpdate struct {
 	CodexModels                  *[]domain.CLIModel        `json:"codexModels"`
 	ClaudeCodeAPIKey             string                    `json:"claudeCodeApiKey"`
 	ClaudeCodeAPIKeyClear        bool                      `json:"claudeCodeApiKeyClear"`
+	ClaudeCodeAuthMode           string                    `json:"claudeCodeAuthMode"`
 	ClaudeCodeBaseURL            *string                   `json:"claudeCodeBaseUrl"`
 	ClaudeCodeModels             *[]domain.CLIModel        `json:"claudeCodeModels"`
 	// AgentCLICredentials updates the agent CLIs by kind; absent fields keep
@@ -336,7 +340,20 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		user.CodeBuddyBaseURL = strings.TrimSpace(*update.CodeBuddyBaseURL)
 	}
 	if update.CodeBuddyInternetEnvironment != nil {
-		user.CodeBuddyInternetEnvironment = strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		environment := strings.TrimSpace(*update.CodeBuddyInternetEnvironment)
+		endpointTypeChanged := domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) != domain.CodeBuddyUsesEnterpriseEndpoint(environment)
+		if update.CodeBuddyBaseURL == nil && endpointTypeChanged {
+			// The stored URL belongs to its original endpoint type.
+			user.CodeBuddyBaseURL = ""
+		}
+		user.CodeBuddyInternetEnvironment = environment
+	}
+	if domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		if update.CodeBuddyAPIKeyClear {
+			user.CodeBuddyInternetEnvironment = ""
+		} else if user.CodeBuddyBaseURL == "" && (update.CodeBuddyInternetEnvironment != nil || update.CodeBuddyBaseURL != nil || strings.TrimSpace(update.CodeBuddyAPIKey) != "") {
+			return domain.User{}, domain.ErrCodeBuddyEnterpriseEndpointRequired
+		}
 	}
 	if update.CodeBuddyModels != nil {
 		models, err := normalizeCLIModels(*update.CodeBuddyModels)
@@ -352,8 +369,15 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	}
 	if update.ClaudeCodeAPIKeyClear {
 		user.ClaudeCodeAPIKey = ""
-	} else if value := strings.TrimSpace(update.ClaudeCodeAPIKey); value != "" {
-		user.ClaudeCodeAPIKey = value
+	} else if value := strings.TrimSpace(update.ClaudeCodeAPIKey); value != "" || update.ClaudeCodeAuthMode != "" {
+		if value == "" {
+			value = user.ClaudeCodeAPIKey
+		}
+		credential, err := domain.NormalizeClaudeCodeCredential(value, update.ClaudeCodeAuthMode)
+		if err != nil {
+			return domain.User{}, err
+		}
+		user.ClaudeCodeAPIKey = credential
 	}
 	if update.CodexBaseURL != nil {
 		user.CodexBaseURL = strings.TrimSpace(*update.CodexBaseURL)
@@ -482,6 +506,14 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 			}
 			cred.Protocol = protocol
 		}
+		if kind == "agy" && (update.BaseURL != nil || update.Protocol != nil) &&
+			domain.NormalizeAgentCLIProtocol(kind, cred.Protocol) == domain.AgentCLIProtocolGemini {
+			baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return err
+			}
+			cred.BaseURL = baseURL
+		}
 		discovered := update.DiscoveredForKey != ""
 		if update.Models != nil && (!discovered || (!cred.ModelsCustomized && cred.APIKey == update.DiscoveredForKey)) {
 			models, err := normalizeCLIModels(*update.Models)
@@ -570,6 +602,9 @@ func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
 		if name == id {
 			name = ""
 		}
+		if model.ContextWindow < 0 || model.ContextWindow > domain.MaxConfiguredContextWindow {
+			return nil, fmt.Errorf("模型 %s 的上下文大小需在 1–%d Token 之间，或留空使用默认值", id, domain.MaxConfiguredContextWindow)
+		}
 		efforts, defaultEffort, err := normalizeCLIModelEfforts(model.Efforts, model.DefaultEffort)
 		if err != nil {
 			return nil, fmt.Errorf("模型 %s：%w", id, err)
@@ -583,7 +618,7 @@ func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
 			return nil, fmt.Errorf("模型 %s：%w", id, err)
 		}
 		out = append(out, domain.CLIModel{
-			ID: id, Name: name, Efforts: efforts, DefaultEffort: defaultEffort,
+			ID: id, Name: name, ContextWindow: model.ContextWindow, Efforts: efforts, DefaultEffort: defaultEffort,
 			ReasoningEfforts: reasoningEfforts, DiscoveredReasoningEfforts: discoveredEfforts,
 		})
 	}

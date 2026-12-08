@@ -39,16 +39,19 @@ func ArchiveDir(workspace, sourcePath, indexFile string, limits Limits, dst io.W
 	if err != nil {
 		return Result{}, err
 	}
-	root := filepath.Join(workspace, filepath.FromSlash(rel))
-	info, err := os.Lstat(root)
-	if err != nil {
-		return Result{}, fmt.Errorf("open preview source: %w", err)
-	}
-	if !info.IsDir() {
-		return Result{}, fmt.Errorf("preview source %q is not a directory", rel)
-	}
-	if err := rejectSpecial(root, info); err != nil {
-		return Result{}, err
+	root := workspace
+	for _, part := range strings.Split(rel, "/") {
+		root = filepath.Join(root, part)
+		info, err := os.Lstat(root)
+		if err != nil {
+			return Result{}, fmt.Errorf("open preview source: %w", err)
+		}
+		if err := rejectSpecial(root, info); err != nil {
+			return Result{}, err
+		}
+		if !info.IsDir() {
+			return Result{}, fmt.Errorf("preview source %q is not a directory", rel)
+		}
 	}
 
 	entries, expanded, err := collectRegularFiles(workspace, root, limits)
@@ -485,6 +488,10 @@ var historyCalls = [][]byte{[]byte("pushState"), []byte("replaceState")}
 // UsesHistoryAPI reports whether any page or script in the archive calls
 // history.pushState/replaceState, which every client-side router does.
 func UsesHistoryAPI(src io.Reader, limits Limits) (bool, error) {
+	return usesHistoryAPI(src, limits, "")
+}
+
+func usesHistoryAPI(src io.Reader, limits Limits, site string) (bool, error) {
 	dec, err := zstd.NewReader(src)
 	if err != nil {
 		return false, err
@@ -506,6 +513,9 @@ func UsesHistoryAPI(src io.Reader, limits Limits) (bool, error) {
 		files++
 		if err := checkTarFileCount(files, limits); err != nil {
 			return false, err
+		}
+		if site != "" && !strings.HasPrefix(hdr.Name, site+"/") {
+			continue
 		}
 		switch strings.ToLower(path.Ext(hdr.Name)) {
 		case ".js", ".mjs", ".cjs", ".html", ".htm":

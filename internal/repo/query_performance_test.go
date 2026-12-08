@@ -281,6 +281,36 @@ func TestRunViewLimitsLargeTextBeforeTransfer(t *testing.T) {
 	}
 }
 
+func TestFailedRunViewProjectsBoundedTail(t *testing.T) {
+	s := queryTestStore(t)
+	id := fmt.Sprintf("failure-tail-%d", time.Now().UnixNano())
+	tail := strings.Repeat("终🙂", domain.RunFailureTailChars/2)
+	output := strings.Repeat("开", domain.RunOutputPreviewChars+1) + tail
+	nodes := map[string]*domain.NodeRun{
+		"failed":  {NodeID: "failed", Status: "failed", Output: output},
+		"short":   {NodeID: "short", Status: "failed", Output: "短"},
+		"success": {NodeID: "success", Status: "succeeded", Output: output},
+	}
+	if err := s.PutRun(domain.Run{ID: id, Status: "failed", Nodes: nodes}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.DeleteRun(id) })
+	view, ok := s.RunView(id)
+	if !ok || len(view.Nodes) != len(nodes) {
+		t.Fatal("missing run view nodes")
+	}
+	if view.Nodes["failed"].OutputTail != tail || view.Nodes["failed"].Output != strings.Repeat("开", domain.RunOutputPreviewChars+1) {
+		t.Fatal("long failure lost original head or tail")
+	}
+	if view.Nodes["short"].OutputTail != "" || view.Nodes["success"].OutputTail != "" {
+		t.Fatal("unexpected tail on short or successful output")
+	}
+	full, ok := s.Run(id)
+	if !ok || full.Nodes["failed"].Output != output || full.Nodes["failed"].OutputTail != "" {
+		t.Fatal("full run was modified")
+	}
+}
+
 func TestUnchangedMRLinkDoesNotWrite(t *testing.T) {
 	s := queryTestStore(t)
 	project := fmt.Sprintf("mr-query-%d", time.Now().UnixNano())
