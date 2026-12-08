@@ -268,6 +268,7 @@ func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, ke
 	}
 	var models []assistantDiscoveredModel
 	seen := map[string]bool{}
+	seenPageTokens := map[string]bool{}
 	pageToken := ""
 	for page := 1; ; page++ {
 		pageURL, err := geminiModelsPageURL(baseURL, pageToken)
@@ -324,12 +325,13 @@ func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, ke
 		if next == "" {
 			return models, nil
 		}
-		if next == pageToken {
+		if seenPageTokens[next] {
 			return nil, fmt.Errorf("Gemini 模型接口返回了重复的分页游标 %q", next)
 		}
 		if page >= assistantDiscoveryMaxPages {
 			return nil, fmt.Errorf("Gemini 模型分页超过 %d 页", assistantDiscoveryMaxPages)
 		}
+		seenPageTokens[next] = true
 		pageToken = next
 	}
 }
