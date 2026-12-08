@@ -843,7 +843,7 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 	}
 	if c.Request.Method == http.MethodPut {
 		var v domain.SkillDefinition
-		if decode(c, &v) {
+		if decodeSkillDefinition(c, &v) {
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
 			if v.ID == "" || v.Name == "" || v.ProjectID == "" {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})

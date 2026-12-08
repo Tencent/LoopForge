@@ -39,12 +39,12 @@ func projectIssues(db *gorm.DB, projectID string) ([]domain.Issue, error) {
 	return out, nil
 }
 
-// PutIssueWithRelations saves issue, with images when it is new, while it
-// holds its project's row lock. relate settles the parent and prerequisites
-// against the project's requirements as they are under that lock, so two
-// concurrent saves cannot each pass on a stale graph and together form a
-// cycle. An error from relate aborts the save and is returned unchanged.
-func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueImage, relate func(*domain.Issue, []domain.Issue) error) error {
+// PutIssueWithRelations saves issue, with images and attachments when it is
+// new, while it holds its project's row lock. relate settles the parent and
+// prerequisites against the project's requirements as they are under that
+// lock, so two concurrent saves cannot each pass on a stale graph and together
+// form a cycle. An error from relate aborts the save and is returned unchanged.
+func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueImage, attachments []IssueAttachment, relate func(*domain.Issue, []domain.Issue) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	issue, err := r.prepareIssueForSave(issue, false, false)
@@ -62,10 +62,10 @@ func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueIma
 		if err := relate(&issue, current); err != nil {
 			return err
 		}
-		if len(images) == 0 {
+		if len(images) == 0 && len(attachments) == 0 {
 			return upsert(tx, "issues", issueValues(issue))
 		}
-		return createIssueWithImages(tx, issue, images)
+		return createIssueWithAssets(tx, issue, images, attachments)
 	})
 }
 

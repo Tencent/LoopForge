@@ -16,6 +16,19 @@ test('global search finds a requirement by its displayed key after a cold start'
   assert.match(result.textContent, /CARE-17/);
 });
 
+test('global search lists LOOPs for their former name SOP and for 工作流程', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.data.projects=[{id:'support',name:'Support',key:'CARE'}];state.projectFilter='support';state.data.issues=[];state.issueSnapshotReady=true;state.data.workflows=[{id:'wf-review',projectId:'support',name:'需求评审',status:'published'},{id:'generic-backend-delivery',name:'通用后端交付',generic:true}];openCommandPalette()`);
+  for (const query of ['SOP', '工作流程']) {
+    app.document.querySelector('#commandSearch').value = query;
+    app.evaluate('renderCommandResults()');
+    const text = app.document.querySelector('#commandResults').textContent;
+    assert.match(text, /需求评审/, query);
+    assert.match(text, /通用后端交付/, query);
+  }
+});
+
 test('opening a search result keeps its project and requirement in the URL until the drawer closes', async (t) => {
   const app = await loadApp();
   t.after(app.close);

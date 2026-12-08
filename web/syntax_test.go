@@ -2812,7 +2812,7 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
-	for _, want := range []string{"Object.assign(state.data,{issues,tasks,runs});state.issueSnapshotReady=true;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
 		if !strings.Contains(issues, want) {
 			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
 		}

@@ -506,6 +506,14 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 			}
 			cred.Protocol = protocol
 		}
+		if kind == "agy" && (update.BaseURL != nil || update.Protocol != nil) &&
+			domain.NormalizeAgentCLIProtocol(kind, cred.Protocol) == domain.AgentCLIProtocolGemini {
+			baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return err
+			}
+			cred.BaseURL = baseURL
+		}
 		discovered := update.DiscoveredForKey != ""
 		if update.Models != nil && (!discovered || (!cred.ModelsCustomized && cred.APIKey == update.DiscoveredForKey)) {
 			models, err := normalizeCLIModels(*update.Models)
