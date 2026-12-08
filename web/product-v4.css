@@ -30,8 +30,10 @@ html[data-theme="dark"] {
 .app-shell {
   display: grid !important;
   grid-template-columns: var(--rail-w) var(--sidebar-w) minmax(0, 1fr) !important;
-  width: 100vw;
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
   height: 100vh;
+  height: 100dvh;
   box-sizing: border-box;
   padding-left: var(--shell-inset-x);
   overflow: hidden;
@@ -445,6 +447,8 @@ html[data-theme="dark"] .platform-rail [data-tooltip]::before {
   max-width: 100% !important;
   margin-left: 0 !important;
   height: 100vh !important;
+  height: 100dvh !important;
+  min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -2494,6 +2498,8 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 .repo-checks .repo-check input[type=checkbox],
 #issueForm .repo-checks input[type=checkbox]{margin:0;flex:none}
 .repo-checks .repo-check span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.issue-dependency-checks .repo-check small{flex:none;color:var(--muted,#6b7280);font-size:11px}
+.issue-dependency-checks>.muted{margin:4px 6px;font-size:12px}
 .repo-picker-field{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:38px;padding:4px 8px;border:1px solid var(--line-strong,#d1d5db);border-radius:var(--radius-sm,9px);background:var(--bg-soft,#f8fafc)}
 .repo-picker-field:focus-within{border-color:var(--blue);box-shadow:var(--glow-blue,0 0 0 3px color-mix(in srgb,var(--blue) 18%,transparent))}
 .repo-picker-tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 8px;border:1px solid var(--line,#e5e7eb);border-radius:999px;background:var(--panel-2,#f3f4f6);color:var(--text,#111827);font-size:12px;font-weight:650;line-height:1.4;cursor:pointer}

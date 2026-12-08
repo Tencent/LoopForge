@@ -52,6 +52,9 @@ type SOPRequirementCheck struct {
 }
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
+		return wf, err
+	}
 	wf = defaultWorkflowSandboxProfile(wf)
 	wf, err := configureBaselineAlignCLI(wf)
 	if err != nil {
@@ -165,6 +168,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			return out, err
 		}
 	}
+	if err := e.applyWorkflowRunnerBinding(wf, &ec); err != nil {
+		return out, err
+	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
@@ -231,6 +237,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
+		return out, err
+	}
+	if err := e.requireRunnerExecutors(wf, ec); err != nil {
 		return out, err
 	}
 	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps, lang)
