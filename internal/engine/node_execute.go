@@ -238,6 +238,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				if rework {
 					continue
 				}
+				e.recordUndeliveredWork(runID)
 				e.finishAt(runID, generation, "succeeded", lang.Text("流水线执行完成", "LOOP completed."))
 				return
 			}
