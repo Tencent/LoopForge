@@ -49,13 +49,16 @@ type issueDispatchPlan struct {
 	execution    domain.TelemetryContext
 }
 
-func loadIssueForDispatch(d *deps, issueID string, afterReopen bool) (domain.Issue, int64, error) {
+func loadIssueForDispatch(d *deps, issueID string, afterReopen bool, lang locale.Language) (domain.Issue, int64, error) {
 	issue, ok := d.repo.Issue(issueID)
 	if !ok {
 		return domain.Issue{}, 0, HTTPError{http.StatusNotFound, "issue not found"}
 	}
 	if reason := issue.ExecutionBlockedReason(); reason != "" &&
 		!(afterReopen && issue.DeliveryLocked() && !issue.ManuallyClosed() && !issue.TrackerClosed() && issue.CloseSource != "external") {
+		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
+	}
+	if reason := domain.IssuePrerequisitesBlockedReason(d.repo.UnmetIssuePrerequisites(issue), lang); reason != "" {
 		return domain.Issue{}, 0, HTTPError{http.StatusConflict, reason}
 	}
 	responsible, err := d.repo.ResponsibleUser(issue)
@@ -225,7 +228,7 @@ func issueRunInput(issue domain.Issue, agreed string, languages ...locale.Langua
 }
 
 func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
-	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false)
+	issue, responsibleUserID, err := loadIssueForDispatch(d, req.IssueID, false, locale.Language(req.Language))
 	if err != nil {
 		return domain.Task{}, err
 	}

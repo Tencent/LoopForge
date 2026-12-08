@@ -254,6 +254,13 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag[class*="t
 #issuesView .issue-title-cell .issue-title-tag.tone-danger,
 html[data-theme="dark"] #issuesView .issue-title-cell .issue-title-tag.tone-danger,
 #issuesView .kanban-card .issue-title-tag.tone-danger { background: color-mix(in srgb, var(--hui-error) 9%, transparent); color: var(--hui-error); }
+#issuesView .issue-title-cell:has(.issue-relation-tags) { flex-wrap: wrap; row-gap: 3px; padding-block: 4px; }
+#issuesView .issue-title-cell:has(.issue-relation-tags) > b { flex: 1 1 0; }
+#issuesView .issue-relation-tags { flex: 0 0 100%; display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+#issuesView .issue-title-cell .issue-relation-tags > .issue-relation-tag[class*="tone-"],
+html[data-theme="dark"] #issuesView .issue-title-cell .issue-relation-tags > .issue-relation-tag[class*="tone-"] { height: 20px; padding: 0 6px; font-size: 11.5px; line-height: 20px; }
+#issuesView .issue-title-cell .issue-relation-tag.tone-accent { background: var(--hui-accent-soft); color: var(--hui-accent); }
+#issuesView .issue-title-cell .issue-relation-tag.tone-warn { background: color-mix(in srgb, var(--hui-warn) 12%, transparent); color: var(--hui-warn); }
 #issuesView .issue-assignee-cell { display: flex; align-items: center; gap: 8px; color: var(--hui-secondary); font-size: 13px; }
 #issuesView .issue-assignee-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #issuesView .hui-avatar { flex: none; box-sizing: border-box; width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--hui-border); border-radius: 50%; background: var(--hui-soft); color: var(--hui-secondary); font: 600 11px/1 var(--hui-sans); }
