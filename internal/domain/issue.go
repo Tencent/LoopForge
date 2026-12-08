@@ -42,11 +42,14 @@ type Issue struct {
 	// RepositoryBranches selects existing work branches by repository ID. When
 	// provided, it replaces BaseBranch; an unlisted repository creates a new branch.
 	RepositoryBranches map[string]string `json:"repositoryBranches,omitempty"`
-	LatestTaskID       string            `json:"latestTaskId,omitempty"`
-	AutomationState    string            `json:"automationState,omitempty"` // ignored means scheduled LOOPs must not claim it
-	DeliveryState      string            `json:"deliveryState,omitempty"`   // merged, reopened
-	DeliveryMRURL      string            `json:"deliveryMrUrl,omitempty"`
-	DeliveryMRState    string            `json:"deliveryMrState,omitempty"` // merged (default branch), integrated (baseline), opened, closed, reopened, unknown
+	// ExecutionRunnerID runs this requirement's LOOPs on a project-shared
+	// machine, ahead of step and role bindings. Empty follows them.
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
+	LatestTaskID      string `json:"latestTaskId,omitempty"`
+	AutomationState   string `json:"automationState,omitempty"` // ignored means scheduled LOOPs must not claim it
+	DeliveryState     string `json:"deliveryState,omitempty"`   // merged, reopened
+	DeliveryMRURL     string `json:"deliveryMrUrl,omitempty"`
+	DeliveryMRState   string `json:"deliveryMrState,omitempty"` // merged (default branch), integrated (baseline), opened, closed, reopened, unknown
 	// DeliveryMRs lists one MR per delivered repository. DeliveryMRURL is its
 	// first entry and DeliveryMRState the aggregate (see SetDeliveryMRs).
 	DeliveryMRs       []DeliveryMR            `json:"deliveryMrs,omitempty"`
@@ -58,6 +61,16 @@ type Issue struct {
 	// It does not create a tracker binding or authorize TAPD write-back.
 	TapdID      string       `json:"tapdId,omitempty"`
 	ExternalRef *ExternalRef `json:"externalRef,omitempty"`
+	// ParentID places this requirement under a system-level parent in the same
+	// project. A parent is the integration acceptance of its children and
+	// cannot start a LOOP until every child has completed.
+	ParentID string `json:"parentId,omitempty"`
+	// DependsOn lists requirements in the same project that must complete
+	// before this one may start a LOOP.
+	DependsOn []string `json:"dependsOn,omitempty"`
+	// AutoDispatch starts the bound LOOP once every prerequisite (DependsOn
+	// and, for a parent, its children) has completed.
+	AutoDispatch bool `json:"autoDispatch,omitempty"`
 	// ConversationSessionID is the conversation that identified and created
 	// this requirement while changing code directly, without a LOOP.
 	ConversationSessionID string    `json:"conversationSessionId,omitempty"`
