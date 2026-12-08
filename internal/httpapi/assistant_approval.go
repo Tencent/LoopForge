@@ -138,6 +138,18 @@ func assistantGlobalSaveTool(tool string) bool {
 	}
 }
 
+// assistantDraftHasName 报告保存的资源是否以 name 字段命名。需求用 title，
+// 澄清和同步配置没有名称；给它们补 name=id 不会被保存端点使用，却会让
+// 确认卡片的「名称」显示成内部 ID（如 issue-179…）。
+func assistantDraftHasName(tool string) bool {
+	switch strings.TrimSpace(tool) {
+	case "issues_save", "issues_clarification_save", "sync_config_save":
+		return false
+	default:
+		return true
+	}
+}
+
 // assistantProjectScopedSaveTool 报告该写入工具的请求体是否带项目归属。
 func assistantProjectScopedSaveTool(tool string) bool {
 	tool = strings.TrimSpace(tool)
@@ -181,7 +193,7 @@ func injectAssistantDraftProjectID(tool string, body json.RawMessage, projectID 
 		return body
 	}
 	changed := scopeAssistantSaveProjectID(tool, obj, projectID)
-	if raw, exists := obj["name"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
+	if raw, exists := obj["name"]; assistantDraftHasName(tool) && (!exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }()) {
 		if id, _ := obj["id"].(string); strings.TrimSpace(id) != "" {
 			obj["name"] = id
 			changed = true
