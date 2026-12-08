@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -19,6 +20,45 @@ import (
 // skillUploadBodyLimit bounds one multipart upload request (64MB of file
 // content plus multipart framing overhead).
 const skillUploadBodyLimit = domain.SkillTotalMaxBytes + 1<<20
+
+// Inline SKILL.md text can take six JSON bytes per file byte (e.g. \u003c).
+// Track the size of the encoded value so metadata keeps its normal budget.
+type skillJSONContent struct {
+	text         string
+	encodedBytes int64
+}
+
+func (s *skillJSONContent) UnmarshalJSON(raw []byte) error {
+	s.encodedBytes = int64(len(raw))
+	if err := json.Unmarshal(raw, &s.text); err != nil {
+		return err
+	}
+	if int64(len(s.text)) > domain.SkillFileMaxBytes {
+		return fmt.Errorf("skill 文件 SKILL.md 超过 %dMB 限制", domain.SkillFileMaxBytes>>20)
+	}
+	return nil
+}
+
+func decodeSkillDefinition(c *gin.Context, skill *domain.SkillDefinition) bool {
+	var input struct {
+		*domain.SkillDefinition
+		Content skillJSONContent `json:"content"`
+	}
+	input.SkillDefinition = skill
+	const wireLimit = defaultJSONBodyLimit + 6*domain.SkillFileMaxBytes + 2 // JSON string quotes
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, wireLimit)
+	decoder := json.NewDecoder(c.Request.Body)
+	if err := decoder.Decode(&input); err != nil {
+		respond(c, err)
+		return false
+	}
+	if decoder.InputOffset()-input.Content.encodedBytes > defaultJSONBodyLimit {
+		respond(c, &http.MaxBytesError{Limit: defaultJSONBodyLimit})
+		return false
+	}
+	skill.Content = input.Content.text
+	return true
+}
 
 // skillFiles handles POST /api/skills/:id/files — a multipart upload of one
 // or more files (or a .zip archive that is unpacked server-side). File parts

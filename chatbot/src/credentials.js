@@ -49,6 +49,8 @@ export const CODEBUDDY_ENVIRONMENTS = [
     site: "tencent.sso.copilot.tencent.com",
     keyUrl: "https://tencent.sso.copilot.tencent.com/profile/keys",
   },
+  { value: "cloudhosted", label: "企业域 · 专享版", enterprise: true },
+  { value: "selfhosted", label: "企业域 · 私有化部署", enterprise: true },
 ];
 
 const CODEBUDDY_ENVIRONMENT_ALIASES = new Map([
@@ -87,7 +89,7 @@ export function codeBuddyEnvironmentLegacy(value) {
 
 export function codeBuddyKeyURL(value) {
   return (codeBuddyEnvironmentIntent(value) || CODEBUDDY_ENVIRONMENTS[0])
-    .keyUrl;
+    .keyUrl || "";
 }
 
 // Advisory only: a third-party model key is accepted but CodeBuddy answers it
@@ -131,7 +133,7 @@ export const CREDENTIAL_GUIDES = {
     url: CODEBUDDY_ENVIRONMENTS[0].keyUrl,
     link: "打开 CodeBuddy 创建 Key",
     steps: [
-      "在 CodeBuddy 账号所在站点（国际站、国内站或 iOA）创建 API Key 并复制",
+      "在 CodeBuddy 账号所在站点创建 API Key 并复制",
       "到「个人配置 → CodeBuddy API Key」选择同一网络环境，粘贴 Key 并保存；DeepSeek 等第三方模型的 Key 不能用在这里",
       "回到这里点「重试节点」",
     ],
@@ -159,12 +161,16 @@ export function credentialGuide(field, owner) {
   }
   const guide = CREDENTIAL_GUIDES[field];
   if (!guide || field !== "codeBuddyApiKey") return guide || null;
+  const env = codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) || CODEBUDDY_ENVIRONMENTS[0];
+  if (env.enterprise) {
+    return { steps: [
+      uiText("在企业 CodeBuddy 站点创建 API Key，在个人配置核对企业版本和服务地址", "Create an API key on your enterprise CodeBuddy site and verify the edition and service URL in Personal settings"),
+      uiText("使用「测试连接」验证配置，再返回重试", "Use “Test connection” to verify the configuration, then return and retry"),
+    ] };
+  }
   if (owner?.codeBuddyBaseUrl) {
     return { steps: [uiText("在个人配置核对 CodeBuddy 自定义网关的 Base URL、密钥和模型权限", "Check the custom CodeBuddy gateway Base URL, API key, and model permissions in Personal settings"), uiText("使用「测试连接」验证网关，再返回重试", "Use “Test connection” to verify the gateway, then return and retry")] };
   }
-  const env =
-    codeBuddyEnvironmentIntent(owner?.codeBuddyInternetEnvironment) ||
-    CODEBUDDY_ENVIRONMENTS[0];
   return { ...guide, url: env.keyUrl, link: uiText(`打开 CodeBuddy ${env.label}创建 Key`, `Open CodeBuddy ${env.label} to create a key`) };
 }
 

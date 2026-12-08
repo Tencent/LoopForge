@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -237,6 +238,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := r.attachWaitingApprovers(nodes); err != nil {
+		return nil, nil, err
+	}
 	now := time.Now().UTC()
 	out := make([]domain.Run, 0, len(candidates))
 	for _, run := range candidates {
@@ -449,6 +453,11 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 		if run.FailedBeforeAutoAssignment() {
 			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
 				return domain.Run{}, false
+			}
+		}
+		if run.Status == "succeeded" {
+			if err := r.loadRunViewEvent(&run, domain.RunEventUndeliveredChanges, "seq DESC"); err != nil {
+				log.Printf("run view %s: load undelivered changes warning: %v", id, err)
 			}
 		}
 	}
@@ -784,6 +793,37 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		}
 	}
 	return byRun, nil
+}
+
+// attachWaitingApprovers reads the frozen graph only for runs that wait on an
+// approval node, so list views can tell designated approvers apart without
+// transferring every snapshot.
+func (r *RunsRepo) attachWaitingApprovers(byRun map[string]map[string]*domain.NodeRun) error {
+	var waiting []string
+	for runID, nodes := range byRun {
+		for _, node := range nodes {
+			if node != nil && node.Status == "waiting_approval" {
+				waiting = append(waiting, runID)
+				break
+			}
+		}
+	}
+	for start := 0; start < len(waiting); start += 500 {
+		var rows []runRow
+		if err := r.DB.Select("id", "snapshot").Where("id IN ?", waiting[start:min(start+500, len(waiting))]).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			var snapshot struct {
+				Nodes []domain.WorkflowNode `json:"nodes"`
+			}
+			if json.Unmarshal(row.Snapshot, &snapshot) != nil {
+				continue
+			}
+			domain.AttachWaitingApprovers(byRun[row.ID], domain.WorkflowDefinition{Nodes: snapshot.Nodes})
+		}
+	}
+	return nil
 }
 
 // summarizeNode keeps only the fields a list view needs, matching the previous
@@ -1237,6 +1277,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	if err != nil {
 		return fmt.Errorf("write run %s: %w", run.ID, err)
 	}
+	if current.ID == "" {
+		if err := r.freezeRunIssueAssets(tx, run); err != nil {
+			return fmt.Errorf("freeze run %s issue attachments: %w", run.ID, err)
+		}
+	}
 	// Nodes: upsert every node of the run.
 	for id, node := range run.Nodes {
 		if node == nil {
@@ -1371,7 +1416,7 @@ func clipUTF8Column(s string, maxBytes int) string {
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,
-// events, telemetry, logs, artifacts). Live runs (running/waiting) must be
+// events, telemetry, logs, artifacts and issue inputs). Live runs must be
 // cancelled first so engine scheduler state stays consistent. Deleting only
 // releases a slot, so no admission lock is needed; the row lock and status
 // re-check keep a queued run from being promoted mid-delete.
@@ -1393,7 +1438,7 @@ func (r *RunsRepo) DeleteRun(id string) error {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
 		}
-		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints"} {
+		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints", "run_issue_assets"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {
 				return fmt.Errorf("runs delete %s: %w", id, err)
 			}
