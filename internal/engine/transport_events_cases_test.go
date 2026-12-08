@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -285,7 +286,7 @@ func TestRepositoryWorkspaceLocalAndGitBranches(t *testing.T) {
 	if err := checkoutContinuedWorkBranch(ctx, gitDir, "missing"); err == nil {
 		t.Fatal("missing continued branch accepted")
 	}
-	if err := fetchRemoteWorkBranch(ctx, gitDir, ""); err != nil {
+	if err := gitwork.FetchBranch(ctx, gitDir, ""); err != nil {
 		t.Fatal(err)
 	}
 }
