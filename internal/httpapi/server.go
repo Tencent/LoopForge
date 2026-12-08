@@ -218,6 +218,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
 	if bg != nil && bg.sopDetectionContext != nil {
 		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
+		runAfterGate(bg.gate(), func() { api.issues.startDependencyDispatcher(bg.sopDetectionContext) })
 	}
 	runAfterGate(bg.gate(), stream.recoverClarifyJobs)
 	g := gin.New()

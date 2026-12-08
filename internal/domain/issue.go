@@ -58,6 +58,16 @@ type Issue struct {
 	// It does not create a tracker binding or authorize TAPD write-back.
 	TapdID      string       `json:"tapdId,omitempty"`
 	ExternalRef *ExternalRef `json:"externalRef,omitempty"`
+	// ParentID places this requirement under a system-level parent in the same
+	// project. A parent is the integration acceptance of its children and
+	// cannot start a LOOP until every child has completed.
+	ParentID string `json:"parentId,omitempty"`
+	// DependsOn lists requirements in the same project that must complete
+	// before this one may start a LOOP.
+	DependsOn []string `json:"dependsOn,omitempty"`
+	// AutoDispatch starts the bound LOOP once every prerequisite (DependsOn
+	// and, for a parent, its children) has completed.
+	AutoDispatch bool `json:"autoDispatch,omitempty"`
 	// ConversationSessionID is the conversation that identified and created
 	// this requirement while changing code directly, without a LOOP.
 	ConversationSessionID string    `json:"conversationSessionId,omitempty"`

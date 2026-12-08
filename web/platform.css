@@ -522,6 +522,18 @@ html[data-theme="dark"] .issue-title-tag.tone-cyan{color:#67e8f9}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .detail-fact{border-bottom:1px solid var(--line);padding:9px 2px}
 .detail-fact span,.detail-fact b{display:block}
+.detail-section>h3.issue-breakdown-head{margin-top:18px}
+.issue-breakdown{display:grid;gap:12px;margin:0 0 4px}
+.issue-breakdown-group>span{display:block;margin-bottom:6px;font-size:9px;color:var(--muted-2);text-transform:uppercase;letter-spacing:.05em}
+.issue-breakdown-group ul{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.issue-breakdown-group li{display:flex;align-items:center;gap:10px;padding:7px 10px}
+.issue-breakdown-group li+li{border-top:1px solid var(--line)}
+.issue-breakdown-link{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--text);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.issue-breakdown-link:hover .issue-breakdown-title{color:var(--blue)}
+.issue-breakdown-key{flex:none;color:var(--muted);font-family:var(--hui-mono,ui-monospace,monospace);font-size:12px}
+.issue-breakdown-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.issue-breakdown-note{margin:0;padding:8px 11px;border-radius:8px;background:var(--panel);color:var(--muted);font-size:12px;line-height:1.6}
+.issue-breakdown-note.is-blocked{background:color-mix(in srgb,var(--hui-warn,#b45309) 10%,transparent);color:var(--hui-warn,#b45309)}
 .delivery-repo+.delivery-repo{margin-top:12px}
 .delivery-repo-name{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--text)}
 .detail-fact span{font-size:9px;color:var(--muted-2);text-transform:uppercase;letter-spacing:.05em}
