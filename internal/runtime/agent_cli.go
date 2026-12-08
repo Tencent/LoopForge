@@ -641,6 +641,7 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 	}}}
 	if options.ReadOnly {
 		// Platform turns use the MCP gateway. Shell commands run in a workspace.
+		// These plugin IDs come from the bundled dsh 0.2.2-rc.1 headless profile.
 		patch = append(patch,
 			map[string]any{"id": "tool-bash", "disabled": true},
 			map[string]any{"id": "tool-pwsh", "disabled": true},
