@@ -25,7 +25,7 @@ func TestWorkspacePromptGuidesShallowClones(t *testing.T) {
 				ctx:         locale.WithContext(t.Context(), lang),
 			}
 			prompt := agentToolSessionInstructions(session)
-			for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches origin '*'"} {
+			for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches --add origin " + lang.Text("<新分支>", "<new-branch>")} {
 				if !strings.Contains(prompt, command) {
 					t.Errorf("workspace instructions omit %q", command)
 				}

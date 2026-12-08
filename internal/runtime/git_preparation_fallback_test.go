@@ -83,7 +83,7 @@ func TestGitPreparationFallbackPromptCarriesTheFailureAndFrozenRequirements(t *t
 	}
 	for _, lang := range []locale.Language{locale.Chinese, locale.English} {
 		prompt := GitPreparationFallbackPrompt(lang, repositories, failure)
-		for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches origin '*'"} {
+		for _, command := range []string{"git clone --depth=1", "git fetch --unshallow origin", "git remote set-branches --add origin " + lang.Text("<新分支>", "<new-branch>")} {
 			if !strings.Contains(prompt, command) {
 				t.Errorf("%s fallback instructions omit %q", lang, command)
 			}
