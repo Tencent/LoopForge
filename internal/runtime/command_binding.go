@@ -194,14 +194,21 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 
 // agentCLICredentialFor picks the account a CLI command runs with: the
 // connection it named when it named one, the user's default credential
-// otherwise. A name the user deleted is an error, because falling back would
-// bill a key the role never asked for.
+// otherwise.
 func agentCLICredentialFor(command CommandSpec, credentials RunCredentials) (ProviderCredential, error) {
-	name := strings.TrimSpace(command.AgentCLI.Connection)
+	return AgentCLICredentialFor(command.Provider, command.AgentCLI.Connection, credentials)
+}
+
+// AgentCLICredentialFor resolves the account one invocation runs with. A name
+// the user deleted is an error, because falling back would bill a key the role
+// never asked for. An empty name means the default, which a run resolves
+// against the machine it was dispatched to.
+func AgentCLICredentialFor(kind, name string, credentials RunCredentials) (ProviderCredential, error) {
+	name = strings.TrimSpace(name)
 	if name == "" {
-		return credentials.AgentCLI[command.Provider], nil
+		return credentials.AgentCLI[kind], nil
 	}
-	resolved, ok := credentials.AgentCLIConnections[command.Provider][name]
+	resolved, ok := credentials.AgentCLIConnections[kind][name]
 	if !ok {
 		return ProviderCredential{}, fmt.Errorf("连接「%s」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接", name)
 	}
