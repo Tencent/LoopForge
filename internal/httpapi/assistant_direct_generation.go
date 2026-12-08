@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // Synchronous shared chat must occupy the same durable slot as /generations.
@@ -71,7 +72,12 @@ func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req
 			g.Status = "completed"
 		} else {
 			current, ok := h.repo.PeekAssistantGeneration(ownerID, req.SessionID)
-			if ctx.Err() != nil || ok && current.ID == g.ID && current.CancelRequested {
+			// A failed checkpoint cancelled this turn itself; that is a platform
+			// failure, not the user stopping it.
+			if term := diagnostics.termination(); term != nil && term.Code == "CHECKPOINT_FAILED" {
+				failure := assistantCheckpointFailure(locale.FromContext(ctx))
+				g.Failure, g.Error = &failure, failure.Message
+			} else if ctx.Err() != nil || ok && current.ID == g.ID && current.CancelRequested {
 				g.Status = "cancelled"
 			}
 		}
