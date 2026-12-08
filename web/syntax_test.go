@@ -88,6 +88,7 @@ const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='comman
 const cachedRun = () => null;
 let projectWritable = true;
 const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -2396,6 +2397,7 @@ func TestRunElapsedShowsExecutionTimeNotWallClock(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 eval(code.slice(code.indexOf('function duration('), code.indexOf('function metricsIssueSource(')));
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function runFinishedAt('), code.indexOf('function relativeTime(')));
 const hour = 3600000, created = new Date(Date.now() - 45 * hour).toISOString();
 const settled = {status:'succeeded', createdAt:created, timing:{executionMs:5*hour, wallMs:45*hour, waitingMs:40*hour, asOf:new Date(Date.now()-hour).toISOString()}};

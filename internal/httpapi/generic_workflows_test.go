@@ -700,6 +700,20 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 	if published.Version < 2 {
 		t.Fatalf("admin publish version = %d", published.Version)
 	}
+
+	first := published.Nodes[0].ID
+	published.Status = "draft"
+	published.Edges = append(published.Edges, domain.WorkflowEdge{Source: first, Target: first})
+	draft := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", published, http.StatusOK)
+	body := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost,
+		"/api/workflows/"+draft.ID+"/publish", nil, http.StatusBadRequest)
+	if !strings.Contains(body["error"], "workflow must be a DAG") {
+		t.Fatalf("invalid generic publish returned %q", body["error"])
+	}
+	stored, _ := s.Workflow(draft.ID)
+	if stored.Status != "draft" || stored.Revision != draft.Revision || stored.PublishedRevision != draft.PublishedRevision {
+		t.Fatalf("rejected publication changed generic draft metadata: %+v", stored)
+	}
 }
 
 func TestPutGenericTemplateAgentRequiresExplicitModel(t *testing.T) {

@@ -1162,6 +1162,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
+		command = runtime.WithCodexShellCredentials(command)
 		result = d.executeHostCommand(ctx, task, command, runtime.CommandEnvironment(command))
 	}
 	if result.status == domain.RunnerTaskSuccess && repositoryFallback {

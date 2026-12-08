@@ -36,11 +36,11 @@ func TestProjectCredentialsReserveRuntimeSettings(t *testing.T) {
 func TestProjectCredentialEnvironmentRejectsOccupiedNames(t *testing.T) {
 	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"FIXTURE_SETTING": "fixture-value"})
 	command := CommandSpec{environment: map[string]string{"FIXTURE_SETTING": ""}}
-	if _, err := projectCommandEnvironment(ctx, command, nil); err == nil || !strings.Contains(err.Error(), "冲突") {
+	if _, err := sandboxCommandEnvironment(ctx, command, nil); err == nil || !strings.Contains(err.Error(), "冲突") {
 		t.Fatalf("empty command binding did not reserve its name: %v", err)
 	}
 	profile := map[string]string{"fixture_setting": ""}
-	if _, err := projectCommandEnvironment(ctx, CommandSpec{}, profile); err == nil || !strings.Contains(err.Error(), "冲突") {
+	if _, err := sandboxCommandEnvironment(ctx, CommandSpec{}, profile); err == nil || !strings.Contains(err.Error(), "冲突") {
 		t.Fatalf("case variant of a sandbox setting did not reserve its name: %v", err)
 	}
 }
@@ -51,7 +51,7 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 		"-c", `shell_environment_policy.set.ZDOTDIR="/isolation"`, "resume", "session", "prompt"}
 	command := CommandSpec{Provider: "codex", Argv: argv, environment: map[string]string{"CODEX_API_KEY": "fixture-model-credential"}}
 	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": secret, "PROJECT_TEST_SETTING": "fixture-setting"})
-	bound, err := projectCommandEnvironment(ctx, command, nil)
+	bound, err := sandboxCommandEnvironment(ctx, command, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 		t.Fatal("credential value was copied into argv or original argv was modified")
 	}
 
-	unbound, err := projectCommandEnvironment(t.Context(), command, nil)
+	unbound, err := sandboxCommandEnvironment(t.Context(), command, nil)
 	if err != nil || !slices.Equal(unbound.Argv, argv) {
 		t.Fatalf("command without project bindings changed: %q, %v", unbound.Argv, err)
 	}
@@ -76,15 +76,101 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 	} {
 		withPolicy := append([]string{"codex", "exec"}, policyArgs...)
 		withPolicy = append(withPolicy, "-c", codexCoreShellEnvironment, "prompt")
-		if got := withCodexProjectCredentialEnv(withPolicy, bound.projectCredentialEnv); !slices.Equal(got, withPolicy) {
-			t.Fatalf("executor's explicit shell policy was replaced: %q", got)
+		command.Argv = withPolicy
+		got, err := sandboxCommandEnvironment(ctx, command, nil)
+		if err != nil || !slices.Equal(got.Argv, withPolicy) {
+			t.Fatalf("executor's explicit shell policy was replaced: %q, %v", got.Argv, err)
 		}
 	}
 
 	chat := CommandSpec{Provider: "codex", Argv: []string{"codex", "app-server", "--stdio"}}
-	bound, err = projectCommandEnvironment(ctx, chat, nil)
+	bound, err = sandboxCommandEnvironment(ctx, chat, nil)
 	if err != nil || !slices.Equal(bound.Argv, chat.Argv) || bound.projectCredentialEnv["PROJECT_TEST_TOKEN"] != secret {
 		t.Fatalf("workspace conversation did not keep its shell policy: %q, %v", bound.Argv, err)
+	}
+}
+
+func TestCodexGitShellEnvironment(t *testing.T) {
+	const gateway = "http://127.0.0.1/internal/agent-tools/fixture-session/mcp"
+	const helper = "!agentflow-helper git-credential"
+	command := CommandSpec{
+		Provider:           "codex",
+		Argv:               []string{"codex", "exec", "-c", codexCoreShellEnvironment, "prompt"},
+		CredentialBindings: []CredentialBinding{BindGit},
+		environment: map[string]string{
+			SessionGatewayEnv:            gateway,
+			GitHostsEnv:                  "http://git.example.invalid=other",
+			workspaceGitBinsEnv:          dockerGitToolsMount + "/" + workspaceGitHTTPBin + ":" + dockerGitToolsMount + "/bin",
+			workspaceGitHTTPSystemGitEnv: "",
+			"GIT_CONFIG_COUNT":           "2",
+			"GIT_CONFIG_KEY_0":           "credential.helper",
+			"GIT_CONFIG_VALUE_0":         "",
+			"GIT_CONFIG_KEY_1":           "credential.helper",
+			"GIT_CONFIG_VALUE_1":         helper,
+			"GIT_TERMINAL_PROMPT":        "0",
+			"GIT_CONFIG_KEY_9":           "unbound-config",
+			"CODEX_API_KEY":              "fixture-model-credential",
+			"AGENTFLOW_GIT_TOKEN":        "fixture-raw-git-token",
+		},
+	}
+	const gitNames = `"AGENTFLOW_GIT_HOSTS","AGENTFLOW_GIT_HTTP_SYSTEM_GIT","AGENTFLOW_SESSION_GATEWAY","AGENTFLOW_WORKSPACE_GIT_BINS","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_KEY_1","GIT_CONFIG_VALUE_0","GIT_CONFIG_VALUE_1","GIT_EXEC_PATH","GIT_TERMINAL_PROMPT"`
+	const coreBeforePath = `"HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH"`
+	const coreAfterPath = `"SHELL","TEMP","TMP","TMPDIR","USER"`
+	for _, tc := range []struct {
+		name        string
+		projectEnv  map[string]string
+		projectList string
+	}{
+		{name: "Git only"},
+		{name: "Git and project", projectEnv: map[string]string{"PROJECT_TEST_TOKEN": "fixture-project-value"}, projectList: `,"PROJECT_TEST_TOKEN"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := WithProjectCredentialEnv(t.Context(), tc.projectEnv)
+			got, err := sandboxCommandEnvironment(ctx, command, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `shell_environment_policy.include_only=[` + gitNames + "," + coreBeforePath + tc.projectList + "," + coreAfterPath + "]"
+			if !containsArgPair(got.Argv, "-c", want) || !containsArgPair(got.Argv, "-c", `shell_environment_policy.inherit="all"`) {
+				t.Fatalf("Codex Git binding was not included in the Shell policy: %q", got.Argv)
+			}
+			for _, value := range []string{gateway, helper, "fixture-project-value", "fixture-model-credential", "fixture-raw-git-token"} {
+				if strings.Contains(strings.Join(got.Argv, " "), value) {
+					t.Fatal("credential value was copied to Codex arguments")
+				}
+			}
+		})
+	}
+}
+
+func TestCodexGitShellEnvironmentPreservesCommandScope(t *testing.T) {
+	argv := []string{"codex", "exec", "-c", codexCoreShellEnvironment, "prompt"}
+	env := map[string]string{
+		"GIT_ALLOW_PROTOCOL": "https:ssh", "GIT_SSH_COMMAND": "ssh -F /tmp/fixture-config", "GIT_SSH_VARIANT": "ssh",
+	}
+	command := CommandSpec{Provider: "codex", Argv: argv, environment: env, CredentialBindings: []CredentialBinding{BindGit}}
+	ssh := WithCodexShellCredentials(command)
+	want := `shell_environment_policy.include_only=["GIT_ALLOW_PROTOCOL","GIT_SSH_COMMAND","GIT_SSH_VARIANT","HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","SHELL","TEMP","TMP","TMPDIR","USER"]`
+	if !containsArgPair(ssh.Argv, "-c", want) {
+		t.Fatalf("Codex SSH-only Git policy = %q", ssh.Argv)
+	}
+	for _, tc := range []struct {
+		name    string
+		command CommandSpec
+	}{
+		{name: "no Git binding", command: CommandSpec{Provider: "codex", Argv: argv, environment: env}},
+		{name: "no Git credentials", command: CommandSpec{Provider: "codex", Argv: argv, CredentialBindings: []CredentialBinding{BindGit}}},
+		{name: "isolated", command: CommandSpec{Provider: "codex", Argv: argv, environment: env, CredentialBindings: []CredentialBinding{BindGit}, NetworkIsolated: true}},
+		{name: "explicit policy", command: CommandSpec{
+			Provider: "codex", environment: env, CredentialBindings: []CredentialBinding{BindGit},
+			Argv: []string{"codex", "exec", "-c", codexCoreShellEnvironment, "-c", `shell_environment_policy.include_only=["PATH"]`, "prompt"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WithCodexShellCredentials(tc.command); !slices.Equal(got.Argv, tc.command.Argv) {
+				t.Fatalf("Codex shell policy changed: %q", got.Argv)
+			}
+		})
 	}
 }
 
@@ -117,7 +203,7 @@ func TestCodexProjectCredentialShellWithCustomEndpoint(t *testing.T) {
 			}
 			command := CommandSpec{Provider: "codex", Argv: argv, environment: map[string]string{"CODEX_API_KEY": "fixture-model-key"}}
 			ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "fixture-project-token"})
-			bound, err := projectCommandEnvironment(ctx, command, nil)
+			bound, err := sandboxCommandEnvironment(ctx, command, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -135,11 +221,11 @@ func TestCodexProjectCredentialShellWithCustomEndpoint(t *testing.T) {
 func TestDeepSeekProjectCredentialShellKeys(t *testing.T) {
 	command := CommandSpec{Provider: AgentCLIDeepSeek, environment: map[string]string{dshProjectCredentialKeysEnv: "INHERITED_TOKEN"}}
 	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PROJECT_TEST_TOKEN": "fixture-token", "PROJECT_TEST_SETTING": "fixture-setting"})
-	bound, err := projectCommandEnvironment(ctx, command, nil)
+	bound, err := sandboxCommandEnvironment(ctx, command, nil)
 	if err != nil || bound.environment[dshProjectCredentialKeysEnv] != "PROJECT_TEST_SETTING,PROJECT_TEST_TOKEN" {
 		t.Fatalf("DeepSeek shell did not receive scoped variable names: %v", err)
 	}
-	unbound, err := projectCommandEnvironment(t.Context(), command, nil)
+	unbound, err := sandboxCommandEnvironment(t.Context(), command, nil)
 	if err != nil || unbound.environment[dshProjectCredentialKeysEnv] != "" {
 		t.Fatalf("DeepSeek shell kept its inherited forwarding list: %v", err)
 	}
