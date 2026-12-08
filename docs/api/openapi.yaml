@@ -2901,7 +2901,8 @@ paths:
         skipped, executable bits are kept); other parts are stored at the matching `paths` value,
         or at their file name when `paths` is omitted. A top-level folder shared by every path
         is stripped, so a folder or a zipped folder can be uploaded as is. Limits: 10MB per file,
-        500 files and 64MB per skill. Create the skill with PUT /api/skills first. Files of a
+        500 files and 64MB per skill. Create the skill with PUT /api/skills first, without
+        `content` (the upload provides SKILL.md). Files of a
         SkillHub skill are read-only.
       parameters:
         - name: id

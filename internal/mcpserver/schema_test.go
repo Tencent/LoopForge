@@ -100,7 +100,7 @@ func TestSkillToolsDescribeFileUpload(t *testing.T) {
 			save = op
 		}
 	}
-	for _, want := range []string{"/api/skills/{id}/files", "multipart/form-data", "replaces all files", ".zip"} {
+	for _, want := range []string{"/api/skills/{id}/files", "multipart/form-data", "replaces all files", ".zip", "omit content"} {
 		if !strings.Contains(save.Description, want) {
 			t.Errorf("skills_save description lacks %q", want)
 		}
