@@ -630,6 +630,9 @@ type assistantPreferenceRow struct {
 	SteerOnSend         bool       `gorm:"column:steer_on_send;not null;default:false"`
 	WorkspaceDriver     string     `gorm:"column:workspace_driver;type:varchar(16);not null;default:''"`
 	Instructions        string     `gorm:"column:instructions;type:text"`
+	Skills              *string    `gorm:"column:skills_json;type:text"`
+	MemoryEnabled       bool       `gorm:"column:memory_enabled;not null;default:false"`
+	Memory              string     `gorm:"column:memory;type:text"`
 	ApprovalReviewMode  string     `gorm:"column:approval_review_mode;size:32;not null;default:''"`
 	ApprovalReviewModel string     `gorm:"column:approval_review_model;size:160;not null;default:''"`
 	ApprovalReviewAPI   *string    `gorm:"column:approval_review_api_json;type:text"`
@@ -902,7 +905,7 @@ func allModels() []any {
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
-		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
+		assistantSessionRow{}, assistantActivityChunkRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
 		chatRoomRow{}, chatMessageRow{},
 		requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{},
 		engineInstanceRow{},

@@ -357,16 +357,23 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (map[string]
 	}
 	args := map[string]any{}
 	if len(params.Arguments) > 0 && string(params.Arguments) != "null" {
-		if err := json.Unmarshal(params.Arguments, &args); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(params.Arguments))
+		decoder.UseNumber()
+		if err := decoder.Decode(&args); err != nil {
 			return toolError("arguments must be an object", 400), nil
 		}
 	}
+	args = NormalizeToolArguments(op, args)
 	if err := ValidateToolInput(op, args); err != nil {
 		return toolError(err.Error(), 400), nil
 	}
 	var input ToolInput
-	if len(params.Arguments) > 0 && string(params.Arguments) != "null" {
-		decoder := json.NewDecoder(bytes.NewReader(params.Arguments))
+	if len(args) > 0 {
+		normalized, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(normalized))
 		decoder.UseNumber()
 		if err := decoder.Decode(&input); err != nil {
 			return nil, err

@@ -297,6 +297,9 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 	if name == "workbench_publish_artifact" {
 		return h.publishArtifact(ctx, session, params.Arguments)
 	}
+	if name == assistantMemoryTool {
+		return h.saveMemory(session, params.Arguments)
+	}
 	catalog := h.buildCatalog(ctx, session)
 	tool, ok := lookupAgentTool(catalog, name)
 	if !ok {

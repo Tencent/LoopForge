@@ -80,6 +80,36 @@ test('return from settings restores the originating project and requirement sear
   assert.match(doc.querySelector('#issueBoard').textContent, /Custom launch/);
 });
 
+test('return to workbench keeps the project chosen after an earlier visit to settings', async t => {
+  const shell = sampleBootstrap();
+  shell.projects.push({ id: 'project-2', name: 'Another project', key: 'OTHER' });
+  const app = await loadApp({ hash: '/collaboration', routes: [{ path: '/api/bootstrap', body: shell }] });
+  t.after(app.close);
+  const doc = app.document;
+  app.evaluate(`{
+    window.chatProjectMessages=[];
+    const frame=document.querySelector('#chatNextFrame');
+    frame.contentWindow.postMessage=message=>{if(message?.type==='agentflow-project-context')window.chatProjectMessages.push(message.projectId)};
+    localStorage.removeItem('agentflow.activeProject');
+  }`);
+  doc.querySelector('#railSettingsEntry').click();
+  await settle();
+  assert.equal(app.evaluate('activeViewName()'), 'settings');
+  app.evaluate("switchView('observability')");
+  await app.evaluate("selectProject('project-2')");
+  doc.querySelector('#railSettingsEntry').click();
+  await settle();
+  assert.equal(doc.querySelector('.management-back .nav-label').textContent, '返回工作台');
+
+  app.evaluate('window.chatProjectMessages.length=0');
+  doc.querySelector('.management-back').click();
+  await settle();
+  assert.equal(app.evaluate('activeViewName()'), 'collaboration');
+  assert.equal(app.evaluate('state.projectFilter'), 'project-2');
+  assert.equal(app.window.localStorage.getItem('agentflow.activeProject'), 'project-2');
+  assert.ok(!app.evaluate('window.chatProjectMessages').includes(''));
+});
+
 test('SOP search returns authorized workflows and opens the owning project', async t => {
   const shell = sampleBootstrap();
   const current = shell.workflows[0];
