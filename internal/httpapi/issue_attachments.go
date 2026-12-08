@@ -23,13 +23,13 @@ const (
 	issueAttachmentLimit      = 10 << 20
 	issueAttachmentTotalLimit = 30 << 20
 	issueAttachmentCountLimit = 12
-	// issueAttachmentSizeMessage states both limits, whichever one a request
-	// exceeds: a file over 10 MB and a total over 30 MB read the same way.
-	issueAttachmentSizeMessage = "单个附件最多 10 MB，合计最多 30 MB"
 )
 
-// errIssueAttachmentsReported marks a read that already wrote its response.
-var errIssueAttachmentsReported = errors.New("issue attachment error reported")
+var (
+	issueAttachmentTooLarge     = fmt.Sprintf("单个附件最多 %d MB", issueAttachmentLimit>>20)
+	issueAttachmentsTooLarge    = fmt.Sprintf("需求附件合计最多 %d MB", issueAttachmentTotalLimit>>20)
+	issueAttachmentTooManyFiles = fmt.Sprintf("每条需求最多添加 %d 个附件", issueAttachmentCountLimit)
+)
 
 func sanitizeAttachmentFilename(raw string) string {
 	cleaned := strings.ReplaceAll(raw, "\\", "/")
@@ -122,40 +122,41 @@ func isPreviewableTextExtension(name string) bool {
 	return false
 }
 
-// readIssueAttachments reads and classifies the uploaded files, reporting the
-// same messages on the page and on the total-size path, which the body limit
-// rejects before the per-file and total limits are read.
-func readIssueAttachments(c *gin.Context, files []*multipart.FileHeader) ([]repo.IssueAttachment, error) {
+func readIssueAttachments(c *gin.Context, files []*multipart.FileHeader) ([]repo.IssueAttachment, bool) {
 	if len(files) > issueAttachmentCountLimit {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("每条需求最多添加 %d 个附件", issueAttachmentCountLimit)})
-		return nil, errIssueAttachmentsReported
+		c.JSON(http.StatusBadRequest, gin.H{"error": issueAttachmentTooManyFiles})
+		return nil, false
 	}
 	items := make([]repo.IssueAttachment, 0, len(files))
 	var total int64
 	for _, header := range files {
 		if header.Size == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "不能上传空文件"})
-			return nil, errIssueAttachmentsReported
+			return nil, false
+		}
+		if header.Size > issueAttachmentLimit {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentTooLarge})
+			return nil, false
 		}
 		total += header.Size
-		if header.Size > issueAttachmentLimit || total > issueAttachmentTotalLimit {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentSizeMessage})
-			return nil, errIssueAttachmentsReported
+		if total > issueAttachmentTotalLimit {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentsTooLarge})
+			return nil, false
 		}
 		file, err := header.Open()
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无法打开需求附件"})
-			return nil, errIssueAttachmentsReported
+			return nil, false
 		}
 		data, err := io.ReadAll(io.LimitReader(file, issueAttachmentLimit+1))
 		_ = file.Close()
 		if err != nil || len(data) > issueAttachmentLimit {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentSizeMessage})
-			return nil, errIssueAttachmentsReported
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentTooLarge})
+			return nil, false
 		}
 		if len(data) == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "不能上传空文件"})
-			return nil, errIssueAttachmentsReported
+			return nil, false
 		}
 		name := sanitizeAttachmentFilename(header.Filename)
 		kind, mediaType := classifyIssueAttachment(name, data)
@@ -168,7 +169,7 @@ func readIssueAttachments(c *gin.Context, files []*multipart.FileHeader) ([]repo
 			Data:      data,
 		})
 	}
-	return items, nil
+	return items, true
 }
 
 func (h issuesHandlers) issueAttachments(c *gin.Context, issue domain.Issue) {
@@ -188,7 +189,7 @@ func (h issuesHandlers) issueAttachments(c *gin.Context, issue domain.Issue) {
 	if err := c.Request.ParseMultipartForm(1 << 20); err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) || errors.Is(err, multipart.ErrMessageTooLarge) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentSizeMessage})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentsTooLarge})
 		} else {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取上传的附件"})
 		}
@@ -203,17 +204,17 @@ func (h issuesHandlers) issueAttachments(c *gin.Context, issue domain.Issue) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择要上传的附件"})
 		return
 	}
-	items, err := readIssueAttachments(c, files)
-	if err != nil {
+	items, ok := readIssueAttachments(c, files)
+	if !ok {
 		return
 	}
 	added, err := h.repo.AddIssueAttachments(issue.ID, items, issueAttachmentCountLimit, issueAttachmentTotalLimit)
 	if err != nil {
 		switch {
 		case errors.Is(err, repo.ErrIssueAttachmentCountLimit):
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("每条需求最多添加 %d 个附件", issueAttachmentCountLimit)})
+			c.JSON(http.StatusBadRequest, gin.H{"error": issueAttachmentTooManyFiles})
 		case errors.Is(err, repo.ErrIssueAttachmentTotalLimit):
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentSizeMessage})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": issueAttachmentsTooLarge})
 		case errors.Is(err, repo.ErrIssueNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "未找到需求"})
 		default:

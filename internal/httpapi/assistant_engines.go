@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -468,7 +469,18 @@ const (
 	assistantDiscoveryTTL        = 10 * time.Minute
 	assistantDiscoveryFailureTTL = time.Minute
 	assistantDiscoveryTimeout    = 4 * time.Second
-	assistantDiscoveryMaxModels  = 100
+	// assistantModelPageLimit is the page size requested from providers that
+	// paginate model lists. It is not a result cap: discovery keeps requesting
+	// pages until the provider reports that none remain.
+	assistantModelPageLimit = 1000
+	// assistantModelListMaxBytes bounds one model-list page so an oversized
+	// response is rejected instead of decoded from a silently truncated body.
+	assistantModelListMaxBytes = 4 << 20
+	// These are defensive limits for a broken provider that never stops
+	// paginating, not product caps. Reaching them returns an error rather than
+	// a partial model list.
+	assistantDiscoverySafetyMaxModels = 10000
+	assistantDiscoveryMaxPages        = 100
 )
 
 var (
@@ -559,7 +571,7 @@ func cachedCursorModels(apiKey string) ([]assistantDiscoveredModel, bool) {
 			found, err := discover(ctx, apiKey)
 			var models []assistantDiscoveredModel
 			for _, model := range found {
-				if assistantValidEngineModel(model.ID) && len(models) < assistantDiscoveryMaxModels {
+				if assistantValidEngineModel(model.ID) {
 					models = append(models, assistantDiscoveredModel{ID: model.ID, Name: model.Name, Efforts: model.Efforts, DefaultEffort: model.DefaultEffort})
 				}
 			}
@@ -649,7 +661,61 @@ func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.C
 	}
 	var lastErr error
 	for _, scheme := range schemes {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		out, err := discoverAssistantEngineModelPages(ctx, client, endpoint, anthropic, scheme, apiKey)
+		if err == nil {
+			return out, nil
+		}
+		var authErr *assistantModelListAuthError
+		if errors.As(err, &authErr) {
+			// Only a rejected first page falls back to the next credential
+			// header. A failure on a later page is a real discovery error.
+			lastErr = err
+			continue
+		}
+		return nil, err
+	}
+	return nil, lastErr
+}
+
+type assistantModelListAuthError struct {
+	message string
+}
+
+func (e *assistantModelListAuthError) Error() string { return e.message }
+
+func assistantModelListPageURL(endpoint string, anthropic bool, cursor string) (string, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return "", err
+	}
+	query := parsed.Query()
+	if anthropic {
+		query.Set("limit", strconv.Itoa(assistantModelPageLimit))
+	}
+	if cursor != "" {
+		query.Set("after_id", cursor)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+
+// discoverAssistantEngineModelPages follows the provider's pagination until it
+// stops advertising a next page. Anthropic uses limit + after_id and
+// has_more/last_id; OpenAI-compatible gateways normally return every model in
+// one response, so they are only asked for another page when the response
+// explicitly supplies has_more/last_id. Every page is deduplicated by model ID
+// in first-seen order, and any failed page aborts discovery instead of
+// returning a partial list.
+func discoverAssistantEngineModelPages(ctx context.Context, client *http.Client, endpoint string, anthropic bool, scheme, apiKey string) ([]assistantDiscoveredModel, error) {
+	var out []assistantDiscoveredModel
+	seen := map[string]bool{}
+	cursor := ""
+	for page := 1; ; page++ {
+		pageURL, err := assistantModelListPageURL(endpoint, anthropic, cursor)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -673,14 +739,20 @@ func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.C
 			resp.Body.Close()
 			return nil, fmt.Errorf("%s 返回重定向 HTTP %d，已拒绝跟随跳转", endpoint, resp.StatusCode)
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, assistantModelListMaxBytes+1))
 		resp.Body.Close()
-		if err != nil {
-			return nil, err
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(body) > assistantModelListMaxBytes {
+			return nil, fmt.Errorf("%s 的模型列表页超过 %d 字节", endpoint, assistantModelListMaxBytes)
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			lastErr = fmt.Errorf("%s 拒绝了 API Key（HTTP %d）", endpoint, resp.StatusCode)
-			continue
+			message := fmt.Sprintf("%s 拒绝了 API Key（HTTP %d）", endpoint, resp.StatusCode)
+			if page == 1 && len(out) == 0 {
+				return nil, &assistantModelListAuthError{message: message}
+			}
+			return nil, fmt.Errorf("%s 在第 %d 页拒绝了 API Key（HTTP %d）", endpoint, page, resp.StatusCode)
 		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("%s 返回 HTTP %d", endpoint, resp.StatusCode)
@@ -693,12 +765,12 @@ func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.C
 				ReasoningEfforts          *[]string `json:"reasoningEfforts"`
 				SupportedReasoningEfforts *[]string `json:"supported_reasoning_efforts"`
 			} `json:"data"`
+			HasMore bool   `json:"has_more"`
+			LastID  string `json:"last_id"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
 			return nil, fmt.Errorf("%s 返回的不是模型列表", endpoint)
 		}
-		var out []assistantDiscoveredModel
-		seen := map[string]bool{}
 		for _, item := range payload.Data {
 			id := strings.TrimSpace(item.ID)
 			if !assistantValidEngineModel(id) || seen[id] {
@@ -714,13 +786,25 @@ func discoverAssistantEngineModelsWithClient(ctx context.Context, client *http.C
 				efforts = item.SupportedReasoningEfforts
 			}
 			out = append(out, assistantDiscoveredModel{ID: id, Name: truncateRunes(name, 64), DiscoveredReasoningEfforts: efforts})
-			if len(out) == assistantDiscoveryMaxModels {
-				break
+			if len(out) > assistantDiscoverySafetyMaxModels {
+				return nil, fmt.Errorf("%s 返回的模型超过防御上限 %d", endpoint, assistantDiscoverySafetyMaxModels)
 			}
 		}
-		return out, nil
+		next := strings.TrimSpace(payload.LastID)
+		if !payload.HasMore {
+			return out, nil
+		}
+		if next == "" {
+			return nil, fmt.Errorf("%s 声明还有更多模型但未返回分页游标", endpoint)
+		}
+		if next == cursor {
+			return nil, fmt.Errorf("%s 返回了重复的分页游标 %q", endpoint, next)
+		}
+		if page >= assistantDiscoveryMaxPages {
+			return nil, fmt.Errorf("%s 的模型分页超过 %d 页", endpoint, assistantDiscoveryMaxPages)
+		}
+		cursor = next
 	}
-	return nil, lastErr
 }
 
 func discoverApprovalReviewAPIModels(ctx context.Context, protocol, apiKey, baseURL string) ([]assistantDiscoveredModel, error) {

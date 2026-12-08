@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"mime/multipart"
@@ -268,38 +269,37 @@ func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
 
 }
 
+func postIssueWithAttachment(t *testing.T, f cvBHTTPFixture, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	payload, _ := json.Marshal(domain.Issue{ID: id, Title: "自带 id 的需求", ProjectID: "platform"})
+	if err := form.WriteField("issue", string(payload)); err != nil {
+		t.Fatal(err)
+	}
+	part, err := form.CreateFormFile("attachments", "spec.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("# spec")); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/issues", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, authedRequest(t, req, f.user))
+	return rec
+}
+
 // A client may choose the id of a new requirement and still send its
-// attachments with it; only an existing requirement must use its own
-// attachment endpoint.
+// attachments with it.
 func TestIssueCreateWithClientIDKeepsAttachments(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	f := cvBNewHTTPFixture(t)
-	create := func(id string) *httptest.ResponseRecorder {
-		t.Helper()
-		var body bytes.Buffer
-		form := multipart.NewWriter(&body)
-		payload, _ := json.Marshal(domain.Issue{ID: id, Title: "自带 id 的需求", ProjectID: "platform"})
-		if err := form.WriteField("issue", string(payload)); err != nil {
-			t.Fatal(err)
-		}
-		part, err := form.CreateFormFile("attachments", "spec.md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := part.Write([]byte("# spec")); err != nil {
-			t.Fatal(err)
-		}
-		if err := form.Close(); err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodPost, "/api/issues", &body)
-		req.Header.Set("Content-Type", form.FormDataContentType())
-		rec := httptest.NewRecorder()
-		f.h.ServeHTTP(rec, authedRequest(t, req, f.user))
-		return rec
-	}
-
-	if rec := create("iss-att-client"); rec.Code != http.StatusOK {
+	if rec := postIssueWithAttachment(t, f, "iss-att-client"); rec.Code != http.StatusOK {
 		t.Fatalf("new requirement with a client id and an attachment: %d %s", rec.Code, rec.Body.String())
 	}
 	detail := cvBRequest(t, f, http.MethodGet, "/api/issues/iss-att-client", nil, true)
@@ -310,8 +310,59 @@ func TestIssueCreateWithClientIDKeepsAttachments(t *testing.T) {
 	if detail.Code != http.StatusOK || json.Unmarshal(detail.Body.Bytes(), &got) != nil || got.Issue.ID != "iss-att-client" || len(got.Attachments) != 1 || got.Attachments[0].Name != "spec.md" {
 		t.Fatalf("stored requirement = %d %s", detail.Code, detail.Body.String())
 	}
-	if rec := create("iss-att-client"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "附件只能随新需求一起保存到平台") {
+}
+
+// An existing requirement must add attachments through its own endpoint.
+func TestIssueUpdateRefusesAttachmentsSentWithTheRequirement(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/issues", domain.Issue{ID: "iss-att-existing", Title: "已有需求", ProjectID: "platform"}, true); rec.Code != http.StatusOK {
+		t.Fatalf("create requirement: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postIssueWithAttachment(t, f, "iss-att-existing"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "附件只能随新需求一起保存到平台") {
 		t.Fatalf("attachments sent with an existing requirement must be refused: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Per-file and total limits each name the limit that was crossed.
+func TestIssueAttachmentLimitsNameTheLimitCrossed(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/issues", domain.Issue{ID: "iss-att-limits", Title: "附件上限", ProjectID: "platform"}, true); rec.Code != http.StatusOK {
+		t.Fatalf("create requirement: %d %s", rec.Code, rec.Body.String())
+	}
+	upload := func(sizes ...int) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		for i, size := range sizes {
+			part, err := form.CreateFormFile("attachments", fmt.Sprintf("part-%d.txt", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(bytes.Repeat([]byte("x"), size)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/issues/iss-att-limits/attachments", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, authedRequest(t, req, f.user))
+		return rec
+	}
+	if rec := upload(issueAttachmentLimit + 1); rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "单个附件最多 10 MB") {
+		t.Fatalf("oversized file: %d %s", rec.Code, rec.Body.String())
+	}
+	nine := 9 << 20
+	if rec := upload(nine, nine, nine); rec.Code != http.StatusCreated {
+		t.Fatalf("27 MB of attachments: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := upload(nine)
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "需求附件合计最多 30 MB") || strings.Contains(rec.Body.String(), "单个") {
+		t.Fatalf("a file that only crosses the total limit: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

@@ -515,6 +515,7 @@ async function retryIssueClarificationWriteBack(){
     state.issueDetailData.issue=updated;
     const idx=(state.data.issues||[]).findIndex(x=>x.id===updated.id);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     renderIssueDetailTab();
     renderIssues();
     toast(updated.clarification?.writeBackStatus==='succeeded'?'已写回原单评论，现在可以触发需求了！':updated.clarification?.writeBackStatus==='pending'?'结论已保存，尚未写回原单':`写回仍未成功：${updated.clarification?.writeBackError||'未知错误'}`,updated.clarification?.writeBackStatus==='succeeded'?'ok':'err');
@@ -535,6 +536,7 @@ async function closeIssueById(issueId){
     const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/close`,{method:'POST'});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issueId);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     if(state.issueDetailData?.issue?.id===issueId){
       state.issueDetailData.issue=updated;
       renderIssueDetailTab();
@@ -553,6 +555,7 @@ async function resyncTAPDIssueById(issueId){
     const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/resync-tapd`,{method:'POST'});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issueId);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     if(state.issueDetailData?.issue?.id===issueId){
       state.issueDetailData.issue=updated;
       renderIssueDetailTab();
@@ -648,16 +651,20 @@ function bindIssueOverviewAssets(issue,data,host){
     if(!accepted.length)return;
     const form=new FormData();
     accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
-    try{
-      const added=await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments`,{method:'POST',body:form});
-      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-      data.attachments=[...attachments,...(added||[])];
-      renderIssueDetailTab();
-      toast(`已上传 ${(added||[]).length} 个附件`,'ok');
-    }catch(err){
-      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-      toast(err.message,'err');
-    }
+    await trackIssueAttachmentUpload(issue.id,(async()=>{
+      try{
+        const added=await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments`,{method:'POST',body:form});
+        data.attachments=[...(data.attachments||[]),...(added||[])];
+        renderIssueDetailTab();
+        toast(`已上传 ${(added||[]).length} 个附件`,'ok');
+        return true;
+      }catch(err){
+        toast(err.message,'err');
+        return false;
+      }finally{
+        accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      }
+    })());
   };
   const fileInput=host.querySelector('#issueDrawerFileInput');
   host.querySelector('[data-drawer-add-att]')?.addEventListener('click',()=>fileInput?.click());
@@ -776,7 +783,7 @@ function overviewPane(issue,data){
   </section>`;
 
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${facts}${content}${htmlProtoSection}${attachmentsBox}${issueBreakdownSection(issue)}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
 }
 // The parent, children and prerequisites of a requirement, each one click
 // away, with what still blocks it.
@@ -1350,6 +1357,7 @@ async function deleteIssueById(issueId){
   try{
     await api(issueDeletePath(issueId,force),{method:'DELETE'});
     state.data.issues=(state.data.issues||[]).filter(i=>i.id!==issueId);
+    invalidateIssueSnapshots();
     state.issueSelection?.delete(issueId);
     if(state.issueDetailData?.issue?.id===issueId){closeIssueDrawer();state.issueDetailData=null;state.selectedIssue=null;}
     state.data.tasks=(state.data.tasks||[]).filter(t=>t.issueId!==issueId);
