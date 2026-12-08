@@ -116,7 +116,11 @@ function obsSummaryCostCard(){
 }
 function obsDashboardSeries(kind,points,metric){
   const defs=kind==='delivery'?[[lfT('LOOP 交付','LOOP deliveries'),'sopDelivered'],[lfT('Vibe Coding 交付','Vibe Coding deliveries'),'vibeDelivered']]:kind==='vibe'?[[lfT('会话','Sessions'),'sessions'],[lfT('协作会话','Collaborative sessions'),'collaborativeSessions']]:[[lfT('审批 / 放行','Approved / passed'),'approvals'],[lfT('驳回','Rejected'),'rejections'],[lfT('重试 / 拒绝续跑','Retry / declined'),'retries']];
-  return defs.map(([name,key])=>({name,key,values:points.map(p=>kind==='human'&&metric!=='count'?(p.sopRuns?Number(p[key]||0)*100/p.sopRuns:0):Number(p[key]||0))}));
+  return defs.map(([name,key])=>({name,key,values:points.map(p=>{
+    const value=Number(p[key]||0);
+    if(kind==='human'&&metric!=='count')return p.sopRuns?Math.round(value*1000/p.sopRuns)/10:0;
+    return value;
+  })}));
 }
 function obsDashboardPalette(theme){
   const css=typeof getComputedStyle==='function'?getComputedStyle(document.documentElement):null;
@@ -176,7 +180,7 @@ function obsHumanTrendCard(){
   const d=state.analytics?.dashboard;
   const nodes=d?.humanNodes||[];
   if(!nodes.some(n=>n.key===state.obsDashboardNode))state.obsDashboardNode='';
-  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node')}"><option value="">${lfT('全部节点','All nodes')}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''}>${escapeHTML(n.name)}</option>`).join('')}</select>`;
+  const node=`<select id="obsHumanNode" data-obs-select aria-label="${lfT('人工介入节点','Intervention node')}"><option value="">${lfT('全部节点','All nodes')}</option>${nodes.map(n=>`<option value="${escapeHTML(n.key)}"${n.key===state.obsDashboardNode?' selected':''} data-i18n-skip>${escapeHTML(n.name)}</option>`).join('')}</select>`;
   const metric=obsSeg('data-obs-human-metric',[
     ['normalized',lfT('每百次运行','Per 100 runs')],['count',lfT('介入次数','Decisions')],
   ],state.obsDashboardMetric||'normalized',true);

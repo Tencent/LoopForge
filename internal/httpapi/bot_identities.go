@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -181,14 +183,18 @@ func botIdentityCommand(content string) string {
 
 // Only platform login nominates an account. The trusted callback from the
 // original sender must submit the browser-only code before it takes effect.
-func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.BotInteraction) (bool, string, error) {
+func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.BotInteraction, languages ...locale.Language) (bool, string, error) {
+	lang := locale.Chinese
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	text := botIdentityCommand(item.Content)
 	channel := botChannelName(bot)
 	scope := bot.IdentityScope()
 	if text == "/unbind" || text == "解除绑定" {
 		binding, err := h.repo.BotUserBinding(scope, item.SenderID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return true, "当前" + channel + "账号尚未绑定平台账号。发送“绑定账号”可进行关联。", nil
+			return true, lang.Text("当前", "This ") + channel + lang.Text("账号尚未绑定平台账号。发送“绑定账号”可进行关联。", " account is not linked. Send /bind to link it."), nil
 		}
 		if err != nil {
 			return true, "", err
@@ -196,25 +202,25 @@ func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.Bo
 		if err := h.repo.RevokeBotUserBinding(binding.ID, binding.UserID, time.Now().UTC()); err != nil {
 			return true, "", err
 		}
-		return true, "已解除当前" + channel + "账号与平台账号的绑定，旧确认码已失效。需要重新关联时，请发送“绑定账号”。", nil
+		return true, lang.Text("已解除当前", "Unlinked this ") + channel + lang.Text("账号与平台账号的绑定，旧确认码已失效。需要重新关联时，请发送“绑定账号”。", " account. Older verification codes are invalid. Send /bind to link again."), nil
 	}
 
 	if strings.HasPrefix(text, "/bind ") {
 		binding, err := h.repo.ConfirmBotUserBinding(bot, item.SenderID, strings.TrimSpace(strings.TrimPrefix(text, "/bind ")), time.Now().UTC())
 		if err != nil {
-			return true, err.Error(), nil
+			return true, lang.Text(err.Error(), englishErrorMessage(err.Error(), http.StatusBadRequest)), nil
 		}
 		user, ok := h.repo.User(binding.UserID)
 		if !ok {
-			return true, "平台账号不存在，请在个人配置解除后重新绑定。", nil
+			return true, lang.Text("平台账号不存在，请在个人配置解除后重新绑定。", "The platform account no longer exists. Unlink and try again in personal settings."), nil
 		}
-		return true, "已绑定平台账号「" + user.LoginName + "」。后续操作将使用你的身份、个人凭据和项目权限。请重新发送刚才的请求。", nil
+		return true, lang.Text("已绑定平台账号「", "Linked platform account \u201c") + user.LoginName + lang.Text("」。后续操作将使用你的身份、个人凭据和项目权限。请重新发送刚才的请求。", "\u201d. Future operations use your identity, credentials, and project permissions. Send your request again."), nil
 	}
-	explicit := text == "绑定账号" || text == "/bind"
+	explicit := text == "绑定账号" || text == "/bind" || strings.EqualFold(text, "bind account")
 	if explicit {
 		if binding, err := h.repo.BotUserBinding(scope, item.SenderID); err == nil {
 			if user, ok := h.repo.User(binding.UserID); ok {
-				return true, "当前已绑定「" + user.LoginName + "」。发送 /unbind 或在平台个人配置中解除绑定。", nil
+				return true, lang.Text("当前已绑定「", "Already linked to \u201c") + user.LoginName + lang.Text("」。发送 /unbind 或在平台个人配置中解除绑定。", "\u201d. Send /unbind or unlink in personal settings."), nil
 			}
 		}
 	}
@@ -227,14 +233,14 @@ func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.Bo
 	}
 	address := h.platformAddress()
 	if !domain.UsablePublicURL(address) {
-		return true, "请先关联平台账号。平台还没有配置对外访问地址，生成不了绑定链接：请平台管理员在「平台管理 → 外部访问地址」里填写用户能打开的平台地址。", nil
+		return true, lang.Text("请先关联平台账号。平台还没有配置对外访问地址，生成不了绑定链接：请平台管理员在「平台管理 → 外部访问地址」里填写用户能打开的平台地址。", "Link your platform account first. A platform administrator needs to configure a public address in Platform settings before a link can be generated."), nil
 	}
 	token, err := h.repo.NewBotBindingChallenge(bot, item.SenderID, time.Now().UTC(), explicit)
 	switch {
 	case errors.Is(err, repo.ErrBotBindingPending):
-		return true, "请先打开上一条消息中的绑定链接完成确认（15 分钟内有效）。需要新链接时发送“绑定账号”。", nil
+		return true, lang.Text("请先打开上一条消息中的绑定链接完成确认（15 分钟内有效）。需要新链接时发送“绑定账号”。", "Open the link from the previous message within 15 minutes. Send /bind to request a new link."), nil
 	case errors.Is(err, repo.ErrBotBindingRateLimited):
-		return true, "获取绑定链接过于频繁，请稍后再试。", nil
+		return true, lang.Text("获取绑定链接过于频繁，请稍后再试。", "Too many requests for a binding link. Try again later."), nil
 	case err != nil:
 		return true, "", err
 	}
@@ -243,7 +249,7 @@ func (h *botIdentityHandlers) message(bot domain.NotificationBot, item domain.Bo
 		// Feishu and DingTalk replies are plain text: Markdown link syntax
 		// is shown verbatim and auto-linking swallows the closing bracket,
 		// so the URL stands alone on its own line.
-		return true, "请先关联你的平台账号（链接 15 分钟内有效）：\n" + link + "\n登录确认后，将页面上的 /bind 确认码发回当前 Bot。其他人点击链接不会直接完成绑定。", nil
+		return true, lang.Text("请先关联你的平台账号（链接 15 分钟内有效）：\n", "Link your platform account within 15 minutes:\n") + link + lang.Text("\n登录确认后，将页面上的 /bind 确认码发回当前 Bot。其他人点击链接不会直接完成绑定。", "\nSign in and send the /bind code from the page back to this Bot to confirm the link."), nil
 	}
-	return true, "请先[关联你的平台账号](" + link + ")（15 分钟内有效）。登录确认后，将页面上的 /bind 确认码发回当前 Bot。其他人点击链接不会直接完成绑定。", nil
+	return true, lang.Text("请先[关联你的平台账号](", "[Link your platform account](") + link + lang.Text(")（15 分钟内有效）。登录确认后，将页面上的 /bind 确认码发回当前 Bot。其他人点击链接不会直接完成绑定。", ") within 15 minutes. Sign in and send the /bind code from the page back to this Bot."), nil
 }

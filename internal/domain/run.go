@@ -183,6 +183,7 @@ type NodeRun struct {
 	Error           string          `json:"error,omitempty"`
 	RecoveryState   string          `json:"recoveryState,omitempty"`
 	FailureKind     string          `json:"failureKind,omitempty"` // derived for public run views
+	Approvers       *NodeApprovers  `json:"approvers,omitempty"`   // derived for public run views
 	Provider        string          `json:"provider,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	SessionID       string          `json:"sessionId,omitempty"`
@@ -215,7 +216,10 @@ type NodeRun struct {
 // for a paused or turn-exhausted node that still carries an earlier
 // decision.
 func (n *NodeRun) Question() string {
-	if n == nil || n.Status != "waiting_approval" || n.Activity != "等待人工确认" || n.GateResult == nil || n.GateResult.Decision != "human" {
+	if n == nil || n.Status != "waiting_approval" || n.GateResult == nil || n.GateResult.Decision != "human" {
+		return ""
+	}
+	if n.Activity != "等待人工确认" && n.Activity != "Waiting for human confirmation" {
 		return ""
 	}
 	return strings.TrimSpace(n.GateResult.ActionRequired)
@@ -308,9 +312,10 @@ type TelemetryEvent struct {
 }
 
 const (
-	RunEventSandboxSelected   = "sandbox.selected"
-	RunEventFailed            = "run.failed"
-	RunEventAdmissionReleased = "run.admission_released"
+	RunEventSandboxSelected    = "sandbox.selected"
+	RunEventFailed             = "run.failed"
+	RunEventUndeliveredChanges = "workspace.undelivered_changes"
+	RunEventAdmissionReleased  = "run.admission_released"
 )
 
 type RunEvent struct {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -238,6 +239,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := r.attachWaitingApprovers(nodes); err != nil {
+		return nil, nil, err
+	}
 	now := time.Now().UTC()
 	out := make([]domain.Run, 0, len(candidates))
 	for _, run := range candidates {
@@ -452,6 +456,11 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
+		if run.Status == "succeeded" {
+			if err := r.loadRunViewEvent(&run, domain.RunEventUndeliveredChanges, "seq DESC"); err != nil {
+				log.Printf("run view %s: load undelivered changes warning: %v", id, err)
+			}
+		}
 	}
 	run.Events = r.VisibleAdmissionEvents(run)
 	return run, true
@@ -569,43 +578,55 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 // before the restoration can clear the cleanup marker.
 func (r *RunsRepo) LiveSandboxRunIDs() []string {
 	var ids []string
-	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
-	if err := r.DB.Model(&runRow{}).Select("id").Where("workspace_cleaned_at IS NULL OR id IN (?)", leased).Pluck("id", &ids).Error; err != nil {
+	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
 	return ids
 }
 
+func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
+	leased := r.DB.Model(&WorkspaceCheckpoint{}).Select("run_id").Where("lease_until > ?", time.Now().UTC())
+	return r.DB.Model(&runRow{}).Where("(workspace_cleaned_at IS NULL OR id IN (?))", leased)
+}
+
 // LiveSandboxDockerfiles returns the Dockerfiles frozen into runs that still
 // own a workspace. Their images must outlive catalog edits: once an idle
 // container is discarded, the retry recreates it from the same image.
-func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
-	expr := "json_extract(snapshot, '$.sandboxSnapshot.dockerfile')"
+func (r *RunsRepo) LiveSandboxDockerfiles() ([]domain.DockerfileDefinition, error) {
+	// SQLite's json_extract unquotes strings. Preserve the JSON type so an
+	// invalid string recipe cannot be mistaken for an object or null.
+	expr := "snapshot -> '$.sandboxSnapshot.dockerfile'"
 	if r.isMySQL() {
 		expr = "JSON_EXTRACT(snapshot, '$.sandboxSnapshot.dockerfile')"
 	}
-	var raws []string
-	if err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
-		Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
-		return nil
+	var rows []struct {
+		ID         string
+		Dockerfile []byte
 	}
-	out := make([]domain.DockerfileDefinition, 0, len(raws))
-	for _, raw := range raws {
-		var dockerfile domain.DockerfileDefinition
-		if json.Unmarshal([]byte(raw), &dockerfile) == nil && strings.TrimSpace(dockerfile.Content) != "" {
-			out = append(out, dockerfile)
+	if err := r.liveSandboxRuns().Select("id, " + expr + " AS dockerfile").Where(expr + " IS NOT NULL").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.DockerfileDefinition, 0, len(rows))
+	for _, row := range rows {
+		var d domain.SandboxDockerfile
+		if err := json.Unmarshal(row.Dockerfile, &d); err != nil {
+			return nil, fmt.Errorf("decode frozen Dockerfile for run %q: %w", row.ID, err)
+		}
+		if strings.TrimSpace(d.Content) != "" {
+			out = append(out, domain.DockerfileDefinition{Content: d.Content, Files: d.Files})
 		}
 	}
-	return out
+	return out, nil
 }
 
-// IdleSandboxRunIDs returns runs that keep their workspace for a retry or a
-// human decision but have not changed since the given cutoffs.
-func (r *RunsRepo) IdleSandboxRunIDs(failedBefore, waitingBefore time.Time) []string {
+// IdleSandboxRunIDs returns runs that may still have an idle sandbox even
+// though their workspace has not been reclaimed.
+func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []string {
 	var ids []string
 	if err := r.DB.Model(&runRow{}).
 		Where("workspace_cleaned_at IS NULL").
-		Where("(status = ? AND updated_at < ?) OR (status = ? AND updated_at < ?)", "failed", failedBefore, "waiting", waitingBefore).
+		Where("(status IN ? AND updated_at <= ?) OR (status = ? AND updated_at <= ?)",
+			[]string{"failed", "succeeded", "cancelled"}, terminalBefore, "waiting", waitingBefore).
 		Pluck("id", &ids).Error; err != nil {
 		return nil
 	}
@@ -789,6 +810,37 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		}
 	}
 	return byRun, nil
+}
+
+// attachWaitingApprovers reads the frozen graph only for runs that wait on an
+// approval node, so list views can tell designated approvers apart without
+// transferring every snapshot.
+func (r *RunsRepo) attachWaitingApprovers(byRun map[string]map[string]*domain.NodeRun) error {
+	var waiting []string
+	for runID, nodes := range byRun {
+		for _, node := range nodes {
+			if node != nil && node.Status == "waiting_approval" {
+				waiting = append(waiting, runID)
+				break
+			}
+		}
+	}
+	for start := 0; start < len(waiting); start += 500 {
+		var rows []runRow
+		if err := r.DB.Select("id", "snapshot").Where("id IN ?", waiting[start:min(start+500, len(waiting))]).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			var snapshot struct {
+				Nodes []domain.WorkflowNode `json:"nodes"`
+			}
+			if json.Unmarshal(row.Snapshot, &snapshot) != nil {
+				continue
+			}
+			domain.AttachWaitingApprovers(byRun[row.ID], domain.WorkflowDefinition{Nodes: snapshot.Nodes})
+		}
+	}
+	return nil
 }
 
 // summarizeNode keeps only the fields a list view needs, matching the previous
@@ -1111,6 +1163,11 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 	return r.writeRun(v)
 }
 
+type runWriteGuard struct {
+	revision      int
+	clearControls bool
+}
+
 // writeRun persists the run header plus whatever telemetry/logs/events arrived
 // since the last write. A run is the one entity written on a hot path, so the
 // header and its append-only children go in a single transaction.
@@ -1119,10 +1176,10 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 // turns out to claim one (new running run, restart of a released/unstarted
 // run) is rolled back and retried with its bucket locked first, so a bucket
 // lock is never awaited while a run row is held.
-func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
+func (r *RunsRepo) writeRun(run domain.Run, guard ...runWriteGuard) error {
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, expectedRevision...)
+		err := r.writeRunOnce(run, lockKey, guard...)
 		var need *admissionLockRequired
 		if errors.As(err, &need) && attempt < 3 {
 			lockKey = need.key
@@ -1132,7 +1189,7 @@ func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
 	}
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWriteGuard) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
@@ -1150,7 +1207,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
-			if len(expectedRevision) > 0 && current.Revision != expectedRevision[0] {
+			if len(guard) > 0 && current.Revision != guard[0].revision {
 				return ErrRunDecisionStale
 			}
 			if run.Generation != current.Generation {
@@ -1177,11 +1234,11 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return err
 			}
 		}
-		if len(expectedRevision) > 0 {
+		if len(guard) > 0 {
 			if err != nil {
 				return ErrRunDecisionStale
 			}
-			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
+			if guard[0].clearControls && (run.Status == "running" || (!run.PauseRequested && !run.CancelRequested)) {
 				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
 					"cancel_requested": false, "pause_requested": false,
 					"workspace_editor_id": 0, "workspace_edit_until": nil,
@@ -1236,6 +1293,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	}
 	if err != nil {
 		return fmt.Errorf("write run %s: %w", run.ID, err)
+	}
+	if current.ID == "" {
+		if err := r.freezeRunIssueAssets(tx, run); err != nil {
+			return fmt.Errorf("freeze run %s issue attachments: %w", run.ID, err)
+		}
 	}
 	// Nodes: upsert every node of the run.
 	for id, node := range run.Nodes {
@@ -1371,7 +1433,7 @@ func clipUTF8Column(s string, maxBytes int) string {
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,
-// events, telemetry, logs, artifacts). Live runs (running/waiting) must be
+// events, telemetry, logs, artifacts and issue inputs). Live runs must be
 // cancelled first so engine scheduler state stays consistent. Deleting only
 // releases a slot, so no admission lock is needed; the row lock and status
 // re-check keep a queued run from being promoted mid-delete.
@@ -1393,7 +1455,7 @@ func (r *RunsRepo) DeleteRun(id string) error {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
 		}
-		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints"} {
+		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints", "run_issue_assets"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {
 				return fmt.Errorf("runs delete %s: %w", id, err)
 			}
@@ -1479,16 +1541,23 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 
 // ParkRunForApproval applies a scheduler's waiting decision only to the
 // snapshot that still owns the lease and has not changed since the check.
-func (r *RunsRepo) ParkRunForApproval(run domain.Run) (bool, error) {
+// clearPause drops a pause flag that raced with the gate: with no pause
+// checkpoint parked anywhere, the gate supersedes the pause, and leaving the
+// flag set would block the very decision the gate is waiting for.
+func (r *RunsRepo) ParkRunForApproval(run domain.Run, clearPause bool) (bool, error) {
 	now := time.Now().UTC()
+	updates := map[string]any{
+		"status":     "waiting",
+		"revision":   gorm.Expr("revision + 1"),
+		"updated_at": now,
+	}
+	if clearPause {
+		updates["pause_requested"] = false
+	}
 	res := r.DB.Model(&runRow{}).
 		Where("id = ? AND status = ? AND revision = ? AND execution_generation = ? AND owner_instance_id = ? AND lease_until > ?",
 			run.ID, "running", run.Revision, run.Generation, run.OwnerInstanceID, now).
-		Updates(map[string]any{
-			"status":     "waiting",
-			"revision":   gorm.Expr("revision + 1"),
-			"updated_at": now,
-		})
+		Updates(updates)
 	return res.RowsAffected == 1, res.Error
 }
 
@@ -2225,6 +2294,23 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 	})
 }
 
+// SettleRunPauseAtGate drops a superseded pause without rewriting any nodes.
+// A newer decision, cancellation or execution owner takes precedence.
+func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
+	now := time.Now().UTC()
+	res := r.DB.Model(&runRow{}).
+		Where("id = ? AND status IN ('running', 'waiting') AND execution_generation = ? AND revision = ? AND pause_requested = ? AND cancel_requested = ?",
+			run.ID, run.Generation, run.Revision, true, false).
+		Where("COALESCE(owner_instance_id, '') = ? AND (COALESCE(owner_instance_id, '') = '' OR lease_until > ?)", run.OwnerInstanceID, now).
+		Updates(map[string]any{
+			"status":          "waiting",
+			"pause_requested": false,
+			"revision":        gorm.Expr("revision + 1"),
+			"updated_at":      now,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
 	now := time.Now().UTC()
 	allowed := "status IN ('running', 'waiting')"
@@ -2261,7 +2347,17 @@ func sortSliceStable[T any](values []T, less func(a, b T) bool) {
 // PutRunAtRevision fences a chat-card decision against concurrent API/worker
 // writes. Control flags are cleared in the same guarded transaction.
 func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
+	return r.putGuardedRun(v, runWriteGuard{revision: revision, clearControls: true})
+}
+
+// PutRunSettlement protects the scheduler's final write from newer decisions
+// while preserving any durable control flags.
+func (r *RunsRepo) PutRunSettlement(v domain.Run) error {
+	return r.putGuardedRun(v, runWriteGuard{revision: v.Revision})
+}
+
+func (r *RunsRepo) putGuardedRun(v domain.Run, guard runWriteGuard) error {
 	v.UpdatedAt = time.Now().UTC()
 	v.Revision++
-	return r.writeRun(v, revision)
+	return r.writeRun(v, guard)
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"errors"
@@ -670,19 +671,23 @@ func (h *notificationHandlers) preview(c *gin.Context) {
 		return
 	}
 	project, _ := h.repo.Project(req.ProjectID)
-	values := map[string]string{"project": project.Name, "workflow": "需求交付流程", "node": "实现功能", "status": "节点已完成", "issue.title": "登录校验优化", "issue.id": "示例需求", "task.name": "每日进度汇总", "input": "优化登录校验并完成验证", "error": "示例错误（仅失败时可用）"}
+	lang := locale.Request(c.Request)
+	values := map[string]string{"project": project.Name, "workflow": lang.Text("需求交付流程", "Requirement delivery"), "node": lang.Text("实现功能", "Implement feature"), "status": lang.Text("节点已完成", "Node completed"), "issue.title": lang.Text("登录校验优化", "Improve sign-in validation"), "issue.id": lang.Text("示例需求", "example-1"), "task.name": lang.Text("每日进度汇总", "Daily progress summary"), "input": lang.Text("优化登录校验并完成验证", "Improve and verify sign-in validation"), "error": lang.Text("示例错误（仅失败时可用）", "Example failure detail")}
 	if req.Binding.Scope == "run" {
-		values["status"] = "LOOP 已完成"
-		values["node"] = "全部节点"
+		values["status"] = lang.Text("LOOP 已完成", "LOOP completed")
+		values["node"] = lang.Text("全部节点", "All nodes")
 	}
 	if req.SourceType == "schedule_job" || req.SourceType == "assistant_task" {
-		values["status"] = "任务已完成"
+		values["status"] = lang.Text("任务已完成", "Task completed")
 	}
 	result := "已完成登录校验优化，并通过相关测试。\n\n```notification\n{\"title\":\"登录校验优化进展\",\"summary\":\"已完成校验优化，相关测试通过。\",\"body\":\"已完成校验优化，相关测试通过。后续可进行人工验收。\"}\n```"
-	if req.Binding.Scope == "run" {
-		result = domain.BuildWorkflowNotificationResult(domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Name: "需求交付流程", Nodes: []domain.WorkflowNode{{ID: "plan", Name: "需求分析"}, {ID: "impl", Name: "实现与验证"}}}, Nodes: map[string]*domain.NodeRun{"plan": {Status: "succeeded", Output: "已明确验收标准"}, "impl": {Status: "succeeded", Output: result}}})
+	if lang == locale.English {
+		result = "Sign-in validation was improved and verified.\n\n```notification\n{\"title\":\"Sign-in validation progress\",\"summary\":\"Validation updated and tested.\",\"body\":\"The implementation is ready for acceptance.\"}\n```"
 	}
-	content, source, err := domain.RenderNotification(req.Binding, domain.NotificationContext{Values: values, Result: result, Fallback: "示例执行已完成", SourceType: req.SourceType})
+	if req.Binding.Scope == "run" {
+		result = domain.BuildWorkflowNotificationResult(domain.Run{ExecutionContext: domain.TelemetryContext{Language: string(lang)}, WorkflowSnapshot: domain.WorkflowDefinition{Name: lang.Text("需求交付流程", "Requirement delivery"), Nodes: []domain.WorkflowNode{{ID: "plan", Name: lang.Text("需求分析", "Analyze requirement")}, {ID: "impl", Name: lang.Text("实现与验证", "Implement and verify")}}}, Nodes: map[string]*domain.NodeRun{"plan": {Status: "succeeded", Output: lang.Text("已明确验收标准", "Acceptance criteria confirmed")}, "impl": {Status: "succeeded", Output: result}}})
+	}
+	content, source, err := domain.RenderNotification(req.Binding, domain.NotificationContext{Language: lang, Values: values, Result: result, Fallback: lang.Text("示例执行已完成", "Example execution completed"), SourceType: req.SourceType})
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
