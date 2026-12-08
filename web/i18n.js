@@ -215,6 +215,8 @@
     [new RegExp(`共享任务引用资产不可用：${REF} 不存在(?=\\s*$)`), (_, ref) => `${SHARED_REF}${ref} doesn't exist`],
     [/共享任务引用资产不可用：最多引用 (\d+) 个资产(?=\s*$)/, (_, n) => `${SHARED_REF}a task can reference up to ${n} assets`],
     [/共享任务引用资产不可用：直接引用列表与共享版本不一致(?=\s*$)/, () => `${SHARED_REF}the referenced assets don't match the shared version`],
+    [/CodeBuddy 企业服务拒绝了 API Key（HTTP (\d{3})）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。(?=\s*$)/, (_, status) => `The CodeBuddy enterprise service rejected the API key (HTTP ${status}). Check the edition, service URL, API key, and model permissions, then test the connection again.`],
+    [/执行机器需升级至 (\S+) 才能使用 CodeBuddy 企业域(?=\s*$)/, (_, version) => `Update Runner to ${version} or later to use CodeBuddy enterprise domains`],
     // Chat home: the count or the name is filled in, so no dictionary key can match.
     [/^执行机器：(.+)$/, (_, name) => `Runner: ${placeholder(name)}`],
     [/^运行环境：(.+)$/, (_, name) => `Environment: ${placeholder(name)}`],

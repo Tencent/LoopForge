@@ -364,6 +364,41 @@ test('CodeBuddy enterprise catalog outage points to manual model entry', async (
   assert.equal(app.document.activeElement.dataset.catalogField, 'id');
 });
 
+test('English CodeBuddy enterprise setup translates server-side credential errors', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = await readFile(path.join(WEB_ROOT, 'i18n.js'), 'utf8');
+  let response;
+  app.router.post('/api/users/1/cli-models/probe', () => response);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:'https://enterprise.example.test'};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+
+  const cases = [
+    ['connection', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 401）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', /rejected the API key \(HTTP 401\).*model permissions/],
+    ['probe', 'credential_rejected', 'CodeBuddy 企业服务拒绝了 API Key（HTTP 403）。请核对企业版本、服务地址、密钥和模型权限，再测试连接。', /rejected the API key \(HTTP 403\).*model permissions/],
+    ['connection', '', 'CodeBuddy 连接测试超时，请检查网络后重试', /connection test timed out/],
+    ['probe', 'enterprise_catalog_unavailable', '无法读取 CodeBuddy 企业模型目录', /Unable to read the CodeBuddy enterprise model catalog/],
+  ];
+  for (const [action, code, error, expected] of cases) {
+    response = { code, error };
+    row.querySelector(`[data-catalog-act="${action}"]`).click();
+    await settle(6);
+    app.evaluate(translate);
+    const message = row.querySelector('[data-catalog-probe] [role="status"], [data-catalog-probe] [role="alert"]').textContent;
+    assert.match(message, expected);
+    assert.doesNotMatch(message, /\p{Script=Han}/u);
+  }
+
+  assert.equal(app.evaluate('lfTranslate("请填写 CodeBuddy 企业服务地址")'), 'Enter the CodeBuddy enterprise service URL');
+  assert.equal(app.evaluate('lfTranslate("执行机器需升级至 0.13.6 才能使用 CodeBuddy 企业域")'),
+    'Update Runner to 0.13.6 or later to use CodeBuddy enterprise domains');
+});
+
 test('switching CodeBuddy from iOA to enterprise requires re-entering the service URL', async (t) => {
   const app = await loadApp();
   t.after(app.close);
