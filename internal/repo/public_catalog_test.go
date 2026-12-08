@@ -3,6 +3,7 @@ package repo
 import (
 	"agentflow/internal/domain"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,46 @@ import (
 	"strings"
 	"testing"
 )
+
+// sqlUnquote decodes a single-quoted SQL string literal (not a JSON value):
+// the quotes are dropped and every backslash is an escape that MySQL
+// interprets in its default SQL mode. Each escape is mapped here instead of
+// using strconv.Unquote, which also rejects raw bytes such as the UTF-8
+// carrying the Chinese prompt text.
+func sqlUnquote(quoted string) (string, error) {
+	var out strings.Builder
+	for i := 0; i < len(quoted); i++ {
+		c := quoted[i]
+		if c != '\\' {
+			out.WriteByte(c)
+			continue
+		}
+		if i+1 >= len(quoted) {
+			return "", fmt.Errorf("dangling backslash at end of %q", quoted)
+		}
+		i++
+		switch quoted[i] {
+		case '0':
+			out.WriteByte(0)
+		case 'b':
+			out.WriteByte('\b')
+		case 'n':
+			out.WriteByte('\n')
+		case 'r':
+			out.WriteByte('\r')
+		case 't':
+			out.WriteByte('\t')
+		case 'Z':
+			out.WriteByte('\x1a')
+		case '%', '_':
+			out.WriteByte('\\')
+			out.WriteByte(quoted[i])
+		default:
+			out.WriteByte(quoted[i])
+		}
+	}
+	return out.String(), nil
+}
 
 func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 	t.Helper()
@@ -24,8 +65,14 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 		if match == nil {
 			continue
 		}
+		payload, err := sqlUnquote(match[2])
+		if err != nil {
+			t.Fatalf("%s: %v", match[1], err)
+		}
+		if !json.Valid([]byte(payload)) {
+			t.Fatalf("%s: payload column is not valid JSON after the client decodes the literal", match[1])
+		}
 		var template GenericTemplate
-		payload := strings.NewReplacer(`\\`, `\`, `''`, `'`).Replace(match[2])
 		if err := json.Unmarshal([]byte(payload), &template); err != nil {
 			t.Fatal(err)
 		}
@@ -35,6 +82,57 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 		t.Fatalf("expected four public templates, got %d", len(templates))
 	}
 	return templates
+}
+
+// Built-in roles drive real runs. A literal "\n" or "”" reaching a prompt or
+// a gate command means the seed was over-escaped for the MySQL client, and a
+// shell command that is not the intended script breaks the MR gate.
+//
+// shellPrintfTab reports the argument of the first $(printf ...) in a stored
+// gate command, as the shell would copy it out of the single quotes around
+// the printf argument. Only the leading "tab=<arg>" form the public gates use
+// is interpreted; a gate without that form returns ok=false.
+func shellPrintfTab(command string) (string, bool) {
+	const marker = `tab="$(printf `
+	index := strings.Index(command, marker)
+	if index < 0 {
+		return "", false
+	}
+	rest := command[index+len(marker):]
+	if len(rest) == 0 || rest[0] != '\'' {
+		return "", false
+	}
+	end := strings.Index(rest[1:], `'"`)
+	if end < 0 {
+		return "", false
+	}
+	return rest[1 : 1+end], true
+}
+
+func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
+	for id, template := range publicCatalogTemplates(t) {
+		for _, agent := range template.Agents {
+			if strings.Contains(agent.Prompt, `\n`) || strings.Contains(agent.Prompt, `''`) {
+				t.Errorf("%s role %s prompt carries client-escaping residue", id, agent.ID)
+			}
+			for _, gate := range agent.Verification {
+				for _, command := range gate.Commands {
+					if strings.Contains(command, `\\`) {
+						t.Errorf("%s role %s gate %s command kept a double backslash: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					}
+					// The client already consumed one escape level on the way
+					// into storage, so a raw tab left as the printf argument is
+					// a doubled escape and a double-quoted argument is a tab the
+					// shell ate: both split every manifest line into the wrong
+					// fields. A backslash-t at this offset is the script the gate
+					// needs, so only those two shapes are residue.
+					if tab, ok := shellPrintfTab(command); ok && (tab == "\t" || strings.HasPrefix(strings.TrimPrefix(tab, "'"), "\t")) {
+						t.Errorf("%s role %s gate %s command builds its separator with %q: %q", id, agent.ID, gate.ID, tab, command[:min(len(command), 80)])
+					}
+				}
+			}
+		}
+	}
 }
 
 // The production catalog must pass the user's task to every executable role.
@@ -134,7 +232,20 @@ func TestPublicProductReviewReworksDesign(t *testing.T) {
 	t.Fatal("product review node missing")
 }
 
-func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
+// scriptFile writes a script to a file so a shell can run it without another
+// `-c` parsing layer of its own.
+func scriptFile(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gate.sh")
+	if err := os.WriteFile(path, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// publicMRGate returns the stored separator gate of the backend MR role.
+func publicMRGate(t *testing.T) string {
+	t.Helper()
 	var gate string
 	for _, agent := range publicCatalogTemplates(t)[GenericBackendDeliveryWorkflowID].Agents {
 		if agent.ID == GenericBackendDeliveryWorkflowID+"-mr" {
@@ -144,6 +255,32 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 	if gate == "" {
 		t.Fatal("mr gate missing")
 	}
+	return gate
+}
+
+// A fresh install has no account when the platform creates the schema, so it
+// re-runs the stored seed and the shell copies one more layer off the command
+// before a run executes it. printf ”\t” survives that copy (one backslash is
+// left), while a single printf '\t' arrives doubled and the shell prints the
+// format backslash before the tab, so the manifest stops splitting. Pin the
+// doubled form here: TestPublicMRGateRequiresTheRunWorkBranchPushed runs the
+// command through that extra layer, so on its own it would not catch this.
+func TestPublicMRGateKeepsItsSeparatorThroughTheSeedRerun(t *testing.T) {
+	gate := publicMRGate(t)
+	start := strings.Index(gate, "$(printf ")
+	if start < 0 {
+		t.Fatalf("mr gate must take its separator from printf: %q", gate[:min(len(gate), 80)])
+	}
+	rest := gate[start+len("$(printf "):]
+	if !strings.HasPrefix(rest, "''") {
+		t.Fatalf("mr gate separator %q must survive the seed re-run as printf ''\\t'': %q", rest[:min(len(rest), 12)], gate[:min(len(gate), 80)])
+	}
+}
+
+// A code LOOP's MR gate blocks while a checkout has unpushed work, so the
+// run cannot report success before its work branch is on origin.
+func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
+	gate := publicMRGate(t)
 	git := func(dir string, args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
@@ -162,13 +299,23 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 		}
 	}
 	workspace := t.TempDir()
+	// A run gets the command the client loaded from the seed, then the
+	// platform hands it to `sh -lc`, which parses it once more. The seed keeps
+	// the separator doubled so that extra layer leaves printf its backslash.
 	passes := func(manifest ...string) bool {
 		t.Helper()
-		cmd := exec.Command("sh", "-lc", gate)
+		doubled := strings.ReplaceAll(gate, `\`, `\\`)
+		cmd := exec.Command("sh", "-lc", doubled)
 		cmd.Dir = workspace
-		cmd.Env = append(os.Environ(), "AGENTFLOW_WORK_BRANCHES="+strings.Join(manifest, "\n"))
+		cmd.Env = []string{
+			"HOME=" + t.TempDir(),
+			"PATH=" + os.Getenv("PATH"),
+			"GIT_CONFIG_NOSYSTEM=1",
+			"AGENTFLOW_WORK_BRANCHES=" + strings.Join(manifest, "\n"),
+		}
 		return cmd.Run() == nil
 	}
+
 	root := t.TempDir()
 	remote := filepath.Join(root, "remote.git")
 	git(root, "init", "-q", "--bare", remote)
