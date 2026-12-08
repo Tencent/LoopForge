@@ -423,6 +423,44 @@ assert.equal(denied.block,true);assert.match(denied.reason,/native write denied/
 	}
 }
 
+func TestOpenCodeApprovalDeclaresPluginDependencyInstalled(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "home", ".config", "opencode")
+	if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(config, "node_modules")); err != nil || !info.IsDir() {
+		t.Fatalf("node_modules = %v, %v", info, err)
+	}
+	var manifest struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	data, err := os.ReadFile(filepath.Join(config, "package.json"))
+	if err != nil || json.Unmarshal(data, &manifest) != nil || manifest.Dependencies["@opencode-ai/plugin"] == "" {
+		t.Fatalf("package.json = %s, %v", data, err)
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Dependencies map[string]string `json:"dependencies"`
+		} `json:"packages"`
+	}
+	data, err = os.ReadFile(filepath.Join(config, "package-lock.json"))
+	if err != nil || json.Unmarshal(data, &lock) != nil || lock.Packages[""].Dependencies["@opencode-ai/plugin"] == "" {
+		t.Fatalf("package-lock.json = %s, %v", data, err)
+	}
+
+	installed := `{"dependencies":{"@opencode-ai/plugin":"1.19.6","fixture":"1.0.0"}}`
+	if err := os.WriteFile(filepath.Join(config, "package.json"), []byte(installed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(config, "package.json")); string(data) != installed {
+		t.Fatalf("existing package.json replaced: %s", data)
+	}
+}
+
 func TestOpenCodeApprovalSupportsBothPluginContracts(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node unavailable")
