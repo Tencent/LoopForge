@@ -674,3 +674,30 @@ func TestAnalyticsWeekHourBucketsByTimeZone(t *testing.T) {
 		t.Fatalf("no runs must omit weekHour: %#v", empty.WeekHour)
 	}
 }
+
+func TestAnalyticsFailureReasonsExcludeNodesWaitingForApproval(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	now := time.Now().UTC()
+	for _, tc := range []struct{ runStatus, nodeStatus, message string }{
+		{"waiting", "waiting_approval", "choose a delivery target"},
+		{"failed", "failed", "build failed"},
+	} {
+		run := domain.Run{
+			ID: tc.runStatus, WorkflowID: "delivery", Status: tc.runStatus,
+			ExecutionContext: domain.TelemetryContext{ProjectID: "failure-reasons"},
+			Nodes:            map[string]*domain.NodeRun{"review": {NodeID: "review", Status: tc.nodeStatus, Error: tc.message}},
+			CreatedAt:        now, UpdatedAt: now,
+		}
+		if err := st.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := st.Analytics(domain.AnalyticsFilter{ProjectID: "failure-reasons"})
+	if got.Summary.TotalRuns != 2 || got.Summary.FailedRuns != 1 || len(got.Failures) != 1 || got.Failures[0].Code != "build failed" || got.Failures[0].Count != 1 {
+		t.Fatalf("total=%d failed=%d reasons=%+v", got.Summary.TotalRuns, got.Summary.FailedRuns, got.Failures)
+	}
+}

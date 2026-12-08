@@ -5474,7 +5474,21 @@ Object.assign(window.LF_I18N_EXACT_EN, {
   "工作台暂时无法打开": "The workbench cannot be opened right now",
   "提示词和引用资产由共享任务版本维护": "The prompt and referenced assets are maintained by the shared task version"
 });
-
+Object.assign(window.LF_I18N_EN, {
+  "要做什么？例如：个人主页增加徽章，需要兼容现有成就体系。支持 Markdown、粘贴图片或拖拽附件与 HTML 原型。": "What should it do? For example: add badges to the profile, and keep them compatible with the current achievements. Markdown is supported; paste images or drop attachments and HTML prototypes here.",
+  "已添加的附件": "Added attachments",
+  "松开以添加附件、图片、Markdown 或 HTML 原型": "Drop to add attachments, images, Markdown or HTML prototypes",
+  "上传图片、Markdown、HTML 原型或任意附件": "Upload images, Markdown, HTML prototypes or any attachment",
+  "附件": "Attachment",
+  "粘贴或编写 HTML 交互原型并实时预览": "Paste or write an interactive HTML prototype and preview it live",
+  "HTML 原型": "HTML prototype",
+  "支持 Markdown、图片、附件与 HTML 原型": "Supports Markdown, images, attachments and HTML prototypes",
+  "支持 Markdown、粘贴图片或拖拽附件": "Markdown is supported; paste images or drop attachments here",
+  "附件、图片与 HTML 原型": "Attachments, images and HTML prototypes",
+  "上传附件 / 图片": "Upload attachment / image",
+  "添加 HTML 原型": "Add HTML prototype",
+  "需求附件": "Requirement attachments"
+});
 // Product labels added after v0.4.4. translate() still uses them on product chrome.
 // translateExact skips them, so a requirement or role titled the same way stays as typed.
 window.LF_I18N_PRODUCT_ONLY = {

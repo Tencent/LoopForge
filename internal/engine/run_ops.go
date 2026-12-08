@@ -1025,6 +1025,12 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	if err != nil {
 		return err
 	}
+	// The refreshed graph keeps the run's checkout, so it may not bind elsewhere.
+	bound := r.ExecutionContext
+	bound.WorkflowRunnerPinned = true
+	if err := e.applyWorkflowRunnerBinding(latest, &bound); err != nil {
+		return err
+	}
 	if nodeID := missingRouteDecision(latest, r); nodeID != "" {
 		return fmt.Errorf("无法刷新 SOP：已完成的节点「%s」在新版 SOP 中需要路由决策，请创建新 Run 或调整 SOP", nodeID)
 	}

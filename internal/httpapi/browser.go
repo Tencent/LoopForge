@@ -61,20 +61,22 @@ func (h *browserHandlers) browser(c *gin.Context) {
 	c.Data(200, "application/json; charset=utf-8", payload)
 }
 
-// dispatch reaches the browser wherever the run's workspace lives and returns
-// its state JSON plus the operation error, if any. An unreachable or outdated
-// executor is reported as an unavailable state rather than an error.
-func (h *browserHandlers) dispatch(ctx context.Context, run domain.Run, req domain.BrowserRequest) (json.RawMessage, string) {
-	timeout := 15 * time.Second
-	if req.Operation == "http" || req.Operation == "file" {
-		// A dev server compiles a route on its first request.
-		timeout = devServerTimeout
-	}
+func browserRequestTimeout(req domain.BrowserRequest) time.Duration {
 	if req.Ensure {
 		// The first browser of a host may still need its sidecar image built.
-		timeout = 4 * time.Minute
+		return 4 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	if req.Operation == "http" || req.Operation == "file" {
+		// A dev server compiles a route on its first request.
+		return devServerTimeout
+	}
+	return 15 * time.Second
+}
+
+// dispatch reaches the browser wherever the run's workspace lives and returns
+// its state JSON plus the operation error, if any.
+func (h *browserHandlers) dispatch(ctx context.Context, run domain.Run, req domain.BrowserRequest) (json.RawMessage, string) {
+	ctx, cancel := context.WithTimeout(ctx, browserRequestTimeout(req))
 	defer cancel()
 	var (
 		response domain.RunnerWorkspaceResponse
@@ -94,6 +96,9 @@ func (h *browserHandlers) dispatch(ctx context.Context, run domain.Run, req doma
 		response, err = h.engine.ForwardBrowserRequest(ctx, run, &req)
 	default:
 		response = h.engine.HandleBrowserRequest(ctx, run, &req)
+	}
+	if response.Code == runnerPreviewBusyCode {
+		return browserReason(response.Error), response.Error
 	}
 	if err != nil {
 		return browserReason("浏览器所在执行端不可达：" + err.Error()), ""
