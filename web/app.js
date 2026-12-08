@@ -1683,6 +1683,7 @@ function bindGlobalModals(){
           saveBtn?.click();
         } else if(e.key==='Escape'){
           e.preventDefault();
+          e.stopPropagation();
           closeEditor();
         }
       });
