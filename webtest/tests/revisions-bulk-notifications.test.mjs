@@ -179,6 +179,37 @@ test('a WeCom group webhook notification chooses who to remind', async (t) => {
   assert.deepEqual(JSON.parse(app.evaluate(`JSON.stringify(__sopBindings[0].mentions.userIds)`)), ['lisi', 'zhaoliu']);
 });
 
+test('a step can remind its own members when the LOOP notifies through a WeCom group webhook', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/notification-bots?projectId=project-1', [
+    { id: 'bot-1', name: 'Delivery Bot', channel: 'wecom', enabled: true, target: { type: 'group', name: 'Dev group' } },
+    { id: 'bot-wh', name: 'Ops Webhook', channel: 'wecom_webhook', enabled: true, target: { id: 'webhook', type: 'group', name: 'Webhook 所在群聊' } },
+  ]);
+  app.evaluate(`nodeBotCache.clear();switchView('flow');
+    state.workflow={id:'node-mentions',projectId:'project-1',name:'需求开发',status:'draft',version:1,sandboxProfileId:'sandbox-1',
+      notifications:[{botId:'bot-wh',scope:'run',events:['succeeded'],contentMode:'ai',template:'',mentions:{userIds:['zhangsan'],mobiles:[],all:false}}],
+      nodes:[{id:'review',name:'代码评审',type:'script',script:'true',position:{x:20,y:30}},{id:'build',name:'构建',type:'script',script:'true',position:{x:320,y:30}}],edges:[]};
+    state.workflowDirty=false;state.selectedNode='review';renderCanvas();renderProperties();`);
+  await settle(8);
+  const pane = () => app.document.querySelector('#properties [data-fold="nodeMentions"]');
+  assert.ok(pane(), 'the step shows its own member fields');
+  assert.match(pane().textContent, /沿用 LOOP：zhangsan/);
+  const ids = pane().querySelector('[data-mention-user-ids]');
+  ids.value = 'lisi';
+  ids.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.deepEqual(JSON.parse(app.evaluate(`JSON.stringify(state.workflow.nodes[0].notificationMentions)`)), { userIds: ['lisi'], mobiles: [], all: false });
+  assert.equal(app.evaluate(`'notificationMentions' in state.workflow.nodes[1]`), false);
+  assert.equal(app.evaluate(`state.workflowDirty`), true);
+
+  ids.value = '';
+  ids.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(app.evaluate(`'notificationMentions' in state.workflow.nodes[0]`), false, 'clearing the step falls back to the LOOP members');
+
+  app.evaluate(`state.workflow.notifications[0].botId='bot-1';renderProperties()`);
+  assert.equal(pane(), null, 'channels that cannot @ members hide the step fields');
+});
+
 test('issue bulk delete confirms, deletes each issue, and keeps failures selected', async (t) => {
   const app = await loadApp();
   t.after(app.close);

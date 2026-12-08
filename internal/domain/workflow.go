@@ -78,7 +78,10 @@ type WorkflowNode struct {
 	MaxAttempts     int                `json:"maxAttempts"`
 	MaxReworks      int                `json:"maxReworks"`
 	Notifications   []NodeNotification `json:"notifications,omitempty"`
-	Position        Position           `json:"position"`
+	// NotificationMentions are who this node's failure and waiting reminders
+	// @ through a WeCom group webhook; nil keeps the LOOP notification's members.
+	NotificationMentions *BotMentions `json:"notificationMentions,omitempty"`
+	Position             Position     `json:"position"`
 }
 
 // ValidateWorkflowMetricStages prevents silently dropping a mistyped stage.

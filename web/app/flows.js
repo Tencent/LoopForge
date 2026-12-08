@@ -1289,6 +1289,27 @@ function flowFold(id,title,sub,body,defaultOpen){
   const open=folds[id]===undefined?defaultOpen:folds[id];
   return `<details class="fd-sec fd-fold" data-fold="${id}" ${open?'open':''}><summary><span class="fd-sec-t">${title}</span>${sub?`<small>${sub}</small>`:''}<span class="fd-chev">${flowPalette.icon('chev',14)}</span></summary><div class="fd-sec-b">${body}</div></details>`;
 }
+// Only shown when the LOOP notifies through a WeCom group webhook, the one channel that can @ members.
+function nodeMentionsPane(n){
+  const binding=(state.workflow.notifications||[])[0],projectId=state.workflow.projectId||state.projectFilter;
+  if(!binding?.botId)return '';
+  if(!nodeBotCache.has(projectId)){loadNotificationBots(projectId).then(()=>{if(state.selectedNode===n.id)renderProperties()});return ''}
+  const bot=(nodeBotCache.get(projectId).bots||[]).find(b=>b.id===binding.botId);
+  if(bot?.channel!=='wecom_webhook')return '';
+  const own=n.notificationMentions,loop=binding.mentions;
+  const names=m=>[...(m?.all?[lfT('所有人','everyone')]:[]),...(m?.userIds||[]),...(m?.mobiles||[])].join(lfT('、',', '));
+  const sub=own?names(own):loop?lfT(`沿用 LOOP：${names(loop)}`,`LOOP default: ${names(loop)}`):lfT('沿用 LOOP：不提醒','LOOP default: nobody');
+  const hint=lfT(`本节点失败或待人工处理时 @ 这些成员；全部留空则沿用 LOOP 通知里的成员（${loop?names(loop):'当前不提醒任何人'}）。`,`These members are @-mentioned when this step fails or needs review. Leave everything empty to use the LOOP notification’s members (${loop?names(loop):'currently nobody'}). `);
+  return flowFold('nodeMentions',lfT('提醒成员','Remind members'),escapeHTML(sub),notificationMentionsHTML({mentions:own},bot,escapeHTML(hint)),!!own);
+}
+function bindNodeMentions(host,n){
+  const holder={mentions:n.notificationMentions};
+  bindNotificationMentions(host,holder,()=>{
+    flowHistory.record({merge:`p:${n.id}:notificationMentions`});
+    if(holder.mentions)n.notificationMentions=holder.mentions;else delete n.notificationMentions;
+    dirty();
+  });
+}
 function renderPreviewBuildProperties(host,n){
   const spa=state.workflow.preview?.spaFallback!==false;
   const refreshModels=loadExecutorModelCatalogs();
@@ -1412,8 +1433,9 @@ function renderProperties(){
     const fail=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">失败后</span></div><div class="fd-sec-b"><div class="fd-seg fd-seg-full" role="radiogroup" aria-label="失败后"><button type="button" role="radio" data-fail="fail" class="${wantReject?'':'active'}" aria-checked="${!wantReject}">${flowPalette.icon('stop',13)}<span>停下来</span></button><button type="button" role="radio" data-fail="reject" class="${wantReject?'active':''}" aria-checked="${wantReject}">${flowPalette.icon('rotate',13)}<span>打回重做</span></button></div>${wantReject?`<div class="fd-field"><label>打回到</label><select id="rejectTarget" class="select"><option value="">${flowRejectTargets(n).length?'请选择上游步骤':'没有可打回的上游步骤'}</option>${targets}</select><p class="prop-hint">只能打回到上游步骤：重置目标步骤及其下游后重跑。也可以从节点的「失败打回」出口直接拖线。</p></div>`:'<p class="prop-hint">重试用尽后标记失败；运行页可以人工通过该节点继续下游。</p>'}</div></section>`;
     const metric=n.type==='sop'?'<p class="prop-hint">子 LOOP 容器不重复计入阶段耗时；请在子流程的实际执行节点上标注统计阶段。</p>':`<div class="fd-field"><label>效能统计阶段</label><select class="select" data-p="metricStage"><option value="" ${!n.metricStage?'selected':''}>未标注（旧流程兼容推断）</option><option value="clarification" ${n.metricStage==='clarification'?'selected':''}>需求澄清</option><option value="development" ${n.metricStage==='development'?'selected':''}>研发</option><option value="testing" ${n.metricStage==='testing'?'selected':''}>测试</option><option value="none" ${n.metricStage==='none'?'selected':''}>不计入阶段耗时</option></select><p class="prop-hint">保存后的新 Run 会冻结此标记；历史 Run 不会被新配置改写。</p></div>`;
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
-    host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
+    host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${nodeMentionsPane(n)}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
+    bindNodeMentions(host,n);
     host.querySelector('#nodeKnowledgeRefs')?.addEventListener('click',()=>window.editKnowledgeRefs(state.workflow.projectId||state.projectFilter,n.knowledgeRefs||[],refs=>{
       if(flowReadOnly() || !state.workflow?.nodes.includes(n))throw new Error('流程版本已切换，请重新选择知识库');
       flowHistory.record();n.knowledgeRefs=refs;dirty();renderProperties();

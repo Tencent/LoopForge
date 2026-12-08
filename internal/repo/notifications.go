@@ -755,7 +755,14 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 // reminders when the run failed without any node failure event.
 func runNotificationBindings(run domain.Run, node domain.WorkflowNode, runTrigger string) []domain.NotificationBinding {
 	if node.ID != "" {
-		return domain.NodeReminderBindings(domain.WorkflowNotifications(run.WorkflowSnapshot), locale.Language(run.ExecutionContext.Language))
+		bindings := domain.NodeReminderBindings(domain.WorkflowNotifications(run.WorkflowSnapshot), locale.Language(run.ExecutionContext.Language))
+		if node.NotificationMentions != nil && !node.NotificationMentions.Empty() {
+			for i := range bindings {
+				mentions := *node.NotificationMentions
+				bindings[i].Mentions = &mentions
+			}
+		}
+		return bindings
 	}
 	// Setup/runtime failures may end a LOOP without a node failure event.
 	if runTrigger != "failed" || runHasNodeFailureEvent(run.Events) {
