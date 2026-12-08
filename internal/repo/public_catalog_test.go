@@ -105,6 +105,13 @@ func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
 					if strings.Contains(command, "$(printf") && strings.ContainsRune(command, '\t') {
 						t.Errorf("%s role %s gate %s command kept a tab where printf needs its escape: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
+					// A double-quoted printf argument makes the shell turn the
+					// backslash-t into a raw tab before printf sees it, so the
+					// separator has to come from single quotes the shell copies
+					// verbatim.
+					if strings.Contains(command, string(`printf "\t"`)) {
+						t.Errorf("%s role %s gate %s command builds its separator with a double-quoted printf: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					}
 				}
 			}
 		}
