@@ -43,6 +43,7 @@ var brandCopySources = []string{
 var brandAllowlist = []string{
 	`"User-Agent", "LoopForge"`,
 	`loopForgeClarificationHeading`,
+	`loopForgeEnglishClarificationHeading`,
 	`"（LoopForge）", "(LoopForge)"`,
 }
 

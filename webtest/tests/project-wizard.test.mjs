@@ -132,3 +132,31 @@ test('an authorized GitLab host makes the repository step recognize GitLab links
   await app.evaluate(`projectWizardAddRepo()`);
   assert.match(host().querySelector('[role="alert"]').textContent, /已经绑定/);
 });
+
+test('a hidden project ID collision is retried with a free ID', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/projects?scope=all', [
+    { id: 'ops', key: 'OPS', restricted: true },
+    { id: 'ops-2', key: 'OPSA', restricted: true },
+  ]);
+  app.router.post('/api/projects', ({ body }) => body.id === 'ops'
+    ? { status: 409, body: { error: '项目标识已被占用', code: 'project_id_conflict' } }
+    : body);
+  app.evaluate(`
+    state.currentUser={id:1,loginName:'owner'};
+    state.data.users=[state.currentUser];
+    state.data.projects=[];
+    state.data.workflows.push({id:'generic-backend-delivery',name:'Generic',generic:true});
+    openProjectWizard();
+    projectWizard.draft.name='财务交班 Ops';
+  `);
+
+  await app.evaluate('projectWizardNext()');
+
+  const created = app.router.calls.filter(c => c.path === '/api/projects' && c.method === 'POST');
+  assert.deepEqual(created.map(c => c.body.id), ['ops', 'ops-3']);
+  assert.ok(created.every(c => c.body.createOnly && c.body.name === '财务交班 Ops'));
+  assert.equal(created[1].body.key, 'OPSB');
+  assert.equal(app.document.querySelector('#projectWizard .pw-dialog').dataset.pwStep, 'repos');
+});

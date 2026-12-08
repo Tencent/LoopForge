@@ -214,11 +214,12 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = argv
 		case BindClaudeCode:
-			bound.environment["ANTHROPIC_API_KEY"] = strings.TrimSpace(credentials.ClaudeCode.APIKey)
 			if err := missingCredential(command.Provider, binding, credentials); err != nil {
 				return CommandSpec{}, err
 			}
-			BindClaudeCodeEndpoint(bound.environment, credentials.ClaudeCode.BaseURL)
+			if !BindClaudeCodeCredential(bound.environment, credentials.ClaudeCode.APIKey, credentials.ClaudeCode.BaseURL) {
+				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+			}
 		case BindAgentCLI:
 			var home AgentCLIHome
 			homeEnv := bound.environment["HOME"]

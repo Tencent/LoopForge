@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -10,10 +11,15 @@ type AnalyticsFilter struct {
 	Origin string // empty/all, internal, external
 	// ProjectIDs is a server-resolved scope; nil means unrestricted, empty means no projects.
 	ProjectIDs []string `json:"-"`
-	ProjectID  string
-	WorkflowID string
-	From       time.Time
-	To         time.Time
+	// PersonalOwnerID is server-resolved for cross-project personal analytics
+	// (ProjectID == ""): >0 includes only that user's own project-less personal
+	// conversations and workspaces; <0 excludes all project-less personal data;
+	// 0 preserves legacy direct-repo behavior.
+	PersonalOwnerID int64 `json:"-"`
+	ProjectID       string
+	WorkflowID      string
+	From            time.Time
+	To              time.Time
 	// Scope "overview" skips delivery scans and detailed breakdowns. "dashboard"
 	// also includes compact delivery and intervention cohorts without write paths.
 	Scope string
@@ -596,4 +602,40 @@ func (f AnalyticsFilter) MatchesProject(id string) bool {
 		return true
 	}
 	return slices.Contains(f.ProjectIDs, id)
+}
+
+// MatchesPersonalSession reports whether an assistant session belongs to the
+// filter's project scope or the caller's own project-less personal scope.
+func (f AnalyticsFilter) MatchesPersonalSession(projectID string, ownerUserID int64) bool {
+	if strings.TrimSpace(projectID) != "" {
+		return f.MatchesProject(projectID)
+	}
+	if strings.TrimSpace(f.ProjectID) != "" {
+		return false
+	}
+	if f.PersonalOwnerID > 0 {
+		return ownerUserID == f.PersonalOwnerID
+	}
+	if f.PersonalOwnerID < 0 {
+		return false
+	}
+	return f.MatchesProject("")
+}
+
+// MatchesPersonalRun reports whether a run belongs to the filter's project
+// scope or the caller's own project-less personal conversation workspace.
+func (f AnalyticsFilter) MatchesPersonalRun(projectID string, isWorkspace bool, responsibleUserID int64) bool {
+	if strings.TrimSpace(projectID) != "" {
+		return f.MatchesProject(projectID)
+	}
+	if strings.TrimSpace(f.ProjectID) != "" {
+		return false
+	}
+	if f.PersonalOwnerID > 0 {
+		return isWorkspace && responsibleUserID == f.PersonalOwnerID
+	}
+	if f.PersonalOwnerID < 0 {
+		return false
+	}
+	return f.MatchesProject("")
 }

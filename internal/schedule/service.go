@@ -249,6 +249,8 @@ func nextRunAt(job domain.ScheduleJob, schedulerStart time.Time) (next time.Time
 		return time.Time{}, false
 	}
 	if cron := strings.TrimSpace(job.Cron); cron != "" {
+		// A cron job that has never run first fires at its first scheduled
+		// occurrence after creation, not on the next 15s tick.
 		next, err := cronexpr.Next(cron, anchor)
 		return next, err == nil
 	}

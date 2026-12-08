@@ -74,6 +74,7 @@ function mergeLiveRun(id,incoming,payload){
   return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
 function applyRunPayload(run,{list=true}={}){
+  if(typeof syncChildRunCache==='function')syncChildRunCache(run);
   if(state.selectedRun&&run?.id!==state.selectedRun)return;
   const previousRunner=state.activeRun?.executionContext?.executionRunnerId;
   state.activeRun=run;state.selectedRun=run.id;
@@ -221,9 +222,8 @@ async function refreshRuns(background=false,runsView=false){
 }
 function runProgress(r){const nodes=Object.values(r.nodes||{}).filter(Boolean),done=nodes.filter(n=>['succeeded','skipped','failed','cancelled'].includes(n.status)).length,total=Math.max(nodes.length,done);return {done:Math.min(done,total),total,pct:total?Math.round(Math.min(done,total)*100/total):0}}
 function workflowStages(workflow){const nodes=workflow?.nodes||[],edges=workflow?.edges||[],byId=new Map(nodes.map(n=>[n.id,n])),indegree=new Map(nodes.map(n=>[n.id,0]));for(const edge of edges)if(indegree.has(edge.target)&&byId.has(edge.source))indegree.set(edge.target,indegree.get(edge.target)+1);let ready=nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id),seen=new Set(),stages=[];while(ready.length){const ids=ready,stage=ids.map(id=>byId.get(id)).filter(Boolean);stages.push(stage);ready=[];for(const id of ids){seen.add(id);for(const edge of edges.filter(e=>e.source===id)){if(!indegree.has(edge.target))continue;indegree.set(edge.target,indegree.get(edge.target)-1);if(indegree.get(edge.target)===0)ready.push(edge.target)}}}const remaining=nodes.filter(n=>!seen.has(n.id));if(remaining.length)stages.push(remaining);return stages}
-function stageHasConditionalEdges(stage,wf){const ids=new Set((stage||[]).map(n=>n.id));return (wf?.edges||[]).some(e=>ids.has(e.target)&&e.condition)||(wf?.edges||[]).some(e=>e.condition&&ids.has(e.target));}
 function routeEdgeKeyUI(edge,index,decision){return decision?.edgeKeyVersion?(edge.id?`id:${edge.id}`:`index:${index}`):String(index)}
-function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||'条件';if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return '条件'}
+function edgeConditionLabel(edge){const c=edge?.condition;if(!c)return '';if(c.type==='route')return (c.values||[]).join(' / ')||lfT('条件','Condition');if(c.type==='artifact')return `${c.artifact||'产物'}${c.pointer||''} = ${typeof c.equals==='string'?c.equals:JSON.stringify(c.equals)}`;return lfT('条件','Condition')}
 function edgeRunLabel(edge,index,r,wf){const source=r?.nodes?.[edge.source],decision=source?.routeDecision;if(source?.status==='skipped')return '已跳过';if(!decision)return '待选路';const selected=!!decision.selectedEdges?.[routeEdgeKeyUI(edge,index,decision)];return selected?(source?.defaultTarget===edge.target?'已选中（默认）':'已选中'):(r?.nodes?.[edge.target]?.status==='skipped'?'已跳过':'未选中')}
 function runFinishedAt(r){
   let end=0;
@@ -347,7 +347,7 @@ function renderRuns(){
   const selected=(state.data.workflows||[]).find(w=>w.id===state.runWorkflowFilter);
   if(selected&&!workflows.has(selected.id))workflows.set(selected.id,selected);
   renderRunOverview();
-  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   let base=projectRuns;
   if(state.runWorkflowFilter)base=base.filter(r=>r.workflowId===state.runWorkflowFilter);
   if(state.runQuery)base=base.filter(r=>{const ctx=runContext(r);return `${r.id} ${r.input} ${r.workflowSnapshot?.name||''} ${ctx.issue?.title||''}`.toLowerCase().includes(state.runQuery)});
@@ -439,7 +439,7 @@ function renderRunLoadState(id,error=''){
   const retry=host.querySelector('[data-retry-run-detail]');if(retry)retry.onclick=()=>loadSelectedRunDetail(id);
   const back=host.querySelector('[data-run-list-back]');if(back)back.onclick=showRunList;
 }
-async function loadSelectedRunDetail(id){
+async function loadSelectedRunDetail(id,{background=false}={}){
   const request=(state.runDetailRequest||0)+1;
   state.runDetailRequest=request;
   const isCurrent=()=>state.selectedRun===id&&state.runDetailRequest===request;
@@ -455,13 +455,15 @@ async function loadSelectedRunDetail(id){
     if(!isCurrent())return;
     const current=state.activeRun;
     const detail=current?.id===id&&Number(current.revision||0)>Number(run.revision||0)?current:run;
+    if(typeof syncChildRunCache==='function')syncChildRunCache(detail);
     state.activeRun=detail;
+    if(!alreadyLoaded&&typeof refreshChildRuns==='function')refreshChildRuns(detail,{force:true});
     if(shouldPatchRunLive(detail))patchRunLive(detail);else renderRunDetail(detail);
     if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
   }catch(error){
     if(!isCurrent())return;
-    if(alreadyLoaded)toast(error.message,'err');
-    else renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
+    if(!alreadyLoaded)renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
+    else if(!background)toast(error.message,'err');
   }
 }
 function runHeaderDescription(input, title, expanded) {
@@ -955,14 +957,16 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
   return out;
 }
 function runKBDocMetaText(doc,useCitedLocators=false){
+  const tr=window.lfT||(zh=>zh);
   const src=doc.sourceName||doc.sourceId;
   const locs=useCitedLocators?(doc.citedLocators?.length?doc.citedLocators:doc.locators):doc.locators;
   const parts=[];
-  if(src&&src!==doc.label)parts.push(`知识库：${src}`);
-  if(locs?.length)parts.push(`片段：${locs.join('、')}`);
+  if(src&&src!==doc.label)parts.push(tr(`知识库：${src}`,`Knowledge base: ${src}`));
+  if(locs?.length)parts.push(tr(`片段：${locs.join('、')}`,`Excerpts: ${locs.join(', ')}`));
   return parts.join(' · ');
 }
 function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
+  const tr=window.lfT||(zh=>zh);
   const reads=nodeKnowledgeReadsForAttempt(nr);
   if(!reads.length)return '';
   const summary=precomputedSummary||summarizeRunKnowledgeReads(reads,[displayNodeOutput(nr?.output||'')],nodeArtifacts,{live:nr?.status==='running'});
@@ -976,12 +980,12 @@ function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
   const refsHTML=referencedDocs.length?`<div class="run-kb-section"><div class="run-kb-label"><span>本轮检索/读取文档</span> (${referencedDocs.length})</div><ul class="run-kb-list">${referencedDocs.map((doc,idx)=>{
     const meta=runKBDocMetaText(doc,false);
     const tone=doc.used?'success':doc.readFull?'info':'neutral';
-    const badge=doc.used?`[${doc.citeIndex}] 已用于回答`:doc.readFull?'已读正文 · 未引用':'仅检索未采用';
+    const badge=doc.used?tr(`[${doc.citeIndex}] 已用于回答`,`[${doc.citeIndex}] Cited in the reply`):doc.readFull?'已读正文 · 未引用':'仅检索未采用';
     return `<li class="run-kb-item${idx>=limit?' is-extra':''}"${idx>=limit?' hidden':''}><div class="run-kb-doc"><strong data-i18n-data title="${escapeHTML(doc.label)}">${escapeHTML(doc.label)}</strong>${meta?`<small data-i18n-data title="${escapeHTML(meta)}">${escapeHTML(meta)}</small>`:''}</div><span class="hui-badge" data-size="sm" data-tone="${tone}">${escapeHTML(badge)}</span></li>`;
-  }).join('')}</ul>${hiddenCount?`<button type="button" class="run-kb-more" data-kb-toggle-refs="0" data-kb-hidden-count="${hiddenCount}"><span>展开其余</span> ${hiddenCount} 篇</button>`:''}</div>`:'';
-  const traceHTML=`<details class="run-kb-trace"><summary>检索调用明细 · ${reads.length}</summary>${reads.map(read=>{
+  }).join('')}</ul>${hiddenCount?`<button type="button" class="run-kb-more" data-kb-toggle-refs="0" data-kb-hidden-count="${hiddenCount}">${tr(`展开其余 ${hiddenCount} 篇`,`Show ${hiddenCount} more documents`)}</button>`:''}</div>`:'';
+  const traceHTML=`<details class="run-kb-trace"><summary>${tr(`检索调用明细 · ${reads.length}`,`Search calls (${reads.length})`)}</summary>${reads.map(read=>{
     const citedEvs=(read.evidences||[]).filter(ev=>ev?.cited);
-    const evPart=citedEvs.length?`<span>引用</span> ${citedEvs.length} 条`:read.evidences?.length?`<span>命中</span> ${read.evidences.length} 条`:read.targets?.length?`<span>命中：</span><span data-i18n-data>${escapeHTML(read.targets.join('、'))}</span>`:'';
+    const evPart=citedEvs.length?tr(`引用 ${citedEvs.length} 条`,`Cited: ${citedEvs.length}`):read.evidences?.length?tr(`命中 ${read.evidences.length} 条`,`Matches: ${read.evidences.length}`):read.targets?.length?`${tr("命中：","Matches: ")}<span data-i18n-data>${escapeHTML(read.targets.join(tr("、",", ")))}</span>`:'';
     const head=[read.serverId,read.query?`${read.tool} ("${read.query}")`:read.tool].filter(Boolean).join(' · ');
     const segs=[`<span data-i18n-data>${escapeHTML(head)}</span>`];
     if(evPart)segs.push(evPart);
@@ -990,16 +994,17 @@ function nodeKnowledgeCardHTML(nr,nodeArtifacts=[],precomputedSummary=null){
     if(read.warning)segs.push(`<span data-i18n-data>${escapeHTML(read.warning)}</span>`);
     return `<p>${segs.join(' · ')}</p>`;
   }).join('')}</details>`;
-  return `<section class="run-kb-card" aria-label="知识库来源"><header class="run-kb-head"><b>知识库来源</b><span>实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇</span></header><div class="run-kb-section"><div class="run-kb-label">实际用于回答/产出</div>${usedHTML}</div>${refsHTML}${traceHTML}</section>`;
+  return `<section class="run-kb-card" aria-label="知识库来源"><header class="run-kb-head"><b>知识库来源</b><span>${tr(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`)}</span></header><div class="run-kb-section"><div class="run-kb-label">实际用于回答/产出</div>${usedHTML}</div>${refsHTML}${traceHTML}</section>`;
 }
 function artifactKnowledgeFooterHTML(reads,summary){
+  const tr=window.lfT||(zh=>zh);
   if(!reads?.length)return '';
   const {usedDocs,referencedDocs,allContentFailed,hasUnstructuredOnly}=summary;
   const body=usedDocs.length?`<ol class="run-kb-list">${usedDocs.map(doc=>{
     const meta=runKBDocMetaText(doc,true);
     return `<li class="run-kb-item is-used-row" data-kb-doc-index="${doc.citeIndex}"><span class="run-kb-index">[${doc.citeIndex}]</span><div class="run-kb-doc"><strong data-i18n-data>${escapeHTML(doc.label)}</strong>${meta?`<small data-i18n-data>${escapeHTML(meta)}</small>`:''}</div></li>`;
-  }).join('')}</ol>`:`<p class="run-kb-empty">${allContentFailed?'知识库检索调用失败，未能获取可用文档':referencedDocs.length?`本产物未显式标注引用标记 · 本轮共检索 ${referencedDocs.length} 篇`:hasUnstructuredOnly?'已检索到非结构化内容，未显式标注引用文档':'本轮检索未命中可用文档'}</p>`;
-  return `<section class="run-kb-artifact-cites" aria-label="产物引用来源"><header class="run-kb-head"><b>知识库引用来源</b><span>实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇</span></header>${body}</section>`;
+  }).join('')}</ol>`:`<p class="run-kb-empty">${allContentFailed?'知识库检索调用失败，未能获取可用文档':referencedDocs.length?tr(`本产物未显式标注引用标记 · 本轮共检索 ${referencedDocs.length} 篇`,`This artifact has no explicit citations. Retrieved documents: ${referencedDocs.length}.`):hasUnstructuredOnly?'已检索到非结构化内容，未显式标注引用文档':'本轮检索未命中可用文档'}</p>`;
+  return `<section class="run-kb-artifact-cites" aria-label="产物引用来源"><header class="run-kb-head"><b>知识库引用来源</b><span>${tr(`实际使用 ${usedDocs.length} 篇 · 检索读取 ${referencedDocs.length} 篇`,`Cited: ${usedDocs.length} · Retrieved: ${referencedDocs.length}`)}</span></header>${body}</section>`;
 }
 function bindKnowledgeCiteInteractions(host){
   if(!host)return;
@@ -1024,7 +1029,7 @@ function bindKnowledgeCiteInteractions(host){
       const sec=btn.closest('.run-kb-section');
       sec?.querySelectorAll('.run-kb-item.is-extra').forEach(el=>{el.hidden=!next});
       const cnt=btn.dataset.kbHiddenCount||'0';
-      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more docs`);
+      btn.textContent=next?tr('收起','Collapse'):tr(`展开其余 ${cnt} 篇`,`Show ${cnt} more documents`);
     };
   });
 }
@@ -1302,7 +1307,7 @@ function skipReasonText(nr,wf,node){
   parse(0,[node?.id],'',false);
   if(matches!==1||remaining<0)return raw;
   const current=node?.name||'';
-  return current&&text!==raw?`上游${text}，因此跳过 ${current}`:text;
+  return current&&text!==raw?lfT(`上游${text}，因此跳过 ${current}`,`Upstream ${text}; skipped ${current}`):text;
 }
 function gateResultCardHTML(nr,nodeType,wf,node){
   if(runRecoveryKind(nr))return '';
@@ -1443,11 +1448,19 @@ function nodeInspectorIsRunning(run,nodeId){
   const child=childRunState(run.nodes[nodeId].childRunId);
   return (!child||(child.status==='running'&&!child.pauseRequested&&!child.cancelRequested))&&graphNodeView(run,nodeId).cls==='running';
 }
+function graphNodeClass(run,nodeId,gv=graphNodeView(run,nodeId)){
+  const running=gv.cls==='running'&&nodeInspectorIsRunning(run,nodeId);
+  return `graph-node ${gv.cls}${running?' is-running':''}${state.selectedRunNode===nodeId?' selected':''}`;
+}
 function patchRunLive(r){
   const host=$('#runDetail');if(!host||host.dataset.runId!==r.id||host.dataset.controlSignature!==runControlSignature(r)){renderRunDetail(r);return}
   const usageHost=host.querySelector('[data-run-usage]');
   if(usageHost){const html=liveUsageHTML(r);if(usageHost.innerHTML!==html)usageHost.innerHTML=html}
   if(inspectorNeedsRefresh(host,r)){renderRunDetail(r);return}
+  refreshChildRuns(r);
+  const displayedWorkflow=runDetailWorkflow(r);
+  host.querySelectorAll('[data-run-edge-index]').forEach(path=>updateRunGraphEdge(path,r,displayedWorkflow));
+  syncRunGraphEdges(host.querySelector('.run-graph-dependencies'));
   const sandboxChip=host.querySelector('[data-run-sandbox]');
   if(sandboxChip){
     const sandbox=runSandboxDetails(r), label=sandboxChip.querySelector('code');
@@ -1460,8 +1473,14 @@ function patchRunLive(r){
   host.querySelectorAll('[data-run-node]').forEach(btn=>{
     const n=r.nodes?.[btn.dataset.runNode]||{},small=btn.querySelector('small');
     const gv=graphNodeView(r,btn.dataset.runNode);
-    btn.className=`graph-node ${gv.cls} ${state.selectedRunNode===btn.dataset.runNode?'selected':''}`;
-    if(small){const extra=(small.textContent.split(' · 上游')[1]);small.textContent=`${gv.text}${extra?` · 上游 ${extra}`:''}`}
+    btn.className=graphNodeClass(r,btn.dataset.runNode,gv);
+    if(small){
+      const suffix=small.dataset.dependencyText||'';
+      small.textContent=gv.text+suffix;
+      btn.title=btn.querySelector('b').textContent+' · '+small.textContent;
+    }
+    const time=btn.querySelector('.graph-node-time');
+    if(time){time.textContent=graphNodeTimeLabel(n);time.title=time.textContent;time.hidden=!time.textContent}
     const count=(r.artifacts||[]).filter(a=>a.nodeId===btn.dataset.runNode).length;
     let em=btn.querySelector('em');
     if(count){if(!em){em=document.createElement('em');btn.appendChild(em)}em.textContent=`${count} 产物`}else if(em)em.remove();
@@ -1619,6 +1638,18 @@ async function resolvePreviewSessionURL(rawUrl){
     const httpsCandidate=previewCandidateHttpsURL(rawUrl);
     if(httpsCandidate===rawUrl)return rawUrl;
 
+    // One TCP port serves one protocol, so an https candidate that targets
+    // the panel's own origin can never answer: that port demonstrably serves
+    // this plain-http page (including the e2e default :8090), so probing it
+    // would only log a failed request. Any other origin — a cross-host public
+    // URL that kept its port, or another port on this host — may still serve
+    // TLS, so it stays worth probing.
+    const candidate=new URL(httpsCandidate,window.location.href);
+    const portOf=u=>u.protocol==='https:'?(u.port||'443'):(u.port||'80');
+    if(candidate.hostname===window.location.hostname&&portOf(candidate)===portOf(window.location)){
+      return window.location.protocol==='https:'?httpsCandidate:rawUrl;
+    }
+
     const controller=typeof AbortController!=='undefined'?new AbortController():null;
     const timer=controller?setTimeout(()=>controller.abort(),2500):null;
     try{
@@ -1642,37 +1673,106 @@ async function resolvePreviewSessionURL(rawUrl){
     return rawUrl;
   }
 }
+function previewSiteLink(href,base){
+  if(!href||typeof href!=='string')return null;
+  try{
+    const target=new URL(href,base);
+    const baseDir=base.pathname.slice(0,base.pathname.lastIndexOf('/')+1);
+    if(target.origin!==base.origin||!target.pathname.startsWith(baseDir))return null;
+    const id=/^_loopforge-sites\/([1-9][0-9]*)(?:\/|$)/.exec(target.pathname.slice(baseDir.length))?.[1];
+    return id?{id,href:target.href}:null;
+  }catch{return null}
+}
+function activePreviewSite(pv){
+  if(pv?.info?.repositorySites)return pv.sites?.find(site=>site.href===pv.activeSiteHref);
+}
+function previewBackendState(pv){
+  const site=activePreviewSite(pv);
+  const key=site?`_loopforge-sites/${site.id}`:'';
+  const url=String(pv?.info?.siteBackends?.[key]??pv?.session?.backendUrl??pv?.backendUrl??pv?.info?.backendUrl??'').trim();
+  return {site,key,url,label:url?'更改后端地址':'配置后端地址',disabled:!!pv?.info?.repositorySites&&!site};
+}
 function previewPaneHTML(run){
   if(runPreviewIsCompose(run))return previewEnvCardsHTML(state.runPreviewEnvs?.runId===run.id?state.runPreviewEnvs.list:null,run.id);
   const pv=state.runPreview;
+  const icon=(name,size=16)=>`<svg class="agent-icon harness-icon" data-icon="${name}" width="${size}" height="${size}" aria-hidden="true" focusable="false"></svg>`;
+  const stateCard=(kind,tone,ic,title,desc,{spin=false,note='',action='',dataDesc=false}={})=>`<div class="${kind} run-preview-state"><div class="run-preview-state-icon tone-${tone}">${spin?'<span class="workspace-spinner" aria-hidden="true"></span>':icon(ic,20)}</div><b>${title}</b><p${dataDesc?' data-i18n-data':''}>${desc}</p>${note?`<small>${note}</small>`:''}${action?`<div class="run-preview-state-actions">${action}</div>`:''}</div>`;
   if(!runPreviewDeclared(run)&&!(pv&&pv.runId===run.id&&pv.info)){
-    return `<div class="workspace-unavailable"><span>◇</span><b>该 LOOP 未开启前端预览</b><p>在流程编辑页左侧「流程步骤」面板添加「预览」节点并连线到需要构建的位置，运行时自动构建静态站点并归档。</p></div>`;
+    return stateCard('workspace-unavailable','neutral','stage-browser','该 LOOP 未开启前端预览','在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。');
   }
-  if(!pv||pv.runId!==run.id||pv.loading)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在读取前端预览</b><p>确认交付物是否已经归档…</p></div>';
-  if(pv.error)return `<div class="workspace-unavailable"><span>!</span><b>预览加载失败</b><p>${escapeHTML(pv.error)}</p><button class="button ghost small" data-preview-refresh>重试</button></div>`;
+  if(!pv||pv.runId!==run.id||pv.loading){
+    return stateCard('workspace-loading','info','arc-spinner','正在读取前端预览','确认交付物是否已经归档…',{spin:true});
+  }
+  if(pv.error){
+    return stateCard('workspace-unavailable','error','alert','预览加载失败',escapeHTML(pv.error),{dataDesc:true,action:'<button type="button" class="button ghost small" data-preview-refresh>重试</button>'});
+  }
   const info=pv.info||{};
+  const build=run.nodes?.['af-preview-build'];
+  if(!info.id&&build?.status==='failed'){
+    return stateCard('workspace-unavailable','error','alert','预览构建失败',escapeHTML(build.error||'请查看构建静态站点步骤的日志。'),{dataDesc:!!build.error});
+  }
   if(info.status==='pending'||info.status==='archiving'){
-    return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在生成前端预览</b><p>来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。</p><button class="button ghost small" data-preview-refresh>刷新</button></div>`;
+    const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+    const detail=info.repositorySites?t('各前端仓库站点正在打包归档，完成后即可预览。','Packaging frontend repository sites. Preview will be available once complete.'):t(`来源 ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}，打包完成后即可打开。`,`Source: ${escapeHTML(info.sourcePath||run.workflowSnapshot?.preview?.sourcePath||'')}. Available once packaging completes.`);
+    return stateCard('workspace-loading','info','arc-spinner',t('正在生成前端预览','Building frontend preview'),detail,{spin:true,action:`<button type="button" class="button ghost small" data-preview-refresh>${t('刷新状态','Refresh')}</button>`});
   }
   if(info.status==='failed'){
-    return `<div class="workspace-unavailable"><span>!</span><b>预览生成失败</b><p>${escapeHTML(info.error||'归档未能完成')}</p><small>业务交付结果不受影响，工作区仍会按成功 Run 策略清理。</small></div>`;
+    return stateCard('workspace-unavailable','error','alert','预览生成失败',escapeHTML(info.error||'归档未能完成'),{dataDesc:!!info.error,note:'业务交付结果不受影响，工作区仍会按成功 Run 策略清理。'});
   }
   if(info.status==='skipped'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>已跳过前端预览</b><p>${escapeHTML(info.error||'该仓库没有可构建的前端工程。')}</p><small>业务交付结果不受影响，主流程已成功结束。</small></div>`;
+    return stateCard('workspace-unavailable','neutral','skip','已跳过前端预览',escapeHTML(info.error||'该仓库没有可构建的前端工程。'),{dataDesc:!!info.error,note:'业务交付结果不受影响，主流程已成功结束。'});
   }
   if(info.status==='expired'||info.status==='deleted'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>预览已过期</b><p>该交付物已超过 TTL，静态包已被回收。</p></div>`;
+    return stateCard('workspace-unavailable','warn','clock','预览已过期','该交付物已超过保留期限，静态包已被回收。');
   }
   if(info.status!=='ready'){
-    return `<div class="workspace-unavailable"><span>◇</span><b>预览尚未就绪</b><p>当前状态：${escapeHTML(info.status||'未知')}</p></div>`;
+    return stateCard('workspace-unavailable','neutral','clock','预览尚未就绪',`当前状态：${escapeHTML(info.status||'未知')}`);
   }
   const session=pv.session;
-  if(!session?.url)return '<div class="workspace-loading"><span class="workspace-spinner"></span><b>正在签发预览会话</b></div>';
-  const backend=String(session.backendUrl||pv.backendUrl||pv.info?.backendUrl||'').trim();
-  const backendLabel=backend?`<code title="${escapeHTML(backend)}">${escapeHTML(backend)}</code>`:'<em>未设置</em>';
-  const backendAction=backend?'更改':'设置';
+  if(!session?.url){
+    return stateCard('workspace-loading','info','arc-spinner','正在签发预览会话','准备沙箱预览地址与代理配置…',{spin:true});
+  }
+  const backend=previewBackendState(pv);
   const frameUrl=window.location.protocol==='https:'?previewCandidateHttpsURL(session.url):session.url;
-  return `<section class="run-preview-pane"><div class="run-preview-toolbar"><span>预览 · ${escapeHTML(info.entryFile||'index.html')} · ${info.fileCount||0} 个文件</span><div class="run-preview-backend"><small>当前后端</small>${backendLabel}<button type="button" class="button ghost small" data-preview-backend-edit>${backendAction}</button></div><div><button type="button" class="button ghost small" data-preview-download title="下载完整静态站点 ZIP 包">下载静态文件</button><button class="button ghost small" data-preview-refresh>刷新</button><button class="button ghost small" data-preview-copy>复制地址</button><button class="button ghost small" data-preview-open>独立窗口</button></div></div><iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" title="前端预览" src="${escapeHTML(frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe></section>`;
+  const sites=Array.isArray(pv.sites)?pv.sites:[];
+  const activeHref=pv.activeSiteHref||'';
+  const activeSite=backend.site;
+  const activeSiteName=activeSite?.name||pv.activeSiteName||'';
+  const fileCount=Number(info.fileCount)||0;
+  const expandedBytes=Number(info.expandedSize)||0;
+  const sizeLabel=expandedBytes>0?(expandedBytes>=1048576?`${(expandedBytes/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(expandedBytes/1024))} KB`):'';
+  const filesLabel=sizeLabel?`${fileCount} 个文件 · ${sizeLabel}`:`${fileCount} 个文件`;
+  let sitesMarkup='';
+  if(info.repositorySites){
+    const fallbackName=sites.length?sites[0].name:'';
+    const currentLabel=activeSiteName||fallbackName;
+    const isEmpty=!currentLabel;
+    const labelMarkup=currentLabel?`<span class="run-preview-site-label" data-i18n-data>${escapeHTML(currentLabel)}</span>`:'<span class="run-preview-site-label">站点列表</span>';
+    const tip=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
+    sitesMarkup=`<div class="run-preview-sites-wrap"><button type="button" class="run-preview-site-select${isEmpty?' is-loading':''}" data-preview-site-menu aria-haspopup="listbox" aria-expanded="false" aria-label="切换预览站点" title="${escapeHTML(tip)}">${icon(isEmpty?'layers':'globe',14)}${labelMarkup}<span class="run-preview-site-caret" aria-hidden="true">${icon('chevron-down',13)}</span></button></div><span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>`;
+  }
+  const backendMarkup=`<button type="button" class="run-preview-backend-btn${backend.url?' is-configured':''}" data-preview-backend-edit aria-label="${backend.label}" title="${escapeHTML(backend.url||backend.label)}"${backend.disabled?' disabled':''}>
+    ${icon('server',14)}<span class="run-preview-backend-empty">配置后端</span>
+    <span class="run-preview-backend-dot" aria-hidden="true"></span><span class="run-preview-backend-tag">后端</span><code data-i18n-data>${escapeHTML(backend.url)}</code>
+    <span class="run-preview-backend-edit-ic" aria-hidden="true">${icon('edit',12)}</span>
+  </button>`;
+  const action=(name,label,iconName)=>`<button type="button" class="hui-icon-btn" data-preview-${name} aria-label="${label}" title="${label}">${icon(iconName,15)}</button>`;
+  return `<section class="run-preview-pane"${info.repositorySites?' data-preview-multi':''}>
+    <div class="run-preview-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="预览操作栏">
+      <div class="run-preview-context" role="group" aria-label="站点与后端配置">
+        ${sitesMarkup}${backendMarkup}
+      </div>
+      <div class="run-preview-actions" role="group" aria-label="预览操作">
+        <span class="run-preview-files" title="入口文件 ${escapeHTML(info.entryFile||'index.html')}">${filesLabel}</span>
+        <span class="run-preview-divider" role="separator" aria-orientation="vertical"></span>
+        <button type="button" class="button ghost small run-preview-dl-btn" data-preview-download title="下载完整静态站点 ZIP 包">${icon('download',14)}<span data-preview-download-label>下载静态文件</span></button>
+        <div class="run-preview-icon-group" role="group" aria-label="视图控制">
+          ${action('refresh','刷新预览','refresh')}${action('copy','复制地址','copy')}${action('open','独立窗口','expand')}
+        </div>
+      </div>
+    </div>
+    <iframe data-preview-frame data-run-id="${escapeHTML(run.id)}" data-session-url="${escapeHTML(frameUrl)}" aria-label="前端预览" src="${escapeHTML(activeHref||frameUrl)}" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-same-origin" referrerpolicy="no-referrer"></iframe>
+  </section>`;
 }
 function stopPreviewPoll(){
   if(state.previewPoll){clearTimeout(state.previewPoll);state.previewPoll=null}
@@ -1709,7 +1809,7 @@ async function loadRunPreview(runId,opts){
   const prior=state.runPreview?.runId===runId?state.runPreview:null;
   let backend=opts?.backend!=null?String(opts.backend).trim():(prior?.backendUrl||readPreviewBackend(runId));
   if(!silent){
-    state.runPreview={runId,loading:true,error:'',info:prior?.info||null,session:prior?.session||null,backendUrl:backend};
+    state.runPreview={runId,loading:true,error:'',info:prior?.info||null,session:prior?.session||null,backendUrl:backend,sites:prior?.sites||[],activeSiteHref:prior?.activeSiteHref||'',activeSiteName:prior?.activeSiteName||''};
     renderPreviewPane(run);
   }
   try{
@@ -1727,7 +1827,8 @@ async function loadRunPreview(runId,opts){
     }
     if(state.activeRun?.id!==runId)return;
     persistPreviewBackend(runId, session?.backendUrl||backend);
-    state.runPreview={runId,loading:false,error:'',info,session,backendUrl:session?.backendUrl||backend};
+    const sameSession=!!(prior?.session?.url&&session?.url&&prior.session.url===session.url);
+    state.runPreview={runId,loading:false,error:'',info,session,backendUrl:session?.backendUrl||backend,sites:sameSession?(prior.sites||[]):[],activeSiteHref:sameSession?(prior.activeSiteHref||''):'',activeSiteName:sameSession?(prior.activeSiteName||''):''};
     schedulePreviewPoll(runId,info.status);
     renderPreviewPane(run);
   }catch(err){
@@ -1735,14 +1836,14 @@ async function loadRunPreview(runId,opts){
     const msg=String(err?.message||err||'');
     const missing=msg.includes('preview not found')||msg.includes('HTTP 404')||msg.includes('not enabled');
     if(missing&&runPreviewDeclared(run)){
-      state.runPreview={runId,loading:false,error:'',info:{status:'pending',sourcePath:run.workflowSnapshot?.preview?.sourcePath||''},session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:'',info:{status:'pending',sourcePath:run.workflowSnapshot?.preview?.sourcePath||''},session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
       schedulePreviewPoll(runId,'pending');
     }else if(missing){
       stopPreviewPoll();
-      state.runPreview={runId,loading:false,error:'',info:null,session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:'',info:null,session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
     }else{
       stopPreviewPoll();
-      state.runPreview={runId,loading:false,error:msg,info:null,session:null,backendUrl:backend};
+      state.runPreview={runId,loading:false,error:msg,info:null,session:null,backendUrl:backend,sites:[],activeSiteHref:'',activeSiteName:''};
     }
   }
   renderPreviewPane(state.activeRun||run);
@@ -1750,8 +1851,10 @@ async function loadRunPreview(runId,opts){
 function renderPreviewPane(run){
   const pane=$('#runDetail')?.querySelector('[data-run-pane="preview"]');
   if(!pane||!run||pane.closest('#runDetail')?.dataset.runId!==run.id)return;
+  pane.__lfCloseSitePopover?.();
   const existing=pane.querySelector('iframe[data-preview-frame]');
-  const keep=!!(existing&&existing.getAttribute('data-run-id')===run.id&&state.runPreview?.session?.url&&existing.getAttribute('src')===state.runPreview.session.url);
+  const frameUrl=state.runPreview?.session?.url?(window.location.protocol==='https:'?previewCandidateHttpsURL(state.runPreview.session.url):state.runPreview.session.url):'';
+  const keep=!!(existing&&existing.getAttribute('data-run-id')===run.id&&frameUrl&&(existing.getAttribute('data-session-url')||existing.getAttribute('src'))===frameUrl);
   pane.innerHTML=previewPaneHTML(run);
   if(keep){const fresh=pane.querySelector('iframe[data-preview-frame]');if(fresh)fresh.replaceWith(existing)}
   bindPreviewPane(run,pane);
@@ -1759,12 +1862,305 @@ function renderPreviewPane(run){
 function bindPreviewPane(run,pane){
   if(!pane)return;
   if(runPreviewIsCompose(run)){bindPreviewEnvCards(pane,()=>loadRunPreview(run.id));return}
-  bindDesignReference(pane.querySelector('iframe[data-preview-frame]'),pane.querySelector('.run-preview-toolbar > div:last-child'));
+  window.AgentFlowHarnessIcons?.hydrate(pane);
+  const frame=pane.querySelector('[data-preview-frame]');
+  const syncSiteBarState=()=>{
+    const sitesList=state.runPreview?.sites||[];
+    const activeHref=state.runPreview?.activeSiteHref||'';
+    const activeSite=sitesList.find(s=>s.href===activeHref);
+    const activeName=activeSite?.name||state.runPreview?.activeSiteName||(sitesList.length?sitesList[0].name:'');
+    const menuBtn=pane.querySelector('[data-preview-site-menu]');
+    if(menuBtn){
+      menuBtn.classList?.toggle('is-loading',!activeName);
+      menuBtn.setAttribute?.('title',activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点');
+      const leadIcon=menuBtn.querySelector?.('.agent-icon[data-icon]');
+      if(leadIcon&&leadIcon.getAttribute('data-icon')!==(activeName?'globe':'layers')){
+        leadIcon.setAttribute('data-icon',activeName?'globe':'layers');
+        window.AgentFlowHarnessIcons?.hydrate(menuBtn);
+      }
+      const labelEl=menuBtn.querySelector?.('.run-preview-site-label');
+      if(labelEl){
+        if(activeName){
+          labelEl.setAttribute?.('data-i18n-data','');
+          labelEl.textContent=activeName;
+        }else{
+          labelEl.removeAttribute?.('data-i18n-data');
+          labelEl.textContent='站点列表';
+        }
+      }
+    }
+    const backendButton=pane.querySelector('[data-preview-backend-edit]');
+    if(backendButton){
+      const backend=previewBackendState(state.runPreview);
+      backendButton.classList.toggle('is-configured',!!backend.url);
+      backendButton.disabled=backend.disabled;
+      backendButton.setAttribute('aria-label',backend.label);
+      backendButton.title=backend.url||backend.label;
+      backendButton.querySelector('code').textContent=backend.url;
+    }
+  };
+  const openSite=site=>{
+    if(!frame||state.runPreview?.runId!==run.id)return;
+    state.runPreview.activeSiteHref=site.href;
+    state.runPreview.activeSiteName=site.name;
+    syncSiteBarState();
+    frame.src=site.href;
+  };
+  let closeSitePopover=()=>{};
+  const bindSiteControls=()=>{
+    const menuBtn=pane.querySelector('[data-preview-site-menu]');
+    if(menuBtn&&typeof document!=='undefined'&&typeof document.createElement==='function'){
+      menuBtn.addEventListener('click',event=>{
+        event.stopPropagation();
+        if(menuBtn.getAttribute('aria-expanded')==='true'){closeSitePopover();return}
+        const sitesList=state.runPreview?.sites||[];
+        if(!sitesList.length)return;
+        const panel=document.createElement('div');
+        panel.className='hui-select-panel run-preview-site-popover';
+        panel.setAttribute('role','listbox');
+        panel.setAttribute('aria-label','选择预览站点');
+        let searchInput=null;
+        const optionsHost=document.createElement('div');
+        optionsHost.className='hui-select-options';
+        const emptyEl=document.createElement('div');
+        emptyEl.className='hui-select-empty';
+        emptyEl.textContent='没有匹配的站点';
+        emptyEl.hidden=true;
+        if(sitesList.length>=state.runPreview?.info?.siteSearchMin){
+          const searchWrap=document.createElement('label');
+          searchWrap.className='hui-select-search';
+          const sIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+          sIcon.setAttribute('class','agent-icon harness-icon');
+          sIcon.setAttribute('data-icon','search');
+          sIcon.setAttribute('width','14');
+          sIcon.setAttribute('height','14');
+          sIcon.setAttribute('aria-hidden','true');
+          searchInput=document.createElement('input');
+          searchInput.type='search';
+          searchInput.placeholder='搜索站点…';
+          searchInput.setAttribute('aria-label','搜索预览站点');
+          searchWrap.append(sIcon,searchInput);
+          panel.append(searchWrap);
+        }
+        const optButtons=[];
+        const activeHref=state.runPreview?.activeSiteHref||sitesList[0]?.href||'';
+        for(const s of sitesList){
+          const opt=document.createElement('button');
+          opt.type='button';
+          opt.className='hui-select-option'+(s.href===activeHref?' is-selected':'');
+          opt.setAttribute('role','option');
+          opt.setAttribute('aria-selected',s.href===activeHref?'true':'false');
+          const lbl=document.createElement('span');
+          lbl.className='hui-select-option-label';
+          lbl.setAttribute('data-i18n-data','');
+          lbl.textContent=s.name;
+          opt.append(lbl);
+          if(s.dir){
+            const meta=document.createElement('span');
+            meta.className='hui-select-option-meta';
+            meta.setAttribute('data-i18n-data','');
+            meta.textContent=s.dir;
+            opt.append(meta);
+          }
+          if(s.href===activeHref){
+            const chk=document.createElementNS('http://www.w3.org/2000/svg','svg');
+            chk.setAttribute('class','agent-icon harness-icon hui-select-check');
+            chk.setAttribute('data-icon','check');
+            chk.setAttribute('width','14');
+            chk.setAttribute('height','14');
+            chk.setAttribute('aria-hidden','true');
+            opt.append(chk);
+          }
+          opt.addEventListener('click',()=>{
+            closeSitePopover();
+            openSite(s);
+          });
+          optButtons.push({btn:opt,hay:`${s.name} ${s.dir||''}`.toLocaleLowerCase()});
+          optionsHost.append(opt);
+        }
+        panel.append(optionsHost,emptyEl);
+        document.body.append(panel);
+        window.AgentFlowHarnessIcons?.hydrate(panel);
+        const close=(restoreFocus=false)=>{
+          if(!panel.isConnected)return;
+          window.HuiPopover?.release(close);
+          panel.classList.remove('is-open');
+          menuBtn.setAttribute('aria-expanded','false');
+          panel.remove();
+          document.removeEventListener('keydown',onKey,true);
+          closeSitePopover=()=>{};
+          if(restoreFocus)menuBtn.focus();
+        };
+        const onKey=e=>{
+          if(e.key==='Escape'){e.preventDefault();close(true);return}
+          if(e.key==='Tab'){close(false);return}
+          const visible=optButtons.map(o=>o.btn).filter(b=>!b.hidden);
+          if(!visible.length)return;
+          const idx=visible.indexOf(document.activeElement);
+          if(e.key==='ArrowDown'){e.preventDefault();visible[(idx+1)%visible.length]?.focus()}
+          else if(e.key==='ArrowUp'){e.preventDefault();visible[(idx-1+visible.length)%visible.length]?.focus()}
+          else if(e.key==='Home'&&document.activeElement!==searchInput){e.preventDefault();visible[0]?.focus()}
+          else if(e.key==='End'&&document.activeElement!==searchInput){e.preventDefault();visible[visible.length-1]?.focus()}
+        };
+        if(searchInput){
+          searchInput.addEventListener('input',()=>{
+            const q=searchInput.value.trim().toLocaleLowerCase();
+            let shown=0;
+            for(const item of optButtons){
+              const ok=!q||item.hay.includes(q);
+              item.btn.hidden=!ok;
+              if(ok)shown++;
+            }
+            emptyEl.hidden=shown>0;
+          });
+        }
+        closeSitePopover=()=>close(false);
+        window.HuiPopover?.claim(close,target=>panel.contains(target)||menuBtn.contains(target));
+        menuBtn.setAttribute('aria-expanded','true');
+        window.HuiPopover?.place(menuBtn,panel,{gap:6,minWidth:Math.max(256,Math.round(menuBtn.getBoundingClientRect().width)),maxHeight:320});
+        requestAnimationFrame(()=>panel.classList.add('is-open'));
+        document.addEventListener('keydown',onKey,true);
+        (searchInput||optButtons.find(o=>o.btn.classList.contains('is-selected'))?.btn||optButtons[0]?.btn)?.focus();
+      });
+    }
+  };
+  const renderSitesWrap=()=>{
+    const wrap=pane.querySelector('.run-preview-sites-wrap');
+    if(!wrap){syncSiteBarState();return}
+    if(typeof document==='undefined'||typeof document.createElement!=='function'){syncSiteBarState();return}
+    const sitesList=state.runPreview?.sites||[];
+    const activeHref=state.runPreview?.activeSiteHref||'';
+    const activeSite=sitesList.find(s=>s.href===activeHref);
+    const activeName=activeSite?.name||state.runPreview?.activeSiteName||(sitesList.length?sitesList[0].name:'');
+    const mkIcon=(name,size)=>{
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('class','agent-icon harness-icon');
+      svg.setAttribute('data-icon',name);
+      svg.setAttribute('width',String(size));
+      svg.setAttribute('height',String(size));
+      svg.setAttribute('aria-hidden','true');
+      svg.setAttribute('focusable','false');
+      return svg;
+    };
+    const dd=document.createElement('button');
+    dd.type='button';
+    dd.className='run-preview-site-select'+(!activeName?' is-loading':'');
+    dd.setAttribute('data-preview-site-menu','');
+    dd.setAttribute('aria-haspopup','listbox');
+    dd.setAttribute('aria-expanded','false');
+    dd.setAttribute('aria-label','切换预览站点');
+    dd.title=activeSite?.dir?`${activeSite.name} (${activeSite.dir})`:'切换预览站点';
+    const lbl=document.createElement('span');
+    lbl.className='run-preview-site-label';
+    if(activeName){
+      lbl.setAttribute('data-i18n-data','');
+      lbl.textContent=activeName;
+    }else{
+      lbl.textContent='站点列表';
+    }
+    const caret=document.createElement('span');
+    caret.className='run-preview-site-caret';
+    caret.setAttribute('aria-hidden','true');
+    caret.append(mkIcon('chevron-down',13));
+    dd.append(mkIcon(activeName?'globe':'layers',14),lbl,caret);
+    wrap.replaceChildren(dd);
+    window.AgentFlowHarnessIcons?.hydrate(wrap);
+    bindSiteControls();
+    syncSiteBarState();
+  };
+  bindSiteControls();
+  if(frame){
+    frame.onload=()=>syncPreviewPickerTheme(frame);
+  }
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'&&!window.__lfPreviewMsgBound){
+    window.__lfPreviewMsgBound=true;
+    window.addEventListener('message',event=>{
+      const type=event.data?.type;
+      if(type!=='loopforge:preview-sites'&&type!=='loopforge:preview-site-selected')return;
+      const activePane=document.querySelector?.('#runDetail [data-run-pane="preview"]');
+      const activeFrame=activePane?.querySelector?.('iframe[data-preview-frame]');
+      const activeSessionUrl=activeFrame?.getAttribute('data-session-url')||activeFrame?.getAttribute('src')||'';
+      if(!activeFrame?.contentWindow||event.source!==activeFrame.contentWindow||!activeSessionUrl)return;
+      const pv=state.runPreview;
+      if(!pv?.info?.repositorySites||pv.runId!==activeFrame.getAttribute('data-run-id'))return;
+      let base;
+      try{base=new URL(activeSessionUrl,window.location.href)}catch{return}
+      if(event.origin!==base.origin)return;
+      if(type==='loopforge:preview-sites'&&Array.isArray(event.data.sites)){
+        const nextSites=new Map();
+        for(const item of event.data.sites){
+          const link=previewSiteLink(item?.href,base);
+          if(!link||nextSites.has(link.id))continue;
+          nextSites.set(link.id,{...link,name:String(item?.name||lfT('站点','Site')).trim(),dir:String(item?.dir||'').trim()});
+        }
+        const activeID=activePreviewSite(pv)?.id;
+        pv.sites=[...nextSites.values()];
+        const next=nextSites.get(activeID)||pv.sites[0];
+        const navigate=next&&next.href!==pv.activeSiteHref;
+        pv.activeSiteHref=next?.href||'';
+        pv.activeSiteName=next?.name||'';
+        activePane.__lfRenderSitesWrap?.();
+        if(navigate)activeFrame.src=next.href;
+      }else if(type==='loopforge:preview-site-selected'){
+        const link=previewSiteLink(event.data.href,base);
+        const known=link&&pv.sites?.find(site=>site.id===link.id);
+        if(known){
+          pv.activeSiteHref=known.href;
+          pv.activeSiteName=known.name;
+          activePane.__lfSyncSiteBarState?.();
+        }
+      }
+    });
+  }
+  pane.__lfRenderSitesWrap=renderSitesWrap;
+  pane.__lfSyncSiteBarState=syncSiteBarState;
+  pane.__lfCloseSitePopover=()=>closeSitePopover();
+  bindDesignReference(frame,pane.querySelector('.run-preview-actions'));
+  const toolbar=pane.querySelector('[role="toolbar"]');
+  if(toolbar&&typeof HTMLElement!=='undefined'&&!('focusGroup' in HTMLElement.prototype)&&typeof toolbar.addEventListener==='function'){
+    const items=()=>[...toolbar.querySelectorAll('button:not(:disabled):not([hidden])')];
+    const syncTabIndex=()=>{
+      const list=items();
+      if(!list.some(b=>b.tabIndex===0)&&list[0])list[0].tabIndex=0;
+      list.forEach((b,i)=>{if(b!==document.activeElement&&b.tabIndex!==0)b.tabIndex=-1;if(i===0&&!list.some(x=>x.tabIndex===0))b.tabIndex=0});
+    };
+    syncTabIndex();
+    toolbar.addEventListener('focusin',({target})=>{
+      if(target?.tagName==='BUTTON')toolbar.querySelectorAll('button').forEach(b=>{b.tabIndex=b===target?0:-1});
+    });
+    toolbar.addEventListener('keydown',event=>{
+      const list=items();
+      const idx=list.indexOf(document.activeElement);
+      if(idx<0||!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      const next=event.key==='Home'?0:event.key==='End'?list.length-1:(idx+(event.key==='ArrowRight'?1:-1)+list.length)%list.length;
+      list[next]?.focus();
+    });
+  }
+  const activePreviewURL=()=>state.runPreview?.activeSiteHref||state.runPreview?.session?.url||'';
   pane.querySelector('[data-preview-download]')?.addEventListener('click',event=>downloadRunPreview(run.id,event.currentTarget));
-  pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
-  pane.querySelector('[data-preview-copy]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)copyText(url,'预览地址已复制')});
-  pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=state.runPreview?.session?.url;if(url)window.open(url,'_blank','noopener')});
-  pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>editPreviewBackend(run));
+  pane.querySelector('[data-preview-refresh]')?.addEventListener('click',()=>{closeSitePopover();stopPreviewPoll();state.runPreview=null;loadRunPreview(run.id)});
+  pane.querySelector('[data-preview-copy]')?.addEventListener('click',event=>{
+    const url=activePreviewURL();
+    if(!url)return;
+    const btn=event.currentTarget;
+    copyText(url,'预览地址已复制');
+    btn?.classList?.add('is-copied');
+    setTimeout(()=>btn?.classList?.remove('is-copied'),1500);
+  });
+  pane.querySelector('[data-preview-open]')?.addEventListener('click',()=>{const url=activePreviewURL();if(url)window.open(url,'_blank','noopener')});
+  pane.querySelector('[data-preview-backend-edit]')?.addEventListener('click',()=>{closeSitePopover();editPreviewBackend(run)});
+}
+function syncPreviewPickerTheme(frame=document.querySelector('[data-preview-multi] iframe[data-preview-frame]')){
+  if(!frame?.contentWindow)return;
+  const theme=document.documentElement.dataset.theme;
+  const lang=document.documentElement.dataset.lang;
+  const target=frame.src||frame.getAttribute?.('src')||frame.getAttribute?.('data-session-url');
+  if(!target)return;
+  frame.contentWindow.postMessage(lang?{type:'loopforge:preview-theme',theme,lang}:{type:'loopforge:preview-theme',theme},new URL(target).origin);
+}
+if(typeof MutationObserver==='function'){
+  new MutationObserver(()=>syncPreviewPickerTheme()).observe(document.documentElement,{attributeFilter:['data-theme']});
 }
 const designReferences=new WeakMap();
 function bindDesignReference(frame,toolbar){
@@ -1825,8 +2221,9 @@ function bindDesignReference(frame,toolbar){
 }
 async function downloadRunPreview(runId,button){
   if(button?.disabled)return;
-  const label=button?.textContent;
-  if(button){button.disabled=true;button.textContent='正在打包…'}
+  const caption=button?.querySelector('[data-preview-download-label]')??button;
+  const label=caption?.textContent;
+  if(button){button.disabled=true;caption.textContent='正在打包…'}
   try{
     const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/preview/download`);
     if(!res.ok){
@@ -1846,13 +2243,18 @@ async function downloadRunPreview(runId,button){
       toast('已开始下载静态文件','ok');
     }finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}
   }catch(err){toast(err.message,'err')}
-  finally{if(button){button.disabled=false;button.textContent=label}}
+  finally{if(button){button.disabled=false;caption.textContent=label}}
 }
 async function editPreviewBackend(run){
-  const current=String(state.runPreview?.session?.backendUrl||state.runPreview?.backendUrl||state.runPreview?.info?.backendUrl||readPreviewBackend(run.id)||'').trim();
+  const pv=state.runPreview;
+  if(pv?.runId!==run.id)return;
+  const {site,key,url:current,disabled}=previewBackendState(pv);
+  if(disabled)return;
+  const siteName=site?.name;
   const value=await afPrompt({
-    title:'自定义预览后端',
-    message:'预览页会拦截接口请求（fetch / XHR / axios / sendBeacon / WebSocket）：其它站点或站点根路径如 /api 会原样转到这个地址，静态资源仍走预览。留空则不允许访问任何后端。',
+    title:site?`${lfT('站点后端','Site backend')}${siteName?` · ${siteName}`:''}`:'自定义预览后端',
+    titleData:!!(site&&siteName),
+    message:site?lfT('此地址仅应用于当前站点。留空会关闭这个站点的后端访问。','This address applies to the selected site. Leave it blank to disable backend access for the site.'):'预览页会拦截接口请求（fetch / XHR / axios / sendBeacon / WebSocket）：其它站点或站点根路径如 /api 会原样转到这个地址，静态资源仍走预览。留空则不允许访问任何后端。',
     label:'后端地址',
     placeholder:'https://api.example.com',
     defaultValue:current,
@@ -1860,28 +2262,44 @@ async function editPreviewBackend(run){
   });
   if(value===null||value===undefined)return;
   const next=String(value).trim();
-  if(state.runPreview?.session?.url && current===next){
+  if(pv.session?.url && current===next && (!site||Object.hasOwn(pv.info.siteBackends||{},key))){
     toast(next?'已是当前后端':'当前未设置后端','ok');
     return;
   }
   try{
-    const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview/backend`,{
+    const route=site?`/sites/${site.id}/backend`:'/backend';
+    const res=await api(`/api/runs/${encodeURIComponent(run.id)}/preview${route}`,{
       method:'PUT',
       body:JSON.stringify({backendUrl:next})
     });
+    if(site){
+      const updated=res?.preview?.siteBackends?.[key];
+      if(typeof updated!=='string')throw new Error('设置后端地址失败');
+      const active=state.runPreview;
+      if(active?.runId===run.id&&active.info?.id===pv.info.id){
+        active.info={...active.info,siteBackends:{...active.info.siteBackends,[key]:updated}};
+        if(activePreviewSite(active)?.id===site.id)renderPreviewPane(state.activeRun||run);
+      }
+      toast(next?'已应用到预览页':'已清除预览后端','ok');
+      return;
+    }
     persistPreviewBackend(run.id, next);
     let session=res?.session||null;
     if(session?.url){
       session.url=await resolvePreviewSessionURL(session.url);
     }
     const info=res?.preview||state.runPreview?.info||null;
+    const sameSession=!!(state.runPreview?.session?.url&&session?.url&&state.runPreview.session.url===session.url);
     state.runPreview={
       runId:run.id,
       loading:false,
       error:'',
       info,
       session,
-      backendUrl:session?.backendUrl||next
+      backendUrl:session?.backendUrl||next,
+      sites:sameSession?(state.runPreview.sites||[]):[],
+      activeSiteHref:sameSession?(state.runPreview.activeSiteHref||''):'',
+      activeSiteName:sameSession?(state.runPreview.activeSiteName||''):''
     };
     renderPreviewPane(state.activeRun||run);
     toast(next?'已应用到预览页':'已清除预览后端','ok');
@@ -1992,8 +2410,20 @@ function runPageTarget(r,nodeId){
   return child?{runId:child,nodeId:'',child:true}:{runId:r?.id||'',nodeId:nodeId||'',child:false};
 }
 function childRunState(id){return state.childRuns?.[id]?.run||null}
-/** 子流程控制标记变化也要刷新父节点，及时停止或恢复活动动效。 */
-function childRunSignature(run){return `${run?.status}:${Boolean(run?.pauseRequested)}:${Boolean(run?.cancelRequested)}|${Object.entries(run?.nodes||{}).map(([k,v])=>`${k}:${v?.status}`).sort().join(',')}`}
+function syncChildRunCache(run){
+  if(!run?.id||!state.childRuns?.[run.id])return;
+  state.childRuns[run.id]={...(state.childRuns[run.id]||{}),run,at:Date.now(),loading:false};
+}
+// Background timestamps do not affect what the parent shows about this child.
+function childRunSignature(run){
+  const workflow=run.workflowSnapshot;
+  const nodes=(workflow?.nodes||[]).map(node=>{
+    const result=run.nodes?.[node.id];
+    return [node.id,node.name,result?.status,result?.attempt,result?.reworkCount,
+      runStepStatusText(result),runRecoveryKind(result),String(result?.error||'').slice(0,200)];
+  });
+  return JSON.stringify([run.status,run.pauseRequested,run.cancelRequested,workflow?.name||run.workflowId,nodes]);
+}
 // Where the child LOOP needs attention: a pending human decision first, then a failure, then the running node.
 function childRunFocus(child){
   if(!child)return null;
@@ -2003,9 +2433,9 @@ function childRunFocus(child){
   return{status:child.status,node:null};
 }
 function runStepStatusText(result){
-  if(result?.status==='succeeded')return /^人工(?:通过|跳过)/.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
-  if(result?.status==='waiting_approval'&&String(result.activity||'').includes('用户暂停'))return lfT('已暂停','Paused');
-  return statusText(result?.status)||'待执行';
+  if(result?.status==='succeeded')return /^(?:人工(?:通过|跳过)|已人工跳过|manually passed|passed by operator|skipped by operator)/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
+  if(result?.status==='waiting_approval'&&/用户暂停|paused by user/i.test(String(result.activity||'')))return lfT('已暂停','Paused');
+  return statusText(result?.status)||lfT('待执行','Pending');
 }
 function graphNodeView(r,nodeId){
   const x=r.nodes?.[nodeId]||{};
@@ -2013,84 +2443,705 @@ function graphNodeView(r,nodeId){
   const focus=x.childRunId&&x.status==='running'?childRunFocus(childRunState(x.childRunId)):null;
   if(focus?.node){
     if(focus.status!=='running')view.cls=focus.status;
-    view.text=`子 LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`;
+    view.text=lfT(`子 LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`,`Child LOOP ${statusText(focus.status)} · ${focus.node.name||focus.node.id}`);
   }
   return view;
 }
-// Stage window: when this stage's nodes started and finished, shown next to the stage label.
-// Go zero time (0001-01-01T00:00:00Z) means "not set"; older payloads still carry it.
+// Go zero time marks a node that has not started or finished.
 function runTimeMs(value){
   if(!value)return null;
   const ms=new Date(value).getTime();
   return Number.isFinite(ms)&&new Date(ms).getUTCFullYear()>1?ms:null;
 }
-function stageTimeRange(r,stage){
+
+const runGraphClock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+
+function graphNodeTimeLabel(node){
   // A node sent back is reset to pending but keeps its old startedAt; it has not started this round.
-  const entries=(stage||[]).map(node=>r?.nodes?.[node.id]).filter(item=>item&&(item.status||'pending')!=='pending'&&runTimeMs(item.startedAt)!==null);
-  const starts=entries.map(item=>runTimeMs(item.startedAt));
-  if(!starts.length)return null;
-  const running=entries.some(item=>runTimeMs(item.finishedAt)===null);
-  const ends=running?[]:entries.map(item=>runTimeMs(item.finishedAt));
-  return {start:Math.min(...starts),end:ends.length?Math.max(...ends):null,running:running||!ends.length};
+  if(!node||(node.status||'pending')==='pending')return '';
+  const start=runTimeMs(node.startedAt);
+  if(start===null)return '';
+  const end=runTimeMs(node.finishedAt);
+  return runGraphClock.format(start)+' → '+(end===null?lfT('现在','Now'):runGraphClock.format(end));
 }
-// Issue runs start with input "title\n\ndescription", and the description often
-// begins with the title too. Strip the title so the header shows it once; null
-// means the input only repeats the title and the line is dropped.
-function stageTimeLabel(r,stage){
-  const range=stageTimeRange(r,stage);
-  if(!range)return '';
-  const start=new Date(range.start).toLocaleTimeString();
-  const end=range.running||range.end===null?'现在':new Date(range.end).toLocaleTimeString();
-  return `${start} → ${end}`;
+
+function runGraphPositions(workflow, parents){
+  const columns=workflowStages(workflow), positions=new Map();
+  for(const [column, nodes] of columns.entries()){
+    const lanes=nodes.map((node,index)=>{
+      const upstream=parents.get(node.id).map(edge=>positions.get(edge.source)).filter(Boolean);
+      const center=upstream.length?upstream.reduce((sum,pos)=>sum+pos.lane,0)/upstream.length:index-(nodes.length-1)/2;
+      return {node,center};
+    }).sort((left,right)=>left.center-right.center);
+    // Pack each column around its preferred lanes. Single-parent chains stay
+    // aligned, and split/merge nodes remain centered on their connected lanes.
+    let previous=-Infinity,offset=0;
+    for(const lane of lanes){
+      previous=Math.max(lane.center,previous+1);
+      lane.row=previous;
+      offset+=lane.row-lane.center;
+    }
+    for(const lane of lanes){
+      positions.set(lane.node.id,{column,lane:lane.row-offset/lanes.length});
+    }
+  }
+  return {columns:columns.length,positions};
+}
+
+/** Render orthogonal bus paths with rounded quadratic corners. */
+function runGraphOrthogonalPath(points,radius=6){
+  const clean=[];
+  for(const pt of points){
+    const prev=clean[clean.length-1];
+    if(!prev||Math.hypot(pt[0]-prev[0],pt[1]-prev[1])>=0.5)clean.push(pt);
+  }
+  if(clean.length<2)return '';
+  const fmt=n=>Number(n.toFixed(1));
+  let d='M '+fmt(clean[0][0])+' '+fmt(clean[0][1]);
+  for(let i=1;i<clean.length-1;i++){
+    const [px,py]=clean[i-1],[cx,cy]=clean[i],[nx,ny]=clean[i+1];
+    const v1x=cx-px,v1y=cy-py,v2x=nx-cx,v2y=ny-cy;
+    const l1=Math.hypot(v1x,v1y),l2=Math.hypot(v2x,v2y);
+    if(!l1||!l2)continue;
+    if(Math.abs(v1x*v2y-v1y*v2x)<1e-3)continue;
+    const rad=Math.min(radius,l1/2,l2/2);
+    const sx=cx-(v1x/l1)*rad,sy=cy-(v1y/l1)*rad;
+    const ex=cx+(v2x/l2)*rad,ey=cy+(v2y/l2)*rad;
+    d+=' L '+fmt(sx)+' '+fmt(sy)+' Q '+fmt(cx)+' '+fmt(cy)+' '+fmt(ex)+' '+fmt(ey);
+  }
+  const last=clean[clean.length-1];
+  return d+' L '+fmt(last[0])+' '+fmt(last[1]);
+}
+
+function runGraphMergeIntervals(intervals){
+  if(!intervals.length)return [];
+  const sorted=[...intervals].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const merged=[sorted[0].slice()];
+  for(let i=1;i<sorted.length;i++){
+    const prev=merged[merged.length-1],cur=sorted[i];
+    if(cur[0]<=prev[1])prev[1]=Math.max(prev[1],cur[1]);
+    else merged.push(cur.slice());
+  }
+  return merged;
+}
+
+/**
+ * Assign horizontal tracks for cross-column edges (>1 column span).
+ * Straight unobstructed tracks go first, then level source/target tracks,
+ * and obstructed edges pick the nearest clear gap or outer detour lane.
+ */
+function runGraphLongEdges(edges,positions,width,height){
+  const routes=new Map(),taken=[];
+  const cardClearance=6,wireClearance=10,outerClearance=16;
+  const longEdges=edges.filter(edge=>{
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    return s&&t&&t.column-s.column>1;
+  });
+  const laneFor=edge=>{
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    return {edge,s,t,y:s.top+height/2,endY:t.top+height/2};
+  };
+  const items=longEdges.map(laneFor);
+  const cardsBetween=(s,t)=>[...positions.values()].filter(pos=>pos.column>s.column&&pos.column<t.column);
+  const isClear=(laneY,cards,s,t)=>cards.every(card=>laneY<=card.top-cardClearance||laneY>=card.top+height+cardClearance)&&
+    taken.every(other=>!(other.from<t.column&&s.column<other.to&&Math.abs(laneY-other.y)<wireClearance));
+
+  const tryDirect=(item,preferredY)=>{
+    if(routes.has(item.edge.index))return false;
+    const cards=cardsBetween(item.s,item.t);
+    if(!isClear(preferredY,cards,item.s,item.t))return false;
+    taken.push({from:item.s.column,to:item.t.column,y:preferredY});
+    routes.set(item.edge.index,{lane:preferredY,direct:preferredY===item.y});
+    return true;
+  };
+
+  for(const item of items)if(item.y===item.endY)tryDirect(item,item.y);
+  for(const item of items)tryDirect(item,item.y);
+  for(const item of items)tryDirect(item,item.endY);
+
+  for(const item of items){
+    if(routes.has(item.edge.index))continue;
+    const {edge,s,t,y,endY}=item;
+    const cards=cardsBetween(s,t);
+    const cardBlocks=runGraphMergeIntervals(cards.map(card=>[card.top-cardClearance,card.top+height+cardClearance]));
+    const overlappingTaken=taken.filter(other=>other.from<t.column&&s.column<other.to);
+    const blocked=[...cardBlocks,...overlappingTaken.map(other=>[other.y-wireClearance,other.y+wireClearance])];
+    const isUnblocked=val=>blocked.every(([above,below])=>val<=above||val>=below);
+    const candidates=[y,endY];
+    for(let i=0;i<cardBlocks.length-1;i++)candidates.push((cardBlocks[i][1]+cardBlocks[i+1][0])/2);
+    for(const other of overlappingTaken){
+      candidates.push(other.y-wireClearance,other.y+wireClearance);
+    }
+    const valid=candidates.filter(isUnblocked);
+    const minTop=cards.length?Math.min(...cards.map(c=>c.top)):Math.min(y,endY);
+    const maxBottom=cards.length?Math.max(...cards.map(c=>c.top+height)):Math.max(y,endY);
+    const nextOuter=(start,step)=>{
+      let val=start;
+      for(let k=0;k<=overlappingTaken.length*2;k++,val+=step){
+        if(isUnblocked(val))return val;
+      }
+      return null;
+    };
+    const aboveOuter=nextOuter(minTop-outerClearance,-wireClearance);
+    const belowOuter=nextOuter(maxBottom+outerClearance,wireClearance);
+    if(aboveOuter!==null)valid.push(aboveOuter);
+    if(belowOuter!==null)valid.push(belowOuter);
+    const crossings=val=>overlappingTaken.reduce((count,other)=>count+((y-other.y)*(val-other.y)<0||(endY-other.y)*(val-other.y)<0?1:0),0);
+    const score=val=>crossings(val)*10000+Math.abs(val-y)+Math.abs(val-endY);
+    valid.sort((a,b)=>score(a)-score(b)||Math.abs(a-y)-Math.abs(b-y));
+    const lane=valid[0]??minTop-outerClearance;
+    taken.push({from:s.column,to:t.column,y:lane});
+    routes.set(edge.index,{lane,direct:false});
+  }
+  routes.taken=taken;
+  return routes;
+}
+
+/**
+ * Allocate shared vertical rails per column gap so branch stems, merge rails,
+ * and cross-column risers keep >= 12px horizontal clearance whenever Y spans overlap.
+ */
+function runGraphColumnGaps(columns,positions,edges,edgeRoutes,outgoingByNode,incomingByNode,width,height,baseGap){
+  const minRailGap=12,padY=8,leftMargin=14,rightMargin=18;
+  const mergeSlotByEdge=new Map();
+  for(const [targetId,list] of incomingByNode){
+    const t=positions.get(targetId),endY=t.top+height/2;
+    const above=[],below=[];
+    for(const edge of list){
+      const s=positions.get(edge.source),route=edgeRoutes.get(edge.index);
+      const approachY=t.column-s.column===1?s.top+height/2:route.lane;
+      if(approachY<endY-0.5)above.push({edge,dist:endY-approachY});
+      else if(approachY>endY+0.5)below.push({edge,dist:approachY-endY});
+    }
+    for(const [sideName,side] of [['above',above],['below',below]]){
+      side.sort((a,b)=>a.dist-b.dist);
+      side.forEach(({edge},slot)=>mergeSlotByEdge.set(edge.index,{targetId,side:sideName,slot}));
+    }
+  }
+
+  const gaps=Array.from({length:Math.max(0,columns-1)},()=>new Map());
+  const addDemand=(gapIdx,key,kind,y1,y2,orderKey,meta)=>{
+    if(gapIdx<0||gapIdx>=gaps.length)return;
+    const map=gaps[gapIdx];
+    let item=map.get(key);
+    if(!item){item={key,kind,intervals:[],orderKey,refs:[],...meta};map.set(key,item)}
+    item.intervals.push([Math.min(y1,y2),Math.max(y1,y2)]);
+    item.refs.push(meta.ref);
+  };
+
+  for(const edge of edges){
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    if(t.column<=s.column)continue;
+    const y=s.top+height/2,endY=t.top+height/2;
+    const trackY=t.column-s.column===1?endY:edgeRoutes.get(edge.index).lane;
+    if(Math.abs(trackY-y)<0.5&&Math.abs(trackY-endY)<0.5)continue;
+    const outCount=outgoingByNode.get(edge.source).length;
+    const inCount=incomingByNode.get(edge.target).length;
+    if(t.column-s.column===1){
+      if(outCount>1||inCount<=1){
+        addDemand(s.column,'b:'+edge.source,'branch',y,endY,s.top,{nodeId:edge.source,ref:{edgeIndex:edge.index,role:'both'}});
+      }else{
+        const m=mergeSlotByEdge.get(edge.index);
+        const key=m.slot===0?'m:'+edge.target:'m:'+edge.target+':'+m.side+':'+m.slot;
+        addDemand(s.column,key,'merge',y,endY,t.top,{targetId:edge.target,slot:m.slot,ref:{edgeIndex:edge.index,role:'both'}});
+      }
+    }else{
+      if(Math.abs(trackY-y)>=0.5){
+        addDemand(s.column,'b:'+edge.source,'branch',y,trackY,s.top,{nodeId:edge.source,ref:{edgeIndex:edge.index,role:'depart'}});
+      }
+      if(Math.abs(trackY-endY)>=0.5){
+        const m=mergeSlotByEdge.get(edge.index);
+        const key=m.slot===0?'m:'+edge.target:'m:'+edge.target+':'+m.side+':'+m.slot;
+        addDemand(t.column-1,key,'merge',trackY,endY,t.top,{targetId:edge.target,slot:m.slot,ref:{edgeIndex:edge.index,role:'arrive'}});
+      }
+    }
+  }
+
+  const overlaps=(aList,bList)=>aList.some(([a0,a1])=>bList.some(([b0,b1])=>Math.min(a1,b1)+padY>Math.max(a0,b0)));
+  const packTrack=(tracks,item,minTrack=0)=>{
+    let idx=minTrack;
+    while(idx<tracks.length&&tracks[idx].some(other=>overlaps(other.intervals,item.intervals)))idx++;
+    if(!tracks[idx])tracks[idx]=[];
+    tracks[idx].push(item);
+    return idx;
+  };
+
+  const gapPlan=gaps.map(map=>{
+    const items=[...map.values()];
+    const branchItems=items.filter(i=>i.kind==='branch').sort((a,b)=>a.orderKey-b.orderKey||a.key.localeCompare(b.key));
+    const mergeMainItems=items.filter(i=>i.kind==='merge'&&i.slot===0).sort((a,b)=>a.orderKey-b.orderKey||a.key.localeCompare(b.key));
+    const mergeExtraItems=items.filter(i=>i.kind==='merge'&&i.slot>0).sort((a,b)=>a.slot-b.slot||a.orderKey-b.orderKey);
+    const branchTracks=[],mergeTracks=[],mainTrackByTarget=new Map();
+    for(const item of branchItems)item.track=packTrack(branchTracks,item,0);
+    for(const item of mergeMainItems){
+      const track=packTrack(mergeTracks,item,0);
+      item.track=track;
+      mainTrackByTarget.set(item.targetId,track);
+    }
+    for(const item of mergeExtraItems){
+      const minTrack=(mainTrackByTarget.get(item.targetId)??0)+1;
+      item.track=packTrack(mergeTracks,item,minTrack);
+    }
+    const B=branchTracks.length,M=mergeTracks.length,total=B+M;
+    const gapWidth=Math.max(baseGap,total?leftMargin+rightMargin+(total-1)*minRailGap:baseGap);
+    return {items,B,M,total,gapWidth};
+  });
+
+  const colLeft=[0];
+  for(let c=1;c<columns;c++)colLeft[c]=colLeft[c-1]+width+gapPlan[c-1].gapWidth;
+
+  const branchRailX=new Map(),edgeTurnX=new Map(),targetMergeX=new Map();
+  gapPlan.forEach((plan,c)=>{
+    const colRight=colLeft[c]+width,nextLeft=colLeft[c+1];
+    const startX=colRight+leftMargin,endX=nextLeft-rightMargin;
+    const step=plan.total>1?Math.min(18,Math.max(minRailGap,(endX-startX)/(plan.total-1))):0;
+    const span=(plan.total-1)*step;
+    const baseX=plan.total>1?startX+((endX-startX)-span)/2:0;
+    for(const item of plan.items){
+      let xVal;
+      if(plan.B===1&&plan.M===0)xVal=colRight+20;
+      else if(plan.B===0&&plan.M===1)xVal=nextLeft-24;
+      else{
+        const slot=item.kind==='branch'?item.track:(plan.total-1-item.track);
+        xVal=baseX+slot*step;
+      }
+      if(item.kind==='branch')branchRailX.set(item.nodeId,xVal);
+      else if(item.slot===0)targetMergeX.set(item.targetId,xVal);
+      for(const ref of item.refs){
+        let entry=edgeTurnX.get(ref.edgeIndex);
+        if(!entry){entry={};edgeTurnX.set(ref.edgeIndex,entry)}
+        if(ref.role==='both'){entry.depart=xVal;entry.arrive=xVal;}
+        else entry[ref.role]=xVal;
+      }
+    }
+  });
+  return {colLeft,branchRailX,edgeTurnX,targetMergeX};
+}
+
+function updateRunGraphEdge(path, r, workflow){
+  const edge=(workflow.edges||[])[Number(path.dataset.runEdgeIndex)];
+  if(!edge)return;
+  const source=r.nodes?.[edge.source];
+  const conditional=edge.condition||workflow.nodes.find(node=>node.id===edge.source)?.defaultTarget===edge.target;
+  const skipped=source?.status==='skipped'||(conditional&&source?.routeDecision&&!source.routeDecision.selectedEdges?.[routeEdgeKeyUI(edge,Number(path.dataset.runEdgeIndex),source.routeDecision)]);
+  path.classList.toggle('is-skipped',!!skipped);
+}
+
+/**
+ * Keep one terminal arrowhead per target node when idle so merged rails never
+ * double-darken, and switch highlighted edges to the active arrow marker.
+ */
+function syncRunGraphEdges(wires){
+  if(!wires)return;
+  const paths=[...wires.querySelectorAll('.run-graph-edge')];
+  const byTarget=new Map();
+  for(const path of paths){
+    const target=path.dataset.runEdgeTarget||'';
+    if(!byTarget.has(target))byTarget.set(target,[]);
+    byTarget.get(target).push(path);
+  }
+  const repByTarget=new Map();
+  for(const [target,list] of byTarget){
+    repByTarget.set(target,list.find(p=>!p.classList.contains('is-skipped'))||list[0]);
+  }
+  for(const path of paths){
+    if(path.classList.contains('is-highlighted')){
+      path.setAttribute('marker-end','url(#runGraphArrowActive)');
+    }else if(repByTarget.get(path.dataset.runEdgeTarget||'')===path){
+      path.setAttribute('marker-end','url(#runGraphArrow)');
+    }else{
+      path.removeAttribute('marker-end');
+    }
+  }
+}
+
+function runDetailWorkflow(r){
+  return r.workflowSnapshot?.id?r.workflowSnapshot:((state.data.workflows||[]).find(w=>w.id===r.workflowId)||state.workflow||{id:r.workflowId||'',name:r.workflowId||'流程',nodes:[],edges:[],version:1});
+}
+
+function renderRunTopology(graph,r,workflow,nodes){
+  const buttons=new Map([...graph.querySelectorAll('[data-run-node]')].map(btn=>[btn.dataset.runNode,btn]));
+  if(!buttons.size)return;
+  const byId=new Map(nodes.map(node=>[node.id,node]));
+  const parents=new Map(nodes.map(node=>[node.id,[]]));
+  const edges=(workflow.edges||[]).map((edge,index)=>({...edge,index})).filter(edge=>byId.has(edge.source)&&byId.has(edge.target));
+  for(const edge of edges)parents.get(edge.target).push(edge);
+  const {columns,positions}=runGraphPositions({nodes,edges},parents);
+  const width=192,height=76,columnGap=56,rowGap=32,pad=10,cornerRadius=6,arrowGap=2;
+  const lanes=[...positions.values()].map(pos=>pos.lane);
+  const top=Math.min(...lanes),bottom=Math.max(...lanes);
+  for(const pos of positions.values()){
+    pos.top=(pos.lane-top)*(height+rowGap);
+  }
+  const edgeRoutes=runGraphLongEdges(edges,positions,width,height);
+  const outgoingByNode=new Map(),incomingByNode=new Map();
+  for(const edge of edges){
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    if(t.column<=s.column)continue;
+    if(!outgoingByNode.has(edge.source))outgoingByNode.set(edge.source,[]);
+    if(!incomingByNode.has(edge.target))incomingByNode.set(edge.target,[]);
+    outgoingByNode.get(edge.source).push(edge);
+    incomingByNode.get(edge.target).push(edge);
+  }
+  const {colLeft,branchRailX,edgeTurnX,targetMergeX}=runGraphColumnGaps(columns,positions,edges,edgeRoutes,outgoingByNode,incomingByNode,width,height,columnGap);
+  for(const pos of positions.values()){
+    pos.left=colLeft[pos.column]??0;
+  }
+
+  // Assign staggered lanes and outer X margins for backward/same-column edges.
+  const takenBack=[...(edgeRoutes.taken||[])];
+  const backRoutes=new Map();
+  const backEdges=edges.filter(edge=>positions.get(edge.target).column<=positions.get(edge.source).column)
+    .sort((a,b)=>positions.get(b.source).top-positions.get(a.source).top||positions.get(a.target).top-positions.get(b.target).top);
+  const backDeparts=new Map(),backArrives=new Map();
+  for(const edge of backEdges){
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    const minC=Math.min(s.column,t.column),maxC=Math.max(s.column,t.column);
+    const spanCards=[...positions.values()].filter(pos=>pos.column>=minC&&pos.column<=maxC);
+    const minCardBottom=spanCards.reduce((m,c)=>Math.max(m,c.top+height),Math.max(s.top,t.top)+height);
+    let lane=minCardBottom+18;
+    while(takenBack.some(other=>!(other.to<minC||maxC<other.from)&&Math.abs(lane-other.y)<12))lane+=12;
+    takenBack.push({from:minC,to:maxC,y:lane});
+    const dSlot=backDeparts.get(s.column)||0;backDeparts.set(s.column,dSlot+1);
+    const aSlot=backArrives.get(t.column)||0;backArrives.set(t.column,aSlot+1);
+    backRoutes.set(edge.index,{lane,departX:s.left+width+18+dSlot*12,arriveX:t.left-18-aSlot*12});
+  }
+
+  const detourLanes=[...edgeRoutes.values()].map(route=>route.lane).filter(lane=>lane!==undefined);
+  const backLanes=[...backRoutes.values()].map(r=>r.lane);
+  const allExtraLanes=[...detourLanes,...backLanes];
+  const graphTop=Math.min(0,...allExtraLanes.map(y=>y-6));
+  const graphBottom=Math.max(height+(bottom-top)*(height+rowGap),...allExtraLanes.map(y=>y+6));
+  const graphLeft=Math.min(0,...[...backRoutes.values()].map(r=>r.arriveX-6));
+  const graphRight=Math.max(colLeft[columns-1]+width,...[...backRoutes.values()].map(r=>r.departX+6));
+  const offset=pad-graphTop,xOffset=pad-graphLeft;
+  const graphWidth=2*pad+graphRight-graphLeft;
+  const graphHeight=2*pad+graphBottom-graphTop;
+  for(const pos of positions.values())pos.left+=xOffset;
+  for(const [k,v] of branchRailX)branchRailX.set(k,v+xOffset);
+  for(const [k,v] of targetMergeX)targetMergeX.set(k,v+xOffset);
+  for(const entry of edgeTurnX.values()){
+    if(entry.depart!==undefined)entry.depart+=xOffset;
+    if(entry.arrive!==undefined)entry.arrive+=xOffset;
+  }
+  for(const b of backRoutes.values()){b.departX+=xOffset;b.arriveX+=xOffset;}
+
+  const surface=document.createElement('div');
+  surface.className='run-graph-layout';
+  surface.style.width=graphWidth+'px';
+  surface.style.height=graphHeight+'px';
+  const svgNS='http://www.w3.org/2000/svg';
+  const wires=document.createElementNS(svgNS,'svg');
+  wires.classList.add('run-graph-dependencies');
+  wires.setAttribute('viewBox','0 0 '+graphWidth+' '+graphHeight);
+  wires.setAttribute('aria-hidden','true');
+  const defs=document.createElementNS(svgNS,'defs');
+  for(const [id,cls] of [['runGraphArrow','run-graph-arrow'],['runGraphArrowActive','run-graph-arrow is-active']]){
+    const marker=document.createElementNS(svgNS,'marker');
+    marker.setAttribute('id',id);
+    marker.setAttribute('viewBox','0 0 10 10');
+    marker.setAttribute('refX','8');
+    marker.setAttribute('refY','5');
+    marker.setAttribute('markerWidth','6');
+    marker.setAttribute('markerHeight','6');
+    marker.setAttribute('orient','auto');
+    const tri=document.createElementNS(svgNS,'path');
+    tri.setAttribute('d','M 1 1.5 L 8.5 5 L 1 8.5 z');
+    tri.setAttribute('class',cls);
+    marker.append(tri);
+    defs.append(marker);
+  }
+  const edgeLayer=document.createElementNS(svgNS,'g');
+  edgeLayer.classList.add('run-graph-edges');
+  const junctionLayer=document.createElementNS(svgNS,'g');
+  junctionLayer.classList.add('run-graph-junctions');
+  wires.append(defs,edgeLayer,junctionLayer);
+  surface.append(wires);
+
+  for(const [id,pos] of positions){
+    const btn=buttons.get(id);
+    if(!btn)continue;
+    pos.top+=offset;
+    Object.assign(btn.style,{left:pos.left+'px',top:pos.top+'px',width:width+'px',height:height+'px'});
+    const incoming=parents.get(id);
+    const upstream=incoming.map(edge=>byId.get(edge.source).name).filter(Boolean);
+    const details=incoming.filter(edge=>edge.condition||byId.get(edge.source).defaultTarget===id).map(edge=>{
+      const condition=edgeConditionLabel(edge)||(byId.get(edge.source).defaultTarget===id?lfT('默认分支','Default route'):lfT('条件','Condition'));
+      return condition+' · '+edgeRunLabel(edge,edge.index,r,workflow);
+    });
+    const small=btn.querySelector('small');
+    small.dataset.dependencyText=(upstream.length?' · '+lfT('上游','Upstream')+' '+upstream.join('、'):'')+
+      (details.length?' · '+details.join('；'):'');
+    small.append(small.dataset.dependencyText);
+    btn.title=[byId.get(id).name,small.textContent].join(' · ');
+    const time=document.createElement('span');
+    time.className='graph-node-time';
+    time.textContent=graphNodeTimeLabel(r.nodes?.[id]);
+    time.title=time.textContent;
+    time.hidden=!time.textContent;
+    small.after(time);
+    surface.append(btn);
+  }
+
+  for(const edge of edges){
+    const s=positions.get(edge.source),t=positions.get(edge.target);
+    const x=s.left+width,y=s.top+height/2,endX=t.left-arrowGap,endY=t.top+height/2;
+    let pts;
+    if(t.column<=s.column){
+      const b=backRoutes.get(edge.index),lane=b.lane+offset;
+      pts=[[x,y],[b.departX,y],[b.departX,lane],[b.arriveX,lane],[b.arriveX,endY],[endX,endY]];
+    }else{
+      const route=edgeRoutes.get(edge.index);
+      const trackY=t.column-s.column===1?endY:route.lane+offset;
+      const turns=edgeTurnX.get(edge.index)||{};
+      const bX=turns.depart??branchRailX.get(edge.source)??(x+20);
+      const mX=turns.arrive??targetMergeX.get(edge.target)??(t.left-24);
+      if(Math.abs(trackY-y)<0.5&&Math.abs(trackY-endY)<0.5){
+        pts=[[x,y],[endX,endY]];
+      }else if(t.column-s.column===1){
+        const turnX=turns.depart??turns.arrive??bX;
+        pts=[[x,y],[turnX,y],[turnX,endY],[endX,endY]];
+      }else{
+        pts=[[x,y]];
+        if(Math.abs(trackY-y)>=0.5)pts.push([bX,y],[bX,trackY]);
+        if(Math.abs(trackY-endY)>=0.5)pts.push([mX,trackY],[mX,endY]);
+        pts.push([endX,endY]);
+      }
+    }
+    const path=document.createElementNS(svgNS,'path');
+    path.classList.add('run-graph-edge');
+    path.dataset.runEdgeIndex=edge.index;
+    path.dataset.runEdgeSource=edge.source;
+    path.dataset.runEdgeTarget=edge.target;
+    path.setAttribute('d',runGraphOrthogonalPath(pts,cornerRadius));
+    updateRunGraphEdge(path,r,workflow);
+    edgeLayer.append(path);
+  }
+
+  // Add subtle branch/merge junction dots where >=2 edges split or converge.
+  const addJunction=(jx,jy,edgeList)=>{
+    const dot=document.createElementNS(svgNS,'circle');
+    dot.classList.add('run-graph-junction');
+    dot.setAttribute('cx',jx.toFixed(1));
+    dot.setAttribute('cy',jy.toFixed(1));
+    dot.setAttribute('r','3.2');
+    dot.dataset.runJunctionEdges=edgeList.map(e=>e.index).join(',');
+    junctionLayer.append(dot);
+  };
+  for(const [nodeId,list] of outgoingByNode){
+    if(list.length<2)continue;
+    const s=positions.get(nodeId),y=s.top+height/2,bX=branchRailX.get(nodeId);
+    if(bX===undefined)continue;
+    const ys=list.map(e=>{
+      const t=positions.get(e.target);
+      return t.column-s.column===1?t.top+height/2:edgeRoutes.get(e.index).lane+offset;
+    });
+    const hasAbove=ys.some(v=>v<y-0.5),hasBelow=ys.some(v=>v>y+0.5),hasCenter=ys.some(v=>Math.abs(v-y)<0.5);
+    const jy=(hasCenter||(hasAbove&&hasBelow))?y:(hasAbove?Math.max(...ys):Math.min(...ys));
+    addJunction(bX,jy,list);
+  }
+  for(const [targetId,list] of incomingByNode){
+    if(list.length<2)continue;
+    const t=positions.get(targetId),endY=t.top+height/2;
+    let mX=targetMergeX.get(targetId);
+    if(mX===undefined){
+      const turnXs=list.map(e=>edgeTurnX.get(e.index)?.depart).filter(v=>v!==undefined);
+      if(turnXs.length)mX=Math.max(...turnXs);
+    }
+    if(mX!==undefined)addJunction(mX,endY,list);
+  }
+
+  syncRunGraphEdges(wires);
+
+  const setHoveredNode=nodeId=>{
+    const edgePaths=[...edgeLayer.querySelectorAll('.run-graph-edge')];
+    const dots=[...junctionLayer.querySelectorAll('.run-graph-junction')];
+    if(!nodeId){
+      edgePaths.sort((a,b)=>Number(a.dataset.runEdgeIndex)-Number(b.dataset.runEdgeIndex)).forEach(p=>{
+        p.classList.remove('is-highlighted','is-dimmed');
+        edgeLayer.append(p);
+      });
+      dots.forEach(d=>d.classList.remove('is-highlighted','is-dimmed'));
+      syncRunGraphEdges(wires);
+      return;
+    }
+    const activeIds=new Set();
+    const highlighted=[];
+    for(const p of edgePaths){
+      const hit=p.dataset.runEdgeSource===nodeId||p.dataset.runEdgeTarget===nodeId;
+      p.classList.toggle('is-highlighted',hit);
+      p.classList.toggle('is-dimmed',!hit);
+      if(hit){activeIds.add(p.dataset.runEdgeIndex);highlighted.push(p);}
+    }
+    highlighted.forEach(p=>edgeLayer.append(p));
+    for(const d of dots){
+      const linked=(d.dataset.runJunctionEdges||'').split(',').some(id=>activeIds.has(id));
+      d.classList.toggle('is-highlighted',linked);
+      d.classList.toggle('is-dimmed',!linked);
+    }
+    syncRunGraphEdges(wires);
+  };
+  surface.addEventListener('mouseover',ev=>{
+    const btn=ev.target.closest?.('[data-run-node]');
+    if(btn)setHoveredNode(btn.dataset.runNode);
+  });
+  surface.addEventListener('mouseout',ev=>{
+    const btn=ev.target.closest?.('[data-run-node]');
+    if(!btn)return;
+    const next=ev.relatedTarget?.closest?.('[data-run-node]');
+    if(next!==btn)setHoveredNode(next?next.dataset.runNode:null);
+  });
+
+  graph.replaceChildren(surface);
 }
 function runNodeIcon(kind){
   const types=typeof FLOW_NODE_TYPES==='object'&&FLOW_NODE_TYPES?FLOW_NODE_TYPES:{};
   const name=types[kind]?.icon||'bot';
   return typeof flowPalette!=='undefined'?flowPalette.icon(name,16):'';
 }
-function refreshChildRuns(r){
+const CHILD_RUN_POLL_MS=4000;
+function childRunParentNodeSignature(nodeResult){
+  if(!nodeResult)return '';
+  return `${nodeResult.status||''}:${nodeResult.attempt||0}:${nodeResult.finishedAt||''}`;
+}
+function childRunNeedsRefresh(parentRun,nodeResult,cached,now=Date.now(),force=false){
+  if(cached?.loading)return false;
+  if(!cached?.run)return true;
+  if(force)return true;
+  const childStatus=cached.run.status||'';
+  const childLive=['running','waiting','queued'].includes(childStatus);
+  const parentLive=['running','waiting','queued'].includes(parentRun?.status||'');
+  const nodeSig=childRunParentNodeSignature(nodeResult);
+  // Force an immediate re-fetch (bypassing both !live and the 4s throttle) when
+  // the parent node changed state/attempt since the cached fetch, or when the
+  // parent/node reached a state that disagrees with the cached child status
+  // (e.g. a failed child later retried and recovered, or a parent cancel cascaded).
+  if(nodeSig&&cached.parentNodeSig!==undefined&&cached.parentNodeSig!==nodeSig)return true;
+  const nodeStatus=nodeResult?.status||'';
+  if(nodeStatus==='succeeded'&&childStatus!=='succeeded')return true;
+  if(nodeStatus==='cancelled'&&childStatus!=='cancelled')return true;
+  if(nodeStatus==='failed'&&childStatus!=='failed'&&childStatus!=='cancelled'){
+    return cached.parentNodeSig!==nodeSig||now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+  }
+  if(!parentLive&&childLive)return cached.parentNodeSig!==nodeSig||now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+  const canRetry=parentRun?.status==='failed'&&nodeStatus==='failed'&&childStatus==='failed';
+  return (childLive||canRetry)&&now-(cached.at||0)>=CHILD_RUN_POLL_MS;
+}
+function shouldPollFailedParentAfterChildSucceeded(tick){
+  // Poll every 4s for the first 24s (ticks 0..5), then back off to 8s (ticks 6..17)
+  // and 16s thereafter, without stopping while the failed parent detail stays open.
+  if(tick<6)return true;
+  if(tick<18)return (tick-5)%2===0;
+  return (tick-17)%4===0;
+}
+function refreshFailedParentRun(id){
+  if(state.childParentLoad?.id===id)return;
+  const request={id};
+  state.childParentLoad=request;
+  void loadSelectedRunDetail(id,{background:true}).finally(()=>{
+    if(state.childParentLoad===request)state.childParentLoad=null;
+  });
+}
+function refreshChildRuns(r,{force=false}={}){
   state.childRuns=state.childRuns||{};
-  const ids=[...new Set(Object.values(r?.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
-  for(const id of ids){
+  const refs=new Map();
+  for(const nodeResult of Object.values(r?.nodes||{})){
+    if(nodeResult?.childRunId&&!refs.has(nodeResult.childRunId))refs.set(nodeResult.childRunId,nodeResult);
+  }
+  const ids=[...refs.keys()];
+  const now=Date.now();
+  for(const [id,nodeResult] of refs.entries()){
     const cached=state.childRuns[id];
-    const live=!cached?.run||['running','waiting','queued'].includes(cached.run.status);
-    if(cached?.loading||(cached&&(!live||Date.now()-cached.at<4000)))continue;
+    if(!childRunNeedsRefresh(r,nodeResult,cached,now,force))continue;
     const before=cached?.run?childRunSignature(cached.run):'';
-    state.childRuns[id]={...(cached||{}),loading:true,at:Date.now()};
+    const parentNodeSig=childRunParentNodeSignature(nodeResult);
+    const request={...(cached||{}),loading:true,at:now,parentNodeSig};
+    state.childRuns[id]=request;
     api(`/api/runs/${encodeURIComponent(id)}`,{silent:true}).then(run=>{
-      state.childRuns[id]={run,at:Date.now(),loading:false};
-      if(childRunSignature(run)!==before&&state.activeRun?.id===r.id&&state.selectedRun===r.id)renderRunDetail(state.activeRun);
-    }).catch(()=>{state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()}});
+      if(state.childRuns[id]!==request)return;
+      state.childRuns[id]={run,at:Date.now(),loading:false,parentNodeSig};
+      const parent=state.activeRun;
+      if(childRunSignature(run)===before||parent?.id!==r.id||state.selectedRun!==r.id||
+        !Object.values(parent.nodes||{}).some(n=>n?.childRunId===id))return;
+      renderRunDetail(parent);
+      if(cached?.run&&parent.status==='failed')refreshFailedParentRun(parent.id);
+    }).catch(()=>{
+      if(state.childRuns[id]===request)state.childRuns[id]={...(cached||{}),loading:false,at:Date.now()};
+    });
   }
   return ids;
 }
+function hasUnsettledChildRuns(r,ids){
+  return ids.some(id=>{
+    const status=state.childRuns?.[id]?.run?.status;
+    return !status||['running','waiting','queued'].includes(status);
+  });
+}
 // A parent run's own stream stays quiet while its child waits or runs, so poll the child here.
+// When a parent reaches a terminal state (e.g. cancelled) while a cached child is still live,
+// keep a short bounded convergence poll until the child settles so the embedded panel does not freeze.
 function watchChildRuns(r){
   const ids=refreshChildRuns(r);
-  if(state.childRunTimer&&state.childRunWatch===r.id)return;
-  clearInterval(state.childRunTimer);state.childRunTimer=null;
-  if(!ids.length||!['queued','running','waiting'].includes(r.status))return;
+  const parentLive=['queued','running','waiting'].includes(r.status);
+  const recovering=r.status==='failed'&&Object.values(r.nodes||{}).some(n=>n?.status==='failed'&&n.childRunId);
+  const settling=!parentLive&&ids.length>0&&hasUnsettledChildRuns(r,ids);
+  const mode=parentLive?'live':recovering?'recovery':settling?'settling':'idle';
+  if(state.childRunTimer&&state.childRunWatch===r.id&&state.childRunWatchMode===mode)return;
+  clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+  if(!ids.length||mode==='idle')return;
   state.childRunWatch=r.id;
+  state.childRunWatchMode=mode;
+  let settleTicks=0;
+  let parentSettleTicks=0;
   state.childRunTimer=setInterval(()=>{
     const run=state.activeRun;
-    if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden)return;
-    if(!run||run.id!==r.id||state.selectedRun!==r.id||!['running','waiting'].includes(run.status)){clearInterval(state.childRunTimer);state.childRunTimer=null;return}
+    if(activeViewName()!=='runs'||$('#runsDetailSection')?.hidden||run?.id!==r.id||state.selectedRun!==r.id){
+      clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';return;
+    }
+    if(mode==='settling'){
+      const currentIds=[...new Set(Object.values(run.nodes||{}).map(n=>n?.childRunId).filter(Boolean))];
+      if(!hasUnsettledChildRuns(run,currentIds)||++settleTicks>6){
+        clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+        return;
+      }
+      refreshChildRuns(run,{force:true});
+      return;
+    }
+    if(mode==='live'&&!['queued','running','waiting'].includes(run.status)){
+      clearInterval(state.childRunTimer);state.childRunTimer=null;state.childRunWatchMode='idle';
+      watchChildRuns(run);
+      return;
+    }
     refreshChildRuns(run);
+    if(mode==='recovery'){
+      // A child may resume or finish before its parent finishes restoring the workspace.
+      // Keep checking the parent while the detail stays open, backing off after 24s when
+      // the child already succeeded so long workspace restores still converge.
+      const statuses=Object.values(run.nodes||{}).filter(n=>n?.status==='failed'&&n.childRunId)
+        .map(n=>childRunState(n.childRunId)?.status);
+      const childLive=statuses.some(status=>['queued','running','waiting'].includes(status));
+      const childSucceeded=statuses.includes('succeeded');
+      if(childLive||!childSucceeded)parentSettleTicks=0;
+      if(childLive||(childSucceeded&&shouldPollFailedParentAfterChildSucceeded(parentSettleTicks++))){
+        refreshFailedParentRun(run.id);
+      }
+    }
     if(runPageTarget(run,state.selectedRunNode).child)refreshRunPagesDelta(run.id);
-  },4000);
+  },mode==='settling'?1200:CHILD_RUN_POLL_MS);
 }
 function childSOPPanelHTML(r,nodeId){
   const x=r?.nodes?.[nodeId];
   if(!x?.childRunId)return '';
   const child=childRunState(x.childRunId);
-  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">打开子 LOOP 运行</button>`;
-  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP 运行</b>${open}</div><p class="muted">正在加载子 LOOP 状态…</p></div>`;
+  const open=`<button type="button" class="button ghost small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('打开子 LOOP 运行','Open child LOOP run')}</button>`;
+  if(!child)return `<div class="child-sop-panel"><div class="child-sop-head"><b>${lfT('子 LOOP 运行','Child LOOP run')}</b>${open}</div><p class="muted">${lfT('正在加载子 LOOP 状态…','Loading child LOOP status…')}</p></div>`;
   const rows=(child.workflowSnapshot?.nodes||[]).map(n=>{
     const result=child.nodes?.[n.id]||{};
     const reason=runRecoveryGuidance(result)?.reason||(result.status==='failed'?String(result.error||'').slice(0,200):'');
-    return `<div class="child-sop-row"><span>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
+    return `<div class="child-sop-row"><span data-i18n-data>${escapeHTML(n.name||n.id)}</span><span class="status ${escapeHTML(result.status||'pending')}">${runStepStatusText(result)}</span>${reason?`<small data-i18n-data>${escapeHTML(reason)}</small>`:''}</div>`;
   }).join('');
-  return `<div class="child-sop-panel"><div class="child-sop-head"><b>子 LOOP：${escapeHTML(child.workflowSnapshot?.name||child.workflowId||'')}</b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
+  const childName=child.workflowSnapshot?.name||child.workflowId||'';
+  return `<div class="child-sop-panel"><div class="child-sop-head"><b data-i18n-skip>${lfT('子 LOOP：','Child LOOP: ')}<span>${escapeHTML(childName)}</span></b><span class="status ${runDisplayStatusClass(child)}">${runDisplayStatus(child)}</span>${open}</div>${rows}</div>`;
 }
 // 运行失败的原因。节点可能全部完成而运行仍失败（收尾合入集成分支失败），
 // 这时节点上看不到错误，概览要直接给出原因和下一步。只看最近一次重试之后的事件。
@@ -2122,7 +3173,12 @@ function childSOPCalloutHTML(r){
     if(x.status!=='running'&&!(x.status==='failed'&&r.status==='failed'))continue;
     const child=childRunState(x.childRunId);
     if(!child){
-      if(x.status==='failed'){const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;out.push(`<div class="child-sop-callout failed"><div><b>「${escapeHTML(parentName)}」里的子 LOOP 失败了</b><p>请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">查看子 LOOP 运行</button></div>`);}
+      if(x.status==='failed'){
+        const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId;
+        const title=lfT(`「${parentName}」里的子 LOOP 失败了`,`Child LOOP inside “${parentName}” failed`);
+        const detail=lfT('请打开子 LOOP 查看失败原因和恢复入口。恢复成功后父流程会继续。','Open the child LOOP to check the failure reason and recovery options. The parent LOOP resumes automatically once it recovers.');
+        out.push(`<div class="child-sop-callout failed"><div><b data-i18n-skip>${escapeHTML(title)}</b><p data-i18n-skip>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${lfT('查看子 LOOP 运行','View child LOOP run')}</button></div>`);
+      }
       continue;
     }
     const focus=childRunFocus(child);
@@ -2130,11 +3186,14 @@ function childSOPCalloutHTML(r){
     const parentName=(r.workflowSnapshot?.nodes||[]).find(n=>n.id===nodeId)?.name||nodeId,childName=child.workflowSnapshot?.name||child.workflowId||'';
     const nodeName=focus.node.name||focus.node.id,result=child.nodes?.[focus.node.id];
     const recovery=runRecoveryGuidance(result),review=focus.status==='waiting_approval'&&!recovery;
-    const title=review?`「${parentName}」里的子 LOOP 待人工确认`:`「${parentName}」里的子 LOOP 需要恢复执行`;
-    const reason=recovery?.reason||(result?.error?`失败原因 ${String(result.error).slice(0,200)}`:'');
-    const detail=review?`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`:
-      `子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`;
-    out.push(`<div class="child-sop-callout ${focus.status}"><div><b>${escapeHTML(title)}</b><p>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?'去确认':'查看子 LOOP 运行'}</button></div>`);
+    const title=review
+      ?lfT(`「${parentName}」里的子 LOOP 待人工确认`,`Child LOOP inside “${parentName}” awaits human approval`)
+      :lfT(`「${parentName}」里的子 LOOP 需要恢复执行`,`Child LOOP inside “${parentName}” needs recovery`);
+    const reason=recovery?.reason||(result?.error?lfT(`失败原因 ${String(result.error).slice(0,200)}`,`Failure reason: ${String(result.error).slice(0,200)}`):'');
+    const detail=review
+      ?lfT(`子 LOOP「${childName}」的节点「${nodeName}」需要人工判断，请在子 LOOP 运行里处理，处理完父流程会自动继续。`,`Step “${nodeName}” in child LOOP “${childName}” needs human confirmation. Handle it in the child LOOP run; the parent LOOP resumes automatically afterwards.`)
+      :lfT(`子 LOOP「${childName}」的节点「${nodeName}」停止执行。${reason} 请打开子 LOOP 查看恢复入口。`,`Step “${nodeName}” in child LOOP “${childName}” stopped.${reason?` ${reason}`:''} Open the child LOOP to view recovery options.`);
+    out.push(`<div class="child-sop-callout ${focus.status}"><div><b data-i18n-skip>${escapeHTML(title)}</b><p data-i18n-skip>${escapeHTML(detail)}</p></div><button type="button" class="button primary small" data-open-child-run="${escapeHTML(x.childRunId)}">${review?lfT('去确认','Review'):lfT('查看子 LOOP 运行','View child LOOP run')}</button></div>`);
   }
   return out.join('');
 }
@@ -2156,16 +3215,16 @@ function runFrozenSopNodes(r,wf){
 }
 function runProgressCellHTML(r,wf,progress,graphNodes){
   if(wf.groupCompletion){
-    return `<div class="run-progress-cell"><span>交付状态</span><b>用户已验收 · 交付闭环</b><small class="run-progress-pct">${progress.done} / ${progress.total} 节点已结束 · 执行进度不代表测试通过</small></div>`;
+    return `<div class="run-progress-cell"><span>${lfT('交付状态','Delivery status')}</span><b>${lfT('用户已验收 · 交付闭环','Accepted · Delivery closed')}</b><small class="run-progress-pct">${lfT(`${progress.done} / ${progress.total} 节点已结束 · 执行进度不代表测试通过`,`${progress.done} / ${progress.total} steps finished · progress does not imply tests passed`)}</small></div>`;
   }
   if(!runIsGroupMode(r)){
-    return `<div class="run-progress-cell"><span>执行进度</span><b>${progress.done} / ${progress.total} 节点已结束</b><div class="run-progress large"><i style="width:${progress.pct}%"></i></div><small class="run-progress-pct">${progress.pct}% 已完成</small></div>`;
+    return `<div class="run-progress-cell"><span>${lfT('执行进度','Progress')}</span><b>${lfT(`${progress.done} / ${progress.total} 节点已结束`,`${progress.done} / ${progress.total} steps finished`)}</b><div class="run-progress large"><i style="width:${progress.pct}%"></i></div><small class="run-progress-pct">${lfT(`${progress.pct}% 已完成`,`${progress.pct}% completed`)}</small></div>`;
   }
   const live=(wf.nodes||[]).filter(n=>n.requestId).length;
-  return `<div class="run-progress-cell"><span>协作模式</span><b>历史协作记录</b><small class="run-progress-pct">LOOP 主干已冷冻 · ${graphNodes.length} 步可展开 · 群内任务 ${live} 个</small></div>`;
+  return `<div class="run-progress-cell"><span>${lfT('协作模式','Collaboration')}</span><b>${lfT('历史协作记录','Past collaboration')}</b><small class="run-progress-pct">${lfT(`LOOP 主干已冷冻 · ${graphNodes.length} 步可展开 · 群内任务 ${live} 个`,`LOOP frozen · ${graphNodes.length} expandable steps · ${live} group tasks`)}</small></div>`;
 }
-function runModeChipHTML(r,wf){if(r?.kind==='workspace')return '<span class="run-meta-chip">对话工作区</span>';
-  if(runIsGroupMode(r))return `<span class="run-meta-chip">历史协作记录</span><span class="run-meta-chip">冷冻 LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}</span>`;
+function runModeChipHTML(r,wf){if(r?.kind==='workspace')return `<span class="run-meta-chip">${lfT('对话工作区','Chat workspace')}</span>`;
+  if(runIsGroupMode(r))return `<span class="run-meta-chip">${lfT('历史协作记录','Past collaboration')}</span><span class="run-meta-chip">${lfT(`冷冻 LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}`,`Frozen LOOP v${wf.sopCheckpoint?.workflow?.version||wf.version||1}`)}</span>`;
   return `<span class="run-meta-chip">LOOP v${wf.version||1}</span>`;
 }
 
@@ -2178,6 +3237,7 @@ function bindRunDetailTabs(run,host){
     host.querySelectorAll('[data-run-pane]').forEach(pane=>pane.hidden=pane.dataset.runPane!==tab);
     paintRunActivationProgress(run.id);
     if(tab==='preview')return loadRunPreview(run.id);
+    host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
     stopPreviewPoll();
     if(tab==='workspace')return loadRunWorkspace(run.id,{refresh:true,restore:true});
     if(tab==='eval')return loadRunEval(run.id);
@@ -2271,8 +3331,9 @@ function renderRunDetail(r){
     state.runPreview=null;
   }
   const existingPreviewFrame=host.querySelector('iframe[data-preview-frame]');
-  const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&state.runPreview?.session?.url&&existingPreviewFrame.getAttribute('src')===state.runPreview.session.url);
-  const wf=r.workflowSnapshot?.id?r.workflowSnapshot:((state.data.workflows||[]).find(w=>w.id===r.workflowId)||state.workflow||{id:r.workflowId||'',name:r.workflowId||'流程',nodes:[],edges:[],version:1}),nodes=wf.nodes||[],graphNodes=runIsGroupMode(r)?runFrozenSopNodes(r,wf):nodes,progress=runProgress(r),ctx=runContext(r),usage=r.usage||{};
+  const previewFrameUrl=state.runPreview?.session?.url?(window.location.protocol==='https:'?previewCandidateHttpsURL(state.runPreview.session.url):state.runPreview.session.url):'';
+  const keepPreview=!!(existingPreviewFrame&&host.dataset.runId===r.id&&existingPreviewFrame.getAttribute('data-run-id')===r.id&&previewFrameUrl&&(existingPreviewFrame.getAttribute('data-session-url')||existingPreviewFrame.getAttribute('src'))===previewFrameUrl);
+  const wf=runDetailWorkflow(r),nodes=wf.nodes||[],graphNodes=runIsGroupMode(r)?runFrozenSopNodes(r,wf):nodes,progress=runProgress(r),ctx=runContext(r),usage=r.usage||{};
   const issueId=ctx.issue?.id||r.executionContext?.issueId||'';
   const pickNodes=runIsGroupMode(r)?(graphNodes.length?graphNodes:nodes):nodes;if(!state.selectedRunNode||!pickNodes.some(n=>n.id===state.selectedRunNode)){state.selectedRunNode=pickNodes.find(n=>['running','waiting_approval','failed','cancelled'].includes(r.nodes?.[n.id]?.status))?.id||pickNodes.find(n=>r.nodes?.[n.id]?.status==='succeeded')?.id||pickNodes[0]?.id}const pg=runPageTarget(r,state.selectedRunNode);const selected=pickNodes.find(n=>n.id===state.selectedRunNode)||nodes.find(n=>n.id===state.selectedRunNode),nr=r.nodes?.[selected?.id]||{},nodeArtifacts=(r.artifacts||[]).filter(a=>a.nodeId===selected?.id),logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null,telAdapter=state.runTelemetryAdapter||'live',telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null,telemetry=compactTelemetry(telPage?.items||[]);
   /** 首次渲染与实时更新使用同一节点活动判断。 */
@@ -2297,11 +3358,15 @@ function renderRunDetail(r){
   const runDescription = ctx.issue?.description || r.input;
   const descriptionExpanded = host.dataset.runId === r.id &&
     host.querySelector('.run-header-description')?.open;
+  const approval=host.dataset.runId===r.id?host.querySelector('[data-run-approval]'):null;
+  const note=approval?.querySelector('[data-human-context]');
+  const noteSelection=note&&document.activeElement===note?[note.selectionStart,note.selectionEnd,note.selectionDirection]:null;
   let workspacePane=host.querySelector('.run-detail-main > [data-run-pane="workspace"]');
   if(!workspacePane){
     host.innerHTML='<div class="run-detail-main"><div class="run-pane" data-run-pane="workspace" hidden></div></div>';
     workspacePane=host.querySelector('[data-run-pane="workspace"]');
   }
+  host.querySelector('[data-run-pane="preview"]')?.__lfCloseSitePopover?.();
   // Keep the pane and its parent connected to preserve the IDE's browsing context.
   // Fork D19: a live static preview pane stays attached the same way (an iframe
   // put back with replaceWith reloads); it sits right after the workspace pane.
@@ -2311,7 +3376,7 @@ function renderRunDetail(r){
   }
   if(keptPreviewPane)keptPreviewPane.hidden=runDetailTab!=='preview';
   workspacePane.hidden=runDetailTab!=='workspace';
-  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)&&runFailurePhase(r)!=='settling'?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)?'<button class="button primary small" data-resume-run>↻ '+(failedNodeId(r)?'重试失败步骤':'重新启动运行')+'</button>':''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map((n,index)=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `${index?'<span class="graph-arrow">→</span>':''}<button class="graph-node ${gv.cls} ${state.selectedRunNode===n.id?'selected':''}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${gv.cls==='succeeded'&&runStepStatusText(r.nodes?.[n.id])===lfT('执行完成','Execution finished')?`<span class="run-step-done" aria-hidden="true">${huiIcon('check')}</span>`:''}${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${runStepStatusText(nr)}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div>${(f=>`<div><span>${f.label}</span><b>${f.value}</b></div>`)(nodeUsageFact(nr.usage))}<div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
+  workspacePane.insertAdjacentHTML('beforebegin',`<header class="run-detail-header"><div class="run-detail-topbar"><button class="button ghost small run-back-inline" data-run-back>← 返回运行列表</button><div class="run-breadcrumb"><span>${issueRef}</span><i>›</i><span>${escapeHTML(wf.name)}</span></div>${r.executionContext?.parentRunId?`<button class="button ghost small" data-open-parent-run="${escapeHTML(r.executionContext.parentRunId)}">↑ 返回父 LOOP 运行</button>`:''}<div class="run-header-actions">${issueId?`<button class="button primary small" data-open-issue="${escapeHTML(issueId)}">打开需求</button>`:''}${!r.pauseRequested?refreshRunSOPButtonHTML(r):''}<button class="button ghost small" data-open-flow>查看流程定义</button>${['queued','running','waiting'].includes(r.status)&&runFailurePhase(r)!=='settling'?'<button class="button danger-outline small" data-cancel-run>取消运行</button>':''}${runRecordDeletable(r)?'<details class="run-detail-more"><summary class="button ghost small">更多操作</summary><button type="button" class="button danger-outline small" data-delete-run>删除记录</button></details>':''}</div></div><div class="run-header-main"><div><h2 data-i18n-data>${escapeHTML(runTitle)}</h2>${runHeaderDescription(runDescription,ctx.issue?.title,descriptionExpanded)}</div><div class="run-status-wrap">${workspaceRestoreButtonHTML()}<span class="status ${runDisplayStatusClass(r)}">${runDisplayStatus(r)}</span>${r.status==='failed'&&!runRecoveryKind(r.nodes?.[failedNodeId(r)])&&!gongfengIssueClosed(ctx.issue)?`<button class="button primary small" data-resume-run>↻ ${failedNodeId(r)?lfT('重试失败步骤','Retry failed step'):lfT('重新启动运行','Restart run')}</button>`:''}</div></div><div class="run-header-meta"><span class="run-meta-chip run-id-chip" title="${escapeHTML(r.id)}">Run <code>${escapeHTML(r.id.slice(-12))}</code><button type="button" class="run-id-copy" data-copy-run title="复制完整 Run ID" aria-label="复制 Run ID"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5"/></svg></button></span>${runModeChipHTML(r,wf)}${runExecutionChipHTML(r)}${clarificationEvidenceHTML(r,'run')}<span class="run-meta-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>启动于 ${new Date(r.createdAt).toLocaleString()}</span><span class="run-meta-chip" title="${escapeHTML(runTimingTitle(r))}"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:4px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>执行 ${runElapsed(r)}${runWallNote(r)}</span></div></header><div class="run-section-label"><b>执行详情</b><div class="run-section-label-actions"><button class="button ghost small" data-export-logs title="下载本次运行全部节点的 Worker 日志">导出全部日志</button><div class="run-tabs" role="tablist">${runTabs.map(t=>{const[k,label]=t.split(':');return `<button class="run-tab ${runDetailTab===k?'active':''}" data-run-tab="${k}">${label}</button>`}).join('')}</div></div></div><div class="run-pane" data-run-pane="overview" ${runDetailTab==='overview'?'':'hidden'}><section class="run-context-grid">${runProgressCellHTML(r,wf,progress,graphNodes)}<div data-run-usage>${liveUsageHTML(r)}</div><div><span>交付物</span><b>${(r.artifacts||[]).length} 个不可变快照</b><small>按节点和尝试次数保留版本</small></div></section></section>${alignPanelHTML}${runIsGroupMode(r)?`<details class="run-sop-snapshot"><summary><div><b>已冷冻 LOOP 快照</b><span>历史协作 · ${graphNodes.length} 个节点可展开审计</span></div></summary>`:''}<section class="run-graph-section"><div class="section-heading"><div><h3>节点执行拓扑</h3><span>点击节点查看该节点的输出、产物和执行事件</span></div><div class="graph-legend"><span><i class="succeeded"></i>完成</span><span><i class="running"></i>运行中</span><span><i class="waiting_approval"></i>待确认</span><span><i></i>未开始</span></div></div><div class="run-graph">${graphNodes.map(n=>{const gv=graphNodeView(r,n.id),meta=nodeMeta(n),arts=(r.artifacts||[]).filter(a=>a.nodeId===n.id).length;return `<button class="${graphNodeClass(r,n.id,gv)}" data-run-node="${escapeHTML(n.id)}"><span class="node-icon ${meta.kind}">${runNodeIcon(meta.kind)}</span><div><b>${escapeHTML(n.name)}</b><small>${escapeHTML(gv.text)}</small></div>${gv.cls==='succeeded'&&runStepStatusText(r.nodes?.[n.id])===lfT('执行完成','Execution finished')?`<span class="run-step-done" aria-hidden="true">${huiIcon('check')}</span>`:''}${arts?`<em>${arts} 产物</em>`:''}</button>`}).join('')}</div></section><div class="node-drilldown"><section class="node-inspector" data-kb-sig="${escapeHTML(nodeKBSig)}"><div class="section-heading"><div class="node-inspector-title"><h3>${escapeHTML(selected?.name||'节点详情')}</h3><span class="node-activity-inline${inspectorRunning?' is-running':''}" ${nr.activity?'':'hidden'}>当前活动：<b>${escapeHTML(nr.activity||'')}</b></span><span class="node-inspector-model">${escapeHTML(nr.provider||'未分配')}${nr.model?` · ${escapeHTML(nr.model)}`:''}</span></div><span class="status node-inspector-status ${nr.status||'pending'}${inspectorRunning?' is-running':''}">${runStepStatusText(nr)}</span></div><div class="node-facts"><div><span>执行次数</span><b>${nr.attempt||0}</b></div><div><span>返工</span><b>${nr.reworkCount||0}</b></div>${(f=>`<div><span>${f.label}</span><b>${f.value}</b></div>`)(nodeUsageFact(nr.usage))}<div><span>工具调用</span><b>${nr.toolCalls||0}</b></div></div>${childSOPPanelHTML(r,selected?.id)}${gateResultCardHTML(nr,selected?.type,wf,selected)}${runNodeFailureHTML(nr)}${nodeKBHTML}${canRerunFromHere(r,selected?.id)?`<div class="node-rerun-row"><button type="button" class="button ghost small" data-rerun-from-here="${escapeHTML(selected.id)}">从这里重跑</button><small>保留上游结果，从本节点及下游重跑</small></div>`:''}${nr.output?`<div class="node-output"><div><b>节点输出</b><button data-copy-output>复制</button></div><pre data-output-raw="${escapeHTML(nodeOutputText)}">${nodeOutputHTML}</pre></div>`:'<div class="node-output empty"><b>节点输出</b><p>节点完成后，结构化输出会显示在这里。</p></div>'}<div class="runtime-details"><span>Sandbox <code>${escapeHTML(nr.sandboxId||'—')}</code></span><span>Session <code>${escapeHTML(nr.sessionId||'—')}</code></span></div></section><section class="node-artifacts"><div class="section-heading"><div><h3>节点交付物</h3><span data-node-artifact-count>${nodeArtifacts.length} 个版本</span></div></div><div data-run-artifact-list>${nodeArtifactsHTML(nodeArtifacts,nr)}</div></section></div>${runIsGroupMode(r)?'</details>':''}</div><div class="run-pane" data-run-pane="trace" ${runDetailTab==='trace'?'':'hidden'}><section class="trace-section"><div class="section-heading"><div><h3>${telemetrySectionTitle(telAdapter)}</h3><span>${telPage?`${telemetry.length} 条已加载`:'加载最近 100 条'}</span></div><div class="trace-heading-actions">${telemetrySourceTabs(telAdapter,'data-tel-adapter')}${runDetailLevelButton(state.runTelemetryDetails,'data-tel-detail')}${telPage?.hasMore?`<button class="button ghost small" data-tel-more>加载更早的 100 条</button>`:''}</div></div><p class="trace-source-note" data-i18n-data>${lfT('这里显示执行环境与 CLI 已上报的事件。工具、消息与 Hook 的上报范围因 CLI 而异。','This trace shows events reported by the execution environment and CLI. Tool, message, and Hook coverage varies by CLI.')}</p><div class="telemetry-feed">${telPage?telemetryFeedHTML(telemetry,telAdapter):'<div class="empty-inline"><p>正在加载轨迹…</p></div>'}</div></section></div><div class="run-pane" data-run-pane="logs" ${runDetailTab==='logs'?'':'hidden'}><section class="worker-log-section"><div class="section-heading"><div><h3>执行日志</h3><span>${logPage?`${visibleWorkerLogs(logPage.items).length} 条调用`:(logBusy?'正在接收…':'实时加载最近调用')}</span></div><div class="worker-log-heading-actions">${runDetailLevelButton(state.runLogDetails,'data-log-detail')}${logPage?.hasMore?`<button class="button ghost small" data-logs-more>加载更早的 100 条</button>`:''}</div></div><div class="worker-log-feed">${logPage?runWorkerLogsHTML(logPage.items):'<div class="empty-inline"><p>正在加载执行日志…</p></div>'}</div></section></div>`);
   (keptPreviewPane||workspacePane).insertAdjacentHTML('afterend',`${previewEnabled&&!keptPreviewPane?`<div class="run-pane" data-run-pane="preview" ${runDetailTab==='preview'?'':'hidden'}>${previewPaneHTML(r)}</div>`:''}<div class="run-pane" data-run-pane="eval" ${runDetailTab==='eval'?'':'hidden'}>${runEvalPaneHTML(r)}</div>`);
   const headerActions=host.querySelector('.run-header-actions');if(r.status==='running'&&runFailurePhase(r)!=='settling'&&headerActions)headerActions.querySelector('[data-cancel-run]')?.insertAdjacentHTML('beforebegin','<button class="button ghost small" data-pause-run>暂停运行</button>');
   const nonSOP=r.kind==='workspace'||runIsGroupMode(r);
@@ -2347,7 +3412,8 @@ function renderRunDetail(r){
   const sandbox=runSandboxDetails(r);
   if(runMeta)runMeta.insertAdjacentHTML('beforeend',`${taskTriggerBadge(ctx.task)}<span class="run-meta-chip" data-run-sandbox title="${escapeHTML(sandbox.title)}">Sandbox <code>${escapeHTML(sandbox.id)}</code></span>`);
   const nodeSandbox=host.querySelector('.runtime-details span:first-child');if(nodeSandbox)nodeSandbox.remove();
-  const graph=host.querySelector('.run-graph');if(graph){graph.querySelectorAll('.graph-arrow').forEach(arrow=>arrow.remove());const displayWf=runIsGroupMode(r)?{...wf,nodes:graphNodes}:wf,stages=workflowStages(displayWf);graph.classList.add('is-staged');stages.forEach((stage,index)=>{const conditional=stageHasConditionalEdges(stage,displayWf),column=document.createElement('div');column.className='graph-stage'+(stage.length>1&&!conditional?' is-parallel':'')+(conditional?' is-conditional':'');const caption=document.createElement('span');caption.className='graph-stage-label';const captionName=document.createElement('span');captionName.className='graph-stage-name';captionName.textContent=`阶段 ${index+1}${conditional?' · 条件分支':(stage.length>1?` · 并行 ${stage.length}`:'')}`;caption.append(captionName);const stageTime=stageTimeLabel(r,stage);if(stageTime){const stageTimeEl=document.createElement('em');stageTimeEl.className='graph-stage-time';stageTimeEl.textContent=stageTime;caption.append(stageTimeEl)}column.append(caption);for(const node of stage){const button=graph.querySelector(`[data-run-node="${CSS.escape(node.id)}"]`),parents=(displayWf.edges||[]).filter(edge=>edge.target===node.id).map(edge=>nodes.find(item=>item.id===edge.source)?.name).filter(Boolean);if(!button)continue;if(parents.length)button.querySelector('small').append(` · 上游 ${parents.join('、')}`);const incoming=(displayWf.edges||[]).map((edge,edgeIndex)=>({...edge,edgeIndex})).filter(edge=>edge.target===node.id&&(edge.condition||displayWf.nodes?.find(source=>source.id===edge.source)?.defaultTarget===edge.target));if(incoming.length){const details=incoming.map(edge=>{const source=displayWf.nodes?.find(item=>item.id===edge.source);const label=edgeConditionLabel(edge)||(source?.defaultTarget===edge.target?'默认分支':'条件');return `${label} · ${edgeRunLabel(edge,edge.edgeIndex,r,displayWf)}`}).join('；');button.title=details;button.querySelector('small').append(` · ${details}`)}column.append(button)}if(column.children.length>1)graph.append(column)})}
+  const graph=host.querySelector('.run-graph');
+  if(graph)renderRunTopology(graph,r,wf,graphNodes);
   host.querySelector('[data-run-back]')?.addEventListener('click',()=>showRunList());
   bindRunDetailTabs(r,host);
   bindReviewArtifactActions(host,r);
@@ -2380,6 +3446,17 @@ function renderRunDetail(r){
   bindChildSOPActions(host,r,pg);
   bindRunEvalPane(r,host);
   bindKnowledgeCiteInteractions(host);
+  if(note){
+    const current=host.querySelector('[data-run-approval]');
+    const field=current?.dataset.runApproval===approval.dataset.runApproval?current.querySelector('[data-human-context]'):null;
+    if(field){
+      field.value=note.value;
+      if(noteSelection){
+        field.focus({preventScroll:true});
+        field.setSelectionRange(...noteSelection);
+      }
+    }
+  }
   if(runDetailTab==='eval')loadRunEval(r.id);
 }
 function fallbackCopyText(value){
@@ -2430,10 +3507,10 @@ function defaultRunEval(){
 }
 
 const RUN_EVAL_STAGES=[
-  {id:'queued',label:'等待执行',description:'评测已提交，正在等待可用的执行名额。'},
-  {id:'collecting',label:'整理运行轨迹',description:'正在汇总本次运行的节点、工具调用和交付记录。'},
-  {id:'evaluating',label:'分析并评分',description:'正在检查流程、耗时、资源用量与交付质量。'},
-  {id:'validating',label:'校验并保存',description:'正在校验评分和建议，随后保存评测报告。'}
+  {id:'queued',label:'等待执行',labelEn:'Queued',description:'评测已提交，正在等待可用的执行名额。',descriptionEn:'Evaluation submitted; waiting for an available execution slot.'},
+  {id:'collecting',label:'整理运行轨迹',labelEn:'Collecting trace',description:'正在汇总本次运行的节点、工具调用和交付记录。',descriptionEn:'Collecting steps, tool calls, and delivery artifacts from this run.'},
+  {id:'evaluating',label:'分析并评分',labelEn:'Analyzing & scoring',description:'正在检查流程、耗时、资源用量与交付质量。',descriptionEn:'Inspecting workflow structure, duration, usage, and delivery quality.'},
+  {id:'validating',label:'校验并保存',labelEn:'Validating & saving',description:'正在校验评分和建议，随后保存评测报告。',descriptionEn:'Validating scores and recommendations before saving the report.'}
 ];
 const RUN_EVAL_ACTION_LABELS={
   'workflow.update_node':'调整节点策略',
@@ -2513,17 +3590,18 @@ function runEvalPaneHTML(run){
 }
 
 function runEvalStepsHTML(current){
-  return RUN_EVAL_STAGES.map(({label},index)=>`<li class="${index<current?'is-complete':''}" ${index===current?'aria-current="step"':''}>
+  return RUN_EVAL_STAGES.map((step,index)=>`<li class="${index<current?'is-complete':''}" ${index===current?'aria-current="step"':''}>
     <span class="run-eval-step-mark" aria-hidden="true">${index<current?runIconSlot('check',12):''}</span>
-    <span>${label}</span>
+    <span>${escapeHTML(lfT(step.label,step.labelEn))}</span>
   </li>`).join('');
 }
 
 function runEvalProgressMessage(stream,submitting){
-  if(submitting)return '正在提交评测…';
-  if(stream?.source.readyState===2)return '评测连接已断开。';
-  if(stream?.reconnecting)return '正在重新连接评测…';
-  return RUN_EVAL_STAGES[stream?.stage||0].description;
+  if(submitting)return lfT('正在提交评测…','Submitting evaluation…');
+  if(stream?.source.readyState===2)return lfT('评测连接已断开。','Evaluation stream disconnected.');
+  if(stream?.reconnecting)return lfT('正在重新连接评测…','Reconnecting to evaluation…');
+  const step=RUN_EVAL_STAGES[stream?.stage||0];
+  return lfT(step.description,step.descriptionEn);
 }
 
 function runEvalProgressHTML(stream,submitting){

@@ -58,7 +58,9 @@ func TestUserFacingFrontendSaysLoopool(t *testing.T) {
 			t.Fatal(err)
 		}
 		for number, line := range strings.Split(string(data), "\n") {
-			if visibleOldBrand.MatchString(line) {
+			// X-LoopForge-Language is the request header upstream v0.4.5 reads
+			// on the server (internal/locale); it is never shown.
+			if visibleOldBrand.MatchString(strings.ReplaceAll(line, "X-LoopForge-Language", "")) {
 				t.Errorf("%s:%d still shows the old product name: %s", file, number+1, strings.TrimSpace(line))
 			}
 		}

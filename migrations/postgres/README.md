@@ -28,6 +28,9 @@ postgres/
   062_knowledge_usage_counts.sql   # 上游 main 048：知识库调用计数表，可选 DDL
   063_knowledge_usage_events.sql   # 上游 main 049：知识库调用明细表与 cited_count 列，可选 DDL（062 之后）
   064_user_disabled.sql            # 上游 main 050：账号停用/启用两列，可选 DDL
+  065_api_tokens_sealed_token.sql  # 上游 v0.4.5 051：访问密钥加密密文列，可选 DDL
+  066_preview_site_backends.sql    # 上游 v0.4.5 052：多前端仓库预览的站点后端列，可选 DDL
+  067_runner_display_name.sql      # 上游 v0.4.5 053：执行机器自定义名称列，可选 DDL
   seed/
     001_public_catalog.sql      # 公共目录，等价于 ../seed/001_public_catalog.sql
     002_welcome_project.sql     # 体验项目，等价于 ../seed/002_welcome_project.sql
@@ -175,3 +178,13 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 | 062_knowledge_usage_counts | 连接器与文档调用计数（复合主键） | 可选：本目录 062 |
 | 063_knowledge_usage_events | `cited_count` 列 + 调用明细表（自增主键、4 个索引） | 可选：本目录 063（BIGSERIAL、`ADD COLUMN IF NOT EXISTS`） |
 | 064_user_disabled | `users.disabled_at`、`users.disabled_by` | 可选：本目录 064 |
+
+## 上游 v0.4.5（迁移 065–067）
+
+上游 main 88de4c63 之后到 v0.4.5（0c98b64a）新增 3 个脚本，同步时接在 fork 当时最大号 064 之后（上游号 → 本仓库号）：051_api_tokens_sealed_token→065、052_preview_site_backends→066、053_runner_display_name→067。上游这一段没有改动任何已有迁移；`seed/001_public_catalog.sql` 的 generic-docker 沙箱 Dockerfile 加了 `gh`，本目录的 PG seed 同步加上。三个都是增量 DDL，平台启动时 AutoMigrate 会在两种数据库上建出同样的列；MySQL 版与本目录的 PG 版都可重复执行，安装脚本不执行。`TestPostgresUpstreamMainDDLMigrations` 同样把它们各执行两遍。
+
+| 脚本 | 内容 | PG 结论 |
+|---|---|---|
+| 065_api_tokens_sealed_token | `api_tokens.sealed_token` TEXT | 可选：本目录 065 |
+| 066_preview_site_backends | `run_previews.site_backends` LONGTEXT | 可选：本目录 066（TEXT） |
+| 067_runner_display_name | `runners.display_name` VARCHAR(120) | 可选：本目录 067 |

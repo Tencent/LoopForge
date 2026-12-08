@@ -140,7 +140,9 @@ t('Codex Base URL: the gateway model list replaces the catalog (OpenAI style)', 
   assert.deepEqual(probed.models.map(m => m.id), ['fake-codex-a', 'fake-codex-b']);
 });
 
-t('Claude Code Base URL: Anthropic headers, Bearer first then x-api-key', async () => {
+// Upstream #1804: a plain Claude Code key is an Anthropic API key and is sent
+// as x-api-key only; a key saved as "Bearer <token>" is sent as Bearer only.
+t('Claude Code Base URL: Anthropic headers, a plain key goes as x-api-key', async () => {
   const key = freshKey('claude');
   const gw = await gateway({ models: 'claude-fake-1=Claude Fake 1', key, auth: 'x-api-key' });
   await saveCredentials({ claudeCodeApiKey: key, claudeCodeBaseUrl: gw.url });
@@ -148,10 +150,19 @@ t('Claude Code Base URL: Anthropic headers, Bearer first then x-api-key', async 
   assert.equal(claude.source, 'personal');
   // PR #72: also assert claude.availability === 'verified'.
   assert.deepEqual(claude.models.map(m => [m.id, m.name]), [['claude-fake-1', 'Claude Fake 1']]);
-  assert.deepEqual(gw.requests.slice(0, 2).map(r => [r.path, r.scheme, r.anthropicVersion, r.status]), [
-    ['/v1/models', 'bearer', '2023-06-01', 401],
+  assert.deepEqual(gw.requests.map(r => [r.path, r.scheme, r.anthropicVersion, r.status]), [
     ['/v1/models', 'x-api-key', '2023-06-01', 200],
   ]);
+});
+
+t('Claude Code Base URL: a "Bearer <token>" credential goes as Bearer', async () => {
+  const key = freshKey('claude-bearer');
+  const gw = await gateway({ models: 'claude-fake-2=Claude Fake 2', key, auth: 'bearer' });
+  await saveCredentials({ claudeCodeApiKey: `Bearer ${key}`, claudeCodeBaseUrl: gw.url });
+  const { claude } = await catalogs();
+  assert.equal(claude.source, 'personal');
+  assert.deepEqual(claude.models.map(m => m.id), ['claude-fake-2']);
+  assert.deepEqual(gw.requests.map(r => [r.path, r.scheme, r.status]), [['/v1/models', 'bearer', 200]]);
 });
 
 t('a saved model catalog wins over Base URL discovery', async () => {
@@ -190,8 +201,8 @@ t('rejected keys (401/403) and a slow gateway leave an empty catalog that accept
     assert.deepEqual(ids(catalog), [], `${engine} ${label}: ${ids(catalog)}`);
     assert.equal(catalog.customModel, true, `${engine} ${label}: typed model IDs`);
     if (options.delayMs) assert.ok(Date.now() - started < SLOW_MS, 'discovery must give up before the gateway answers');
-    // Anthropic-style discovery retries a rejected Bearer key with x-api-key.
-    if (engine === 'claude') assert.deepEqual(gw.requests.map(r => r.scheme), ['bearer', 'x-api-key']);
+    // A plain Claude Code key is tried once, as x-api-key (upstream #1804).
+    if (engine === 'claude') assert.deepEqual(gw.requests.map(r => r.scheme), ['x-api-key']);
   }
   // The probe reports a rejected key instead of falling back.
   const gw = await gateway({ key: 'expected-key' });

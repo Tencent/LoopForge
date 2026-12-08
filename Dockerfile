@@ -45,7 +45,7 @@ FROM node:22-bookworm
 # npm (sandbox CLI installs) still uses the default unless overridden there.
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 ARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code@2.167.0
-RUN --mount=type=cache,target=/root/.npm apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client bash curl python3 python3-pip python3-venv ripgrep \
+RUN --mount=type=cache,target=/root/.npm apt-get update && apt-get install -y --no-install-recommends ca-certificates gh git openssh-client bash curl python3 python3-pip python3-venv ripgrep \
  && rm -rf /var/lib/apt/lists/* \
  && NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY}" npm install -g @openai/codex@0.162.1 @deepseek-ai/dsh@0.2.2-rc.1 @wecom/cli@1.3.4 \
  && wecom-cli --version \

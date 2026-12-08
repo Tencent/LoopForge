@@ -161,7 +161,13 @@ func main() {
 		log.Printf("bot credential keyring current_kid=%s", keyring.CurrentKID())
 	}
 	log.Printf("storage driver=%v database=%v role=%s", s.StorageInfo()["driver"], s.StorageInfo()["database"], role)
-	e := engine.New(s, runtime.NewManagerWithLimit(root, *workerConcurrency))
+	database, err := repo.DatabaseIdentity(databaseDSN)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sandboxes := runtime.NewManagerWithLimit(root, *workerConcurrency)
+	sandboxes.ConfigureDockerImageCache(database)
+	e := engine.New(s, sandboxes)
 	host, _ := os.Hostname()
 	instanceID := strings.TrimSpace(os.Getenv("AGENTFLOW_INSTANCE_ID"))
 	if instanceID == "" {

@@ -27,14 +27,16 @@ func withSpaceDeliverable(req assistantRequest, prompt string) string {
 	if strings.TrimSpace(req.SpaceID) == "" {
 		return prompt
 	}
-	return prompt + "\n" + spaceDeliverablePrompt
+	return prompt + "\n" + req.language.Text(spaceDeliverablePrompt, englishSpaceDeliverablePrompt)
 }
+
+const englishSpaceDeliverablePrompt = "Publish deliverable documents, spreadsheets, presentations, and pages through workbench_publish_artifact so the user can open them in the browser. Include the resulting artifact link."
 
 func spaceDeliverableSuffix(session *AgentToolSession) string {
 	if session == nil || strings.TrimSpace(session.SpaceID) == "" {
 		return ""
 	}
-	return "\n" + spaceDeliverablePrompt
+	return "\n" + sessionLanguage(session).Text(spaceDeliverablePrompt, englishSpaceDeliverablePrompt)
 }
 
 // internalCall replays a request against the API router with the caller's

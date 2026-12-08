@@ -12,6 +12,42 @@ test.afterAll(cleanup);
 const stamp = () => `${cfg.runTag}-${Date.now() % 100000}`;
 const userById = async id => list(await get('/api/users')).find(u => u.id === id);
 
+for (const [layout, width] of [['desktop', 1440], ['narrow', 390]]) {
+  test(`AI workbench: the ${layout} settings language persists in the workbench`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openView(page, 'collaboration');
+
+    const rail = page.locator('#platformRail');
+    const settings = rail.locator('#railSettingsEntry');
+    const languages = page.locator('#langToggle');
+    const workbench = page.frameLocator('#chatNextFrame');
+    await expect(rail.locator('.lang-switch')).toHaveCount(0);
+    await expect(languages).toBeHidden();
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'zh-CN');
+
+    await settings.click();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(languages).toBeVisible();
+    await languages.getByRole('radio', { name: 'EN', exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    const english = languages.getByRole('radio', { name: 'English', exact: true });
+    await expect(english).toHaveAttribute('aria-checked', 'true');
+    await expect(languages.getByRole('radio', { name: 'Chinese', exact: true })).toHaveText('ZH');
+
+    await settings.click();
+    await expect(page).toHaveURL(/#\/collaboration$/);
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'en');
+
+    await settings.click();
+    await english.press('ArrowLeft');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await settings.click();
+    await expect(page).toHaveURL(/#\/collaboration$/);
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'zh-CN');
+  });
+}
+
 async function createBot(name, extra = {}) {
   const bot = await post('/api/notification-bots', { projectId: P, name, botId: uid('ui-bot'), secret: `e2e-${cfg.runTag}`, enabled: false, ...extra });
   track(`notification bot ${bot.id}`, () => del(`/api/notification-bots/${bot.id}`));

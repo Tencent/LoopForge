@@ -256,8 +256,18 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", version, got, v043)
 		}
 	}
-	if got := check(RunnerVersionUpstreamMainSync); got != all {
-		t.Errorf("%s: got %+v, want every capability", RunnerVersionUpstreamMainSync, got)
+	for _, version := range []string{RunnerVersionUpstreamMainSync, RunnerVersionUpstreamV045Sync} {
+		if got := check(version); got != all {
+			t.Errorf("%s: got %+v, want every capability", version, got)
+		}
+	}
+	// 0.16.x carries upstream main 88de4c63 (through 0.13.3), not v0.4.5's
+	// rework artifacts runner (0.13.5).
+	if versionAtLeast(RunnerVersionUpstreamMainSync, RunnerVersionReworkArtifacts) || versionAtLeast("0.16.9", RunnerVersionReworkArtifacts) {
+		t.Error("0.16.x must not claim upstream 0.13.5")
+	}
+	if !versionAtLeast(RunnerVersionUpstreamV045Sync, RunnerVersionReworkArtifacts) {
+		t.Error("the v0.4.5 sync runner must include upstream 0.13.5")
 	}
 	if got := check("0.13.3"); !got.workspaceRoot || got.feishu {
 		t.Errorf("upstream 0.13.3: got %+v", got)
@@ -265,13 +275,13 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 	if got := check("0.13.2"); got.feishu || got.compose || !got.privileged {
 		t.Errorf("upstream 0.13.2: got %+v", got)
 	}
-	if !versionAtLeast(RunnerVersionUpstreamMainSync, RunnerVersionComposePreview) || !versionAtLeast(RunnerVersionUpstreamMainSync, RunnerVersionWorkspaceRootSettings) {
+	if !versionAtLeast(RunnerVersionUpstreamV045Sync, RunnerVersionComposePreview) || !versionAtLeast(RunnerVersionUpstreamV045Sync, RunnerVersionReworkArtifacts) {
 		t.Fatal("the synced runner version must stay above every capability threshold")
 	}
 }
 
 func TestPublicRunnerReportsPrivilegedSandboxSupport(t *testing.T) {
-	for version, want := range map[string]bool{"0.14.2": false, "0.13.2": true, RunnerVersionUpstreamSync: true, RunnerVersionUpstreamMainSync: true, "0.11.4": false} {
+	for version, want := range map[string]bool{"0.14.2": false, "0.13.2": true, RunnerVersionUpstreamSync: true, RunnerVersionUpstreamMainSync: true, RunnerVersionUpstreamV045Sync: true, "0.11.4": false} {
 		if got := PublicRunner(Runner{RunnerVersion: version}).PrivilegedSandboxSupported; got != want {
 			t.Errorf("%s: privilegedSandboxSupported = %v, want %v", version, got, want)
 		}
