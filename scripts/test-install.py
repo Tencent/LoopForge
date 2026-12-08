@@ -43,6 +43,7 @@ class InstallerTests(unittest.TestCase):
             '038_generic_sop_host_credentials.sql',
             '041_native_sandbox_inline_assets.sql',
             '043_loop_terminology.sql',
+            '044_product_delivery_review_rework.sql',
         ):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
         artifact_migration = '042_run_artifacts_content_mediumtext.sql'
@@ -708,6 +709,9 @@ esac
         self.assertIn('git credential fill', sql)
         self.assertLess(sql.index('JSON_ARRAY_APPEND'), sql.index('SET @new_mr_auth'))
         self.assertLess(sql.index('SET @new_mr_auth'), sql.index('-- Align shipped template names'))
+        # An upgraded catalog also gets the product review's rework target;
+        # the INSERT IGNORE seed cannot change the existing template row.
+        self.assertLess(sql.index('-- Align shipped template names'), sql.index("'$.Workflow.nodes[2].rejectTo', 'design'"))
         # Recreated containers come first; the old volume then gets the columns.
         self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
 

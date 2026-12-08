@@ -102,7 +102,7 @@ export function projectEntryTarget(draft, currentProjectId = "") {
   if (!id || id === currentProjectId) return null;
   return {
     href: `/?projectId=${encodeURIComponent(id)}#/collaboration`,
-    label: `进入项目「${saved.name || draft.body?.name || id}」继续对话`,
+    label: uiText(`进入项目「${saved.name || draft.body?.name || id}」继续对话`, `Open project “${saved.name || draft.body?.name || id}” to continue chatting`),
   };
 }
 
