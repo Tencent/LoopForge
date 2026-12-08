@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"bytes"
 	"encoding/json"
@@ -149,15 +150,15 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 		t.Fatalf("clear detail: %q", detail)
 	}
 
-	if got := appendClarificationDescription("description", " "); got != "description" {
+	if got := appendClarificationDescription(locale.Chinese, "description", " "); got != "description" {
 		t.Fatalf("empty summary changed description: %q", got)
 	}
-	first := appendClarificationDescription("", "summary")
-	replaced := appendClarificationDescription("prefix\n\n"+first, "replacement")
+	first := appendClarificationDescription(locale.Chinese, "", "summary")
+	replaced := appendClarificationDescription(locale.Chinese, "prefix\n\n"+first, "replacement")
 	if strings.Count(replaced, "## LoopForge 澄清结论") != 1 || !strings.Contains(replaced, "replacement") {
 		t.Fatalf("clarification replacement: %q", replaced)
 	}
-	legacy := appendClarificationDescription("prefix\n\n## AgentFlow 澄清结论\n\nold summary", "new summary")
+	legacy := appendClarificationDescription(locale.Chinese, "prefix\n\n## AgentFlow 澄清结论\n\nold summary", "new summary")
 	if legacy != "prefix\n\n## LoopForge 澄清结论\n\nnew summary" {
 		t.Fatalf("legacy clarification block was not replaced: %q", legacy)
 	}
