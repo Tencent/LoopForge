@@ -9,6 +9,9 @@ test('AI schedule group names and counts fit narrow cards with visible keyboard 
     window: { addEventListener() {} },
     escapeHTML: value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
     knownTime: () => null,
+    // The schedule labels are localized through the page's lfT helper
+    // (window.lfT in the browser); stub it with the Chinese text.
+    lfT: zh => zh,
   });
   for (const name of ['shared-schedules', 'sync-schedule']) {
     vm.runInContext(await readFile(new URL(`../../web/app/${name}.js`, import.meta.url), 'utf8'), context);
