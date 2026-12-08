@@ -33,7 +33,9 @@ func TestCatalogRunnerBindingsRequireProjectSharing(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
-	put("/api/agents", role, http.StatusForbidden)
+	if body := string(put("/api/agents", role, http.StatusForbidden)); !strings.Contains(body, "「"+machine.ID+"」还没有共享给这个项目") {
+		t.Fatalf("the owner is not told which machine to share: %s", body)
+	}
 	put("/api/workflows", workflow, http.StatusForbidden)
 	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
 		t.Fatal(err)
@@ -154,6 +156,26 @@ func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	}
 	if body := put("/api/workflows", parent, http.StatusBadRequest); !strings.Contains(body, "Child LOOP / Review") {
 		t.Fatalf("parent whose nested LOOP lacks a CLI on its machine = %s", body)
+	}
+
+	// A machine that stops offering a CLI does not block edits that keep the
+	// binding and the CLI; the run checks them at start.
+	changed := codexOnly
+	changed.Runtimes = []domain.RunnerRuntime{{Provider: "claude", Status: domain.RuntimeStatusOnline}}
+	if err := f.s.PutRunner(changed); err != nil {
+		t.Fatal(err)
+	}
+	role.Prompt = "edited prompt"
+	put("/api/agents", role, http.StatusOK)
+	workflow.Name = "CLI LOOP renamed"
+	saveWorkflow(&workflow)
+	workflow.Nodes = append(workflow.Nodes, domain.WorkflowNode{ID: "dev-2", Name: "Develop again", Type: "agent", AgentID: role.ID})
+	if body := put("/api/workflows", workflow, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("a new step on the changed machine = %s", body)
+	}
+	role.Model = "gpt-5.1-codex"
+	if body := put("/api/agents", role, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("changing what the role asks of the changed machine = %s", body)
 	}
 }
 
