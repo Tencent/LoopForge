@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -271,6 +272,142 @@ func TestRejectEventMessageStaysWithinTheTextColumn(t *testing.T) {
 			}
 			if nr := stored.Nodes["work"]; nr == nil || nr.ReworkCount != 1 || nr.Feedback == "" || len(nr.Feedback) > bound {
 				t.Fatalf("rework feedback not the bounded note: %+v", nr)
+			}
+		})
+	}
+}
+
+// The self-correction loop's hand-off event carries the last iteration's
+// error. A command gate appends up to 2,000 bytes of its own output, so a long
+// Chinese failure reason can push the message past the 65,535-byte TEXT column
+// and fail the same write that parks the node for a human.
+func TestAgentLoopExhaustedEventStaysWithinTheTextColumn(t *testing.T) {
+	for _, backend := range []string{"sqlite", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			var st *repo.Store
+			var err error
+			if backend == "mysql" {
+				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+				}
+				st, err = repo.Open(dsn)
+			} else {
+				st, err = repo.OpenTest()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			e := New(st, nil)
+			e.mu.Lock()
+			e.executeRuns = false
+			e.mu.Unlock()
+
+			ctx := strings.Repeat("评审结论补充测试用例", 2450) // 66,150 bytes
+			id := fmt.Sprintf("loop-exhausted-bound-%d", time.Now().UnixNano())
+			run := domain.Run{
+				ID: id, Status: "running",
+				WorkflowSnapshot: domain.WorkflowDefinition{ID: "loop-exhausted-bound-workflow", Nodes: []domain.WorkflowNode{{ID: "check", Type: "agent"}}},
+				Nodes:            map[string]*domain.NodeRun{"check": {NodeID: "check", Status: "running", Attempt: 1}},
+			}
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			message := agentLoopHumanMessage(locale.Language("zh"), 3, 3, "loop") + ctx
+			if err := e.updateRunErr(id, func(r *domain.Run) {
+				nr := r.Nodes["check"]
+				nr.Output, nr.Error, nr.Status, nr.FinishedAt = "out", ctx, "waiting_approval", time.Now().UTC()
+				e.event(r, "check", "agent.loop.exhausted", clipEventDetail(message))
+			}); err != nil {
+				t.Fatalf("loop hand-off write: %v", err)
+			}
+			stored, ok := st.RunState(id)
+			if !ok || stored.Nodes["check"].Status != "waiting_approval" {
+				t.Fatalf("loop hand-off write was lost: ok=%v run=%+v", ok, stored)
+			}
+			for _, event := range stored.Events {
+				if event.Type != "agent.loop.exhausted" {
+					continue
+				}
+				if !utf8.ValidString(event.Message) || len(event.Message) > 2*maxHumanContextBytes {
+					t.Fatalf("agent.loop.exhausted message is %d bytes (valid=%v), bound %d", len(event.Message), utf8.ValidString(event.Message), 2*maxHumanContextBytes)
+				}
+			}
+		})
+	}
+}
+
+// An integration conflict lists the conflicting paths in the feedback and in
+// the integration.conflict event. Filenames are arbitrary UTF-8; a long
+// Chinese one must not push the event past the 65,535-byte TEXT column and
+// drop the rework reset.
+func TestIntegrationConflictEventStaysWithinTheTextColumn(t *testing.T) {
+	for _, backend := range []string{"sqlite", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			var st *repo.Store
+			var err error
+			if backend == "mysql" {
+				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+				}
+				st, err = repo.Open(dsn)
+			} else {
+				st, err = repo.OpenTest()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			e := New(st, nil)
+			e.mu.Lock()
+			e.executeRuns = false
+			e.mu.Unlock()
+
+			name := strings.Repeat("文档", 11_000) + ".md" // 66,003 bytes
+			id := fmt.Sprintf("integration-conflict-bound-%d", time.Now().UnixNano())
+			run := domain.Run{
+				ID: id, Status: "running",
+				WorkflowSnapshot: domain.WorkflowDefinition{ID: "integration-conflict-bound-workflow", Nodes: []domain.WorkflowNode{{ID: "impl", Type: "agent"}, {ID: "review", Type: "agent", RejectTo: "impl"}}},
+				Nodes: map[string]*domain.NodeRun{
+					"impl":   {NodeID: "impl", Status: "succeeded", Attempt: 1},
+					"review": {NodeID: "review", Status: "running", Attempt: 1},
+				},
+			}
+			t.Cleanup(func() {
+				for _, table := range []string{"run_artifacts", "run_logs", "run_telemetry", "run_events", "run_nodes"} {
+					st.DB.Exec("DELETE FROM "+table+" WHERE run_id = ?", id)
+				}
+				st.DB.Exec("DELETE FROM runs WHERE id = ?", id)
+			})
+			if err := st.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.requeueIntegrationConflict(id, "agentflow/integration", []string{name}); err != nil {
+				t.Fatalf("integration conflict reset failed: %v", err)
+			}
+			stored, ok := st.RunState(id)
+			if !ok || stored.Nodes["impl"].ReworkCount != 1 {
+				t.Fatalf("integration conflict reset was lost: ok=%v reworks=%d", ok, stored.Nodes["impl"].ReworkCount)
+			}
+			found := false
+			for _, event := range stored.Events {
+				if event.Type != "integration.conflict" {
+					continue
+				}
+				found = true
+				if !utf8.ValidString(event.Message) || len(event.Message) > 2*maxHumanContextBytes {
+					t.Fatalf("integration.conflict message is %d bytes (valid=%v)", len(event.Message), utf8.ValidString(event.Message))
+				}
+			}
+			for _, event := range stored.Telemetry {
+				if event.Name == "integration.conflict" && len(event.Message) > 2*maxHumanContextBytes {
+					t.Fatalf("integration.conflict telemetry is %d bytes", len(event.Message))
+				}
+			}
+			if !found {
+				t.Fatal("integration.conflict event missing")
 			}
 		})
 	}

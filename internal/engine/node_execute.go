@@ -1511,7 +1511,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error())
+				e.event(r, node.ID, "agent.loop.exhausted", clipEventDetail(agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error()))
 			}) {
 				return
 			}
