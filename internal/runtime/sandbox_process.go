@@ -266,6 +266,12 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	}
 	cmd.Dir = s.workspace
 	cmd.Env = appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv)
+	// The process sandbox keeps the run workspace on the host filesystem, so
+	// git started at the workspace root needs the same discovery ceiling the
+	// local driver enforces: without it git walks up to a checkout enclosing
+	// the workspaces root (dev.sh keeps workspaces inside the platform's own
+	// clone) and can operate on it with the injected credential.
+	cmd.Env = upsertEnv(cmd.Env, "GIT_CEILING_DIRECTORIES", s.gitDiscoveryCeiling())
 	cmd.Stdin = command.Stdin
 	if command.WorkingDir != "" {
 		cmd.Env = upsertEnv(cmd.Env, "PWD", command.WorkingDir)
@@ -307,6 +313,24 @@ func lookupEnvSlice(env []string, key string) string {
 	}
 	return ""
 }
+
+// gitDiscoveryCeiling lists the directories git must stop repository
+// discovery at. The first entry is the parent of the run workspace, which
+// covers commands that run at the workspace root. A conversation CLI instead
+// runs at <ConversationRoot>/ws — a bind of the run workspace — and that
+// directory is not below the run workspace's parent, so the conversation
+// root's parent joins the ceiling list.
+func (s *processSandbox) gitDiscoveryCeiling() string {
+	ceiling := filepath.Dir(s.workspace)
+	if conversation := strings.TrimSpace(s.requirements.ConversationRoot); conversation != "" {
+		ceiling += string(os.PathListSeparator) + filepath.Dir(conversation)
+	}
+	return ceiling
+}
+
+// GitDiscoveryCeiling exposes the git discovery ceiling so providers that
+// scrub their tool shells' environment (Codex) can forward it explicitly.
+func (s *processSandbox) GitDiscoveryCeiling() string { return s.gitDiscoveryCeiling() }
 
 // processDockerHost resolves the host Docker context's socket endpoint when the
 // sandbox redirects HOME away from ~/.docker and neither DOCKER_HOST nor
