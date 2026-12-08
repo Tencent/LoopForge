@@ -444,6 +444,16 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	}
 	context.WriteString(delegationContext(req, prefs, normalizeAssistantApprovalMode(req.ApprovalMode), hasSOP))
 	context.WriteString(assistantInstructionsContext(prefs, req.language))
+	var boundSkills []domain.SkillDefinition
+	for _, id := range prefs.Skills {
+		// A project's skills stay inside its conversations.
+		if skill, ok := h.repo.Skill(id); ok && (skill.Shared || (req.ProjectID != "" && skill.ProjectID == req.ProjectID)) {
+			addSkill(skill)
+			boundSkills = append(boundSkills, skill)
+		}
+	}
+	context.WriteString(assistantBoundSkillsContext(boundSkills, req.language))
+	context.WriteString(assistantMemoryContext(prefs, req.language))
 	if len(req.roles) > 0 && !directRoleTurn {
 		if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok {
 			ids := roleAgentIDs(stored.Messages)

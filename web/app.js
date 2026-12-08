@@ -862,6 +862,43 @@ function agentOwnerLabel(agent,referenced,excludeWorkflowId,includeSelf){
   if(owners.length)return owners.map(w=>w.name||w.id).join(' / ');
   return lfT('未被 LOOP 引用','Not used by any LOOP');
 }
+// The LOOP open in the editor is a copy (state.workflow); its unsaved node
+// renames stand in for the saved version.
+function agentReferenceNodes(){
+  const map=new Map(),draft=state.workflow;
+  let drafted=false;
+  const workflows=(state.data?.workflows||[]).map(w=>{
+    if(!draft||w.id!==draft.id)return w;
+    drafted=true;
+    return draft;
+  });
+  if(draft&&!drafted)workflows.push(draft);
+  workflows.forEach(w=>{
+    if(catalogGeneric(w))return;
+    (w.nodes||[]).forEach(n=>{if(n.agentId)map.set(n.agentId,[...(map.get(n.agentId)||[]),n])});
+  });
+  return map;
+}
+// Owner label for each same-named role in one list. One LOOP can reference two
+// roles with the same name, so a label that still repeats also names the nodes
+// using the role, and finally leads with the role ID so truncation keeps it.
+function agentOwnerLabels(agents,referenced){
+  const referencedMap=referenced||agentReferenceWorkflows(),colliding=agentsNeedingOwnerLabel(agents),labels=new Map();
+  const roles=(agents||[]).filter(a=>colliding.has(normalizeRoleName(a.name)));
+  roles.forEach(a=>labels.set(a.id,agentOwnerLabel(a,referencedMap,null,true)));
+  const repeated=()=>{
+    const groups=new Map();
+    roles.forEach(a=>{const key=`${normalizeRoleName(a.name)}\n${labels.get(a.id)}`;groups.set(key,[...(groups.get(key)||[]),a])});
+    return [...groups.values()].filter(group=>group.length>1).flat();
+  };
+  const nodes=agentReferenceNodes();
+  repeated().forEach(a=>{
+    const names=(nodes.get(a.id)||[]).map(n=>n.name||n.id);
+    if(names.length)labels.set(a.id,`${labels.get(a.id)} / ${names.slice(0,2).join('、')}${names.length>2?` +${names.length-2}`:''}`);
+  });
+  repeated().forEach(a=>labels.set(a.id,`${a.id} / ${labels.get(a.id)}`));
+  return labels;
+}
 async function refreshWorkflowAgents(){
   const wf=state.workflow;
   if(catalogGeneric(wf))return hydrateGenericWorkflowRoles(wf);
@@ -894,8 +931,24 @@ async function hydrateGenericWorkflowRoles(wf=state.workflow){
     return false;
   }
 }
+function workflowTemplateSource(wf){return (wf?.tags||[]).find(tag=>tag.startsWith('generic-source:'))?.slice('generic-source:'.length)||''}
+// A copied LOOP keeps every role packaged with its source template, including
+// roles no template node references any more; the engine matches against that list.
+async function hydrateTemplateSourceRoles(wf=state.workflow){
+  const source=catalogGeneric(wf)?'':workflowTemplateSource(wf);
+  if(!source||state.templateSourceRoles?.source===source)return false;
+  try{
+    const agents=await api(`/api/workflows/${encodeURIComponent(source)}/agents`,{silent:true});
+    if(workflowTemplateSource(state.workflow)!==source||!Array.isArray(agents))return false;
+    state.templateSourceRoles={source,ids:agents.map(a=>a.id)};
+    return true;
+  }catch{
+    return false;
+  }
+}
 async function refreshGenericWorkflowRoles(){
-  if(await hydrateGenericWorkflowRoles()){
+  const [generic,source]=await Promise.all([hydrateGenericWorkflowRoles(),hydrateTemplateSourceRoles()]);
+  if(generic||source){
     renderCanvas();
     renderProperties();
   }

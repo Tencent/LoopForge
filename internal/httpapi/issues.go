@@ -308,6 +308,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
+		applyIssueRelationEdit(&v, req, existing, found)
+		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
+			c.JSON(400, map[string]string{"error": err.Error()})
+			return
+		}
 		h.bindRequirementPlaybook(&v)
 		if v.AssigneeUserID > 0 {
 			if _, ok := h.repo.User(v.AssigneeUserID); !ok {
@@ -682,6 +687,17 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 	}
 	change("优先级", before.Priority, after.Priority)
 	change("项目", before.ProjectID, after.ProjectID)
+	change("父需求", before.ParentID, after.ParentID)
+	change("前置需求", strings.Join(before.DependsOn, "、"), strings.Join(after.DependsOn, "、"))
+	if before.AutoDispatch != after.AutoDispatch {
+		auto := func(on bool) string {
+			if on {
+				return "前置完成后自动启动"
+			}
+			return "手动启动"
+		}
+		change("启动方式", auto(before.AutoDispatch), auto(after.AutoDispatch))
+	}
 	if before.AutomationState != after.AutomationState {
 		state := func(value string) string {
 			if value == "ignored" {
