@@ -178,6 +178,24 @@ test('agent nodes show the same executor on the canvas, drawer, and config check
   assert.deepEqual(Array.from(result.missingModel), []);
 });
 
+test('copied LOOP roles still packaged in the source template follow the responsible user', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  app.router.get('/api/workflows/generic-backend/agents', [{id:'design-role'},{id:'retired-role'}]);
+  app.evaluate(`switchView('flow');
+    state.data.executors=[{id:'codebuddy',name:'CodeBuddy'}];
+    state.data.workflows=[{id:'generic-backend',generic:true,nodes:[{id:'design',type:'agent',agentId:'design-role'}]}];
+    state.data.agents=[{id:'retired-role-project-1',projectId:'project-1',name:'已移出模板节点',executorId:'codebuddy'}];
+    state.workflow={id:'copy',projectId:'project-1',name:'Copy',status:'draft',tags:['generic-source:generic-backend'],nodes:[
+      {id:'retired',name:'已移出模板节点',type:'agent',agentId:'retired-role-project-1',position:{x:20,y:30}}
+    ],edges:[]};
+    state.selectedNode='retired';renderCanvas();renderProperties()`);
+  const label = () => app.evaluate(`[nodeMeta(state.workflow.nodes[0]).tags[0].text,$('#properties .fd-stats b').textContent]`);
+  assert.deepEqual(Array.from(label()), ['CodeBuddy', 'CodeBuddy']);
+  await app.evaluate('refreshGenericWorkflowRoles()');
+  assert.deepEqual(Array.from(label()), ['跟随责任人', '跟随责任人']);
+  assert.match(app.document.querySelector('#nodes .flow-node[data-id="retired"]').textContent, /跟随责任人/);
+});
+
 test('routing picker disables unsupported node kinds and scopes', async (t) => {
   const app = await loadApp(); t.after(app.close);
   app.evaluate(`switchView('flow');state.workflow={id:'route-guards',projectId:'project-1',name:'Guards',nodes:[

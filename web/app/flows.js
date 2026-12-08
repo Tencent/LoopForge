@@ -484,10 +484,12 @@ function nodeFollowsOwnerExecutor(n,agent){
   if(!agent||n.executorId||String(agent.model||'').trim()||String(agent.effort||'').trim())return false;
   if(!agent.executorId)return true;
   if(agent.executorId!=='codebuddy'||(agent.projectId||'')!==(state.workflow?.projectId||''))return false;
-  const projectId=state.workflow?.projectId||state.projectFilter||'';
-  const source=(state.workflow?.tags||[]).find(tag=>tag.startsWith('generic-source:'))?.slice('generic-source:'.length);
-  const template=(state.data.workflows||[]).find(w=>w.id===source&&catalogGeneric(w));
-  return catalogGeneric(state.workflow)||!!template?.nodes?.some(node=>node.agentId&&(node.agentId===agent.id||`${node.agentId}-${projectId}`===agent.id));
+  if(catalogGeneric(state.workflow))return true;
+  const projectId=state.workflow?.projectId||'',source=workflowTemplateSource(state.workflow);
+  if(!source)return false;
+  const roleIds=state.templateSourceRoles?.source===source?state.templateSourceRoles.ids
+    :((state.data.workflows||[]).find(w=>w.id===source&&catalogGeneric(w))?.nodes||[]).map(node=>node.agentId).filter(Boolean);
+  return roleIds.some(id=>id===agent.id||`${id}-${projectId}`===agent.id);
 }
 function nodeModelLabel(n,agent){
   if(nodeFollowsOwnerExecutor(n,agent))return '跟随责任人';
