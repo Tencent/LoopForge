@@ -33,7 +33,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
     }
   }
   const request=++issueDetailRequest;
-  state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;
+  state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;state.issueProtoIndex=0;state.issueRunProtoIndex=0;
   state.issueDetailTab=tab||'';
   const drawer=$('#issueDetailDrawer');
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
@@ -69,7 +69,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
     if(request!==issueDetailRequest)return;
-    state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[]};
+    state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
@@ -213,6 +213,17 @@ function renderIssueDetailTab(){
     commentForm.onsubmit=event=>{event.preventDefault();void submitIssueComment(issue.id,commentForm)};
   }
   if(state.issueDetailTab==='conversations')void renderIssueConversations(issue,host);
+  if(state.issueDetailTab==='overview')bindIssueOverviewAssets(issue,data,host);
+  if(state.issueDetailTab==='clarify'&&typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(host);
+  if(state.issueDetailTab==='artifacts'){
+    host.querySelectorAll('[data-select-run-proto]').forEach(btn=>{
+      btn.onclick=()=>{
+        state.issueRunProtoIndex=Number(btn.dataset.selectRunProto)||0;
+        renderIssueDetailTab();
+      };
+    });
+    if(host.querySelector('[data-select-proto],[data-expand-issue-att]'))bindIssueOverviewAssets(issue,data,host);
+  }
   renderedIssueClarifyKey=clarifyKey;
   host.querySelectorAll('[data-edit-issue]').forEach(b=>b.onclick=()=>{
     const scrollTop=host.scrollTop;
@@ -504,6 +515,7 @@ async function retryIssueClarificationWriteBack(){
     state.issueDetailData.issue=updated;
     const idx=(state.data.issues||[]).findIndex(x=>x.id===updated.id);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     renderIssueDetailTab();
     renderIssues();
     toast(updated.clarification?.writeBackStatus==='succeeded'?'已写回原单评论，现在可以触发需求了！':updated.clarification?.writeBackStatus==='pending'?'结论已保存，尚未写回原单':`写回仍未成功：${updated.clarification?.writeBackError||'未知错误'}`,updated.clarification?.writeBackStatus==='succeeded'?'ok':'err');
@@ -524,6 +536,7 @@ async function closeIssueById(issueId){
     const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/close`,{method:'POST'});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issueId);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     if(state.issueDetailData?.issue?.id===issueId){
       state.issueDetailData.issue=updated;
       renderIssueDetailTab();
@@ -542,6 +555,7 @@ async function resyncTAPDIssueById(issueId){
     const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/resync-tapd`,{method:'POST'});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issueId);
     if(idx>=0)state.data.issues[idx]=updated;
+    invalidateIssueSnapshots();
     if(state.issueDetailData?.issue?.id===issueId){
       state.issueDetailData.issue=updated;
       renderIssueDetailTab();
@@ -582,6 +596,87 @@ function issueTriggerLabel(issue,data,convo){
   if(data.task||data.run)return taskTriggerInfo(data.task).label;
   return issueWithoutSOP(issue)?'对话处理':'尚未触发';
 }
+function bindIssueOverviewAssets(issue,data,host){
+  if(typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(host);
+  const attachments=Array.isArray(data.attachments)?data.attachments:[];
+  const allImages=[
+    ...(data.images||[]).map(img=>({kind:'image',name:img.name||'需求图片',url:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(img.id)}`,downloadUrl:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(img.id)}`})),
+    ...attachments.filter(a=>a.kind==='image').map(att=>({kind:'image',name:att.name||'需求图片',size:att.size,url:issueAttachmentURL(issue.id,att.id),downloadUrl:issueAttachmentURL(issue.id,att.id,{download:'1'})})),
+  ];
+  host.querySelectorAll('[data-preview-issue-img]').forEach(btn=>{
+    btn.onclick=()=>{
+      const item=allImages[Number(btn.dataset.previewIssueImg)];
+      if(item)openReqAssetPreview(item);
+    };
+  });
+  host.querySelectorAll('[data-select-proto]').forEach(btn=>{
+    btn.onclick=()=>{
+      state.issueProtoIndex=Number(btn.dataset.selectProto)||0;
+      renderIssueDetailTab();
+    };
+  });
+  host.querySelectorAll('[data-expand-issue-att]').forEach(btn=>{
+    btn.onclick=()=>{
+      const att=attachments.find(a=>a.id===btn.dataset.expandIssueAtt);
+      if(!att)return;
+      openReqAssetPreview({
+        kind:att.kind,
+        name:att.name,
+        size:att.size,
+        url:att.kind==='image'?issueAttachmentURL(issue.id,att.id):'',
+        previewUrl:att.kind==='html'?issueAttachmentURL(issue.id,att.id,{preview:'1'}):'',
+        textUrl:issueAttachmentURL(issue.id,att.id,{preview:'1'}),
+        downloadUrl:issueAttachmentURL(issue.id,att.id,{download:'1'}),
+      });
+    };
+  });
+  host.querySelectorAll('[data-delete-issue-att]').forEach(btn=>{
+    btn.onclick=async e=>{
+      e.stopPropagation();
+      const attId=btn.dataset.deleteIssueAtt;
+      const att=attachments.find(a=>a.id===attId);
+      const ok=await afConfirm({title:'移除需求附件',message:`确定移除「${att?.name||'该附件'}」吗？`,confirmText:'移除',danger:true});
+      if(!ok)return;
+      try{
+        await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments/${encodeURIComponent(attId)}`,{method:'DELETE'});
+        data.attachments=attachments.filter(a=>a.id!==attId);
+        renderIssueDetailTab();
+        toast('已移除附件','ok');
+      }catch(err){toast(err.message,'err')}
+    };
+  });
+  const uploadFiles=async files=>{
+    const {accepted,error}=validateReqAttachmentAddition(attachments,files);
+    if(error)toast(error,'err');
+    if(!accepted.length)return;
+    const form=new FormData();
+    accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
+    await trackIssueAttachmentUpload(issue.id,(async()=>{
+      try{
+        const added=await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments`,{method:'POST',body:form});
+        data.attachments=[...(data.attachments||[]),...(added||[])];
+        renderIssueDetailTab();
+        toast(`已上传 ${(added||[]).length} 个附件`,'ok');
+        return true;
+      }catch(err){
+        toast(err.message,'err');
+        return false;
+      }finally{
+        accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      }
+    })());
+  };
+  const fileInput=host.querySelector('#issueDrawerFileInput');
+  host.querySelector('[data-drawer-add-att]')?.addEventListener('click',()=>fileInput?.click());
+  fileInput?.addEventListener('change',e=>{
+    const files=Array.from(e.target.files||[]);
+    e.target.value='';
+    if(files.length)void uploadFiles(files);
+  });
+  host.querySelector('[data-drawer-add-html]')?.addEventListener('click',()=>{
+    openHtmlPrototypeComposer(file=>void uploadFiles([file]));
+  });
+}
 function overviewPane(issue,data){
   const project=(state.data.projects||[]).find(p=>p.id===issue.projectId),workflow=(state.data.workflows||[]).find(w=>w.id===(issue.workflowId||project?.workflowId)),repo=(state.data.repositories||[]).find(r=>r.id===(issue.repositoryId||project?.defaultRepositoryId));
   // 对话工作区不是 LOOP 运行：不提供运行、日志和 LOOP 操作入口。
@@ -606,14 +701,89 @@ function overviewPane(issue,data){
     :`<div class="issue-outcome ${out.key}"><b>${escapeHTML(out.title)}</b><p>${escapeHTML(out.body)}</p>${actionRegion}</div>`;
   const facts=`<h3>${lfT('需求信息','Requirement information')}</h3><div class="detail-grid">${drawerFact('责任人',escapeHTML(issueAssigneeName(issue)||'未指定'))}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact(lfT('统计关联 TAPD','TAPD reporting link'),escapeHTML(issue.tapdId||lfT('未绑定（仍参与统计）','Unbound (still counted)'))):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?lfT('无 · 对话里直接改代码','None · edit directly in chat'):(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||lfT('自动新建','Create a new branch')))}</div>`;
   const description=issue.description?`<div class="markdown-body">${renderRequirementMarkdown(issue.description)}</div>`:'';
-  const images=(data.images||[]).map(image=>{
-    const url=`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`;
-    const name=escapeHTML(image.name||'需求图片');
-    return `<li><a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${name}" loading="lazy"></a></li>`;
+  const attachments=Array.isArray(data.attachments)?data.attachments:[];
+  const legacyImages=(data.images||[]).map(image=>({
+    id:image.id,
+    name:image.name||'需求图片',
+    url:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`,
+    downloadUrl:`/api/issues/${encodeURIComponent(issue.id)}/images/${encodeURIComponent(image.id)}`,
+    isAttachment:false,
+  }));
+  const attachmentImages=attachments.filter(a=>a.kind==='image').map(att=>({
+    id:att.id,
+    name:att.name||'需求图片',
+    size:att.size,
+    url:issueAttachmentURL(issue.id,att.id),
+    downloadUrl:issueAttachmentURL(issue.id,att.id,{download:'1'}),
+    isAttachment:true,
+  }));
+  const allImages=[...legacyImages,...attachmentImages];
+  const imagesHTML=allImages.map((img,idx)=>{
+    const name=escapeHTML(img.name);
+    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="删除图片 ${name}">×</button>`:'';
+    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="预览图片 ${name}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
   }).join('');
-  const gallery=images?`<ul class="issue-description-images" aria-label="需求图片">${images}</ul>`:'';
+  const gallery=imagesHTML?`<ul class="issue-description-images" aria-label="需求图片">${imagesHTML}</ul>`:'';
+
+  const htmlProtos=attachments.filter(a=>a.kind==='html');
+  let htmlProtoSection='';
+  if(htmlProtos.length){
+    const activeIdx=Math.min(Math.max(Number(state.issueProtoIndex)||0,0),htmlProtos.length-1);
+    const active=htmlProtos[activeIdx];
+    const previewUrl=issueAttachmentURL(issue.id,active.id,{preview:'1'});
+    const downloadUrl=issueAttachmentURL(issue.id,active.id,{download:'1'});
+    const tabs=htmlProtos.length>1?`<div class="issue-proto-tabs">${htmlProtos.map((p,i)=>`<button type="button" class="button quiet small${i===activeIdx?' is-active':''}" data-select-proto="${i}">${escapeHTML(p.name)}</button>`).join('')}</div>`:'';
+    htmlProtoSection=`<section class="issue-proto-section" aria-label="HTML 原型">
+      <div class="issue-proto-head">
+        <div class="issue-proto-title">
+          <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
+          <b>${escapeHTML(active.name)}</b>
+          <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
+        </div>
+        <div class="issue-proto-actions">
+          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+          <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
+          <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(active.id)}">删除</button>
+        </div>
+      </div>
+      ${tabs}
+      <div class="issue-proto-frame-wrap">
+        <iframe class="issue-proto-frame" title="${escapeHTML(active.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="${escapeHTML(previewUrl)}"></iframe>
+      </div>
+    </section>`;
+  }
+
+  const docAndFileAtts=attachments.filter(a=>a.kind!=='image'&&a.kind!=='html');
+  const attRows=docAndFileAtts.map(att=>{
+    const name=escapeHTML(att.name);
+    const badge=escapeHTML(reqAttachmentBadgeText(att.name,att.kind));
+    const canPreview=att.kind==='markdown'||isTextPreviewableAttachment(att.name,att.kind);
+    const downloadUrl=issueAttachmentURL(issue.id,att.id,{download:'1'});
+    return `<li class="issue-att-row">
+      <span class="req-asset-kind-pill" data-kind="${escapeHTML(att.kind)}">${badge}</span>
+      <span class="issue-att-row-name" title="${name}">${name}</span>
+      <span class="req-asset-size">${formatAttachmentSize(att.size)}</span>
+      <div class="issue-att-row-actions">
+        ${canPreview?`<button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(att.id)}">预览</button>`:''}
+        <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${name}">下载</a>
+        <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(att.id)}">删除</button>
+      </div>
+    </li>`;
+  }).join('');
+  const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
+    <div class="issue-att-sec-head">
+      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <div class="issue-att-sec-btns">
+        <input type="file" id="issueDrawerFileInput" multiple hidden>
+        <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
+        <button type="button" class="button ghost small" data-drawer-add-html>添加 HTML 原型</button>
+      </div>
+    </div>
+    ${attRows?`<ul class="issue-att-list">${attRows}</ul>`:''}
+  </section>`;
+
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${facts}${issueBreakdownSection(issue)}${content}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
 }
 // The parent, children and prerequisites of a requirement, each one click
 // away, with what still blocks it.
@@ -669,7 +839,7 @@ function clarifyPane(issue,project){
     const actionTip=chatOnly?'':pending
       ?`<div class="clarify-action-hint">确认写回原单（追加评论）后，即可开始触发需求</div>`
       :(trigger?`<div class="clarify-action-hint ok">可直接点击「触发需求」开始执行</div>`:'');
-    return `<div class="clarify-workspace">${head}${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary">${escapeHTML(clarifyVisibleSummary(c.summary))}</div>`:''}${c.writeBackError?`<div class="clarify-error">${escapeHTML(c.writeBackError)}</div>`:''}${clarifyHistoryHTML(c)}<div class="clarify-actions">${confirm}${trigger}${blockedHint}${retry}${external}<button class="button ghost small" data-reclarify>再问一轮</button>${actionTip}</div></div>`;
+    return `<div class="clarify-workspace">${head}${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary markdown-body">${renderRequirementMarkdown(clarifyVisibleSummary(c.summary))}</div>`:''}${c.writeBackError?`<div class="clarify-error">${escapeHTML(c.writeBackError)}</div>`:''}${clarifyHistoryHTML(c)}<div class="clarify-actions">${confirm}${trigger}${blockedHint}${retry}${external}<button class="button ghost small" data-reclarify>再问一轮</button>${actionTip}</div></div>`;
   }
   const questions=c.questions||[];
   const analyzing=issueClarifying(issue.id);
@@ -688,7 +858,7 @@ function clarifyPane(issue,project){
   const composerInput=analyzing?'':`<textarea id="issueClarifyInput" rows="3" placeholder="${questions.length?'点选上面的答案，或补充说明':'补充你认为重要的信息'}">${escapeHTML(saved?.extra||'')}</textarea>`;
   const [issueZh,issueEn]=issue.source==='gongfeng'?[' Issue','issue']:['需求','requirement'];
   const clarifyHeading=analyzing?lfT(`正在分析这张${issueZh}`,`Analyzing this ${issueEn}`):lfT(`继续完善这张${issueZh}`,`Continue refining this ${issueEn}`);
-  return `<div class="clarify-workspace"><div class="clarify-intro"><span>AI</span><div><b>${clarifyHeading}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact">${escapeHTML(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div><div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div></div>`;
+  return `<div class="clarify-workspace"><div class="clarify-intro"><span>AI</span><div><b>${clarifyHeading}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact markdown-body">${renderRequirementMarkdown(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div><div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div></div>`;
 }
 function latestClarifyParsed(c){
   const rows=[...(c?.history||[])].reverse();
@@ -918,18 +1088,47 @@ function sopPane(issue,data){
   }
   return `<div class="detail-section">${overallFacts}<div class="req-sop-list">${cards||''}</div>${orphanHtml}</div>`;
 }
+function issueAttachmentProtoPreviewHTML(issue,attachments){
+  const htmlProtos=(attachments||[]).filter(a=>a.kind==='html');
+  if(!htmlProtos.length||!issue?.id)return '';
+  const activeIdx=Math.min(Math.max(Number(state.issueProtoIndex)||0,0),htmlProtos.length-1);
+  const active=htmlProtos[activeIdx];
+  const previewUrl=issueAttachmentURL(issue.id,active.id,{preview:'1'});
+  const downloadUrl=issueAttachmentURL(issue.id,active.id,{download:'1'});
+  const tabs=htmlProtos.length>1?`<div class="issue-proto-tabs">${htmlProtos.map((p,i)=>`<button type="button" class="button quiet small${i===activeIdx?' is-active':''}" data-select-proto="${i}">${escapeHTML(p.name)}</button>`).join('')}</div>`:'';
+  return `<section class="issue-proto-section" aria-label="需求 HTML 原型">
+    <div class="issue-proto-head">
+      <div class="issue-proto-title">
+        <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
+        <b>${escapeHTML(active.name)}</b>
+        <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
+      </div>
+      <div class="issue-proto-actions">
+        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+        <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
+      </div>
+    </div>
+    ${tabs}
+    <div class="issue-proto-frame-wrap">
+      <iframe class="issue-proto-frame" title="${escapeHTML(active.name)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="${escapeHTML(previewUrl)}"></iframe>
+    </div>
+  </section>`;
+}
 function artifactsPane(data){
   const run=data.run;
-  if((!run||!run.artifacts?.length)&&data.issue&&conversationWorkspaceIssue(data.issue,run))return '<div class="detail-empty">对话需求在会话里直接改代码，不产出 LOOP 节点产物。<br>改动见「代码交付」，过程见会话记录。</div>';
-  if(!run||!run.artifacts?.length)return '<div class="detail-empty">该需求尚未产生交付物。执行 LOOP 后，节点按产物契约冻结不可变快照。</div>';
+  const issueProtoHTML=issueAttachmentProtoPreviewHTML(data.issue,data.attachments);
+  if((!run||!run.artifacts?.length)&&data.issue&&conversationWorkspaceIssue(data.issue,run))return `${issueProtoHTML}<div class="detail-empty">对话需求在会话里直接改代码，不产出 LOOP 节点产物。<br>改动见「代码交付」，过程见会话记录。</div>`;
+  if(!run||!run.artifacts?.length)return `${issueProtoHTML}<div class="detail-empty">该需求尚未产生交付物。执行 LOOP 后，节点按产物契约冻结不可变快照。</div>`;
   const grouped=new Map();
   for(const artifact of run.artifacts){
     if(!grouped.has(artifact.nodeId))grouped.set(artifact.nodeId,[]);
     grouped.get(artifact.nodeId).push(artifact);
   }
   const wf=run.workflowSnapshot;
+  const runProtoHTML=typeof runHtmlPrototypePreviewHTML==='function'?runHtmlPrototypePreviewHTML(run,run.artifacts,state.issueRunProtoIndex||0,{selectAttr:'data-select-run-proto',showNodeName:true}):'';
+  const protoBlock=runProtoHTML?`<div class="detail-section"><h3>交互原型预览<span class="sub">运行交付的 HTML 原型，支持直接交互与放大查看</span></h3>${runProtoHTML}</div>`:(issueProtoHTML?`<div class="detail-section"><h3>需求阶段 HTML 原型<span class="sub">随需求附带的交互原型</span></h3>${issueProtoHTML}</div>`:'');
   const html=[...grouped].map(([nodeId,list])=>`<div class="detail-section"><h3>${escapeHTML(wf?.nodes?.find(n=>n.id===nodeId)?.name||lfT('交付节点','Delivery step'))}</h3>${nodeArtifactsHTML(list,run.nodes?.[nodeId]||{})}</div>`).join('');
-  return html+`<div class="detail-section"><h3>运行信息</h3><div class="delivery-run" data-open-run="${escapeHTML(run.id)}"><span class="dot ${run.status}"></span><div style="flex:1;min-width:0"><div class="strong ellipsis">${escapeHTML(run.workflowSnapshot?.name||run.workflowId)}</div><div class="muted" style="font-size:10.5px">${run.id} · ${runDisplayStatus(run)} · ${duration(run.durationMs)}</div></div><button class="button ghost small">查看运行</button></div></div>`;
+  return protoBlock+html+`<div class="detail-section"><h3>运行信息</h3><div class="delivery-run" data-open-run="${escapeHTML(run.id)}"><span class="dot ${run.status}"></span><div style="flex:1;min-width:0"><div class="strong ellipsis">${escapeHTML(run.workflowSnapshot?.name||run.workflowId)}</div><div class="muted" style="font-size:10.5px">${run.id} · ${runDisplayStatus(run)} · ${duration(run.durationMs)}</div></div><button class="button ghost small">查看运行</button></div></div>`;
 }
 // 多仓库需求按仓库逐组展示；优先用 Run 冻结的仓库上下文（含工作分支），再补需求绑定的仓库。
 function deliveryRepositories(issue,run){
@@ -1158,6 +1357,7 @@ async function deleteIssueById(issueId){
   try{
     await api(issueDeletePath(issueId,force),{method:'DELETE'});
     state.data.issues=(state.data.issues||[]).filter(i=>i.id!==issueId);
+    invalidateIssueSnapshots();
     state.issueSelection?.delete(issueId);
     if(state.issueDetailData?.issue?.id===issueId){closeIssueDrawer();state.issueDetailData=null;state.selectedIssue=null;}
     state.data.tasks=(state.data.tasks||[]).filter(t=>t.issueId!==issueId);

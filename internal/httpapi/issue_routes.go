@@ -25,7 +25,15 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images})
+	attachments, err := h.repo.IssueAttachments(issue.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if attachments == nil {
+		attachments = []repo.IssueAttachment{}
+	}
+	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images, "attachments": attachments})
 }
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
