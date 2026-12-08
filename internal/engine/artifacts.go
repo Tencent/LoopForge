@@ -36,7 +36,7 @@ func materializeInputs(workspace string, wf domain.WorkflowDefinition, node doma
 			}
 			repoWorkspace := repositoryWorkspacePath(workspace, domain.RepositoryContext{WorkspaceDir: artifact.RepositoryDir})
 			summary := repositoryPatchSummary(artifact)
-			if workspaceHasRepoWork(repoWorkspace) {
+			if workspaceHasRepoWork(workspace, repoWorkspace) {
 				fmt.Fprintf(&manifest, "## %s / repository-patch (%s)\n\nSkipped applying; this run already owns the workspace. Read the files with git status / git diff.\n\n%s\n\n", artifact.NodeID, artifact.RepositoryDir, summary)
 				continue
 			}
@@ -311,7 +311,7 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 			}
 			mediaType := contract.MediaType
 			if mediaType == "" {
-				mediaType = "text/markdown"
+				mediaType = inferArtifactMediaType(contract.Path)
 			}
 			artifact := newArtifact(run.ID, node.ID, attempt, contract.Name, filepath.Clean(contract.Path), mediaType, nil)
 			content, blob, err := collectOutputFile(outputs, rel, artifact.ID)
@@ -512,6 +512,19 @@ func setArtifactBody(art *domain.Artifact, content []byte) {
 	art.Size = int64(len(content))
 	art.SHA256 = fmt.Sprintf("%x", sha256.Sum256(content))
 	art.Content = string(content)
+}
+
+func inferArtifactMediaType(relPath string) string {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(relPath))) {
+	case ".html", ".htm":
+		return "text/html"
+	case ".json":
+		return "application/json"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return "text/markdown"
+	}
 }
 
 func appendArtifact(run *domain.Run, nodeID string, attempt int, name, path, mediaType string, content []byte) {
