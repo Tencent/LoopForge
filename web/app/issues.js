@@ -846,10 +846,13 @@ function legacyIssueDispatchConfirmation(task){
   if(!task||String(task.workflowId||'').trim())return null;
   const active=['queued','dispatched','running'].includes(task.status);
   return {
-    title:lfT('启动所选 LOOP','Start the selected LOOP'),
+    title:lfT('确认整条重跑','Confirm a full re-run'),
+    // rerun is keyed on this LOOP, but a task that cannot name its LOOP is
+    // also treated as "already run" (the server does the same), so say that
+    // instead of claiming the selected LOOP has run before.
     message:active
-      ?lfT('此需求有一条进行中的旧任务，未记录 LOOP。仍要启动所选 LOOP 吗？','An older task is still in progress and its LOOP was not recorded. Start the selected LOOP?')
-      :lfT('此需求的旧任务未记录 LOOP。要启动所选 LOOP 吗？','An older task does not identify its LOOP. Start the selected LOOP?'),
+      ?lfT('此需求有一条进行中的旧任务，没有记录所属 LOOP。服务端会按此需求已跑过处理，将整条 LOOP 从头重新运行。继续吗？','An older task is still in progress and does not record its LOOP. The server treats the requirement as already run, so the whole LOOP starts over. Continue?')
+      :lfT('此需求的旧任务未记录 LOOP，无法确认所选 LOOP 是否跑过。服务端会按此需求已跑过处理，将整条 LOOP 从头重新运行。继续吗？','An older task does not record its LOOP, so whether the selected LOOP has run is unknown. The server treats the requirement as already run and restarts the whole LOOP. Continue?'),
     confirmText:lfT('确认启动','Start LOOP'),
   };
 }
@@ -1103,7 +1106,7 @@ async function retriggerIssue(issueId,workflowId){
   const reopen=deliveryLocked(issue);
   const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
     lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
-  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
+  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message:reopen?message:legacyIssueDispatchConfirmation(laneTask)?.message||message}))return;
   try{
     let target=issue;
     if(reopen)target=await reopenDeliveredIssueSilent(target.id);
