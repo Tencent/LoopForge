@@ -45,12 +45,14 @@ func MergeLatestIntegration(ctx context.Context, w, work, integrate, label strin
 			return nil, err
 		}
 	}
-	ref := "+refs/heads/" + integrate + ":refs/remotes/origin/" + integrate
-	if _, err := C(ctx, w, "fetch", "origin", ref); err != nil {
+	if err := FetchBranchHistory(ctx, w, integrate); err != nil {
 		return nil, err
 	}
 	mergeMsg := labelled("LoopForge: merge latest "+integrate, label)
 	if _, err := C(ctx, w, "merge", "--no-edit", "-m", mergeMsg, "origin/"+integrate); err != nil {
+		if _, mergeHeadErr := C(ctx, w, "rev-parse", "--verify", "MERGE_HEAD"); mergeHeadErr != nil {
+			return nil, err
+		}
 		conflicts, finishErr := FinishMergeAfterExcludedConflicts(ctx, w, mergeMsg)
 		if finishErr != nil {
 			return nil, finishErr
@@ -88,12 +90,14 @@ func MergeLatestRemoteBranch(ctx context.Context, w, branch string) ([]string, e
 	if branch == "" {
 		return nil, nil
 	}
-	ref := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
-	if _, err := C(ctx, w, "fetch", "origin", ref); err != nil {
+	if err := FetchBranchHistory(ctx, w, branch); err != nil {
 		return nil, err
 	}
 	mergeMsg := "LoopForge: merge latest " + branch
 	if _, err := C(ctx, w, "merge", "--no-edit", "-m", mergeMsg, "origin/"+branch); err != nil {
+		if _, mergeHeadErr := C(ctx, w, "rev-parse", "--verify", "MERGE_HEAD"); mergeHeadErr != nil {
+			return nil, err
+		}
 		conflicts, finishErr := FinishMergeAfterExcludedConflicts(ctx, w, mergeMsg)
 		if finishErr != nil {
 			return nil, finishErr

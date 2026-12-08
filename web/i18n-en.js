@@ -975,8 +975,14 @@ Object.assign(window.LF_I18N_EN,{
   "选择服务要求的认证方式，填入凭证和对应的 Base URL": "Select the required authentication method and enter the credential and its Base URL",
   "粘贴 Key，按需填写 Base URL 并选择协议；保存后可在模型目录里挑选 AI 对话的模型": "Paste the key. Set the Base URL and API protocol if needed. After saving, choose a chat model in the model catalog.",
   "粘贴 Key，按需填写 Base URL；保存后可在模型目录里挑选 AI 对话的模型": "Paste the key and set the Base URL if needed. After saving, choose a chat model in the model catalog.",
-  "使用官方地址时，选择 CodeBuddy 账号所在的网络环境": "When using the official address, select the CodeBuddy site where your account is registered",
-  "使用自定义网关时，填写网关提供的 Base URL 和 API Key": "For a custom gateway, enter the Base URL and API Key it provides",
+  "选择签发 CodeBuddy API Key 的网络环境": "Choose the network that issued your CodeBuddy API key",
+  "登录签发站点，新建 API Key": "Sign in to the issuing site and create an API key",
+  "企业域请填写企业提供的服务地址。使用自定义网关时，填写网关的 Base URL 和 API Key": "For an enterprise domain, enter the service URL provided by your organization. For a custom gateway, use its Base URL and API key.",
+  "无法连接 CodeBuddy 企业服务": "Unable to reach the CodeBuddy enterprise service",
+  "CodeBuddy 企业模型目录": "CodeBuddy enterprise model catalog",
+  "CodeBuddy 企业配置接口返回 HTTP": "The CodeBuddy enterprise configuration endpoint returned HTTP",
+  "CodeBuddy 企业服务返回了无效的模型配置": "The CodeBuddy enterprise service returned invalid model configuration",
+  "CodeBuddy 企业服务没有返回可用模型，可以手动添加模型": "The CodeBuddy enterprise service returned no models. You can add models manually.",
   "在 Grok 控制台创建个人 API Key": "Create a personal API key in the Grok dashboard",
   "前往 Grok 创建 API Key": "Create an API key in Grok",
   "为新密钥启用 Sign in to the Cursor CLI and SDK 权限": "Enable Sign in to the Cursor CLI and SDK for the new key",
@@ -5468,7 +5474,21 @@ Object.assign(window.LF_I18N_EXACT_EN, {
   "工作台暂时无法打开": "The workbench cannot be opened right now",
   "提示词和引用资产由共享任务版本维护": "The prompt and referenced assets are maintained by the shared task version"
 });
-
+Object.assign(window.LF_I18N_EN, {
+  "要做什么？例如：个人主页增加徽章，需要兼容现有成就体系。支持 Markdown、粘贴图片或拖拽附件与 HTML 原型。": "What should it do? For example: add badges to the profile, and keep them compatible with the current achievements. Markdown is supported; paste images or drop attachments and HTML prototypes here.",
+  "已添加的附件": "Added attachments",
+  "松开以添加附件、图片、Markdown 或 HTML 原型": "Drop to add attachments, images, Markdown or HTML prototypes",
+  "上传图片、Markdown、HTML 原型或任意附件": "Upload images, Markdown, HTML prototypes or any attachment",
+  "附件": "Attachment",
+  "粘贴或编写 HTML 交互原型并实时预览": "Paste or write an interactive HTML prototype and preview it live",
+  "HTML 原型": "HTML prototype",
+  "支持 Markdown、图片、附件与 HTML 原型": "Supports Markdown, images, attachments and HTML prototypes",
+  "支持 Markdown、粘贴图片或拖拽附件": "Markdown is supported; paste images or drop attachments here",
+  "附件、图片与 HTML 原型": "Attachments, images and HTML prototypes",
+  "上传附件 / 图片": "Upload attachment / image",
+  "添加 HTML 原型": "Add HTML prototype",
+  "需求附件": "Requirement attachments"
+});
 // Product labels added after v0.4.4. translate() still uses them on product chrome.
 // translateExact skips them, so a requirement or role titled the same way stays as typed.
 window.LF_I18N_PRODUCT_ONLY = {
