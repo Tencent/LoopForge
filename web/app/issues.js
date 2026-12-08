@@ -189,12 +189,17 @@ function issueListEmptyState({noProjects,filtered}){
 }
 let firstDeliveryGuideTouched=false;
 function firstDeliveryPrepItems(project){
-  const workflow=project?.workflowId&&(state.data.workflows||[]).find(w=>w.id===project.workflowId);
+  const runnable=runnableWorkflowOptions();
+  const defaultId=String(project?.workflowId||'').trim();
+  const workflow=defaultId&&runnable.find(w=>w.id===defaultId);
+  const unavailable=defaultId&&!workflow&&((state.data.workflows||[]).find(w=>w.id===defaultId)||{id:defaultId});
   const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
   const items=[];
-  items.push(workflow
-    ?{tone:'ok',title:lfT('LOOP 流程','LOOP'),html:`${lfT('默认 LOOP：','Default LOOP: ')}<b data-i18n-skip>${escapeHTML(workflowDisplayName(workflow))}</b>${lfT('。新建需求时也可以改选其他 LOOP。','. You can pick another LOOP when creating a requirement.')}`}
-    :{tone:'todo',title:lfT('LOOP 流程','LOOP'),html:lfT('项目还没有默认 LOOP。新建需求时选一套，或先在「流程模板」复制一套内置 LOOP。','This project has no default LOOP. Choose one when creating a requirement, or copy a built-in LOOP from Templates first.')});
+  const loopTitle=lfT('LOOP 流程','LOOP');
+  if(workflow)items.push({tone:'ok',title:loopTitle,html:`${lfT('默认 LOOP：','Default LOOP: ')}<b data-i18n-skip>${escapeHTML(workflowDisplayName(workflow))}</b>${lfT('。新建需求时也可以改选其他 LOOP。','. You can pick another LOOP when creating a requirement.')}`});
+  else if(!runnable.length)items.push({tone:'todo',title:loopTitle,html:lfT('当前项目还没有可运行的 LOOP。先在「流程模板」复制一套内置 LOOP，或新建一套。','This project has no runnable LOOP yet. Copy a built-in LOOP from Templates first, or create one.')});
+  else if(unavailable)items.push({tone:'todo',title:loopTitle,html:`${lfT('默认 LOOP「','The default LOOP ')}<b data-i18n-skip>${escapeHTML(workflowDisplayName(unavailable))}</b>${lfT('」已归档或不可用。新建需求时请改选其他 LOOP，也可以在「项目配置」更换默认 LOOP。',' is archived or unavailable. Pick another LOOP when creating a requirement, or change the default LOOP in Project settings.')}`});
+  else items.push({tone:'todo',title:loopTitle,html:lfT('项目还没有默认 LOOP。新建需求时选一套，或先在「流程模板」复制一套内置 LOOP。','This project has no default LOOP. Choose one when creating a requirement, or copy a built-in LOOP from Templates first.')});
   items.push(repoCount
     ?{tone:'ok',title:lfT('代码仓库','Repository'),html:lfT(`已绑定 ${repoCount} 个代码仓库。改代码、提 PR 的 LOOP 还需要你在「个人配置」里配好 Git 凭证。`,`${repoCount} ${repoCount===1?'repository is':'repositories are'} bound. LOOPs that change code or open PRs also need your Git credential in Personal settings.`)}
     :{tone:'optional',title:lfT('代码仓库','Repository'),html:lfT('还没有绑定代码仓库。只产出文档的 LOOP 可以跳过；要改代码或提 PR，先在「项目配置」添加仓库。','No repository is bound. LOOPs that only produce documents can skip this; to change code or open PRs, add a repository in Project settings first.')});

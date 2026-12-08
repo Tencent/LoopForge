@@ -282,3 +282,25 @@ test('the first-delivery guide stays folded once a project has requirements and 
   assert.match(prep[1].textContent, /只产出文档的 LOOP 可以跳过/);
   assert.equal(doc.querySelector('#issueBoard [data-issue-empty-new]'), null);
 });
+
+test('the first-delivery guide only counts a default LOOP the new requirement window can pick', async t => {
+  const shell = sampleBootstrap();
+  shell.projects[0].workflowId = 'flow-archived';
+  shell.workflows.push({ ...shell.workflows[0], id: 'flow-archived', name: 'Old Flow', status: 'archived' });
+  const app = await loadApp({ hash: '/issues', routes: [
+    { path: '/api/bootstrap', body: { ...shell, issues: [], tasks: [], runs: [] } },
+    { path: '/api/issues', body: [] }, { path: '/api/tasks', body: [] }, { path: '/api/runs', body: [] },
+  ] });
+  t.after(app.close);
+  await settle();
+  const doc = app.document;
+  const loop = () => doc.querySelector('#firstDeliveryPrep li');
+  assert.equal(app.evaluate("runnableWorkflowOptions().some(w=>w.id==='flow-archived')"), false);
+  assert.equal(loop().className, 'is-todo');
+  assert.match(loop().textContent, /默认 LOOP「Old Flow」已归档或不可用/);
+  assert.match(loop().textContent, /改选其他 LOOP/);
+
+  app.evaluate("state.data.workflows=state.data.workflows.map(w=>({...w,status:'archived'}));renderIssues()");
+  assert.equal(loop().className, 'is-todo');
+  assert.match(loop().textContent, /还没有可运行的 LOOP/);
+});
