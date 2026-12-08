@@ -2197,7 +2197,7 @@ func TestCodeBuddyInternetEnvironmentIsNormalizedOrRejected(t *testing.T) {
 		t.Fatalf("internal status=%d", rec.Code)
 	}
 	// A typo would make the CLI quietly call the international edition, so nothing is saved.
-	for _, raw := range []string{"intranet", "selfhosted", "国内"} {
+	for _, raw := range []string{"intranet", "国内"} {
 		rec := put(raw)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "网络环境") {
 			t.Fatalf("environment %q status=%d body=%s", raw, rec.Code, rec.Body.String())

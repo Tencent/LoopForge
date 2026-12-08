@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 
@@ -409,45 +410,48 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 		return
 	}
 	e.stopRunScheduler(id)
-	ignored := false
+	var settledStatus string
 	var delivered *domain.Run
 	var deliveredAt time.Time
 	if !e.updateRunSettling(id, func(r *domain.Run) {
+		settledStatus, delivered = "", nil
 		unowned := (r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)
 		if (r.Generation != generation || unowned) && !canSettleUnowned(*r, status) {
-			ignored = true
 			return
 		}
 		if domain.TerminalRunStatus(r.Status) {
-			ignored = true
 			return
 		}
-		if reason == finishFailedNode && !hasFailed(workflowForRun(e.repo, *r), *r) {
-			ignored = true
-			e.event(r, "", "run.finish_ignored", "失败节点已被打回，忽略过期的失败收尾")
-			return
+		finalStatus, finalMessage := status, msg
+		if r.CancelRequested && finalStatus != "cancelled" {
+			finalStatus = "cancelled"
+			finalMessage = locale.Language(r.ExecutionContext.Language).Text("流水线已取消", "Pipeline cancelled")
 		}
-		if reason == finishAllSinksSkipped && (!allRoutingFinished(workflowForRun(e.repo, *r), *r) || allSucceeded(workflowForRun(e.repo, *r), *r)) {
-			ignored = true
-			return
+		if finalStatus == "failed" {
+			if reason == finishFailedNode && !hasFailed(workflowForRun(e.repo, *r), *r) {
+				e.event(r, "", "run.finish_ignored", "失败节点已被打回，忽略过期的失败收尾")
+				return
+			}
+			if reason == finishAllSinksSkipped && (!allRoutingFinished(workflowForRun(e.repo, *r), *r) || allSucceeded(workflowForRun(e.repo, *r), *r)) {
+				return
+			}
+			if hasActiveNode(*r) {
+				e.event(r, "", "run.finish_ignored", "仍有活动节点，忽略过期的失败收尾")
+				return
+			}
 		}
-		if status == "failed" && hasActiveNode(*r) {
-			ignored = true
-			e.event(r, "", "run.finish_ignored", "仍有活动节点，忽略过期的失败收尾")
-			return
-		}
-		if status == "cancelled" || status == "failed" {
+		if finalStatus == "cancelled" || finalStatus == "failed" {
 			e.cancelRunningNodes(r)
 		}
-		r.Status = status
-		e.event(r, "", "run."+status, msg)
+		r.Status, settledStatus = finalStatus, finalStatus
+		e.event(r, "", "run."+finalStatus, finalMessage)
 		// A child LOOP shares the parent's issue; only the top-level run delivers it.
 		// Evolution replays never deliver.
-		if status == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" && !r.ExecutionContext.IsEvolutionReplay() {
+		if finalStatus == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" && !r.ExecutionContext.IsEvolutionReplay() {
 			snapshot := *r
 			delivered, deliveredAt = &snapshot, time.Now().UTC()
 		}
-	}) || ignored {
+	}) || settledStatus == "" {
 		return
 	}
 	// Resolving MRs calls Gongfeng, so it runs outside the run state lock.
@@ -457,9 +461,9 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 	// Failed runs can be retried in the same workspace. Successful and
 	// cancelled runs release their workspace immediately to keep control-plane
 	// and low-capacity Runner disks bounded.
-	if status == "succeeded" || status == "cancelled" {
+	if settledStatus == "succeeded" || settledStatus == "cancelled" {
 		e.observe(id, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
-		if status == "succeeded" && e.preview != nil {
+		if settledStatus == "succeeded" && e.preview != nil {
 			if current, ok := e.repo.RunState(id); ok && e.preview.BeginFinalization(current) {
 				return
 			}

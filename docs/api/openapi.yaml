@@ -1342,8 +1342,8 @@ paths:
                   $ref: "#/components/schemas/AssistantDefaults"
                 codeBuddyApiKey: {type: string, writeOnly: true}
                 codeBuddyApiKeyClear: {type: boolean}
-                codeBuddyBaseUrl: {type: string, description: "HTTP(S) CodeBuddy gateway base URL. Omitted preserves the value; empty uses the official endpoint for the selected edition."}
-                codeBuddyInternetEnvironment: {type: string, description: "Edition that issued the CodeBuddy key: empty for International, \"internal\" for China, \"ioa\" for iOA (\"public\" and \"China\" are also accepted). Any other value is rejected with 400."}
+                codeBuddyBaseUrl: {type: string, description: "HTTP(S) gateway base URL or enterprise service endpoint. Switching from an official site to an enterprise edition requires an explicit service URL. Switching from an enterprise edition to an official site clears the stored URL if this field is omitted. Within the same endpoint type, omission preserves the stored URL."}
+                codeBuddyInternetEnvironment: {type: string, description: "Edition that issued the CodeBuddy key. Use empty for International, internal for China, ioa for iOA, cloudhosted for Enterprise Dedicated, or selfhosted for Enterprise Self-hosted. The public and China aliases are also accepted."}
                 codexApiKey: {type: string, writeOnly: true, description: "Blank preserves the stored key."}
                 codexApiKeyClear: {type: boolean}
                 codexBaseUrl: {type: string, description: "HTTP(S) Responses API base URL. Omitted preserves the value; empty uses the official endpoint."}
@@ -2273,29 +2273,7 @@ paths:
       tags: [Issues]
       operationId: createIssue
       requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/Issue"
-          multipart/form-data:
-            schema:
-              type: object
-              required: [issue]
-              properties:
-                issue:
-                  type: string
-                  description: JSON-encoded new platform requirement. A title and project are required.
-                attachments:
-                  type: array
-                  maxItems: 8
-                  description: Files up to 10 MiB each and 20 MiB in total.
-                  items: {type: string, format: binary}
-                images:
-                  type: array
-                  maxItems: 8
-                  description: Legacy image upload field. The combined attachment limits apply.
-                  items: {type: string, format: binary}
+        $ref: "#/components/requestBodies/Issue"
       responses:
         "200":
           $ref: "#/components/responses/Issue"
@@ -2387,16 +2365,6 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/IssueComment"
-                  attachments:
-                    type: array
-                    nullable: true
-                    items:
-                      type: object
-                      required: [id, name, mediaType]
-                      properties:
-                        id: {type: string}
-                        name: {type: string}
-                        mediaType: {type: string}
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -2415,30 +2383,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: Issue has successful execution history or is clarifying or executing a LOOP
-  /api/issues/{issueId}/attachments/{attachmentId}:
-    parameters:
-      - $ref: "#/components/parameters/IssueId"
-      - name: attachmentId
-        in: path
-        required: true
-        schema: {type: string}
-    get:
-      tags: [Issues]
-      operationId: downloadIssueAttachment
-      responses:
-        "200":
-          description: Original attachment bytes and a download filename.
-          content:
-            application/octet-stream:
-              schema: {type: string, format: binary}
-            image/*:
-              schema: {type: string, format: binary}
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: Project access is required.
-        "404":
-          $ref: "#/components/responses/NotFound"
   /api/issues/{issueId}/comments:
     parameters:
       - $ref: "#/components/parameters/IssueId"

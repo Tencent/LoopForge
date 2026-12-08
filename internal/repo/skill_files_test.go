@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"errors"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -10,6 +11,36 @@ func putTestSkill(t *testing.T, s *Store, id string) {
 	t.Helper()
 	if err := s.PutSkill(domain.SkillDefinition{ID: id, Name: "Skill " + id, ProjectID: "platform", Content: "# " + id}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSkillSnapshotRejectsStaleUpdate(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	const id = "snapshot-skill"
+	if err := s.CreateSkill(domain.SkillDefinition{ID: id, Name: "Notes", ProjectID: "one", Content: "original"}); err != nil {
+		t.Fatal(err)
+	}
+	previous, ok := s.Skill(id)
+	if !ok {
+		t.Fatal("skill not stored")
+	}
+	current := previous
+	current.ProjectID = "two"
+	if err := s.PutSkill(current); err != nil {
+		t.Fatal(err)
+	}
+	files := []SkillFileInput{{Path: "SKILL.md", Content: []byte("updated")}}
+	if err := s.PutSkillSnapshot(previous, files, false); !errors.Is(err, ErrSkillChanged) {
+		t.Fatalf("stale update = %v, want ErrSkillChanged", err)
+	}
+	saved, _ := s.Skill(id)
+	content, _ := s.SkillFileContent(id, "SKILL.md")
+	if saved.ProjectID != current.ProjectID || string(content) != "original" {
+		t.Fatalf("stale update changed project or content: %q, %q", saved.ProjectID, content)
 	}
 }
 

@@ -78,7 +78,7 @@ func (p agentCLIProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		Binary: in.Executor.Binary, Model: in.Executor.Model, Effort: in.Executor.Effort,
 		Resume: in.Options.ResumeSessionID, Prompt: positionalPrompt(in),
 		SystemPrompt: in.Compiled.SystemPrompt, SystemPromptFile: systemFile, Extra: in.Executor.Args,
-		RunnerLogin: in.Options.RunnerLogin, ImagePaths: in.Options.ImagePaths,
+		RunnerLogin: in.Options.RunnerLogin,
 	})
 	command.CredentialBindings = []CredentialBinding{BindAgentCLI, BindGit, BindMCP}
 	command.PrivateHome = true
@@ -92,7 +92,7 @@ type AgentCLICommandOptions struct {
 	// Resume is the CLI's own session ID to continue; empty starts one.
 	Resume string
 	Prompt string
-	// ImagePaths are already staged in the execution workspace.
+	// ImagePaths are already staged in the conversation's attachment directory.
 	ImagePaths []string
 	// Historical images remain available through the session journal or path.
 	ImageInput bool
@@ -428,7 +428,9 @@ func WriteKimiConversationAgent(path, systemPrompt string, readOnly bool) error 
 	if readOnly {
 		denied = strings.Join(kimiChatDisallowedTools, ", ")
 	}
-	content := "---\nname: agentflow-chat\ndescription: LoopForge AI 对话\ndisallowedTools: [" + denied + "]\n---\n" + body + "\n"
+	// Kimi binds this profile to the session. Let its catalog resolve role
+	// names at each launch so roles mentioned on later turns can be dispatched.
+	content := "---\nname: agentflow-chat\ndescription: LoopForge AI 对话\nsubagents: [\"*\"]\ndisallowedTools: [" + denied + "]\n---\n" + body + "\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

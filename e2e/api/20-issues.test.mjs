@@ -52,26 +52,18 @@ test('list supports project filter, search and pagination', async () => {
 
 const detailOf = async id => get(`/api/issues/${id}`);
 
-test('serves the attached image and original document of a Markdown requirement', async () => {
+test('creates a Markdown requirement and serves its attached image to authenticated users', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQc/8PAAIbAXVXkdKiAAAAAElFTkSuQmCC', 'base64');
   const description = '## Reproduction\n\nSee the **attached image**.';
   const form = new FormData();
   form.set('issue', JSON.stringify({ projectId: P, kind: 'requirement', title: `E2E requirement image ${cfg.runTag}`, description }));
   form.append('images', new Blob([png], { type: 'image/png' }), 'reproduction.png');
-  const notes = 'Expected result: keep the selected milestone.\n';
-  form.append('attachments', new Blob([notes], { type: 'text/markdown' }), 'acceptance.md');
 
   const created = await post('/api/issues', form);
   removeLater(created.id);
   const detail = await detailOf(created.id);
   assert.equal(detail.issue.description, description);
   assert.equal(detail.images.length, 1);
-  const attachment = detail.attachments.find(item => item.name === 'acceptance.md');
-  assert.ok(attachment?.id, 'missing requirement document');
-  const download = await get(`/api/issues/${created.id}/attachments/${attachment.id}`, { raw: true });
-  assert.equal(download.headers.get('content-disposition'), 'attachment; filename=acceptance.md');
-  assert.equal(download.text, notes);
-
   const [image] = detail.images;
   assert.ok(image.id);
   assert.equal(image.name, 'reproduction.png');
@@ -88,6 +80,50 @@ test('serves the attached image and original document of a Markdown requirement'
 
   const catalog = await get(`/api/issues/${created.id}/clarify-models`);
   assert.ok(Array.isArray(catalog.engines) && catalog.engines.length > 0);
+});
+
+test('uploads, serves in an opaque sandbox, downloads and deletes an HTML prototype attachment', async () => {
+  const html = '<!doctype html><html><body><h1>E2E Prototype</h1><button>Go</button></body></html>';
+  const form = new FormData();
+  form.append('attachments', new Blob([html], { type: 'text/html' }), 'prototype.html');
+
+  const added = await post(`/api/issues/${issue.id}/attachments`, form, { expect: 201 });
+  assert.ok(Array.isArray(added) && added.length === 1);
+  const [att] = added;
+  assert.ok(att.id);
+  assert.equal(att.name, 'prototype.html');
+  assert.equal(att.kind, 'html');
+
+  const listed = await get(`/api/issues/${issue.id}/attachments`);
+  assert.ok(Array.isArray(listed) && listed.some(item => item.id === att.id));
+
+  const path = `/api/issues/${issue.id}/attachments/${att.id}`;
+  await get(path, { auth: false, expect: 401 });
+
+  const preview = await fetch(cfg.base + path, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get('content-type') || '', /^text\/html\b/i);
+  const csp = preview.headers.get('content-security-policy') || '';
+  assert.match(csp, /sandbox allow-scripts allow-forms/);
+  assert.doesNotMatch(csp, /allow-same-origin/);
+  assert.equal(preview.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal(await preview.text(), html);
+
+  const download = await fetch(`${cfg.base}${path}?download=1`, {
+    headers: { Authorization: `Bearer ${requireToken()}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'application/octet-stream');
+  assert.match(download.headers.get('content-disposition') || '', /attachment/i);
+  assert.equal(download.headers.get('content-security-policy'), "default-src 'none'");
+  assert.equal(await download.text(), html);
+
+  await api('DELETE', path, undefined, { expect: 204 });
+  await api('GET', path, undefined, { expect: 404 });
 });
 
 test('edit keeps identity and records an operation', async () => {

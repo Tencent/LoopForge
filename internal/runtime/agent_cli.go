@@ -138,6 +138,8 @@ type AgentCLIMCPOptions struct {
 	// ReadOnly denies the CLI's own shell, edit and web tools (AI 对话 runs on
 	// the control plane); MCP tools stay available.
 	ReadOnly bool
+	// SubagentBlockedTools are session tools reserved for the main agent.
+	SubagentBlockedTools []string
 }
 
 var dshServerNameRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -209,6 +211,12 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 		}
 		document = map[string]any{"$schema": "https://opencode.ai/config.json", "mcp": servers, "permission": permission, "autoupdate": false, "share": "disabled"}
 	case AgentCLIDeepSeek:
+		if len(options.SubagentBlockedTools) > 0 {
+			dshInserts = append(dshInserts, map[string]any{
+				"id": "loopforge-subagent-tool-policy", "name": dshSubagentToolPolicyURL,
+				"config": map[string]any{"subagentBlockedTools": options.SubagentBlockedTools},
+			})
+		}
 		if len(dshInserts) == 0 {
 			document = []any{}
 		} else {
@@ -391,7 +399,16 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	if key == "" {
 		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
 	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
+	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if kind == AgentCLIAntigravity {
+		if protocol == AgentCLIProtocolGemini {
+			var err error
+			baseURL, err = domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		// A crashed account-login invocation may leave a credential copy.
 		// API-key execution must not retain or inherit that account.
 		login, _ := runnerLoginSpec(kind)
@@ -399,8 +416,6 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 			return nil, nil, err
 		}
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
-	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if baseURL == "" && AgentCLINeedsBaseURL(kind, protocol) {
 		return nil, nil, fmt.Errorf("%s 需要在个人配置中填写 Base URL", AgentCLILabel(kind))
 	}
@@ -551,7 +566,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 		env[agentCLIKeyEnv] = key
 		env["PI_CODING_AGENT_DIR"] = homeEnv + "/.pi/agent"
 	case AgentCLIDeepSeek:
-		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), options.ImageInput, argv)
+		return applyDeepSeekCredential(home, homeEnv, key, baseURL, protocol, model, options, argv)
 	case AgentCLIZCode:
 		return applyZCodeCredential(home, homeEnv, key, baseURL, protocol, model, strings.TrimSpace(options.Effort), argv)
 	default:
@@ -576,6 +591,11 @@ var dshReasoningModuleURL = "data:text/javascript;base64," + base64.StdEncoding.
 var dshProjectCredentialModule []byte
 
 var dshProjectCredentialModuleURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshProjectCredentialModule)
+
+//go:embed dsh_subagent_tool_policy.mjs
+var dshSubagentToolPolicy []byte
+
+var dshSubagentToolPolicyURL = "data:text/javascript;base64," + base64.StdEncoding.EncodeToString(dshSubagentToolPolicy)
 
 // DSHGatewayModelEfforts returns the known levels for this gateway's model.
 func DSHGatewayModelEfforts(baseURL, model string) []string {
@@ -618,14 +638,23 @@ func zhipuFlashOutputLimit(baseURL, protocol, model string) (int, bool) {
 
 const dshOfficialDefaultModel = "deepseek-flash"
 
-// applyDeepSeekCredential writes the DeepSeek Harness model patch and puts the
+// applyDeepSeekCredential writes the DeepSeek Harness invocation patch and puts the
 // launcher --patch flags ahead of the profile's own arguments.
-func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model, effort string, imageInput bool, argv []string) ([]string, map[string]string, error) {
+func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, model string, options AgentCLIOptions, argv []string) ([]string, map[string]string, error) {
 	env := map[string]string{dshProjectCredentialKeysEnv: ""}
 	patch := []any{map[string]any{"insert": []map[string]string{
 		{"id": "loopforge-reasoning-stream", "name": dshReasoningModuleURL},
 		{"id": "loopforge-project-credentials", "name": dshProjectCredentialModuleURL},
 	}}}
+	if options.ReadOnly {
+		// Platform turns use the MCP gateway. Shell commands run in a workspace.
+		// These plugin IDs come from the bundled dsh 0.2.2-rc.1 headless profile.
+		patch = append(patch,
+			map[string]any{"id": "tool-bash", "disabled": true},
+			map[string]any{"id": "tool-pwsh", "disabled": true},
+		)
+	}
+	effort := strings.TrimSpace(options.Effort)
 	selection := map[string]any{}
 	if baseURL == "" && model == "" && (effort != "" || slices.Contains(argv, "--session-id")) {
 		// A selection patch needs the bundled default model when setting an
@@ -670,7 +699,7 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		if outputLimit, ok := zhipuFlashOutputLimit(baseURL, protocol, model); ok {
 			modelConfig["maxTokens"] = outputLimit
 		}
-		if imageInput {
+		if options.ImageInput {
 			modelConfig["input"] = []string{"text", "image"}
 		}
 		if effort != "" {
@@ -718,10 +747,13 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = root.Stat(filepath.Join(".dsh", "agentflow-mcp.json"))
-	root.Close()
-	if err == nil {
-		patches = append(patches, "--patch", homeEnv+"/.dsh/agentflow-mcp.json")
+	defer root.Close()
+	for _, rel := range []string{".dsh/agentflow-mcp.json", strings.TrimPrefix(ConversationDeepSeekRolePatch, "home/")} {
+		if _, err := root.Stat(rel); err == nil {
+			patches = append(patches, "--patch", homeEnv+"/"+rel)
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
 	}
 	head := append([]string{}, argv[:3]...)
 	argv = append(append(head, patches...), argv[3:]...)

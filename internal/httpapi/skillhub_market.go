@@ -1,8 +1,8 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -426,12 +426,14 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请先选择项目"})
 		return
 	}
-	project, exists := h.repo.Project(projectID)
-	if !exists || project.ArchivedAt != nil {
+	if project, exists := h.repo.Project(projectID); !exists || project.ArchivedAt != nil {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "项目不存在"})
 		return
 	}
-	requestedID := firstNonEmpty(strings.TrimSpace(input.ID), slug)
+	if !h.requireProjectWriter(c, projectID) {
+		return
+	}
+	requestedID := strings.TrimSpace(firstNonEmpty(input.ID, slug))
 	if !skillhubSkillIDPattern.MatchString(requestedID) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "技能标识只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"})
 		return
@@ -469,7 +471,7 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	skill := domain.SkillDefinition{
-		Name: name, ProjectID: projectID,
+		ID: requestedID, Name: name, ProjectID: projectID,
 		Description: truncateSkillhubText(firstNonEmpty(detail.Skill.SummaryZh, detail.Skill.Summary)),
 		Source: &domain.SkillSource{
 			Provider: domain.SkillSourceSkillHub, Namespace: namespace, Slug: slug, Version: version,
@@ -479,6 +481,11 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
+	if !h.requireProjectWriter(c, projectID) {
+		return
+	}
+	// Re-read the project under the write lock: it may have been archived
+	// between the upload and the commit.
 	if project, exists := h.repo.Project(projectID); !exists || project.ArchivedAt != nil {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "项目不存在"})
 		return
@@ -558,6 +565,9 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
 	}
+	if projectID := strings.TrimSpace(skill.ProjectID); !h.requireAssetWriter(c, projectID, projectID == "") {
+		return
+	}
 	if skill.Source == nil || skill.Source.Provider != domain.SkillSourceSkillHub {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "该技能不是从 SkillHub 安装的，无法更新"})
 		return
@@ -587,8 +597,11 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	defer h.writeMu.Unlock()
 	// Re-read so concurrent metadata edits (name, sharing) are kept.
 	current, found := h.repo.Skill(skillID)
-	if !found || current.Source == nil {
+	if !found || current.Source == nil || *current.Source != src {
 		c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
+		return
+	}
+	if projectID := strings.TrimSpace(current.ProjectID); !h.requireAssetWriter(c, projectID, projectID == "") {
 		return
 	}
 	next := *current.Source
@@ -599,6 +612,10 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	}
 	current.Source = &next
 	if err := h.repo.PutSkillSnapshot(current, files, false); err != nil {
+		if errors.Is(err, repo.ErrSkillChanged) {
+			c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
+			return
+		}
 		respond(c, err)
 		return
 	}

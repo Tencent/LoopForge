@@ -59,14 +59,6 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 		// `resume` is a subcommand of `codex exec`; all exec options must precede it.
 		argv = append(argv, "resume", sessionID)
 	}
-	// `--image <FILE>...` takes any number of values, so a separate value
-	// would also swallow the prompt (and a following `resume`). The attached
-	// `--image=<FILE>` form takes exactly one value and keeps the prompt as the
-	// final argument, which withCodexIsolationEnv and the approval hooks rely
-	// on. On resume the images belong to the `resume` subcommand.
-	for _, path := range in.Options.ImagePaths {
-		argv = append(argv, "--image="+path)
-	}
 	command := CommandSpec{
 		Argv:               append(argv, positionalPrompt(in)),
 		Provider:           "codex",
@@ -163,10 +155,50 @@ func withCodexIsolationEnv(argv []string, overlay map[string]string) []string {
 	return append(out, argv[len(argv)-1])
 }
 
+// WithCodexShellCredentials lets the default Codex shell inherit the credentials
+// already bound to this command. Call it after the Git and project bindings.
+func WithCodexShellCredentials(command CommandSpec) CommandSpec {
+	if command.Provider != "codex" || command.NetworkIsolated {
+		return command
+	}
+	names := slices.Collect(maps.Keys(command.projectCredentialEnv))
+	if slices.Contains(command.CredentialBindings, BindGit) {
+		names = append(names, codexGitShellNames(command.environment)...)
+	}
+	if len(names) > 0 {
+		command.Argv = withCodexShellEnv(command.Argv, names)
+	}
+	return command
+}
+
+func codexGitShellNames(env map[string]string) []string {
+	httpBound := env[GitHostsEnv] != "" && env[SessionGatewayEnv] != ""
+	if !httpBound && env["GIT_SSH_COMMAND"] == "" {
+		return nil
+	}
+	var names []string
+	for _, name := range []string{
+		GitHostsEnv, SessionGatewayEnv,
+		"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1",
+		"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH", "GIT_TERMINAL_PROMPT",
+		"GIT_ALLOW_PROTOCOL", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR",
+		workspaceGitBinsEnv, workspaceGitHTTPSystemGitEnv,
+	} {
+		if _, bound := env[name]; bound {
+			names = append(names, name)
+		}
+	}
+	if strings.HasPrefix(env[workspaceGitBinsEnv], dockerGitToolsMount+"/"+workspaceGitHTTPBin+":") {
+		// The Docker launcher sets this after the command environment is prepared.
+		names = append(names, "GIT_EXEC_PATH")
+	}
+	return names
+}
+
 // Codex applies include_only after inheritance and set. Match the Unix core
-// environment and retain the settings already forwarded explicitly. The extra
-// config contains variable names only; values stay in the process environment.
-func withCodexProjectCredentialEnv(argv []string, env map[string]string) []string {
+// environment and retain settings already forwarded explicitly. Values stay
+// in the process environment.
+func withCodexShellEnv(argv, names []string) []string {
 	// Match UNIX_CORE_ENV_VARS in the Codex protocol crate.
 	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
 	const setOverride = "shell_environment_policy.set"
@@ -225,7 +257,7 @@ func withCodexProjectCredentialEnv(argv []string, env map[string]string) []strin
 			keys = append(keys, name)
 		}
 	}
-	keys = append(keys, slices.Collect(maps.Keys(env))...)
+	keys = append(keys, names...)
 	slices.Sort(keys)
 	allowlist, _ := json.Marshal(slices.Compact(keys))
 	out := append([]string(nil), argv[:core]...)
@@ -266,7 +298,7 @@ func (codexProvider) SandboxRequirements() SandboxRequirements {
 func codexConfigArgs(instructions string, skillPaths []string, servers []domain.MCPServerDefinition) ([]string, map[string]string, error) {
 	args := []string{
 		"-c", "developer_instructions=" + strconv.Quote(instructions),
-		// Isolation vars and scoped project credentials are handled at Exec.
+		// Isolation vars and scoped credentials are handled at Exec.
 		"-c", codexCoreShellEnvironment,
 	}
 	if len(skillPaths) > 0 {

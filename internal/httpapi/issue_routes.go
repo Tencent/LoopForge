@@ -20,19 +20,20 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 		respond(c, err)
 		return
 	}
-	// Attachments are part of the requirement: whoever can read it can read them.
+	images, err := h.repo.IssueImages(issue.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
 	attachments, err := h.repo.IssueAttachments(issue.ID)
 	if err != nil {
 		respond(c, err)
 		return
 	}
-	var images []gin.H
-	for _, attachment := range attachments {
-		if attachment.IsImage() {
-			images = append(images, gin.H{"id": attachment.ID, "name": attachment.Name})
-		}
+	if attachments == nil {
+		attachments = []repo.IssueAttachment{}
 	}
-	c.JSON(200, gin.H{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images, "attachments": attachments})
+	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images, "attachments": attachments})
 }
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
@@ -361,7 +362,7 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
-		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))
 		if err != nil {
 			respond(c, err)
 			return
