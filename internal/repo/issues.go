@@ -193,7 +193,7 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 func (r *IssuesRepo) PutSyncedIssue(v domain.Issue) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.saveIssueLocked(v, true, false)
+	return r.saveIssueLocked(v, true, false, nil)
 }
 
 // PatchIssue loads the current row, applies fn, and writes it back under the
@@ -215,7 +215,7 @@ func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain
 	if err := fn(&issue); err != nil {
 		return issue, err
 	}
-	if err := r.saveIssueLocked(issue, false, true); err != nil {
+	if err := r.saveIssueLocked(issue, false, true, nil); err != nil {
 		return issue, err
 	}
 	stored, ok := r.Issue(id)
@@ -226,11 +226,11 @@ func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain
 }
 
 func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
-	return r.saveIssueLocked(v, false, false)
+	return r.saveIssueLocked(v, false, false, nil)
 }
 
-func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
-	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
+func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool, audit func(domain.Issue, *domain.Issue)) error {
+	v, err := r.prepareIssueForSave(v, fromSync, existingOnly, audit)
 	if err != nil {
 		return err
 	}
@@ -244,7 +244,7 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 	return r.writeIssue(v)
 }
 
-func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
+func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool, audit func(domain.Issue, *domain.Issue)) (domain.Issue, error) {
 	now := time.Now().UTC()
 	old, ok := r.Issue(v.ID)
 	if existingOnly && !ok {
@@ -346,6 +346,10 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
 	domain.NormalizeIssueRelations(&v)
+	if audit != nil && ok {
+		v.Operations = old.Operations
+		audit(old, &v)
+	}
 	v.UpdatedAt = now
 	return v, nil
 }

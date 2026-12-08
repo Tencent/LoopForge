@@ -83,7 +83,7 @@ func (r *IssuesRepo) IssueImagesWithData(issueID string) ([]IssueImage, error) {
 func (r *IssuesRepo) CreateIssueWithAssets(issue domain.Issue, images []IssueImage, attachments []IssueAttachment) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
+	issue, err := r.prepareIssueForSave(issue, false, false, nil)
 	if err != nil {
 		return err
 	}
