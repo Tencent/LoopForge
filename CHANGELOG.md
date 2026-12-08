@@ -2,6 +2,14 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased — Fork Edition (`feat/default-uec-20-skills`, synced with upstream `9b0e4328`)
+
+- **Universal Engineering Catalog v2 (UEC v2).** Curated `12` structured Markdown engineering rules (`1,024–1,300` characters each with 5 standard sections and Core/Domain role bindings), `20` Vietnamese skills, `14` roles, `10` SOPs, and `4` Main Pipelines (`003_universal_engineering_v1.sql`, `001_public_catalog.sql`).
+- **Telegram Bot & Approval Gate Alerts.** Removed the non-upstream `autoApprove` (AI Gate Review) toggle, restored strict human approval gates with Telegram inline actions and webhook/long-poll handling, and added project-enabled Telegram bot fallback notifications when running shared or public catalog workflows.
+- **Vietnamese (`vi-VN`) Localization.** Added tri-locale (`en` / `vi` / `zh`) switching across the web console (`web/i18n-vi.js`, 3-arg `lfT(...)`) and AI workbench chatbot (`chatbot/src/zh-vi-map.js`, `chatbot/src/display-copy.js`), plus Vietnamese catalog copy and backend locale messages.
+- **Runner, CLI & Sandbox Improvements.** Enabled Chromium browser verification inside `generic-docker`, preserved `host.docker.internal` relay access, refined Claude Code gateway vs. official credential binding, and streamlined Runner web CLI onboarding.
+- **Upstream `Tencent/LoopForge` Sync (`v0.4.4`, `v0.4.5`, and `main` through `9b0e4328`).** Merged conditional LOOP routing and knowledge connectors (`v0.4.4`), English interface & child LOOP status fixes (`v0.4.5`), plus 22 post-v0.4.5 improvements including issue dependency auto-start (`#1932`), assignee-targeted approvals (`#1897`), DAG publish validation (`#1892`), waiting/failed run status clarity (`#1825`), unpushed-work diff warnings (`#1797`), product LOOP rework routing (`#1898`), Main Bot skill bindings & memory (`#1910`), native context-overflow recovery (`#1931`), subagent dispatch tracking (`#1844`), image downloads (`#1900`), shallow branch clones (`#1917`), scoped Codex Git credentials (`#1905`), CodeBuddy enterprise API keys (`#1909`), DeepSeek platform tool gating (`#1930`), prebuilt sandbox image errors (`#1800`), and native preview isolation (`#1946`).
+
 ## 0.4.5 — English interface fixes and child LOOP status
 
 - Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.
