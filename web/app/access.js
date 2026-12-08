@@ -539,7 +539,7 @@ function renderCommandResults(keepSelection=false){
     ? lfT(`${project.name||project.id} · 含共享流程和内置模板`,`${project.name||project.id} · Includes shared workflows and built-in templates`)
     : lfT('所有可访问项目 · 含共享流程和内置模板','All accessible projects · Includes shared workflows and built-in templates');
   const catalog=commandCatalog();
-  const workflowQuery=/^(?:sops?|loops?|流程)$/.test(q);
+  const workflowQuery=/^(?:sops?|loops?|流程|工作流程)$/.test(q);
   const matched=catalog.filter(x=>{
     if(workflowQuery&&(x.kind==='LOOP'||x.workflowShortcut))return true;
     if(!q||x.match?.(q))return true;
