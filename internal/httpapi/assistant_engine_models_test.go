@@ -91,7 +91,7 @@ func TestClaudeGatewaySavedEndpointDiscoveryUsesRootURL(t *testing.T) {
 		ClaudeCodeBaseURL: "https://gateway.example/anthropic/v1",
 	}
 	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(user) })
-	listed, _ := assistantDiscoveredModelsFor(context.Background(), user, assistantEngineClaude)
+	listed := assistantDiscoveredModelsFor(context.Background(), user, assistantEngineClaude).models
 	if !called || !slices.ContainsFunc(listed, func(m assistantDiscoveredModel) bool { return m.ID == "omniroute/model" }) {
 		t.Fatalf("Claude gateway catalog: %+v (discovery called=%v)", listed, called)
 	}

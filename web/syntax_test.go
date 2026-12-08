@@ -371,7 +371,7 @@ func TestRunnerCommandsDownloadInstallerOnce(t *testing.T) {
 	page := string(html)
 	for _, want := range []string{
 		`<pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token`,
-		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>`,
+		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall<span id="uninstallProfileArg" data-i18n-data></span></pre>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("runner installer command is missing %q", want)
