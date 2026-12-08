@@ -276,8 +276,44 @@ func ValidCLIBaseURL(raw string) bool {
 	if raw == "" {
 		return true
 	}
+	_, valid := parseCLIBaseURL(raw)
+	return valid
+}
+
+func parseCLIBaseURL(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(raw) <= 2048
+	return u, err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(raw) <= 2048
+}
+
+const (
+	geminiAPIHost    = "generativelanguage.googleapis.com"
+	GeminiAPIBaseURL = "https://" + geminiAPIHost
+)
+
+var ErrInvalidAntigravityGeminiBaseURL = errors.New("请在个人配置中为 Antigravity 填写 Gemini 服务的 Base URL，去掉 /v1beta/interactions 等接口路径。直连官方服务可留空")
+
+// NormalizeAntigravityGeminiBaseURL accepts service addresses, including reverse
+// proxy prefixes. agy appends /v1beta itself, so accept that suffix on old
+// configurations and remove it before passing the address to the CLI.
+func NormalizeAntigravityGeminiBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, valid := parseCLIBaseURL(raw)
+	if !valid || strings.ContainsAny(raw, "?#") {
+		return "", ErrInvalidAntigravityGeminiBaseURL
+	}
+	escapedPath := strings.TrimRight(u.EscapedPath(), "/")
+	escapedPath = strings.TrimRight(strings.TrimSuffix(escapedPath, "/v1beta"), "/")
+	// EscapedPath guarantees valid escaping, including after removing a suffix.
+	path, _ := url.PathUnescape(escapedPath)
+	official := strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), geminiAPIHost)
+	if strings.Contains(path+"/", "/v1beta/") || (official && path != "") {
+		return "", ErrInvalidAntigravityGeminiBaseURL
+	}
+	u.Path, u.RawPath = path, escapedPath
+	return u.String(), nil
 }
 
 // IsPlatformAdmin reports whether the user holds the platform-admin role.

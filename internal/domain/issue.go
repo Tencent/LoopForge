@@ -42,11 +42,14 @@ type Issue struct {
 	// RepositoryBranches selects existing work branches by repository ID. When
 	// provided, it replaces BaseBranch; an unlisted repository creates a new branch.
 	RepositoryBranches map[string]string `json:"repositoryBranches,omitempty"`
-	LatestTaskID       string            `json:"latestTaskId,omitempty"`
-	AutomationState    string            `json:"automationState,omitempty"` // ignored means scheduled LOOPs must not claim it
-	DeliveryState      string            `json:"deliveryState,omitempty"`   // merged, reopened
-	DeliveryMRURL      string            `json:"deliveryMrUrl,omitempty"`
-	DeliveryMRState    string            `json:"deliveryMrState,omitempty"` // merged (default branch), integrated (baseline), opened, closed, reopened, unknown
+	// ExecutionRunnerID runs this requirement's LOOPs on a project-shared
+	// machine, ahead of step and role bindings. Empty follows them.
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
+	LatestTaskID      string `json:"latestTaskId,omitempty"`
+	AutomationState   string `json:"automationState,omitempty"` // ignored means scheduled LOOPs must not claim it
+	DeliveryState     string `json:"deliveryState,omitempty"`   // merged, reopened
+	DeliveryMRURL     string `json:"deliveryMrUrl,omitempty"`
+	DeliveryMRState   string `json:"deliveryMrState,omitempty"` // merged (default branch), integrated (baseline), opened, closed, reopened, unknown
 	// DeliveryMRs lists one MR per delivered repository. DeliveryMRURL is its
 	// first entry and DeliveryMRState the aggregate (see SetDeliveryMRs).
 	DeliveryMRs       []DeliveryMR            `json:"deliveryMrs,omitempty"`

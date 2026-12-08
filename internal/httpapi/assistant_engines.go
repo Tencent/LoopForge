@@ -739,8 +739,9 @@ func discoverApprovalReviewAPIModels(ctx context.Context, protocol, apiKey, base
 		return discoverAssistantEngineModelsWithClient(ctx, client, false, "", apiKey, baseURL)
 	case runtime.AgentCLIProtocolGemini:
 		if baseURL == "" {
-			baseURL = "https://generativelanguage.googleapis.com"
+			baseURL = domain.GeminiAPIBaseURL
 		}
+		baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
 		return discoverGeminiModelsWithClient(ctx, client, apiKey, baseURL)
 	default:
 		return nil, fmt.Errorf("不支持的接口协议：%s", protocol)
