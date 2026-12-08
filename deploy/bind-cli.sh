@@ -11,7 +11,7 @@
 #
 # 可选参数：
 #   --name <名称>          机器显示名（默认主机名）
-#   --concurrency <N>      最大并发任务数（默认 1）
+#   --concurrency <N>      最大并发任务数（新装默认 8，重新接入沿用已保存的值）
 #   --workspace <目录>     工作区根目录（绝对路径，默认 ~/.agentflow-runner/workspace）
 #   --bin-dir <目录>       二进制安装目录（默认 ~/.local/bin）
 #   --from <文件>          使用本地已编译的 agentflow-runner 二进制
@@ -33,7 +33,7 @@ set -euo pipefail
 SERVER=""
 TOKEN=""
 NAME=""
-CONCURRENCY="1"
+CONCURRENCY=""
 WORKSPACE_ROOT=""
 BIN_DIR="${HOME}/.local/bin"
 LOCAL_BINARY=""
@@ -51,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     --server) SERVER="${2:-}"; shift 2 ;;
     --token) TOKEN="${2:-}"; shift 2 ;;
     --name) NAME="${2:-}"; shift 2 ;;
-    --concurrency) CONCURRENCY="${2:-1}"; shift 2 ;;
+    --concurrency) CONCURRENCY="${2:-}"; shift 2 ;;
     --workspace)
       if [[ "${2:-}" != /* || "${2:-}" == *[[:cntrl:]]* ]]; then
         echo "[bind-cli] 错误: --workspace 需要执行机器上的绝对路径" >&2
@@ -511,6 +511,10 @@ if [[ "$UPGRADE" == "1" ]]; then
   fi
 else
   [[ -n "$TOKEN" ]] || fail "必须提供 --token（执行器绑定码，或管理员下发的接入令牌）"
+  if [[ -z "$CONCURRENCY" && -f "$ENV_FILE" ]]; then
+    CONCURRENCY=$(awk 'sub(/^AGENTFLOW_RUNNER_CONCURRENCY=/, "") { print; exit }' "$ENV_FILE")
+  fi
+  CONCURRENCY="${CONCURRENCY:-8}"
 fi
 [[ -n "$SERVER" ]] || fail "必须提供 --server <平台地址或主机名>"
 
