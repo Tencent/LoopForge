@@ -176,9 +176,6 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	}
 	var models []assistantDiscoveredModel
 	if engine == runtime.AgentCLIAntigravity && protocol == runtime.AgentCLIProtocolGemini {
-		if baseURL == "" {
-			baseURL = "https://generativelanguage.googleapis.com"
-		}
 		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
 	} else if baseURL != "" {
 		models, err = assistantEngineDiscover(ctx, engine, anthropic, apiKey, baseURL)
@@ -250,6 +247,13 @@ func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runt
 }
 
 func discoverGeminiModels(ctx context.Context, key, baseURL string) ([]assistantDiscoveredModel, error) {
+	baseURL, err := domain.NormalizeAntigravityGeminiBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if baseURL == "" {
+		baseURL = domain.GeminiAPIBaseURL
+	}
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return discoverGeminiModelsWithClient(ctx, &client, key, baseURL)
@@ -261,7 +265,6 @@ func discoverGeminiModelsWithClient(ctx context.Context, client *http.Client, ke
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &c
 	}
-	baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1beta/models?pageSize=1000", nil)
 	if err != nil {
 		return nil, err

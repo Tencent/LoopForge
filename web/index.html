@@ -954,6 +954,7 @@
               <label class="as-field agent-id-field" id="agentIdField" hidden><span>标识 <small>创建后不能改</small></span><input name="id" required placeholder="issue-root-cause-analyst"><small class="agent-field-error" id="agentIdError" hidden></small></label>
               <label class="as-field"><span>职责 <small>一句话，列表和流程卡片里展示</small></span><div class="as-count-wrap"><input name="description" maxlength="160" placeholder="读 Issue 和源码，写出根因与修复计划，不改业务代码"><small class="as-count" id="agentDescCount" aria-hidden="true"></small></div></label>
               <div class="as-section-label">运行方式</div>
+              <label class="as-field" hidden><span>执行机器</span><select class="select" name="executionRunnerId" aria-describedby="agentExecutionRunnerHint"></select><small id="agentExecutionRunnerHint"></small></label>
               <div class="as-grid agent-runtime-grid">
                 <label class="as-field"><span>CLI</span>
                   <select name="executorId" class="select" id="agentExecutorSelect" aria-label="CLI" aria-describedby="agentExecutorStatus"></select>

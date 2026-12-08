@@ -1300,16 +1300,7 @@ function sectionHead(title,hint,count,unit){
 }
 // Mirrors usesSOPExecutorDefault: roles copied from a generic template keep
 // following the responsible user's default even when they name CodeBuddy.
-function flowNodeInheritsExecutor(n,agent){
-  const generic=catalogGeneric(state.workflow);
-  const projectId=state.workflow?.projectId||state.projectFilter||'';
-  const source=(state.workflow?.tags||[]).find(tag=>tag.startsWith('generic-source:'))?.slice('generic-source:'.length);
-  const template=(state.data.workflows||[]).find(w=>w.id===source&&catalogGeneric(w));
-  const fromTemplate=generic||template?.nodes?.some(node=>node.agentId&&(node.agentId===agent.id||`${node.agentId}-${projectId}`===agent.id));
-  const legacyTemplate=fromTemplate&&(agent.projectId||'')===(state.workflow?.projectId||'')&&agent.executorId==='codebuddy';
-  return !n.executorId&&(!agent.executorId||legacyTemplate)&&
-    !String(agent.model||'').trim()&&!String(agent.effort||'').trim();
-}
+function flowNodeInheritsExecutor(n,agent){return nodeFollowsOwnerExecutor(n,agent)}
 function agentBindCard(n){
   const agent=workflowAgent(n.agentId);
   const generic=catalogGeneric(state.workflow);
@@ -1510,7 +1501,7 @@ function flowRunnerExecutorWarning(n,runners,selected){
   const enabled=executors.filter(x=>(runner.runtimes||[]).some(rt=>rt.provider===x.kind&&rt.status!=='disabled'));
   const machine=runner.name||runner.id;
   const executorId=role.executorId||n.executorId||'codebuddy';
-  if(flowNodeInheritsExecutor(n,role)){
+  if(nodeFollowsOwnerExecutor(n,role)){
     return enabled.length?'':lfT(`「${machine}」没有启用任何 CLI，这一步运行时会失败。`,`${machine} has no CLI enabled, so this step will fail.`);
   }
   const executor=executors.find(x=>x.id===executorId);
