@@ -268,14 +268,14 @@ func sharedProviderLabel(provider string) string {
 // sharedProviderParam reads the engine of a shared credential. The older
 // /api/platform/codebuddy-key endpoint has no path parameter and stays
 // CodeBuddy-only.
-func sharedProviderParam(c *gin.Context) (string, bool) {
+func sharedProviderParam(c *gin.Context, lang locale.Language) (string, bool) {
 	raw := c.Param("provider")
 	if raw == "" {
 		raw = c.Query("provider")
 	}
 	provider, ok := domain.NormalizeSharedModelProvider(raw)
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "共享 Key 只支持 CodeBuddy、Codex 和 Claude Code"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("共享 Key 只支持 CodeBuddy、Codex 和 Claude Code", "Shared keys support CodeBuddy, Codex and Claude Code only.")})
 		return "", false
 	}
 	return provider, true
@@ -290,8 +290,9 @@ type platformModelKeyResponse struct {
 
 // platformModelKeyList shows every shared credential, without catalogs.
 func (h *usersHandlers) platformModelKeyList(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	if !h.isPlatformAdmin(c.Request) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以查看共享 Key"})
+		c.JSON(http.StatusForbidden, gin.H{"error": lang.Text("只有平台管理员可以查看共享 Key", "Only platform administrators can view the shared key.")})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"keys": h.repo.PlatformModelKeyStatuses()})
@@ -300,11 +301,11 @@ func (h *usersHandlers) platformModelKeyList(c *gin.Context) {
 // platformModelKeys shows and edits one engine's shared API Key. The key
 // itself is write-only: responses only say whether one is configured.
 func (h *usersHandlers) platformModelKeys(c *gin.Context) {
-	provider, ok := sharedProviderParam(c)
+	lang := locale.Request(c.Request)
+	provider, ok := sharedProviderParam(c, lang)
 	if !ok {
 		return
 	}
-	lang := locale.Request(c.Request)
 	switch c.Request.Method {
 	case http.MethodGet:
 		if !h.isPlatformAdmin(c.Request) {
@@ -443,11 +444,12 @@ func (h *usersHandlers) savePlatformModelKey(c *gin.Context, provider string) {
 // 共享模型 Key form. Nothing is stored; like verifyGitToken it answers 200
 // with a structured result so the form can show the reason.
 func (h *usersHandlers) probePlatformModelKey(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	if !h.isPlatformAdmin(c.Request) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以读取共享 Key 的模型"})
+		c.JSON(http.StatusForbidden, gin.H{"error": lang.Text("只有平台管理员可以读取共享 Key 的模型", "Only platform administrators can read the shared key's models.")})
 		return
 	}
-	provider, ok := sharedProviderParam(c)
+	provider, ok := sharedProviderParam(c, lang)
 	if !ok {
 		return
 	}
@@ -464,7 +466,7 @@ func (h *usersHandlers) probePlatformModelKey(c *gin.Context) {
 	if provider == domain.SharedModelProviderCodeBuddy {
 		// CodeBuddy's catalog follows the network environment and the CLI
 		// probe the page already runs on load, not a typed Base URL.
-		c.JSON(http.StatusOK, cliModelProbeResult{Error: "CodeBuddy 的模型按网络环境自动读取，不需要单独获取"})
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: lang.Text("CodeBuddy 的模型按网络环境自动读取，不需要单独获取", "CodeBuddy models follow the network environment; there is nothing to fetch separately.")})
 		return
 	}
 	apiKey, baseURL := strings.TrimSpace(input.APIKey), strings.TrimSpace(input.BaseURL)
@@ -476,7 +478,7 @@ func (h *usersHandlers) probePlatformModelKey(c *gin.Context) {
 			// The stored key is write-only: probing it against a Base URL
 			// other than its own would hand it to whoever runs that URL.
 			if !repo.SameSharedModelBaseURL(baseURL, stored.BaseURL) {
-				c.JSON(http.StatusOK, cliModelProbeResult{Error: "修改了 Base URL，请重新填写 " + sharedProviderLabel(provider) + " API Key 再获取模型"})
+				c.JSON(http.StatusOK, cliModelProbeResult{Error: lang.Text("修改了 Base URL，请重新填写 ", "The Base URL changed; re-enter the ") + sharedProviderLabel(provider) + lang.Text(" API Key 再获取模型", " API key to fetch its models.")})
 				return
 			}
 			apiKey = stored.APIKey
@@ -487,7 +489,7 @@ func (h *usersHandlers) probePlatformModelKey(c *gin.Context) {
 		return
 	}
 	if apiKey == "" {
-		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请先填写 " + sharedProviderLabel(provider) + " API Key"})
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: lang.Text("请先填写 ", "Enter the ") + sharedProviderLabel(provider) + lang.Text(" API Key", " API key first.")})
 		return
 	}
 	source := "remote"
@@ -504,11 +506,11 @@ func (h *usersHandlers) probePlatformModelKey(c *gin.Context) {
 	defer cancel()
 	models, err := assistantEngineDiscover(ctx, provider, assistantEngineAnthropicModels(provider, ""), apiKey, baseURL)
 	if err != nil {
-		c.JSON(http.StatusOK, cliModelProbeResult{Error: "获取模型列表失败：" + err.Error()})
+		c.JSON(http.StatusOK, cliModelProbeResult{Error: lang.Text("获取模型列表失败：", "Could not fetch the model list: ") + err.Error()})
 		return
 	}
 	if len(models) == 0 {
-		c.JSON(http.StatusOK, cliModelProbeResult{Connected: true, Error: "服务没有返回可用模型，可以手动添加模型"})
+		c.JSON(http.StatusOK, cliModelProbeResult{Connected: true, Error: lang.Text("服务没有返回可用模型，可以手动添加模型", "The service returned no models; you can add model IDs by hand.")})
 		return
 	}
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(provider, cliModelsOf(models), ""), Source: source, Connected: true})

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http/httptest"
@@ -19,6 +20,34 @@ func TestPlatformAdminsConfigureSharedKeysPerCLI(t *testing.T) {
 	st, client, owner, member := platformSettingsFixture(t)
 	stubCLIModelDiscovery(t)
 	const origin = "http://localhost"
+
+	// English mode: the same rejections and prompts answer in English, so the
+	// page never shows half-translated guidance after main localized them.
+	english := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-LoopForge-Language", "en")
+		r.AddCookie(owner)
+		w := httptest.NewRecorder()
+		client.h.ServeHTTP(w, r)
+		return w
+	}
+	for path, want := range map[string]string{
+		"/api/platform/model-keys/kimi":        "Shared keys support CodeBuddy",
+		"/api/platform/model-keys/codex/probe": "Enter the Codex API key first",
+	} {
+		method := "GET"
+		if strings.HasSuffix(path, "/probe") {
+			method = "POST"
+		}
+		if w := english(method, path, `{}`); w.Code != 400 && w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("english %s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+	}
+	if w := english("PUT", "/api/platform/model-keys/claude-code", `{"apiKey":"sk","models":[]}`); w.Code != 400 || !strings.Contains(w.Body.String(), "at least one allowed model") {
+		t.Fatalf("english empty models: %d %s", w.Code, w.Body.String())
+	}
 
 	if w := client.call(owner, "GET", "/api/platform/model-keys/kimi", "", ""); w.Code != 400 || !strings.Contains(w.Body.String(), "CodeBuddy") {
 		t.Fatalf("unsupported CLI: %d %s", w.Code, w.Body.String())
