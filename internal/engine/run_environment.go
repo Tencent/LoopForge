@@ -247,6 +247,12 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 		CodeBuddy: resolveCodeBuddyCredential(e.repo, userID),
 	}
 	if user, ok := e.repo.User(userID); ok {
+		// The machine a run was dispatched to decides which connection its
+		// default key is: a preflight and the real invocation then read the same
+		// account instead of approving one key and billing another.
+		if runner, ok := e.repo.Runner(run.ExecutionContext.ExecutionRunnerID); ok {
+			user = user.WithRunnerConnections(runner)
+		}
 		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		credentials.ClaudeCode = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
 		credentials.AgentCLI = runtime.AgentCLIUserCredentials(user)

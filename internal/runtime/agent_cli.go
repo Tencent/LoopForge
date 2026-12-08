@@ -790,6 +790,9 @@ func AgentCLIUserCredentials(user domain.User) map[string]ProviderCredential {
 
 // AgentCLIConnectionCredentials indexes a user's saved connections by the name
 // that identifies them, so a role or a turn can name the account to bill.
+// Every name the connection answers to is indexed, including a former name
+// kept after a rename: a saved role still carries the name it was written
+// with, and it has to resolve to the same key.
 func AgentCLIConnectionCredentials(user domain.User) map[string]map[string]ProviderCredential {
 	if len(user.AgentCLIConnections) == 0 {
 		return nil
@@ -798,16 +801,15 @@ func AgentCLIConnectionCredentials(user domain.User) map[string]map[string]Provi
 	for kind, connections := range user.AgentCLIConnections {
 		byName := make(map[string]ProviderCredential, len(connections))
 		for _, connection := range connections {
-			name := strings.TrimSpace(connection.Name)
-			if name == "" {
-				name = strings.TrimSpace(connection.ID)
-			}
-			if name == "" {
-				continue
-			}
-			byName[name] = ProviderCredential{
+			credential := ProviderCredential{
 				APIKey: connection.APIKey, BaseURL: connection.BaseURL,
 				Protocol: connection.Protocol, Models: connection.Models,
+			}
+			names := append([]string{connection.Name, connection.ID}, connection.Aliases...)
+			for _, name := range names {
+				if name = strings.TrimSpace(name); name != "" {
+					byName[name] = credential
+				}
 			}
 		}
 		if len(byName) > 0 {

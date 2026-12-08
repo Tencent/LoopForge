@@ -18,7 +18,7 @@ func TestAgentCLICredentialForNamedConnection(t *testing.T) {
 			AgentCLIConnections: map[string][]domain.AgentCLIConnection{
 				AgentCLIOpenCode: {
 					{ID: "single", Name: "single", Default: true, APIKey: "default-key", BaseURL: "https://default.example.com"},
-					{ID: "备份 Key", Name: "备份 Key", APIKey: "backup-key", BaseURL: "https://relay.example.com"},
+					{ID: "backup-id", Name: "备份 Key", Aliases: []string{"旧名字"}, APIKey: "backup-key", BaseURL: "https://relay.example.com"},
 				},
 			},
 		}),
@@ -33,6 +33,8 @@ func TestAgentCLICredentialForNamedConnection(t *testing.T) {
 	}{
 		{"default when the role names none", "", "default-key", "https://default.example.com", ""},
 		{"the named connection", "备份 Key", "backup-key", "https://relay.example.com", ""},
+		{"a name the connection carried before a rename", "旧名字", "backup-key", "https://relay.example.com", ""},
+		{"the connection id", "backup-id", "backup-key", "https://relay.example.com", ""},
 		{"a name that no longer exists", "已删除", "", "", "连接「已删除」不在你的个人配置里（可能已被删除，也可能属于别人），请重新选择模型或改用你自己的连接"},
 	}
 	for _, tc := range cases {
@@ -55,12 +57,13 @@ func TestAgentCLICredentialForNamedConnection(t *testing.T) {
 	}
 }
 
-// The index is keyed by name, which is the identity the menus and sessions use.
+// The index is keyed by every name a saved reference can carry: the current
+// name, the id, and a former name kept after a rename.
 func TestAgentCLIConnectionCredentialsIndexesByName(t *testing.T) {
 	index := AgentCLIConnectionCredentials(domain.User{
 		AgentCLIConnections: map[string][]domain.AgentCLIConnection{
 			AgentCLIOpenCode: {
-				{ID: "legacy-id", Name: "备份 Key", APIKey: "backup-key", BaseURL: "https://relay.example.com"},
+				{ID: "legacy-id", Name: "备份 Key", Aliases: []string{"旧名字"}, APIKey: "backup-key", BaseURL: "https://relay.example.com"},
 				{ID: "only-id", APIKey: "legacy-key"},
 			},
 			AgentCLIDeepSeek: {},
@@ -69,8 +72,10 @@ func TestAgentCLIConnectionCredentialsIndexesByName(t *testing.T) {
 	if len(index) != 1 {
 		t.Fatalf("index = %+v", index)
 	}
-	if index[AgentCLIOpenCode]["备份 Key"].APIKey != "backup-key" {
-		t.Fatalf("named connection missing: %+v", index[AgentCLIOpenCode])
+	for _, name := range []string{"备份 Key", "legacy-id", "旧名字"} {
+		if index[AgentCLIOpenCode][name].APIKey != "backup-key" {
+			t.Fatalf("%q missing from %+v", name, index[AgentCLIOpenCode])
+		}
 	}
 	if index[AgentCLIOpenCode]["only-id"].APIKey != "legacy-key" {
 		t.Fatalf("a connection without a name falls back to its id: %+v", index[AgentCLIOpenCode])
