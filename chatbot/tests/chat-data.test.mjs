@@ -25,6 +25,18 @@ test("real image attachment appears as an authenticated artifact independently o
   assert(!visibleText(message).includes("/private"));
   assert(!visibleText(message).includes("![hero])"));
 });
+test("system-generated artifact names follow the locale and explicit filenames are preserved", () => {
+  const session = { messages: [{ role: "assistant", content: [
+    "```csv", "amount,155", "```",
+    "```csv filename=明细.csv", "amount,135", "```",
+  ].join("\n") }] };
+  const english = collectArtifacts(session, { language: "en" });
+  const chinese = collectArtifacts(session, { language: "zh" });
+  assert.deepEqual(english.map((artifact) => artifact.name), ["code-1-1.csv", "明细.csv"]);
+  assert.deepEqual(chinese.map((artifact) => artifact.name), ["代码-1-1.csv", "明细.csv"]);
+  assert.equal(english[0].source, "AI-generated");
+  assert.equal(english[0].id, chinese[0].id);
+});
 test("image, chart, code and LOOP drafts share one artifact list and remain stable after reload", () => {
   const session = {
     id: "chat-2",

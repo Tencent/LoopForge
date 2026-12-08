@@ -247,8 +247,47 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   artifactModal.close();
   await app.evaluate(`previewArtifact(state.activeRun,'art-ndjson')`);
   assert.match(app.document.querySelector('#artifactPreview .artifact-content').textContent, /"id":1/);
-  app.window.HTMLAnchorElement.prototype.click = clickAnchor;
   artifactModal.close();
+
+  // Interactive HTML prototype deliverable preview + viewport switch + source mode.
+  app.router.get('/api/runs/run-x/artifacts/art-html', {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    body: '<!doctype html><html><body><button>Pay</button></body></html>',
+  });
+  app.router.get('/api/runs/run-x/artifacts/art-md-proto', {
+    status: 200,
+    headers: { 'content-type': 'text/markdown; charset=utf-8' },
+    body: '# PRD\n\n```html filename=checkout.html\n<!doctype html><button>Buy</button>\n```',
+  });
+  app.evaluate(`
+    state.activeRun.artifacts.push(
+      {id:'art-html',nodeId:'b',name:'交互原型',path:'out/prototype.html',attempt:2,size:512,sha256:'cafe',mediaType:'text/html'},
+      {id:'art-md-proto',nodeId:'b',name:'prd.md',path:'out/prd.md',attempt:2,size:256,sha256:'beef',mediaType:'text/markdown'}
+    );
+  `);
+  await app.evaluate(`previewArtifact(state.activeRun,'art-html')`);
+  assert.equal(artifactModal.open, true);
+  assert.equal(app.document.querySelector('#artifactPreviewHeading .artifact-preview-icon').textContent, 'HTML');
+  const htmlFrame = artifactModal.querySelector('.req-proto-frame');
+  assert.ok(htmlFrame, 'HTML prototype artifact should render a sandboxed iframe');
+  assert.equal(htmlFrame.getAttribute('sandbox'), 'allow-scripts allow-forms');
+  assert.equal(htmlFrame.getAttribute('src'), '/api/runs/run-x/artifacts/art-html');
+  artifactModal.querySelector('[data-vp="mobile"]').click();
+  assert.ok(artifactModal.querySelector('.req-proto-stage.is-mobile'), 'viewport switcher updates stage class');
+  artifactModal.querySelector('[data-mode="source"]').click();
+  assert.match(artifactModal.querySelector('.artifact-content').textContent, /<button>Pay<\/button>/);
+  artifactModal.close();
+
+  // Markdown deliverable with embedded ```html prototype auto-enhances into interactive preview.
+  await app.evaluate(`previewArtifact(state.activeRun,'art-md-proto')`);
+  const embeddedFrame = artifactModal.querySelector('.md-html-preview-frame');
+  assert.ok(embeddedFrame, 'Markdown deliverable HTML code block should render interactive preview iframe');
+  assert.equal(embeddedFrame.getAttribute('sandbox'), 'allow-scripts');
+  assert.match(artifactModal.querySelector('.md-code-lang').textContent, /checkout\.html/);
+  artifactModal.close();
+
+  app.window.HTMLAnchorElement.prototype.click = clickAnchor;
   app.evaluate(`toast('Outside artifact preview')`);
   assert.match(app.document.querySelector('#toastContainer').textContent, /Outside artifact preview/);
   app.evaluate(`
@@ -267,6 +306,21 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`editPreviewBackend(state.activeRun)`);
   assert.equal(app.evaluate(`state.runPreview.backendUrl`), 'https://new-api.example');
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('https://preview.example/probe')`), 'https://preview.example/probe');
+  // One TCP port serves one protocol, but only the panel's own origin is
+  // known to speak this page's protocol: another port on this host may still
+  // serve TLS, so the flip stays worth probing here. (The panel's own :8090
+  // origin skips the probe — see the dedicated test below.)
+  const callsBeforeProbe = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'https://127.0.0.1:8090/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  // Port 80 flips to 443, the one probe that can succeed; it stays speculative.
+  const httpsProbe = await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:80/preview/token/')`);
+  assert.equal(httpsProbe, 'https://127.0.0.1/preview/token/');
+  assert.ok(app.router.calls.length > callsBeforeProbe);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
 
   app.router.get('/api/runs/run-x', { ...app.evaluate('structuredClone(state.activeRun)'), status: 'cancelled' });
   app.router.post('/api/runs/run-x/cancel', { ok: true });
@@ -301,7 +355,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   assert.equal(child.focus.node.id, 'approve');
   assert.match(child.graph.text, /子 LOOP/);
   assert.match(child.panel, /Child Flow/);
-  assert.match(child.callout, /人工审批/);
+  assert.match(child.callout, /待人工确认/);
   assert.deepEqual(child.ids, ['child-1']);
   app.evaluate(`
     state.activeRun={id:'run-live',status:'running',nodes:{},telemetry:[]};state.selectedRun='run-live';state.selectedRunNode='';
@@ -341,6 +395,28 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   `);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(app.evaluate(`state.activeRun.id`), 'run-select');
+});
+
+test('preview session URL probing skips only the panel\'s own origin', async (t) => {
+  const app = await loadApp({ origin: 'http://127.0.0.1:8090' });
+  t.after(app.close);
+  // The e2e panel serves plain http on its own :8090, so a protocol flip on
+  // that exact origin can never answer: resolve directly, no probe at all.
+  const before = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:8090/preview/token/')`),
+    'http://127.0.0.1:8090/preview/token/');
+  assert.equal(app.router.calls.length, before);
+  // A cross-host public URL that kept its port may serve only TLS — the
+  // AGENTFLOW_PREVIEW_PUBLIC_URL=https://host:port deployment: probing is the
+  // only signal, and it must resolve to the https address.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://preview.example.com:8090/preview/token/')`),
+    'https://preview.example.com:8090/preview/token/');
+  assert.ok(app.router.calls.length > before);
+  assert.equal(app.router.calls.at(-1).url.protocol, 'https:');
+  // Another port on this host may serve TLS too: keep probing it as well.
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1:9443/preview/token/')`),
+    'https://127.0.0.1:9443/preview/token/');
+  assert.ok(app.router.calls.length > before);
 });
 
 test('run activation waits for workspace restoration, deduplicates intent, and freezes expected node state', async (t) => {

@@ -172,14 +172,19 @@ func TestCursorCredentialResolvesSavedFamily(t *testing.T) {
 		t.Fatalf("argv before the credential: %q", command.Argv)
 	}
 	home := AgentCLIHome{Base: t.TempDir(), Rel: "home"}
-	argv, env, err := ApplyAgentCLICredential(AgentCLICursor, ProviderCredential{APIKey: "crsr_x", Models: catalog}, command.AgentCLI, home, home.Base, command.Argv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if i := slices.Index(argv, "--model"); argv[i+1] != "widget-extra-high" || env["CURSOR_API_KEY"] != "crsr_x" {
-		t.Fatalf("bound argv %q env %v", argv, env)
-	}
-	if argv[len(argv)-1] != "p" {
-		t.Fatalf("prompt moved: %q", argv)
+	for _, key := range []string{"crsr_test", "grok_test"} {
+		argv, env, err := ApplyAgentCLICredential(AgentCLICursor, ProviderCredential{APIKey: key, Models: catalog}, command.AgentCLI, home, home.Base, command.Argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.Index(argv, "--model"); i < 0 || argv[i+1] != "widget-extra-high" {
+			t.Fatalf("bound argv %q", argv)
+		}
+		if env["CURSOR_API_KEY"] != key {
+			t.Fatal("expected the Cursor API key to be passed through unchanged")
+		}
+		if argv[len(argv)-1] != "p" {
+			t.Fatalf("prompt moved: %q", argv)
+		}
 	}
 }

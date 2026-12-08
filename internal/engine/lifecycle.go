@@ -149,6 +149,7 @@ func (e *Engine) forceTerminate(runID, status, msg string) {
 				} else {
 					nr.Status = "failed"
 					nr.Error = msg
+					nr.RecoveryState = domain.RunRecoveryNone
 				}
 				nr.FinishedAt = now
 			}
