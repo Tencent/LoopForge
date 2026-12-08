@@ -263,7 +263,13 @@ function fireVisible(ctx) {
   const stages = [{ name: 'A', value: 10 }, { name: 'B', value: 8 }, { name: 'C', value: 2 }, { name: 'D', value: 2 }];
   const funnel = ctx.obsFunnelOption(stages, opts);
   same(funnel.series[0].data.map(stage => stage.value), [10, 8, 2, 2]);
-  assert.equal(funnel.series[0].label.formatter({ dataIndex: 2 }), '2');
+  const label = index => funnel.series[0].label.formatter({ dataIndex: index });
+  assert.equal(label(0), '10');
+  assert.match(label(1), /20%/);
+  assert.match(label(2), /75% · 最大阶段降幅/);
+  assert.equal(label(3), '2');
+  const growing = ctx.obsFunnelOption([{ name: 'A', value: 2 }, { name: 'B', value: 4 }], opts);
+  assert.equal(growing.series[0].label.formatter({ dataIndex: 1 }), '4');
 
   const owners = ctx.obsOwnersOption([{ name: 'u', delivered: 2, active: 1, undelivered: 3 }], opts);
   same(owners.series.map(s => s.data[0]), [2, 1, 3]);

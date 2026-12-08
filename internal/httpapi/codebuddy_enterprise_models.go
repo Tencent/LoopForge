@@ -12,6 +12,8 @@ import (
 	"agentflow/internal/domain"
 )
 
+const codeBuddyEnterpriseModelLimit = 100
+
 type codeBuddyEnterpriseCatalogUnavailable struct{ error }
 
 // CodeBuddy loads the enterprise catalog from its product configuration.
@@ -89,7 +91,7 @@ func discoverEnterpriseCodeBuddyModels(ctx context.Context, apiKey, baseURL stri
 		}
 		seen[id] = true
 		models = append(models, assistantDiscoveredModel{ID: id, Name: names[id]})
-		if len(models) == assistantDiscoveryMaxModels {
+		if len(models) == codeBuddyEnterpriseModelLimit {
 			break
 		}
 	}

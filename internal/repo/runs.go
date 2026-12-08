@@ -1277,6 +1277,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	if err != nil {
 		return fmt.Errorf("write run %s: %w", run.ID, err)
 	}
+	if current.ID == "" {
+		if err := r.freezeRunIssueAssets(tx, run); err != nil {
+			return fmt.Errorf("freeze run %s issue attachments: %w", run.ID, err)
+		}
+	}
 	// Nodes: upsert every node of the run.
 	for id, node := range run.Nodes {
 		if node == nil {
@@ -1411,7 +1416,7 @@ func clipUTF8Column(s string, maxBytes int) string {
 }
 
 // DeleteRun removes a settled run together with all of its children (nodes,
-// events, telemetry, logs, artifacts). Live runs (running/waiting) must be
+// events, telemetry, logs, artifacts and issue inputs). Live runs must be
 // cancelled first so engine scheduler state stays consistent. Deleting only
 // releases a slot, so no admission lock is needed; the row lock and status
 // re-check keep a queued run from being promoted mid-delete.
@@ -1433,7 +1438,7 @@ func (r *RunsRepo) DeleteRun(id string) error {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
 		}
-		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints"} {
+		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints", "run_issue_assets"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {
 				return fmt.Errorf("runs delete %s: %w", id, err)
 			}
