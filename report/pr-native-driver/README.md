@@ -49,12 +49,16 @@ bwrap: No permissions to create a new namespace, likely because the kernel does 
 
 ## 修复后实测
 
-同一套环境，修复版（宿主有可用的 bwrap，用 stand-in 让其零开销返回后命令在原工作区执行）：
+同一套环境，修复版：
 
 - 预检接口 `POST /api/runs/preflight` 在宿主不可用时返回 blocker：`平台当前不支持沙箱「E2E 轻量沙箱」：轻量隔离需要 macOS 的 sandbox-exec 或 Linux 上可用的 bubblewrap（docker 等容器内需开启用户命名空间）`
 - 真实 LOOP（需求澄清 → 方案设计 → 人工确认 → 实现）在 native 沙箱上跑通前两个 Agent 节点，人工门禁等待审批：
 
 ![修复后 native 沙箱真实 LOOP](images/fixed-chain-approval.png)
+
+修复版完整跑到成功（5/5 节点：需求澄清 → 方案设计 → 人工确认 → 实现 → 汇总）：
+
+![修复后完整成功](images/fixed-chain-succeeded.png)
 
 ## 说明
 
