@@ -15,10 +15,12 @@ func TestLanguageSwitchOptionsAreRadios(t *testing.T) {
 				return a.Val
 			}
 		}
-	attr := func(node *html.Node, key string) string {
-		for _, a := range node.Attr {
-			if a.Key == key {
-				return a.Val
+		return ""
+	}
+	for path, want := range map[string][]string{"index.html": {"langToggle"}, "login.html": {"loginLang"}} {
+		doc, err := html.Parse(strings.NewReader(readThemeSource(t, path)))
+		if err != nil {
+			t.Fatal(err)
 		}
 		var groups []string
 		for group := range doc.Descendants() {
