@@ -104,19 +104,19 @@ func shortIssueTitle(title string) string {
 func issueStatusText(status string, lang locale.Language) string {
 	switch status {
 	case "backlog":
-		return lang.Text("待规划", "backlog")
+		return lang.Text("待规划", "Backlog")
 	case "todo":
-		return lang.Text("待处理", "to do")
+		return lang.Text("待处理", "Todo")
 	case "in_progress":
-		return lang.Text("进行中", "in progress")
+		return lang.Text("进行中", "In progress")
 	case "in_review":
-		return lang.Text("评审中", "in review")
+		return lang.Text("评审中", "In review")
 	case "blocked":
-		return lang.Text("已阻塞", "blocked")
+		return lang.Text("已阻塞", "Blocked")
 	case "cancelled":
-		return lang.Text("已取消", "cancelled")
+		return lang.Text("已取消", "Cancelled")
 	case "":
-		return lang.Text("未开始", "not started")
+		return lang.Text("未开始", "Not started")
 	}
 	return status
 }

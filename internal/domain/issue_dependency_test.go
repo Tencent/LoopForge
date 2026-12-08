@@ -34,7 +34,7 @@ func TestUnmetIssuePrerequisitesListsUnfinishedDependenciesThenChildren(t *testi
 	if len(parent) != 2 || parent[0].ID != "login" || parent[1].ID != "orders" || parent[0].Relation != IssuePrerequisiteChild {
 		t.Fatalf("parent unmet = %+v, want the unfinished children by number without the cancelled one", parent)
 	}
-	if got := IssuePrerequisitesBlockedReason(parent, locale.English); !strings.HasPrefix(got, "Child requirements not completed: #2 登录 (in progress), #4") {
+	if got := IssuePrerequisitesBlockedReason(parent, locale.English); !strings.HasPrefix(got, "Child requirements not completed: #2 登录 (In progress), #4") {
 		t.Fatalf("english reason = %q", got)
 	}
 
