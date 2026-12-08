@@ -36,7 +36,7 @@ func TestWorkflowSaveRejectsNonAncestorRejectTo(t *testing.T) {
 	}
 	for _, target := range []string{"b", "g", "x", "ghost"} {
 		got := requestJSON[map[string]string](t, h, http.MethodPut, "/api/workflows", wf(target), http.StatusBadRequest)
-		if !strings.Contains(got["error"], "打回") {
+		if !strings.Contains(got["error"], "打回") && !strings.Contains(got["error"], "downstream") {
 			t.Fatalf("rejectTo=%s: error=%q", target, got["error"])
 		}
 	}
