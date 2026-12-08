@@ -97,6 +97,44 @@ test('English executor setup localizes each provider form and key guide', async 
   }
 });
 
+test('Antigravity shows the Base URL guidance for the selected protocol in setup and edit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate("state.currentUser={id:1,isGuest:false};state.data.users[0]=state.currentUser;renderPersonalSettings();openCredentialWizard('agentCli.agy')");
+  const gemini = 'https://generativelanguage.googleapis.com';
+  const gateway = 'https://gateway.example.com/v1';
+  const enter = (field, value) => {
+    field.value = value;
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const baseURL = (form, placeholder, note) => {
+    const input = form.querySelector('input[name="extra"]');
+    assert.equal(input.placeholder, placeholder);
+    assert.match(input.closest('label').querySelector('em').textContent, note);
+    return input;
+  };
+  const wizard = app.document.querySelector('#credentialWizard');
+  const wizardProtocol = wizard.querySelector('select[name="protocol"]');
+  assert.equal(wizardProtocol.value, 'gemini');
+  baseURL(wizard, gemini, /留空直连官方服务.*\/v1beta/);
+  enter(wizardProtocol, 'chat');
+  const wizardURL = baseURL(wizard, gateway, /OpenAI 兼容网关必填/);
+  enter(wizardURL, 'https://proxy.example.test/gemini');
+  enter(wizardProtocol, 'gemini');
+  assert.equal(baseURL(wizard, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/gemini');
+
+  app.evaluate("closeCredentialWizard(true);state.currentUser.agentCliCredentials={agy:{apiKeyConfigured:true,protocol:'chat',baseUrl:'https://proxy.example.test/v1'}};renderPersonalSettings()");
+  const row = app.document.querySelector('[data-credential-row="agentCli.agy"]');
+  row.querySelector('.credential-row-main').click();
+  const editProtocol = row.querySelector('select[name="protocol"]');
+  baseURL(row, gateway, /OpenAI 兼容网关必填/);
+  enter(editProtocol, 'gemini');
+  assert.equal(baseURL(row, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/v1');
+  row.querySelector('[data-credential-act="cancel"]').click();
+  assert.equal(editProtocol.value, 'chat');
+  baseURL(row, gateway, /OpenAI 兼容网关必填/);
+});
+
 test('Claude Code credentials show and save the chosen auth method on setup and edit', async (t) => {
   const app = await loadApp();
   t.after(app.close);
