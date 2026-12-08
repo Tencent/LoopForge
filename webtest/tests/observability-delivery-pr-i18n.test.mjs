@@ -34,7 +34,7 @@ const analytics = {
   ],
 };
 
-async function deliveryPage(t, { lang = '', scope = 'project' } = {}) {
+async function deliveryPage(t, { lang = 'zh', scope = 'project' } = {}) {
   const app = await loadApp({ lang });
   t.after(app.close);
   app.evaluate(`
@@ -90,7 +90,8 @@ for (const scope of ['project', 'user']) {
     const view = document.querySelector('#observabilityView');
     assert.deepEqual(leftoverChinese(window, view), []);
     const skipped = [...view.querySelectorAll('[data-i18n-skip]')].map(el => el.textContent);
-    for (const name of [TITLE, LOOP, PROJECT]) assert.ok(skipped.includes(name), `${name} is shown as typed`);
+    const expected = scope === 'project' ? [TITLE, LOOP, PROJECT] : [TITLE, LOOP];
+    for (const name of expected) assert.ok(skipped.includes(name), `${name} is shown as typed`);
     assert.ok(skipped.some(text => text.includes(OWNER)), 'owner name is shown as typed');
     // The dictionary would otherwise rewrite these names fragment by fragment.
     assert.notEqual(window.lfTranslate(TITLE), TITLE);

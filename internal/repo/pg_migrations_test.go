@@ -579,7 +579,8 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"061_knowledge_connectors.sql", "062_knowledge_usage_counts.sql", "063_knowledge_usage_events.sql", "064_user_disabled.sql"} {
+	for _, name := range []string{"061_knowledge_connectors.sql", "062_knowledge_usage_counts.sql", "063_knowledge_usage_events.sql", "064_user_disabled.sql",
+		"065_api_tokens_sealed_token.sql", "066_preview_site_backends.sql", "067_runner_display_name.sql"} {
 		raw, err := os.ReadFile(pgMigrations + name)
 		if err != nil {
 			t.Fatal(err)
@@ -591,7 +592,7 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 		}
 	}
 	var n int
-	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name IN ('disabled_at', 'disabled_by')) OR (table_name = 'knowledge_document_usage_counts' AND column_name = 'cited_count') OR (table_name = 'knowledge_connectors' AND column_name = 'config_json' AND data_type = 'jsonb'))`).Row().Scan(&n); err != nil || n != 4 {
-		t.Fatalf("columns = %d, %v; want 4", n, err)
+	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name IN ('disabled_at', 'disabled_by')) OR (table_name = 'knowledge_document_usage_counts' AND column_name = 'cited_count') OR (table_name = 'knowledge_connectors' AND column_name = 'config_json' AND data_type = 'jsonb') OR (table_name = 'api_tokens' AND column_name = 'sealed_token') OR (table_name = 'run_previews' AND column_name = 'site_backends') OR (table_name = 'runners' AND column_name = 'display_name'))`).Row().Scan(&n); err != nil || n != 7 {
+		t.Fatalf("columns = %d, %v; want 7", n, err)
 	}
 }

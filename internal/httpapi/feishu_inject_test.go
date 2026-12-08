@@ -42,7 +42,7 @@ func TestWorkspaceTurnBindsFeishuBesideGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(prompt), `"。\n" + h.feishuWorkspaceNote(toolSession.User.ID)`) {
+	if !strings.Contains(string(prompt), `".\n" + h.feishuWorkspaceNote(toolSession.User.ID)`) {
 		t.Fatal("the workspace prompt must carry the speaker's Feishu note")
 	}
 }

@@ -5,8 +5,6 @@ import (
 	"agentflow/internal/procwatch"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +22,7 @@ type dockerSandbox struct {
 	profile              domain.SandboxProfile
 	requirements         SandboxRequirements
 	dockerfile           domain.DockerfileDefinition
+	imageCache           dockerImageCache
 	privilegedSetting    privilegedSandboxSettingLookup
 	limits               dockerSandboxLimits
 	builtImage           string
@@ -198,6 +196,7 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	if err != nil {
 		return "", err
 	}
+	command = prepareOpenCodeCommand(command, func() string { return s.openCodeVersion(ctx, command, cliPath) })
 	if relay := command.gitSSHRelay; relay != nil {
 		stop, err := s.startGitSSHRelay(ctx, relay)
 		if err != nil {
@@ -234,11 +233,7 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	toolchain := s.toolchainExecEnv()
 	args = append(args, toolchain...)
 	args = append(args, s.name)
-	argv := dockerWorkspaceExecArgv(command.Argv)
-	if command.WorkingDir != "" {
-		argv = append([]string{"sh", "-lc", dockerMCPCallLaunch + dockerCLISharedPathSetup +
-			`cd "$1" && shift && exec "$@"`, "conversation", command.WorkingDir}, dropShellLoginFlag(command.Argv)...)
-	}
+	argv := dockerProcessArgv(command)
 	processFile := ""
 	if command.OwnProcessGroup && (s.requirements.ConversationRoot != "" || len(toolchain) > 0) {
 		if s.requirements.ConversationRoot != "" {
@@ -282,12 +277,16 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 		return "", fmt.Errorf("%w: sandbox workspace: %w", errProcessNotStarted, err)
 	}
 	image := strings.TrimSpace(s.builtImage)
+	var release func()
 	if image == "" {
-		image, err = ensureDockerImage(ctx, workspace, s.dockerfile)
-		if err != nil {
-			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
-		}
+		image, release, err = s.imageCache.acquire(ctx, workspace, s.dockerfile)
+	} else {
+		release, err = s.imageCache.retain(ctx, image)
 	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
+	defer release()
 	userSpec := ""
 	if os.Geteuid() != 0 {
 		configured, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Config.User}}", image).CombinedOutput()
@@ -374,6 +373,14 @@ func dockerNetworkIsolatedRunArgs(
 	args = append(args, "--entrypoint", argv[0], image)
 	args = append(args, argv[1:]...)
 	return args
+}
+
+func dockerProcessArgv(command CommandSpec) []string {
+	if command.WorkingDir == "" {
+		return dockerWorkspaceExecArgv(command.Argv)
+	}
+	return append([]string{"sh", "-lc", dockerMCPCallLaunch + dockerCLISharedPathSetup +
+		`cd "$1" && shift && exec "$@"`, "conversation", command.WorkingDir}, dropShellLoginFlag(command.Argv)...)
 }
 
 // dockerWorkspaceExecArgv runs argv inside /workspace without docker exec -w.
@@ -799,7 +806,6 @@ func createDocker(ctx context.Context, id, workspace string, p domain.SandboxPro
 }
 
 const dockerSandboxPrefix = "agentflow-"
-const dockerCachedImagePrefix = "agentflow-img-"
 const dockerTempImagePrefix = "agentflow-tmp-"
 
 func dockerContainerName(id string) string { return dockerSandboxPrefix + id }
@@ -815,29 +821,6 @@ func dropEphemeralDockerImage(image string) {
 		return
 	}
 	_ = exec.Command("docker", "rmi", "-f", image).Run()
-}
-
-func cachedDockerImageName(dockerfile domain.DockerfileDefinition) string {
-	sum := sha256.Sum256(dockerImageCacheKey(dockerfile))
-	return dockerCachedImagePrefix + hex.EncodeToString(sum[:])[:16]
-}
-
-func dockerImageCacheKey(dockerfile domain.DockerfileDefinition) []byte {
-	var b strings.Builder
-	b.WriteString(dockerfile.Content)
-	b.WriteByte(0)
-	names := make([]string, 0, len(dockerfile.Files))
-	for name := range dockerfile.Files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		b.WriteString(name)
-		b.WriteByte(0)
-		b.WriteString(dockerfile.Files[name])
-		b.WriteByte(0)
-	}
-	return []byte(b.String())
 }
 
 func dockerImageExists(ctx context.Context, image string) bool {
@@ -879,106 +862,6 @@ func lockDockerImage(ctx context.Context, image string) (func(), error) {
 		case <-active:
 		}
 	}
-}
-
-// DockerImageCached reports whether this Dockerfile already has a local cache
-// tag. Used by the engine to tell first-run users that a long image build is
-// about to start, instead of looking like the node never began.
-func DockerImageCached(ctx context.Context, dockerfile domain.DockerfileDefinition) bool {
-	if strings.TrimSpace(dockerfile.Content) == "" {
-		return false
-	}
-	if image := isolatedRuntimeImage(dockerfile); image != "" {
-		return dockerImageExists(ctx, image)
-	}
-	return dockerImageExists(ctx, cachedDockerImageName(effectiveIsolatedDockerfile(dockerfile)))
-}
-
-func reclaimCachedDockerImages(ctx context.Context, keep map[string]struct{}) (int, error) {
-	listed, err := listCachedDockerImages(ctx)
-	if err != nil {
-		return 0, err
-	}
-	inUse, err := cachedDockerImagesInUse(ctx)
-	if err != nil {
-		return 0, err
-	}
-	removed := 0
-	for _, image := range staleCachedDockerImages(listed, keep, inUse) {
-		if out, err := exec.CommandContext(ctx, "docker", "rmi", "-f", image).CombinedOutput(); err != nil {
-			return removed, fmt.Errorf("docker rmi %s: %w: %s", image, err, strings.TrimSpace(string(out)))
-		}
-		removed++
-	}
-	return removed, nil
-}
-
-func listCachedDockerImages(ctx context.Context) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "docker", "images", "--format", "{{.Repository}}", "--filter", "reference="+dockerCachedImagePrefix+"*").Output()
-	if err != nil {
-		return nil, fmt.Errorf("docker images: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return parseCachedDockerImageNames(string(out)), nil
-}
-
-func cachedDockerImagesInUse(ctx context.Context) (map[string]struct{}, error) {
-	out, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--format", "{{.Image}}").Output()
-	if err != nil {
-		return nil, fmt.Errorf("docker ps: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	used := map[string]struct{}{}
-	for _, image := range parseCachedDockerImageNames(string(out)) {
-		used[image] = struct{}{}
-	}
-	return used, nil
-}
-
-func parseCachedDockerImageNames(out string) []string {
-	var names []string
-	seen := map[string]struct{}{}
-	for _, line := range strings.Split(out, "\n") {
-		name := normalizeCachedDockerImageName(line)
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		names = append(names, name)
-	}
-	return names
-}
-
-func normalizeCachedDockerImageName(raw string) string {
-	name := strings.TrimSpace(raw)
-	if name == "" {
-		return ""
-	}
-	if tag := strings.LastIndex(name, ":"); tag > 0 && !strings.Contains(name[tag:], "/") {
-		name = name[:tag]
-	}
-	if !strings.HasPrefix(name, dockerCachedImagePrefix) {
-		return ""
-	}
-	return name
-}
-
-func staleCachedDockerImages(listed []string, keep, inUse map[string]struct{}) []string {
-	var stale []string
-	for _, image := range listed {
-		if !strings.HasPrefix(image, dockerCachedImagePrefix) {
-			continue
-		}
-		if _, ok := keep[image]; ok {
-			continue
-		}
-		if _, ok := inUse[image]; ok {
-			continue
-		}
-		stale = append(stale, image)
-	}
-	return stale
 }
 
 func (s *dockerSandbox) ensureStarted(ctx context.Context) error {
@@ -1116,10 +999,11 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	if err != nil {
 		return err
 	}
-	built, err := ensureDockerImage(ctx, workspace, s.dockerfile)
+	built, release, err := s.imageCache.acquire(ctx, workspace, s.dockerfile)
 	if err != nil {
 		return err
 	}
+	defer release()
 	image := built
 	args := []string{"--init"}
 	if p.Privileged {
@@ -1397,29 +1281,27 @@ func prepareDockerfileBuildContext(workspace string, dockerfile domain.Dockerfil
 	return root, nil
 }
 
-func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.DockerfileDefinition) (string, error) {
-	if image := isolatedRuntimeImage(dockerfile); image != "" {
-		if !dockerImageExists(ctx, image) {
-			return "", fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon", image)
-		}
-		return image, nil
-	}
-	dockerfile = effectiveIsolatedDockerfile(dockerfile)
-	image := cachedDockerImageName(dockerfile)
+func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.DockerfileDefinition, image, legacyImage string) error {
 	if dockerImageExists(ctx, image) {
-		return image, nil
+		return nil
 	}
 	unlock, err := lockDockerImage(ctx, image)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer unlock()
 	if dockerImageExists(ctx, image) {
-		return image, nil
+		return nil
+	}
+	// Retag an existing cache before using it so older engines sweeping legacy
+	// names cannot remove the reference this sandbox is about to create from.
+	// Keep the old tag available to engines and runners that still use it.
+	if dockerImageExists(ctx, legacyImage) && exec.CommandContext(ctx, "docker", "tag", legacyImage, image).Run() == nil {
+		return nil
 	}
 	contextDir, err := prepareDockerfileBuildContext(workspace, dockerfile)
 	if err != nil {
-		return "", err
+		return err
 	}
 	args := dockerBuildArgs(image, contextDir)
 	watch := dockerBuildWatch(dockerfile)
@@ -1450,9 +1332,9 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 	if err != nil {
 		// Only the tail: a build killed after minutes of apt output used to
 		// carry all of it in the error.
-		return "", fmt.Errorf("docker build: %w: %s", err, tail)
+		return fmt.Errorf("docker build: %w: %s", err, tail)
 	}
-	return image, nil
+	return nil
 }
 
 // A Dockerfile step can work quietly for an arbitrary amount of time.
@@ -1535,22 +1417,43 @@ func isolatedRuntimeImage(dockerfile domain.DockerfileDefinition) string {
 }
 
 // The fork's built-in image also ships python3-pip and python3-venv (fork
-// migration 036_generic_backend_pip) so test roles can install Python tools.
-const isolatedDockerfileBase = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends git openssh-client python3 python3-pip python3-venv ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
+// migration 036_generic_backend_pip) so test roles can install Python tools,
+// and gh like upstream v0.4.5 (#1646).
+const (
+	isolatedDockerfileHeader           = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends "
+	isolatedDockerfilePackages         = "git openssh-client python3 python3-pip python3-venv ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
+	upstreamIsolatedDockerfilePackages = "git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
+	isolatedDockerfileBase             = isolatedDockerfileHeader + "gh " + isolatedDockerfilePackages
+	isolatedDockerfileCLIs             = "RUN npm install -g @openai/codex @anthropic-ai/claude-code\nARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code\nRUN if [ -n \"$CODEBUDDY_PACKAGE\" ]; then npm install -g \"$CODEBUDDY_PACKAGE\"; fi\nWORKDIR /workspace\n"
+	// seededIsolatedDockerfileCLIs is the seeded generic-docker environment,
+	// which installs CodeBuddy unconditionally.
+	seededIsolatedDockerfileCLIs = "RUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\nWORKDIR /workspace\n"
+)
 
-// legacyIsolatedDockerfile is the seeded generic-backend environment, which
-// installs CodeBuddy unconditionally; upstreamIsolatedDockerfile is the same
-// before fork migration 036 added pip.
-const legacyIsolatedDockerfile = isolatedDockerfileBase + "RUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\nWORKDIR /workspace\n"
-const upstreamIsolatedDockerfile = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\nRUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\nWORKDIR /workspace\n"
+// olderIsolatedDockerfileBases are earlier built-in package lines that still
+// reuse the runtime image: the fork's before gh, upstream's before gh, and
+// upstream v0.4.5's (gh, no pip).
+var olderIsolatedDockerfileBases = []string{
+	isolatedDockerfileHeader + isolatedDockerfilePackages,
+	isolatedDockerfileHeader + upstreamIsolatedDockerfilePackages,
+	isolatedDockerfileHeader + "gh " + upstreamIsolatedDockerfilePackages,
+}
 
-// IsolatedDockerfile is the platform image recipe. Sandboxes whose Dockerfile
-// is this or the seeded generic-docker one (legacyIsolatedDockerfile) run on
-// AGENTFLOW_ISOLATED_IMAGE instead of building their own image.
-const IsolatedDockerfile = isolatedDockerfileBase + "RUN npm install -g @openai/codex @anthropic-ai/claude-code\nARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code\nRUN if [ -n \"$CODEBUDDY_PACKAGE\" ]; then npm install -g \"$CODEBUDDY_PACKAGE\"; fi\nWORKDIR /workspace\n"
+// IsolatedDockerfile is the default runtime recipe. The standard built-in and
+// seeded recipes, including the older package lines above, reuse
+// AGENTFLOW_ISOLATED_IMAGE.
+const IsolatedDockerfile = isolatedDockerfileBase + isolatedDockerfileCLIs
 
 func isBuiltInIsolatedDockerfile(dockerfile domain.DockerfileDefinition) bool {
-	return len(dockerfile.Files) == 0 && (dockerfile.Content == IsolatedDockerfile || dockerfile.Content == legacyIsolatedDockerfile || dockerfile.Content == upstreamIsolatedDockerfile)
+	if len(dockerfile.Files) != 0 {
+		return false
+	}
+	for _, base := range append([]string{isolatedDockerfileBase}, olderIsolatedDockerfileBases...) {
+		if dockerfile.Content == base+isolatedDockerfileCLIs || dockerfile.Content == base+seededIsolatedDockerfileCLIs {
+			return true
+		}
+	}
+	return false
 }
 
 // IsBuiltInIsolatedDockerfile reports whether dockerfile is one of the
@@ -1559,8 +1462,18 @@ func IsBuiltInIsolatedDockerfile(dockerfile domain.DockerfileDefinition) bool {
 	return isBuiltInIsolatedDockerfile(dockerfile)
 }
 func effectiveIsolatedDockerfile(dockerfile domain.DockerfileDefinition) domain.DockerfileDefinition {
-	if os.Getenv("AGENTFLOW_SKIP_CODEBUDDY_INSTALL") == "1" && isBuiltInIsolatedDockerfile(dockerfile) {
+	if !isBuiltInIsolatedDockerfile(dockerfile) {
+		return dockerfile
+	}
+	if os.Getenv("AGENTFLOW_SKIP_CODEBUDDY_INSTALL") == "1" {
 		dockerfile.Content = strings.Replace(IsolatedDockerfile, "ARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code", "ARG CODEBUDDY_PACKAGE=", 1)
+	} else {
+		for _, base := range olderIsolatedDockerfileBases {
+			if strings.HasPrefix(dockerfile.Content, base) {
+				dockerfile.Content = isolatedDockerfileBase + strings.TrimPrefix(dockerfile.Content, base)
+				break
+			}
+		}
 	}
 	return dockerfile
 }

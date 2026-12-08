@@ -2,6 +2,24 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased — upstream v0.4.5 sync
+
+This section covers the merge of upstream LoopForge `v0.4.5` (0c98b64a, the 79 upstream commits after 88de4c63). The version number is set at release.
+
+**Upgrading an existing installation (from 0.11.0)**:
+1. `./start.sh pull` as usual. **No manual SQL is needed** on either database. Upstream's three new migrations are additive DDL that startup AutoMigrate also creates. They are renumbered after the fork's 064: 051→**065** `api_tokens.sealed_token`, 052→**066** `run_previews.site_backends`, 053→**067** `runners.display_name`. Repeatable MySQL scripts are in `migrations/` and PostgreSQL versions in `migrations/postgres/`, for external databases (optional).
+2. Execution machines: the fork runner now reports **0.17.0** (upstream runner 0.13.5 plus the fork-only 0.14.x capabilities). Runners on auto-update install it before their next task and keep their id. Fork 0.16.x runners keep working and are treated as upstream 0.13.3.
+3. The built-in Docker image and the seeded `generic-docker` sandbox now include `gh` (upstream #1646). The fork's `python3-pip`/`python3-venv` stay. Installations that already have a stored `generic-docker` Dockerfile keep it, and it still runs on the platform runtime image.
+
+### Changes
+
+- Synchronized upstream LoopForge up to v0.4.5 by merge: English UI coverage across the console, chat and backend messages (requests carry `X-LoopForge-Language`); renaming execution machines (#1803); multi-repository frontend previews (#1643); the conversation turn outline (#1762); orthogonal run topology wiring (#1759); parallel DAG rework fixes (#1749); keeping a pause that races a human gate from deadlocking a run (#1846); reclaiming idle sandboxes after checkpoint failures (#1776); MR-delivery artifact discovery across MySQL collations (#1854); Claude Code Bearer gateway credentials (#1804); the generic MCP setup prompt with copyable access keys (#1716); read-only designer for read-only project members (#1820).
+- Fork differences in this sync:
+  - Rebinding a runner to a new platform address with a fresh binding code registers a new machine id. Upstream keeps the old id. The fork lets a registration reuse an id only with the session the machine already holds (runner 0.14.1), and that session never travels to a new address. The old record goes offline and can be removed.
+  - The Docker image cache is namespaced by database identity for PostgreSQL DSNs too. Upstream parses only MySQL DSNs and would fail to start on PostgreSQL.
+  - The idle container of a succeeded run that keeps its workspace because its code was not delivered (the fork's undelivered hold) is reclaimed after 30 minutes like other terminal runs. The workspace stays.
+  - Upstream English text and prompts say Loopool. The MCP setup prompt suggests the server name `loopool`. Fork-only copy that upstream never had (for example the approval notes in the chat approval panel) is still Chinese in English mode.
+
 ## 0.11.0 — Project membership reads, personal knowledge connectors and the upstream main sync
 
 Released: 2026-12-03
@@ -320,6 +338,24 @@ New environment variable `AGENTFLOW_DEFAULT_EXECUTOR`: unset means CodeBuddy and
 - The installer, `./start.sh pull` and `scripts/dev.sh` print the manual migration still missing from the database, with the command to run it: `migrations/033_generic_sop_mr_node.sql` while a built-in code SOP has no 「发起 MR」 node, `migrations/037_generic_test_role_requires_tests.sql` while a built-in 测试验证 role still has its pre-037 prompt. The check is read-only and never fails the script. A skipped 033 used to go unnoticed: runs succeeded without pushing or opening a PR.
 - The 测试验证 role of the built-in backend, frontend and defect-fix SOPs writes 「未通过」 and fails the node when it cannot run the project's tests, instead of passing on manual checks. New installs get the prompt from the seed; existing installs run `migrations/037_generic_test_role_requires_tests.sql` by hand, which rewrites only unedited shipped prompts.
 - The platform image, the built-in `generic-backend` Dockerfile and the isolated sandbox add `python3-pip` and `python3-venv`, so a role can install Python test tools. The installer and `./start.sh pull` run `migrations/036_generic_backend_pip.sql` after 031, which updates the row only while it still holds the unedited previous default.
+
+## 0.4.5 — English interface fixes and child LOOP status
+
+- Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.
+- Run details refresh a child LOOP when a retry, failure, or recovery changes its status or activity. The parent view keeps tracking recovery while open and retains approval notes during refreshes.
+
+**Upgrading from v0.4.4.** Check out `v0.4.5` and run `./start.sh pull` for a Compose installation. Update any image overrides saved in `.env` to the corresponding release tags.
+
+## 0.4.4 — Conditional LOOP routing, knowledge connectors and English workbench
+
+- LOOPs support [conditional routing and branch joins](docs/sop-conditional-routing.md). Runs also handle pause requests during human approval, workspace takeover, and delivery artifact lookup on MySQL more reliably.
+- Personal knowledge connectors can supply sources to chat sessions and LOOP nodes, with document citations and usage history. [Knowledge connector guide](docs/KNOWLEDGE_USER_GUIDE.md)
+- The English interface covers the AI workbench, requirement clarification and dispatch, LOOP editing and runs, approvals, and scheduled jobs. Long conversations load progressively and have a turn outline for navigation.
+- Scheduled jobs fire at their first configured cron occurrence. The shared schedule publisher checks required assets and permissions before publication.
+- Project reads now require membership or platform administrator access. The project list opens on joined projects, and platform administrators can disable accounts to revoke their active sessions and API access.
+- Execution machine owners can rename their machines and, with Runner 0.13.3 or later, change the default workspace root for new runs and conversations. The published Linux images include a matching Chromium sidecar for browser verification, which is enabled per workflow where needed.
+
+**Upgrading from v0.4.3.** Check out `v0.4.4` and run `./start.sh pull` for a Compose installation. Update any image overrides saved in `.env` to the corresponding release. The additive schema changes in migrations 047–053 are applied at startup. For installations that manage MySQL schema externally, review the matching SQL and the [deployment guide](docs/deployment.md#which-migrations-an-upgrade-needs). Update connected execution machines using the [Runner instructions](docs/conversation-native-cli.md).
 
 ## 0.4.3 — LOOP orchestration, execution machines and asset evolution
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // Each deterministic assertion kind passes on a matching run and fails with
@@ -51,29 +52,29 @@ func TestEvalOneAssertionKinds(t *testing.T) {
 		{"unknown kind", domain.EvoSOPAssertion{Kind: "other"}, false},
 	}
 	for _, tc := range cases {
-		got, detail := evalOneAssertion(run, tc.a)
+		got, detail := evalOneAssertion(locale.Chinese, run, tc.a)
 		if got != tc.want || detail == "" {
 			t.Errorf("%s: got %v %q, want %v", tc.name, got, detail, tc.want)
 		}
 	}
 	failed := run
 	failed.Nodes = map[string]*domain.NodeRun{"a": {Status: "failed", Error: "exit 2"}, "b": {Status: "succeeded", GateResult: &domain.GateResult{Decision: "fail", Reason: "tests"}}}
-	if ok, _ := evalOneAssertion(failed, domain.EvoSOPAssertion{Kind: domain.EvoAssertCommandExit}); ok {
+	if ok, _ := evalOneAssertion(locale.Chinese, failed, domain.EvoSOPAssertion{Kind: domain.EvoAssertCommandExit}); ok {
 		t.Error("a failed node must fail command_exit")
 	}
 	failed.Nodes = map[string]*domain.NodeRun{"b": {Status: "succeeded", GateResult: &domain.GateResult{Decision: "fail", Reason: "tests"}}}
-	if ok, _ := evalOneAssertion(failed, domain.EvoSOPAssertion{Kind: domain.EvoAssertCommandExit}); ok {
+	if ok, _ := evalOneAssertion(locale.Chinese, failed, domain.EvoSOPAssertion{Kind: domain.EvoAssertCommandExit}); ok {
 		t.Error("a failed gate must fail command_exit")
 	}
-	if ok, _ := evalOneAssertion(domain.Run{Status: "cancelled"}, domain.EvoSOPAssertion{Kind: domain.EvoAssertGateVerdict}); ok {
+	if ok, _ := evalOneAssertion(locale.Chinese, domain.Run{Status: "cancelled"}, domain.EvoSOPAssertion{Kind: domain.EvoAssertGateVerdict}); ok {
 		t.Error("a cancelled run must fail every assertion")
 	}
 	// Without a path, the latest artifact is used when no node printed output.
 	onlyArtifact := domain.Run{Status: "succeeded", Artifacts: []domain.Artifact{{Name: "r", Content: `{"k":"v"}`}}}
-	if ok, detail := evalOneAssertion(onlyArtifact, domain.EvoSOPAssertion{Kind: domain.EvoAssertJSONField, FieldPath: "k", ExpectedValue: "v"}); !ok {
+	if ok, detail := evalOneAssertion(locale.Chinese, onlyArtifact, domain.EvoSOPAssertion{Kind: domain.EvoAssertJSONField, FieldPath: "k", ExpectedValue: "v"}); !ok {
 		t.Errorf("fallback artifact: %s", detail)
 	}
-	if ok, _ := evalOneAssertion(domain.Run{Status: "succeeded"}, domain.EvoSOPAssertion{Kind: domain.EvoAssertOutputRegex}); ok {
+	if ok, _ := evalOneAssertion(locale.Chinese, domain.Run{Status: "succeeded"}, domain.EvoSOPAssertion{Kind: domain.EvoAssertOutputRegex}); ok {
 		t.Error("an empty run has nothing to check")
 	}
 }
@@ -90,7 +91,7 @@ func TestStringifyJSONScalar(t *testing.T) {
 }
 
 func TestAssertionGenPromptAndResponse(t *testing.T) {
-	system, user := BuildAssertionGenPrompt(domain.WorkflowDefinition{ID: "wf", Name: "交付"}, "  必须产出 route.json  ",
+	system, user := BuildAssertionGenPrompt(locale.Chinese, domain.WorkflowDefinition{ID: "wf", Name: "交付"}, "  必须产出 route.json  ",
 		[]domain.Run{{Artifacts: []domain.Artifact{{Name: "route", Path: "route.json"}}}})
 	if !strings.Contains(system, "Loopool") || strings.Contains(system, "LoopForge") || !strings.Contains(user, "交付") || !strings.HasSuffix(user, "必须产出 route.json") {
 		t.Fatalf("prompt:\n%s\n%s", system, user)
@@ -144,8 +145,8 @@ func TestBuildSOPProblems(t *testing.T) {
 }
 
 func TestSemanticJudgePromptSwapsOptions(t *testing.T) {
-	_, plain := BuildSemanticJudgePrompt("OLD-OUT", "NEW-OUT", false, nil)
-	_, swapped := BuildSemanticJudgePrompt("OLD-OUT", "NEW-OUT", true, []string{"准确"})
+	_, plain := BuildSemanticJudgePrompt(locale.Chinese, "OLD-OUT", "NEW-OUT", false, nil)
+	_, swapped := BuildSemanticJudgePrompt(locale.Chinese, "OLD-OUT", "NEW-OUT", true, []string{"准确"})
 	if strings.Index(plain, "OLD-OUT") > strings.Index(plain, "NEW-OUT") || strings.Index(swapped, "NEW-OUT") > strings.Index(swapped, "OLD-OUT") || !strings.Contains(swapped, "1. 准确") || !strings.Contains(plain, DefaultSemanticChecklist[0]) {
 		t.Fatalf("plain:\n%s\nswapped:\n%s", plain, swapped)
 	}

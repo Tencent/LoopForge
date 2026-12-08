@@ -8,7 +8,7 @@
 const FEISHU_PRESET_LABELS = {readonly: '只读', readwrite: '读写'};
 
 function feishuConnectHTML(){
-  return '<section class="credential-panel feishu-connect credential-enter" id="feishuConnectPanel" style="--i:2" hidden aria-labelledby="feishuConnectTitle"><header class="credential-section-head"><div><h2 id="feishuConnectTitle">飞书</h2><p>连接后，对话工作区里的 Agent 以你的飞书身份读取文档、日历和消息；不连接时只有应用（bot）身份。</p></div></header><div class="feishu-connect-body" data-feishu-body role="status" aria-live="polite">正在读取飞书授权…</div></section>';
+  return '<section class="credential-panel feishu-connect credential-enter" id="feishuConnectPanel" style="--i:2" hidden aria-labelledby="feishuConnectTitle"><header class="credential-section-head"><div><h2 id="feishuConnectTitle">'+lfT('飞书','Feishu')+'</h2><p>连接后，对话工作区里的 Agent 以你的飞书身份读取文档、日历和消息；不连接时只有应用（bot）身份。</p></div></header><div class="feishu-connect-body" data-feishu-body role="status" aria-live="polite">正在读取飞书授权…</div></section>';
 }
 
 function feishuStatusBadgeHTML(status){

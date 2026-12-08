@@ -83,7 +83,8 @@ assert.match(code, /filter\(r=>!ids\.has\(r\.id\)&&\(r\.previewHost\|\|r\.id===h
 // The preview-host button only appears for runners the viewer may manage and
 // that are not already the host; foreign/shared runners get no set-default button.
 assert.match(code, /const actions=!manage\?''\:isHost/);
-assert.match(code, /\$\{!shared&&!isPersonalDefault\?/);
+// Upstream v0.4.5 builds the default buttons into a list first.
+assert.match(code, /!shared&&!isPersonalDefault\?`<button/);
 
 // Connect command target: AGENTFLOW_PUBLIC_URL wins, a loopback page is flagged.
 vm.runInContext(['runnerIsLoopbackHost', 'runnerCommandTarget'].map(extract).join('\n'), context);

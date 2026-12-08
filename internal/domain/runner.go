@@ -202,7 +202,7 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 // capabilities added after that line. versionAtLeast therefore compares a fork
 // runner older than the current sync as its upstream base against any
 // threshold below 0.14.0 (forkRunnerUpstreamBase). The current fork runner is
-// RunnerVersionUpstreamMainSync.
+// RunnerVersionUpstreamV045Sync.
 
 // RunnerVersionUpstreamSync is the fork runner that carries upstream v0.4.3's
 // runner (0.12.0–0.13.2 capabilities) on top of the fork-only 0.14.x ones.
@@ -213,18 +213,25 @@ const RunnerVersionUpstreamSync = "0.15.0"
 // the fork-only 0.14.x ones.
 const RunnerVersionUpstreamMainSync = "0.16.0"
 
+// RunnerVersionUpstreamV045Sync is the fork runner that carries upstream
+// v0.4.5's runner (through RunnerVersionReworkArtifacts, 0.13.5) on top of the
+// fork-only 0.14.x ones.
+const RunnerVersionUpstreamV045Sync = "0.17.0"
+
 // forkRunnerUpstreamBase returns the upstream runner version a fork runner
-// older than RunnerVersionUpstreamMainSync was built on, or "" for any other
-// version: 0.14.x predates the v0.4.3 sync (upstream v0.4.2's 0.11.2) and
-// 0.15.x carries upstream v0.4.3 (0.13.2).
+// older than RunnerVersionUpstreamV045Sync was built on, or "" for any other
+// version: 0.14.x predates the v0.4.3 sync (upstream v0.4.2's 0.11.2), 0.15.x
+// carries upstream v0.4.3 (0.13.2) and 0.16.x upstream main 88de4c63 (0.13.3).
 // ponytail: an upstream-built 0.14.x/0.15.x runner would be treated the same
 // way (conservative: it loses newer upstream features here). Replace version
 // thresholds with reported capability flags if upstream ever ships 0.14.
 func forkRunnerUpstreamBase(version string) string {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	switch {
-	case !rawVersionAtLeast(v, "0.14.0") || rawVersionAtLeast(v, RunnerVersionUpstreamMainSync):
+	case !rawVersionAtLeast(v, "0.14.0") || rawVersionAtLeast(v, RunnerVersionUpstreamV045Sync):
 		return ""
+	case rawVersionAtLeast(v, RunnerVersionUpstreamMainSync):
+		return RunnerVersionWorkspaceRootSettings
 	case rawVersionAtLeast(v, RunnerVersionUpstreamSync):
 		return RunnerVersionPrivilegedSandbox
 	default:
@@ -329,6 +336,10 @@ const RunnerDockerSandboxLimitsHeader = "X-AgentFlow-Docker-Sandbox-Limits"
 func (r Runner) SupportsDockerSandboxLimits() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionDockerSandboxLimits)
 }
+
+// RunnerVersionReworkArtifacts adds cleanup of retired inputs and verification
+// that a replay produced its own outputs.
+const RunnerVersionReworkArtifacts = "0.13.5"
 
 // FilterGitHTTPCredentials limits a credential snapshot to the transports the
 // runner supports. The caller's map may also be used by local execution.
@@ -822,6 +833,7 @@ type RunnerInvocation struct {
 	RunID           string                  `json:"runId,omitempty"`
 	NodeID          string                  `json:"nodeId,omitempty"`
 	InvocationID    string                  `json:"invocationId,omitempty"`
+	Language        string                  `json:"language,omitempty"`
 	ResumeSessionID string                  `json:"resumeSessionId,omitempty"`
 	GateResultPath  string                  `json:"gateResultPath,omitempty"`
 	DisableBrowser  bool                    `json:"disableBrowser,omitempty"`
@@ -831,20 +843,25 @@ type RunnerInvocation struct {
 	// Artifacts are the node's artifact contracts: the runner uploads the
 	// content of each declared path when it completes, and the engine writes
 	// them into the run workspace so verification and handoff keep working.
-	Artifacts         []ArtifactContract `json:"artifacts,omitempty"`
-	ArtifactDirectory string             `json:"artifactDirectory,omitempty"`
+	Artifacts         []ArtifactContract      `json:"artifacts,omitempty"`
+	ArtifactDirectory string                  `json:"artifactDirectory,omitempty"`
+	RepositoryPreview *RepositoryPreviewBuild `json:"repositoryPreview,omitempty"`
 	// Inputs are upstream artifacts the runner writes read-only into the
 	// task workspace before the invocation (paths under .agentflow/inputs).
 	Inputs []RunnerInputFile `json:"inputs,omitempty"`
+	// StaleInputs are previously mounted handoffs with no current output.
+	StaleInputs []string `json:"staleInputs,omitempty"`
 	// ReportOutputs asks the runner to return RunnerTask.Outputs: the
 	// OutputFiles that exist, the repository-patch inventory of every
 	// checkout, and workspace facts. OutputFiles are workspace-relative
 	// paths resolved by the control plane. RecoverOutputs lets the runner
 	// move a missing output file found elsewhere in the workspace into
 	// place, as the control plane does for its own sandboxes.
-	ReportOutputs                bool     `json:"reportOutputs,omitempty"`
-	ArtifactTransfer             bool     `json:"artifactTransfer,omitempty"`
-	OutputFiles                  []string `json:"outputFiles,omitempty"`
+	ReportOutputs    bool     `json:"reportOutputs,omitempty"`
+	ArtifactTransfer bool     `json:"artifactTransfer,omitempty"`
+	OutputFiles      []string `json:"outputFiles,omitempty"`
+	// FreshOutputFiles are contract outputs that a replay must produce afresh.
+	FreshOutputFiles             []string `json:"freshOutputFiles,omitempty"`
 	RecoverOutputs               bool     `json:"recoverOutputs,omitempty"`
 	HumanContext                 string   `json:"humanContext,omitempty"`
 	CredentialSource             string   `json:"credentialSource,omitempty"`
@@ -867,6 +884,9 @@ type RunnerInvocation struct {
 	// AgentCLIModels is the responsible user's saved catalog for the agent
 	// CLI; Cursor resolves the model's effort to an ID from it.
 	AgentCLIModels []CLIModel `json:"agentCliModels,omitempty"`
+	// RetainedOutputSHA256 identifies exact bodies verified in an earlier
+	// invocation of the same node attempt.
+	RetainedOutputSHA256 map[string]string `json:"retainedOutputSha256,omitempty"`
 	// MCPCallServers is the project/personal HTTP MCP set for `agentflow mcp call`
 	// in scripts, verification gates, and Agent hooks. It is unbound; personal
 	// credentials are applied in memory on the runner. Agent Assets stay
@@ -971,12 +991,17 @@ type RunnerTaskOutputs struct {
 	TooLarge   []string                `json:"tooLarge,omitempty"`
 	FileBlobs  map[string]ArtifactBlob `json:"fileBlobs,omitempty"`
 	FileErrors map[string]string       `json:"fileErrors,omitempty"`
+	// FreshOutputFiles lists files verified as rewritten during this attempt.
+	FreshOutputFiles []string `json:"freshOutputFiles,omitempty"`
 	// Patches maps a repository checkout dir ("" is the workspace root) to
 	// its repository-patch inventory. Unchanged checkouts are absent.
 	Patches map[string]string `json:"patches,omitempty"`
 	// Recovered lists "path ← source" moves made for RecoverOutputs.
 	Recovered []string              `json:"recovered,omitempty"`
 	Facts     *RunnerWorkspaceFacts `json:"facts,omitempty"`
+	// RepositoryPreview is ready after the runner has verified the sites and
+	// written their index, or skipped when its checkouts contain no frontend.
+	RepositoryPreview string `json:"repositoryPreview,omitempty"`
 }
 
 // RunnerWorkspaceFacts are workspace properties the control plane used to

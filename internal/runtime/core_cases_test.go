@@ -398,11 +398,15 @@ func TestProcessSandboxPathsProfilesAndCommands(t *testing.T) {
 		t.Fatal("unknown driver accepted")
 	}
 	// seatbelt is the macOS driver: it must be available there (sandbox-exec
-	// ships in /usr/bin) and rejected on every other host.
+	// ships in /usr/bin) and rejected on every other host; bwrap is rejected
+	// on macOS.
 	seatbelt, err := createSeatbelt("x", workspace, domain.SandboxProfile{}, SandboxRequirements{})
 	if goruntime.GOOS == "darwin" {
 		if err != nil || seatbelt.(*processSandbox).driver != "seatbelt" {
 			t.Fatalf("seatbelt unavailable on darwin: %v", err)
+		}
+		if _, err := createBwrap("x", workspace, domain.SandboxProfile{}, SandboxRequirements{}); err == nil {
+			t.Fatal("bwrap unexpectedly available on darwin")
 		}
 	} else if err == nil {
 		t.Fatalf("seatbelt unexpectedly available on %s", goruntime.GOOS)

@@ -1,3 +1,5 @@
+import { uiText } from "./display-copy.js";
+
 // CLIs that AI 对话 can run on. The list comes from GET /api/assistant/models
 // (`engines`); models without `engine` run on CodeBuddy.
 export const defaultEngine = "codebuddy";
@@ -93,7 +95,7 @@ export function engineMissingKeyMessage(engine) {
   if (engine?.id === "codebuddy") return CODEBUDDY_MISSING_KEY;
   // Kiro CLI has no API key: it needs a kiro-cli login where the turn runs.
   if (engine?.id === "kiro") return KIRO_UNAVAILABLE;
-  return `请先在个人配置中配置 ${engine.name} API Key 后再使用 ${engine.name} 模型`;
+  return uiText(`请先在个人配置中配置 ${engine.name} API Key 后再使用 ${engine.name} 模型`, `Configure your ${engine.name} API Key in Personal settings before using ${engine.name} models`);
 }
 
 const executorLabels = new Map(EXECUTORS.map(({ id, label }) => [id, label]));
@@ -131,8 +133,8 @@ export function conversationEngine(messages, models = [], legacyExecutor = "") {
 }
 
 export function engineDetail(engine, models) {
-  if (!engine.configured && engine.id === "kiro") return "Kiro CLI 未就绪：请在平台或执行机器上安装 kiro-cli 并运行 kiro-cli login";
-  if (!engine.configured) return `未配置 ${engine.name} API Key，选择后去个人配置填写`;
+  if (!engine.configured && engine.id === "kiro") return uiText("Kiro CLI 未就绪：请在平台或执行机器上安装 kiro-cli 并运行 kiro-cli login", "Kiro CLI is not ready: install kiro-cli on the platform or execution machine and run kiro-cli login");
+  if (!engine.configured) return uiText(`未配置 ${engine.name} API Key，选择后去个人配置填写`, `No ${engine.name} API Key configured — select to set it in Personal settings`);
   const count = engineModels(models, engine.id).length;
-  return count ? `${count} 个可用模型` : "暂无可用模型";
+  return count ? uiText(`${count} 个可用模型`, `${count} available ${count === 1 ? "model" : "models"}`) : uiText("暂无可用模型", "No available models");
 }

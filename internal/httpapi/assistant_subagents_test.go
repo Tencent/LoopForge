@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -632,5 +633,74 @@ func TestRoleDeliverablesAreCollectedWhenTheDispatchEnds(t *testing.T) {
 	}
 	if got := h.collectRoleDeliverables(context.Background(), s, "call-b", "general-purpose", roles); got != nil {
 		t.Fatalf("non-role dispatch collected: %+v", got)
+	}
+}
+
+func TestRoleSubagentNameDistinctForNonASCIIAndPunctuation(t *testing.T) {
+	// Pure ASCII IDs retain their existing readable form.
+	for _, tc := range []struct {
+		id   string
+		want string
+	}{
+		{"dev", "role-dev"},
+		{"real-dev", "role-real-dev"},
+		{"Unit_Test", "role-unit-test"},
+	} {
+		if got := roleSubagentName(tc.id); got != tc.want {
+			t.Fatalf("roleSubagentName(%q) = %q, want %q", tc.id, got, tc.want)
+		}
+	}
+
+	validName := regexp.MustCompile(`^role-[a-z0-9]+(-[a-z0-9]+)*$`)
+	ids := []string{"测试工程师", "前端开发", "后端架构", "proj-前端", "proj-后端", "---", "___", ""}
+	seen := map[string]string{}
+	for _, id := range ids {
+		got := roleSubagentName(id)
+		if got == "role-" || !validName.MatchString(got) {
+			t.Fatalf("roleSubagentName(%q) = %q, want valid non-empty subagent name", id, got)
+		}
+		if got != roleSubagentName(id) {
+			t.Fatalf("roleSubagentName(%q) is not deterministic", id)
+		}
+		if prev, dup := seen[got]; dup {
+			t.Fatalf("roleSubagentName collision: %q and %q both mapped to %q", prev, id, got)
+		}
+		seen[got] = id
+	}
+	if !strings.HasPrefix(roleSubagentName("proj-前端"), "role-proj-") {
+		t.Fatalf("mixed ASCII+Chinese ID should preserve readable ASCII prefix, got %q", roleSubagentName("proj-前端"))
+	}
+
+	// Multiple pure-Chinese roles must write distinct agent files and route labels independently.
+	h, _ := workbenchFixture(t)
+	roles := []roleSubagent{
+		{Role: domain.AgentDefinition{ID: "测试工程师", Name: "测试工程师", Prompt: "写单测"}},
+		{Role: domain.AgentDefinition{ID: "前端开发", Name: "前端开发", Prompt: "改页面"}},
+	}
+	root := t.TempDir()
+	if err := h.writeConversationAssets(root, assistantRequest{ProjectID: "workbench", roles: roles}, nil); err != nil {
+		t.Fatal(err)
+	}
+	agentsDir := filepath.Join(root, "home", ".codebuddy", "agents")
+	entries, err := os.ReadDir(agentsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 distinct agent files for Chinese role IDs, got %d", len(entries))
+	}
+	for _, item := range roles {
+		subagent := roleSubagentName(item.Role.ID)
+		data, err := os.ReadFile(filepath.Join(agentsDir, subagent+".md"))
+		if err != nil {
+			t.Fatalf("missing agent file for %q (%s): %v", item.Role.ID, subagent, err)
+		}
+		if !strings.Contains(string(data), "---\nname: "+subagent+"\n") || !strings.Contains(string(data), item.Role.Prompt) {
+			t.Fatalf("agent file for %q has unexpected content:\n%s", item.Role.ID, string(data))
+		}
+		labeled := labelRoleSubagent(assistantStreamEvent{Kind: "tool", Tool: "Agent", Subagent: subagent}, roles)
+		if labeled.Role != item.Role.Name {
+			t.Fatalf("labelRoleSubagent(%q).Role = %q, want %q", subagent, labeled.Role, item.Role.Name)
+		}
 	}
 }

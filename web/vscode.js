@@ -3,9 +3,12 @@
   const runId = String(params.get('run') || '').trim();
   const embedded = params.get('embed') === '1';
   const host = document.getElementById('workbench') || document.body;
-  let english = false;
-  try { english = localStorage.getItem('loopforge.lang') === 'en'; } catch { /* Use the default language. */ }
+  const english = document.documentElement.dataset.lang === 'en';
   document.documentElement.lang = english ? 'en' : 'zh-CN';
+  if (english) document.addEventListener('DOMContentLoaded', () => {
+    const build = document.querySelector('.loopforge-build');
+    if (build) build.title = build.title.replace(/^镜像版本 /, 'Build commit ');
+  });
   const t = (zh, en) => english ? en : zh;
   const workspaceURL = `/api/runs/${encodeURIComponent(runId)}/workspace`;
   const workspaceTimeLimit = 18000;

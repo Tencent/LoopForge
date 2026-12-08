@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"unicode/utf8"
 
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
@@ -90,10 +91,13 @@ func fitAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxMess
 	return keptRev, omitted
 }
 
-func formatAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxMessageRunes int) string {
+func formatAssistantHistoryForPrompt(messages []assistantMessage, maxRunes, maxMessageRunes int, lang ...locale.Language) string {
 	kept, omitted := fitAssistantHistoryForPrompt(messages, maxRunes, maxMessageRunes)
 	history, _ := json.Marshal(kept)
 	if omitted > 0 {
+		if len(lang) > 0 && lang[0] == locale.English {
+			return fmt.Sprintf("Earlier messages omitted to fit context: %d. Continue from the recent messages and current workspace.\n", omitted) + string(history)
+		}
 		return fmt.Sprintf("（为避免超出模型上下文上限，已省略更早的 %d 条历史消息；以下为最近对话，请基于最新内容和工作区实际状态继续。）\n", omitted) + string(history)
 	}
 	return string(history)
@@ -136,15 +140,15 @@ func (h *assistantHandlers) freshPhasePromptWithCompactLevel(req assistantReques
 	maxRunes, maxMsgRunes := assistantHistoryBudgetForLevel(compactLevel)
 	prompt := h.turnPromptWithBudget(req, sourceRoot, false, maxRunes, maxMsgRunes)
 	if compactLevel > 0 {
-		prompt += "\n（原原生会话因上下文过长已自动压缩并重建，请基于保留的近期对话与当前状态继续完成用户请求。）"
+		prompt += req.language.Text("\n（原原生会话因上下文过长已自动压缩并重建，请基于保留的近期对话与当前状态继续完成用户请求。）", "\nThe original session exceeded its context window and was condensed. Continue from the retained history and current state.")
 	}
 	if switches > 0 {
 		// The fresh session has no record of the switch it continues from.
-		prompt += "\n本轮之前的阶段已执行过操作。先核对工作区实际文件与状态，避免重复执行。"
+		prompt += req.language.Text("\n本轮之前的阶段已执行过操作。先核对工作区实际文件与状态，避免重复执行。", "\nEarlier phases may have taken actions. Check the current workspace and state before repeating them. ")
 		if req.workspaceMode {
-			prompt += "本轮已经进入工作区模式，你现在就在工作区里：直接用原生文件与命令工具继续，不要再调用 workbench_workspace_open 或 workbench_platform_mode，除非任务确实需要换运行环境或回到平台管理。"
+			prompt += req.language.Text("本轮已经进入工作区模式，你现在就在工作区里：直接用原生文件与命令工具继续，不要再调用 workbench_workspace_open 或 workbench_platform_mode，除非任务确实需要换运行环境或回到平台管理。", "You are now in the workspace. Continue using native file and command tools. Use workbench_platform_mode only when you need to change the environment or manage the platform.")
 		} else {
-			prompt += "本轮已经切回平台模式：直接用平台工具继续，不要为重做上一阶段的操作再切换模式。"
+			prompt += req.language.Text("本轮已经切回平台模式：直接用平台工具继续，不要为重做上一阶段的操作再切换模式。", "The turn has returned to platform mode. Continue with platform tools without repeating actions from previous phases.")
 		}
 	}
 	return prompt
