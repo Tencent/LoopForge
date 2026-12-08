@@ -3,7 +3,6 @@ package repo
 import (
 	"agentflow/internal/domain"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,44 +11,45 @@ import (
 	"testing"
 )
 
-// sqlUnquote decodes a single-quoted SQL string literal (not a JSON value):
-// the quotes are dropped and every backslash is an escape that MySQL
-// interprets in its default SQL mode. Each escape is mapped here instead of
-// using strconv.Unquote, which also rejects raw bytes such as the UTF-8
-// carrying the Chinese prompt text.
-func sqlUnquote(quoted string) (string, error) {
-	var out strings.Builder
+// isBackslash reports whether b is the SQL/shell escape character, written
+// numerically so this test file never has to spell it out itself.
+func isBackslash(b byte) bool { return b == 0x5C }
+
+// mysqlClientUnquote decodes a single-quoted SQL literal the way the stock
+// `mysql` client stores it when a script is piped into it: ” closes and
+// reopens the string and every doubled backslash is one escape (n -> newline,
+// t -> tab). A single backslash is left for the client's own command lexer,
+// which can swallow it; on main the client even stops with "Unknown command".
+// main's `printf ”<backslash>t”` therefore reaches storage as `printf 't'`
+// -- the defect this seed has to stay clear of.
+func mysqlClientUnquote(quoted string) string {
+	out := make([]byte, 0, len(quoted))
 	for i := 0; i < len(quoted); i++ {
-		c := quoted[i]
-		if c != '\\' {
-			out.WriteByte(c)
+		if i+1 >= len(quoted) || !isBackslash(quoted[i]) || !isBackslash(quoted[i+1]) {
+			out = append(out, quoted[i])
 			continue
-		}
-		if i+1 >= len(quoted) {
-			return "", fmt.Errorf("dangling backslash at end of %q", quoted)
 		}
 		i++
 		switch quoted[i] {
 		case '0':
-			out.WriteByte(0)
+			out = append(out, 0)
 		case 'b':
-			out.WriteByte('\b')
+			out = append(out, 8)
 		case 'n':
-			out.WriteByte('\n')
+			out = append(out, 10)
 		case 'r':
-			out.WriteByte('\r')
+			out = append(out, 13)
 		case 't':
-			out.WriteByte('\t')
+			out = append(out, 9)
 		case 'Z':
-			out.WriteByte('\x1a')
+			out = append(out, 0x1a)
 		case '%', '_':
-			out.WriteByte('\\')
-			out.WriteByte(quoted[i])
+			out = append(out, 0x5C, quoted[i])
 		default:
-			out.WriteByte(quoted[i])
+			out = append(out, 0x5C, quoted[i])
 		}
 	}
-	return out.String(), nil
+	return string(out)
 }
 
 func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
@@ -65,10 +65,7 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 		if match == nil {
 			continue
 		}
-		payload, err := sqlUnquote(match[2])
-		if err != nil {
-			t.Fatalf("%s: %v", match[1], err)
-		}
+		payload := mysqlClientUnquote(match[2])
 		if !json.Valid([]byte(payload)) {
 			t.Fatalf("%s: payload column is not valid JSON after the client decodes the literal", match[1])
 		}
@@ -84,7 +81,7 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 	return templates
 }
 
-// Built-in roles drive real runs. A literal "\n" or "''" reaching a prompt or
+// Built-in roles drive real runs. A literal "\n" or "”" reaching a prompt or
 // a gate command means the seed was over-escaped for the MySQL client, and a
 // shell command that is not the intended script breaks the MR gate.
 func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
@@ -98,23 +95,20 @@ func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
 					if strings.Contains(command, `\\`) {
 						t.Errorf("%s role %s gate %s command kept a double backslash: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
-					// The client already consumed one escape level on the way
-					// into storage, so a raw tab left as the printf argument is
-					// a doubled escape: the gate splits every line into the
-					// wrong fields. A backslash-t between quotes is the script
-					// the gate needs, so only an unquoted tab is residue.
-					if strings.Contains(command, "$(printf") && strings.ContainsRune(command, '\t') && !strings.Contains(command, `'`+"\t"+`'`) {
-						t.Errorf("%s role %s gate %s command kept a tab where printf needs its escape: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					// The separator has to arrive in storage as `printf '\t'`:
+					// one backslash-t that printf still sees as an escape, in
+					// single quotes the shell copies verbatim. A double-quoted
+					// `printf "\t"` stores the same bytes but leaves a raw tab if
+					// any transport normalises it, and an empty quoted string
+					// (`printf ''\t''`) comes back from the stock mysql client as
+					// a literal t. Both make the gate split every manifest line
+					// into one field and block a run that did push its branch.
+					const separator = "$(printf '\\t')"
+					if !strings.Contains(command, separator) {
+						t.Errorf("%s role %s gate %s command must build its separator with %s: %q", id, agent.ID, gate.ID, separator, command[:min(len(command), 80)])
 					}
-					// A double-quoted printf argument makes the shell turn the
-					// backslash-t into a raw tab before printf sees it, and one
-					// more escaping layer inside single quotes leaves printf a
-					// literal t: either way the gate splits every manifest line
-					// into the wrong fields and blocks a run that did push its
-					// work branch. The separator has to come from single quotes
-					// the shell copies verbatim.
-					if strings.Contains(command, string(`printf ''`)) || strings.Contains(command, string(`printf "\t"`)) {
-						t.Errorf("%s role %s gate %s command builds its separator with a quoted printf: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					if strings.Contains(command, "$(printf \"\\t\")") {
+						t.Errorf("%s role %s gate %s command double-quotes its printf separator, which a transport can turn into a raw tab: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
 					}
 				}
 			}
@@ -231,11 +225,17 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 		}
 	}
 	workspace := t.TempDir()
+	// The platform never puts the manifest in the environment: see
+	// bindExecutionTarget, which prefixes the gate with
+	// `export AGENTFLOW_WORK_BRANCHES='...'`, so the script itself carries the
+	// quoted value and the shell sees the real newlines. Running the stored
+	// script any other way tests a string dash-escape quirk the platform never
+	// hits.
 	passes := func(manifest ...string) bool {
 		t.Helper()
-		cmd := exec.Command("sh", "-lc", gate)
+		script := "export AGENTFLOW_WORK_BRANCHES='" + strings.ReplaceAll(strings.Join(manifest, "\n"), "'", `'"'"'`) + "'\n" + gate
+		cmd := exec.Command("sh", "-c", script)
 		cmd.Dir = workspace
-		cmd.Env = append(os.Environ(), "AGENTFLOW_WORK_BRANCHES="+strings.Join(manifest, "\n"))
 		return cmd.Run() == nil
 	}
 	root := t.TempDir()
