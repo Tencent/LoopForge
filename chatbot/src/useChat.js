@@ -219,21 +219,14 @@ export function useChat() {
     return mergeRenamedTitle(await api(path), titlesAtRequest);
   }, [mergeRenamedTitle]);
   const activityRequests = useRef(new Map());
-  const loadActivity = useCallback((id, index, ref) => {
-    const path = sessionPath(id) + `?view=activity&index=${index}&ref=${encodeURIComponent(ref)}`;
+  const loadActivity = useCallback((id, index, ref, cursor = 0, dispatch = "") => {
+    const query = new URLSearchParams({ view: "activity", index, ref, cursor });
+    if (dispatch) query.set("dispatch", dispatch);
+    const path = `${sessionPath(id)}?${query}`;
     const pending = activityRequests.current.get(path);
     if (pending) return pending;
-    const request = api(path).then((activity) => {
-      if (currentId.current !== id) return;
-      setSession((current) => {
-        if (current?.id !== id) return current;
-        const offset = index - messageOffset(current);
-        if (current.messages[offset]?.activityRef !== ref) return current;
-        const messages = current.messages.slice();
-        messages[offset] = { ...messages[offset], activity, activityRef: undefined };
-        return { ...current, messages };
-      });
-    }).finally(() => activityRequests.current.delete(path));
+    const request = api(path).then(page => Array.isArray(page) ? { events: page } : page)
+      .finally(() => activityRequests.current.delete(path));
     activityRequests.current.set(path, request);
     return request;
   }, []);

@@ -79,6 +79,26 @@ func TestPutWorkflowKeepsExistingProjectID(t *testing.T) {
 	}
 }
 
+func TestPutWorkflowRejectsInvalidPublishedDAG(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	wf := domain.WorkflowDefinition{
+		ID: "invalid-published", Name: "Invalid published workflow", Status: "published",
+		SandboxProfileID: TestNativeSandboxID,
+		Nodes:            []domain.WorkflowNode{{ID: "a"}},
+		Edges:            []domain.WorkflowEdge{{Source: "a", Target: "a"}},
+	}
+	if err := s.PutWorkflow(wf); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+		t.Fatalf("save published workflow error = %v", err)
+	}
+	if _, exists := s.Workflow(wf.ID); exists {
+		t.Fatal("rejected workflow was saved")
+	}
+}
+
 func TestCommandNodeNormalizesToShellScript(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -340,6 +339,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	switch c.Request.Method {
 	case "GET":
 		mode := c.Query("view")
+		if mode == "activity" {
+			h.sessionActivity(c, ownerID, id)
+			return
+		}
 		recent := mode == "recent"
 		var item assistantConversation
 		var messageTotal int
@@ -370,20 +373,6 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		offset := 0
 		if partial {
 			offset = messageTotal - len(item.Messages)
-		}
-		if mode == "activity" {
-			index, err := strconv.Atoi(c.Query("index"))
-			if err != nil || index < 0 || index >= len(item.Messages) {
-				c.JSON(404, gin.H{"error": "执行记录不存在"})
-				return
-			}
-			raw, _ := json.Marshal(item.Messages[index].Activity)
-			if assistantActivityRef(raw) != c.Query("ref") {
-				c.JSON(409, gin.H{"error": "执行记录已更新，请重新打开会话"})
-				return
-			}
-			c.Data(200, "application/json; charset=utf-8", raw)
-			return
 		}
 		if !partial && !item.Shared && !readOnly && materializeWorkspaceImages(ownerID, &item, func() bool {
 			job, ok := h.readGeneration(ownerID, id)
