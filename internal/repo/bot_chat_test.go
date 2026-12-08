@@ -35,8 +35,36 @@ func TestMySQLChatOriginsAndClarifySessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	defer cleanupChatOriginFixtures(t, s)
 	testRunOrigins(t, s)
 	testClarifySessions(t, s)
+}
+
+// cleanupChatOriginFixtures removes the rows testRunOrigins and
+// testClarifySessions write into the shared MySQL integration database. The
+// fixtures stay in status running, so without this cleanup they keep holding
+// platform admission slots and every later test that counts them (the run
+// admission and analytics coverage acceptance tests) fails against a database
+// that already served one suite run. It runs before the deferred s.Close().
+func cleanupChatOriginFixtures(t *testing.T, s *Store) {
+	t.Helper()
+	runs := []string{"run-failed", "run-done", "run-platform", "run-early", "run-child", "run-plain"}
+	for _, table := range []string{"run_artifacts", "run_logs", "run_telemetry", "run_events", "run_nodes"} {
+		if err := s.DB.Table(table).Where("run_id IN ?", runs).Delete(map[string]any{}).Error; err != nil {
+			t.Errorf("cleanup %s: %v", table, err)
+		}
+	}
+	if err := s.DB.Where("id IN ?", runs).Delete(&runRow{}).Error; err != nil {
+		t.Errorf("cleanup runs: %v", err)
+	}
+	_ = s.DB.Where("id IN ?", []string{"issue-origin", "issue-plain"}).Delete(&issueRow{}).Error
+	_ = s.DB.Where("config_id = ?", "bot-origin").Delete(&botChatOriginRow{}).Error
+	_ = s.DB.Where("bot_id = ?", "bot-origin").Delete(&botCredentialRow{}).Error
+	_ = s.DB.Where("id = ?", "bot-origin").Delete(&notificationBotRow{}).Error
+	_ = s.DB.Where("config_id = ?", "b").Delete(&botClarifySessionRow{}).Error
+	_ = s.DB.Where("bot_id = ?", "b").Delete(&domain.BotInteraction{}).Error
+	_ = s.DB.Where("bot_id = ?", "b").Delete(&domain.BotConversation{}).Error
+	_ = s.DB.Where("id = ?", "p-origin").Delete(&projectRow{}).Error
 }
 
 func testRunOrigins(t *testing.T, s *Store) {
