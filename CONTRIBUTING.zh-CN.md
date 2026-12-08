@@ -35,3 +35,21 @@ bash scripts/scan-secrets.sh
 [本地 E2E](local/tests/e2e/README.md) 使用模拟宿主与录制产物，无需模型凭据。分别说明对各工作流的影响，保留既有权限语义和用户文件保护；提交信息遵循 Conventional Commits。
 
 PR 不应包含凭据、内部基础设施、员工权限默认值或生产数据。保留用户文件和第三方许可，并记录贡献来源。PR 说明应写清问题、最终行为和实际验证结果。
+
+## Issue 状态标签
+
+为方便外部贡献者判断 Issue 的当前评估阶段与参与时机，仓库使用以下互斥的状态标签：
+
+- `needs-triage`：新提交，待维护者分诊确认。
+- `need more info`：信息不完整，待补充复现步骤或上下文。
+- `discussion`：设计方案或产品路线仍在讨论评估中。
+- `pending`：暂缓处理，或等待前置架构改动/排期条件。
+- `accepted`：已确认纳入处理，方向明确。
+- `in progress`：已有团队成员或社区贡献者正在推进。
+
+协作意愿标签可与状态标签叠加使用：
+
+- `help wanted`：欢迎社区认领并提交 PR。
+- `good first issue`：范围清晰，适合首次参与贡献的任务。
+
+建议外部贡献者优先筛选带有 `accepted` + `help wanted`（或 `good first issue`）的 Issue；开始实现前请在 Issue 下留言确认，便于维护者更新为 `in progress`，避免重复投入。

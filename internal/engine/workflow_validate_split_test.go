@@ -48,18 +48,27 @@ func TestValidateNodeChecksOwnFields(t *testing.T) {
 }
 
 func TestValidateDAGRejectsMissingNodesAndCycles(t *testing.T) {
-	ids := map[string]bool{"a": true, "b": true, "c": true}
-	if err := validateDAG(ids, nil); err != nil {
+	wf := domain.WorkflowDefinition{
+		SandboxProfileID: "test-native",
+		Nodes: []domain.WorkflowNode{
+			{ID: "a", Type: "approval"},
+			{ID: "b", Type: "approval"},
+			{ID: "c", Type: "approval"},
+		},
+	}
+	if err := validate(wf); err != nil {
 		t.Fatalf("edgeless graph rejected: %v", err)
 	}
-	if err := validateDAG(ids, []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "a", Target: "c"}, {Source: "b", Target: "c"}}); err != nil {
+	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "a", Target: "c"}, {Source: "b", Target: "c"}}
+	if err := validate(wf); err != nil {
 		t.Fatalf("diamond DAG rejected: %v", err)
 	}
-	if err := validateDAG(ids, []domain.WorkflowEdge{{Source: "a", Target: "missing"}}); err == nil || err.Error() != "edge references missing node" {
+	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "missing"}}
+	if err := validate(wf); err == nil || err.Error() != "edge references missing node" {
 		t.Fatalf("missing target err = %v", err)
 	}
-	cycle := []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}
-	if err := validateDAG(ids, cycle); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}
+	if err := validate(wf); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
 		t.Fatalf("cycle err = %v", err)
 	}
 }

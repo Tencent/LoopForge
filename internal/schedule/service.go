@@ -189,28 +189,48 @@ func (s *Service) runDueJobsAt(now time.Time) {
 }
 
 func jobDue(job domain.ScheduleJob, now time.Time) bool {
-	if !job.Enabled {
-		return false
-	}
 	if job.LastStatus == "running" {
 		return false
 	}
+	next, ok := NextRunAt(job)
+	return ok && !next.After(now)
+}
+
+// NextRunAt reports when the timer next starts job. The period is counted
+// from the later of the last run and when the job was switched on (its
+// creation for jobs saved before EnabledAt existed), so saving a new job or
+// re-enabling a stopped one waits a full period instead of running on the
+// next poll; use RunNow / 保存并立即执行 to run at once. A restart does not
+// change the anchor, so it starts nothing early. ok is false for a disabled
+// job or an invalid cron.
+func NextRunAt(job domain.ScheduleJob) (next time.Time, ok bool) {
+	if !job.Enabled {
+		return time.Time{}, false
+	}
+	anchor := job.LastRunAt
+	if job.EnabledAt.After(anchor) {
+		anchor = job.EnabledAt
+	}
+	if anchor.IsZero() {
+		anchor = job.CreatedAt
+	}
+	if anchor.IsZero() {
+		// No timestamps at all (never stored): due now, as before.
+		return time.Time{}, true
+	}
 	if cron := strings.TrimSpace(job.Cron); cron != "" {
-		if job.LastRunAt.IsZero() {
-			return true
-		}
-		next, err := cronexpr.Next(cron, job.LastRunAt)
-		return err == nil && !next.After(now)
+		// A cron job that has never run first fires at its first scheduled
+		// occurrence after creation, not on the next 15s tick.
+		next, err := cronexpr.Next(cron, anchor)
+		return next, err == nil
 	}
 	interval := time.Duration(job.IntervalSec) * time.Second
 	if interval < 30*time.Second {
 		interval = 30 * time.Second
 	}
-	if job.LastRunAt.IsZero() {
-		return true
-	}
-	return now.Sub(job.LastRunAt) >= interval
+	return anchor.Add(interval), true
 }
+
 func (s *Service) RunJob(id string) (domain.ScheduleJob, error) {
 	return s.runJob(id, "timer")
 }
@@ -523,7 +543,8 @@ func (s *Service) finishExecution(exec *domain.ScheduleJobExecution, result doma
 
 // eligibleIssues keeps the matched issues the job may dispatch: a workflow
 // resolves for them, they have no task yet, and they are neither locked,
-// closed, finished nor ignored by automation.
+// closed, finished nor ignored by automation, and no prerequisite is still
+// unfinished.
 func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue) []domain.Issue {
 	var eligible []domain.Issue
 	for _, issue := range matched {
@@ -531,6 +552,9 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 			continue
 		}
 		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
+			continue
+		}
+		if len(s.repo.UnmetIssuePrerequisites(issue)) > 0 {
 			continue
 		}
 		eligible = append(eligible, issue)

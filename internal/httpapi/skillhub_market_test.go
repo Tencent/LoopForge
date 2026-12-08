@@ -703,19 +703,27 @@ func TestSkillhubSourcedSkillIsReadOnlyAndSourceTamperProof(t *testing.T) {
 		t.Fatalf("download must stay available: %d", rec.Code)
 	}
 
-	// Name/description edits keep the source; a forged or dropped source is ignored.
+	// Name and description come from the installed version (issue #10): edits
+	// are refused. A forged or dropped source on an allowed save is ignored.
+	installed, _ := s.Skill("pdf-tools")
 	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{
 		"id": "pdf-tools", "name": "改名", "description": "新描述", "projectId": "platform",
+	})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "只读") {
+		t.Fatalf("renaming a sourced skill %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{
+		"id": "pdf-tools", "name": installed.Name, "description": installed.Description, "projectId": "platform",
 		"source": map[string]any{"provider": "skillhub", "slug": "evil", "version": "9.9.9"},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put %d: %s", rec.Code, rec.Body.String())
 	}
 	saved, _ := s.Skill("pdf-tools")
-	if saved.Name != "改名" || saved.Source == nil || saved.Source.Slug != "pdf-tools" || saved.Source.Version != "1.3.0" {
+	if saved.Name != installed.Name || saved.Source == nil || saved.Source.Slug != "pdf-tools" || saved.Source.Version != "1.3.0" {
 		t.Fatalf("source tampered: %+v", saved.Source)
 	}
-	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "pdf-tools", "name": "改名", "projectId": "platform", "shared": true})
+	rec = skillhubRequest(t, h, http.MethodPut, "/api/skills", map[string]any{"id": "pdf-tools", "name": installed.Name, "description": installed.Description, "projectId": "platform", "shared": true})
 	if saved, _ := s.Skill("pdf-tools"); rec.Code != http.StatusOK || saved.Source == nil || !saved.Shared {
 		t.Fatalf("source dropped by a metadata save: %d %+v", rec.Code, saved)
 	}

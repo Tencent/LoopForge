@@ -30,8 +30,12 @@ func (m *Manager) acquireLock(ctx context.Context, id string) (*os.File, error) 
 }
 
 func flockExclusive(ctx context.Context, f *os.File) error {
+	return flock(ctx, f, syscall.LOCK_EX)
+}
+
+func flock(ctx context.Context, f *os.File, mode int) error {
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
 		if err == nil {
 			return nil
 		}

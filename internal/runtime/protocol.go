@@ -105,6 +105,9 @@ func (o *ProtocolObserver) SOPResultError() error {
 	if o == nil || o.adapter == nil || !o.adapter.Failed() {
 		return nil
 	}
+	if isMaxTurnsBudget(o.adapter.Result(), "", nil) {
+		return ErrMaxTurns
+	}
 	return executorReportedError(o.adapter.Result(), "")
 }
 
