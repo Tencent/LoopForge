@@ -149,6 +149,9 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 	if !strings.Contains(detail, "清除") || !strings.Contains(detail, "自动新建") {
 		t.Fatalf("clear detail: %q", detail)
 	}
+	if detail, changes := issueChangeDetail(domain.Issue{ProjectID: "pa", Title: "t"}, domain.Issue{ProjectID: "pb", Title: "t"}); detail != "项目 pa → pb" || len(changes) != 1 {
+		t.Fatalf("a move to another project must be logged: %q", detail)
+	}
 
 	if got := appendClarificationDescription(locale.Chinese, "description", " "); got != "description" {
 		t.Fatalf("empty summary changed description: %q", got)
