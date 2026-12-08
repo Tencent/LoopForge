@@ -84,9 +84,31 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 	return templates
 }
 
-// Built-in roles drive real runs. A literal "\n" or "''" reaching a prompt or
+// Built-in roles drive real runs. A literal "\n" or "”" reaching a prompt or
 // a gate command means the seed was over-escaped for the MySQL client, and a
 // shell command that is not the intended script breaks the MR gate.
+//
+// shellPrintfTab reports the argument of the first $(printf ...) in a stored
+// gate command, as the shell would copy it out of the single quotes around
+// the printf argument. Only the leading "tab=<arg>" form the public gates use
+// is interpreted; a gate without that form returns ok=false.
+func shellPrintfTab(command string) (string, bool) {
+	const marker = `tab="$(printf `
+	index := strings.Index(command, marker)
+	if index < 0 {
+		return "", false
+	}
+	rest := command[index+len(marker):]
+	if len(rest) == 0 || rest[0] != '\'' {
+		return "", false
+	}
+	end := strings.Index(rest[1:], `'"`)
+	if end < 0 {
+		return "", false
+	}
+	return rest[1 : 1+end], true
+}
+
 func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
 	for id, template := range publicCatalogTemplates(t) {
 		for _, agent := range template.Agents {
@@ -100,21 +122,12 @@ func TestPublicCatalogHasNoClientEscapingResidue(t *testing.T) {
 					}
 					// The client already consumed one escape level on the way
 					// into storage, so a raw tab left as the printf argument is
-					// a doubled escape: the gate splits every line into the
-					// wrong fields. A backslash-t between quotes is the script
-					// the gate needs, so only an unquoted tab is residue.
-					if strings.Contains(command, "$(printf") && strings.ContainsRune(command, '\t') && !strings.Contains(command, `'`+"\t"+`'`) {
-						t.Errorf("%s role %s gate %s command kept a tab where printf needs its escape: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
-					}
-					// A double-quoted printf argument makes the shell turn the
-					// backslash-t into a raw tab before printf sees it, and one
-					// more escaping layer inside single quotes leaves printf a
-					// literal t: either way the gate splits every manifest line
-					// into the wrong fields and blocks a run that did push its
-					// work branch. The separator has to come from single quotes
-					// the shell copies verbatim.
-					if strings.Contains(command, string(`printf ''`)) || strings.Contains(command, string(`printf "\t"`)) {
-						t.Errorf("%s role %s gate %s command builds its separator with a quoted printf: %q", id, agent.ID, gate.ID, command[:min(len(command), 80)])
+					// a doubled escape and a double-quoted argument is a tab the
+					// shell ate: both split every manifest line into the wrong
+					// fields. A backslash-t at this offset is the script the gate
+					// needs, so only those two shapes are residue.
+					if tab, ok := shellPrintfTab(command); ok && (tab == "\t" || strings.HasPrefix(strings.TrimPrefix(tab, "'"), "\t")) {
+						t.Errorf("%s role %s gate %s command builds its separator with %q: %q", id, agent.ID, gate.ID, tab, command[:min(len(command), 80)])
 					}
 				}
 			}
@@ -219,6 +232,17 @@ func TestPublicProductReviewReworksDesign(t *testing.T) {
 	t.Fatal("product review node missing")
 }
 
+// scriptFile writes a stored gate command to a file so the shell that runs it
+// sees exactly the decoded text, without another `-c` parsing layer.
+func scriptFile(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gate.sh")
+	if err := os.WriteFile(path, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 	var gate string
 	for _, agent := range publicCatalogTemplates(t)[GenericBackendDeliveryWorkflowID].Agents {
@@ -247,11 +271,21 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 		}
 	}
 	workspace := t.TempDir()
+	// The client decoded the seed once on import, so the run gets a gate whose
+	// separator is printf '\t' and a manifest with real tabs. Run the gate as
+	// a script through a shell that copies the arguments verbatim: passing it
+	// through `sh -c` would decode one more layer and leave printf a literal t.
 	passes := func(manifest ...string) bool {
 		t.Helper()
-		cmd := exec.Command("sh", "-lc", gate)
+		cmd := exec.Command("/bin/bash", scriptFile(t, gate))
 		cmd.Dir = workspace
-		cmd.Env = append(os.Environ(), "AGENTFLOW_WORK_BRANCHES="+strings.Join(manifest, "\n"))
+		env := []string{}
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(entry, "AGENTFLOW_WORK_BRANCHES=") {
+				env = append(env, entry)
+			}
+		}
+		cmd.Env = append(env, "AGENTFLOW_WORK_BRANCHES="+strings.Join(manifest, "\n"))
 		return cmd.Run() == nil
 	}
 	root := t.TempDir()
