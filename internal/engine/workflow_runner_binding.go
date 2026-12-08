@@ -133,6 +133,7 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 		return nil
 	}
 	// Saved LOOPs omit the preview step that runs add, so check it as a run would.
+	root := strings.TrimSpace(wf.ID)
 	if attached, err := domain.AttachPreviewBuild(wf); err == nil {
 		wf = attached
 	}
@@ -162,7 +163,7 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 		if node.Type != "agent" {
 			return nil
 		}
-		if known && changed[workflowBindingKey(current, node)] != binding.runnerID {
+		if known && changed[graphPathFrom(root, current.ID, node.ID)] != binding.runnerID {
 			return nil
 		}
 		role, found := view.roles(current, node.AgentID)
@@ -184,18 +185,26 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 	})
 }
 
-// workflowBindingKey names one node of a LOOP graph for change detection.
-func workflowBindingKey(wf domain.WorkflowDefinition, node domain.WorkflowNode) string {
-	return wf.ID + "\x00" + node.ID
+// graphPathFrom names one node of a LOOP graph for change detection. A
+// nested LOOP's steps are keyed by their LOOP and node IDs, so a step added
+// to a nested LOOP inside this graph is not mistaken for an unchanged one
+// when the parent's stored binding already counts that LOOP. The root's own
+// ID is dropped: re-creating a LOOP under a new ID still checks its steps.
+func graphPathFrom(root, wfID, nodeID string) string {
+	if wfID == root {
+		return nodeID
+	}
+	return wfID + "\x00" + nodeID
 }
 
 // workflowRunnerBindingIDs maps each node of the graph to the machine it binds.
 func (e *Engine) workflowRunnerBindingIDs(wf domain.WorkflowDefinition, projectID string) map[string]string {
 	out := make(map[string]string)
+	root := strings.TrimSpace(wf.ID)
 	view := e.storedGraph()
 	_ = e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
 		if runnerID := nodeRunnerBinding(current, node, projectID, view); runnerID != "" {
-			out[workflowBindingKey(current, node)] = runnerID
+			out[graphPathFrom(root, current.ID, node.ID)] = runnerID
 		}
 		return nil
 	})

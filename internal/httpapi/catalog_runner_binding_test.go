@@ -218,6 +218,57 @@ func TestCatalogRunnerBindingEditsKeepStoredMachineAfterCLIChange(t *testing.T) 
 	}
 }
 
+// A parent LOOP saves with a nested LOOP inside it. Renaming the parent keeps
+// the stored binding of the step that runs the nested LOOP, so it must not be
+// refused after the machine drops the CLI the nested LOOP's role names.
+func TestWorkflowSaveKeepsStoredNestedBindingAfterCLIDrop(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "runner-nested", Name: "Runner nested", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Runner{ID: "nested-box", Name: "Nested box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "claude-code", Status: domain.RuntimeStatusOnline}}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path string, body any, status int) {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPut, path, body, true)
+		if rec.Code != status {
+			t.Fatalf("PUT %s = %d, want %d: %s", path, rec.Code, status, rec.Body)
+		}
+	}
+	role := domain.AgentDefinition{ID: "nested-role", Name: "Claude role", ProjectID: project.ID, ExecutorID: "claude", Model: "claude-sonnet-5", ExecutionRunnerID: machine.ID, Prompt: "x"}
+	put("/api/agents", role, http.StatusOK)
+	child := domain.WorkflowDefinition{
+		ID: "nested-child", Name: "Child LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "rev", Name: "Review", Type: "agent", AgentID: role.ID}},
+	}
+	put("/api/workflows", child, http.StatusOK)
+	parent := domain.WorkflowDefinition{
+		ID: "nested-parent", Name: "Parent LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "run-child", Name: "Run child", Type: "sop", SOPWorkflowID: child.ID, ExecutionRunnerID: machine.ID}},
+	}
+	put("/api/workflows", parent, http.StatusOK)
+	// The machine now only reports Codex; the stored nested binding is unchanged.
+	machine.Runtimes = []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}}
+	machine.Status = domain.RunnerStatusOffline
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := f.s.Workflow(parent.ID)
+	stored.Name = "Parent renamed"
+	put("/api/workflows", stored, http.StatusOK)
+	renamed, _ := f.s.Workflow(parent.ID)
+	if renamed.Name != "Parent renamed" {
+		t.Fatalf("rename not applied: %q", renamed.Name)
+	}
+}
+
 func TestExecutorModelsFollowRequestedRunner(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	project := domain.Project{ID: "runner-models", Name: "Runner models", OwnerID: f.user.ID}
