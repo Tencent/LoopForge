@@ -6195,3 +6195,18 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+
+// AI assistant personal settings (web/app/assistant-settings.js).
+Object.assign(window.LF_I18N_EN,{
+  "绑定技能和 MCP": "Skills and MCP",
+  "绑定的技能每轮都会交给 AI 助手，任务对得上时它会主动加载，不用每次 @。项目技能只在所属项目的对话里生效。": "Bound skills are passed to the AI assistant every turn. It loads the ones a task needs automatically, so you don't have to @ them each time. Project skills only apply in conversations of that project.",
+  "还没有可以绑定的技能，可以先到「能力资产 · 技能」创建或安装。": "No skills can be bound yet. Create or install one under “Capability assets · Skills” first.",
+  "MCP 无需单独绑定：当前项目接入的 HTTP MCP 和你在「能力资产 · MCP」添加的个人 MCP，会自动挂载到 AI 助手的每轮对话。": "MCP servers don't need to be bound separately: this project's HTTP MCP servers and the personal MCP servers you added under “Capability assets · MCP” are attached to every AI assistant turn automatically.",
+  "记忆": "Memory",
+  "打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。": "When on, the AI assistant carries this memory into every turn and updates it when you ask it to remember something or when it notices a long-term preference; saving needs no confirmation. It applies only to you and never records keys or passwords.",
+  "跨会话记忆": "Cross-conversation memory",
+  "关闭后 AI 助手不再读取或更新记忆，已有内容会保留。": "When off, the AI assistant no longer reads or updates memory; existing content is kept.",
+  "记忆内容": "Memory content",
+  "管理 MCP": "Manage MCP",
+  "例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。": "For example: I mainly work on the LoopForge backend; write commit messages in English; include test commands in PR descriptions."
+});
