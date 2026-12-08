@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -388,9 +389,15 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			}
 			err = h.repo.CreateIssueWithImages(v, images)
 		} else {
-			err = h.repo.PutIssue(v)
+			lang := locale.Request(c.Request)
+			err = h.repo.PutIssueChecked(v, lang, domain.ValidateIssueRelations)
 		}
 		if err != nil {
+			var relation *domain.IssueRelationError
+			if errors.As(err, &relation) {
+				c.JSON(400, map[string]string{"error": relation.Error()})
+				return
+			}
 			respond(c, err)
 			return
 		}
