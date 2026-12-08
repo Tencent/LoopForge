@@ -337,6 +337,19 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 		}
+		applyIssueRelationEdit(&v, req, existing, found)
+		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
+			c.JSON(400, map[string]string{"error": err.Error()})
+			return
+		}
+		// Relations can carry a target LOOP; re-resolve the playbook on the
+		// final value so the scope error names the requirement's own LOOP.
+		if h.bindRequirementPlaybook(&v) != playbook {
+			if err := requireWorkflowInIssueProject(h.repo, v.WorkflowID, v.ProjectID); err != nil {
+				respond(c, playbookScopeError(h.bindRequirementPlaybook(&v), err))
+				return
+			}
+		}
 		if v.AssigneeUserID > 0 {
 			if _, ok := h.repo.User(v.AssigneeUserID); !ok {
 				c.JSON(400, map[string]string{"error": "assignee must reference an existing user"})
@@ -345,6 +358,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if err := h.bindIssueRepositories(&v); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
+			return
+		}
+		if !h.bindIssueRunner(c, &v, req.ExecutionRunnerID, existing, found) {
 			return
 		}
 		if found {
@@ -405,15 +421,28 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
 			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
-		var err error
+		var images []repo.IssueImage
 		if len(files) > 0 {
-			images, ok := readIssueImages(c, files)
-			if !ok {
+			if images, ok = readIssueImages(c, files); !ok {
 				return
 			}
-			err = h.repo.CreateIssueWithImages(v, images)
-		} else {
-			err = h.repo.PutIssue(v)
+		}
+		var invalid error
+		err := h.repo.PutIssueWithRelations(v, images, func(v *domain.Issue, projectIssues []domain.Issue) error {
+			stored, found := domain.Issue{}, false
+			for _, other := range projectIssues {
+				if other.ID == v.ID {
+					stored, found = other, true
+					break
+				}
+			}
+			applyIssueRelationEdit(v, req, stored, found)
+			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
+			return invalid
+		})
+		if invalid != nil {
+			c.JSON(400, map[string]string{"error": invalid.Error()})
+			return
 		}
 		if err != nil {
 			respond(c, err)
@@ -694,8 +723,26 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 			change("工作分支（"+repository+"）", branch(before.RepositoryBranches[repository]), branch(after.RepositoryBranches[repository]))
 		}
 	}
+	runner := func(id string) string {
+		if id == "" {
+			return "跟随 LOOP"
+		}
+		return id
+	}
+	change("执行机器", runner(before.ExecutionRunnerID), runner(after.ExecutionRunnerID))
 	change("优先级", before.Priority, after.Priority)
 	change("项目", before.ProjectID, after.ProjectID)
+	change("父需求", before.ParentID, after.ParentID)
+	change("前置需求", strings.Join(before.DependsOn, "、"), strings.Join(after.DependsOn, "、"))
+	if before.AutoDispatch != after.AutoDispatch {
+		auto := func(on bool) string {
+			if on {
+				return "前置完成后自动启动"
+			}
+			return "手动启动"
+		}
+		change("启动方式", auto(before.AutoDispatch), auto(after.AutoDispatch))
+	}
 	if before.AutomationState != after.AutomationState {
 		state := func(value string) string {
 			if value == "ignored" {

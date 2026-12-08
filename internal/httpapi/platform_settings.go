@@ -272,7 +272,7 @@ func (h *usersHandlers) platformCodeBuddyKey(c *gin.Context) {
 		environment := status.InternetEnvironment
 		if raw, ok := c.GetQuery("environment"); ok {
 			normalized, valid := domain.NormalizeCodeBuddyInternetEnvironment(raw)
-			if !valid {
+			if !valid || domain.CodeBuddyUsesEnterpriseEndpoint(normalized) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("CodeBuddy 网络环境只能是国际站（留空）、国内站（internal）或 iOA（ioa）", "CodeBuddy network environment must be Global (empty), China (internal), or iOA (ioa).")})
 				return
 			}
@@ -317,7 +317,7 @@ func (h *usersHandlers) savePlatformCodeBuddyKey(c *gin.Context) {
 		return
 	}
 	environment, ok := domain.NormalizeCodeBuddyInternetEnvironment(input.InternetEnvironment)
-	if !ok {
+	if !ok || domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text("CodeBuddy 网络环境只能是国际站（留空）、国内站（internal）或 iOA（ioa）", "CodeBuddy network environment must be Global (empty), China (internal), or iOA (ioa).")})
 		return
 	}

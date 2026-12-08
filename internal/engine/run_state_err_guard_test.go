@@ -96,11 +96,14 @@ func TestUpdateRunHelpersRespectForeignLease(t *testing.T) {
 	}
 
 	// Settling writes are allowed to land on an expired or foreign lease.
+	if _, err := s.RequestRunCancel("run-foreign"); err != nil {
+		t.Fatal(err)
+	}
 	if !e.updateRunSettling("run-foreign", mutate) {
 		t.Fatal("updateRunSettling skipped a foreign-leased run")
 	}
-	if got, _ := s.RunState("run-foreign"); got.Nodes["node"].Activity != "self wrote" {
-		t.Fatalf("settling write missing: activity = %q", got.Nodes["node"].Activity)
+	if got, _ := s.RunState("run-foreign"); got.Nodes["node"].Activity != "self wrote" || !got.CancelRequested {
+		t.Fatalf("settling write should preserve cancellation: activity=%q cancel=%t", got.Nodes["node"].Activity, got.CancelRequested)
 	}
 }
 

@@ -368,7 +368,7 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
-		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))
 		if err != nil {
 			respond(c, err)
 			return

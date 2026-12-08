@@ -128,6 +128,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
         <ImageLightbox
           src={file.url}
           alt={file.name}
+          name={file.name}
           onClose={() => setZoom(false)}
         />
       ) : null}

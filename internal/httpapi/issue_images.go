@@ -27,6 +27,14 @@ type issueWriteRequest struct {
 	SyncTarget string  `json:"syncTarget"`
 	TapdID     *string `json:"tapdId"`
 	BaseBranch *string `json:"baseBranch"`
+	// ExecutionRunnerID is omitted by older clients, which keeps the stored
+	// machine; an empty string clears it.
+	ExecutionRunnerID *string `json:"executionRunnerId"`
+	// Omitted relation fields keep the stored values on edits; explicit
+	// empty values clear them.
+	ParentID     *string   `json:"parentId"`
+	DependsOn    *[]string `json:"dependsOn"`
+	AutoDispatch *bool     `json:"autoDispatch"`
 }
 
 func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.FileHeader, bool) {

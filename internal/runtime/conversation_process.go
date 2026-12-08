@@ -84,6 +84,7 @@ type ConversationProcessResult struct {
 	Root             string                  `json:"root,omitempty"`
 	WorkingDir       string                  `json:"workingDir,omitempty"`
 	PromptInputFiles bool                    `json:"promptInputFiles,omitempty"`
+	RoleProfileFiles bool                    `json:"roleProfileFiles,omitempty"`
 	ID               string                  `json:"id,omitempty"`
 	Events           []domain.TelemetryEvent `json:"events,omitempty"`
 	Sequence         int64                   `json:"sequence,omitempty"`
@@ -185,6 +186,26 @@ type conversationProcess struct {
 	gitScrubbed []string
 }
 
+func (p *conversationProcess) appendEvent(event domain.TelemetryEvent) {
+	p.mu.Lock()
+	if p.done {
+		p.mu.Unlock()
+		return
+	}
+	if p.bytes+len(event.Message) <= 8<<20 && len(p.events) < 32768 {
+		p.events = append(p.events, event)
+		p.bytes += len(event.Message)
+	} else {
+		p.err = "原生进程输出超过缓冲限制"
+		p.cancel()
+	}
+	p.mu.Unlock()
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Handle owns the stable native HOME on the executing machine. Only generated
 // configuration/assets are synchronized; CLI history stays on that machine.
 func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace string, sandbox *domain.RunnerSandboxSpec, req ConversationProcessRequest, forward ConversationToolForward, factories ...ConversationSandboxFactory) (ConversationProcessResult, error) {
@@ -231,7 +252,7 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 		}
 	}
 	if req.Operation == "prepare" {
-		return ConversationProcessResult{Root: root, PromptInputFiles: true, RemovedSkillLinks: removedSkillLinks}, nil
+		return ConversationProcessResult{Root: root, PromptInputFiles: true, RoleProfileFiles: true, RemovedSkillLinks: removedSkillLinks}, nil
 	}
 	if req.Operation == "resetAssets" {
 		for _, dir := range conversationAssetTrees {
@@ -640,6 +661,14 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	for i, arg := range command.Argv {
 		command.Argv[i] = conversationRemap(arg, req.SourceRoot, root)
 	}
+	if command.Provider == AgentCLICursor {
+		plugin := filepath.Join(root, ConversationCursorRolePlugin)
+		if _, err := os.Stat(filepath.Join(plugin, ".cursor-plugin", "plugin.json")); err == nil {
+			command.Argv = slices.Insert(command.Argv, 1, "--plugin-dir", plugin)
+		} else if !os.IsNotExist(err) {
+			return ConversationProcessResult{}, err
+		}
+	}
 	env := map[string]string{}
 	for key, value := range req.Command.Environment {
 		env[key] = conversationRemap(value, req.SourceRoot, root)
@@ -675,6 +704,18 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		command.Argv[0] = conversationBinary(command.Provider)
 	}
 	if forward != nil && req.Token != "" {
+		if command.Provider == AgentCLIKimi {
+			forwardApproval := forward
+			forward = func(ctx context.Context, token string, body json.RawMessage) (json.RawMessage, error) {
+				result, err := forwardApproval(ctx, token, body)
+				if err == nil {
+					if line := kimiApprovedSubagent(body, result); line != "" {
+						proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+					}
+				}
+				return result, err
+			}
+		}
 		url, closeRelay, err := startConversationRelay(procCtx, req.Token, forward, spec != nil && spec.Profile.Driver == domain.SandboxDriverDocker)
 		if err != nil {
 			return ConversationProcessResult{}, err
@@ -703,6 +744,11 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	// runs a stale hook (Pi's codemode wrapper must reach its concrete tools).
 	if spec != nil || command.Provider == AgentCLIKimi || command.Provider == AgentCLIPi || command.Provider == AgentCLIOpenCode || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode {
 		command, err = InstallConversationApproval(root, command.Provider, command)
+		if err != nil {
+			return ConversationProcessResult{}, err
+		}
+	} else if command.Provider == AgentCLIDeepSeek {
+		command, err = installConversationDSHPlugin(root, command, conversationDSHObserver)
 		if err != nil {
 			return ConversationProcessResult{}, err
 		}
@@ -824,29 +870,63 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				cancel()
 			}
 		}()
+		var agySubagents *antigravitySubagentObserver
+		if command.Provider == AgentCLIAntigravity {
+			agySubagents = &antigravitySubagentObserver{home: filepath.Join(root, "home")}
+			defer watchConversationActivity(procCtx, func() {
+				for _, frame := range agySubagents.collect() {
+					proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: frame})
+				}
+			})()
+		}
+		var cursorSubagents *cursorSubagentObserver
+		publishActivity := func(line string) {
+			proc.appendEvent(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+		}
+		if command.Provider == AgentCLICursor {
+			cursorSubagents = &cursorSubagentObserver{
+				home: filepath.Join(root, "home"), publish: publishActivity,
+			}
+			defer cursorSubagents.watch(procCtx)()
+		}
+		var claudeSubagents *claudeCodeSubagentObserver
+		if command.Provider == "claude-code" {
+			claudeSubagents = &claudeCodeSubagentObserver{home: filepath.Join(root, "home"), publish: publishActivity}
+			defer watchConversationActivity(procCtx, claudeSubagents.collect)()
+		}
+		var kimiSubagents *kimiSubagentObserver
+		if command.Provider == AgentCLIKimi {
+			kimiSubagents = newKimiSubagentObserver(filepath.Join(root, "home"), publishActivity)
+			defer watchConversationActivity(procCtx, kimiSubagents.collect)()
+		}
 		sink := func(ev domain.TelemetryEvent) {
 			if ev.Name != "process.stdout" && ev.Name != "process.stderr" {
 				return
 			}
-			proc.mu.Lock()
-			if proc.bytes+len(ev.Message) <= 8<<20 && len(proc.events) < 32768 {
-				proc.events = append(proc.events, ev)
-				proc.bytes += len(ev.Message)
-			} else {
-				proc.err = "原生进程输出超过缓冲限制"
-				cancel()
+			native := func() { proc.appendEvent(ev) }
+			if ev.Name == "process.stderr" {
+				proc.appendEvent(ev)
+				return
 			}
-			proc.mu.Unlock()
-			if ev.Name == "process.stdout" {
-				if background != nil {
-					background.observeStdout(ev.Message)
-				} else if conversationStdoutTerminal(ev.Message) {
-					terminalOnce.Do(func() { close(terminalResult) })
+			if cursorSubagents != nil {
+				cursorSubagents.forward(ev.Message, native)
+			} else if claudeSubagents != nil {
+				claudeSubagents.forward(ev.Message, native)
+			} else {
+				if kimiSubagents != nil && strings.Contains(ev.Message, `"session.resume_hint"`) {
+					kimiSubagents.collect()
+				}
+				native()
+			}
+			if agySubagents != nil {
+				for _, outcome := range agySubagents.observe(ev.Message) {
+					publishActivity(outcome)
 				}
 			}
-			select {
-			case proc.wake <- struct{}{}:
-			default:
+			if background != nil {
+				background.observeStdout(ev.Message)
+			} else if conversationStdoutTerminal(ev.Message) {
+				terminalOnce.Do(func() { close(terminalResult) })
 			}
 		}
 		if req.ReportVersion {
@@ -869,6 +949,31 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		}
 	}()
 	return ConversationProcessResult{Root: root, WorkingDir: command.WorkingDir, ID: id}, nil
+}
+
+// Read provider-owned activity while the main process is quiet, and drain it
+// once more after that process has exited.
+func watchConversationActivity(ctx context.Context, collect func()) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(300 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				collect()
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+		collect()
+	}
 }
 
 // scrubConversationGitSecrets cleans the HOMEs a workspace CLI used (the

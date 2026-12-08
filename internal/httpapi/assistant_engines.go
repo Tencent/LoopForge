@@ -126,9 +126,12 @@ func assistantEngineCredential(user domain.User, engine string) (apiKey, baseURL
 	return strings.TrimSpace(cred.APIKey), baseURL
 }
 
-// assistantEngineProtocol is the API protocol an agent CLI speaks; "" for
-// the other CLIs.
+// assistantEngineProtocol selects the model discovery protocol. For enterprise
+// CodeBuddy, the edition selects enterprise discovery and scopes its cache.
 func assistantEngineProtocol(user domain.User, engine string) string {
+	if engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
+		return strings.ToLower(strings.TrimSpace(user.CodeBuddyInternetEnvironment))
+	}
 	if !runtime.IsAgentCLI(engine) {
 		return ""
 	}
@@ -297,14 +300,22 @@ func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, 
 	return user, model, ""
 }
 
-// assistantAllowedUserModel is assistantAllowedModel plus the caller's CLI
-// models. Any well-formed model ID is accepted for a configured CLI: the
-// gateway behind the Base URL decides what exists, and a discovery outage
-// must not silently move the conversation back to CodeBuddy.
+// assistantAllowedUserModel keeps a well-formed selection for configured
+// non-CodeBuddy CLIs. CodeBuddy validates against the account's catalog when
+// available and delegates validation to the CLI during an enterprise outage.
 func assistantAllowedUserModel(id string, catalog assistantModelCatalog, user domain.User) string {
 	engine, model := assistantModelEngine(id)
 	if engine == assistantEngineCodeBuddy {
-		return assistantAllowedModel(model, catalog)
+		useRequested := catalog.codeBuddyDiscoveryUnavailable && !codeBuddyIsDefaultModel(model) && assistantValidEngineModel(model)
+		if !useRequested {
+			model = assistantAllowedModel(model, catalog)
+		}
+		// Bare IDs imply CodeBuddy. Qualify a literal ID that begins with a
+		// recognized CLI prefix so parsing still selects CodeBuddy and the full ID.
+		if assistantModelHasEnginePrefix(model) {
+			return assistantEngineCodeBuddy + ":" + model
+		}
+		return model
 	}
 	if key, _ := assistantEngineCredential(user, engine); key == "" || !assistantValidEngineModel(model) {
 		return catalog.Default
@@ -339,27 +350,32 @@ func assistantScheduledModel(id string, catalog assistantModelCatalog) string {
 	return assistantAllowedModel(id, catalog)
 }
 
+type assistantModelDiscovery struct {
+	models                []assistantDiscoveredModel
+	cursorPending         bool
+	enterpriseUnavailable bool
+}
+
 // assistantDiscoveredModelsFor resolves the model list shared by the chat
 // composer and role editor. A saved catalog takes precedence over discovery.
-// The second result reports whether Cursor is refreshing its automatic catalog.
-func assistantDiscoveredModelsFor(ctx context.Context, user domain.User, engine string) ([]assistantDiscoveredModel, bool) {
+func assistantDiscoveredModelsFor(ctx context.Context, user domain.User, engine string) assistantModelDiscovery {
 	key, baseURL := assistantEngineCredential(user, engine)
 	protocol := assistantEngineProtocol(user, engine)
-	listed := assistantSavedModels(user, engine)
-	if len(listed) == 0 && key != "" && baseURL != "" {
+	result := assistantModelDiscovery{models: assistantSavedModels(user, engine)}
+	if len(result.models) == 0 && key != "" && baseURL != "" {
 		if assistantEngineAnthropicModels(engine, protocol) {
 			protocol = runtime.AgentCLIProtocolMessages
 		}
-		listed = cachedAssistantEngineDiscovery(ctx, engine, protocol, key, baseURL)
+		result.models, result.enterpriseUnavailable = cachedAssistantEngineDiscovery(ctx, engine, protocol, key, baseURL)
 	}
 	if engine == runtime.AgentCLICursor && key != "" && !user.AgentCLICredentials[engine].ModelsCustomized {
 		fresh, pending := cachedCursorModels(key)
 		if len(fresh) > 0 {
-			listed = fresh
+			result.models = fresh
 		}
-		return listed, pending
+		result.cursorPending = pending
 	}
-	return listed, false
+	return result
 }
 
 func assistantSavedModels(user domain.User, engine string) []assistantDiscoveredModel {
@@ -390,7 +406,8 @@ func assistantModelsForEngine(ctx context.Context, user domain.User, engine stri
 	if runnerLogin {
 		listed = assistantSavedModels(user, engine)
 	} else {
-		listed, pending = assistantDiscoveredModelsFor(ctx, user, engine)
+		discovery := assistantDiscoveredModelsFor(ctx, user, engine)
+		listed, pending = discovery.models, discovery.cursorPending
 	}
 	if len(listed) == 0 && (runnerLogin || assistantUsesBuiltinModels(user, engine)) {
 		listed = assistantEngineBuiltinModels(engine)
@@ -442,8 +459,9 @@ type assistantDiscoveredModel struct {
 }
 
 type assistantDiscoveryEntry struct {
-	models  []assistantDiscoveredModel
-	expires time.Time
+	models                []assistantDiscoveredModel
+	expires               time.Time
+	enterpriseUnavailable bool
 }
 
 const (
@@ -465,7 +483,7 @@ func assistantDiscoveryKey(engine, protocol, apiKey, baseURL string) string {
 }
 
 func invalidateAssistantEngineDiscoveryCache(user domain.User) {
-	for _, engine := range assistantCLIEngines() {
+	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		key, baseURL := assistantEngineCredential(user, engine)
 		if key == "" || baseURL == "" {
 			continue
@@ -478,29 +496,36 @@ func invalidateAssistantEngineDiscoveryCache(user domain.User) {
 	}
 }
 
-func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) []assistantDiscoveredModel {
+func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) ([]assistantDiscoveredModel, bool) {
 	cacheKey := assistantDiscoveryKey(engine, protocol, apiKey, baseURL)
 	now := time.Now()
 	if cached, ok := assistantDiscoveryCache.Load(cacheKey); ok {
 		if entry := cached.(assistantDiscoveryEntry); now.Before(entry.expires) {
-			return entry.models
+			return entry.models, entry.enterpriseUnavailable
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, assistantDiscoveryTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, assistantDiscoveryTimeout)
 	defer cancel()
 	var models []assistantDiscoveredModel
 	var err error
-	if protocol == runtime.AgentCLIProtocolGemini {
-		models, err = discoverGeminiModels(ctx, apiKey, baseURL)
+	if engine == assistantEngineCodeBuddy && domain.CodeBuddyUsesEnterpriseEndpoint(protocol) {
+		models, err = discoverEnterpriseCodeBuddyModels(probeCtx, apiKey, baseURL)
+	} else if protocol == runtime.AgentCLIProtocolGemini {
+		models, err = discoverGeminiModels(probeCtx, apiKey, baseURL)
 	} else {
-		models, err = assistantEngineDiscover(ctx, engine, protocol == runtime.AgentCLIProtocolMessages, apiKey, baseURL)
+		models, err = assistantEngineDiscover(probeCtx, engine, protocol == runtime.AgentCLIProtocolMessages, apiKey, baseURL)
 	}
 	ttl := assistantDiscoveryTTL
 	if err != nil || len(models) == 0 {
 		models, ttl = nil, assistantDiscoveryFailureTTL
 	}
-	assistantDiscoveryCache.Store(cacheKey, assistantDiscoveryEntry{models: models, expires: now.Add(ttl)})
-	return models
+	var unavailable codeBuddyEnterpriseCatalogUnavailable
+	enterpriseUnavailable := errors.As(err, &unavailable)
+	// A canceled request must not leave a shared outage entry for other turns.
+	if ctx.Err() == nil {
+		assistantDiscoveryCache.Store(cacheKey, assistantDiscoveryEntry{models: models, expires: now.Add(ttl), enterpriseUnavailable: enterpriseUnavailable})
+	}
+	return models, enterpriseUnavailable
 }
 
 var (
@@ -714,8 +739,9 @@ func discoverApprovalReviewAPIModels(ctx context.Context, protocol, apiKey, base
 		return discoverAssistantEngineModelsWithClient(ctx, client, false, "", apiKey, baseURL)
 	case runtime.AgentCLIProtocolGemini:
 		if baseURL == "" {
-			baseURL = "https://generativelanguage.googleapis.com"
+			baseURL = domain.GeminiAPIBaseURL
 		}
+		baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1beta")
 		return discoverGeminiModelsWithClient(ctx, client, apiKey, baseURL)
 	default:
 		return nil, fmt.Errorf("不支持的接口协议：%s", protocol)

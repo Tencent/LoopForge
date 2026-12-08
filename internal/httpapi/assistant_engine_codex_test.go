@@ -100,7 +100,7 @@ func TestCodexAppServerTurn(t *testing.T) {
 		t.Fatalf("argv: %v", argv)
 	}
 	joined := strings.Join(argv, " ")
-	for _, want := range []string{`model_reasoning_effort="high"`, "features.shell_tool=false", "features.view_image=false", "features.goals=false", "features.hooks=true", "hooks.PreToolUse=", `mcp_servers.agentflow_session.url="http://gateway/mcp"`} {
+	for _, want := range []string{`model_reasoning_effort="high"`, "features.multi_agent=true", "features.shell_tool=false", "features.view_image=false", "features.goals=false", "features.hooks=true", "hooks.PreToolUse=", "allow-subagents", `mcp_servers.agentflow_session.url="http://gateway/mcp"`} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %s in %v", want, argv)
 		}
@@ -109,7 +109,7 @@ func TestCodexAppServerTurn(t *testing.T) {
 		t.Fatalf("app-server argv must not use the exec-only trust flag: %v", argv)
 	}
 	guard, err := os.ReadFile(filepath.Join(root, "codex-native-guard.py"))
-	if err != nil || !strings.Contains(string(guard), "native tools are disabled") {
+	if err != nil || !strings.Contains(string(guard), `name.startswith("mcp__agentflow_session__")`) {
 		t.Fatalf("guard script = %q err=%v", guard, err)
 	}
 	if m := readCodexTestRPC(t, stdin); m.Method != "initialize" || string(m.ID) != "1" {
@@ -223,6 +223,55 @@ func TestCodexAppServerRawReasoning(t *testing.T) {
 	}
 	if !strings.Contains(lines[len(lines)-1], `"thinking":"先想想"`) {
 		t.Fatalf("thinking block: %s", lines[len(lines)-1])
+	}
+}
+
+func TestCodexAppServerSubagentLifecycle(t *testing.T) {
+	inv, stdin, _ := codexTestTurn(t, false)
+	readCodexTestRPC(t, stdin)
+	inv.translate(`{"id":1,"result":{}}`)
+	readCodexTestRPC(t, stdin)
+	readCodexTestRPC(t, stdin)
+	inv.translate(`{"id":2,"result":{"thread":{"id":"main-thread"}}}`)
+	readCodexTestRPC(t, stdin)
+	inv.translate(`{"id":3,"result":{"turn":{"id":"main-turn"}}}`)
+	var tasks assistantBackgroundTasks
+	parse := func(line string) []assistantStreamEvent {
+		t.Helper()
+		var events []assistantStreamEvent
+		for _, line := range inv.translate(line) {
+			events = append(events, assistantStreamEventsWithTasks(line, &tasks)...)
+		}
+		return events
+	}
+	start := parse(`{"method":"item/started","params":{"threadId":"main-thread","turnId":"main-turn","item":{"type":"subAgentActivity","kind":"started","id":"spawn-1","agentThreadId":"child-thread","agentPath":"/root/review","model":"gpt-5.5"}}}`)
+	if len(start) != 1 || start[0].Kind != "tool" || start[0].Tool != "Agent" || start[0].ID != "spawn-1" {
+		t.Fatalf("spawn not announced: %+v", start)
+	}
+	lookup := readCodexTestRPC(t, stdin)
+	if lookup.Method != "thread/read" || lookup.Params["threadId"] != "child-thread" {
+		t.Fatalf("role metadata request: %+v", lookup)
+	}
+	if got := parse(`{"method":"item/completed","params":{"threadId":"main-thread","turnId":"main-turn","item":{"type":"subAgentActivity","kind":"started","id":"spawn-1","agentThreadId":"child-thread"}}}`); len(got) != 0 {
+		t.Fatalf("spawn acknowledgement closed the dispatch: %+v", got)
+	}
+	partial := parse(`{"method":"item/agentMessage/delta","params":{"threadId":"child-thread","turnId":"child-turn","itemId":"child-answer","delta":"Review "}}`)
+	if len(partial) != 1 || partial[0].Kind != "agentText" || partial[0].Parent != "spawn-1" || partial[0].ID != "child-answer" || partial[0].Full {
+		t.Fatalf("child delta did not stream beneath the dispatch: %+v", partial)
+	}
+	report := parse(`{"method":"item/completed","params":{"threadId":"child-thread","turnId":"child-turn","item":{"type":"agentMessage","id":"child-answer","text":"Review finished"}}}`)
+	if len(report) != 1 || report[0].Kind != "agentText" || report[0].Parent != "spawn-1" {
+		t.Fatalf("child answer was not kept under its dispatch: %+v", report)
+	}
+	if got := parse(`{"method":"turn/completed","params":{"threadId":"child-thread","turn":{"id":"child-turn","status":"completed"}}}`); len(got) != 0 {
+		t.Fatalf("completion preceded the native role metadata: %+v", got)
+	}
+	done := parse(`{"id":4,"result":{"thread":{"id":"child-thread","agentRole":"role-qa"}}}`)
+	if len(done) != 2 || done[0].Subagent != "role-qa" || done[1].Kind != "toolDone" || done[1].ID != "spawn-1" || done[1].AgentID != "child-thread" || done[1].Failed || done[1].Output != "Review finished" {
+		t.Fatalf("native child result was not associated with its role: %+v", done)
+	}
+	if got := parse(`{"method":"item/completed","params":{"threadId":"main-thread","item":{"type":"subAgentActivity","kind":"completed","id":"notice-1","agentThreadId":"child-thread"}}}`); len(got) != 0 {
+		t.Fatalf("repeated notification closed the same dispatch: %+v", got)
 	}
 }
 
