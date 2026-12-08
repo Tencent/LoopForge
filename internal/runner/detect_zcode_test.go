@@ -39,3 +39,41 @@ func TestDetectZCodeProbesWithItsOwnFlags(t *testing.T) {
 		t.Fatalf("incompatible zcode reported: %+v", rt)
 	}
 }
+
+func TestDetectRuntimesWithProvidersSkipsUnallowedZCode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "zcode"), []byte("#!/bin/sh\n[ \"$*\" = \"--output-format stream-json --mode yolo --version\" ] && echo 0.17.1 && exit 0\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range DetectRuntimesWithProviders(context.Background(), nil, []string{"opencode"}) {
+		if rt.Provider == "zcode" {
+			t.Fatalf("zcode probed despite allowlist: %+v", rt)
+		}
+	}
+}
+
+func TestRefreshRuntimesHonorsProbeAllowlist(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "zcode"), []byte("#!/bin/sh\n[ \"$*\" = \"--output-format stream-json --mode yolo --version\" ] && echo 0.17.1 && exit 0\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{cfg: Config{ProbeProviders: []string{"opencode"}}}
+	d.refreshRuntimes(context.Background())
+	for _, rt := range d.currentRuntimes() {
+		if rt.Provider == "zcode" {
+			t.Fatalf("daemon reported zcode despite allowlist: %+v", rt)
+		}
+	}
+}

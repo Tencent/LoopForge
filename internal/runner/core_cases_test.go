@@ -339,7 +339,7 @@ func TestDetectionProviderAndDaemonBasics(t *testing.T) {
 		t.Fatal("missing token accepted")
 	}
 	d, err := New(Config{ServerURL: "http://x///", BootstrapToken: "b", StatePath: filepath.Join(home, "state.json"), MaxConcurrency: 99})
-	if err != nil || d.cfg.MaxConcurrency != 32 || Version() == "" {
+	if err != nil || d.cfg.MaxConcurrency != 32 || d.cfg.RescanInterval != 5*time.Minute || Version() == "" {
 		t.Fatalf("daemon=%+v err=%v", d, err)
 	}
 	st := daemonState{RunnerID: "r", SessionToken: "s", ExpiresAt: time.Now()}

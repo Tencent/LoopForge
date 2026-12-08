@@ -3,7 +3,46 @@ package main
 import (
 	"reflect"
 	"testing"
+	"time"
 )
+
+func TestRescanIntervalFromEnv(t *testing.T) {
+	cases := []struct {
+		env  string
+		want time.Duration
+	}{
+		{"", 5 * time.Minute},
+		{"   ", 5 * time.Minute},
+		{"10m", 10 * time.Minute},
+		{" 30s ", 30 * time.Second},
+		{"0", 5 * time.Minute},
+		{"-1m", 5 * time.Minute},
+		{"abc", 5 * time.Minute},
+	}
+	for _, tc := range cases {
+		t.Setenv("AGENTFLOW_RUNNER_RESCAN_INTERVAL", tc.env)
+		if got := rescanIntervalFromEnv(5 * time.Minute); got != tc.want {
+			t.Errorf("rescanIntervalFromEnv(5m) with env %q = %v, want %v", tc.env, got, tc.want)
+		}
+	}
+}
+
+func TestParseProviderAllowlist(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want []string
+	}{
+		{"", nil},
+		{" , ,", nil},
+		{"codex", []string{"codex"}},
+		{" zcode , codex,,opencode ", []string{"zcode", "codex", "opencode"}},
+	}
+	for _, tc := range cases {
+		if got := parseProviderAllowlist(tc.raw); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("parseProviderAllowlist(%q) = %#v, want %#v", tc.raw, got, tc.want)
+		}
+	}
+}
 
 func TestConcurrencyFromEnv(t *testing.T) {
 	cases := []struct {

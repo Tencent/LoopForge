@@ -87,6 +87,12 @@ type Config struct {
 	// ManagedCLIRoot explicitly opts platform runners into managed CLI coordination.
 	// Empty leaves ordinary user runners unchanged; it is never inferred from PATH.
 	ManagedCLIRoot string
+	// ProbeProviders limits runtime discovery to the listed provider kinds.
+	// Empty keeps the historical default-provider probe behavior.
+	ProbeProviders []string
+	// RescanInterval controls how often runtime discovery runs. Zero keeps the
+	// historical five-minute interval.
+	RescanInterval time.Duration
 }
 
 type daemonState struct {
@@ -129,6 +135,9 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if cfg.HeartbeatInterval <= 0 {
 		cfg.HeartbeatInterval = 30 * time.Second
+	}
+	if cfg.RescanInterval <= 0 {
+		cfg.RescanInterval = 5 * time.Minute
 	}
 	if cfg.LongPollTimeout <= 0 {
 		cfg.LongPollTimeout = 35 * time.Second
@@ -186,7 +195,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if goruntime.GOOS == "darwin" && !d.cfg.DisableAutoUpdate {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
-	go d.rescanLoop(ctx, 5*time.Minute)
+	go d.rescanLoop(ctx, d.cfg.RescanInterval)
 	heartbeatDone := make(chan struct{})
 	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
 	controlDone := make(chan struct{})
@@ -405,7 +414,7 @@ func (d *Daemon) reregister(ctx context.Context) error {
 func (d *Daemon) refreshRuntimes(ctx context.Context) {
 	var runtimes []domain.RunnerRuntime
 	if d.cfg.ManagedCLIRoot == "" {
-		runtimes = DetectRuntimes(ctx, d.cfg.ExtraBinaries)
+		runtimes = DetectRuntimesWithProviders(ctx, d.cfg.ExtraBinaries, d.cfg.ProbeProviders)
 	} else {
 		var err error
 		runtimes, err = d.detectManagedRuntimes(ctx)

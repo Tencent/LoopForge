@@ -84,7 +84,7 @@ func TestManagedDetectionReportsRealVersionAndRespectsExplicitBinary(t *testing.
 	for _, provider := range []string{"claude-code", "codebuddy", "codex"} {
 		inventory[provider] = managedcli.Installation{Version: "1.0.0", Binary: managedTestBinary(t, root, provider, "1.0.0")}
 	}
-	for _, rt := range detectRuntimes(context.Background(), nil, inventory) {
+	for _, rt := range detectRuntimes(context.Background(), nil, inventory, nil) {
 		if _, managed := inventory[rt.Provider]; !managed {
 			continue
 		}
@@ -96,7 +96,7 @@ func TestManagedDetectionReportsRealVersionAndRespectsExplicitBinary(t *testing.
 		}
 	}
 	explicit := managedTestBinary(t, root, "claude-code", "9.0.0")
-	for _, rt := range detectRuntimes(context.Background(), map[string]string{"claude-code": explicit}, inventory) {
+	for _, rt := range detectRuntimes(context.Background(), map[string]string{"claude-code": explicit}, inventory, nil) {
 		if rt.Provider == "claude-code" && (rt.BinaryPath != explicit || rt.Version != "actual-9.0.0|user-auto|user-updates") {
 			t.Fatalf("explicit probe overridden: %+v", rt)
 		}
@@ -111,7 +111,7 @@ func TestManagedDetectionHonorsProviderAllowlist(t *testing.T) {
 		"cursor": {Version: "2026.01.01-abcdef0", Binary: managedTestBinary(t, root, "cursor", "2026.01.01-abcdef0")},
 	}
 	seen := map[string]bool{}
-	for _, rt := range detectRuntimes(context.Background(), nil, inventory) {
+	for _, rt := range detectRuntimes(context.Background(), nil, inventory, nil) {
 		install, managed := inventory[rt.Provider]
 		if !managed {
 			continue

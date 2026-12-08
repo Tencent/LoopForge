@@ -104,11 +104,17 @@ func lookupCLI(binary string) (string, bool) {
 // versions. A missing CLI is simply absent from the report; it is not an
 // error, and the platform will not dispatch that provider to this machine.
 func DetectRuntimes(ctx context.Context, extraBinaries map[string]string) []domain.RunnerRuntime {
-	return detectRuntimes(ctx, extraBinaries, nil)
+	return detectRuntimes(ctx, extraBinaries, nil, nil)
 }
 
-func detectRuntimes(ctx context.Context, extraBinaries map[string]string, inventory managedcli.Inventory) []domain.RunnerRuntime {
-	specs := runtimeProviderSpecs(extraBinaries)
+// DetectRuntimesWithProviders scans only the listed provider kinds. An empty
+// allowlist keeps the historical behavior of probing every default provider.
+func DetectRuntimesWithProviders(ctx context.Context, extraBinaries map[string]string, probeProviders []string) []domain.RunnerRuntime {
+	return detectRuntimes(ctx, extraBinaries, nil, probeProviders)
+}
+
+func detectRuntimes(ctx context.Context, extraBinaries map[string]string, inventory managedcli.Inventory, probeProviders []string) []domain.RunnerRuntime {
+	specs := runtimeProviderSpecs(extraBinaries, probeProviders)
 	var enabledProviders []string
 	if inventory != nil {
 		var err error
@@ -161,10 +167,20 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 // declaration order, followed by extra kinds configured only through
 // extraBinaries in sorted order. An extra binary for a default kind does not
 // add a second spec; detectRuntimes applies it as an explicit override.
-func runtimeProviderSpecs(extraBinaries map[string]string) []providerSpec {
+func runtimeProviderSpecs(extraBinaries map[string]string, probeProviders []string) []providerSpec {
+	allowed := make(map[string]bool, len(probeProviders))
+	for _, provider := range probeProviders {
+		if provider = strings.TrimSpace(provider); provider != "" {
+			allowed[provider] = true
+		}
+	}
+	restrict := len(allowed) > 0
 	specs := make([]providerSpec, 0, len(defaultProviders)+len(extraBinaries))
 	seen := make(map[string]bool, len(defaultProviders)+len(extraBinaries))
 	for _, spec := range defaultProviders {
+		if restrict && !allowed[spec.Kind] {
+			continue
+		}
 		specs = append(specs, spec)
 		seen[spec.Kind] = true
 	}
@@ -174,7 +190,7 @@ func runtimeProviderSpecs(extraBinaries map[string]string) []providerSpec {
 	}
 	sort.Strings(kinds)
 	for _, kind := range kinds {
-		if !seen[kind] {
+		if !seen[kind] && (!restrict || allowed[kind]) {
 			specs = append(specs, providerSpec{Kind: kind, Binary: extraBinaries[kind]})
 			seen[kind] = true
 		}
