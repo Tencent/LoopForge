@@ -187,7 +187,7 @@ function sopRunCounts(runs){
 // Settled runs whose steps failed: their LIVE state is empty, but they stay in the
 // 失败 count and show a Failed badge. A card that dropped them read 失败 2 /
 // 有节点失败 0 with no failing entry, so they are counted and labelled apart from
-// the open failures above (which stay aligned with the run list's failedstep tab).
+// the open failures above. The run list's failedstep tab shows both.
 function sopSettledFailureCount(runs){
   return runs.filter(run=>!runLiveState(run)&&sopSettledStepFailures(run)).length;
 }
@@ -773,18 +773,22 @@ function renderSOPCatalog(){
   const all=[...metrics.values()],totalRuns=all.reduce((n,m)=>n+(m.totalRuns||0),0),succeeded=all.reduce((n,m)=>n+(m.succeededRuns||0),0),failed=all.reduce((n,m)=>n+(m.failedRuns||0),0),tokens=all.reduce((n,m)=>n+(m.totalTokens||0),0);
   // The header, the cards and the health filter share one failing count: open runs
   // whose steps failed plus settled runs whose steps failed.
-  const headerSummary=sopFailingSummary(live),{active,waiting}=sopRunCounts(live),failing=headerSummary.failing;
+  const {open,settled,failing}=sopFailingSummary(live),{active,waiting}=sopRunCounts(live);
+  const failureHint=[
+    open&&lfT(`另有 ${open} 个未结束的运行有节点失败`,`${open} open ${open===1?'run has':'runs have'} a failed step`),
+    settled&&lfT(`${settled} 个已结束的运行有节点失败`,`${settled} ended ${settled===1?'run has':'runs have'} a failed step`),
+  ].filter(Boolean).join(lfT('，',', '));
   const scopeLabels={project:['项目','project'],shared:['共享','shared'],generic:['通用','built-in'],archived:['已归档','archived']};
   const [scopeZh,scopeEn]=scopeLabels[state.sopScope]||scopeLabels.project;
   const scopeCount=workflows.length;
   const scopeSummary=lfT(`${scopeCount} 条${scopeZh} LOOP`,`${scopeCount} ${scopeEn} ${scopeCount===1?'LOOP':'LOOPs'}`);
-  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>${lfT('本项目运行','Runs in this project')}</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>${lfT('已闭环','Completed')}</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):lfT('暂无运行','No runs yet')}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>${lfT('失败运行','Failed runs')}</span><b>${failed}</b><small>${failing?lfT(`另有 ${failing} 个未结束的运行有节点失败${headerSummary.settled?`，${headerSummary.settled} 个已结束的运行也失败过`:''}`,`${failing} open ${failing===1?'run has':'runs have'} a failed step${headerSummary.settled?`, ${headerSummary.settled} settled failed too`:''}`):totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>${lfT('Token 消耗','Token usage')}</span><b>${formatTokens(tokens)}</b><small>${lfT('当前项目累计','Project total')}</small></div>`;
+  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>${lfT('本项目运行','Runs in this project')}</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>${lfT('已闭环','Completed')}</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):lfT('暂无运行','No runs yet')}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>${lfT('失败运行','Failed runs')}</span><b>${failed}</b><small>${failureHint||(totalRuns?percent(failed*100/totalRuns):'0%')}</small></div><div class="overview-metric"><span>${lfT('Token 消耗','Token usage')}</span><b>${formatTokens(tokens)}</b><small>${lfT('当前项目累计','Project total')}</small></div>`;
   const waitingLink=$('#sopOverview [data-project-waiting]');
   if(waitingLink)waitingLink.onclick=()=>openScopedRunList('waiting');
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
   if(filter!=='all')workflows=workflows.filter(w=>{
     // Same rules as the header: open runs plus settled runs whose steps failed.
-    const mine=scopedRuns(sopRuns(state.data?.runs||[])).filter(r=>r.workflowId===w.id&&(runIdleCollaboration(r)||['running','waiting'].includes(r.status)||sopSettledStepFailures(r)));
+    const mine=live.filter(r=>r.workflowId===w.id);
     const counts=sopRunCounts(mine),summary=sopFailingSummary(mine);
     if(['active','waiting','failing'].includes(filter))return(filter==='failing'?summary.failing:counts[filter])>0;
     return metricHealth(metrics.get(w.id),counts.active,counts.waiting,summary.failing).key===filter;

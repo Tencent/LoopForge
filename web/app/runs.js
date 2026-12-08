@@ -284,7 +284,7 @@ function runMatchesFilter(r,key){
   if(key==='active')return r.status==='running'&&!r.pauseRequested&&!runAwaitsConfirmation(r)&&!runHasFailedStep(r);
   if(key==='paused')return Boolean(r.pauseRequested||r.status==='paused');
   if(key==='waiting')return runAwaitsConfirmation(r)&&!runHasFailedStep(r);
-  if(key==='failedstep')return runHasFailedStep(r);
+  if(key==='failedstep')return runHasFailedStep(r)||sopSettledStepFailures(r);
   return normalizeRunStatus(r.status)===key;
 }
 function hydrateRunIcons(root){

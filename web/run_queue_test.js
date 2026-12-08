@@ -26,7 +26,7 @@ async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
   const statuses = load({}, [
     'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runIsGroupMode',
-    'runAwaitsConfirmation', 'runHasFailedStep', 'runLiveState', 'runMatchesFilter',
+    'runAwaitsConfirmation', 'runHasFailedStep', 'sopSettledStepFailures', 'runLiveState', 'runMatchesFilter',
     'runDisplayStatus', 'runDisplayStatusClass', 'runControlSignature', 'runControlToast',
   ]);
   assert.equal(statuses.runStatus('queued'), '排队中');
@@ -50,7 +50,9 @@ async function main() {
   assert.equal(statuses.runHasFailedStep(failedBesideGate), true);
   assert.equal(statuses.runLiveState(failedBesideGate), 'failedstep', 'a failure is never hidden by a sibling wait');
   assert.equal(statuses.runMatchesFilter(failedBesideGate,'waiting'), false, 'the failed run is not filed under waiting');
-  assert.equal(statuses.runMatchesFilter(failedBesideGate,'failedstep'), true, 'the failed run has its own live list');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'failedstep'), true, 'the failed run has its own filter');
+  assert.equal(statuses.runMatchesFilter({...failedBesideGate,status:'failed'},'failedstep'), true);
+  assert.equal(statuses.runMatchesFilter({status:'failed',error:'runner unavailable'},'failedstep'), false);
   assert.equal(statuses.runMatchesFilter(failedBesideGate,'active'), false, 'it is not counted as running by itself');
   assert.equal(statuses.runDisplayStatusClass(failedBesideGate), 'failed');
   assert.equal(statuses.runDisplayStatus(failedBesideGate), '待确认 · 有节点失败');

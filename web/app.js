@@ -985,14 +985,10 @@ function syncWorkflowToProject(){
 }
 function isStaleRun(r){if(r?.status!=='running')return false;const t=new Date(r.updatedAt||r.createdAt||0).getTime();return !t||(Date.now()-t)>4*60*1000}
 function isGhostRun(r){if(!['failed','cancelled'].includes(r?.status))return false;return Object.values(r?.nodes||{}).some(n=>n?.status==='running'||n?.status==='pending_input')}
-// The LOOP catalog also reads settled runs whose steps failed: they keep their 失败
-// count and Failed badge, and without them a card read 有节点失败 0 beside 失败 2.
-// runHasFailedStep only covers open runs; a settled one keeps its failure in the
-// node status itself (or in the run's failure reason for checkpoints).
+// An ended run belongs under failed steps only when a node actually failed.
 function sopSettledStepFailures(r){
-  if(!['failed','cancelled'].includes(r?.status))return false;
-  if(Object.values(r.nodes||{}).some(n=>n?.status==='failed'))return true;
-  return r.status==='failed'&&!!(r.failure?.code||r.error||r.failureReason);
+  return ['failed','cancelled'].includes(normalizeRunStatus(r?.status)) &&
+    Object.values(r?.nodes||{}).some(n=>n?.status==='failed');
 }
 function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.status==='waiting'||(r.status==='running'&&!isStaleRun(r))||isGhostRun(r)||sopSettledStepFailures(r)))}
 function staleRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(isStaleRun))}

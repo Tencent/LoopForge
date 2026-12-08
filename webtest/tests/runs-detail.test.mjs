@@ -111,7 +111,7 @@ test('a failed step beside a gate stays visible after a sibling step finishes', 
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(n=>n.dataset.id), []);
 });
 
-test('a running LOOP stopped at a gate or with a failed step is not counted as running', async t => {
+test('the LOOP card and run list distinguish open and ended runs with failed steps', async t => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`
@@ -126,7 +126,8 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
       {...base,id:'failed-beside-gate',nodes:{'node-1':{status:'failed',activity:'exit status 1'},'node-2':{status:'waiting_approval'},'node-3':{status:'running'}}},
       {...base,id:'failed-at-gate',status:'waiting',nodes:{'node-1':{status:'failed'},'node-2':{status:'waiting_approval'},'node-3':{status:'succeeded'}}},
       {...base,id:'failed-in-other-loop',workflowId:'unrelated-loop',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}},
-      {...base,id:'settled-failure',status:'failed',finishedAt:now,failure:{code:'NODE_FAILED',message:'exit status 1'},nodes:{'node-1':{status:'failed'},'node-2':{status:'pending'}}}
+      {...base,id:'settled-failure',status:'failed',finishedAt:now,nodes:{'node-1':{status:'failed'},'node-2':{status:'pending'}}},
+      {...base,id:'preflight-failure',status:'failed',finishedAt:now,error:'template unavailable',nodes:{'node-1':{status:'pending'}}}
     ];
     switchView('sops');
   `);
@@ -143,16 +144,14 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
   const overview = app.document.querySelector('#sopOverview').textContent;
   assert.match(overview, /执行中1/);
   assert.match(overview, /待确认1/);
-  // Open failures (step-failed, failed-beside-gate, failed-in-other-loop, failed-at-gate) plus the
-  // settled run are one count, named apart where it matters.
-  assert.match(overview, /另有 5 个未结束的运行有节点失败，1 个已结束的运行也失败过/);
+  assert.match(overview, /另有 4 个未结束的运行有节点失败，1 个已结束的运行有节点失败/);
 
   card.querySelector('[data-sop-failing]').click();
   assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
   assert.equal(app.document.querySelector('[data-run-filter="failedstep"]').getAttribute('aria-selected'), 'true');
-  // The run list keeps its own failedstep tab (open failures); the settled failure is
-  // still listed as a run, it just is not an open failed step.
-  const failedIds = ['failed-at-gate','failed-beside-gate','step-failed'];
+  const failedIds = ['failed-at-gate','failed-beside-gate','settled-failure','step-failed'];
+  const visibleRunIds = () => [...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort();
+  assert.deepEqual(visibleRunIds(), failedIds);
   assert.match(app.document.querySelector('#runList [data-id="failed-at-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
   app.document.querySelector('[data-run-filter="waiting"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running']);
@@ -161,7 +160,7 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['still-running']);
   app.document.querySelector('[data-run-filter="paused"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['user-paused']);
-  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '3');
+  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '4');
   app.document.querySelector('[data-run-filter="failedstep"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
   assert.match(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
