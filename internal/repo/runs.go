@@ -687,6 +687,18 @@ func (r *RunsRepo) ClaimRunWorkspaceCleanup(runID string, now time.Time) (bool, 
 	return result.RowsAffected == 1, result.Error
 }
 
+// ClaimFailedRunWorkspaceCleanup claims a failed top-level LOOP whose idle grace
+// has passed. It is the claim used when the idle sweep has not reached the run
+// yet (it lists candidates oldest first, so a batch of failures waits behind
+// older work). A failed run may be continued or retried; retrying restores the
+// workspace from the checkpoint, and continuing without one rebuilds it.
+func (r *RunsRepo) ClaimFailedRunWorkspaceCleanup(runID string, now time.Time) (bool, error) {
+	result := r.DB.Model(&runRow{}).
+		Where("id = ? AND status = ? AND workspace_cleaned_at IS NULL", runID, "failed").
+		Updates(map[string]any{"workspace_cleaned_at": now, "sandbox_id": ""})
+	return result.RowsAffected == 1, result.Error
+}
+
 // ResetRunWorkspaceCleanup makes a claimed workspace eligible for a later
 // sweep when cleanup could not be safely scheduled or completed.
 func (r *RunsRepo) ResetRunWorkspaceCleanup(runID string) error {

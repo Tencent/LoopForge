@@ -65,6 +65,20 @@ func (r *RunsRepo) WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool)
 	err := r.DB.Omit("archive").Where("run_id = ?", runID).Take(&item).Error
 	return item, err == nil
 }
+
+// DiscardWorkspaceCheckpoints removes a run's checkpoint rows and their blob
+// chunks. A slot-release cleanup starts a checkpoint lease it never finishes;
+// this is the only path that deletes one after that, so a later continue or
+// retry rebuilds the workspace instead of believing an archive exists.
+func (r *RunsRepo) DiscardWorkspaceCheckpoints(runID string) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("run_id = ?", runID).Delete(&workspaceCheckpointChunk{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("run_id = ?", runID).Delete(&WorkspaceCheckpoint{}).Error
+	})
+}
+
 func (r *RunsRepo) WorkspaceCheckpointArchive(runID string) ([]byte, error) {
 	source, err := r.OpenWorkspaceCheckpointArchive(runID)
 	if err != nil {

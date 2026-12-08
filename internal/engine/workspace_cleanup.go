@@ -181,6 +181,25 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 	e.cleanupWorkspace(run, time.Now().UTC())
 }
 
+// admissionHoldBlocksQueue reports a failed top-level LOOP that still holds its
+// slot. The idle sweep selects the same runs, but claimIdleConversationWorkspace
+// answers "nothing to reclaim" for a failure that never wrote a checkpoint row
+// (it failed before its first checkpoint) and "busy" while its metadata row is
+// mid-save, so cleanupWorkspace returns without a workspace_cleaned_at and the
+// slot is never handed back. Releasing a failed run's workspace is safe: a retry
+// restores it from the checkpoint and a continue without one rebuilds it. A
+// waiting run, a shared workspace and a running node keep theirs until they are
+// continued; cleanup already frees cancelled and succeeded runs.
+func admissionHoldBlocksQueue(run domain.Run) bool {
+	if run.WorkflowID == domain.FreeCollaborationWorkflowID || run.AdmissionState == "released" || run.AdmissionState == "unstarted" {
+		return false
+	}
+	if !run.WorkspaceCleanedAt.IsZero() || run.IsWorkspace() || sharesWorkspace(run) {
+		return false
+	}
+	return run.Status == "failed"
+}
+
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "running" || run.Status == "queued" {
 		return
@@ -286,9 +305,21 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "cancelled" {
 		e.cleanupCancelledRunBranches(run)
 	}
+	// Drop any checkpoint the slot-release claim started, so a later continue
+	// or retry rebuilds the workspace instead of believing one is archived.
+	if admissionHoldBlocksQueue(run) && !idleSOPStatus(run) {
+		if err := e.repo.DiscardWorkspaceCheckpoints(run.ID); err != nil {
+			log.Printf("discard workspace checkpoint %s: %v", run.ID, err)
+		}
+	}
 	message := ""
 	if idleSOPStatus(run) {
 		message = "工作区已达到空闲时限，已归档回收并释放运行名额"
+	} else if admissionHoldBlocksQueue(run) {
+		// A failed run kept its slot past the idle grace because the idle sweep
+		// found nothing it could claim. continue/retry re-acquire the slot, so
+		// hand it back here or later runs queue forever.
+		message = "工作区已回收，已释放运行名额"
 	}
 	e.releaseCleanedRunAdmission(run, message)
 	log.Printf("cleaned workspace %s", run.ID)

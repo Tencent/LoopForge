@@ -421,11 +421,16 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return false, false, nil, nil
 	}
 	sopIdleReclaim := idleSOPStatus(run)
-	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim {
+	slotRelease := admissionHoldBlocksQueue(run)
+	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim && !slotRelease {
 		return true, false, nil, nil
 	}
 	meta, exists := e.repo.WorkspaceCheckpoint(run.ID)
-	if !exists && !run.IsWorkspace() && !sopIdleReclaim && run.Status != "succeeded" && run.Status != "cancelled" {
+	if !exists && !run.IsWorkspace() && !sopIdleReclaim && run.Status != "succeeded" && run.Status != "cancelled" &&
+		!slotRelease {
+		// A failed run without a checkpoint still occupies a slot. With the idle
+		// grace it keeps its files for a possible continue/retry; once that has
+		// passed it must be reclaimed like any other settled run.
 		return false, false, nil, nil
 	}
 	if !run.WorkspaceCleanedAt.IsZero() {
@@ -438,6 +443,12 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	}
 	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) ||
 		meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+		return true, false, nil, nil
+	}
+	// A failed run the idle sweep cannot reach keeps its idle grace like any
+	// other run; only after it has passed may its slot be handed back. Runs the
+	// sweep already listed keep their existing path.
+	if slotRelease && !sopIdleReclaim && now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) {
 		return true, false, nil, nil
 	}
 	released := exists && meta.Released()
@@ -455,7 +466,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return true, false, nil, nil
 	}
 	cleanupHeld := now.Before(run.WorkspaceCleanupNotBefore)
-	if cleanupHeld && !heldWorkspaceCheckpointNeedsSave(meta, idleSinceBeforeLease, now) {
+	if cleanupHeld && !heldWorkspaceCheckpointNeedsSave(meta, idleSinceBeforeLease, now) && !(slotRelease && !exists) {
 		return true, false, nil, nil
 	}
 	token, err := e.repo.BeginWorkspaceCheckpointSave(run.ID, now)
@@ -524,6 +535,16 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	claimed, err = e.repo.ClaimCheckpointWorkspaceCleanup(run.ID, token, run.Revision, now)
 	if claimed {
 		release = finish
+	}
+	if !claimed && slotRelease {
+		// A Runner-hosted workspace has no directory on the control machine, so
+		// the cleanup_namespace is dispatched to the Runner; only then may the slot
+		// follow the cleanup marker.
+		if cleanupHeld {
+			return true, false, nil, nil
+		}
+		claimed, err = e.repo.ClaimFailedRunWorkspaceCleanup(run.ID, now)
+		release = nil
 	}
 	return true, claimed, release, err
 }
