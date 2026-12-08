@@ -152,6 +152,7 @@ func (r *AssistantRepo) saveMemoryAtVersion(userID int64, p domain.AssistantPref
 			keepColumns = append(keepColumns, c)
 		}
 	}
+
 	if err := r.DB.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
 		DoUpdates: clause.AssignmentColumns(keepColumns),
@@ -198,24 +199,22 @@ func storedVersion(t time.Time) time.Time {
 // as a different version and this one leaves its memory alone.
 func doMemoryCAS(db *gorm.DB, userID int64, row assistantPreferenceRow, seen time.Time) error {
 	memory := row.Memory
-	// The settings save wrote exactly this version above.
-	version := row.UpdatedAt
 	return db.Transaction(func(tx *gorm.DB) error {
-		var row assistantPreferenceRow
-		err := tx.Where("user_id = ?", userID).Take(&row).Error
+		var current assistantPreferenceRow
+		err := tx.Where("user_id = ?", userID).Take(&current).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if !sameVersion(row.UpdatedAt, seen) {
+		if !sameVersion(current.UpdatedAt, seen) {
 			return nil
 		}
-		res := tx.Model(&assistantPreferenceRow{}).
+		// leave updated_at alone: the settings save above already moved it
+		return tx.Model(&assistantPreferenceRow{}).
 			Where("user_id = ?", userID).
-			Updates(map[string]any{"memory": memory, "updated_at": version})
-		return res.Error
+			Update("memory", memory).Error
 	})
 }
 
