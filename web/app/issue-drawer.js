@@ -647,16 +647,20 @@ function bindIssueOverviewAssets(issue,data,host){
     if(!accepted.length)return;
     const form=new FormData();
     accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
-    try{
-      const added=await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments`,{method:'POST',body:form});
-      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-      data.attachments=[...attachments,...(added||[])];
-      renderIssueDetailTab();
-      toast(`已上传 ${(added||[]).length} 个附件`,'ok');
-    }catch(err){
-      accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
-      toast(err.message,'err');
-    }
+    await trackIssueAttachmentUpload(issue.id,(async()=>{
+      try{
+        const added=await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments`,{method:'POST',body:form});
+        data.attachments=[...(data.attachments||[]),...(added||[])];
+        renderIssueDetailTab();
+        toast(`已上传 ${(added||[]).length} 个附件`,'ok');
+        return true;
+      }catch(err){
+        toast(err.message,'err');
+        return false;
+      }finally{
+        accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      }
+    })());
   };
   const fileInput=host.querySelector('#issueDrawerFileInput');
   host.querySelector('[data-drawer-add-att]')?.addEventListener('click',()=>fileInput?.click());

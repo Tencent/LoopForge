@@ -676,20 +676,41 @@ function openIssue(issue=null){
   setupIssueEditRichInput(issue);
   $('#issueModal').classList.add('open');
 }
-let issueEditAttachmentsState={issueId:'',items:[],uploads:new Set(),failedUploads:0};
+let issueEditAttachmentsState={issueId:'',items:[]};
 function resetIssueEditAttachments(issueId=''){
   issueEditAttachmentsState.items.forEach(item=>{if(item.isPending&&item.url)URL.revokeObjectURL(item.url)});
-  issueEditAttachmentsState={issueId,items:[],uploads:new Set(),failedUploads:0};
+  issueEditAttachmentsState={issueId,items:[]};
   return issueEditAttachmentsState;
+}
+// Attachment uploads to existing requirements, from the editor or the detail
+// drawer. A run freezes attachments when it is created, so starting one waits
+// for these first.
+const issueAttachmentUploads=new Map();
+function issueAttachmentUploadState(issueId){
+  let uploads=issueAttachmentUploads.get(issueId);
+  if(!uploads)issueAttachmentUploads.set(issueId,uploads={pending:new Set(),failed:0});
+  return uploads;
+}
+function issueAttachmentUploadFailures(issueId){return issueAttachmentUploadState(issueId).failed}
+// upload resolves to false on failure.
+async function trackIssueAttachmentUpload(issueId,upload){
+  const uploads=issueAttachmentUploadState(issueId);
+  uploads.pending.add(upload);
+  try{
+    const ok=await upload;
+    if(!ok)uploads.failed++;
+    return ok;
+  }finally{uploads.pending.delete(upload)}
 }
 // Waits until no upload is in flight, including ones started while waiting.
 // False when any upload failed after failedBefore was read.
-async function settleIssueEditUploads(edit,failedBefore,onWait){
-  while(edit.uploads.size){
+async function settleIssueAttachmentUploads(issueId,failedBefore,onWait){
+  const uploads=issueAttachmentUploadState(issueId);
+  while(uploads.pending.size){
     onWait?.();
-    await Promise.all([...edit.uploads]);
+    await Promise.all([...uploads.pending]);
   }
-  return edit.failedUploads===failedBefore;
+  return uploads.failed===failedBefore;
 }
 async function updateIssueEditAttachments(issueId, update, message){
   if(state.issueDetailData?.issue?.id===issueId){
@@ -764,23 +785,19 @@ async function addIssueEditFiles(files){
   if(issueId){
     const form=new FormData();
     accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
-    // Resolves to false on failure. A run freezes attachments when it is created, so starting one waits for these.
-    const upload=(async()=>{
+    await trackIssueAttachmentUpload(issueId,(async()=>{
       try{
         const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form})||[];
         const addedIDs=new Set(added.map(a=>a.id));
         await updateIssueEditAttachments(issueId,items=>[...items.filter(a=>!addedIDs.has(a.id)),...added],`已上传 ${added.length} 个附件`);
         return true;
       }catch(err){
-        edit.failedUploads++;
         if(edit===issueEditAttachmentsState)toast(err.message,'err');
         return false;
       }finally{
         accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
       }
-    })();
-    edit.uploads.add(upload);
-    try{await upload}finally{edit.uploads.delete(upload)}
+    })());
     return;
   }
   accepted.forEach(item=>{item.isPending=true});
@@ -1065,9 +1082,9 @@ async function dispatchIssue(){
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
     if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
-    const edit=issueEditAttachmentsState,failedBefore=edit.failedUploads;
-    const showUploading=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
-    if(!await settleIssueEditUploads(edit,failedBefore,showUploading))return;
+    const uploadIssueId=issueEditAttachmentsState.issueId,failedBefore=issueAttachmentUploadFailures(uploadIssueId);
+    const onWait=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
+    if(!await settleIssueAttachmentUploads(uploadIssueId,failedBefore,onWait))return;
     button.textContent=lfT('正在保存…','Saving…');
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;
@@ -1076,8 +1093,7 @@ async function dispatchIssue(){
     const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
       lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
     if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
-    if(!await settleIssueEditUploads(edit,failedBefore,showUploading))return;
-    if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
+    if(await dispatchIssueById(issue.id,rerun,workflowId,{failedBefore,onWait}))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
     button.disabled=false;
@@ -1085,7 +1101,7 @@ async function dispatchIssue(){
   }
 }
 const issueDispatchInFlight=new Set();
-async function dispatchIssueById(issueId,rerun=false,workflowId=''){
+async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore=issueAttachmentUploadFailures(issueId),onWait}={}){
   if(issueDispatchInFlight.has(issueId))return null;
   const issue=(state.data.issues||[]).find(i=>i.id===issueId);
   const blocked=issueExecutionBlocked(issue);
@@ -1096,6 +1112,15 @@ async function dispatchIssueById(issueId,rerun=false,workflowId=''){
     return null;
   }
   issueDispatchInFlight.add(issueId);
+  const uploads=issueAttachmentUploadState(issueId);
+  if(uploads.pending.size||uploads.failed!==failedBefore){
+    let dismissUploading=null;
+    const uploaded=await settleIssueAttachmentUploads(issueId,failedBefore,onWait||(()=>{
+      dismissUploading??=toast(lfT('正在等待附件上传完成…','Waiting for attachment uploads to finish…'),'info',0);
+    }));
+    dismissUploading?.();
+    if(!uploaded){issueDispatchInFlight.delete(issueId);return null}
+  }
   const sandboxStatus=sopSandboxPendingText(workflowId||issue?.workflowId||defaultSOPForIssue(issue));
   const dismiss=sandboxStatus?toast(sandboxStatus,'info',0):null;
   try{
@@ -1190,6 +1215,7 @@ async function triggerIssue(issueId,workflowId){
   const blocked=issueExecutionBlocked(issue);if(blocked)return toast(blocked);
   if(clarificationNeedsConfirm(issue)){openIssueDetail(issueId,'clarify');return toast('请先确认澄清结论后再触发 LOOP')}
   if(issueWithoutSOP(issue)&&!String(workflowId||'').trim()){openIssueDetail(issueId,'sop');return toast('这条需求不使用 LOOP，请先选择要运行的 LOOP')}
+  const failedBefore=issueAttachmentUploadFailures(issue.id);
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
@@ -1197,7 +1223,7 @@ async function triggerIssue(issueId,workflowId){
     laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;
   try{
-    await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);
+    await dispatchIssueById(issue.id,!!laneTask,targetWorkflow,{failedBefore});
   }catch(err){toast(err.message)}
 }
 const issueDispatchPreflights=new Set();
