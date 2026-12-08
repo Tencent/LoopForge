@@ -1841,7 +1841,8 @@ func clipHumanGateDetail(detail string) string {
 // a whole was split across unrelated shell invocations. Joining preserves
 // per-line bindings (artifact-aware grep, git diff excludes) while letting
 // multi-line control flow work as a normal shell script. `set -e` is
-// prepended for multi-command gates so the first failing statement still
+// prepended for multi-command gates and single multi-line scripts (unless
+// they already start with `set -e`) so the first failing statement still
 // aborts the remaining commands, matching the previous fail-fast behavior.
 func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) string {
 	bound := make([]string, 0, len(commands))
@@ -1856,6 +1857,13 @@ func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) st
 		return ""
 	}
 	if len(bound) == 1 {
+		// A single command may itself be a multi-line script: the gate editor
+		// stores the whole script as one command. Keep the same fail-fast
+		// contract as a multi-command gate so an early failing statement still
+		// aborts instead of being masked by the exit status of a later line.
+		if strings.Contains(bound[0], "\n") && !strings.HasPrefix(bound[0], "set -e") {
+			return "set -e\n" + bound[0]
+		}
 		return bound[0]
 	}
 	return "set -e\n" + strings.Join(bound, "\n")
