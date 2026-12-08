@@ -1446,6 +1446,10 @@ function renderProperties(){
     const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>${lfT('本节点补充提示词（可选）','Additional prompt for this step (optional)')}</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="${escapeHTML(lfT('例如：只检查登录限流相关代码，并补充边界测试','Example: Only check login rate-limiting code and add boundary tests'))}">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">${lfT('执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。','Appended after the role prompt at runtime; the same role can use different instructions on different steps.')}</p></div>`,false):'';
     const scriptArtifacts=n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
+    const runnerProjectId=!catalogGeneric(state.workflow)?state.workflow.projectId:'';
+    // Folded after the failure section so name, role and on-failure stay in the first screen.
+    const runnerPane=runnerProjectId&&['agent','script','command','sop'].includes(n.type)
+      ?flowFold('runner',lfT('执行机器','Execution machine'),n.executionRunnerId?lfT('已指定','Set'):(n.type==='agent'?lfT('跟随角色或项目','Follows role or project'):lfT('跟随项目','Follows project')),`<div class="fd-field"><label for="flowExecutionRunner">${lfT('执行机器','Execution machine')}</label><select class="select" id="flowExecutionRunner" data-p="executionRunnerId" aria-describedby="flowExecutionRunnerHint"></select><p class="prop-hint" id="flowExecutionRunnerHint">${lfT('整条 LOOP（含子 LOOP）都在这台机器上运行；需求上指定的机器优先于这里。','The whole LOOP, including nested LOOPs, runs on this machine. A machine set on the requirement takes precedence.')}</p><p class="prop-hint" id="flowExecutionRunnerWarning" role="alert" style="color:var(--red)" hidden></p></div>`,!!n.executionRunnerId):'';
     const main=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">主配置</span></div><div class="fd-sec-b">${n.type==='agent'?agentBindCard(n)+knowledgeBtn:''}${sopSelect}${scriptPane}${approvalPane}${nodePromptPane}${scriptArtifacts}</div></section>`;
     const gates=n.type==='agent'?flowFold('gates','校验顺序',`${effectiveNodeArtifacts(n,workflowAgent(n.agentId)).length} 产物 · ${roleGates(workflowAgent(n.agentId)).length} 门禁`,nodeGatePane(n),false):'';
     const wantReject=state.flowWantReject??(n.onFailure==='reject');
@@ -1454,9 +1458,18 @@ function renderProperties(){
     const fail=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">失败后</span></div><div class="fd-sec-b"><div class="fd-seg fd-seg-full" role="radiogroup" aria-label="失败后"><button type="button" role="radio" data-fail="fail" class="${wantReject?'':'active'}" aria-checked="${!wantReject}">${flowPalette.icon('stop',13)}<span>停下来</span></button><button type="button" role="radio" data-fail="reject" class="${wantReject?'active':''}" aria-checked="${wantReject}">${flowPalette.icon('rotate',13)}<span>打回重做</span></button></div>${wantReject?`<div class="fd-field"><label>打回到</label><select id="rejectTarget" class="select"><option value="">${flowRejectTargets(n).length?'请选择上游步骤':'没有可打回的上游步骤'}</option>${targets}</select><p class="prop-hint">只能打回到上游步骤：重置目标步骤及其下游后重跑。也可以从节点的「失败打回」出口直接拖线。</p></div>`:'<p class="prop-hint">重试用尽后标记失败；运行页可以人工通过该节点继续下游。</p>'}</div></section>`;
     const metric=n.type==='sop'?'<p class="prop-hint">子 LOOP 容器不重复计入阶段耗时；请在子流程的实际执行节点上标注统计阶段。</p>':`<div class="fd-field"><label>效能统计阶段</label><select class="select" data-p="metricStage"><option value="" ${!n.metricStage?'selected':''}>未标注（旧流程兼容推断）</option><option value="clarification" ${n.metricStage==='clarification'?'selected':''}>需求澄清</option><option value="development" ${n.metricStage==='development'?'selected':''}>研发</option><option value="testing" ${n.metricStage==='testing'?'selected':''}>测试</option><option value="none" ${n.metricStage==='none'?'selected':''}>不计入阶段耗时</option></select><p class="prop-hint">保存后的新 Run 会冻结此标记；历史 Run 不会被新配置改写。</p></div>`;
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
-    host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
+    host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${runnerPane}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
     if(n.type==='approval')bindFlowApproverPane(host,n);
+    const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('跟随项目执行设置','Follow project execution settings');
+    const runnerSelect=host.querySelector('#flowExecutionRunner');
+    const syncRunnerWarning=()=>{
+      const warning=host.querySelector('#flowExecutionRunnerWarning');if(!warning||!runnerSelect)return;
+      warning.textContent=flowRunnerExecutorWarning(n,runnerSelect.runnerOptions,runnerSelect.value);
+      warning.hidden=!warning.textContent;
+    };
+    void loadProjectRunnerOptions(runnerSelect,runnerProjectId,n.executionRunnerId||'',inherited).then(syncRunnerWarning);
+    runnerSelect?.addEventListener('change',syncRunnerWarning);
     host.querySelector('#nodeKnowledgeRefs')?.addEventListener('click',()=>window.editKnowledgeRefs(state.workflow.projectId||state.projectFilter,n.knowledgeRefs||[],refs=>{
       if(flowReadOnly() || !state.workflow?.nodes.includes(n))throw new Error('流程版本已切换，请重新选择知识库');
       flowHistory.record();n.knowledgeRefs=refs;dirty();renderProperties();
@@ -1471,6 +1484,27 @@ function renderProperties(){
   const refocus=focusKey&&host.querySelector(`[data-p="${focusKey}"]`);
   if(refocus){refocus.focus({preventScroll:true});if(caret)try{refocus.setSelectionRange(caret[0],caret[1])}catch{}}
   setFlowDrawer(true,n.id);
+}
+// Mirrors the save-time check: the step's role must name a CLI the machine
+// enables, and a role that follows the default needs at least one CLI there.
+function flowRunnerExecutorWarning(n,runners,selected){
+  if(n.type!=='agent')return '';
+  const role=workflowAgent(n.agentId);if(!role)return '';
+  const runnerId=selected||(role.projectId===state.workflow?.projectId?role.executionRunnerId||'':'');
+  const runner=(runners||[]).find(r=>r.id===runnerId);
+  if(!runner||!(runner.runtimes||[]).length)return '';
+  const executors=state.data.executors||[];
+  const enabled=executors.filter(x=>(runner.runtimes||[]).some(rt=>rt.provider===x.kind&&rt.status!=='disabled'));
+  const machine=runner.name||runner.id;
+  const executorId=role.executorId||n.executorId||'codebuddy';
+  if(nodeFollowsOwnerExecutor(n,role)){
+    return enabled.length?'':lfT(`「${machine}」没有启用任何 CLI，这一步运行时会失败。`,`${machine} has no CLI enabled, so this step will fail.`);
+  }
+  const executor=executors.find(x=>x.id===executorId);
+  if(!executor||enabled.some(x=>x.id===executor.id))return '';
+  const names=enabled.map(x=>x.name||x.id).join(lfT('、',', '))||lfT('无','none');
+  return lfT(`角色「${role.name||role.id}」使用 ${executor.name||executor.id}，但「${machine}」未启用该 CLI（已启用：${names}）。请改选机器或调整角色的 CLI。`,
+    `Role ${role.name||role.id} uses ${executor.name||executor.id}, which is not enabled on ${machine} (enabled: ${names}). Pick another machine or change the role's CLI.`);
 }
 function bindNodeProperties(host,n){
   host.querySelectorAll('[data-route-edge]').forEach(row=>{
