@@ -170,6 +170,22 @@ async function openIDE({ status, readOnly = false, preparation, language, editor
   assert.equal(late.document.querySelector('.vscode-boot').hidden, true);
   assert.match(late.status.textContent, /任务 IDE · 可编辑/);
 
+  const failing = await openIDE({ status: 'ready', editorReady: () => { throw new Error('editor failed'); } });
+  failing.advance(12000);
+  await failing.settle();
+  failing.document.querySelectorAll('.vscode-boot button')[1].onclick();
+  await failing.settle();
+  failing.document.querySelector('.vscode-files li button').onclick();
+  await failing.settle();
+  failing.startWorkbench();
+  await failing.settle();
+  const kept = failing.document.querySelector('.vscode-files');
+  assert.ok(kept, 'a failed IDE start must keep the read-only view the user opened');
+  assert.equal(failing.document.querySelector('.vscode-error')?.textContent ?? '', '');
+  assert.match(kept.querySelector('.vscode-file-notice').textContent, /VS Code 启动失败.*editor failed/);
+  assert.equal(kept.querySelector('pre').textContent, '# Safe text', 'the opened file stays readable');
+  assert.match(failing.status.textContent, /只读/);
+
   let finishPreparation;
   const preparation = new Promise(resolve => { finishPreparation = resolve; });
   const cold = await openIDE({ status: 'unprepared', preparation });

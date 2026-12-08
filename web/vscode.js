@@ -232,8 +232,16 @@
   }
   function showError(title, message) {
     clearTimeout(slowStart);
-    view = 'error';
     editor.hidden = true;
+    // Keep a read-only view the user is already working in; report the failed
+    // start as a notice inside it so their file list and open file survive.
+    if (fileViewRendered) {
+      startFailure = {title,message};
+      paintFileViewNotice(startFailure);
+      paintToolbar();
+      return;
+    }
+    view = 'error';
     const buttons = runId ? [retryButton()] : [];
     if (currentInfo?.available) buttons.push(browseButton());
     showStatus(title,message,false,buttons);
@@ -275,6 +283,24 @@
   }
 
   let browserRequest = 0;
+  // Set once the read-only file list is actually on screen. A failed IDE start
+  // then reports inside that view instead of replacing the files the user opened.
+  let fileViewRendered = false, startFailure = null;
+  function paintFileViewNotice({title,message}) {
+    const nav = screen.querySelector('nav');
+    if (!nav) return;
+    let banner = nav.querySelector('.vscode-file-notice');
+    if (!banner) {
+      banner = document.createElement('p');
+      banner.className = 'vscode-file-notice';
+      nav.insertBefore(banner, nav.querySelector('ul'));
+    }
+    const heading = document.createElement('b');
+    heading.textContent = title;
+    const detail = document.createElement('span');
+    detail.textContent = message ? ' · '+message : '';
+    banner.replaceChildren(heading,detail);
+  }
   async function browseFiles(dir='') {
     const request = ++browserRequest;
     view = 'files';
@@ -315,6 +341,8 @@
         sidebar.append(tip);
       }
       screen.replaceChildren(sidebar,preview);
+      fileViewRendered = true;
+      if (startFailure) paintFileViewNotice(startFailure);
     } catch (err) {
       if (request !== browserRequest) return;
       const retry = workspaceButton(t('重试加载文件','Retry loading files'),()=>void browseFiles(dir));
@@ -482,6 +510,7 @@
     clearTimeout(slowStart);
     // Late read-only browser responses must not cover the editor.
     browserRequest++;
+    startFailure = null;
     view = 'ready';
     screen.hidden = true;
     paintToolbar();
