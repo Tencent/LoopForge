@@ -99,6 +99,19 @@
 #assistantView .asst-rules { display: block; box-sizing: border-box; width: 100%; min-height: 160px; margin-top: 14px; padding: 10px 12px; resize: vertical; font: 13px/1.6 var(--hui-sans); }
 #assistantView .asst-rules-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
 #assistantView .asst-count { color: var(--hui-tertiary); font-size: 12px; font-variant-numeric: tabular-nums; }
+#assistantView .asst-count.is-over { color: var(--hui-danger, #d92d20); }
+#assistantView .asst-skill-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; max-height: 320px; overflow-y: auto; margin-top: 14px; }
+#assistantView .asst-skill-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--hui-border-soft); border-radius: 10px; background: var(--hui-canvas); cursor: pointer; transition: border-color .16s ease, background-color .16s ease; }
+#assistantView .asst-skill-row:hover { border-color: color-mix(in srgb, var(--hui-accent) 35%, var(--hui-border-soft)); }
+#assistantView .asst-skill-row:has(input:checked) { border-color: var(--hui-accent); background: var(--hui-accent-soft); }
+#assistantView .asst-skill-row > input { flex: none; margin-top: 2px; }
+#assistantView .asst-skill-row > span { min-width: 0; }
+#assistantView .asst-skill-row b { display: block; overflow: hidden; color: var(--hui-text); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+#assistantView .asst-skill-row small { display: -webkit-box; margin-top: 3px; overflow: hidden; color: var(--hui-tertiary); font-size: 12px; line-height: 1.5; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#assistantView .asst-skill-row em { font-style: normal; color: var(--hui-secondary); }
+#assistantView .asst-mcp-note { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hui-border-soft); }
+#assistantView .asst-mcp-note .asst-link-btn { margin-left: 6px; }
+#assistantView .asst-memory { min-height: 120px; }
 #assistantView .asst-actions { display: flex; justify-content: flex-end; }
 #assistantView .asst-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--hui-secondary); font-size: 13px; }
 #assistantView .asst-empty p { margin: 0; }

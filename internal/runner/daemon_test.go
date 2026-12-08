@@ -25,7 +25,7 @@ func TestBindInvocationCredentials(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, CodeBuddyAPIKey: "fixture-key", CodeBuddyBaseURL: "https://gateway.example/v1", CodeBuddyInternetEnvironment: "ioa"}
 		for _, baseURL := range []string{inv.CodeBuddyBaseURL, ""} {
 			inv.CodeBuddyBaseURL = baseURL
-			_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodeBuddy}, []string{"codebuddy", "-p", "prompt"})
+			_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodeBuddy}, []string{"codebuddy", "-p", "prompt"}, "", false)
 			boundURL, present := env["CODEBUDDY_BASE_URL"]
 			if err != nil || !present || boundURL != baseURL || env["CODEBUDDY_INTERNET_ENVIRONMENT"] != "ioa" {
 				t.Fatalf("unexpected CodeBuddy endpoint binding: %q, %v", boundURL, err)
@@ -34,14 +34,14 @@ func TestBindInvocationCredentials(t *testing.T) {
 	})
 	t.Run("local login leaves codex invocation unchanged", func(t *testing.T) {
 		argv := []string{"codex", "exec", "prompt"}
-		gotArgv, env, err := bindInvocationCredentials(&domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthLocal}, []runtime.CredentialBinding{runtime.BindCodex}, argv)
+		gotArgv, env, err := bindInvocationCredentials(&domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthLocal}, []runtime.CredentialBinding{runtime.BindCodex}, argv, "", false)
 		if err != nil || len(env) != 0 || strings.Join(gotArgv, "|") != strings.Join(argv, "|") {
 			t.Fatalf("argv=%v env=%v err=%v", gotArgv, env, err)
 		}
 	})
 	t.Run("personal codex injects key and provider config", func(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, CodexAPIKey: "codex-secret", CodexBaseURL: "https://gateway.example/v1"}
-		argv, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodex}, []string{"codex", "exec", "prompt"})
+		argv, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodex}, []string{"codex", "exec", "prompt"}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestBindInvocationCredentials(t *testing.T) {
 	})
 	t.Run("personal claude injects key and base URL", func(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: "https://claude.example"}
-		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"})
+		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"}, "", false)
 		if err != nil || env["ANTHROPIC_API_KEY"] != "claude-secret" || env["ANTHROPIC_AUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
 			t.Fatalf("unexpected Claude API Key binding: %v", err)
 		}
@@ -61,7 +61,7 @@ func TestBindInvocationCredentials(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: "https://gateway.example/anthropic"}
 		bindings := []runtime.CredentialBinding{runtime.BindClaudeCode}
 		argv := []string{"claude", "-p", "prompt"}
-		_, env, err := bindInvocationCredentials(inv, bindings, argv)
+		_, env, err := bindInvocationCredentials(inv, bindings, argv, "", false)
 		if err != nil || env["ANTHROPIC_AUTH_TOKEN"] != "fixture-gateway-token" || env["ANTHROPIC_BASE_URL"] != inv.ClaudeCodeBaseURL {
 			t.Fatalf("unexpected Claude Bearer binding: %v", err)
 		}
@@ -71,7 +71,7 @@ func TestBindInvocationCredentials(t *testing.T) {
 			}
 		}
 		inv.CredentialSource = domain.RuntimeAuthLocal
-		_, env, err = bindInvocationCredentials(inv, bindings, argv)
+		_, env, err = bindInvocationCredentials(inv, bindings, argv, "", false)
 		if err != nil || len(env) != 0 {
 			t.Fatalf("local mode changed its environment: %v", err)
 		}

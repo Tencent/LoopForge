@@ -181,11 +181,13 @@ func codexRoleAgentFile(item roleSubagent, workspace bool) ([]byte, error) {
 const subagentPlatformModeTool = "mcp__agentflow_session__workbench_platform_mode"
 
 // subagentBlockedTools are Main Bot's alone: submitting the reply ends the
-// whole turn, and opening a workspace switches the one Main Bot is bound to.
+// whole turn, opening a workspace switches the one Main Bot is bound to, and
+// memory is what Main Bot keeps for the user.
 var subagentBlockedTools = []string{
 	"mcp__agentflow_session__" + submitAssistantReplyTool,
 	"mcp__agentflow_session__workbench_workspace_open",
 	subagentPlatformModeTool,
+	"mcp__agentflow_session__" + assistantMemoryTool,
 }
 
 // subagentChatNotes gives the child the workbench context it needs to work.
@@ -276,6 +278,9 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 		reportSkillLinks(removed)
 	}
 	if err := writeConversationAttachments(root, req); err != nil {
+		return err
+	}
+	if err := writeConversationIssueAttachments(root, h.repo, req); err != nil {
 		return err
 	}
 	var skills []domain.SkillDefinition
