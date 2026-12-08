@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -194,6 +195,48 @@ func TestApplyAgentCLICredential(t *testing.T) {
 	if !slices.Equal(argv[:5], []string{"dsh", "--profile", "headless", "--patch", "/h/.dsh/agentflow-model.json"}) {
 		t.Fatalf("dsh argv: %q", argv)
 	}
+}
+
+func TestAntigravityGeminiRuntimeBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, baseURL, want string
+		invalid             bool
+	}{
+		{name: "default endpoint"},
+		{name: "saved Gemini version", baseURL: domain.GeminiAPIBaseURL + "/v1beta/", want: domain.GeminiAPIBaseURL},
+		{name: "proxy prefix", baseURL: "https://gw.example/custom%20prefix/v1beta", want: "https://gw.example/custom%20prefix"},
+		{name: "hostname is a version", baseURL: "https://v1beta/", want: "https://v1beta"},
+		{name: "Gemini endpoint", baseURL: "https://gw.example/v1beta/interactions", invalid: true},
+		{name: "official v1 path", baseURL: domain.GeminiAPIBaseURL + "/v1", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			cred := ProviderCredential{APIKey: "fixture-key", BaseURL: tc.baseURL}
+			_, env, err := ApplyAgentCLICredential(AgentCLIAntigravity, cred, AgentCLIOptions{Model: "gemini-fixture"}, HostAgentCLIHome(home), home, nil)
+			if tc.invalid {
+				if !errors.Is(err, domain.ErrInvalidAntigravityGeminiBaseURL) {
+					t.Fatalf("invalid Gemini Base URL returned %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL"} {
+				if got, set := env[name]; got != tc.want || set != (tc.want != "") {
+					t.Errorf("%s = %q (set=%t), want %q", name, got, set, tc.want)
+				}
+			}
+		})
+	}
+	t.Run("OpenAI-compatible gateway", func(t *testing.T) {
+		home := t.TempDir()
+		cred := ProviderCredential{APIKey: "fixture-key", BaseURL: "https://gw.example/v1", Protocol: AgentCLIProtocolChat}
+		_, env, err := ApplyAgentCLICredential(AgentCLIAntigravity, cred, AgentCLIOptions{Model: "gateway-fixture"}, HostAgentCLIHome(home), home, nil)
+		if err != nil || env["AGY_LLM_GATEWAY_URL"] != cred.BaseURL {
+			t.Fatalf("gateway URL = %q, error = %v", env["AGY_LLM_GATEWAY_URL"], err)
+		}
+	})
 }
 
 func TestDeepSeekShellToolsFollowConversationMode(t *testing.T) {
