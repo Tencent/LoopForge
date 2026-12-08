@@ -1467,7 +1467,7 @@ func validateAssistantDraft(d *assistantDraft, projectID string) error {
 		}
 		args["body"] = body
 	}
-	if err := mcpserver.ValidateToolInput(op, args); err != nil {
+	if err := mcpserver.ValidateToolInput(op, mcpserver.NormalizeToolArguments(op, args)); err != nil {
 		return err
 	}
 	d.Body = stripAssistantDraftSecrets(d.Tool, d.Body)
