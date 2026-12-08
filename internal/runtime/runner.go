@@ -96,8 +96,15 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	}
 	if provider.Kind() == "codex" {
 		options.codexIsolationEnv = mergeEnvironmentMaps(sandboxIsolationEnv(sb))
-		if driver == "local" {
-			options.codexIsolationEnv["GIT_CEILING_DIRECTORIES"] = filepath.Dir(sb.Workspace())
+		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
+			ceiling := filepath.Dir(sb.Workspace())
+			// A conversation CLI runs at <ConversationRoot>/ws, which the
+			// run workspace's parent does not cover; sandboxes that enforce
+			// a discovery ceiling report it (both entries).
+			if value := sandboxGitCeiling(sb); value != "" {
+				ceiling = value
+			}
+			options.codexIsolationEnv["GIT_CEILING_DIRECTORIES"] = ceiling
 		}
 		projectEnv, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
 		options.ProjectCredentialNames = slices.Sorted(maps.Keys(projectEnv))

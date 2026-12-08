@@ -85,7 +85,7 @@ func TestGitAuthAndPatchHelpers(t *testing.T) {
 	if !strings.Contains(summary, "binary") || !strings.Contains(summary, "old.go -> new.go") {
 		t.Fatalf("summary = %s", summary)
 	}
-	if _, ok := revListCount("", "", ""); ok {
+	if _, ok := (&workspaceInspection{}).revListCount("", ""); ok {
 		t.Fatal("empty revisions accepted")
 	}
 	if SandboxEnv("")["GIT_TERMINAL_PROMPT"] != "0" || SandboxEnv("oauth2:secret")[gitHTTPPassEnv] != "secret" {

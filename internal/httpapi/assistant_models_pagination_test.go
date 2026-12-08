@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,14 +144,20 @@ func TestDiscoverAssistantModelsFollowsExplicitOpenAIPagination(t *testing.T) {
 }
 
 func TestDiscoverAssistantModelsRejectsRepeatedCursor(t *testing.T) {
+	var requests atomic.Int32
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeOpenAIModelPage(t, w, paginationModels("cursor", 0, 1), true, "same-cursor")
+		requests.Add(1)
+		next := "cursor-a"
+		if r.URL.Query().Get("after_id") == "cursor-a" {
+			next = "cursor-b"
+		}
+		writeOpenAIModelPage(t, w, paginationModels("cursor", 0, 1), true, next)
 	}))
 	t.Cleanup(service.Close)
 
 	models, err := discoverAssistantEngineModelsWithClient(context.Background(), service.Client(), true, "", "fixture-key", service.URL)
-	if err == nil || !strings.Contains(err.Error(), "重复的分页游标") || models != nil {
-		t.Fatalf("models=%v error=%v", models, err)
+	if err == nil || !strings.Contains(err.Error(), "重复的分页游标") || models != nil || requests.Load() != 3 {
+		t.Fatalf("models=%v error=%v requests=%d, want a repeated-cursor error after 3 requests", models, err, requests.Load())
 	}
 }
 
@@ -217,28 +224,46 @@ func TestDiscoverGeminiModelsPaginatesAllPages(t *testing.T) {
 }
 
 func TestDiscoverGeminiModelsRejectsRepeatedPageToken(t *testing.T) {
+	var requests atomic.Int32
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"loop"}`))
+		requests.Add(1)
+		next := "cursor-a"
+		if r.URL.Query().Get("pageToken") == "cursor-a" {
+			next = "cursor-b"
+		}
+		_, _ = fmt.Fprintf(w, `{"models":[{"name":"models/gemini","supportedGenerationMethods":["generateContent"]}],"nextPageToken":%q}`, next)
 	}))
 	t.Cleanup(service.Close)
 
 	models, err := discoverGeminiModels(context.Background(), "fixture-key", service.URL)
-	if err == nil || !strings.Contains(err.Error(), "重复的分页游标") || models != nil {
-		t.Fatalf("models=%v error=%v", models, err)
+	if err == nil || !strings.Contains(err.Error(), "重复的分页游标") || models != nil || requests.Load() != 3 {
+		t.Fatalf("models=%v error=%v requests=%d, want a repeated-cursor error after 3 requests", models, err, requests.Load())
 	}
 }
 
 func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	key := "crsr_test_" + t.Name()
+	user, err := h.repo.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{"cursor": {APIKey: key}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	previous := assistantCursorModels
 	assistantCursorModels = func(context.Context, string) ([]domain.CLIModel, error) {
 		models := make([]domain.CLIModel, 150)
 		for i := range models {
-			models[i] = domain.CLIModel{ID: fmt.Sprintf("cursor-model-%03d", i), Name: fmt.Sprintf("Cursor Model %03d", i)}
+			id := fmt.Sprintf("cursor-model-%03d", i)
+			models[i] = domain.CLIModel{
+				ID: id, Name: fmt.Sprintf("Cursor Model %03d", i),
+				Efforts: map[string]string{"high": id + "-high"}, DefaultEffort: "high",
+			}
 		}
 		return models, nil
 	}
 	t.Cleanup(func() { assistantCursorModels = previous })
-	key := "crsr_test_" + t.Name()
 	if got, pending := cachedCursorModels(key); got != nil || !pending {
 		t.Fatalf("cold cache answered with models: %+v, pending=%v", got, pending)
 	}
@@ -248,6 +273,21 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 		if !pending && len(got) == 150 {
 			if got[149].ID != "cursor-model-149" {
 				t.Fatalf("last model = %q", got[149].ID)
+			}
+			h.saveCursorCatalog(user)
+			stored, ok := h.repo.User(user.ID)
+			if !ok {
+				t.Fatal("missing user after catalog refresh")
+			}
+			models := assistantCursorCatalog(stored)
+			if len(models) != 100 {
+				t.Fatalf("saved %d models, want 100", len(models))
+			}
+			if last := models[99]; last.ID != "cursor-model-099" || last.Efforts["high"] != "cursor-model-099-high" {
+				t.Fatalf("last saved model = %+v", last)
+			}
+			if cached, _ := cachedCursorModels(key); len(cached) != 150 {
+				t.Fatalf("cached %d models after saving, want 150", len(cached))
 			}
 			return
 		}

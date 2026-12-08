@@ -214,12 +214,12 @@ func TestRepositoryWorkspaceLocalAndGitBranches(t *testing.T) {
 	if err := prepareRepository(ctx, workspace, repository); err != nil {
 		t.Fatal(err)
 	}
-	if !workspaceHasRepoWork(workspace) {
+	if !workspaceHasRepoWork(workspace, workspace) {
 		if err := os.WriteFile(filepath.Join(workspace, "new.txt"), []byte("change"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !workspaceHasRepoWork(workspace) {
+	if !workspaceHasRepoWork(workspace, workspace) {
 		t.Fatal("workspace change not detected")
 	}
 	if err := prepareRepository(ctx, t.TempDir(), domain.RepositoryContext{RepositoryID: "bad", RequireExistingWorkBranch: true, WorkBranch: "main", BaseBranch: "main"}); err == nil {
