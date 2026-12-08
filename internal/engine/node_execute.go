@@ -1834,6 +1834,13 @@ func joinGateCommands(commands []string, artifacts []domain.ArtifactContract) st
 		return ""
 	}
 	if len(bound) == 1 {
+		// A single command may itself be a multi-line script: the gate editor
+		// stores the whole script as one command. Keep the same fail-fast
+		// contract as a multi-command gate so an early failing statement still
+		// aborts instead of being masked by the exit status of a later line.
+		if strings.Contains(bound[0], "\n") && !strings.HasPrefix(bound[0], "set -e") {
+			return "set -e\n" + bound[0]
+		}
 		return bound[0]
 	}
 	return "set -e\n" + strings.Join(bound, "\n")
