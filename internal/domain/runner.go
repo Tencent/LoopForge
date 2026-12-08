@@ -798,6 +798,9 @@ type RunnerRepository struct {
 	// CreateNewWorkBranch creates WorkBranch from the base ref and fails when a
 	// same-named remote head already exists.
 	CreateNewWorkBranch bool `json:"createNewWorkBranch,omitempty"`
+	// ShallowClone carries the platform's decision for a fresh checkout.
+	// Older invocations without this field use full history.
+	ShallowClone bool `json:"shallowClone,omitempty"`
 	// PreserveCheckout starts a generated LOOP branch at the existing local
 	// HEAD when the checkout was supplied by a conversation.
 	PreserveCheckout bool `json:"preserveCheckout,omitempty"`

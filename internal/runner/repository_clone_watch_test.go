@@ -77,7 +77,7 @@ func TestRunnerCloneFallsBackWhenDepthIsUnsupported(t *testing.T) {
     done
     break`)
 	workspace := t.TempDir()
-	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated"}
+	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated", ShallowClone: true}
 	if err := cloneRepository(t.Context(), workspace, repository); err != nil {
 		t.Fatal(err)
 	}

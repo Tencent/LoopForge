@@ -141,6 +141,10 @@ func existingDevelopmentBranch(repository domain.RepositoryContext) bool {
 	return true
 }
 
+func shouldShallowClone(repository domain.RepositoryContext) bool {
+	return !repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository)
+}
+
 func prepareRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
 	if repository.RepositoryID == "" {
 		return nil
@@ -199,7 +203,7 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 	baseBranch := repositoryBaseBranch(repository)
 	options := gitwork.CloneOptions{
 		SingleBranch: true,
-		Shallow:      !repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository),
+		Shallow:      shouldShallowClone(repository),
 	}
 	clone := func(branch string, useReference bool) error {
 		if useReference {

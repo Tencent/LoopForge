@@ -286,8 +286,10 @@ func hasRebaseHistory(ctx context.Context, workspace, head, remote string) (bool
 	if !shallow {
 		return true, nil
 	}
-	// When both tips have a single visible root, the missing history lies
-	// behind a common ancestor. Multiple roots can hide other merge bases.
+	// Git treats shallow boundary commits as parentless, so rev-list counts
+	// them as roots. With one visible root shared by both tips, all omitted
+	// history predates a known common ancestor. Multiple roots can hide other
+	// merge bases.
 	roots, err := C(ctx, workspace, "rev-list", "--max-parents=0", "--max-count=2", head, remote)
 	if err != nil {
 		return false, fmt.Errorf("check work branch history: %w", err)

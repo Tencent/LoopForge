@@ -1419,9 +1419,7 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	// The clone's credential helper is scoped to the command. Origin keeps
 	// the clean URL and the token never lands in .git/config.
 	ref, workBranch := strings.TrimSpace(repo.Ref), strings.TrimSpace(repo.WorkBranch)
-	options := gitwork.CloneOptions{
-		Shallow: ref != "" && workBranch != "" && workBranch != ref && !repo.RequireExistingWorkBranch,
-	}
+	options := gitwork.CloneOptions{Shallow: repo.ShallowClone}
 	var args []string
 	if ref != "" {
 		args = append(args, "--branch", ref)

@@ -13,7 +13,7 @@ import (
 
 func TestCloneRepositoryCreatesOnlyNewWorkBranch(t *testing.T) {
 	remote := bareRemoteWithBaseline(t)
-	repo := &domain.RunnerRepository{RepositoryID: "repo", CloneURL: remote, Ref: "master", WorkBranch: "feature/caller", CreateNewWorkBranch: true}
+	repo := &domain.RunnerRepository{RepositoryID: "repo", CloneURL: remote, Ref: "master", WorkBranch: "feature/caller", CreateNewWorkBranch: true, ShallowClone: true}
 	workspace := t.TempDir()
 	if err := cloneRepository(context.Background(), workspace, repo); err != nil {
 		t.Fatalf("create new work branch: %v", err)
@@ -27,15 +27,14 @@ func TestCloneRepositoryCreatesOnlyNewWorkBranch(t *testing.T) {
 	// Publish it, then ask for the same name as a new branch: the runner must
 	// refuse instead of attaching to the branch it just pushed.
 	runGitT(t, workspace, "push", "-q", "origin", "feature/caller")
-	taken := &domain.RunnerRepository{RepositoryID: "repo", CloneURL: remote, Ref: "master", WorkBranch: "feature/caller", CreateNewWorkBranch: true}
-	if err := cloneRepository(context.Background(), t.TempDir(), taken); err == nil || !strings.Contains(err.Error(), "已存在") {
+	if err := cloneRepository(context.Background(), t.TempDir(), repo); err == nil || !strings.Contains(err.Error(), "已存在") {
 		t.Fatalf("existing remote branch accepted as new: %v", err)
 	}
 }
 
 func TestCloneRepositoryResumesPublishedGeneratedBranchWithHistory(t *testing.T) {
 	remote := bareRemoteWithBaseline(t)
-	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated"}
+	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated", ShallowClone: true}
 	workspace := t.TempDir()
 	if err := checkoutRepository(t.Context(), workspace, repository); err != nil {
 		t.Fatal(err)
@@ -62,6 +61,17 @@ func TestCloneRepositoryResumesPublishedGeneratedBranchWithHistory(t *testing.T)
 	}
 }
 
+func TestCloneRepositoryWithoutShallowDecisionUsesFullHistory(t *testing.T) {
+	repository := &domain.RunnerRepository{CloneURL: bareRemoteWithBaseline(t), Ref: "master", WorkBranch: "feature/generated"}
+	workspace := t.TempDir()
+	if err := checkoutRepository(t.Context(), workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	if shallow := runGitT(t, workspace, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("legacy invocation should use full history: %s", shallow)
+	}
+}
+
 func TestCheckoutRepositoryFinishesInterruptedShallowClone(t *testing.T) {
 	remote := bareRemoteWithBaseline(t)
 	workspace := t.TempDir()
@@ -84,7 +94,7 @@ func TestCloneRepositoryStartsFromRepositoryCache(t *testing.T) {
 	remote := bareRemoteWithBaseline(t)
 	root := t.TempDir()
 	ctx := gitwork.WithRepositoryCache(context.Background(), root)
-	repo := &domain.RunnerRepository{RepositoryID: "repo", CloneURL: remote, Ref: "master", WorkBranch: "feature/cached", CreateNewWorkBranch: true}
+	repo := &domain.RunnerRepository{RepositoryID: "repo", CloneURL: remote, Ref: "master", WorkBranch: "feature/cached", CreateNewWorkBranch: true, ShallowClone: true}
 	workspace := t.TempDir()
 	if err := cloneRepository(ctx, workspace, repo); err != nil {
 		t.Fatal(err)
