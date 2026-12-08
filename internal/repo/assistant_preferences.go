@@ -130,7 +130,7 @@ func (r *AssistantRepo) SaveAssistantPreferences(userID int64, p domain.Assistan
 		columns = append(columns, "memory")
 	}
 	if !keep.Memory && !keep.MemoryUpdatedAt.IsZero() {
-		return r.saveMemoryAtVersion(userID, p, keep, row, columns, now)
+		return r.saveMemoryAtVersion(userID, p, row, columns, keep.MemoryUpdatedAt)
 	}
 	if err := r.DB.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
@@ -141,11 +141,11 @@ func (r *AssistantRepo) SaveAssistantPreferences(userID int64, p domain.Assistan
 	return r.AssistantPreferences(userID), nil
 }
 
-// saveMemoryAtVersion writes the settings and the memory a request read at
-// seen: settings first, leaving memory alone, then the memory only while the
-// row still holds seen, so a memory Main Bot saved in between is not
-// replaced by the older copy; only then does the version move to now.
-func (r *AssistantRepo) saveMemoryAtVersion(userID int64, p domain.AssistantPreferences, keep AssistantPreferencesKeep, row assistantPreferenceRow, columns []string, now time.Time) (domain.AssistantPreferences, error) {
+// saveMemoryAtVersion writes the memory a request read at seen, setting by
+// setting: memory only while the row still holds seen, so a memory Main Bot
+// saved in between is not replaced by the older copy, then the rest of the
+// settings, which moves the version. A failed write rolls both back.
+func (r *AssistantRepo) saveMemoryAtVersion(userID int64, p domain.AssistantPreferences, row assistantPreferenceRow, columns []string, seen time.Time) (domain.AssistantPreferences, error) {
 	keepColumns := make([]string, 0, len(columns))
 	for _, c := range columns {
 		if c != "memory" {
@@ -153,13 +153,16 @@ func (r *AssistantRepo) saveMemoryAtVersion(userID int64, p domain.AssistantPref
 		}
 	}
 
-	if err := r.DB.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns(keepColumns),
-	}).Create(&row).Error; err != nil {
-		return p, err
-	}
-	if err := doMemoryCAS(r.DB, userID, row, keep.MemoryUpdatedAt); err != nil {
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := doMemoryCAS(tx, userID, row, seen); err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}},
+			DoUpdates: clause.AssignmentColumns(keepColumns),
+		}).Create(&row).Error
+	})
+	if err != nil {
 		return p, err
 	}
 	return r.AssistantPreferences(userID), nil
@@ -173,49 +176,47 @@ func sameVersion(row *time.Time, seen time.Time) bool {
 // nextVersion returns the row version a write stores now. updated_at doubles
 // as the version a settings page shows, so a write that lands on the stored
 // value (the clock is coarse, a memory write comes milliseconds after a save)
-// is pushed one microsecond ahead of it: one page's version can never name a
-// later write.
+// is pushed one millisecond ahead of it: one page's version can never name a
+// later write. Callers store storedVersion of it, which keeps the same step.
 func (r *AssistantRepo) nextVersion(userID int64) time.Time {
 	now := time.Now().UTC()
-	existing := r.AssistantPreferences(userID).UpdatedAt
+	existing := storedVersion(r.AssistantPreferences(userID).UpdatedAt)
 	if !now.After(existing) {
-		now = existing.Add(time.Microsecond)
+		now = existing.Add(time.Millisecond)
 	}
 	return now
 }
 
 // storedVersion is what a store keeps of a version: the clock trimmed to whole
-// microseconds, the precision every database here keeps.
+// milliseconds, the coarsest precision kept here (MySQL DATETIME(3) rounds to
+// milliseconds), so the value a page shows is the value the row holds.
 func storedVersion(t time.Time) time.Time {
-	return t.UTC().Truncate(time.Microsecond)
+	return t.UTC().Truncate(time.Millisecond)
 }
 
 // doMemoryCAS writes memory only while the row still holds the version the
-// request read, and leaves the version alone: the settings save beside it
-// already moved updated_at, so a later writer cannot mistake the row for the
-// version it read. The comparison is made on the value read here rather than
-// in a WHERE clause, since a store may keep a coarser copy of the timestamp;
-// every writer moves the version, so a write by Main Bot in between shows up
-// as a different version and this one leaves its memory alone.
-func doMemoryCAS(db *gorm.DB, userID int64, row assistantPreferenceRow, seen time.Time) error {
-	memory := row.Memory
-	return db.Transaction(func(tx *gorm.DB) error {
-		var current assistantPreferenceRow
-		err := tx.Where("user_id = ?", userID).Take(&current).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !sameVersion(current.UpdatedAt, seen) {
-			return nil
-		}
-		// leave updated_at alone: the settings save above already moved it
-		return tx.Model(&assistantPreferenceRow{}).
-			Where("user_id = ?", userID).
-			Update("memory", memory).Error
-	})
+// request read. It runs before the rest of the save, so the row's version is
+// still the one the page showed; the save after it moves the version, so a
+// later writer cannot mistake the row for the version it read. The comparison
+// is made in Go on values read back, not in a WHERE clause: GORM binds a time
+// argument with full precision whatever the column keeps, which a value read
+// back never has.
+func doMemoryCAS(tx *gorm.DB, userID int64, row assistantPreferenceRow, seen time.Time) error {
+	var current assistantPreferenceRow
+	err := tx.Where("user_id = ?", userID).Take(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// no row yet: nothing Main Bot wrote, the save below creates it
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !sameVersion(current.UpdatedAt, seen) {
+		return nil
+	}
+	return tx.Model(&assistantPreferenceRow{}).
+		Where("user_id = ?", userID).
+		Update("memory", row.Memory).Error
 }
 
 // PutAssistantMemory replaces only what Main Bot remembers, so a memory
@@ -228,7 +229,7 @@ func (r *AssistantRepo) PutAssistantMemory(userID int64, memory string) error {
 	now := storedVersion(r.nextVersion(userID))
 	res := r.DB.Model(&assistantPreferenceRow{}).
 		Where("user_id = ? AND memory_enabled = ?", userID, true).
-		Updates(map[string]any{"memory": strings.TrimSpace(memory), "updated_at": &now})
+		Updates(map[string]any{"memory": strings.TrimSpace(memory), "updated_at": now})
 	if res.Error != nil {
 		return res.Error
 	}

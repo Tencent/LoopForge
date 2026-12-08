@@ -307,6 +307,7 @@ func TestPreferencesSaveWithAVersionKeepsNewerMemory(t *testing.T) {
 		t.Fatalf("seed preferences: %d", code)
 	}
 	opened := h.repo.AssistantPreferences(user.ID)
+	time.Sleep(2 * time.Millisecond) // a later clock tick, as a Bot write during a turn
 	if err := h.repo.PutAssistantMemory(user.ID, "Bot 刚写的记忆"); err != nil {
 		t.Fatal(err)
 	}
