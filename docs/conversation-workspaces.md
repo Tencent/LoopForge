@@ -18,14 +18,10 @@
 
 工作区模式下的 CLI 进程（`runtime.BindGitWorkspace`）在每轮启动时按本轮发言人注入：
 
-- HTTP(S)：使用个人配置中与仓库协议、主机和端口完全匹配的 Git 账号。Git 凭据助手按需读取当前账号的用户名和令牌。HTTP 端点需经平台管理员授权。Git 终端提示已关闭，缺少凭据时会结束当前 Git 操作。
-- `GH_TOKEN`：当前 GitHub 账号的令牌，供 `gh` 或 `curl` 调 GitHub API。平台进程自身的 `GH_TOKEN`/`GITHUB_TOKEN` 不会透传进沙箱。
+- HTTPS：个人配置的 Git Token。`GIT_ASKPASS` 指向工作区 `.agentflow/runtime/git-askpass-hosts`，脚本本身不含令牌，从提示里解析出 URL 主机，只在它恰好是 `https://github.com` 时以 `x-access-token` 应答；`github.com.example`、`github.com@example`、`http://` 等其他地址都拿不到凭据。带 `oauth2:`/`private:` 前缀的令牌不是 GitHub 令牌，不会注入。`GIT_TERMINAL_PROMPT=0`，不会卡在交互输入上。
+- `GH_TOKEN`：同一个令牌，供 `gh` 或 `curl` 调 GitHub API。平台进程自身的 `GH_TOKEN`/`GITHUB_TOKEN` 不会透传进沙箱。
 - SSH 克隆使用按 `host:port` 绑定的个人密钥。同一主机和端口的仓库共用该密钥。执行进程在内存中持有私钥，并通过临时 ssh-agent 签名。沙箱只接收 agent socket、公钥与 SSH 配置。平台内置 `github.com:22` 与 `ssh.github.com:443` 的主机公钥，其他主机由平台管理员在「平台管理 → Git SSH 主机信任」核验并登记。部署文件 `AGENTFLOW_GIT_SSH_KNOWN_HOSTS` 的条目与页面记录合并生效。Runner 0.11.1 及以上会在启动工作区会话时收到匹配的条目。同一主机和端口优先使用平台下发的受信公钥。平台仅下发吊销记录或没有匹配条目时，Runner 使用本地配置的受信公钥。两处的 `@revoked` 条目都生效。
 - 提交身份：`GIT_CONFIG_SYSTEM` 设为发言人的登录名，邮箱 `<login>@users.noreply.loopforge.invalid`；Agent 可以用 `git config --global/--local` 覆盖。
-
-同一 Git HTTP(S) 主机可在「个人配置 → 管理 Git 账号」添加多个访问令牌。点击「设为当前」后，随后启动的对话轮次和 LOOP 使用该主机当前选中的账号。各协议和端口独立选择。删除当前令牌后，有其他账号的主机会切换到另一条已保存的令牌。
-
-项目 Owner 和维护者可在「项目凭据 → 共享 Git 凭据」为项目已绑定的 HTTP(S) 主机保存一个加密令牌。项目成员在该项目中执行时，如果没有对应主机的个人账号，Git 凭据助手会使用这个共享令牌。共享令牌不会注入 `GH_TOKEN`，也不会作为提交身份。沙箱里的 Agent 能通过凭据助手读到共享令牌，因此请只授予所需仓库的最小权限。远程执行机器需要 Runner 0.13.4 或更新版本才会收到共享令牌，旧版本只使用成员自己的账号。
 
 工具结果和回复都会对发言人的令牌（含去掉前缀后的裸令牌）做脱敏；提示词要求 Agent 不打印、不回显、不写入令牌。
 
@@ -68,7 +64,9 @@ Docker 与 bwrap 下两种模式的 CLI 都在 `<会话根>/ws` 运行（工作�
 
 执行机器（Runner 或平台本机）按仓库记录 ID 维护宿主侧的私有裸仓库缓存。native 沙箱内的 LOOP 检出先用本次检出的 Git 凭据按仓库加锁刷新，再从本机缓存复制 Git 对象到工作区，将 origin 指回仓库地址。缓存不可用时会直接从远端克隆。每个工作区和快照各自保存 Git 对象，删除工作区后缓存仍可用于后续检出。Runner 0.12.0 起支持。Docker 沙箱照旧直接从远端克隆。
 
-普通对话工作区从空目录开始，Agent 使用当前发言人的 Git 凭据克隆所需仓库。自动选择沙箱时会考虑执行机器的可用类型。平台和 Runner 0.12.0 通过实际启动短命令确认系统轻量隔离是否可用。会话明确指定的沙箱仍按指定配置打开。
+LOOP 从基线新建工作分支时，首次检出默认只取基线分支的最新提交。平台统一判断是否使用浅克隆，并将该决定传给 Runner。旧任务缺少该字段时按完整历史检出。远端不支持浅克隆时会回退到完整历史。从宿主缓存检出时，缓存仍保存完整历史。首次检出时如果需要续接已发布的工作分支，会获取完整历史。Runner 同步现有浅检出的工作分支时先执行普通 fetch，现有历史足够判断快进或变基时保留浅检出。执行跨分支合并前，平台会补齐历史。如果构建脚本需要旧提交，在仓库目录运行 `git rev-parse --is-shallow-repository` 检查，返回 `true` 时用 `git fetch --unshallow origin` 补齐。
+
+普通对话工作区从空目录开始，Agent 使用当前发言人的 Git 凭据克隆所需仓库。只需要所选分支的最新版本时，提示词要求 Agent 优先使用 `git clone --depth=1`。任务需要历史、标签或跨分支比较时，Agent 获取所需提交和引用。从浅克隆推送新分支前，Agent 用 `git remote set-branches --add origin <新分支>` 将该分支加到现有跟踪范围。自动选择沙箱时会考虑执行机器的可用类型。平台和 Runner 0.12.0 通过实际启动短命令确认系统轻量隔离是否可用。会话明确指定的沙箱仍按指定配置打开。
 
 local 沙箱类型已移除。`migrations/041_native_sandbox_inline_assets.sql` 把现有 local 沙箱改成 native，移除运行机器、基础目录和仓库路径的绑定，并复制引用环境中的普通变量。迁移删除环境安装脚本和 native 沙箱变量的 `PATH`，将依赖旧默认沙箱的 LOOP 改到 `generic-docker`。已有项目若使用了这个保留 ID，迁移会为该沙箱分配新 ID，同步更新显式选用它的 LOOP、会话选项和对应的工作区快照。现有部署在启动新版前需要完成此迁移，执行方式见 [部署与升级说明](deployment.md#migrating-existing-sandboxes-to-inline-assets)。尚未迁移的 local 行读出时按 native 处理；冻结了 local 沙箱的旧运行会提示改用 native 后重新发起。
 

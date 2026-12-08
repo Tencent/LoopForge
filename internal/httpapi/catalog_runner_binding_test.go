@@ -3,10 +3,8 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -35,7 +33,9 @@ func TestCatalogRunnerBindingsRequireProjectSharing(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
-	put("/api/agents", role, http.StatusForbidden)
+	if body := string(put("/api/agents", role, http.StatusForbidden)); !strings.Contains(body, "「"+machine.ID+"」还没有共享给这个项目") {
+		t.Fatalf("the owner is not told which machine to share: %s", body)
+	}
 	put("/api/workflows", workflow, http.StatusForbidden)
 	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
 		t.Fatal(err)
@@ -48,178 +48,255 @@ func TestCatalogRunnerBindingsRequireProjectSharing(t *testing.T) {
 	if err := json.Unmarshal(put("/api/workflows", workflow, http.StatusOK), &savedWorkflow); err != nil || len(savedWorkflow.Nodes) != 1 || savedWorkflow.Nodes[0].ExecutionRunnerID != machine.ID {
 		t.Fatalf("saved workflow = %+v, error = %v", savedWorkflow, err)
 	}
+	// Unsharing the machine does not block edits that keep the stored binding.
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	role.Prompt = "edited"
+	put("/api/agents", role, http.StatusOK)
+	workflow.Revision = savedWorkflow.Revision
 	workflow.Nodes[0].Type = "approval"
 	put("/api/workflows", workflow, http.StatusBadRequest)
 }
 
-func TestWorkflowApproversMustBeWritableProjectMembers(t *testing.T) {
+func TestCatalogRunnerBindingsRequireEnabledCLI(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
-	reviewer := domain.User{ID: 240, LoginName: "approver-member"}
-	watcher := domain.User{ID: 241, LoginName: "approver-viewer"}
-	for _, user := range []domain.User{reviewer, watcher} {
-		if err := f.s.PutUser(user); err != nil {
-			t.Fatal(err)
-		}
-	}
-	project := domain.Project{ID: "approver-check", Name: "Approvers", OwnerID: f.user.ID, Members: []domain.ProjectMember{
-		{UserID: reviewer.ID, Role: "member"}, {UserID: watcher.ID, Role: "viewer"},
-	}}
+	project := domain.Project{ID: "runner-cli", Name: "Runner CLI", OwnerID: f.user.ID}
 	if err := f.s.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
-	workflow := func(userIDs ...int64) domain.WorkflowDefinition {
-		return domain.WorkflowDefinition{
-			ID: "approver-check-workflow", Name: "Approvers", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
-			Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Release gate", Type: "approval", Approval: domain.ApprovalPolicy{UserIDs: userIDs}}},
+	machine := func(id, name string, providers ...string) domain.Runner {
+		runner := domain.Runner{ID: id, Name: name, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline}
+		for _, provider := range providers {
+			runner.Runtimes = append(runner.Runtimes, domain.RunnerRuntime{Provider: provider, Status: domain.RuntimeStatusOnline})
 		}
+		if err := f.s.PutRunner(runner); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SetRunnerSharedProjects(id, f.user.ID, []string{project.ID}); err != nil {
+			t.Fatal(err)
+		}
+		return runner
 	}
-	for _, tc := range []struct {
-		name    string
-		userIDs []int64
-		want    int
-	}{
-		{"viewer", []int64{watcher.ID}, http.StatusBadRequest},
-		{"outsider", []int64{999}, http.StatusBadRequest},
-		{"owner and member", []int64{f.user.ID, reviewer.ID}, http.StatusOK},
-	} {
-		if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", workflow(tc.userIDs...), true); rec.Code != tc.want {
-			t.Errorf("%s: PUT = %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body)
+	codexOnly := machine("cli-codex", "Codex box", "codex")
+	terminalOnly := machine("cli-terminal", "Terminal box", "terminal")
+	otherCodex := machine("cli-codex-2", "Second Codex box", "codex")
+
+	put := func(path string, body any, status int) string {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPut, path, body, true)
+		if rec.Code != status {
+			t.Fatalf("PUT %s = %d, want %d: %s", path, rec.Code, status, rec.Body)
 		}
+		return rec.Body.String()
+	}
+	saveWorkflow := func(wf *domain.WorkflowDefinition) {
+		t.Helper()
+		var saved domain.WorkflowDefinition
+		if err := json.Unmarshal([]byte(put("/api/workflows", *wf, http.StatusOK)), &saved); err != nil {
+			t.Fatal(err)
+		}
+		wf.Revision = saved.Revision
+	}
+
+	role := domain.AgentDefinition{ID: "cli-role", Name: "Developer", ProjectID: project.ID, ExecutorID: "claude", ExecutionRunnerID: codexOnly.ID}
+	if body := put("/api/agents", role, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") || !strings.Contains(body, "Codex") {
+		t.Fatalf("mismatched role error = %s", body)
+	}
+	role.ExecutorID = "codex"
+	put("/api/agents", role, http.StatusOK)
+
+	workflow := domain.WorkflowDefinition{
+		ID: "cli-workflow", Name: "CLI LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "dev", Name: "Develop", Type: "agent", AgentID: role.ID}},
+	}
+	saveWorkflow(&workflow)
+
+	// The step's machine overrides the role's, so the step's machine is checked.
+	workflow.Nodes[0].ExecutionRunnerID = terminalOnly.ID
+	if body := put("/api/workflows", workflow, http.StatusBadRequest); !strings.Contains(body, "Terminal box") || !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("node bound to a machine without the CLI = %s", body)
+	}
+	workflow.Nodes[0].ExecutionRunnerID = otherCodex.ID
+	saveWorkflow(&workflow)
+
+	workflow.Nodes[0].ExecutionRunnerID = ""
+	workflow.Nodes = append(workflow.Nodes, domain.WorkflowNode{ID: "check", Name: "Check", Type: "script", Script: "true", ExecutionRunnerID: otherCodex.ID})
+	if body := put("/api/workflows", workflow, http.StatusBadRequest); !strings.Contains(body, "绑定了不同的执行机器") {
+		t.Fatalf("conflicting bindings = %s", body)
+	}
+	workflow.Nodes[1].ExecutionRunnerID = ""
+	saveWorkflow(&workflow)
+
+	// The preview step is added at run time, so the save checks it too.
+	preview := domain.WorkflowDefinition{
+		ID: "cli-preview", Name: "Preview LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes:   []domain.WorkflowNode{{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: codexOnly.ID}},
+		Preview: &domain.PreviewContract{Enabled: true, ExecutorID: "claude"},
+	}
+	if body := put("/api/workflows", preview, http.StatusBadRequest); !strings.Contains(body, "Claude Code") || !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("preview CLI missing on the bound machine = %s", body)
+	}
+
+	// Saving a LOOP checks the visible nested LOOPs that share its machine.
+	claudeRole := domain.AgentDefinition{ID: "cli-claude-step", Name: "Claude step", ProjectID: project.ID, ExecutorID: "claude", Prompt: "x"}
+	put("/api/agents", claudeRole, http.StatusOK)
+	child := domain.WorkflowDefinition{
+		ID: "cli-child", Name: "Child LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: claudeRole.ID}},
+	}
+	saveWorkflow(&child)
+	parent := domain.WorkflowDefinition{
+		ID: "cli-parent", Name: "Parent LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: codexOnly.ID},
+			{ID: "child", Name: "Run child", Type: "sop", SOPWorkflowID: child.ID},
+		},
+		Edges: []domain.WorkflowEdge{{Source: "build", Target: "child"}},
+	}
+	if body := put("/api/workflows", parent, http.StatusBadRequest); !strings.Contains(body, "Child LOOP / Review") {
+		t.Fatalf("parent whose nested LOOP lacks a CLI on its machine = %s", body)
+	}
+
+	// A machine that stops offering a CLI does not block edits that keep the
+	// binding and the CLI; the run checks them at start.
+	changed := codexOnly
+	changed.Runtimes = []domain.RunnerRuntime{{Provider: "claude", Status: domain.RuntimeStatusOnline}}
+	if err := f.s.PutRunner(changed); err != nil {
+		t.Fatal(err)
+	}
+	role.Prompt = "edited prompt"
+	put("/api/agents", role, http.StatusOK)
+	workflow.Name = "CLI LOOP renamed"
+	saveWorkflow(&workflow)
+	workflow.Nodes = append(workflow.Nodes, domain.WorkflowNode{ID: "dev-2", Name: "Develop again", Type: "agent", AgentID: role.ID})
+	if body := put("/api/workflows", workflow, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("a new step on the changed machine = %s", body)
+	}
+	role.Model = "gpt-5.1-codex"
+	if body := put("/api/agents", role, http.StatusBadRequest); !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("changing what the role asks of the changed machine = %s", body)
 	}
 }
 
-func TestCrossProjectSharedWorkflowApprovers(t *testing.T) {
+func TestExecutorModelsFollowRequestedRunner(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
-	f.e.ConfigureExecution("approval-api", "test", time.Minute, false)
-	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
-	ownerA := domain.User{ID: 250, LoginName: "project-a-owner"}
-	bob := domain.User{ID: 251, LoginName: "project-a-bob"}
-	alice := domain.User{ID: 252, LoginName: "project-b-alice"}
-	daveViewer := domain.User{ID: 253, LoginName: "project-b-viewer"}
-	carol := domain.User{ID: 254, LoginName: "project-b-carol"}
-	for _, user := range []domain.User{ownerA, bob, alice, daveViewer, carol} {
-		if err := f.s.PutUser(user); err != nil {
+	project := domain.Project{ID: "runner-models", Name: "Runner models", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	runner := domain.Runner{ID: "models-codex", Name: "Codex box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthPersonal}}}
+	if err := f.s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(runner.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdateUserCredentials(f.user.ID, repo.UserCredentialUpdate{CodexAPIKey: "codex-key", ClaudeCodeAPIKey: "claude-key"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := cvBRequest(t, f, http.MethodGet, "/api/executor-models?projectId="+project.ID+"&runnerId="+runner.ID, nil, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("executor models = %d: %s", rec.Code, rec.Body)
+	}
+	var catalogs map[string]executorModelCatalog
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalogs); err != nil {
+		t.Fatal(err)
+	}
+	if !catalogs["codex"].Configured || catalogs["codex"].RunnerDisabled {
+		t.Fatalf("codex on its machine = %+v", catalogs["codex"])
+	}
+	if catalogs["claude"].Configured || !catalogs["claude"].RunnerDisabled {
+		t.Fatalf("claude with a personal key but no CLI on the machine = %+v", catalogs["claude"])
+	}
+}
+
+func TestIssueExecutionRunnerOverridesStepBinding(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "issue-runner", Name: "Issue runner", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := func(id, name string, shared bool) domain.Runner {
+		runner := domain.Runner{ID: id, Name: name, OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "99.0.0", OS: "linux"}
+		if err := f.s.PutRunner(runner); err != nil {
 			t.Fatal(err)
 		}
+		if shared {
+			if err := f.s.SetRunnerSharedProjects(id, f.user.ID, []string{project.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return runner
 	}
-	projectA := domain.Project{ID: "proj-a", Name: "Project A", OwnerID: ownerA.ID, Members: []domain.ProjectMember{{UserID: bob.ID, Role: "member"}}}
-	// Project B initially has only a viewer with the "testing" duty, which cannot approve.
-	projectB := domain.Project{ID: "proj-b", Name: "Project B", OwnerID: alice.ID, Members: []domain.ProjectMember{
-		{UserID: daveViewer.ID, Role: "viewer", Duties: []string{"testing"}},
-		{UserID: carol.ID, Role: "member"},
-	}}
-	for _, project := range []domain.Project{projectA, projectB} {
-		if err := f.s.PutProject(project); err != nil {
+	stepMachine := machine("issue-step-machine", "Step box", true)
+	issueMachine := machine("issue-own-machine", "Issue box", true)
+	private := machine("issue-private-machine", "Private box", false)
+
+	workflow := domain.WorkflowDefinition{
+		ID: "issue-runner-loop", Name: "Issue runner LOOP", ProjectID: project.ID, SandboxProfileID: "generic-docker",
+		Nodes: []domain.WorkflowNode{{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: stepMachine.ID}},
+	}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", workflow, true); rec.Code != http.StatusOK {
+		t.Fatalf("save LOOP = %d %s", rec.Code, rec.Body)
+	}
+	saveIssue := func(body map[string]any, status int) domain.Issue {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPut, "/api/issues", body, true)
+		if rec.Code != status {
+			t.Fatalf("PUT /api/issues %v = %d, want %d: %s", body, rec.Code, status, rec.Body)
+		}
+		var issue domain.Issue
+		_ = json.Unmarshal(rec.Body.Bytes(), &issue)
+		return issue
+	}
+	issue := saveIssue(map[string]any{"projectId": project.ID, "title": "Pick a machine", "workflowId": workflow.ID}, http.StatusOK)
+	preflight := func() map[string]any {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPost, "/api/issues/"+issue.ID+"/dispatch-preflight", map[string]any{}, true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("dispatch preflight = %d %s", rec.Code, rec.Body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
+		return out
 	}
-	if err := f.s.PutSandbox(domain.SandboxProfile{ID: "shared-native", Name: "Shared Native", Driver: "native", Shared: true}); err != nil {
+	if out := preflight(); out["machine"] != stepMachine.Name {
+		t.Fatalf("without a requirement machine, preflight = %v, want the step binding", out)
+	}
+
+	saveIssue(map[string]any{"id": issue.ID, "projectId": project.ID, "title": issue.Title, "executionRunnerId": private.ID}, http.StatusForbidden)
+	saved := saveIssue(map[string]any{"id": issue.ID, "projectId": project.ID, "title": issue.Title, "executionRunnerId": issueMachine.ID}, http.StatusOK)
+	if saved.ExecutionRunnerID != issueMachine.ID {
+		t.Fatalf("saved issue = %+v", saved)
+	}
+	if out := preflight(); out["machine"] != issueMachine.Name || out["blocker"] != nil {
+		t.Fatalf("requirement machine should win over the step binding: %v", out)
+	}
+	// Clients that omit the field keep the stored machine; an empty value clears it.
+	if kept := saveIssue(map[string]any{"id": issue.ID, "projectId": project.ID, "title": "Renamed"}, http.StatusOK); kept.ExecutionRunnerID != issueMachine.ID {
+		t.Fatalf("omitted field dropped the machine: %+v", kept)
+	}
+	stored, _ := f.s.Issue(issue.ID)
+	if ops := stored.Operations; len(ops) == 0 || !strings.Contains(ops[len(ops)-2].Detail, "执行机器") {
+		t.Fatalf("machine change not audited: %+v", ops)
+	}
+
+	offline := issueMachine
+	offline.Status = domain.RunnerStatusOffline
+	if err := f.s.PutRunner(offline); err != nil {
 		t.Fatal(err)
 	}
-	sharedWF := domain.WorkflowDefinition{
-		ID: "shared-approval-wf", Name: "Shared Approval", ProjectID: projectA.ID, Shared: true,
-		SandboxProfileID: "shared-native",
-		Nodes: []domain.WorkflowNode{{
-			ID: "gate", Name: "人工审批", Type: "approval",
-			Approval: domain.ApprovalPolicy{UserIDs: []int64{bob.ID}, Duties: []string{"testing"}},
-		}},
+	if out := preflight(); !strings.Contains(out["blocker"].(string), "需求指定的执行机器已离线") {
+		t.Fatalf("offline requirement machine = %v", out)
 	}
-	saved := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPut, "/api/workflows", sharedWF, http.StatusOK)
-	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/publish", map[string]any{}, http.StatusOK)
-
-	// Cross-project clone strips source-project designated member IDs while keeping portable duties.
-	copiedB := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPost, "/api/workflows/"+saved.ID+"/clone", map[string]any{
-		"id": "proj-b-copy", "name": "Copy in B", "projectId": projectB.ID,
-	}, http.StatusCreated)
-	if len(copiedB.Nodes) != 1 || len(copiedB.Nodes[0].Approval.UserIDs) != 0 || !slices.Equal(copiedB.Nodes[0].Approval.Duties, []string{"testing"}) {
-		t.Fatalf("cross-project clone should clear UserIDs and keep Duties: %+v", copiedB.Nodes)
+	if cleared := saveIssue(map[string]any{"id": issue.ID, "projectId": project.ID, "title": "Renamed", "executionRunnerId": ""}, http.StatusOK); cleared.ExecutionRunnerID != "" {
+		t.Fatalf("empty value kept the machine: %+v", cleared)
 	}
-	// Copy in B can be saved and published while keeping its duty requirement.
-	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPut, "/api/workflows", copiedB, http.StatusOK)
-	requestJSONAuthed[domain.WorkflowDefinition](t, f.h, alice, http.MethodPost, "/api/workflows/"+copiedB.ID+"/publish", map[string]any{}, http.StatusOK)
-
-	// Preflight and start of the duty-only copy in B are blocked until a writable member holds the duty.
-	preflightCopyB := requestJSONAuthed[map[string]any](t, f.h, alice, http.MethodPost, "/api/runs/preflight", map[string]any{
-		"workflowId": copiedB.ID, "projectId": projectB.ID,
-	}, http.StatusOK)
-	if blocker, _ := preflightCopyB["blocker"].(string); !strings.Contains(blocker, "testing") {
-		t.Fatalf("duty-only preflight blocker = %q, want missing duty error", blocker)
+	if out := preflight(); out["machine"] != stepMachine.Name {
+		t.Fatalf("after clearing, preflight = %v, want the step binding", out)
 	}
-	dutyErr := requestJSONAuthed[map[string]string](t, f.h, alice, http.MethodPost, "/api/runs", map[string]any{
-		"workflowId": copiedB.ID, "projectId": projectB.ID,
-	}, http.StatusBadRequest)
-	if !strings.Contains(dutyErr["error"], "testing") {
-		t.Fatalf("duty-only start error = %q, want missing duty error", dutyErr["error"])
-	}
-
-	// Assigning the "testing" duty to a writable member in B unblocks both preflight and start.
-	currentB, _ := f.s.Project(projectB.ID)
-	for i := range currentB.Members {
-		if currentB.Members[i].UserID == carol.ID {
-			currentB.Members[i].Duties = []string{"testing"}
-		}
-	}
-	if err := f.s.PutProject(currentB); err != nil {
-		t.Fatal(err)
-	}
-	preflightCopyBOK := requestJSONAuthed[map[string]any](t, f.h, alice, http.MethodPost, "/api/runs/preflight", map[string]any{
-		"workflowId": copiedB.ID, "projectId": projectB.ID,
-	}, http.StatusOK)
-	if blocker, _ := preflightCopyBOK["blocker"].(string); blocker != "" {
-		t.Fatalf("preflight after assigning duty should succeed, got blocker = %q", blocker)
-	}
-	runCopyB := requestJSONAuthed[domain.Run](t, f.h, alice, http.MethodPost, "/api/runs", map[string]any{
-		"workflowId": copiedB.ID, "projectId": projectB.ID,
-	}, http.StatusCreated)
-	if runCopyB.ID == "" {
-		t.Fatal("expected run of copied workflow in project B to start after assigning duty")
-	}
-
-	// Same-project clone keeps designated approvers.
-	copiedA := requestJSONAuthed[domain.WorkflowDefinition](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/clone", map[string]any{
-		"id": "proj-a-copy", "name": "Copy in A", "projectId": projectA.ID,
-	}, http.StatusCreated)
-	if len(copiedA.Nodes) != 1 || !slices.Equal(copiedA.Nodes[0].Approval.UserIDs, []int64{bob.ID}) {
-		t.Fatalf("same-project clone should keep UserIDs: %+v", copiedA.Nodes)
-	}
-
-	// Running A's shared LOOP directly from B is blocked in both preflight and start.
-	preflightB := requestJSONAuthed[map[string]any](t, f.h, alice, http.MethodPost, "/api/runs/preflight", map[string]any{
-		"workflowId": saved.ID, "projectId": projectB.ID,
-	}, http.StatusOK)
-	if blocker, _ := preflightB["blocker"].(string); !strings.Contains(blocker, "审批人") {
-		t.Fatalf("cross-project preflight blocker = %q, want approver error", blocker)
-	}
-	errResp := requestJSONAuthed[map[string]string](t, f.h, alice, http.MethodPost, "/api/runs", map[string]any{
-		"workflowId": saved.ID, "projectId": projectB.ID,
-	}, http.StatusBadRequest)
-	if !strings.Contains(errResp["error"], "审批人") {
-		t.Fatalf("cross-project start error = %q, want approver error", errResp["error"])
-	}
-
-	// Running A's shared LOOP inside A succeeds because Bob is a writable member of A.
-	runA := requestJSONAuthed[domain.Run](t, f.h, ownerA, http.MethodPost, "/api/runs", map[string]any{
-		"workflowId": saved.ID, "projectId": projectA.ID,
-	}, http.StatusCreated)
-	if runA.ID == "" {
-		t.Fatal("expected run in project A to start")
-	}
-
-	// Removing Bob from Project A blocks publishing, restoring, and starting with Bob still designated.
-	currentA, _ := f.s.Project(projectA.ID)
-	currentA.Members = []domain.ProjectMember{}
-	if err := f.s.PutProject(currentA); err != nil {
-		t.Fatal(err)
-	}
-	requestJSONAuthed[map[string]string](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/publish", map[string]any{}, http.StatusBadRequest)
-	requestJSONAuthed[map[string]string](t, f.h, ownerA, http.MethodPost, "/api/runs", map[string]any{
-		"workflowId": saved.ID, "projectId": projectA.ID,
-	}, http.StatusBadRequest)
-	revs := requestJSONAuthed[[]struct {
-		ID string `json:"id"`
-	}](t, f.h, ownerA, http.MethodGet, "/api/workflows/"+saved.ID+"/revisions", nil, http.StatusOK)
-	if len(revs) == 0 {
-		t.Fatal("expected workflow revision to exist")
-	}
-	requestJSONAuthed[map[string]string](t, f.h, ownerA, http.MethodPost, "/api/workflows/"+saved.ID+"/revisions/"+revs[0].ID+"/restore", map[string]any{}, http.StatusBadRequest)
 }

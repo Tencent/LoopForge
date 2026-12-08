@@ -50,9 +50,7 @@ function membershipForm(project) {
       rows=[...html.matchAll(/data-member-row="\d+"([^]*?)data-remove-member=/g)].map(([,row])=>{
         const user=el({value:/name="member-\d+" value="(\d*)"/.exec(row)?.[1]||""});
         const role=el({value:/<option value="([^"]+)" selected>/.exec(row)?.[1]||"member"});
-        const duties=el({value:/data-m="duties"[^>]* value="([^"]*)"/.exec(row)?.[1]||""});
-        const controls={'input[type="hidden"]':user,'[data-m="role"]':role,'[data-m="duties"]':duties};
-        return el({querySelector:sel=>controls[sel]||null});
+        return el({querySelector:sel=>sel==='input[type="hidden"]'?user:sel==='[data-m="role"]'?role:null});
       });
     },
   });
@@ -134,14 +132,14 @@ same(ids(ctx.filterAdminProjects(projects,repositories,"nothing","all",1)),[]);
 
 // Routes.
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/repos")},{id:"agentflow",tab:"repos"});
-same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"advanced"});
-same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"advanced"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/tapd")},{id:"agentflow",tab:"tapd"});
+same({...ctx.parseProjectAdminRoute("#/projects/agentflow/advanced")},{id:"agentflow",tab:"tapd"});
 same({...ctx.parseProjectAdminRoute("#/projects/agentflow/bogus")},{id:"agentflow",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects/new/repos")},{id:"new",tab:"basic"});
 same({...ctx.parseProjectAdminRoute("#/projects")},{id:"",tab:"basic"});
 assert.equal(ctx.parseProjectAdminRoute("#/issues/x"),null);
 assert.equal(ctx.projectAdminHash("agentflow","basic"),"#/projects/agentflow");
-assert.equal(ctx.projectAdminHash("agentflow","advanced"),"#/projects/agentflow/advanced");
+assert.equal(ctx.projectAdminHash("agentflow","tapd"),"#/projects/agentflow/advanced");
 assert.equal(ctx.projectAdminHash("",""),"#/projects");
 assert.equal(ctx.projectAdminHash("a b","members"),"#/projects/a%20b/members");
 
@@ -191,7 +189,7 @@ assert.match(empty,/粘贴 Git HTTP\(S\) 链接或 Git SSH 地址[^]*确认分�
 assert.match(empty,/添加第一个仓库/);
 
 // Detail panels.
-same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","advanced"]);
+same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","tapd"]);
 const draft=ctx.projectDraftFrom(projects[0]);
 same(draft.members.map(m=>m.userId),[2,3,4,5]);
 same([...ctx.projectPeopleIds(draft)],[1,2,3,4,5]);
@@ -241,7 +239,7 @@ assert.equal((edit.match(/data-pa-panel="/g)||[]).length,4);
 assert.match(edit,/name="id" value="agentflow" required readonly/);
 assert.match(edit,/修改 Key/);
 assert.match(edit,/标识用于接口与链接，创建后不可修改/);
-assert.match(edit,/<option value="r1" selected>agent-flow/);
+assert.match(edit,/<option value="r1" selected[^>]*>agent-flow/);
 assert.match(edit,/select name="workflowId"/);
 assert.match(edit,/name="tapdClear"/);
 assert.match(edit,/name="tapdWorkspaceId"/,"projects already using TAPD keep its settings");
@@ -361,7 +359,7 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   assert.equal(requests[0].body.integrateBranch,"agentflow/int2");
   assert.match(detailForm.innerHTML,/data-repo-card="r3"[^]*agentflow\/int2/,"edited card re-rendered while focus was inside the form");
   assert.match(detailForm.innerHTML,/data-repo-card="r9"/);
-  assert.match(detailForm.innerHTML,/<option value="r3" selected>/,"default repository select follows the drawer");
+  assert.match(detailForm.innerHTML,/<option value="r3" selected[^>]*>/,"default repository select follows the drawer");
   assert.equal(ctx.state.projectDraft.description,"抽屉打开前输入","unsaved form edits are kept");
   assert.equal(ctx.state.projectDraft.defaultRepositoryId,"r3");
   same(focused,["r3"],"focus moves to the rebuilt edit button");
@@ -419,8 +417,8 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   // send the refreshed controls and token together.
   {
     const api=ctx.api;
-    const base={...projects[0],members:[{userId:2,role:"member",duties:["development","Release"]}],membersVersion:"old-controls"};
-    const fresh={...base,members:[...base.members,{userId:5,role:"viewer",duties:[]}],membersVersion:"current-controls"};
+    const base={...projects[0],members:[{userId:2,role:"member"}],membersVersion:"old-controls"};
+    const fresh={...base,members:[...base.members,{userId:5,role:"viewer"}],membersVersion:"current-controls"};
     ctx.storeSavedProject(base);
     ctx.state.authRequired=true;ctx.state.currentUser={id:1};ctx.state.projectAdminDetailId=base.id;ctx.state.projectAdminTab="basic";
     ctx.state.projectDraft=ctx.projectDraftFrom(base);ctx.state.projectDraftBase=ctx.projectDraftFrom(base);ctx.state.projectDraftFor=base.id;
@@ -457,9 +455,9 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
   // newest refresh for each project may update its cache, draft and controls.
   {
     const api=ctx.api,reads=[];
-    const base={...projects[0],members:[{userId:2,role:"member",duties:["development"]}],membersVersion:"before-both"};
-    const earlier={...base,members:[...base.members,{userId:4,role:"member",duties:["testing"]}],membersVersion:"after-first"};
-    const latest={...earlier,members:[...earlier.members,{userId:5,role:"viewer",duties:[]}],membersVersion:"after-both"};
+    const base={...projects[0],members:[{userId:2,role:"member"}],membersVersion:"before-both"};
+    const earlier={...base,members:[...base.members,{userId:4,role:"member"}],membersVersion:"after-first"};
+    const latest={...earlier,members:[...earlier.members,{userId:5,role:"viewer"}],membersVersion:"after-both"};
     const other={...projects[1],membersVersion:"independent-project"};
     ctx.storeSavedProject(base);
     ctx.state.projectAdminDetailId=base.id;ctx.state.projectDraftFor=base.id;
@@ -521,14 +519,15 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
     const pending={id:91,projectId:team.id,userId:1,role:"member",status:"pending"};
     ctx.state.projectJoinRequests=[pending];
     let members=[{userId:1,role:"viewer"}];const calls=[];
-    ctx.api=async url=>{calls.push(url);return url==="/api/project-join-requests"?[{...pending,status:"approved",role:"viewer"}]:{...team,members,membersVersion:"fresh"}};
+    ctx.api=async url=>{calls.push(url);return url==="/api/project-join-requests"?[{...pending,status:"approved",role:"viewer",viewerIsProjectMember:members.some(m=>m.userId===1)}]:{...team,members,membersVersion:"fresh"}};
     await ctx.loadProjectJoinRequests(true);
     const approved=ctx.state.data.projects.find(p=>p.id===team.id);
     assert.equal(ctx.projectHasUser(approved,1),true,"approval refreshes the applicant's member cache");
     assert.doesNotMatch(ctx.projectCardHTML(approved,{}),/data-project-join="|申请中/);
     assert.ok(calls.includes("/api/projects/join-team"));
-    members=[];ctx.storeSavedProject({...team,members:[]});
+    members=[];ctx.storeSavedProject({...team,members:[]});calls.length=0;
     await ctx.loadProjectJoinRequests(true);
+    assert.ok(!calls.includes("/api/projects/join-team"),"historical approvals do not fetch a revoked roster");
     const removed=ctx.state.data.projects.find(p=>p.id===team.id);
     assert.equal(ctx.projectHasUser(removed,1),false);
     assert.match(ctx.projectCardHTML(removed,{}),/data-project-join="join-team"/,"removed users can apply again");

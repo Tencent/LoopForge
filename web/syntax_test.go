@@ -86,6 +86,9 @@ const clarificationNeedsConfirm = () => false;
 const conversationWorkspaceIssue = () => false;
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const cachedRun = () => null;
+let projectWritable = true;
+const issueProjectWritable = () => projectWritable;
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function canRerunFromNode('), code.indexOf('function afRerunFromNode(')));
 eval(code.slice(code.indexOf('function issueActionButtons('), code.indexOf('function setIssueRunFilter(')));
 eval(code.slice(code.indexOf('function refreshRunSOPButtonHTML('), code.indexOf('function pausedRunPanelHTML(')));
@@ -119,6 +122,13 @@ assert.ok(!failed.includes('data-resume-run') && !failed.includes('data-pass-nod
 const waiting = issueActionButtons({id:'issue-1',run:{...run,status:'waiting'},stage:'waiting'});
 assert.ok(waiting.includes('去确认'));
 assert.equal((waiting.match(/class="issue-act /g)||[]).length, 1);
+projectWritable = false;
+const readonly = issueActionButtons({id:'issue-1',run,stage:'failed'});
+assert.ok(readonly.includes('data-open-issue="issue-1"'));
+assert.equal((readonly.match(/<button/g)||[]).length, 1);
+assert.ok(!readonly.includes('issue-act-more'));
+assert.ok(!readonly.includes('data-rerun-from-here') && !readonly.includes('data-retrigger-issue') && !readonly.includes('data-trigger-issue'));
+projectWritable = true;
 state.data.workflows = [{id:'wf',version:2,revision:1}];
 assert.equal(refreshRunSOPButtonHTML({...run,workflowSnapshot:{}}), '');
 assert.ok(refreshRunSOPButtonHTML({...run,workflowSnapshot:{id:'wf',version:1,revision:1}}).includes('更新为最新 LOOP'));
@@ -660,6 +670,23 @@ assert.equal(calls.length, 0);
   assert.ok(cbStepTwo.indexOf('<select name="extra">') < cbStepTwo.indexOf('name="secret"'), 'the network environment is picked before the key');
   assert.ok(cbStepTwo.includes('href="https://tencent.sso.copilot.tencent.com/profile/keys" target="_blank" rel="noopener noreferrer" data-wizard-link="1" data-environment-link>前往iOA获取 API Key'));
   assert.ok(!cbStepTwo.includes('https://www.codebuddy.ai/"'));
+  const enterpriseURL = 'https://enterprise.example.test';
+  assert.ok(cbStepTwo.includes('value="cloudhosted"') && cbStepTwo.includes('value="selfhosted"'));
+  for (const edition of ['cloudhosted', 'selfhosted']) {
+    cred.wizard.extra = edition;
+    cred.wizard.secret = 'ck_fixture';
+    cred.wizard.baseUrl = '';
+    assert.match(credentialWizardStepTwoHTML(cbKind), /name="baseUrl" type="url" required/);
+    assert.equal(codeBuddyKeyURL(edition), '');
+    assert.equal(credentialWizardValid().ok, false);
+    cred.wizard.baseUrl = enterpriseURL;
+    assert.equal(credentialWizardValid().ok, true);
+    assert.deepEqual(credentialSavePayload(cbKind, cred.wizard), {
+      codeBuddyApiKey: 'ck_fixture', codeBuddyInternetEnvironment: edition, codeBuddyBaseUrl: enterpriseURL,
+    });
+  }
+  cred.wizard.secret = '';
+  cred.wizard.baseUrl = '';
   cred.wizard.extra = '';
   assert.ok(credentialWizardStepTwoHTML(cred.kind('codeBuddyApiKey')).includes('新增 CodeBuddy'));
   assert.ok(credentialWizardFootHTML().includes('保存执行器'));
@@ -958,7 +985,7 @@ global.state = {
 };
 eval(code.slice(code.indexOf('function runContext(r){'), code.indexOf('function taskTriggerInfo(')));
 eval(code.slice(code.indexOf('function runProjectId(r){'), code.indexOf('function preferredWorkflow(')));
-eval(require('node:fs').readFileSync('app/approvals.js', 'utf8'));
+eval(code.slice(code.indexOf('function approvalItems(){'), code.indexOf('async function cancelRunFlow(')));
 assert.deepEqual(approvalItems().map(r => r.id), ['run-gslb']);
 state.projectFilter = 'platform';
 assert.deepEqual(approvalItems().map(r => r.id), ['run-afp']);
@@ -1880,6 +1907,7 @@ global.window = {
   innerWidth: 1200,
   innerHeight: 800
 };
+global.lfT = zh => zh;
 global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 global.document = {
   hidden: false,
@@ -1937,6 +1965,15 @@ if (!readyPaneHtml.includes('data-dispatch-issue="iss-test-2"')) {
 if (!readyPaneHtml.includes('触发需求')) {
   console.error('clarifyPane ready does not contain 触发需求:', readyPaneHtml);
   process.exit(1);
+}
+const chatIssue = {...succeededIssue, sopMode: 'none'};
+const chatPaneHtml = clarifyPane(chatIssue, null);
+if (!chatPaneHtml.includes('data-chat-issue="iss-test-2"') || chatPaneHtml.includes('data-dispatch-issue') || chatPaneHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Clarification must continue in the linked chat for an issue without a LOOP');
+}
+const pendingChatHtml = clarifyPane({...pendingIssue, sopMode: 'none'}, null);
+if (!pendingChatHtml.includes('data-retry-clarify') || pendingChatHtml.includes('data-chat-issue') || pendingChatHtml.includes('触发需求执行 LOOP')) {
+  throw new Error('Write-back confirmation must precede the chat handoff');
 }
 // 4. Dispatched task active state handling
 const dispatchedIssue = {
@@ -2360,6 +2397,7 @@ func TestRunElapsedShowsExecutionTimeNotWallClock(t *testing.T) {
 const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
 eval(code.slice(code.indexOf('function duration('), code.indexOf('function metricsIssueSource(')));
+eval(code.slice(code.indexOf('function normalizeRunStatus('), code.indexOf('function runStatus(')));
 eval(code.slice(code.indexOf('function runFinishedAt('), code.indexOf('function relativeTime(')));
 const hour = 3600000, created = new Date(Date.now() - 45 * hour).toISOString();
 const settled = {status:'succeeded', createdAt:created, timing:{executionMs:5*hour, wallMs:45*hour, waitingMs:40*hour, asOf:new Date(Date.now()-hour).toISOString()}};
@@ -2422,10 +2460,7 @@ assert.ok(html.indexOf('MR 559 未合并') < html.indexOf('class="approval-evide
 assert.ok(html.indexOf('合流检查失败') < html.indexOf('class="approval-evidence"'));
 assert.match(html, /合流检查失败/);
 assert.match(html, /build 241981168/);
-assert.match(html, /确认通过，完成流程/);
-assert.match(html, /data-end-run[^>]*>拒绝并结束运行/);
-const next = {id:'next', name:'下一步骤', type:'script'};
-assert.match(humanDecisionPanelHTML('run-1','summary',nr,node,[node,next]), /确认通过，继续下游/);
+assert.match(html, /确认通过，继续下游/);
 const callout = approvalCalloutHTML(node, nr, [node]);
 assert.match(callout, /需要你确认/);
 assert.match(callout, /请打开流水线 &lt;build&gt; 判断失败原因/);
@@ -2445,7 +2480,7 @@ state.data.projects = [
 ];
 state.data.issues = [{id:'iss-watch', projectId:'watch'}, {id:'iss-team', projectId:'team'}];
 const runIn = (projectId, issueId) => ({id:'run-x', status:'waiting', executionContext:{projectId, issueId}});
-const decide = run => humanDecisionPanelHTML('run-x','summary',nr,node,[node,next],run);
+const decide = run => humanDecisionPanelHTML('run-x','summary',nr,node,[node],run);
 for (const [label, run] of [
   ['owner', runIn('mine')],
   ['member', runIn('team')],
@@ -2492,6 +2527,7 @@ const runs = {};
 const cachedRun = id => runs[id]||null;
 const state = {data:{tasks:[{runId:'run-1',issueId:'iss-1'}], issues:[{id:'iss-1',title:'移除多余分组标题',projectId:'p1',number:31}], projects:[{id:'p1',key:'AF'}], workflows:[]}};
 eval(code.slice(code.indexOf('function huiIcon('), code.indexOf('// stage.key alone is not enough')));
+eval(code.slice(code.indexOf('function workflowDisplayName('), code.indexOf('function projectDefaultSOPField(')));
 eval(code.slice(code.indexOf('function waitingNodeId('), code.indexOf('function failedNodeId(')));
 eval(code.slice(code.indexOf('function runAcceptsApproval('), code.indexOf('function runRecoveryGuidance(')));
 eval(code.slice(code.indexOf('function restoredSOPResumeNode('), code.indexOf('function approvalCalloutHTML(')));
@@ -2776,7 +2812,7 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
 	}
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
-	for _, want := range []string{"Object.assign(state.data,{issues,tasks,runs});state.issueSnapshotReady=true;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
+	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {
 		if !strings.Contains(issues, want) {
 			t.Fatalf("app/issues.js must refresh the approval badge and requirements after loading runs: missing %q", want)
 		}

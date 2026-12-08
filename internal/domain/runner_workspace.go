@@ -117,9 +117,19 @@ type RunnerWorkspaceRequest struct {
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
 }
 
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
+}
+
 type RunnerWorkspaceRootSettings struct {
-	Path         string   `json:"path"`
-	AllowedRoots []string `json:"allowedRoots,omitempty"` // local machine configuration, response only
+	Path string `json:"path"`
 }
 
 type RunnerMaintenanceRequest struct {
@@ -165,8 +175,19 @@ type WorkspaceCheckpointTransfer struct {
 	Data   []byte `json:"data,omitempty"`
 }
 
-// IsCancelableRunnerWorkspaceOperation marks synchronous requests that stop
-// when their caller leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
+	return r.Operation == RunnerWorkspaceOperationBrowser && r.Browser != nil &&
+		(r.Browser.Operation == "http" || r.Browser.Operation == "file")
+}
+
+// CancelWithCaller marks synchronous requests that stop when their caller
+// leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
+	return r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
+}
+
+// IsCancelableRunnerWorkspaceOperation identifies operations that always
+// follow the caller's lifetime, regardless of their request payload.
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
 		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||

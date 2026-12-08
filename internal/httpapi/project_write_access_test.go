@@ -62,6 +62,22 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("create-only rejects a taken ID without editing the existing project", func(t *testing.T) {
+		body := `{"id":"p1","name":"A different project","createOnly":true}`
+		for _, cookie := range []*http.Cookie{owner, other} {
+			w := request(cookie, "POST", "/api/projects", body)
+			if w.Code != http.StatusConflict || !bytes.Contains(w.Body.Bytes(), []byte("project_id_conflict")) {
+				t.Fatalf("create-only should give a project ID conflict: %d %s", w.Code, w.Body.String())
+			}
+		}
+		if saved, _ := s.Project("p1"); saved.Name != "P1" || saved.OwnerID != ownerUser.ID {
+			t.Fatalf("existing project was changed: %+v", saved)
+		}
+		if code := call(other, "POST", "/api/projects", `{"id":"p2","name":"A different project","createOnly":true}`); code != http.StatusOK {
+			t.Fatalf("create-only should create a free ID: %d", code)
+		}
+	})
+
 	issue := fmt.Sprintf(`{"id":"i1","projectId":"p1","title":"Fix login","assigneeUserId":%d}`, ownerUser.ID)
 	if code := call(other, "POST", "/api/issues", issue); code != 403 {
 		t.Fatalf("non-member create issue: %d", code)
@@ -293,15 +309,6 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutWorkflow(domain.WorkflowDefinition{ID: "wf-shared", Name: "Shared SOP", ProjectID: "p1", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
-	for _, skill := range []domain.SkillDefinition{
-		{ID: "skill-private", ProjectID: "p1", Name: "Private skill", Content: "# Private package"},
-		{ID: "skill-shared", ProjectID: "p1", Name: "Shared skill", Content: "# Shared package", Shared: true},
-	} {
-		if err := s.CreateSkill(skill); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	if err := s.PutRun(domain.Run{ID: "r-orphan", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ResponsibleUserID: ownerUser.ID}, Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +397,6 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		Projects     []domain.Project            `json:"projects"`
 		Repositories []domain.Repository         `json:"repositories"`
 		Workflows    []domain.WorkflowDefinition `json:"workflows"`
-		Skills       []domain.SkillDefinition    `json:"skills"`
 	}
 	if w := request(other, "GET", "/api/bootstrap"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &boot) != nil {
 		t.Fatalf("other /api/bootstrap: %d %s", w.Code, w.Body.String())
@@ -411,31 +417,10 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		}
 	}
 
-	var listedSkills []domain.SkillDefinition
-	if w := request(other, "GET", "/api/skills?projectId=p1"); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &listedSkills) != nil {
-		t.Fatalf("project skills: %d %s", w.Code, w.Body.String())
-	}
-	for _, list := range [][]domain.SkillDefinition{boot.Skills, listedSkills} {
-		shared := false
-		for _, skill := range list {
-			if skill.ID == "skill-private" {
-				t.Fatal("project-private skill appeared in another user's catalog")
-			}
-			shared = shared || skill.ID == "skill-shared"
-		}
-		if !shared {
-			t.Fatal("shared skill missing from catalog")
-		}
-	}
-	if w := request(other, "GET", "/api/skills/skill-shared/files/SKILL.md"); w.Code != http.StatusOK {
-		t.Fatalf("shared skill download: %d %s", w.Code, w.Body.String())
-	}
-
 	// Direct GET on private project, repo, issue, run, task, workflow, analytics, and orphaned run/task is forbidden for non-members.
 	for _, path := range []string{
 		"/api/projects/p1",
 		"/api/repositories/repo1",
-		"/api/skills/skill-private/files/SKILL.md",
 		"/api/issues/i1",
 		"/api/runs/r1",
 		"/api/tasks/t1",

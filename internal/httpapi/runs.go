@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"path"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 	"agentflow/internal/observability"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -65,12 +67,24 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		if !h.requireProjectReader(c, projectID) {
 			return
 		}
-	} else if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-		ids := make([]string, 0, len(allowedProjects))
-		for id := range allowedProjects {
-			ids = append(ids, id)
+	} else {
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			ids := make([]string, 0, len(allowedProjects))
+			for id := range allowedProjects {
+				ids = append(ids, id)
+			}
+			filter.ProjectIDs = ids
 		}
-		filter.ProjectIDs = ids
+		// Personal analytics without a projectId include the caller's own
+		// project-less personal conversations and workspaces, while never
+		// exposing another user's private project-less conversations.
+		if filter.UserID != "" {
+			if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 && filter.UserID == strconv.FormatInt(user.ID, 10) {
+				filter.PersonalOwnerID = user.ID
+			} else {
+				filter.PersonalOwnerID = -1
+			}
+		}
 	}
 	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
 		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
@@ -122,22 +136,15 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			return
 		}
 		user, authenticated := h.requestUser(r, true)
-		myApprovals := c.Query("approval") == "me"
-		if myApprovals && !authenticated {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
-			return
-		}
 		allowedProjects, restricted := h.visibleProjectIDSet(r)
 		var issueProjects map[string]string
-		if restricted || myApprovals {
+		if restricted {
 			issueProjects = map[string]string{}
 			for _, issue := range h.repo.Issues() {
 				issueProjects[issue.ID] = issue.ProjectID
 			}
 		}
 		visible := runs[:0]
-		projectCache := make(map[string]domain.Project)
-		isAdmin := myApprovals && h.isPlatformAdmin(r)
 		for _, run := range runs {
 			if run.IsPersonalWorkspace() {
 				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
@@ -153,23 +160,9 @@ func (h *runsHandlers) runs(c *gin.Context) {
 					continue
 				}
 			}
-			if myApprovals {
-				projectID := domain.RunProjectID(run, issueProjects[run.ExecutionContext.IssueID])
-				if projectID == "" {
-					projectID = run.WorkflowSnapshot.ProjectID
-				}
-				project, cached := projectCache[projectID]
-				if projectID != "" && !cached {
-					project, _ = h.repo.Project(projectID)
-					projectCache[projectID] = project
-				}
-				if !awaitsApprovalFrom(run, project, user.ID, isAdmin) {
-					continue
-				}
-			}
 			visible = append(visible, run)
 		}
-		c.JSON(200, runSummaries(visible))
+		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -220,7 +213,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
-			executionContext.AssistantOrigin, executionContext.WorkspaceRunID = dispatchConversation(h.deps, r, current.ID, req.ProjectID)
+			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
 		}
 		if executionContext.ResponsibleUserID == 0 {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
@@ -282,7 +275,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			respond(c, err)
 			return
 		}
-		c.JSON(201, publicRun(v, false))
+		c.JSON(201, publicRun(v, false, locale.Request(c.Request)))
 		return
 	}
 }
@@ -341,7 +334,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}
-			c.JSON(200, publicRun(v, false))
+			c.JSON(200, publicRun(v, false, locale.Request(c.Request)))
 			return
 		}
 		if err := h.engine.DeleteRun(id); err != nil {
@@ -426,46 +419,72 @@ func (h *runsHandlers) run(c *gin.Context) {
 			return
 		}
 		defer body.Close()
+		fileName := artifactFileName(artifact)
+		isHTML := isHTMLRunArtifact(artifact)
+		c.Header("ETag", `"`+artifact.SHA256+`"`)
+		if c.Query("download") == "1" {
+			c.Header("Content-Security-Policy", "default-src 'none'")
+			if cd := mime.FormatMediaType("attachment", map[string]string{"filename": fileName}); cd != "" {
+				c.Header("Content-Disposition", cd)
+			} else {
+				c.Header("Content-Disposition", "attachment")
+			}
+			mediaType := artifact.MediaType
+			if mediaType == "" || isHTML || strings.EqualFold(baseMediaType(mediaType), "image/svg+xml") {
+				mediaType = "application/octet-stream"
+			}
+			c.DataFromReader(http.StatusOK, artifact.Size, mediaType, body, nil)
+			return
+		}
 		mediaType := artifact.MediaType
-		if strings.HasPrefix(mediaType, "text/") {
+		if isHTML {
+			// HTML prototype deliverables execute in an opaque sandbox origin so scripts
+			// can drive the interactive prototype without reaching platform cookies,
+			// storage, or APIs.
+			c.Header("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+			c.Header("X-Frame-Options", "SAMEORIGIN")
+			mediaType = "text/html; charset=utf-8"
+		} else if strings.HasPrefix(mediaType, "text/") && !strings.Contains(mediaType, ";") {
 			mediaType += "; charset=utf-8"
 		}
-		c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", artifactFileName(artifact)))
-		c.Header("ETag", `"`+artifact.SHA256+`"`)
+		c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", fileName))
 		c.DataFromReader(http.StatusOK, artifact.Size, mediaType, body, nil)
 	case "/api/runs/:id/approve":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.ApproveAs(id, req.NodeID, req.Context, requestApprovalUser(h.deps, c.Request), decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.RejectAs(id, req, requestApprovalUser(h.deps, c.Request), decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/retry":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.RetryAsContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, requestApprovalUser(h.deps, c.Request), decisionExpectation(req.NodeID, req.Expected)...))
+			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/decline-retry":
 		var req struct {
 			NodeID string `json:"nodeId"`
 		}
 		if decode(c, &req) {
-			respond(c, h.engine.DeclineRetryAs(id, req.NodeID, requestApprovalUser(h.deps, c.Request)))
+			if !h.requireRunNodeApprover(c, id, req.NodeID) {
+				return
+			}
+			respond(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":
 		respond(c, h.engine.Cancel(id))
@@ -497,36 +516,6 @@ func (h *runsHandlers) run(c *gin.Context) {
 	}
 }
 
-func awaitsApprovalFrom(run domain.Run, project domain.Project, userID int64, isAdmin bool) bool {
-	if !run.AcceptsApproval() || run.IsWorkspace() || run.HistoricalGroup() || run.WorkflowID == "scheduled-baseline-align" {
-		return false
-	}
-	if !isAdmin && (project.OwnerID > 0 || len(project.Members) > 0) && !project.HasWritableMember(userID) {
-		return false
-	}
-	for id, node := range run.Nodes {
-		if node == nil || node.Status != "waiting_approval" {
-			continue
-		}
-		policy := run.ApprovalPolicy(id)
-		if policy.Restricted() {
-			if isAdmin || project.MatchesApprover(policy, userID) {
-				return true
-			}
-		} else if run.Status == "waiting" && (run.ExecutionContext.ResponsibleUserID == 0 || run.ExecutionContext.ResponsibleUserID == userID) {
-			return true
-		}
-	}
-	return false
-}
-
-func requestApprovalUser(d *deps, r *http.Request) int64 {
-	if user, ok := d.requestUser(r, true); ok {
-		return user.ID
-	}
-	return 0
-}
-
 // artifactFileName names a downloaded deliverable after the file it came from,
 // so a binary artifact keeps its extension instead of becoming a .txt file.
 func artifactFileName(artifact domain.Artifact) string {
@@ -536,25 +525,50 @@ func artifactFileName(artifact domain.Artifact) string {
 	return artifact.Name + artifactExtension(artifact.MediaType)
 }
 
-func artifactExtension(mediaType string) string {
-	if mediaType == "text/markdown" {
-		return ".md"
-	}
-	if mediaType == "application/json" {
-		return ".json"
-	}
-	return ".txt"
+func baseMediaType(mediaType string) string {
+	return strings.ToLower(strings.TrimSpace(strings.Split(mediaType, ";")[0]))
 }
 
-func runSummaries(runs []domain.Run) []domain.Run {
+func isHTMLRunArtifact(artifact domain.Artifact) bool {
+	if baseMediaType(artifact.MediaType) == "text/html" {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(strings.TrimSpace(artifact.Path)))
+	if ext == ".html" || ext == ".htm" {
+		return true
+	}
+	nameExt := strings.ToLower(path.Ext(strings.TrimSpace(artifact.Name)))
+	return nameExt == ".html" || nameExt == ".htm"
+}
+
+func artifactExtension(mediaType string) string {
+	switch baseMediaType(mediaType) {
+	case "text/markdown":
+		return ".md"
+	case "application/json":
+		return ".json"
+	case "text/html":
+		return ".html"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".txt"
+	}
+}
+
+func runSummaries(runs []domain.Run, languages ...locale.Language) []domain.Run {
 	for i := range runs {
-		runs[i] = publicRun(runs[i], true)
+		runs[i] = publicRun(runs[i], true, languages...)
 	}
 	return runs
 }
 
-func publicRun(run domain.Run, summary bool) domain.Run {
-	run.ExecutionContext.AssistantOrigin = nil
+func publicRun(run domain.Run, summary bool, languages ...locale.Language) domain.Run {
+	lang := locale.Language(run.ExecutionContext.Language)
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
+	run.WorkflowSnapshot = run.WorkflowSnapshot.LocalizedTemplate(lang)
 	run.MarkStaleArtifacts()
 	if run.ArtifactCount == 0 {
 		run.ArtifactCount = len(run.Artifacts)
@@ -613,6 +627,7 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 		}
 		newNodes[k] = &cp
 	}
+	domain.AttachWaitingApprovers(newNodes, run.WorkflowSnapshot)
 	run.Nodes = newNodes
 	if summary {
 		run.Telemetry = nil
@@ -652,11 +667,6 @@ func publicLiveRun(run domain.Run) domain.Run {
 					run.Events = append(run.Events, events[i])
 					break
 				}
-			}
-		}
-		for _, event := range events {
-			if event.Approver != nil && (event.Type == domain.RunEventGateApproved || event.Type == domain.RunEventGateRejected) {
-				run.Events = append(run.Events, event)
 			}
 		}
 	}

@@ -109,12 +109,14 @@ func TestMergeLatestIntegrationAutoResolvesSOPDeliverableConflicts(t *testing.T)
 	testGit(t, source, "checkout", "agentflow/integration")
 	testGit(t, source, "rm", "fix-plan.md")
 	testGit(t, source, "commit", "-m", "drop sop reports from baseline")
+	testGit(t, source, "checkout", "master")
+	testGit(t, source, "commit", "--allow-empty", "-m", "advance base past the fork")
 	if out, err := exec.Command("git", "clone", "--bare", source, remote).CombinedOutput(); err != nil {
 		t.Fatalf("create bare remote: %v: %s", err, out)
 	}
 
 	work := filepath.Join(root, "work")
-	if out, err := exec.Command("git", "clone", "--branch", "master", remote, work).CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "clone", "--depth=1", "--no-local", "--branch", "master", remote, work).CombinedOutput(); err != nil {
 		t.Fatalf("clone work: %v: %s", err, out)
 	}
 	testGit(t, work, "config", "user.email", "test@example.com")
@@ -134,6 +136,9 @@ func TestMergeLatestIntegrationAutoResolvesSOPDeliverableConflicts(t *testing.T)
 	conflicts, err := mergeLatestIntegration(ctx, work, repo, "issue #31")
 	if err != nil || len(conflicts) != 0 {
 		t.Fatalf("LOOP report conflicts should auto-resolve: conflicts=%v err=%v", conflicts, err)
+	}
+	if shallow := testGit(t, work, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("integration did not restore history: %s", shallow)
 	}
 	if tracked := testGit(t, work, "ls-files", "--", "fix-plan.md"); tracked != "" {
 		t.Fatalf("LOOP report still tracked after integrate merge: %q", tracked)

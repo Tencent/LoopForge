@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -107,6 +108,12 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
+	if executionContext.Language == "" && locale.FromContext(ctx) == locale.English {
+		executionContext.Language = string(locale.English)
+	}
+	if wf.ID == BaselineAlignWorkflowID {
+		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
+	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
@@ -153,6 +160,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
 		}
+		if executionContext.Language == "" {
+			executionContext.Language = parent.ExecutionContext.Language
+		}
 		if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
 		}
@@ -164,15 +174,12 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&executionContext, repositories)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(locale.Language(executionContext.Language), &executionContext, repositories)
 		if err != nil {
 			return domain.Run{}, err
 		}
 	}
 	if !workspace {
-		if err := e.validateRunApprovers(wf, executionContext); err != nil {
-			return domain.Run{}, err
-		}
 		if err := e.applyWorkflowRunnerBinding(wf, &executionContext); err != nil {
 			return domain.Run{}, err
 		}
@@ -195,7 +202,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID, false)
 	default:
 		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
+		if profile, ok = e.repo.WorkflowSandbox(wf.SandboxProfileID); !ok {
 			err = fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
 		}
 	}
@@ -220,12 +227,15 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	if wf.AutoSelectSandbox {
+	if profile.ID != "" {
 		wf.SandboxProfileID = profile.ID
 	}
 	wf.ExecutorDefaults = nil
 	if !autoAssign {
 		if err := e.requireProjectCredentialRunner(wf, executionContext.ExecutionRunnerID); err != nil {
+			return domain.Run{}, err
+		}
+		if err := e.requireRunnerExecutors(wf, executionContext); err != nil {
 			return domain.Run{}, err
 		}
 		if executionContext.ResponsibleUserID > 0 {

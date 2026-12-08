@@ -119,6 +119,23 @@ func TestAgentCLIRuntimeAuthModeIsPersonal(t *testing.T) {
 	}
 }
 
+func TestRunnerCodeBuddyEndpointCompatibility(t *testing.T) {
+	const endpoint = "https://enterprise.example.test"
+	old := Runner{RunnerVersion: RunnerVersionReworkArtifacts}
+	current := Runner{RunnerVersion: RunnerVersionCodeBuddyEnterprise}
+	if err := old.CheckCodeBuddyEndpoint("internal", endpoint); err != nil {
+		t.Fatalf("previous runner should continue to support generic gateways: %v", err)
+	}
+	for _, edition := range []string{CodeBuddyCloudHosted, CodeBuddySelfHosted} {
+		if err := old.CheckCodeBuddyEndpoint(edition, endpoint); err == nil {
+			t.Fatalf("allowed enterprise %s on the previous runner", edition)
+		}
+		if err := current.CheckCodeBuddyEndpoint(edition, endpoint); err != nil {
+			t.Fatalf("rejected enterprise %s on the current runner: %v", edition, err)
+		}
+	}
+}
+
 func TestRunnerSupportsWorkBranchSync(t *testing.T) {
 	for version, want := range map[string]bool{
 		"": false, "dev": false, "0.1.0": false, "0.1.9": false,
@@ -172,35 +189,6 @@ func TestRunnerSupportsExistingWorkBranch(t *testing.T) {
 		if got := (Runner{RunnerVersion: version}).SupportsExistingWorkBranch(); got != want {
 			t.Errorf("SupportsExistingWorkBranch(%q) = %v, want %v", version, got, want)
 		}
-	}
-}
-
-func TestFilterGitHTTPCredentialsWithholdsProjectSharedTokensFromOlderRunners(t *testing.T) {
-	credentials := map[string]GitHTTPExecutionCredential{
-		"scm.example.test":          {Token: "shared-secret", ProjectShared: true},
-		"personal.example.test":     {Token: "personal-secret"},
-		"http://plain.example.test": {Token: "plain-secret"},
-	}
-	for version, want := range map[string][]string{
-		"0.12.0":                                 {"personal.example.test"},
-		"0.12.1":                                 {"personal.example.test"},
-		"0.12.4":                                 {"personal.example.test", "http://plain.example.test"},
-		"0.13.3":                                 {"personal.example.test", "http://plain.example.test"},
-		RunnerVersionProjectSharedGitCredentials: {"scm.example.test", "personal.example.test", "http://plain.example.test"},
-	} {
-		got := (Runner{RunnerVersion: version}).FilterGitHTTPCredentials(credentials)
-		if len(got) != len(want) {
-			t.Errorf("FilterGitHTTPCredentials(%q) = %v, want scopes %v", version, got, want)
-			continue
-		}
-		for _, scope := range want {
-			if _, ok := got[scope]; !ok {
-				t.Errorf("FilterGitHTTPCredentials(%q) dropped %q", version, scope)
-			}
-		}
-	}
-	if len(credentials) != 3 {
-		t.Fatal("FilterGitHTTPCredentials mutated the caller's map")
 	}
 }
 

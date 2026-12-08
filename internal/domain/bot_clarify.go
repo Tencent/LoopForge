@@ -27,10 +27,7 @@ type BotChatOrigin struct {
 
 // NotificationOriginChat marks deliveries sent to the chat a run was
 // started from (NotificationDelivery.Origin).
-const (
-	NotificationOriginChat     = "chat"
-	NotificationOriginApproval = "approval"
-)
+const NotificationOriginChat = "chat"
 
 // Chat clarification session states.
 const (
@@ -70,6 +67,7 @@ type BotClarifySession struct {
 	StarterUserID  int64  `json:"starterUserId"`
 	Status         string `json:"status"`
 	Round          int    `json:"round"`
+	Language       string `json:"language,omitempty"`
 	// RoundMessage is the input of the round being analyzed (kept so an
 	// interrupted round can be run again).
 	RoundMessage string               `json:"-"`

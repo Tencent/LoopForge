@@ -240,9 +240,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				if len(projectCredentialEnv) > 0 && !runner.SupportsProjectCredentials() {
 					return preDispatchError(&runtime.ConversationWorkspaceSetupError{Cause: fmt.Errorf("执行机器需升级至 %s 才能使用项目凭据", domain.RunnerVersionProjectCredentials)})
 				}
-				if req.Command != nil && req.Command.Provider == assistantEngineCodeBuddy &&
-					req.Command.Credentials.CodeBuddy.BaseURL != "" && !runner.SupportsCodeBuddyBaseURL() {
-					return preDispatchError(fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", domain.RunnerVersionCodeBuddyBaseURL))
+				if req.Command != nil && req.Command.Provider == assistantEngineCodeBuddy {
+					credential := req.Command.Credentials.CodeBuddy
+					if err := runner.CheckCodeBuddyEndpoint(credential.InternetEnvironment, credential.BaseURL); err != nil {
+						return preDispatchError(err)
+					}
 				}
 				response, err = h.runnerControls.requestWorkspace(callCtx, s.ExecutionRunnerID, envelope)
 				// The runner returned 429 before handling the request. Retry
@@ -304,6 +306,11 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			files, err := conversationInputFiles(root)
 			if err != nil {
 				return "", err
+			}
+			if !prepared.RoleProfileFiles {
+				files = slices.DeleteFunc(files, func(file runtime.ConversationFile) bool {
+					return runtime.ConversationAgentCLIRoleAsset(file.Path)
+				})
 			}
 			if !prepared.PromptInputFiles {
 				for _, file := range files {
@@ -611,14 +618,6 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 	}
 	credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(s.User.ID)
 	hosts := h.repo.GitHTTPWorkspaceHosts(s.User.ID)
-	for _, host := range h.repo.ProjectGitCredentialWorkspaceHosts(ctx, s.ProjectID, s.User.ID) {
-		if _, configured := hosts[host]; !configured {
-			if hosts == nil {
-				hosts = map[string]string{}
-			}
-			hosts[host] = domain.GitPlatformOther
-		}
-	}
 	if len(hosts) > 0 && s.ExecutionRunnerID != "" {
 		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
 		if !runner.SupportsGitPlainHTTP() {
@@ -746,7 +745,7 @@ func (h *assistantHandlers) testRunnerCLI(ctx context.Context, runnerID, provide
 			model = personalCodeBuddyCatalog(ctx, user).Default
 		}
 	} else if !runnerLogin {
-		models, _ := assistantDiscoveredModelsFor(ctx, user, provider)
+		models := assistantDiscoveredModelsFor(ctx, user, provider).models
 		if len(models) == 0 {
 			models = assistantEngineBuiltinModels(provider)
 		}

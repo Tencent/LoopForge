@@ -41,8 +41,9 @@ type WorkflowNode struct {
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.
-	TaskPrompt string         `json:"taskPrompt,omitempty"`
-	Approval   ApprovalPolicy `json:"approval,omitzero"`
+	TaskPrompt string `json:"taskPrompt,omitempty"`
+	// Approvers restricts who may decide an approval node.
+	Approvers *NodeApprovers `json:"approvers,omitempty"`
 	// NodePrompt adds execution-specific instructions after the bound role
 	// prompt. Approval nodes keep using TaskPrompt for their human question.
 	NodePrompt   string   `json:"nodePrompt,omitempty"`
@@ -55,10 +56,12 @@ type WorkflowNode struct {
 	Type         string   `json:"type"` // agent, script, approval, sop
 	// MetricStage explicitly assigns this node's execution time to a Loop phase.
 	// Empty means a legacy workflow without a classification; "none" opts out.
-	MetricStage       string `json:"metricStage,omitempty"` // clarification, development, testing, none
-	AgentID           string `json:"agentId,omitempty"`
-	ExecutorID        string `json:"executorId,omitempty"`
-	ExecutionRunnerID string `json:"executionRunnerId,omitempty"` // overrides the role binding
+	MetricStage string `json:"metricStage,omitempty"` // clarification, development, testing, none
+	AgentID     string `json:"agentId,omitempty"`
+	ExecutorID  string `json:"executorId,omitempty"`
+	// ExecutionRunnerID binds this step to a project-shared machine and
+	// overrides its role's binding.
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
 	// SOPWorkflowID is the referenced workflow when Type is "sop".
 	SOPWorkflowID string `json:"sopWorkflowId,omitempty"`
 	// RunOnWorkspaceRebuild replays this script when restoring an already-used environment.
