@@ -300,6 +300,12 @@ type TelemetryEvent struct {
 }
 
 const (
+	// MaxRunTextBytes bounds the run input and human context stored on the
+	// run row. The requirement composer and the run modal set no maxlength, and
+	// a pasted Chinese specification easily exceeds the 65,535 bytes a TEXT
+	// column holds, which used to fail the whole dispatch with
+	// "Data too long for column 'input'".
+	MaxRunTextBytes = 256 << 10
 	RunEventSandboxSelected    = "sandbox.selected"
 	RunEventFailed             = "run.failed"
 	RunEventUndeliveredChanges = "workspace.undelivered_changes"

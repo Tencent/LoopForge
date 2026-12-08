@@ -67,6 +67,22 @@ func runFromRow(row runRow) domain.Run {
 	return run
 }
 
+// validateRunText rejects input and human context above the stored bound with
+// a message naming the limit. The column is MEDIUMTEXT (16 MiB), so this only
+// guards pathological payloads instead of surfacing a raw SQL error.
+func validateRunText(run domain.Run) error {
+	for _, field := range []struct{ name, value string }{{"input", run.Input}, {"human_context", run.HumanContext}} {
+		if len(field.value) > domain.MaxRunTextBytes {
+			label := "input"
+			if field.name == "human_context" {
+				label = "human context"
+			}
+			return fmt.Errorf("%s exceeds %d bytes: %w", label, domain.MaxRunTextBytes, ErrRunTextTooLong)
+		}
+	}
+	return nil
+}
+
 func runRowValues(run domain.Run) map[string]any {
 	return map[string]any{
 		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status, "revision": run.Revision,
@@ -1160,6 +1176,9 @@ type runWriteGuard struct {
 // run) is rolled back and retried with its bucket locked first, so a bucket
 // lock is never awaited while a run row is held.
 func (r *RunsRepo) writeRun(run domain.Run, guard ...runWriteGuard) error {
+	if err := validateRunText(run); err != nil {
+		return err
+	}
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
 		err := r.writeRunOnce(run, lockKey, guard...)

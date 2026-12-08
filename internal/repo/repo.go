@@ -27,6 +27,7 @@ var (
 	ErrRunLeaseHeld      = errors.New("run lease is held by another instance")
 	ErrRunLeaseLost      = errors.New("run lease ownership or generation changed")
 	ErrRunWorkspaceBound = errors.New("run workspace is already bound to another host path")
+	ErrRunTextTooLong    = errors.New("run input or human context is too long")
 )
 
 // deps 是所有领域 Repo 共享的依赖（repo 层的共享依赖只有 gorm 句柄）。
