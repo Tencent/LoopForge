@@ -62,9 +62,6 @@ func ValidateNotificationBinding(binding NotificationBinding) error {
 		return err
 	}
 	if binding.Mentions != nil {
-		if len(binding.Mentions.Events) > 0 {
-			return fmt.Errorf("通知的提醒成员不能再按事件筛选")
-		}
 		if _, err := NormalizeBotMentions(*binding.Mentions); err != nil {
 			return err
 		}

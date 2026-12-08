@@ -128,13 +128,12 @@ test('notification editors load bots, add bindings, choose presets, insert varia
   assert.match(host.textContent, /Generated successfully|完成汇报/);
 });
 
-test('a WeCom group webhook notification chooses its own members or keeps the Bot setting', async (t) => {
+test('a WeCom group webhook notification chooses who to remind', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.router.get('/api/notification-bots?projectId=project-1', [
     { id: 'bot-1', name: 'Delivery Bot', channel: 'wecom', enabled: true, target: { type: 'group', name: 'Dev group' } },
-    { id: 'bot-wh', name: 'Ops Webhook', channel: 'wecom_webhook', enabled: true, target: { id: 'webhook', type: 'group', name: 'Webhook 所在群聊' },
-      mentions: { userIds: ['zhangsan'], events: ['failed'] } },
+    { id: 'bot-wh', name: 'Ops Webhook', channel: 'wecom_webhook', enabled: true, target: { id: 'webhook', type: 'group', name: 'Webhook 所在群聊' } },
   ]);
   app.router.post('/api/notification-preview', { content: 'preview' });
   const host = app.document.createElement('div');
@@ -151,7 +150,6 @@ test('a WeCom group webhook notification chooses its own members or keeps the Bo
   bot.dispatchEvent(new app.window.Event('change', { bubbles: true }));
   await settle(4);
   const box = host.querySelector('[data-notification-mentions]');
-  assert.match(box.querySelector('[data-mention-fallback]').textContent, /zhangsan/);
   assert.match(box.textContent, /通讯录/);
   box.querySelector('[data-mention-user-ids]').value = 'lisi\nwangwu、lisi';
   box.querySelector('[data-mention-mobiles]').value = '13800000000';

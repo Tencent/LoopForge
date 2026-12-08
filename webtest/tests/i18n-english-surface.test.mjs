@@ -478,7 +478,7 @@ test('a complete action label on the approval page is translated on its own', as
 test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
-  const panes = ['botCredentialPaneHTML', 'botTenantPaneHTML', 'botDingTalkTenantPaneHTML', 'botTargetPaneHTML', 'botPushTargetPaneHTML', 'botTestPaneHTML', 'botRowHTML', 'botCredentialPreparationHTML', 'botCorpFieldHTML', 'botChannelFieldHTML', 'botWriteFieldHTML', 'botMentionPaneHTML'];
+  const panes = ['botCredentialPaneHTML', 'botTenantPaneHTML', 'botDingTalkTenantPaneHTML', 'botTargetPaneHTML', 'botPushTargetPaneHTML', 'botTestPaneHTML', 'botRowHTML', 'botCredentialPreparationHTML', 'botCorpFieldHTML', 'botChannelFieldHTML', 'botWriteFieldHTML'];
   const left = app.evaluate(`(() => {
     const HAN = /[\u3400-\u9fff]/, out = new Set();
     // Commands the bot has to receive as written.

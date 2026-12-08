@@ -1,5 +1,5 @@
 -- Optional additive DDL. Startup adds the column if it is missing.
--- NULL means the delivery reminds whoever its WeCom group webhook Bot is set to remind.
+-- NULL means the delivery reminds nobody; otherwise it holds the members its notification chose.
 SET @notification_delivery_mentions_ddl = IF(
  (SELECT COUNT(*) FROM information_schema.tables
   WHERE table_schema=DATABASE() AND table_name='notification_deliveries') > 0

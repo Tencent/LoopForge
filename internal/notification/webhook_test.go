@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// webhookFixture: a WeCom group webhook that reminds zhangsan on failures
-// only. No member binding or enterprise confirmation exists.
+// webhookFixture: a WeCom group webhook. No member binding or enterprise
+// confirmation exists, and the bot itself reminds nobody.
 func webhookFixture(t *testing.T) (*Service, *fakePushChannel, domain.NotificationBot) {
 	t.Helper()
 	store, err := repo.OpenTest()
@@ -27,8 +27,7 @@ func webhookFixture(t *testing.T) (*Service, *fakePushChannel, domain.Notificati
 	fake := &fakePushChannel{kind: domain.BotChannelWeComWebhook}
 	svc.Interactions.RegisterChannel(fake)
 	target := domain.WeComWebhookTarget()
-	bot := domain.NotificationBot{ID: "cfg-webhook", ProjectID: "p", OwnerID: 42, Name: "研发群", Channel: domain.BotChannelWeComWebhook, BotID: "webhook-1", Enabled: true, Target: &target,
-		Mentions: &domain.BotMentions{UserIDs: []string{"zhangsan"}, Events: []string{"failed"}}}
+	bot := domain.NotificationBot{ID: "cfg-webhook", ProjectID: "p", OwnerID: 42, Name: "研发群", Channel: domain.BotChannelWeComWebhook, BotID: "webhook-1", Enabled: true, Target: &target}
 	if err = store.SaveNotificationBot(bot, "key"); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +35,7 @@ func webhookFixture(t *testing.T) (*Service, *fakePushChannel, domain.Notificati
 	return svc, fake, bot
 }
 
-func TestWebhookDeliversMarkdownAndRemindsOnSelectedEvents(t *testing.T) {
+func TestWebhookDeliversMarkdownAndRemindsNobodyUnlessAsked(t *testing.T) {
 	svc, fake, bot := webhookFixture(t)
 	if bot.TenantState != "" || bot.Target == nil || bot.Target.ID != "webhook" {
 		t.Fatalf("stored webhook = %+v", bot)
@@ -64,8 +63,8 @@ func TestWebhookDeliversMarkdownAndRemindsOnSelectedEvents(t *testing.T) {
 		if failed && (!strings.HasPrefix(msg.Markdown, "### ") || strings.HasPrefix(msg.Text, "#")) {
 			t.Fatalf("failed node message lost its Markdown: %+v", msg)
 		}
-		if reminded := strings.Join(msg.Mentions.UserIDs, ","); failed != (reminded == "zhangsan") {
-			t.Fatalf("failed=%t reminded %q", failed, reminded)
+		if !msg.Mentions.Empty() {
+			t.Fatalf("reminded %+v without being asked", msg.Mentions)
 		}
 	}
 }
@@ -87,7 +86,7 @@ func TestWebhookNotificationChoosesItsOwnMembers(t *testing.T) {
 	if got["succeeded"].Status != "sent" || got["failed"].Status != "sent" || len(fake.sent) != 2 {
 		t.Fatalf("deliveries = %+v, pushes = %d", got, len(fake.sent))
 	}
-	// The notification's own members replace the bot's failed-only zhangsan on every event it sends.
+	// The LOOP's members are reminded on every event it sends, node failures included.
 	for _, msg := range fake.sent {
 		if strings.Join(msg.Mentions.UserIDs, ",") != "lisi" || strings.Join(msg.Mentions.Mobiles, ",") != "13800000000" {
 			t.Fatalf("reminded %+v in %s", msg.Mentions, msg.InteractionID)
@@ -112,13 +111,13 @@ func TestWebhookNotificationChoosesItsOwnMembers(t *testing.T) {
 	}
 }
 
-func TestWebhookTestMessageCarriesTheReminder(t *testing.T) {
+func TestWebhookTestMessage(t *testing.T) {
 	svc, fake, bot := webhookFixture(t)
 	target, err := svc.SendWebhookTest(context.Background(), bot)
 	if err != nil || target.ID != "webhook" {
 		t.Fatalf("test = %+v %v", target, err)
 	}
-	if msg := fake.sent[0]; strings.Join(msg.Mentions.UserIDs, ",") != "zhangsan" || !strings.HasPrefix(msg.Markdown, "### 平台通知测试") {
+	if msg := fake.sent[0]; !msg.Mentions.Empty() || !strings.HasPrefix(msg.Markdown, "### 平台通知测试") {
 		t.Fatalf("test message = %+v", msg)
 	}
 	items, _ := svc.Store.NotificationDeliveries("p")

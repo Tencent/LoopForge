@@ -13,7 +13,7 @@ function botChannel(bot){return BOT_CHANNELS[bot?.channel]?bot.channel:'wecom'}
 function botChannelLabel(id){const c=BOT_CHANNELS[id]||BOT_CHANNELS.wecom;return lfT(c.name,{wecom:'WeCom',wecom_webhook:'WeCom group webhook',feishu:'Feishu',dingtalk:'DingTalk'}[BOT_CHANNELS[id]?id:'wecom'])}
 function botChannelInfo(bot){return BOT_CHANNELS[botChannel(bot)]}
 function botWebhook(bot){return botChannel(bot)==='wecom_webhook'}
-function botSteps(bot){return botWebhook(bot)?[[1,lfT('填写 Webhook','Enter the webhook')],[2,lfT('提醒成员','Remind members')],[3,lfT('发送测试','Send a test')]]:botChannel(bot)==='wecom'?BOT_STEPS:BOT_TENANT_STEPS}
+function botSteps(bot){return botWebhook(bot)?[[1,lfT('填写 Webhook','Enter the webhook')],[2,lfT('发送测试','Send a test')]]:botChannel(bot)==='wecom'?BOT_STEPS:BOT_TENANT_STEPS}
 function botNewKey(){return (crypto.randomUUID?.()||String(Date.now())+Math.random().toString(16).slice(2)).replace(/-/g,'').slice(0,32)}
 // In-progress states breathe; terminal states stay still.
 const BOT_LIVE_STATES=['pending','sending','connecting','reconnecting','queued','running','ready'];
@@ -31,8 +31,8 @@ function canManageBot(bot){
  const user=Number(state.currentUser.id),project=currentProject();
  return Number(bot?.ownerId)===user||Number(project?.ownerId)===user||(project?.members||[]).some(m=>Number(m.userId)===user&&m.role==='maintainer');
 }
-function botStepAllowed(bot,step){if(botWebhook(bot))return step===1||!!bot?.id;if(botChannel(bot)!=='wecom')return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&bot?.tenantState==='locked');return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&!!bot?.target&&!bot._targetChanged)}
-function botStepDone(bot,step){if(botWebhook(bot))return step===1?!!bot?.id:step===2&&!!bot?.id&&!bot._mentionsChanged;if(botChannel(bot)!=='wecom')return step===1?!!bot?.id:step===2?bot?.tenantState==='locked':step===3&&!!bot?.target?.verifiedAt&&!bot._targetChanged;return step===1?!!bot?.id:step===2?botStepAllowed(bot,3):false}
+function botStepAllowed(bot,step){if(botWebhook(bot))return step===1||(step===2&&!!bot?.id);if(botChannel(bot)!=='wecom')return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&bot?.tenantState==='locked');return step===1||(step===2&&!!bot?.id)||(step===3&&!!bot?.id&&!!bot?.target&&!bot._targetChanged)}
+function botStepDone(bot,step){if(botWebhook(bot))return step===1&&!!bot?.id;if(botChannel(bot)!=='wecom')return step===1?!!bot?.id:step===2?bot?.tenantState==='locked':step===3&&!!bot?.target?.verifiedAt&&!bot._targetChanged;return step===1?!!bot?.id:step===2?botStepAllowed(bot,3):false}
 function botStoredBot(bot){return bot?.id?botUI.items.find(b=>b.id===bot.id):null}
 function botCredentialsDirty(bot){const stored=botStoredBot(bot);if(!stored)return !!bot;const modelID=value=>(value||'').replace(/^codebuddy:/,'');return !!bot._secret||(bot.name||'')!==(stored.name||'')||(bot.botId||'')!==(stored.botId||'')||modelID(bot.model)!==modelID(stored.model)||!!bot.enabled!==!!stored.enabled||!!bot.interactionEnabled!==!!stored.interactionEnabled||botWriteApproval(bot)!==botWriteApproval(stored)||(bot._tenantKey!==undefined&&bot._tenantKey.trim()!==(stored.tenantExpected||''))||(bot._cardTemplateId!==undefined&&bot._cardTemplateId.trim()!==(stored.cardTemplateId||''))}
 // Legacy WeCom records without the field keep automatic execution.
@@ -95,7 +95,7 @@ function botEditTabHTML(bot){
  if(!bot)return botListHTML(botUI.items);
  const manage=!bot.id||canManageBot(bot),step=botUI.step;
  const wecom=botChannel(bot)==='wecom',webhook=botWebhook(bot);
- const pane=step===2?(webhook?botMentionPaneHTML(bot,manage):wecom?botTargetPaneHTML(bot,manage):botTenantPaneHTML(bot,manage)):step===3?(wecom||webhook?botTestPaneHTML(bot,manage):botPushTargetPaneHTML(bot,manage)):botCredentialPaneHTML(bot,manage);
+ const pane=step===2?(webhook?botTestPaneHTML(bot,manage):wecom?botTargetPaneHTML(bot,manage):botTenantPaneHTML(bot,manage)):step===3?(wecom?botTestPaneHTML(bot,manage):botPushTargetPaneHTML(bot,manage)):botCredentialPaneHTML(bot,manage);
  return `<div class="bot-editor">${botStepsHTML(bot,step)}<div class="bot-step-fold"><div class="bot-step-pane" data-bot-pane="${step}">${pane}</div></div>${!manage?'<p class="muted bot-hint">仅创建者或项目管理员可修改凭据和接收目标。</p>':''}</div>`;
 }
 function botChannelFieldHTML(bot){
@@ -110,7 +110,7 @@ function botWriteFieldHTML(bot){
 }
 function botCredentialPaneHTML(bot,manage){
  const c=botChannelInfo(bot),plaintext=bot.credentialFormat==='plaintext',webhook=botWebhook(bot);
- return (bot.id?'':botCredentialPreparationHTML(bot))+`<form id="botForm" novalidate><fieldset ${!manage||botUI.busy?'disabled':''}><div class="bot-fields"><label>名称<input class="input" name="name" required maxlength="80" value="${escapeHTML(bot.name)}" placeholder="例如：研发进展通知"></label>${botChannelFieldHTML(bot)}${webhook?'':`<label>${escapeHTML(c.app)}<input class="input" name="botId" required maxlength="191" value="${escapeHTML(bot.botId)}" autocomplete="off" placeholder="${escapeHTML(c.appHint)}" ${bot.id&&botChannel(bot)!=='wecom'?'readonly':''}></label>`}<label>${webhook?lfT('Webhook 地址','Webhook address'):escapeHTML(c.secret)}<input class="input" name="secret" type="password" value="${escapeHTML(bot._secret||'')}" maxlength="512" ${bot.id?'':'required'} autocomplete="new-password" placeholder="${escapeHTML(bot.secretConfigured?lfT('已配置 · 留空保留，填写则替换','Configured. Leave blank to keep it, or enter a replacement.'):webhook?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…':lfT('填写'+c.secret,'Enter '+c.secret))}">${plaintext?'<small class="bot-record-error">Secret 仍为旧格式存储，等待管理员执行加密迁移。</small>':''}</label>${botCorpFieldHTML(bot)}<div class="bot-model-field"><span>执行器与模型</span>${botModelPickerHTML()}<small class="muted">${lfT('Bot 回答对话和生成完成汇报时使用；对话使用发送者绑定的平台账号凭据，LOOP 汇报使用本次执行者凭据。','Used for chat replies and completion reports. Chats use the credentials of the sender’s linked platform account; LOOP reports use the credentials of whoever ran it.')}</small></div>${webhook?'':botWriteFieldHTML(bot)}<label class="bot-check"><input name="enabled" type="checkbox" role="switch" ${bot.enabled?'checked':''}>${lfT('启用此 Bot','Enable this bot')}</label>${webhook?'':`<label class="bot-check"><input name="interactionEnabled" type="checkbox" role="switch" ${bot.interactionEnabled?'checked':''}>${lfT('启用对话','Enable chat')}</label>`}</div><p class="muted bot-hint">${webhook?lfT('群机器人只能向所在群发送通知，不接收消息、不能对话；它是唯一能在通知里 @ 成员的渠道，下一步设置提醒谁。','A group webhook only posts notifications to its group. It receives no messages and can’t chat, but it is the only channel that can @ members in notifications. Choose who to remind in the next step.'):botChannel(bot)==='wecom'?lfT('首次对话请按 Bot 提示关联平台账号；新单聊和群聊会自动建立上下文。发送 /new 或“开启新会话”开始新的对话。','On the first chat, follow the bot’s prompt to link your platform account. New direct and group chats get their own context. Send /new to start a new conversation.'):botChannel(bot)==='dingtalk'?lfT('处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首条消息的企业与 CorpId 一致时自动确认企业。','Handles text messages that @ the bot in direct and group chats. Saving checks the credentials; the organization is confirmed automatically when the first message matches the CorpId.'):lfT('处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首次收到消息后，需在第②步确认所属企业。','Handles text messages that @ the bot in direct and group chats. Saving checks the credentials; after the first message arrives, confirm the organization in step 2.')}</p><div class="bot-save-row"><button type="submit" class="button primary">${botBusyLabel('save','',lfT('保存并下一步','Save and continue'),'保存中…')}</button></div></fieldset></form>`;
+ return (bot.id?'':botCredentialPreparationHTML(bot))+`<form id="botForm" novalidate><fieldset ${!manage||botUI.busy?'disabled':''}><div class="bot-fields"><label>名称<input class="input" name="name" required maxlength="80" value="${escapeHTML(bot.name)}" placeholder="例如：研发进展通知"></label>${botChannelFieldHTML(bot)}${webhook?'':`<label>${escapeHTML(c.app)}<input class="input" name="botId" required maxlength="191" value="${escapeHTML(bot.botId)}" autocomplete="off" placeholder="${escapeHTML(c.appHint)}" ${bot.id&&botChannel(bot)!=='wecom'?'readonly':''}></label>`}<label>${webhook?lfT('Webhook 地址','Webhook address'):escapeHTML(c.secret)}<input class="input" name="secret" type="password" value="${escapeHTML(bot._secret||'')}" maxlength="512" ${bot.id?'':'required'} autocomplete="new-password" placeholder="${escapeHTML(bot.secretConfigured?lfT('已配置 · 留空保留，填写则替换','Configured. Leave blank to keep it, or enter a replacement.'):webhook?'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…':lfT('填写'+c.secret,'Enter '+c.secret))}">${plaintext?'<small class="bot-record-error">Secret 仍为旧格式存储，等待管理员执行加密迁移。</small>':''}</label>${botCorpFieldHTML(bot)}<div class="bot-model-field"><span>执行器与模型</span>${botModelPickerHTML()}<small class="muted">${lfT('Bot 回答对话和生成完成汇报时使用；对话使用发送者绑定的平台账号凭据，LOOP 汇报使用本次执行者凭据。','Used for chat replies and completion reports. Chats use the credentials of the sender’s linked platform account; LOOP reports use the credentials of whoever ran it.')}</small></div>${webhook?'':botWriteFieldHTML(bot)}<label class="bot-check"><input name="enabled" type="checkbox" role="switch" ${bot.enabled?'checked':''}>${lfT('启用此 Bot','Enable this bot')}</label>${webhook?'':`<label class="bot-check"><input name="interactionEnabled" type="checkbox" role="switch" ${bot.interactionEnabled?'checked':''}>${lfT('启用对话','Enable chat')}</label>`}</div><p class="muted bot-hint">${webhook?lfT('群机器人只能向所在群发送通知，不接收消息、不能对话；它是唯一能在通知里 @ 成员的渠道。要 @ 谁不在这里设置：在 LOOP 或定时任务的通知设置里选中这个 Bot，再填写要提醒的成员。','A group webhook only posts notifications to its group. It receives no messages and can’t chat, but it is the only channel that can @ members in notifications. Members aren’t set here: pick this Bot in a LOOP or scheduled job’s notification settings and enter who to remind there.'):botChannel(bot)==='wecom'?lfT('首次对话请按 Bot 提示关联平台账号；新单聊和群聊会自动建立上下文。发送 /new 或“开启新会话”开始新的对话。','On the first chat, follow the bot’s prompt to link your platform account. New direct and group chats get their own context. Send /new to start a new conversation.'):botChannel(bot)==='dingtalk'?lfT('处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首条消息的企业与 CorpId 一致时自动确认企业。','Handles text messages that @ the bot in direct and group chats. Saving checks the credentials; the organization is confirmed automatically when the first message matches the CorpId.'):lfT('处理单聊和群聊中 @ Bot 的文字消息。保存时会校验凭据；首次收到消息后，需在第②步确认所属企业。','Handles text messages that @ the bot in direct and group chats. Saving checks the credentials; after the first message arrives, confirm the organization in step 2.')}</p><div class="bot-save-row"><button type="submit" class="button primary">${botBusyLabel('save','',lfT('保存并下一步','Save and continue'),'保存中…')}</button></div></fieldset></form>`;
 }
 function botCredentialPreparationHTML(bot){
  const instructions={
@@ -166,19 +166,6 @@ function botTestPaneHTML(bot,manage){
  const ready=!!(bot.enabled&&bot.target);
  const result=botUI.testResult?`<div class="bot-result-fold"><div class="bot-result" role="status">${botIcon('check-draw')}<span>${lfT(`测试通知已发送到 ${escapeHTML(botUI.testResult)}，可在「记录 → 发送记录」查看。`,`Test notification sent to ${escapeHTML(botUI.testResult)}. Check Records → Deliveries.`)}</span></div></div>`:'';
  return `<div class="bot-summary"><span class="muted">Bot</span><b>${escapeHTML(bot.name)}</b><span class="muted">接收会话</span><span>${bot.target?`${botTypeLabel(bot.target.type)} · ${escapeHTML(bot.target.name)}`:'尚未绑定接收会话'}</span><span class="muted">状态</span><span>${botEnabledBadge(bot.enabled)}</span></div>${bot.enabled?'':'<p class="muted bot-hint">Bot 未启用，请回到第①步启用并保存后再发送测试。</p>'}${result}<div class="bot-save-row"><button type="button" class="button primary" id="botSendTest" ${manage&&ready&&!botUI.busy?'':'disabled'}>${botBusyLabel('test','send','发送测试通知','发送中…')}</button><button type="button" class="button ghost" data-bot-back ${botUI.busy?'disabled':''}>完成，返回列表</button></div>`;
-}
-// WeCom group webhook reminders. All three events checked is stored as no
-// filter (remind on every event); a new configuration starts with failures
-// and pending approvals.
-const BOT_MENTION_EVENTS=[['failed','失败','Failed'],['waiting','待人工处理','Needs action'],['succeeded','完成','Completed']];
-function botMentionList(text){return String(text||'').split(/[\s,，;；]+/).map(s=>s.trim()).filter(Boolean)}
-function botMentionDraft(bot){
- if(!bot._mentionDraft){const m=bot.mentions;bot._mentionDraft={userIds:(m?.userIds||[]).join('\n'),mobiles:(m?.mobiles||[]).join('\n'),all:!!m?.all,events:m?(m.events?.length?[...m.events]:BOT_MENTION_EVENTS.map(([id])=>id)):['failed','waiting']}}
- return bot._mentionDraft;
-}
-function botMentionPaneHTML(bot,manage){
- const d=botMentionDraft(bot);
- return `<form id="botMentionForm" novalidate><fieldset ${!manage||botUI.busy?'disabled':''}><p class="muted bot-hint">${lfT('通知发到 Webhook 所在的群聊，并在下面选中的通知里 @ 这些成员。这里是默认设置；LOOP 和定时任务的通知设置里选中这个 Bot 后，还可以为该通知单独指定提醒成员。','Notifications go to the webhook’s group chat and @ these members in the notifications selected below. This is the default: after picking this Bot in a LOOP or scheduled job’s notification settings, you can choose different members for that notification.')}</p><div class="bot-fields"><label>${lfT('成员 UserID','Member user IDs')}<textarea class="input" name="userIds" rows="3" placeholder="${lfT('每行一个，例如 zhangsan','One per line, e.g. zhangsan')}">${escapeHTML(d.userIds)}</textarea><small class="muted">${lfT('UserID 是成员在企业微信通讯录里的账号：管理员在企业微信管理后台打开「通讯录」→ 成员详情，「账号」一栏就是 UserID。不知道账号时直接填手机号。','A user ID is the member’s account in the WeCom directory: in the WeCom admin console, open Contacts and then the member; the Account field is the user ID. If you don’t know it, enter a phone number instead.')}</small></label><label>${lfT('手机号','Phone numbers')}<textarea class="input" name="mobiles" rows="2" placeholder="${lfT('每行一个','One per line')}">${escapeHTML(d.mobiles)}</textarea></label><label class="bot-check"><input name="all" type="checkbox" role="switch" ${d.all?'checked':''}>${lfT('提醒所有人（@所有人）','Remind everyone (@all)')}</label><div class="bot-mention-events"><span>${lfT('在这些通知里提醒','Remind on')}</span>${BOT_MENTION_EVENTS.map(([id,zh,en])=>`<label class="bot-check"><input type="checkbox" name="events" value="${id}" ${d.events.includes(id)?'checked':''}>${lfT(zh,en)}</label>`).join('')}</div></div><p class="muted bot-hint">${lfT('只填 UserID 时通知保留 Markdown 格式；填了手机号或勾选 @所有人 时改为纯文本发送，因为企业微信只在文本消息里支持这两种提醒。全部留空则不提醒任何人。','With user IDs only, notifications keep their Markdown formatting. Phone numbers or @all send them as plain text, because WeCom supports those reminders only in text messages. Leave everything empty to remind no one.')}</p><div class="bot-save-row"><button type="submit" class="button primary">${botBusyLabel('mentions','',lfT('保存并下一步','Save and continue'),'保存中…')}</button><button type="button" class="button ghost" data-bot-back ${botUI.busy?'disabled':''}>${lfT('返回列表','Back to list')}</button></div></fieldset></form>`;
 }
 function botSessionHTML(){
  const chats=filteredBotSessions(botUI.sessions,botUI.query);
@@ -435,7 +422,6 @@ function bindBotEditor(host){
  host.querySelector('#botTenantConfirm')?.addEventListener('click',()=>botTenantAction(false));
  host.querySelector('#botTenantRediscover')?.addEventListener('click',()=>botTenantAction(true));
  host.querySelector('#botTenantRefresh')?.addEventListener('click',()=>{if(botUI.selected?.id)loadBotTenant(botUI.selected.id)});
- bindBotMentions(host);
  const form=host.querySelector('#botForm');
  if(form){
   const ready=window.AgentFlowAssistantModels?.bindFeaturePicker(form.querySelector('#botModelPicker'),{
@@ -523,26 +509,6 @@ function bindBotEditor(host){
   try{const result=await api(`/api/notification-bots/${encodeURIComponent(id)}/test`,{method:'POST'});toast(lfT(`测试通知已发送到 ${result.targetName}`,`Test notification sent to ${result.targetName}`),'ok');if(revision===botUI.revision&&botUI.selected?.id===id){botUI.testResult=result.targetName||bot.target?.name||'';botUI.error='';botMotion('result')}try{const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true});if(revision===botUI.revision){botUI.deliveries=records;botUI.watchCount=0;botWatchDeliveries()}}catch{}}
   catch(e){if(revision===botUI.revision)botUI.error=e.message}finally{botUI.busy=false;botUI.busyAction='';renderBots()}
  });
-}
-function bindBotMentions(host){
- const form=host.querySelector('#botMentionForm');if(!form)return;
- const capture=()=>{const bot=botUI.selected,f=form.elements;if(!bot)return;bot._mentionDraft={userIds:f.userIds.value,mobiles:f.mobiles.value,all:f.all.checked,events:[...form.querySelectorAll('[name="events"]:checked')].map(el=>el.value)};bot._mentionsChanged=true};
- form.oninput=capture;form.onchange=capture;
- form.onsubmit=async event=>{
-  event.preventDefault();
-  const bot=botUI.selected,stored=botStoredBot(bot);if(botUI.busy||!stored)return;
-  const d=botMentionDraft(bot);
-  if(!d.events.length){toast(lfT('请至少选择一种通知','Choose at least one notification.'),'warn');return}
-  const mentions={userIds:botMentionList(d.userIds),mobiles:botMentionList(d.mobiles),all:d.all,events:d.events.length===BOT_MENTION_EVENTS.length?[]:d.events};
-  const projectId=botUI.projectId,revision=botUI.revision;botUI.busy=true;botUI.busyAction='mentions';renderBots();
-  let saved=null;
-  try{
-   saved=await api(`/api/notification-bots/${encodeURIComponent(bot.id)}`,{method:'PUT',body:JSON.stringify({projectId,name:stored.name,channel:botChannel(stored),botId:stored.botId,enabled:stored.enabled,model:stored.model,interactionEnabled:false,writeApproval:botWriteApproval(stored),secret:'',configVersion:stored.configVersion,mentions})});
-   if(revision!==botUI.revision||projectId!==state.projectFilter){saved=null;return}
-   botSaveSelected(saved);toast(lfT('提醒成员已保存','Reminders saved'),'ok');
-  }catch(e){if(revision===botUI.revision)botUI.error=e.message}
-  finally{botUI.busy=false;botUI.busyAction='';if(saved&&botUI.tab==='edit'&&botUI.selected?.id===saved.id&&botGoStep(3,{render:false}))botMotion('check',2);renderBots()}
- };
 }
 async function loadBotTenant(id){
  const revision=botUI.revision;

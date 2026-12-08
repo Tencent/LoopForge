@@ -146,8 +146,6 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		// PendingTargetAction decides what happens to queued Feishu/DingTalk
 		// notifications of the previous target: "cancel" or "migrate".
 		PendingTargetAction string `json:"pendingTargetAction"`
-		// Mentions are the members a WeCom group webhook reminds.
-		Mentions *domain.BotMentions `json:"mentions"`
 	}
 	if !decode(c, &req) {
 		return
@@ -232,18 +230,6 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	if channel == domain.BotChannelWeComWebhook && bot.InteractionEnabled {
 		c.JSON(400, gin.H{"error": "企业微信群机器人只能发送通知，不能启用对话"})
 		return
-	}
-	if req.Mentions != nil {
-		mentions, err := domain.NormalizeBotMentions(*req.Mentions)
-		switch {
-		case err != nil:
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		case mentions != nil && channel != domain.BotChannelWeComWebhook:
-			c.JSON(400, gin.H{"error": "只有企业微信群机器人支持在通知中提醒成员"})
-			return
-		}
-		bot.Mentions = mentions
 	}
 	if channel == domain.BotChannelDingTalk {
 		corp := ""

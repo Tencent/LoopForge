@@ -3,7 +3,6 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,42 +64,20 @@ type NotificationBot struct {
 	// scope automatically; a different value moves the state to conflict.
 	TenantExpected   string `json:"tenantExpected,omitempty"`
 	TenantExpectedBy int64  `json:"tenantExpectedBy,omitempty"`
-
-	// Mentions are the group members a WeCom group webhook notification
-	// reminds (@). Other channels cannot mention members in proactive sends.
-	Mentions *BotMentions `json:"mentions,omitempty"`
 }
 
 // BotMentions lists who a WeCom group webhook message reminds. UserIDs are
 // plaintext WeCom userids, Mobiles the members' phone numbers, All reminds
-// everyone in the group.
+// everyone in the group. A notification chooses them; the bot has none.
 type BotMentions struct {
 	UserIDs []string `json:"userIds,omitempty"`
 	Mobiles []string `json:"mobiles,omitempty"`
 	All     bool     `json:"all,omitempty"`
-	// Events limits the reminder to these notification events (succeeded,
-	// failed, waiting); empty reminds on every event.
-	Events []string `json:"events,omitempty"`
 }
 
 // Empty reports whether nobody is reminded.
 func (m BotMentions) Empty() bool {
 	return len(m.UserIDs) == 0 && len(m.Mobiles) == 0 && !m.All
-}
-
-// For returns the reminder of one notification event; test messages always
-// carry it so the administrator can check who gets reminded.
-func (m *BotMentions) For(event string) BotMentions {
-	if m == nil {
-		return BotMentions{}
-	}
-	if event == NotificationEventWaitingReminder {
-		event = "waiting"
-	}
-	if event != "test" && len(m.Events) > 0 && !slices.Contains(m.Events, event) {
-		return BotMentions{}
-	}
-	return BotMentions{UserIDs: m.UserIDs, Mobiles: m.Mobiles, All: m.All}
 }
 
 // WeComWebhookTarget is the fixed receiver of a WeCom group webhook: the
@@ -217,8 +194,8 @@ type NotificationBinding struct {
 	ContentMode   string   `json:"contentMode,omitempty"` // template (default), ai
 	AIInstruction string   `json:"aiInstruction,omitempty"`
 	WaitingPolicy string   `json:"waitingPolicy,omitempty"`
-	// Mentions overrides the reminder of a WeCom group webhook for this
-	// notification; nil keeps the bot's own setting.
+	// Mentions are the members a WeCom group webhook reminds in this
+	// notification; other channels cannot mention anyone.
 	Mentions *BotMentions `json:"mentions,omitempty"`
 }
 type NodeNotification = NotificationBinding
@@ -252,7 +229,7 @@ type NotificationDelivery struct {
 	TargetType    string `json:"targetType,omitempty" gorm:"size:16"`
 	TargetName    string `json:"targetName" gorm:"size:255"`
 	// Mentions holds the JSON BotMentions a notification chose for a WeCom
-	// group webhook; empty falls back to the bot's setting.
+	// group webhook; empty reminds nobody.
 	Mentions      string     `json:"-" gorm:"type:text"`
 	Content       string     `json:"-" gorm:"type:text"`
 	Status        string     `json:"status" gorm:"size:40;index:idx_notification_due,priority:1"`

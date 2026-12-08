@@ -61,46 +61,35 @@ func TestWeComWebhookBotAPI(t *testing.T) {
 	for _, body := range []string{
 		`{"projectId":"p","name":"群","channel":"wecom_webhook","secret":"https://attacker.example/send?key=` + key + `","enabled":true}`,
 		`{"projectId":"p","name":"群","channel":"wecom_webhook","secret":"` + url + `","enabled":true,"interactionEnabled":true}`,
-		`{"projectId":"p","name":"群","channel":"wecom_webhook","secret":"` + url + `","enabled":true,"mentions":{"userIds":["<bad>"]}}`,
 	} {
 		if rsp := request("POST", "/bots", body); rsp.Code != 400 {
 			t.Fatalf("accepted %s: %d %s", body, rsp.Code, rsp.Body.String())
 		}
 	}
-	if rsp := request("POST", "/bots", `{"projectId":"p","name":"Bot","botId":"wecom","secret":"s","enabled":true,"mentions":{"userIds":["zhangsan"]}}`); rsp.Code != 400 {
-		t.Fatalf("AI Bot accepted mentions: %d", rsp.Code)
-	}
-	rsp := request("POST", "/bots", `{"projectId":"p","name":"群","channel":"wecom_webhook","botId":"ignored","secret":"`+url+`","enabled":true,"mentions":{"userIds":["zhangsan"],"mobiles":["13800001111"],"events":["failed"]}}`)
+	rsp := request("POST", "/bots", `{"projectId":"p","name":"群","channel":"wecom_webhook","botId":"ignored","secret":"`+url+`","enabled":true}`)
 	if rsp.Code != 200 || strings.Contains(rsp.Body.String(), key) {
 		t.Fatalf("create: %d %s", rsp.Code, rsp.Body.String())
 	}
 	var bot domain.NotificationBot
 	_ = json.Unmarshal(rsp.Body.Bytes(), &bot)
-	if !strings.HasPrefix(bot.BotID, "webhook-") || bot.TenantState != "" || bot.Target == nil || bot.Target.ID != "webhook" || bot.Health != "ready" ||
-		bot.Mentions == nil || bot.Mentions.UserIDs[0] != "zhangsan" || bot.Mentions.Mobiles[0] != "13800001111" {
+	if !strings.HasPrefix(bot.BotID, "webhook-") || bot.TenantState != "" || bot.Target == nil || bot.Target.ID != "webhook" || bot.Health != "ready" {
 		t.Fatalf("created = %+v", bot)
 	}
 	if secret, _ := s.BotCredential(bot.ID); secret != key {
 		t.Fatalf("stored secret = %q, want the bare key", secret)
 	}
-	// A new address keeps the identity; omitted mentions stay, an empty object clears them.
+	// A new address keeps the identity.
 	other := "0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"
 	rsp = request("PUT", "/bots/"+bot.ID, `{"name":"群","channel":"wecom_webhook","secret":"`+other+`","enabled":true}`)
 	var updated domain.NotificationBot
 	_ = json.Unmarshal(rsp.Body.Bytes(), &updated)
-	if rsp.Code != 200 || updated.BotID != bot.BotID || updated.Mentions == nil {
+	if rsp.Code != 200 || updated.BotID != bot.BotID {
 		t.Fatalf("update: %d %+v", rsp.Code, updated)
 	}
 	if rsp = request("POST", "/bots/"+bot.ID+"/test", ""); rsp.Code != 200 || !strings.Contains(rsp.Body.String(), "Webhook 所在群聊") {
 		t.Fatalf("test: %d %s", rsp.Code, rsp.Body.String())
 	}
-	if len(fake.sent) != 1 || fake.sent[0].Mentions.Mobiles[0] != "13800001111" {
+	if len(fake.sent) != 1 || !fake.sent[0].Mentions.Empty() || !strings.HasPrefix(fake.sent[0].Markdown, "### 平台通知测试") {
 		t.Fatalf("test message = %+v", fake.sent)
-	}
-	rsp = request("PUT", "/bots/"+bot.ID, `{"name":"群","enabled":true,"mentions":{}}`)
-	var cleared domain.NotificationBot
-	_ = json.Unmarshal(rsp.Body.Bytes(), &cleared)
-	if rsp.Code != 200 || cleared.Mentions != nil || cleared.Channel != domain.BotChannelWeComWebhook {
-		t.Fatalf("clear mentions: %d %+v", rsp.Code, cleared)
 	}
 }

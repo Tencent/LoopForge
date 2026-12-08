@@ -16,15 +16,13 @@ var (
 )
 
 // DeliveryMentions returns who a webhook delivery reminds: the members its
-// notification chose, otherwise the bot's own setting for the event.
-func DeliveryMentions(item NotificationDelivery, bot NotificationBot) BotMentions {
-	if item.Mentions != "" {
-		var chosen BotMentions
-		if err := json.Unmarshal([]byte(item.Mentions), &chosen); err == nil {
-			return chosen.For(item.EventType)
-		}
+// notification chose, or nobody.
+func DeliveryMentions(item NotificationDelivery) BotMentions {
+	var chosen BotMentions
+	if item.Mentions != "" && json.Unmarshal([]byte(item.Mentions), &chosen) == nil {
+		return chosen
 	}
-	return bot.Mentions.For(item.EventType)
+	return BotMentions{}
 }
 
 // NormalizeBotMentions trims, de-duplicates and validates the reminder of a
@@ -57,16 +55,6 @@ func NormalizeBotMentions(m BotMentions) (*BotMentions, error) {
 	}
 	if len(out.UserIDs)+len(out.Mobiles) > maxBotMentions {
 		return nil, fmt.Errorf("最多提醒 %d 名成员", maxBotMentions)
-	}
-	for _, event := range m.Events {
-		switch event {
-		case "succeeded", "failed", "waiting":
-			if !slices.Contains(out.Events, event) {
-				out.Events = append(out.Events, event)
-			}
-		default:
-			return nil, fmt.Errorf("不支持的提醒事件：%s", event)
-		}
 	}
 	if out.Empty() {
 		return nil, nil

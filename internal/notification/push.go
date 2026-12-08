@@ -126,8 +126,8 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 	return target, nil
 }
 
-// SendWebhookTest posts a test message, with the configured reminder, to the
-// group of a WeCom group webhook and records it as a test delivery.
+// SendWebhookTest posts a test message to the group of a WeCom group webhook
+// and records it as a test delivery.
 func (s *Service) SendWebhookTest(ctx context.Context, bot domain.NotificationBot) (domain.BotChat, error) {
 	target := domain.WeComWebhookTarget()
 	if !bot.Enabled {
@@ -145,7 +145,7 @@ func (s *Service) SendWebhookTest(ctx context.Context, bot domain.NotificationBo
 	if err != nil {
 		return target, err
 	}
-	res := s.Interactions.Push(ctx, bot, botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: target.ID, ChatType: target.Type, Text: plainNotificationText(content), Markdown: content, Mentions: bot.Mentions.For(item.EventType), SendKey: begun.SendKey})
+	res := s.Interactions.Push(ctx, bot, botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: target.ID, ChatType: target.Type, Text: plainNotificationText(content), Markdown: content, SendKey: begun.SendKey})
 	finish := repo.NotificationPushResult{Status: "failed", Detail: res.SafeDetail, Next: now}
 	switch res.Outcome {
 	case botinteraction.Delivered:
@@ -194,7 +194,7 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 		msg.ChatType = "group"
 	}
 	if bot.IsWebhook() {
-		msg.Markdown, msg.Mentions = content, domain.DeliveryMentions(*item, bot)
+		msg.Markdown, msg.Mentions = content, domain.DeliveryMentions(*item)
 	}
 	// Waiting and failed nodes get an action card when the Bot receives
 	// messages (the click comes back on its connection).
