@@ -8,7 +8,7 @@ window.__AGENTFLOW_APP_DOMAIN__ = document.querySelector('meta[name="agentflow-a
 const knownTime = v => { const d = v ? new Date(v) : null; return d && d.getFullYear() > 1970 ? d : null; };
 const clone = v => v==null ? v : JSON.parse(JSON.stringify(v));
 const state = {
-  data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
+  data:null, currentUser:null, authRequired:false, oidcLinkUrl:'', currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
   selectedIssue:null, projectFilter:'', projectDraft:null, requirementIssueId:null, sourceFilter:'',
   projectAdminDetailId:null, projectAdminTab:'basic', projectAdminQuery:'', projectAdminFilter:'', projectDraftFor:'', projectDraftBase:null, projectIdentCustom:false, projectIdentSeed:'', projectAdminErrors:{},
@@ -985,6 +985,15 @@ async function boot(){
     }
   }
 
+  // A finished enterprise-link round-trip lands here with a one-shot notice.
+  // Show it and strip it so a refresh does not repeat it.
+  const oidcNotice = urlParams.get('oidc_notice');
+  if (oidcNotice) {
+    urlParams.delete('oidc_notice');
+    const cleanSearch = urlParams.toString();
+    window.history.replaceState({}, document.title, window.location.pathname + (cleanSearch ? '?' + cleanSearch : '') + window.location.hash);
+  }
+
   // 2. 若尚未获取当前登录身份，则请求 /api/auth/current
   if (!state.currentUser) {
     try {
@@ -993,6 +1002,7 @@ async function boot(){
       state.currentUser = curRes.user || null;
       state.accountDisabled = !!curRes.accountDisabled;
       state.loginUrl = curRes.loginUrl || '';
+      state.oidcLinkUrl = curRes.oidcLinkUrl || '';
       state.authRequired = !!curRes.authRequired;
       state.appDomain = curRes.appDomain || (typeof window !== 'undefined' ? window.__AGENTFLOW_APP_DOMAIN__ : '') || '';
     } catch (err) {
@@ -1023,6 +1033,8 @@ async function boot(){
   if(isGuest&&state.accountDisabled){location.replace('/login.html?reason=disabled');return}
   if(isGuest&&state.authRequired){location.replace('/login.html');return}
   renderUserBadge();
+  if (oidcNotice === 'linked') toast(lfT('企业账号已绑定，下次可以直接用企业账号登录','Enterprise account linked. You can sign in with it from now on.'), 'ok', 4000);
+  else if (oidcNotice === 'linkfailed') toast(lfT('绑定失败：该企业账号可能已关联到其他平台账号','Linking failed: the enterprise account may already belong to another platform account.'), 'err', 5000);
 
   // Home opens the chatbot while the rest of the shell catalog is still loading.
   if(restoredView()==='collaboration'){

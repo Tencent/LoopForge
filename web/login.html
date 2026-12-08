@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- Enterprise sign-in entry. The server advertises it in /api/auth/setup and
+     /api/auth/current; the password form stays as the break-glass path. -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -9,6 +11,40 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/app/sliding-tabs.css">
   <link rel="stylesheet" href="/preferences.css">
+  <!-- LOCAL PATCH (patches/README.md): the enterprise sign-in entry and the
+       refusal notice are ours, so their styling lives here rather than in
+       preferences.css. Inline keeps the patch to the files it already owns. -->
+  <style>
+    /* The provider entry is a first-class way in, not a text link: give it the
+       same weight as the password button and its own outline so it reads as a
+       separate choice. */
+    .login-card .login-sso {
+      display:flex;width:100%;box-sizing:border-box;margin-top:16px;padding:12px;
+      border:1px solid var(--line-strong);border-radius:8px;background:var(--panel-2);
+      color:var(--text);font-weight:600;text-decoration:none;justify-content:center;
+    }
+    .login-card .login-sso:hover { border-color:var(--blue);background:var(--blue-soft) }
+    /* The bind panel sits below the sign-in controls, so it needs a visible
+       gap and normal text rhythm. .login-rule is tuned for a hint directly
+       under an input (-12px top margin) and would ride up into the button. */
+    .login-card #oidcLinkForm { margin-top:20px;padding-top:20px;border-top:1px solid var(--line) }
+    .login-card .oidc-link-intro { margin:0 0 4px;font-size:12px;line-height:1.6;color:var(--muted) }
+    /* Matches #loginError, which is the only alert the shared stylesheet
+       reserves space for; without it the empty paragraph collapses and the
+       submit button jumps against the field above it. */
+    .login-card #oidcLinkError { color:var(--red);min-height:18px;margin:0;font-size:13px }
+    .login-card #oidcLinkSubmit { margin-top:4px }
+    /* The submit button is full width (the shared rule above), so the unlink
+       link needs its own line instead of sitting beside it. */
+    .login-card #oidcUnlink { display:block;margin:10px auto 0 }
+    .login-card #oidcUnlink[hidden] { display:none }
+    /* A refused enterprise sign-in must not look like a muted hint. */
+    .login-card #oidcNotice.is-error {
+      margin:0 0 16px;padding:10px 12px;border:1px solid rgba(248,113,113,.45);
+      border-radius:10px;background:rgba(248,113,113,.10);color:var(--red);
+      font-size:13px;line-height:1.6;
+    }
+  </style>
   <script src="/boot.js"></script>
   <script src="/i18n-en.js"></script>
   <script src="/i18n.js"></script>
@@ -20,6 +56,7 @@
     <h1>LoopForge</h1>
     <p id="loginSubtitle">登录你的交付工作台</p>
     <p id="setupNotice" class="login-setup" hidden>这是首次启动。创建的第一个账号将成为平台管理员。</p>
+    <p id="oidcNotice" role="status" hidden></p>
     <form id="loginForm">
       <label>用户名<input name="login" autocomplete="username" required maxlength="64" autofocus></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="72"></label>
@@ -27,6 +64,14 @@
       <p id="passwordRule" class="login-rule" hidden>密码至少 6 个字符</p>
       <p id="loginError" role="alert"></p>
       <button id="loginSubmit" class="button primary" type="submit">登录</button>
+    </form>
+    <a id="oidcLogin" class="button login-sso" hidden>使用企业账号登录</a>
+    <form id="oidcLinkForm" hidden>
+      <p class="oidc-link-intro">已登录。输入当前密码后跳转企业身份中心，把企业账号绑定到这个平台账号。</p>
+      <label>当前密码<input name="password" type="password" autocomplete="current-password" required maxlength="72"></label>
+      <p id="oidcLinkError" role="alert"></p>
+      <button id="oidcLinkSubmit" class="button" type="submit">绑定企业账号</button>
+      <button id="oidcUnlink" class="login-link" type="button" hidden>解除绑定</button>
     </form>
     <p class="login-help" id="loginSwitch" hidden><span id="switchText">还没有账号？</span> <button type="button" id="switchMode" class="login-link">注册</button></p>
     <p class="login-help" id="loginContact" hidden>请联系部署管理员创建账号。</p>
@@ -39,6 +84,20 @@
       <a href="https://github.com/Tencent/LoopForge">GitHub ↗</a>
     </div>
   </main>
+  <!-- Unlinking removes the account's only enterprise identity and re-binding
+       needs another provider round-trip, so ask before doing it. The app's
+       shared confirm dialog lives in app.js, which this page does not load;
+       this reuses the shared .modal styles with a small local driver. -->
+  <div id="oidcUnlinkModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="oidcUnlinkTitle">
+    <div class="modal-card">
+      <h2 id="oidcUnlinkTitle">解除企业账号绑定</h2>
+      <p>解除后，这个平台账号将不能再用企业账号登录；本地账号和密码仍然可以登录，之后也可以重新绑定。</p>
+      <div class="modal-actions">
+        <button type="button" class="button ghost" id="oidcUnlinkCancel">取消</button>
+        <button type="button" class="button danger-outline" id="oidcUnlinkConfirm">解除绑定</button>
+      </div>
+    </div>
+  </div>
   <script src="/app/sliding-tabs.js?v=20261121lang1"></script>
 </body>
 </html>

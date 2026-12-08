@@ -2436,6 +2436,128 @@ async function loadPlatformAdmins(host){
 }
 
 
+// How this session was established. The value rides in the signed session
+// cookie, so it describes the current sign-in rather than the account: an
+// account can hold a local password and a bound enterprise identity at the
+// same time and use either. Sessions signed before the field existed carry
+// nothing, and those can only have come from a password or gateway sign-in.
+function authMethodLabel(method){
+  switch(method){
+    case 'oidc': return lfT('企业账号登录','Enterprise sign-in');
+    case 'gateway': return lfT('企业网关登录','Enterprise gateway');
+    case 'password': return lfT('LoopForge 本地账号','LoopForge local account');
+    default: return lfT('LoopForge 本地账号','LoopForge local account');
+  }
+}
+
+// Enterprise identity binding, from the profile popover rather than the login
+// page. The login page's own bind panel only shows while someone is still on
+// /login.html, but every password sign-in goes straight into the app, so that
+// panel is unreachable in practice. Binding therefore has to live where the
+// signed-in person actually is.
+let oidcIdentitiesCache;
+
+function oidcBindBlockHTML(user){
+  if(!state.oidcLinkUrl||!user?.id)return '';
+  const linked=(oidcIdentitiesCache||[]).length>0;
+  return `<div class="upp-divider"></div>
+    <div class="upp-credentials" data-oidc-bind>
+      <b>${escapeHTML(lfT('企业账号','Enterprise account'))}</b>
+      <p data-oidc-status>${escapeHTML(linked
+        ? lfT('已绑定，可以用企业账号直接登录。','Linked. You can sign in with the enterprise account.')
+        : lfT('未绑定。绑定后可以直接用企业账号登录这个平台账号。','Not linked. Bind it to sign in to this account with the enterprise account.'))}</p>
+      <button class="button small ghost" type="button" data-oidc-action="${linked?'unlink':'bind'}">${escapeHTML(linked
+        ? lfT('解除绑定','Unlink')
+        : lfT('绑定企业账号','Bind enterprise account'))}</button>
+      <label data-oidc-password hidden>${escapeHTML(lfT('当前密码','Current password'))}
+        <input type="password" autocomplete="current-password" maxlength="72" data-oidc-password-input>
+      </label>
+      <button class="button small primary" type="button" data-oidc-go hidden>${escapeHTML(lfT('继续前往企业身份中心','Continue to the identity provider'))}</button>
+      <p role="alert" data-oidc-error></p>
+    </div>`;
+}
+
+// Rewrites the bind block from the cached identity list. Kept separate from
+// the wiring so a refresh updates the existing nodes instead of re-rendering
+// the popover (which would re-enter the wiring and fetch again).
+function applyOidcBindState({button,status,passwordLabel,go,error}){
+  const linked=(oidcIdentitiesCache||[]).length>0;
+  if(status)status.textContent=linked
+    ? lfT('已绑定，可以用企业账号直接登录。','Linked. You can sign in with the enterprise account.')
+    : lfT('未绑定。绑定后可以直接用企业账号登录这个平台账号。','Not linked. Bind it to sign in to this account with the enterprise account.');
+  if(button){
+    button.dataset.oidcAction=linked?'unlink':'bind';
+    button.textContent=linked?lfT('解除绑定','Unlink'):lfT('绑定企业账号','Bind enterprise account');
+    button.disabled=false;
+  }
+  if(passwordLabel)passwordLabel.hidden=true;
+  if(go)go.hidden=true;
+  if(error)error.textContent='';
+}
+
+function wireOidcBindBlock(popover){
+  const block=popover.querySelector('[data-oidc-bind]');
+  if(!block||!state.oidcLinkUrl)return;
+  const button=block.querySelector('[data-oidc-action]');
+  const passwordLabel=block.querySelector('[data-oidc-password]');
+  const passwordInput=block.querySelector('[data-oidc-password-input]');
+  const go=block.querySelector('[data-oidc-go]');
+  const error=block.querySelector('[data-oidc-error]');
+  const status=block.querySelector('[data-oidc-status]');
+  // Reads the current link state and rewrites this block in place. Re-rendering
+  // the whole popover here would re-enter this function and refresh again, so
+  // the cached list is applied to the existing nodes instead.
+  const refresh=async()=>{
+    try{
+      const body=await api('/api/auth/oidc/identities',{silent:true});
+      oidcIdentitiesCache=body.identities||[];
+    }catch{ /* keep whatever the popover was built with */ }
+    applyOidcBindState({button,status,passwordLabel,go,error});
+  };
+  refresh();
+  button.onclick=async()=>{
+    error.textContent='';
+    if(button.dataset.oidcAction==='unlink'){
+      // Unlinking detaches the only enterprise identity from the account, so a
+      // stray click would end enterprise sign-in for it. The shared dialog
+      // starts on 取消, so a single Enter press cannot confirm it.
+      if(!await afConfirm({
+        title:lfT('解除企业账号绑定','Unlink enterprise account'),
+        message:lfT('解除后，这个平台账号将不能再用企业账号登录；本地账号和密码仍然可以登录，之后也可以重新绑定。','After unlinking, this account can no longer sign in with the enterprise account. The local password still works, and you can bind it again later.'),
+        confirmText:lfT('解除绑定','Unlink'),
+        danger:true,
+      }))return;
+      button.disabled=true;
+      try{
+        await api('/api/auth/oidc/identities',{method:'DELETE'});
+        oidcIdentitiesCache=[];
+        toast(lfT('已解除绑定','Unlinked'),'ok');
+        applyOidcBindState({button,status,passwordLabel,go,error});
+      }catch(err){
+        // Opening the dialog closes the profile popover, so the inline error
+        // would be invisible; report the failure where the person can see it.
+        error.textContent=err.message;
+        toast(err.message,'err');
+        button.disabled=false;
+      }
+      return;
+    }
+    // Binding proves the account with its password first, so a hijacked tab
+    // cannot attach someone else's enterprise identity.
+    passwordLabel.hidden=false;
+    go.hidden=false;
+    passwordInput.focus();
+    go.onclick=async()=>{
+      error.textContent='';
+      go.disabled=true;
+      try{
+        const body=await api('/api/auth/oidc/link',{method:'POST',body:JSON.stringify({password:passwordInput.value})});
+        if(body.redirectUrl)location.href=body.redirectUrl;
+      }catch(err){error.textContent=err.message;go.disabled=false}
+    };
+  };
+}
+
 function renderUserProfilePopover() {
   const popover = $('#userProfilePopover');
   if (!popover) return;
@@ -2523,9 +2645,10 @@ function renderUserProfilePopover() {
         </div>
         <div class="upp-info-item">
           <span class="upp-label">认证方式</span>
-          <span class="upp-value">LoopForge 本地账号</span>
+          <span class="upp-value">${escapeHTML(authMethodLabel(user.authMethod))}</span>
         </div>
       </div>
+      ${oidcBindBlockHTML(user)}
       <div class="upp-divider"></div>
       ${themeSegmentHTML()}
       ${versionRow}
@@ -2533,6 +2656,7 @@ function renderUserProfilePopover() {
         <button id="uppLogoutBtn" class="button small ghost upp-btn-danger upp-full-btn" type="button" title="退出当前登录">退出登录</button>
       </div>
     `;
+    wireOidcBindBlock(popover);
     const logoutBtn = popover.querySelector('#uppLogoutBtn');
     if (logoutBtn) {
       logoutBtn.onclick = async () => {
