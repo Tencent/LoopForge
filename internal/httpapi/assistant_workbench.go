@@ -258,6 +258,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	}
 	req.attachmentIDs = map[string]bool{}
 	req.attachmentOwners = map[string]int64{}
+	engine, _ := assistantModelEngine(req.Model)
+	isPi := engine == runtime.AgentCLIPi
 	var context strings.Builder
 	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && !s.Shared && req.RunID == "" {
 		_, data, err := h.workbenchReference(domain.AssistantReference{Type: "issue", ID: s.IssueID}, req.ProjectID, req.language)
@@ -268,7 +270,11 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			context.WriteString(req.language.Text("当前会话关联的主需求（每轮从平台读取的最新数据）：", "Primary requirement linked to this conversation (fresh platform data): ") + data + req.language.Text("\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n", "\nThis is ongoing context. Other mentioned requirements are references for the current message. Linking does not start or dispatch a run or change who can see the conversation.\n"))
 		}
 	}
-	context.WriteString(req.language.Text("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n", "Use runId to identify the current task. Ordinary conversation references only provide context. A role mention means the user wants that role to work on the request as a subagent.\n"))
+	if isPi {
+		context.WriteString(req.language.Text("当前任务以 runId 为准。普通会话引用提供上下文。@角色表示由你在本会话按角色要求直接完成任务。\n", "Use runId to identify the current task. Ordinary conversation references provide context. A role mention asks you to apply that role and do the work directly in this session.\n"))
+	} else {
+		context.WriteString(req.language.Text("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n", "Use runId to identify the current task. Ordinary conversation references only provide context. A role mention means the user wants that role to work on the request as a subagent.\n"))
+	}
 	context.WriteString(req.language.Text("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n", "Share only verified, accessible delivery links. Example hosts such as git.example.com are for illustrations. Publish files from the execution machine with workbench_publish_artifact before linking to them. For a page in an authorized workspace, use its verified browser URL.\n"))
 	context.WriteString(req.language.Text("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n", "Unassigned personal conversations are private to their owner. Project members can see project conversations and their sent attachments. For project conversations without private knowledge references, other signed-in users with the link have read-only access. A LOOP run conversation requires access to the run's project. Distinguish who can view a conversation from the context you received. Do not claim to have read other conversations.\n"))
 	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
@@ -285,7 +291,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 		context.WriteString(req.language.Text("当前 LOOP 运行：", "Current LOOP run: ") + text + req.language.Text("\nLOOP 推进沿用既有暂停、审批、拒绝和重试接口。工作区工具用于停止后的修改与验证。\n", "\nUse the existing pause, approval, rejection, and retry APIs to advance the LOOP. Use workspace tools for changes and verification once it stops.\n"))
 	}
-	var mentioned []domain.AgentDefinition
+	var mentioned []roleSubagent
 	var mentionedSkills []domain.SkillDefinition
 	var mentionedSOPs []domain.WorkflowDefinition
 	var issueSOPs []domain.WorkflowDefinition
@@ -297,16 +303,18 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 		req.skills = append(req.skills, skill)
 	}
-	addRole := func(role domain.AgentDefinition) {
+	addRole := func(role domain.AgentDefinition) roleSubagent {
 		for _, known := range req.roles {
 			if known.Role.ID == role.ID {
-				return
+				return known
 			}
 		}
-		req.roles = append(req.roles, h.resolveRoleSubagent(role, req.ProjectID, user.ID))
+		resolved := h.resolveRoleSubagent(role, req.ProjectID, user.ID)
+		req.roles = append(req.roles, resolved)
+		return resolved
 	}
-	// Every project role is a subagent Main Bot may dispatch on its own
-	// judgment; shared roles join once mentioned.
+	// Make project roles available for explicit or enabled proactive dispatch.
+	// Shared roles join once mentioned.
 	if req.ProjectID != "" {
 		for _, role := range h.repo.Agents() {
 			if role.ProjectID == req.ProjectID {
@@ -357,11 +365,12 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 				return err
 			}
 			m.References[j] = canonical
-			context.WriteString(req.language.Text("引用（数据）：", "Reference (data): ") + text + "\n")
+			if !isPi || ref.Type != "agent" {
+				context.WriteString(req.language.Text("引用（数据）：", "Reference (data): ") + text + "\n")
+			}
 			if ref.Type == "agent" {
 				if role, ok := h.repo.Agent(ref.ID); ok {
-					addRole(role)
-					mentioned = append(mentioned, role)
+					mentioned = append(mentioned, addRole(role))
 				}
 			}
 			if ref.Type == "skill" {
@@ -401,12 +410,16 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	prefs := h.repo.AssistantPreferences(user.ID)
-	if len(req.roles) > 0 {
-		context.WriteString(req.language.Text("本项目的角色已作为子 Agent 提供（Agent 工具的 subagent_type=role-<角色ID>），各自带着角色的 prompt、规则和技能。", "This project's roles are available as subagents (Agent subagent_type=role-<role ID>). Each has its own prompt, rules, and skills. "))
+	directRoleTurn := isPi && len(mentioned) > 0
+	if directRoleTurn {
+		prefs.ProactiveRoles = false
+	}
+	if len(req.roles) > 0 && !directRoleTurn {
+		context.WriteString(req.language.Text("派发角色时使用当前 CLI 的原生子 Agent 工具。具名子 Agent 可按角色标识选择；只有通用子 Agent 时，把角色说明和绑定技能随任务交给它。写清任务背景、相关仓库或文件和期望产物，等子 Agent 返回后核对结果。\n", "Use the current CLI's native subagent tools to delegate role work. Select the role identifier when named agents are available. With a general-purpose agent, include the role instructions and bound skills in the task. Give the agent the background, relevant repository or files, and expected deliverables. Wait for its result and verify it.\n"))
 		if !prefs.ProactiveRoles {
-			context.WriteString(req.language.Text("任务明显属于某个角色的职责、或需要它的规则和技能时，可以自行派给它；简单问题自己处理。", "Delegate work that clearly fits a role or needs its rules and skills. Answer simple questions yourself. "))
+			context.WriteString(req.language.Text("用户明确要求某个角色时才派发对应的平台角色。只提及技能时，按技能要求处理。\n", "Delegate to a platform role only when the user explicitly asks for that role. A skill request calls for using the skill.\n"))
 		}
-		context.WriteString(req.language.Text("子 Agent 看不到本对话，派发的 prompt 要写清背景、要做什么、工作区里相关的仓库和文件路径。同一角色在本对话里已经派过（前几轮，或本轮早先 Agent 结果里的 Agent ID），默认传 resume=<agent ID> 复用那个子 Agent，让它带着之前的上下文继续；只有用户要求新开、新任务与它之前做的事无关、或要与它并行时才不传 resume。resume 失败时直接新开。\n", "Subagents cannot see this conversation. Provide the background, task, and relevant workspace repositories and file paths in the task prompt. When a role already has a subagent in this conversation or turn, reuse it with resume=<agent ID>. Start a new agent for unrelated or parallel work or when the user requests it. If resume fails, start a new agent.\n"))
+		context.WriteString(req.language.Text("继续同一角色的工作时，优先用当前 CLI 支持的方式复用已有子 Agent 的上下文。任务无关、需要并行、用户要求新开或复用失败时，派发新的子 Agent。\n", "For follow-up work by the same role, reuse the existing subagent's context when the CLI supports it. Start a new subagent for unrelated or parallel work, when requested, or when reuse fails.\n"))
 	}
 	hasSOP := false
 	for _, wf := range h.repo.Workflows() {
@@ -417,34 +430,59 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	}
 	context.WriteString(delegationContext(req, prefs, normalizeAssistantApprovalMode(req.ApprovalMode), hasSOP))
 	context.WriteString(assistantInstructionsContext(prefs, req.language))
-	if len(req.roles) > 0 {
+	var boundSkills []domain.SkillDefinition
+	for _, id := range prefs.Skills {
+		// A project's skills stay inside its conversations.
+		if skill, ok := h.repo.Skill(id); ok && (skill.Shared || (req.ProjectID != "" && skill.ProjectID == req.ProjectID)) {
+			addSkill(skill)
+			boundSkills = append(boundSkills, skill)
+		}
+	}
+	context.WriteString(assistantBoundSkillsContext(boundSkills, req.language))
+	context.WriteString(assistantMemoryContext(prefs, req.language))
+	if len(req.roles) > 0 && !directRoleTurn {
 		if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok {
 			ids := roleAgentIDs(stored.Messages)
 			var reuse strings.Builder
 			for _, role := range req.roles {
 				name := roleSubagentName(role.Role.ID)
 				if id := ids[name]; id != "" {
-					reuse.WriteString(req.language.Text("「", "\"") + role.Role.Name + req.language.Text("」subagent_type=", "\" subagent_type=") + name + " → agent ID " + id + req.language.Text("；", "; "))
+					reuse.WriteString(req.language.Text("「", "\"") + role.Role.Name + req.language.Text("」", "\" ") + name + " → agent ID " + id + req.language.Text("；", "; "))
 				}
 			}
 			if reuse.Len() > 0 {
-				context.WriteString(req.language.Text("这些角色在本对话里已有子 Agent：", "These roles already have subagents in this conversation: ") + reuse.String() + req.language.Text("再派给这些角色时按上面的规则默认传 resume 复用。\n", "Reuse them with resume when delegating to the same roles.\n"))
+				context.WriteString(req.language.Text("这些角色在本对话里已有子 Agent：", "These roles already have subagents in this conversation: ") + strings.TrimSpace(reuse.String()) + "\n")
 			}
 		}
 	}
-	if len(mentioned) > 0 {
+	if directRoleTurn {
+		context.WriteString(req.language.Text("\n## 本轮角色任务\n按以下角色说明和规则，由你在本会话执行本轮任务并向用户交付结果。\n", "\n## Roles for this turn\nFollow the role instructions and rules below. Do the work in this session and deliver the result to the user yourself.\n"))
+		included := map[string]bool{}
+		for _, role := range mentioned {
+			if included[role.Role.ID] {
+				continue
+			}
+			included[role.Role.ID] = true
+			context.WriteString("\n### " + role.Role.Name + "\n")
+			brief := subagentRolePrompt(role.Role.Prompt)
+			if description := strings.TrimSpace(role.Role.Description); description != "" && description != brief {
+				context.WriteString(description + "\n")
+			}
+			context.WriteString(brief + subagentRules(role.Rules) + roleSkillInstructions(role.Skills, req.language) + "\n")
+		}
+	} else if len(mentioned) > 0 {
 		var dispatch strings.Builder
 		for _, role := range mentioned {
-			dispatch.WriteString(req.language.Text("「", "\"") + role.Name + req.language.Text("」→ subagent_type=", "\" → subagent_type=") + roleSubagentName(role.ID) + req.language.Text("；", "; "))
+			dispatch.WriteString(req.language.Text("「", "\"") + role.Role.Name + req.language.Text("」→ ", "\" → ") + roleSubagentName(role.Role.ID) + req.language.Text("；", "; "))
 		}
-		context.WriteString(req.language.Text("用户本轮 @ 了角色：", "The user mentioned these roles: ") + dispatch.String() + req.language.Text("用 Agent 工具把用户要做的事派发给对应子 Agent 执行，prompt 写清任务、仓库/工作区和期望产物；多个角色互不依赖时可并行派发。子 Agent 返回后，由你核对结果并向用户汇报。\n", "Use Agent to delegate to the matching subagents. State the task, repository or workspace, and deliverables. Independent roles can work in parallel. Verify their results and report back.\n"))
+		context.WriteString(req.language.Text("用户本轮 @ 了角色：", "The user mentioned these roles: ") + dispatch.String() + req.language.Text("用当前 CLI 的原生工具派发给对应子 Agent。多个角色的任务互不依赖时可并行。当前 CLI 无法派发时，如实说明，并按角色说明处理可完成的部分。\n", "Delegate to those subagents using the current CLI's native tools. Independent roles can run in parallel. If the CLI cannot delegate, explain that and use the role instructions for work you can complete.\n"))
 	}
 	if len(mentionedSkills) > 0 {
 		var use strings.Builder
 		for _, skill := range mentionedSkills {
 			use.WriteString(req.language.Text("「", "\"") + skill.Name + req.language.Text("」→ skill=", "\" → skill=") + runtime.SkillName(skill.ID) + req.language.Text("；", "; "))
 		}
-		context.WriteString(req.language.Text("用户本轮 @ 了技能：", "The user mentioned these skills: ") + use.String() + req.language.Text("用 Skill 工具按名称调用并照它的说明完成用户要做的事；如果把这件事派给子 Agent，在派发的 prompt 里写明要用这个技能。\n", "Invoke Skill by name and follow its instructions. When delegating, name the skill in the subagent prompt.\n"))
+		context.WriteString(req.language.Text("用户本轮 @ 了技能：", "The user mentioned these skills: ") + use.String() + req.language.Text("按当前 CLI 支持的方式加载这些技能并遵循说明。如果委派任务，把技能名称写入子 Agent 的任务说明。\n", "Load these skills using the current CLI's skill mechanism and follow their instructions. When delegating, name the skills in the subagent task.\n"))
 	}
 	if req.RunID == "" && len(mentionedSOPs) > 0 {
 		var sops strings.Builder

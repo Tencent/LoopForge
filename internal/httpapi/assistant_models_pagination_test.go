@@ -173,7 +173,7 @@ func TestDiscoverAssistantModelsReturnsNoPartialListWhenLaterPageFails(t *testin
 func TestDiscoverGeminiModelsPaginatesAllPages(t *testing.T) {
 	var tokens []string
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1beta/models" || r.Header.Get("x-goog-api-key") != "fixture-key" || r.URL.Query().Get("pageSize") != "1000" {
+		if r.URL.Path != "/gemini/v1beta/models" || r.Header.Get("x-goog-api-key") != "fixture-key" || r.URL.Query().Get("pageSize") != "1000" {
 			t.Errorf("unexpected Gemini model-list request: %s", r.URL)
 			http.Error(w, "unexpected request", http.StatusBadRequest)
 			return
@@ -206,7 +206,7 @@ func TestDiscoverGeminiModelsPaginatesAllPages(t *testing.T) {
 	}))
 	t.Cleanup(service.Close)
 
-	models, err := discoverGeminiModels(context.Background(), "fixture-key", service.URL+"/v1beta")
+	models, err := discoverGeminiModels(context.Background(), "fixture-key", service.URL+"/gemini/v1beta/")
 	if err != nil {
 		t.Fatal(err)
 	}

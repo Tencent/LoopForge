@@ -2,6 +2,13 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## 0.4.5 — English interface fixes and child LOOP status
+
+- Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.
+- Run details refresh a child LOOP when a retry, failure, or recovery changes its status or activity. The parent view keeps tracking recovery while open and retains approval notes during refreshes.
+
+**Upgrading from v0.4.4.** Check out `v0.4.5` and run `./start.sh pull` for a Compose installation. Update any image overrides saved in `.env` to the corresponding release tags.
+
 ## 0.4.4 — Conditional LOOP routing, knowledge connectors and English workbench
 
 - LOOPs support [conditional routing and branch joins](docs/sop-conditional-routing.md). Runs also handle pause requests during human approval, workspace takeover, and delivery artifact lookup on MySQL more reliably.

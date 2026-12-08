@@ -51,7 +51,7 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     catalogWorkflows: () => workflows.filter(w => !w.generic),
     workflowAgents: () => agents,
     normalizeRoleName: name => String(name || "").trim().toLowerCase(),
-    agentsNeedingOwnerLabel: () => new Set(),
+    agentOwnerLabels: () => new Map(),
     agentReferenceWorkflows: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
