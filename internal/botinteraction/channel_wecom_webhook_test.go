@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const testWebhookKey = "693a91f6-7a0c-4bc4-97a0-0ec2b1fa5aaa"
+const testWebhookKey = "example-webhook-key-0000"
 
 func TestWeComWebhookKeyOnlyAcceptsTheOfficialEndpoint(t *testing.T) {
 	for _, raw := range []string{testWebhookKey, " https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + testWebhookKey + " "} {

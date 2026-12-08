@@ -198,7 +198,7 @@ test('wecom group webhook is created without a bot ID or members and goes straig
   assert.equal(form.elements.interactionEnabled, undefined);
   assert.match(host().textContent, /Webhook 地址/);
   form.elements.name.value = 'Ops Webhook';
-  form.elements.secret.value = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=693a91f6-7xxx-4bc4-97a0-0ec2sifa5aaa';
+  form.elements.secret.value = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=example-webhook-key-0000';
   form.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(8);

@@ -56,7 +56,7 @@ func TestWeComWebhookBotAPI(t *testing.T) {
 		g.ServeHTTP(rec, req)
 		return rec
 	}
-	const key = "693a91f6-7a0c-4bc4-97a0-0ec2b1fa5aaa"
+	const key = "example-webhook-key-0000"
 	url := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + key
 	for _, body := range []string{
 		`{"projectId":"p","name":"群","channel":"wecom_webhook","secret":"https://attacker.example/send?key=` + key + `","enabled":true}`,
