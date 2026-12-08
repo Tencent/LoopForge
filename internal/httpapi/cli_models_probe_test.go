@@ -101,7 +101,7 @@ func TestClaudeCodeCredentialModeDiscoversModels(t *testing.T) {
 	if stored.ClaudeCodeAPIKey != user.ClaudeCodeAPIKey {
 		t.Fatal("a credential probe changed the saved token")
 	}
-	models, _ := assistantDiscoveredModelsFor(t.Context(), stored, assistantEngineClaude)
+	models := assistantDiscoveredModelsFor(t.Context(), stored, assistantEngineClaude).models
 	if len(models) != 1 || models[0].ID != "bearer-model" || requests.Load() != 4 {
 		t.Fatal("composer discovery did not use the saved token exactly once")
 	}

@@ -189,6 +189,21 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionCodeBuddyBaseURL)
 }
 
+const RunnerVersionCodeBuddyEnterprise = "0.13.6"
+
+// CheckCodeBuddyEndpoint prevents older runners from treating an enterprise
+// endpoint as a generic gateway.
+func (r Runner) CheckCodeBuddyEndpoint(environment, baseURL string) error {
+	if CodeBuddyUsesEnterpriseEndpoint(environment) {
+		if !versionAtLeast(r.RunnerVersion, RunnerVersionCodeBuddyEnterprise) {
+			return fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy 企业域", RunnerVersionCodeBuddyEnterprise)
+		}
+	} else if baseURL != "" && !r.SupportsCodeBuddyBaseURL() {
+		return fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", RunnerVersionCodeBuddyBaseURL)
+	}
+	return nil
+}
+
 // RunnerVersionRepositoryCache is the first runner that reuses a host cache
 // when checking out repositories for a native workspace. Older runners clone fully.
 const RunnerVersionRepositoryCache = "0.12.0"
