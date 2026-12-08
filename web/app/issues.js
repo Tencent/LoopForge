@@ -1323,12 +1323,13 @@ async function retriggerIssue(issueId,workflowId){
   const reopen=deliveryLocked(issue);
   const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
     lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
+  const failedBefore=issueAttachmentUploadFailures(issue.id);
   if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message}))return;
   try{
     let target=issue;
     if(reopen)target=await reopenDeliveredIssueSilent(target.id);
     if(!String(target.workflowId||'').trim())target=await persistIssue({...target,workflowId:wf});
-    await dispatchIssueById(target.id,ran,wf);
+    await dispatchIssueById(target.id,ran,wf,{failedBefore});
   }catch(err){toast(err.message)}
 }
 async function reopenDeliveredIssueSilent(issueId){

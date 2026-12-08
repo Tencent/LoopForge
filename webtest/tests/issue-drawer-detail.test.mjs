@@ -258,6 +258,33 @@ test('triggering from the drawer waits for an attachment upload started there', 
   assert.deepEqual(order, ['upload', 'preflight', 'dispatch']);
 });
 
+test('an upload that fails while the retrigger confirmation is open stops the run', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const flow = { id: 'project-delivery', name: 'Project delivery', projectId: 'project-1', status: 'published', publishedRevision: 1 };
+  const issue = { id: 'drawer-re', projectId: 'project-1', number: 10, title: '重新触发', description: '', status: 'in_progress',
+    priority: 'medium', source: 'local', repositoryIds: ['repo-1'], workflowId: flow.id, sopMode: 'sop' };
+  const task = { id: 'task-old', issueId: issue.id, workflowId: flow.id, status: 'failed' };
+  const order = [];
+  app.router.post('/api/issues/drawer-re/dispatch-preflight', () => {
+    order.push('preflight');
+    return { workflowId: flow.id, steps: [], repositories: [] };
+  });
+  app.router.post('/api/issues/drawer-re/dispatch', () => { order.push('dispatch'); return { ...task, id: 'task-new', status: 'queued' }; });
+  app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];state.data.workflows=[${JSON.stringify(flow)}];state.data.tasks=[${JSON.stringify(task)}];state.data.runs=[]`);
+  app.evaluate(`window.pendingUpload=Promise.withResolvers();trackIssueAttachmentUpload('drawer-re',window.pendingUpload.promise)`);
+
+  const retrigger = app.evaluate(`retriggerIssue('drawer-re')`);
+  await settle(6);
+  assert.deepEqual(order, ['preflight']);
+  app.evaluate(`window.pendingUpload.resolve(false)`);
+  await settle(2);
+  app.document.querySelector('#confirmOkBtn').click();
+  await retrigger;
+  await settle(4);
+  assert.deepEqual(order, ['preflight'], 'a run is not started after an upload failed during the confirmation');
+});
+
 test('a late attachment upload updates its own requirement', async t => {
   const app = await loadApp();
   t.after(app.close);
