@@ -581,14 +581,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if r.SandboxID != "" {
 				r.Nodes[node.ID].SandboxID = r.SandboxID
 			}
-			if !alignOnlyRun(*r) {
+			if alignOnlyRun(*r) {
+				nr := r.Nodes[node.ID]
+				nr.Status = "succeeded"
+				nr.FinishedAt = time.Now().UTC()
+				e.event(r, node.ID, "gate.auto_approved", "基线对齐无需人工确认，已自动通过")
+				auto = true
 				return
 			}
-			nr := r.Nodes[node.ID]
-			nr.Status = "succeeded"
-			nr.FinishedAt = time.Now().UTC()
-			e.event(r, node.ID, "gate.auto_approved", "基线对齐无需人工确认，已自动通过")
-			auto = true
 		})
 		if auto {
 			return

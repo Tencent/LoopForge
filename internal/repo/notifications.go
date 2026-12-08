@@ -536,10 +536,18 @@ func (r *NotificationsRepo) enqueueRunNotifications(tx *gorm.DB, run domain.Run,
 	reminderAt := approvalReminderTime(run, event, nodeTrigger)
 	lang := locale.Language(run.ExecutionContext.Language)
 	run.WorkflowSnapshot = run.WorkflowSnapshot.LocalizedTemplate(lang)
+	wfBindings := domain.WorkflowNotifications(run.WorkflowSnapshot)
+	if len(wfBindings) == 0 && projectID != "" && (run.WorkflowSnapshot.Shared || run.WorkflowSnapshot.Generic) {
+		var err error
+		wfBindings, err = r.projectFallbackNotificationBindings(tx, projectID)
+		if err != nil {
+			return err
+		}
+	}
 	nodes := append([]domain.WorkflowNode(nil), run.WorkflowSnapshot.Nodes...)
-	nodes = append(nodes, domain.WorkflowNode{Type: "agent", Notifications: domain.WorkflowNotifications(run.WorkflowSnapshot)})
+	nodes = append(nodes, domain.WorkflowNode{Type: "agent", Notifications: wfBindings})
 	for _, node := range nodes {
-		for _, binding := range runNotificationBindings(run, node, runTrigger) {
+		for _, binding := range runNotificationBindings(run, node, runTrigger, wfBindings) {
 			trigger := nodeTrigger
 			nodeID := node.ID
 			labelPrefix := lang.Text("节点", "Node", "Node")
@@ -772,9 +780,13 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 // Workflow nodes use the LOOP reminder bindings; the synthetic LOOP-level node
 // (empty ID) uses its own bindings, falling back to run-scoped "failed"
 // reminders when the run failed without any node failure event.
-func runNotificationBindings(run domain.Run, node domain.WorkflowNode, runTrigger string) []domain.NotificationBinding {
+func runNotificationBindings(run domain.Run, node domain.WorkflowNode, runTrigger string, wfBindings ...[]domain.NotificationBinding) []domain.NotificationBinding {
 	if node.ID != "" {
-		return domain.NodeReminderBindings(domain.WorkflowNotifications(run.WorkflowSnapshot), locale.Language(run.ExecutionContext.Language))
+		base := domain.WorkflowNotifications(run.WorkflowSnapshot)
+		if len(base) == 0 && len(wfBindings) > 0 {
+			base = wfBindings[0]
+		}
+		return domain.NodeReminderBindings(base, locale.Language(run.ExecutionContext.Language))
 	}
 	// Setup/runtime failures may end a LOOP without a node failure event.
 	if runTrigger != "failed" || runHasNodeFailureEvent(run.Events) {
@@ -786,6 +798,34 @@ func runNotificationBindings(run domain.Run, node domain.WorkflowNode, runTrigge
 		bindings[i].Events = []string{"failed"}
 	}
 	return bindings
+}
+
+func (r *NotificationsRepo) projectFallbackNotificationBindings(tx *gorm.DB, projectID string) ([]domain.NotificationBinding, error) {
+	var rows []notificationBotRow
+	if err := tx.Where("project_id = ? AND enabled = ?", projectID, true).Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	bindings := make([]domain.NotificationBinding, 0, len(rows))
+	for _, row := range rows {
+		bot, err := row.bot()
+		if err != nil || !bot.Enabled || bot.Target == nil || strings.TrimSpace(bot.Target.ID) == "" {
+			continue
+		}
+		if bot.ChannelKind() != domain.BotChannelWeCom {
+			var userBinding domain.BotUserBinding
+			err := tx.Where("id = ? AND config_id = ?", botIdentityID(bot.IdentityScope(), bot.Target.ID), bot.ID).Take(&userBinding).Error
+			if err != nil || userBinding.TargetVerifiedAt == nil {
+				continue
+			}
+		}
+		bindings = append(bindings, domain.NotificationBinding{
+			BotID:       bot.ID,
+			Scope:       "run",
+			Events:      []string{"succeeded", "failed"},
+			ContentMode: "ai",
+		})
+	}
+	return bindings, nil
 }
 
 // runHasNodeFailureEvent reports whether any recorded event is a node-level failure.

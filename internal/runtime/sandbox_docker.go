@@ -1048,13 +1048,15 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	network := strings.TrimSpace(os.Getenv("AGENTFLOW_DOCKER_NETWORK"))
 	if s.profile.NetworkDisabled {
 		network = "none"
-	} else if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
-		_, relayNetwork, err := conversationDockerAccess(ctx)
-		if err != nil {
-			return err
-		}
-		if relayNetwork != "" {
-			network = relayNetwork
+	} else {
+		if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
+			_, relayNetwork, err := conversationDockerAccess(ctx)
+			if err != nil {
+				return err
+			}
+			if relayNetwork != "" {
+				network = relayNetwork
+			}
 		}
 		args = append(args, "--add-host", "host.docker.internal:host-gateway")
 	}

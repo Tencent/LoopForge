@@ -6,8 +6,8 @@ const root = new URL('../sops/', import.meta.url);
 const sops = readdirSync(root).filter(name => name.endsWith('.json')).sort()
   .map(name => JSON.parse(readFileSync(new URL(name, root), 'utf8')));
 
-test('all 24 SOPs document distinct operational purpose, triggers, prerequisites and completion', () => {
-  assert.equal(sops.length, 24);
+test('all 10 SOPs document distinct operational purpose, triggers, prerequisites and completion', () => {
+  assert.equal(sops.length, 10);
   const descriptions = new Set();
   for (const sop of sops) {
     assert.ok(!descriptions.has(sop.description), `${sop.id}: duplicate generic description`);
@@ -46,6 +46,9 @@ test('SOP approval nodes ask for their declared upstream evidence and workflow-s
         `${sop.id}/${node.id}: unbounded rework`);
     }
     assert.equal(sop.status, 'draft', `${sop.id}: no certification or publication from quality metadata alone`);
-    assert.equal(sop.nodes.at(-1)?.type, 'approval', `${sop.id}: missing final human acceptance`);
+    const lastNode = sop.nodes.at(-1);
+    const hasFinalAcceptance = lastNode?.type === 'approval' ||
+      (lastNode?.id === 'publish-pr' && lastNode?.type === 'agent' && sop.nodes.at(-2)?.type === 'approval');
+    assert.ok(hasFinalAcceptance, `${sop.id}: missing final human acceptance`);
   }
 });

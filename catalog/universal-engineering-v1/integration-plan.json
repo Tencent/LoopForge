@@ -58,26 +58,11 @@
   ],
   "roles": [
     {
-      "roleId": "lf-role-chief-orchestrator",
-      "skillHubTargets": [
-        "lf-market-01",
-        "lf-market-04",
-        "lf-market-05",
-        "lf-market-42",
-        "lf-market-48"
-      ],
-      "mcpCapabilities": [
-        "issue-read",
-        "repo-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
       "roleId": "lf-role-product-owner",
       "skillHubTargets": [
         "lf-market-01",
         "lf-market-03",
+        "lf-market-15",
         "lf-market-32",
         "lf-market-49"
       ],
@@ -94,10 +79,27 @@
         "lf-market-03",
         "lf-market-04",
         "lf-market-08",
+        "lf-market-24",
         "lf-market-49"
       ],
       "mcpCapabilities": [
         "issue-read",
+        "docs-read"
+      ],
+      "approvedSkillPins": [],
+      "approvedMCPServerIds": []
+    },
+    {
+      "roleId": "lf-role-solution-architect",
+      "skillHubTargets": [
+        "lf-market-06",
+        "lf-market-07",
+        "lf-market-08",
+        "lf-market-25",
+        "lf-market-26"
+      ],
+      "mcpCapabilities": [
+        "repo-read",
         "docs-read"
       ],
       "approvedSkillPins": [],
@@ -110,6 +112,7 @@
         "lf-market-04",
         "lf-market-06",
         "lf-market-16",
+        "lf-market-34",
         "lf-market-46",
         "lf-market-47"
       ],
@@ -117,104 +120,6 @@
         "repo-read",
         "issue-read",
         "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-delivery-manager",
-      "skillHubTargets": [
-        "lf-market-02",
-        "lf-market-48",
-        "lf-market-50"
-      ],
-      "mcpCapabilities": [
-        "issue-read",
-        "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-solution-architect",
-      "skillHubTargets": [
-        "lf-market-06",
-        "lf-market-07",
-        "lf-market-08",
-        "lf-market-26"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "docs-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-system-architect",
-      "skillHubTargets": [
-        "lf-market-06",
-        "lf-market-07",
-        "lf-market-25",
-        "lf-market-39"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "observability-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-database-architect",
-      "skillHubTargets": [
-        "lf-market-10",
-        "lf-market-26"
-      ],
-      "mcpCapabilities": [
-        "db-schema-read",
-        "repo-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-api-architect",
-      "skillHubTargets": [
-        "lf-market-08",
-        "lf-market-09",
-        "lf-market-18"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "docs-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-ux-researcher",
-      "skillHubTargets": [
-        "lf-market-32",
-        "lf-market-05"
-      ],
-      "mcpCapabilities": [
-        "docs-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-ui-ux-designer",
-      "skillHubTargets": [
-        "lf-market-31",
-        "lf-market-33",
-        "lf-market-34",
-        "lf-market-35"
-      ],
-      "mcpCapabilities": [
-        "docs-read",
-        "browser-staging"
       ],
       "approvedSkillPins": [],
       "approvedMCPServerIds": []
@@ -228,7 +133,8 @@
         "lf-market-19",
         "lf-market-31",
         "lf-market-33",
-        "lf-market-35"
+        "lf-market-35",
+        "lf-market-40"
       ],
       "mcpCapabilities": [
         "repo-read",
@@ -246,7 +152,8 @@
         "lf-market-12",
         "lf-market-16",
         "lf-market-17",
-        "lf-market-18"
+        "lf-market-18",
+        "lf-market-43"
       ],
       "mcpCapabilities": [
         "repo-read",
@@ -275,37 +182,6 @@
       "approvedMCPServerIds": []
     },
     {
-      "roleId": "lf-role-mobile-engineer",
-      "skillHubTargets": [
-        "lf-market-11",
-        "lf-market-16",
-        "lf-market-17",
-        "lf-market-18",
-        "lf-market-34"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-data-engineer",
-      "skillHubTargets": [
-        "lf-market-10",
-        "lf-market-20",
-        "lf-market-25",
-        "lf-market-39"
-      ],
-      "mcpCapabilities": [
-        "db-schema-read",
-        "observability-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
       "roleId": "lf-role-ai-llm-engineer",
       "skillHubTargets": [
         "lf-market-30",
@@ -317,36 +193,6 @@
       "mcpCapabilities": [
         "docs-read",
         "repo-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-integration-engineer",
-      "skillHubTargets": [
-        "lf-market-09",
-        "lf-market-18",
-        "lf-market-29",
-        "lf-market-43"
-      ],
-      "mcpCapabilities": [
-        "docs-read",
-        "repo-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-refactoring-specialist",
-      "skillHubTargets": [
-        "lf-market-11",
-        "lf-market-15",
-        "lf-market-16",
-        "lf-market-23"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "ci-read"
       ],
       "approvedSkillPins": [],
       "approvedMCPServerIds": []
@@ -385,24 +231,6 @@
       "approvedMCPServerIds": []
     },
     {
-      "roleId": "lf-role-test-automation-engineer",
-      "skillHubTargets": [
-        "lf-market-16",
-        "lf-market-17",
-        "lf-market-18",
-        "lf-market-19",
-        "lf-market-20",
-        "lf-market-23"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "browser-staging",
-        "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
       "roleId": "lf-role-security-engineer",
       "skillHubTargets": [
         "lf-market-26",
@@ -413,50 +241,6 @@
       ],
       "mcpCapabilities": [
         "repo-read",
-        "docs-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-security-auditor",
-      "skillHubTargets": [
-        "lf-market-26",
-        "lf-market-27",
-        "lf-market-28",
-        "lf-market-29",
-        "lf-market-30"
-      ],
-      "mcpCapabilities": [
-        "repo-read",
-        "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-performance-engineer",
-      "skillHubTargets": [
-        "lf-market-24",
-        "lf-market-25",
-        "lf-market-39"
-      ],
-      "mcpCapabilities": [
-        "observability-read",
-        "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-accessibility-specialist",
-      "skillHubTargets": [
-        "lf-market-19",
-        "lf-market-34",
-        "lf-market-35"
-      ],
-      "mcpCapabilities": [
-        "browser-staging",
         "docs-read"
       ],
       "approvedSkillPins": [],
@@ -494,57 +278,15 @@
       "approvedMCPServerIds": []
     },
     {
-      "roleId": "lf-role-sre-engineer",
+      "roleId": "lf-role-delivery-manager",
       "skillHubTargets": [
-        "lf-market-24",
-        "lf-market-25",
-        "lf-market-39",
-        "lf-market-40"
-      ],
-      "mcpCapabilities": [
-        "observability-read",
-        "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-release-manager",
-      "skillHubTargets": [
-        "lf-market-37",
+        "lf-market-02",
         "lf-market-48",
         "lf-market-50"
       ],
       "mcpCapabilities": [
-        "repo-read",
+        "issue-read",
         "ci-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-technical-writer",
-      "skillHubTargets": [
-        "lf-market-49",
-        "lf-market-48"
-      ],
-      "mcpCapabilities": [
-        "docs-read",
-        "repo-read"
-      ],
-      "approvedSkillPins": [],
-      "approvedMCPServerIds": []
-    },
-    {
-      "roleId": "lf-role-knowledge-curator",
-      "skillHubTargets": [
-        "lf-market-05",
-        "lf-market-43",
-        "lf-market-48",
-        "lf-market-49"
-      ],
-      "mcpCapabilities": [
-        "docs-read"
       ],
       "approvedSkillPins": [],
       "approvedMCPServerIds": []

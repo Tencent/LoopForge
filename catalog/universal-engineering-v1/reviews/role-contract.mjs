@@ -17,7 +17,7 @@ export function validateRoleContracts(pack) {
     errors.push('invalid role pack format/schemaVersion');
   }
   if (!Array.isArray(pack?.roles)) return [...errors, 'roles must be an array'];
-  if (pack.roles.length !== 32) errors.push('expected 32 roles');
+  if (pack.roles.length !== 14) errors.push('expected 14 roles');
 
   const seen = {id: new Set(), name: new Set(), prompt: new Set()};
   for (const [index, role] of pack.roles.entries()) {

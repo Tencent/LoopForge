@@ -12,16 +12,10 @@
   ],
   "nodes": [
     {
-      "id": "engineering-lead-plan",
+      "id": "engineering-lead",
       "name": "Trưởng nhóm kỹ thuật",
       "type": "agent",
       "agentId": "lf-role-engineering-lead",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 100,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-engineering-plan",
@@ -33,28 +27,17 @@
     },
     {
       "id": "approve-plan",
-      "name": "Phê duyệt phạm vi trước thay đổi",
+      "name": "Duyệt phạm vi kiểm toán bảo mật",
       "type": "approval",
-      "taskPrompt": "Chốt phạm vi, tài sản, authorization, threat model, dữ liệu nhạy cảm, phương pháp test an toàn và hành động bị cấm. GO cho audit nếu scope, host/asset/version, phương pháp và dữ liệu thử được chủ thể có quyền chấp thuận; threat model nhận diện trust boundary và case negative cần chạy, stop condition và quy trình báo cáo. NO-GO nếu scope không rõ hoặc phương pháp có thể tác động hệ thống ngoài quyền. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-engineering-plan. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
+      "rejectTo": "engineering-lead",
       "maxReworks": 2,
-      "rejectTo": "engineering-lead-plan",
-      "position": {
-        "x": 345,
-        "y": 150
-      }
+      "taskPrompt": "Kiểm tra mô hình đe dọa, bề mặt tấn công và danh mục kiểm toán trong lf-engineering-plan cùng baseline SHA. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu phạm vi kiểm toán bỏ sót bề mặt nhạy cảm, từ chối trả về engineering-lead."
     },
     {
       "id": "security-engineer",
-      "name": "Kỹ sư bảo mật",
+      "name": "Kỹ sư & Kiểm toán bảo mật",
       "type": "agent",
       "agentId": "lf-role-security-engineer",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 590,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-security-hardening",
@@ -65,36 +48,10 @@
       ]
     },
     {
-      "id": "security-auditor",
-      "name": "Kiểm toán viên bảo mật",
-      "type": "agent",
-      "agentId": "lf-role-security-auditor",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 835,
-        "y": 150
-      },
-      "artifactOutputs": [
-        {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
-          "mediaType": "text/markdown",
-          "required": true
-        }
-      ]
-    },
-    {
       "id": "adversarial-reviewer",
       "name": "Chuyên gia phản biện đối kháng",
       "type": "agent",
       "agentId": "lf-role-adversarial-reviewer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1080,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-critique",
@@ -105,47 +62,56 @@
       ]
     },
     {
+      "id": "qa-lead",
+      "name": "Trưởng nhóm QA & Kiểm thử",
+      "type": "agent",
+      "agentId": "lf-role-qa-lead",
+      "artifactOutputs": [
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
+    },
+    {
       "id": "accept",
-      "name": "Nghiệm thu độc lập",
+      "name": "Nghiệm thu kiểm toán bảo mật",
       "type": "approval",
-      "taskPrompt": "Đối chiếu threat model, evidence từng finding, authn/authz, input handling, secret hygiene, retest/remediation và các High/Critical chưa giải quyết; không tự ghi production hoặc mở rộng scan scope. GO nghiệm thu báo cáo audit (chỉ chất lượng và tính đầy đủ của báo cáo, không phải GO release) khi scope/ủy quyền/phiên bản khớp, có evidence hiện tại cho mọi control bắt buộc kể cả kết quả fail, N/A có lý do; mỗi finding đã xác minh có ID, severity/impact, reproduce an toàn đã khử nhạy cảm, owner, stop/containment, remediation và hạn xử lý, retention và kiểm soát truy cập bằng chứng; mục đã sửa có retest. Nếu High/Critical hoặc blocker đã xác minh còn mở, ghi security readiness FAIL/BLOCKED tách biệt khỏi report GO, dừng thao tác không an toàn và escalation tới owner có quyền; báo cáo hoàn chỉnh chỉ được bàn giao sang bước remediation đã được ủy quyền (ví dụ stage-2 của pipeline security). Không tự đánh dấu security readiness PASS, không release hoặc cấp quyền production; gate chung cuối pipeline vẫn phải từ chối nếu High/Critical hoặc blocker chưa đóng bằng retest thực. NO-GO báo cáo nếu scope/ủy quyền không rõ hoặc bị vượt, thiếu control/evidence bắt buộc, finding chưa xác minh, thiếu owner/stop/remediation/retention, lộ secret, hoặc cố che kết quả fail thành PASS. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-engineering-plan, lf-security-hardening, lf-security-review, lf-critique. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí nghiệm thu báo cáo chưa đạt, quyền chưa rõ hoặc còn blocker về tính đầy đủ/an toàn của báo cáo, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "security-engineer",
-      "position": {
-        "x": 1325,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Đối chiếu phát hiện lỗ hổng, bằng chứng PoC/test phân quyền và khuyến nghị khắc phục cùng SHA commit hiện tại. Đọc hiện vật: lf-engineering-plan, lf-security-report, lf-critique, lf-qa-report. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng kiểm tra ranh giới authn/authz hoặc còn lỗ hổng Critical/High chưa xử lý, từ chối trả về security-engineer. Đọc đầy đủ hiện vật hiện hành kèm SHA commit: lf-engineering-plan, lf-security-hardening, lf-critique, lf-qa-plan. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Từ chối trả về security-engineer nếu thiếu bằng chứng."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
-      "source": "engineering-lead-plan",
+      "id": "e1",
+      "source": "engineering-lead",
       "target": "approve-plan",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "approve-plan",
       "target": "security-engineer",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e3",
       "source": "security-engineer",
-      "target": "security-auditor",
-      "when": "success"
-    },
-    {
-      "id": "e-4",
-      "source": "security-auditor",
       "target": "adversarial-reviewer",
       "when": "success"
     },
     {
-      "id": "e-5",
+      "id": "e4",
       "source": "adversarial-reviewer",
+      "target": "qa-lead",
+      "when": "success"
+    },
+    {
+      "id": "e5",
+      "source": "qa-lead",
       "target": "accept",
       "when": "success"
     }

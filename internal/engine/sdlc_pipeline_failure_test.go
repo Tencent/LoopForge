@@ -17,7 +17,7 @@ func TestSDLCRequiredSOPFailureStopsPipeline(t *testing.T) {
 	if !runtime.NativeSandboxAvailable(domain.SandboxDriverNative) {
 		t.Skip("native sandbox unavailable")
 	}
-	raw, err := os.ReadFile("../../catalog/universal-engineering-v1/pipelines/lf-pipeline-certification.json")
+	raw, err := os.ReadFile("../../catalog/universal-engineering-v1/pipelines/lf-pipeline-bug.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +50,20 @@ func TestSDLCRequiredSOPFailureStopsPipeline(t *testing.T) {
 		}
 		if err := s.PutWorkflow(child); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for i := range pipeline.Nodes {
+		n := &pipeline.Nodes[i]
+		if n.Type != "agent" {
+			continue
+		}
+		n.Type = "script"
+		n.AgentID = ""
+		n.ScriptLanguage = "shell"
+		n.ExecutionScope = domain.ExecutionScopeRun
+		n.Script = "set -eu\n"
+		for _, a := range n.ArtifactOutputs {
+			n.Script += "printf '%s\\n' 'fixture' > " + shellSingleQuote(a.Path) + "\n"
 		}
 	}
 	if err := s.PutWorkflow(pipeline); err != nil {

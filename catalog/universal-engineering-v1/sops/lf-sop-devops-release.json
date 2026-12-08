@@ -1,0 +1,141 @@
+{
+  "id": "lf-sop-devops-release",
+  "name": "Hạ tầng CI/CD & Vận hành phát hành",
+  "version": 1,
+  "revision": 0,
+  "status": "draft",
+  "description": "Mục tiêu: Thiết lập quy trình CI/CD, kiểm tra cấu hình container, quan sát vận hành (observability), bảo mật triển khai và sẵn sàng phát hành.\nKích hoạt: Khi thiết lập pipeline build/test tự động, chuẩn hóa Docker/K8s hoặc nghiệm thu điều kiện phát hành.\nĐiều kiện đầu vào: Kho mã nguồn, cấu hình môi trường/CI hiện có và ràng buộc SLA/bảo mật.\nHoàn thành: CI/CD và kịch bản kiểm tra phát hành hoạt động ổn định, đủ tiêu chí rollback, được security và QA xác nhận trước cổng phê duyệt.\nKiểm soát chuyên môn: Tách bạch thiết kế kế hoạch phát hành, cấu hình DevOps/SRE, rà soát bảo mật/QA và chuẩn bị hồ sơ bàn giao.\nBằng chứng nghiệm thu: Lệnh kiểm thử cấu hình CI/Docker, báo cáo SLO/observability, checklist rollback kèm SHA commit và báo cáo sẵn sàng phát hành.",
+  "sandboxProfileId": "generic-docker",
+  "tags": [
+    "devops",
+    "cicd",
+    "release",
+    "sre"
+  ],
+  "nodes": [
+    {
+      "id": "engineering-lead",
+      "name": "Trưởng nhóm kỹ thuật",
+      "type": "agent",
+      "agentId": "lf-role-engineering-lead",
+      "artifactOutputs": [
+        {
+          "name": "lf-engineering-plan",
+          "path": "lf-engineering-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "approve-plan",
+      "name": "Duyệt kế hoạch hạ tầng & phát hành",
+      "type": "approval",
+      "rejectTo": "engineering-lead",
+      "maxReworks": 2,
+      "taskPrompt": "Kiểm tra kế hoạch CI/CD và phát hành trong lf-engineering-plan cùng baseline SHA. GO khi phạm vi hạ tầng, tiêu chí SLO và phương án rollback khả thi. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bước kiểm chứng hoặc rollback chưa rõ, từ chối trả về engineering-lead."
+    },
+    {
+      "id": "devops-engineer",
+      "name": "Kỹ sư DevOps & Độ tin cậy",
+      "type": "agent",
+      "agentId": "lf-role-devops-engineer",
+      "artifactOutputs": [
+        {
+          "name": "lf-devops-report",
+          "path": "lf-devops-report.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "security-engineer",
+      "name": "Kỹ sư & Kiểm toán bảo mật",
+      "type": "agent",
+      "agentId": "lf-role-security-engineer",
+      "artifactOutputs": [
+        {
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "qa-lead",
+      "name": "Trưởng nhóm QA & Kiểm thử",
+      "type": "agent",
+      "agentId": "lf-role-qa-lead",
+      "artifactOutputs": [
+        {
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "delivery-manager",
+      "name": "Quản lý bàn giao & Phát hành",
+      "type": "agent",
+      "agentId": "lf-role-delivery-manager",
+      "artifactOutputs": [
+        {
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "accept",
+      "name": "Nghiệm thu sẵn sàng phát hành",
+      "type": "approval",
+      "rejectTo": "devops-engineer",
+      "maxReworks": 2,
+      "taskPrompt": "Đối chiếu toàn bộ hiện vật: lf-engineering-plan, lf-devops-report, lf-security-report, lf-qa-report, lf-delivery-status cùng commit SHA hiện tại. GO khi kiểm thử CI/CD/hạ tầng đạt chuẩn, không còn blocker bảo mật và phương án rollback đã kiểm chứng. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng chạy thật hoặc còn rủi ro nghiêm trọng, từ chối trả về devops-engineer. Đọc đầy đủ hiện vật hiện hành kèm SHA commit: lf-engineering-plan, lf-devops-report, lf-security-hardening, lf-qa-plan, lf-delivery-status. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Từ chối trả về devops-engineer nếu thiếu bằng chứng."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "engineering-lead",
+      "target": "approve-plan",
+      "when": "success"
+    },
+    {
+      "id": "e2",
+      "source": "approve-plan",
+      "target": "devops-engineer",
+      "when": "success"
+    },
+    {
+      "id": "e3",
+      "source": "devops-engineer",
+      "target": "security-engineer",
+      "when": "success"
+    },
+    {
+      "id": "e4",
+      "source": "security-engineer",
+      "target": "qa-lead",
+      "when": "success"
+    },
+    {
+      "id": "e5",
+      "source": "qa-lead",
+      "target": "delivery-manager",
+      "when": "success"
+    },
+    {
+      "id": "e6",
+      "source": "delivery-manager",
+      "target": "accept",
+      "when": "success"
+    }
+  ]
+}

@@ -237,11 +237,35 @@
 .artifact-file-icon{flex:none;box-sizing:border-box;width:44px;height:28px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:var(--blue-soft);color:var(--blue);font-size:9.5px;font-weight:700;letter-spacing:.02em;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .approval-callout{display:flex;flex-direction:column;flex-shrink:0;min-height:fit-content;overflow:visible;gap:12px;margin:14px 20px 0;padding:16px 20px;border:1px solid rgba(245,158,11,.45);border-radius:12px;background:rgba(251,191,36,.08);box-sizing:border-box}
 .approval-callout.failed{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.07)}
+.approval-callout.succeeded{border-color:rgba(16,185,129,.42);background:rgba(16,185,129,.07)}
 .approval-callout .callout-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .approval-callout .callout-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .approval-callout .callout-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;line-height:1.2}
 .approval-callout .callout-badge.human{background:rgba(245,158,11,.18);color:var(--amber);border:1px solid rgba(245,158,11,.35)}
 .approval-callout .callout-badge.failed{background:rgba(239,68,68,.18);color:var(--red);border:1px solid rgba(239,68,68,.35)}
+.approval-callout .callout-badge.succeeded{background:rgba(16,185,129,.16);color:#059669;border:1px solid rgba(16,185,129,.35)}
+.run-final-stats{font-size:12.5px;color:var(--muted-2)}
+.run-final-summary{margin:0;font-size:13px;line-height:1.55;color:var(--text);white-space:pre-wrap;word-break:break-word}
+.run-final-deliverables{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.run-final-deliverables .button{max-width:100%;gap:6px;background:var(--panel);border-color:var(--line-strong)}
+.run-final-deliverables .button small{color:var(--muted-2);font-weight:500}
+.run-final-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:2px}
+.sop-tier-bar{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:4px}
+.sop-tier-pill{border:1px solid var(--hui-border);background:var(--hui-surface);color:var(--hui-muted);border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:600;cursor:pointer;transition:all .16s ease}
+.sop-tier-pill:hover{border-color:var(--hui-border-strong);color:var(--hui-text)}
+.sop-tier-pill.active{background:var(--hui-accent);border-color:var(--hui-accent);color:#fff}
+.sop-catalog-section{grid-column:1/-1;display:flex;flex-direction:column;gap:12px;margin-top:6px}
+.sop-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:10px 2px 6px;border-bottom:1px solid var(--hui-border-soft)}
+.sop-section-head h2{margin:0;font-size:15px;font-weight:700;color:var(--hui-text)}
+.sop-section-head p{margin:3px 0 0;font-size:12.5px;color:var(--hui-muted);line-height:1.45}
+.sop-section-count{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:22px;padding:0 8px;border-radius:999px;background:var(--hui-soft);color:var(--hui-muted);font-size:12px;font-weight:600}
+.sop-catalog-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.sop-tier-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:11.5px;font-weight:600;white-space:nowrap;line-height:18px;border:1px solid transparent}
+.sop-tier-badge.main{background:rgba(59,130,246,.12);color:#2563eb;border-color:rgba(59,130,246,.28)}
+.sop-tier-badge.starter{background:rgba(20,184,166,.12);color:#0f766e;border-color:rgba(20,184,166,.28)}
+.sop-tier-badge.sub-pr{background:rgba(245,158,11,.12);color:#b45309;border-color:rgba(245,158,11,.28)}
+.sop-tier-badge.sub{background:rgba(100,116,139,.1);color:#475569;border-color:rgba(100,116,139,.22)}
+#sopsView .sop-card-head>div{flex-wrap:wrap}
 .approval-callout b.callout-title,.approval-callout>div>b{font-size:15px;font-weight:700;color:var(--text)}
 .approval-callout.failed b.callout-title{color:var(--red)}
 .approval-callout .callout-node-name{font-size:13px;color:var(--muted-2)}

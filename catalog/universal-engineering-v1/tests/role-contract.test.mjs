@@ -12,7 +12,7 @@ function detects(errors, field) {
   assert.ok(errors.some(error => error.includes(field)), `expected ${field}, got ${JSON.stringify(errors)}`);
 }
 
-test('all 32 actual candidate roles have complete, distinct contracts', () => {
+test('all 14 actual candidate roles have complete, distinct contracts', () => {
   assert.deepEqual(validateRoleContracts(fixture), []);
 });
 

@@ -16,12 +16,6 @@
       "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 100,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -36,12 +30,6 @@
       "name": "Kiến trúc sư giải pháp",
       "type": "agent",
       "agentId": "lf-role-solution-architect",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 345,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-architecture",
@@ -55,7 +43,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt kế hoạch",
       "type": "approval",
-      "taskPrompt": "Xác nhận nhu cầu, scope/out-of-scope, acceptance criteria, interface dependencies và constraints; phi chức năng/rủi ro còn mơ hồ phải được làm rõ. GO khi mỗi scope-in có outcome và tiêu chí đo, dependency ngoài team có owner và assumption rõ, constraints và out-of-scope không mâu thuẫn. NO-GO nếu chưa định nghĩa quyền, dữ liệu hoặc interface cốt lõi cần quyết định. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-architecture. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
+      "taskPrompt": "Xác nhận nhu cầu, scope/out-of-scope, acceptance criteria, interface dependencies và constraints; phi chức năng/rủi ro còn mơ hồ phải được làm rõ. GO khi mỗi scope-in có outcome và tiêu chí đo, dependency ngoài team có owner và assumption rõ, constraints và out-of-scope không mâu thuẫn. NO-GO nếu chưa định nghĩa quyền, dữ liệu hoặc interface cốt lõi cần quyết định. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-architecture. Đối chiếu nội dung và attempt hiện tại (kèm SHA nếu có) với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Cổng phê duyệt được thẩm định theo tiêu chí trên Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "business-analyst",
@@ -69,12 +57,6 @@
       "name": "Trưởng nhóm kỹ thuật",
       "type": "agent",
       "agentId": "lf-role-engineering-lead",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 835,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-engineering-plan",
@@ -86,15 +68,9 @@
     },
     {
       "id": "qa-lead",
-      "name": "Trưởng nhóm bảo đảm chất lượng",
+      "name": "Trưởng nhóm QA & Kiểm thử",
       "type": "agent",
       "agentId": "lf-role-qa-lead",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1080,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-qa-plan",
@@ -108,7 +84,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra plan khả thi, file/contract ownership, đường găng, test matrix và rollback; không báo feature hoàn thành chỉ vì kế hoạch đã duyệt. GO cho kế hoạch nếu tất cả acceptance criteria có task và test thường/âm tính dự kiến, các task có input/output và thứ tự khả thi, không có vòng phụ thuộc, thay đổi rủi ro cao có rollback/owner. NO-GO nếu requirement không được cover, estimates không có căn cứ hoặc blocker chưa giải quyết; đây không phải bằng chứng feature đã chạy. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-architecture, lf-engineering-plan, lf-qa-plan. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
+      "taskPrompt": "Kiểm tra plan khả thi, file/contract ownership, đường găng, test matrix và rollback; không báo feature hoàn thành chỉ vì kế hoạch đã duyệt. GO cho kế hoạch nếu tất cả acceptance criteria có task và test thường/âm tính dự kiến, các task có input/output và thứ tự khả thi, không có vòng phụ thuộc, thay đổi rủi ro cao có rollback/owner. NO-GO nếu requirement không được cover, estimates không có căn cứ hoặc blocker chưa giải quyết; đây không phải bằng chứng feature đã chạy. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại kèm SHA commit mới nhất: lf-requirements, lf-architecture, lf-engineering-plan, lf-qa-plan. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng thực thi hoặc còn lỗi chưa xử lý, từ chối trả về engineering-lead.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "engineering-lead",
@@ -120,31 +96,31 @@
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "business-analyst",
       "target": "solution-architect",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "solution-architect",
       "target": "approve-plan",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e3",
       "source": "approve-plan",
       "target": "engineering-lead",
       "when": "success"
     },
     {
-      "id": "e-4",
+      "id": "e4",
       "source": "engineering-lead",
       "target": "qa-lead",
       "when": "success"
     },
     {
-      "id": "e-5",
+      "id": "e5",
       "source": "qa-lead",
       "target": "accept",
       "when": "success"

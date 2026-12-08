@@ -209,7 +209,10 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if !h.requireProjectWriter(c, req.ProjectID, workflowProject) {
 			return
 		}
-		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
+		executionContext := domain.TelemetryContext{
+			ProjectID:         req.ProjectID,
+			ResponsibleUserID: project.OwnerID,
+		}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
 			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)

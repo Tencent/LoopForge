@@ -78,8 +78,8 @@ func TestSDLCCatalogImportDrafts(t *testing.T) {
 	if err := json.Unmarshal(read(filepath.Join(root, "role-pack.json")), &pack); err != nil {
 		t.Fatal(err)
 	}
-	if len(pack.Roles) != 32 {
-		t.Fatal("expected 32 roles")
+	if len(pack.Roles) != 14 {
+		t.Fatal("expected 14 roles")
 	}
 	for _, a := range pack.Roles {
 		a.ProjectID = project
@@ -133,7 +133,7 @@ func TestSDLCCatalogImportDrafts(t *testing.T) {
 			count++
 		}
 	}
-	if count != 32 {
+	if count != 14 {
 		t.Fatalf("workflows %d", count)
 	}
 }

@@ -134,7 +134,7 @@ func TestCatalogBindingMaterializesEveryDraftRoleCoreSkill(t *testing.T) {
 	if err := json.Unmarshal(read(filepath.Join(root, "capability", "manifest.json")), &capability); err != nil {
 		t.Fatal(err)
 	}
-	if len(pack.Roles) != 32 || len(capability.Skills) != 20 {
+	if len(pack.Roles) != 14 || len(capability.Skills) != 20 {
 		t.Fatalf("unexpected pack count: %d roles, %d skills", len(pack.Roles), len(capability.Skills))
 	}
 	defs := make(map[string]domain.SkillDefinition, len(capability.Skills))

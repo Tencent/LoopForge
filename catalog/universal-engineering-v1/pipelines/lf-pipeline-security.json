@@ -1,14 +1,16 @@
 {
   "id": "lf-pipeline-security",
-  "name": "Tăng cường bảo mật",
+  "name": "Kiểm toán & Gia cố bảo mật hệ thống",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Mục tiêu: Giảm rủi ro bảo mật đã xác định bằng quy trình audit trước, sửa backend có phạm vi, rồi retest độc lập cùng phiên bản thay vì đóng finding trên giấy.\nĐiều kiện bắt đầu: Có ủy quyền phạm vi audit/khắc phục, asset và threat model, baseline phiên bản, dữ liệu thử tổng hợp, severity rubric, môi trường cách ly, quy tắc xử lý secret và disclosure.\nChiến lược điều phối: stage-1 audit và phân loại finding theo exploitability/impact trong lf-security-review, lập hướng remediation → stage-2 sửa backend theo contract, unit/integration và negative permission tests → stage-3 audit lại diff, retest finding gốc và kiểm regression security. Phân biệt report cùng tên theo node, attempt, SHA-256 từ manifest ancestor thành công, đối chiếu finding ID trước/sau và candidate SHA; chặng lỗi dừng, accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Duyệt độc lập khi finding High/Critical và blocker đã được khắc phục, retest có bằng chứng fail-before/pass-after trên đúng phạm vi/phiên bản, test/required checks và contract tương thích; rủi ro dư không blocking có severity, owner, mitigation. Không mở rộng audit, tiết lộ secret, tự merge hay deploy.",
+  "description": "Mục tiêu: Kiểm toán bề mặt tấn công, triển khai bản vá/gia cố bảo mật tầng máy chủ và thẩm định lại độc lập trước khi phát hành PR.\nĐiều kiện bắt đầu: Yêu cầu kiểm toán bảo mật, CVE cần khắc phục hoặc tính năng liên quan đến xác thực/dữ liệu nhạy cảm.\nChiến lược điều phối: Chặng 1 lập mô hình đe dọa và danh sách lỗ hổng; chặng 2 triển khai bản vá backend kèm test; chặng 3 phản biện và tái kiểm bảo mật.\nCổng kết thúc: Kết thúc bằng cổng phê duyệt con người (accept) xác nhận zero blocker bảo mật và đầy đủ bằng chứng SHA trước khi mở Pull Request.",
   "sandboxProfileId": "generic-docker",
   "tags": [
-    "lf-universal-v1",
-    "pipeline"
+    "pipeline",
+    "security",
+    "hardening",
+    "pr"
   ],
   "nodes": [
     {
@@ -16,11 +18,7 @@
       "name": "Kiểm toán bảo mật",
       "type": "sop",
       "sopWorkflowId": "lf-sop-security-audit",
-      "maxAttempts": 1,
-      "position": {
-        "x": 100,
-        "y": 150
-      },
+      "sopArtifactInputs": [],
       "artifactOutputs": [
         {
           "name": "lf-engineering-plan",
@@ -35,14 +33,14 @@
           "required": true
         },
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
+          "name": "lf-critique",
+          "path": "lf-critique.md",
           "mediaType": "text/markdown",
           "required": true
         },
         {
-          "name": "lf-critique",
-          "path": "lf-critique.md",
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -53,11 +51,24 @@
       "name": "Phát triển dịch vụ máy chủ",
       "type": "sop",
       "sopWorkflowId": "lf-sop-backend-delivery",
-      "maxAttempts": 1,
-      "position": {
-        "x": 345,
-        "y": 150
-      },
+      "sopArtifactInputs": [
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-security-hardening"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-critique"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-qa-plan"
+        }
+      ],
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -66,8 +77,8 @@
           "required": true
         },
         {
-          "name": "lf-api-contract",
-          "path": "lf-api-contract.md",
+          "name": "lf-architecture",
+          "path": "lf-architecture.md",
           "mediaType": "text/markdown",
           "required": true
         },
@@ -84,51 +95,8 @@
           "required": true
         },
         {
-          "name": "lf-test-report",
-          "path": "lf-test-report.md",
-          "mediaType": "text/markdown",
-          "required": true
-        },
-        {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
-          "mediaType": "text/markdown",
-          "required": true
-        }
-      ],
-      "sopArtifactInputs": [
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-engineering-plan"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-security-hardening"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-security-review"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-critique"
-        }
-      ]
-    },
-    {
-      "id": "stage-3",
-      "name": "Kiểm toán bảo mật",
-      "type": "sop",
-      "sopWorkflowId": "lf-sop-security-audit",
-      "maxAttempts": 1,
-      "position": {
-        "x": 590,
-        "y": 150
-      },
-      "artifactOutputs": [
-        {
-          "name": "lf-engineering-plan",
-          "path": "lf-engineering-plan.md",
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
         },
@@ -139,18 +107,18 @@
           "required": true
         },
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
-          "mediaType": "text/markdown",
-          "required": true
-        },
-        {
-          "name": "lf-critique",
-          "path": "lf-critique.md",
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
           "mediaType": "text/markdown",
           "required": true
         }
-      ],
+      ]
+    },
+    {
+      "id": "stage-3",
+      "name": "Thẩm định mã độc lập",
+      "type": "sop",
+      "sopWorkflowId": "lf-sop-code-review",
       "sopArtifactInputs": [
         {
           "sourceNodeId": "stage-1",
@@ -162,11 +130,11 @@
         },
         {
           "sourceNodeId": "stage-1",
-          "name": "lf-security-review"
+          "name": "lf-critique"
         },
         {
           "sourceNodeId": "stage-1",
-          "name": "lf-critique"
+          "name": "lf-qa-plan"
         },
         {
           "sourceNodeId": "stage-2",
@@ -174,7 +142,7 @@
         },
         {
           "sourceNodeId": "stage-2",
-          "name": "lf-api-contract"
+          "name": "lf-architecture"
         },
         {
           "sourceNodeId": "stage-2",
@@ -186,33 +154,51 @@
         },
         {
           "sourceNodeId": "stage-2",
-          "name": "lf-test-report"
+          "name": "lf-qa-plan"
         },
         {
           "sourceNodeId": "stage-2",
-          "name": "lf-security-review"
+          "name": "lf-security-hardening"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-delivery-status"
+        }
+      ],
+      "artifactOutputs": [
+        {
+          "name": "lf-code-review",
+          "path": "lf-code-review.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-critique",
+          "path": "lf-critique.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
+          "mediaType": "text/markdown",
+          "required": true
         }
       ]
     },
     {
       "id": "accept",
-      "name": "Phê duyệt tổng thể",
+      "name": "Nghiệm thu toàn bộ Pipeline",
       "type": "approval",
-      "taskPrompt": "Đối chiếu finding ID, severity, bằng chứng khai thác an toàn và phạm vi stage-1 với diff/remediation, lf-backend-report và lf-test-report stage-2; kiểm quyền truy cập, contract và negative/regression tests. Kiểm stage-3 retest độc lập trên candidate, xác minh lf-security-review từng stage bằng manifest node/attempt/tên/SHA-256, không thay finding status bằng mô tả không có test. Chỉ người thẩm định có quyền, độc lập với người sửa, duyệt khi High/Critical và blocker đã đóng bằng retest và required checks đạt. Các rủi ro không blocking ghi severity, tác động, mitigation, owner; thiếu hoặc không đạt thì từ chối kèm finding/tiêu chí, quay stage-1 tối đa 2 rework. Không tự chấp thuận, mở scope, lộ secret, merge hoặc deploy.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "stage-1",
-      "position": {
-        "x": 835,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Đối chiếu toàn bộ hiện vật xuyên suốt các chặng trong Kiểm toán & Gia cố bảo mật hệ thống cùng SHA commit cuối cùng: lf-engineering-plan, lf-security-hardening, lf-critique, lf-qa-plan, lf-requirements, lf-architecture, lf-backend-report, lf-code-review, lf-qa-plan, lf-security-hardening, lf-delivery-status, lf-code-review, lf-critique, lf-security-hardening. GO khi mọi chặng đạt tiêu chí, không còn regression hay lỗi bảo mật chưa xử lý và mã nguồn sạch trên nhánh làm việc. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng thực thi hoặc tiêu chí chưa đạt, từ chối trả về stage-1."
     },
     {
       "id": "publish-pr",
-      "name": "Quản lý bàn giao",
+      "name": "Quản lý bàn giao & Phát hành",
       "type": "agent",
       "agentId": "lf-role-delivery-manager",
-      "taskPrompt": "Sau khi con người đã phê duyệt tổng thể, kiểm tra kho mã nguồn Git được gắn trong {{repository}} và đối chiếu nhánh làm việc hiện tại so với nhánh gốc (default branch).\n1) Nếu có thay đổi hoặc commit mới trên nhánh làm việc so với nhánh gốc và kho mã có remote hợp lệ: đẩy nhánh lên remote bằng `git push -u origin HEAD`, rồi tạo Pull Request bằng `gh pr create --title ... --body ...` (hoặc cập nhật PR đang mở nếu nhánh đã có PR) kèm tóm tắt thay đổi và bằng chứng kiểm thử/review từ các bước trước; tuyệt đối không tự merge.\n2) Nếu không có kho Git hợp lệ, không có remote hoặc chưa có commit mới so với nhánh gốc: ghi rõ trạng thái bỏ qua kèm lý do cụ thể vào báo cáo `lf-delivery-status.md` và không làm hỏng mã nguồn.\n3) Luôn ghi đầy đủ trạng thái push, URL PR (nếu có), tên nhánh, base branch và commit SHA cuối cùng vào `lf-delivery-status.md`.",
       "artifactOutputs": [
         {
           "name": "lf-delivery-status",
@@ -221,34 +207,30 @@
           "required": true
         }
       ],
-      "maxAttempts": 2,
-      "position": {
-        "x": 1080,
-        "y": 150
-      }
+      "taskPrompt": "Sau khi Pipeline hoàn tất toàn bộ các chặng và qua cổng phê duyệt cuối cùng, thực hiện bàn giao mã nguồn từ {{repository}}:\n1) Kiểm tra nhánh làm việc hiện tại và đảm bảo không còn thay đổi mã nguồn hợp lệ nào chưa được commit sạch (loại trừ `.agentflow`, `node_modules`, tệp build tạm).\n2) Đối chiếu commit mới trên nhánh làm việc so với nhánh gốc (default branch); nếu không có bất kỳ commit/diff mới nào hoặc `git push -u origin HEAD` / `gh pr create` thất bại, ghi rõ nguyên nhân vào `lf-delivery-status.md` và gọi `submit_gate_result` với `decision: \"fail\"`.\n3) Khi push và tạo/cập nhật Pull Request thành công: tổng hợp URL Pull Request, tên nhánh, base branch, commit SHA cuối cùng và bằng chứng kiểm thử xuyên suốt các chặng vào `lf-delivery-status.md`, rồi gọi `submit_gate_result` với `decision: \"pass\"`."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "stage-1",
       "target": "stage-2",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "stage-2",
       "target": "stage-3",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e3",
       "source": "stage-3",
       "target": "accept",
       "when": "success"
     },
     {
-      "id": "e-4",
+      "id": "e4",
       "source": "accept",
       "target": "publish-pr",
       "when": "success"

@@ -6,11 +6,11 @@ import {fileURLToPath} from 'node:url';
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const load=p=>JSON.parse(fs.readFileSync(path.join(root,p),'utf8'));
 
-test('20 kỹ năng mới đều được đăng ký, có SKILL.md và gắn đúng vào 32 vai trò',()=>{
+test('20 kỹ năng mới đều được đăng ký, có SKILL.md và gắn đúng vào 14 vai trò',()=>{
  const skills=load('capability/manifest.json').skills;
  const roles=load('role-pack.json').roles;
  assert.equal(skills.length,20);
- assert.equal(roles.length,32);
+ assert.equal(roles.length,14);
  const bound=new Set();
  for(const s of skills){
   const body=fs.readFileSync(path.join(root,'capability','skills',s.id,'SKILL.md'),'utf8');

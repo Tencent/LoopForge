@@ -16,12 +16,6 @@
       "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 100,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -36,12 +30,6 @@
       "name": "Kiến trúc sư giải pháp",
       "type": "agent",
       "agentId": "lf-role-solution-architect",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 345,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-architecture",
@@ -55,7 +43,7 @@
       "id": "approve-plan",
       "name": "Phê duyệt kế hoạch",
       "type": "approval",
-      "taskPrompt": "Xác nhận luồng người dùng, contract UI/API/data, design constraints, điểm tích hợp, phân quyền và test end-to-end/rollback. GO khi có mapping journey→API→data/invariant, authz actor-resource, states lỗi/tải và fixture E2E, rollout/rollback cho khác phiên bản nếu liên quan. NO-GO nếu các lớp dùng contract mâu thuẫn hoặc chưa định nghĩa hành vi khi ghi lỗi. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-architecture. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
+      "taskPrompt": "Xác nhận luồng người dùng, contract UI/API/data, design constraints, điểm tích hợp, phân quyền và test end-to-end/rollback. GO khi có mapping journey→API→data/invariant, authz actor-resource, states lỗi/tải và fixture E2E, rollout/rollback cho khác phiên bản nếu liên quan. NO-GO nếu các lớp dùng contract mâu thuẫn hoặc chưa định nghĩa hành vi khi ghi lỗi. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-architecture. Đối chiếu nội dung và attempt hiện tại (kèm SHA nếu có) với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Cổng phê duyệt được thẩm định theo tiêu chí trên Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "business-analyst",
@@ -69,12 +57,6 @@
       "name": "Kỹ sư toàn ngăn xếp",
       "type": "agent",
       "agentId": "lf-role-fullstack-engineer",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 835,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-fullstack-report",
@@ -89,12 +71,6 @@
       "name": "Chuyên gia thẩm định mã cấp cao",
       "type": "agent",
       "agentId": "lf-role-senior-code-reviewer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1080,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-code-review",
@@ -106,19 +82,13 @@
     },
     {
       "id": "test-automation-engineer",
-      "name": "Kỹ sư kiểm thử tự động",
+      "name": "Trưởng nhóm QA & Kiểm thử",
       "type": "agent",
-      "agentId": "lf-role-test-automation-engineer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1325,
-        "y": 150
-      },
+      "agentId": "lf-role-qa-lead",
       "artifactOutputs": [
         {
-          "name": "lf-test-report",
-          "path": "lf-test-report.md",
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -126,19 +96,13 @@
     },
     {
       "id": "security-auditor",
-      "name": "Kiểm toán viên bảo mật",
+      "name": "Kỹ sư & Kiểm toán bảo mật",
       "type": "agent",
-      "agentId": "lf-role-security-auditor",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1570,
-        "y": 150
-      },
+      "agentId": "lf-role-security-engineer",
       "artifactOutputs": [
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -148,7 +112,7 @@
       "id": "accept",
       "name": "Nghiệm thu độc lập",
       "type": "approval",
-      "taskPrompt": "Kiểm tra luồng UI/API/data từ môi trường test thật, lỗi biên, migration nếu có, authz, test regression, review độc lập và rollback. GO khi journey thật tạo kết quả đúng ở UI và dữ liệu test, contract/schema khớp, lỗi API có trạng thái phục hồi hợp lệ và không ghi sai/trùng theo cam kết, ca user trái quyền không thay đổi dữ liệu, regression pass và rollback khả thi. NO-GO nếu chỉ dùng mock toàn luồng hoặc có break tương thích chưa duyệt. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-architecture, lf-fullstack-report, lf-code-review, lf-test-report, lf-security-review. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
+      "taskPrompt": "Kiểm tra luồng UI/API/data từ môi trường test thật, lỗi biên, migration nếu có, authz, test regression, review độc lập và rollback. GO khi journey thật tạo kết quả đúng ở UI và dữ liệu test, contract/schema khớp, lỗi API có trạng thái phục hồi hợp lệ và không ghi sai/trùng theo cam kết, ca user trái quyền không thay đổi dữ liệu, regression pass và rollback khả thi. NO-GO nếu chỉ dùng mock toàn luồng hoặc có break tương thích chưa duyệt. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại kèm SHA commit mới nhất: lf-requirements, lf-architecture, lf-fullstack-report, lf-code-review, lf-qa-plan, lf-security-hardening. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng thực thi hoặc còn lỗi chưa xử lý, từ chối trả về fullstack-engineer.",
       "maxAttempts": 1,
       "maxReworks": 2,
       "rejectTo": "fullstack-engineer",
@@ -156,49 +120,70 @@
         "x": 1815,
         "y": 150
       }
+    },
+    {
+      "id": "publish-pr",
+      "name": "Quản lý bàn giao & Phát hành",
+      "type": "agent",
+      "agentId": "lf-role-delivery-manager",
+      "artifactOutputs": [
+        {
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "taskPrompt": "Sau khi hoàn tất nghiệm thu, kiểm tra kho mã nguồn Git được gắn trong {{repository}} và đối chiếu nhánh làm việc hiện tại so với nhánh gốc (default branch).\n0) Nếu đầu vào chứa dòng \"This LOOP node will publish these artifacts to the next parent step\" (tức đang chạy làm chặng con trong một Pipeline cha): KHÔNG push nhánh hay tạo PR sớm ở đây; chỉ kiểm tra nhánh/commit hiện có rồi ghi trạng thái bàn giao trung gian vào `lf-delivery-status.md` để Pipeline chạy tiếp các bước review/test và mở PR ở bước cuối.\n1) Nếu là lượt chạy độc lập và còn thay đổi mã nguồn hợp lệ chưa commit (loại trừ `.agentflow`, `node_modules`, sản phẩm build tạm): `git add` và `git commit` sạch trước khi đẩy.\n2) Nếu có commit mới trên nhánh làm việc so với nhánh gốc và kho mã có remote hợp lệ: đẩy nhánh lên remote bằng `git push -u origin HEAD`, rồi tạo Pull Request bằng `gh pr create --title ... --body ...` (hoặc cập nhật PR đang mở nếu nhánh đã có PR) kèm tóm tắt thay đổi và bằng chứng kiểm thử/review từ các bước trước; tuyệt đối không tự merge hoặc push thẳng lên nhánh chính.\n3) Nếu là lượt chạy độc lập (KHÔNG chứa dòng \"This LOOP node will publish these artifacts to the next parent step\") mà `git diff main...HEAD` (hoặc so với nhánh gốc) và `git status --porcelain` trong repo KHÔNG có bất kỳ thay đổi mã nguồn/commit mới nào, HOẶC bước `git push` / `gh pr create` thất bại: ghi rõ nguyên nhân cụ thể vào `lf-delivery-status.md` và BẮT BUỘC gọi `submit_gate_result` với `decision: \"fail\"` (tuyệt đối không trả `pass` hoặc `human`).\n4) Khi `git push -u origin HEAD` và `gh pr create` (hoặc cập nhật PR đang mở) thành công: ghi đầy đủ URL Pull Request, tên nhánh, base branch, trạng thái commit/push và commit SHA cuối cùng vào `lf-delivery-status.md`, rồi gọi `submit_gate_result` với `decision: \"pass\"`."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "business-analyst",
       "target": "solution-architect",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "solution-architect",
       "target": "approve-plan",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e3",
       "source": "approve-plan",
       "target": "fullstack-engineer",
       "when": "success"
     },
     {
-      "id": "e-4",
+      "id": "e4",
       "source": "fullstack-engineer",
       "target": "senior-code-reviewer",
       "when": "success"
     },
     {
-      "id": "e-5",
+      "id": "e5",
       "source": "senior-code-reviewer",
       "target": "test-automation-engineer",
       "when": "success"
     },
     {
-      "id": "e-6",
+      "id": "e6",
       "source": "test-automation-engineer",
       "target": "security-auditor",
       "when": "success"
     },
     {
-      "id": "e-7",
+      "id": "e7",
       "source": "security-auditor",
       "target": "accept",
+      "when": "success"
+    },
+    {
+      "id": "e8",
+      "source": "accept",
+      "target": "publish-pr",
       "when": "success"
     }
   ]

@@ -319,3 +319,95 @@ func TestRunHasNodeFailureEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedWorkflowFallbackToProjectEnabledBot(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.credentialKeyring() == nil {
+		s.SetCredentialKeyring(testCredentialKeyring)
+	}
+	const projectID = "project-shared-fallback"
+	if err := s.PutProject(domain.Project{ID: projectID, Name: "PromptAtlas"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	tgBot := domain.NotificationBot{
+		ID:        "bot-tg-fallback",
+		ProjectID: projectID,
+		Channel:   domain.BotChannelTelegram,
+		Name:      "Telegram Bot",
+		BotID:     "musa_assistant_bot",
+		Enabled:   true,
+		Target:    &domain.BotChat{ID: "1817542369", Name: "Operator", Type: "single", VerifiedAt: &now},
+	}
+	if err := s.SaveNotificationBot(tgBot, "secret-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Create(&domain.BotUserBinding{
+		ID:               botIdentityID(tgBot.IdentityScope(), "1817542369"),
+		ConfigID:         tgBot.ID,
+		Channel:          domain.BotChannelTelegram,
+		BotID:            tgBot.IdentityScope(),
+		SenderID:         "1817542369",
+		UserID:           1,
+		TargetVerifiedAt: &now,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	sharedRun := domain.Run{
+		ID:               "run-shared-wait",
+		WorkflowID:       "lf-sop-fullstack-delivery",
+		Status:           "waiting",
+		ExecutionContext: domain.TelemetryContext{ProjectID: projectID, Language: "vi-VN"},
+		WorkflowSnapshot: domain.WorkflowDefinition{
+			ID:     "lf-sop-fullstack-delivery",
+			Name:   "Triển khai Fullstack",
+			Shared: true,
+			Nodes: []domain.WorkflowNode{
+				{ID: "accept", Name: "Phê duyệt", Type: "approval"},
+			},
+		},
+		Nodes: map[string]*domain.NodeRun{
+			"accept": {NodeID: "accept", Status: "waiting_approval", Attempt: 1},
+		},
+		Events: []domain.RunEvent{
+			{ID: "evt-wait-1", NodeID: "accept", Type: "gate.waiting", Timestamp: now},
+		},
+	}
+	if err := s.PutRun(sharedRun); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.NotificationDeliveries(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waitingItems []domain.NotificationDelivery
+	for _, it := range items {
+		if it.EventType == "waiting" {
+			waitingItems = append(waitingItems, it)
+		}
+	}
+	if len(waitingItems) != 1 || waitingItems[0].BotID != tgBot.ID || waitingItems[0].NodeID != "accept" {
+		t.Fatalf("expected 1 immediate waiting alert for shared SOP, got %+v (all=%+v)", waitingItems, items)
+	}
+
+	// Custom project workflow without Shared/Generic and without explicit bindings should not receive fallback alerts.
+	customRun := sharedRun
+	customRun.ID = "run-custom-nowait"
+	customRun.WorkflowSnapshot.Shared = false
+	customRun.WorkflowSnapshot.Generic = false
+	customRun.Events = []domain.RunEvent{{ID: "evt-wait-2", NodeID: "accept", Type: "gate.waiting", Timestamp: now}}
+	if err := s.PutRun(customRun); err != nil {
+		t.Fatal(err)
+	}
+	afterCustom, _ := s.NotificationDeliveries(projectID)
+	if len(afterCustom) != len(items) {
+		t.Fatalf("custom workflow without explicit notification config should not trigger fallback, got %+v", afterCustom)
+	}
+}

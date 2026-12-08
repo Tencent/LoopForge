@@ -78,8 +78,8 @@ func TestSDLCRoleContractsResolveAfterImport(t *testing.T) {
 	if err := json.Unmarshal(read(filepath.Join(root, "role-pack.json")), &pack); err != nil {
 		t.Fatal(err)
 	}
-	if len(pack.Roles) != 32 {
-		t.Fatalf("expected 32 roles, got %d", len(pack.Roles))
+	if len(pack.Roles) != 14 {
+		t.Fatalf("expected 14 roles, got %d", len(pack.Roles))
 	}
 
 	for _, source := range pack.Roles {

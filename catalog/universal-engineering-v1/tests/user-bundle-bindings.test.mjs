@@ -31,7 +31,7 @@ test('every role has conditional candidate proposals without runtime binding, in
  const declared=roles.map(r=>r.id);for(const r of roles){assert.ok(r.skills.every(id=>!id.startsWith('lf-user-')));assert.deepEqual(r.hooks,[]);assert.deepEqual(r.mcpServers,[]);}
  const sops=fs.readdirSync(path.join(root,'sops')).filter(f=>f.endsWith('.json')).map(f=>data('sops/'+f));
  const pipes=fs.readdirSync(path.join(root,'pipelines')).filter(f=>f.endsWith('.json')).map(f=>data('pipelines/'+f));
- assert.equal(sops.length,24);assert.equal(pipes.length,8);
+ assert.equal(sops.length,10);assert.equal(pipes.length,4);
  for(const w of sops){assert.equal(w.status,'draft');for(const n of w.nodes.filter(n=>n.type==='agent'))assert.ok(declared.includes(n.agentId),w.id);}
  for(const w of pipes){assert.equal(w.status,'draft');for(const n of w.nodes.filter(n=>n.type==='sop'))assert.ok(sops.some(s=>s.id===n.sopWorkflowId),w.id);}
 });

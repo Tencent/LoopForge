@@ -16,12 +16,6 @@
       "name": "Chuyên gia thẩm định mã cấp cao",
       "type": "agent",
       "agentId": "lf-role-senior-code-reviewer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 100,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-code-review",
@@ -36,12 +30,6 @@
       "name": "Chuyên gia phản biện đối kháng",
       "type": "agent",
       "agentId": "lf-role-adversarial-reviewer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 345,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-critique",
@@ -52,20 +40,14 @@
       ]
     },
     {
-      "id": "security-auditor",
-      "name": "Kiểm toán viên bảo mật",
+      "id": "security-engineer",
+      "name": "Kỹ sư & Kiểm toán bảo mật",
       "type": "agent",
-      "agentId": "lf-role-security-auditor",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 590,
-        "y": 150
-      },
+      "agentId": "lf-role-security-engineer",
       "artifactOutputs": [
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -73,34 +55,29 @@
     },
     {
       "id": "accept",
-      "name": "Nghiệm thu độc lập",
+      "name": "Phê duyệt kết quả thẩm định mã",
       "type": "approval",
-      "taskPrompt": "Xác nhận reviewer khác tác giả, đúng diff/SHA, mỗi finding có bằng chứng và severity, security check/negative cases; kiểm tra tác giả đã xử lý hoặc ghi rõ mọi blocker, không tự merge. GO khi reviewer không phải tác giả, tất cả findings có triage/disposition và từng finding đã sửa có retest trên SHA mới nhất; risk chưa sửa chỉ được deferred nếu không blocking, có severity/impact, owner, mitigation, lý do trì hoãn và follow-up; kiểm tra case chức năng/negative có khả năng tái hiện lỗi từ diff và required checks liên quan. NO-GO nếu còn High/Critical, lỗi contract/permission chưa xử lý, review SHA cũ, deferred risk không có owner/mitigation/lý do/follow-up hoặc CI bắt buộc thiếu; quyết định này không cấp quyền merge. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-code-review, lf-critique, lf-security-review. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "senior-code-reviewer",
-      "position": {
-        "x": 835,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Đối chiếu phát hiện thẩm định mã, phản biện ca biên và kiểm tra bảo mật dựa trên SHA commit hiện tại. Đọc hiện vật: lf-code-review, lf-critique, lf-security-report. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu phát hiện còn mơ hồ, thiếu trích dẫn tệp/dòng hoặc bỏ sót hồi quy, từ chối trả về senior-code-reviewer. Đọc đầy đủ hiện vật hiện hành kèm SHA commit: lf-code-review, lf-critique, lf-security-hardening. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Từ chối trả về senior-code-reviewer nếu thiếu bằng chứng."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "senior-code-reviewer",
       "target": "adversarial-reviewer",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "adversarial-reviewer",
-      "target": "security-auditor",
+      "target": "security-engineer",
       "when": "success"
     },
     {
-      "id": "e-3",
-      "source": "security-auditor",
+      "id": "e3",
+      "source": "security-engineer",
       "target": "accept",
       "when": "success"
     }

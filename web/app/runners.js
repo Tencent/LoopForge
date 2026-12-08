@@ -10,11 +10,31 @@ function syncRunModalKnowledgeSummary(){
   }
   if(reset)reset.hidden=override===null||override===undefined;
 }
-function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.projectFilter||currentProject()?.id||'',repositoryId}={}){
+function runWorkflowOptionHTML(w,selectedId){
+  const name=(typeof sopDisplayName==='function'?sopDisplayName(w):w.name)||w.id;
+  return `<option value="${escapeHTML(w.id)}" ${w.id===selectedId?'selected':''} data-i18n-skip>${escapeHTML(name)}</option>`;
+}
+function renderGroupedWorkflowOptions(workflows,selectedId){
+  if(!workflows.length)return '<option value="">暂无可运行 LOOP</option>';
+  const groups={main:[],starter:[],sub:[],project:[]};
+  for(const w of workflows){
+    if(typeof catalogGeneric==='function'&&!catalogGeneric(w)){groups.project.push(w);continue}
+    const tier=typeof sopCatalogTier==='function'?sopCatalogTier(w):(String(w?.id||'').startsWith('lf-pipeline-')?'main':'sub');
+    (groups[tier]||groups.sub).push(w);
+  }
+  const sections=[
+    [lfT('★ 主流程 · 端到端交付','★ Main Flows · End-to-End','★ Flow chính · End-to-End'),groups.main],
+    [lfT('轻量平台模板','Lightweight Starters','Mẫu nền tảng gọn nhẹ'),groups.starter],
+    [lfT('项目自建 LOOP','Project LOOPs','LOOP của dự án'),groups.project],
+    [lfT('子流程 · 单阶段 SOP','Sub-LOOPs · Single-Stage','Sub-LOOP · Công đoạn'),groups.sub],
+  ];
+  return sections.filter(([,items])=>items.length).map(([label,items])=>`<optgroup label="${escapeHTML(label)}">${items.map(w=>runWorkflowOptionHTML(w,selectedId)).join('')}</optgroup>`).join('');
+}
+function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.projectFilter||currentProject()?.id||'',repositoryId,initialInput}={}){
   const select=$('#runWorkflowChoice'),workflows=runnableWorkflowOptions();
   const chosen=(state.data?.workflows||[]).find(w=>w.id===workflowId)||state.workflow?.id===workflowId&&state.workflow;
   if(chosen&&!workflows.some(w=>w.id===chosen.id)&&(dependenciesOnly||!chosen.revision))workflows.unshift(chosen);
-  select.innerHTML=workflows.map(w=>`<option value="${escapeHTML(w.id)}" ${w.id===workflowId?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')||'<option value="">暂无可运行 LOOP</option>';
+  select.innerHTML=renderGroupedWorkflowOptions(workflows,workflowId);
   select.disabled=dependenciesOnly;
   const project=(state.data?.projects||[]).find(p=>p.id===projectId);
   const repository=$('#runRepositoryChoice');
@@ -38,6 +58,12 @@ function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.project
   };
   const resetBtn=$('#runKnowledgeRefsResetBtn');
   if(resetBtn)resetBtn.onclick=()=>{state.runModalKnowledgeRefs=null;syncRunModalKnowledgeSummary()};
+  if(!dependenciesOnly){
+    if(typeof initialInput==='string'){
+      const input=$('#runInput');
+      if(input)input.value=initialInput;
+    }
+  }
   $('#runModal').classList.add('open');
   select.onchange=repository.onchange=syncRunModalPreflight;
   syncRunModalPreflight();

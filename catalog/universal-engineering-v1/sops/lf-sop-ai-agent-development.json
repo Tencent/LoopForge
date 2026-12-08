@@ -16,12 +16,6 @@
       "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 100,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -33,28 +27,17 @@
     },
     {
       "id": "approve-plan",
-      "name": "Phê duyệt kế hoạch",
+      "name": "Duyệt thiết kế hệ thống AI & evals",
       "type": "approval",
-      "taskPrompt": "Chốt use case, tiêu chí đánh giá, dữ liệu cho phép, mô hình/CLI, giới hạn công cụ và chi phí; có phương án dừng khi vượt phạm vi. Chỉ GO khi requirement ghi rõ rubric và ngưỡng chấp nhận trước thử nghiệm, bộ ca thường/đối kháng đại diện, giới hạn quyền/cost định lượng, người chịu trách nhiệm và chính sách dừng; NO-GO nếu có quyền ghi hoặc xuất dữ liệu chưa được cấp. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "business-analyst",
-      "position": {
-        "x": 345,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Kiểm tra bài toán AI/Agent, tập dữ liệu đánh giá (evals), chi phí và rào chắn an toàn trong lf-requirements kèm baseline SHA. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu tiêu chí đánh giá định lượng hoặc guardrail dữ liệu không đáng tin, từ chối trả về business-analyst."
     },
     {
       "id": "ai-llm-engineer",
-      "name": "Kỹ sư AI và LLM",
+      "name": "Kỹ sư AI & Tác nhân",
       "type": "agent",
       "agentId": "lf-role-ai-llm-engineer",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 590,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-ai-report",
@@ -65,20 +48,14 @@
       ]
     },
     {
-      "id": "integration-engineer",
-      "name": "Kỹ sư tích hợp",
+      "id": "backend-engineer",
+      "name": "Kỹ sư dịch vụ máy chủ",
       "type": "agent",
-      "agentId": "lf-role-integration-engineer",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 835,
-        "y": 150
-      },
+      "agentId": "lf-role-backend-engineer",
       "artifactOutputs": [
         {
-          "name": "lf-integration-report",
-          "path": "lf-integration-report.md",
+          "name": "lf-backend-report",
+          "path": "lf-backend-report.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -89,12 +66,6 @@
       "name": "Chuyên gia phản biện đối kháng",
       "type": "agent",
       "agentId": "lf-role-adversarial-reviewer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1080,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-critique",
@@ -105,40 +76,28 @@
       ]
     },
     {
-      "id": "test-automation-engineer",
-      "name": "Kỹ sư kiểm thử tự động",
+      "id": "qa-lead",
+      "name": "Trưởng nhóm QA & Kiểm thử",
       "type": "agent",
-      "agentId": "lf-role-test-automation-engineer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1325,
-        "y": 150
-      },
+      "agentId": "lf-role-qa-lead",
       "artifactOutputs": [
         {
-          "name": "lf-test-report",
-          "path": "lf-test-report.md",
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
         }
       ]
     },
     {
-      "id": "security-auditor",
-      "name": "Kiểm toán viên bảo mật",
+      "id": "security-engineer",
+      "name": "Kỹ sư & Kiểm toán bảo mật",
       "type": "agent",
-      "agentId": "lf-role-security-auditor",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1570,
-        "y": 150
-      },
+      "agentId": "lf-role-security-engineer",
       "artifactOutputs": [
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -146,59 +105,75 @@
     },
     {
       "id": "accept",
-      "name": "Nghiệm thu độc lập",
+      "name": "Nghiệm thu hệ thống AI & An toàn",
       "type": "approval",
-      "taskPrompt": "Đối chiếu kết quả chạy mô hình và tích hợp trên tập ca thường/đối kháng, schema đầu ra, lỗi tool/model, giới hạn quyền/chi phí; hiện vật phải ghi rõ các ca chưa chạy hoặc thất bại. Chỉ GO khi báo cáo chạy thật gắn phiên bản model/prompt/tool và chứng minh ngưỡng rubric đạt; ca chèn lệnh qua tài liệu, output sai schema, timeout, quyền bị từ chối và vượt ngân sách không phát sinh tác động trái phép. NO-GO nếu đổi bộ ca để đạt điểm, còn rò rỉ dữ liệu hoặc side effect ngoài quyền. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-ai-report, lf-integration-report, lf-critique, lf-test-report, lf-security-review. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "ai-llm-engineer",
-      "position": {
-        "x": 1815,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Đối chiếu kết quả evals, tích hợp dịch vụ, phản biện đối kháng, test tự động và kiểm toán bảo mật cùng SHA commit hiện tại. Đọc hiện vật: lf-requirements, lf-ai-report, lf-backend-report, lf-critique, lf-qa-report, lf-security-report. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu eval chưa đạt ngưỡng hoặc còn lỗ hổng prompt injection/rò rỉ bí mật, từ chối trả về ai-llm-engineer. Đọc đầy đủ hiện vật hiện hành kèm SHA commit: lf-requirements, lf-ai-report, lf-backend-report, lf-critique, lf-qa-plan, lf-security-hardening. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Từ chối trả về ai-llm-engineer nếu thiếu bằng chứng."
+    },
+    {
+      "id": "publish-pr",
+      "name": "Quản lý bàn giao & Phát hành",
+      "type": "agent",
+      "agentId": "lf-role-delivery-manager",
+      "artifactOutputs": [
+        {
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "taskPrompt": "Sau khi hoàn tất nghiệm thu, kiểm tra kho mã nguồn Git được gắn trong {{repository}} và đối chiếu nhánh làm việc hiện tại so với nhánh gốc (default branch).\n0) Nếu đầu vào chứa dòng \"This LOOP node will publish these artifacts to the next parent step\" (tức đang chạy làm chặng con trong một Pipeline cha): KHÔNG push nhánh hay tạo PR sớm ở đây; chỉ kiểm tra nhánh/commit hiện có rồi ghi trạng thái bàn giao trung gian vào `lf-delivery-status.md` để Pipeline chạy tiếp các bước review/test và mở PR ở bước cuối.\n1) Nếu là lượt chạy độc lập và còn thay đổi mã nguồn hợp lệ chưa commit (loại trừ `.agentflow`, `node_modules`, sản phẩm build tạm): `git add` và `git commit` sạch trước khi đẩy.\n2) Nếu có commit mới trên nhánh làm việc so với nhánh gốc và kho mã có remote hợp lệ: đẩy nhánh lên remote bằng `git push -u origin HEAD`, rồi tạo Pull Request bằng `gh pr create --title ... --body ...` (hoặc cập nhật PR đang mở nếu nhánh đã có PR) kèm tóm tắt thay đổi và bằng chứng kiểm thử/review từ các bước trước; tuyệt đối không tự merge hoặc push thẳng lên nhánh chính.\n3) Nếu là lượt chạy độc lập (KHÔNG chứa dòng \"This LOOP node will publish these artifacts to the next parent step\") mà `git diff main...HEAD` (hoặc so với nhánh gốc) và `git status --porcelain` trong repo KHÔNG có bất kỳ thay đổi mã nguồn/commit mới nào, HOẶC bước `git push` / `gh pr create` thất bại: ghi rõ nguyên nhân cụ thể vào `lf-delivery-status.md` và BẮT BUỘC gọi `submit_gate_result` với `decision: \"fail\"` (tuyệt đối không trả `pass` hoặc `human`).\n4) Khi `git push -u origin HEAD` và `gh pr create` (hoặc cập nhật PR đang mở) thành công: ghi đầy đủ URL Pull Request, tên nhánh, base branch, trạng thái commit/push và commit SHA cuối cùng vào `lf-delivery-status.md`, rồi gọi `submit_gate_result` với `decision: \"pass\"`."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "business-analyst",
       "target": "approve-plan",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "approve-plan",
       "target": "ai-llm-engineer",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e3",
       "source": "ai-llm-engineer",
-      "target": "integration-engineer",
+      "target": "backend-engineer",
       "when": "success"
     },
     {
-      "id": "e-4",
-      "source": "integration-engineer",
+      "id": "e4",
+      "source": "backend-engineer",
       "target": "adversarial-reviewer",
       "when": "success"
     },
     {
-      "id": "e-5",
+      "id": "e5",
       "source": "adversarial-reviewer",
-      "target": "test-automation-engineer",
+      "target": "qa-lead",
       "when": "success"
     },
     {
-      "id": "e-6",
-      "source": "test-automation-engineer",
-      "target": "security-auditor",
+      "id": "e6",
+      "source": "qa-lead",
+      "target": "security-engineer",
       "when": "success"
     },
     {
-      "id": "e-7",
-      "source": "security-auditor",
+      "id": "e7",
+      "source": "security-engineer",
       "target": "accept",
+      "when": "success"
+    },
+    {
+      "id": "e8",
+      "source": "accept",
+      "target": "publish-pr",
       "when": "success"
     }
   ]

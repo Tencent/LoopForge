@@ -125,7 +125,7 @@ func appendSubmitGateInstruction(prompt, rejectTarget string, retry bool) string
 - pass：任务正常完成；平台会按 route（如有）自动流转到下游节点；
 %s
 - fail：本节点无法完成或出现不可恢复错误；平台会直接标记失败，不打回上游；
-- human：无法可靠自动判断，或必须由人决策；平台会暂停并等待人工确认，此时 actionRequired 必填，必须明确说明需要人确认或决定什么。可以同时提交 route；人工批准后才会按该 route 流转，打回上游则丢弃该 route。
+- human：无法可靠自动判断，或必须由人决策；平台会暂停并等待人工确认，此时 actionRequired 必填，必须明确说明需要人确认或决定什么。可以同时提交 route；人工批准后才会按该 route 流转，打回上游则丢弃该 route。严禁仅因初始自然语言需求缺少 SHA/manifest 或存在可采用安全默认假设的次要细节歧义（如 MVP 范围、命名、次要布局）而选择 human；请先记录默认假设并完成交付，再提交 pass。
 
 必须根据当前真实情况选择，不要把 fail 当成 rework，也不要用 human 掩盖明确失败。reason 必须解释作出该终态的事实依据；rework 可用 actionRequired 写清返工要求；可附带 findings 和 evidence。不要用报告文本或最终回复代替工具调用。若节点未配置自定义交付物文件且结论引用了知识库，请将含 [[knowledge:<id>]] 标记的完整结论作为最终回复输出，不要在提交终态后仅回复简短确认语覆盖前文。只有该工具调用成功，本节点才算完成。`, reworkInstruction)
 }

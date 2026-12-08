@@ -25,9 +25,9 @@ function distinctFields(items,fields){
     }
   }
 }
-test('32 role drafts specify role-specific procedure and decision criteria',()=>{
+test('14 role drafts specify role-specific procedure and decision criteria',()=>{
  const roles=read('role-pack.json').roles;
- assert.equal(roles.length,32);
+ assert.equal(roles.length,14);
  const procedures=new Set();
  for(const role of roles){
    checkSections(role.prompt,['## Quy trình chuyên môn','## Tiêu chí quyết định'],role.id);
@@ -38,15 +38,15 @@ test('32 role drafts specify role-specific procedure and decision criteria',()=>
    assert.equal(role.mcpServers.length,0);
  }
 });
-test('24 SOP drafts specify verifiable professional controls and acceptance evidence',()=>{
+test('10 SOP drafts specify verifiable professional controls and acceptance evidence',()=>{
  const items=fs.readdirSync(new URL('sops/',root)).filter(f=>f.endsWith('.json')).map(f=>read('sops/'+f));
- assert.equal(items.length,24);
+ assert.equal(items.length,10);
  distinctFields(items,['Kiểm soát chuyên môn:','Bằng chứng nghiệm thu:']);
  assert.ok(items.every(x=>x.status==='draft'));
 });
-test('8 pipeline drafts specify distinct entry, routing and final gate',()=>{
+test('4 pipeline drafts specify distinct entry, routing and final gate',()=>{
  const items=fs.readdirSync(new URL('pipelines/',root)).filter(f=>f.endsWith('.json')).map(f=>read('pipelines/'+f));
- assert.equal(items.length,8);
+ assert.equal(items.length,4);
  distinctFields(items,['Mục tiêu:','Điều kiện bắt đầu:','Chiến lược điều phối:','Cổng kết thúc:']);
  assert.ok(items.every(x=>x.status==='draft'));
 });

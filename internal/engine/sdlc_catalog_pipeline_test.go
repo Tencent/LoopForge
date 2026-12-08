@@ -47,7 +47,7 @@ func TestSDLCCatalogPipelineTopologyNative(t *testing.T) {
 		return result
 	}
 	sops, pipelines := load("sops"), load("pipelines")
-	if len(sops) != 24 || len(pipelines) != 8 {
+	if len(sops) != 10 || len(pipelines) != 4 {
 		t.Fatal("catalog shape changed")
 	}
 	for _, p := range pipelines {
@@ -75,6 +75,21 @@ func TestSDLCCatalogPipelineTopologyNative(t *testing.T) {
 				}
 				if err := s.PutWorkflow(w); err != nil {
 					t.Fatal(err)
+				}
+			}
+			p.Nodes = append([]domain.WorkflowNode(nil), p.Nodes...)
+			for i := range p.Nodes {
+				n := &p.Nodes[i]
+				if n.Type != "agent" {
+					continue
+				}
+				n.Type = "script"
+				n.AgentID = ""
+				n.ScriptLanguage = "shell"
+				n.ExecutionScope = domain.ExecutionScopeRun
+				n.Script = "set -eu\n"
+				for _, a := range n.ArtifactOutputs {
+					n.Script += "printf '%s\\n' " + shellSingleQuote(p.ID+":"+n.ID+":"+a.Name) + " > " + shellSingleQuote(a.Path) + "\n"
 				}
 			}
 			if err := s.PutWorkflow(p); err != nil {

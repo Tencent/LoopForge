@@ -1,57 +1,24 @@
 {
   "id": "lf-pipeline-feature",
-  "name": "Bàn giao tính năng",
+  "name": "Bàn giao tính năng toàn diện (End-to-End)",
   "version": 1,
   "revision": 0,
   "status": "draft",
-  "description": "Mục tiêu: Bàn giao một tính năng end-to-end trong sản phẩm hiện có, liên kết mục tiêu nghiệp vụ với diff, contract UI/API/dữ liệu và acceptance test đo được.\nĐiều kiện bắt đầu: Có owner, business brief, repo và baseline SHA, phạm vi in/out, kiến trúc/contract hiện hữu, quyền thay đổi, môi trường tích hợp và ràng buộc tương thích.\nChiến lược điều phối: stage-1 chốt yêu cầu và ID tiêu chí → stage-2 phân rã kiến trúc, dependency, kế hoạch test/rollback → stage-3 triển khai lát cắt UI→API→data và test sớm, ghi lf-fullstack-report → stage-4 review diff, security độc lập → stage-5 chạy acceptance, ca âm và regression. Bàn giao lf-requirements/lf-engineering-plan và báo cáo theo node, attempt, tên, SHA-256 từ manifest ancestor thành công; chặng lỗi không tiếp tục, accept từ chối quay stage-1 tối đa 2 rework.\nCổng kết thúc: Phê duyệt người có quyền, độc lập với người triển khai, khi mọi ID tiêu chí khớp với test thực chạy trên candidate, contract tương thích, review/required checks đạt, không còn High/Critical và có rollback; rủi ro không blocking có owner. Sau accept, publish-pr tự động đẩy nhánh & mở PR lên GitHub (nếu có repo/commit); không tự merge hay deploy.",
+  "description": "Mục tiêu: Chu trình đầy đủ đưa một tính năng mới từ phân tích sản phẩm, kiến trúc kỹ thuật đến triển khai mã nguồn, kiểm thử E2E, thẩm định độc lập và tạo Pull Request.\nĐiều kiện bắt đầu: Yêu cầu nghiệp vụ hoặc mô tả tính năng rõ mục tiêu và kho mã nguồn mục tiêu đã gắn.\nChiến lược điều phối: Chạy tuần tự 3 chặng SOP (Lập kế hoạch -> Triển khai Fullstack -> Thẩm định mã độc lập), truyền đầy đủ hiện vật giữa các chặng; chỉ kích hoạt đẩy PR sau cổng duyệt con người.\nCổng kết thúc: Kết thúc bằng cổng phê duyệt con người (accept) đối chiếu SHA commit, kết quả test và review trước khi Delivery Manager mở Pull Request.",
   "sandboxProfileId": "generic-docker",
   "tags": [
-    "lf-universal-v1",
-    "pipeline"
+    "pipeline",
+    "feature",
+    "end-to-end",
+    "pr"
   ],
   "nodes": [
     {
       "id": "stage-1",
-      "name": "Phân tích yêu cầu",
-      "type": "sop",
-      "sopWorkflowId": "lf-sop-requirements-analysis",
-      "maxAttempts": 1,
-      "position": {
-        "x": 100,
-        "y": 150
-      },
-      "artifactOutputs": [
-        {
-          "name": "lf-requirements",
-          "path": "lf-requirements.md",
-          "mediaType": "text/markdown",
-          "required": true
-        },
-        {
-          "name": "lf-product-brief",
-          "path": "lf-product-brief.md",
-          "mediaType": "text/markdown",
-          "required": true
-        },
-        {
-          "name": "lf-qa-plan",
-          "path": "lf-qa-plan.md",
-          "mediaType": "text/markdown",
-          "required": true
-        }
-      ]
-    },
-    {
-      "id": "stage-2",
       "name": "Lập kế hoạch tính năng",
       "type": "sop",
       "sopWorkflowId": "lf-sop-feature-planning",
-      "maxAttempts": 1,
-      "position": {
-        "x": 345,
-        "y": 150
-      },
+      "sopArtifactInputs": [],
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -77,7 +44,13 @@
           "mediaType": "text/markdown",
           "required": true
         }
-      ],
+      ]
+    },
+    {
+      "id": "stage-2",
+      "name": "Phát triển toàn ngăn xếp",
+      "type": "sop",
+      "sopWorkflowId": "lf-sop-fullstack-delivery",
       "sopArtifactInputs": [
         {
           "sourceNodeId": "stage-1",
@@ -85,24 +58,17 @@
         },
         {
           "sourceNodeId": "stage-1",
-          "name": "lf-product-brief"
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
         },
         {
           "sourceNodeId": "stage-1",
           "name": "lf-qa-plan"
         }
-      ]
-    },
-    {
-      "id": "stage-3",
-      "name": "Phát triển toàn ngăn xếp",
-      "type": "sop",
-      "sopWorkflowId": "lf-sop-fullstack-delivery",
-      "maxAttempts": 1,
-      "position": {
-        "x": 590,
-        "y": 150
-      },
+      ],
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -129,18 +95,30 @@
           "required": true
         },
         {
-          "name": "lf-test-report",
-          "path": "lf-test-report.md",
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
         },
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
+          "mediaType": "text/markdown",
+          "required": true
+        },
+        {
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
           "mediaType": "text/markdown",
           "required": true
         }
-      ],
+      ]
+    },
+    {
+      "id": "stage-3",
+      "name": "Thẩm định mã độc lập",
+      "type": "sop",
+      "sopWorkflowId": "lf-sop-code-review",
       "sopArtifactInputs": [
         {
           "sourceNodeId": "stage-1",
@@ -148,7 +126,11 @@
         },
         {
           "sourceNodeId": "stage-1",
-          "name": "lf-product-brief"
+          "name": "lf-architecture"
+        },
+        {
+          "sourceNodeId": "stage-1",
+          "name": "lf-engineering-plan"
         },
         {
           "sourceNodeId": "stage-1",
@@ -164,24 +146,25 @@
         },
         {
           "sourceNodeId": "stage-2",
-          "name": "lf-engineering-plan"
+          "name": "lf-fullstack-report"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-code-review"
         },
         {
           "sourceNodeId": "stage-2",
           "name": "lf-qa-plan"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-security-hardening"
+        },
+        {
+          "sourceNodeId": "stage-2",
+          "name": "lf-delivery-status"
         }
-      ]
-    },
-    {
-      "id": "stage-4",
-      "name": "Thẩm định mã độc lập",
-      "type": "sop",
-      "sopWorkflowId": "lf-sop-code-review",
-      "maxAttempts": 1,
-      "position": {
-        "x": 835,
-        "y": 150
-      },
+      ],
       "artifactOutputs": [
         {
           "name": "lf-code-review",
@@ -196,183 +179,26 @@
           "required": true
         },
         {
-          "name": "lf-security-review",
-          "path": "lf-security-review.md",
+          "name": "lf-security-hardening",
+          "path": "lf-security-hardening.md",
           "mediaType": "text/markdown",
           "required": true
-        }
-      ],
-      "sopArtifactInputs": [
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-requirements"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-product-brief"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-qa-plan"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-requirements"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-architecture"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-engineering-plan"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-qa-plan"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-requirements"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-architecture"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-fullstack-report"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-code-review"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-test-report"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-security-review"
-        }
-      ]
-    },
-    {
-      "id": "stage-5",
-      "name": "Kiểm thử tự động",
-      "type": "sop",
-      "sopWorkflowId": "lf-sop-test-automation",
-      "maxAttempts": 1,
-      "position": {
-        "x": 1080,
-        "y": 150
-      },
-      "artifactOutputs": [
-        {
-          "name": "lf-qa-plan",
-          "path": "lf-qa-plan.md",
-          "mediaType": "text/markdown",
-          "required": true
-        },
-        {
-          "name": "lf-test-report",
-          "path": "lf-test-report.md",
-          "mediaType": "text/markdown",
-          "required": true
-        },
-        {
-          "name": "lf-code-review",
-          "path": "lf-code-review.md",
-          "mediaType": "text/markdown",
-          "required": true
-        }
-      ],
-      "sopArtifactInputs": [
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-requirements"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-product-brief"
-        },
-        {
-          "sourceNodeId": "stage-1",
-          "name": "lf-qa-plan"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-requirements"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-architecture"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-engineering-plan"
-        },
-        {
-          "sourceNodeId": "stage-2",
-          "name": "lf-qa-plan"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-requirements"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-architecture"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-fullstack-report"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-code-review"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-test-report"
-        },
-        {
-          "sourceNodeId": "stage-3",
-          "name": "lf-security-review"
-        },
-        {
-          "sourceNodeId": "stage-4",
-          "name": "lf-code-review"
-        },
-        {
-          "sourceNodeId": "stage-4",
-          "name": "lf-critique"
-        },
-        {
-          "sourceNodeId": "stage-4",
-          "name": "lf-security-review"
         }
       ]
     },
     {
       "id": "accept",
-      "name": "Phê duyệt tổng thể",
+      "name": "Nghiệm thu toàn bộ Pipeline",
       "type": "approval",
-      "taskPrompt": "Đối chiếu ID acceptance trong lf-requirements với lf-engineering-plan, diff và lf-fullstack-report; kiểm các luồng UI→API→data, ca biên, contract và security đã kiểm trên candidate. Xác nhận artifact nguồn đúng stage/attempt/SHA-256, review độc lập stage-4 và kết quả stage-5 đúng phiên bản bàn giao; mọi thay đổi sau review/test phải có bằng chứng mới tương ứng. Chỉ người thẩm định độc lập có quyền duyệt khi acceptance, required checks, rollback và compatibility đạt, không còn High/Critical/blocker, rủi ro dư có owner và follow-up. Nếu không, từ chối kèm tiêu chí, phát hiện và yêu cầu rework stage-1 (tối đa 2 lần). Không chấp thuận, merge hay deploy tự động.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "stage-1",
-      "position": {
-        "x": 1325,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Đối chiếu toàn bộ hiện vật xuyên suốt các chặng trong Bàn giao tính năng toàn diện (End-to-End) cùng SHA commit cuối cùng: lf-requirements, lf-architecture, lf-engineering-plan, lf-qa-plan, lf-requirements, lf-architecture, lf-fullstack-report, lf-code-review, lf-qa-plan, lf-security-hardening, lf-delivery-status, lf-code-review, lf-critique, lf-security-hardening. GO khi mọi chặng đạt tiêu chí, không còn regression hay lỗi bảo mật chưa xử lý và mã nguồn sạch trên nhánh làm việc. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng thực thi hoặc tiêu chí chưa đạt, từ chối trả về stage-1."
     },
     {
       "id": "publish-pr",
-      "name": "Quản lý bàn giao",
+      "name": "Quản lý bàn giao & Phát hành",
       "type": "agent",
       "agentId": "lf-role-delivery-manager",
-      "taskPrompt": "Sau khi con người đã phê duyệt tổng thể, kiểm tra kho mã nguồn Git được gắn trong {{repository}} và đối chiếu nhánh làm việc hiện tại so với nhánh gốc (default branch).\n1) Nếu có thay đổi hoặc commit mới trên nhánh làm việc so với nhánh gốc và kho mã có remote hợp lệ: đẩy nhánh lên remote bằng `git push -u origin HEAD`, rồi tạo Pull Request bằng `gh pr create --title ... --body ...` (hoặc cập nhật PR đang mở nếu nhánh đã có PR) kèm tóm tắt thay đổi và bằng chứng kiểm thử/review từ các bước trước; tuyệt đối không tự merge.\n2) Nếu không có kho Git hợp lệ, không có remote hoặc chưa có commit mới so với nhánh gốc: ghi rõ trạng thái bỏ qua kèm lý do cụ thể vào báo cáo `lf-delivery-status.md` và không làm hỏng mã nguồn.\n3) Luôn ghi đầy đủ trạng thái push, URL PR (nếu có), tên nhánh, base branch và commit SHA cuối cùng vào `lf-delivery-status.md`.",
       "artifactOutputs": [
         {
           "name": "lf-delivery-status",
@@ -381,46 +207,30 @@
           "required": true
         }
       ],
-      "maxAttempts": 2,
-      "position": {
-        "x": 1570,
-        "y": 150
-      }
+      "taskPrompt": "Sau khi Pipeline hoàn tất toàn bộ các chặng và qua cổng phê duyệt cuối cùng, thực hiện bàn giao mã nguồn từ {{repository}}:\n1) Kiểm tra nhánh làm việc hiện tại và đảm bảo không còn thay đổi mã nguồn hợp lệ nào chưa được commit sạch (loại trừ `.agentflow`, `node_modules`, tệp build tạm).\n2) Đối chiếu commit mới trên nhánh làm việc so với nhánh gốc (default branch); nếu không có bất kỳ commit/diff mới nào hoặc `git push -u origin HEAD` / `gh pr create` thất bại, ghi rõ nguyên nhân vào `lf-delivery-status.md` và gọi `submit_gate_result` với `decision: \"fail\"`.\n3) Khi push và tạo/cập nhật Pull Request thành công: tổng hợp URL Pull Request, tên nhánh, base branch, commit SHA cuối cùng và bằng chứng kiểm thử xuyên suốt các chặng vào `lf-delivery-status.md`, rồi gọi `submit_gate_result` với `decision: \"pass\"`."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "stage-1",
       "target": "stage-2",
       "when": "success"
     },
     {
-      "id": "e-2",
+      "id": "e2",
       "source": "stage-2",
       "target": "stage-3",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e3",
       "source": "stage-3",
-      "target": "stage-4",
-      "when": "success"
-    },
-    {
-      "id": "e-4",
-      "source": "stage-4",
-      "target": "stage-5",
-      "when": "success"
-    },
-    {
-      "id": "e-5",
-      "source": "stage-5",
       "target": "accept",
       "when": "success"
     },
     {
-      "id": "e-6",
+      "id": "e4",
       "source": "accept",
       "target": "publish-pr",
       "when": "success"

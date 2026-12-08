@@ -449,6 +449,29 @@ function genericVersionComparison(w,copy=genericProjectCopy(w)){
   }else labels.push(lfT('尚无项目副本','No project copy', 'Chưa có bản sao dự án'));
   return labels.join(' · ');
 }
+function sopCatalogTier(w){
+  const id=String(w?.id||'');
+  const tags=w?.tags||[];
+  const nodes=w?.nodes||[];
+  if(id.startsWith('lf-pipeline-')||tags.includes('pipeline')||nodes.some(n=>n.type==='sop'))return 'main';
+  if(['generic-backend-delivery','generic-frontend-delivery','generic-product-delivery','issue-fix-production'].includes(id))return 'starter';
+  return 'sub';
+}
+function sopHasPublishPR(w){
+  return (w?.nodes||[]).some(n=>n.id==='publish-pr'||n.id==='mr');
+}
+function sopTierBadgeHTML(w){
+  const tier=sopCatalogTier(w),hasPR=sopHasPublishPR(w);
+  if(tier==='main'){
+    const label=hasPR?lfT('★ 主流程 · 含PR','★ Main Flow · PR','★ Flow chính · Mở PR'):lfT('★ 主流程 · 端到端','★ Main Flow · E2E','★ Flow chính · End-to-End');
+    return `<span class="sop-tier-badge main" data-i18n-data>${escapeHTML(label)}</span>`;
+  }
+  if(tier==='starter'){
+    return `<span class="sop-tier-badge starter" data-i18n-data>${escapeHTML(lfT('轻量模板','Lightweight','Mẫu gọn nhẹ'))}</span>`;
+  }
+  const label=hasPR?lfT('子流程 · 含PR','Sub-LOOP · PR','Sub-LOOP · Mở PR'):lfT('子流程 · 单阶段','Sub-LOOP · Stage','Sub-LOOP · Công đoạn');
+  return `<span class="sop-tier-badge ${hasPR?'sub-pr':'sub'}" data-i18n-data>${escapeHTML(label)}</span>`;
+}
 function genericSOPCard(w,m={},counts={active:0,waiting:0}){
   const nodes=w.nodes||[],agentCount=nodes.filter(n=>n.type==='agent').length,gates=nodes.filter(n=>n.type==='approval').length;
   const copy=genericProjectCopy(w);
@@ -465,7 +488,7 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0}){
   const description=sopCatalogDescription(w);
   const purpose=description.trim().match(/^[^。！？\n]+[。！？]|^[^\n]+?[.!?](?=\s|$)/u)?.[0]||description;
   const kpis=m.totalRuns||counts.active||counts.waiting?sopRunKpis(w,m,counts):`<div class="sop-kpis"><span><b>${nodes.length}</b>节点</span><span><b>${agentCount}</b>角色节点</span><span><b>${gates}</b>人工门禁</span><span><b>v${w.version||1}</b>版本</span></div>`;
-  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${label}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
+  return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" data-sop-tier-card="${sopCatalogTier(w)}" tabindex="0" role="button" data-i18n-aria-skip aria-label="${label}">${sopCardHead(sopStatusBadge(w)+sopTierBadgeHTML(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-skip>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
 }
 function sopCatalogCard(w,metrics,live){
   const m=metrics.get(w.id)||{},counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
@@ -720,6 +743,13 @@ function bindSOPCatalogEvents(root){
   if(root.dataset.sopEvents)return;
   root.dataset.sopEvents='1';
   root.addEventListener('click',e=>{
+    const tierBtn=e.target.closest('[data-sop-tier]');
+    if(tierBtn){
+      e.stopPropagation();
+      state.sopTierFilter=tierBtn.dataset.sopTier||'all';
+      renderSOPCatalog();
+      return;
+    }
     const card=e.target.closest('.sop-card');
     if(!card||card.classList.contains('is-leaving'))return;
     const btn=e.target.closest('button');
@@ -858,7 +888,46 @@ function renderSOPCatalog(){
   const sopCatalog=$('#sopCatalog');
   bindSOPCatalogEvents(sopCatalog);
   const before=sopCatalogMotion.snapshot(sopCatalog),focus=sopCatalogFocus(sopCatalog);
-  sopCatalog.innerHTML=workflows.map(w=>sopCatalogCard(w,metrics,live)).join('')||`<div class="empty-properties sop-empty">${huiIcon('workflow-empty')}<b>${emptyText}</b></div>`;
+  let catalogHTML='';
+  const showTiers=state.sopScope==='generic'||workflows.some(w=>sopCatalogTier(w)==='main');
+  if(workflows.length&&showTiers){
+    const byTier={main:[],starter:[],sub:[]};
+    for(const w of workflows)byTier[sopCatalogTier(w)].push(w);
+    byTier.sub.sort((a,b)=>Number(sopHasPublishPR(b))-Number(sopHasPublishPR(a)));
+    const activeTier=['all','main','starter','sub'].includes(state.sopTierFilter)?state.sopTierFilter:'all';
+    const filterTabs=[
+      ['all',lfT(`全部 (${workflows.length})`,`All (${workflows.length})`,`Tất cả (${workflows.length})`)],
+      ['main',lfT(`★ 主流程 · 端到端 (${byTier.main.length})`,`★ Main Flows (${byTier.main.length})`,`★ Flow chính · End-to-End (${byTier.main.length})`)],
+      ['starter',lfT(`轻量模板 (${byTier.starter.length})`,`Lightweight (${byTier.starter.length})`,`Mẫu gọn nhẹ (${byTier.starter.length})`)],
+      ['sub',lfT(`子流程 · 单阶段 (${byTier.sub.length})`,`Sub-LOOPs (${byTier.sub.length})`,`Sub-LOOP · Công đoạn (${byTier.sub.length})`)],
+    ].filter(([k])=>k==='all'||byTier[k].length>0);
+    const tierBar=`<div id="sopTierBar" class="sop-tier-bar" role="tablist" aria-label="${escapeHTML(lfT('流程层级筛选','Filter workflow tier','Lọc tầng quy trình'))}">${filterTabs.map(([key,label])=>`<button type="button" class="sop-tier-pill${activeTier===key?' active':''}" data-sop-tier="${key}" role="tab" aria-selected="${activeTier===key}" data-i18n-data>${escapeHTML(label)}</button>`).join('')}</div>`;
+    const renderSection=(title,subtitle,items)=>items.length?`<section class="sop-catalog-section"><div class="sop-section-head"><div><h2 data-i18n-data>${escapeHTML(title)}</h2><p data-i18n-data>${escapeHTML(subtitle)}</p></div><span class="sop-section-count" data-i18n-data>${items.length}</span></div><div class="sop-catalog-grid">${items.map(w=>sopCatalogCard(w,metrics,live)).join('')}</div></section>`:'';
+    if(activeTier==='all'){
+      catalogHTML=tierBar
+        +renderSection(
+          lfT('★ 主流程 · 端到端交付（推荐）','★ Main Flows · End-to-End Delivery','★ Flow chính · End-to-End (Khuyên dùng)'),
+          lfT('多阶段串联（需求→规划→实现→评审→测试→PR），产出完整可合并的 PR。','Multi-stage pipelines connecting requirements, planning, coding, review, testing, and PR creation.','Quy trình đầy đủ nối nhiều chặng từ phân tích, lập plan đến code, review, test và mở Pull Request GitHub.'),
+          byTier.main
+        )
+        +renderSection(
+          lfT('轻量 nền tảng模板','Lightweight Starters','Mẫu nền tảng gọn nhẹ'),
+          lfT('单层精简流程，适合日常快速交付、节省 Token。','Single-layer compact workflows for fast day-to-day delivery.','Quy trình 1 tầng chạy nhanh hằng ngày, ít tốn token.'),
+          byTier.starter
+        )
+        +renderSection(
+          lfT('子流程 · 单阶段 SOP','Sub-LOOPs · Single-Stage SOPs','Sub-LOOP · Công đoạn chuyên biệt'),
+          lfT('独立专业阶段模块（含 PR 的独立交付流排在前面，其余常作为主流程子阶段）。','Standalone stage modules (code-delivery SOPs with publish-pr appear first).','Các SOP đơn lẻ theo từng công đoạn (nhóm có bước mở PR xếp trước; còn lại thường làm chặng con trong Flow chính).'),
+          byTier.sub
+        );
+    }else{
+      const shown=byTier[activeTier]||[];
+      catalogHTML=tierBar+(shown.length?`<div class="sop-catalog-grid">${shown.map(w=>sopCatalogCard(w,metrics,live)).join('')}</div>`:`<div class="empty-properties sop-empty">${huiIcon('workflow-empty')}<b>${emptyText}</b></div>`);
+    }
+  }else{
+    catalogHTML=workflows.map(w=>sopCatalogCard(w,metrics,live)).join('')||`<div class="empty-properties sop-empty">${huiIcon('workflow-empty')}<b>${emptyText}</b></div>`;
+  }
+  sopCatalog.innerHTML=catalogHTML;
   window.AgentFlowHarnessIcons?.hydrate?.(sopCatalog);
   sopCatalogMotion.play(sopCatalog,before,[state.projectFilter,state.sopScope,filter,sort].join('|'));
   restoreSOPCatalogFocus(sopCatalog,focus);

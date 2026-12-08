@@ -16,12 +16,6 @@
       "name": "Chuyên viên phân tích nghiệp vụ",
       "type": "agent",
       "agentId": "lf-role-business-analyst",
-      "maxAttempts": 2,
-      "metricStage": "clarification",
-      "position": {
-        "x": 100,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-requirements",
@@ -32,49 +26,18 @@
       ]
     },
     {
-      "id": "ui-ux-designer",
-      "name": "Chuyên viên thiết kế giao diện và trải nghiệm",
-      "type": "agent",
-      "agentId": "lf-role-ui-ux-designer",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 345,
-        "y": 150
-      },
-      "artifactOutputs": [
-        {
-          "name": "lf-ui-design",
-          "path": "lf-ui-design.md",
-          "mediaType": "text/markdown",
-          "required": true
-        }
-      ]
-    },
-    {
       "id": "approve-plan",
-      "name": "Phê duyệt kế hoạch",
+      "name": "Duyệt đặc tả giao diện & tiêu chí",
       "type": "approval",
-      "taskPrompt": "Chốt UX flow, thiết kế, API contract, trạng thái disabled/loading/error/empty, i18n, breakpoint và a11y acceptance trước code. GO khi design/requirements có ma trận màn hình và states, dữ liệu fixture lỗi, keyboard navigation và focus behavior, tiêu chí WCAG áp dụng và API contract; NO-GO nếu luồng quan trọng không có state hoặc expected result. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-ui-design. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "business-analyst",
-      "position": {
-        "x": 590,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Chốt UX flow, thiết kế, API contract, trạng thái disabled/loading/error/empty, i18n, breakpoint và a11y acceptance trước code. GO khi design/requirements có ma trận màn hình và states, dữ liệu fixture lỗi, keyboard navigation và focus behavior, tiêu chí WCAG áp dụng và API contract; NO-GO nếu luồng quan trọng không có state hoặc expected result. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-ui-design. Đối chiếu nội dung và attempt hiện tại (kèm SHA nếu có) với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Cổng phê duyệt được thẩm định theo tiêu chí trên Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate."
     },
     {
       "id": "frontend-engineer",
       "name": "Kỹ sư giao diện",
       "type": "agent",
       "agentId": "lf-role-frontend-engineer",
-      "maxAttempts": 2,
-      "metricStage": "development",
-      "position": {
-        "x": 835,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-frontend-report",
@@ -89,12 +52,6 @@
       "name": "Chuyên gia thẩm định mã cấp cao",
       "type": "agent",
       "agentId": "lf-role-senior-code-reviewer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1080,
-        "y": 150
-      },
       "artifactOutputs": [
         {
           "name": "lf-code-review",
@@ -105,40 +62,14 @@
       ]
     },
     {
-      "id": "test-automation-engineer",
-      "name": "Kỹ sư kiểm thử tự động",
+      "id": "qa-lead",
+      "name": "Trưởng nhóm QA & Kiểm thử",
       "type": "agent",
-      "agentId": "lf-role-test-automation-engineer",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1325,
-        "y": 150
-      },
+      "agentId": "lf-role-qa-lead",
       "artifactOutputs": [
         {
-          "name": "lf-test-report",
-          "path": "lf-test-report.md",
-          "mediaType": "text/markdown",
-          "required": true
-        }
-      ]
-    },
-    {
-      "id": "accessibility-specialist",
-      "name": "Chuyên gia khả năng tiếp cận",
-      "type": "agent",
-      "agentId": "lf-role-accessibility-specialist",
-      "maxAttempts": 2,
-      "metricStage": "testing",
-      "position": {
-        "x": 1570,
-        "y": 150
-      },
-      "artifactOutputs": [
-        {
-          "name": "lf-accessibility-report",
-          "path": "lf-accessibility-report.md",
+          "name": "lf-qa-plan",
+          "path": "lf-qa-plan.md",
           "mediaType": "text/markdown",
           "required": true
         }
@@ -146,59 +77,63 @@
     },
     {
       "id": "accept",
-      "name": "Nghiệm thu độc lập",
+      "name": "Nghiệm thu giao diện & E2E",
       "type": "approval",
-      "taskPrompt": "Xác minh UI qua browser thật, các breakpoint/locale/trạng thái, keyboard/focus, contrast theo yêu cầu, test hồi quy, review diff và ảnh/bằng chứng hành vi. GO khi user flow trên browser mục tiêu thực chạy, trạng thái tải/lỗi/giá trị rỗng phục hồi được, không có keyboard trap, focus/name/contrast/reflow đạt tiêu chí đã chọn, regression pass. NO-GO nếu chỉ snapshot, console/runtime error ảnh hưởng luồng, hoặc barrier a11y bắt buộc chưa sửa. Đọc hiện vật của các bước đã thành công trong lần chạy hiện tại: lf-requirements, lf-ui-design, lf-frontend-report, lf-code-review, lf-test-report, lf-accessibility-report. Đối chiếu nội dung, SHA và attempt hiện tại với tiêu chí; không dùng tệp cũ, bằng chứng giả hoặc chỉ sự tồn tại của tệp để thay thế. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu hiện vật, tiêu chí chưa đạt, quyền chưa rõ hoặc còn blocker, từ chối kèm phát hiện và yêu cầu sửa ở bước đã định, không bỏ qua gate.",
-      "maxAttempts": 1,
-      "maxReworks": 2,
       "rejectTo": "frontend-engineer",
-      "position": {
-        "x": 1815,
-        "y": 150
-      }
+      "maxReworks": 2,
+      "taskPrompt": "Kiểm tra UI, luồng người dùng, tiêu chuẩn tiếp cận (accessibility), review mã độc lập và test E2E cùng SHA commit hiện tại. Đọc hiện vật: lf-requirements, lf-frontend-report, lf-code-review, lf-qa-report. GO khi mọi journey và responsive/keyboard đạt chuẩn không lỗi console. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Nếu thiếu bằng chứng trình duyệt thật hoặc còn lỗi giao diện, từ chối trả về frontend-engineer. Đọc đầy đủ hiện vật hiện hành kèm SHA commit: lf-requirements, lf-frontend-report, lf-code-review, lf-qa-plan. Chỉ người có quyền được phê duyệt; không tự động phê duyệt. Từ chối trả về frontend-engineer nếu thiếu bằng chứng."
+    },
+    {
+      "id": "publish-pr",
+      "name": "Quản lý bàn giao & Phát hành",
+      "type": "agent",
+      "agentId": "lf-role-delivery-manager",
+      "artifactOutputs": [
+        {
+          "name": "lf-delivery-status",
+          "path": "lf-delivery-status.md",
+          "mediaType": "text/markdown",
+          "required": true
+        }
+      ],
+      "taskPrompt": "Sau khi hoàn tất nghiệm thu, kiểm tra kho mã nguồn Git được gắn trong {{repository}} và đối chiếu nhánh làm việc hiện tại so với nhánh gốc (default branch).\n0) Nếu đầu vào chứa dòng \"This LOOP node will publish these artifacts to the next parent step\" (tức đang chạy làm chặng con trong một Pipeline cha): KHÔNG push nhánh hay tạo PR sớm ở đây; chỉ kiểm tra nhánh/commit hiện có rồi ghi trạng thái bàn giao trung gian vào `lf-delivery-status.md` để Pipeline chạy tiếp các bước review/test và mở PR ở bước cuối.\n1) Nếu là lượt chạy độc lập và còn thay đổi mã nguồn hợp lệ chưa commit (loại trừ `.agentflow`, `node_modules`, sản phẩm build tạm): `git add` và `git commit` sạch trước khi đẩy.\n2) Nếu có commit mới trên nhánh làm việc so với nhánh gốc và kho mã có remote hợp lệ: đẩy nhánh lên remote bằng `git push -u origin HEAD`, rồi tạo Pull Request bằng `gh pr create --title ... --body ...` (hoặc cập nhật PR đang mở nếu nhánh đã có PR) kèm tóm tắt thay đổi và bằng chứng kiểm thử/review từ các bước trước; tuyệt đối không tự merge hoặc push thẳng lên nhánh chính.\n3) Nếu là lượt chạy độc lập (KHÔNG chứa dòng \"This LOOP node will publish these artifacts to the next parent step\") mà `git diff main...HEAD` (hoặc so với nhánh gốc) và `git status --porcelain` trong repo KHÔNG có bất kỳ thay đổi mã nguồn/commit mới nào, HOẶC bước `git push` / `gh pr create` thất bại: ghi rõ nguyên nhân cụ thể vào `lf-delivery-status.md` và BẮT BUỘC gọi `submit_gate_result` với `decision: \"fail\"` (tuyệt đối không trả `pass` hoặc `human`).\n4) Khi `git push -u origin HEAD` và `gh pr create` (hoặc cập nhật PR đang mở) thành công: ghi đầy đủ URL Pull Request, tên nhánh, base branch, trạng thái commit/push và commit SHA cuối cùng vào `lf-delivery-status.md`, rồi gọi `submit_gate_result` với `decision: \"pass\"`."
     }
   ],
   "edges": [
     {
-      "id": "e-1",
+      "id": "e1",
       "source": "business-analyst",
-      "target": "ui-ux-designer",
-      "when": "success"
-    },
-    {
-      "id": "e-2",
-      "source": "ui-ux-designer",
       "target": "approve-plan",
       "when": "success"
     },
     {
-      "id": "e-3",
+      "id": "e2",
       "source": "approve-plan",
       "target": "frontend-engineer",
       "when": "success"
     },
     {
-      "id": "e-4",
+      "id": "e3",
       "source": "frontend-engineer",
       "target": "senior-code-reviewer",
       "when": "success"
     },
     {
-      "id": "e-5",
+      "id": "e4",
       "source": "senior-code-reviewer",
-      "target": "test-automation-engineer",
+      "target": "qa-lead",
       "when": "success"
     },
     {
-      "id": "e-6",
-      "source": "test-automation-engineer",
-      "target": "accessibility-specialist",
-      "when": "success"
-    },
-    {
-      "id": "e-7",
-      "source": "accessibility-specialist",
+      "id": "e5",
+      "source": "qa-lead",
       "target": "accept",
+      "when": "success"
+    },
+    {
+      "id": "e6",
+      "source": "accept",
+      "target": "publish-pr",
       "when": "success"
     }
   ]

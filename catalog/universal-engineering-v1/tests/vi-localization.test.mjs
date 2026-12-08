@@ -16,7 +16,7 @@ test('Tên hiển thị và mô tả kích hoạt của 20 kỹ năng mới bằ
     assert.ok(md.trim().length>0,s.id+' empty SKILL.md');
   }
 });
-test('32 vai trò và 32 quy trình có tên tiếng Việt, không mất liên kết',()=>{
+test('14 vai trò và 14 quy trình có tên tiếng Việt, không mất liên kết',()=>{
   const roles=new Map(load('role-pack.json').roles.map(r=>[r.id,r]));
   for(const r of roles.values()){
     assert.match(r.name,vi,r.id);

@@ -17,9 +17,7 @@
       "license": "Apache-2.0",
       "upstreamFileMatches": 6,
       "suggestedRoles": [
-        "lf-role-test-automation-engineer",
-        "lf-role-qa-lead",
-        "lf-role-accessibility-specialist"
+        "lf-role-qa-lead"
       ],
       "localization": "review-only",
       "keyChronology": "unresolved",
@@ -49,9 +47,8 @@
       "license": "MIT",
       "upstreamFileMatches": 2,
       "suggestedRoles": [
-        "lf-role-security-auditor",
         "lf-role-security-engineer",
-        "lf-role-release-manager",
+        "lf-role-delivery-manager",
         "lf-role-devops-engineer"
       ],
       "localization": "review-only",
@@ -82,9 +79,7 @@
       "license": "MIT",
       "upstreamFileMatches": 2,
       "suggestedRoles": [
-        "lf-role-sre-engineer",
-        "lf-role-devops-engineer",
-        "lf-role-performance-engineer"
+        "lf-role-devops-engineer"
       ],
       "localization": "review-only",
       "keyChronology": "unresolved",
