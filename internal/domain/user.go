@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -232,11 +233,27 @@ func NormalizeGitPlatform(raw string) (string, bool) {
 	}
 }
 
-// NormalizeCodeBuddyInternetEnvironment maps a network environment chosen in
-// personal settings to the CODEBUDDY_INTERNET_ENVIRONMENT value: "" for the
-// international edition, "internal" for the China edition and "ioa" for iOA.
-// The CLI silently falls back to the international edition for any value it
-// does not recognize, so unknown values report ok=false instead of being saved.
+const (
+	CodeBuddyCloudHosted = "cloudhosted"
+	CodeBuddySelfHosted  = "selfhosted"
+)
+
+var ErrCodeBuddyEnterpriseEndpointRequired = errors.New("请填写 CodeBuddy 企业服务地址")
+
+// CodeBuddyUsesEnterpriseEndpoint reports whether this edition needs its own
+// service address in the CLI's settings.
+func CodeBuddyUsesEnterpriseEndpoint(environment string) bool {
+	switch strings.ToLower(strings.TrimSpace(environment)) {
+	case CodeBuddyCloudHosted, CodeBuddySelfHosted:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeCodeBuddyInternetEnvironment maps the issuing site to the CLI's
+// CODEBUDDY_INTERNET_ENVIRONMENT value. Unknown values are rejected because
+// the CLI can fall back to the international site.
 func NormalizeCodeBuddyInternetEnvironment(raw string) (value string, ok bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "public", "intl", "international", "国际站":
@@ -245,8 +262,22 @@ func NormalizeCodeBuddyInternetEnvironment(raw string) (value string, ok bool) {
 		return "internal", true
 	case "ioa":
 		return "ioa", true
+	case CodeBuddyCloudHosted:
+		return CodeBuddyCloudHosted, true
+	case CodeBuddySelfHosted:
+		return CodeBuddySelfHosted, true
 	}
 	return "", false
+}
+
+// ValidCLIBaseURL accepts a plain HTTP(S) service address or an empty value.
+func ValidCLIBaseURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(raw) <= 2048
 }
 
 // IsPlatformAdmin reports whether the user holds the platform-admin role.
