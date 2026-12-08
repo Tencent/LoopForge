@@ -13,7 +13,7 @@ bin/
 *.log
 *.db
 *.db-*
-node_modules/
+node_modules
 # Built by scripts/build-chatbot.sh and embedded by Go.
 web/native-chat/
 __pycache__/
