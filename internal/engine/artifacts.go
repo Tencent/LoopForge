@@ -36,7 +36,7 @@ func materializeInputs(workspace string, wf domain.WorkflowDefinition, node doma
 			}
 			repoWorkspace := repositoryWorkspacePath(workspace, domain.RepositoryContext{WorkspaceDir: artifact.RepositoryDir})
 			summary := repositoryPatchSummary(artifact)
-			if workspaceHasRepoWork(repoWorkspace) {
+			if workspaceHasRepoWork(workspace, repoWorkspace) {
 				fmt.Fprintf(&manifest, "## %s / repository-patch (%s)\n\nSkipped applying; this run already owns the workspace. Read the files with git status / git diff.\n\n%s\n\n", artifact.NodeID, artifact.RepositoryDir, summary)
 				continue
 			}
