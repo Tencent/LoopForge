@@ -84,6 +84,20 @@
       <a href="https://github.com/Tencent/LoopForge">GitHub ↗</a>
     </div>
   </main>
+  <!-- Unlinking removes the account's only enterprise identity and re-binding
+       needs another provider round-trip, so ask before doing it. The app's
+       shared confirm dialog lives in app.js, which this page does not load;
+       this reuses the shared .modal styles with a small local driver. -->
+  <div id="oidcUnlinkModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="oidcUnlinkTitle">
+    <div class="modal-card">
+      <h2 id="oidcUnlinkTitle">解除企业账号绑定</h2>
+      <p>解除后，这个平台账号将不能再用企业账号登录；本地账号和密码仍然可以登录，之后也可以重新绑定。</p>
+      <div class="modal-actions">
+        <button type="button" class="button ghost" id="oidcUnlinkCancel">取消</button>
+        <button type="button" class="button danger-outline" id="oidcUnlinkConfirm">解除绑定</button>
+      </div>
+    </div>
+  </div>
   <script src="/app/sliding-tabs.js?v=20261121lang1"></script>
 </body>
 </html>
