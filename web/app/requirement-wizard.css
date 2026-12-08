@@ -107,12 +107,32 @@
 /* ---------- ① Chat Composer ---------- */
 #requirementModal .req-title-field { margin-bottom: 12px; }
 #requirementModal .req-chat-composer {
+  position: relative;
   border: 1px solid color-mix(in srgb, var(--hui-border-strong) 70%, transparent);
   border-radius: 20px;
   background: var(--hui-surface);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--hui-text) 2.5%, transparent);
   transition: border-color .16s, box-shadow .16s;
 }
+#requirementModal .req-chat-composer.is-dragover {
+  border-color: var(--hui-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hui-accent) 14%, transparent);
+}
+#requirementModal .req-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--hui-accent-soft) 92%, var(--hui-surface));
+  border: 1.5px dashed var(--hui-accent);
+  color: var(--hui-accent);
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: none;
+}
+#requirementModal .req-chat-composer.is-dragover .req-drop-overlay { display: grid; }
 #requirementModal .req-chat-composer:focus-within {
   border-color: color-mix(in srgb, var(--hui-accent) 45%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--hui-accent) 6%, transparent);
@@ -145,45 +165,19 @@
   overflow: auto;
 }
 #requirementModal .req-preview-empty { color: var(--hui-muted); }
-#requirementModal .req-images {
+#requirementModal .req-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
-  padding: 8px 16px;
+  padding: 6px 14px 8px;
   list-style: none;
 }
-#requirementModal .req-images li { position: relative; }
-#requirementModal .req-images img {
-  display: block;
-  width: 74px;
-  height: 54px;
-  object-fit: contain;
-  border: 1px solid var(--hui-border);
-  border-radius: 8px;
-  background: var(--hui-canvas);
-}
-#requirementModal .req-images button {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--hui-border-strong);
-  border-radius: 50%;
-  background: var(--hui-surface);
-  color: var(--hui-text);
-  cursor: pointer;
-}
-#requirementModal .req-images button:focus-visible { outline: 2px solid var(--hui-accent); }
-#requirementModal .req-images button:disabled { opacity: .5; cursor: default; }
 #requirementModal .req-composer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 44px;
   padding: 4px 8px 8px;
   color: var(--hui-muted);
