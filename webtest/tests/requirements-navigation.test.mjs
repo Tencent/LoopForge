@@ -16,20 +16,26 @@ test('requirements show loading, retry and a preserved snapshot instead of false
   t.after(app.close);
   const status = app.document.querySelector('#issueLoadStatus');
   const board = app.document.querySelector('#issueBoard');
-  assert.match(status.textContent, /正在加载需求/);
+  assert.equal(status.hidden, true);
   assert.equal(board.getAttribute('aria-busy'), 'true');
-  assert.equal(board.childElementCount, 0);
+  const loading = board.querySelector('.issue-table-empty.is-loading[role="status"]');
+  assert.match(loading.textContent, /正在加载需求/);
+  assert.match(loading.textContent, /右上角刷新/);
+  assert.ok(board.querySelector('.issue-table-head'), 'the table keeps its header while loading');
+  assert.doesNotMatch(board.textContent, /当前项目还没有需求/);
   assert.match(app.document.querySelector('#projectContextMetrics').textContent, /—/);
 
   finish({ status: 503, body: { error: 'Temporary failure' } });
   await settle();
-  const retry = status.querySelector('[data-issue-retry]');
-  assert.equal(retry.hidden, false);
-  assert.match(status.textContent, /无法加载需求/);
-  assert.equal(board.childElementCount, 0);
+  const failed = board.querySelector('.issue-table-empty.is-error[role="alert"]');
+  assert.match(failed.textContent, /无法加载需求/);
+  assert.match(failed.textContent, /Temporary failure/);
+  assert.equal(status.hidden, true);
+  assert.doesNotMatch(board.textContent, /当前项目还没有需求/);
+  assert.match(app.document.querySelector('#projectContextMetrics').textContent, /—/);
 
   app.router.get('/api/issues', issues);
-  retry.click();
+  failed.querySelector('[data-issue-retry]').click();
   await settle();
   assert.equal(status.hidden, true);
   assert.match(board.querySelector('.issue-status-cell').textContent, /待规划/);
@@ -38,16 +44,57 @@ test('requirements show loading, retry and a preserved snapshot instead of false
   app.router.get('/api/issues', { error: 'Temporary failure' }, 503);
   app.document.querySelector('#refreshIssues').click();
   await settle();
-  assert.match(status.textContent, /显示上次加载的需求/);
+  const retry = status.querySelector('[data-issue-retry]');
+  assert.equal(retry.hidden, false);
+  assert.match(status.textContent, /显示上次加载的需求（\d{2}:\d{2}）/);
   assert.match(board.textContent, /Improve dashboard/);
   assert.equal(app.document.querySelector('#issueStatusFilter').value, 'backlog');
+
+  chooseOption(app.document.querySelector('#issueStatusFilter'), 'done');
+  assert.match(board.textContent, /没有符合筛选条件的需求/);
+  board.querySelector('[data-issue-empty-action="clear"]').click();
+  assert.equal(app.document.querySelector('#issueStatusFilter').value, '');
+  assert.match(board.textContent, /Improve dashboard/);
 
   app.router.get('/api/issues', null).get('/api/tasks', null).get('/api/runs', null);
   retry.click();
   await settle();
-  chooseOption(app.document.querySelector('#issueStatusFilter'), '');
   assert.equal(status.hidden, true);
   assert.match(board.textContent, /当前项目还没有需求/);
+  assert.ok(board.querySelector('[data-issue-empty-action="create"]'));
+});
+
+test('a requirement refresh during an older read reloads, and older snapshots never replace newer ones', async t => {
+  const { issues, tasks, runs, ...shell } = sampleBootstrap();
+  const reads = [];
+  const app = await loadApp({ hash: '/issues', routes: [
+    { path: '/api/bootstrap', body: shell },
+    { path: '/api/issues', body: () => new Promise(resolve => reads.push(resolve)) },
+    { path: '/api/tasks', body: tasks },
+    { path: '/api/runs', body: runs },
+  ] });
+  t.after(app.close);
+  const board = app.document.querySelector('#issueBoard');
+  assert.equal(reads.length, 1);
+
+  // A change (sync finished, requirement saved) asks for a refresh while the first read is still open.
+  const followUp = app.evaluate('refreshIssues()');
+  assert.equal(reads.length, 1, 'the second read waits for the first');
+  reads[0]([]);
+  await settle();
+  assert.equal(reads.length, 2, 'the queued refresh issues a new read');
+  reads[1](issues);
+  await followUp;
+  await settle();
+  assert.match(board.textContent, /Improve dashboard/);
+
+  // A slower response from an earlier request must not bring back an empty list.
+  const older = app.evaluate('issueSnapshotTicket()');
+  const newer = app.evaluate('issueSnapshotTicket()');
+  assert.equal(app.evaluate(`applyIssueSnapshot(${newer},{issues:${JSON.stringify(issues)}})`), true);
+  assert.equal(app.evaluate(`applyIssueSnapshot(${older},{issues:[]})`), false);
+  app.evaluate('renderIssues()');
+  assert.match(board.textContent, /Improve dashboard/);
 });
 
 test('return from settings restores the originating project and requirement searches', async t => {

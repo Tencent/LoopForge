@@ -2673,11 +2673,13 @@ function renderDashboard(){
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active'));
   const closed=projectIssues.filter(i=>issueRunHealth(i)==='closed');
   updateApprovalBadge();
+  const ready=state.issueSnapshotReady,count=value=>ready?value:'—';
+  const listBox=(items,emptyText)=>items.length?items.map(row).join(''):`<div class="empty-box"${ready?'':' role="status"'}>${ready?emptyText:lfT('正在加载需求…','Loading requirements…')}</div>`;
   const statCards=[
-    {label:'需要介入',value:needMe.length,foot:'待审批、待确认结论、失败或已中断',color:'#c63c4b',filter:'attention'},
+    {label:'需要介入',value:count(needMe.length),foot:'待审批、待确认结论、失败或已中断',color:'#c63c4b',filter:'attention'},
     {label:'待我确认',value:approvalItems().length,foot:'批准后才会继续跑',color:'#fbbf24',to:'approvals'},
-    {label:'正在推进',value:active.length,foot:'Agent 正在执行',color:'#5b8cff',filter:'active'},
-    {label:'已经完成',value:closed.length,foot:'本项目已闭环',color:'#34d399',filter:'closed'},
+    {label:'正在推进',value:count(active.length),foot:'Agent 正在执行',color:'#5b8cff',filter:'active'},
+    {label:'已经完成',value:count(closed.length),foot:'本项目已闭环',color:'#34d399',filter:'closed'},
   ];
   const statsHost=$('#dashStats');
   statsHost.innerHTML=statCards.map(c=>`<div class="stat-card" ${c.filter!=null?`data-issue-filter="${c.filter}"`:`data-jump="${c.to}"`} style="--accent:${c.color}"><div class="label">${c.label}</div><div class="value">${c.value}</div><div class="foot">${c.foot}</div></div>`).join('');
@@ -2687,10 +2689,10 @@ function renderDashboard(){
     return `<div class="row-item ${out.key}" data-issue="${escapeHTML(i.id)}"><span class="dot ${out.key}"></span><div style="flex:1;min-width:0"><div class="strong ellipsis">${escapeHTML(i.title)}</div><div class="muted">${escapeHTML(issueKeyLabel(i))} · ${escapeHTML(stage.label)}</div></div><span class="status ${out.key}">${escapeHTML(out.short)}</span></div>`;
   };
   const bindIssueRows=host=>{host.querySelectorAll('[data-issue]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.issue))};
-  $('#dashAttention').innerHTML=needMe.length?needMe.slice(0,8).map(row).join(''):'<div class="empty-box">没有需要你处理的需求</div>';
-  $('#dashActive').innerHTML=active.length?active.slice(0,8).map(row).join(''):'<div class="empty-box">当前没有进行中的需求</div>';
+  $('#dashAttention').innerHTML=listBox(needMe.slice(0,8),'没有需要你处理的需求');
+  $('#dashActive').innerHTML=listBox(active.slice(0,8),'当前没有进行中的需求');
   const results=closed.filter(i=>!issueManuallyClosed(i)&&!issueTrackerClosed(i)).sort((a,b)=>new Date(b.updatedAt||0)-new Date(a.updatedAt||0)).slice(0,8);
-  $('#dashResults').innerHTML=results.length?results.map(row).join(''):'<div class="empty-box">还没有跑完的需求</div>';
+  $('#dashResults').innerHTML=listBox(results,'还没有跑完的需求');
   bindIssueRows($('#dashAttention'));bindIssueRows($('#dashActive'));bindIssueRows($('#dashResults'));
   const cfg=state.data.syncConfig||{},logs=state.data.syncLogs||[];
   const synced=knownTime(cfg.lastSyncAt),syncResult=logs[0]?.status==='success'?lfT('成功','Succeeded'):logs[0]?.status==='failed'?lfT('失败','Failed'):'';

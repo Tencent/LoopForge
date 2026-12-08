@@ -347,6 +347,10 @@ html[data-theme="dark"] #issuesView .issue-progress-cell:is(.warn, .confirm) b {
 #issuesView .issue-table-empty .harness-icon { width: 22px; height: 22px; }
 #issuesView .issue-table-empty b { margin: 0; color: var(--hui-text); font-size: 14px; font-weight: 500; }
 #issuesView .issue-table-empty p { margin: 0; font-size: 12.5px; }
+#issuesView .issue-table-empty > .button { margin-top: 6px; }
+#issuesView .issue-table-empty.is-loading .harness-icon { color: var(--hui-accent); }
+#issuesView .issue-table-empty.is-error .harness-icon,
+#issuesView .issue-table-empty.is-error b { color: var(--hui-error); }
 
 /* List mode: the table card fills the remaining view height; the empty state centers in it. */
 #issuesView .issue-board:not(.kanban-mode) { flex: 1 1 auto; display: flex; flex-direction: column; }

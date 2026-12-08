@@ -180,12 +180,48 @@ function filteredIssues(){
   return [...issues].sort((a,b)=>issueHealthRank(a)-issueHealthRank(b)||(priority[a.priority]??4)-(priority[b.priority]??4)||(b.number||0)-(a.number||0));
 }
 function issueListEmptyState({noProjects,filtered}){
-  if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。'];
-  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.')];
-  if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。'];
-  if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。'];
-  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.')];
-  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.')];
+  if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。',''];
+  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.'),'clear'];
+  if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。','clear'];
+  if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。','clear'];
+  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.'),'clear'];
+  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.'),'create'];
+}
+function issueListEmptyMarkup({noProjects,filtered,canCreate}){
+  const [title,hint,action]=issueListEmptyState({noProjects,filtered});
+  const button=action==='clear'
+    ?`<button type="button" class="button ghost small" data-issue-empty-action="clear">${lfT('清除筛选','Clear filters')}</button>`
+    :action==='create'&&canCreate?`<button type="button" class="button ghost small" data-issue-empty-action="create">${huiIcon('plus')}${lfT('新建需求','New requirement')}</button>`:'';
+  return `<div class="issue-table-empty">${huiIcon('search')}<b>${title}</b><p>${hint}</p>${button}</div>`;
+}
+function bindIssueEmptyAction(board){
+  const button=board.querySelector('[data-issue-empty-action]');
+  if(!button)return;
+  button.onclick=event=>{
+    event.stopPropagation();
+    if(button.dataset.issueEmptyAction==='clear')clearIssueListFilters();
+    else $('#newIssue')?.click();
+  };
+}
+// Until the first requirement snapshot arrives the table shows why it is empty,
+// so an unread list is never presented as a project without requirements.
+function issueSnapshotPendingMarkup(){
+  const error=state.issueSnapshotError;
+  if(error){
+    const title=lfT('无法加载需求','Could not load requirements');
+    const detail=error===title?lfT('请稍后重试。','Try again in a moment.'):error;
+    return `<div class="issue-table-empty is-error" role="alert">${huiIcon('alert')}<b>${title}</b><p>${escapeHTML(detail)}</p><button type="button" class="button ghost small" data-issue-retry>${lfT('重试','Retry')}</button></div>`;
+  }
+  return `<div class="issue-table-empty is-loading" role="status"><svg class="agent-icon harness-icon" data-icon="arc-spinner" data-icon-motion="busy" width="22" height="22" aria-hidden="true" focusable="false"></svg><b>${lfT('正在加载需求…','Loading requirements…')}</b><p>${lfT('读取完成后再显示列表；等待较久可点击右上角刷新。','The list appears once loading finishes. If it takes long, use Refresh at the top right.')}</p></div>`;
+}
+function issueSnapshotStaleText(){
+  const at=state.issueSnapshotAt?new Date(state.issueSnapshotAt).toLocaleTimeString(lfT('zh-CN','en-US'),{hour:'2-digit',minute:'2-digit'}):'';
+  return at
+    ?lfT(`刷新失败，显示上次加载的需求（${at}）。`,`Refresh failed. Showing the last loaded requirements (${at}).`)
+    :lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.');
+}
+function issueTableHead(selectable=state.issueSelectionMode){
+  return `<div class="issue-table-row issue-table-head" role="row">${selectable?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div>`;
 }
 
 function renderIssues(){
@@ -204,10 +240,8 @@ function renderIssues(){
   const board=$('#issueBoard');
   if(loadStatus){
     const error=Boolean(state.issueSnapshotError);
-    loadStatus.hidden=state.issueSnapshotReady&&!error&&!refreshIssuesPending;
-    loadStatus.querySelector('[data-issue-load-message]').textContent=error
-      ? state.issueSnapshotReady?lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.'):lfT('无法加载需求。','Could not load requirements.')
-      : state.issueSnapshotReady?lfT('正在刷新需求…','Refreshing requirements…'):lfT('正在加载需求…','Loading requirements…');
+    loadStatus.hidden=!state.issueSnapshotReady||(!error&&!refreshIssuesPending);
+    loadStatus.querySelector('[data-issue-load-message]').textContent=error?issueSnapshotStaleText():lfT('正在刷新需求…','Refreshing requirements…');
     const retry=loadStatus.querySelector('[data-issue-retry]');
     retry.hidden=!error;
     retry.onclick=()=>refreshIssues();
@@ -215,7 +249,12 @@ function renderIssues(){
   board.setAttribute('aria-busy',String(!state.issueSnapshotReady&&!state.issueSnapshotError));
   if(!state.issueSnapshotReady){
     board.classList.remove('kanban-mode');
-    board.replaceChildren();
+    const pending=issueSnapshotPendingMarkup();
+    board.innerHTML=state.issueView==='kanban'
+      ?`<div class="issue-table-card">${pending}</div>`
+      :`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table" style="--issue-col-key:76px">${issueTableHead(false)}<div class="issue-table-body">${pending}</div></div></div></div>`;
+    const retry=board.querySelector('[data-issue-retry]');
+    if(retry)retry.onclick=()=>refreshIssues();
     renderIssueBulkActions([]);
     return;
   }
@@ -229,12 +268,12 @@ function renderIssues(){
   board.classList.toggle('kanban-mode',state.issueView==='kanban');
   const noProjects=!(state.data.projects||[]).length;
   const filtered=!!(state.sourceFilter||state.issueAssigneeFilter||state.issueStatusFilter||state.issueRunFilter);
-  const [emptyTitle,emptyHint]=issueListEmptyState({noProjects,filtered});
-  const empty=`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`;
+  const empty=issueListEmptyMarkup({noProjects,filtered,canCreate});
   if(state.issueView==='kanban'){
     if(!issues.length&&(filtered||state.issueQuery||noProjects)){
       board.classList.remove('kanban-mode');
       board.innerHTML=`<div class="issue-table-card">${empty}</div>`;
+      bindIssueEmptyAction(board);
     }else{
       board.innerHTML=renderIssueKanban(issues);
       bindIssueKanban();
@@ -244,9 +283,10 @@ function renderIssues(){
   }
   const keyWidth=issueKeyColumnWidth(paged.items);
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
-  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
+  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}">${issueTableHead()}<div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
   $$('.issue-table-row[data-id]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.id));
   bindIssueRowActions(board);
+  bindIssueEmptyAction(board);
   bindPager(board);
   bindIssueSelection(visibleIssues);
 }
@@ -254,7 +294,7 @@ function renderIssues(){
 let clarifyPoll=null;
 function watchClarifyingIssues(){
   const busy=(state.data.issues||[]).some(i=>i.clarification?.status==='analyzing')||issueClarifyJobs.size>0;
-  if(busy&&!clarifyPoll)clarifyPoll=setInterval(()=>{if(!document.hidden)refreshIssues()},4000);
+  if(busy&&!clarifyPoll)clarifyPoll=setInterval(()=>{if(!document.hidden&&!refreshIssuesPending)refreshIssues()},4000);
   if(!busy&&clarifyPoll){clearInterval(clarifyPoll);clarifyPoll=null}
 }
 
@@ -496,21 +536,38 @@ function issueRow(i){
   return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-status-cell" title="${escapeHTML(status)}">${escapeHTML(status)}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
 }
 
-let refreshIssuesPending=null;
+// The list, runs, approvals and dashboard each reload requirements. Responses
+// can finish out of order, so a snapshot requested earlier than the one already
+// shown is dropped instead of bringing back an older (often empty) list.
+let issueSnapshotIssued=0,issueSnapshotApplied=0;
+function issueSnapshotTicket(){return ++issueSnapshotIssued}
+function applyIssueSnapshot(ticket,data){
+  if(ticket<issueSnapshotApplied)return false;
+  issueSnapshotApplied=ticket;
+  for(const [key,value] of Object.entries(data))state.data[key]=value??[];
+  state.issueSnapshotReady=true;
+  state.issueSnapshotError='';
+  state.issueSnapshotAt=Date.now();
+  return true;
+}
+let refreshIssuesPending=null,refreshIssuesQueued=null;
 function refreshIssues(){
-  if(refreshIssuesPending)return refreshIssuesPending;
+  // Callers refresh right after changing requirements; a read already in
+  // flight may predate that change, so one more read follows it.
+  if(refreshIssuesPending)return refreshIssuesQueued||=refreshIssuesPending.then(()=>{refreshIssuesQueued=null;return refreshIssues()});
   const opt={silent:true};
   state.issueSnapshotError='';
+  const ticket=issueSnapshotTicket();
   refreshIssuesPending=Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)])
     .then(results=>{
       const [issues,tasks,runs]=results.map(result=>result===null?[]:result);
       if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
-      Object.assign(state.data,{issues,tasks,runs});
-      state.issueSnapshotReady=true;
+      if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;
       updateApprovalBadge();
       refreshOpenIssue(issues,runs,opt);
     })
     .catch(error=>{
+      if(ticket<issueSnapshotApplied)return;
       state.issueSnapshotError=error.message||lfT('无法加载需求','Could not load requirements');
       if(activeViewName()!=='issues')toast(state.issueSnapshotError,'err');
     })
