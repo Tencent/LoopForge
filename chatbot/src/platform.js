@@ -1,3 +1,5 @@
+import { uiText } from "./display-copy.js";
+
 export const isWorkflowDocument = (name) => /\.(?:md|markdown|txt|ya?ml|json)$/i.test(name || "");
 
 export const actionNames = {
@@ -86,7 +88,7 @@ export function definitionTarget(artifact, projectId = "") {
   return {
     id: asset.id,
     href: `/${project ? `?projectId=${encodeURIComponent(project)}` : ""}#/${artifact.kind === "sop" ? "flow" : "agents"}/${encodeURIComponent(asset.id)}`,
-    label: artifact.kind === "sop" ? "打开 LOOP 编排" : "打开角色定义",
+    label: artifact.kind === "sop" ? uiText("打开 LOOP 编排", "Open the LOOP designer") : uiText("打开角色定义", "Open the role definition"),
   };
 }
 
@@ -100,7 +102,7 @@ export function projectEntryTarget(draft, currentProjectId = "") {
   if (!id || id === currentProjectId) return null;
   return {
     href: `/?projectId=${encodeURIComponent(id)}#/collaboration`,
-    label: `进入项目「${saved.name || draft.body?.name || id}」继续对话`,
+    label: uiText(`进入项目「${saved.name || draft.body?.name || id}」继续对话`, `Open project “${saved.name || draft.body?.name || id}” to continue chatting`),
   };
 }
 
