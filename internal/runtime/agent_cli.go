@@ -395,6 +395,7 @@ func openAgentCLIHome(home AgentCLIHome) (*os.Root, error) {
 // key itself stays in the environment; configuration files only name the
 // variable.
 func ApplyAgentCLICredential(kind string, cred ProviderCredential, options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string) ([]string, map[string]string, error) {
+	argv = dropUnsupportedAgentCLIFlags(kind, argv)
 	key := strings.TrimSpace(cred.APIKey)
 	if key == "" {
 		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
