@@ -389,9 +389,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			}
 			var attachments []repo.IssueAttachment
 			if len(attachmentFiles) > 0 {
-				var ok bool
-				attachments, ok = readIssueAttachments(c, attachmentFiles)
-				if !ok {
+				var readErr error
+				attachments, readErr = readIssueAttachments(c, attachmentFiles)
+				if readErr != nil {
 					return
 				}
 			}
