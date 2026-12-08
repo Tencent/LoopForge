@@ -30,7 +30,7 @@ func TestPutIssueWithRelationsChecksTheGraphTheSaveBeforeItWrote(t *testing.T) {
 	first := make(chan error, 1)
 	go func() {
 		a.DependsOn = []string{b.ID}
-		first <- st.PutIssueWithRelations(a, nil, func(v *domain.Issue, projectIssues []domain.Issue) error {
+		first <- st.PutIssueWithRelations(a, nil, nil, func(v *domain.Issue, projectIssues []domain.Issue) error {
 			entered <- struct{}{}
 			<-release
 			return validate(v, projectIssues)
@@ -40,7 +40,7 @@ func TestPutIssueWithRelationsChecksTheGraphTheSaveBeforeItWrote(t *testing.T) {
 	second := make(chan error, 1)
 	go func() {
 		b.DependsOn = []string{a.ID}
-		second <- st.PutIssueWithRelations(b, nil, func(v *domain.Issue, projectIssues []domain.Issue) error {
+		second <- st.PutIssueWithRelations(b, nil, nil, func(v *domain.Issue, projectIssues []domain.Issue) error {
 			entered <- struct{}{}
 			return validate(v, projectIssues)
 		})

@@ -399,7 +399,16 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	if key == "" {
 		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
 	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
+	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if kind == AgentCLIAntigravity {
+		if protocol == AgentCLIProtocolGemini {
+			var err error
+			baseURL, err = domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		// A crashed account-login invocation may leave a credential copy.
 		// API-key execution must not retain or inherit that account.
 		login, _ := runnerLoginSpec(kind)
@@ -407,8 +416,6 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 			return nil, nil, err
 		}
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
-	protocol := AgentCLIProtocol(kind, cred.Protocol)
 	if baseURL == "" && AgentCLINeedsBaseURL(kind, protocol) {
 		return nil, nil, fmt.Errorf("%s 需要在个人配置中填写 Base URL", AgentCLILabel(kind))
 	}

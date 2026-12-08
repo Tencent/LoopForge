@@ -105,6 +105,7 @@ func (h *usersHandlers) user(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) ||
 			errors.Is(err, domain.ErrCodeBuddyEnterpriseEndpointRequired) ||
+			errors.Is(err, domain.ErrInvalidAntigravityGeminiBaseURL) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeAuthMode) ||
 			errors.Is(err, domain.ErrInvalidClaudeCodeBearerCredential) ||
 			errors.Is(err, domain.ErrClaudeCodeCredentialRequired) {
