@@ -180,8 +180,11 @@ const workspaceLogLimit = 80
 
 func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) func() {
 	release, err := h.workspaceFiles.Acquire(c.Request.Context(), ownerID)
-	if err != nil {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
 		c.JSON(http.StatusRequestTimeout, gin.H{"error": err.Error()})
+	case err != nil:
+		respondWorkspaceError(c, err)
 	}
 	return release
 }
