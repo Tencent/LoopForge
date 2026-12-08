@@ -169,7 +169,11 @@ function assistantPrefsDraft(form){
  }
  if(form.memory&&assistantPrefsUI.saved){
   const text=form.memory.value.trim();
-  if(text!==(assistantPrefsUI.saved.memory||''))draft.memory=text;
+  if(text!==(assistantPrefsUI.saved.memory||'')){
+   draft.memory=text;
+   // 带上页面读到的记忆版本：期间 Main Bot 写过更新的记忆时，服务端不会用这份旧内容盖掉。
+   if(assistantPrefsUI.saved.updatedAt)draft.memoryUpdatedAt=assistantPrefsUI.saved.updatedAt;
+  }
  }
  // 技能：列表没读成功时页面上的勾选不代表真实绑定，只在列表读取成功
  // 且用户改动过绑定的时候提交 skills。

@@ -36,6 +36,7 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		Skills          *[]string `json:"skills"`
 		MemoryEnabled   *bool     `json:"memoryEnabled"`
 		Memory          *string   `json:"memory"`
+		MemoryUpdatedAt *string   `json:"memoryUpdatedAt"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(400, gin.H{"error": lang.Text("设置格式不正确", "Invalid settings format.")})
@@ -81,6 +82,16 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		return
 	}
 	keep := repo.AssistantPreferencesKeep{Skills: request.Skills == nil, MemoryEnabled: request.MemoryEnabled == nil, Memory: request.Memory == nil}
+	if request.Memory != nil && request.MemoryUpdatedAt != nil {
+		// The page sends the memory version it showed; the save then keeps a
+		// memory Main Bot wrote after that version.
+		seen, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*request.MemoryUpdatedAt))
+		if err != nil {
+			c.JSON(400, gin.H{"error": lang.Text("设置格式不正确", "Invalid settings format.")})
+			return
+		}
+		keep.MemoryUpdatedAt = seen
+	}
 	saved, err := h.repo.SaveAssistantPreferences(user.ID, normalized, keep)
 	if err != nil {
 		c.JSON(500, gin.H{"error": lang.Text("保存设置失败，请重试", "Could not save settings. Try again.")})

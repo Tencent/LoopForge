@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
@@ -295,5 +296,25 @@ func TestMemoryToolSavesOnlyWhenEnabled(t *testing.T) {
 	}
 	if !slices.Contains(subagentBlockedTools, "mcp__agentflow_session__"+assistantMemoryTool) {
 		t.Fatal("subagents can rewrite Main Bot's memory")
+	}
+}
+
+// A settings page that sends the memory it read, plus the version it showed,
+// must not replace a memory Main Bot wrote after that version.
+func TestPreferencesSaveWithAVersionKeepsNewerMemory(t *testing.T) {
+	h, user := workbenchFixture(t)
+	if code, _ := savePreferences(t, h, user, `{"memoryEnabled":true,"memory":"初始记忆","instructions":"旧规则"}`); code != 200 {
+		t.Fatalf("seed preferences: %d", code)
+	}
+	opened := h.repo.AssistantPreferences(user.ID)
+	if err := h.repo.PutAssistantMemory(user.ID, "Bot 刚写的记忆"); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"memory":"初始记忆","memoryUpdatedAt":%q,"instructions":"新规则"}`, opened.UpdatedAt.Format(time.RFC3339Nano))
+	if code, saved := savePreferences(t, h, user, body); code != 200 || saved.Memory != "Bot 刚写的记忆" || saved.Instructions != "新规则" {
+		t.Fatalf("a page's stale memory replaced the newer one: %d %+v", code, saved)
+	}
+	if code, _ := savePreferences(t, h, user, `{"memory":"x","memoryUpdatedAt":"not-a-time"}`); code != 400 {
+		t.Fatalf("a malformed version is rejected: %d", code)
 	}
 }
