@@ -38,6 +38,88 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
       name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
 });
 
+test('a failed step beside a gate stays visible after a sibling step finishes', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const now=new Date().toISOString();
+    const base={workflowId:'flow-1',createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter}};
+    state.data.workflowMetrics=[];
+    const run={...base,id:'settled-beside-gate',status:'running',
+      nodes:{build:{status:'failed'},gate:{status:'waiting_approval'},long:{status:'running'}}};
+    state.data.runs=[run];
+    switchView('runs');
+  `);
+  const card = () => app.document.querySelector('#runList .run-card[data-id="settled-beside-gate"] .hui-badge');
+  assert.equal(card().dataset.status, 'failed');
+  assert.match(card().textContent, /有节点失败/);
+  // The gate now stops the run (status waiting) and the long branch finishes.
+  app.evaluate(`
+    const cached=state.data.runs[0];
+    patchCachedRun(cached.id,{...cached,status:'waiting',nodes:{build:{status:'failed'},gate:{status:'waiting_approval'},long:{status:'succeeded'}}});
+    renderRuns();
+  `);
+  const badge = app.document.querySelector('#runList .run-card[data-id="settled-beside-gate"] .hui-badge');
+  assert.equal(badge.dataset.status, 'failed', 'a failed step is not demoted to plain waiting after the parallel branch settles');
+  assert.equal(badge.textContent, '待确认 · 有节点失败');
+  app.document.querySelector('[data-run-filter="failedstep"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(n=>n.dataset.id), ['settled-beside-gate']);
+  app.document.querySelector('[data-run-filter="waiting"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(n=>n.dataset.id), []);
+});
+
+test('a running LOOP stopped at a gate or with a failed step is not counted as running', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const flow = state.data.workflows[0];
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter},status:'running'};
+    state.data.runs=[
+      {...base,id:'gate-running',nodes:{'node-1':{status:'running'},'node-2':{status:'waiting_approval'}}},
+      {...base,id:'step-failed',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}},
+      {...base,id:'still-running',nodes:{'node-1':{status:'succeeded'},'node-2':{status:'running'}}},
+      {...base,id:'user-paused',pauseRequested:true,nodes:{'node-1':{status:'running'},'node-2':{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}},
+      {...base,id:'failed-beside-gate',nodes:{'node-1':{status:'failed',activity:'exit status 1'},'node-2':{status:'waiting_approval'},'node-3':{status:'running'}}},
+      {...base,id:'failed-at-gate',status:'waiting',nodes:{'node-1':{status:'failed'},'node-2':{status:'waiting_approval'},'node-3':{status:'succeeded'}}},
+      {...base,id:'failed-in-other-loop',workflowId:'unrelated-loop',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}}
+    ];
+    switchView('sops');
+  `);
+  const card = app.document.querySelector('#sopCatalog [data-sop="flow-1"]');
+  // A run with a failed step is reported as such, not hidden behind a sibling gate.
+  assert.match(card.querySelector('.sop-badge-label').textContent, /有节点失败/);
+  assert.doesNotMatch(card.querySelector('.sop-badge-label').textContent, /待确认/);
+  assert.match(card.querySelector('.sop-run-kpis').textContent, /1执行中/);
+  assert.match(card.querySelector('[data-sop-waiting]').textContent, /1待确认/);
+  assert.match(card.querySelector('[data-sop-failing]').textContent, /3有节点失败/);
+  const overview = app.document.querySelector('#sopOverview').textContent;
+  assert.match(overview, /执行中1/);
+  assert.match(overview, /待确认1/);
+  assert.match(overview, /另有 4 个未结束的运行有节点失败/);
+
+  card.querySelector('[data-sop-failing]').click();
+  assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
+  assert.equal(app.document.querySelector('[data-run-filter="failedstep"]').getAttribute('aria-selected'), 'true');
+  const failedIds = ['failed-at-gate','failed-beside-gate','step-failed'];
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
+  assert.match(app.document.querySelector('#runList [data-id="failed-at-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
+  app.document.querySelector('[data-run-filter="waiting"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running']);
+  assert.match(app.document.querySelector('#runList [data-id="gate-running"] .hui-badge').textContent, /待确认/);
+  app.document.querySelector('[data-run-filter="active"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['still-running']);
+  app.document.querySelector('[data-run-filter="paused"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['user-paused']);
+  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '3');
+  app.document.querySelector('[data-run-filter="failedstep"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
+  assert.match(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
+  assert.equal(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').dataset.status, 'failed');
+  app.document.querySelector('[data-run-filter="waiting"]').click();
+  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running'], 'a run with a failed step is not filed as merely awaiting confirmation');
+});
+
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -685,6 +767,47 @@ test('terminal, human-waiting, paused and cancelling runs stop inspector motion'
   }
 });
 
+test('cancelled runs show a previously waiting approval as cancelled without changing its retry state', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  renderActivityFixture(app);
+  app.evaluate(`
+    state.activeRun.workflowSnapshot.nodes[0].type='approval';
+    state.activeRun.workflowSnapshot.edges=[];
+    state.activeRun.nodes['node-1']={status:'waiting_approval',attempt:1,activity:'等待人工确认'};
+    state.activeRun.nodes['node-2']={status:'running',attempt:1};
+    renderRunDetail(state.activeRun);
+  `);
+  const host = app.document.querySelector('#runDetail');
+  const gateCard = () => host.querySelector('[data-run-node="node-1"]');
+  const nodeStatus = () => host.querySelector('.node-inspector-status');
+  assert.match(gateCard().textContent, /待确认/);
+  assert.equal(nodeStatus().textContent, '待确认');
+
+  for (const status of ['cancelled', 'canceled']) {
+    await t.test(status, () => {
+      app.evaluate(`
+        applyRunPayload({...state.activeRun,status:${JSON.stringify(status)},nodes:{...state.activeRun.nodes,
+          'node-2':{status:'cancelled',attempt:1}}},{list:false});
+      `);
+      assert.ok(gateCard().classList.contains('cancelled'));
+      assert.match(gateCard().textContent, /已取消/);
+      assert.equal(nodeStatus().textContent, '已取消');
+      assert.ok(nodeStatus().classList.contains('cancelled'));
+      assert.equal(host.querySelector('.node-activity-inline').hidden, true);
+      assert.equal(host.querySelector('[data-approve],[data-reject]'), null);
+      assert.match(host.querySelector('.run-progress-cell').textContent, /2 \/ 2 节点已结束/);
+      assert.equal(app.evaluate("runMatchesFilter(state.activeRun,'cancelled')"), true);
+      assert.equal(app.evaluate('runDisplayStatus(state.activeRun)'), '已取消');
+      assert.equal(app.evaluate("state.activeRun.nodes['node-1'].status"), 'waiting_approval');
+
+      app.evaluate(`applyRunPayload({...state.activeRun,status:'waiting'},{list:false})`);
+      assert.equal(nodeStatus().textContent, '待确认');
+      assert.match(gateCard().textContent, /待确认/);
+    });
+  }
+});
+
 test('a parent node only animates while its child LOOP is executing', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -701,6 +824,10 @@ test('a parent node only animates while its child LOOP is executing', async (t) 
   assertInspectorMotion(app, true, 'child resumes execution');
   app.evaluate(`state.childRuns['child-activity'].run.nodes.review.status='waiting_approval';patchRunLive(state.activeRun)`);
   assertInspectorMotion(app, false, 'child approval node overrides its stale running status');
+
+  app.evaluate(`state.childRuns['child-activity'].run.status='cancelled';renderRunDetail(state.activeRun)`);
+  assert.equal(app.document.querySelector('.child-sop-row .status').textContent, '已取消');
+  assert.equal(app.document.querySelector('.child-sop-callout.waiting_approval'), null);
 });
 
 test('child pause and cancellation polling refreshes motion without parent stream events', async (t) => {

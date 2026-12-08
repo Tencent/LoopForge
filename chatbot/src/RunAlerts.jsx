@@ -15,6 +15,7 @@ import {
   openCredentialSettings,
 } from "./credentials";
 import { openLoopRun, runProblems } from "./runs.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import { IconButton } from "./ui";
 import "./run-alerts.css";
 
@@ -164,7 +165,7 @@ function RunAlert({
       )
     : null;
   const ownerName =
-    owner?.chineseName || owner?.name || owner?.loginName || "运行责任人";
+    owner?.chineseName || owner?.name || owner?.loginName || uiText("运行责任人", "run owner");
   const configured = mine && hint && credentialFieldConfigured(users.find((u) => u.id === user?.id) || user, hint.field);
   // The engine says 未配置 when the token was absent at failure time; a token
   // present now was then added afterwards and a retry is all that is left.
@@ -222,7 +223,7 @@ function RunAlert({
           </span>
         </div>
         <IconButton
-          label="不再提醒"
+          label={uiText("不再提醒", "Dismiss")}
           className="run-alert-close"
           onClick={onDismiss}
         >
@@ -244,12 +245,12 @@ function RunAlert({
               />
               <span>
                 {fixedSince
-                  ? `已检测到你配置了${hint.label}，点「重试节点」继续`
+                  ? uiText(`已检测到你配置了${hint.label}，点「重试节点」继续`, `Detected your ${displayCopy(hint.label)} configuration. Click “Retry step” to continue.`)
                   : configured
-                    ? `你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`
+                    ? uiText(`你的${hint.label}已配置。如果是失败之后才配的，直接点「重试节点」；否则它可能无效、已过期或权限不足，请按下面步骤重新生成`, `Your ${displayCopy(hint.label)} is configured. If you added it after this failure, click “Retry step”; otherwise it may be invalid, expired, or missing permissions — regenerate it using the steps below.`)
                     : mine
-                      ? `原因：你的${hint.label}未配置或无效`
-                      : `原因：${ownerName}的${hint.label}未配置或无效`}
+                      ? uiText(`原因：你的${hint.label}未配置或无效`, `Cause: your ${displayCopy(hint.label)} is missing or invalid`)
+                      : uiText(`原因：${ownerName}的${hint.label}未配置或无效`, `Cause: ${ownerName}’s ${displayCopy(hint.label)} is missing or invalid`)}
               </span>
             </div>
             {!fixedSince ? (
@@ -261,8 +262,10 @@ function RunAlert({
             ) : null}
             {!mine ? (
               <small>
-                这个运行使用责任人 {ownerName}{" "}
-                的个人凭证，你配置自己的不会生效；请把上面的步骤发给 TA。
+                {uiText(
+                  `这个运行使用责任人 ${ownerName} 的个人凭证，你配置自己的不会生效；请把上面的步骤发给 TA。`,
+                  `This run uses ${ownerName}’s personal credentials, so configuring your own will not take effect. Please share the steps above with them.`,
+                )}
               </small>
             ) : null}
             {!fixedSince && (mine || guide.url) ? (
@@ -274,7 +277,7 @@ function RunAlert({
                     onClick={() => openCredentialSettings(hint.field)}
                   >
                     <HarnessIcon name="key" size={14} aria-hidden="true" />
-                    去配置 {hint.label}
+                    {uiText(`去配置 ${hint.label}`, `Configure ${displayCopy(hint.label)}`)}
                   </button>
                 ) : null}
                 {guide.url ? (

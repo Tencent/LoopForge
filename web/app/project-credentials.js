@@ -65,7 +65,7 @@ function pcFormatDate(value) {
 
 function pcPlaceholderExample(name) {
   const clean = String(name || '').trim() || 'API_KEY';
-  return `例如 ${clean}`;
+  return typeof lfT === 'function' ? lfT(`例如 ${clean}`, `e.g. ${clean}`) : `例如 ${clean}`;
 }
 
 function pcNoticeHTML({ icon = 'key', title, body, steps = [], actionHTML = '', isError = false }) {
@@ -207,8 +207,8 @@ function credentialVariableInput(label, placeholderName, valuePlaceholder, saved
   const envValue = editingSaved ? (savedName || '') : '';
   const envPlaceholder = pcPlaceholderExample(hintName);
   const secretPlaceholder = editingSaved ? '已设置，留空保持不变' : (valuePlaceholder || '输入变量值');
-  const envLabel = label === '变量' ? '环境变量名' : `${/[A-Za-z0-9)]$/.test(label) ? `${label} ` : label}环境变量名`;
-  const valLabel = `${/[A-Za-z0-9)]$/.test(label) ? `${label} ` : label}值`;
+  const envLabel = label === '变量' ? '环境变量名' : lfT(`${/[A-Za-z0-9)]$/.test(label) ? `${label} ` : label}环境变量名`, `${typeof lfTranslateExact === 'function' ? lfTranslateExact(label) : label} env var`);
+  const valLabel = lfT(`${/[A-Za-z0-9)]$/.test(label) ? `${label} ` : label}值`, `${typeof lfTranslateExact === 'function' ? lfTranslateExact(label) : label} value`);
   return `<div class="project-credential-field" data-credential-field data-hint="${escapeHTML(hintName)}" data-original="${escapeHTML(editingSaved ? (savedName || '') : '')}">
     ${removable ? `<div class="project-credential-field-head"><span>${escapeHTML(label)}</span><button type="button" class="button ghost small project-credential-remove" data-remove-variable>${pcIcon('trash', 13)}移除</button></div>` : ''}
     <div class="project-credential-field-grid">

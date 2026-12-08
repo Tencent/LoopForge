@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/tracker"
 
@@ -227,7 +228,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
 		var req issueWriteRequest
-		files, ok := decodeIssueWrite(c, &req)
+		imageFiles, attachmentFiles, ok := decodeIssueWrite(c, &req)
 		if r.MultipartForm != nil {
 			defer r.MultipartForm.RemoveAll()
 		}
@@ -262,8 +263,10 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if !h.requireProjectWriter(c, v.ProjectID) {
 			return
 		}
-		if len(files) > 0 && (v.ID != "" || (req.SyncTarget != "" && !strings.EqualFold(req.SyncTarget, "local"))) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "图片只能随新需求一起保存到平台"})
+		// A client may pick the id of a new requirement; only an existing one
+		// takes attachments through its own attachment endpoint.
+		if (len(imageFiles) > 0 || len(attachmentFiles) > 0) && (found || (req.SyncTarget != "" && !strings.EqualFold(req.SyncTarget, "local"))) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "附件只能随新需求一起保存到平台"})
 			return
 		}
 		// Clients such as the AI assistant echo a fetched issue back. Resending
@@ -305,6 +308,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
+		applyIssueRelationEdit(&v, req, existing, found)
+		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
+			c.JSON(400, map[string]string{"error": err.Error()})
+			return
+		}
 		h.bindRequirementPlaybook(&v)
 		if v.AssigneeUserID > 0 {
 			if _, ok := h.repo.User(v.AssigneeUserID); !ok {
@@ -314,6 +322,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if err := h.bindIssueRepositories(&v); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
+			return
+		}
+		if !h.bindIssueRunner(c, &v, req.ExecutionRunnerID, existing, found) {
 			return
 		}
 		if found {
@@ -374,15 +385,34 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if detail, changes := issueChangeDetail(existing, v); len(changes) != 0 {
 			h.recordIssueOperation(c, &v, "update", detail, changes...)
 		}
-		var err error
-		if len(files) > 0 {
-			images, ok := readIssueImages(c, files)
-			if !ok {
+		var images []repo.IssueImage
+		if len(imageFiles) > 0 {
+			if images, ok = readIssueImages(c, imageFiles); !ok {
 				return
 			}
-			err = h.repo.CreateIssueWithImages(v, images)
-		} else {
-			err = h.repo.PutIssue(v)
+		}
+		var attachments []repo.IssueAttachment
+		if len(attachmentFiles) > 0 {
+			if attachments, ok = readIssueAttachments(c, attachmentFiles); !ok {
+				return
+			}
+		}
+		var invalid error
+		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
+			stored, found := domain.Issue{}, false
+			for _, other := range projectIssues {
+				if other.ID == v.ID {
+					stored, found = other, true
+					break
+				}
+			}
+			applyIssueRelationEdit(v, req, stored, found)
+			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
+			return invalid
+		})
+		if invalid != nil {
+			c.JSON(400, map[string]string{"error": invalid.Error()})
+			return
 		}
 		if err != nil {
 			respond(c, err)
@@ -476,21 +506,23 @@ type issueRoute struct {
 }
 
 var issueRoutes = map[string]issueRoute{
-	"/api/issues/:id":                     {handle: issuesHandlers.issueDetail, methods: []string{http.MethodGet, http.MethodDelete}},
-	"/api/issues/:id/images/:imageId":     {handle: issuesHandlers.issueImage, methods: []string{http.MethodGet}},
-	"/api/issues/:id/comments":            {handle: issuesHandlers.addIssueComment, methods: []string{http.MethodPost}},
-	"/api/issues/:id/runs":                {handle: issuesHandlers.issueRuns, methods: []string{http.MethodGet}},
-	"/api/issues/:id/clarification":       {handle: issuesHandlers.submitIssueClarification, methods: []string{http.MethodPost}},
-	"/api/issues/:id/chat-clarify":        {handle: issuesHandlers.chatClarifyIssue, methods: []string{http.MethodGet, http.MethodPost}},
-	"/api/issues/:id/clarify-models":      {handle: issuesHandlers.clarifyModels, methods: []string{http.MethodGet}},
-	"/api/issues/:id/chat-clarify/cancel": {handle: issuesHandlers.cancelChatClarifyIssue, methods: []string{http.MethodPost}},
-	"/api/issues/:id/reopen":              {handle: issuesHandlers.reopenIssue, methods: []string{http.MethodPost}},
-	"/api/issues/:id/close":               {handle: issuesHandlers.closeIssue, methods: []string{http.MethodPost}},
-	"/api/issues/:id/resync-tapd":         {handle: issuesHandlers.resyncTAPDIssue, methods: []string{http.MethodPost}},
-	"/api/issues/:id/requirement":         {handle: issuesHandlers.issueRequirement, methods: []string{http.MethodGet}},
-	"/api/issues/:id/sops":                {handle: issuesHandlers.issueSOPs, methods: []string{http.MethodGet, http.MethodPut}},
-	"/api/issues/:id/dispatch":            {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
-	"/api/issues/:id/dispatch-preflight":  {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
+	"/api/issues/:id":                           {handle: issuesHandlers.issueDetail, methods: []string{http.MethodGet, http.MethodDelete}},
+	"/api/issues/:id/images/:imageId":           {handle: issuesHandlers.issueImage, methods: []string{http.MethodGet}},
+	"/api/issues/:id/attachments":               {handle: issuesHandlers.issueAttachments, methods: []string{http.MethodGet, http.MethodPost}},
+	"/api/issues/:id/attachments/:attachmentId": {handle: issuesHandlers.issueAttachment, methods: []string{http.MethodGet, http.MethodDelete}},
+	"/api/issues/:id/comments":                  {handle: issuesHandlers.addIssueComment, methods: []string{http.MethodPost}},
+	"/api/issues/:id/runs":                      {handle: issuesHandlers.issueRuns, methods: []string{http.MethodGet}},
+	"/api/issues/:id/clarification":             {handle: issuesHandlers.submitIssueClarification, methods: []string{http.MethodPost}},
+	"/api/issues/:id/chat-clarify":              {handle: issuesHandlers.chatClarifyIssue, methods: []string{http.MethodGet, http.MethodPost}},
+	"/api/issues/:id/clarify-models":            {handle: issuesHandlers.clarifyModels, methods: []string{http.MethodGet}},
+	"/api/issues/:id/chat-clarify/cancel":       {handle: issuesHandlers.cancelChatClarifyIssue, methods: []string{http.MethodPost}},
+	"/api/issues/:id/reopen":                    {handle: issuesHandlers.reopenIssue, methods: []string{http.MethodPost}},
+	"/api/issues/:id/close":                     {handle: issuesHandlers.closeIssue, methods: []string{http.MethodPost}},
+	"/api/issues/:id/resync-tapd":               {handle: issuesHandlers.resyncTAPDIssue, methods: []string{http.MethodPost}},
+	"/api/issues/:id/requirement":               {handle: issuesHandlers.issueRequirement, methods: []string{http.MethodGet}},
+	"/api/issues/:id/sops":                      {handle: issuesHandlers.issueSOPs, methods: []string{http.MethodGet, http.MethodPut}},
+	"/api/issues/:id/dispatch":                  {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
+	"/api/issues/:id/dispatch-preflight":        {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
 }
 
 func (h issuesHandlers) issue(c *gin.Context) {
@@ -663,8 +695,26 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 			change("工作分支（"+repository+"）", branch(before.RepositoryBranches[repository]), branch(after.RepositoryBranches[repository]))
 		}
 	}
+	runner := func(id string) string {
+		if id == "" {
+			return "跟随 LOOP"
+		}
+		return id
+	}
+	change("执行机器", runner(before.ExecutionRunnerID), runner(after.ExecutionRunnerID))
 	change("优先级", before.Priority, after.Priority)
 	change("项目", before.ProjectID, after.ProjectID)
+	change("父需求", before.ParentID, after.ParentID)
+	change("前置需求", strings.Join(before.DependsOn, "、"), strings.Join(after.DependsOn, "、"))
+	if before.AutoDispatch != after.AutoDispatch {
+		auto := func(on bool) string {
+			if on {
+				return "前置完成后自动启动"
+			}
+			return "手动启动"
+		}
+		change("启动方式", auto(before.AutoDispatch), auto(after.AutoDispatch))
+	}
 	if before.AutomationState != after.AutomationState {
 		state := func(value string) string {
 			if value == "ignored" {
@@ -744,16 +794,17 @@ func promoteClarifiedIssueTodo(issue *domain.Issue) {
 }
 
 const (
-	clarificationHeading       = "## LoopForge 澄清结论"
-	legacyClarificationHeading = "## AgentFlow 澄清结论"
+	clarificationHeading        = "## LoopForge 澄清结论"
+	legacyClarificationHeading  = "## AgentFlow 澄清结论"
+	englishClarificationHeading = "## LoopForge clarification conclusion"
 )
 
-func appendClarificationDescription(description, summary string) string {
+func appendClarificationDescription(lang locale.Language, description, summary string) string {
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
 		return description
 	}
-	block := clarificationHeading + "\n\n" + summary
+	block := lang.Text(clarificationHeading, englishClarificationHeading) + "\n\n" + summary
 	desc, _ := splitClarificationDescription(description)
 	desc = strings.TrimRight(desc, " \t\r\n")
 	if desc == "" {
@@ -768,7 +819,7 @@ func splitClarificationDescription(description string) (body, summary string) {
 	offset := 0
 	for line := range strings.SplitAfterSeq(description, "\n") {
 		heading := strings.TrimRight(line, " \t\r\n")
-		if heading == clarificationHeading || heading == legacyClarificationHeading {
+		if heading == clarificationHeading || heading == legacyClarificationHeading || heading == englishClarificationHeading {
 			return strings.TrimRight(description[:offset], " \t\r\n"), strings.TrimSpace(description[offset+len(line):])
 		}
 		offset += len(line)
@@ -777,13 +828,15 @@ func splitClarificationDescription(description string) (body, summary string) {
 }
 
 func clarificationComment(issue domain.Issue, summary string) string {
-	source := "工作项"
+	lang := locale.Language(issue.Clarification.Language)
+	source := lang.Text("工作项", "work item")
 	if issue.Source == "gongfeng" {
-		source = "工蜂 Issue"
+		source = lang.Text("工蜂 Issue", "Gongfeng issue")
 	} else if issue.Source == "tapd" {
-		source = "TAPD 需求"
+		source = lang.Text("TAPD 需求", "TAPD requirement")
 	}
-	return fmt.Sprintf("%s\n\n%s\n\n---\n来源：%s `%s`，由 LoopForge 基于当前描述和用户回答生成。", clarificationHeading, strings.TrimSpace(summary), source, issue.ID)
+	return fmt.Sprintf(lang.Text("%s\n\n%s\n\n---\n来源：%s `%s`，由 LoopForge 基于当前描述和用户回答生成。",
+		"%s\n\n%s\n\n---\nLoopForge generated this conclusion for %s `%s` from the current description and answers."), lang.Text(clarificationHeading, englishClarificationHeading), strings.TrimSpace(summary), source, issue.ID)
 }
 
 func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {

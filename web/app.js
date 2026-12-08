@@ -57,7 +57,8 @@ function pagerHTML(key, p){
     buttons+=`<button type="button" class="pager-page${n===page?' active':''}" data-page-key="${escapeHTML(key)}" data-page="${n}">${n}</button>`;
     prev=n;
   }
-  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="分页"><span class="pager-meta">第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return `<nav class="pager" data-pager="${escapeHTML(key)}" aria-label="${t('分页','Pagination')}"><span class="pager-meta">${t(`第 ${p.start+1}–${p.end} 条 / 共 ${p.total} 条`,`${p.start+1}–${p.end} of ${p.total}`)}</span><div class="pager-nav"><button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page-1}" ${page<=1?'disabled':''}>上一页</button>${buttons}<button type="button" class="pager-btn" data-page-key="${escapeHTML(key)}" data-page="${page+1}" ${page>=pages?'disabled':''}>下一页</button></div></nav>`;
 }
 function goListPage(key, page){
   if(!state.listPages)state.listPages={};
@@ -91,6 +92,9 @@ async function api(path, options={}) {
   try{
     const request={...fetchOpts};
     if(!request.headers&&!(request.body instanceof FormData))request.headers={'Content-Type':'application/json'};
+    if(typeof path==='string'&&path.startsWith('/api/')&&window.lfLang){
+      request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
+    }
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
@@ -459,7 +463,7 @@ function renderMarkdown(md, options={}){
       if(inCode){
         const rawCode=codeLines.join('\n');
         const highlighted=highlightCode(rawCode, codeLang);
-        out.push(`<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
+        out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
         inCode=false;codeLang='';codeLines=[];
       } else {
         flushList();
@@ -576,7 +580,7 @@ function renderMarkdown(md, options={}){
   flushTable();
   if(inCode){
     const rawCode=codeLines.join('\n');
-    out.push(`<div class="md-code-block"><pre><code>${highlightCode(rawCode, codeLang)}</code></pre></div>`);
+    out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><pre><code>${highlightCode(rawCode, codeLang)}</code></pre></div>`);
   }
   return out.join('');
 }
@@ -618,10 +622,29 @@ function parseInlineMarkdown(text, allowImages=false){
   return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
 }
 
+function isHTMLArtifact(artifact, content){
+  const name=String(artifact?.name||'').trim().toLowerCase();
+  const path=String(artifact?.path||'').trim().toLowerCase();
+  const type=String(artifact?.mediaType||'').split(';')[0].trim().toLowerCase();
+  if(type==='text/html' || name.endsWith('.html') || name.endsWith('.htm') || path.endsWith('.html') || path.endsWith('.htm')){
+    return true;
+  }
+  if(typeof content==='string'){
+    const trimmed=content.trimStart();
+    if(/^<!doctype\s+html\b/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)){
+      return true;
+    }
+  }
+  return false;
+}
+
 function isMarkdownArtifact(artifact, content){
+  if(isHTMLArtifact(artifact, content)){
+    return false;
+  }
   const name=String(artifact?.name||'').toLowerCase();
   const path=String(artifact?.path||'').toLowerCase();
-  const type=String(artifact?.mediaType||'').toLowerCase();
+  const type=String(artifact?.mediaType||'').split(';')[0].trim().toLowerCase();
   if(name.endsWith('.md') || name.endsWith('.markdown') || path.endsWith('.md') || path.endsWith('.markdown') || type==='text/markdown'){
     return true;
   }
@@ -668,7 +691,7 @@ function openCodeEditorModal({ title, subtitle, language='shell', value='', onSa
     const beforeCursor=text.slice(0, selStart);
     const curLine=beforeCursor.split('\n').length;
     const curCol=selStart - beforeCursor.lastIndexOf('\n');
-    stats.textContent=`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`;
+    stats.textContent=lfT(`行 ${curLine}，列 ${curCol} · 共 ${lineCount} 行 · ${text.length} 字符`,`Ln ${curLine}, Col ${curCol} · ${lineCount} lines · ${text.length} chars`);
     syncScroll();
   }
 
@@ -725,9 +748,9 @@ function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?val
 // its API, so it must fit the 64-character column and avoid URL delimiters.
 function resourceIdProblem(id){
   const value=String(id||'');
-  if(!value)return '标识不能为空';
-  if([...value].length>64)return '标识不能超过 64 个字符';
-  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return '标识不能包含空格或 / \\ ? # % 字符';
+  if(!value)return lfT('标识不能为空','ID cannot be empty');
+  if([...value].length>64)return lfT('标识不能超过 64 个字符','ID cannot exceed 64 characters');
+  if(/[\s\/\\?#%\u0000-\u001f\u007f]/.test(value))return lfT('标识不能包含空格或 / \\ ? # % 字符','ID cannot contain spaces or / \\ ? # % characters');
   return '';
 }
 function uid(prefix){return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`}
@@ -839,6 +862,43 @@ function agentOwnerLabel(agent,referenced,excludeWorkflowId,includeSelf){
   if(owners.length)return owners.map(w=>w.name||w.id).join(' / ');
   return lfT('未被 LOOP 引用','Not used by any LOOP');
 }
+// The LOOP open in the editor is a copy (state.workflow); its unsaved node
+// renames stand in for the saved version.
+function agentReferenceNodes(){
+  const map=new Map(),draft=state.workflow;
+  let drafted=false;
+  const workflows=(state.data?.workflows||[]).map(w=>{
+    if(!draft||w.id!==draft.id)return w;
+    drafted=true;
+    return draft;
+  });
+  if(draft&&!drafted)workflows.push(draft);
+  workflows.forEach(w=>{
+    if(catalogGeneric(w))return;
+    (w.nodes||[]).forEach(n=>{if(n.agentId)map.set(n.agentId,[...(map.get(n.agentId)||[]),n])});
+  });
+  return map;
+}
+// Owner label for each same-named role in one list. One LOOP can reference two
+// roles with the same name, so a label that still repeats also names the nodes
+// using the role, and finally leads with the role ID so truncation keeps it.
+function agentOwnerLabels(agents,referenced){
+  const referencedMap=referenced||agentReferenceWorkflows(),colliding=agentsNeedingOwnerLabel(agents),labels=new Map();
+  const roles=(agents||[]).filter(a=>colliding.has(normalizeRoleName(a.name)));
+  roles.forEach(a=>labels.set(a.id,agentOwnerLabel(a,referencedMap,null,true)));
+  const repeated=()=>{
+    const groups=new Map();
+    roles.forEach(a=>{const key=`${normalizeRoleName(a.name)}\n${labels.get(a.id)}`;groups.set(key,[...(groups.get(key)||[]),a])});
+    return [...groups.values()].filter(group=>group.length>1).flat();
+  };
+  const nodes=agentReferenceNodes();
+  repeated().forEach(a=>{
+    const names=(nodes.get(a.id)||[]).map(n=>n.name||n.id);
+    if(names.length)labels.set(a.id,`${labels.get(a.id)} / ${names.slice(0,2).join('、')}${names.length>2?` +${names.length-2}`:''}`);
+  });
+  repeated().forEach(a=>labels.set(a.id,`${a.id} / ${labels.get(a.id)}`));
+  return labels;
+}
 async function refreshWorkflowAgents(){
   const wf=state.workflow;
   if(catalogGeneric(wf))return hydrateGenericWorkflowRoles(wf);
@@ -871,8 +931,24 @@ async function hydrateGenericWorkflowRoles(wf=state.workflow){
     return false;
   }
 }
+function workflowTemplateSource(wf){return (wf?.tags||[]).find(tag=>tag.startsWith('generic-source:'))?.slice('generic-source:'.length)||''}
+// A copied LOOP keeps every role packaged with its source template, including
+// roles no template node references any more; the engine matches against that list.
+async function hydrateTemplateSourceRoles(wf=state.workflow){
+  const source=catalogGeneric(wf)?'':workflowTemplateSource(wf);
+  if(!source||state.templateSourceRoles?.source===source)return false;
+  try{
+    const agents=await api(`/api/workflows/${encodeURIComponent(source)}/agents`,{silent:true});
+    if(workflowTemplateSource(state.workflow)!==source||!Array.isArray(agents))return false;
+    state.templateSourceRoles={source,ids:agents.map(a=>a.id)};
+    return true;
+  }catch{
+    return false;
+  }
+}
 async function refreshGenericWorkflowRoles(){
-  if(await hydrateGenericWorkflowRoles()){
+  const [generic,source]=await Promise.all([hydrateGenericWorkflowRoles(),hydrateTemplateSourceRoles()]);
+  if(generic||source){
     renderCanvas();
     renderProperties();
   }
@@ -913,9 +989,9 @@ function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.stat
 function staleRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(isStaleRun))}
 async function refreshDashboard(){
   try{
-    const opt={silent:true};
+    const opt={silent:true},ticket=issueSnapshotTicket();
     const [runs,tasks,issues]=await Promise.all([api('/api/runs',opt),api('/api/tasks',opt),api('/api/issues',opt)]);
-    state.data.runs=runs;state.data.tasks=tasks;state.data.issues=issues;
+    applyIssueSnapshot(ticket,{runs,tasks,issues});
     renderDashboard();
   }catch{}
 }
@@ -1432,6 +1508,17 @@ function bind(){
   $('#chatInput').addEventListener('input',onReqDescriptionInput);
   $('#chatInput').addEventListener('paste',onReqDescriptionPaste);
   $('#reqPreviewToggle').onclick=()=>setReqPreview($('#reqMarkdownPreview').hidden);
+  $('#reqAttachBtn')?.addEventListener('click',()=>{if(!requirementComposerBusy())$('#reqFileInput')?.click()});
+  $('#reqFileInput')?.addEventListener('change',e=>{
+    const files=Array.from(e.target.files||[]);
+    e.target.value='';
+    if(files.length)addReqAttachments(files);
+  });
+  $('#reqAddHtmlBtn')?.addEventListener('click',()=>{
+    if(requirementComposerBusy())return;
+    openHtmlPrototypeComposer(file=>addReqAttachments([file]));
+  });
+  bindReqComposerDropzone?.();
   window.addEventListener('beforeunload',()=>persistRequirementComposer());
   window.addEventListener('beforeunload',event=>{if(projectAdminDirty()){event.preventDefault();event.returnValue=''}});
   if($('#sopCreateForm')){$('#sopCreateForm').onsubmit=createSOPFromWizard;$('#sopPrev').onclick=()=>setSOPWizardStep(state.sopWizardStep-1);$('#sopNext').onclick=()=>setSOPWizardStep(state.sopWizardStep+1);$$('[data-wizard-steps="sop"] [data-step-target]').forEach(b=>b.onclick=()=>setSOPWizardStep(Number(b.dataset.stepTarget)));$$('.sop-create-close').forEach(b=>b.onclick=()=>$('#sopCreateModal').classList.remove('open'))}
@@ -2364,12 +2451,17 @@ function switchView(name){
       switchView(name);
     });
   }
+  // Settings remember where they were entered from. 统计 or 待我确认 return to
+  // the workbench in the project shown there, never in one kept from an
+  // earlier visit to settings.
   if(isSettingsManagementView(name)&&!settingsRouteApplying){
-    if(previous==='collaboration'){
+    if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    else if(previous&&!isSettingsManagementView(previous)){
       workbenchReturnProjectId=nativeChatProjectId();
       issueListSettingsReturn=undefined;
-    }else if(previous==='issues')issueListSettingsReturn=captureIssueListSettings();
+    }
   }else if(!isSettingsManagementView(name)&&isSettingsManagementView(previous)){
+    workbenchReturnProjectId=undefined;
     issueListSettingsReturn=undefined;
   }
   if(previous==='projectCredentials'&&name!=='projectCredentials')closeProjectCredentialsPage();

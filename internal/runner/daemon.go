@@ -21,6 +21,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 	"agentflow/internal/preview"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
@@ -955,7 +956,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		if !repositoryFallback {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", checkoutErr), recoveryState: runnerErrorRecoveryState(checkoutErr)}, nil
 		}
-		task.Prompt = runtime.GitPreparationFallbackPrompt(invocationRepositoryContexts(inv), checkoutErr.Error()) + task.Prompt
+		task.Prompt = runtime.GitPreparationFallbackPrompt(locale.Language(inv.Language), invocationRepositoryContexts(inv), checkoutErr.Error()) + task.Prompt
 	}
 	if err := writeRunnerHumanContext(workspace, inv.HumanContext); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("write human context: %v", err)}, nil
@@ -1038,6 +1039,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		Prompt:       task.Prompt,
 		Options: runtime.InvocationOptions{
 			RunID: inv.RunID, NodeID: inv.NodeID, ResumeSessionID: inv.ResumeSessionID,
+			Language:       inv.Language,
 			GateResultPath: inv.GateResultPath, Repositories: invocationRepositoryContexts(inv),
 			BrowserMCP: browserMCP, RunnerLogin: inv.CredentialSource == domain.RuntimeAuthLocal,
 			DisableBrowser:         inv.DisableBrowser,
@@ -1064,7 +1066,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if sandbox == nil || !strings.EqualFold(task.Sandbox.Profile.Driver, "docker") {
 		argv = resolveCommandPath(argv)
 	}
-	argv, credentialEnv, err := bindInvocationCredentials(inv, prepared.Command.CredentialBindings, argv)
+	argv, credentialEnv, err := bindInvocationCredentials(inv, prepared.Command.CredentialBindings, argv, workspace, driver == domain.SandboxDriverDocker)
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 	}
@@ -1162,6 +1164,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
+		command = runtime.WithCodexShellCredentials(command)
 		result = d.executeHostCommand(ctx, task, command, runtime.CommandEnvironment(command))
 	}
 	if result.status == domain.RunnerTaskSuccess && repositoryFallback {
@@ -1280,7 +1283,7 @@ func bindSandboxPrivateHome(workspace, driver, provider string, env map[string]s
 // bindInvocationCredentials maps the closed credential bindings onto the
 // task process. Local mode leaves the CLI login state untouched; personal
 // mode injects only the selected provider's saved credential.
-func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.CredentialBinding, argv []string) ([]string, map[string]string, error) {
+func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.CredentialBinding, argv []string, workspace string, docker bool) ([]string, map[string]string, error) {
 	env := map[string]string{}
 	personal := inv.CredentialSource == domain.RuntimeAuthPersonal
 	for _, binding := range bindings {
@@ -1290,10 +1293,12 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 			if key == "" {
 				return nil, nil, errors.New("CodeBuddy 个人 API Key 未配置")
 			}
-			env["CODEBUDDY_API_KEY"] = key
-			env["CODEBUDDY_BASE_URL"] = strings.TrimSpace(inv.CodeBuddyBaseURL)
-			if net := strings.TrimSpace(inv.CodeBuddyInternetEnvironment); net != "" {
-				env["CODEBUDDY_INTERNET_ENVIRONMENT"] = net
+			var err error
+			argv, err = runtime.BindCodeBuddyCredential(argv, env, runtime.CodeBuddyCredential{
+				APIKey: key, BaseURL: inv.CodeBuddyBaseURL, InternetEnvironment: inv.CodeBuddyInternetEnvironment,
+			}, workspace, "", docker)
+			if err != nil {
+				return nil, nil, err
 			}
 		case runtime.BindCodex:
 			if !personal {
@@ -1416,11 +1421,12 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	if err := gitwork.ValidateRemoteURL(url, true); err != nil {
 		return fmt.Errorf("git clone: %w", err)
 	}
-	// `-c` auth is scoped to this command, so origin stays the clean URL and
-	// the token never lands in .git/config. --progress: without a terminal git
-	// prints nothing until it finishes, so a slow clone looked hung.
-	args := []string{"clone", "--progress"}
-	if ref := strings.TrimSpace(repo.Ref); ref != "" {
+	// The clone's credential helper is scoped to the command. Origin keeps
+	// the clean URL and the token never lands in .git/config.
+	ref, workBranch := strings.TrimSpace(repo.Ref), strings.TrimSpace(repo.WorkBranch)
+	options := gitwork.CloneOptions{Shallow: repo.ShallowClone}
+	var args []string
+	if ref != "" {
 		args = append(args, "--branch", ref)
 	}
 	args = append(args, "--", url, ".")
@@ -1428,21 +1434,21 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	// The platform cannot see this host's output yet; the operator can.
 	ctx = procwatch.WithObserver(ctx, func(event procwatch.Event) { log.Printf("runner checkout: %s", event.Message) })
 	gitCtx := repositoryGitContext(ctx, *repo)
-	cached, err := cloneFromRepositoryCache(gitCtx, workspace, repo, watch)
+	cached, err := cloneFromRepositoryCache(gitCtx, workspace, repo, options, watch)
 	if err != nil {
 		return err
 	}
 	if !cached {
-		tail, err := gitwork.Watch(gitCtx, workspace, watch, args...)
+		tail, err := gitwork.WatchClone(gitCtx, workspace, watch, options, args...)
 		if err != nil {
 			return fmt.Errorf("git clone %s: %w (%s)", domain.StripURLCredentials(repo.CloneURL), err, cloneOutput([]byte(tail), repo.GitToken))
 		}
 	}
 	// The branch steps below keep the bound they always had.
-	cloneCtx := ctx
+	cloneCtx := gitCtx
 	if watch.Timeout > 0 {
 		var cancel context.CancelFunc
-		cloneCtx, cancel = context.WithTimeout(ctx, watch.Timeout)
+		cloneCtx, cancel = context.WithTimeout(cloneCtx, watch.Timeout)
 		defer cancel()
 	}
 	if repo.RequireExistingWorkBranch {
@@ -1451,15 +1457,34 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	if repo.CreateNewWorkBranch {
 		return createNewRepositoryBranch(cloneCtx, workspace, repo)
 	}
-	if workBranch := strings.TrimSpace(repo.WorkBranch); workBranch != "" && workBranch != strings.TrimSpace(repo.Ref) {
-		remoteRef := "refs/remotes/origin/" + workBranch
-		if _, err := gitwork.C(cloneCtx, workspace, "show-ref", "--verify", "--quiet", remoteRef); err == nil {
-			if _, err := gitwork.C(cloneCtx, workspace, "checkout", "--quiet", "-b", workBranch, "--track", "origin/"+workBranch); err != nil {
-				return fmt.Errorf("git checkout work branch %s: %w", workBranch, err)
-			}
-		} else if _, err := gitwork.C(cloneCtx, workspace, "checkout", "--quiet", "-b", workBranch); err != nil {
-			return fmt.Errorf("git create work branch %s: %w", workBranch, err)
+	if workBranch != "" && workBranch != ref {
+		return checkoutGeneratedRepositoryBranch(cloneCtx, workspace, workBranch, options.Shallow)
+	}
+	return nil
+}
+
+func checkoutGeneratedRepositoryBranch(ctx context.Context, workspace, branch string, checkRemote bool) error {
+	if checkRemote {
+		if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
+			return err
 		}
+	}
+	remoteRef := "refs/remotes/origin/" + branch
+	_, found := gitwork.RevParse(ctx, workspace, remoteRef)
+	if checkRemote && !found {
+		// A generated branch may already be published when a run rebuilds
+		// its workspace. The shallow clone only loaded the base branch.
+		if err := gitwork.FetchWorkBranchHistoryIfExists(ctx, workspace, branch); err != nil {
+			return fmt.Errorf("fetch work branch %q: %w", branch, err)
+		}
+		_, found = gitwork.RevParse(ctx, workspace, remoteRef)
+	}
+	args := []string{"checkout", "--quiet", "-b", branch}
+	if found {
+		args = append(args, "--track", "origin/"+branch)
+	}
+	if _, err := gitwork.C(ctx, workspace, args...); err != nil {
+		return fmt.Errorf("git checkout work branch %s: %w", branch, err)
 	}
 	return nil
 }
@@ -1481,7 +1506,7 @@ func checkoutExistingRepositoryBranch(ctx context.Context, workspace string, rep
 	}
 	repoCtx := repositoryGitContext(ctx, *repo)
 	trackingRef := "refs/remotes/origin/" + branch
-	if _, err := gitwork.C(repoCtx, workspace, "fetch", "--no-tags", "origin", "+refs/heads/"+branch+":"+trackingRef); err != nil {
+	if err := gitwork.FetchBranchHistory(repoCtx, workspace, branch, "--no-tags"); err != nil {
 		return fmt.Errorf("无法读取已有远端分支 %s，请确认分支存在且有访问权限: %w", branch, err)
 	}
 	if _, ok := gitwork.RevParse(repoCtx, workspace, trackingRef); !ok {
@@ -1512,6 +1537,9 @@ func createNewRepositoryBranch(ctx context.Context, workspace string, repo *doma
 	if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, branch); err != nil {
 		return err
 	}
+	if err := gitwork.TrackRemoteBranches(repoCtx, workspace); err != nil {
+		return err
+	}
 	if _, err := gitwork.C(ctx, workspace, "checkout", "--quiet", "-b", branch); err != nil {
 		return fmt.Errorf("git create work branch %s: %w", branch, err)
 	}
@@ -1536,6 +1564,9 @@ func checkoutCreatedRepositoryBranch(ctx context.Context, workspace string, repo
 		return nil
 	}
 	if err := gitwork.RequireNewRemoteWorkBranch(repoCtx, workspace, branch); err != nil {
+		return err
+	}
+	if err := gitwork.TrackRemoteBranches(repoCtx, workspace); err != nil {
 		return err
 	}
 	base := strings.TrimSpace(repo.Ref)
@@ -1609,7 +1640,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionReworkArtifacts
+var runnerVersion = domain.RunnerVersionCodeBuddyEnterprise
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }
