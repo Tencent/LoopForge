@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"gorm.io/gorm"
 )
@@ -227,6 +228,20 @@ func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain
 
 func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
 	return r.saveIssueLocked(v, false, false)
+}
+
+// PutIssueChecked validates the parent and prerequisite graph against the
+// project's rows read under the save lock, so concurrent edits cannot each
+// pass their own check and then leave the stored links waiting on each other.
+func (r *IssuesRepo) PutIssueChecked(v domain.Issue, lang locale.Language, check func(domain.Issue, []domain.Issue, locale.Language) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if check != nil {
+		if err := check(v, r.ProjectIssues(v.ProjectID), lang); err != nil {
+			return &domain.IssueRelationError{Err: err}
+		}
+	}
+	return r.putIssueLocked(v)
 }
 
 func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {

@@ -226,3 +226,9 @@ func issueWaitCycle(start string, byID map[string]Issue) []string {
 	}
 	return nil
 }
+
+// IssueRelationError reports relation links that fail the save-time check.
+type IssueRelationError struct{ Err error }
+
+func (e *IssueRelationError) Error() string { return e.Err.Error() }
+func (e *IssueRelationError) Unwrap() error { return e.Err }
