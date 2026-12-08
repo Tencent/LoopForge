@@ -184,7 +184,7 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
-	command, err = projectCommandEnvironment(ctx, command, s.profile.Environment)
+	command, err = sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
@@ -267,7 +267,7 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	if s.profile.Privileged {
 		return "", fmt.Errorf("%w: 特权 Docker 沙箱不允许执行网络隔离门禁命令", errProcessNotStarted)
 	}
-	command, err := projectCommandEnvironment(ctx, command, s.profile.Environment)
+	command, err := sandboxCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
@@ -940,6 +940,10 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		return err
 	}
 	recreate := mode == dockerStartRecreate
+	// mustRecreate covers changes the existing container cannot be kept
+	// through: an explicit recreate, a different privilege boundary, resource
+	// limits it does not enforce or the legacy mount layout.
+	mustRecreate := recreate
 	hasGitTools := false
 	mappedUser := macDockerMappedUser()
 	userReady := true
@@ -947,7 +951,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
 		}
-		recreate = recreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || !s.limits.matches(container)
+		mustRecreate = mustRecreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || container.legacyMasks || !s.limits.matches(container)
+		recreate = mustRecreate
 		if container.dependencyCache != "" && !s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) {
 			recreate = true
 		}
@@ -967,6 +972,17 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.gitDistributionReady = false
 	s.mappedUserReady = false
 	s.dependencyCacheReady = false
+	reuse := func() {
+		if hasGitTools {
+			s.gitToolsRoot = gitTools
+		}
+		s.mappedUserReady = userReady
+		s.dependencyCacheReady = s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) && s.probeDependencyCache(ctx)
+		if s.dependencyCacheReady {
+			_ = touchDependencyCacheRoot(s.requirements.dependencyCacheRoot)
+		}
+		s.started = true
+	}
 	if container != nil && !recreate && !container.legacyMasks && startExistingDockerWorkspace(ctx, name, p.Privileged) {
 		if mode == dockerStartRefreshGitTools && !userReady {
 			userReady, err = dockerMappedUserExists(ctx, name)
@@ -982,17 +998,17 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 			}
 		}
 		if !recreate {
-			if hasGitTools {
-				s.gitToolsRoot = gitTools
-			}
-			s.mappedUserReady = userReady
-			s.dependencyCacheReady = s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) && s.probeDependencyCache(ctx)
-			if s.dependencyCacheReady {
-				_ = touchDependencyCacheRoot(s.requirements.dependencyCacheRoot)
-			}
-			s.started = true
+			reuse()
 			return nil
 		}
+	}
+	// Rebuilding to pick up a new dependency cache mount, git tools or mapped
+	// user needs the preloaded image, but starting the existing container does
+	// not. Without the image, keep the container as it is rather than failing
+	// the run.
+	if container != nil && !mustRecreate && preloadedRuntimeImageMissing(ctx, s.dockerfile) && startExistingDockerWorkspace(ctx, name, p.Privileged) {
+		reuse()
+		return nil
 	}
 	skipStorage, err := s.limits.skipStorageQuota(ctx)
 	if err != nil {
@@ -1366,6 +1382,33 @@ func isolatedRuntimeImage(dockerfile domain.DockerfileDefinition) string {
 		return ""
 	}
 	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
+}
+
+// DockerfileReusesRuntimeImage reports whether this recipe runs on the platform
+// image (AGENTFLOW_ISOLATED_IMAGE) instead of building its own. Such a recipe
+// is never built: when the image is absent from the daemon the sandbox cannot
+// start at all, so the engine reports a configuration error instead of
+// announcing a first build that will not happen.
+func DockerfileReusesRuntimeImage(content string) bool {
+	return isBuiltInIsolatedDockerfile(domain.DockerfileDefinition{Content: content})
+}
+
+// IsolatedRuntimeImage is the platform image built-in recipes run on. It is
+// empty when the deployment did not preload one and the recipe is built.
+func IsolatedRuntimeImage() string {
+	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
+}
+
+func preloadedRuntimeImageMissing(ctx context.Context, dockerfile domain.DockerfileDefinition) bool {
+	image := isolatedRuntimeImage(dockerfile)
+	return image != "" && !dockerImageExists(ctx, image)
+}
+
+// RuntimeImageMissingError tells the operator which image the deployment
+// promised and how to provide it, instead of reporting a failed start.
+func RuntimeImageMissingError(image string) error {
+	return fmt.Errorf("isolated runtime image %q is not available in the sandbox Docker daemon. "+
+		"该镜像由 AGENTFLOW_ISOLATED_IMAGE 指定，需先在沙箱所在主机的 Docker 中 pull 或 load（./start.sh export-images / load-images）后再重试", image)
 }
 
 const (
