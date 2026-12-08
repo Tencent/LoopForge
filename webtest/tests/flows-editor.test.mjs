@@ -146,6 +146,56 @@ test('agent drawer hides the node artifact editor without dropping existing cont
   assert.match(find('[data-fold="gates"]').textContent, /role\/report\.md/);
 });
 
+test('agent nodes show the same executor on the canvas, drawer, and config check', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  const result = app.evaluate(`(()=>{
+    switchView('flow');
+    state.data.executors=[{id:'codebuddy',name:'CodeBuddy'},{id:'codex',name:'Codex'}];
+    state.data.workflows=[{id:'generic-backend',generic:true,nodes:[{id:'design',type:'agent',agentId:'design-role'}]}];
+    state.data.agents=[
+      {id:'design-role-project-1',projectId:'project-1',name:'方案设计',executorId:'codebuddy'},
+      {id:'follow',projectId:'project-1',name:'未指定执行器'},
+      {id:'pinned-codebuddy',projectId:'project-1',name:'指定 CodeBuddy',executorId:'codebuddy'},
+      {id:'pinned-codex',projectId:'project-1',name:'指定 Codex',executorId:'codex',model:'gpt-5.5'}
+    ];
+    state.workflow={id:'copy',projectId:'project-1',name:'Copy',status:'draft',tags:['generic-source:generic-backend'],nodes:[
+      {id:'design',name:'方案设计',type:'agent',agentId:'design-role-project-1',position:{x:20,y:30}},
+      {id:'follow',name:'跟随',type:'agent',agentId:'follow',position:{x:300,y:30}},
+      {id:'codebuddy',name:'CodeBuddy',type:'agent',agentId:'pinned-codebuddy',position:{x:600,y:30}},
+      {id:'codex',name:'Codex',type:'agent',agentId:'pinned-codex',position:{x:900,y:30}}
+    ],edges:[]};
+    const tag=id=>nodeMeta(state.workflow.nodes.find(n=>n.id===id)).tags[0];
+    const drawer=id=>{state.selectedNode=id;renderProperties();return $('#properties .fd-stats b').textContent};
+    return {
+      tags:['design','follow','codebuddy','codex'].map(tag),
+      drawers:['design','follow','codebuddy','codex'].map(drawer),
+      missingModel:flowDiagnostics().filter(x=>x.detail.includes('角色未选模型')).map(x=>x.title)
+    };
+  })()`);
+  assert.deepEqual(Array.from(result.tags, tag => tag.text), ['跟随责任人', '跟随责任人', 'CodeBuddy', 'gpt-5.5']);
+  assert.equal(result.tags.some(tag => tag.warn), false);
+  assert.deepEqual(Array.from(result.drawers), ['跟随责任人', '跟随责任人', 'CodeBuddy', 'gpt-5.5']);
+  assert.deepEqual(Array.from(result.missingModel), []);
+});
+
+test('copied LOOP roles still packaged in the source template follow the responsible user', async (t) => {
+  const app = await loadApp(); t.after(app.close);
+  app.router.get('/api/workflows/generic-backend/agents', [{id:'design-role'},{id:'retired-role'}]);
+  app.evaluate(`switchView('flow');
+    state.data.executors=[{id:'codebuddy',name:'CodeBuddy'}];
+    state.data.workflows=[{id:'generic-backend',generic:true,nodes:[{id:'design',type:'agent',agentId:'design-role'}]}];
+    state.data.agents=[{id:'retired-role-project-1',projectId:'project-1',name:'已移出模板节点',executorId:'codebuddy'}];
+    state.workflow={id:'copy',projectId:'project-1',name:'Copy',status:'draft',tags:['generic-source:generic-backend'],nodes:[
+      {id:'retired',name:'已移出模板节点',type:'agent',agentId:'retired-role-project-1',position:{x:20,y:30}}
+    ],edges:[]};
+    state.selectedNode='retired';renderCanvas();renderProperties()`);
+  const label = () => app.evaluate(`[nodeMeta(state.workflow.nodes[0]).tags[0].text,$('#properties .fd-stats b').textContent]`);
+  assert.deepEqual(Array.from(label()), ['CodeBuddy', 'CodeBuddy']);
+  await app.evaluate('refreshGenericWorkflowRoles()');
+  assert.deepEqual(Array.from(label()), ['跟随责任人', '跟随责任人']);
+  assert.match(app.document.querySelector('#nodes .flow-node[data-id="retired"]').textContent, /跟随责任人/);
+});
+
 test('routing picker disables unsupported node kinds and scopes', async (t) => {
   const app = await loadApp(); t.after(app.close);
   app.evaluate(`switchView('flow');state.workflow={id:'route-guards',projectId:'project-1',name:'Guards',nodes:[
