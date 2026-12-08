@@ -88,8 +88,9 @@ func codeBuddyEndpointArgv(argv []string, endpoint, environment, workspace, conf
 	}
 	value := string(data)
 	if source != "" {
-		// Keep existing hooks in a per-configuration file. A resumed or
-		// parallel command can use different settings in the same workspace.
+		// A resumed or parallel command can use different hooks in the same
+		// workspace. Workspace reclamation removes these files, and checkpoints
+		// exclude the .agentflow control directory.
 		const dirName = "codebuddy-settings"
 		dir, err := EnsureControlDirectory(workspace, dirName)
 		if err != nil {

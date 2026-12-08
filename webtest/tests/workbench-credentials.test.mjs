@@ -342,6 +342,28 @@ test('CodeBuddy catalog identifies the enterprise source and switching to an off
   });
 });
 
+test('CodeBuddy enterprise catalog outage points to manual model entry', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.router.post('/api/users/1/cli-models/probe', {
+    code: 'enterprise_catalog_unavailable',
+    error: 'The enterprise configuration endpoint returned HTTP 503',
+  });
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,codeBuddyApiKeyConfigured:true,codeBuddyInternetEnvironment:'selfhosted',codeBuddyBaseUrl:'https://enterprise.example.test'};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  const row = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
+  row.querySelector('.credential-row-main').click();
+  assert.match(row.querySelector('[data-credential-env-hint]').textContent, /platform server runs the connection test/);
+  row.querySelector('[data-catalog-act="probe"]').click();
+  await settle(6);
+  assert.match(row.querySelector('[data-catalog-probe]').textContent, /Use Add model to enter a model ID/);
+  row.querySelector('[data-catalog-act="add"]').click();
+  assert.equal(app.document.activeElement.dataset.catalogField, 'id');
+});
+
 test('switching CodeBuddy from iOA to enterprise requires re-entering the service URL', async (t) => {
   const app = await loadApp();
   t.after(app.close);

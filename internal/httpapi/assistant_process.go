@@ -745,7 +745,7 @@ func (h *assistantHandlers) testRunnerCLI(ctx context.Context, runnerID, provide
 			model = personalCodeBuddyCatalog(ctx, user).Default
 		}
 	} else if !runnerLogin {
-		models, _ := assistantDiscoveredModelsFor(ctx, user, provider)
+		models := assistantDiscoveredModelsFor(ctx, user, provider).models
 		if len(models) == 0 {
 			models = assistantEngineBuiltinModels(provider)
 		}

@@ -458,7 +458,9 @@ async function probeCredentialCatalog(row,catalog,button,connectOnly=false){
     return;
   }
   if(result?.error||!result?.models?.length){
-    panel.innerHTML=`<div class="credential-catalog-probe-fail"><p class="credential-vline is-err" role="alert">${credentialGlyph('alert',13)}${escapeHTML(result?.error||'服务没有返回可用模型')}</p><div><button type="button" class="credential-btn ghost credential-ink" data-catalog-act="probe-close">关闭</button><button type="button" class="credential-btn secondary credential-ink" data-catalog-act="probe">${credentialGlyph('refresh',13)}<span>重试</span></button></div></div>`;
+    const hint=result?.code==='enterprise_catalog_unavailable'
+      ?`<p class="credential-vline is-info">${escapeHTML(lfT('平台服务器未能读取企业模型目录。可以点击「添加模型」手动输入模型 ID。','The platform server could not load the enterprise catalog. Use Add model to enter a model ID.'))}</p>`:'';
+    panel.innerHTML=`<div class="credential-catalog-probe-fail"><p class="credential-vline is-err" role="alert">${credentialGlyph('alert',13)}${escapeHTML(result?.error||'服务没有返回可用模型')}</p>${hint}<div><button type="button" class="credential-btn ghost credential-ink" data-catalog-act="probe-close">关闭</button><button type="button" class="credential-btn secondary credential-ink" data-catalog-act="probe">${credentialGlyph('refresh',13)}<span>重试</span></button></div></div>`;
     hydrateCredentialIcons(panel);
     return;
   }
@@ -603,7 +605,7 @@ function credentialExtraLabel(kind,value){
 }
 function codeBuddyEnvironmentHintHTML(selected,stored=''){
   if(selected===CODEBUDDY_SITE_UNSELECTED)return escapeHTML(lfT('选择签发 Key 的站点。使用自定义网关时可直接填写 Base URL。','Choose the site that issued the key. For a custom gateway, enter its Base URL.'));
-  if(codeBuddyUsesEnterpriseEndpoint(selected))return escapeHTML(lfT('使用该企业域签发的 API Key，并填写企业服务地址。','Use an API key issued by this enterprise domain and enter its service URL.'));
+  if(codeBuddyUsesEnterpriseEndpoint(selected))return escapeHTML(lfT('使用该企业域签发的 API Key，并填写企业服务地址。测试连接由平台服务器发起。','Use an API key issued by this enterprise domain and enter its service URL. The platform server runs the connection test.'));
   const raw=String(stored||'').trim();
   const legacy=codeBuddyEnvironmentLegacy(raw)?lfT(`原来填写的「${raw}」无法识别，CodeBuddy 实际按国际站连接，点保存改为上面选择的环境。`,`The saved site "${raw}" is unrecognized. CodeBuddy uses the international site until you save a new selection.`):'';
   return `${legacy?`<span data-i18n-skip>${escapeHTML(legacy)}</span>`:''}${lfT('Key 只能在创建它的站点使用','Keys work only on the site that issued them')} · <a href="${escapeHTML(codeBuddyKeyURL(selected))}" target="_blank" rel="noopener noreferrer" data-credential-key-link>${escapeHTML(codeBuddyKeyLinkLabel(selected))} ↗</a>`;

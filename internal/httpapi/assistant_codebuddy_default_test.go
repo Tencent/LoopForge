@@ -166,6 +166,9 @@ printf '%s\n' '{"type":"result","result":"OK"}'
 				if strings.Contains(raw, "codewise-chat") || strings.Contains(raw, `"source":"official"`) {
 					t.Fatalf("failed enterprise discovery returned an official fallback: %s", raw)
 				}
+				if suffix == "/offline" && !strings.Contains(raw, `"code":"enterprise_catalog_unavailable"`) {
+					t.Fatalf("enterprise outage did not return a code for manual model entry: %s", raw)
+				}
 			}
 			catalog := cvBRequest(t, f, http.MethodGet, "/api/assistant/models", nil, true)
 			if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"id":"first"`) || strings.Contains(catalog.Body.String(), "public-fixture") {
@@ -182,6 +185,60 @@ printf '%s\n' '{"type":"result","result":"OK"}'
 				t.Fatal("enterprise credential still set after deletion")
 			}
 		})
+	}
+}
+
+func TestCodeBuddyExplicitModelSurvivesEnterpriseDiscoveryOutage(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/offline/v3/config":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/denied/v3/config":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/available/v3/config":
+			_, _ = io.WriteString(w, `{"data":{"models":[{"id":"company-other-model"}]}}`)
+		case "/empty/v3/config":
+			_, _ = io.WriteString(w, `{"data":{"models":[]}}`)
+		default:
+			t.Errorf("unexpected catalog path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(service.Close)
+	user := domain.User{CodeBuddyAPIKey: "ck_fixture", CodeBuddyInternetEnvironment: domain.CodeBuddySelfHosted}
+	ctx := context.Background()
+	const requested = "codebuddy:company-model"
+	catalogAt := func(path string) assistantModelCatalog {
+		user.CodeBuddyBaseURL = service.URL + path
+		return withCodeBuddyPersonalModels(ctx, loadAssistantModels(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey), user)
+	}
+	for _, exact := range []bool{true, false} {
+		catalog := catalogAt("/offline")
+		model, err := assistantTurnCatalogModel(requested, catalog, user, exact)
+		engine, id := assistantModelEngine(model)
+		if err != nil || engine != assistantEngineCodeBuddy || id != "company-model" {
+			t.Fatalf("preserve the selected model during a catalog outage (exact %t): %q, %v", exact, model, err)
+		}
+	}
+	catalog := catalogAt("/offline")
+	if model, err := assistantTurnCatalogModel("codebuddy:codex:company-model", catalog, user, true); err != nil || model != "codebuddy:codex:company-model" {
+		t.Fatalf("preserve the executor when the model contains a prefix: %q, %v", model, err)
+	}
+	if model, err := assistantTurnCatalogModel("", catalog, user, true); err != nil || model != assistantDefaultModel {
+		t.Fatalf("a request without a model keeps the CLI default: %q, %v", model, err)
+	}
+	if _, err := assistantTurnCatalogModel("codebuddy:--unsafe", catalog, user, true); err == nil {
+		t.Fatal("invalid model ID was accepted during an outage")
+	}
+	for _, path := range []string{"/denied", "/available", "/empty"} {
+		if _, err := assistantTurnCatalogModel(requested, catalogAt(path), user, true); err == nil {
+			t.Fatalf("unlisted model was accepted after a response from %s", path)
+		}
+	}
+	user.CodeBuddyModels = []domain.CLIModel{{ID: "company-manual"}}
+	catalog = catalogAt("/offline")
+	if _, err := assistantTurnCatalogModel(requested, catalog, user, true); err == nil {
+		t.Fatal("the outage bypassed the user's saved model catalog")
 	}
 }
 

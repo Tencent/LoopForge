@@ -207,6 +207,10 @@ func probeEnterpriseCodeBuddyModels(ctx context.Context, credential runtime.Code
 	}
 	models, err := discoverEnterpriseCodeBuddyModels(ctx, credential.APIKey, credential.BaseURL)
 	if err != nil {
+		var unavailable codeBuddyEnterpriseCatalogUnavailable
+		if errors.As(err, &unavailable) {
+			return cliModelProbeResult{Code: "enterprise_catalog_unavailable", Error: err.Error()}
+		}
 		status := assistantHTTPStatus(err.Error())
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			return cliModelProbeResult{Code: "credential_rejected", Error: runtime.CodeBuddyCredentialRejectionMessage(credential, status)}
