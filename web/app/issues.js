@@ -180,12 +180,48 @@ function filteredIssues(){
   return [...issues].sort((a,b)=>issueHealthRank(a)-issueHealthRank(b)||(priority[a.priority]??4)-(priority[b.priority]??4)||(b.number||0)-(a.number||0));
 }
 function issueListEmptyState({noProjects,filtered}){
-  if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。'];
-  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.')];
-  if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。'];
-  if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。'];
-  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.')];
-  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.')];
+  if(noProjects)return ['暂无已加入的项目','请先在「项目配置」中新建项目，或切换到「全部」申请加入已有项目。',''];
+  if(state.issueQuery)return [lfT('没有找到匹配的需求','No requirements match your search'),lfT('检查编号或关键词，或清除筛选后再试。','Check the requirement ID or keyword, or clear filters and try again.'),'clear'];
+  if(state.issueRunFilter==='attention')return ['没有需要介入的工作项','待你审批的门禁、待确认的澄清结论，以及运行失败或已中断的工作项会显示在这里。','clear'];
+  if(state.issueRunFilter==='mr')return ['没有待处理 MR 的需求','已提 MR 但还没合入的需求会显示在这里。','clear'];
+  if(filtered)return [lfT('没有符合筛选条件的需求','No requirements match these filters'),lfT('调整筛选条件后再试。','Change or clear the filters and try again.'),'clear'];
+  return [lfT('当前项目还没有需求','This project has no requirements yet'),lfT('新建需求，或同步已连接的 GitHub 仓库。','Create a requirement or sync a connected GitHub repository.'),'create'];
+}
+function issueListEmptyMarkup({noProjects,filtered,canCreate}){
+  const [title,hint,action]=issueListEmptyState({noProjects,filtered});
+  const button=action==='clear'
+    ?`<button type="button" class="button ghost small" data-issue-empty-action="clear">${lfT('清除筛选','Clear filters')}</button>`
+    :action==='create'&&canCreate?`<button type="button" class="button ghost small" data-issue-empty-action="create">${huiIcon('plus')}${lfT('新建需求','New requirement')}</button>`:'';
+  return `<div class="issue-table-empty">${huiIcon('search')}<b>${title}</b><p>${hint}</p>${button}</div>`;
+}
+function bindIssueEmptyAction(board){
+  const button=board.querySelector('[data-issue-empty-action]');
+  if(!button)return;
+  button.onclick=event=>{
+    event.stopPropagation();
+    if(button.dataset.issueEmptyAction==='clear')clearIssueListFilters();
+    else $('#newIssue')?.click();
+  };
+}
+// Until the first requirement snapshot arrives the table shows why it is empty,
+// so an unread list is never presented as a project without requirements.
+function issueSnapshotPendingMarkup(){
+  const error=state.issueSnapshotError;
+  if(error){
+    const title=lfT('无法加载需求','Could not load requirements');
+    const detail=error===title?lfT('请稍后重试。','Try again in a moment.'):error;
+    return `<div class="issue-table-empty is-error" role="alert">${huiIcon('alert')}<b>${title}</b><p>${escapeHTML(detail)}</p><button type="button" class="button ghost small" data-issue-retry>${lfT('重试','Retry')}</button></div>`;
+  }
+  return `<div class="issue-table-empty is-loading" role="status"><svg class="agent-icon harness-icon" data-icon="arc-spinner" data-icon-motion="busy" width="22" height="22" aria-hidden="true" focusable="false"></svg><b>${lfT('正在加载需求…','Loading requirements…')}</b><p>${lfT('读取完成后再显示列表；等待较久可点击右上角刷新。','The list appears once loading finishes. If it takes long, use Refresh at the top right.')}</p></div>`;
+}
+function issueSnapshotStaleText(){
+  const at=state.issueSnapshotAt?new Date(state.issueSnapshotAt).toLocaleTimeString(lfT('zh-CN','en-US'),{hour:'2-digit',minute:'2-digit'}):'';
+  return at
+    ?lfT(`刷新失败，显示上次加载的需求（${at}）。`,`Refresh failed. Showing the last loaded requirements (${at}).`)
+    :lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.');
+}
+function issueTableHead(selectable=state.issueSelectionMode){
+  return `<div class="issue-table-row issue-table-head" role="row">${selectable?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div>`;
 }
 
 function renderIssues(){
@@ -204,10 +240,8 @@ function renderIssues(){
   const board=$('#issueBoard');
   if(loadStatus){
     const error=Boolean(state.issueSnapshotError);
-    loadStatus.hidden=state.issueSnapshotReady&&!error&&!refreshIssuesPending;
-    loadStatus.querySelector('[data-issue-load-message]').textContent=error
-      ? state.issueSnapshotReady?lfT('刷新失败，显示上次加载的需求。','Refresh failed. Showing the last loaded requirements.'):lfT('无法加载需求。','Could not load requirements.')
-      : state.issueSnapshotReady?lfT('正在刷新需求…','Refreshing requirements…'):lfT('正在加载需求…','Loading requirements…');
+    loadStatus.hidden=!state.issueSnapshotReady||(!error&&!refreshIssuesPending);
+    loadStatus.querySelector('[data-issue-load-message]').textContent=error?issueSnapshotStaleText():lfT('正在刷新需求…','Refreshing requirements…');
     const retry=loadStatus.querySelector('[data-issue-retry]');
     retry.hidden=!error;
     retry.onclick=()=>refreshIssues();
@@ -215,7 +249,12 @@ function renderIssues(){
   board.setAttribute('aria-busy',String(!state.issueSnapshotReady&&!state.issueSnapshotError));
   if(!state.issueSnapshotReady){
     board.classList.remove('kanban-mode');
-    board.replaceChildren();
+    const pending=issueSnapshotPendingMarkup();
+    board.innerHTML=state.issueView==='kanban'
+      ?`<div class="issue-table-card">${pending}</div>`
+      :`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table" style="--issue-col-key:76px">${issueTableHead(false)}<div class="issue-table-body">${pending}</div></div></div></div>`;
+    const retry=board.querySelector('[data-issue-retry]');
+    if(retry)retry.onclick=()=>refreshIssues();
     renderIssueBulkActions([]);
     return;
   }
@@ -229,12 +268,12 @@ function renderIssues(){
   board.classList.toggle('kanban-mode',state.issueView==='kanban');
   const noProjects=!(state.data.projects||[]).length;
   const filtered=!!(state.sourceFilter||state.issueAssigneeFilter||state.issueStatusFilter||state.issueRunFilter);
-  const [emptyTitle,emptyHint]=issueListEmptyState({noProjects,filtered});
-  const empty=`<div class="issue-table-empty">${huiIcon('search')}<b>${emptyTitle}</b><p>${emptyHint}</p></div>`;
+  const empty=issueListEmptyMarkup({noProjects,filtered,canCreate});
   if(state.issueView==='kanban'){
     if(!issues.length&&(filtered||state.issueQuery||noProjects)){
       board.classList.remove('kanban-mode');
       board.innerHTML=`<div class="issue-table-card">${empty}</div>`;
+      bindIssueEmptyAction(board);
     }else{
       board.innerHTML=renderIssueKanban(issues);
       bindIssueKanban();
@@ -244,9 +283,10 @@ function renderIssues(){
   }
   const keyWidth=issueKeyColumnWidth(paged.items);
   const pager=pagerHTML('issues',paged)||(paged.total?`<nav class="pager pager-summary" aria-label="分页"><span class="pager-meta">共 ${paged.total} 条</span></nav>`:'');
-  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}"><div class="issue-table-row issue-table-head" role="row">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectAllCheckbox('全选本页可删除的需求')}</div>`:''}<span>编号</span><span>标题</span><span>来源</span><span>责任人</span><span>仓库</span><span>优先级</span><span>关联 LOOP</span><span>需求状态</span><span>当前环节</span><span>进度</span><span>操作</span></div><div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
+  board.innerHTML=`<div class="issue-table-card"><div class="issue-table-scroll"><div class="issue-table${state.issueSelectionMode?' issue-table-selectable':''}" data-page-anchor="issues" style="--issue-col-key:${keyWidth}">${issueTableHead()}<div class="issue-table-body">${paged.items.map(issueRow).join('')||empty}</div></div></div>${pager}</div>`;
   $$('.issue-table-row[data-id]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.id));
   bindIssueRowActions(board);
+  bindIssueEmptyAction(board);
   bindPager(board);
   bindIssueSelection(visibleIssues);
 }
@@ -254,7 +294,7 @@ function renderIssues(){
 let clarifyPoll=null;
 function watchClarifyingIssues(){
   const busy=(state.data.issues||[]).some(i=>i.clarification?.status==='analyzing')||issueClarifyJobs.size>0;
-  if(busy&&!clarifyPoll)clarifyPoll=setInterval(()=>{if(!document.hidden)refreshIssues()},4000);
+  if(busy&&!clarifyPoll)clarifyPoll=setInterval(()=>{if(!document.hidden&&!refreshIssuesPending)refreshIssues()},4000);
   if(!busy&&clarifyPoll){clearInterval(clarifyPoll);clarifyPoll=null}
 }
 
@@ -338,6 +378,7 @@ function issueStageTone(stage){
   if(key==='waiting')return {tone:'warn',icon:'user-hold'};
   if(key==='confirm')return {tone:'warn',icon:'pending-review'};
   if(key==='clarifying')return {tone:'warn',icon:'user-hold'};
+  if(key==='prerequisites')return {tone:'warn',icon:'clock'};
   if(key==='attention')return {tone:'error',icon:'alert'};
   if(key==='closed')return ['已完成','交付闭环','MR 已合入','已合入基线'].includes(label)?{tone:'success',icon:'check'}:{tone:'neutral',icon:'close'};
   return {tone:'neutral',icon:'circle'};
@@ -449,8 +490,23 @@ function issueTitleMarkup(title){
   let m;
   while((m=rest.match(re))){tags.push(m[1]||m[2]);rest=rest.slice(m[0].length)}
   rest=rest.trim()||title||'';
-  const pills=tags.map(t=>`<span class="issue-title-tag tone-${issueTagTone(t)}" title="${escapeHTML(t)}">${escapeHTML(t)}</span>`).join('');
+  const pills=tags.map(t=>`<span class="issue-title-tag tone-${issueTagTone(t)}" title="${escapeHTML(t)}" data-i18n-skip>${escapeHTML(t)}</span>`).join('');
   return `${pills}<b title="${escapeHTML(title||'')}">${escapeHTML(rest)}</b>`;
+}
+function issueRelationChips(i){
+  const chips=[],children=issueChildren(i);
+  if(children.length){
+    const done=children.filter(c=>issueStatusCompleted(c)||c.status==='cancelled').length;
+    chips.push(`<span class="issue-title-tag issue-relation-tag tone-accent" title="${escapeHTML(lfT('父需求：子需求全部完成后才能做集成验收','Parent: integration acceptance starts once every child finishes'))}">${escapeHTML(lfT(`子需求 ${done}/${children.length}`,`Children ${done}/${children.length}`))}</span>`);
+  }
+  const parent=i.parentId&&(state.data.issues||[]).find(x=>x.id===i.parentId&&x.projectId===i.projectId);
+  if(parent)chips.push(`<span class="issue-title-tag issue-relation-tag tone-neutral" title="${escapeHTML(lfT('父需求：','Parent: ')+(parent.title||''))}">${escapeHTML(lfT(`属于 ${issueKeyLabel(parent)}`,`Part of ${issueKeyLabel(parent)}`))}</span>`);
+  const deps=(i.dependsOn||[]).filter(id=>(state.data.issues||[]).some(x=>x.id===id));
+  if(deps.length){
+    const unmet=issueUnmetPrerequisites(i).filter(p=>p.relation==='dependency').length;
+    chips.push(`<span class="issue-title-tag issue-relation-tag tone-${unmet?'warn':'neutral'}" title="${escapeHTML(unmet?issuePrerequisiteBlockReason(i):lfT('前置需求均已完成','All prerequisites finished'))}">${escapeHTML(lfT(`前置 ${deps.length-unmet}/${deps.length}`,`Prerequisites ${deps.length-unmet}/${deps.length}`))}</span>`);
+  }
+  return chips.length?`<span class="issue-relation-tags">${chips.join('')}</span>`:'';
 }
 function issueListProgress(i,run,w){
   const raw=run?runProgress(run):{done:0,total:w?.nodes?.length||0,pct:0};
@@ -462,7 +518,7 @@ function issueListProgress(i,run,w){
   return raw;
 }
 function issueRow(i){
-  const {project:p,run,workflow:w}=issueExecution(i),boundRepos=(state.data.repositories||[]).filter(x=>(i.repositoryIds||[]).includes(x.id)||x.id===i.repositoryId||(!((i.repositoryIds||[]).length||i.repositoryId)&&x.id===p?.defaultRepositoryId)),issueRepos=[boundRepos.find(x=>x.id===i.repositoryId),...boundRepos.filter(x=>x.id!==i.repositoryId)].filter(Boolean),repo=issueRepos[0],repoLabel=issueRepos.length>1?`${repo?.name||'未绑定'} 等${issueRepos.length}个`:repo?.name||'未绑定',health=issueRunHealth(i),stage=issueCurrentStage(i),progress=issueListProgress(i,run,w);
+  const {project:p,run,workflow:w}=issueExecution(i),boundRepos=(state.data.repositories||[]).filter(x=>(i.repositoryIds||[]).includes(x.id)||x.id===i.repositoryId||(!((i.repositoryIds||[]).length||i.repositoryId)&&x.id===p?.defaultRepositoryId)),issueRepos=[boundRepos.find(x=>x.id===i.repositoryId),...boundRepos.filter(x=>x.id!==i.repositoryId)].filter(Boolean),repo=issueRepos[0],repoLabel=issueRepos.length>1?lfT(`${repo?.name||'未绑定'} 等${issueRepos.length}个`,`${repo?.name||'Unbound'} +${issueRepos.length-1}`):repo?.name||'未绑定',health=issueRunHealth(i),stage=issueCurrentStage(i),progress=issueListProgress(i,run,w);
   const sop=issueSOPLabel(i);
   const laneDots=issueLaneDots(i);
   const convo=conversationIssueProgress(i,run);
@@ -493,24 +549,48 @@ function issueRow(i){
   const rowTone=needsConfirm?' needs-confirm':(isFailed?' needs-attention':'');
   const owner=issueOwnerSummary(i);
   const pri=i.priority||'medium',status=issueStatusText(i);
-  return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-status-cell" title="${escapeHTML(status)}">${escapeHTML(status)}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
+  return `<div class="issue-table-row${rowTone}" role="row" data-id="${escapeHTML(i.id)}">${state.issueSelectionMode?`<div class="issue-select-cell">${issueSelectionCheckbox(i)}</div>`:''}<div class="issue-key-cell" title="${escapeHTML(String(issueKeyLabel(i)||''))}">${issueKeyMarkup(i)}</div><div class="issue-title-cell">${issueTitleMarkup(i.title)}${issueRelationChips(i)}</div><div class="issue-source-cell">${issueSourceMarkup(i)}</div><div class="issue-assignee-cell" title="${escapeHTML(owner)}">${issueOwnerAvatar(i)}<span class="issue-assignee-name">${escapeHTML(owner)}</span></div><div class="issue-repository-cell" title="${escapeHTML(issueRepos.map(r=>r.name).join('、')||'未绑定')} · ${escapeHTML(i.baseBranch||repo?.defaultBranch||'')}">${escapeHTML(repoLabel)}</div><div class="issue-priority-cell">${issuePriorityMarkup(pri)}</div><div class="issue-workflow-cell" title="${escapeHTML(sop)}">${escapeHTML(sop)}${laneDots}</div><div class="issue-status-cell" title="${escapeHTML(status)}">${escapeHTML(status)}</div><div class="issue-stage-cell ${stage.key}" title="${escapeHTML(stage.hint)}">${issueStageBadge(stage)}</div><div class="issue-progress-cell${progressCls}" title="${escapeHTML(progressTitle)}"><b>${escapeHTML(progressText)}</b><span class="issue-progress-track"><i style="width:${trackWidth}%"></i></span></div><div class="issue-actions-cell">${issueActionButtons(i)}</div></div>`;
 }
 
-let refreshIssuesPending=null;
+// The list, runs, approvals and dashboard each reload requirements. Responses
+// can finish out of order, so a snapshot requested earlier than the one already
+// shown is dropped instead of bringing back an older (often empty) list.
+let issueSnapshotIssued=0,issueSnapshotApplied=0;
+function issueSnapshotTicket(){return ++issueSnapshotIssued}
+function applyIssueSnapshot(ticket,data){
+  if(ticket<issueSnapshotApplied)return false;
+  issueSnapshotApplied=ticket;
+  for(const [key,value] of Object.entries(data))state.data[key]=value??[];
+  state.issueSnapshotReady=true;
+  state.issueSnapshotError='';
+  state.issueSnapshotAt=Date.now();
+  return true;
+}
+// A successful local write is newer than every snapshot requested before it,
+// so none of those may roll it back. A read still in flight is followed by a
+// fresh one, so the list still catches up with the server.
+function invalidateIssueSnapshots(){
+  issueSnapshotApplied=++issueSnapshotIssued;
+  if(refreshIssuesPending)refreshIssues();
+}
+let refreshIssuesPending=null,refreshIssuesQueued=null;
 function refreshIssues(){
-  if(refreshIssuesPending)return refreshIssuesPending;
+  // Callers refresh right after changing requirements; a read already in
+  // flight may predate that change, so one more read follows it.
+  if(refreshIssuesPending)return refreshIssuesQueued||=refreshIssuesPending.then(()=>{refreshIssuesQueued=null;return refreshIssues()});
   const opt={silent:true};
   state.issueSnapshotError='';
+  const ticket=issueSnapshotTicket();
   refreshIssuesPending=Promise.all([api('/api/issues',opt),api('/api/tasks',opt),api('/api/runs',opt)])
     .then(results=>{
       const [issues,tasks,runs]=results.map(result=>result===null?[]:result);
       if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
-      Object.assign(state.data,{issues,tasks,runs});
-      state.issueSnapshotReady=true;
+      if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;
       updateApprovalBadge();
       refreshOpenIssue(issues,runs,opt);
     })
     .catch(error=>{
+      if(ticket<issueSnapshotApplied)return;
       state.issueSnapshotError=error.message||lfT('无法加载需求','Could not load requirements');
       if(activeViewName()!=='issues')toast(state.issueSnapshotError,'err');
     })
@@ -575,7 +655,8 @@ function updateIssueBaseBranchInput(input,hint,repositoryIds){
   input.dataset.repositoryIds=ids;
   input.disabled=repos.length!==1;
   const mainBranch=repos.length===1?repos[0].defaultBranch:'';
-  input.placeholder=mainBranch?`留空从主分支 ${mainBranch} 新建`:'留空从各仓库配置的主分支新建';
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  input.placeholder=mainBranch?t(`留空从主分支 ${mainBranch} 新建`,`Leave blank to branch from ${mainBranch}`):t('留空从各仓库配置的主分支新建','Leave blank to branch from each repo’s default branch');
   if(hint)hint.textContent=repos.length!==1?'指定继续开发分支时请选择一个仓库；留空从各仓库配置的主分支分别新建工作分支。':'留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。';
 }
 function refreshIssueBaseBranchInput(){
@@ -596,14 +677,44 @@ function renderIssueRepositoryBranchInputs(input,hint,host,repositoryIds,branche
   input.hidden=repos.length>1;
   if(repos.length===1)input.value=branches[repos[0].id]||'';
   host.hidden=repos.length<2;
-  host.innerHTML=repos.length<2?'':repos.map(repo=>`<label class="repository-branch-row"><span>${escapeHTML(repo.name)}</span><input class="input" data-repository-branch="${escapeHTML(repo.id)}" aria-label="${escapeHTML(repo.name)} 的继续开发分支" value="${escapeHTML(branches[repo.id]||'')}" placeholder="${escapeHTML(repo.defaultBranch?`留空从主分支 ${repo.defaultBranch} 新建`:'留空从配置主分支新建')}" autocomplete="off"></label>`).join('');
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  host.innerHTML=repos.length<2?'':repos.map(repo=>`<label class="repository-branch-row"><span>${escapeHTML(repo.name)}</span><input class="input" data-repository-branch="${escapeHTML(repo.id)}" aria-label="${escapeHTML(t(`${repo.name} 的继续开发分支`,`Development branch for ${repo.name}`))}" value="${escapeHTML(branches[repo.id]||'')}" placeholder="${escapeHTML(repo.defaultBranch?t(`留空从主分支 ${repo.defaultBranch} 新建`,`Leave blank to branch from ${repo.defaultBranch}`):t('留空从配置主分支新建','Leave blank to branch from default'))}" autocomplete="off"></label>`).join('');
   if(repos.length>1&&hint)hint.textContent='分别填写各仓库的已有功能分支，直接继续开发；留空的仓库从各自配置的主分支新建工作分支。';
 }
+// The parent picker leaves out the requirement and everything under it, so
+// the form cannot offer a loop the server would reject.
+function fillIssueRelations(projectId,issue={}){
+  const host=$('#issueRelationFields');if(!host)return;
+  host.innerHTML=`<div class="form-grid"><div><label>${escapeHTML(lfT('父需求（可选）','Parent requirement (optional)'))}</label><select name="parentId" class="select"></select><small>${escapeHTML(lfT('子需求全部完成后，父需求才能启动集成验收 LOOP。','The parent can start its integration acceptance LOOP only after every child finishes.'))}</small></div><div><label>${escapeHTML(lfT('前置需求（必须先完成）','Prerequisites (must finish first)'))}</label><div id="issueDependsOnChecks" class="repo-checks issue-dependency-checks"></div><small>${escapeHTML(lfT('前置需求完成前不能启动 LOOP，定时 LOOP 也会跳过。','The LOOP cannot start until the prerequisites finish; scheduled LOOPs skip it too.'))}</small></div></div><label class="toggle-row"><input name="autoDispatch" type="checkbox"> ${escapeHTML(lfT('前置需求和子需求全部完成后自动启动 LOOP','Start the LOOP automatically once all prerequisites and children finish'))}</label>`;
+  const f=$('#issueForm'),box=$('#issueDependsOnChecks');if(!f?.elements.parentId||!box)return;
+  const all=(state.data.issues||[]).filter(x=>x.projectId===projectId&&x.id!==issue.id).sort((a,b)=>(a.number||0)-(b.number||0));
+  const below=new Set();
+  if(issue.id){
+    const queue=[issue.id];
+    while(queue.length){const id=queue.shift();for(const x of all)if(x.parentId===id&&!below.has(x.id)){below.add(x.id);queue.push(x.id)}}
+  }
+  const label=x=>`${issueKeyLabel(x)} ${x.title||''}`;
+  const parentId=all.some(x=>x.id===issue.parentId)?issue.parentId:'';
+  f.elements.parentId.innerHTML=`<option value="">${escapeHTML(lfT('无（独立需求）','None (standalone)'))}</option>`+all.filter(x=>!below.has(x.id)).map(x=>`<option value="${escapeHTML(x.id)}" data-i18n-skip>${escapeHTML(label(x))}</option>`).join('');
+  f.elements.parentId.value=parentId;
+  const deps=new Set(issue.dependsOn||[]),above=new Set();
+  for(let up=all.find(x=>x.id===issue.parentId);up&&!above.has(up.id);up=all.find(x=>x.id===up.parentId))above.add(up.id);
+  const candidates=all.filter(x=>!above.has(x.id)||deps.has(x.id));
+  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
+  f.elements.autoDispatch.checked=!!issue.autoDispatch;
+}
+function selectedIssueDependencies(){return [...document.querySelectorAll('#issueDependsOnChecks input[type="checkbox"]:checked')].map(input=>input.value)}
 function fillIssueAssignees(projectId,value=''){
   const f=$('#issueForm'),picker=$('#issueAssigneePicker');if(!f||!picker)return;
   const project=(state.data.projects||[]).find(p=>p.id===projectId),selected=Number(value)||Number(state.currentUser?.id)||Number(project?.ownerId)||0;
   picker.innerHTML=userCombobox('assigneeUserId',selected,'使用项目 Owner');
   bindUserSearches(f);
+}
+function fillIssueRunners(projectId,value=''){
+  const select=$('#issueForm')?.elements?.executionRunnerId;if(!select)return;
+  const hint=$('#issueExecutionRunnerHint');
+  if(hint)hint.textContent=lfT('指定后，这个需求启动的整条 LOOP（含子 LOOP）都在这台机器上运行，优先于 LOOP 步骤和角色上绑定的机器。','When set, every LOOP this requirement starts, including nested LOOPs, runs on this machine instead of the machines bound on LOOP steps and roles.');
+  void loadProjectRunnerOptions(select,projectId,value,lfT('跟随 LOOP 绑定（默认）','Follow the LOOP binding (default)'));
 }
 // Editing from the detail drawer goes back to it, on the tab it came from,
 // after save or cancel; editing from the list stays on the list.
@@ -615,7 +726,11 @@ function returnFromIssueEdit(id,saved=false){
   return !!back;
 }
 // The close button, Escape and the backdrop all cancel the editor the same way.
-function cancelIssueEdit(){$('#issueModal').classList.remove('open');returnFromIssueEdit()}
+function cancelIssueEdit(){
+  resetIssueEditAttachments();
+  $('#issueModal').classList.remove('open');
+  returnFromIssueEdit();
+}
 function openIssue(issue=null){
   if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing'),'warn');
   state.issueEditReturn=null;
@@ -630,18 +745,22 @@ function openIssue(issue=null){
   f.elements.automationIgnored.checked=v.automationState==='ignored';
   fillIssueRepositories(v.projectId,(v.repositoryIds&&v.repositoryIds.length)?v.repositoryIds:(v.repositoryId?[v.repositoryId]:null));
   fillIssueAssignees(v.projectId,v.assigneeUserId||'');
+  fillIssueRunners(v.projectId,v.executionRunnerId||'');
+  fillIssueRelations(v.projectId,v);
   f.elements.workflowId.disabled=false;
   if(!f.elements.workflowId.value)f.elements.workflowId.value=defaultSOPForIssue(v);
   let workflowTouched=Boolean(v.workflowId);
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
   renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
-  f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
+  f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(f.elements.projectId.value,{id:v.id});renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
   let stateHtml=task?`最近任务 ${escapeHTML(task.id)} · ${taskStatusLabel(task.status)} · Run ${escapeHTML(task.runId)}`:'';
   if(v.automationState==='ignored')stateHtml+=`${stateHtml?'<br>':''}定时 LOOP：<b>已忽略</b>`;
+  const waitingFor=issue?issuePrerequisiteBlockReason(v):'';
+  if(waitingFor)stateHtml+=`${stateHtml?'<br>':''}${escapeHTML(lfT('暂不能启动 LOOP','Cannot start the LOOP yet'))}：<b>${escapeHTML(waitingFor)}</b>`;
   if(v.deliveryState==='merged')stateHtml+=`${stateHtml?'<br>':''}交付状态：<b>${escapeHTML(deliveryLockedLabel(v))}，需要重新打开后才能触发</b>`;
   if(v.externalRef){stateHtml+=`<br>外部来源: <b>${escapeHTML(v.externalRef.source)}</b> · <a href="${escapeHTML(safeURL(v.externalRef.externalUrl))}" target="_blank" rel="noopener noreferrer">${escapeHTML(v.externalRef.externalId)}</a> · 状态: ${escapeHTML(v.externalRef.externalState||'—')}`}
   $('#issueTaskState').innerHTML=stateHtml;
@@ -651,7 +770,7 @@ function openIssue(issue=null){
     reopenBtn.hidden=!locked;
     reopenBtn.onclick=locked?()=>reopenDeliveredIssue(issue.id):null;
   }
-  if(dispatchBtn)dispatchBtn.style.display=issue&&!issueExecutionBlocked(v)?'':'none';
+  if(dispatchBtn)dispatchBtn.style.display=issue&&!issueExecutionBlocked(v)&&!issuePrerequisiteBlockReason(v)?'':'none';
   const isNew=!issue?.id,box=$('#issueSyncTargetBox'),note=$('#issueBoundNote');
   const manualBinding=$('#issueManualTapdBinding');
   const showManualBinding=()=>{if(manualBinding)manualBinding.hidden=true};
@@ -667,7 +786,205 @@ function openIssue(issue=null){
   if(note){note.hidden=isNew||!v.externalRef;const text=$('#issueBoundNoteText');if(text&&v.externalRef){const src=v.externalRef.source==='github'?'GitHub Issue':v.externalRef.source==='tapd'?'TAPD':v.externalRef.source==='gongfeng'?'工蜂 Issue':'外部';const id=v.externalRef.externalIid||v.externalRef.externalId||'';text.innerHTML=`已关联 ${src} <b>${escapeHTML(String(id))}</b>。保存只改本平台记录，不会回写外部单据。`}}
   const submit=document.querySelector('#issueForm button[type="submit"]');
   if(submit)submit.textContent=isNew?'创建需求':'保存';
+  setupIssueEditRichInput(issue);
   $('#issueModal').classList.add('open');
+}
+let issueEditAttachmentsState={issueId:'',items:[]};
+function resetIssueEditAttachments(issueId=''){
+  issueEditAttachmentsState.items.forEach(item=>{if(item.isPending&&item.url)URL.revokeObjectURL(item.url)});
+  issueEditAttachmentsState={issueId,items:[]};
+  return issueEditAttachmentsState;
+}
+// Attachment uploads to existing requirements, from the editor or the detail
+// drawer. A run freezes attachments when it is created, so starting one waits
+// for these first.
+const issueAttachmentUploads=new Map();
+function issueAttachmentUploadState(issueId){
+  let uploads=issueAttachmentUploads.get(issueId);
+  if(!uploads)issueAttachmentUploads.set(issueId,uploads={pending:new Set(),failed:0});
+  return uploads;
+}
+function issueAttachmentUploadFailures(issueId){return issueAttachmentUploadState(issueId).failed}
+// upload resolves to false on failure.
+async function trackIssueAttachmentUpload(issueId,upload){
+  const uploads=issueAttachmentUploadState(issueId);
+  uploads.pending.add(upload);
+  try{
+    const ok=await upload;
+    if(!ok)uploads.failed++;
+    return ok;
+  }finally{uploads.pending.delete(upload)}
+}
+// Waits until no upload is in flight, including ones started while waiting.
+// False when any upload failed after failedBefore was read.
+async function settleIssueAttachmentUploads(issueId,failedBefore,onWait){
+  const uploads=issueAttachmentUploadState(issueId);
+  while(uploads.pending.size){
+    onWait?.();
+    await Promise.all([...uploads.pending]);
+  }
+  return uploads.failed===failedBefore;
+}
+async function updateIssueEditAttachments(issueId, update, message){
+  if(state.issueDetailData?.issue?.id===issueId){
+    state.issueDetailData.attachments=update(state.issueDetailData.attachments||[]);
+  }
+  const edit=issueEditAttachmentsState;
+  if(edit.issueId!==issueId)return;
+  await edit.loading;
+  if(edit!==issueEditAttachmentsState)return;
+  edit.items=update(edit.items).map(att=>mapServerIssueAttachment(issueId,att));
+  renderIssueEditAttachments();
+  toast(message,'ok');
+}
+function renderIssueEditAttachments(){
+  const list=$('#issueEditAttachments');
+  if(!list||typeof renderReqAttachmentTray!=='function')return;
+  const edit=issueEditAttachmentsState;
+  renderReqAttachmentTray(list,edit.items,{
+    onRemove:async index=>{
+      const item=edit.items[index];
+      if(!item)return;
+      if(item.isPending){
+        if(item.url)URL.revokeObjectURL(item.url);
+        edit.items.splice(index,1);
+        renderIssueEditAttachments();
+        return;
+      }
+      try{
+        await api(`/api/issues/${encodeURIComponent(edit.issueId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});
+        await updateIssueEditAttachments(edit.issueId,items=>items.filter(a=>a.id!==item.id),'已移除附件');
+      }catch(err){if(edit===issueEditAttachmentsState)toast(err.message,'err')}
+    },
+    onInsertMarkdown:async item=>{
+      try{
+        const text=(await resolveReqAssetText(item)).trim();
+        if(edit!==issueEditAttachmentsState)return;
+        if(!text)return toast('该 Markdown 文件没有文字内容');
+        const ta=$('#issueForm')?.elements?.description;
+        if(!ta)return;
+        const cur=ta.value.trim();
+        ta.value=cur?`${cur}\n\n${text}`:text;
+        const prev=$('#issueEditMarkdownPreview');
+        if(prev&&!prev.hidden){
+          prev.innerHTML=renderRequirementMarkdown(ta.value)||'<p class="req-preview-empty">暂无文字描述</p>';
+          enhanceMarkdownHtmlBlocks(prev);
+        }
+        toast(`已将 ${item.name} 填入说明`,'ok');
+      }catch(err){if(edit===issueEditAttachmentsState)toast('读取 Markdown 失败：'+(err?.message||''),'err')}
+    },
+  });
+}
+function mapServerIssueAttachment(issueId,att){
+  return {
+    id:att.id,
+    name:att.name,
+    kind:att.kind||'file',
+    mediaType:att.mediaType||'',
+    size:Number(att.size)||0,
+    url:att.kind==='image'?issueAttachmentURL(issueId,att.id):'',
+    previewUrl:att.kind==='html'?issueAttachmentURL(issueId,att.id,{preview:'1'}):'',
+    textUrl:(att.kind==='markdown'||att.kind==='html'||isTextPreviewableAttachment(att.name,att.kind))?issueAttachmentURL(issueId,att.id,{preview:'1'}):'',
+    downloadUrl:issueAttachmentURL(issueId,att.id,{download:'1'}),
+    isPending:false,
+  };
+}
+async function addIssueEditFiles(files){
+  const edit=issueEditAttachmentsState;
+  const {accepted,error}=validateReqAttachmentAddition(edit.items,files);
+  if(error)toast(error,'err');
+  if(!accepted.length)return;
+  const issueId=edit.issueId;
+  if(issueId){
+    const form=new FormData();
+    accepted.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
+    await trackIssueAttachmentUpload(issueId,(async()=>{
+      try{
+        const added=await api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{method:'POST',body:form})||[];
+        const addedIDs=new Set(added.map(a=>a.id));
+        await updateIssueEditAttachments(issueId,items=>[...items.filter(a=>!addedIDs.has(a.id)),...added],`已上传 ${added.length} 个附件`);
+        return true;
+      }catch(err){
+        if(edit===issueEditAttachmentsState)toast(err.message,'err');
+        return false;
+      }finally{
+        accepted.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+      }
+    })());
+    return;
+  }
+  accepted.forEach(item=>{item.isPending=true});
+  edit.items.push(...accepted);
+  renderIssueEditAttachments();
+}
+function setupIssueEditRichInput(issue){
+  const issueId=issue?.id||'';
+  const edit=resetIssueEditAttachments(issueId);
+  const f=$('#issueForm');
+  const ta=f?.elements?.description;
+  const prev=$('#issueEditMarkdownPreview');
+  const toggle=$('#issueEditPreviewToggle');
+  if(prev&&ta&&toggle){
+    prev.hidden=true;
+    ta.hidden=false;
+    toggle.setAttribute('aria-pressed','false');
+    toggle.textContent='预览 Markdown';
+    toggle.onclick=()=>{
+      const show=prev.hidden;
+      prev.hidden=!show;
+      ta.hidden=show;
+      toggle.setAttribute('aria-pressed',String(show));
+      toggle.textContent=show?'继续编辑':'预览 Markdown';
+      if(show){
+        prev.innerHTML=renderRequirementMarkdown(ta.value.trim())||'<p class="req-preview-empty">暂无文字说明</p>';
+        enhanceMarkdownHtmlBlocks(prev);
+      }else prev.replaceChildren();
+    };
+    if(!ta.dataset.richBound){
+      ta.dataset.richBound='1';
+      ta.addEventListener('paste',e=>{
+        const cb=e.clipboardData;if(!cb)return;
+        const files=Array.from(cb.files||[]);
+        const picked=(files.length?files:Array.from(cb.items||[]).filter(i=>i.kind==='file').map(i=>i.getAsFile())).filter(Boolean);
+        if(!picked.length)return;
+        e.preventDefault();
+        const text=cb.getData('text/plain');
+        if(text)ta.setRangeText(text,ta.selectionStart,ta.selectionEnd,'end');
+        void addIssueEditFiles(picked);
+      });
+      ta.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files'))e.preventDefault()});
+      ta.addEventListener('drop',e=>{
+        const files=Array.from(e.dataTransfer?.files||[]);
+        if(!files.length)return;
+        e.preventDefault();
+        void addIssueEditFiles(files);
+      });
+    }
+  }
+  const attachBtn=$('#issueEditAttachBtn');
+  const fileInput=$('#issueEditFileInput');
+  const htmlBtn=$('#issueEditHtmlBtn');
+  if(attachBtn&&fileInput){
+    attachBtn.onclick=()=>fileInput.click();
+    fileInput.onchange=e=>{
+      const files=Array.from(e.target.files||[]);
+      e.target.value='';
+      if(files.length)void addIssueEditFiles(files);
+    };
+  }
+  if(htmlBtn){
+    htmlBtn.onclick=()=>openHtmlPrototypeComposer(file=>{
+      if(edit===issueEditAttachmentsState)void addIssueEditFiles([file]);
+    });
+  }
+  renderIssueEditAttachments();
+  if(issueId){
+    edit.loading=api(`/api/issues/${encodeURIComponent(issueId)}/attachments`,{silent:true}).then(items=>{
+      if(edit!==issueEditAttachmentsState)return;
+      edit.items=(items||[]).map(a=>mapServerIssueAttachment(issueId,a));
+      renderIssueEditAttachments();
+    }).catch(()=>{});
+  }
 }
 function issueFromForm(){
   const f=$('#issueForm'),id=f.elements.id.value,old=canonicalIssue(id);
@@ -679,7 +996,7 @@ function issueFromForm(){
   const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
-  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined};
+  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
 }
 
 // ParseGongfengRepoURL 与后端 domain.ParseGongfengRepoURL 保持一致：把粘贴的
@@ -728,7 +1045,7 @@ function renderRepositoryCredentialHint(){
     $('#repositoryModal').classList.remove('open');gotoCredential('gitHttpCredentials');
   };
 }
-function renderRepositoryList(){renderRepositoryCredentialHint();const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter),repos=(state.data.repositories||[]).filter(r=>r.projectId===state.projectFilter);$('#repositoryProjectHint').textContent=`当前项目：${project?.name||'—'}。粘贴 GitHub 链接或 Git SSH 地址；集成分支用于检查多个 LOOP 执行后是否存在合并冲突，可留空。`;$('#repositoryList').innerHTML=repos.map(r=>`<button type="button" data-edit-repo="${escapeHTML(r.id)}"><b data-i18n-skip>${escapeHTML(r.name)}</b><span>${escapeHTML(r.gongfengProjectId||r.cloneUrl)} · 主分支 ${escapeHTML(r.defaultBranch||'master')} · 集成分支 ${escapeHTML(r.integrateBranch||'未配置')}</span><em>${project?.defaultRepositoryId===r.id?'默认仓库':'编辑'}</em></button>`).join('')||'<p>当前项目还没有绑定代码仓库。</p>';$('#repositoryList').querySelectorAll('[data-edit-repo]').forEach(b=>b.onclick=()=>fillRepositoryForm((state.data.repositories||[]).find(r=>r.id===b.dataset.editRepo)))}
+function renderRepositoryList(){renderRepositoryCredentialHint();const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter),repos=(state.data.repositories||[]).filter(r=>r.projectId===state.projectFilter);$('#repositoryProjectHint').textContent=lfT(`当前项目：${project?.name||'—'}。粘贴 GitHub 链接或 Git SSH 地址；集成分支用于检查多个 LOOP 执行后是否存在合并冲突，可留空。`,`Project: ${project?.name||'—'}. Paste a GitHub URL or Git SSH address; integration branch checks merge conflicts across LOOP runs (optional).`);$('#repositoryList').innerHTML=repos.map(r=>`<button type="button" data-edit-repo="${escapeHTML(r.id)}"><b data-i18n-skip>${escapeHTML(r.name)}</b><span>${escapeHTML(r.gongfengProjectId||r.cloneUrl)} · 主分支 ${escapeHTML(r.defaultBranch||'master')} · 集成分支 ${escapeHTML(r.integrateBranch||'未配置')}</span><em>${project?.defaultRepositoryId===r.id?'默认仓库':'编辑'}</em></button>`).join('')||'<p>当前项目还没有绑定代码仓库。</p>';$('#repositoryList').querySelectorAll('[data-edit-repo]').forEach(b=>b.onclick=()=>fillRepositoryForm((state.data.repositories||[]).find(r=>r.id===b.dataset.editRepo)))}
 function fillRepositoryForm(repo={}){const f=$('#repositoryForm');['id','name','gongfengProjectId','webUrl','cloneUrl','localPath'].forEach(k=>{if(f.elements[k])f.elements[k].value=repo[k]||''});if(f.elements.repoUrl)f.elements.repoUrl.value=globalThis.LoopForgeGitRepositoryReference(repo);
   const nameField=$('#repositoryNameField');if(nameField)nameField.hidden=!repo.id;f.elements.defaultBranch.value=repo.defaultBranch||'master';f.elements.integrateBranch.value=repo.integrateBranch||'';const project=(state.data.projects||[]).find(p=>p.id===state.projectFilter);f.elements.makeDefault.checked=!project?.defaultRepositoryId||project.defaultRepositoryId===repo.id;if(f.elements.repoUrl){f.elements.repoUrl.oninput=renderRepositoryCredentialHint;f.elements.repoUrl.onchange=()=>{renderRepositoryCredentialHint();const form=f.elements,fill={name:form.name.value,gongfengProjectId:form.gongfengProjectId.value,webUrl:form.webUrl.value,cloneUrl:form.cloneUrl.value};if(fillRepositoryFromLink(form.repoUrl.value,fill)){form.name.value=fill.name;form.gongfengProjectId.value=fill.gongfengProjectId;form.webUrl.value=fill.webUrl;form.cloneUrl.value=fill.cloneUrl}}};renderRepositoryCredentialHint()}
 function openRepositoryModal(){if(!state.projectFilter)return toast('请先选择项目');gitSSHKeyCache=null;fillRepositoryForm();renderRepositoryList();$('#repositoryModal').classList.add('open')}
@@ -803,6 +1120,7 @@ async function importTAPDStory(e){
     const issue=await api('/api/issues/import-tapd',{method:'POST',body:JSON.stringify({projectId:state.projectFilter,url,workflowId:workflowId||undefined,repositoryIds,repositoryId:repositoryIds[0],baseBranch,repositoryBranches})});
     const idx=(state.data.issues||[]).findIndex(i=>i.id===issue.id);
     if(idx>=0)state.data.issues[idx]=issue;else (state.data.issues||(state.data.issues=[])).unshift(issue);
+    invalidateIssueSnapshots();
     $('#importTAPDModal').classList.remove('open');
     renderIssues();
     toast(`已导入 TAPD 工作项：${issue.title||issue.id}`,'ok');
@@ -836,17 +1154,33 @@ async function persistIssue(issue){
     if(!target)throw new Error('新建必须选择创建方式');
     payload.syncTarget=target;
   }
-  const saved=await api('/api/issues',{method:isNew?'POST':'PUT',body:JSON.stringify(payload)});
+  const edit=issueEditAttachmentsState;
+  const pending=isNew?edit.items.filter(i=>i.isPending&&i.file):[];
+  let reqBody=JSON.stringify(payload);
+  if(pending.length){
+    const form=new FormData();
+    form.append('issue',reqBody);
+    pending.forEach(item=>form.append('attachments',item.file,item.name||item.file.name||'attachment'));
+    reqBody=form;
+  }
+  const saved=await api('/api/issues',{method:isNew?'POST':'PUT',body:reqBody});
+  if(pending.length&&edit===issueEditAttachmentsState){
+    pending.forEach(item=>{if(item.url)URL.revokeObjectURL(item.url)});
+    edit.items=edit.items.filter(item=>!pending.includes(item));
+  }
   rememberIssue(saved, id);
   return saved;
 }
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
+  const edit=issueEditAttachmentsState;
   try{
     button.disabled=true;
     button.textContent='正在保存…';
     const saved=await persistIssue(issueFromForm());
+    if(edit!==issueEditAttachmentsState)return;
+    resetIssueEditAttachments();
     state.selectedIssue=saved.id;
     $('#issueModal').classList.remove('open');
     renderIssues();
@@ -862,6 +1196,9 @@ async function dispatchIssue(){
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
     if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
+    const uploadIssueId=issueEditAttachmentsState.issueId,failedBefore=issueAttachmentUploadFailures(uploadIssueId);
+    const onWait=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
+    if(!await settleIssueAttachmentUploads(uploadIssueId,failedBefore,onWait))return;
     button.textContent=lfT('正在保存…','Saving…');
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;
@@ -870,7 +1207,7 @@ async function dispatchIssue(){
     const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
       lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
     if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
-    if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
+    if(await dispatchIssueById(issue.id,rerun,workflowId,{failedBefore,onWait}))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
     button.disabled=false;
@@ -878,7 +1215,7 @@ async function dispatchIssue(){
   }
 }
 const issueDispatchInFlight=new Set();
-async function dispatchIssueById(issueId,rerun=false,workflowId=''){
+async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore=issueAttachmentUploadFailures(issueId),onWait}={}){
   if(issueDispatchInFlight.has(issueId))return null;
   const issue=(state.data.issues||[]).find(i=>i.id===issueId);
   const blocked=issueExecutionBlocked(issue);
@@ -889,6 +1226,15 @@ async function dispatchIssueById(issueId,rerun=false,workflowId=''){
     return null;
   }
   issueDispatchInFlight.add(issueId);
+  const uploads=issueAttachmentUploadState(issueId);
+  if(uploads.pending.size||uploads.failed!==failedBefore){
+    let dismissUploading=null;
+    const uploaded=await settleIssueAttachmentUploads(issueId,failedBefore,onWait||(()=>{
+      dismissUploading??=toast(lfT('正在等待附件上传完成…','Waiting for attachment uploads to finish…'),'info',0);
+    }));
+    dismissUploading?.();
+    if(!uploaded){issueDispatchInFlight.delete(issueId);return null}
+  }
   const sandboxStatus=sopSandboxPendingText(workflowId||issue?.workflowId||defaultSOPForIssue(issue));
   const dismiss=sandboxStatus?toast(sandboxStatus,'info',0):null;
   try{
@@ -983,6 +1329,7 @@ async function triggerIssue(issueId,workflowId){
   const blocked=issueExecutionBlocked(issue);if(blocked)return toast(blocked);
   if(clarificationNeedsConfirm(issue)){openIssueDetail(issueId,'clarify');return toast('请先确认澄清结论后再触发 LOOP')}
   if(issueWithoutSOP(issue)&&!String(workflowId||'').trim()){openIssueDetail(issueId,'sop');return toast('这条需求不使用 LOOP，请先选择要运行的 LOOP')}
+  const failedBefore=issueAttachmentUploadFailures(issue.id);
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
@@ -990,7 +1337,7 @@ async function triggerIssue(issueId,workflowId){
     laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;
   try{
-    await dispatchIssueById(issue.id,!!laneTask,targetWorkflow);
+    await dispatchIssueById(issue.id,!!laneTask,targetWorkflow,{failedBefore});
   }catch(err){toast(err.message)}
 }
 const issueDispatchPreflights=new Set();
@@ -1035,6 +1382,7 @@ async function saveIssueSOPS(issueId,bindings){
   const issue=await api(`/api/issues/${encodeURIComponent(issueId)}/sops`,{method:'PUT',body:JSON.stringify({bindings})});
   const idx=(state.data.issues||[]).findIndex(i=>i.id===issue.id);
   if(idx>=0)state.data.issues[idx]=issue;
+  invalidateIssueSnapshots();
   if(state.issueDetailData?.issue?.id===issue.id){
     state.issueDetailData.issue=issue;
     try{const snap=await api(`/api/issues/${encodeURIComponent(issue.id)}/requirement`,{silent:true});if(snap)state.issueDetailData.requirement=snap}catch(e){}
@@ -1090,18 +1438,20 @@ async function retriggerIssue(issueId,workflowId){
   const reopen=deliveryLocked(issue);
   const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
     lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
+  const failedBefore=issueAttachmentUploadFailures(issue.id);
   if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message}))return;
   try{
     let target=issue;
     if(reopen)target=await reopenDeliveredIssueSilent(target.id);
     if(!String(target.workflowId||'').trim())target=await persistIssue({...target,workflowId:wf});
-    await dispatchIssueById(target.id,ran,wf);
+    await dispatchIssueById(target.id,ran,wf,{failedBefore});
   }catch(err){toast(err.message)}
 }
 async function reopenDeliveredIssueSilent(issueId){
   const issue=await api(`/api/issues/${encodeURIComponent(issueId)}/reopen`,{method:'POST',body:'{}'});
   const idx=(state.data.issues||[]).findIndex(i=>i.id===issue.id);
   if(idx>=0)state.data.issues[idx]=issue;
+  invalidateIssueSnapshots();
   return issue;
 }
 async function reopenDeliveredIssue(issueId){

@@ -19,8 +19,8 @@ func (h *assistantHandlers) runNodeConversation(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return
 	}
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok || run.IsWorkspace() || run.HistoricalGroup() {
+	run, err := h.repo.RunWithNodes(c.Param("id"))
+	if err != nil || run.ID == "" || run.IsWorkspace() || run.HistoricalGroup() {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 运行不存在"})
 		return
 	}
@@ -48,6 +48,16 @@ func (h *assistantHandlers) runNodeConversation(c *gin.Context) {
 	if expected.Status == "" || expected.Attempt == nil || expected.ReworkCount == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少节点状态或执行次数"})
 		return
+	}
+	if c.Request.Method == http.MethodPost {
+		// Only creating a discussion needs the artifact contents. The lookup
+		// on each node switch reads the lightweight run and its node states.
+		state, found := h.repo.RunState(run.ID)
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 运行不存在"})
+			return
+		}
+		run = state
 	}
 	for index, definition := range run.WorkflowSnapshot.Nodes {
 		if definition.ID != c.Param("nodeId") {

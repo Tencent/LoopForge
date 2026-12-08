@@ -78,7 +78,7 @@ describe("run review artifacts", () => {
 describe("assistant turns keep deferred activity", () => {
   test("AssistantTurn forwards deferredActivity to the trace and to the timeline", async () => {
     const user = userEvent.setup();
-    const loadActivity = vi.fn().mockResolvedValue([]);
+    const loadActivity = vi.fn().mockResolvedValue({ events: [], next: null });
     const deferredActivity = {
       sessionId: "session-9", index: 12, activityRef: "saved-turn", loadActivity,
     };
@@ -87,7 +87,7 @@ describe("assistant turns keep deferred activity", () => {
         deferredActivity={deferredActivity} sessionId="session-9" />,
     );
     await user.click(heading.container.querySelector("summary"));
-    expect(loadActivity).toHaveBeenCalledWith("session-9", 12, "saved-turn");
+    expect(loadActivity).toHaveBeenCalledWith("session-9", 12, "saved-turn", 0, undefined);
     heading.unmount();
 
     const timeline = render(
@@ -97,7 +97,7 @@ describe("assistant turns keep deferred activity", () => {
     );
     await user.click(timeline.container.querySelector("summary"));
     expect(loadActivity).toHaveBeenCalledTimes(2);
-    expect(loadActivity).toHaveBeenLastCalledWith("session-9", 12, "saved-turn");
+    expect(loadActivity).toHaveBeenLastCalledWith("session-9", 12, "saved-turn", 0, undefined);
     expect(screen.getAllByText("灰度比例 5%。").length).toBeGreaterThan(0);
   });
 });

@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 // The node conversation shows the same compressed replies as the main chat, so
 // expanding one has to ask the server for the stored message index — a partial
 // tail view starts later in the transcript than the node view starts.
-const loadActivity = vi.fn(() => Promise.resolve({ steps: [] }));
+const loadActivity = vi.fn(() => Promise.resolve({ events: [], next: null }));
 let session;
 
 vi.mock("../src/useChat", () => ({
@@ -52,7 +52,7 @@ describe("node conversation activity", () => {
       return details;
     });
     fireEvent.click(trace.querySelector("summary"));
-    await waitFor(() => expect(loadActivity).toHaveBeenCalledWith("sess-node", 101, "ref-1"));
+    await waitFor(() => expect(loadActivity).toHaveBeenCalledWith("sess-node", 101, "ref-1", 0, undefined));
   });
 
   test("a complete transcript uses the position inside the session", async () => {
@@ -65,6 +65,6 @@ describe("node conversation activity", () => {
       return details;
     });
     fireEvent.click(trace.querySelector("summary"));
-    await waitFor(() => expect(loadActivity).toHaveBeenCalledWith("sess-node", 1, "ref-1"));
+    await waitFor(() => expect(loadActivity).toHaveBeenCalledWith("sess-node", 1, "ref-1", 0, undefined));
   });
 });

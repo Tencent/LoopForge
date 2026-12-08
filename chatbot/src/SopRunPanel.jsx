@@ -19,7 +19,7 @@ import { IconButton, CredentialAction } from "./ui";
 import ActivityTrace from "./ActivityTrace";
 import ArtifactFileRow from "./ArtifactFileRow";
 import { ArtifactLinks } from "./artifact-links.js";
-import { displayCopy } from "./display-copy.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import { UserTurn } from "./ChatTurns";
 import RunNodeActions from "./RunNodeActions";
 import SopNodeChat from "./SopNodeChat";
@@ -55,6 +55,7 @@ const Clock3 = (props) => <HarnessIcon name="clock" {...props} />;
 const ChevronLeft = (props) => <HarnessIcon name="chevron-left" {...props} />;
 const ChevronRight = (props) => <HarnessIcon name="chevron-right" {...props} />;
 const FileText = (props) => <HarnessIcon name="doc" {...props} />;
+const Globe = (props) => <HarnessIcon name="globe" {...props} />;
 const MessageSquare = (props) => <HarnessIcon name="chat" {...props} />;
 
 function NodeArtifactHistory({ run, node, artifacts, onPreview }) {
@@ -81,6 +82,13 @@ function NodeArtifactHistory({ run, node, artifacts, onPreview }) {
   }
   function row(artifact, final = false) {
     const file = runArtifact(run, artifact);
+    const isHtml = file.kind === "html";
+    const details = [
+      isHtml && uiText("HTML 原型", "HTML prototype"),
+      final && uiText("最终版", "Final"),
+      artifact.attempt && uiText(`第 ${artifact.attempt} 次执行`, `Attempt ${artifact.attempt}`),
+      artifact.size != null && uiText(`${artifact.size} 字节`, `${artifact.size} ${artifact.size === 1 ? "byte" : "bytes"}`),
+    ].filter(Boolean).join(" · ");
     return (
       <button
         type="button"
@@ -90,12 +98,12 @@ function NodeArtifactHistory({ run, node, artifacts, onPreview }) {
         title={artifact.path}
         onClick={() => onPreview(file)}
       >
-        <FileText size={17} />
+        {isHtml ? <Globe size={17} /> : <FileText size={17} />}
         <span>
           <strong data-i18n-skip="">{file.name}</strong>
-          <small>{final ? "最终版 · " : ""}{artifact.attempt ? `第 ${artifact.attempt} 次执行 · ` : ""}{artifact.size} 字节</small>
+          <small>{details}</small>
         </span>
-        <span className="node-deliverable-preview">预览 <ChevronRight size={14} /></span>
+        <span className="node-deliverable-preview">{isHtml ? uiText("交互预览", "Interactive preview") : uiText("预览", "Preview")} <ChevronRight size={14} /></span>
       </button>
     );
   }
@@ -257,7 +265,7 @@ export function SopNodeDetail({
   const [tab, setTab] = useState("conversation");
   const [localFile, setLocalFile] = useState(null);
   const [selectedAttempt, setSelectedAttempt] = useState(null);
-  const [question, setQuestion] = useState("");
+  const [questionDraft, setQuestionDraft] = useState(null);
   const [artifactOpen, setArtifactOpen] = useState(null);
   const [replayOpen, setReplayOpen] = useState(false);
   const [replayNote, setReplayNote] = useState("");
@@ -277,6 +285,14 @@ export function SopNodeDetail({
     ({ id }) => id === nodeId,
   );
   const node = run.nodes?.[nodeId] || { nodeId, status: "pending" };
+  const questionKey = `${run.id}:${nodeId}:${node.attempt ?? 0}:${node.reworkCount ?? 0}`;
+  const question = questionDraft?.key === questionKey ? questionDraft.text : "";
+  function setQuestion(next) {
+    setQuestionDraft((draft) => {
+      if (typeof next !== "function") return { key: questionKey, text: next };
+      return draft?.key === questionKey ? { ...draft, text: next(draft.text) } : draft;
+    });
+  }
   const { own, handoffs } = nodeReviewArtifacts(run, node);
   const latestAttempt =
     node.attempt ??
@@ -421,7 +437,7 @@ export function SopNodeDetail({
 
   const transcript = (
     <SopNodeChat
-      key={`${node.attempt}:${node.reworkCount}`}
+      key={questionKey}
       standalone={standalone}
       run={run}
       node={node}

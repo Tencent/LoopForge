@@ -123,11 +123,13 @@ export function nodeReviewArtifacts(run, node) {
 }
 
 export function runArtifact(run, artifact) {
-  const path = artifact.path || artifact.name;
+  const path = artifact.path || artifact.name || "";
   const name = String(artifact.name || "").trim();
-  const title = name && !/[\\/]/.test(path) && !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(path)
-    ? name : String(path || "").split(/[\\/]/).filter(Boolean).at(-1) || "节点产物";
-  const kind = /\.html?$/i.test(path)
+  const basename = String(path).split(/[\\/]/).filter(Boolean).at(-1) || "";
+  const hasNamedFile = /\.[^.\s]+$/.test(basename) &&
+    !/^[a-f0-9]{12,}(?:\.[a-z]+)?$/i.test(basename);
+  const title = (hasNamedFile ? basename : name || basename) || "节点产物";
+  const kind = /^text\/html\b/i.test(artifact.mediaType || "") || /\.html?$/i.test(path) || /\.html?$/i.test(name)
     ? "html"
     : /\.svg$/i.test(path)
       ? "svg"
