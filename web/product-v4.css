@@ -1582,6 +1582,7 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
 
 /* 执行详情选项卡栏 */
 #runsView .run-section-label{
+  flex:0 0 auto;
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -1667,6 +1668,10 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
   display:flex;
   flex-direction:column;
 }
+/* 日志面板只在自身滚动，不再顶出卡片或窗口底边 */
+#runsView .run-pane[data-run-pane="logs"]:not([hidden]){
+  overflow:hidden;
+}
 #runsView .run-workspace.vscode-embed{
   flex:1 1 auto;
   min-height:520px;
@@ -1692,13 +1697,15 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
   max-height:none;
   display:flex;
   flex-direction:column;
+  overflow:hidden;
 }
 #runsView .worker-log-feed{
   flex:1 1 auto;
-  min-height:360px;
-  height:calc(100dvh - 330px);
+  min-height:0;
+  height:auto;
   max-height:none;
   overflow:auto;
+  overscroll-behavior:contain;
 }
 #runsView .trace-section{
   flex:1 1 auto;
@@ -2621,16 +2628,26 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
   transform: scale(1.05);
 }
 
-/* 主体内容 Body */
+/* 主体内容 Body
+   滚动放在 div 上，<fieldset> 只保留分组语义：fieldset 的内容盒不参与外层
+   flex 高度分配（Chromium），让它承担 overflow 时滚动会被推给整个面板，
+   头尾跟着表单一起卷走，底栏就压在字段上了。 */
 .flow-settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  background: var(--v3-surface);
+}
+.flow-settings-fieldset {
   display: grid;
-  border: 0;
-  margin: 0;
-  min-inline-size: 0;
   grid-template-columns: 1.25fr 1fr;
   gap: 24px;
   padding: 20px 22px;
-  background: var(--v3-surface);
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
 }
 
 /* 栏目区块 Section */
@@ -2844,7 +2861,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 
 /* 响应式断点 */
 @media (max-width: 1024px) {
-  .flow-settings-body {
+  .flow-settings-fieldset {
     grid-template-columns: 1fr;
     gap: 16px;
   }
