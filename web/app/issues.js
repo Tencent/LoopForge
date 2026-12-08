@@ -676,11 +676,20 @@ function openIssue(issue=null){
   setupIssueEditRichInput(issue);
   $('#issueModal').classList.add('open');
 }
-let issueEditAttachmentsState={issueId:'',items:[],uploads:new Set()};
+let issueEditAttachmentsState={issueId:'',items:[],uploads:new Set(),failedUploads:0};
 function resetIssueEditAttachments(issueId=''){
   issueEditAttachmentsState.items.forEach(item=>{if(item.isPending&&item.url)URL.revokeObjectURL(item.url)});
-  issueEditAttachmentsState={issueId,items:[],uploads:new Set()};
+  issueEditAttachmentsState={issueId,items:[],uploads:new Set(),failedUploads:0};
   return issueEditAttachmentsState;
+}
+// Waits until no upload is in flight, including ones started while waiting.
+// False when any upload failed after failedBefore was read.
+async function settleIssueEditUploads(edit,failedBefore,onWait){
+  while(edit.uploads.size){
+    onWait?.();
+    await Promise.all([...edit.uploads]);
+  }
+  return edit.failedUploads===failedBefore;
 }
 async function updateIssueEditAttachments(issueId, update, message){
   if(state.issueDetailData?.issue?.id===issueId){
@@ -763,6 +772,7 @@ async function addIssueEditFiles(files){
         await updateIssueEditAttachments(issueId,items=>[...items.filter(a=>!addedIDs.has(a.id)),...added],`已上传 ${added.length} 个附件`);
         return true;
       }catch(err){
+        edit.failedUploads++;
         if(edit===issueEditAttachmentsState)toast(err.message,'err');
         return false;
       }finally{
@@ -1055,11 +1065,9 @@ async function dispatchIssue(){
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
     if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
-    const uploads=[...issueEditAttachmentsState.uploads];
-    if(uploads.length){
-      button.textContent=lfT('正在上传附件…','Uploading attachments…');
-      if((await Promise.all(uploads)).includes(false))return;
-    }
+    const edit=issueEditAttachmentsState,failedBefore=edit.failedUploads;
+    const showUploading=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
+    if(!await settleIssueEditUploads(edit,failedBefore,showUploading))return;
     button.textContent=lfT('正在保存…','Saving…');
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;
@@ -1068,6 +1076,7 @@ async function dispatchIssue(){
     const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
       lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
     if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
+    if(!await settleIssueEditUploads(edit,failedBefore,showUploading))return;
     if(await dispatchIssueById(issue.id,rerun,workflowId))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
