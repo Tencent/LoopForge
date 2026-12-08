@@ -2,6 +2,9 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +16,15 @@ const openCodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT"
 // OPENCODE_CONFIG_CONTENT and the MCP document under HOME. Both change shape
 // between major versions, so they are converted here, where the version that
 // will actually run is already known.
-func openCodeV2Config(command CommandSpec) CommandSpec {
+//
+// configHome is where the HOME-nested document sits on the host. Inside Docker
+// HOME names a container path, so the caller passes the workspace-backed
+// private home instead; an empty value falls back to HOME for native runs.
+//
+// A document that cannot be converted stops the run. 2.x ignores the 1.x
+// permission block and falls back to allowing everything, so a half-converted
+// file would silently widen what the CLI may do.
+func openCodeV2Config(command CommandSpec, configHome string) (CommandSpec, error) {
 	if content := command.environment[openCodeConfigContentEnv]; content != "" {
 		if upgraded, ok := openCodeV2ProviderDocument([]byte(content)); ok {
 			if command.environment == nil {
@@ -22,17 +33,28 @@ func openCodeV2Config(command CommandSpec) CommandSpec {
 			command.environment[openCodeConfigContentEnv] = string(upgraded)
 		}
 	}
-	if home := command.environment["HOME"]; home != "" {
-		path := filepath.Join(home, ".config", "opencode", "opencode.json")
-		if data, err := os.ReadFile(path); err == nil {
-			if upgraded, ok := openCodeV2FileDocument(data); ok {
-				if err := os.WriteFile(path, upgraded, 0o600); err != nil {
-					return command
-				}
-			}
-		}
+	if configHome == "" {
+		configHome = command.environment["HOME"]
 	}
-	return command
+	if configHome == "" {
+		return command, nil
+	}
+	path := filepath.Join(configHome, ".config", "opencode", "opencode.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return command, nil
+	}
+	if err != nil {
+		return command, fmt.Errorf("读取 OpenCode 配置 %s: %w", path, err)
+	}
+	upgraded, ok := openCodeV2FileDocument(data)
+	if !ok {
+		return command, nil
+	}
+	if err := os.WriteFile(path, upgraded, 0o600); err != nil {
+		return command, fmt.Errorf("转换 OpenCode 2.x 配置 %s: %w", path, err)
+	}
+	return command, nil
 }
 
 // openCodeV2ActionOrder fixes the emitted rule order. V2 applies the last
