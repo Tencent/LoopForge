@@ -413,6 +413,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		}
 	}
 	dispatched := 0
+	var missingWorkflow []domain.Issue
 	limit := job.DispatchLimit()
 	for _, issue := range eligible {
 		if dispatched >= limit {
@@ -424,6 +425,13 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
 		if err != nil {
 			if strings.Contains(err.Error(), "已经跑过") || strings.Contains(err.Error(), "澄清未达标") {
+				continue
+			}
+			// 一条需求绑定的 LOOP 可能已被删除（关闭需求 -> 删除 LOOP ->
+			// 重新打开）。这类坏数据只应跳过该需求，不能让整批派发中止。
+			if strings.Contains(err.Error(), "workflow not found") {
+				log.Printf("schedule job %s trace=%s: skip issue %s: %v", job.ID, job.LastTraceID, issue.ID, err)
+				missingWorkflow = append(missingWorkflow, issue)
 				continue
 			}
 			job.LastStatus = "failed"
@@ -438,6 +446,20 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		dispatched++
 	}
 	job.LastDispatched = dispatched
+	if dispatched == 0 && len(missingWorkflow) > 0 {
+		names := make([]string, 0, len(missingWorkflow))
+		for _, issue := range missingWorkflow {
+			title := strings.TrimSpace(issue.Title)
+			if title == "" {
+				title = issue.ID
+			}
+			names = append(names, title)
+		}
+		job.LastStatus = "failed"
+		job.LastError = fmt.Sprintf("需求绑定的 LOOP 已不存在，无法派发：%s", strings.Join(names, "、"))
+		job.Blockers = nil
+		return finish(job, errors.New(job.LastError))
+	}
 	if len(blocked) > 0 {
 		job.LastStatus = "waiting"
 		job.LastError = joinBlockReasons(blocked)
