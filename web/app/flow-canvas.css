@@ -141,7 +141,7 @@ html[data-theme="dark"] #flowView{
 #flowView .flow-settings-close-btn{display:inline-grid;place-items:center}
 #flowView .flow-settings-callout .callout-icon{display:grid;place-items:center;color:rgb(var(--fd-warn))}
 #flowView .fd-live-dot{display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;background:rgb(var(--fd-ok));vertical-align:middle}
-#flowView .flow-settings-panel{margin:10px 16px 0;flex:none;max-height:52vh;overflow:auto}
+#flowView .flow-settings-panel{margin:10px 16px 0;flex:none;max-height:calc(100dvh - 180px);overflow:hidden}
 
 /* ---------- body ---------- */
 #flowView .fd-body{position:relative;flex:1;display:flex;min-height:0;min-width:0}
