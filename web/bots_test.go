@@ -263,3 +263,25 @@ vm.runInContext('loadBots=()=>{};botUI.projectId="p1";botUI.items=[{id:"b2",name
 		t.Fatalf("bot delete: %v %s", err, out)
 	}
 }
+
+func TestWebhookTargetNameIsLocalized(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const ctx={lfT:(zh,en)=>en??zh,escapeHTML:x=>String(x??''),isPlatformAdmin:()=>false,currentProject:()=>null,state:{authRequired:false}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+const bot={id:'b1',name:'release alerts',channel:'wecom_webhook',enabled:true,health:'ready',ownerId:1,target:{id:'webhook',name:'Webhook 所在群聊',type:'group'}};
+const list=ctx.botListHTML([bot]);
+assert.match(list,/Webhook group chat/,'English UI shows the localized webhook group name');
+assert.ok(!list.includes('Webhook 所在群聊'),'English UI keeps no Chinese target name');
+const zh={lfT:zh=>zh,escapeHTML:x=>String(x??''),isPlatformAdmin:()=>false,currentProject:()=>null,state:{authRequired:false}};
+vm.createContext(zh);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),zh);
+assert.match(zh.botListHTML([bot]),/Webhook 所在群聊/,'Chinese UI keeps the original name');`
+	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("webhook target localization: %v %s", err, out)
+	}
+}
