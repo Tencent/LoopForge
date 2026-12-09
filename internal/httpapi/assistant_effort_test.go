@@ -52,6 +52,16 @@ func TestAssistantEffortReachesNativeCLIAndPersists(t *testing.T) {
 	}
 }
 
+func TestAssistantMiniMaxM4Efforts(t *testing.T) {
+	// TokenHub advertises all five levels for MiniMax M4; the picker and the
+	// generation validation both read this fallback when no catalog entry exists.
+	for _, model := range []string{"minimax-m4", "MiniMax-M4"} {
+		if got := assistantModelEffortsIn(model, nil); strings.Join(got, ",") != "low,medium,high,xhigh,max" {
+			t.Fatalf("efforts for %s = %v", model, got)
+		}
+	}
+}
+
 func TestAssistantEffortSessionPutPreservesAbsentValue(t *testing.T) {
 	h, user := workbenchFixture(t)
 	if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{ID: "effort-put", Model: assistantChatDefaultModel, Effort: "max"}); err != nil {
