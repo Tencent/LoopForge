@@ -1854,12 +1854,16 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	handle = func(line string) {
 		line = strings.TrimSpace(line)
 		usageCollector.consume(line)
-		attempt.tools(line)
+		var events []assistantStreamEvent
+		if onEvent != nil || (attempt != nil && len(line) <= diagnosticProtocolLineLimit) {
+			events = assistantStreamEventsWithTasks(line, &backgroundTasks)
+		}
+		attempt.tools(line, events)
 		if failure := assistantCLIStreamFailure(line); failure != nil {
 			streamError = failure
 		}
 		if onEvent != nil {
-			for _, ev := range assistantStreamEventsWithTasks(line, &backgroundTasks) {
+			for _, ev := range events {
 				if !streamFilter.accept(ev) {
 					continue
 				}

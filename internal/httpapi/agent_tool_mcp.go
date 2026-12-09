@@ -243,7 +243,7 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 				errMsg = diagnosticErrorText(data)
 			}
 		}
-		diag.toolEnd("gateway", diagToolID, attemptID, errMsg, failed, nil, session.User)
+		diag.toolEnd("gateway", diagToolID, attemptID, diagnosticToolStatus(failed), errMsg, nil, session.User)
 	}()
 	if session.requestedMode() != "" {
 		return mcpToolTextResult(handoffNotice(locale.FromContext(ctx)), true), nil
