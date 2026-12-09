@@ -45,6 +45,97 @@ test('personal settings lists a managed Git credential even without personal Git
   assert.equal(group.querySelector('.credential-group-note').hidden, false);
 });
 
+test('personal settings summarizes saved credentials instead of a completion ratio', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const render = async (flags) => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:false,gitHttpCredentialsConfigured:false,gitSshKeyConfigured:false,codeBuddyApiKeyConfigured:false,...${JSON.stringify(flags)}};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+    return app.document.querySelector('.credential-task-preparation');
+  };
+  let summary = await render({});
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '尚未保存个人凭据');
+  assert.match(summary.textContent, /无需配齐全部凭据/);
+  assert.match(summary.textContent, /私有仓库或需要推送代码时/);
+  assert.doesNotMatch(summary.textContent, /\d+\s*\/\s*\d+/);
+
+  summary = await render({ gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true });
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '已保存 1 类个人凭据');
+
+  summary = await render({ gitHubCredentialConfigured: true, gitHttpCredentialsConfigured: true, gitSshKeyConfigured: true, codeBuddyApiKeyConfigured: true });
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '已保存 3 类个人凭据');
+});
+
+test('personal settings counts Git HTTPS tokens for other hosts separately from the GitHub token', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const github = {id:'gh',name:'GitHub',host:'github.com',platform:'github'};
+  let credentials = [github, {id:'gl',name:'GitLab',host:'gitlab.example.test',platform:'gitlab'}];
+  app.router.get('/api/users/1/git-http-credentials', () => credentials);
+  const render = async () => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:true,gitHttpCredentialsConfigured:true};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+    return app.document.querySelector('[data-credential-configured-count]').textContent;
+  };
+  assert.equal(await render(), '已保存 2 类个人凭据');
+
+  credentials = [github];
+  assert.equal(await render(), '已保存 1 类个人凭据');
+
+  credentials = [github, {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true}];
+  assert.equal(await render(), '已保存 1 类个人凭据');
+});
+
+test('managed Git credentials alone do not count as personal credentials', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const managed = {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true};
+  const github = {id:'gh',name:'GitHub',host:'github.com',platform:'github'};
+  let credentials = [managed];
+  app.router.get('/api/users/1/git-http-credentials', () => credentials);
+  app.router.delete('/api/users/1/git-http-credentials/gh', () => (credentials = [managed]));
+  const count = () => app.document.querySelector('[data-credential-configured-count]').textContent;
+  const render = async (flags) => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHttpCredentialsConfigured:true,...${JSON.stringify(flags)}};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+  };
+  await render({ gitHubCredentialConfigured: false });
+  assert.equal(count(), '尚未保存个人凭据');
+
+  credentials = [github, managed];
+  await render({ gitHubCredentialConfigured: true });
+  assert.equal(count(), '已保存 1 类个人凭据');
+  await app.evaluate(`deleteCredential('gitToken')`);
+  assert.ok(app.router.calls.some((call) => call.method === 'DELETE' && call.path === '/api/users/1/git-http-credentials/gh'));
+  assert.equal(count(), '尚未保存个人凭据');
+});
+
+test('English personal settings summary says not every credential is required', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:true,gitHttpCredentialsConfigured:true};
+    state.data.users[0]=state.currentUser;
+    renderPersonalSettings();
+  `);
+  await settle(4);
+  const summary = app.document.querySelector('.credential-task-preparation');
+  assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '1 personal credential type saved');
+  assert.match(summary.textContent, /do not have to set up every credential/);
+});
+
 test('credential wizard selects a provider, validates input, saves, and finishes', async (t) => {
   const app = await loadApp();
   t.after(app.close);

@@ -2492,6 +2492,7 @@ body:has(#collaborationView.active:not(:where([data-chat-layout="home"]))) #toas
 .credential-group-heading{min-width:0;margin:0;color:var(--hui-text);font-size:15px;font-weight:600;line-height:1.4}
 .credential-group-note{margin:0;color:var(--hui-muted);font-size:12px;line-height:1.45}
 .credential-task-preparation{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
+.credential-task-preparation>div{flex:1 1 320px;min-width:0}
 .credential-task-preparation b{font-size:13px}
 .credential-task-preparation p{margin:4px 0;color:var(--hui-muted);font-size:12px}
 .credential-group-body{min-width:0;padding:0 14px;border:1px solid var(--hui-border);border-radius:11px;background:color-mix(in srgb,var(--hui-surface) 98%,var(--hui-text))}
