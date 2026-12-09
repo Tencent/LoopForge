@@ -3209,7 +3209,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	if err := os.WriteFile(e2e, []byte("package httpapi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, err := collectRepositoryPatch(workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3297,7 +3297,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("merge integrate: %v: %s", err, output)
 	}
 
-	patch, err := collectRepositoryPatch(work)
+	patch, err := collectRepositoryPatch(work, work)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3594,7 +3594,7 @@ func TestCollectRepositoryPatchExcludesMultiLanguageDependencies(t *testing.T) {
 		}
 	}
 
-	patch, err := collectRepositoryPatch(workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}

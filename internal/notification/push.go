@@ -39,8 +39,12 @@ func pushChannel(bot domain.NotificationBot) bool {
 	return bot.ChannelKind() != domain.BotChannelWeCom
 }
 
-// pushTargets lists bound senders for Feishu/DingTalk configurations.
+// pushTargets lists bound senders for Feishu/DingTalk configurations, or the
+// group of a WeCom group webhook.
 func (s *Service) pushTargets(bot domain.NotificationBot) ([]domain.BotChat, error) {
+	if bot.IsWebhook() {
+		return []domain.BotChat{domain.WeComWebhookTarget()}, nil
+	}
 	if bot.TenantState != domain.BotTenantLocked {
 		return nil, errors.New("企业尚未确认，暂时不能选择通知接收人")
 	}
@@ -122,7 +126,43 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 	return target, nil
 }
 
-// processPush sends one claimed Feishu/DingTalk delivery.
+// SendWebhookTest posts a test message to the group of a WeCom group webhook
+// and records it as a test delivery.
+func (s *Service) SendWebhookTest(ctx context.Context, bot domain.NotificationBot) (domain.BotChat, error) {
+	target := domain.WeComWebhookTarget()
+	if !bot.Enabled {
+		return target, errors.New("机器人已停用")
+	}
+	now := time.Now().UTC()
+	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
+	item := domain.NotificationDelivery{ID: "test-" + randomToken(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: target.ID, TargetName: target.Name, TargetType: target.Type, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomToken(), CreatedAt: now, NextAttemptAt: now}
+	until := now.Add(2 * time.Minute)
+	item.LeaseUntil = &until
+	if err := s.Store.CreateNotificationDelivery(item); err != nil {
+		return target, err
+	}
+	begun, _, _, err := s.Store.BeginNotificationPush(item)
+	if err != nil {
+		return target, err
+	}
+	res := s.Interactions.Push(ctx, bot, botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: target.ID, ChatType: target.Type, Text: plainNotificationText(content), Markdown: content, SendKey: begun.SendKey})
+	finish := repo.NotificationPushResult{Status: "failed", Detail: res.SafeDetail, Next: now}
+	switch res.Outcome {
+	case botinteraction.Delivered:
+		finish = repo.NotificationPushResult{Status: "sent", Next: now}
+	case botinteraction.Unknown:
+		finish.Status = "send_unknown"
+	}
+	if err := s.Store.FinishNotificationPush(item, finish); err != nil {
+		return target, err
+	}
+	if res.Outcome != botinteraction.Delivered {
+		return target, &PushTargetError{Result: res}
+	}
+	return target, nil
+}
+
+// processPush sends one claimed Feishu/DingTalk/WeCom webhook delivery.
 func (s *Service) processPush(ctx context.Context, item *domain.NotificationDelivery, bot domain.NotificationBot, content string, beforeSend func() error) (bool, error) {
 	now := time.Now().UTC()
 	done := func(res repo.NotificationPushResult) (bool, error) {
@@ -152,6 +192,9 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 	msg := botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: item.TargetID, ChatType: "single", Text: plainNotificationText(content), SendKey: begun.SendKey}
 	if item.TargetType == "group" {
 		msg.ChatType = "group"
+	}
+	if bot.IsWebhook() {
+		msg.Markdown, msg.Mentions = content, domain.DeliveryMentions(*item)
 	}
 	// Waiting and failed nodes get an action card when the Bot receives
 	// messages (the click comes back on its connection).
@@ -196,6 +239,10 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 // origin must still be a bound sender with access to the project; a group
 // origin needs the confirmed enterprise.
 func (s *Service) checkDeliveryTarget(bot domain.NotificationBot, item domain.NotificationDelivery) (domain.BotUserBinding, error) {
+	if bot.IsWebhook() {
+		// The webhook only reaches its own group; there is no binding.
+		return domain.BotUserBinding{}, nil
+	}
 	if item.Origin != domain.NotificationOriginChat {
 		return s.checkPushTarget(bot, item.TargetID, true)
 	}

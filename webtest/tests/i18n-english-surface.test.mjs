@@ -484,7 +484,7 @@ test('every Bot setup screen reads as English for WeCom, Feishu and DingTalk', a
     const HAN = /[\u3400-\u9fff]/, out = new Set();
     // Commands the bot has to receive as written.
     const commands = /“(绑定账号|开启新会话)”/g;
-    for (const channel of ['wecom', 'feishu', 'dingtalk']) for (const tenantState of ['awaiting_confirmation', 'locked', 'conflict']) for (const fn of ${JSON.stringify(panes)}) {
+    for (const channel of ['wecom', 'feishu', 'dingtalk', 'wecom_webhook']) for (const tenantState of ['awaiting_confirmation', 'locked', 'conflict']) for (const fn of ${JSON.stringify(panes)}) {
       botUI.sessions = [];
       botUI.selected = {id:'b1',projectId:state.projectFilter,ownerId:'user-1',name:'Ops Bot',botId:'x',channel,enabled:true,tenantState,tenantExpected:'ding123',
         tenantCandidate:{tenantKey:'t1',conflict:'t2',receivedAt:'2026-12-01T00:00:00Z'},tenantName:'某企业',tenantKey:'t1',

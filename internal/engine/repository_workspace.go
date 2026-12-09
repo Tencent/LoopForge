@@ -5,7 +5,6 @@ import (
 	"agentflow/internal/gitwork"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -681,17 +680,9 @@ func persistentSandboxID(run domain.Run) string {
 	return run.ID
 }
 
-func workspaceHasRepoWork(workspace string) bool {
-	baseline, err := os.ReadFile(gitwork.BaselinePath(workspace))
-	if err != nil {
-		return false
-	}
-	head, err := exec.Command("git", "-C", workspace, "rev-parse", "HEAD").Output()
-	if err == nil && strings.TrimSpace(string(head)) != strings.TrimSpace(string(baseline)) {
-		return true
-	}
-	status, err := exec.Command("git", "-C", workspace, "status", "--porcelain").Output()
-	return err == nil && len(bytes.TrimSpace(status)) > 0
+func workspaceHasRepoWork(workspace, checkout string) bool {
+	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
+	return gitwork.WorkspaceHasRepoWork(ctx, checkout)
 }
 
 func defaultWorkBranch(issueNumber int, issueID string, now time.Time) string {

@@ -30,7 +30,7 @@ type assistantMCPCall struct {
 
 func assistantOutboundMCPServers(items []domain.MCPServerDefinition, projectID string, userID int64) []domain.MCPServerDefinition {
 	out := []domain.MCPServerDefinition{}
-	for _, item := range visibleMCPServersForUser(items, userID) {
+	for _, item := range visibleMCPServersForUser(items, userID, nil) {
 		if !assistantMCPInProject(item, projectID) {
 			continue
 		}

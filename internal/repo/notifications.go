@@ -87,7 +87,7 @@ func (r *NotificationsRepo) decodeBots(rows []notificationBotRow) ([]domain.Noti
 			return nil, err
 		}
 		b.CredentialFormat = formats[row.ID]
-		if b.Target != nil && b.ChannelKind() != domain.BotChannelWeCom {
+		if b.Target != nil && b.ChannelKind() != domain.BotChannelWeCom && !b.IsWebhook() {
 			// The verification lives on the target's binding: revocation
 			// or re-binding clears it, so read it instead of the snapshot.
 			target := *b.Target
@@ -195,7 +195,7 @@ func (r *NotificationsRepo) saveNotificationBot(out *domain.NotificationBot, sec
 		} else {
 			b.ConfigVersion = 1
 			b.CredentialVersion = 0
-			if b.ChannelKind() != domain.BotChannelWeCom && b.TenantState == "" {
+			if b.ChannelKind() != domain.BotChannelWeCom && !b.IsWebhook() && b.TenantState == "" {
 				b.TenantState = domain.BotTenantAwaiting
 			}
 		}
@@ -755,7 +755,14 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 // reminders when the run failed without any node failure event.
 func runNotificationBindings(run domain.Run, node domain.WorkflowNode, runTrigger string) []domain.NotificationBinding {
 	if node.ID != "" {
-		return domain.NodeReminderBindings(domain.WorkflowNotifications(run.WorkflowSnapshot), locale.Language(run.ExecutionContext.Language))
+		bindings := domain.NodeReminderBindings(domain.WorkflowNotifications(run.WorkflowSnapshot), locale.Language(run.ExecutionContext.Language))
+		if node.NotificationMentions != nil && !node.NotificationMentions.Empty() {
+			for i := range bindings {
+				mentions := *node.NotificationMentions
+				bindings[i].Mentions = &mentions
+			}
+		}
+		return bindings
 	}
 	// Setup/runtime failures may end a LOOP without a node failure event.
 	if runTrigger != "failed" || runHasNodeFailureEvent(run.Events) {
@@ -839,6 +846,19 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 	if item.WaitingPolicy == "" {
 		item.WaitingPolicy = "actionable"
 	}
+	if binding.Mentions != nil && bot.IsWebhook() {
+		mentions, err := domain.NormalizeBotMentions(*binding.Mentions)
+		if err != nil {
+			return err
+		}
+		if mentions != nil {
+			raw, err := json.Marshal(mentions)
+			if err != nil {
+				return err
+			}
+			item.Mentions = string(raw)
+		}
+	}
 	item.Content = content
 	item.ContentSource = source
 	item.Status = "pending"
@@ -893,6 +913,9 @@ func (r *NotificationsRepo) validateNotificationBindings(db *gorm.DB, projectID 
 		}
 		if bot.Target == nil {
 			return fmt.Errorf("请先为通知 Bot 绑定接收会话")
+		}
+		if binding.Mentions != nil && !binding.Mentions.Empty() && !bot.IsWebhook() {
+			return fmt.Errorf("只有企业微信群机器人可以在通知里提醒成员")
 		}
 	}
 	return nil

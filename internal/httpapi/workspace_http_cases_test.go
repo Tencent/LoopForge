@@ -1,17 +1,90 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/notification"
 	afruntime "agentflow/internal/runtime"
 )
+
+func TestPlatformWorkspaceFileSlotsAreIndependent(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	var runs *runsHandlers
+	f.h = newWithNotifications(f.s, f.e, nil, "", "", notification.New(f.s), nil, func(_ *assistantHandlers, h *runsHandlers) {
+		runs = h
+	})
+	for _, id := range []string{"workspace-busy", "workspace-available", "workspace-child"} {
+		run := domain.Run{ID: id, Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "platform"}}
+		if id == "workspace-child" {
+			run.ExecutionContext.ParentRunID = "workspace-busy"
+			run.ExecutionContext.WorkspaceRunID = "workspace-busy"
+		}
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(f.e.RunWorkspace(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	var held []func()
+	for range 8 {
+		release, err := runs.workspaceFiles.Acquire(ctx, "workspace-busy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = sync.OnceFunc(release)
+		held = append(held, release)
+		t.Cleanup(release)
+	}
+	write := map[string]string{"path": "note.txt", "content": "hello", "expectedSha256": "missing"}
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/api/runs/workspace-busy/workspace/tree", ""},
+		{http.MethodGet, "/api/runs/workspace-child/workspace/file?path=note.txt", ""},
+		{http.MethodPut, "/api/runs/workspace-busy/workspace/file", `{"path":"note.txt","content":"canceled","expectedSha256":"missing"}`},
+	} {
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		req := httptest.NewRequestWithContext(waitCtx, tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		f.h.ServeHTTP(response, authedRequest(t, req, f.user))
+		cancel()
+		if response.Code != http.StatusRequestTimeout {
+			t.Errorf("%s %s returned %d before a slot was available: %s", tc.method, tc.path, response.Code, response.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		method, path string
+		body         any
+		status       int
+	}{
+		{http.MethodGet, "/api/runs/workspace-available/workspace/tree", nil, http.StatusOK},
+		{http.MethodPut, "/api/runs/workspace-available/workspace/file", write, http.StatusOK},
+	} {
+		response := cvBRequest(t, f, tc.method, tc.path, tc.body, true)
+		if response.Code != tc.status {
+			t.Errorf("%s %s got %d, want %d: %s", tc.method, tc.path, response.Code, tc.status, response.Body.String())
+		}
+	}
+	held[0]()
+	response := cvBRequest(t, f, http.MethodPut, "/api/runs/workspace-busy/workspace/file", write, true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("write after a slot became available returned %d: %s", response.Code, response.Body.String())
+	}
+}
 
 func TestWorkspaceBrowseErrorAndSuccessBranches(t *testing.T) {
 	f := cvBNewHTTPFixture(t)

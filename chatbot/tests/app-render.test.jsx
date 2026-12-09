@@ -990,6 +990,7 @@ describe("App", () => {
       const badge = screen.getByText("项目可见");
       expect(badge).toHaveAttribute("title", expect.stringContaining("附件"));
       expect(badge).toHaveAttribute("title", expect.stringContaining("持链接可只读查看"));
+      expect(badge.querySelector(".sr-only")).toHaveTextContent("持链接可只读查看");
       chat.session = { ...session, knowledgeRestricted: true };
       view.rerender(<App />);
       expect(screen.getByText("项目可见").getAttribute("title")).not.toContain("持链接");

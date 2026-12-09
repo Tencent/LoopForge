@@ -2493,6 +2493,7 @@ body:has(#collaborationView.active:not(:where([data-chat-layout="home"]))) #toas
 .credential-group-note{margin:0;color:var(--hui-muted);font-size:12px;line-height:1.45}
 .credential-task-preparation{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
 .credential-task-preparation .button{white-space:nowrap;flex-shrink:0}
+.credential-task-preparation>div{flex:1 1 320px;min-width:0}
 .credential-task-preparation b{font-size:13px}
 .credential-task-preparation p{margin:4px 0;color:var(--hui-muted);font-size:12px}
 .credential-group-body{min-width:0;padding:0 14px;border:1px solid var(--hui-border);border-radius:11px;background:color-mix(in srgb,var(--hui-surface) 98%,var(--hui-text))}
@@ -2862,9 +2863,9 @@ html[data-theme="dark"] .credential-scrim::before{background:rgb(0 0 0 / .55)}
 .credential-direct-help .credential-guide{margin:6px 0 0}
 .credential-summary{width:fit-content;max-width:92%;margin:4px 0 6px auto;padding:12px 16px;border-radius:18px 18px 7px 18px;background:color-mix(in srgb,var(--cr-elevated) 80%,transparent)}
 .credential-summary>div{display:flex;align-items:center;gap:7px;margin-bottom:8px;color:var(--cr-muted);font-size:12px;font-weight:500}
-.credential-summary dl{display:grid;grid-template-columns:auto auto;gap:4px 18px;margin:0;font-size:13px}
-.credential-summary dt{color:var(--cr-muted)}
-.credential-summary dd{margin:0;text-align:right}
+.credential-summary dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;margin:0;font-size:13px}
+.credential-summary dt{color:var(--cr-muted);white-space:nowrap}
+.credential-summary dd{min-width:0;margin:0;text-align:right;overflow-wrap:anywhere}
 .credential-mask{color:var(--cr-muted);letter-spacing:1px}
 .credential-pane>.credential-vline{margin-top:10px}
 .credential-saved{padding:6px 0 4px}

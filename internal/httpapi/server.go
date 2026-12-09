@@ -916,7 +916,8 @@ func (s *Server) bootstrap(c *gin.Context) {
 	}
 	catalogProjects := projects
 	projects = s.filterVisibleProjects(c.Request, projects)
-	if allowedProjects, restricted := s.visibleProjectIDSet(c.Request); restricted {
+	allowedProjects, restricted := s.visibleProjectIDSet(c.Request)
+	if restricted {
 		visibleRepos := make([]domain.Repository, 0, len(repositories))
 		for _, r := range repositories {
 			if r.ProjectID == "" || allowedProjects[r.ProjectID] {
@@ -932,7 +933,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 		}
 		workflows = visibleWorkflows
 	}
-	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID)))
+	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID, allowedProjects)))
 	sharedModels := s.repo.SharedCodeBuddyModels()
 	sponsoredModel := ""
 	if len(sharedModels) > 0 {
