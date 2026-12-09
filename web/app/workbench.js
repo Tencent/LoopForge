@@ -891,8 +891,9 @@ function credentialPanelHTML(user){
   </div>`;
 }
 function credentialConfiguredCount(user){
-  // A GitHub token is saved as a Git HTTPS token, so it sets both flags.
-  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)&&!(kind.key==='gitToken'&&user.gitHttpCredentialsConfigured)).length;
+  // A GitHub token is saved as a Git HTTPS token and sets both flags; only
+  // tokens for other hosts make Git HTTPS a separate type.
+  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)&&!(kind.key==='gitHttpCredentials'&&user.gitHubCredentialConfigured&&!credentialUI().gitHttpOtherHosts)).length;
   if(!count)return lfT('尚未保存个人凭据','No personal credentials saved yet');
   return lfT(`已保存 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} saved`);
 }
@@ -907,6 +908,9 @@ function credentialGitRowsHTML(http,ssh,showGitHub){
     </div></div>`;
   }).join('');
 }
+function rememberCredentialGitHosts(credentials){
+  credentialUI().gitHttpOtherHosts=credentials.some(item=>item.host!=='github.com'&&!item.managed);
+}
 async function loadCredentialGitRows(panel,user){
   const host=panel.querySelector('[data-credential-git-rows]');
   if(!host||!user.id)return;
@@ -915,6 +919,11 @@ async function loadCredentialGitRows(panel,user){
   const [httpRows,sshRows]=await Promise.allSettled([http,ssh]);
   if(!host.isConnected||state.currentUser?.id!==user.id)return;
   const listed=entry=>entry.status==='fulfilled'&&Array.isArray(entry.value)?entry.value:[];
+  if(httpRows.status==='fulfilled'){
+    rememberCredentialGitHosts(listed(httpRows));
+    const count=panel.querySelector('[data-credential-configured-count]');
+    if(count)count.textContent=credentialConfiguredCount(credentialUser());
+  }
   host.innerHTML=credentialGitRowsHTML(listed(httpRows),listed(sshRows),user.gitHubCredentialConfigured);
   const note=panel.querySelector('[data-credential-group="platform"] .credential-group-note');
   if(note)note.hidden=!user.gitHubCredentialConfigured&&!host.firstElementChild;
@@ -1225,6 +1234,7 @@ async function saveCredential(key,values={},options={}){
   if(key==='gitToken'){
     const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
     const listed=await api(endpoint,{method:'PUT',body:JSON.stringify({...(existing?{id:existing.id}:{}),name:'GitHub',platform:'github',host:'github.com',username:'x-access-token',token:values.secret})});
+    rememberCredentialGitHosts(listed);
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialSavePayload(kind,values))});
   if(key==='gitToken'&&!options.verified)state.gitTokenVerify=null;
@@ -1238,6 +1248,7 @@ async function deleteCredential(key){
   if(key==='gitToken'){
     const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
     const listed=existing?await api(`${endpoint}/${encodeURIComponent(existing.id)}`,{method:'DELETE'}):credentials;
+    rememberCredentialGitHosts(listed);
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialClearPayload(kind))});
   if(key==='gitToken')state.gitTokenVerify=null;

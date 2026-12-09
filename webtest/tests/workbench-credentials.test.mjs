@@ -70,6 +70,30 @@ test('personal settings summarizes saved credentials instead of a completion rat
   assert.equal(summary.querySelector('[data-credential-configured-count]').textContent, '已保存 3 类个人凭据');
 });
 
+test('personal settings counts Git HTTPS tokens for other hosts separately from the GitHub token', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const github = {id:'gh',name:'GitHub',host:'github.com',platform:'github'};
+  let credentials = [github, {id:'gl',name:'GitLab',host:'gitlab.example.test',platform:'gitlab'}];
+  app.router.get('/api/users/1/git-http-credentials', () => credentials);
+  const render = async () => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHubCredentialConfigured:true,gitHttpCredentialsConfigured:true};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+    return app.document.querySelector('[data-credential-configured-count]').textContent;
+  };
+  assert.equal(await render(), '已保存 2 类个人凭据');
+
+  credentials = [github];
+  assert.equal(await render(), '已保存 1 类个人凭据');
+
+  credentials = [github, {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true}];
+  assert.equal(await render(), '已保存 1 类个人凭据');
+});
+
 test('English personal settings summary says not every credential is required', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
