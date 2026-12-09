@@ -248,3 +248,99 @@ func TestDeleteIssueSeesRunThatWasJustCancelled(t *testing.T) {
 		t.Fatal("issue still stored")
 	}
 }
+
+// Board drag, the edit form and API clients close a requirement by saving it
+// with status=closed. That must follow the close endpoint's rule instead of
+// closing a requirement whose LOOP is still running.
+func TestIssueEditCannotCloseActiveWork(t *testing.T) {
+	for _, status := range []string{"running", "waiting", "queued", "analyzing", "failed", "cancelled", "succeeded"} {
+		t.Run(status, func(t *testing.T) {
+			st, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			issue := domain.Issue{ID: "edit-close", ProjectID: "platform", Title: "edit close boundary", Status: "in_progress"}
+			if status == "analyzing" {
+				issue.Clarification.Status = "analyzing"
+				setClarifyExecForTest(func(ctx context.Context, _ domain.Issue, _ chatClarifyRequest, _ func(string, any)) (any, string, map[string]any, error) {
+					<-ctx.Done()
+					return nil, "", nil, ctx.Err()
+				})
+				t.Cleanup(func() { setClarifyExecForTest(nil) })
+			}
+			if err := st.PutIssue(issue); err != nil {
+				t.Fatal(err)
+			}
+			if status != "analyzing" {
+				task := domain.Task{ID: "edit-close-task", IssueID: issue.ID, Status: status}
+				if status != "queued" {
+					task.RunID = "edit-close-run"
+					if err := st.PutRun(domain.Run{ID: task.RunID, Status: status}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := st.PutTask(task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := New(st, engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "ws"))), tracker.NewService(), "", "")
+			busy := status == "running" || status == "waiting" || status == "queued" || status == "analyzing"
+			expected := http.StatusOK
+			if busy {
+				expected = http.StatusConflict
+			}
+			edit := map[string]any{"id": issue.ID, "projectId": issue.ProjectID, "title": issue.Title, "status": "closed"}
+			requestJSON[map[string]any](t, h, http.MethodPut, "/api/issues", edit, expected)
+			saved, _ := st.Issue(issue.ID)
+			if busy {
+				if saved.Status != issue.Status || saved.CloseSource != "" || saved.AutomationState == "ignored" {
+					t.Fatalf("rejected edit changed issue: %+v", saved)
+				}
+				// Other edits of active work still save.
+				edit["status"], edit["title"] = issue.Status, "renamed while running"
+				requestJSON[map[string]any](t, h, http.MethodPut, "/api/issues", edit, http.StatusOK)
+				if saved, _ := st.Issue(issue.ID); saved.Title != "renamed while running" {
+					t.Fatalf("title edit not saved: %q", saved.Title)
+				}
+			} else if saved.Status != "closed" || saved.CloseSource != "manual" {
+				t.Fatalf("settled issue not closed: %+v", saved)
+			}
+		})
+	}
+}
+
+// An already closed requirement stays editable, and a run that just finished
+// is settled before the edit is checked, as the close endpoint does.
+func TestIssueEditClosesRunThatJustSucceeded(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	issue := domain.Issue{ID: "edit-close-after-run", ProjectID: "platform", Title: "edit close after run", Status: "in_progress"}
+	if err := st.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutRun(domain.Run{ID: "edit-close-after-run-run", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutTask(domain.Task{ID: "edit-close-after-run-task", IssueID: issue.ID, RunID: "edit-close-after-run-run", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	h := New(st, engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "ws"))), tracker.NewService(), "", "")
+	requestJSON[[]any](t, h, http.MethodGet, "/api/issues?projectId=platform", nil, http.StatusOK)
+	if err := st.PutRun(domain.Run{ID: "edit-close-after-run-run", Status: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	edit := map[string]any{"id": issue.ID, "projectId": issue.ProjectID, "title": issue.Title, "status": "closed"}
+	requestJSON[map[string]any](t, h, http.MethodPut, "/api/issues", edit, http.StatusOK)
+	if saved, _ := st.Issue(issue.ID); saved.Status != "closed" || saved.CloseSource != "manual" {
+		t.Fatalf("issue = %q/%q, want closed/manual", saved.Status, saved.CloseSource)
+	}
+	edit["title"] = "renamed after close"
+	requestJSON[map[string]any](t, h, http.MethodPut, "/api/issues", edit, http.StatusOK)
+	if saved, _ := st.Issue(issue.ID); saved.Title != "renamed after close" || saved.Status != "closed" {
+		t.Fatalf("closed issue edit = %+v", saved)
+	}
+}

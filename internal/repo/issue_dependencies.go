@@ -62,11 +62,44 @@ func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueIma
 		if err := relate(&issue, current); err != nil {
 			return err
 		}
+		if err := r.rejectClosingActiveWork(tx, issue, current); err != nil {
+			return err
+		}
 		if len(images) == 0 && len(attachments) == 0 {
 			return upsert(tx, "issues", issueValues(issue))
 		}
 		return createIssueWithAssets(tx, issue, images, attachments)
 	})
+}
+
+// rejectClosingActiveWork applies CloseIssue's rule to an edit: setting
+// status=closed (board drag, edit form, API and assistant clients) must not
+// close a requirement that is still clarifying or running a LOOP. Otherwise
+// the LOOP keeps running against a closed requirement and its delivery is
+// dropped, because a manually closed issue ignores delivery signals. The
+// check runs under the same project lock as the save. Tracker closes keep
+// CloseSource=external and are not affected.
+func (r *IssuesRepo) rejectClosingActiveWork(db *gorm.DB, issue domain.Issue, current []domain.Issue) error {
+	if !issue.ManuallyClosed() {
+		return nil
+	}
+	for _, stored := range current {
+		if stored.ID != issue.ID {
+			continue
+		}
+		if stored.ManuallyClosed() {
+			return nil
+		}
+		states, err := r.issueDeletionStates(db, []domain.Issue{stored})
+		if err != nil {
+			return err
+		}
+		if state := states[stored.ID]; state != nil && state.Block != nil {
+			return ErrIssueCloseBusy
+		}
+		return nil
+	}
+	return nil
 }
 
 // UnmetIssuePrerequisites lists the unfinished requirements issue still
