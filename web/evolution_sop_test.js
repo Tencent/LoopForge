@@ -156,6 +156,12 @@ const { createDOM } = require('./hui_fake_dom');
   assert.match(grayHTML, /run-gray-1/);
   assert.match(grayHTML, /候选版/);
 
+  // A rolled-back round must say 已回滚 in the table, not a raw status token.
+  const rolledDetail = { ...detailPayload, grayRounds: [{ ...detailPayload.grayRounds[0], status: 'rolled_back' }] };
+  const rolledHTML = api.evoSOPDetailHTML({ workflowId: 'wf-bug', tab: 'trend', scope: 'gray', metric: 'score', detail: rolledDetail });
+  assert.match(rolledHTML, /已回滚/, 'rolled-back gray round must render 已回滚');
+  assert.doesNotMatch(rolledHTML, />rolled_back</, 'rolled-back round must not leak the raw status token');
+
   const changeHTML = api.evoSOPDetailHTML({ workflowId: 'wf-bug', tab: 'change', scope: 'versions', metric: 'score', fileIndex: 0, diffMode: 'split', detail: detailPayload });
   assert.match(changeHTML, /工具反复调用 grep/);
   assert.match(changeHTML, /roles\/coder\.md/);
@@ -192,7 +198,7 @@ const { createDOM } = require('./hui_fake_dom');
   assert.match(chatTrendHTML, /v3 · Chatbot/);
   assert.match(chatTrendHTML, /Chatbot 修改/);
   assert.match(chatTrendHTML, /版本与回滚 · v2/, 'detail header must expose version & rollback entry');
-  assert.match(chatTrendHTML, /回滚「开发工程师」到 v1/, 'historical version table must label rollback with asset name');
+  assert.match(chatTrendHTML, /回滚「<span data-i18n-skip>开发工程师<\/span>」到 v1/, 'historical version table must label rollback with asset name');
 
   // Read-only asset must NOT expose direct rollback button.
   const readOnlyDetail = { ...chatbotDetail, assets: [{ kind: 'agent', id: 'coder', name: '开发工程师', currentVersion: 2, versionCount: 2, readOnly: true }] };

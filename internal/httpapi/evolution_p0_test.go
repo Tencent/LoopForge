@@ -11,10 +11,19 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 )
 
 func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 	env := newEvoTestEnv(t)
+	_, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
+		CodeBuddyAPIKeyClear: true, ClaudeCodeAPIKey: "fixture",
+		ClaudeCodeModels: &[]domain.CLIModel{{ID: "fixture-flash"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 
 	// Seed 2 clean-succeeded high-token runs so the SOP optimization starts
@@ -60,6 +69,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 		ID: "evp-prior-fail", ProjectID: "evo-p", AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
 		AssetName: env.agent.Name, Title: "盲目删减上下文", Rationale: "去掉所有摘要说明",
 		BaseContent: env.agent.Prompt, BaseHash: domain.ContentHash(env.agent.Prompt),
+		CandidateContent: env.agent.Prompt + "\n仅输出最终结论，省去所有摘要说明。",
 		Status: domain.EvoProposalFailed, Error: "未通过：P1 省 Token 未达标",
 	}); err != nil {
 		t.Fatal(err)
@@ -79,7 +89,10 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 	draft1 := env.agent.Prompt + "\n第一轮尝试：尽量精简回复。"
 	draft2 := env.agent.Prompt + "\n第二轮修正：单次读取 order.json 后缓存关键字段，禁止重复 read_file 与无效 jq 命令。"
 
-	setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, system, prompt string, _ domain.User) (string, error) {
+	setEvoImproveForTest(func(_ context.Context, p domain.EvoProposal, system, prompt string, actor domain.User) (string, error) {
+		if p.Model != "claude-code:fixture-flash" || actor.ClaudeCodeAPIKey != "fixture" || actor.CodeBuddyAPIKey != "" {
+			t.Errorf("unexpected model or credentials in improvement round %d: %q", p.RefineRound, p.Model)
+		}
 		mu.Lock()
 		calls++
 		n := calls
@@ -152,7 +165,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 			ID: runID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
 			ExecutionContext: domain.TelemetryContext{ProjectID: "evo-p", Purpose: domain.RunPurposeEvolutionReplay, EvolutionReplayID: replayID},
 			Usage:            domain.TokenUsage{TotalTokens: repTok}, ToolCalls: repTools,
-			Timing:           &domain.RunTiming{ExecutionMs: 55000},
+			Timing: &domain.RunTiming{ExecutionMs: 55000},
 			Telemetry: []domain.TelemetryEvent{
 				{ID: "rt-" + runID + "-1", RunID: runID, NodeID: "code", Sequence: 1, Timestamp: now, Category: "tool", Name: "read_file", Phase: "finish",
 					Tool: &domain.ToolObservation{Name: "read_file", CallID: "rc1", Success: &okTrue}, Attributes: map[string]any{"path": "order.json"}},
@@ -231,7 +244,7 @@ func TestEvolutionP0ToolTraceAndReflectRefineLoop(t *testing.T) {
 		replays2[i].Outcome = domain.EvoOutcomeSame
 		replays2[i].ReplayMeasurements = &domain.EvoReplayMeasurements{Tokens: &tok82k, ToolCalls: &tools5, ExecutionMs: &ms60k}
 	}
-	sum2 := evolution.SummarizeWithPreferences(replays2, p2.Preferences)
+	sum2 := evolution.SummarizeWithPreferences(locale.Chinese, replays2, p2.Preferences)
 	if !sum2.Passed || !sum2.GoalMet || sum2.GoalMetric != domain.EvoPrefTokens || sum2.GoalDeltaPct >= -20 {
 		t.Fatalf("expected round 2 P1 token goal to pass strongly, got %+v", sum2)
 	}
@@ -279,9 +292,9 @@ func TestEvolutionP0CanaryGoalGate(t *testing.T) {
 				ID: id, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
 				ExecutionContext: domain.TelemetryContext{ProjectID: "evo-p"},
 				Usage:            domain.TokenUsage{TotalTokens: tokens}, ToolCalls: 8,
-				Timing:           &domain.RunTiming{ExecutionMs: 40000},
-				Nodes:            map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
-				CreatedAt:        now.Add(-10 * time.Minute), UpdatedAt: now.Add(-9 * time.Minute),
+				Timing:    &domain.RunTiming{ExecutionMs: 40000},
+				Nodes:     map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
+				CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-9 * time.Minute),
 			}
 			if err := env.store.PutRun(run); err != nil {
 				t.Fatal(err)
@@ -321,7 +334,7 @@ func TestEvolutionP0CanaryGoalGate(t *testing.T) {
 		Control: domain.EvoArmStats{Runs: 3, Clean: 3, Rate: 1, AvgTokens: 100000},
 		Canary:  domain.EvoArmStats{Runs: 3, Clean: 3, Rate: 1, AvgTokens: 80000},
 	}
-	if st, _ := evolution.JudgeCanaryWithPreferences(cPass, []string{domain.EvoPrefTokens}); st != domain.EvoCanaryPassed {
+	if st, _ := evolution.JudgeCanaryWithPreferences(locale.Chinese, cPass, []string{domain.EvoPrefTokens}); st != domain.EvoCanaryPassed {
 		t.Fatalf("expected lower-token canary to pass, got %s", st)
 	}
 }
@@ -460,8 +473,8 @@ func TestEvolutionP0WatchAlignedWithSOPBatchSizeUnlocksNextRound(t *testing.T) {
 			ID: id, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
 			ExecutionContext: domain.TelemetryContext{ProjectID: "evo-p"},
 			Usage:            domain.TokenUsage{TotalTokens: 60000}, ToolCalls: 6,
-			Nodes:            map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
-			CreatedAt:        now.Add(-time.Duration(10-i) * time.Minute), UpdatedAt: now.Add(-time.Duration(9-i) * time.Minute),
+			Nodes:     map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Attempt: 1}},
+			CreatedAt: now.Add(-time.Duration(10-i) * time.Minute), UpdatedAt: now.Add(-time.Duration(9-i) * time.Minute),
 		}); err != nil {
 			t.Fatal(err)
 		}

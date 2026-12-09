@@ -52,7 +52,7 @@ func guardedDialContext(
 		host = strings.Trim(host, "[]")
 		if ip := net.ParseIP(host); ip != nil {
 			if isBlockedDialIP(ip) {
-				return nil, fmt.Errorf("mcp address is not allowed")
+				return nil, ErrAddressNotAllowed
 			}
 			return dial(ctx, network, net.JoinHostPort(ip.String(), port))
 		}
@@ -77,7 +77,7 @@ func guardedDialContext(
 		if lastErr != nil {
 			return nil, lastErr
 		}
-		return nil, fmt.Errorf("mcp address is not allowed")
+		return nil, ErrAddressNotAllowed
 	}
 }
 

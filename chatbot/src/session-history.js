@@ -52,7 +52,7 @@ function compareProjectGroups(a, b, rank) {
 export function groupSessionHistory(
   sessions,
   projects,
-  { archived = null, query = "", pinned = [] } = {},
+  { archived = null, query = "", pinned = [], messageMatches = null } = {},
 ) {
   const groups = new Map();
   const needle = query.trim().toLocaleLowerCase();
@@ -67,7 +67,7 @@ export function groupSessionHistory(
     if (archived !== null && !!session.archived !== archived) continue;
     const projectId = session.projectId || "";
     const name = sessionProjectName(projectId, projects);
-    if (needle && !sessionSearchText(session, name).includes(needle))
+    if (needle && !messageMatches?.has(session.id) && !sessionSearchText(session, name).includes(needle))
       continue;
     if (!groups.has(projectId))
       groups.set(projectId, {

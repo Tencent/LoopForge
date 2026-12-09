@@ -113,7 +113,7 @@ func TestAnalyticsSOPPerformanceUsesRootCohorts(t *testing.T) {
 		}
 	}
 	out := s.Analytics(domain.AnalyticsFilter{ProjectID: "performance", UserID: "7", Scope: "overview", IncludeDashboard: true, Grain: "month"})
-	want := domain.AnalyticsSOPPerformance{MeasuredRuns: 2, AverageExecutionDurationMs: 120000, P95ExecutionDurationMs: 180000, ToolCallsSucceeded: 2, ToolCallsFailed: 2}
+	want := domain.AnalyticsSOPPerformance{FinishedRuns: 3, MeasuredRuns: 2, AverageExecutionDurationMs: 120000, P95ExecutionDurationMs: 180000, ToolCallsSucceeded: 2, ToolCallsFailed: 2}
 	if len(out.DataErrors) != 0 || out.Dashboard.Performance != want || out.Dashboard.SOPRuns != 3 {
 		t.Fatalf("root cohort: %+v / %v", out.Dashboard, out.DataErrors)
 	}
@@ -124,7 +124,7 @@ func TestAnalyticsSOPPerformanceUsesRootCohorts(t *testing.T) {
 		if p.Date == "2026-10" && (p.Performance.MeasuredRuns != 1 || p.Performance.AverageExecutionDurationMs != 60000 || p.Performance.ToolCallsSucceeded != 2 || p.Performance.ToolCallsFailed != 1) {
 			t.Fatalf("child outcomes must belong to their root creation month: %+v", p)
 		}
-		if p.Date == "2026-11" && (p.SOPRuns != 2 || p.Performance.MeasuredRuns != 1 || p.Performance.AverageExecutionDurationMs != 180000 || p.Performance.ToolCallsSucceeded != 0 || p.Performance.ToolCallsFailed != 1) {
+		if p.Date == "2026-11" && (p.SOPRuns != 2 || p.Performance.FinishedRuns != 2 || p.Performance.MeasuredRuns != 1 || p.Performance.AverageExecutionDurationMs != 180000 || p.Performance.ToolCallsSucceeded != 0 || p.Performance.ToolCallsFailed != 1) {
 			t.Fatalf("missing durations must not lower the average or inflate samples: %+v", p)
 		}
 	}

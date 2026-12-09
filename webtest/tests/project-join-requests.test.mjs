@@ -353,3 +353,63 @@ test('a join mutation also invalidates a list waiting for the applicant roster',
   assert.equal(app.evaluate('state.projectJoinRequests.find(r=>r.id===71).status'), 'rejected');
   assert.equal(app.document.querySelector('[data-join-approve="71"]'), null);
 });
+
+test('an approved join loads the new project repositories, LOOPs and requirements without a reload', async t => {
+  const app = await projectApp(t);
+  // The applicant (user 3) could not read project-2 before: bootstrap left out
+  // its repositories and LOOPs, /api/issues its requirements.
+  app.evaluate(`state.currentUser={id:3,loginName:'applicant'};state.projectAdminDetailId=null;
+    state.data.repositories=[];state.data.workflows=[];state.data.issues=[];state.data.scheduleJobs=[]`);
+  const request = { id: 72, projectId: 'project-2', userId: 3, role: 'member', status: 'pending' };
+  app.evaluate(`state.projectJoinRequests=[${JSON.stringify(request)}]`);
+  const joined = { id: 'project-2', key: 'NEW', name: 'Joined', ownerId: 1, members: [{ userId: 3, role: 'member' }], membersVersion: 'joined' };
+  app.router.get('/api/project-join-requests', [{ ...request, status: 'approved' }]);
+  app.router.get('/api/projects/project-2', joined);
+  app.router.get('/api/bootstrap', {
+    projects: [joined],
+    repositories: [{ id: 'repo-2', projectId: 'project-2', name: 'joined-repo' }],
+    workflows: [{ id: 'wf-2', projectId: 'project-2', name: 'Joined LOOP' }],
+    scheduleJobs: [{ id: 'job-2', projectId: 'project-2', name: 'Joined job' }],
+  });
+  app.router.get('/api/issues', [{ id: 'issue-2', projectId: 'project-2', title: 'Joined requirement' }]);
+  app.router.get('/api/tasks', []);
+  app.router.get('/api/runs', []);
+  await app.evaluate('loadProjectJoinRequests(true)');
+  assert.equal(app.evaluate("state.data.projects.some(p=>p.id==='project-2')"), true);
+  assert.deepEqual(app.evaluate('state.data.repositories.map(r=>r.id)'), ['repo-2']);
+  assert.deepEqual(app.evaluate('state.data.workflows.map(w=>w.id)'), ['wf-2']);
+  assert.deepEqual(app.evaluate('state.data.scheduleJobs.map(j=>j.id)'), ['job-2']);
+  assert.deepEqual(app.evaluate('state.data.issues.map(i=>i.id)'), ['issue-2']);
+  assert.ok([...app.document.querySelectorAll('#projectSwitcher option')].some(o => o.value === 'project-2'));
+});
+
+test('an old approval for a project the applicant was removed from does not reload the shell', async t => {
+  const app = await projectApp(t);
+  // The request stays approved after the owner removes the member, but the
+  // project read is refused: nothing new can be loaded, on any visit.
+  app.evaluate(`state.currentUser={id:3,loginName:'applicant'};state.projectAdminDetailId=null`);
+  app.router.get('/api/project-join-requests', [{ id: 73, projectId: 'project-gone', userId: 3, role: 'member', status: 'approved' }]);
+  app.router.get('/api/projects/project-gone', { status: 403, body: { error: '只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容' } });
+  await settle();
+  const before = app.router.calls.length;
+  await app.evaluate('loadProjectJoinRequests(true)');
+  await app.evaluate('loadProjectJoinRequests(true)');
+  const calls = app.router.calls.slice(before);
+  assert.equal(calls.filter(c => c.path === '/api/projects/project-gone').length, 2);
+  assert.equal(calls.some(c => c.path === '/api/bootstrap' || c.path === '/api/issues'), false);
+  assert.equal(app.evaluate("state.data.projects.some(p=>p.id==='project-gone')"), false);
+});
+
+test('an approval for a project already on the page does not reload the shell', async t => {
+  const app = await projectApp(t);
+  // The owner sees their own approved request on every first load: the project
+  // and its lists are already there, so only the roster is refreshed.
+  app.router.get('/api/project-join-requests', [{ id: 70, projectId: 'project-1', userId: 1, role: 'member', status: 'approved' }]);
+  app.router.get('/api/projects/project-1', app.evaluate('clone(state.data.projects[0])'));
+  await settle();
+  const before = app.router.calls.length;
+  await app.evaluate('loadProjectJoinRequests(true)');
+  const calls = app.router.calls.slice(before);
+  assert.ok(calls.some(c => c.path === '/api/projects/project-1'));
+  assert.equal(calls.some(c => c.path === '/api/bootstrap' || c.path === '/api/issues'), false);
+});

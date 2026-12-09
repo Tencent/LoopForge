@@ -34,14 +34,15 @@ const (
 // deduplicates on (task_id, seq), so a failed batch is retried inside the
 // next batch instead of being lost or duplicated.
 type eventBatcher struct {
-	mu       sync.Mutex
-	taskID   string
-	client   *Client
-	seq      int64
-	size     int
-	buf      []domain.RunnerTaskEvent
-	tail     []string
-	observer *flowruntime.ProtocolObserver
+	mu           sync.Mutex
+	taskID       string
+	client       *Client
+	seq          int64
+	size         int
+	buf          []domain.RunnerTaskEvent
+	tail         []string
+	observer     *flowruntime.ProtocolObserver
+	lastActivity time.Time
 }
 
 // executeSandboxProcess runs a prepared command through a sandbox created on
@@ -59,7 +60,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	drainDeadline := batcher.observer.CodeBuddySOPDrainDeadline(execCtx)
+	drainDeadline := batcher.observer.SOPDrainDeadline(execCtx)
 	type outcome struct {
 		output string
 		err    error
@@ -88,6 +89,9 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	defer flushTicker.Stop()
 	canceled := false
 	stoppedAfterDrain := false
+	stalledOut := false
+	stallTimeout := flowruntime.SOPNodeStallTimeout()
+	batcher.touchActivity()
 	ctxDone := ctx.Done()
 	for {
 		select {
@@ -104,6 +108,11 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			batcher.finalizeProtocol(err == nil)
 			batcher.flush(context.Background())
 			result := execResult{result: batcher.taskResult(completed.output)}
+			if stalledOut {
+				result.status = domain.RunnerTaskFailed
+				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
+				return result
+			}
 			if canceled || (stoppedAfterDrain && ctx.Err() != nil) {
 				result.status = domain.RunnerTaskCanceled
 				result.errMsg = "runner stopped"
@@ -113,12 +122,18 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = err.Error()
+				result.recoveryState = runnerErrorRecoveryState(err)
 			} else {
 				result.status = domain.RunnerTaskSuccess
 			}
 			return result
 		case <-flushTicker.C:
 			batcher.flush(ctx)
+			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
+				stalledOut = true
+				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
+				cancel()
+			}
 		case <-renewTicker.C:
 			if taskLeaseManaged(ctx) {
 				continue
@@ -158,16 +173,32 @@ func tailString(value string, limit int) string {
 }
 
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
-	b := &eventBatcher{taskID: task.ID, client: client}
+	b := &eventBatcher{taskID: task.ID, client: client, lastActivity: time.Now()}
 	if task.Invocation != nil {
 		b.observer = flowruntime.NewProtocolObserver(task.Invocation.Executor, b.addObservation)
 	}
 	return b
 }
 
+func (b *eventBatcher) touchActivity() {
+	b.mu.Lock()
+	b.lastActivity = time.Now()
+	b.mu.Unlock()
+}
+
+func (b *eventBatcher) idleFor() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.lastActivity.IsZero() {
+		return 0
+	}
+	return time.Since(b.lastActivity)
+}
+
 func (b *eventBatcher) add(typ, data string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.lastActivity = time.Now()
 	b.seq++
 	b.buf = append(b.buf, domain.RunnerTaskEvent{Seq: b.seq, Type: typ, Data: data, Ts: time.Now().UTC()})
 	b.size += len(data)
@@ -216,8 +247,9 @@ func (b *eventBatcher) finalizeProtocol(success bool) {
 }
 
 func (b *eventBatcher) protocolProcessError(err error, stoppedAfterDrain bool) error {
-	if err == nil || stoppedAfterDrain {
-		return b.observer.CodeBuddySOPResultError()
+	protocolErr := b.observer.SOPResultError()
+	if err == nil || stoppedAfterDrain || errors.Is(protocolErr, flowruntime.ErrMaxTurns) {
+		return protocolErr
 	}
 	return err
 }
@@ -275,11 +307,19 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 
 // execResult is the outcome reported to the control plane.
 type execResult struct {
-	status   string
-	exitCode int
-	result   string
-	errMsg   string
-	outputs  *domain.RunnerTaskOutputs
+	status        string
+	exitCode      int
+	result        string
+	errMsg        string
+	recoveryState string
+	outputs       *domain.RunnerTaskOutputs
+}
+
+func runnerErrorRecoveryState(err error) string {
+	if errors.Is(err, flowruntime.ErrMaxTurns) {
+		return domain.RunRecoveryRetryDecision
+	}
+	return domain.RunRecoveryForError(err)
 }
 
 // executeProcess spawns the Agent CLI in its own process group so a cancel
@@ -310,6 +350,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", dir, err)}
 	}
 
+	command = flowruntime.PrepareHostOpenCodeCommand(ctx, dir, command)
 	argv := command.Argv
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
@@ -324,35 +365,31 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 		}
 	}
 	setProcessGroup(cmd)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
-	}
+	stdoutWriter := newLineStreamWriter("stdout", batcher)
+	stderrWriter := newLineStreamWriter("stderr", batcher)
+	cmd.Stdout = stdoutWriter
+	cmd.Stderr = stderrWriter
+	// Bound how long os/exec waits for inherited stdout/stderr descriptors
+	// after the main executor process exits (e.g. a detached child/hook/MCP
+	// process that kept the pipe open).
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("spawn %s: %v", argv[0], err)}
 	}
 	batcher.addLine("system", fmt.Sprintf("spawned pid=%d workspace=%s", cmd.Process.Pid, dir))
 	batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.started", Phase: "start", Message: fmt.Sprintf("spawned pid=%d workspace=%s", cmd.Process.Pid, dir)})
 
-	// Drain stdout/stderr before Wait. Calling Wait while Scan is still
-	// reading StdoutPipe closes the pipe and drops the last lines of a
-	// short command (os/exec: "incorrect to call Wait before all reads
-	// from the pipe have completed").
-	readDone := make(chan struct{}, 2)
-	go streamPipe(stdout, "stdout", batcher, readDone)
-	go streamPipe(stderr, "stderr", batcher, readDone)
 	// One goroutine owns Wait, including cancellation and early control failures.
-	// Closing processDone publishes processErr after both streams are drained.
+	// Closing processDone publishes processErr after output writers are flushed.
 	processDone := make(chan struct{})
 	var processErr error
 	go func() {
-		<-readDone
-		<-readDone
 		processErr = cmd.Wait()
+		if errors.Is(processErr, exec.ErrWaitDelay) {
+			processErr = nil
+		}
+		stdoutWriter.Flush()
+		stderrWriter.Flush()
 		close(processDone)
 	}()
 	defer func() {
@@ -374,9 +411,12 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 
 	drainCtx, stopDrain := context.WithCancel(ctx)
 	defer stopDrain()
-	drainDeadline := batcher.observer.CodeBuddySOPDrainDeadline(drainCtx)
+	drainDeadline := batcher.observer.SOPDrainDeadline(drainCtx)
 	canceled := false
 	stoppedAfterDrain := false
+	stalledOut := false
+	stallTimeout := flowruntime.SOPNodeStallTimeout()
+	batcher.touchActivity()
 	ctxDone := ctx.Done()
 	for {
 		select {
@@ -400,13 +440,18 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			}
 			code := exitCode(err)
 			level := "info"
-			if err != nil {
+			if err != nil || stalledOut {
 				level = "error"
 			}
 			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
-			batcher.finalizeProtocol(err == nil)
+			batcher.finalizeProtocol(err == nil && !stalledOut)
 			batcher.flush(context.Background())
 			result := execResult{result: batcher.taskResult(batcher.result())}
+			if stalledOut {
+				result.status = domain.RunnerTaskFailed
+				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
+				return result
+			}
 			if canceled {
 				result.status = domain.RunnerTaskCanceled
 				result.errMsg = "runner stopped"
@@ -416,12 +461,18 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			if err != nil {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = err.Error()
+				result.recoveryState = runnerErrorRecoveryState(err)
 			} else {
 				result.status = domain.RunnerTaskSuccess
 			}
 			return result
 		case <-flushTicker.C:
 			batcher.flush(ctx)
+			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
+				stalledOut = true
+				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
+				terminateProcessGroup(cmd, processDone)
+			}
 		case <-renewTicker.C:
 			if taskLeaseManaged(ctx) {
 				continue
@@ -462,14 +513,65 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	}
 }
 
+const maxStreamLineBytes = 1 << 20
+
+type lineStreamWriter struct {
+	mu      sync.Mutex
+	typ     string
+	batcher *eventBatcher
+	pending []byte
+}
+
+func newLineStreamWriter(typ string, batcher *eventBatcher) *lineStreamWriter {
+	return &lineStreamWriter{typ: typ, batcher: batcher}
+}
+
+func (w *lineStreamWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pending = append(w.pending, p...)
+	for {
+		idx := -1
+		for i, b := range w.pending {
+			if b == '\n' {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			line := strings.TrimSuffix(string(w.pending[:idx]), "\r")
+			w.pending = append(w.pending[:0], w.pending[idx+1:]...)
+			w.batcher.addLine(w.typ, line)
+			continue
+		}
+		if len(w.pending) >= maxStreamLineBytes {
+			line := string(w.pending)
+			w.pending = w.pending[:0]
+			w.batcher.addLine(w.typ, line)
+		}
+		break
+	}
+	return len(p), nil
+}
+
+func (w *lineStreamWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.pending) == 0 {
+		return
+	}
+	line := strings.TrimSuffix(string(w.pending), "\r")
+	w.pending = w.pending[:0]
+	w.batcher.addLine(w.typ, line)
+}
+
 func streamPipe(r io.Reader, typ string, batcher *eventBatcher, done chan struct{}) {
 	defer func() { done <- struct{}{} }()
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for scanner.Scan() {
-		batcher.addLine(typ, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil && !isBenignStreamClose(err) {
+	writer := newLineStreamWriter(typ, batcher)
+	reader := bufio.NewReaderSize(r, 64<<10)
+	_, err := io.Copy(writer, reader)
+	writer.Flush()
+	if err != nil && !isBenignStreamClose(err) {
 		batcher.addLine("system", fmt.Sprintf("stream %s: %v", typ, err))
 	}
 }

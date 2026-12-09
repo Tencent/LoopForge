@@ -16,6 +16,11 @@
       "authType": "github-token",
       "official": true,
       "detailUrl": "https://github.com/github/github-mcp-server",
+      "toolExamples": [
+        "get_file_contents",
+        "issue_read",
+        "pull_request_read"
+      ],
       "aliases": [
         "github"
       ],

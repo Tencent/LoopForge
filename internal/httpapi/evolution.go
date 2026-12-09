@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
@@ -260,6 +261,13 @@ func (h *evolutionHandlers) dismissFinding(c *gin.Context) {
 	if !h.requireProjectWriter(c, finding.ProjectID) {
 		return
 	}
+	// PutEvoFinding keeps the status of a finding that an open or released
+	// proposal or a queued improvement depends on. Dismissing it anyway would
+	// answer 200 while the stored finding stayed proposed, so refuse instead.
+	if reason := h.dismissBlockedReason(finding); reason != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": reason})
+		return
+	}
 	finding.Status = domain.EvoFindingDismissed
 	finding.CloseNote = domain.TrimEvoText(req.Reason, 500)
 	if err := h.repo.PutEvoFinding(finding); err != nil {
@@ -267,6 +275,27 @@ func (h *evolutionHandlers) dismissFinding(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, finding)
+}
+
+// dismissBlockedReason reports why a finding cannot be dismissed yet, or ""
+// when it can. A finding linked to a proposal or to a queued improvement is
+// kept by PutEvoFinding so the work in flight still points at it.
+func (h *evolutionHandlers) dismissBlockedReason(finding domain.EvoFinding) string {
+	if finding.Status == domain.EvoFindingDismissed {
+		return ""
+	}
+	if p, ok := h.repo.EvoProposal(finding.ProposalID); ok && p.FindingID == finding.ID {
+		switch {
+		case p.Open():
+			return "该问题已进入改进流程，请先驳回或关闭对应的改进提案"
+		case p.Status == domain.EvoProposalReleased:
+			return "该问题的改进已发布，已按已解决归档，无法忽略"
+		}
+	}
+	if evoFindingQueued(h.repo.EvoQueue(finding.ProjectID), finding.ID) {
+		return "该问题已排入后续改进，请先在改进任务里取消排队"
+	}
+	return ""
 }
 
 // snoozeFinding keeps an open finding out of the active queue for a few
@@ -359,7 +388,9 @@ func (h *evolutionHandlers) diagnose(c *gin.Context) {
 	defer h.findingsM.Unlock()
 	days := evoWindowDays(strconv.Itoa(req.Days))
 	runs := h.loadWindowRuns(req.ProjectID, days, evoMaxDiagnoseRuns)
-	found := evolution.Diagnose(h.diagnoseInput(req.ProjectID, days, runs, h.repo.EvoLevel))
+	input := h.diagnoseInput(req.ProjectID, days, runs, h.repo.EvoLevel)
+	input.Language = locale.Request(c.Request)
+	found := evolution.Diagnose(input)
 	saved := make([]domain.EvoFinding, 0, len(found))
 	keep := map[string]bool{}
 	activeFindings := h.repo.EvoFindings(req.ProjectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
@@ -635,6 +666,7 @@ func (h *evolutionHandlers) proposal(c *gin.Context) {
 }
 
 func (h *evolutionHandlers) createProposal(c *gin.Context) {
+	lang := locale.Request(c.Request)
 	var req struct {
 		ProjectID string `json:"projectId"`
 		FindingID string `json:"findingId"`
@@ -690,19 +722,23 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		return
 	}
 	user, ok := h.repo.User(current.ID)
-	if !ok || strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请先在个人配置中配置自己的 CodeBuddy API Key"})
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号不可用"})
+		return
+	}
+	model, err := resolveFeatureModel(user, req.Model)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if finding.ID == "" {
-		f, found := h.findingForAsset(req.ProjectID, asset)
+		f, found := h.findingForAsset(lang, req.ProjectID, asset)
 		if !found {
 			c.JSON(http.StatusConflict, gin.H{"error": "近 14 天没有该资产的失败、打回或反馈信号，没有可用来验证的样本"})
 			return
 		}
 		finding = f
 	}
-	catalog := assistantModelsForRequest(c.Request.Context(), user, req.Model)
 	p := domain.EvoProposal{
 		ID:          "evp-" + randomID(),
 		ProjectID:   req.ProjectID,
@@ -710,11 +746,12 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		AssetKind:   asset.Kind,
 		AssetID:     asset.ID,
 		AssetName:   asset.Name,
-		Title:       "正在生成改进提案…",
+		Title:       lang.Text("正在生成改进提案…", "Generating an improvement proposal…"),
+		Language:    string(lang),
 		BaseContent: asset.Content,
 		BaseHash:    domain.ContentHash(asset.Content),
 		Status:      domain.EvoProposalDrafting,
-		Model:       assistantAllowedModel(req.Model, catalog),
+		Model:       model,
 		CreatedBy:   user.ID,
 	}
 	p, queued, created, err := h.repo.SubmitEvoProposal(p, "evq-"+randomID(), startID)
