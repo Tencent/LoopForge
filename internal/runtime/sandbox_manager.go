@@ -529,6 +529,8 @@ func createDriverSandbox(ctx context.Context, kind, id, workspace string, profil
 		return createBwrap(id, workspace, profile, requirements)
 	case "docker":
 		return createDocker(ctx, id, workspace, profile, requirements, dockerfile)
+	case domain.SandboxDriverFloo:
+		return createFloo(ctx, id, workspace, profile)
 	default:
 		return nil, fmt.Errorf("unsupported %s driver %q", kind, profile.Driver)
 	}
