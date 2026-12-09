@@ -263,3 +263,39 @@ vm.runInContext('loadBots=()=>{};botUI.projectId="p1";botUI.items=[{id:"b2",name
 		t.Fatalf("bot delete: %v %s", err, out)
 	}
 }
+
+func TestWebhookTargetNameIsLocalized(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const ctx={lfT:(zh,en)=>en??zh,escapeHTML:x=>String(x??''),isPlatformAdmin:()=>false,currentProject:()=>null,state:{authRequired:false}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+const bot={id:'b1',name:'release alerts',channel:'wecom_webhook',enabled:true,health:'ready',ownerId:1,target:{id:'webhook',name:'Webhook 所在群聊',type:'group'}};
+const list=ctx.botListHTML([bot]);
+assert.match(list,/Webhook group chat/,'English UI shows the localized webhook group name');
+assert.ok(!list.includes('Webhook 所在群聊'),'English UI keeps no Chinese target name');
+vm.runInContext("botUI.items=[{id:'b1',name:'release alerts',channel:'wecom_webhook',enabled:true,health:'ready',ownerId:1,target:{id:'webhook',name:'Webhook 所在群聊',type:'group'}}];botUI.deliveries=[{id:'d1',botId:'b1',targetName:'Webhook 所在群聊',createdAt:'2026-12-09T00:00:00Z',status:'sent',sourceType:'run',eventType:'succeeded'}]",ctx);
+const delivery=vm.runInContext('botDeliveryHTML()',ctx);
+assert.match(delivery,/Webhook group chat/,'English delivery records show the localized webhook group name');
+assert.ok(!delivery.includes('Webhook 所在群聊'),'English delivery records keep no Chinese target name');
+vm.runInContext("botUI.items=[{id:'b3',name:'release room',channel:'feishu',enabled:true,ownerId:1,target:{id:'chat-1',name:'Release room',type:'group'}}];botUI.deliveries=[{id:'d3',botId:'b3',targetName:'Release room',createdAt:'2026-12-09T00:00:00Z',status:'sent',sourceType:'run',eventType:'succeeded'}]",ctx);
+const other=vm.runInContext('botDeliveryHTML()',ctx);
+assert.match(other,/Release room/,'other channels keep the real chat name');
+vm.runInContext(fs.readFileSync('app/notification-editor.js','utf8'),ctx);
+const label=ctx.notificationBotLabel({id:'b1',name:'release alerts',channel:'wecom_webhook',target:{id:'webhook',name:'Webhook 所在群聊',type:'group'}},false);
+assert.match(label,/Webhook group chat/,'English notification bot label localizes the webhook target');
+assert.ok(!label.includes('Webhook 所在群聊'),'English notification bot label keeps no Chinese target name');
+assert.match(ctx.notificationBotLabel({name:'feishu',target:{id:'chat-9',name:'Release room',type:'group'}},false),/Release room/,'other channels keep the real chat name in notification labels');
+const zh={lfT:zh=>zh,escapeHTML:x=>String(x??''),isPlatformAdmin:()=>false,currentProject:()=>null,state:{authRequired:false}};
+vm.createContext(zh);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),zh);
+assert.match(zh.botListHTML([bot]),/Webhook 所在群聊/,'Chinese UI keeps the original name');
+vm.runInContext(fs.readFileSync('app/notification-editor.js','utf8'),zh);
+assert.match(zh.notificationBotLabel({name:'release alerts',target:{id:'webhook',name:'Webhook 所在群聊',type:'group'}},false),/Webhook 所在群聊/,'Chinese notification bot label keeps the original name');`
+	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("webhook target localization: %v %s", err, out)
+	}
+}

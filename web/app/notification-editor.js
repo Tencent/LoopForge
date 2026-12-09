@@ -2,8 +2,9 @@
 const nodeBotCache=new Map(),notificationBotRequests=new Map();
 const defaultAIInstruction='用简洁自然的语气总结本次实际完成的事项、已有验证结果和后续需要关注的事情。不要包含凭据、原始日志或无关上下文。';
 // Bot and chat names stay as typed; the chat type and state come from the data, not from the text.
+function notificationTargetName(target){if(!target)return '';if(typeof botTargetName==='function')return botTargetName(target);return target.id==='webhook'?lfT('Webhook 所在群聊','Webhook group chat'):target.name||''}
 function notificationBotLabel(bot,showDisabled){
- const target=bot.target?`${bot.target.type==='group'?lfT('群聊','Group'):lfT('单聊','Direct')}${lfT('：',': ')}${escapeHTML(bot.target.name)}`:lfT('未绑定聊天','No chat linked');
+ const target=bot.target?`${bot.target.type==='group'?lfT('群聊','Group'):lfT('单聊','Direct')}${lfT('：',': ')}${escapeHTML(notificationTargetName(bot.target))}`:lfT('未绑定聊天','No chat linked');
  return `${escapeHTML(bot.name)} · ${target}${showDisabled&&!bot.enabled?lfT('（停用）',' (disabled)'):''}`;
 }
 function notificationPayload(bindings){return(bindings||[]).map(b=>({botId:b.botId||'',events:[...(b.events||[])],template:b.template||'',scope:b.scope||'',contentMode:b.contentMode||'template',aiInstruction:b.aiInstruction||'',waitingPolicy:b.waitingPolicy||'actionable',...(b.mentions?{mentions:{userIds:[...(b.mentions.userIds||[])],mobiles:[...(b.mentions.mobiles||[])],all:!!b.mentions.all}}:{})}))}
