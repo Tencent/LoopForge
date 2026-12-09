@@ -133,7 +133,11 @@ func assistantProtocolTool(name string) bool {
 // produced carry Parent, the ID of the Agent tool call that dispatched it, so
 // the UI can show each subagent's own process apart from Main Bot's.
 func assistantStreamEvents(line string) []assistantStreamEvent {
-	events := assistantLineEvents(line)
+	return assistantStreamEventsWithTasks(line, nil)
+}
+
+func assistantStreamEventsWithTasks(line string, tasks *assistantBackgroundTasks) []assistantStreamEvent {
+	events := assistantLineEventsWithTasks(line, tasks)
 	var origin struct {
 		ParentToolUseID string `json:"parent_tool_use_id"`
 	}
@@ -148,16 +152,25 @@ func assistantStreamEvents(line string) []assistantStreamEvent {
 }
 
 func assistantLineEvents(line string) []assistantStreamEvent {
+	return assistantLineEventsWithTasks(line, nil)
+}
+
+func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) []assistantStreamEvent {
 	line = strings.TrimSpace(line)
 	if line == "" || line[0] != '{' {
 		return nil
 	}
 	var evt struct {
-		Type      string `json:"type"`
-		SessionID string `json:"session_id"`
+		assistantTaskEvent
+		Type          string          `json:"type"`
+		SessionID     string          `json:"session_id"`
+		ToolUseResult json.RawMessage `json:"tool_use_result"`
 		// Set on lines a sub-agent (Agent/Task tool) produced.
 		ParentToolUseID string `json:"parent_tool_use_id"`
-		Message         struct {
+		// Claude Code tags an assistant message it synthesized from an API
+		// error (for example "invalid_request" for "Prompt is too long").
+		Error   json.RawMessage `json:"error"`
+		Message struct {
 			// Model is the model that produced this message. On a subagent's
 			// line it is the model the subagent actually runs on.
 			Model   string `json:"model"`
@@ -175,6 +188,7 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 		} `json:"message"`
 		Event struct {
 			Type         string `json:"type"`
+			BlockID      string `json:"block_id"`
 			ContentBlock struct {
 				Type  string          `json:"type"`
 				ID    string          `json:"id"`
@@ -202,6 +216,10 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 			// assistantStreamEvents puts it under the dispatch (Parent).
 			out = append(out, assistantStreamEvent{Kind: "agentModel", Model: truncateRunes(model, 128)})
 		}
+		// The CLI's own error text is not a reply and not model progress: the
+		// error result reports it, and counting it as progress would keep a
+		// turn from rebuilding a journal that overflowed the context window.
+		cliErrorText := !subAgent && (assistantPlaceholderModel(strings.TrimSpace(evt.Message.Model)) || assistantJSONErrorSet(evt.Error))
 		for _, block := range evt.Message.Content {
 			switch block.Type {
 			case "thinking":
@@ -210,7 +228,7 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 				}
 			case "text":
 				text := strings.TrimSpace(block.Text)
-				if text == "" || strings.HasPrefix(text, "{") || assistantCLINoticeText(text) {
+				if text == "" || cliErrorText || (!subAgent && strings.HasPrefix(text, "{")) || assistantCLINoticeText(text) {
 					continue
 				}
 				if subAgent {
@@ -220,6 +238,7 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 				}
 			case "tool_use":
 				if ev, ok := assistantToolStreamEvent(block.ID, block.Name, block.Input); ok {
+					tasks.start(ev, evt.ParentToolUseID)
 					out = append(out, ev)
 				}
 			}
@@ -238,6 +257,7 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 					return []assistantStreamEvent{{Kind: "draftStart", ID: strings.TrimSpace(evt.Event.ContentBlock.ID)}}
 				}
 				if ev, ok := assistantToolStreamEvent(evt.Event.ContentBlock.ID, evt.Event.ContentBlock.Name, evt.Event.ContentBlock.Input); ok {
+					tasks.start(ev, evt.ParentToolUseID)
 					return []assistantStreamEvent{ev}
 				}
 			case "thinking":
@@ -255,14 +275,21 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 				return []assistantStreamEvent{{Kind: "draftDelta", Detail: evt.Event.Delta.PartialJSON}}
 			}
 		case "text_delta":
-			// 最终回答按 token 增量流式输出（kind=answer）。
-			if evt.Event.Delta.Text != "" && !subAgent {
+			if evt.Event.Delta.Text != "" {
+				if subAgent {
+					return []assistantStreamEvent{{Kind: "agentText", ID: evt.Event.BlockID, Text: evt.Event.Delta.Text}}
+				}
 				return []assistantStreamEvent{{Kind: "answer", Text: evt.Event.Delta.Text}}
 			}
 		}
 	case "user":
 		// 工具结果（tool_result）标记对应调用结束，前端据此移除"正在调用"行。
 		var out []assistantStreamEvent
+		var metadata json.RawMessage
+		if len(evt.Message.Content) == 1 {
+			// The message-level metadata applies to a single result.
+			metadata = evt.ToolUseResult
+		}
 		for _, block := range evt.Message.Content {
 			if block.Type == "tool_result" && strings.TrimSpace(block.ToolUseID) != "" {
 				// Forward only completion state, never tool results or draft
@@ -270,15 +297,25 @@ func assistantLineEvents(line string) []assistantStreamEvent {
 				done := assistantStreamEvent{Kind: "toolDone", ID: strings.TrimSpace(block.ToolUseID), Failed: block.IsError}
 				// An Agent result is the subagent's report to Main Bot; it is
 				// kept for the side panel, other tool results are not.
-				if report := assistantResultText(block.Content); assistantAgentIDRe.MatchString(report) {
-					done.AgentID = assistantAgentIDRe.FindStringSubmatch(report)[1]
-					done.Output = truncateRunes(assistantAgentReport(report), 8000)
+				report := assistantResultText(block.Content)
+				if match := assistantAgentIDRe.FindStringSubmatch(report); match != nil {
+					done.AgentID = match[1]
+					done.Output = assistantAgentReport(report)
 				}
-				out = append(out, done)
+				if done, ok := tasks.result(done, report, metadata); ok {
+					out = append(out, done)
+				}
 			}
 		}
 		return out
 	case "system":
+		switch evt.Subtype {
+		case "task_started", "task_updated", "task_notification", "task_progress":
+			if event, ok := tasks.notification(evt.assistantTaskEvent); ok {
+				return []assistantStreamEvent{event}
+			}
+			return nil
+		}
 		return []assistantStreamEvent{{Kind: "status", Text: "已连接模型，开始思考…"}}
 	}
 	return nil
@@ -291,6 +328,10 @@ var assistantCLINoticeRe = regexp.MustCompile(`^Tool "[^"]+" does not exist in t
 
 func assistantCLINoticeText(text string) bool {
 	return assistantCLINoticeRe.MatchString(strings.TrimSpace(text))
+}
+
+func assistantDispatchTool(name string) bool {
+	return strings.EqualFold(name, "Agent") || strings.EqualFold(name, "Task")
 }
 
 func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistantStreamEvent, bool) {
@@ -307,7 +348,7 @@ func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistant
 		text += " · " + detail
 	}
 	event := assistantStreamEvent{Kind: "tool", Tool: tool, Detail: detail, Text: text, ID: strings.TrimSpace(id)}
-	if name == "Agent" || name == "Task" {
+	if assistantDispatchTool(name) {
 		var dispatch struct {
 			SubagentType string `json:"subagent_type"`
 			Prompt       string `json:"prompt"`
@@ -316,7 +357,7 @@ func assistantToolStreamEvent(id, name string, input json.RawMessage) (assistant
 		}
 		_ = json.Unmarshal(input, &dispatch)
 		event.Subagent = strings.TrimSpace(dispatch.SubagentType)
-		event.Input = truncateRunes(strings.TrimSpace(dispatch.Prompt), 8000)
+		event.Input = strings.TrimSpace(dispatch.Prompt)
 		event.Model = assistantDispatchModel(dispatch.Model)
 		// A resumed dispatch names its agent up front, so the panel can put
 		// it on that agent's row while it runs.
@@ -333,6 +374,11 @@ var assistantAgentIDRe = regexp.MustCompile(`Agent ID:\s*(agent-[A-Za-z0-9-]+)`)
 // model produced, such as "<synthetic>" on a synthesized assistant message.
 func assistantPlaceholderModel(model string) bool {
 	return strings.HasPrefix(model, "<") && strings.HasSuffix(model, ">")
+}
+
+func assistantJSONErrorSet(raw json.RawMessage) bool {
+	value := strings.TrimSpace(string(raw))
+	return value != "" && value != "null" && value != `""` && value != "false"
 }
 
 // assistantDispatchModel is the model an Agent call names for its subagent.
@@ -434,7 +480,7 @@ func assistantToolDisplay(name string, input json.RawMessage) (string, string) {
 		return ""
 	}
 	switch name {
-	case "Agent", "Task":
+	case "Agent", "Task", "agent", "task":
 		return name, truncateRunes(str("description"), 160)
 	case "workbench_publish_artifact":
 		if title := str("title"); title != "" {

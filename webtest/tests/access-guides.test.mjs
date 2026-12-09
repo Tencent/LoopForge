@@ -3,6 +3,46 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('global search finds a requirement by its displayed key after a cold start', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/issues', [{id:'refund', projectId:'support', number:17, title:'Refund handoff'}]);
+  app.evaluate(`state.data.projects=[{id:'support',key:'CARE'}];state.data.issues=[];state.issueSnapshotReady=false;openCommandPalette()`);
+  app.document.querySelector('#commandSearch').value = 'care-17';
+  app.evaluate('renderCommandResults()');
+  await settle(5);
+  const result = app.document.querySelector('#commandResults button');
+  assert.match(result.textContent, /Refund handoff/);
+  assert.match(result.textContent, /CARE-17/);
+});
+
+test('global search lists LOOPs for their former name SOP and for 工作流程', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`state.data.projects=[{id:'support',name:'Support',key:'CARE'}];state.projectFilter='support';state.data.issues=[];state.issueSnapshotReady=true;state.data.workflows=[{id:'wf-review',projectId:'support',name:'需求评审',status:'published'},{id:'generic-backend-delivery',name:'通用后端交付',generic:true}];openCommandPalette()`);
+  for (const query of ['SOP', '工作流程']) {
+    app.document.querySelector('#commandSearch').value = query;
+    app.evaluate('renderCommandResults()');
+    const text = app.document.querySelector('#commandResults').textContent;
+    assert.match(text, /需求评审/, query);
+    assert.match(text, /通用后端交付/, query);
+  }
+});
+
+test('opening a search result keeps its project and requirement in the URL until the drawer closes', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const issue = { id: 'handoff', projectId: 'night', number: 3, title: 'Shift report' };
+  app.router.get('/api/issues/handoff', { issue, comments: [] });
+  app.evaluate(`state.data.projects=[{id:'night',name:'Night',key:'NT'}];state.projectFilter='previous'`);
+  await app.evaluate(`openCommandIssue(${JSON.stringify(issue)})`);
+  assert.equal(app.evaluate('state.projectFilter'), 'night');
+  assert.equal(app.evaluate('location.hash'), '#/issues');
+  assert.equal(app.evaluate("new URL(location.href).searchParams.get('issueId')"), 'handoff');
+  app.evaluate('closeIssueDrawer()');
+  assert.equal(app.evaluate("new URL(location.href).searchParams.has('issueId')"), false);
+});
+
 test('token management renders CLI-agnostic MCP prompt, standing setup card, and credential hints', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -52,6 +92,10 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   for (const [id, label] of Object.entries({cursor:'Cursor CLI', opencode:'OpenCode', agy:'Antigravity', kimi:'Kimi Code', pi:'Pi', dsh:'DeepSeek Harness', zcode:'ZCode'})) {
     assert.equal(app.evaluate(`credentialHint('${label} 拒绝了你的 API Key（401/403）').field`), 'agentCli.' + id);
   }
+  const cursorGuide = app.evaluate("credentialKind('agentCli.cursor').guide");
+  assert.equal(cursorGuide[0][1], 'https://grok.com/dashboard/api-keys');
+  assert.match(cursorGuide[1][0], /Sign in to the Cursor CLI and SDK/);
+  assert.match(cursorGuide[2][0], /grok_.*crsr_/);
   assert.equal(app.evaluate("credentialHint('平台共享 CodeBuddy 支持以下模型（flash）。使用其他模型时，请选择已配置个人凭据的执行器').field"), 'executors');
   assert.equal(app.evaluate("credentialHint('拒绝了你的 API Key')"), null);
 
@@ -376,9 +420,14 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   app.document.querySelector('[data-copy-revealed]').click();
   assert.equal(copied, 'af_live_secret');
 
-  // Revoking the newly created token clears its one-time reveal.
-  app.router.get('/api/auth/tokens', [{ id: 'tok-live', name: 'Automation', prefix: 'af_', retrievable: true, createdAt: '2026-10-20T10:00:00Z' }]);
-  app.router.delete('/api/auth/tokens/tok-live', { ok: true });
+  // The API keeps a revoked token's metadata in the list for audit.
+  const token = { id: 'tok-live', name: 'Automation', prefix: 'af_', retrievable: true, createdAt: '2026-10-20T10:00:00Z' };
+  let listedTokens = [token];
+  app.router.get('/api/auth/tokens', () => listedTokens);
+  app.router.delete('/api/auth/tokens/tok-live', () => {
+    listedTokens = [{ ...token, retrievable: false, revokedAt: '2026-10-21T10:00:00Z' }];
+    return { ok: true };
+  });
   await app.evaluate(`loadAccessTokens()`);
   await settle(2);
   app.document.querySelector('[data-revoke-token="tok-live"]').click();
@@ -386,6 +435,10 @@ test('MCP setup button copies HTTPS endpoint and new key without distinguishing 
   app.document.querySelector('#confirmOkBtn').click();
   await settle(8);
   assert.equal(app.evaluate('state.revealedToken'), '');
+  const list = app.document.querySelector('#accessBody .token-list');
+  assert.equal(list.querySelector('.token-row'), null, 'the revoked key is removed from the management list');
+  assert.ok(list.querySelector('.token-empty'), 'revoking the last key shows the empty state');
+  assert.equal(app.document.querySelector('#accessBody [data-mcp-token-select]'), null);
 });
 
 test('leaving 访问密钥 clears cached revealed token secrets', async (t) => {

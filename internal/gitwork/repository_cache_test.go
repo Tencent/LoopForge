@@ -66,7 +66,7 @@ func TestCloneFromRepositoryCacheKeepsAnIndependentCheckout(t *testing.T) {
 	ctx := context.Background()
 
 	workspace := t.TempDir()
-	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", workspace, true, procwatch.Options{}); err != nil {
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", workspace, CloneOptions{SingleBranch: true}, procwatch.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	cache := filepath.Join(root, "service.git")
@@ -85,11 +85,17 @@ func TestCloneFromRepositoryCacheKeepsAnIndependentCheckout(t *testing.T) {
 
 	next := cacheTestCommit(t, origin, "c.txt")
 	branchWorkspace := t.TempDir()
-	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "feature", branchWorkspace, true, procwatch.Options{}); err != nil {
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "feature", branchWorkspace, CloneOptions{Shallow: true}, procwatch.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if head := cacheTestGit(t, branchWorkspace, "rev-parse", "HEAD"); head != feature {
 		t.Fatalf("branch clone HEAD = %s, want %s", head, feature)
+	}
+	if count := cacheTestGit(t, branchWorkspace, "rev-list", "--count", "HEAD"); count != "1" {
+		t.Fatalf("shallow checkout has %s commits, want 1", count)
+	}
+	if count := cacheTestGit(t, cache, "--git-dir=.", "rev-list", "--count", "refs/heads/feature"); count != "2" {
+		t.Fatalf("host cache lost history: got %s commits, want 2", count)
 	}
 	if got := cacheTestGit(t, cache, "--git-dir=.", "rev-parse", "refs/heads/main"); got != next {
 		t.Fatalf("cache main = %s, want the fetched %s", got, next)
@@ -97,7 +103,7 @@ func TestCloneFromRepositoryCacheKeepsAnIndependentCheckout(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	err := CloneFromRepositoryCache(cancelled, root, "service", remote, "main", t.TempDir(), false, procwatch.Options{})
+	err := CloneFromRepositoryCache(cancelled, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled checkout error = %v", err)
 	}
@@ -125,7 +131,7 @@ func TestCloneFromRepositoryCacheReplacesABrokenCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := RepositoryCachePath(root, "service")
-	if err := CloneFromRepositoryCache(context.Background(), root, "service", "file://"+origin, "main", t.TempDir(), false, procwatch.Options{}); err != nil {
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", "file://"+origin, "main", t.TempDir(), CloneOptions{}, procwatch.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := cacheTestGit(t, dir, "--git-dir=.", "rev-parse", "refs/heads/main"); got != head {
@@ -139,7 +145,7 @@ func TestCloneFromRepositoryCacheReplacesABrokenCache(t *testing.T) {
 	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := CloneFromRepositoryCache(context.Background(), root, "service", "file://"+origin, "main", workspace, false, procwatch.Options{}); err == nil {
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", "file://"+origin, "main", workspace, CloneOptions{}, procwatch.Options{}); err == nil {
 		t.Fatal("nonempty workspace accepted for clone")
 	}
 	if content, err := os.ReadFile(file); err != nil || string(content) != "keep" {
@@ -155,7 +161,7 @@ func TestRepositoryCacheRefreshFollowsRemoteDefaultBranch(t *testing.T) {
 	remote := "file://" + origin
 	clone := func(workspace string) {
 		t.Helper()
-		if err := CloneFromRepositoryCache(ctx, root, "service", remote, "previous", workspace, false, procwatch.Options{}); err != nil {
+		if err := CloneFromRepositoryCache(ctx, root, "service", remote, "previous", workspace, CloneOptions{}, procwatch.Options{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -174,7 +180,7 @@ func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
 	cacheTestGit(t, origin, "init", "-q", "-b", "main")
 	cacheTestCommit(t, origin, "a.txt")
 	remote := "file://" + origin
-	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), false, procwatch.Options{}); err != nil {
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("waiting for lock", func(t *testing.T) {
@@ -185,7 +191,7 @@ func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
 		defer unlock()
 		timed, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		err = CloneFromRepositoryCache(timed, root, "service", remote, "main", t.TempDir(), false, procwatch.Options{
+		err = CloneFromRepositoryCache(timed, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{
 			Timeout: 200 * time.Millisecond, TimeoutEnv: CloneTimeoutEnv,
 		})
 		if !procwatch.Stopped(err) || !strings.Contains(err.Error(), CloneTimeoutEnv) {
@@ -210,7 +216,7 @@ exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
 		t.Setenv("LOOPFORGE_TEST_CACHE_CLONE", marker)
 		t.Setenv("LOOPFORGE_TEST_REAL_GIT", git)
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		err = CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), false, procwatch.Options{
+		err = CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{
 			Timeout: 2 * time.Second, TimeoutEnv: CloneTimeoutEnv,
 		})
 		if !procwatch.Stopped(err) || !strings.Contains(err.Error(), CloneTimeoutEnv) {
