@@ -470,7 +470,11 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			if breakdown.NodeStatuses == nil {
 				breakdown.NodeStatuses = make(map[string]int)
 			}
-			breakdown.NodeStatuses[nodeRun.Status]++
+			if nodeRun.Overridden() {
+				breakdown.NodeStatuses["overridden"]++
+			} else {
+				breakdown.NodeStatuses[nodeRun.Status]++
+			}
 			if !nodeRun.StartedAt.IsZero() || nodeRun.Attempt > 0 || nodeRun.Status == "succeeded" || nodeRun.Status == "failed" {
 				breakdown.StartedNodes++
 			}
@@ -484,6 +488,12 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			if nodeRun.Status == "failed" && strings.TrimSpace(nodeRun.Error) != "" {
 				currentFailures[analyticsRunNode{run.ID, nodeID}] = analyticsCurrentFailure{
 					code: normalizeFailure(nodeRun.Error), startedAt: nodeRun.StartedAt,
+				}
+			} else if nodeRun.Overridden() && strings.TrimSpace(nodeRun.HumanOverride.Reason) != "" {
+				// A failure a human let through is still a failure of this node;
+				// a matching node.failed event (manual pass) dedupes it below.
+				currentFailures[analyticsRunNode{run.ID, nodeID}] = analyticsCurrentFailure{
+					code: normalizeFailure(nodeRun.HumanOverride.Reason), startedAt: nodeRun.StartedAt,
 				}
 			}
 			if !overview {
@@ -1214,7 +1224,12 @@ func accumulateNode(values map[string]*analyticsAccumulator, key, name string, n
 		}
 		value.models[node.Model]++
 	}
-	countBreakdownStatus(&value.item, node.Status, node.Status == "running" || node.Status == "waiting_approval")
+	status := node.Status
+	if node.Overridden() {
+		status = "failed"
+		value.item.OverriddenNodes++
+	}
+	countBreakdownStatus(&value.item, status, node.Status == "running" || node.Status == "waiting_approval")
 	if node.Status == "failed" {
 		value.item.FailedNodes++
 	}

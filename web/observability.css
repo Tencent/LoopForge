@@ -118,6 +118,9 @@
 .graph-node.succeeded:before{background:var(--green)}
 .graph-node.failed:before{background:var(--red)}
 .graph-node.waiting_approval:before{background:var(--amber)}
+.graph-node.succeeded.overridden{border-color:rgba(251,191,36,.6)}
+.graph-node.succeeded.overridden:before{background:var(--amber)}
+.run-node-overridden{border-color:rgba(251,191,36,.45)}
 .graph-node .node-icon{width:32px;height:32px}
 .graph-node div{min-width:0}
 .graph-node b,.graph-node small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

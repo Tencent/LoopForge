@@ -69,7 +69,8 @@ function mergeLiveRun(id,incoming,payload){
     const priorResult=newAttempt?{}:prev;
     nodes[k]={...prev,...n,output:n.output||priorResult.output,outputTail:n.outputTail||(n.output?undefined:priorResult.outputTail),error:n.error||priorResult.error,
       recoveryState:n.recoveryState||(n.status===prev.status?priorResult.recoveryState:undefined),
-      failureKind:n.recoveryState?n.failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback};
+      failureKind:n.recoveryState?n.failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback,
+      humanOverride:n.humanOverride||(n.status==='succeeded'&&prev.status==='succeeded'&&!newAttempt?prev.humanOverride:undefined)};
   }
   return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
@@ -1477,7 +1478,8 @@ function nodeInspectorIsRunning(run,nodeId){
 }
 function graphNodeClass(run,nodeId,gv=graphNodeView(run,nodeId)){
   const running=gv.cls==='running'&&nodeInspectorIsRunning(run,nodeId);
-  return `graph-node ${gv.cls}${running?' is-running':''}${state.selectedRunNode===nodeId?' selected':''}`;
+  const overridden=gv.cls==='succeeded'&&run.nodes?.[nodeId]?.humanOverride;
+  return `graph-node ${gv.cls}${overridden?' overridden':''}${running?' is-running':''}${state.selectedRunNode===nodeId?' selected':''}`;
 }
 function patchRunLive(r){
   const host=$('#runDetail');if(!host||host.dataset.runId!==r.id||host.dataset.controlSignature!==runControlSignature(r)){renderRunDetail(r);return}
@@ -2448,6 +2450,8 @@ function runNodeForDisplay(run,node){
   return node||{};
 }
 function runStepStatusText(result){
+  if(result?.status==='succeeded'&&result.humanOverride?.kind==='approve')return lfT('人工批准（原失败）','Approved despite failure');
+  if(result?.status==='succeeded'&&result.humanOverride?.kind==='pass')return lfT('人工跳过','Skipped by operator');
   if(result?.status==='succeeded')return /^(?:人工(?:通过|跳过)|已人工跳过|manually passed|passed by operator|skipped by operator)/i.test(result.activity||'')?lfT('人工跳过','Skipped by operator'):lfT('执行完成','Execution finished');
   if(result?.status==='waiting_approval'&&/用户暂停|paused by user/i.test(String(result.activity||'')))return lfT('已暂停','Paused');
   return statusText(result?.status)||lfT('待执行','Pending');
@@ -3311,6 +3315,10 @@ function renderNodeArtifactList(list,run,nodeId){
 function runNodeFailureHTML(node){
   const recovery=runRecoveryGuidance(node);
   if(recovery)return `<div class="run-node-failure" role="alert"><b data-i18n-data>${lfT('节点失败原因','Step failure reason')}</b><p data-i18n-data>${recovery.reason}</p><p data-i18n-data>${recovery.next}</p>${failureDiagnosticsHTML(node.error)}</div>`;
+  if(node.status==='succeeded'&&node.humanOverride){
+    const original=String(node.humanOverride.reason||'').trim();
+    return `<div class="run-node-failure run-node-overridden" role="note"><b data-i18n-data>${lfT('人工放行的失败','Overridden failure')}</b><p data-i18n-data>${lfT('该节点执行失败，但已被人工批准继续下游。原失败原因：','This step failed, but a human approved continuing downstream. Original failure:')}</p>${original?`<p>${escapeHTML(original)}</p>`:''}</div>`;
+  }
   if(node.status!=='failed')return '';
   const reason=String(node.error||'').trim();
   return `<div class="run-node-failure" role="alert"><b data-i18n-data>${lfT('节点失败原因','Step failure reason')}</b><p data-i18n-data>${escapeHTML(reason||lfT('未记录失败原因，请查看实时轨迹和执行日志。','No failure reason was recorded. Check the execution trace and logs.'))}</p>${credentialActionHTML(reason)}</div>`;

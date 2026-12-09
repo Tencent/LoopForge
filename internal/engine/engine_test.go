@@ -2310,6 +2310,12 @@ func TestPassFailedScriptContinuesDownstream(t *testing.T) {
 	if current.Nodes["next"].Status != "succeeded" {
 		t.Fatalf("downstream should continue, next=%+v", current.Nodes["next"])
 	}
+	if o := current.Nodes["hard"].HumanOverride; o == nil || o.Kind != domain.HumanOverridePass || o.Reason == "" {
+		t.Fatalf("pass must record a human override with the original failure: %+v", o)
+	}
+	if current.Nodes["next"].HumanOverride != nil {
+		t.Fatalf("downstream node must not carry an override: %+v", current.Nodes["next"].HumanOverride)
+	}
 	if current.HumanContext != "人工确认脚本误报" {
 		t.Fatalf("humanContext = %q", current.HumanContext)
 	}
