@@ -891,9 +891,13 @@ function credentialPanelHTML(user){
   </div>`;
 }
 function credentialConfiguredCount(user){
-  // A GitHub token is saved as a Git HTTPS token and sets both flags; only
-  // tokens for other hosts make Git HTTPS a separate type.
-  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)&&!(kind.key==='gitHttpCredentials'&&user.gitHubCredentialConfigured&&!credentialUI().gitHttpOtherHosts)).length;
+  // gitHttpCredentialsConfigured also covers the GitHub token and managed
+  // credentials; once the list is loaded, only personal tokens for other
+  // hosts make Git HTTPS a separate type.
+  const otherHosts=credentialUI().gitHttpOtherHosts;
+  const count=CREDENTIAL_KINDS.filter(kind=>kind.key==='gitHttpCredentials'
+    ?otherHosts??(credentialConfigured(kind,user)&&!user.gitHubCredentialConfigured)
+    :credentialConfigured(kind,user)).length;
   if(!count)return lfT('尚未保存个人凭据','No personal credentials saved yet');
   return lfT(`已保存 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} saved`);
 }

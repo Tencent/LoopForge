@@ -94,6 +94,34 @@ test('personal settings counts Git HTTPS tokens for other hosts separately from 
   assert.equal(await render(), '已保存 1 类个人凭据');
 });
 
+test('managed Git credentials alone do not count as personal credentials', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const managed = {id:'managed',name:'内部托管凭据',host:'git.example.test',platform:'gitlab',managed:true};
+  const github = {id:'gh',name:'GitHub',host:'github.com',platform:'github'};
+  let credentials = [managed];
+  app.router.get('/api/users/1/git-http-credentials', () => credentials);
+  app.router.delete('/api/users/1/git-http-credentials/gh', () => (credentials = [managed]));
+  const count = () => app.document.querySelector('[data-credential-configured-count]').textContent;
+  const render = async (flags) => {
+    app.evaluate(`
+      state.currentUser={...state.data.users[0],id:1,isGuest:false,gitHttpCredentialsConfigured:true,...${JSON.stringify(flags)}};
+      state.data.users[0]=state.currentUser;
+      renderPersonalSettings();
+    `);
+    await settle(4);
+  };
+  await render({ gitHubCredentialConfigured: false });
+  assert.equal(count(), '尚未保存个人凭据');
+
+  credentials = [github, managed];
+  await render({ gitHubCredentialConfigured: true });
+  assert.equal(count(), '已保存 1 类个人凭据');
+  await app.evaluate(`deleteCredential('gitToken')`);
+  assert.ok(app.router.calls.some((call) => call.method === 'DELETE' && call.path === '/api/users/1/git-http-credentials/gh'));
+  assert.equal(count(), '尚未保存个人凭据');
+});
+
 test('English personal settings summary says not every credential is required', async (t) => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
