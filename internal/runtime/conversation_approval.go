@@ -152,7 +152,11 @@ func installConversationDSHPlugin(root string, command CommandSpec, source strin
 // the first turn wait minutes, or indefinitely without registry access. The
 // approval plugin imports nothing, so declare the package already installed;
 // OpenCode skips the install when node_modules exists and both manifests name
-// it. Existing files are kept.
+// it. A HOME with any of these entries keeps OpenCode's own install, which
+// local plugins importing the package may rely on. node_modules is created
+// last, so an interrupted seed leaves that install in place.
+const openCodePluginNodeModules = ".config/opencode/node_modules"
+
 var openCodePluginDependencyFiles = []struct{ rel, data string }{
 	{".config/opencode/package.json", `{"dependencies":{"@opencode-ai/plugin":"*"}}`},
 	{".config/opencode/package-lock.json", `{"lockfileVersion":3,"requires":true,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}`},
@@ -164,13 +168,17 @@ func seedOpenCodePluginDependencies(home AgentCLIHome) error {
 		return err
 	}
 	defer root.Close()
-	if err := root.MkdirAll(".config/opencode/node_modules", 0o700); err != nil {
-		return err
+	for _, rel := range []string{openCodePluginNodeModules, openCodePluginDependencyFiles[0].rel, openCodePluginDependencyFiles[1].rel} {
+		if _, err := root.Lstat(rel); err == nil {
+			return nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	for _, file := range openCodePluginDependencyFiles {
 		f, err := root.OpenFile(file.rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
-			continue
+			return nil
 		}
 		if err != nil {
 			return err
@@ -183,7 +191,7 @@ func seedOpenCodePluginDependencies(home AgentCLIHome) error {
 			return err
 		}
 	}
-	return nil
+	return root.Mkdir(openCodePluginNodeModules, 0o700)
 }
 
 func conversationReplaceFlag(argv []string, name, value string) []string {

@@ -449,15 +449,51 @@ func TestOpenCodeApprovalDeclaresPluginDependencyInstalled(t *testing.T) {
 		t.Fatalf("package-lock.json = %s, %v", data, err)
 	}
 
-	installed := `{"dependencies":{"@opencode-ai/plugin":"1.19.6","fixture":"1.0.0"}}`
-	if err := os.WriteFile(filepath.Join(config, "package.json"), []byte(installed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(filepath.Join(config, "package.json")); string(data) != installed {
-		t.Fatalf("existing package.json replaced: %s", data)
+}
+
+func TestOpenCodeApprovalKeepsExistingPluginDependencyInstall(t *testing.T) {
+	manifest := `{"dependencies":{"@opencode-ai/plugin":"1.19.6","fixture":"1.0.0"}}`
+	lock := `{"lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.6","fixture":"1.0.0"}}}}`
+	for name, existing := range map[string]map[string]string{
+		"manifests without node_modules": {"package.json": manifest, "package-lock.json": lock},
+		"manifest only":                  {"package.json": manifest},
+		"node_modules only":              {"node_modules/": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			config := filepath.Join(root, "home", ".config", "opencode")
+			if err := os.MkdirAll(config, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for rel, data := range existing {
+				var err error
+				if strings.HasSuffix(rel, "/") {
+					err = os.Mkdir(filepath.Join(config, rel), 0o700)
+				} else {
+					err = os.WriteFile(filepath.Join(config, rel), []byte(data), 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range []string{"node_modules/", "package.json", "package-lock.json"} {
+				data, err := os.ReadFile(filepath.Join(config, rel))
+				want, ok := existing[rel]
+				switch {
+				case strings.HasSuffix(rel, "/"):
+					if _, statErr := os.Stat(filepath.Join(config, rel)); ok != (statErr == nil) {
+						t.Fatalf("%s present=%v, want %v", rel, statErr == nil, ok)
+					}
+				case !ok && !os.IsNotExist(err):
+					t.Fatalf("%s was created: %s", rel, data)
+				case ok && string(data) != want:
+					t.Fatalf("%s replaced: %s", rel, data)
+				}
+			}
+		})
 	}
 }
 
