@@ -462,8 +462,13 @@ function renderMarkdown(md, options={}){
     if(line.trim().startsWith('```')){
       if(inCode){
         const rawCode=codeLines.join('\n');
-        const highlighted=highlightCode(rawCode, codeLang);
-        out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
+        if(options.diagrams && codeLang.toLowerCase()==='mermaid'){
+          const loadingText=typeof lfT==='function'?lfT('正在绘制图表…','Rendering diagram…'):'正在绘制图表…';
+          out.push(`<figure class="artifact-mermaid"><span role="status">${escapeHTML(loadingText)}</span><pre hidden><code>${escapeHTML(rawCode)}</code></pre></figure>`);
+        }else{
+          const highlighted=highlightCode(rawCode, codeLang);
+          out.push(`<div class="md-code-block" data-lang="${escapeHTML((codeLang||'').toLowerCase())}"><div class="md-code-header"><span class="md-code-lang">${escapeHTML(codeLang||'TEXT')}</span>${copyButton}</div><pre><code>${highlighted}</code></pre></div>`);
+        }
         inCode=false;codeLang='';codeLines=[];
       } else {
         flushList();

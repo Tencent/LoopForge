@@ -959,9 +959,9 @@ function formatRunTextForCopy(text,summary,hasReads){
   });
   return `${formatted}\n\n${tr('参考来源','References')}:\n${lines.join('\n')}`;
 }
-function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
+function renderMarkdownWithKnowledgeCitations(content,summary,hasReads,options={}){
   const raw=hasReads?collapseRunAdjacentDuplicateCitations(content,summary):String(content||'');
-  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw);
+  if(!hasReads||!raw.includes('[[knowledge:'))return renderMarkdown(raw,options);
   let prefix='LFKBCITETOKEN';
   while(raw.includes(prefix))prefix+='X';
   const tokens=[];
@@ -970,7 +970,7 @@ function renderMarkdownWithKnowledgeCitations(content,summary,hasReads){
     tokens.push({full,id});
     return `${prefix}${idx}END`;
   });
-  const html=renderMarkdown(masked);
+  const html=renderMarkdown(masked,options);
   const skipRe=/(<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>|<a\b[^>]*>[\s\S]*?<\/a>|<[^>]+>)/gi;
   const tokRe=new RegExp(`${prefix}(\\d+)END`,'g');
   let out='',last=0,seg;
@@ -4127,6 +4127,39 @@ function downloadArtifactFile(url,artifact){
   a.click();
   a.remove();
 }
+let artifactDiagramId=0;
+async function drawArtifactDiagram(figure,loadRenderer){
+  const source=figure.querySelector('code')?.textContent||'';
+  const fallbackTitle=typeof lfT==='function'?lfT('架构图','Diagram'):'架构图';
+  const title=figure.previousElementSibling?.matches('h1,h2,h3,h4,h5,h6') ? figure.previousElementSibling.textContent : fallbackTitle;
+  try{
+    const {renderDiagram}=await (typeof loadRenderer==='function'?loadRenderer():import('/chatbot/render-diagram.js'));
+    if(!figure.isConnected)return;
+    const svg=await renderDiagram('artifact-diagram-'+(++artifactDiagramId),source);
+    if(!figure.isConnected)return;
+    const img=new Image();
+    img.alt=title;
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    if(typeof img.decode==='function')await img.decode();
+    if(!figure.isConnected)return;
+    const svgEl=new DOMParser().parseFromString(svg,'image/svg+xml').documentElement;
+    const box=svgEl?.viewBox?.baseVal;
+    const vb=!box&&svgEl?.getAttribute?.('viewBox')?svgEl.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number):null;
+    const w=box?box.width:(vb&&vb.length===4?vb[2]:0);
+    const h=box?box.height:(vb&&vb.length===4?vb[3]:0);
+    if(w>0&&h>0){
+      img.width=Math.ceil(w);
+      img.height=Math.ceil(h);
+      img.style.minWidth=Math.ceil(w*0.85)+'px';
+    }
+    figure.replaceChildren(img);
+  }catch{
+    const status=figure.querySelector('span');
+    if(status)status.textContent=typeof lfT==='function'?lfT('图表未能渲染，请检查图表定义。','Could not render diagram. Please check the diagram syntax.'):'图表未能渲染，请检查图表定义。';
+    const pre=figure.querySelector('pre');
+    if(pre)pre.hidden=false;
+  }
+}
 async function previewArtifact(run,artifactId,opener){
   const artifact=(run.artifacts||[]).find(a=>a.id===artifactId);
   if(!artifact)return;
@@ -4186,7 +4219,7 @@ async function previewArtifact(run,artifactId,opener){
     let viewport='desktop';
 
     function renderModal(){
-      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true):renderMarkdown(content)):'';
+      const previewHTML=isMd?(artReads.length?renderMarkdownWithKnowledgeCitations(content,artSummary,true,{diagrams:true}):renderMarkdown(content,{diagrams:true})):'';
       const footerHTML=isMd&&artReads.length?artifactKnowledgeFooterHTML(artReads,artSummary):'';
       const modeSwitchHTML=canPreview?`
         <div class="artifact-view-mode">
@@ -4246,6 +4279,7 @@ async function previewArtifact(run,artifactId,opener){
         });
       }else if(isMd&&viewMode==='preview'){
         bindKnowledgeCiteInteractions(host);
+        host.querySelectorAll('.artifact-mermaid').forEach(fig=>drawArtifactDiagram(fig));
         if(typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(host);
       }
 
