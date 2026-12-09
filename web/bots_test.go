@@ -277,6 +277,13 @@ const bot={id:'b1',name:'release alerts',channel:'wecom_webhook',enabled:true,he
 const list=ctx.botListHTML([bot]);
 assert.match(list,/Webhook group chat/,'English UI shows the localized webhook group name');
 assert.ok(!list.includes('Webhook 所在群聊'),'English UI keeps no Chinese target name');
+vm.runInContext("botUI.items=[{id:'b1',name:'release alerts',channel:'wecom_webhook',enabled:true,health:'ready',ownerId:1,target:{id:'webhook',name:'Webhook 所在群聊',type:'group'}}];botUI.deliveries=[{id:'d1',botId:'b1',targetName:'Webhook 所在群聊',createdAt:'2026-12-09T00:00:00Z',status:'sent',sourceType:'run',eventType:'succeeded'}]",ctx);
+const delivery=vm.runInContext('botDeliveryHTML()',ctx);
+assert.match(delivery,/Webhook group chat/,'English delivery records show the localized webhook group name');
+assert.ok(!delivery.includes('Webhook 所在群聊'),'English delivery records keep no Chinese target name');
+vm.runInContext("botUI.items=[{id:'b3',name:'release room',channel:'feishu',enabled:true,ownerId:1,target:{id:'chat-1',name:'Release room',type:'group'}}];botUI.deliveries=[{id:'d3',botId:'b3',targetName:'Release room',createdAt:'2026-12-09T00:00:00Z',status:'sent',sourceType:'run',eventType:'succeeded'}]",ctx);
+const other=vm.runInContext('botDeliveryHTML()',ctx);
+assert.match(other,/Release room/,'other channels keep the real chat name');
 const zh={lfT:zh=>zh,escapeHTML:x=>String(x??''),isPlatformAdmin:()=>false,currentProject:()=>null,state:{authRequired:false}};
 vm.createContext(zh);vm.runInContext(fs.readFileSync('app/bots.js','utf8'),zh);
 assert.match(zh.botListHTML([bot]),/Webhook 所在群聊/,'Chinese UI keeps the original name');`
