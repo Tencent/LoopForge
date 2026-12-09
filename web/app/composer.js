@@ -10,60 +10,106 @@ function reqDescription(){
 function reqTitle(){
   return ($('#reqTitle')?.value||'').trim();
 }
-const reqImageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif']);
-const reqImages=[];
+const reqAttachments=[];
 
 function setReqPreview(show){
   const preview=$('#reqMarkdownPreview');
+  if(!preview)return;
   preview.hidden=!show;
   $('#chatInput').hidden=show;
   $('#reqPreviewToggle').setAttribute('aria-pressed',String(show));
-  if(show)preview.innerHTML=renderRequirementMarkdown(reqDescription())||`<p class="req-preview-empty">${typeof lfT==='function'?lfT('暂无文字描述','Nothing to preview yet'):'暂无文字描述'}</p>`;
-  else preview.replaceChildren();
+  if(show){
+    preview.innerHTML=renderRequirementMarkdown(reqDescription())||`<p class="req-preview-empty">${typeof lfT==='function'?lfT('暂无文字描述','Nothing to preview yet'):'暂无文字描述'}</p>`;
+    if(typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(preview);
+  }else preview.replaceChildren();
 }
-function renderReqImages(){
+function renderReqAttachments(){
   const list=$('#reqImages');
-  list.hidden=!reqImages.length;
-  list.innerHTML=reqImages.map(({file,url},index)=>{
-    const label=file.name||(typeof lfT==='function'?lfT('图片','Image'):'图片');
-    const name=escapeHTML(label);
-    const remove=escapeHTML(typeof lfT==='function'?lfT(`移除图片 ${file.name||'图片'}`,`Remove image ${file.name||'Image'}`):`移除图片 ${file.name||'图片'}`);
-    return `<li><img src="${escapeHTML(url)}" alt="${name}"><button type="button" data-remove-req-image="${index}" aria-label="${remove}" data-i18n-skip-attrs="aria-label">${reqIcon('close',12)}</button></li>`;
-  }).join('');
-  const buttons=list.querySelectorAll('[data-remove-req-image]');
-  buttons.forEach((button,index)=>button.onclick=()=>{
-    if(requirementComposerBusy())return;
-    URL.revokeObjectURL(reqImages.splice(index,1)[0].url);
-    renderReqImages();
-    renderReqFooter();
-    const next=list.querySelectorAll('[data-remove-req-image]');
-    (next[index]||next[index-1]||($('#chatInput').hidden?$('#reqPreviewToggle'):$('#chatInput'))).focus();
+  if(!list)return;
+  if(typeof renderReqAttachmentTray==='function'){
+    renderReqAttachmentTray(list,reqAttachments,{
+      disabled:requirementComposerBusy(),
+      onRemove:index=>{
+        if(requirementComposerBusy())return;
+        const removed=reqAttachments.splice(index,1)[0];
+        if(removed?.url)URL.revokeObjectURL(removed.url);
+        renderReqAttachments();
+        renderReqFooter();
+        const next=list.querySelectorAll('[data-remove-att]');
+        (next[index]||next[index-1]||($('#chatInput').hidden?$('#reqPreviewToggle'):$('#chatInput'))).focus();
+      },
+      onInsertMarkdown:async item=>{
+        if(requirementComposerBusy())return;
+        try{
+          const text=(await resolveReqAssetText(item)).trim();
+          if(!text)return toast('该 Markdown 文件没有文字内容');
+          const input=$('#chatInput');
+          if(!input)return;
+          const cur=input.value.trim();
+          input.value=cur?`${cur}\n\n${text}`:text;
+          if(!$('#reqMarkdownPreview')?.hidden)setReqPreview(true);
+          onReqDescriptionInput();
+          toast(`已将 ${item.name} 填入需求描述`,'ok');
+        }catch(err){toast('读取 Markdown 失败：'+(err?.message||''),'err')}
+      },
+    });
+    return;
+  }
+  list.hidden=!reqAttachments.length;
+}
+function addReqAttachments(files){
+  if(requirementComposerBusy())return;
+  const {accepted,error}=validateReqAttachmentAddition(reqAttachments,files);
+  if(accepted.length){
+    reqAttachments.push(...accepted);
+    renderReqAttachments();
+    onReqDescriptionInput();
+  }
+  if(error)toast(error,'err');
+}
+function bindReqComposerDropzone(){
+  const box=$('#reqChatComposer');
+  if(!box||box.dataset.dropBound==='1')return;
+  box.dataset.dropBound='1';
+  let dragDepth=0;
+  const hasFiles=e=>Array.from(e.dataTransfer?.types||[]).includes('Files');
+  box.addEventListener('dragenter',e=>{
+    if(!hasFiles(e)||requirementComposerBusy())return;
+    e.preventDefault();
+    dragDepth++;
+    box.classList.add('is-dragover');
   });
-  hydrateReqIcons(list);
+  box.addEventListener('dragover',e=>{
+    if(!hasFiles(e)||requirementComposerBusy())return;
+    e.preventDefault();
+    if(e.dataTransfer)e.dataTransfer.dropEffect='copy';
+  });
+  box.addEventListener('dragleave',e=>{
+    if(!hasFiles(e))return;
+    dragDepth=Math.max(0,dragDepth-1);
+    if(dragDepth===0)box.classList.remove('is-dragover');
+  });
+  box.addEventListener('drop',e=>{
+    if(!hasFiles(e))return;
+    e.preventDefault();
+    dragDepth=0;
+    box.classList.remove('is-dragover');
+    if(requirementComposerBusy())return;
+    const files=Array.from(e.dataTransfer?.files||[]);
+    if(files.length)addReqAttachments(files);
+  });
 }
 function onReqDescriptionPaste(event){
   const clipboard=event.clipboardData;
   if(!clipboard||requirementComposerBusy())return;
   const files=Array.from(clipboard.files||[]);
-  const images=(files.length?files:Array.from(clipboard.items||[]).filter(item=>item.kind==='file').map(item=>item.getAsFile()))
-    .filter(file=>file?.type.startsWith('image/'));
-  if(!images.length)return;
+  const picked=(files.length?files:Array.from(clipboard.items||[]).filter(item=>item.kind==='file').map(item=>item.getAsFile())).filter(Boolean);
+  if(!picked.length)return;
   event.preventDefault();
   const text=clipboard.getData('text/plain');
   const input=event.currentTarget;
   if(text)input.setRangeText(text,input.selectionStart,input.selectionEnd,'end');
-  let error='';
-  let bytes=reqImages.reduce((total,{file})=>total+file.size,0);
-  for(const file of images){
-    if(!reqImageTypes.has(file.type)){error='图片格式须为 PNG、JPEG、WebP 或 GIF';continue}
-    if(reqImages.length>=8){error='每条需求最多添加 8 张图片';break}
-    if(!file.size||file.size>10*1024*1024||bytes+file.size>20*1024*1024){error='单张图片最多 10 MB，合计最多 20 MB';continue}
-    reqImages.push({file,url:URL.createObjectURL(file)});
-    bytes+=file.size;
-  }
-  renderReqImages();
-  onReqDescriptionInput();
-  if(error)toast(error,'err');
+  addReqAttachments(picked);
 }
 function projectTAPDReady(project){
   project=project||currentProject();
@@ -239,7 +285,8 @@ function reqRepoNames(ids){
   const repos=reqProjectRepositories();
   const names=(ids||[]).map(id=>repos.find(r=>r.id===id)?.name||id);
   if(!names.length)return '未选择';
-  return names.length===1?names[0]:`${names[0]} 等 ${names.length} 个`;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  return names.length===1?names[0]:t(`${names[0]} 等 ${names.length} 个`,`${names[0]} +${names.length-1}`);
 }
 function renderReqRepoChip(){
   const chip=$('#reqRepoChip');
@@ -273,15 +320,19 @@ function reqFooterNote(){
 }
 function renderReqFooter(){
   const creating=!!state.reqCreating;
-  const reason=reqTitle()||reqDescription()||reqImages.length?'':'请填写标题或描述';
+  const reason=reqTitle()||reqDescription()||reqAttachments.length?'':'请填写标题或描述';
   $('#reqTitle').readOnly=creating;
   $('#chatInput').readOnly=creating;
+  if($('#reqAttachBtn'))$('#reqAttachBtn').disabled=creating;
+  if($('#reqAddHtmlBtn'))$('#reqAddHtmlBtn').disabled=creating;
   $$('#reqImages button').forEach(button=>{button.disabled=creating});
   const create=$('#reqCreate'),chat=$('#reqCreateChat');
   if(create){
     create.disabled=creating||!!reason;
     create.title=reason;
-    create.innerHTML=creating==='issue'?'<span class="req-spin" aria-hidden="true"></span>正在创建…':'创建需求';
+    create.innerHTML=creating==='issue'
+      ? `<span class="req-spin" aria-hidden="true"></span>${lfT('正在创建…','Creating…')}`
+      : lfT('创建需求','Create requirement');
   }
   if(chat){
     chat.disabled=creating||!!reason;
@@ -322,7 +373,7 @@ function setReqTarget(target){
 }
 function updateReqCharCount(){
   const count=$('#reqCharCount'),len=($('#chatInput')?.value||'').length;
-  if(count)count.textContent=len?`${len} 字`:'';
+  if(count)count.textContent=len?lfT(`${len} 字`,`${len} chars`):'';
 }
 function onReqDescriptionInput(){
   updateReqCharCount();
@@ -344,7 +395,7 @@ function requirementComposerBusy(){
   return !!state.reqCreating;
 }
 function requirementComposerDirty(){
-  return requirementComposerBusy()||!!(reqTitle()||reqDescription()||reqImages.length);
+  return requirementComposerBusy()||!!(reqTitle()||reqDescription()||reqAttachments.length);
 }
 function persistRequirementComposer(){
   const modal=$('#requirementModal');
@@ -374,8 +425,8 @@ function resetRequirementComposer(){
   Object.assign(state,{reqCreating:'',reqTarget:'local',reqDelivery:'sop'});
   const preview=$('#reqWorkflowPreview');if(preview)preview.open=false;
   ['#reqBaseBranch','#reqTitle','#chatInput'].forEach(id=>{const el=$(id);if(el)el.value=''});
-  reqImages.splice(0).forEach(({url})=>URL.revokeObjectURL(url));
-  renderReqImages();
+  reqAttachments.splice(0).forEach(({url})=>{if(url)URL.revokeObjectURL(url)});
+  renderReqAttachments();
   setReqPreview(false);
   renderReqContext();
   renderReqTarget();
@@ -453,7 +504,10 @@ function clarifyToolLabel(tool){
 }
 function collectRequirementDraft(){
   const description=reqDescription();
-  const first=(description.split('\n').map(l=>l.trim()).find(Boolean)||'').replace(/^#{1,6}\s+/,'');
+  let first=(description.split('\n').map(l=>l.trim()).find(Boolean)||'').replace(/^#{1,6}\s+/,'');
+  if(!first&&!reqTitle()&&reqAttachments.length){
+    first=String(reqAttachments[0].name||'').replace(/\.[^.]+$/,'').trim();
+  }
   return {title:Array.from(reqTitle()||first).slice(0,80).join(''),description};
 }
 function rememberIssue(saved, prevId){
@@ -466,6 +520,7 @@ function rememberIssue(saved, prevId){
   }
   const idx=state.data.issues.findIndex(i=>i.id===saved.id);
   if(idx>=0)state.data.issues[idx]=saved;else state.data.issues.unshift(saved);
+  invalidateIssueSnapshots();
   return saved;
 }
 async function pushExistingIssueToTAPD(issue){
@@ -480,7 +535,7 @@ async function pushIssueToTAPDFromDetail(issueId){
     if(!projectTAPDReady((state.data.projects||[]).find(p=>p.id===current.projectId)))return toast('当前项目未配置 TAPD，无法同步');
     const updated=await pushExistingIssueToTAPD(current);
     renderIssues();
-    toast(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,'ok');
+    toast(lfT(`已在 TAPD 创建需求 ${updated.externalRef?.externalId||''}`,`Created requirement ${updated.externalRef?.externalId||''} in TAPD`),'ok');
     if(state.drawerOpen)openIssueDetail(updated.id);
   }catch(e){toast(e.message,'err')}
 }
@@ -491,7 +546,7 @@ async function createIssueFromChat(target,mode){
   const toChat=mode==='chat';
   if(target!=='local'&&target!=='tapd')return toast('请选择平台或 TAPD');
   const draft=collectRequirementDraft();
-  if(!draft.title&&!draft.description&&!reqImages.length){$('#reqTitle')?.focus();return toast('请填写标题或描述')}
+  if(!draft.title&&!draft.description&&!reqAttachments.length){$('#reqTitle')?.focus();return toast('请填写标题或描述')}
   if(target==='tapd'&&!projectTAPDReady())return toast('当前项目未配置 TAPD');
   if(state.reqCreating)return toast('正在建单，请勿重复点击');
   const useSOP=reqUsesSOP();
@@ -516,10 +571,10 @@ async function createIssueFromChat(target,mode){
       description:draft.description,
       priority:'medium',
     });
-    if(reqImages.length){
+    if(reqAttachments.length){
       const form=new FormData();
       form.append('issue',body);
-      for(const {file} of reqImages)form.append('images',file,file.name||'image');
+      for(const {file,name} of reqAttachments)form.append('attachments',file,name||file.name||'attachment');
       body=form;
     }
     let issue=await api('/api/issues',{method:'POST',body});
@@ -534,7 +589,7 @@ async function createIssueFromChat(target,mode){
     resetRequirementComposer();
     renderIssues();
     if(syncError)toast('已在平台建单，TAPD 同步失败：'+syncError,'err');
-    else if(target==='tapd')toast(`已创建需求并同步 TAPD ${issue.externalRef?.externalId||''}`,'ok');
+    else if(target==='tapd')toast(lfT(`已创建需求并同步 TAPD ${issue.externalRef?.externalId||''}`,`Requirement created and synced to TAPD ${issue.externalRef?.externalId||''}`),'ok');
     else toast(toChat?'已创建需求，在对话里继续澄清':(useSOP?'已在平台创建需求，可在详情里触发 LOOP':'已创建需求（不使用 LOOP）'),'ok');
     if(toChat)openIssueInChat(issue,{intent:'clarify'});
     else openIssueDetail(issue.id);

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"path"
 	"strconv"
@@ -27,6 +28,7 @@ type runsHandlers struct {
 	evalJobs       *runEvalHub
 	terminals      runtime.TerminalPool
 	assistant      *assistantHandlers
+	workspaceFiles runtime.WorkspaceRequestSlots
 }
 
 func (h *runsHandlers) analytics(c *gin.Context) {
@@ -418,17 +420,40 @@ func (h *runsHandlers) run(c *gin.Context) {
 			return
 		}
 		defer body.Close()
+		fileName := artifactFileName(artifact)
+		isHTML := isHTMLRunArtifact(artifact)
+		c.Header("ETag", `"`+artifact.SHA256+`"`)
+		if c.Query("download") == "1" {
+			c.Header("Content-Security-Policy", "default-src 'none'")
+			if cd := mime.FormatMediaType("attachment", map[string]string{"filename": fileName}); cd != "" {
+				c.Header("Content-Disposition", cd)
+			} else {
+				c.Header("Content-Disposition", "attachment")
+			}
+			mediaType := artifact.MediaType
+			if mediaType == "" || isHTML || strings.EqualFold(baseMediaType(mediaType), "image/svg+xml") {
+				mediaType = "application/octet-stream"
+			}
+			c.DataFromReader(http.StatusOK, artifact.Size, mediaType, body, nil)
+			return
+		}
 		mediaType := artifact.MediaType
-		if strings.HasPrefix(mediaType, "text/") {
+		if isHTML {
+			// HTML prototype deliverables execute in an opaque sandbox origin so scripts
+			// can drive the interactive prototype without reaching platform cookies,
+			// storage, or APIs.
+			c.Header("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+			c.Header("X-Frame-Options", "SAMEORIGIN")
+			mediaType = "text/html; charset=utf-8"
+		} else if strings.HasPrefix(mediaType, "text/") && !strings.Contains(mediaType, ";") {
 			mediaType += "; charset=utf-8"
 		}
-		c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", artifactFileName(artifact)))
-		c.Header("ETag", `"`+artifact.SHA256+`"`)
+		c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", fileName))
 		c.DataFromReader(http.StatusOK, artifact.Size, mediaType, body, nil)
 	case "/api/runs/:id/approve":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
@@ -436,7 +461,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
@@ -444,7 +469,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 	case "/api/runs/:id/retry":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			if h.prepareRunActivationWorkspace(c, id) {
@@ -457,6 +482,9 @@ func (h *runsHandlers) run(c *gin.Context) {
 			NodeID string `json:"nodeId"`
 		}
 		if decode(c, &req) {
+			if !h.requireRunNodeApprover(c, id, req.NodeID) {
+				return
+			}
 			respond(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":
@@ -498,14 +526,35 @@ func artifactFileName(artifact domain.Artifact) string {
 	return artifact.Name + artifactExtension(artifact.MediaType)
 }
 
+func baseMediaType(mediaType string) string {
+	return strings.ToLower(strings.TrimSpace(strings.Split(mediaType, ";")[0]))
+}
+
+func isHTMLRunArtifact(artifact domain.Artifact) bool {
+	if baseMediaType(artifact.MediaType) == "text/html" {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(strings.TrimSpace(artifact.Path)))
+	if ext == ".html" || ext == ".htm" {
+		return true
+	}
+	nameExt := strings.ToLower(path.Ext(strings.TrimSpace(artifact.Name)))
+	return nameExt == ".html" || nameExt == ".htm"
+}
+
 func artifactExtension(mediaType string) string {
-	if mediaType == "text/markdown" {
+	switch baseMediaType(mediaType) {
+	case "text/markdown":
 		return ".md"
-	}
-	if mediaType == "application/json" {
+	case "application/json":
 		return ".json"
+	case "text/html":
+		return ".html"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".txt"
 	}
-	return ".txt"
 }
 
 func runSummaries(runs []domain.Run, languages ...locale.Language) []domain.Run {
@@ -579,6 +628,7 @@ func publicRun(run domain.Run, summary bool, languages ...locale.Language) domai
 		}
 		newNodes[k] = &cp
 	}
+	domain.AttachWaitingApprovers(newNodes, run.WorkflowSnapshot)
 	run.Nodes = newNodes
 	if summary {
 		run.Telemetry = nil

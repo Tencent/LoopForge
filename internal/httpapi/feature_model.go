@@ -88,7 +88,7 @@ func personalCLIModel(user domain.User, engine string) string {
 	if assistantUsesBuiltinModels(user, engine) {
 		models = assistantEngineBuiltinModels(engine)
 	} else {
-		models, _ = assistantDiscoveredModelsFor(context.Background(), user, engine)
+		models = assistantDiscoveredModelsFor(context.Background(), user, engine).models
 	}
 	for _, model := range models {
 		if model.ID != assistantDefaultModel && assistantValidEngineModel(model.ID) {

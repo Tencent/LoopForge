@@ -978,6 +978,35 @@ func TestPrepareRepositoryChecksOutExistingRemoteWorkBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCheckedOutWorkBranch(t, workspace, ctx.WorkBranch, "fix\n")
+	if shallow, err := gitwork.IsShallowRepository(t.Context(), workspace); err != nil || shallow {
+		t.Fatalf("published work branch should have full history: shallow=%t err=%v", shallow, err)
+	}
+}
+
+// A single-branch workspace clone must not leave remote.origin.fetch so
+// narrow that a pushed work branch never gets refs/remotes/origin/<branch>:
+// `git push -u origin <branch>` succeeds but writes no tracking ref, and
+// `gh pr create` then refuses to run without --head ("you must first push
+// the current branch to a remote, or use the --head flag").
+func TestPrepareRepositoryTracksPushedWorkBranch(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	source, remote, workspace := filepath.Join(root, "source"), filepath.Join(root, "remote.git"), filepath.Join(root, "workspace")
+	writeGitRepoWithWorkBranch(t, source, remote, "feature/fix-issue-18")
+	ctx := domain.RepositoryContext{RepositoryID: "skillhub", CloneURL: remote, BaseBranch: "master", WorkBranch: "feature/agent-work"}
+	if err := prepareRepository(context.Background(), workspace, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if shallow, err := gitwork.IsShallowRepository(t.Context(), workspace); err != nil || !shallow {
+		t.Fatalf("new work branch should be shallow: shallow=%t err=%v", shallow, err)
+	}
+	mustGit(t, workspace, "config", "user.email", "test@example.com")
+	mustGit(t, workspace, "config", "user.name", "Test")
+	mustGit(t, workspace, "commit", "--allow-empty", "-m", "work")
+	mustGit(t, workspace, "push", "-u", "origin", ctx.WorkBranch)
+	if _, err := exec.Command("git", "-C", workspace, "rev-parse", "--verify", "refs/remotes/origin/"+ctx.WorkBranch).Output(); err != nil {
+		t.Fatalf("push -u did not create the remote-tracking ref that gh pr create needs: %v", err)
+	}
 }
 
 func TestPrepareRepositoryResumeResetsNamesakeWorkBranch(t *testing.T) {
@@ -3180,7 +3209,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	if err := os.WriteFile(e2e, []byte("package httpapi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, err := collectRepositoryPatch(workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3268,7 +3297,7 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("merge integrate: %v: %s", err, output)
 	}
 
-	patch, err := collectRepositoryPatch(work)
+	patch, err := collectRepositoryPatch(work, work)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
@@ -3565,7 +3594,7 @@ func TestCollectRepositoryPatchExcludesMultiLanguageDependencies(t *testing.T) {
 		}
 	}
 
-	patch, err := collectRepositoryPatch(workspace)
+	patch, err := collectRepositoryPatch(workspace, workspace)
 	if err != nil {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}

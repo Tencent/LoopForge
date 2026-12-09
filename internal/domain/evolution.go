@@ -239,15 +239,15 @@ type EvoReplay struct {
 	Overrides    EvoAssetOverride `json:"overrides"`
 	// ReusedNodes are source-run nodes the replay took over instead of
 	// re-executing; empty means the whole SOP was replayed.
-	ReusedNodes        []string                `json:"reusedNodes,omitempty"`
-	SourceMeasurements *EvoReplayMeasurements  `json:"sourceMeasurements,omitempty"`
-	ReplayMeasurements *EvoReplayMeasurements  `json:"replayMeasurements,omitempty"`
-	SourceProcessScore *EvoRunProcessScore     `json:"sourceProcessScore,omitempty"`
-	ReplayProcessScore *EvoRunProcessScore     `json:"replayProcessScore,omitempty"`
-	AssertionReport    *EvoRunAssertionReport  `json:"assertionReport,omitempty"`
-	StartedAt          time.Time               `json:"startedAt,omitempty"`
-	FinishedAt         time.Time               `json:"finishedAt,omitempty"`
-	WaitingSince       time.Time               `json:"waitingSince,omitempty"`
+	ReusedNodes        []string               `json:"reusedNodes,omitempty"`
+	SourceMeasurements *EvoReplayMeasurements `json:"sourceMeasurements,omitempty"`
+	ReplayMeasurements *EvoReplayMeasurements `json:"replayMeasurements,omitempty"`
+	SourceProcessScore *EvoRunProcessScore    `json:"sourceProcessScore,omitempty"`
+	ReplayProcessScore *EvoRunProcessScore    `json:"replayProcessScore,omitempty"`
+	AssertionReport    *EvoRunAssertionReport `json:"assertionReport,omitempty"`
+	StartedAt          time.Time              `json:"startedAt,omitempty"`
+	FinishedAt         time.Time              `json:"finishedAt,omitempty"`
+	WaitingSince       time.Time              `json:"waitingSince,omitempty"`
 }
 
 // EvoReplayMeasurements compare only the executed scope of each side.
@@ -320,42 +320,43 @@ type EvoChangePoint struct {
 
 // EvoProposal is a candidate change to one asset.
 type EvoProposal struct {
-	ID               string           `json:"id"`
-	ProjectID        string           `json:"projectId"`
-	FindingID        string           `json:"findingId,omitempty"`
-	AssetKind        string             `json:"assetKind"`
-	AssetID          string             `json:"assetId"`
-	AssetName        string             `json:"assetName,omitempty"`
-	WorkflowID       string             `json:"workflowId,omitempty"`
-	Preferences      []string           `json:"preferences,omitempty"`
-	RefineRound      int                `json:"refineRound,omitempty"`
-	RefineHistory    []EvoRefineAttempt `json:"refineHistory,omitempty"`
-	Title            string             `json:"title"`
-	Rationale        string           `json:"rationale,omitempty"`
-	Review           *EvoChangeReview `json:"review,omitempty"`
-	BaseContent      string           `json:"baseContent"`
-	BaseHash         string           `json:"baseHash"`
-	BaseVersion      int              `json:"baseVersion,omitempty"`
-	BaseCatalogHash  string           `json:"baseCatalogHash,omitempty"`
-	Revision         int64            `json:"revision"`
-	CandidateContent string           `json:"candidateContent,omitempty"`
-	Status           string           `json:"status"`
-	Model            string           `json:"model,omitempty"`
+	ID                 string                 `json:"id"`
+	ProjectID          string                 `json:"projectId"`
+	FindingID          string                 `json:"findingId,omitempty"`
+	AssetKind          string                 `json:"assetKind"`
+	AssetID            string                 `json:"assetId"`
+	AssetName          string                 `json:"assetName,omitempty"`
+	WorkflowID         string                 `json:"workflowId,omitempty"`
+	Language           string                 `json:"language,omitempty"`
+	Preferences        []string               `json:"preferences,omitempty"`
+	RefineRound        int                    `json:"refineRound,omitempty"`
+	RefineHistory      []EvoRefineAttempt     `json:"refineHistory,omitempty"`
+	Title              string                 `json:"title"`
+	Rationale          string                 `json:"rationale,omitempty"`
+	Review             *EvoChangeReview       `json:"review,omitempty"`
+	BaseContent        string                 `json:"baseContent"`
+	BaseHash           string                 `json:"baseHash"`
+	BaseVersion        int                    `json:"baseVersion,omitempty"`
+	BaseCatalogHash    string                 `json:"baseCatalogHash,omitempty"`
+	Revision           int64                  `json:"revision"`
+	CandidateContent   string                 `json:"candidateContent,omitempty"`
+	Status             string                 `json:"status"`
+	Model              string                 `json:"model,omitempty"`
 	Replays            []EvoReplay            `json:"replays,omitempty"`
 	ExpectedReplays    int                    `json:"expectedReplays,omitempty"`
 	Summary            EvoReplaySummary       `json:"summary"`
 	SemanticJudge      *EvoSemanticComparison `json:"semanticJudge,omitempty"`
 	AutoReleaseBlocked string                 `json:"autoReleaseBlocked,omitempty"`
 	Error              string                 `json:"error,omitempty"`
-	CreatedBy        int64            `json:"createdBy,omitempty"`
-	DecidedBy        int64            `json:"decidedBy,omitempty"`
-	DecisionNote     string           `json:"decisionNote,omitempty"`
-	ReleasedVersion  int              `json:"releasedVersion,omitempty"`
-	Canary           *EvoCanary       `json:"canary,omitempty"`
-	Watch            *EvoWatch        `json:"watch,omitempty"`
-	CreatedAt        time.Time        `json:"createdAt"`
-	UpdatedAt        time.Time        `json:"updatedAt"`
-	DecidedAt        time.Time        `json:"decidedAt,omitempty"`
+	CreatedBy          int64                  `json:"createdBy,omitempty"`
+	DecidedBy          int64                  `json:"decidedBy,omitempty"`
+	DecisionNote       string                 `json:"decisionNote,omitempty"`
+	ReleasedVersion    int                    `json:"releasedVersion,omitempty"`
+	Canary             *EvoCanary             `json:"canary,omitempty"`
+	Watch              *EvoWatch              `json:"watch,omitempty"`
+	CreatedAt          time.Time              `json:"createdAt"`
+	UpdatedAt          time.Time              `json:"updatedAt"`
+	DecidedAt          time.Time              `json:"decidedAt,omitempty"`
 }
 
 func (p EvoProposal) Asset() EvoAssetRef { return EvoAssetRef{Kind: p.AssetKind, ID: p.AssetID} }
@@ -621,7 +622,7 @@ type EvoRunProcessScore struct {
 type EvoSOPAssertion struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
-	Kind           string    `json:"kind"` // artifact_exists | json_valid | json_field | output_regex | gate_verdict | command_exit
+	Kind           string    `json:"kind"`                  // artifact_exists | json_valid | json_field | output_regex | gate_verdict | command_exit
 	TargetScope    string    `json:"targetScope,omitempty"` // "" / "sop" / "node:<id>" / "script:<id>"
 	Enabled        bool      `json:"enabled"`
 	Path           string    `json:"path,omitempty"`
@@ -807,22 +808,22 @@ type EvoSOPProblemItem struct {
 
 // EvoSOPSummary is one row on the SOP-centric RSI home table.
 type EvoSOPSummary struct {
-	WorkflowID       string        `json:"workflowId"`
-	WorkflowName     string        `json:"workflowName"`
-	Description      string        `json:"description,omitempty"`
-	CurrentVersion   string        `json:"currentVersion"`
-	Enabled          bool          `json:"enabled"`
-	Preferences      []string      `json:"preferences"`
-	BatchSize        int           `json:"batchSize"`
-	Model            string        `json:"model,omitempty"`
-	Stage             string        `json:"stage"` // monitor | optimize | gray | sleeping
-	PendingRuns       int           `json:"pendingRuns"`
-	ConsecutiveNoGain int           `json:"consecutiveNoGain,omitempty"`
-	SleepStage        int           `json:"sleepStage,omitempty"`
-	SleepingUntil     time.Time     `json:"sleepingUntil,omitempty"`
-	SleepReason       string        `json:"sleepReason,omitempty"`
-	AutoBlockReason   string        `json:"autoBlockReason,omitempty"`
-	LastRunNote       string        `json:"lastRunNote,omitempty"`
+	WorkflowID         string               `json:"workflowId"`
+	WorkflowName       string               `json:"workflowName"`
+	Description        string               `json:"description,omitempty"`
+	CurrentVersion     string               `json:"currentVersion"`
+	Enabled            bool                 `json:"enabled"`
+	Preferences        []string             `json:"preferences"`
+	BatchSize          int                  `json:"batchSize"`
+	Model              string               `json:"model,omitempty"`
+	Stage              string               `json:"stage"` // monitor | optimize | gray | sleeping
+	PendingRuns        int                  `json:"pendingRuns"`
+	ConsecutiveNoGain  int                  `json:"consecutiveNoGain,omitempty"`
+	SleepStage         int                  `json:"sleepStage,omitempty"`
+	SleepingUntil      time.Time            `json:"sleepingUntil,omitempty"`
+	SleepReason        string               `json:"sleepReason,omitempty"`
+	AutoBlockReason    string               `json:"autoBlockReason,omitempty"`
+	LastRunNote        string               `json:"lastRunNote,omitempty"`
 	LatestMetrics      EvoSOPMetrics        `json:"latestMetrics"`
 	AssertionCount     int                  `json:"assertionCount,omitempty"`
 	AutoReleaseAllowed bool                 `json:"autoReleaseAllowed,omitempty"`
@@ -848,13 +849,13 @@ type EvoSOPExternalEdit struct {
 // EvoSOPDetail is the full SOP detail payload for #/evolution/sops/:workflowId.
 type EvoSOPDetail struct {
 	EvoSOPSummary
-	Versions       []EvoSOPVersionPoint `json:"versions"`
-	GrayRounds     []EvoSOPGrayRound    `json:"grayRounds"`
-	ActiveProposal *EvoProposal         `json:"activeProposal,omitempty"`
-	LastProposal   *EvoProposal         `json:"lastProposal,omitempty"`
-	BatchMetrics   *EvoSOPMetrics       `json:"batchMetrics,omitempty"`
-	Problems       []EvoSOPProblemItem  `json:"problems,omitempty"`
-	ChangeFiles    []EvoSOPChangeFile   `json:"changeFiles,omitempty"`
+	Versions         []EvoSOPVersionPoint `json:"versions"`
+	GrayRounds       []EvoSOPGrayRound    `json:"grayRounds"`
+	ActiveProposal   *EvoProposal         `json:"activeProposal,omitempty"`
+	LastProposal     *EvoProposal         `json:"lastProposal,omitempty"`
+	BatchMetrics     *EvoSOPMetrics       `json:"batchMetrics,omitempty"`
+	Problems         []EvoSOPProblemItem  `json:"problems,omitempty"`
+	ChangeFiles      []EvoSOPChangeFile   `json:"changeFiles,omitempty"`
 	RecentEdits      []EvoSOPExternalEdit `json:"recentEdits,omitempty"`
 	Assets           []EvoSOPAssetRef     `json:"assets,omitempty"`
 	Assertions       []EvoSOPAssertion    `json:"assertions,omitempty"`

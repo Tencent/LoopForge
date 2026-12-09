@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -55,6 +56,12 @@ func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutor
 func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(kind string) bool {
 	runnerID := s.ResolveRunnerDefaults(userID, projectID).Runner.ID
 	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).hasCredential
+}
+
+// RunnerExecutorAccess reports which CLIs a run bound to runnerID can use: the
+// machine must enable the CLI and the user needs a credential for it there.
+func RunnerExecutorAccess(s *repo.Store, userID int64, projectID, runnerID string) func(kind string) bool {
+	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).configured
 }
 
 // ExecutorCredentials also follows the cloud runner pool: a user without a
@@ -279,11 +286,21 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 		strings.TrimSpace(role.Model) == "" && strings.TrimSpace(role.Effort) == ""
 }
 
+func usesSOPExecutorDefault(roleIDs map[string]bool, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) bool {
+	legacyTemplate := roleIDs[role.ID] && role.ProjectID == wf.ProjectID
+	baselineResolver := wf.ID == BaselineAlignWorkflowID && role.ID == BaselineAlignAgentID
+	return (role.ExecutorID == "" || legacyTemplate || baselineResolver) && followsSOPExecutorDefault(node, role)
+}
+
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
 	return e.planSOPExecutorSteps(wf, ec, preflight, nil)
 }
 
-func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool, steps []SOPPreflightStep) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool, steps []SOPPreflightStep, languages ...locale.Language) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
 	defaults := access.defaults()
@@ -293,6 +310,7 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 		// Runs that start without one resolve it before their first role.
 		defaults = access.withModel(defaults)
 	}
+	preferred := access.user.AssistantDefaults
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
 	seen := make(map[string]bool)
@@ -307,10 +325,13 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 			}
 			return nil, nil, fmt.Errorf("agent %q not found", node.AgentID)
 		}
-		legacyTemplate := roleIDs[role.ID] && role.ProjectID == wf.ProjectID
-		baselineResolver := wf.ID == BaselineAlignWorkflowID && role.ID == BaselineAlignAgentID
 		var ex domain.ExecutorDefinition
-		if (role.ExecutorID == "" || legacyTemplate || baselineResolver) && followsSOPExecutorDefault(node, role) {
+		// A role pinned to the same executor can use the responsible user's
+		// selected model without changing its executor.
+		matchesPreferredExecutor := role.ExecutorID == defaults.Executor && role.ExecutorID == preferred.Executor &&
+			strings.TrimSpace(preferred.Model) != ""
+		if usesSOPExecutorDefault(roleIDs, wf, node, role) ||
+			(matchesPreferredExecutor && followsSOPExecutorDefault(node, role)) {
 			selected[node.ID] = defaults
 			if defaults.Executor != "" {
 				ex, _ = repo.BuiltInExecutor(defaults.Executor)
@@ -330,7 +351,11 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 				if requirement.Configured {
 					requirement.CredentialSource = access.credentialSource(ex.Kind)
 				}
-				steps[index].Role, steps[index].Executor = role.Name, &requirement
+				roleName := role.Name
+				if lang == locale.English && (wf.Generic || wf.ID == BaselineAlignWorkflowID || roleIDs[role.ID]) {
+					roleName = role.LocalizedTemplateRole(lang).Name
+				}
+				steps[index].Role, steps[index].Executor = roleName, &requirement
 			}
 			if !seen[ex.Kind] {
 				seen[ex.Kind] = true
