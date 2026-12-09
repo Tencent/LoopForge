@@ -2956,7 +2956,11 @@ export default function App() {
                         }
                       },
                       onKeyDown: (e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        if (
+                          e.key === "Enter" &&
+                          !e.shiftKey &&
+                          !(e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229)
+                        ) {
                           e.preventDefault();
                           void submit();
                         }
