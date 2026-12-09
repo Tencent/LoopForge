@@ -423,6 +423,15 @@ const englishAgentPresets = {
     prompt: 'Use verified external status and frozen deliverables to coordinate delivery. Verify the pull request, CI checks, pipeline, acceptance results, and closure evidence. Report any missing facts before advancing.',
   },
 };
+function agentVI(){return typeof window!=='undefined'&&window.lfLang?.()==='vi'}
+function agentCopy(zh,vi){return agentVI()?vi:zh}
+function agentEffortLabel(id,source){
+  const labels={
+    low:'Thấp (low)',medium:'Trung bình (medium)',high:'Cao (high)',
+    xhigh:'Rất cao (xhigh)',max:'Tối đa (max)'
+  };
+  return agentVI()&&Object.prototype.hasOwnProperty.call(labels,id)?labels[id]:(source||id);
+}
 function agentPresetCopy(preset){
   if(!preset)return preset;
   const copy=englishAgentPresets[preset.id];
