@@ -367,11 +367,12 @@ small {
   }
 }
 .conversation-project-anchor {
-  flex-shrink: 0;
+  display: flex;
+  min-width: 0;
 }
 /* The project capsule is also the project switcher. */
 .conversation-project {
-  flex-shrink: 0;
+  min-width: 0;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -3291,14 +3292,38 @@ button.knowledge-cite-sup:hover {
   color: var(--text);
   background: var(--hover);
 }
+/* Inline-size containment gives the title segment no content width of its
+   own, so it keeps a floor and the header actions shorten their labels. */
 .conversation-title {
   flex: 1;
   overflow: hidden;
   container: conversation-title / inline-size;
 }
+.conversation-title:not(:empty) {
+  min-width: min(320px, 50%);
+}
 .header-actions {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: 10px;
+}
+/* Labels give way before the title, but each entry keeps its leading icon
+   visible and clickable; menus hang off the anchors, so only buttons clip. */
+.header-actions .machine-context,
+.header-actions .sandbox-context,
+.header-actions > .conversation-project-anchor,
+.header-actions > .knowledge-picker {
+  min-width: 24px;
+}
+.header-actions .context-pill,
+.header-actions .machine-fixed,
+.header-actions .sandbox-fixed {
+  overflow: hidden;
+}
+.header-actions > .knowledge-picker > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (max-width: 850px) {
   .brand {

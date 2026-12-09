@@ -27,17 +27,33 @@ function mediaBlock(query) {
 test("the title button fills the remaining width instead of stopping at 450px", () => {
   const button = rule(".conversation-title > button");
   assert.doesNotMatch(button, /max-width/);
-  assert.match(button, /min-width:\s*0/);
   assert.match(button, /text-overflow:\s*ellipsis/);
   assert.match(rule(".conversation-title > button.title-typing"), /text-overflow:\s*clip/);
   assert.doesNotMatch(styles, /\.conversation-title[^{]*\{[^}]*max-width:\s*450px/);
 });
 
-test("only the title text shrinks; icon, pencil, project and badge keep their size", () => {
+test("the title segment keeps a readable floor while the header actions shrink", () => {
+  assert.match(rule(".conversation-title:not(:empty)"), /min-width:\s*min\(320px,\s*50%\)/);
+  const actions = styles.match(/\n\.header-actions\s*\{([^}]*margin-left:\s*10px[^}]*)\}/);
+  assert.ok(actions, "missing header-actions sizing rule");
+  assert.match(actions[1], /flex:\s*0 1 auto/);
+  assert.match(actions[1], /min-width:\s*0/);
+  assert.doesNotMatch(actions[1], /flex-shrink:\s*0/);
+});
+
+test("status icon, pencil and badges keep their size; header labels shorten first", () => {
   assert.match(rule(".conversation-status"), /flex-shrink:\s*0/);
   assert.match(rule(".conversation-title > .icon-button"), /flex-shrink:\s*0/);
-  assert.match(rule(".conversation-project"), /flex-shrink:\s*0/);
+  assert.match(rule(".conversation-engine"), /flex-shrink:\s*0/);
   assert.match(rule(".conversation-title > .preview-badge"), /flex-shrink:\s*0/);
+  assert.match(rule(".conversation-project"), /min-width:\s*0/);
+  assert.doesNotMatch(rule(".conversation-project"), /flex-shrink:\s*0/);
+  assert.doesNotMatch(rule(".conversation-project-anchor"), /flex-shrink:\s*0/);
+  assert.match(
+    styles,
+    /\.header-actions \.machine-context,\s*\.header-actions \.sandbox-context,\s*\.header-actions > \.conversation-project-anchor,\s*\.header-actions > \.knowledge-picker\s*\{\s*min-width:\s*24px/,
+  );
+  assert.match(rule(".header-actions > .knowledge-picker > span"), /text-overflow:\s*ellipsis/);
 });
 
 test("the project name renders as a theme-aware capsule", () => {

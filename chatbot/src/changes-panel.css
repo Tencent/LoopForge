@@ -350,15 +350,19 @@
 }
 
 /* The header toggle is icon-sized by default; this shortcut also carries a
-   count, so let it grow instead of clipping the label. */
+   count, so it grows with its label and only shortens it when the header is
+   cramped. */
 .chat-shell .conversation-header .panel-toggle.changes-toggle {
+  flex-shrink: 1;
   width: auto;
   min-width: 36px;
   gap: 5px;
   padding: 0 8px;
-  overflow: visible;
 }
 .chat-shell .conversation-header .changes-toggle-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   line-height: 1;
 }
