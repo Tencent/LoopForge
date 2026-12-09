@@ -98,6 +98,18 @@ small {
   font-size: 12px;
   line-height: 1.65;
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 .chat-shell {
   height: 100%;
   display: grid;
@@ -1220,6 +1232,11 @@ small {
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
+}
+@container conversation-title (max-width: 320px) {
+  .conversation-visibility {
+    display: none;
+  }
 }
 .message-image {
   border: 1px solid var(--line);
@@ -3277,6 +3294,7 @@ button.knowledge-cite-sup:hover {
 .conversation-title {
   flex: 1;
   overflow: hidden;
+  container: conversation-title / inline-size;
 }
 .header-actions {
   flex-shrink: 0;
