@@ -1830,7 +1830,7 @@ export default function App() {
                     brand={engineBrand(pinnedExecutor.id)}
                     size={12}
                   />
-                  {pinnedExecutor.label}
+                  <span>{pinnedExecutor.label}</span>
                 </span>
               ) : null}
               {!chat.local ? <span className="conversation-visibility" role="note" title={conversationVisibility}>

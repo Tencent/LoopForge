@@ -13,6 +13,13 @@ function rule(selector, source = styles) {
   return match[1];
 }
 
+function ruleWith(selector, marker) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&");
+  const match = styles.match(new RegExp(`\\n${escaped}\\s*\\{([^}]*${marker}[^}]*)\\}`));
+  assert.ok(match, `missing ${selector} rule with ${marker}`);
+  return match[1];
+}
+
 function mediaBlock(query) {
   const start = styles.indexOf(`@media (${query})`);
   assert.notEqual(start, -1, `missing @media (${query})`);
@@ -24,7 +31,7 @@ function mediaBlock(query) {
   throw new Error(`unterminated @media (${query})`);
 }
 
-test("the title button fills the remaining width instead of stopping at 450px", () => {
+test("the title button has no fixed 450px cap and ellipsizes", () => {
   const button = rule(".conversation-title > button");
   assert.doesNotMatch(button, /max-width/);
   assert.match(button, /text-overflow:\s*ellipsis/);
@@ -32,8 +39,28 @@ test("the title button fills the remaining width instead of stopping at 450px", 
   assert.doesNotMatch(styles, /\.conversation-title[^{]*\{[^}]*max-width:\s*450px/);
 });
 
-test("the title segment keeps a readable floor while the header actions shrink", () => {
-  assert.match(rule(".conversation-title:not(:empty)"), /min-width:\s*min\(320px,\s*50%\)/);
+test("the title segment floor counts its own parts and is capped by the header actions' icon floor", () => {
+  const segment = ruleWith(".conversation-title", "--title-reserve");
+  assert.match(segment, /--title-reserve:\s*150px/);
+  assert.match(segment, /--title-siblings:\s*calc\(\s*19px \+ var\(--title-chip\) \+ var\(--title-rename\) \+ var\(--title-engine\)\s*\)/);
+  assert.match(rule(".conversation-title:has(> .conversation-status-chip)"), /--title-chip:\s*57px/);
+  assert.match(rule(".conversation-title:has(> .icon-button)"), /--title-rename:\s*27px/);
+  assert.match(rule(".conversation-title:has(> .conversation-engine)"), /--title-engine:\s*105px/);
+  assert.match(rule(".conversation-title:has(> .conversation-visibility)"), /--title-badge:\s*65px/);
+  const floor = rule(".conversation-title:not(:empty)");
+  assert.match(floor, /clamp\(0px,\s*\(var\(--title-fit\) - 320px\) \* 1000,\s*var\(--title-badge\)\)/);
+  assert.match(floor, /calc\(100% - var\(--header-actions-floor\)\)/);
+  assert.doesNotMatch(floor, /50%/);
+  assert.match(ruleWith(".conversation-header", "--header-actions-floor"), /--header-actions-floor:\s*calc\(\s*46px/);
+  for (const [entry, value] of [
+    [".header-actions .machine-context", "--actions-machine: 33px"],
+    [".header-actions > .conversation-project-anchor", "--actions-project: 33px"],
+    [".header-actions > .knowledge-picker", "--actions-knowledge: 27px"],
+    [".header-actions .sandbox-context", "--actions-sandbox: 33px"],
+    [".header-actions > .changes-toggle", "--actions-changes: 39px"],
+  ]) {
+    assert.match(rule(`.conversation-header:has(${entry})`), new RegExp(value));
+  }
   const actions = styles.match(/\n\.header-actions\s*\{([^}]*margin-left:\s*10px[^}]*)\}/);
   assert.ok(actions, "missing header-actions sizing rule");
   assert.match(actions[1], /flex:\s*0 1 auto/);
@@ -41,18 +68,32 @@ test("the title segment keeps a readable floor while the header actions shrink",
   assert.doesNotMatch(actions[1], /flex-shrink:\s*0/);
 });
 
+test("the engine badge yields to its icon before the title loses a character", () => {
+  const title = rule(".conversation-title > button:not(.icon-button)");
+  assert.match(title, /flex-shrink:\s*0/);
+  assert.match(title, /max\(\s*var\(--title-reserve\),/);
+  assert.match(styles, /@container conversation-title \(max-width: 320px\)\s*\{\s*\.conversation-title > button:not\(\.icon-button\)\s*\{\s*--title-badge-shown:\s*0px/);
+  const engine = rule(".conversation-title > .conversation-engine");
+  assert.match(engine, /flex-shrink:\s*1/);
+  assert.match(engine, /min-width:\s*26px/);
+  assert.match(engine, /overflow:\s*hidden/);
+  assert.match(rule(".conversation-engine > span"), /text-overflow:\s*ellipsis/);
+  assert.match(app, /className="conversation-engine"[\s\S]*?<span>\{pinnedExecutor\.label\}<\/span>/);
+});
+
 test("status icon, pencil and badges keep their size; header labels shorten first", () => {
   assert.match(rule(".conversation-status"), /flex-shrink:\s*0/);
   assert.match(rule(".conversation-title > .icon-button"), /flex-shrink:\s*0/);
-  assert.match(rule(".conversation-engine"), /flex-shrink:\s*0/);
+  assert.match(rule(".conversation-status-chip"), /flex:\s*none/);
   assert.match(rule(".conversation-title > .preview-badge"), /flex-shrink:\s*0/);
   assert.match(rule(".conversation-project"), /min-width:\s*0/);
   assert.doesNotMatch(rule(".conversation-project"), /flex-shrink:\s*0/);
   assert.doesNotMatch(rule(".conversation-project-anchor"), /flex-shrink:\s*0/);
   assert.match(
     styles,
-    /\.header-actions \.machine-context,\s*\.header-actions \.sandbox-context,\s*\.header-actions > \.conversation-project-anchor,\s*\.header-actions > \.knowledge-picker\s*\{\s*min-width:\s*24px/,
+    /\.header-actions \.machine-context,\s*\.header-actions \.sandbox-context,\s*\.header-actions > \.knowledge-picker,\s*\.header-actions \.conversation-project\s*\{\s*min-width:\s*24px/,
   );
+  assert.match(rule(".header-actions > .conversation-project-anchor"), /min-width:\s*30px/);
   assert.match(rule(".header-actions > .knowledge-picker > span"), /text-overflow:\s*ellipsis/);
 });
 

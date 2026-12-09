@@ -3293,14 +3293,115 @@ button.knowledge-cite-sup:hover {
   background: var(--hover);
 }
 /* Inline-size containment gives the title segment no content width of its
-   own, so it keeps a floor and the header actions shorten their labels. */
+   own, and the header labels report their full width as their minimum, so
+   both floors are summed from the parts present: the title segment reserves
+   room for its siblings plus --title-reserve of title text (plus the
+   visibility badge once that sum passes the 320px container query), capped
+   by what the header actions need with every entry down to its icon. */
+.conversation-header {
+  --header-actions-floor: calc(
+    46px + var(--actions-machine, 0px) + var(--actions-project, 0px) +
+      var(--actions-knowledge, 0px) + var(--actions-sandbox, 0px) +
+      var(--actions-people, 0px) + var(--actions-people-count, 0px) +
+      var(--actions-changes, 0px)
+  );
+}
+.conversation-header:has(.header-actions .machine-context) {
+  --actions-machine: 33px;
+}
+.conversation-header:has(.header-actions > .conversation-project-anchor) {
+  --actions-project: 33px;
+}
+.conversation-header:has(.header-actions > .knowledge-picker) {
+  --actions-knowledge: 27px;
+}
+.conversation-header:has(.header-actions .sandbox-context) {
+  --actions-sandbox: 33px;
+}
+.conversation-header:has(.header-actions > .conversation-people) {
+  --actions-people: 31px;
+}
+.conversation-header:has(.header-actions > .conversation-people .is-stacked) {
+  --actions-people: 44px;
+}
+.conversation-header:has(.header-actions > .conversation-people .is-stacked + .is-stacked) {
+  --actions-people: 57px;
+}
+.conversation-header:has(.header-actions > .conversation-people .participant-count) {
+  --actions-people-count: 26px;
+}
+.conversation-header:has(.header-actions > .changes-toggle) {
+  --actions-changes: 39px;
+}
 .conversation-title {
+  --title-reserve: 150px;
+  --title-chip: 0px;
+  --title-rename: 0px;
+  --title-engine: 0px;
+  --title-engine-min: 0px;
+  --title-badge: 0px;
+  --title-siblings: calc(
+    19px + var(--title-chip) + var(--title-rename) + var(--title-engine)
+  );
+  --title-fit: calc(var(--title-siblings) + var(--title-reserve));
   flex: 1;
   overflow: hidden;
   container: conversation-title / inline-size;
 }
+.conversation-title:has(> .conversation-status-chip) {
+  --title-chip: 57px;
+}
+.conversation-title:has(> .icon-button) {
+  --title-rename: 27px;
+}
+.conversation-title:has(> .conversation-engine) {
+  --title-engine: 105px;
+  --title-engine-min: 31px;
+}
+.conversation-title:has(> .conversation-visibility) {
+  --title-badge: 65px;
+}
 .conversation-title:not(:empty) {
-  min-width: min(320px, 50%);
+  min-width: min(
+    calc(
+      var(--title-fit) +
+        clamp(0px, (var(--title-fit) - 320px) * 1000, var(--title-badge))
+    ),
+    calc(100% - var(--header-actions-floor))
+  );
+}
+/* Long titles stop where their siblings begin, so the engine keeps its name;
+   a title within --title-reserve is cut only once the engine is down to its
+   icon. The title never flex-shrinks, so the engine always yields first. */
+.conversation-title > button:not(.icon-button) {
+  --title-badge-room: var(--title-badge-shown, var(--title-badge));
+  flex-shrink: 0;
+  max-width: min(
+    100% - var(--title-siblings) + var(--title-engine) -
+      var(--title-engine-min) - var(--title-badge-room),
+    max(
+      var(--title-reserve),
+      100% - var(--title-siblings) - var(--title-badge-room)
+    )
+  );
+}
+@container conversation-title (max-width: 320px) {
+  .conversation-title > button:not(.icon-button) {
+    --title-badge-shown: 0px;
+  }
+}
+/* When the segment is squeezed past its reserve, the engine shrinks to its
+   icon before the title loses a character. */
+.conversation-title > .conversation-engine {
+  flex-shrink: 1;
+  min-width: 26px;
+  overflow: hidden;
+}
+.conversation-engine > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .header-actions {
   flex: 0 1 auto;
@@ -3311,9 +3412,12 @@ button.knowledge-cite-sup:hover {
    visible and clickable; menus hang off the anchors, so only buttons clip. */
 .header-actions .machine-context,
 .header-actions .sandbox-context,
-.header-actions > .conversation-project-anchor,
-.header-actions > .knowledge-picker {
+.header-actions > .knowledge-picker,
+.header-actions .conversation-project {
   min-width: 24px;
+}
+.header-actions > .conversation-project-anchor {
+  min-width: 30px;
 }
 .header-actions .context-pill,
 .header-actions .machine-fixed,

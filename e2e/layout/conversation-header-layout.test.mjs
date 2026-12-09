@@ -46,17 +46,35 @@ function headerHTML({
   sidebarHidden = false,
   environment = false,
   changes = false,
+  approval = false,
+  lockedMachine = false,
+  sandboxTag = false,
+  people = 2,
+  participantCount = false,
 } = {}) {
+  const machineEntry = lockedMachine
+    ? `<span class="machine-context machine-fixed${sandboxTag ? ' has-sandbox' : ''}">
+          <span class="machine-name" title="会话已绑定到 ${machine}">${icon(13)}<span>${machine}</span>${icon(11)}</span>
+          ${sandboxTag ? `<span class="machine-sandbox" title="Docker-sbx-7f3a9c">${icon(13)}<span>sbx-7f3a9c</span></span>` : ''}
+        </span>`
+    : `<span class="menu-anchor machine-context">
+          <button type="button" class="context-pill machine-picker" aria-label="执行机器：${machine}">
+            ${icon(13)}<span>${machine}</span><i class="connection-dot online" aria-hidden="true"></i>${icon(12)}
+          </button>
+        </span>`;
+  const faces = ['你', '李', '王'].slice(0, people)
+    .map((name, i) => `<span class="human-avatar${i ? ' is-stacked' : ''}">${name}</span>`).join('');
   return `<div class="chat-shell${sidebarHidden ? ' sidebar-hidden' : ''}" style="--sidebar-width: ${sidebarWidth}px">
     <header class="brand">
       <button class="brand-home" type="button"><strong>LoopForge</strong></button>
     </header>
     <header class="conversation-header">
       <div class="conversation-title">
-        <span class="conversation-status" role="img" aria-label="空闲">${icon(14)}</span>
+        <span class="conversation-status" role="img" aria-label="${approval ? '待审批' : '空闲'}">${icon(14)}</span>
+        ${approval ? '<span class="conversation-status-chip" title="等待你批准外部写入">待审批</span>' : ''}
         <button type="button" title="${title}" aria-label="${title}">${title}</button>
         <button type="button" class="icon-button" aria-label="重命名会话">${icon(13)}</button>
-        <span class="conversation-engine">${icon(12)}${engine}</span>
+        <span class="conversation-engine">${icon(12)}<span>${engine}</span></span>
         <span class="conversation-visibility" role="note" title="${visibilityNote}">
           ${icon(12)}
           ${visibilityLabel}
@@ -64,11 +82,7 @@ function headerHTML({
         </span>
       </div>
       <div class="header-actions">
-        <span class="menu-anchor machine-context">
-          <button type="button" class="context-pill machine-picker" aria-label="执行机器：${machine}">
-            ${icon(13)}<span>${machine}</span><i class="connection-dot online" aria-hidden="true"></i>${icon(12)}
-          </button>
-        </span>
+        ${machineEntry}
         <div class="menu-anchor conversation-project-anchor">
           <button type="button" class="conversation-project" aria-label="当前项目：${project}，切换项目">
             ${icon(12)}<span>${project}</span>${icon(11)}
@@ -83,7 +97,7 @@ function headerHTML({
           </button>
         </span>` : ''}
         <details class="conversation-people">
-          <summary aria-label="查看会话参与人"><span class="human-avatar">你</span><span class="human-avatar is-stacked">李</span></summary>
+          <summary aria-label="查看会话参与人">${faces}${participantCount ? '<span class="participant-count">+4</span>' : ''}</summary>
         </details>
         ${changes ? `<button type="button" class="panel-toggle changes-toggle" aria-label="查看改动，共 12 个文件">
           ${icon(15)}<span class="changes-toggle-label">改动</span><span class="changes-toggle-count">12</span>
@@ -112,7 +126,8 @@ async function measure(page) {
     const titleRect = titleBtn.getBoundingClientRect();
     const headerRect = header.getBoundingClientRect();
     const actionsRect = actions.getBoundingClientRect();
-    const controls = [...actions.querySelectorAll('button, summary')].map(el => {
+    const engine = titleBox.querySelector('.conversation-engine > span');
+    const controls = [...actions.querySelectorAll('button, summary, .machine-fixed')].map(el => {
       const rect = el.getBoundingClientRect();
       return { label: el.getAttribute('aria-label') || el.textContent.trim(), left: rect.left, right: rect.right, width: rect.width };
     });
@@ -123,6 +138,10 @@ async function measure(page) {
       titleContentWidth,
       titleWidth: titleRect.width,
       titleClipped: titleBtn.scrollWidth > titleBtn.clientWidth + 1,
+      engineClipped: engine.scrollWidth > engine.clientWidth + 1,
+      engineRight: titleBox.querySelector('.conversation-engine').getBoundingClientRect().right,
+      titleBoxRight: titleBox.getBoundingClientRect().right,
+      titleBoxWidth: titleBox.getBoundingClientRect().width,
       titleRight: titleRect.right,
       actionsLeft: actionsRect.left,
       actionsRight: actionsRect.right,
@@ -148,12 +167,18 @@ function assertHeader(metrics, scenario) {
   }
   assert.ok(metrics.titleWidth >= scenario.minTitleWidth, `${label}: title button squeezed to ${metrics.titleWidth}px`);
   assert.ok(metrics.titleRight <= metrics.actionsLeft, `${label}: title overlaps header actions`);
+  assert.ok(metrics.engineRight <= metrics.titleBoxRight + 0.5, `${label}: engine badge is cut off by the title segment`);
+  if (scenario.engineFull) {
+    assert.ok(!metrics.engineClipped, `${label}: engine name should stay whole`);
+  }
   assert.ok(metrics.headerScrollWidth <= metrics.headerClientWidth + 1, `${label}: header overflows horizontally`);
   for (const control of metrics.controls) {
-    assert.ok(control.width >= 20, `${label}: ${control.label} collapsed to ${control.width}px`);
+    assert.ok(control.width >= 24, `${label}: ${control.label} collapsed to ${control.width}px`);
     assert.ok(control.left >= metrics.actionsLeft - 0.5 && control.right <= metrics.headerRight + 0.5,
       `${label}: ${control.label} spills out of the header`);
   }
+  assert.equal(metrics.visDisplay !== 'none', metrics.titleBoxWidth > 320,
+    `${label}: visibility badge display ${metrics.visDisplay} disagrees with a ${metrics.titleBoxWidth}px title segment`);
   if (scenario.visibilityExpected === true) {
     assert.notEqual(metrics.visDisplay, 'none', `${label}: visibility badge should show`);
     assert.ok(metrics.visWidth > 30 && metrics.visHeight <= 24, `${label}: visibility badge size ${metrics.visWidth}x${metrics.visHeight}`);
@@ -169,19 +194,37 @@ test('conversation header keeps a readable session title next to the real header
   const page = await browser.newPage();
   const en = { visibilityLabel: 'Visible to the project', engine: 'Claude Code', visibilityNote: 'Anyone with access to the project can view the conversation and the files that were sent.' };
 
+  const cc = { engine: 'Claude Code' };
+  const busy = { approval: true, ...cc, environment: true, changes: true };
+
   for (const scenario of [
-    { width: 1440, fullTitle: true, minTitleWidth: 120, visibilityExpected: true },
-    { width: 1440, title: LONG_TITLE, minTitleWidth: 200, visibilityExpected: true },
-    { width: 1280, fullTitle: true, minTitleWidth: 120, visibilityExpected: true },
-    { width: 1024, fullTitle: true, minTitleWidth: 120, visibilityExpected: false },
-    { width: 1024, fullTitle: true, minTitleWidth: 120, environment: true, changes: true },
+    { width: 1440, fullTitle: true, minTitleWidth: 120, visibilityExpected: true, engineFull: true },
+    { width: 1440, title: LONG_TITLE, minTitleWidth: 200, visibilityExpected: true, engineFull: true },
+    { width: 1280, fullTitle: true, minTitleWidth: 120, visibilityExpected: true, engineFull: true },
+    { width: 1280, title: LONG_TITLE, minTitleWidth: 150, engineFull: true, ...cc },
+    { width: 1280, fullTitle: true, minTitleWidth: 120, ...busy },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, visibilityExpected: false, engineFull: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, environment: true, changes: true, engineFull: true },
     { width: 1024, fullTitle: true, minTitleWidth: 120, environment: true, changes: true, sidebarWidth: 420 },
-    { width: 1024, fullTitle: true, minTitleWidth: 120, ...en },
-    { width: 1024, title: LONG_TITLE, minTitleWidth: 120 },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, engineFull: true, ...en },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, approval: true, engineFull: true, ...cc },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...en, approval: true, environment: true, changes: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...busy },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...busy, people: 3, participantCount: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...busy, lockedMachine: true, sandboxTag: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, lockedMachine: true, sandboxTag: true, engineFull: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, approval: true, sidebarWidth: 420 },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...busy, sidebarWidth: 380 },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...busy, sidebarWidth: 420 },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, ...busy, sidebarWidth: 220 },
+    { width: 1024, title: LONG_TITLE, minTitleWidth: 120, engineFull: true },
     { width: 1024, title: LONG_TITLE, minTitleWidth: 120, environment: true, changes: true, ...en },
-    { width: 1024, fullTitle: true, minTitleWidth: 120, sidebarHidden: true },
-    { width: 1024, fullTitle: true, minTitleWidth: 120, sidebarHidden: true, environment: true, changes: true },
+    { width: 1024, title: LONG_TITLE, minTitleWidth: 120, ...busy, sidebarWidth: 420 },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, sidebarHidden: true, engineFull: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, sidebarHidden: true, environment: true, changes: true, engineFull: true },
+    { width: 1024, fullTitle: true, minTitleWidth: 120, sidebarHidden: true, ...busy },
     { width: 920, minTitleWidth: 70, ...en },
+    { width: 851, minTitleWidth: 70, environment: true, changes: true },
   ]) {
     await page.setViewportSize({ width: scenario.width, height: 720 });
     await page.setContent(`<!doctype html><html><style>${css}</style><body>${headerHTML(scenario)}</body></html>`);
