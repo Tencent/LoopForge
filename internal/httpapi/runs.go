@@ -28,6 +28,7 @@ type runsHandlers struct {
 	evalJobs       *runEvalHub
 	terminals      runtime.TerminalPool
 	assistant      *assistantHandlers
+	workspaceFiles runtime.WorkspaceRequestSlots
 }
 
 func (h *runsHandlers) analytics(c *gin.Context) {

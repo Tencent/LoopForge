@@ -53,7 +53,8 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	if strings.TrimSpace(req.ProjectID) == "" || strings.TrimSpace(req.URL) == "" {
+	req.ProjectID = strings.TrimSpace(req.ProjectID)
+	if req.ProjectID == "" || strings.TrimSpace(req.URL) == "" {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "projectId and url are required"})
 		return
 	}
@@ -63,6 +64,9 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 	}
 	if _, ok := h.repo.Project(req.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "project not found"})
+		return
+	}
+	if !h.requireProjectWriter(c, req.ProjectID) {
 		return
 	}
 	ids := tapdImportRepositoryIDs(req.RepositoryID, req.RepositoryIDs)

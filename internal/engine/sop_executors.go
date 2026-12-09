@@ -266,6 +266,7 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
 	defaults := access.defaults()
+	preferred := access.user.AssistantDefaults
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
 	seen := make(map[string]bool)
@@ -281,7 +282,12 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 			return nil, nil, fmt.Errorf("agent %q not found", node.AgentID)
 		}
 		var ex domain.ExecutorDefinition
-		if usesSOPExecutorDefault(roleIDs, wf, node, role) {
+		// A role pinned to the same executor can use the responsible user's
+		// selected model without changing its executor.
+		matchesPreferredExecutor := role.ExecutorID == defaults.Executor && role.ExecutorID == preferred.Executor &&
+			strings.TrimSpace(preferred.Model) != ""
+		if usesSOPExecutorDefault(roleIDs, wf, node, role) ||
+			(matchesPreferredExecutor && followsSOPExecutorDefault(node, role)) {
 			selected[node.ID] = defaults
 			if defaults.Executor != "" {
 				ex, _ = repo.BuiltInExecutor(defaults.Executor)

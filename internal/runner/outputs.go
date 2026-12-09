@@ -293,8 +293,9 @@ func patchInventoryDirs(inv *domain.RunnerInvocation) []string {
 // inventory to it; the map stays nil when no directory has changes.
 func collectPatchInventories(workspace string, dirs []string) map[string]string {
 	var patches map[string]string
+	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
 	for _, dir := range dirs {
-		patch, err := gitwork.PatchInventory(filepath.Join(workspace, filepath.FromSlash(dir)))
+		patch, err := gitwork.PatchInventoryContext(ctx, filepath.Join(workspace, filepath.FromSlash(dir)))
 		if err != nil || len(patch) == 0 {
 			continue
 		}
