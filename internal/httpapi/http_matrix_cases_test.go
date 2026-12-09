@@ -190,6 +190,7 @@ func TestAuthRunnerScheduleSyncValidationHTTP(t *testing.T) {
 		{http.MethodPost, "/api/auth/local", map[string]any{}, false, 403},
 		{http.MethodGet, "/api/auth/tokens", nil, false, 401},
 		{http.MethodPost, "/api/auth/tokens", map[string]any{}, true, 400},
+		{http.MethodPost, "/api/auth/tokens/missing/reveal", nil, true, 404},
 		{http.MethodDelete, "/api/auth/tokens/missing", nil, true, 404},
 		{http.MethodGet, "/api/users", nil, false, 200},
 		{http.MethodPut, "/api/users/bad/credentials", map[string]any{}, true, 400},

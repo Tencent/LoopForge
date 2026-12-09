@@ -288,3 +288,34 @@ test('conversation activity cards show counts, collaboration share, periods with
   assert.equal(metric('sessions'),'—');
   assert.doesNotMatch(group().textContent, /NaN|Infinity/);
 });
+
+test('requirement-source table labels completed issues without reusing the delivered KPI label', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    state.currentUser={...state.data.users[0],id:1,isGuest:false};
+    state.data.users[0]=state.currentUser;
+    state.analytics=${JSON.stringify({ ...analytics, delivery: {
+      issues: 4, sopSucceeded: 3, withMr: 3, totalMrs: 3, mrMerged: 0, issuesWithMergedMr: 0,
+      delivered: 0, completedIssues: 3, totalTokens: 12842279, totalCostCny: 26.47,
+      averageDurationMs: 1463706, averageExecutionDurationMs: 1315075,
+    } })};
+    state.obsTab='overview';state.obsScope='project';state.obsTrendGrain='all';
+    state.obsDetailKeys={overview:'dist'};
+    renderObservability();
+  `);
+  // 需求类型分布 column counts completed issues under its own label…
+  const tables = app.evaluate('obsDetailCurrent().tables');
+  const src = tables.find(tb => tb.title === '需求类型分布');
+  assert.ok(src, `requirement-source table renders: ${tables.map(tb => tb.title).join(',')}`);
+  assert.ok(src.headers.includes('完成需求'), `column header: ${src.headers.join(',')}`);
+  assert.ok(!src.headers.includes('已交付需求'), 'the delivered KPI label is not reused for completed issues');
+  const headerIdx = src.headers.indexOf('完成需求');
+  const localRow = src.rows.find(r => String(r.cells[0]).includes('平台') || String(r.cells[0]).includes('本地'));
+  assert.ok(localRow, `local source row: ${src.rows.map(r => r.cells[0]).join(',')}`);
+  assert.equal(String(localRow.cells[headerIdx]), '2', 'column shows completedIssues');
+  // …and the export report uses the same label.
+  const report = app.evaluate('buildObsReportHTML()');
+  assert.match(report, /完成需求/);
+  assert.doesNotMatch(report, /已交付需求[^<]*完成需求|完成需求[^<]*已交付需求/, 'no mixed labels in one table');
+});

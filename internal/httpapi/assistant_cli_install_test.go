@@ -15,11 +15,43 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestCLIInstallStatusLocalizesFailedJob(t *testing.T) {
+	resetCLIInstallJobs(t)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AGENTFLOW_RUNTIME_CLI_DIR", t.TempDir())
+	const original = "安装 Pi 失败：安装脚本下载失败（HTTP 503）"
+	cliInstallJobs["pi"] = &cliInstallJob{state: cliInstallResponse{
+		Engine: "pi", Status: "failed", Error: original,
+	}}
+	h := &assistantHandlers{deps: &deps{}}
+	for _, tc := range []struct {
+		lang locale.Language
+		want string
+	}{
+		{locale.English, "Could not install Pi: Could not download the installation script (HTTP 503)"},
+		{locale.Chinese, original},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/assistant/cli-install?engine=pi", nil)
+		req.Header.Set("X-LoopForge-Language", string(tc.lang))
+		req = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, &auth.User{ID: 1}))
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = req
+		h.cliInstallStatus(c)
+		var got cliInstallResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 || got.Status != "failed" || got.Error != tc.want {
+			t.Fatalf("language %s: %d %s (%v)", tc.lang, rec.Code, rec.Body, err)
+		}
+	}
+}
 
 func TestMissingCLIErrorOffersInstall(t *testing.T) {
 	bin := t.TempDir()

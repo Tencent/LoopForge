@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { WEB_ROOT, loadApp } from '../lib/load-app.mjs';
+import { WEB_ROOT, loadApp, settle } from '../lib/load-app.mjs';
 
 const HAN = /[㐀-鿿「」，。：（）、；！？]/;
 
@@ -107,4 +107,50 @@ test('a role gate without commands reads "Human approval" in the check order', a
   })()`);
   assert.match(html, /<code>Human approval<\/code>/);
   assert.doesNotMatch(html, /<code>人工确认<\/code>/);
+});
+
+test('the LOOP wizard localizes built-in sandbox labels and keeps project copy intact', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const window = await englishPage();
+  t.after(() => window.close());
+  const name = '设置';
+  const description = '刷新';
+  const starterDescription = 'Take backend requirements from clarification through independent review and delivery.';
+  app.evaluate(`
+    state.data.workflows = [
+      { id: 'generic-backend-delivery', generic: true, name: 'Backend delivery LOOP', description: ${JSON.stringify(starterDescription)} },
+      { id: 'project-template', status: 'published', name: ${JSON.stringify(name)}, description: ${JSON.stringify(description)}, sandboxProfileId: 'generic-docker', nodes: [{ id: 'verify' }] },
+    ];
+    state.data.sandboxes = [
+      { id: 'generic-docker', projectId: 'platform', shared: true, name: '通用后端容器沙箱' },
+      { id: 'project-sandbox', projectId: state.projectFilter, name: 'Docker 验证' },
+    ];
+    openSOPWizard();
+    document.querySelector('#sopCreateForm').elements.name.value = '交付 · AI 验证';
+    setSOPWizardStep(2);
+  `);
+  assert.notEqual(window.lfTranslate(name), name);
+  assert.notEqual(window.lfTranslate(description), description);
+  const wizard = app.document.querySelector('#sopCreateModal');
+  window.document.body.innerHTML = wizard.outerHTML;
+  await settle();
+  const card = (id) => window.document.querySelector(`input[value="${id}"]`).closest('.template-choice');
+  assert.equal(card('generic-backend-delivery').querySelector('p').textContent, starterDescription);
+  assert.equal(card('project-template').querySelector('b').textContent, name);
+  assert.equal(card('project-template').querySelector('p').textContent, description);
+  assert.equal(card('project-template').querySelector('small').textContent, 'Recommended · 1 step');
+  const option = (id) => window.document.querySelector(`#sopCreateSandbox option[value="${id}"]`).textContent;
+  assert.equal(option('generic-docker'), 'Docker sandbox · Shared');
+  assert.equal(option('project-sandbox'), 'Docker 验证');
+
+  app.evaluate(`document.querySelector('#sopTemplateChoices input[value="project-template"]').click(); setSOPWizardStep(3)`);
+  const summary = window.document.querySelector('#sopCreateSummary');
+  summary.innerHTML = wizard.querySelector('#sopCreateSummary').innerHTML;
+  await settle();
+  const [loopName, , source, sandbox] = summary.querySelectorAll('b');
+  assert.equal(loopName.textContent, '交付 · AI 验证');
+  assert.equal(source.textContent, `Based on “${name}”`);
+  assert.equal(sandbox.textContent, 'Docker sandbox');
+  assert.equal(summary.lastElementChild.querySelector('b').textContent, '1 step · 0 dependencies');
 });

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -105,8 +106,15 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		for key, value := range sandboxIsolationEnv(sb) {
 			overlay[key] = value
 		}
-		if driver == "local" {
-			overlay["GIT_CEILING_DIRECTORIES"] = filepath.Dir(sb.Workspace())
+		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
+			ceiling := filepath.Dir(sb.Workspace())
+			// A conversation CLI runs at <ConversationRoot>/ws, which the
+			// run workspace's parent does not cover; sandboxes that enforce
+			// a discovery ceiling report it (both entries).
+			if value := sandboxGitCeiling(sb); value != "" {
+				ceiling = value
+			}
+			overlay["GIT_CEILING_DIRECTORIES"] = ceiling
 		}
 		command.Argv = withCodexIsolationEnv(command.Argv, overlay)
 	}
@@ -174,7 +182,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 	}
 	output := strings.TrimSpace(adapter.VisibleOutput())
 	if adapter.Failed() {
-		if isMaxTurnsBudget(adapter.Result(), raw, err) {
+		if isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err) {
 			adapter.emit(domain.TelemetryEvent{
 				Category: "lifecycle",
 				Name:     "agent.completed",
@@ -196,6 +204,9 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		return clipExecutorOutput(output), err
 	}
 	if output != "" {
+		if command.codexSOP != nil {
+			return clipExecutorOutput(output), err
+		}
 		return clipExecutorOutput(output), nil
 	}
 	if !adapter.Finished() {
@@ -252,6 +263,11 @@ func (r *ExecutorRunner) PrepareRemote(workspace string, inv RemoteInvocation) (
 	}
 	provider := providerForKind(inv.Executor.Kind)
 	driver := strings.TrimSpace(inv.Driver)
+	if driver == domain.SandboxDriverNative && goruntime.GOOS == "darwin" && provider.Kind() == "codex" {
+		// Older control planes can send the native alias. Only the macOS
+		// Codex path needs to prepare for Seatbelt in this case.
+		driver = domain.SandboxDriverSeatbelt
+	}
 	if driver == "" || driver == "local" {
 		// Driver "runner" keeps the CLI's own host login state usable: no
 		// private HOME and no user-config isolation flags.

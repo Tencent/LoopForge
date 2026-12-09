@@ -126,6 +126,9 @@ function defaultPayload(pathname, method) {
   };
   if (/^\/api\/knowledge\/(submissions|candidates|sources)$/.test(pathname)) return [];
   if (pathname === '/api/knowledge/usage') return { searches: 3, fetches: 2, agents: 1 };
+  if (/^\/api\/schedule-jobs\/[^/]+\/publish-preview$/.test(pathname)) {
+    return { canPublish: true, autoShared: [], alreadyShared: [], blockers: [] };
+  }
   if (/^\/api\/(projects|issues|tasks|runs|flows|workflows|sops|agents|runners|assets|bots|rooms|users|notifications|revisions|approvals|business-domains|rules|skills|mcp|mcp-servers|executors|sandboxes|schedule-jobs)$/.test(pathname)) {
     const key = pathname.split('/').at(-1).replace('flows', 'workflows').replace('mcp-servers', 'mcpServers').replace('schedule-jobs', 'scheduleJobs');
     return sampleBootstrap()[key] || [];
@@ -194,7 +197,7 @@ class ObserverStub {
   takeRecords() { return []; }
 }
 
-export async function loadApp({ routes = [], hash = '', dispatchReady = true, origin = 'http://127.0.0.1', lang = '' } = {}) {
+export async function loadApp({ routes = [], hash = '', dispatchReady = true, origin = 'http://127.0.0.1', lang = 'zh' } = {}) {
   const html = await readFile(path.join(WEB_ROOT, 'index.html'), 'utf8');
   const dom = new JSDOM(html, {
     runScripts: 'outside-only',

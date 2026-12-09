@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,7 @@ type capturingSandbox struct {
 	driver      string
 	argv        []string
 	environment map[string]string
+	ceiling     string
 }
 
 func TestLocalWorkspaceGitDiscoveryCannotReachParent(t *testing.T) {
@@ -52,9 +54,112 @@ func TestLocalWorkspaceGitDiscoveryCannotReachParent(t *testing.T) {
 	}
 }
 
+// A process sandbox keeps the run workspace on the host filesystem, so git run
+// at the workspace root must hit the same discovery ceiling the local driver
+// enforces: without it a checkout enclosing the workspaces root (dev.sh keeps
+// workspaces inside the platform's own clone) is discovered and the injected
+// credential can operate on it.
+func TestProcessSandboxWorkspaceGitDiscoveryCannotReachParent(t *testing.T) {
+	parent := t.TempDir()
+	if out, err := exec.Command("git", "-C", parent, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	workspace := filepath.Join(parent, "run")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, driver := range []string{"bwrap", "seatbelt"} {
+		t.Run(driver+" env", func(t *testing.T) {
+			sb := &processSandbox{workspace: workspace, driver: driver, binary: "sandbox-exec"}
+			cmd, err := sb.command(t.Context(), CommandSpec{Argv: []string{"git", "rev-parse", "--show-toplevel"}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := lookupEnvSlice(cmd.Env, "GIT_CEILING_DIRECTORIES"); got != parent {
+				t.Fatalf("GIT_CEILING_DIRECTORIES = %q, want %q", got, parent)
+			}
+		})
+	}
+	t.Run("bwrap exec", func(t *testing.T) {
+		if !NativeSandboxAvailable("bwrap") {
+			t.Skip("bubblewrap user namespaces unavailable")
+		}
+		sb := &processSandbox{workspace: workspace, driver: "bwrap", binary: "bwrap"}
+		if _, err := sb.Exec(t.Context(), CommandSpec{Argv: []string{"git", "rev-parse", "--show-toplevel"}}, nil); err == nil {
+			t.Fatal("run discovered the repository enclosing the workspaces root")
+		}
+		checkout := filepath.Join(workspace, "source")
+		if err := os.Mkdir(checkout, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("git", "-C", checkout, "init", "-q").CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v %s", err, out)
+		}
+		if out, err := sb.Exec(t.Context(), CommandSpec{Argv: []string{"git", "-C", checkout, "rev-parse", "--show-toplevel"}}, nil); err != nil || strings.TrimSpace(out) != checkout {
+			t.Fatalf("child checkout unavailable: %v %s", err, out)
+		}
+	})
+}
+
+// A conversation CLI under the process sandbox runs with its working directory
+// at <ConversationRoot>/ws — a bind of the run workspace — which the run
+// workspace's parent does not cover, so the discovery ceiling must also stop
+// git walking up from the conversation root.
+func TestProcessSandboxConversationWorkspaceGitDiscoveryCannotReachParent(t *testing.T) {
+	base := t.TempDir()
+	if out, err := exec.Command("git", "-C", base, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	workspace := filepath.Join(base, "runs", "owner-1", "workspace")
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	conversation := filepath.Join(base, ".conversations", "key-1")
+	for _, dir := range []string{"home", "ws"} {
+		if err := os.MkdirAll(filepath.Join(conversation, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sb := &processSandbox{
+		workspace:    workspace,
+		driver:       "bwrap",
+		binary:       "bwrap",
+		requirements: SandboxRequirements{ConversationRoot: conversation},
+	}
+	cmd, err := sb.command(t.Context(), CommandSpec{Argv: []string{"git", "rev-parse", "--show-toplevel"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Dir(workspace) + string(os.PathListSeparator) + filepath.Dir(conversation)
+	if got := lookupEnvSlice(cmd.Env, "GIT_CEILING_DIRECTORIES"); got != want {
+		t.Fatalf("GIT_CEILING_DIRECTORIES = %q, want %q", got, want)
+	}
+	if !NativeSandboxAvailable("bwrap") {
+		t.Skip("bubblewrap user namespaces unavailable")
+	}
+	if _, err := sb.Exec(t.Context(), CommandSpec{Argv: []string{"git", "-C", filepath.Join(conversation, "ws"), "rev-parse", "--show-toplevel"}}, nil); err == nil {
+		t.Fatal("run discovered the repository enclosing the conversation root")
+	}
+	// The run's own repository inside the workspace stays available, also
+	// through the conversation working directory that binds the workspace.
+	checkout := filepath.Join(workspace, "source")
+	if err := os.Mkdir(checkout, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", checkout, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if out, err := sb.Exec(t.Context(), CommandSpec{Argv: []string{"git", "-C", checkout, "rev-parse", "--show-toplevel"}}, nil); err != nil || strings.TrimSpace(out) != checkout {
+		t.Fatalf("workspace checkout unavailable: %v %s", err, out)
+	}
+}
+
 func (s *capturingSandbox) ID() string        { return "capture" }
 func (s *capturingSandbox) Workspace() string { return s.workspace }
 func (s *capturingSandbox) Driver() string    { return s.driver }
+func (s *capturingSandbox) GitDiscoveryCeiling() string {
+	return s.ceiling
+}
 func (s *capturingSandbox) IsolationEnv() map[string]string {
 	return s.environment
 }
@@ -309,42 +414,29 @@ func TestCachedDockerImageNameIgnoresCatalogMetadata(t *testing.T) {
 		Content: a.Content,
 		Files:   map[string]string{"conf/www.conf": "user=nobody\n", "conf/php.ini": "memory_limit=1G\n"},
 	}
-	got := cachedDockerImageName(a)
-	if !strings.HasPrefix(got, dockerCachedImagePrefix) || len(got) != len(dockerCachedImagePrefix)+16 {
-		t.Fatalf("cached image name = %q", got)
+	got := dockerImageDigest(a)
+	if len(got) != 16 {
+		t.Fatalf("cached image digest = %q", got)
 	}
-	if cachedDockerImageName(b) != got {
-		t.Fatalf("same recipe must share cache tag: %q vs %q", got, cachedDockerImageName(b))
+	if dockerImageDigest(b) != got {
+		t.Fatalf("same recipe must share cache digest: %q vs %q", got, dockerImageDigest(b))
 	}
-	if DockerImageCached(context.Background(), domain.DockerfileDefinition{}) {
+	manager := NewManager(t.TempDir())
+	if manager.DockerImageCached(context.Background(), domain.DockerfileDefinition{}) {
 		t.Fatal("empty dockerfile must not look cached")
 	}
-	if DockerImageCached(context.Background(), a) {
+	if manager.DockerImageCached(context.Background(), a) {
 		t.Fatal("missing cache tag must not look cached")
 	}
 	b.Files["conf/php.ini"] = "memory_limit=2G\n"
-	if cachedDockerImageName(b) == got {
+	if dockerImageDigest(b) == got {
 		t.Fatal("file change must bust the cache tag")
 	}
-	if ephemeralDockerImage(got) {
+	if ephemeralDockerImage(manager.imageCache.prefix + got) {
 		t.Fatalf("cached image %q must survive run teardown", got)
 	}
 	if !ephemeralDockerImage(tempDockerImageName("run-1")) {
 		t.Fatal("legacy per-run tags must still be removed")
-	}
-}
-
-func TestStaleCachedDockerImagesKeepsCatalogAndInUseTags(t *testing.T) {
-	keep := map[string]struct{}{"agentflow-img-livehash": {}}
-	inUse := map[string]struct{}{"agentflow-img-building": {}}
-	listed := []string{"agentflow-img-livehash", "agentflow-img-building", "agentflow-img-oldhash", "debian"}
-	got := staleCachedDockerImages(listed, keep, inUse)
-	if len(got) != 1 || got[0] != "agentflow-img-oldhash" {
-		t.Fatalf("stale = %v, want only oldhash", got)
-	}
-	parsed := parseCachedDockerImageNames("agentflow-img-abc\nagentflow-img-abc:latest\nnode:22-bookworm-slim\n")
-	if len(parsed) != 1 || parsed[0] != "agentflow-img-abc" {
-		t.Fatalf("parsed = %v", parsed)
 	}
 }
 
@@ -404,6 +496,38 @@ func TestExecutorRunnerInjectsCodexZDOTDIR(t *testing.T) {
 	if !containsArgPair(sb.argv, "-c", `shell_environment_policy.set.ZDOTDIR="/tmp/env/zdot"`) {
 		t.Fatalf("Codex tool shells never received ZDOTDIR: %v", sb.argv)
 	}
+}
+
+// Codex scrubs the environment of its tool shells, so the git discovery
+// ceiling must ride the shell environment policy for every driver that keeps
+// the run workspace on the host filesystem, not only the local driver.
+func TestExecutorRunnerInjectsCodexGitCeilingForHostSandboxDrivers(t *testing.T) {
+	for _, driver := range []string{"local", "bwrap", "seatbelt"} {
+		t.Run(driver, func(t *testing.T) {
+			sb := &capturingSandbox{workspace: t.TempDir(), driver: driver}
+			ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex"}
+			if _, err := NewExecutorRunner().Run(context.Background(), sb, "invoke-1", ex, domain.AgentDefinition{ID: "probe", Name: "Probe"}, domain.AgentAssetBundle{}, "probe", InvocationOptions{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !containsArgPair(sb.argv, "-c", `shell_environment_policy.set.GIT_CEILING_DIRECTORIES="`+filepath.Dir(sb.workspace)+`"`) {
+				t.Fatalf("Codex tool shells lost the workspace git boundary under %s: %v", driver, sb.argv)
+			}
+		})
+	}
+	t.Run("conversation", func(t *testing.T) {
+		// A conversation CLI runs at <ConversationRoot>/ws, so the sandbox's
+		// ceiling covers both the run workspace and the conversation root;
+		// Codex tool shells must receive the whole list.
+		sb := &capturingSandbox{workspace: t.TempDir(), driver: "bwrap"}
+		sb.ceiling = sb.workspace + string(os.PathListSeparator) + sb.workspace + "-conversation"
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex"}
+		if _, err := NewExecutorRunner().Run(context.Background(), sb, "invoke-1", ex, domain.AgentDefinition{ID: "probe", Name: "Probe"}, domain.AgentAssetBundle{}, "probe", InvocationOptions{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !containsArgPair(sb.argv, "-c", `shell_environment_policy.set.GIT_CEILING_DIRECTORIES="`+sb.ceiling+`"`) {
+			t.Fatalf("Codex tool shells lost the conversation git boundary: %v", sb.argv)
+		}
+	})
 }
 
 func TestReservedAgentIDIncludesEnvironmentAndDocker(t *testing.T) {
@@ -756,6 +880,56 @@ func TestAgentFlowGitExcludeSurvivesStashUntracked(t *testing.T) {
 	testRuntimeGit(t, workspace, "stash", "push", "-u", "-m", "agentflow-test")
 	if _, err := os.Stat(hookPath); err != nil {
 		t.Fatalf("hook.py should survive git stash -u when .agentflow/ is excluded: %v", err)
+	}
+}
+
+func TestAgentFlowGitExcludeSurvivesStashInLinkedWorktree(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	main := t.TempDir()
+	testRuntimeGit(t, main, "init", "-b", "main", "--template=")
+	testRuntimeGit(t, main, "config", "user.email", "agentflow@test.local")
+	testRuntimeGit(t, main, "config", "user.name", "AgentFlow Test")
+	testRuntimeGit(t, main, "commit", "--allow-empty", "-m", "baseline")
+	sharedExclude := filepath.Join(main, ".git", "info", "exclude")
+	putSecurityFixture(t, sharedExclude, "local-build/\n")
+
+	workspace := filepath.Join(t.TempDir(), "linked")
+	testRuntimeGit(t, main, "worktree", "add", "--detach", workspace, "HEAD")
+	gitFilePath := filepath.Join(workspace, ".git")
+	gitFile, err := os.ReadFile(gitFilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignore := filepath.Join(workspace, ".agentflow", ".gitignore")
+	putSecurityFixture(t, ignore, "# existing local rules\n*.tmp")
+	if err := EnsureControlRoot(workspace); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := os.ReadFile(ignore)
+	if err != nil || !strings.HasPrefix(string(rules), "# existing local rules\n*.tmp\n") {
+		t.Fatalf("worktree ignore rules lost existing contents: %q, %v", rules, err)
+	}
+	if err := EnsureControlRoot(workspace); err != nil {
+		t.Fatal(err)
+	}
+	checkSecurityFixture(t, ignore, string(rules))
+	checkSecurityFixture(t, gitFilePath, string(gitFile))
+	checkSecurityFixture(t, sharedExclude, "local-build/\n")
+
+	hookRel := ".agentflow/hooks/fixture"
+	hookPath := filepath.Join(workspace, hookRel)
+	putSecurityFixture(t, hookPath, "runtime hook")
+	putSecurityFixture(t, filepath.Join(workspace, "source.txt"), "source")
+	testRuntimeGit(t, workspace, "check-ignore", "--", hookRel, ".agentflow/.gitignore")
+	testRuntimeGit(t, workspace, "add", "--all")
+	if staged := testRuntimeGit(t, workspace, "diff", "--cached", "--name-only"); staged != "source.txt" {
+		t.Fatalf("unexpected staged paths: %s", staged)
+	}
+	testRuntimeGit(t, workspace, "stash", "push", "-u", "-m", "agentflow-linked-worktree")
+	checkSecurityFixture(t, hookPath, "runtime hook")
+	if status := testRuntimeGit(t, workspace, "status", "--short"); status != "" {
+		t.Fatalf("worktree is dirty after stash: %s", status)
 	}
 }
 
@@ -1654,7 +1828,7 @@ func TestIsolateClaudeFlagsUsesHostUserSettings(t *testing.T) {
 }
 
 func TestCodexInDockerUsesTheContainerAsItsSandbox(t *testing.T) {
-	for driver, want := range map[string]string{"docker": "danger-full-access", "bwrap": "danger-full-access", "local": "workspace-write"} {
+	for driver, want := range map[string]string{"docker": "danger-full-access", "bwrap": "danger-full-access", "seatbelt": "danger-full-access", "local": "workspace-write"} {
 		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check"}}
 		command, err := PrepareProviderCommand(ex, "probe", driver, InvocationOptions{ResumeSessionID: "thread-1"})
 		if err != nil {
@@ -1671,6 +1845,78 @@ func TestCodexInDockerUsesTheContainerAsItsSandbox(t *testing.T) {
 		}
 		if n := len(command.Argv); n < 3 || command.Argv[n-3] != "resume" || command.Argv[n-1] != "probe" {
 			t.Fatalf("%s: resume and prompt must stay last: %v", driver, command.Argv)
+		}
+	}
+}
+
+func TestCodexSeatbeltReplacesEverySandboxFlagForm(t *testing.T) {
+	for _, flag := range [][]string{
+		{"--sandbox", "workspace-write"},
+		{"--sandbox=workspace-write"},
+		{"-s", "workspace-write"},
+		{"-s=danger-full-access"},
+		{"-sread-only"},
+		{"-sworkspace-write"},
+		{"-sdanger-full-access"},
+	} {
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: append([]string{"exec", "--json"}, append(flag, "--skip-git-repo-check")...)}
+		command, err := PrepareProviderCommand(ex, "probe", "seatbelt", InvocationOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, arg := range command.Argv {
+			if strings.HasPrefix(arg, "-s") || strings.HasPrefix(arg, "--sandbox=") {
+				t.Fatalf("%v: stale sandbox flag %q kept: %v", flag, arg, command.Argv)
+			}
+		}
+		sandboxes := 0
+		for _, arg := range command.Argv {
+			if arg == "--sandbox" {
+				sandboxes++
+			}
+		}
+		if sandboxes != 1 || !containsArgPair(command.Argv, "--sandbox", "danger-full-access") {
+			t.Fatalf("%v: want a single --sandbox danger-full-access: %v", flag, command.Argv)
+		}
+	}
+}
+
+func TestCodexSeatbeltApprovalPolicyIsScopedToWorkflowNodes(t *testing.T) {
+	for _, tc := range []struct {
+		driver string
+		sop    bool
+		want   bool
+	}{
+		{driver: "seatbelt", sop: true, want: true},
+		{driver: "seatbelt"},
+		{driver: "docker", sop: true},
+		{driver: "bwrap", sop: true},
+		{driver: "local", sop: true},
+	} {
+		ex := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{
+			"exec", "--json", "--disable=hooks", "--disable", "plugins", "--yolo",
+			"-c", `hooks.state={"example"={enabled=false}}`,
+		}}
+		command, err := (codexProvider{}).Prepare(providerInvocation{
+			Executor: ex, Driver: tc.driver, SOP: tc.sop, Prompt: "probe",
+			Options: InvocationOptions{ResumeSessionID: "thread-1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		argv := command.Argv
+		hooksDisabled := containsArg(argv, "--disable=hooks") || containsArgPair(argv, "--disable", "hooks")
+		if (command.codexSOP != nil) != tc.want || !hooksDisabled ||
+			!containsArgPair(argv, "-c", `hooks.state={"example"={enabled=false}}`) ||
+			!containsArgPair(argv, "--disable", "plugins") || containsArg(argv, "--yolo") == tc.want {
+			t.Fatalf("driver=%s SOP=%t: unexpected approval policy in %v", tc.driver, tc.sop, argv)
+		}
+		if tc.want {
+			if argv[1] != "app-server" || command.codexSOP.resume != "thread-1" || command.codexSOP.prompt != "probe" {
+				t.Fatalf("expected app-server resume of thread-1, got %v", argv)
+			}
+		} else if !slices.Equal(argv[len(argv)-3:], []string{"resume", "thread-1", "probe"}) {
+			t.Fatalf("driver=%s SOP=%t: resume and prompt must follow options: %v", tc.driver, tc.sop, argv)
 		}
 	}
 }

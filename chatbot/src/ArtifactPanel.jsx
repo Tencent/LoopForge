@@ -8,10 +8,10 @@ import ChangesPanel from "./ChangesPanel";
 import AgentBrowser from "./AgentBrowser";
 import WorkspaceIDE from "./WorkspaceIDE";
 import { SubagentSession, subagentName, subagentStatus } from "./SubagentSession";
-import { DeferredActivity } from "./ActivityTrace";
 import { collectSubagents, resumeMissed } from "./activity";
 import { IconButton } from "./ui";
-import { definitionTarget, actionName } from "./platform.js";
+import { definitionTarget, actionName, isWorkflowDocument } from "./platform.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import { useArtifactPanelLayout } from "./useArtifactPanelLayout";
 import "./artifact-panel.css";
 
@@ -94,8 +94,8 @@ function DefinitionPreview({ artifact }) {
   if (target)
     return (
       <section className="definition-preview">
-        <h2>{data.name || artifact.name}</h2>
-        <p className="muted">{data.description}</p>
+        <h2 data-i18n-skip="">{data.name || artifact.name}</h2>
+        <p className="muted" data-i18n-skip="">{data.description}</p>
         <a
           className="definition-open-link"
           href={target.href}
@@ -113,8 +113,8 @@ function DefinitionPreview({ artifact }) {
         <span className="artifact-type-label">
           {artifact.kind === "sop" ? "LOOP" : "角色"}
         </span>
-        <h2>{data.name || artifact.name}</h2>
-        <p>{data.description}</p>
+        <h2 data-i18n-skip="">{data.name || artifact.name}</h2>
+        <p data-i18n-skip="">{data.description}</p>
         <small>
           {artifact.draft && !artifact.draft.saved
             ? "待确认"
@@ -129,7 +129,7 @@ function DefinitionPreview({ artifact }) {
             <li key={node.id}>
               <span className="definition-step-number">{index + 1}</span>
               <div>
-                <strong>{node.name || node.id}</strong>
+                <strong data-i18n-skip="">{node.name || node.id}</strong>
                 <small>
                   {node.type === "approval"
                     ? "人工确认"
@@ -171,8 +171,8 @@ function OperationPreview({ artifact, runs }) {
     <section className="operation-preview">
       {run ? (
         <p>
-          {run.workflowSnapshot?.name || "LOOP 运行"}
-          {node ? ` · ${node.name || node.id}` : ""}
+          <span data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>{run.workflowSnapshot?.name || "LOOP 运行"}</span>
+          {node ? <> · <span data-i18n-skip="">{node.name || node.id}</span></> : null}
         </p>
       ) : null}
     </section>
@@ -195,6 +195,7 @@ export default function ArtifactPanel({
   browserRequest = null,
   onBrowserRequestHandled = () => {},
   onAddElement = null,
+  onPrepareWorkflowDraft = null,
 }) {
   const root = useRef(null);
   const searchInput = useRef(null);
@@ -259,6 +260,10 @@ export default function ArtifactPanel({
       (coding && workspaceRunId ? "workspace-ide" : null),
     open,
   );
+  const prepareWorkflowDraft = onPrepareWorkflowDraft ? (source) => {
+    onPrepareWorkflowDraft(source);
+    if (layout.compact) onClose();
+  } : null;
   useEffect(
     () => setNodeId(selected?.nodeId || null),
     [selected?.id, selected?.nodeId],
@@ -306,6 +311,7 @@ export default function ArtifactPanel({
   const matches = (...values) =>
     !query ||
     values.filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
+  const displayTerms = (...labels) => labels.flatMap((label) => [label, displayCopy(label)]);
   const matchesArtifact = (artifact, group) =>
     matches(
       artifact.name,
@@ -315,8 +321,7 @@ export default function ArtifactPanel({
       artifact.asset?.name,
       artifact.asset?.description,
       artifact.asset?.status,
-      artifact.draft?.tool && actionName(artifact.draft.tool),
-      group,
+      ...displayTerms(group, artifact.draft?.tool && actionName(artifact.draft.tool)),
     );
   const visibleItems = items.filter((artifact) =>
     matchesArtifact(artifact, "文件"),
@@ -328,18 +333,17 @@ export default function ArtifactPanel({
     matchesArtifact(artifact, "待确认操作"),
   );
   const visibleMergeRequests = mergeRequests.filter((artifact) =>
-    matches(artifact.name, artifact.source, artifact.url, "合并请求"),
+    matches(artifact.name, artifact.source, artifact.url, ...displayTerms("合并请求")),
   );
   const visibleRuns = runs.filter((run) =>
     matches(
       run.id,
       run.workflowSnapshot?.name,
-      runStatus[run.status] || run.status,
+      ...displayTerms(runStatus[run.status] || run.status, "LOOP 运行"),
       ...(run.workflowSnapshot?.nodes || []).flatMap((item) => [
         item.id,
         item.name,
       ]),
-      "LOOP 运行",
     ),
   );
   const visibleSubagents = subagents.filter((agent) =>
@@ -351,8 +355,9 @@ export default function ArtifactPanel({
       ...Object.values(agent.models || {}),
       agent.model,
       subagentStatus(agent, live).label,
-      ...agent.dispatches.map((step) => step.detail),
       "子 Agent",
+      uiText("子 Agent", "Subagents"),
+      ...agent.dispatches.map((step) => step.detail),
     ),
   );
   const matchCount =
@@ -370,14 +375,15 @@ export default function ArtifactPanel({
     const href = target?.href || (artifact.external ? artifact.url : "");
     const Row = href ? "a" : "button";
     const title = target
-      ? `${artifact.name} · ${target.label}`
+      ? `${artifact.name} · ${displayCopy(target.label)}`
       : artifact.external
-        ? `${artifact.name} · 在代码仓库打开`
+        ? `${artifact.name} · ${displayCopy("在代码仓库打开")}`
         : artifact.name;
     return (
       <Row
         className={`artifact-row artifact-file-row ${selected?.id === artifact.id ? "is-selected" : ""}`}
         key={artifact.id}
+        data-i18n-skip-attrs="title"
         title={title}
         aria-current={selected?.id === artifact.id ? "true" : undefined}
         {...(href
@@ -388,7 +394,7 @@ export default function ArtifactPanel({
           <Icon size={16} />
         </span>
         <span className="artifact-file-copy">
-          <strong>{artifact.name}</strong>
+          <strong data-i18n-skip="">{artifact.name}</strong>
           <small>
             {target
               ? `${artifact.kind === "sop" ? "LOOP" : "角色"} · ${artifact.asset?.status === "published" ? "已发布" : "已保存"}`
@@ -463,8 +469,8 @@ export default function ArtifactPanel({
               disabled={!workspaceRunId}
               title={
                 workspaceRunId
-                  ? "查看本次会话写入工作区的改动"
-                  : "本次会话还没有工作区"
+                  ? uiText("查看本次会话写入工作区的改动", "View changes written to the workspace in this conversation")
+                  : uiText("本次会话还没有工作区", "This conversation does not have a workspace yet")
               }
             >
               <HarnessIcon name="edit" size={14} />
@@ -480,12 +486,12 @@ export default function ArtifactPanel({
               disabled={!workspaceRunId}
               title={
                 workspaceRunId
-                  ? "实时查看并操作 Agent 正在用的浏览器"
-                  : "本次会话还没有工作区"
+                  ? uiText("实时查看并操作 Agent 正在用的浏览器", "Watch and interact with the agent’s live browser")
+                  : uiText("本次会话还没有工作区", "This conversation does not have a workspace yet")
               }
             >
               <HarnessIcon name="stage-browser" size={14} />
-              <span>浏览器</span>
+              <span>{uiText("浏览器", "Browser")}</span>
             </button>
             <button
               type="button"
@@ -496,8 +502,8 @@ export default function ArtifactPanel({
               disabled={!workspaceRunId}
               title={
                 workspaceRunId
-                  ? "在 VS Code 里浏览、编辑本次会话的工作区"
-                  : "本次会话还没有工作区"
+                  ? uiText("在 VS Code 里浏览、编辑本次会话的工作区", "Browse and edit this conversation’s workspace in VS Code")
+                  : uiText("本次会话还没有工作区", "This conversation does not have a workspace yet")
               }
             >
               <HarnessIcon name="stage-ide" size={14} />
@@ -532,11 +538,18 @@ export default function ArtifactPanel({
               <ChevronLeft size={14} />
               <span>{nodeId ? "返回流程节点" : "返回产物列表"}</span>
             </button>
-            {nodeId ? <span className="artifact-node-title">{nodeDefinition?.name || nodeId}</span> : null}
+            {prepareWorkflowDraft && selected?.kind === "attachment" && isWorkflowDocument(selected.name) ? (
+              <button type="button" className="artifact-preview-back"
+                onClick={() => prepareWorkflowDraft({ attachment: selected })}>
+                <HarnessIcon name="workflow" size={13} />
+                <span>存为流程草稿</span>
+              </button>
+            ) : null}
+            {nodeId ? <span className="artifact-node-title" data-i18n-skip="">{nodeDefinition?.name || nodeId}</span> : null}
             {selectedAgent ? (
               <>
-                <span className="artifact-node-title">{subagentName(selectedAgent)}</span>
-                <small className="node-header-meta" title={[selectedAgent.subagent, selectedAgent.agentId, selectedAgent.model].filter(Boolean).join(" · ")}>
+                <span className="artifact-node-title" data-i18n-skip="">{subagentName(selectedAgent)}</span>
+                <small className="node-header-meta" data-i18n-skip="" title={[selectedAgent.subagent, selectedAgent.agentId, selectedAgent.model].filter(Boolean).join(" · ")}>
                   {[subagentStatus(selectedAgent, live).label, selectedAgent.model].filter(Boolean).join(" · ")}
                 </small>
               </>
@@ -585,14 +598,15 @@ export default function ArtifactPanel({
             </label>
             {query ? (
               <span className="artifact-search-count" role="status">
-                {matchCount} 项
+                {uiText(`${matchCount} 项`, `${matchCount} ${matchCount === 1 ? "result" : "results"}`)}
               </span>
             ) : null}
           </div>
         ) : null}
         {view === "changes" ? (
           <div className="artifact-panel-content">
-            <ChangesPanel changes={workspaceChanges} />
+            <ChangesPanel key={workspaceRunId} changes={workspaceChanges}
+              onPrepareWorkflowDraft={prepareWorkflowDraft} />
           </div>
         ) : null}
         {coding ? (
@@ -648,14 +662,14 @@ export default function ArtifactPanel({
               onSelectNode={setNodeId}
               onClose={() => setSelected(null)}
             />
-          ) : selectedAgent?.deferredActivity ? (
-            <DeferredActivity {...selectedAgent.deferredActivity} sessionId={chat.session.id} loadActivity={chat.loadActivity} />
           ) : selectedAgent ? (
             <SubagentSession
               agent={selectedAgent}
               live={live}
               artifacts={artifacts}
               onOpenArtifact={setSelected}
+              sessionId={chat.session?.id}
+              loadActivity={chat.loadActivity}
             />
           ) : selected?.kind === "subagent" ? (
             <div className="artifact-panel-empty" role="status">
@@ -746,7 +760,7 @@ export default function ArtifactPanel({
                         <GitBranch size={16} />
                       </span>
                       <span className="artifact-file-copy">
-                        <strong>
+                        <strong data-i18n-skip={run.workflowSnapshot?.name ? "" : undefined}>
                           {run.workflowSnapshot?.name || "LOOP 运行"}
                         </strong>
                         <small>
@@ -769,7 +783,7 @@ export default function ArtifactPanel({
               ) : null}
               {visibleSubagents.length ? (
                 <section className="artifact-section">
-                  <h3>子 Agent</h3>
+                  <h3>{uiText("子 Agent", "Subagents")}</h3>
                   {visibleSubagents.map((agent) => {
                     const status = subagentStatus(agent, live);
                     const count = agent.dispatches.length;
@@ -796,12 +810,12 @@ export default function ArtifactPanel({
                           />
                         </span>
                         <span className="artifact-file-copy">
-                          <strong>{subagentName(agent)}</strong>
+                          <strong data-i18n-skip="">{subagentName(agent)}</strong>
                           <small>
                             <i className={`artifact-run-dot status-${{ done: "succeeded", running: "running", failed: "failed" }[status.tone] || "canceled"}`} />
                             {status.label}
-                            {agent.model ? ` · 模型 ${agent.model}` : ""}
-                            {count > 1 ? ` · 派发 ${count} 次` : ""}
+                            {agent.model ? <span data-i18n-skip="">{uiText(` · 模型 ${agent.model}`, ` · Model ${agent.model}`)}</span> : null}
+                            {count > 1 ? uiText(` · 派发 ${count} 次`, ` · ${count} dispatches`) : ""}
                             {agent.dispatches.at(-1)?.detail
                               ? ` · ${agent.dispatches.at(-1).detail}`
                               : ""}
@@ -822,7 +836,8 @@ export default function ArtifactPanel({
               {!matchCount ? (
                 <div className="artifact-panel-empty" role="status">
                   <HarnessIcon name="artifact" size={28} />
-                  <p>{query ? "没有匹配的产物。" : "此会话还没有产物。"}</p>
+                  <p>{query ? uiText("没有匹配的产物。", "No matching artifacts.") : uiText("此会话还没有产物。", "No artifacts yet.")}</p>
+                  {!query ? <p>{uiText("会话生成的文档、图片、代码文件和 LOOP 节点交付物会出现在这里。", "Documents, images, code files, and LOOP deliverables from this conversation will appear here.")}</p> : null}
                 </div>
               ) : null}
             </>
