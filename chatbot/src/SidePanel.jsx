@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import HarnessSelect from "./HarnessSelect";
 import { api, write, collectArtifacts } from "./api";
 import { ArtifactPreview, download } from "./RichContent";
 import { IconButton } from "./ui";
+import { loopRunStatusLabel } from "./runs.js";
+import { displayCopy, uiText } from "./display-copy.js";
 import {
   actionName,
   definitionTarget,
@@ -15,6 +17,9 @@ import {
   operationValidation,
   repositoryIds,
   operationError,
+  operationReferenceLookups,
+  operationReferenceProject,
+  operationTargetReference,
 } from "./operations.js";
 
 const File = (props) => <HarnessIcon name="artifact" {...props} />;
@@ -47,6 +52,90 @@ function useCountdown(expiresAt) {
 
 function formatCountdown(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+// Display names for the IDs a confirmation card shows (LOOP, repositories,
+// target). Looked up one ID at a time so a project with many issues or runs
+// is not listed in full; cached briefly so re-rendered cards do not refetch.
+// Only found names are kept, and a saved draft drops the name of the object it
+// wrote: a conversation often saves an object and acts on it in the next card
+// (create a requirement, then dispatch it), which must name it as it is now.
+// Cards already on screen (the save and the dispatch can arrive in one reply)
+// look their names up again when a save drops one.
+const REFERENCE_NAME_TTL = 60_000;
+const referenceNames = new Map();
+let referenceNamesVersion = 0;
+const referenceNameListeners = new Set();
+const subscribeReferenceNames = (listener) => {
+  referenceNameListeners.add(listener);
+  return () => referenceNameListeners.delete(listener);
+};
+const referenceNamesSnapshot = () => referenceNamesVersion;
+function forgetReferenceName(key) {
+  referenceNames.delete(key);
+  referenceNamesVersion += 1;
+  for (const listener of referenceNameListeners) listener();
+}
+const referenceNameKey = (projectId, { type, id }) =>
+  JSON.stringify([projectId, type, id]);
+function lookupReferenceName(projectId, { type, id }) {
+  const key = referenceNameKey(projectId, { type, id });
+  const hit = referenceNames.get(key);
+  if (hit && Date.now() - hit.at < REFERENCE_NAME_TTL) return hit.promise;
+  const entry = { at: Date.now() };
+  const forget = () => {
+    if (referenceNames.get(key) === entry) referenceNames.delete(key);
+    return null;
+  };
+  entry.promise = api(
+    "/api/assistant/references?" +
+      new URLSearchParams({ projectId, type, q: id }),
+  )
+    .then((rows) => {
+      const match = (Array.isArray(rows) ? rows : rows?.items || []).find(
+        (row) => row.id === id && (!row.type || row.type === type),
+      );
+      return match?.name ? { type, id, name: match.name } : forget();
+    })
+    .catch(forget);
+  referenceNames.set(key, entry);
+  return entry.promise;
+}
+function useOperationReferences(draft, contextProjectId, runs = [], projects = []) {
+  const projectId = operationReferenceProject(draft, contextProjectId, projects);
+  const written = draft?.saved && projectId ? operationTargetReference(draft) : null;
+  const writtenKey = written ? referenceNameKey(projectId, written) : "";
+  useEffect(() => {
+    if (writtenKey) forgetReferenceName(writtenKey);
+  }, [writtenKey]);
+  const version = useSyncExternalStore(
+    subscribeReferenceNames,
+    referenceNamesSnapshot,
+    referenceNamesSnapshot,
+  );
+  // The conversation's own runs are already loaded with their LOOP names.
+  const lookups = projectId
+    ? operationReferenceLookups(draft).filter(
+        (r) => r.type !== "run" || !runs.some((run) => run?.id === r.id),
+      )
+    : [];
+  const key = JSON.stringify([projectId, lookups]);
+  const [state, setState] = useState({ key: "", references: [] });
+  useEffect(() => {
+    if (!lookups.length) return undefined;
+    let current = true;
+    Promise.all(lookups.map((lookup) => lookupReferenceName(projectId, lookup))).then(
+      (rows) => {
+        if (current) setState({ key, references: rows.filter(Boolean) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+    // `key` covers projectId and every looked-up ID; `version` changes when a
+    // save drops a cached name, so a card already shown picks up the new one.
+  }, [key, version]);
+  return state.key === key ? state.references : [];
 }
 
 export function DraftCard({
@@ -127,9 +216,15 @@ export function DraftCard({
   const reviewed = bodyPatch
     ? { ...draft, body: { ...draft.body, ...bodyPatch } }
     : draft;
+  const named = useOperationReferences(
+    draft,
+    context.projectId || "",
+    context.runs,
+    context.projects,
+  );
   const summary = operationSummary(reviewed, {
     ...context,
-    references: [...repositories, ...(context.references || [])],
+    references: [...repositories, ...named, ...(context.references || [])],
   });
   const validation = operationValidation(reviewed);
   const savedIssue =
@@ -155,28 +250,29 @@ export function DraftCard({
       >
         <Icon size={17} />
         <span>
-          <strong>{artifact.name}</strong>
+          {/* A name the draft supplied stays as written; a generated action heading is product copy. */}
+          <strong data-i18n-skip={artifact.name === actionName(draft.tool) ? undefined : ""}>{artifact.name}</strong>
           <small>
             {artifact.name !== actionName(draft.tool)
               ? `${actionName(draft.tool)} · `
               : ""}
             {declined
               ? draft.decision === "muted"
-                ? "未采纳，本会话不再建议"
+                ? uiText("未采纳，本会话不再建议", "Dismissed; won’t suggest again in this chat")
                 : draft.decision === "expired"
-                  ? "已超时"
+                  ? uiText("已超时", "Timed out")
                   : draft.decision === "rejected"
-                    ? "AI 已拒绝"
-                    : "未采纳"
+                    ? uiText("AI 已拒绝", "Rejected by AI")
+                    : uiText("未采纳", "Declined")
               : draft.saved
-              ? "已执行"
+              ? uiText("已执行", "Applied")
               : draft.resolved
-                ? "已完成"
+                ? uiText("已完成", "Completed")
                 : draft.inherited
-                  ? "继承的历史记录"
+                  ? uiText("继承的历史记录", "Inherited from earlier")
                   : draft.proposal
-                    ? "AI 助手的建议"
-                    : "待确认"}
+                    ? uiText("AI 助手的建议", "AI suggestion")
+                    : uiText("待确认", "Pending confirmation")}
           </small>
         </span>
         {target ? <ExternalLink size={16} /> : <ChevronRight size={16} />}
@@ -185,20 +281,20 @@ export function DraftCard({
         {draft.proposal?.reason ? (
           <p className="proposal-reason">
             {draft.proposal.timing !== "start"
-              ? "可选的后续工作"
-              : "建议整件事走 LOOP"}
-            ：{draft.proposal.reason}
+              ? uiText("可选的后续工作", "Optional follow-up")
+              : uiText("建议整件事走 LOOP", "Suggested LOOP")}
+            {uiText("：", ": ")}{draft.proposal.reason}
           </p>
         ) : null}
         {remaining !== null ? (
           <p className="proposal-countdown" role="timer">
             {remaining > 0
-              ? `${formatCountdown(remaining)} 后未确认，AI 助手将直接执行`
-              : "已超时，AI 助手即将直接执行"}
+              ? uiText(`${formatCountdown(remaining)} 后未确认，AI 助手将直接执行`, `AI will run automatically in ${formatCountdown(remaining)} if not confirmed`)
+              : uiText("已超时，AI 助手即将直接执行", "Timed out; AI is executing automatically")}
           </p>
         ) : null}
         {draft.review ? (
-          <p className="muted">帮我批准 · {draft.review.model || "AI 审查"}：{draft.review.rationale}</p>
+          <p className="muted">{uiText(`帮我批准 · ${draft.review.model || "AI 审查"}：`, `Assisted approval · ${draft.review.model || "AI review"}: `)}{draft.review.rationale}</p>
         ) : null}
         <p>{summary.effect}</p>
         {summary.fields.length ? (
@@ -233,15 +329,15 @@ export function DraftCard({
                     else setSelectedRepositories(next);
                   }}
                 />
-                <span>{repository.name || repository.id}</span>
+                <span data-i18n-skip="">{repository.name || repository.id}</span>
               </label>
             ))}
             {!repositories.length ? (
               <p className="muted">
                 {loadingRepositories
-                  ? "正在读取代码仓库…"
+                  ? uiText("正在读取代码仓库…", "Loading repositories…")
                   : repositoryError ||
-                    "尚无可选仓库，请检查目标项目的仓库配置。"}
+                    uiText("尚无可选仓库，请检查目标项目的仓库配置。", "No repositories available. Check repository settings for the target project.")}
               </p>
             ) : null}
           </fieldset>
@@ -322,7 +418,7 @@ export function DraftCard({
           ) : draft.proposal ? (
             draft.tool === "issues_save" ? "建需求并走 LOOP" : "走 LOOP"
           ) : (
-            `确认${summary.title}`
+            uiText(`确认${summary.title}`, displayCopy(summary.title))
           )}
         </button>
       ) : null}
@@ -364,8 +460,8 @@ export function DraftCard({
           }}
         >
           {context.issueId === savedIssue.id
-            ? "已关联到当前会话"
-            : "关联到当前会话"}
+            ? uiText("已关联到当前会话", "Linked to this conversation")
+            : uiText("关联到当前会话", "Link to this conversation")}
         </button>
       ) : null}
     </div>
@@ -397,7 +493,7 @@ export default function SidePanel({
     }
     try {
       const [w, r] = await Promise.all([
-        api(`/api/workflows?projectId=${encodeURIComponent(projectId)}`),
+        api(`/api/workflows?projectId=${encodeURIComponent(projectId)}&includeShared=true`),
         api(`/api/runs?projectId=${encodeURIComponent(projectId)}`),
       ]);
       setWorkflows(w || []);
@@ -432,11 +528,11 @@ export default function SidePanel({
   async function action(kind) {
     setError("");
     if (!projectId) {
-      setError("请先点右上角的项目名称选择或绑定项目。");
+      setError(uiText("请先点右上角的项目名称选择或绑定项目。", "Select or bind a project from the top right first."));
       return;
     }
     if (!workflowId || !name.trim()) {
-      setError("请填写名称并选择流程模板。");
+      setError(uiText("请填写名称并选择流程模板。", "Enter a name and select a LOOP template."));
       return;
     }
     setBusy(true);
@@ -460,7 +556,7 @@ export default function SidePanel({
           throw Error(
             response.error?.message ||
               response.result?.content?.[0]?.text ||
-              "创建失败",
+              uiText("创建失败", "Creation failed"),
           );
         setWorkflowId(id);
       } else {
@@ -483,16 +579,6 @@ export default function SidePanel({
       setBusy(false);
     }
   }
-  const status = {
-    succeeded: "已完成",
-    running: "进行中",
-    waiting: "等待审批",
-    pending: "排队中",
-    queued: "排队中",
-    failed: "失败",
-    canceled: "已取消",
-    cancelled: "已取消",
-  };
   async function selectRun(run) {
     try {
       const stored = await api(`/api/runs/${encodeURIComponent(run.id)}`);
@@ -541,7 +627,11 @@ export default function SidePanel({
             <button className="back-link" onClick={() => setSelected(null)}>
               ← 所有产物
             </button>
-            <ArtifactPreview artifact={selected} />
+            <ArtifactPreview
+              artifact={selected}
+              knowledgeReads={selected.knowledgeReads || []}
+              attempt={selected.attempt}
+            />
             {selected.draft ? (
               <DraftCard
                 artifact={selected}
@@ -584,7 +674,7 @@ export default function SidePanel({
                       <File size={19} />
                     )}
                     <span>
-                      <strong>{artifact.name}</strong>
+                      <strong data-i18n-skip="">{artifact.name}</strong>
                       <small>
                         {artifact.source}
                         {artifact.size
@@ -611,13 +701,13 @@ export default function SidePanel({
               <div className="project-static">
                 <Folder size={14} />
                 {chat.projects.find((p) => p.id === projectId)?.name ||
-                  "尚未绑定项目"}
+                  uiText("尚未绑定项目", "No project bound")}
               </div>
             </label>
             <label className="field">
               名称
               <input
-                placeholder="新流程或这次要做的事"
+                placeholder={uiText("新流程或这次要做的事", "New LOOP or task name")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -626,7 +716,7 @@ export default function SidePanel({
               说明
               <textarea
                 rows={3}
-                placeholder="派发时会成为需求说明"
+                placeholder={uiText("派发时会成为需求说明", "Used as the requirement description when dispatched")}
                 value={detail}
                 onChange={(e) => setDetail(e.target.value)}
               />
@@ -637,7 +727,7 @@ export default function SidePanel({
                 value={workflowId}
                 ariaLabel="流程模板"
                 onChange={(e) => setWorkflowId(e.target.value)}
-                options={workflows.map((w) => ({ value: w.id, label: w.name }))}
+                options={workflows.map((w) => ({ value: w.id, label: w.name, asTyped: true }))}
               />
             </label>
             {workflowId ? (
@@ -648,7 +738,7 @@ export default function SidePanel({
                     id: "workflow-" + workflowId,
                     name:
                       workflows.find((w) => w.id === workflowId)?.name ||
-                      "LOOP 定义",
+                      uiText("LOOP 定义", "LOOP definition"),
                     kind: "sop",
                     content: JSON.stringify(
                       workflows.find((w) => w.id === workflowId),
@@ -721,7 +811,7 @@ export default function SidePanel({
                       run.workflowId}
                   </span>
                   <small className={`run-status ${run.status}`}>
-                    {status[run.status] || run.status}
+                    {loopRunStatusLabel(run)}
                   </small>
                 </button>
               ))}
@@ -731,14 +821,14 @@ export default function SidePanel({
             </section>
             {openRun ? (
               <section className="panel-section">
-                <h3>{openRun.workflowSnapshot?.name || openRun.id}</h3>
+                <h3 data-i18n-skip="">{openRun.workflowSnapshot?.name || openRun.id}</h3>
                 <p className="muted">{openRun.input}</p>
                 {Object.entries(openRun.nodes || {}).map(([id, node]) => (
                   <details key={id}>
                     <summary>
                       {openRun.workflowSnapshot?.nodes?.find((n) => n.id === id)
                         ?.name || id}
-                      <small>{status[node.status] || node.status}</small>
+                      <small>{loopRunStatusLabel(node, { step: true })}</small>
                     </summary>
                     <pre>{node.output || "暂无输出"}</pre>
                   </details>
@@ -752,7 +842,7 @@ export default function SidePanel({
                         ...a,
                         mimeType: a.mediaType,
                         kind: a.mediaType === "image/svg+xml" ? "svg" : "code",
-                        source: "LOOP 运行产物",
+                        source: uiText("LOOP 运行产物", "LOOP run artifact"),
                         url: `/api/runs/${encodeURIComponent(openRun.id)}/artifacts/${encodeURIComponent(a.id)}`,
                       })
                     }

@@ -58,6 +58,8 @@ type ScheduleJobBlocker struct {
 }
 
 type ScheduleJob struct {
+	// Language records the locale in which the schedule was saved.
+	Language             string                `json:"language,omitempty"`
 	SharedTaskID         string                `json:"sharedTaskId,omitempty"`
 	SharedTaskVersion    int                   `json:"sharedTaskVersion,omitempty"`
 	ParameterValues      map[string]string     `json:"parameterValues,omitempty"`
@@ -108,21 +110,32 @@ type ScheduleJob struct {
 	// RunAsUserID is server-managed: the user whose credentials run an AI job,
 	// set to whoever last saved it. Zero keeps the legacy project-owner
 	// selection. RunAsName is for display.
-	RunAsUserID          int64     `json:"runAsUserId,omitempty"`
-	RunAsName            string    `json:"runAsName,omitempty"`
-	LastRunAt            time.Time `json:"lastRunAt,omitempty"`
-	LastStatus           string    `json:"lastStatus,omitempty"` // running, success, failed, waiting
-	LastError            string    `json:"lastError,omitempty"`
-	LastPulled           int       `json:"lastPulled,omitempty"`
-	LastDispatched       int       `json:"lastDispatched,omitempty"`
-	LastAssistantMessage string    `json:"lastAssistantMessage,omitempty"`
+	RunAsUserID int64     `json:"runAsUserId,omitempty"`
+	RunAsName   string    `json:"runAsName,omitempty"`
+	LastRunAt   time.Time `json:"lastRunAt,omitempty"`
+	// EnabledAt is server-managed: when the job was created enabled or last
+	// switched on. The timer counts the first period from it, so saving or
+	// re-enabling a job does not start it at once. Jobs saved before the
+	// field existed fall back to CreatedAt.
+	EnabledAt time.Time `json:"enabledAt,omitempty"`
+	// NextRunAt is computed on read (never stored): when the timer next
+	// starts the job. Nil when the job is disabled or its cron is invalid.
+	NextRunAt            *time.Time `json:"nextRunAt,omitempty"`
+	LastStatus           string     `json:"lastStatus,omitempty"` // running, success, failed, waiting
+	LastError            string     `json:"lastError,omitempty"`
+	LastPulled           int        `json:"lastPulled,omitempty"`
+	LastDispatched       int        `json:"lastDispatched,omitempty"`
+	LastAssistantMessage string     `json:"lastAssistantMessage,omitempty"`
 	// LastTraceID identifies the latest execution (ScheduleJobExecution.TraceID).
 	LastTraceID string `json:"lastTraceId,omitempty"`
 	// LastSessionID is the Studio conversation of the latest AI execution.
-	LastSessionID string               `json:"lastSessionId,omitempty"`
-	Blockers      []ScheduleJobBlocker `json:"blockers,omitempty"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
+	LastSessionID string `json:"lastSessionId,omitempty"`
+	// LastSessionGone is computed on read (never stored) when LastSessionID
+	// has been deleted or pruned by retention.
+	LastSessionGone bool                 `json:"lastSessionGone,omitempty"`
+	Blockers        []ScheduleJobBlocker `json:"blockers,omitempty"`
+	CreatedAt       time.Time            `json:"createdAt"`
+	UpdatedAt       time.Time            `json:"updatedAt"`
 }
 
 // ResolveWorkflow picks the LOOP for a scheduled dispatch: the issue's bound

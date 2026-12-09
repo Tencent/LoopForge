@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -509,5 +510,23 @@ func TestObservationIngressWorkspaceStatusAndStateTransitions(t *testing.T) {
 	cancelled, _ := st.RunState(run.ID)
 	if cancelled.Nodes["script"].Status != "cancelled" {
 		t.Fatalf("cancelled node = %+v", cancelled.Nodes["script"])
+	}
+}
+
+func TestAgentLoopMessagesDescribeExecutorFailures(t *testing.T) {
+	if got := agentLoopSkipMessage(locale.Chinese, ""); strings.Contains(got, "策略为 ，") || !strings.Contains(got, "不是门禁未通过") {
+		t.Fatalf("executor failure skip message = %q", got)
+	}
+	if got := agentLoopSkipMessage(locale.Chinese, "human"); got != "门禁失败策略为 human，跳过自修正" {
+		t.Fatalf("gate policy skip message = %q", got)
+	}
+	if got := agentLoopHumanMessage(locale.Chinese, 1, 3, ""); strings.Contains(got, "耗尽") || !strings.Contains(got, "第 1 轮执行失败") {
+		t.Fatalf("early hand-off message = %q", got)
+	}
+	if got := agentLoopHumanMessage(locale.Chinese, 1, 3, "fail"); strings.Contains(got, "执行失败") || !strings.Contains(got, "第 1 轮门禁未通过（失败策略为 fail）") {
+		t.Fatalf("early gate hand-off message = %q", got)
+	}
+	if got := agentLoopHumanMessage(locale.Chinese, 3, 3, "loop"); got != "Agent 自修正次数已耗尽，转人工判断：" {
+		t.Fatalf("exhausted message = %q", got)
 	}
 }

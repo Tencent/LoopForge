@@ -3,6 +3,7 @@ import HarnessIcon from "./HarnessIcon";
 import { SelectMenu } from "./ui";
 import { executionLocked } from "./execution-target";
 import { sandboxDriverPresentation } from "./SandboxPicker";
+import { uiText } from "./display-copy.js";
 import "./execution-machine-picker.css";
 
 export default function ExecutionMachinePicker({ chat, onManage }) {
@@ -37,6 +38,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
     : runnerId
       ? machine?.name || runnerId
       : "LoopForge 云端";
+  const named = known && !!runnerId;
   const online =
     known &&
     (runnerId
@@ -44,9 +46,14 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       : chat.cloudPool?.configured
         ? chat.cloudPool.online > 0
         : true);
+  const location = !known
+    ? ""
+    : runnerId
+      ? uiText("由 Runner 在所选机器上执行", "Runs via Runner on the selected machine")
+      : uiText("由平台托管的执行环境运行", "Runs in the platform-managed execution environment");
   const title = locked
-    ? loadError || `当前会话执行机器：${label}。会话已绑定，后续运行始终使用此机器。`
-    : chat.machineError || "选择执行机器，发送首条消息后固定";
+    ? loadError || uiText(`${location}。会话已绑定到 ${label}。`, `${location}. Conversation is bound to ${label}.`)
+    : chat.machineError || uiText(`${location ? location + "。" : ""}发送首条消息后固定执行位置。`, `${location ? location + ". " : ""}Execution location locks after the first message.`);
   const sandbox = chat.workspaceSandbox;
   const sandboxType = sandboxDriverPresentation(sandbox?.driver);
   const sandboxLabel = sandbox?.id ? `${sandboxType.label}-${sandbox.id}` : "";
@@ -56,7 +63,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       <span className={`machine-context machine-fixed${sandboxLabel ? " has-sandbox" : ""}`}>
         <span className="machine-name" title={title}>
           <HarnessIcon name="server" size={13} interactive={false} />
-          <span>{label}</span>
+          <span data-i18n-skip={named ? "" : undefined}>{label}</span>
           <HarnessIcon name="lock" size={11} interactive={false} />
         </span>
         {sandboxLabel ? (
@@ -65,7 +72,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
             title={sandboxLabel}
           >
             <HarnessIcon name={sandboxType.icon} size={13} interactive={false} />
-            <span>{sandbox.id}</span>
+            <span data-i18n-skip="">{sandbox.id}</span>
           </span>
         ) : null}
       </span>
@@ -76,11 +83,12 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         {
           id: "",
           label: "LoopForge 云端",
+          system: true,
           icon: "server",
           description:
             chat.cloudPool?.configured && !chat.cloudPool.online
               ? "暂无在线机器"
-              : "平台自动分配",
+              : "由平台分配和托管",
         },
         ...(chat.availableMachines || []).map((row) => ({
           id: row.id,
@@ -112,7 +120,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         }}
       >
         <HarnessIcon name="server" size={13} interactive={false} />
-        <span>{label}</span>
+        <span data-i18n-skip={named ? "" : undefined}>{label}</span>
         <i
           className={`connection-dot${online ? " online" : ""}`}
           aria-hidden="true"

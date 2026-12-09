@@ -42,16 +42,7 @@ func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueIma
 		return err
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
-			return err
-		}
-		for position, image := range images {
-			row := issueImageRow{IssueID: issue.ID, IssueImage: image, Position: position}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return createIssueWithAssets(tx, issue, images, nil)
 	})
 }
 
@@ -78,6 +69,6 @@ func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID str
 				return err
 			}
 		}
-		return nil
+		return copyIssueAttachmentsTx(tx, previousID, issue.ID)
 	})
 }

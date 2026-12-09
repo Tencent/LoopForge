@@ -70,11 +70,13 @@ func appErrStatus(kind apperr.Kind) int {
 	}
 }
 
+const defaultJSONBodyLimit = 2 << 20
+
 // decode binds the JSON request body, answering 400 on malformed input.
 // It always caps the body at 2 MiB; a handler that accepts more calls
 // decodeLimit with its own limit.
 func decode(c *gin.Context, v any) bool {
-	return decodeLimit(c, v, 2<<20)
+	return decodeLimit(c, v, defaultJSONBodyLimit)
 }
 
 // decodeLimit binds the JSON request body with an explicit size limit.
@@ -89,7 +91,7 @@ func decodeLimit(c *gin.Context, v any, limit int64) bool {
 
 // decodeOptional behaves like decode but tolerates an empty body.
 func decodeOptional(c *gin.Context, v any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, defaultJSONBodyLimit)
 	err := json.NewDecoder(c.Request.Body).Decode(v)
 	if err == nil || err == io.EOF {
 		return true
@@ -113,7 +115,7 @@ func cors() gin.HandlerFunc {
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Headers", "Content-Type")
-			c.Header("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS")
+			c.Header("Access-Control-Allow-Methods", "GET,PUT,POST,PATCH,DELETE,OPTIONS")
 		}
 		if c.Request.Method == http.MethodOptions {
 			c.Writer.WriteHeader(204)
@@ -207,6 +209,16 @@ func (w *gzipWriter) Flush() {
 	}
 }
 
+// knowledgeStreamPath reports whether path streams a stored document from the
+// KB upstream. Those responses are proxied verbatim: gzip buffering would drop
+// the exact Content-Length and delay the first byte of large files.
+func knowledgeStreamPath(path string) bool {
+	if !strings.HasPrefix(path, "/api/knowledge/documents/") {
+		return false
+	}
+	return strings.HasSuffix(path, "/preview") || strings.HasSuffix(path, "/download")
+}
+
 // close ends a compressed body. A response that wrote nothing still gets an
 // empty gzip stream to match its Content-Encoding header.
 func (w *gzipWriter) close() {
@@ -222,7 +234,7 @@ func gzipMaybe() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if strings.Contains(c.Request.URL.Path, "/stream") || strings.HasPrefix(c.Request.URL.Path, "/api/otel/") || strings.Contains(c.GetHeader("Accept"), "text/event-stream") {
+		if strings.Contains(c.Request.URL.Path, "/stream") || strings.HasPrefix(c.Request.URL.Path, "/api/otel/") || strings.Contains(c.GetHeader("Accept"), "text/event-stream") || knowledgeStreamPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}

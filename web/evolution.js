@@ -12,7 +12,7 @@ const EVO_CANARY_PERCENTS=[10,25,50];
 const EVO_CANARY_MIN_RUNS=[5,10,20];
 const EVO_GROUPS={diagnosis:['诊断样本','改进器看过的失败运行'],holdout:['留出样本','改进器没看过的失败运行'],regression:['回归样本','近期一次成功的运行'],pinned:['钉选样本','人工钉住的运行']};
 const EVO_OUTCOMES={fixed:['已修复','ok'],regressed:['退化','err'],unchanged:['无变化',''],changed:['结论改变','info'],blocked:['阻塞','warn']};
-const EVO_SIGNALS={node_failed:'节点失败',rework:'打回返工',eval_low:'评测低分',sop_detection:'SOP 自动检测',user_feedback:'用户反馈'};
+const EVO_SIGNALS={node_failed:'节点失败',rework:'打回返工',eval_low:'评测低分',sop_detection:'LOOP 自动检测',user_feedback:'用户反馈'};
 const EVO_VERDICTS={fix:['需修复','err'],watch:['观察中','warn'],noise:['可能偶发','']};
 const EVO_SNOOZE_DAYS=7;
 const EVO_SOURCES={baseline:'基线',manual:'手动修改',chatbot:'Chatbot 修改',evolution:'进化发布',rollback:'回滚'};
@@ -23,6 +23,12 @@ const EVO_POLL_MS=15000;
 function evoProjectId(){return state.projectFilter||''}
 function evoActive(){return !!$('#evolutionView')?.classList.contains('active')}
 function evoKindLabel(kind){return EVO_KINDS[kind]||kind||'-'}
+// Catalog rules only. A custom role or rule that uses the same name keeps that name.
+function evoProductName(name, kind, id){
+  if(kind==='rule'&&id==='public-engineering'&&name==='工程与验证约束')return lfT(name,'Engineering and verification rules');
+  if(kind==='rule'&&id==='public-product-documents'&&name==='产品文档与验收约束')return lfT(name,'Product documentation and acceptance rules');
+  return name||'';
+}
 function evoStatusBadge(map,key){const [label,tone]=map[key]||[key||'-',''];return kbBadge(escapeHTML(label),tone)}
 function evoLevelOf(kind,id){
   const h=(evo.overview?.health||[]).find(x=>x.assetKind===kind&&x.assetId===id);
@@ -52,7 +58,7 @@ function evoRateBar(t,big=false){
   const scale=Math.min(1,Math.max(0.2,(t.rateHigh||0)*1.25,(t.baselineRate||0)*2));
   const at=v=>Math.max(0,Math.min(100,(Number(v)||0)/scale*100));
   const lo=at(t.rateLow),hi=at(t.rateHigh);
-  const label=`估计问题率 ${evoPct(t.rate)}，90% 区间 ${evoPct(t.rateLow)}–${evoPct(t.rateHigh)}，项目平均 ${evoPct(t.baselineRate)}`;
+  const label=lfT(`估计问题率 ${evoPct(t.rate)}，90% 区间 ${evoPct(t.rateLow)}–${evoPct(t.rateHigh)}，项目平均 ${evoPct(t.baselineRate)}`,`Est. issue rate ${evoPct(t.rate)}, 90% CI ${evoPct(t.rateLow)}–${evoPct(t.rateHigh)}, project avg ${evoPct(t.baselineRate)}`);
   return `<div class="evo-ci v-${escapeHTML(t.verdict||'watch')}${big?' big':''}" role="img" aria-label="${escapeHTML(label)}" title="${escapeHTML(label)}"><span class="evo-ci-range" style="left:${lo.toFixed(1)}%;width:${Math.max(1,hi-lo).toFixed(1)}%"></span><span class="evo-ci-base" style="left:${at(t.baselineRate).toFixed(1)}%"></span><span class="evo-ci-dot" style="left:${at(t.rate).toFixed(1)}%"></span>${big?`<span class="evo-ci-tick start" style="left:0">0</span><span class="evo-ci-tick end" style="left:100%">${evoPct(scale)}</span>`:''}</div>`;
 }
 // 趋势：每天的问题运行数，最右是今天。
@@ -60,7 +66,7 @@ function evoSpark(trend,big=false){
   const t=(trend||[]).map(Number);if(!t.length)return '';
   const max=Math.max(1,...t),w=big?10:4,g=big?3:2,h=big?40:20,W=t.length*(w+g)-g;
   const bars=t.map((v,i)=>{const bh=v>0?Math.max(2,v/max*h):1;return `<rect x="${i*(w+g)}" y="${(h-bh).toFixed(1)}" width="${w}" height="${bh.toFixed(1)}" rx="1"${v>0?' class="on"':''}/>`}).join('');
-  return `<svg class="evo-spark${big?' big':''}" viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" role="img" aria-label="${escapeHTML(`近 ${t.length} 天每天的问题运行数：${t.map(v=>evoNum(v)).join('、')}`)}">${bars}</svg>`;
+  return `<svg class="evo-spark${big?' big':''}" viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" role="img" aria-label="${escapeHTML(lfT(`近 ${t.length} 天每天的问题运行数：${t.map(v=>evoNum(v)).join('、')}`,`Daily problem runs over the last ${t.length} days: ${t.map(v=>evoNum(v)).join(', ')}`))}">${bars}</svg>`;
 }
 
 // ---------- 行级 diff：LCS，超大正文退化为集合差 ----------
@@ -129,8 +135,8 @@ function evoDiffHTML(oldText,newText,fullContext=false,compact=false,changesOnly
   const keep=new Set();
   lines.forEach(([k],i)=>{if(k!=='ctx')for(let d=-2;d<=2;d++)keep.add(i+d)});
   const out=[];let skipped=0,hiddenChanges=0,blockKind='',blockCount=0,oldLine=0,newLine=0;
-  const flush=()=>{if(skipped){if(!changesOnly)out.push(`<div class="evo-diff-skip">… ${skipped} 行未改动</div>`);skipped=0}};
-  const flushChanges=()=>{if(hiddenChanges){out.push(`<div class="evo-diff-skip">… ${hiddenChanges} 行改动</div>`);hiddenChanges=0}};
+  const flush=()=>{if(skipped){if(!changesOnly)out.push(`<div class="evo-diff-skip">${lfT(`… ${skipped} 行未改动`,`… ${skipped} unchanged lines`)}</div>`);skipped=0}};
+  const flushChanges=()=>{if(hiddenChanges){out.push(`<div class="evo-diff-skip">${lfT(`… ${hiddenChanges} 行改动`,`… ${hiddenChanges} more changed lines`)}</div>`);hiddenChanges=0}};
   lines.forEach(([k],i)=>{
     const before=k==='add'?'':++oldLine,after=k==='del'?'':++newLine;
     if(k!==blockKind){flushChanges();blockKind=k;blockCount=0}
@@ -154,7 +160,7 @@ async function renderEvolutionView(){
   if(evo.projectId!==null&&evo.projectId!==evoProjectId()){evoDispose();evo.overview=null;evo.findings=null;evo.samples=null;evo.list=evoInitialTaskList();evo.lastCheck=null;evo.checkError='';evo.tab='issues';if(evoActive())history.replaceState(null,'','#/evolution')}
   evo.projectId=evoProjectId();
   if(!evo.projectId){evo.overview=null;evoRenderOverviewHeader();root.innerHTML='<div class="kb-empty">请先在顶部选择项目</div>';return}
-  if(!evo.overview&&!evo.modal)root.innerHTML='<div class="kb-empty">正在读取进化概览…</div>';
+  if(!evo.overview&&!evo.modal)root.innerHTML=`<div class="kb-empty">${lfT('正在读取进化概览…','Loading evolution overview…')}</div>`;
   await evoRefresh();
   if(evoActive()){evoRender();evoApplyRoute()}
 }
@@ -173,7 +179,7 @@ async function evoRefresh(){
 }
 
 function evoPollInteractionPaused(){
-  if(evo.composing||$('#evoSopPrefDialog')?.open)return true;
+  if(evo.composing||$('#evoSopPrefDialog')?.open||$('#evoBudgetDialog')?.open||$('#evoSopAssertDialog')?.open)return true;
   const active=document.activeElement;
   return !!active?.matches?.('#evolutionView input[type="search"], #evolutionView [data-evo-sop-search], #evolutionView [data-evo-search], #evolutionView [data-evo-task-search], #evolutionView [data-evo-change-search]');
 }
@@ -230,9 +236,9 @@ function evoChangeState(p){
   if(!p)return {label:'修改状态待读取',tone:'',note:'打开详情查看关联修改'};
   if(p.status==='rolled_back'||p.watch?.status==='rolled_back')return {label:'已回滚',tone:'',note:'此修改已撤回，不代表当前正文'};
   if(p.status==='released')return {label:p.releasedVersion?`已发布 v${p.releasedVersion}`:'已发布',tone:p.watch?.status==='degraded'?'err':'ok',note:p.watch?.status==='degraded'?'发布后表现变差，建议检查':p.watch?.status==='watching'?'正在观察后续运行':'当前是否仍生效请看版本'};
-  if(p.status==='canary')return {label:p.canary?.status==='passed'?'试用通过 · 待全量':'小范围试用中',tone:'warn',note:`${p.canary?.percent||'?'}% 新运行使用修改稿，尚未全量`};
+  if(p.status==='canary')return {label:p.canary?.status==='passed'?'试用通过 · 待全量':'小范围试用中',tone:'warn',note:lfT(`${p.canary?.percent||'?'}% 新运行使用修改稿，尚未全量`,`${p.canary?.percent||'?'}% of new runs use the draft; not yet full rollout`)};
   if(p.status==='pending')return {label:'待你确认',tone:'warn',note:'修改稿未发布；先看修改与验证结果'};
-  if(p.status==='validating')return {label:'验证中',tone:'info',note:`历史运行 ${p.summary?.finished||0}/${p.summary?.total||0} · 尚未发布`};
+  if(p.status==='validating')return {label:'验证中',tone:'info',note:lfT(`历史运行 ${p.summary?.finished||0}/${p.summary?.total||0} · 尚未发布`,`Replay runs ${p.summary?.finished||0}/${p.summary?.total||0} · not published`)};
   if(p.status==='drafting')return {label:'正在生成修改',tone:'info',note:'正在改写正文，尚未发布'};
   if(p.status==='failed')return {label:'未通过',tone:'err',note:p.error||p.summary?.verdict||'修改未发布，请检查原因'};
   if(p.status==='rejected')return {label:'未采用',tone:'',note:p.canary?'试用已终止，未全量发布':'修改已取消或驳回，未发布'};
@@ -260,7 +266,7 @@ function evoRenderOverviewHeader(){
 function evoRecentChangeHTML(){
   const p=evoAllProposals().filter(p=>p.status==='released').sort((a,b)=>(Date.parse(b.decidedAt)||0)-(Date.parse(a.decidedAt)||0))[0];
   if(!p)return '';
-  return `<section class="evo-recent-change">${evoIcon('check')}<div><strong>最近发布</strong> · ${escapeHTML(p.assetName||p.assetId)} ${p.releasedVersion?`<span class="mono">v${p.releasedVersion}</span>`:''}<p>${escapeHTML(p.title||'正文修改')} · ${escapeHTML(evoChangeState(p).note)}</p></div><button type="button" class="kb-btn quiet" data-evo-proposal="${escapeHTML(p.id)}">看改了什么 ${evoIcon('chevron')}</button></section>`;
+  return `<section class="evo-recent-change">${evoIcon('check')}<div><strong>最近发布</strong> · ${escapeHTML(evoProductName(p.assetName||p.assetId,p.assetKind,p.assetId))} ${p.releasedVersion?`<span class="mono">v${p.releasedVersion}</span>`:''}<p>${escapeHTML(p.title||'正文修改')} · ${escapeHTML(evoChangeState(p).note)}</p></div><button type="button" class="kb-btn quiet" data-evo-proposal="${escapeHTML(p.id)}">看改了什么 ${evoIcon('chevron')}</button></section>`;
 }
 
 function evoRender(){
@@ -313,7 +319,7 @@ function evoListState({r,p,queue}){
     const s=evoChangeState(p);
     if(p.status==='canary'&&p.canary?.status!=='passed'){
       const c=p.canary,have=Math.min(c?.canary?.runs||0,c?.control?.runs||0);
-      return {...s,label:c?.minRuns?`试用中 ${have}/${c.minRuns}`:'试用中'};
+      return {...s,label:c?.minRuns?lfT(`试用中 ${have}/${c.minRuns}`,`Canary ${have}/${c.minRuns}`):'试用中'};
     }
     return s;
   }
@@ -336,16 +342,16 @@ function evoListEffect(p){
 function evoListProgress(row){
   const {r,p}=row,s=evoListState(row),w=p?.watch,c=p?.canary;
   let label=s.label,note=s.note||'';
-  if(row.queue?.length&&!evoOccupiesAsset(p))return {label:'等待开始下一项',note:`${row.queue.length} 项排队 · 开始时按最新版本生成`,tone:'warn'};
+  if(row.queue?.length&&!evoOccupiesAsset(p))return {label:'等待开始下一项',note:lfT(`${row.queue.length} 项排队 · 开始时按最新版本生成`,`${row.queue.length} queued · generated from the latest version when started`),tone:'warn'};
   if(p?.status==='released'&&w){
-    label=`已发布${p.releasedVersion?` v${p.releasedVersion}`:''} · ${EVO_WATCH_STATUS[w.status]?.[0]||'状态待确认'}`;
-    note=`新版本 ${w.current?.runs||0}/${w.minRuns||5} 次${w.status==='watching'&&!(w.current?.runs>0)?' · 等待新建运行':''}`;
+    label=lfT(`已发布${p.releasedVersion?` v${p.releasedVersion}`:''} · ${EVO_WATCH_STATUS[w.status]?.[0]||'状态待确认'}`,`Published${p.releasedVersion?` v${p.releasedVersion}`:''} · ${typeof lfTranslateExact==='function'?lfTranslateExact(EVO_WATCH_STATUS[w.status]?.[0]||'状态待确认'):(EVO_WATCH_STATUS[w.status]?.[0]||'Status pending')}`);
+    note=lfT(`新版本 ${w.current?.runs||0}/${w.minRuns||5} 次${w.status==='watching'&&!(w.current?.runs>0)?' · 等待新建运行':''}`,`New version ${w.current?.runs||0}/${w.minRuns||5} runs${w.status==='watching'&&!(w.current?.runs>0)?' · waiting for new runs':''}`);
   }else if(p?.status==='canary'&&c){
     label=c.status==='passed'?'试用通过 · 待全量':EVO_CANARY_STATUS[c.status]?.[0]||'试用状态待确认';
-    note=`试用版 ${c.canary?.runs||0}/${c.minRuns||5} · 当前版 ${c.control?.runs||0}/${c.minRuns||5} 次`;
+    note=lfT(`试用版 ${c.canary?.runs||0}/${c.minRuns||5} · 当前版 ${c.control?.runs||0}/${c.minRuns||5} 次`,`Canary ${c.canary?.runs||0}/${c.minRuns||5} · Current ${c.control?.runs||0}/${c.minRuns||5} runs`);
   }else if(p?.status==='pending'){
     const v=p.summary;
-    note=v?.regressed>0?`历史验证有 ${v.regressed} 条退化 · 先检查样本`:v?.passed&&v.finished>0?`历史验证 ${v.finished} 条 · ${v.changed>0?`${v.changed} 条结论改变，待核对`:v.fixed>0?`已修复 ${v.fixed} 条`:'未见退化，不代表已修复'}`:'等待有效验证结果';
+    note=v?.regressed>0?lfT(`历史验证有 ${v.regressed} 条退化 · 先检查样本`,`Replay found ${v.regressed} regressions · review samples first`):v?.passed&&v.finished>0?lfT(`历史验证 ${v.finished} 条 · ${v.changed>0?`${v.changed} 条结论改变，待核对`:v.fixed>0?`已修复 ${v.fixed} 条`:'未见退化，不代表已修复'}`,`Replayed ${v.finished} · ${v.changed>0?`${v.changed} changed verdicts to review`:v.fixed>0?`${v.fixed} fixed`:'no regressions (not guaranteed fixed)'}`):'等待有效验证结果';
   }else if(!p&&r){
     const f=r.f;
     note=evoIssueState(f)==='done'?'历史问题记录，不代表已验证修复':evoSnoozed(f)?'已暂缓处理':evoHasUserFeedback(f)?'人工反馈，核对预期与实际产物':!f.triage?'需重新检查运行':evoVerdict(f)==='fix'?'查看证据后生成修改':evoVerdict(f)==='noise'?'可能偶发，暂不建议修改':'证据不足，需更多新运行';
@@ -396,7 +402,7 @@ function evoIssueChange(f){
   if(evoSnoozed(f))return {title:'已暂缓处理，尚未生成修改建议',label:'已暂缓',tone:'',note:`暂缓至 ${new Date(f.snoozedUntil).toLocaleDateString()}`};
   return {title:evoVerdict(f)==='fix'?'建议生成修改，再对比正文与验证结果':'先观察更多运行，再判断是否需要改指令',label:'还没有修改',tone:'',note:evoVerdict(f)==='noise'?'可能偶发，不必立即修改':'问题线索不等于确定根因'};
 }
-function evoAssetLabel(p){return `<span class="evo-object-name">${evoIcon(p.assetKind==='rule'?'issue':'user')}${escapeHTML(p.assetName||p.assetId||'未知对象')}</span><small>${escapeHTML(evoKindLabel(p.assetKind))} · ${p.assetKind==='rule'?'规则正文':'角色指令'}</small>`}
+function evoAssetLabel(p){return `<span class="evo-object-name">${evoIcon(p.assetKind==='rule'?'issue':'user')}${escapeHTML(evoProductName(p.assetName||p.assetId||'未知对象',p.assetKind,p.assetId))}</span><small>${escapeHTML(evoKindLabel(p.assetKind))} · ${p.assetKind==='rule'?'规则正文':'角色指令'}</small>`}
 function evoIssueRow(r){
   const {f,c}=r,verdict=evoVerdict(f),key=evoIssueKey(r),change=evoIssueChange(f),p=evoFindingProposal(f);
   const priority=f.triage?({fix:'建议优先处理',watch:'继续观察',noise:'可能偶发'}[verdict]||'待判断'):'需要重新检查';
@@ -418,10 +424,10 @@ function evoIssueListHTML(){
   evo.page=Math.max(0,Math.min(evo.page,pages-1));
   const valid=new Set(list.map(evoIssueKey));evo.selected=new Set([...evo.selected].filter(k=>valid.has(k)));
   const page=list.slice(evo.page*10,(evo.page+1)*10),checked=page.filter(r=>evo.selected.has(evoIssueKey(r))).length;
-  const batch=evo.selected.size?`<div class="evo-batch"><span>已选择 ${evo.selected.size} 类问题</span><button type="button" class="kb-btn" data-evo-batch-snooze>暂缓所属资产 7 天</button><button type="button" class="kb-btn quiet" data-evo-clear-selection>清除选择</button></div>`:'';
+  const batch=evo.selected.size?`<div class="evo-batch"><span>${lfT(`已选择 ${evo.selected.size} 类问题`,`Selected ${evo.selected.size} issue groups`)}</span><button type="button" class="kb-btn" data-evo-batch-snooze>暂缓所属资产 7 天</button><button type="button" class="kb-btn quiet" data-evo-clear-selection>清除选择</button></div>`:'';
   const nearby=[...new Set([0,evo.page-1,evo.page,evo.page+1,pages-1].filter(p=>p>=0&&p<pages))].sort((a,b)=>a-b);
-  const pager=nearby.map((p,i)=>`${i&&p-nearby[i-1]>1?'<span>…</span>':''}<button type="button" data-evo-list-page="${p}" aria-label="第 ${p+1} 页"${p===evo.page?' aria-current="page"':''}>${p+1}</button>`).join('');
-  return `${batch}<div class="evo-issue-columns"><input type="checkbox" aria-label="选择本页问题" data-evo-select-page${checked===page.length&&page.length?' checked':''}${page.length?'':' disabled'} data-partial="${checked>0&&checked<page.length}"><span>发生了什么问题</span><span>涉及哪个对象</span><span>准备怎么改 / 当前进展</span><span>操作</span></div>${page.map(evoIssueRow).join('')||'<div class="kb-empty">没有匹配的问题。可调整筛选，或点「检查最近运行」更新问题。</div>'}<footer class="evo-list-footer"><span>共 ${list.length} 类问题</span><nav aria-label="问题分页"><button type="button" data-evo-list-page="${evo.page-1}" aria-label="上一页"${evo.page===0?' disabled':''}>‹</button>${pager}<button type="button" data-evo-list-page="${evo.page+1}" aria-label="下一页"${evo.page===pages-1?' disabled':''}>›</button></nav></footer>`;
+  const pager=nearby.map((p,i)=>`${i&&p-nearby[i-1]>1?'<span>…</span>':''}<button type="button" data-evo-list-page="${p}" aria-label="${escapeHTML(lfT(`第 ${p+1} 页`,`Page ${p+1}`))}"${p===evo.page?' aria-current="page"':''}>${p+1}</button>`).join('');
+  return `${batch}<div class="evo-issue-columns"><input type="checkbox" aria-label="选择本页问题" data-evo-select-page${checked===page.length&&page.length?' checked':''}${page.length?'':' disabled'} data-partial="${checked>0&&checked<page.length}"><span>发生了什么问题</span><span>涉及哪个对象</span><span>准备怎么改 / 当前进展</span><span>操作</span></div>${page.map(evoIssueRow).join('')||'<div class="kb-empty">没有匹配的问题。可调整筛选，或点「检查最近运行」更新问题。</div>'}<footer class="evo-list-footer"><span>${lfT(`共 ${list.length} 类问题`,`${list.length} issue groups`)}</span><nav aria-label="${lfT('问题分页','Issues pagination')}"><button type="button" data-evo-list-page="${evo.page-1}" aria-label="上一页"${evo.page===0?' disabled':''}>‹</button>${pager}<button type="button" data-evo-list-page="${evo.page+1}" aria-label="下一页"${evo.page===pages-1?' disabled':''}>›</button></nav></footer>`;
 }
 function evoUpdateIssueList(reset=false){
   if(reset){evo.page=0;evo.selected.clear()}
@@ -433,7 +439,7 @@ function evoIssuesHTML(){
   const rows=evoIssueRows(),tabs=[['open','待处理'],['noise','可能是偶发'],['snoozed','已暂缓'],['done','已归档 / 忽略']];
   const statuses=`<div class="evo-status-tabs" role="group" aria-label="问题状态">${tabs.map(([key,label])=>`<button type="button" data-evo-status="${key}" aria-pressed="${evo.filter.status===key}" class="${evo.filter.status===key?'active':''}">${label}<span class="kb-count">${rows.filter(r=>evoIssueState(r.f)===key).length}</span></button>`).join('')}</div>`;
   const options=(items,current)=>items.map(([v,label])=>`<option value="${v}"${current===v?' selected':''}>${label}</option>`).join('');
-  const toolbar=`<div class="evo-toolbar"><label class="kb-search evo-search">${typeof KB_SEARCH_ICON==='string'?KB_SEARCH_ICON:''}<input type="search" data-evo-search data-evo-key="search" aria-label="搜索问题" placeholder="搜索报错、角色、规则或关键词…" autocomplete="off" value="${escapeHTML(evo.filter.q)}"></label><label class="evo-select">${evoIcon('layers')}<select class="kb-input" data-evo-kind-select aria-label="资产类型">${options([['','全部资产'],['agent','角色'],['rule','规则']],evo.filter.kind)}</select></label><label class="evo-select">${evoIcon('issue')}<select class="kb-input" data-evo-sort aria-label="问题排序">${options([['value','按资产修复价值'],['recent','按最近出现'],['count','按出现次数']],evo.filter.sort)}</select></label><label class="evo-select">${evoIcon('calendar')}<select class="kb-input" data-evo-days aria-label="最近出现时间">${options([['','全部时间'],['7','近 7 天'],['14','近 14 天'],['30','近 30 天']],evo.filter.days)}</select></label></div>`;
+  const toolbar=`<div class="evo-toolbar"><label class="kb-search evo-search">${typeof KB_SEARCH_ICON==='string'?KB_SEARCH_ICON:''}<input type="search" data-evo-search data-evo-key="search" aria-label="${lfT('搜索问题','Search issues')}" placeholder="${lfT('搜索报错、角色、规则或关键词…','Search errors, roles, rules, or keywords…')}" autocomplete="off" value="${escapeHTML(evo.filter.q)}"></label><label class="evo-select">${evoIcon('layers')}<select class="kb-input" data-evo-kind-select aria-label="${lfT('资产类型','Asset type')}">${options([['','全部资产'],['agent','角色'],['rule','规则']],evo.filter.kind)}</select></label><label class="evo-select">${evoIcon('issue')}<select class="kb-input" data-evo-sort aria-label="问题排序">${options([['value','按资产修复价值'],['recent','按最近出现'],['count','按出现次数']],evo.filter.sort)}</select></label><label class="evo-select">${evoIcon('calendar')}<select class="kb-input" data-evo-days aria-label="最近出现时间">${options([['','全部时间'],['7','近 7 天'],['14','近 14 天'],['30','近 30 天']],evo.filter.days)}</select></label></div>`;
   return `<section class="kb-panel evo-issues" aria-label="问题列表">${statuses}${toolbar}<div id="evoIssueList">${evoIssueListHTML()}</div><div class="evo-list-note">一行是一类报错，点击查看对应运行。判定与修复价值按所属资产计算；最多展示最近 200 条资产诊断。</div></section>`;
 }
 function evoPct(n){return `${Math.round((n||0)*100)}%`}
@@ -443,11 +449,11 @@ function evoTrialProgress(p){
   const c=p.canary,w=p.watch;
   if(p.status==='canary'&&c){
     const need=c.minRuns||1,have=Math.min(c.canary?.runs||0,c.control?.runs||0);
-    return {pct:Math.min(100,Math.round(have/need*100)),note:`试用 ${c.percent}% · 修改稿 ${c.canary?.runs||0}/${need} · 线上 ${c.control?.runs||0}/${need}`,badge:evoStatusBadge(EVO_CANARY_STATUS,c.status)};
+    return {pct:Math.min(100,Math.round(have/need*100)),note:lfT(`试用 ${c.percent}% · 修改稿 ${c.canary?.runs||0}/${need} · 线上 ${c.control?.runs||0}/${need}`,`Canary ${c.percent}% · Draft ${c.canary?.runs||0}/${need} · Live ${c.control?.runs||0}/${need}`),badge:evoStatusBadge(EVO_CANARY_STATUS,c.status)};
   }
   if(w){
     const need=w.minRuns||1,have=w.current?.runs||0;
-    return {pct:Math.min(100,Math.round(have/need*100)),note:`观察 v${w.prevVersion||'?'} → v${w.version} · ${have}/${need} 次运行`,badge:evoStatusBadge(EVO_WATCH_STATUS,w.status)};
+    return {pct:Math.min(100,Math.round(have/need*100)),note:lfT(`观察 v${w.prevVersion||'?'} → v${w.version} · ${have}/${need} 次运行`,`Watching v${w.prevVersion||'?'} → v${w.version} · ${have}/${need} runs`),badge:evoStatusBadge(EVO_WATCH_STATUS,w.status)};
   }
   return null;
 }
@@ -458,7 +464,7 @@ function evoProposalCard(p){
   const trial=(p.status==='canary'||p.watch?.status==='watching'||p.watch?.status==='degraded')?evoTrialProgress(p):null;
   if(p.status==='validating'||p.status==='drafting'){
     const pct=s.total?Math.round((s.finished||0)/s.total*100):0;
-    progress=`${evoProgressBar(pct,'回放进度')}<div class="evo-card-note">${p.status==='drafting'?'改进器正在生成修改稿…':`回放 ${s.finished||0}/${s.total||0}`}</div>`;
+    progress=`${evoProgressBar(pct,lfT('回放进度','Replay progress'))}<div class="evo-card-note">${p.status==='drafting'?lfT('改进器正在生成修改稿…','Improver is generating the draft…'):lfT(`回放 ${s.finished||0}/${s.total||0}`,`Replay ${s.finished||0}/${s.total||0}`)}</div>`;
   }else if(trial){
     const verdict=(p.status==='canary'?p.canary?.verdict:p.watch?.verdict)||'';
     const bad=p.watch?.status==='degraded';
@@ -467,7 +473,7 @@ function evoProposalCard(p){
   }else if(s.verdict||p.error){
     progress=`<div class="evo-card-note${p.status==='failed'?' kb-err':''}">${escapeHTML(p.error||s.verdict)}</div>`;
   }
-  const desc=`${evoKindLabel(p.assetKind)} · ${escapeHTML(p.assetName||p.assetId)}`;
+  const desc=`${evoKindLabel(p.assetKind)} · ${escapeHTML(evoProductName(p.assetName||p.assetId,p.assetKind,p.assetId))}`;
   const auto=p.canary?.auto?kbBadge('L3 自动','info','由 L3 自治级别自动发起'):'';
   return `<div class="kb-row kb-go evo-card" role="button" tabindex="0" data-evo-proposal="${escapeHTML(p.id)}" data-evo-key="${escapeHTML(key)}"><div class="kb-row-main">${kbText(escapeHTML(p.title||'改进提案'),desc)}${evoMiniSteps(p)}${progress}<div class="evo-card-foot">${badge}${auto}${p.releasedVersion?`<span class="mono">v${p.releasedVersion}</span>`:''}<span>${relativeTime(p.decidedAt||p.updatedAt||p.createdAt)}</span></div></div></div>`;
 }
@@ -481,7 +487,7 @@ function evoChangeListHTML(){
     const reason=f?.summary||f?.title||p.rationale||(p.findingId?'关联问题未载入，打开详情查看':'从角色或规则直接发起');
     return `<div class="evo-change-row"><div><b>${escapeHTML(reason)}</b><small>${escapeHTML(evoIssueDate(p.decidedAt||p.updatedAt||p.createdAt))}</small></div><div class="evo-object">${evoAssetLabel(p)}${p.releasedVersion?`<small>曾发布版本 v${p.releasedVersion}</small>`:''}</div><div class="evo-change-copy"><p>${escapeHTML(p.title||'查看正文修改')}</p><div>${evoChangeBadge(p)}${p.canary?.auto?kbBadge('自动执行','info'):''}<small>${escapeHTML(s.note)}</small></div></div><button type="button" class="evo-row-primary" data-evo-proposal="${escapeHTML(p.id)}" data-evo-key="proposal:${escapeHTML(p.id)}" aria-haspopup="dialog">查看修改对比</button></div>`;
   }).join('');
-  return `<div class="evo-change-columns"><span>为什么修改</span><span>修改了哪个对象</span><span>具体改动 / 是否发布</span><span>操作</span></div>${rows||'<div class="kb-empty">没有匹配的修改记录。可从问题详情生成修改建议。</div>'}<footer class="evo-list-footer"><span>当前载入 ${list.length} 项修改 · 不含全部历史</span><nav aria-label="修改记录分页"><button type="button" data-evo-change-page="${evo.changes.page-1}"${evo.changes.page===0?' disabled':''}>上一页</button><span>${evo.changes.page+1} / ${pages}</span><button type="button" data-evo-change-page="${evo.changes.page+1}"${evo.changes.page+1===pages?' disabled':''}>下一页</button></nav></footer>`;
+  return `<div class="evo-change-columns"><span>为什么修改</span><span>修改了哪个对象</span><span>具体改动 / 是否发布</span><span>操作</span></div>${rows||'<div class="kb-empty">没有匹配的修改记录。可从问题详情生成修改建议。</div>'}<footer class="evo-list-footer"><span>${lfT(`当前载入 ${list.length} 项修改 · 不含全部历史`,`Loaded ${list.length} changes · excludes older history`)}</span><nav aria-label="修改记录分页"><button type="button" data-evo-change-page="${evo.changes.page-1}"${evo.changes.page===0?' disabled':''}>上一页</button><span>${evo.changes.page+1} / ${pages}</span><button type="button" data-evo-change-page="${evo.changes.page+1}"${evo.changes.page+1===pages?' disabled':''}>下一页</button></nav></footer>`;
 }
 function evoUpdateChanges(reset=false){if(reset)evo.changes.page=0;const host=$('#evoChangeList');if(host)host.innerHTML=evoChangeListHTML()}
 function evoProposalsHTML(){
@@ -492,12 +498,12 @@ function evoProposalsHTML(){
 // ---------- 资产与策略 ----------
 function evoAssetsHTML(){
   const items=evo.overview.health||[];
-  const levelSeg=h=>`<div class="kb-seg evo-level" aria-label="${escapeHTML((h.assetName||h.assetId)+' 自治级别')}">${EVO_LEVELS.map(([v,t,title])=>`<button type="button" data-evo-level="${v}" data-kind="${escapeHTML(h.assetKind)}" data-id="${escapeHTML(h.assetId)}" class="${evoLevelOf(h.assetKind,h.assetId)===v?'active':''}" title="${escapeHTML(h.readOnlyReason&&v>=2?h.readOnlyReason:v===3&&!evo.overview.autoEnabled?'自动进化尚未启用':title)}"${evo.busy.has(evoAssetKey(h.assetKind,h.assetId))||(v>=2&&h.readOnlyReason)||(v===3&&!evo.overview.autoEnabled)?' disabled':''}>${t.split(' ')[0]}</button>`).join('')}</div>`;
+  const levelSeg=h=>`<div class="kb-seg evo-level" aria-label="${escapeHTML(evoProductName(h.assetName||h.assetId,h.assetKind,h.assetId)+' 自治级别')}">${EVO_LEVELS.map(([v,t,title])=>`<button type="button" data-evo-level="${v}" data-kind="${escapeHTML(h.assetKind)}" data-id="${escapeHTML(h.assetId)}" class="${evoLevelOf(h.assetKind,h.assetId)===v?'active':''}" title="${escapeHTML(h.readOnlyReason&&v>=2?h.readOnlyReason:v===3&&!evo.overview.autoEnabled?'自动进化尚未启用':title)}"${evo.busy.has(evoAssetKey(h.assetKind,h.assetId))||(v>=2&&h.readOnlyReason)||(v===3&&!evo.overview.autoEnabled)?' disabled':''}>${t.split(' ')[0]}</button>`).join('')}</div>`;
   const rows=items.map(h=>{
     const rate=h.runs?`${Math.round((h.successRate||0)*100)}%`:'—';
     const desc=`${evoKindLabel(h.assetKind)} · ${h.runs||0} 次运行 · 失败 ${h.failed||0} · 返工 ${h.reworked||0}${h.latestVersion?` · v${h.latestVersion}`:''}`;
     const key=`asset:${evoAssetKey(h.assetKind,h.assetId)}`;
-    return `<div class="kb-row evo-asset-row"><div class="kb-row-main evo-asset-main kb-go" role="button" tabindex="0" data-evo-asset="${escapeHTML(h.assetKind)}" data-id="${escapeHTML(h.assetId)}" data-evo-key="${escapeHTML(key)}">${kbText(escapeHTML(h.assetName||h.assetId),desc+(h.readOnlyReason?` · ${h.readOnlyReason}`:''))}</div>${h.openFindings?kbBadge(`${h.openFindings} 个问题`,'warn'):''}${kbValue(rate,'evo-rate','近期成功率')}${levelSeg(h)}</div>`;
+    return `<div class="kb-row evo-asset-row"><div class="kb-row-main evo-asset-main kb-go" role="button" tabindex="0" data-evo-asset="${escapeHTML(h.assetKind)}" data-id="${escapeHTML(h.assetId)}" data-evo-key="${escapeHTML(key)}">${kbText(escapeHTML(evoProductName(h.assetName||h.assetId,h.assetKind,h.assetId)),desc+(h.readOnlyReason?` · ${h.readOnlyReason}`:''))}</div>${h.openFindings?kbBadge(`${h.openFindings} 个问题`,'warn'):''}${kbValue(rate,'evo-rate','近期成功率')}${levelSeg(h)}</div>`;
   });
   const note=kbCaption('L0 关闭不诊断；L1 只报告问题；L2（默认）生成修改稿并回放验证，试用、发布、回滚都由人确认；L3 回放通过后自动小范围试用，试用不差于线上则自动全量，发布后变差自动回滚。自动进化需要管理员启用；共享与平台资产仅供诊断。点资产名查看版本时间线与回滚。');
   return kbPanel(kbPanelTitle('角色与规则的进化方式',`近 ${evo.overview.windowDays||14} 天`),note+(rows.join('')||'<div class="kb-empty">近期没有运行用到可进化的角色或规则</div>'),{label:'角色与规则的进化方式'})+`<details class="evo-detail-more"><summary>查看诊断趋势与统计口径</summary>${evoTrendHTML(evoIssueRows())}<p>趋势按 UTC 日期与运行 ID 去重，仅统计已载入诊断中的运行；不是执行检查的次数。</p></details>`;
@@ -505,9 +511,9 @@ function evoAssetsHTML(){
 
 // ---------- 回归样本 ----------
 function evoSamplesHTML(){
-  const rows=(evo.samples||[]).map(s=>kbRow(kbText(evoRunLink(s.runId,s.runId),escapeHTML(s.note||'无备注')+(s.workflowId?` · ${escapeHTML(s.workflowId)}`:'')),`${kbValue(relativeTime(s.createdAt))}<button type="button" class="kb-btn small" data-evo-unpin="${escapeHTML(s.runId)}">移除</button>`));
-  const note=kbCaption('钉选样本每次提案都会回放，用来守住已知的好结果。在运行详情页点「钉为回归样本」添加。');
-  return kbPanel(kbPanelTitle('回归样本',`${rows.length} 个`),note+(rows.join('')||'<div class="kb-empty">还没有钉选样本</div>'),{label:'回归样本'});
+  const rows=(evo.samples||[]).map(s=>kbRow(kbText(evoRunLink(s.runId,s.runId),escapeHTML(s.note||lfT('无备注','No note'))+(s.workflowId?` · ${escapeHTML(s.workflowId)}`:'')),`${kbValue(relativeTime(s.createdAt))}<button type="button" class="kb-btn small" data-evo-unpin="${escapeHTML(s.runId)}">${lfT('移除','Remove')}</button>`));
+  const note=kbCaption(lfT('钉选样本每次提案都会回放，用来守住已知的好结果。在运行详情页点「钉为回归样本」添加。','Pinned samples replay on every proposal to guard known good results. Add one from a run detail page with "Pin as regression sample".'));
+  return kbPanel(kbPanelTitle(lfT('回归样本','Regression samples'),lfT(`${rows.length} 个`,`${rows.length}`)),note+(rows.join('')||`<div class="kb-empty">${lfT('还没有钉选样本','No pinned samples yet')}</div>`),{label:lfT('回归样本','Regression samples')});
 }
 
 // ---------- 抽屉 ----------
@@ -580,7 +586,7 @@ function evoFindingStats(r){
   const {f,c}=r,t=f.triage;
   const stats=`<div><b>${c.count||0}</b><small>本类出现次数</small></div><div><b>${c.runs||0}</b><small>本类受影响运行</small></div>`;
   if(!t)return `<div class="evo-finding-stats">${stats}<p>旧版诊断，请重新诊断以补全记录与统计。</p></div>`;
-  return `<div class="evo-finding-stats">${stats}<div><b>${evoPct(t.probWorse)}</b><small>所属资产比平均差的概率</small></div><details class="evo-how"><summary>资产问题率 ${evoPct(t.rate)} · 项目平均 ${evoPct(t.baselineRate)} · 怎么算的</summary><p>这是该资产所有问题的综合判定，不是当前报错的独立概率。${escapeHTML(t.reason||'')}。Beta-Binomial 先验强度为 10 次运行，旧运行每 7 天权重减半，返工按半次计。</p><p>当前版本 ${t.runs} 次运行；90% 区间 ${evoPct(t.rateLow)}–${evoPct(t.rateHigh)}。${t.staleRuns?`另有 ${t.staleRuns} 次运行用的是旧版本，没有计入。`:''}</p></details></div>`;
+  return `<div class="evo-finding-stats">${stats}<div><b>${evoPct(t.probWorse)}</b><small>所属资产比平均差的概率</small></div><details class="evo-how"><summary>${lfT(`资产问题率 ${evoPct(t.rate)} · 项目平均 ${evoPct(t.baselineRate)} · 怎么算的`,`Asset issue rate ${evoPct(t.rate)} · Project avg ${evoPct(t.baselineRate)} · How it’s calculated`)}</summary><p>${lfT(`这是该资产所有问题的综合判定，不是当前报错的独立概率。${escapeHTML(t.reason||'')}。Beta-Binomial 先验强度为 10 次运行，旧运行每 7 天权重减半，返工按半次计。`,`Combined estimate across all issues for this asset, not this error alone. ${escapeHTML(t.reason||'')}. Uses a Beta-Binomial prior of 10 runs, 7-day half-life decay, and 0.5 weight for rework.`)}</p><p>${lfT(`当前版本 ${t.runs} 次运行；90% 区间 ${evoPct(t.rateLow)}–${evoPct(t.rateHigh)}。${t.staleRuns?`另有 ${t.staleRuns} 次运行用的是旧版本，没有计入。`:''}`,`Current version: ${t.runs} runs; 90% CI ${evoPct(t.rateLow)}–${evoPct(t.rateHigh)}.${t.staleRuns?` ${t.staleRuns} runs on older versions excluded.`:''}`)}</p></details></div>`;
 }
 function evoMountDetail(title,openerKey,row=null){
   evoCloseFinding(false);if(evoDrawerOwned())evoDrawerClose();
@@ -649,7 +655,7 @@ function evoDetailLayout(m,p=null){
   const r=m.row,asset=p||r?.f;
   m.viewOpen=[...document.querySelectorAll('#evoDetailPage details[open][id]')].map(d=>d.id);
   const problem=evoStoryProblemText(m,p);
-  if(asset)$('#evoFindingTitle').textContent=evoStoryBrief(problem,72)||asset.assetName||asset.assetId;
+  if(asset)$('#evoFindingTitle').textContent=evoStoryBrief(problem,72)||evoProductName(asset.assetName||asset.assetId,asset.assetKind,asset.assetId);
   $('#evoDetailGlyph').innerHTML=evoFindingPriorityHTML(r?.f)||evoReviewIcon(asset?.assetKind==='rule'?'doc':'robot');
   $('#evoDetailObject').innerHTML=evoReviewVersionHTML(asset,p,r?.f);
   $('#evoDetailProgress').innerHTML=p||!m.proposalId?evoDetailTrackHTML(p,r?.f):'';
@@ -689,11 +695,11 @@ function evoEmptyDetailEvidence(m,key){
   m.evidence=null;m.evidenceRequest=null;
   $('#evoEvidenceTitle').textContent=key==='records'?'原问题 · 运行证据':'验证证据 · 新旧对比';
   $('#evoEvidenceCount').textContent='';
-  $('#evoEvidenceBody').innerHTML=key==='records'&&m.dataError?`<div class="evo-evidence-empty">读取问题样本失败：${escapeHTML(m.dataError)} <button type="button" class="kb-btn small" data-evo-record-retry>重试</button></div>`:`<div class="evo-evidence-empty">${key==='records'?(m.data?'暂无可访问的问题样本':'正在读取问题样本…'):'尚无验证样本'}</div>`;
+  $('#evoEvidenceBody').innerHTML=key==='records'&&m.dataError?`<div class="evo-evidence-empty">${lfT('读取问题样本失败：','Failed to load problem samples: ')}${escapeHTML(m.dataError)} <button type="button" class="kb-btn small" data-evo-record-retry>${lfT('重试','Retry')}</button></div>`:`<div class="evo-evidence-empty">${key==='records'?(m.data?'暂无可访问的问题样本':'正在读取问题样本…'):'尚无验证样本'}</div>`;
 }
 function evoFindingActions(f){
   const level=evoLevelOf(f.assetKind,f.assetId),blocked=level<2||evoIssueState(f)==='done'||evoSnoozed(f);
-  return `<button type="button" class="kb-btn primary" data-evo-propose="${escapeHTML(f.id)}"${blocked?' disabled':''} data-tooltip="修改角色指令或规则正文">${evoReviewIcon('edit')}开始修改</button>`;
+  return `<button type="button" class="kb-btn primary" data-evo-propose="${escapeHTML(f.id)}"${blocked?' disabled':''} data-tooltip="${lfT('修改角色指令或规则正文','Revise role prompt or rule text')}">${evoReviewIcon('edit')}${lfT('开始修改','Start revision')}</button>`;
 }
 function evoRecommendation(r,p){
   const f=r?.f,level=f?evoLevelOf(f.assetKind,f.assetId):2;
@@ -706,7 +712,7 @@ function evoRecommendation(r,p){
   if(p){
     const map={drafting:['正在生成修改','生成完成后自动进行历史验证。'],validating:['正在验证修改稿','等待回放结果，当前正文还没有改变。'],pending:p.summary?.passed?['先小范围试用','历史验证已通过；建议用真实新运行继续检查。']:['暂不发布','验证尚未通过或证据不足，请先检查结果。'],canary:p.canary?.status==='passed'?['可确认全量发布','试用未达到退化阈值，不代表已经证明质量提升。']:['继续等待试用结果','当前只分流部分运行，未全量发布。'],released:p.watch?.status==='degraded'?['建议回滚','发布后出现退化，请先检查受影响运行。']:['继续观察新版本','曾发布不等于当前仍在生效，以版本核对为准。'],failed:['检查失败原因后重新生成','不要把失败修改稿直接当作有效修复。'],rejected:['此修改未采用','可查看历史依据。'],rolled_back:['此修改已回滚','后续修改需要重新发起。']};
     [title,note]=map[p.status]||[title,note];
-    if(p.status==='pending'&&p.summary?.regressed>0){title=`先检查 ${p.summary.regressed} 条退化`;note='即使达到验证通过条件，也应先确认改坏的样本能否接受。'}
+    if(p.status==='pending'&&p.summary?.regressed>0){title=lfT(`先检查 ${p.summary.regressed} 条退化`,`Review ${p.summary.regressed} regressions first`);note='即使达到验证通过条件，也应先确认改坏的样本能否接受。'}
     if(f?.status==='open'&&!f.proposalId&&['failed','rejected','rolled_back'].includes(p.status)){title='重新生成修改';note='原问题已重开，保留这次修改作为历史证据。'}
   }
   return {title,note};
@@ -716,10 +722,10 @@ function evoDecisionHTML(r,p,proposalId=''){
   if(p){
     const s=p.summary||{},state=evoChangeState(p);label=state.label;tone=state.tone;
     if(p.status==='pending'){
-      if(s.regressed>0){label=`历史验证含 ${s.regressed} 条退化`;note='先检查退化样本，再决定是否试用。';tone='err'}
-      else if(s.passed&&s.finished>0){label='历史验证通过';note=`${s.finished} 条样本 · 已修复 ${evoNum(s.fixed)} 条 · 尚未发布`;tone='ok'}
+      if(s.regressed>0){label=lfT(`历史验证含 ${s.regressed} 条退化`,`Replay has ${s.regressed} regressions`);note='先检查退化样本，再决定是否试用。';tone='err'}
+      else if(s.passed&&s.finished>0){label='历史验证通过';note=lfT(`${s.finished} 条样本 · 已修复 ${evoNum(s.fixed)} 条 · 尚未发布`,`${s.finished} samples · ${evoNum(s.fixed)} fixed · not published`);tone='ok'}
       else{label='等待有效验证结果';note='当前证据不足，暂不发布。';tone='warn'}
-    }else if(p.status==='validating'){label='历史验证中';note=`已完成 ${s.finished||0}/${s.total||0} 条 · 当前正文未改变`}
+    }else if(p.status==='validating'){label='历史验证中';note=lfT(`已完成 ${s.finished||0}/${s.total||0} 条 · 当前正文未改变`,`Completed ${s.finished||0}/${s.total||0} · live prompt unchanged`)}
     else if(p.status==='drafting'){note='完成后自动进行历史验证 · 当前正文未改变'}
   }else if(proposalId){label='正在读取修改';note='等待修改稿和验证结果。'}
   else if(r?.f?.triage&&evoLevelOf(r.f.assetKind,r.f.assetId)>=2&&!evoSnoozed(r.f)&&evoIssueState(r.f)!=='done'){
@@ -732,13 +738,19 @@ function evoEffectSummaryHTML(p){
   const counts=s.finished?`<div class="evo-effect-numbers">${count('历史验证 · 已修复',s.fixed,'evo-good')}${count('退化',s.regressed,s.regressed?'evo-bad':'')}${count('无变化',s.unchanged)}${s.changed?count('结论改变',s.changed):''}${s.blocked?count('阻塞',s.blocked):''}</div>`:'<p class="evo-muted">暂无验证结果</p>';
   const w=p.watch,c=p.canary,arms=w?[[w.baseline,'发布前'],[w.current,'发布后']]:c?[[c.control,'试用 · 当前'],[c.canary,'试用 · 修改稿']]:[];
   const comparison=arms.length?`<div class="evo-effect-numbers evo-effect-arms">${arms.map(([a,t])=>`<div><small>${t} · 一次成功</small><b>${a?.runs>0&&Number.isFinite(a.clean)?`${a.clean}/${a.runs}`:'—'}</b></div>`).join('')}</div>`:'';
-  const progress=p.status==='canary'&&c?`<p class="evo-muted">${c.percent}% 试用 · 两组各需 ${c.minRuns} 次</p>`:'';
+  const progress=p.status==='canary'&&c?`<p class="evo-muted">${lfT(`${c.percent}% 试用 · 两组各需 ${c.minRuns} 次`,`${c.percent}% canary · ${c.minRuns} runs needed per arm`)}</p>`:'';
   return `${counts}${comparison}${progress}${p.error?`<p class="evo-bad">${escapeHTML(p.error)}</p>`:''}<details class="evo-detail-more"><summary>验证明细</summary>${evoValidationSummary(p)}<button type="button" class="kb-btn small" data-evo-process="${escapeHTML(p.id)}">查看运行与判定</button></details>`;
 }
 function evoDetailSection(n,title,body){return `<section class="evo-detail-section"><h3><span>${n}</span>${title}</h3>${body}</section>`}
+function evoDismissButtonHTML(f){
+  const queued=(evo.overview?.queue||[]).some(item=>item.findingId===f.id&&item.status==='queued');
+  const reason=queued?lfT('该问题已排入后续改进，请先在改进任务里取消排队','Cancel the queued improvement before dismissing this finding.')
+    :f.status!=='open'?lfT('已进入改进流程或已关闭的问题不能忽略','Findings under improvement or already closed cannot be dismissed.'):'';
+  return `<button type="button" class="kb-btn quiet small" data-evo-dismiss="${escapeHTML(f.id)}"${reason?` disabled title="${escapeHTML(reason)}"`:''}>忽略</button>`;
+}
 function evoProblemHTML(r,p=null){
   const f=r?.f,c=r?.c;
-  const records=r?`<div id="evoRunPreview" class="evo-run-preview"></div><details class="evo-detail-more" id="evoRunDetails"><summary>全部运行记录</summary><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<p>处理范围：${escapeHTML(f.assetName||f.assetId)} 的全部问题。</p><div class="evo-finding-actions">${evoIssueState(f)==='done'?`<span>${escapeHTML(f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(f.id)}" data-days="${evoSnoozed(f)?0:EVO_SNOOZE_DAYS}"${f.status!=='open'?' disabled':''}>${evoSnoozed(f)?'取消暂缓':'暂缓 7 天'}</button><button type="button" class="kb-btn quiet small" data-evo-dismiss="${escapeHTML(f.id)}">忽略</button>${!f.triage?'<button type="button" class="kb-btn small" data-evo-rediagnose>重新检查</button>':''}`}</div></details>`:'';
+  const records=r?`<div id="evoRunPreview" class="evo-run-preview"></div><details class="evo-detail-more" id="evoRunDetails"><summary>全部运行记录</summary><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<p>处理范围：${escapeHTML(evoProductName(f.assetName||f.assetId,f.assetKind,f.assetId))} 的全部问题。</p><div class="evo-finding-actions">${evoIssueState(f)==='done'?`<span>${escapeHTML(f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(f.id)}" data-days="${evoSnoozed(f)?0:EVO_SNOOZE_DAYS}"${f.status!=='open'?' disabled':''}>${evoSnoozed(f)?'取消暂缓':'暂缓 7 天'}</button>${evoDismissButtonHTML(f)}${!f.triage?'<button type="button" class="kb-btn small" data-evo-rediagnose>重新检查</button>':''}`}</div></details>`:'';
   const t=f?.triage,judgment=t?({fix:'建议处理',watch:'继续观察',noise:'可能偶发'}[t.verdict]||'待判断'):'依据不足';
   const estimate=t&&Number.isFinite(t.score)?`预计每周额外 ${evoNum(t.score)} 次问题运行`:'暂无影响估计';
   return `<h2>问题判断${r?`<span class="evo-muted">${c.runs||0} 次运行受影响</span>`:''}</h2><div class="evo-judgment-summary"><strong class="v-${escapeHTML(t?.verdict||'unknown')}">${escapeHTML(judgment)}</strong><span>${estimate}</span></div><p class="evo-judgment-scope">原问题判定针对整个${escapeHTML(evoKindLabel(f?.assetKind))}，不是本类问题的独立评分。</p>${p?.rationale?`<p class="evo-problem-lead">${escapeHTML(evoProblemText(c?.label||f?.title||p.title))}</p><details class="evo-detail-more evo-cause" id="evoRationaleDetails"><summary>修改理由 · 模型建议，待验证</summary><p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(p.rationale)}</p></details>`:`<p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(evoProblemText(f?.summary||c?.label||p?.title||'关联问题未载入'))}</p>`}${records}`;
@@ -760,7 +772,7 @@ function evoBeforeAfterHTML(p,fullContext=false,changesOnly=false,compact=false)
   diff.forEach(([k],i)=>{if(k!=='ctx')for(let j=Math.max(0,i-2);j<=Math.min(diff.length-1,i+2);j++)keep.add(j)});
   const column=side=>{
     const out=[];let skipped=0,lineNo=0,changes=0;
-    const flush=()=>{if(skipped){if(!changesOnly)out.push(`<div class="evo-diff-skip">… ${skipped} 行未改动</div>`);skipped=0}};
+    const flush=()=>{if(skipped){if(!changesOnly)out.push(`<div class="evo-diff-skip">${lfT(`… ${skipped} 行未改动`,`… ${skipped} unchanged lines`)}</div>`);skipped=0}};
     diff.forEach(([k,line],i)=>{
       if(k!=='ctx'&&k!==side)return;
       lineNo++;
@@ -770,7 +782,7 @@ function evoBeforeAfterHTML(p,fullContext=false,changesOnly=false,compact=false)
       out.push(`<div class="evo-diff-line ${k}">${numbered?`<span class="evo-split-number">${lineNo}</span>`:''}<span>${k==='add'?'+':k==='del'?'−':' '}</span><code>${escapeHTML(line)}</code></div>`);
     });
     flush();
-    if(compact&&changes>3)out.push(`<div class="evo-diff-skip">… ${changes-3} 行改动</div>`);
+    if(compact&&changes>3)out.push(`<div class="evo-diff-skip">${lfT(`… ${changes-3} 行改动`,`… ${changes-3} more changed lines`)}</div>`);
     return out.join('')||'<div class="kb-line-note">该侧没有改动行</div>';
   };
   const label=(version,title)=>`${version?`<b>v${version}</b>`:''}${title}`;
@@ -783,7 +795,7 @@ function evoBeforeAfterHTML(p,fullContext=false,changesOnly=false,compact=false)
 function evoValidationSummary(p){
   const s=p.summary||{},hasResult=(s.total||0)>0;
   const counts=[['已修复',s.fixed,'ok'],['退化',s.regressed,'err'],['无变化',s.unchanged,''],['结论改变',s.changed,'info'],['阻塞',s.blocked,'warn']].filter(([,n])=>Number(n)>0);
-  return `<div class="evo-validation-summary"><h4>用历史运行验证</h4><p>${hasResult?`换成修改稿正文重跑 ${s.total} 条历史运行，完成 ${s.finished||0} 条。`:'尚无历史运行验证结果。'}</p>${hasResult?`<div class="evo-count-row">${counts.map(([label,n,tone])=>kbBadge(`${label} ${n}`,tone)).join('')}</div>`:''}${s.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}${p.error?`<p class="kb-err">${escapeHTML(p.error)}</p>`:''}<small>“无变化”只说明结果相同；历史验证通过不保证未来没有问题。</small></div>${p.canary?`<details class="evo-detail-more"${p.status==='canary'?' open':''}><summary>真实运行的小范围试用结果</summary>${evoCanaryHTML(p.canary)}</details>`:''}${p.watch?`<details class="evo-detail-more" open><summary>发布后的运行表现</summary>${evoWatchHTML(p.watch)}<p>这是运行成功、返工与失败的对比，不等于原问题未复发或已彻底解决。</p></details>`:''}`;
+  return `<div class="evo-validation-summary"><h4>用历史运行验证</h4><p>${hasResult?lfT(`换成修改稿正文重跑 ${s.total} 条历史运行，完成 ${s.finished||0} 条。`,`Replayed ${s.total} past runs with the draft (${s.finished||0} finished).`):'尚无历史运行验证结果。'}</p>${hasResult?`<div class="evo-count-row">${counts.map(([label,n,tone])=>kbBadge(`${label} ${n}`,tone)).join('')}</div>`:''}${s.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}${p.error?`<p class="kb-err">${escapeHTML(p.error)}</p>`:''}<small>“无变化”只说明结果相同；历史验证通过不保证未来没有问题。</small></div>${p.canary?`<details class="evo-detail-more"${p.status==='canary'?' open':''}><summary>真实运行的小范围试用结果</summary>${evoCanaryHTML(p.canary)}</details>`:''}${p.watch?`<details class="evo-detail-more" open><summary>发布后的运行表现</summary>${evoWatchHTML(p.watch)}<p>这是运行成功、返工与失败的对比，不等于原问题未复发或已彻底解决。</p></details>`:''}`;
 }
 function evoProposalActions(p){
   const reopened=(evo.findings||[]).find(f=>f.id===p.findingId&&f.status==='open'&&!f.proposalId);
@@ -843,15 +855,15 @@ async function evoLoadLiveVersion(m,p,request){
   try{
     const v=await api(`/api/evolution/assets/${encodeURIComponent(p.assetKind)}/${encodeURIComponent(p.assetId)}/versions`,{silent:true});
     if(evo.modal!==m||m.proposalRequest!==request||m.projectId!==evoProjectId())return;
-    let note='当前正文未匹配已登记版本，可在历史版本中核对。';
+    let note=lfT('当前正文未匹配已登记版本，可在历史版本中核对。','Current content does not match a registered version; check version history.');
     const changed=!!(v.liveHash&&p.baseHash&&v.liveHash!==p.baseHash),draft=['pending','validating','drafting','canary','failed'].includes(p.status);
-    if(v.currentVersion)note=`当前登记版本为 v${v.currentVersion}。`;
-    if(p.status==='rolled_back')note+=' 此修改已回滚。';
-    else if(p.releasedVersion&&v.currentVersion)note+=v.currentVersion===p.releasedVersion&&!v.drifted?' 此次发布的正文当前仍生效。':' 此次发布的正文已被替换或在版本外修改。';
-    else if(draft&&changed)note+=' 当前正文已变化，不能直接发布这份旧修改稿，请重新生成建议。';
-    else if(draft&&v.liveHash&&p.baseHash)note+=' 当前正文与修改前快照一致，修改稿尚未全量发布。';
+    if(v.currentVersion)note=lfT(`当前登记版本为 v${v.currentVersion}。`,`Registered version: v${v.currentVersion}.`);
+    if(p.status==='rolled_back')note+=lfT(' 此修改已回滚。',' This change was rolled back.');
+    else if(p.releasedVersion&&v.currentVersion)note+=v.currentVersion===p.releasedVersion&&!v.drifted?lfT(' 此次发布的正文当前仍生效。',' The published content is still live.'):lfT(' 此次发布的正文已被替换或在版本外修改。',' The published content has been replaced or edited out-of-band.');
+    else if(draft&&changed)note+=lfT(' 当前正文已变化，不能直接发布这份旧修改稿，请重新生成建议。',' Live content changed since this draft was created. Regenerate before publishing.');
+    else if(draft&&v.liveHash&&p.baseHash)note+=lfT(' 当前正文与修改前快照一致，修改稿尚未全量发布。',' Live content matches the pre-edit snapshot; draft is not yet fully published.');
     m.liveVersion=v;
-    $('#evoLiveVersion').textContent=v.drifted?'正文存在版本外修改':draft&&changed?'正文已变化 · 需重新生成':v.currentVersion?`当前生效 v${v.currentVersion}`:'当前版本未登记';
+    $('#evoLiveVersion').textContent=v.drifted?lfT('正文存在版本外修改','Out-of-band edits detected'):draft&&changed?lfT('正文已变化 · 需重新生成','Live content changed · Regenerate'):v.currentVersion?lfT(`当前生效 v${v.currentVersion}`,`Live v${v.currentVersion}`):lfT('当前版本未登记','Unregistered version');
     $('#evoLiveVersion').setAttribute('data-tooltip',note);
     evoSyncTraffic();
     evoRefreshReleaseAdvice(m,p);
@@ -1006,7 +1018,7 @@ function evoRenderEvidence(m,data){
     m.evidenceNode=chosen?.id||'';
     const reused=chosen?.reused;
     const before=source.run?.nodes?.[chosen?.id],after=candidate.run?.nodes?.[chosen?.id];
-    host.innerHTML=`<div class="evo-evidence-context"><h3>历史验证判定与运行记录</h3><div>${evoStatusBadge(EVO_OUTCOMES,replay.outcome)}<span>${escapeHTML(EVO_GROUPS[replay.group]?.[0]||'历史样本')} · 仅限本样本</span></div></div>${evoReplayJudgmentHTML(replay,source)}<div class="evo-evidence-links">${evoEvidenceRunLink(replay.sourceRunId,'原运行最新记录 ↗')}${evoEvidenceRunLink(replay.runId,'修改稿回放记录 ↗')}</div>${comparison.input?`<details class="evo-detail-more"><summary>验证使用的输入 · 摘要</summary><pre class="evo-output-excerpt">${escapeHTML(comparison.input)}</pre></details>`:''}${replay.error?`<p class="evo-bad">${escapeHTML(replay.error)}</p>`:''}<label class="evo-evidence-node-label">查看节点记录<select class="kb-input" data-evo-evidence-node>${nodes.map(n=>`<option value="${escapeHTML(n.id)}"${n.id===chosen?.id?' selected':''}>${escapeHTML(n.name||n.id)}${n.reused?' · 沿用':n.shaped?' · 受修改稿影响':''}</option>`).join('')}</select></label><div class="evo-output-pair"><section><h4>原运行最新记录</h4><small class="evo-muted">不是验证时的历史快照</small>${source.error?`<p class="evo-muted">原输出不可用：${escapeHTML(source.error)}</p>`:evoNodeExcerpt(before)}</section><section><h4>${reused?'回放保存的沿用产出':'修改稿回放记录'}</h4>${reused?'<small class="evo-muted">此节点未重跑，产出从原运行复制</small>':''}${candidate.error?`<p class="evo-muted">回放输出不可用：${escapeHTML(candidate.error)}</p>`:reused&&!after?'<p class="evo-muted">回放未保存该节点的沿用产出，不以原运行最新输出补齐。</p>':evoNodeExcerpt(after)}</section></div>${chosen?.source?.reason||chosen?.replay?.reason?`<details class="evo-detail-more"><summary>当前记录中的节点判定理由</summary>${chosen.source?.reason?`<p>原运行当前记录：${escapeHTML(chosen.source.reason)}</p>`:''}${chosen.replay?.reason?`<p>回放当前记录：${escapeHTML(chosen.replay.reason)}</p>`:''}</details>`:''}`;
+    host.innerHTML=`<div class="evo-evidence-context"><h3>历史验证判定与运行记录</h3><div>${evoStatusBadge(EVO_OUTCOMES,replay.outcome)}<span>${escapeHTML(EVO_GROUPS[replay.group]?.[0]||'历史样本')} · 仅限本样本</span></div></div>${evoReplayJudgmentHTML(replay,source)}<div class="evo-evidence-links">${evoEvidenceRunLink(replay.sourceRunId,'原运行最新记录 ↗')}${evoEvidenceRunLink(replay.runId,'修改稿回放记录 ↗')}</div>${comparison.input?`<details class="evo-detail-more"><summary>验证使用的输入 · 摘要</summary><pre class="evo-output-excerpt">${escapeHTML(comparison.input)}</pre></details>`:''}${replay.error?`<p class="evo-bad">${escapeHTML(replay.error)}</p>`:''}<label class="evo-evidence-node-label">查看节点记录<select class="kb-input" data-evo-evidence-node>${nodes.map(n=>`<option value="${escapeHTML(n.id)}"${n.id===chosen?.id?' selected':''} data-i18n-skip>${escapeHTML(n.name||n.id)}${n.reused?lfT(' · 沿用',' · Reused'):n.shaped?lfT(' · 受修改稿影响',' · Affected by the draft'):''}</option>`).join('')}</select></label><div class="evo-output-pair"><section><h4>原运行最新记录</h4><small class="evo-muted">不是验证时的历史快照</small>${source.error?`<p class="evo-muted">原输出不可用：${escapeHTML(source.error)}</p>`:evoNodeExcerpt(before)}</section><section><h4>${reused?'回放保存的沿用产出':'修改稿回放记录'}</h4>${reused?'<small class="evo-muted">此节点未重跑，产出从原运行复制</small>':''}${candidate.error?`<p class="evo-muted">回放输出不可用：${escapeHTML(candidate.error)}</p>`:reused&&!after?'<p class="evo-muted">回放未保存该节点的沿用产出，不以原运行最新输出补齐。</p>':evoNodeExcerpt(after)}</section></div>${chosen?.source?.reason||chosen?.replay?.reason?`<details class="evo-detail-more"><summary>当前记录中的节点判定理由</summary>${chosen.source?.reason?`<p>原运行当前记录：${escapeHTML(chosen.source.reason)}</p>`:''}${chosen.replay?.reason?`<p>回放当前记录：${escapeHTML(chosen.replay.reason)}</p>`:''}</details>`:''}`;
   }
 }
 
@@ -1071,14 +1083,14 @@ function evoNowHTML(p){
   const s=p.summary||{},c=p.canary,w=p.watch;
   let tone='info',text='';
   switch(p.status){
-    case 'drafting':text='改进器正在根据问题改写正文，完成后会自动开始回放。';break;
-    case 'validating':text=`正在用新正文重跑 ${s.total||0} 条历史运行（已完成 ${s.finished||0}），全部跑完后给出结论。`;break;
-    case 'pending':tone='ok';text=`${s.verdict||'回放通过'}。下一步：先小范围试用，或直接发布。`;break;
+    case 'drafting':text=lfT('改进器正在根据问题改写正文，完成后会自动开始回放。','Improver is revising the prompt from the issues; replay starts automatically when done.');break;
+    case 'validating':text=lfT(`正在用新正文重跑 ${s.total||0} 条历史运行（已完成 ${s.finished||0}），全部跑完后给出结论。`,`Replaying ${s.total||0} past runs with the draft (${s.finished||0} finished). Verdict follows once complete.`);break;
+    case 'pending':tone='ok';text=lfT(`${s.verdict||'回放通过'}。下一步：先小范围试用，或直接发布。`,`${s.verdict||'Replay passed'}. Next: start a small canary trial or publish directly.`);break;
     case 'canary':tone=c?.status==='passed'?'ok':'warn';text=c?.verdict||'试用中';break;
-    case 'released':tone=w?.status==='degraded'?'err':'ok';text=w?.verdict||`已发布为 v${p.releasedVersion||''}`;break;
-    case 'rolled_back':tone='';text=`已回滚。${p.decisionNote||''}`;break;
+    case 'released':tone=w?.status==='degraded'?'err':'ok';text=w?.verdict||lfT(`已发布为 v${p.releasedVersion||''}`,`Published as v${p.releasedVersion||''}`);break;
+    case 'rolled_back':tone='';text=lfT(`已回滚。${p.decisionNote||''}`,`Rolled back.${p.decisionNote?` ${p.decisionNote}`:''}`);break;
     case 'failed':tone='err';text=p.error||s.verdict||'未通过';break;
-    case 'rejected':tone='';text=`已驳回${p.decisionNote?`：${p.decisionNote}`:''}`;break;
+    case 'rejected':tone='';text=lfT(`已驳回${p.decisionNote?`：${p.decisionNote}`:''}`,`Rejected${p.decisionNote?`: ${p.decisionNote}`:''}`);break;
   }
   return text?`<div class="evo-now ${tone}">${escapeHTML(text)}</div>`:'';
 }
@@ -1100,7 +1112,7 @@ function evoReplayCard(r,i,pid){
   const reused=(r.reusedNodes||[]).length;
   const facts=[
     r.error?`<p><b>发生了什么</b>${escapeHTML(r.error)}</p>`:'',
-    reused?`<p><b>怎么跑的</b>沿用原运行的 ${reused} 个上游节点（${escapeHTML(r.reusedNodes.join('、'))}），只用新正文重跑之后的节点。</p>`:`<p><b>怎么跑的</b>用新正文把整条流程重新跑一遍。</p>`,
+    reused?`<p><b>${lfT('怎么跑的','How it ran')}</b>${lfT(`沿用原运行的 ${reused} 个上游节点（${escapeHTML(r.reusedNodes.join('、'))}），只用新正文重跑之后的节点。`,`Reused ${reused} upstream steps (${escapeHTML(r.reusedNodes.join(', '))}) and re-ran downstream steps with the draft.`)}</p>`:`<p><b>${lfT('怎么跑的','How it ran')}</b>${lfT('用新正文把整条流程重新跑一遍。','Re-ran the full workflow with the draft.')}</p>`,
     r.outcome&&EVO_OUTCOME_HINTS[r.outcome]?`<p><b>怎么看</b>${escapeHTML(EVO_OUTCOME_HINTS[r.outcome])}</p>`:'',
   ].join('');
   return `<article class="evo-replay" style="--i:${i}">
@@ -1115,15 +1127,15 @@ const EVO_DECISIONS={pass:'通过',rework:'打回',fail:'不通过',human:'转�
 function evoNodeSideHTML(x){
   if(!x)return '<span class="evo-st">没跑到</span>';
   const [label,tone]=EVO_NODE_STATUS[x.status]||[x.status,''];
-  const extra=[x.rework?`返工 ${x.rework} 次`:'',x.decision?`判定${EVO_DECISIONS[x.decision]||x.decision}`:''].filter(Boolean).join(' · ');
+  const extra=[x.rework?lfT(`返工 ${x.rework} 次`,`${x.rework} rework${x.rework===1?'':'s'}`):'',x.decision?lfT(`判定${EVO_DECISIONS[x.decision]||x.decision}`,`Decision: ${typeof lfTranslateExact==='function'?lfTranslateExact(EVO_DECISIONS[x.decision]||x.decision):(EVO_DECISIONS[x.decision]||x.decision)}`):''].filter(Boolean).join(' · ');
   return `<span class="evo-st ${tone}">${escapeHTML(label)}</span>${extra?`<small>${escapeHTML(extra)}</small>`:''}`;
 }
 function evoNodesHTML(d){
   const rows=(d.nodes||[]).map((n,i)=>{
     const tags=`${n.shaped?'<span class="evo-tag accent">受新正文影响</span>':''}${n.reused?'<span class="evo-tag">沿用原结果</span>':''}${n.changed?'<span class="evo-tag warn">有变化</span>':''}`;
     const reasons=[];
-    if(n.changed&&n.source?.reason)reasons.push(`原：${n.source.reason}`);
-    if((n.changed||n.shaped)&&n.replay?.reason)reasons.push(`新：${n.replay.reason}`);
+    if(n.changed&&n.source?.reason)reasons.push(lfT(`原：${n.source.reason}`,`Before: ${n.source.reason}`));
+    if((n.changed||n.shaped)&&n.replay?.reason)reasons.push(lfT(`新：${n.replay.reason}`,`After: ${n.replay.reason}`));
     return `<div class="evo-node${n.shaped?' is-shaped':''}${n.changed?' is-changed':''}${n.reused?' is-reused':''}" style="--i:${i}"><div class="evo-node-name"><b>${escapeHTML(n.name)}</b>${tags}</div><div class="evo-node-side">${evoNodeSideHTML(n.source)}</div><span class="evo-node-arrow" aria-hidden="true">→</span><div class="evo-node-side">${n.reused?'<span class="evo-st">沿用</span>':evoNodeSideHTML(n.replay)}</div>${reasons.length?`<div class="evo-node-reason">${reasons.map(t=>`<p>${escapeHTML(t)}</p>`).join('')}</div>`:''}</div>`;
   }).join('');
   const changed=(d.nodes||[]).filter(n=>n.changed).length;
@@ -1151,12 +1163,12 @@ function evoArmsHTML(rows,minRuns,label){
 }
 function evoCanaryHTML(c){
   const ended=c.endedAt&&!String(c.endedAt).startsWith('0001');
-  const meta=`${c.percent}% 新运行使用修改稿 · 每组至少 ${c.minRuns} 次${c.auto?' · L3 自动发起':''} · ${relativeTime(c.startedAt)}开始${ended?` · ${relativeTime(c.endedAt)}结束`:''}`;
-  return `${kbCaption(`小范围试用 · ${meta}`)}<div class="evo-trial-head">${evoStatusBadge(EVO_CANARY_STATUS,c.status)}<span>修改稿比线上差的概率 <b class="${c.probWorse>=0.8?'kb-err':''}">${evoPct(c.probWorse)}</b></span></div>${evoArmsHTML([['修改稿正文',c.canary],['线上正文',c.control]],c.minRuns,'试用对比')}`;
+  const meta=lfT(`${c.percent}% 新运行使用修改稿 · 每组至少 ${c.minRuns} 次${c.auto?' · L3 自动发起':''} · ${relativeTime(c.startedAt)}开始${ended?` · ${relativeTime(c.endedAt)}结束`:''}`,`${c.percent}% new runs on draft · min ${c.minRuns} per arm${c.auto?' · L3 auto':''} · started ${relativeTime(c.startedAt)}${ended?` · ended ${relativeTime(c.endedAt)}`:''}`);
+  return `${kbCaption(lfT(`小范围试用 · ${meta}`,`Canary · ${meta}`))}<div class="evo-trial-head">${evoStatusBadge(EVO_CANARY_STATUS,c.status)}<span>修改稿比线上差的概率 <b class="${c.probWorse>=0.8?'kb-err':''}">${evoPct(c.probWorse)}</b></span></div>${evoArmsHTML([['修改稿正文',c.canary],['线上正文',c.control]],c.minRuns,'试用对比')}`;
 }
 function evoWatchHTML(w){
-  const meta=`v${w.prevVersion||'?'} → v${w.version} · 至少 ${w.minRuns} 次运行 · ${relativeTime(w.startedAt)}开始`;
-  return `${kbCaption(`发布后观察 · ${meta}`)}<div class="evo-trial-head">${evoStatusBadge(EVO_WATCH_STATUS,w.status)}<span>新版本比旧版本差的概率 <b class="${w.probWorse>=0.9?'kb-err':''}">${evoPct(w.probWorse)}</b></span></div>${evoArmsHTML([[`发布前 v${w.prevVersion||'?'}`,w.baseline],[`发布后 v${w.version}`,w.current]],0,'发布前后对比')}`;
+  const meta=lfT(`v${w.prevVersion||'?'} → v${w.version} · 至少 ${w.minRuns} 次运行 · ${relativeTime(w.startedAt)}开始`,`v${w.prevVersion||'?'} → v${w.version} · min ${w.minRuns} runs · started ${relativeTime(w.startedAt)}`);
+  return `${kbCaption(lfT(`发布后观察 · ${meta}`,`Post-release watch · ${meta}`))}<div class="evo-trial-head">${evoStatusBadge(EVO_WATCH_STATUS,w.status)}<span>新版本比旧版本差的概率 <b class="${w.probWorse>=0.9?'kb-err':''}">${evoPct(w.probWorse)}</b></span></div>${evoArmsHTML([[lfT(`发布前 v${w.prevVersion||'?'}`,`Before v${w.prevVersion||'?'}`),w.baseline],[lfT(`发布后 v${w.version}`,`After v${w.version}`),w.current]],0,'发布前后对比')}`;
 }
 function evoCanaryFormHTML(pid){
   const opts=(list,def,unit)=>list.map(v=>`<option value="${v}"${v===def?' selected':''}>${v}${unit}</option>`).join('');
@@ -1168,7 +1180,7 @@ function evoStagePanelHTML(p,k){
   const s=p.summary||{};
   switch(k){
     case 'diagnose':
-      return `<p class="evo-panel-lead">改进器从近期运行里发现了下面的问题，并据此改写「${escapeHTML(p.assetName||p.assetId)}」的正文。</p>${p.rationale?`${kbCaption('为什么改')}<p class="evo-rationale">${escapeHTML(p.rationale)}</p>`:'<div class="kb-line-note">没有记录改进理由</div>'}<p class="evo-panel-meta">${p.model?`模型 ${escapeHTML(p.model)} · `:''}${relativeTime(p.createdAt)}发起</p>`;
+      return `<p class="evo-panel-lead">改进器从近期运行里发现了下面的问题，并据此改写「${escapeHTML(evoProductName(p.assetName||p.assetId,p.assetKind,p.assetId))}」的正文。</p>${p.rationale?`${kbCaption('为什么改')}<p class="evo-rationale">${escapeHTML(p.rationale)}</p>`:'<div class="kb-line-note">没有记录改进理由</div>'}<p class="evo-panel-meta">${p.model?`模型 ${escapeHTML(p.model)} · `:''}${relativeTime(p.createdAt)}发起</p>`;
     case 'draft':{
       if(!p.candidateContent)return `<div class="kb-line-note">${p.status==='drafting'?'改进器正在改写正文…':'改进器没有给出修改稿正文'}</div>`;
       const d=evoDiffStats(p.baseContent,p.candidateContent);
@@ -1178,7 +1190,7 @@ function evoStagePanelHTML(p,k){
       const replays=p.replays||[];
       if(!replays.length)return '<div class="kb-line-note">还没有开始回放</div>';
       const counts=[['已修复',s.fixed,'ok'],['退化',s.regressed,'err'],['无变化',s.unchanged,''],['结论改变',s.changed,'info'],['阻塞',s.blocked,'warn']].filter(([,v])=>v);
-      return `<p class="evo-panel-lead">挑了 ${s.total||replays.length} 条历史运行，把「${escapeHTML(p.assetName||p.assetId)}」换成新正文后重跑，和原来的结果逐条对比。</p><div class="evo-count-row">${counts.map(([l,v,t])=>kbBadge(`${l} ${v}`,t)).join('')}<span>完成 ${s.finished||0}/${s.total||0}</span></div>${replays.map((r,i)=>evoReplayCard(r,i,p.id)).join('')}`;
+      return `<p class="evo-panel-lead">挑了 ${s.total||replays.length} 条历史运行，把「${escapeHTML(evoProductName(p.assetName||p.assetId,p.assetKind,p.assetId))}」换成新正文后重跑，和原来的结果逐条对比。</p><div class="evo-count-row">${counts.map(([l,v,t])=>kbBadge(`${l} ${v}`,t)).join('')}<span>完成 ${s.finished||0}/${s.total||0}</span></div>${replays.map((r,i)=>evoReplayCard(r,i,p.id)).join('')}`;
     }
     case 'canary':
       if(p.canary)return p.status==='canary'&&evo.modal?.proposalId===p.id?evoReviewTrialHTML(p):evoCanaryHTML(p.canary);
@@ -1240,7 +1252,7 @@ async function evoOpenProposalProcess(id,stage){
     else if(p.status==='validating'||p.status==='drafting')foot=`<button type="button" class="kb-btn quiet" data-evo-reject="${pid}">取消提案</button>${asset}`;
     else if(p.status==='released'&&(p.watch?.status==='watching'||p.watch?.status==='degraded')&&p.watch.prevVersion)foot=`${asset}<button type="button" class="kb-btn${p.watch.status==='degraded'?' primary':''}" data-evo-rollback="${p.watch.prevVersion}" data-kind="${escapeHTML(p.assetKind)}" data-id="${escapeHTML(p.assetId)}">回滚到 v${p.watch.prevVersion}</button>`;
     else if(p.status==='failed'&&p.candidateContent&&typeof isPlatformAdmin==='function'&&isPlatformAdmin())foot=`${asset}<button type="button" class="kb-btn" data-evo-approve="${pid}" data-force="1" title="仅平台管理员：跳过回放判定直接发布">强制发布</button>`;
-    const sub=`${evoKindLabel(p.assetKind)} · ${escapeHTML(p.assetName||p.assetId)} · ${evoStatusBadge(EVO_PROPOSAL_STATUS,p.status)}${p.model?` · ${escapeHTML(p.model)}`:''}`;
+    const sub=`${evoKindLabel(p.assetKind)} · ${escapeHTML(evoProductName(p.assetName||p.assetId,p.assetKind,p.assetId))} · ${evoStatusBadge(EVO_PROPOSAL_STATUS,p.status)}${p.model?` · ${escapeHTML(p.model)}`:''}`;
     evoDrawerOpen(p.title||'改进提案',sub,body,foot,{wide:true});
     evoSyncTraffic();
   }catch(err){if(evoDrawerLive(seq))$('#kbDrawerBody').innerHTML=`<div class="kb-empty">读取失败：${escapeHTML(err.message)}</div>`}
@@ -1260,14 +1272,14 @@ async function evoOpenAsset(kind,id,selected=0){
     }).join('');
     const drift=v.drifted?'<div class="kb-note">当前正文不在版本记录里（在进化流程外被修改过）；下次发布或回滚前会先补记为「手动修改」版本。</div>':'';
     const sopAssets=typeof evoSOPState!=='undefined'&&evoSOPState.view?.detail?.assets?.length>1?evoSOPState.view.detail.assets:null;
-    const switcher=sopAssets?`<div class="evo-sop-seg" role="tablist" aria-label="切换 SOP 关联角色或规则" style="margin-bottom:10px">${sopAssets.map(a=>`<button type="button" role="tab" data-evo-asset="${escapeHTML(a.kind)}" data-id="${escapeHTML(a.id)}" aria-pressed="${a.kind===kind&&a.id===id}">${escapeHTML(a.name||a.id)}${a.currentVersion?` v${a.currentVersion}`:''}</button>`).join('')}</div>`:'';
+    const switcher=sopAssets?`<div class="evo-sop-seg" role="tablist" aria-label="切换 LOOP 关联角色或规则" style="margin-bottom:10px">${sopAssets.map(a=>`<button type="button" role="tab" data-evo-asset="${escapeHTML(a.kind)}" data-id="${escapeHTML(a.id)}" aria-pressed="${a.kind===kind&&a.id===id}">${escapeHTML(evoProductName(a.name||a.id,a.kind,a.id))}${a.currentVersion?` v${a.currentVersion}`:''}</button>`).join('')}</div>`:'';
     const compare=pick?`${kbCaption(`v${pick.version} → 当前正文`)}${evoDiffHTML(pick.content,v.liveContent)}`:`${kbCaption('当前正文')}<pre class="kb-pre evo-content">${escapeHTML(v.liveContent||'')}</pre>`;
     const level=(EVO_LEVELS.find(([l])=>l===v.level)||[])[1]||'';
     const body=`${switcher}${drift}${kbCaption(`版本 · ${versions.length}${level?` · 自治级别 ${escapeHTML(level)}`:''}`)}${rows||'<div class="kb-line-note">还没有版本记录；首次发布或回滚时会把当前正文记为基线 v1。</div>'}${compare}`;
     const canPropose=v.level>=2;
     const inSop=typeof evoSOPState!=='undefined'&&!!evoSOPState.view;
     const foot=inSop?'':`<button type="button" class="kb-btn primary" data-evo-propose-asset="${escapeHTML(kind)}" data-id="${escapeHTML(id)}"${canPropose?'':' disabled title="自治级别低于 L2"'}>生成提案</button>`;
-    evoDrawerOpen(v.assetName||id,`${evoKindLabel(kind)} · 当前 ${v.currentVersion?`v${v.currentVersion}`:'未登记'}`,body,foot,{wide:true});
+    evoDrawerOpen(evoProductName(v.assetName||id,kind,id),`${evoKindLabel(kind)} · 当前 ${v.currentVersion?`v${v.currentVersion}`:'未登记'}`,body,foot,{wide:true});
   }catch(err){if(evoDrawerLive(seq))$('#kbDrawerBody').innerHTML=`<div class="kb-empty">读取失败：${escapeHTML(err.message)}</div>`}
 }
 
@@ -1290,7 +1302,7 @@ async function evoDiagnose(btn){
   try{
     const res=await api('/api/evolution/diagnose',{method:'POST',body:JSON.stringify({projectId:pid})});
     const fix=(res.findings||[]).filter(f=>f.triage?.verdict==='fix').length;
-    toast(`诊断完成：${res.runs||0} 次运行，${(res.findings||[]).length} 个问题，其中 ${fix} 个值得修复${res.archived?`，自动归档 ${res.archived} 个`:''}`,'ok');
+    toast(lfT(`诊断完成：${res.runs||0} 次运行，${(res.findings||[]).length} 个问题，其中 ${fix} 个值得修复${res.archived?`，自动归档 ${res.archived} 个`:''}`,`Diagnosis complete: ${res.runs||0} runs, ${(res.findings||[]).length} issues (${fix} worth fixing${res.archived?`, ${res.archived} auto-archived`:''})`),'ok');
     if(pid===evoProjectId()){evo.lastCheck={projectId:pid,runs:res.runs||0,findings:(res.findings||[]).length,at:new Date().toISOString()};evo.selected.clear();await evoAfterChange()}
   }catch(err){if(pid===evoProjectId()){evo.checkError=err.message;if(!evo.modal)evoRender()}toast(err.message,'err')}
   finally{evo.diagnosing=false;evoHomeSyncChecking();if(btn?.isConnected)btn.disabled=false}
@@ -1305,13 +1317,13 @@ async function evoSnoozeSelected(btn){
   const pid=evo.projectId,selected=evoFilteredIssues().filter(r=>evo.selected.has(evoIssueKey(r))),findings=[...new Map(selected.map(r=>[r.f.id,r.f])).values()];
   if(!findings.length)return;
   if(findings.some(f=>f.status!=='open'))return toast('仅待处理资产可以暂缓，请取消选择已提案或已关闭的问题','warn');
-  if(!await afConfirm({title:'暂缓所选资产',message:`将暂缓 ${findings.length} 个资产 7 天，包含这些资产的所有报错，不限于选中的类别。`,confirmText:'暂缓 7 天'}))return;
+  if(!await afConfirm({title:lfT('暂缓所选资产','Snooze selected assets'),message:lfT(`将暂缓 ${findings.length} 个资产 7 天，包含这些资产的所有报错，不限于选中的类别。`,`Snooze ${findings.length} assets for 7 days? This includes all errors on those assets, not only the selected group.`),confirmText:lfT('暂缓 7 天','Snooze 7 days')}))return;
   if(pid!==evoProjectId())return;
   evo.busy.add('batch');btn.disabled=true;
   try{
     let failed=0;
     for(const f of findings){try{await api(`/api/evolution/findings/${encodeURIComponent(f.id)}/snooze`,{method:'POST',body:JSON.stringify({days:7})})}catch{failed++}}
-    toast(failed?`${findings.length-failed} 个资产已暂缓，${failed} 个失败；刷新后可重试`:`已暂缓 ${findings.length} 个资产`,failed?'warn':'ok');
+    toast(failed?lfT(`${findings.length-failed} 个资产已暂缓，${failed} 个失败；刷新后可重试`,`Snoozed ${findings.length-failed} assets; ${failed} failed — refresh to retry`):lfT(`已暂缓 ${findings.length} 个资产`,`Snoozed ${findings.length} assets`),failed?'warn':'ok');
     if(pid===evoProjectId()){evo.selected.clear();await evoAfterChange()}
   }finally{evo.busy.delete('batch');btn.disabled=false}
 }
@@ -1349,7 +1361,7 @@ async function evoSnooze(id,days,btn){
   const modal=evo.modal;
   try{
     await api(`/api/evolution/findings/${encodeURIComponent(id)}/snooze`,{method:'POST',body:JSON.stringify({days})});
-    toast(days?`已暂缓 ${days} 天`:'已取消暂缓','ok');
+    toast(days?lfT(`已暂缓 ${days} 天`,`Snoozed for ${days} days`):lfT('已取消暂缓','Unsnoozed'),'ok');
     await evoAfterChange();
     if(modal&&evo.modal===modal)evoOpenFinding(id,modal.row.key);
   }catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
@@ -1363,13 +1375,13 @@ async function evoApprove(id,force,btn,trial=''){
     title='全量发布';
     message=trial==='passed'?'试用通过：修改稿在真实运行上不差于线上正文。全量发布会把修改稿写入资产并记为新版本，之后的运行都会使用它，并进入发布后观察。':'试用还没有得出结论（运行数不足）。仍然全量发布会把修改稿写入资产并结束试用，确定继续？';
   }
-  const note=await afPrompt({title,message:`${message}\n\n备注（可选）：`,defaultValue:''});
+  const note=await afPrompt({title,message:lfT(`${message}\n\n备注（可选）：`,`${typeof lfTranslate==='function'?lfTranslate(message):message}\n\nNote (optional):`),defaultValue:''});
   if(note===null||note===undefined)return;
   if(context.pid!==evoProjectId()||context.detail!==evo.modal||!evoActive())return;
   if(btn)btn.disabled=true;
   try{
     const p=await api(`/api/evolution/proposals/${encodeURIComponent(id)}/approve`,{method:'POST',body:JSON.stringify({note,force:!!force})});
-    toast(`已发布 v${p.releasedVersion||''}，进入发布后观察`,'ok');
+    toast(lfT(`已发布 v${p.releasedVersion||''}，进入发布后观察`,`Published v${p.releasedVersion||''}; entering post-release watch`),'ok');
     await evoAfterChange(p.id,context);
   }catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
 }
@@ -1381,7 +1393,7 @@ async function evoStartCanary(id,btn){
   if(!$('#evoCanaryPercent')){evoSelectStage('canary');$('#evoCanaryPercent')?.focus();return}
   const percent=Number($('#evoCanaryPercent')?.value)||50,minRuns=Number($('#evoCanaryMinRuns')?.value)||5;
   form?.close();
-  const note=await afPrompt({title:'开始试用',message:`${percent}% 的新业务运行会使用修改稿正文，其余保持线上正文；两组各满 ${minRuns} 次后对比。资产正文在全量发布前不会改动。\n\n备注（可选）：`,defaultValue:''});
+  const note=await afPrompt({title:lfT('开始试用','Start canary'),message:lfT(`${percent}% 的新业务运行会使用修改稿正文，其余保持线上正文；两组各满 ${minRuns} 次后对比。资产正文在全量发布前不会改动。\n\n备注（可选）：`,`${percent}% of new runs will use the draft and the rest will use the live version. Arms are compared after ${minRuns} runs each. The live asset stays unchanged until full rollout.\n\nNote (optional):`),defaultValue:''});
   if(note===null||note===undefined)return;
   if(context.pid!==evoProjectId()||context.detail!==evo.modal||!evoActive())return;
   if(btn)btn.disabled=true;
@@ -1394,7 +1406,7 @@ async function evoStartCanary(id,btn){
 
 async function evoReject(id,btn,trial=false){
   const context={pid:evo.projectId,detail:evo.modal};
-  const note=await afPrompt(trial?{title:'终止试用',message:'终止后新运行不再使用修改稿正文（已开始的运行不受影响），提案记为驳回，问题重新回到队列。原因（可选）：',defaultValue:''}:{title:'驳回提案',message:'驳回后正在进行的回放会被取消，问题重新回到队列。原因（可选）：',defaultValue:''});
+  const note=await afPrompt(trial?{title:lfT('终止试用','Stop canary'),message:lfT('终止后新运行不再使用修改稿正文（已开始的运行不受影响），提案记为驳回，问题重新回到队列。原因（可选）：','New runs will stop using the draft (in-progress runs are unaffected), the proposal will be rejected, and the issue returns to the queue. Reason (optional):'),defaultValue:''}:{title:lfT('驳回提案','Reject proposal'),message:lfT('驳回后正在进行的回放会被取消，问题重新回到队列。原因（可选）：','In-progress replays will be cancelled and the issue returns to the queue. Reason (optional):'),defaultValue:''});
   if(note===null||note===undefined)return;
   if(btn)btn.disabled=true;
   try{await api(`/api/evolution/proposals/${encodeURIComponent(id)}/reject`,{method:'POST',body:JSON.stringify({note})});toast(trial?'已终止试用':'已驳回','ok');await evoAfterChange(id,context)}
@@ -1402,12 +1414,12 @@ async function evoReject(id,btn,trial=false){
 }
 
 async function evoRollback(kind,id,version,btn){
-  const note=await afPrompt({title:`回滚到 v${version}`,message:'回滚会把该版本的正文写回资产，并追加一个「回滚」版本；已经跑完的运行不受影响。备注（可选）：',defaultValue:''});
+  const note=await afPrompt({title:lfT(`回滚到 v${version}`,`Roll back to v${version}`),message:lfT('回滚会把该版本的正文写回资产，并追加一个「回滚」版本；已经跑完的运行不受影响。备注（可选）：','Writes this version back to the asset as a new rollback version; completed runs are unaffected. Note (optional):'),defaultValue:''});
   if(note===null||note===undefined)return;
   if(btn)btn.disabled=true;
   try{
     const v=await api(`/api/evolution/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/rollback`,{method:'POST',body:JSON.stringify({version,note})});
-    toast(`已回滚，当前为 v${v.version}`,'ok');
+    toast(lfT(`已回滚，当前为 v${v.version}`,`Rolled back; now at v${v.version}`),'ok');
     await evoRefresh();
     if(typeof evoSOPState!=='undefined'&&evoSOPState.view&&typeof evoSOPLoadDetail==='function'){
       await evoSOPLoadDetail(evoSOPState.view);
@@ -1428,24 +1440,35 @@ async function evoSetLevel(kind,id,level){
 
 async function evoUnpin(runId,btn){
   if(btn)btn.disabled=true;
-  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast('已移除样本','ok');await evoAfterChange()}
-  catch(err){toast(err.message,'err');if(btn)btn.disabled=false}
+  try{await api(`/api/runs/${encodeURIComponent(runId)}/pin-sample`,{method:'DELETE'});toast(lfT('已移除样本','Sample removed'),'ok');await evoAfterChange()}
+  catch(err){toast(evoPinError(err),'err');if(btn)btn.disabled=false}
+}
+
+// The pin-sample API answers in Chinese; show the two known reasons in English.
+const EVO_PIN_ERRORS={
+  '该运行没有所属项目':'This run does not belong to a project',
+  '只能把成功的业务运行设为回归样本':'Only successful business runs (not evolution replays) can be pinned as regression samples',
+};
+function evoPinError(err){
+  const message=String(err?.message||'');
+  const en=EVO_PIN_ERRORS[message];
+  return en?lfT(message,en):message;
 }
 
 // ---------- 运行详情：反馈、钉为样本、回放标记 ----------
 function evoDecorateRunDetail(host,r){
   if(!host||!r)return;
   if(r.executionContext?.purpose==='evolution_replay'){
-    host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin','<span class="run-meta-chip evo-replay-chip" title="修改稿正文的回放运行：不交付需求、不发通知、不计入统计">进化回放</span>');
+    host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin',`<span class="run-meta-chip evo-replay-chip" title="${lfT('修改稿正文的回放运行：不交付需求、不发通知、不计入统计','A replay run of the revised prompt: it delivers no requirement, sends no notifications and is not counted in metrics.')}">${lfT('进化回放','Evolution replay')}</span>`);
     return;
   }
-  if((r.executionContext?.evolutionCanaryIds||[]).length)host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin','<span class="run-meta-chip evo-replay-chip" title="本次运行参与进化试用：受试资产使用修改稿正文，结果计入试用对比">进化试用</span>');
+  if((r.executionContext?.evolutionCanaryIds||[]).length)host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin',`<span class="run-meta-chip evo-replay-chip" title="${lfT('本次运行参与进化试用：受试资产使用修改稿正文，结果计入试用对比','This run joined an evolution trial: candidate assets ran the revised prompt and its result counts toward the trial comparison.')}">${lfT('进化试用','Evolution trial')}</span>`);
   if(!['succeeded','failed','cancelled'].includes(r.status)||!r.executionContext?.projectId)return;
   const actions=host.querySelector('.run-header-actions');if(!actions)return;
-  actions.insertAdjacentHTML('afterbegin',`<button class="button ghost small" data-evo-feedback="${escapeHTML(r.id)}" title="把问题反馈给RSI工作台，参与角色与规则的诊断">反馈问题</button><button class="button ghost small" data-evo-pin="${escapeHTML(r.id)}" title="每次进化提案都会回放这次运行">钉为回归样本</button>`);
+  actions.insertAdjacentHTML('afterbegin',`<button class="button ghost small" data-evo-feedback="${escapeHTML(r.id)}" title="${lfT('把问题反馈给RSI工作台，参与角色与规则的诊断','Report the problem to the RSI workbench to help diagnose roles and rules.')}">${lfT('反馈问题','Report an issue')}</button><button class="button ghost small" data-evo-pin="${escapeHTML(r.id)}" title="${lfT('每次进化提案都会回放这次运行','Every evolution proposal replays this run.')}">${lfT('钉为回归样本','Pin as regression sample')}</button>`);
   actions.querySelector('[data-evo-feedback]')?.addEventListener('click',async ev=>{
     const btn=ev.currentTarget,nodeId=state.selectedRunNode||'';
-    const detail=await afPrompt({title:'反馈问题',message:'请写清预期结果、实际结果和需要改进的地方。提交后会整理为关联角色的问题。',defaultValue:'',multiline:true});
+    const detail=await afPrompt({title:lfT('反馈问题','Report an issue'),message:lfT('请写清预期结果、实际结果和需要改进的地方。提交后会整理为关联角色的问题。','Describe the expected result, the actual result and what should improve. It is filed as an issue on the related role.'),defaultValue:'',multiline:true});
     if(!detail||!String(detail).trim())return;
     btn.disabled=true;
     try{
@@ -1454,20 +1477,20 @@ function evoDecorateRunDetail(host,r){
       if(btn.isConnected){
         host.querySelector('.evo-feedback-result')?.remove();
         const notice=document.createElement('div');notice.className='evo-feedback-result';notice.setAttribute('role','status');
-        notice.innerHTML=`<span>${escapeHTML(result.message||'反馈已保存，请在RSI工作台检查最近运行后查看。')}</span>${result.findingId?'<button type="button">查看问题 ↗</button>':''}`;
+        notice.innerHTML=`<span>${escapeHTML(result.message||lfT('反馈已保存，请在RSI工作台检查最近运行后查看。','Feedback saved; check the RSI workbench after the recent runs.'))}</span>${result.findingId?`<button type="button">${lfT('查看问题 ↗','View issue ↗')}</button>`:''}`;
         notice.querySelector('button')?.addEventListener('click',()=>evoOpenFeedbackFinding(result));host.prepend(notice);
       }
-      toast(result.findingId?'反馈已加入RSI工作台':'反馈已保存，详见提示','ok');
+      toast(result.findingId?lfT('反馈已加入RSI工作台','Feedback filed in the RSI workbench'):lfT('反馈已保存，详见提示','Feedback saved; see the notice above'),'ok');
     }catch(err){toast(err.message,'err')}
     finally{btn.disabled=false}
   });
   actions.querySelector('[data-evo-pin]')?.addEventListener('click',async ev=>{
     const btn=ev.currentTarget;
-    const note=await afPrompt({title:'钉为回归样本',message:'备注（可选），说明这次运行为什么值得守住：',defaultValue:''});
+    const note=await afPrompt({title:lfT('钉为回归样本','Pin as regression sample'),message:lfT('备注（可选），说明这次运行为什么值得守住：','Note (optional): why this run is worth keeping:'),defaultValue:''});
     if(note===null||note===undefined)return;
     btn.disabled=true;
-    try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast('已钉为回归样本','ok')}
-    catch(err){toast(err.message,'err')}
+    try{await api(`/api/runs/${encodeURIComponent(r.id)}/pin-sample`,{method:'POST',body:JSON.stringify({note})});toast(lfT('已钉为回归样本','Pinned as a regression sample'),'ok')}
+    catch(err){toast(evoPinError(err),'err')}
     finally{btn.disabled=false}
   });
 }
@@ -1476,7 +1499,7 @@ async function evoOpenFeedbackFinding(result){
   const pid=result.projectId;
   if(state.projectFilter!==pid){
     const picker=$('#projectSwitcher');
-    if(!picker?.onchange||![...picker.options].some(o=>o.value===pid))return toast('请先选择该运行所属项目，再打开RSI工作台','warn');
+    if(!picker?.onchange||![...picker.options].some(o=>o.value===pid))return toast(lfT('请先选择该运行所属项目，再打开RSI工作台','Switch to the run\'s project first, then open the RSI workbench'),'warn');
     await picker.onchange({target:{value:pid}});
     if(state.projectFilter!==pid)return;
   }

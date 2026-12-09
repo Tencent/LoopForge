@@ -1,15 +1,45 @@
 /* 统计页 · Harness UI 设计语言（MIT，见 harness-ui-LICENSE.txt）。
- * 令牌与 Selector 来自 app/harness-ui.css. Only the interactive
- * controls (selectors, segmented tabs, buttons, scope chips, the 口径说明
- * popover and the two dialogs' frames) are restyled here; tables, KPI and
- * chart card contents keep observability.css.
+ * 令牌与 Selector 来自 app/harness-ui.css，统一页头、筛选栏、卡片、KPI、表格与弹窗外观。
  */
 #observabilityView,
 #obsExpand { font-family: inherit; color: inherit; }
+#observabilityView.page-view.active { background: var(--hui-canvas); }
 #observabilityView .harness-icon,
 .obs-source-dialog .harness-icon { flex: none; }
 
 /* ---------- Page heading ---------- */
+#observabilityView .obs-heading { margin-bottom: 16px; }
+#observabilityView .obs-title-row { gap: 16px; }
+#observabilityView .obs-title-row h1 {
+  color: var(--hui-text);
+  font: 600 24px/1.2 var(--hui-sans);
+  letter-spacing: -.02em;
+}
+#observabilityView #obsLiveState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--hui-muted);
+  font: 400 12px/1 var(--hui-sans);
+  white-space: nowrap;
+}
+#observabilityView #obsLiveState i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hui-success);
+  box-shadow: none;
+  animation: none;
+}
+#observabilityView #obsLiveState.active i {
+  background: var(--hui-success);
+  animation: huiBreath 1.8s var(--hui-ease-flow) infinite;
+}
 #observabilityView .obs-tabs.sliding-tabs[data-sliding-tabs],
 #observabilityView .obs-seg.sliding-tabs[data-sliding-tabs] {
   flex: none;
@@ -132,8 +162,92 @@
 }
 
 /* ---------- Filter bar ---------- */
-#observabilityView .obs-fbar { gap: 10px; padding: 12px 14px; border-color: var(--hui-border); border-radius: 12px; background: var(--hui-surface); }
+#observabilityView .obs-fbar {
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--hui-border);
+  border-radius: 14px;
+  background: var(--hui-surface);
+  box-shadow: var(--hui-panel-shadow);
+}
 #observabilityView .obs-fbar-row { gap: 8px; }
+
+/* ---------- Harness Cards, KPIs, Delivery & Tables ---------- */
+#observabilityView .obs-card2,
+#observabilityView .obs-kg,
+#observabilityView .obs-insights,
+#observabilityView .obs-dx,
+#observabilityView .obs-card {
+  border: 1px solid var(--hui-border);
+  border-radius: 14px;
+  background: var(--hui-surface);
+  box-shadow: var(--hui-panel-shadow);
+}
+#observabilityView .obs-card2 { padding: 16px 18px; gap: 12px; }
+#observabilityView .obs-card-heading h3 {
+  color: var(--hui-text);
+  font: 600 14px/1.3 var(--hui-sans);
+  letter-spacing: -.01em;
+}
+#observabilityView .obs-card-heading p {
+  margin-top: 3px;
+  color: var(--hui-muted);
+  font-size: 12px;
+}
+#observabilityView .obs-kg { padding: 14px 16px 16px; }
+#observabilityView .obs-kg h4 { color: var(--hui-muted); font-size: 12px; font-weight: 500; margin-bottom: 12px; }
+#observabilityView .obs-kpi + .obs-kpi { border-left-color: var(--hui-border); }
+#observabilityView .obs-kpi-label { color: var(--hui-secondary); font-size: 12px; }
+#observabilityView .obs-kpi-value .num {
+  color: var(--hui-text);
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+#observabilityView .obs-kpi-foot { color: var(--hui-muted); font-size: 12px; }
+#observabilityView .obs-meter { background: var(--hui-soft); height: 5px; }
+#observabilityView .obs-meter i { background: var(--hui-accent); }
+#observabilityView .obs-ins { color: var(--hui-secondary); }
+#observabilityView .obs-ins + .obs-ins { border-left-color: var(--hui-border); }
+#observabilityView .obs-ins b { color: var(--hui-text); font-weight: 600; }
+#observabilityView .obs-ins a,
+#observabilityView .obs-link { color: var(--hui-accent); }
+#observabilityView .obs-chips button {
+  height: 28px;
+  padding: 0 11px;
+  border-color: var(--hui-border);
+  color: var(--hui-secondary);
+  font-size: 12px;
+  transition: background .16s var(--hui-ease-flow), border-color .16s var(--hui-ease-flow), color .16s var(--hui-ease-flow);
+}
+#observabilityView .obs-chips button:hover { background: var(--hui-canvas); color: var(--hui-text); }
+#observabilityView .obs-chips button.active {
+  border-color: color-mix(in srgb, var(--hui-accent) 45%, var(--hui-border));
+  background: var(--hui-accent-soft);
+  color: var(--hui-accent);
+}
+#observabilityView .obs-chips button.active i { color: var(--hui-accent); opacity: .8; }
+#observabilityView .obs-table { border-collapse: collapse; }
+#observabilityView .obs-table thead th {
+  background: var(--hui-surface);
+  color: var(--hui-muted);
+  font-size: 12px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--hui-border);
+}
+#observabilityView .obs-table tbody td {
+  color: var(--hui-text);
+  border-bottom: 1px solid var(--hui-border-soft);
+  font-variant-numeric: tabular-nums;
+}
+#observabilityView .obs-table tbody tr:hover td { background: var(--hui-canvas); }
+#observabilityView .obs-mr.merged { color: var(--hui-success); }
+#observabilityView .obs-mr.integrated { color: var(--hui-warn); }
+#observabilityView .obs-chart-empty {
+  border-radius: 10px;
+  background: var(--hui-canvas);
+  color: var(--hui-tertiary);
+  font-size: 12.5px;
+}
 :is(#observabilityView, .obs-source-dialog) .hui-select-trigger { padding: 0 10px 0 11px; }
 
 #observabilityView .obs-period-picker { height: auto; display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 0; background: transparent; }

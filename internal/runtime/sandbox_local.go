@@ -28,10 +28,14 @@ func (s *localSandbox) Close(context.Context) error {
 	return nil
 }
 func (s *localSandbox) Exec(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
-	command, err := projectCommandEnvironment(ctx, command, s.environment)
+	if command.NetworkIsolated {
+		return "", fmt.Errorf("%w: 网络隔离命令执行需要非特权 Docker 沙箱", errProcessNotStarted)
+	}
+	command, err := sandboxCommandEnvironment(ctx, command, s.environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
+	command = prepareNativeOpenCodeCommand(ctx, nil, s.workspace, command, s.environment)
 	cmd, err := s.command(ctx, command, controlledBaseEnvironment(os.Environ()))
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
@@ -114,7 +118,7 @@ func ExecuteLocalCommand(ctx context.Context, workspace string, command CommandS
 	if err != nil {
 		return "", err
 	}
-	stopSSH, err := bindCommandGitSSH(ctx, sandbox, workspace, bound, credentials)
+	stopSSH, err := bindCommandGitSSH(ctx, sandbox, workspace, &bound, credentials)
 	if err != nil {
 		return "", err
 	}

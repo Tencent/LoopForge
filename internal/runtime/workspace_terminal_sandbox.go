@@ -149,7 +149,7 @@ func sandboxTerminalCommandBound(ctx context.Context, sandbox Sandbox, command C
 
 func (s *dockerSandbox) terminalCommand(command CommandSpec) *exec.Cmd {
 	args := []string{"exec", "-it"}
-	for _, value := range appendEnvironment(nil, s.profile.Environment, command.environment) {
+	for _, value := range appendEnvironment(nil, s.dependencyCacheEnvironment(), s.profile.Environment, command.environment) {
 		args = append(args, "-e", value)
 	}
 	args = append(args, s.name)
