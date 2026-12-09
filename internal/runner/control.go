@@ -124,7 +124,7 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 		return d.forwardConversationTool(ctx, callCtx, writeMessage, token, body)
 	}
 	d.conversationMu.Unlock()
-	slots := make(chan struct{}, 8)
+	controlSlots := make(chan struct{}, 8)
 	defer func() { cancel(); _ = conn.Close(); requests.Wait(); d.checkpointTransfers.Close() }()
 	done := make(chan struct{})
 	go func() {
@@ -171,15 +171,20 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			continue
 		}
 		if message.Type == "workspace.request" && message.WorkspaceRequest != nil {
-			select {
-			case slots <- struct{}{}:
-			default:
-				response := domain.RunnerWorkspaceResponse{Status: 429, Error: "too many workspace requests"}
-				err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response})
-				if err != nil {
-					return err
+			var fileSlot *runtime.WorkspaceRequestSlot
+			if message.WorkspaceRequest.IsFileOperation() {
+				fileSlot = d.workspaceRequests.Enqueue(requestGateKey(*message.WorkspaceRequest))
+			} else {
+				select {
+				case controlSlots <- struct{}{}:
+				default:
+					response := domain.RunnerWorkspaceResponse{Status: 429, Error: "too many workspace requests"}
+					err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response})
+					if err != nil {
+						return err
+					}
+					continue
 				}
-				continue
 			}
 			requestCtx := ctx
 			stopRequest := func() {}
@@ -192,13 +197,21 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 			requests.Add(1)
 			go func(message controlMessage, requestCtx context.Context, stopRequest context.CancelFunc) {
 				defer requests.Done()
-				defer func() { <-slots }()
 				defer func() {
 					stopRequest()
 					workspaceCancelMu.Lock()
 					delete(workspaceCancels, message.RequestID)
 					workspaceCancelMu.Unlock()
 				}()
+				if fileSlot == nil {
+					defer func() { <-controlSlots }()
+				} else {
+					release, err := fileSlot.Wait(requestCtx)
+					if err != nil {
+						return
+					}
+					defer release()
+				}
 				var response domain.RunnerWorkspaceResponse
 				var startUpdate func()
 				if message.WorkspaceRequest.Operation == domain.RunnerWorkspaceOperationMaintenance {
