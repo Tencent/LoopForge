@@ -153,7 +153,8 @@ func recoverNodeOutputs(outputs nodeOutputs, workspace, hostLocalPath string, no
 }
 
 func (w workspaceOutputs) repositoryPatch(dir string) ([]byte, error) {
-	return collectRepositoryPatch(repositoryWorkspacePath(string(w), domain.RepositoryContext{WorkspaceDir: dir}))
+	workspace := string(w)
+	return collectRepositoryPatch(workspace, repositoryWorkspacePath(workspace, domain.RepositoryContext{WorkspaceDir: dir}))
 }
 
 // reportedOutputs holds what the execution machine reported for the current

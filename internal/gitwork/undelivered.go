@@ -2,10 +2,9 @@ package gitwork
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -34,44 +33,50 @@ func (w UndeliveredWork) Empty() bool {
 // checkout has nothing to deliver. Excluded paths (LOOP deliverables,
 // dependencies, credentials) are left out like in PatchInventory.
 func DetectUndeliveredWork(workspace string) (UndeliveredWork, error) {
-	if _, err := os.Lstat(filepath.Join(workspace, ".git")); err != nil {
+	return DetectUndeliveredWorkContext(context.Background(), workspace)
+}
+
+func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (UndeliveredWork, error) {
+	unlock := lockPatchWorkspace(workspace)
+	defer unlock()
+	inspection, err := openWorkspaceInspection(ctx, workspace)
+	if err != nil {
 		if os.IsNotExist(err) {
 			return UndeliveredWork{}, nil
 		}
 		return UndeliveredWork{}, err
 	}
-	unlock := lockPatchWorkspace(workspace)
-	defer unlock()
+	defer inspection.root.Close()
 	var work UndeliveredWork
-	if _, err := gitOutput(workspace, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
-		unpushed, err := gitOutput(workspace, "rev-list", "--count", "HEAD", "--not", "--remotes")
+	if _, err := inspection.git(nil, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+		unpushed, err := inspection.git(nil, "rev-list", "--count", "HEAD", "--not", "--remotes")
 		if err != nil {
 			return UndeliveredWork{}, err
 		}
 		work.UnpushedCommits, _ = strconv.Atoi(string(bytes.TrimSpace(unpushed)))
 		if work.UnpushedCommits > 0 {
-			work.Base, work.BaseCommit = deliveredBase(workspace)
-		} else if head, err := gitOutput(workspace, "rev-parse", "HEAD"); err == nil {
+			work.Base, work.BaseCommit = inspection.deliveredBase()
+		} else if head, err := inspection.git(nil, "rev-parse", "HEAD"); err == nil {
 			work.Base = strings.TrimSpace(string(head))
 			work.BaseCommit = work.Base
 		}
 	} else {
-		work.Base = emptyTree(workspace)
+		work.Base = inspection.emptyTree()
 	}
 	if work.Base == "" {
 		return UndeliveredWork{}, fmt.Errorf("resolve delivered base of %s", workspace)
 	}
 	if work.BaseCommit != "" {
-		work.BaseRef = remoteRefContaining(workspace, work.BaseCommit)
+		work.BaseRef = inspection.remoteRefContaining(work.BaseCommit)
 	}
-	if err := StageUntracked(workspace); err != nil {
+	if err := inspection.stageUntracked(); err != nil {
 		return UndeliveredWork{}, err
 	}
-	nameStatus, err := diffAgainstBaseline(workspace, work.Base, "--name-status")
+	nameStatus, err := inspection.diffAgainstBaseline(work.Base, "--name-status")
 	if err != nil {
 		return UndeliveredWork{}, err
 	}
-	numstat, err := diffAgainstBaseline(workspace, work.Base, "--numstat")
+	numstat, err := inspection.diffAgainstBaseline(work.Base, "--numstat")
 	if err != nil {
 		return UndeliveredWork{}, err
 	}
@@ -80,7 +85,7 @@ func DetectUndeliveredWork(workspace string) (UndeliveredWork, error) {
 		return UndeliveredWork{}, nil
 	}
 	args := append([]string{"diff", "--binary", work.Base, "--", "."}, ExcludePathspecs...)
-	if work.Diff, err = gitOutput(workspace, args...); err != nil {
+	if work.Diff, err = inspection.git(nil, args...); err != nil {
 		return UndeliveredWork{}, fmt.Errorf("git diff undelivered work: %w", err)
 	}
 	return work, nil
@@ -90,8 +95,8 @@ func DetectUndeliveredWork(workspace string) (UndeliveredWork, error) {
 // against: a boundary of the unpushed commits, returned as both the diff base
 // and the commit to check out. HEAD sharing no history with any remote gives
 // the empty tree and no commit.
-func deliveredBase(workspace string) (base, commit string) {
-	out, err := gitOutput(workspace, "rev-list", "--boundary", "HEAD", "--not", "--remotes")
+func (w *workspaceInspection) deliveredBase() (base, commit string) {
+	out, err := w.git(nil, "rev-list", "--boundary", "HEAD", "--not", "--remotes")
 	if err != nil {
 		return "", ""
 	}
@@ -102,12 +107,12 @@ func deliveredBase(workspace string) (base, commit string) {
 		}
 	}
 	if len(boundary) == 0 {
-		return emptyTree(workspace), ""
+		return w.emptyTree(), ""
 	}
 	// After merging a newer remote tip, the old fork point is also a boundary.
 	// Basing the patch on it would carry changes the remote already has.
 	if len(boundary) > 1 {
-		if out, err := gitOutput(workspace, append([]string{"merge-base", "--independent"}, boundary...)...); err == nil {
+		if out, err := w.git(nil, append([]string{"merge-base", "--independent"}, boundary...)...); err == nil {
 			if independent := strings.Fields(string(out)); len(independent) > 0 {
 				boundary = independent
 			}
@@ -117,24 +122,24 @@ func deliveredBase(workspace string) (base, commit string) {
 	// point, and a patch against that fork point fails on every remote branch
 	// that moved on. Cut it against one boundary a checkout can reproduce
 	// instead, preferring the branch's own upstream.
-	b := preferredBoundary(workspace, boundary)
+	b := w.preferredBoundary(boundary)
 	return b, b
 }
 
-func preferredBoundary(workspace string, boundary []string) string {
+func (w *workspaceInspection) preferredBoundary(boundary []string) string {
 	if len(boundary) == 1 {
 		return boundary[0]
 	}
-	if upstream, err := gitOutput(workspace, "rev-parse", "--verify", "--quiet", "@{upstream}"); err == nil {
+	if upstream, err := w.git(nil, "rev-parse", "--verify", "--quiet", "@{upstream}"); err == nil {
 		tip := strings.TrimSpace(string(upstream))
 		for _, b := range boundary {
-			if _, err := gitOutput(workspace, "merge-base", "--is-ancestor", b, tip); err == nil {
+			if _, err := w.git(nil, "merge-base", "--is-ancestor", b, tip); err == nil {
 				return b
 			}
 		}
 	}
 	// --no-walk lists the commits newest first.
-	if out, err := gitOutput(workspace, append([]string{"rev-list", "--no-walk"}, boundary...)...); err == nil {
+	if out, err := w.git(nil, append([]string{"rev-list", "--no-walk"}, boundary...)...); err == nil {
 		if newest := strings.Fields(string(out)); len(newest) > 0 {
 			return newest[0]
 		}
@@ -144,14 +149,14 @@ func preferredBoundary(workspace string, boundary []string) string {
 
 // remoteRefContaining names a remote-tracking branch that contains commit,
 // preferring the checkout's upstream.
-func remoteRefContaining(workspace, commit string) string {
-	if out, err := gitOutput(workspace, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err == nil {
+func (w *workspaceInspection) remoteRefContaining(commit string) string {
+	if out, err := w.git(nil, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err == nil {
 		upstream := strings.TrimSpace(string(out))
-		if _, err := gitOutput(workspace, "merge-base", "--is-ancestor", commit, upstream); err == nil {
+		if _, err := w.git(nil, "merge-base", "--is-ancestor", commit, upstream); err == nil {
 			return upstream
 		}
 	}
-	out, err := gitOutput(workspace, "for-each-ref", "--contains", commit, "--format=%(refname:short)", "refs/remotes")
+	out, err := w.git(nil, "for-each-ref", "--contains", commit, "--format=%(refname:short)", "refs/remotes")
 	if err != nil {
 		return ""
 	}
@@ -163,21 +168,10 @@ func remoteRefContaining(workspace, commit string) string {
 	return ""
 }
 
-func emptyTree(workspace string) string {
-	out, err := gitOutput(workspace, "hash-object", "-t", "tree", os.DevNull)
+func (w *workspaceInspection) emptyTree() string {
+	out, err := w.git(nil, "hash-object", "-t", "tree", os.DevNull)
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
-}
-
-func gitOutput(workspace string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", workspace}, args...)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return out, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
 }

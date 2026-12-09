@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -415,7 +416,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		var body struct {
 			IssueID string `json:"issueId"`
 		}
-		peekJSON(c, &body)
+		if !peekJSON(c, &body) {
+			return false
+		}
 		issue, _ := d.repo.Issue(strings.TrimSpace(body.IssueID))
 		return d.requireProjectWriter(c, issue.ProjectID)
 	case "/api/mcp-market/install", "/api/mcp-servers/custom":
@@ -423,7 +426,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 			Scope     string `json:"scope"`
 			ProjectID string `json:"projectId"`
 		}
-		peekJSON(c, &body)
+		if !peekJSON(c, &body) {
+			return false
+		}
 		if strings.TrimSpace(body.Scope) == "personal" {
 			return true
 		}
@@ -439,7 +444,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		var body struct {
 			ProjectID string `json:"projectId"`
 		}
-		peekJSON(c, &body)
+		if !peekJSON(c, &body) {
+			return false
+		}
 		return d.requireProjectWriter(c, strings.TrimSpace(body.ProjectID))
 	case "/api/knowledge/submissions/:id", "/api/knowledge/submissions/:id/publish", "/api/knowledge/submissions/:id/reject":
 		project, _, _ := d.assetOwner("knowledge", c.Param("id"))
@@ -460,7 +467,9 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		ID        string `json:"id"`
 		ProjectID string `json:"projectId"`
 	}
-	peekJSON(c, &body)
+	if !peekJSON(c, &body) {
+		return false
+	}
 	id, project := strings.TrimSpace(body.ID), strings.TrimSpace(body.ProjectID)
 	if kind == "sandboxes" {
 		reserved, err := d.repo.IsReservedSandboxID(id)
@@ -489,20 +498,35 @@ func (d deps) allowStoredAsset(c *gin.Context, kind, id string) bool {
 	if !found {
 		return true
 	}
+	return d.requireAssetWriter(c, project, global)
+}
+
+func (d deps) requireAssetWriter(c *gin.Context, project string, global bool) bool {
 	if global {
 		return d.requirePlatformAdmin(c)
 	}
 	return d.requireProjectWriter(c, project)
 }
 
-// peekJSON decodes the request body without consuming it for the handler.
-func peekJSON(c *gin.Context, v any) {
+// peekJSON bounds the body before authorization and replays it for the handler.
+func peekJSON(c *gin.Context, v any) bool {
 	if c.Request.Body == nil {
-		return
+		c.Request.Body = http.NoBody
 	}
-	raw, err := io.ReadAll(c.Request.Body)
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, defaultJSONBodyLimit))
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": limit.Error()})
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "could not read request body"})
+		}
+		return false
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(v); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
-	if err == nil {
-		_ = json.Unmarshal(raw, v)
-	}
+	return true
 }

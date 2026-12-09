@@ -314,3 +314,77 @@ test('an independent requirement title survives the draft and is sent with its o
   assert.equal(title.value, '');
   assert.equal(app.evaluate('collectRequirementDraft().title'), '旧版草稿首行');
 });
+
+test('an empty project opens the first-delivery guide with its real preparation status', async t => {
+  const shell = sampleBootstrap();
+  shell.projects[0].workflowId = 'flow-1';
+  const app = await loadApp({ hash: '/issues', routes: [
+    { path: '/api/bootstrap', body: { ...shell, issues: [], tasks: [], runs: [] } },
+    { path: '/api/issues', body: [] }, { path: '/api/tasks', body: [] }, { path: '/api/runs', body: [] },
+  ] });
+  t.after(app.close);
+  await settle();
+  const doc = app.document;
+  const guide = doc.querySelector('#issueFirstDelivery');
+  const entry = doc.querySelector('#firstDeliveryEntry');
+  assert.equal(guide.open, true);
+  assert.equal(entry.getAttribute('aria-expanded'), 'true');
+  assert.equal(doc.querySelectorAll('.issue-first-delivery-steps li').length, 5);
+  const prep = [...doc.querySelectorAll('#firstDeliveryPrep li')];
+  assert.deepEqual(prep.map(li => li.className), ['is-ok', 'is-ok', 'is-info']);
+  assert.match(prep[0].textContent, /默认 LOOP：Delivery Flow/);
+  assert.match(prep[1].textContent, /已绑定 1 个代码仓库/);
+
+  let opened = 0;
+  doc.querySelector('#newIssue').onclick = () => { opened++; };
+  const create = doc.querySelector('#issueBoard [data-issue-empty-action="create"]');
+  assert.ok(create, 'empty list offers a new-requirement button');
+  create.click();
+  assert.equal(opened, 1);
+
+  guide.querySelector('summary').click();
+  guide.open = false;
+  app.evaluate('renderIssues()');
+  assert.equal(guide.open, false, 'a guide the user closed stays closed');
+  entry.click();
+  assert.equal(guide.open, true);
+});
+
+test('the first-delivery guide stays folded once a project has requirements and flags missing setup', async t => {
+  const shell = sampleBootstrap();
+  shell.repositories = [];
+  const app = await loadApp({ hash: '/issues', routes: [
+    { path: '/api/bootstrap', body: shell }, { path: '/api/issues', body: shell.issues },
+  ] });
+  t.after(app.close);
+  await settle();
+  const doc = app.document;
+  assert.equal(doc.querySelector('#issueFirstDelivery').open, false);
+  const prep = [...doc.querySelectorAll('#firstDeliveryPrep li')];
+  assert.deepEqual(prep.map(li => li.className), ['is-todo', 'is-optional', 'is-info']);
+  assert.match(prep[0].textContent, /还没有默认 LOOP/);
+  assert.match(prep[1].textContent, /只产出文档的 LOOP 可以跳过/);
+  assert.equal(doc.querySelector('#issueBoard [data-issue-empty-action="create"]'), null);
+});
+
+test('the first-delivery guide only counts a default LOOP the new requirement window can pick', async t => {
+  const shell = sampleBootstrap();
+  shell.projects[0].workflowId = 'flow-archived';
+  shell.workflows.push({ ...shell.workflows[0], id: 'flow-archived', name: 'Old Flow', status: 'archived' });
+  const app = await loadApp({ hash: '/issues', routes: [
+    { path: '/api/bootstrap', body: { ...shell, issues: [], tasks: [], runs: [] } },
+    { path: '/api/issues', body: [] }, { path: '/api/tasks', body: [] }, { path: '/api/runs', body: [] },
+  ] });
+  t.after(app.close);
+  await settle();
+  const doc = app.document;
+  const loop = () => doc.querySelector('#firstDeliveryPrep li');
+  assert.equal(app.evaluate("runnableWorkflowOptions().some(w=>w.id==='flow-archived')"), false);
+  assert.equal(loop().className, 'is-todo');
+  assert.match(loop().textContent, /默认 LOOP「Old Flow」已归档或不可用/);
+  assert.match(loop().textContent, /改选其他 LOOP/);
+
+  app.evaluate("state.data.workflows=state.data.workflows.map(w=>({...w,status:'archived'}));renderIssues()");
+  assert.equal(loop().className, 'is-todo');
+  assert.match(loop().textContent, /还没有可运行的 LOOP/);
+});
