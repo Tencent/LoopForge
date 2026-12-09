@@ -170,16 +170,6 @@
   vertical-align: top;
 }
 
-.home-welcome-subtitle > .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .home-welcome-subtitle-text {
   display: inline-block;
   /* A soft advancing edge reveals strokes continuously, without letter jumps. */
