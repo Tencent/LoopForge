@@ -123,6 +123,7 @@ async function deleteSelectedIssues(){
         result.deleted++;
         state.issueSelection.delete(issue.id);
         state.data.issues=(state.data.issues||[]).filter(i=>i.id!==issue.id);
+        invalidateIssueSnapshots();
         state.data.tasks=(state.data.tasks||[]).filter(t=>t.issueId!==issue.id);
         if(state.issueDetailData?.issue?.id===issue.id){closeIssueDrawer();state.issueDetailData=null;}
         if(state.selectedIssue===issue.id)state.selectedIssue=null;

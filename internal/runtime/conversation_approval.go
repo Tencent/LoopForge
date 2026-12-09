@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -93,6 +95,9 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 		if err := writeAgentCLIFile(home, ".config/opencode/plugins/loopforge-approval.js", []byte(conversationOpenCodeApproval)); err != nil {
 			return command, err
 		}
+		if err := seedOpenCodePluginDependencies(home); err != nil {
+			return command, err
+		}
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{openCodeApprovalVersionEnv: "1"})
 		if !command.AgentCLI.ReadOnly {
 			command.environment["AGENTFLOW_OPENCODE_WORKSPACE_EVENTS"] = "1"
@@ -140,6 +145,53 @@ func installConversationDSHPlugin(root string, command CommandSpec, source strin
 	}
 	command.Argv = append(append(append([]string{}, command.Argv[:3]...), "--patch", filepath.Join(root, patchFile)), command.Argv[3:]...)
 	return command, nil
+}
+
+// OpenCode installs @opencode-ai/plugin from npm into every config directory
+// and loads no plugin until that install ends. A fresh conversation HOME made
+// the first turn wait minutes, or indefinitely without registry access. The
+// approval plugin imports nothing, so declare the package already installed;
+// OpenCode skips the install when node_modules exists and both manifests name
+// it. A HOME with any of these entries keeps OpenCode's own install, which
+// local plugins importing the package may rely on. node_modules is created
+// last, so an interrupted seed leaves that install in place.
+const openCodePluginNodeModules = ".config/opencode/node_modules"
+
+var openCodePluginDependencyFiles = []struct{ rel, data string }{
+	{".config/opencode/package.json", `{"dependencies":{"@opencode-ai/plugin":"*"}}`},
+	{".config/opencode/package-lock.json", `{"lockfileVersion":3,"requires":true,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}`},
+}
+
+func seedOpenCodePluginDependencies(home AgentCLIHome) error {
+	root, err := openAgentCLIHome(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, rel := range []string{openCodePluginNodeModules, openCodePluginDependencyFiles[0].rel, openCodePluginDependencyFiles[1].rel} {
+		if _, err := root.Lstat(rel); err == nil {
+			return nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	for _, file := range openCodePluginDependencyFiles {
+		f, err := root.OpenFile(file.rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(file.data)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return root.Mkdir(openCodePluginNodeModules, 0o700)
 }
 
 func conversationReplaceFlag(argv []string, name, value string) []string {

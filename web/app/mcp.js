@@ -49,20 +49,34 @@ function mcpAuthSummary(item){
   if(Object.keys(item.headers||{}).some(name=>name.toLowerCase()==='authorization'))return lfT('已配置 Authorization 请求头','Authorization header configured');
   return lfT('认证按服务方要求配置','Authentication depends on the service');
 }
-function mcpProbeMessage(result){
+function mcpProbeSummary(result){
   if(result.code==='ok')return lfT(`连接成功，发现 ${result.toolCount} 个工具。`,`Connected. Found ${result.toolCount} tools.`);
   if(result.code==='credential')return lfT('凭据无法绑定。检查个人授权、平台凭据名或 Authorization 请求头。','Could not bind credentials. Check personal authorization, the platform credential name, or the Authorization header.');
-  if(result.code==='egress')return lfT('平台网络策略禁止访问。请核对 HTTPS 地址或联系管理员。','Platform network policy blocked the request. Check the HTTPS URL or contact an administrator.');
+  if(result.code==='egress')return lfT('该地址属于平台禁止访问的特殊地址（如链路本地或云元数据地址）。请改用服务的实际地址。','This address is in a range the platform never dials, such as link-local or cloud metadata addresses. Use the service’s real address.');
   if(result.code==='url')return lfT('URL 无效。请填写服务的 HTTP MCP 地址。','The URL is invalid. Enter the service’s HTTP MCP endpoint.');
   if(result.code==='timeout')return lfT('连接超时。请检查服务状态和平台服务器到该地址的网络。','The connection timed out. Check the service status and network access from the platform server.');
+  if(result.code==='response')return lfT('服务返回的不是 MCP JSON-RPC 响应。请确认地址指向 MCP 入口（例如 /mcp），而不是网页或其他接口。','The service did not answer with an MCP JSON-RPC response. Make sure the URL points to the MCP endpoint (for example /mcp), not a web page or another API.');
   if(result.code==='http'){
     const status=Number(result.httpStatus)||0;
     if(status===401||status===403)return lfT(`HTTP ${status} · 请检查令牌和权限。`,`HTTP ${status} · Check the token and its permissions.`);
     if(status===404)return lfT('HTTP 404 · 请检查是否填写了 MCP 入口路径。','HTTP 404 · Check the MCP endpoint path.');
+    if(status===405)return lfT('HTTP 405 · 该地址不接受 POST。请确认填写的是 Streamable HTTP MCP 入口。','HTTP 405 · The URL does not accept POST. Make sure it is a Streamable HTTP MCP endpoint.');
     return lfT(`服务返回 HTTP ${status}。`,`The service returned HTTP ${status}.`);
   }
   if(result.code==='protocol')return lfT(`MCP 握手或工具列表请求失败（${result.rpcCode}）。`,`MCP initialization or tool discovery failed (${result.rpcCode}).`);
+  if(result.reason==='dns')return lfT('无法解析域名。请检查域名拼写，以及平台服务器能否解析该域名。','The host name could not be resolved. Check the spelling and whether the platform server can resolve it.');
+  if(result.reason==='refused')return lfT('连接被拒绝。目标端口没有服务在监听，请检查服务是否启动、端口是否正确。','The connection was refused. Nothing is listening on that port; check that the service is running and the port is correct.');
+  if(result.reason==='tls')return lfT('TLS 证书校验失败。请检查证书是否过期、是否由受信任的机构签发，以及域名是否匹配。','TLS certificate verification failed. Check that the certificate is valid, trusted, and matches the host name.');
+  if(result.reason==='reset')return lfT('连接被对端中断。请检查服务日志和中间的代理或网关。','The connection was reset by the peer. Check the service logs and any proxy or gateway in between.');
+  if(result.reason==='redirect')return lfT('服务重定向到了其他域名，平台不会跟随跨域跳转。请直接填写跳转后的最终地址。','The service redirected to another origin, which the platform does not follow. Enter the final URL directly.');
   return lfT('无法从平台服务器连接。请核对地址、网络和传输协议。','The platform server could not connect. Check the address, network, and transport.');
+}
+function mcpProbeMessage(result){
+  const details=[];
+  if(result.stage==='initialize')details.push(lfT('失败阶段：MCP 握手（initialize）','Failed at: MCP handshake (initialize)'));
+  else if(result.stage==='tools/list')details.push(lfT('失败阶段：获取工具列表（tools/list）','Failed at: tool discovery (tools/list)'));
+  if(result.endpoint)details.push(lfT(`请求地址：${result.endpoint}`,`Endpoint: ${result.endpoint}`));
+  return [mcpProbeSummary(result),...details].join('\n');
 }
 async function probeInstalledMCP(id,button){
   const output=button.closest('article')?.querySelector('[data-mcp-probe-result]');

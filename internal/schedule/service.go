@@ -543,7 +543,8 @@ func (s *Service) finishExecution(exec *domain.ScheduleJobExecution, result doma
 
 // eligibleIssues keeps the matched issues the job may dispatch: a workflow
 // resolves for them, they have no task yet, and they are neither locked,
-// closed, finished nor ignored by automation.
+// closed, finished nor ignored by automation, and no prerequisite is still
+// unfinished.
 func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue) []domain.Issue {
 	var eligible []domain.Issue
 	for _, issue := range matched {
@@ -551,6 +552,9 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 			continue
 		}
 		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
+			continue
+		}
+		if len(s.repo.UnmetIssuePrerequisites(issue)) > 0 {
 			continue
 		}
 		eligible = append(eligible, issue)

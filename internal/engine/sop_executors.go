@@ -52,6 +52,12 @@ func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(kin
 	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).hasCredential
 }
 
+// RunnerExecutorAccess reports which CLIs a run bound to runnerID can use: the
+// machine must enable the CLI and the user needs a credential for it there.
+func RunnerExecutorAccess(s *repo.Store, userID int64, projectID, runnerID string) func(kind string) bool {
+	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).configured
+}
+
 // ExecutorCredentials also follows the cloud runner pool: a user without a
 // default machine runs on a pool runner, like selectSOPExecutionTarget picks.
 // The pick is random, so a CLI counts when any online pool runner logs it in;
@@ -242,6 +248,12 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 		strings.TrimSpace(role.Model) == "" && strings.TrimSpace(role.Effort) == ""
 }
 
+func usesSOPExecutorDefault(roleIDs map[string]bool, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) bool {
+	legacyTemplate := roleIDs[role.ID] && role.ProjectID == wf.ProjectID
+	baselineResolver := wf.ID == BaselineAlignWorkflowID && role.ID == BaselineAlignAgentID
+	return (role.ExecutorID == "" || legacyTemplate || baselineResolver) && followsSOPExecutorDefault(node, role)
+}
+
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
 	return e.planSOPExecutorSteps(wf, ec, preflight, nil)
 }
@@ -254,6 +266,7 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
 	defaults := access.defaults()
+	preferred := access.user.AssistantDefaults
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
 	seen := make(map[string]bool)
@@ -268,10 +281,13 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 			}
 			return nil, nil, fmt.Errorf("agent %q not found", node.AgentID)
 		}
-		legacyTemplate := roleIDs[role.ID] && role.ProjectID == wf.ProjectID
-		baselineResolver := wf.ID == BaselineAlignWorkflowID && role.ID == BaselineAlignAgentID
 		var ex domain.ExecutorDefinition
-		if (role.ExecutorID == "" || legacyTemplate || baselineResolver) && followsSOPExecutorDefault(node, role) {
+		// A role pinned to the same executor can use the responsible user's
+		// selected model without changing its executor.
+		matchesPreferredExecutor := role.ExecutorID == defaults.Executor && role.ExecutorID == preferred.Executor &&
+			strings.TrimSpace(preferred.Model) != ""
+		if usesSOPExecutorDefault(roleIDs, wf, node, role) ||
+			(matchesPreferredExecutor && followsSOPExecutorDefault(node, role)) {
 			selected[node.ID] = defaults
 			if defaults.Executor != "" {
 				ex, _ = repo.BuiltInExecutor(defaults.Executor)
