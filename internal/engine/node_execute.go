@@ -1759,7 +1759,14 @@ func lostCLISession(output string, err error) bool {
 	return strings.Contains(msg, "no conversation found") ||
 		strings.Contains(msg, "session not found") ||
 		strings.Contains(msg, "no such session") ||
-		strings.Contains(msg, "conversation does not exist")
+		strings.Contains(msg, "conversation does not exist") ||
+		// dsh reports a vanished resume target as `session "..." does not
+		// exist; omit --session-id to start a new Session` (#1988). Require the
+		// quoted session id so ordinary logs that merely contain both "session"
+		// and "does not exist" (e.g. test output) are not mistaken for a lost
+		// CLI session and do not discard a successful run's output.
+		(strings.Contains(msg, `session "`) && strings.Contains(msg, "does not exist")) ||
+		strings.Contains(msg, "omit --session-id to start a new session")
 }
 
 func (e *Engine) markNodeKnowledgeReads(runID, nodeID string, generation, attempt int, output string, artifacts []domain.Artifact) {
