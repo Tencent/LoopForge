@@ -1,11 +1,13 @@
 package tracker
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -219,5 +221,214 @@ func TestGiteaLookupMergedPRAfterSourceBranchDeletion(t *testing.T) {
 	// head.label stands in only for this pull request's own internal ref.
 	if err != nil || len(got) != 1 || got[0].IID != 17 || got[0].GongfengState != "merged" {
 		t.Fatalf("wanted merged PR #17 after source branch deletion, got %v, err=%v", got, err)
+	}
+}
+
+// giteaMergeService serves handle as the Gitea API of team/app and records
+// each call without the repository prefix. Requests must carry the saved
+// Gitea token.
+func giteaMergeService(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, body map[string]any) bool) (*Service, int64, *[]string) {
+	t.Helper()
+	st, userID := giteaTestStore(t)
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "token gitea-token" {
+			t.Errorf("authorization %q on %s %s", r.Header.Get("Authorization"), r.Method, r.URL)
+		}
+		var body map[string]any
+		if r.Method == http.MethodPost {
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("%s %s body: %v", r.Method, r.URL.Path, err)
+			}
+		}
+		calls = append(calls, r.Method+" "+strings.TrimPrefix(r.URL.Path, "/repos/team/app"))
+		if !handle(w, r, body) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.gitHostAPIBase = srv.URL
+	return s, userID, &calls
+}
+
+func shortenGiteaMergeableWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	oldWait, oldPoll := giteaMergeableWait, giteaMergeablePoll
+	giteaMergeableWait, giteaMergeablePoll = wait, time.Millisecond
+	t.Cleanup(func() { giteaMergeableWait, giteaMergeablePoll = oldWait, oldPoll })
+}
+
+func giteaMerge(source, target string, userID int64) domain.BranchMRMerge {
+	return domain.BranchMRMerge{
+		BranchMRQuery: domain.BranchMRQuery{RemoteProject: "gitea:gitea.example.com/team/app", SourceBranch: source, TargetBranch: target, ResponsibleUserID: userID},
+		Title:         "LoopForge: issue #30",
+		Description:   "notes",
+	}
+}
+
+// Without an open pull request, the merge opens one from the work branch as
+// the responsible user. It waits until Gitea has moved the pull request to
+// the pushed work branch and finished its mergeability check, then merges it
+// with a merge commit at that head and keeps the work branch.
+func TestMergeBranchMRIntoOpensAndMergesGiteaPullRequest(t *testing.T) {
+	shortenGiteaMergeableWait(t, time.Second)
+	reads := 0
+	s, userID, calls := giteaMergeService(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/team/app/pulls":
+			if r.URL.Query().Get("state") != "open" {
+				return false
+			}
+			fmt.Fprint(w, `[]`)
+		case "GET /repos/team/app/branches/feat/issue-30":
+			fmt.Fprint(w, `{"commit":{"id":"work-tip"}}`)
+		case "GET /repos/team/app/branches/agentflow/integration":
+			fmt.Fprint(w, `{"commit":{"id":"base-tip"}}`)
+		case "POST /repos/team/app/pulls":
+			if body["head"] != "feat/issue-30" || body["base"] != "agentflow/integration" || body["title"] != "LoopForge: issue #30" || body["body"] != "notes" {
+				t.Errorf("create body %v", body)
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"number":12,"state":"open"}`)
+		case "GET /repos/team/app/pulls/12":
+			// First still checking, then mergeable at an older head, then
+			// mergeable at the pushed tip.
+			reads++
+			head := map[bool]string{true: "work-tip", false: "older"}[reads > 2]
+			fmt.Fprintf(w, `{"number":12,"state":"open","mergeable":%t,"head":{"ref":"feat/issue-30","sha":%q}}`, reads > 1, head)
+		case "POST /repos/team/app/pulls/12/merge":
+			if body["Do"] != "merge" || body["MergeTitleField"] != "LoopForge: issue #30" || body["head_commit_id"] != "work-tip" || body["delete_branch_after_merge"] != false {
+				t.Errorf("merge body %v", body)
+			}
+		default:
+			return false
+		}
+		return true
+	})
+	ref, err := s.MergeBranchMRInto(giteaMerge("feat/issue-30", "agentflow/integration", userID))
+	if err != nil || ref != "#12" {
+		t.Fatalf("ref=%q err=%v", ref, err)
+	}
+	want := "GET /branches/feat/issue-30,GET /pulls,GET /branches/agentflow/integration,POST /pulls,GET /pulls/12,GET /pulls/12,GET /pulls/12,POST /pulls/12/merge"
+	if got := strings.Join(*calls, ","); got != want {
+		t.Fatalf("calls = %s", got)
+	}
+}
+
+// The open pull request from the work branch is reused. A merge whose answer
+// is a refusal although it landed counts as merged.
+func TestMergeBranchMRIntoReusesOpenGiteaPullRequest(t *testing.T) {
+	shortenGiteaMergeableWait(t, time.Second)
+	merged := false
+	s, userID, calls := giteaMergeService(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/team/app/branches/feat":
+			fmt.Fprint(w, `{"commit":{"id":"tip"}}`)
+		case "GET /repos/team/app/pulls":
+			fmt.Fprint(w, `[{"number":5,"state":"open","head":{"ref":"feat","sha":"tip","repo_id":5},"base":{"ref":"integ","repo_id":5}}]`)
+		case "GET /repos/team/app/pulls/5":
+			fmt.Fprintf(w, `{"number":5,"state":"open","merged":%t,"mergeable":true,"head":{"ref":"feat","sha":"tip"}}`, merged)
+		case "POST /repos/team/app/pulls/5/merge":
+			merged = true
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		default:
+			return false
+		}
+		return true
+	})
+	ref, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID))
+	if err != nil || ref != "#5" {
+		t.Fatalf("ref=%q err=%v", ref, err)
+	}
+	if got := strings.Join(*calls, ","); got != "GET /branches/feat,GET /pulls,GET /pulls/5,POST /pulls/5/merge,GET /pulls/5" {
+		t.Fatalf("calls = %s", got)
+	}
+}
+
+// Another instance may open the pull request first; its pull request is then
+// merged instead.
+func TestMergeBranchMRIntoMergesAConcurrentlyOpenedGiteaPullRequest(t *testing.T) {
+	shortenGiteaMergeableWait(t, time.Second)
+	lists := 0
+	s, userID, _ := giteaMergeService(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/team/app/pulls":
+			lists++
+			if lists == 1 {
+				fmt.Fprint(w, `[]`)
+			} else {
+				fmt.Fprint(w, `[{"number":7,"state":"open","head":{"ref":"feat","sha":"tip","repo_id":5},"base":{"ref":"integ","repo_id":5}}]`)
+			}
+		case "GET /repos/team/app/branches/feat":
+			fmt.Fprint(w, `{"commit":{"id":"tip"}}`)
+		case "GET /repos/team/app/branches/integ":
+			fmt.Fprint(w, `{"commit":{"id":"base"}}`)
+		case "POST /repos/team/app/pulls":
+			w.WriteHeader(http.StatusConflict)
+		case "GET /repos/team/app/pulls/7":
+			fmt.Fprint(w, `{"number":7,"state":"open","mergeable":true,"head":{"ref":"feat","sha":"tip"}}`)
+		case "POST /repos/team/app/pulls/7/merge":
+		default:
+			return false
+		}
+		return true
+	})
+	if ref, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID)); err != nil || ref != "#7" {
+		t.Fatalf("ref=%q err=%v", ref, err)
+	}
+}
+
+// Nothing is opened when the work branch adds no commit, and nothing is
+// called without the responsible user's Gitea credential. A pull request
+// Gitea cannot merge, or refuses to merge, fails the merge.
+func TestMergeBranchMRIntoGiteaRefusals(t *testing.T) {
+	shortenGiteaMergeableWait(t, 20*time.Millisecond)
+	workTip, mergeable, refuse := "same", true, false
+	s, userID, calls := giteaMergeService(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/team/app/pulls":
+			if refuse {
+				fmt.Fprint(w, `[{"number":6,"state":"open","head":{"ref":"feat","sha":"tip","repo_id":5},"base":{"ref":"integ","repo_id":5}}]`)
+			} else {
+				fmt.Fprint(w, `[]`)
+			}
+		case "GET /repos/team/app/branches/feat":
+			fmt.Fprintf(w, `{"commit":{"id":%q}}`, workTip)
+		case "GET /repos/team/app/branches/integ":
+			fmt.Fprint(w, `{"commit":{"id":"same"}}`)
+		case "GET /repos/team/app/pulls/6":
+			fmt.Fprintf(w, `{"number":6,"state":"open","mergeable":%t,"head":{"ref":"feat","sha":"tip"}}`, mergeable)
+		case "POST /repos/team/app/pulls/6/merge":
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		default:
+			return false
+		}
+		return true
+	})
+	if ref, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID)); err != nil || ref != "" {
+		t.Fatalf("same commit: ref=%q err=%v", ref, err)
+	}
+	if got := strings.Join(*calls, ","); got != "GET /branches/feat,GET /pulls,GET /branches/integ" {
+		t.Fatalf("same commit opened a pull request: %s", got)
+	}
+	*calls = nil
+	if _, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID+1)); err == nil || !strings.Contains(err.Error(), "Gitea 访问令牌") || len(*calls) != 0 {
+		t.Fatalf("without a credential: err=%v calls=%v", err, *calls)
+	}
+	workTip, refuse = "tip", true
+	if _, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID)); err == nil || !strings.Contains(err.Error(), "HTTP 405") {
+		t.Fatalf("refused merge: %v", err)
+	}
+	mergeable = false
+	*calls = nil
+	if _, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID)); err == nil || !strings.Contains(err.Error(), "仍未确认 PR #6 可以合并") || strings.Contains(strings.Join(*calls, ","), "/merge") {
+		t.Fatalf("unmergeable pull request: err=%v calls=%v", err, *calls)
+	}
+	mergeable, workTip = true, "newer"
+	if _, err := s.MergeBranchMRInto(giteaMerge("feat", "integ", userID)); err == nil || !strings.Contains(err.Error(), "最新提交 newer") {
+		t.Fatalf("pull request behind the work branch: %v", err)
 	}
 }

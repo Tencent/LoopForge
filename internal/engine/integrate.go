@@ -156,20 +156,24 @@ func integrateLocally(ctx context.Context, r domain.Run, workspace string, rc do
 }
 
 // mergeWorkBranchIntoIntegrate lands the pushed work branch on the
-// integration branch through a Gongfeng MR, or with pushDirect when Gongfeng
-// is not configured.
+// integration branch through an MR of its hosting platform, or with
+// pushDirect when the platform cannot merge for this repository.
 func (e *Engine) mergeWorkBranchIntoIntegrate(id string, r domain.Run, rc domain.RepositoryContext, work, integrate string, pushDirect func() error) error {
-	if rc.Provider != domain.RepositoryProviderSSH && e.MergeIntoBranch != nil && strings.TrimSpace(rc.GongfengProjectID) != "" {
+	if merge := e.integrationMerge(r, rc); merge != nil {
 		title := integrateMRTitle(r, rc, work, integrate)
-		ref, err := e.MergeIntoBranch(rc.GongfengProjectID, work, integrate, title, integrateMRDescription(r, work, integrate))
+		ref, err := merge(work, integrate, title, integrateMRDescription(r, work, integrate))
 		if err != nil {
 			e.updateRun(id, func(c *domain.Run) {
 				e.event(c, "", "mr.auto_merge_failed", fmt.Sprintf("已推送仓库 %s 的工作分支 %s，基线 MR（%s → %s）自动合并失败（不会直推基线）: %v", rc.Name, work, work, integrate, err))
 			})
 			return fmt.Errorf("merge integrate MR %s → %s: %w", work, integrate, err)
 		}
+		message := fmt.Sprintf("仓库 %s 已通过 MR %s 合入 %s（%s）", rc.Name, ref, integrate, title)
+		if ref == "" {
+			message = fmt.Sprintf("仓库 %s 的工作分支 %s 没有新提交，无需合入 %s", rc.Name, work, integrate)
+		}
 		e.updateRun(id, func(c *domain.Run) {
-			e.event(c, "", "integration.succeeded", fmt.Sprintf("仓库 %s 已通过 MR %s 合入 %s（%s）", rc.Name, ref, integrate, title))
+			e.event(c, "", "integration.succeeded", message)
 		})
 		return nil
 	}
@@ -180,6 +184,38 @@ func (e *Engine) mergeWorkBranchIntoIntegrate(id string, r domain.Run, rc domain
 		e.event(c, "", "integration.succeeded", "已直推合入 "+integrate+"（未配置 PR 合入集成）")
 	})
 	return nil
+}
+
+// integrationMerge returns how the platform merges a repository's work branch
+// into its integration branch: a Gongfeng or GitHub MR through
+// MergeIntoBranch, or a pull request on a host reached as the run's
+// responsible user through MergeBranchMRInto. Nil means a direct push.
+func (e *Engine) integrationMerge(r domain.Run, rc domain.RepositoryContext) func(work, integrate, title, description string) (string, error) {
+	if rc.Provider == domain.RepositoryProviderSSH {
+		return nil
+	}
+	if project := strings.TrimSpace(rc.GongfengProjectID); project != "" {
+		if e.MergeIntoBranch == nil {
+			return nil
+		}
+		return func(work, integrate, title, description string) (string, error) {
+			return e.MergeIntoBranch(project, work, integrate, title, description)
+		}
+	}
+	if e.MergeBranchMRInto == nil {
+		return nil
+	}
+	project := e.deliveryMRProject(r, rc)
+	if project == "" {
+		return nil
+	}
+	return func(work, integrate, title, description string) (string, error) {
+		return e.MergeBranchMRInto(domain.BranchMRMerge{
+			BranchMRQuery: domain.BranchMRQuery{ProjectID: r.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: work, TargetBranch: integrate, ResponsibleUserID: r.ExecutionContext.ResponsibleUserID},
+			Title:         title,
+			Description:   description,
+		})
+	}
 }
 
 func integrateMRTitle(r domain.Run, rc domain.RepositoryContext, work, integrate string) string {

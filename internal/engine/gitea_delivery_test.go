@@ -140,3 +140,70 @@ func TestSucceededLoopRegistersGiteaDeliveryForPolling(t *testing.T) {
 		t.Fatalf("delivery state = %+v", state)
 	}
 }
+
+// A scheduled LOOP lands an HTTPS Gitea repository on its integration branch
+// through a pull request merged as the responsible user. A failed merge is
+// never replaced by a direct push; without a Gitea credential for the host,
+// or for an SSH repository, the integration branch is pushed as before.
+func TestScheduledIntegrationMergesGiteaPullRequests(t *testing.T) {
+	e, st := cvEEngine(t)
+	run := giteaTestRun()
+	run.ExecutionContext.ScheduleJobID = "job-1"
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	rc, ssh := run.Repositories[0], run.Repositories[1]
+	rc.IntegrateBranch, ssh.IntegrateBranch = "integ", "integ"
+	var resolved []string
+	e.ExternalMRProject = giteaTestProjects(t, &resolved)
+	e.MergeIntoBranch = func(string, string, string, string, string) (string, error) {
+		t.Fatal("a Gitea repository has no Gongfeng or GitHub project")
+		return "", nil
+	}
+	var merges []domain.BranchMRMerge
+	e.MergeBranchMRInto = func(m domain.BranchMRMerge) (string, error) {
+		merges = append(merges, m)
+		return "#3", nil
+	}
+	noPush := func() error {
+		t.Fatal("pushed the integration branch directly")
+		return nil
+	}
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "feat", "integ", noPush); err != nil {
+		t.Fatal(err)
+	}
+	if len(merges) != 1 || merges[0].RemoteProject != giteaTestProject || merges[0].SourceBranch != "feat" || merges[0].TargetBranch != "integ" ||
+		merges[0].ResponsibleUserID != 7 || merges[0].ProjectID != "proj" || merges[0].Title == "" || merges[0].Description == "" {
+		t.Fatalf("merges = %+v", merges)
+	}
+	e.MergeBranchMRInto = func(domain.BranchMRMerge) (string, error) { return "", nil }
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "feat", "integ", noPush); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := st.RunState(run.ID)
+	var landed []string
+	for _, event := range current.Events {
+		if event.Type == "integration.succeeded" {
+			landed = append(landed, event.Message)
+		}
+	}
+	if len(landed) != 2 || !strings.Contains(landed[0], "已通过 MR #3 合入 integ") || !strings.Contains(landed[1], "没有新提交") {
+		t.Fatalf("integration events = %q", landed)
+	}
+
+	e.MergeBranchMRInto = func(domain.BranchMRMerge) (string, error) { return "", errors.New("refused") }
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "feat", "integ", noPush); err == nil {
+		t.Fatal("a failed merge was ignored")
+	}
+
+	pushes := 0
+	push := func() error { pushes++; return nil }
+	resolved = nil
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, ssh, "feat", "integ", push); err != nil || pushes != 1 || len(resolved) != 0 {
+		t.Fatalf("SSH repository: pushes=%d resolved=%v err=%v", pushes, resolved, err)
+	}
+	e.ExternalMRProject = func(string, int64) string { return "" }
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "feat", "integ", push); err != nil || pushes != 2 {
+		t.Fatalf("without a Gitea credential: pushes=%d err=%v", pushes, err)
+	}
+}

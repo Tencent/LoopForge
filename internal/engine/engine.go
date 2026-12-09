@@ -55,6 +55,12 @@ type Engine struct {
 	// The default branch is never an automatic merge target.
 	MergeIntoBranch func(projectID, sourceBranch, targetBranch, title, description string) (string, error)
 
+	// MergeBranchMRInto is MergeIntoBranch in a run's execution context. It
+	// also merges pull requests the platform reaches as the run's responsible
+	// user (a "gitea:" project). Nil leaves those repositories to a direct
+	// push.
+	MergeBranchMRInto func(domain.BranchMRMerge) (string, error)
+
 	// FindBranchMR resolves the Gongfeng MR whose source is a run repository's
 	// work branch. Nil (local/dev) falls back to MR links in run artifacts.
 	FindBranchMR func(projectID, sourceBranch string) (domain.DeliveryMR, bool, error)

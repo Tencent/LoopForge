@@ -39,6 +39,15 @@ type BranchMRQuery struct {
 	ResponsibleUserID int64
 }
 
+// BranchMRMerge asks the host to merge the MR from one work branch into one
+// target branch, creating it when none is open, in the execution context of
+// BranchMRQuery. Title and Description describe an MR it creates.
+type BranchMRMerge struct {
+	BranchMRQuery
+	Title       string
+	Description string
+}
+
 // GongfengMRURL is the canonical web URL of a Gongfeng merge request.
 func GongfengMRURL(project string, iid int) string {
 	project = strings.Trim(strings.TrimSpace(project), "/")
