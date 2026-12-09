@@ -66,3 +66,40 @@ func TestRunnerCloneKeepsItsTotalLimitConfigurable(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestRunnerCloneFallsBackWhenDepthIsUnsupported(t *testing.T) {
+	remote := bareRemoteWithBaseline(t)
+	installFakeRunnerClone(t, `    for flag in "$@"; do
+      if [ "$flag" = "--depth=1" ]; then
+        echo "fatal: dumb http transport does not support shallow capabilities" >&2
+        exit 128
+      fi
+    done
+    break`)
+	workspace := t.TempDir()
+	repository := &domain.RunnerRepository{CloneURL: remote, Ref: "master", WorkBranch: "feature/generated", ShallowClone: true}
+	if err := cloneRepository(t.Context(), workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	if shallow := runGitT(t, workspace, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("fallback checkout should have full history: %s", shallow)
+	}
+}
+
+func TestRunnerRepositoryCacheDoesNotRetryAStoppedTransfer(t *testing.T) {
+	t.Setenv(gitwork.CloneTimeoutEnv, "500ms")
+	calls := filepath.Join(t.TempDir(), "clone-calls")
+	t.Setenv("LOOPFORGE_TEST_CLONE_CALLS", calls)
+	installFakeRunnerClone(t, `    echo clone >>"$LOOPFORGE_TEST_CLONE_CALLS"
+    exec sleep 60`)
+	ctx := gitwork.WithRepositoryCache(context.Background(), t.TempDir())
+	repo := &domain.RunnerRepository{RepositoryID: "web", Ref: "main", CloneURL: "https://git.example.invalid/team/web.git"}
+	err := cloneRepository(ctx, t.TempDir(), repo)
+	if !procwatch.Stopped(err) {
+		t.Fatalf("want stopped clone, got %v", err)
+	}
+	got, err := os.ReadFile(calls)
+	if err != nil || string(got) != "clone\n" {
+		t.Fatalf("clone calls = %q, err = %v", got, err)
+	}
+}

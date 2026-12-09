@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"bytes"
 	"encoding/json"
@@ -27,7 +28,7 @@ func TestIssueRouteLifecycleBranches(t *testing.T) {
 		want         int
 	}{
 		{http.MethodGet, "/api/issues/cvb-issue", nil, 200},
-		{http.MethodPost, "/api/issues/cvb-issue/comments", map[string]any{"body": ""}, 200},
+		{http.MethodPost, "/api/issues/cvb-issue/comments", map[string]any{"body": ""}, http.StatusBadRequest},
 		{http.MethodPost, "/api/issues/cvb-issue/comments", map[string]any{"body": "hello"}, 200},
 		{http.MethodGet, "/api/issues/cvb-issue/runs", nil, 200},
 		{http.MethodPost, "/api/issues/cvb-issue/clarification", map[string]any{"ready": true}, 400},
@@ -133,23 +134,31 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 		WorkflowID: "new-wf", TapdID: "2", BaseBranch: "new",
 		RepositoryBranches: map[string]string{"r": "new"}, Priority: "high",
 	}
-	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "状态") || !strings.Contains(detail, "优先级") {
+	detail, changes := issueChangeDetail(before, after)
+	if !strings.Contains(detail, "状态") || !strings.Contains(detail, "优先级") {
 		t.Fatalf("incomplete change detail: %q", detail)
 	}
+	if !strings.Contains(detail, "标题 old → new") || !strings.Contains(detail, `描述 "old" → "new"`) || !strings.Contains(detail, "优先级 low → high") {
+		t.Fatalf("missing before-and-after values: %q", detail)
+	}
+	if changes[2] != (domain.IssueFieldChange{Field: "描述", Before: "old", After: "new"}) {
+		t.Fatalf("description change = %+v", changes[2])
+	}
 	after.TapdID, after.BaseBranch = "", ""
-	if detail := issueChangeDetail(before, after); !strings.Contains(detail, "清除") || !strings.Contains(detail, "自动新建") {
+	detail, _ = issueChangeDetail(before, after)
+	if !strings.Contains(detail, "清除") || !strings.Contains(detail, "自动新建") {
 		t.Fatalf("clear detail: %q", detail)
 	}
 
-	if got := appendClarificationDescription("description", " "); got != "description" {
+	if got := appendClarificationDescription(locale.Chinese, "description", " "); got != "description" {
 		t.Fatalf("empty summary changed description: %q", got)
 	}
-	first := appendClarificationDescription("", "summary")
-	replaced := appendClarificationDescription("prefix\n\n"+first, "replacement")
+	first := appendClarificationDescription(locale.Chinese, "", "summary")
+	replaced := appendClarificationDescription(locale.Chinese, "prefix\n\n"+first, "replacement")
 	if strings.Count(replaced, "## LoopForge 澄清结论") != 1 || !strings.Contains(replaced, "replacement") {
 		t.Fatalf("clarification replacement: %q", replaced)
 	}
-	legacy := appendClarificationDescription("prefix\n\n## AgentFlow 澄清结论\n\nold summary", "new summary")
+	legacy := appendClarificationDescription(locale.Chinese, "prefix\n\n## AgentFlow 澄清结论\n\nold summary", "new summary")
 	if legacy != "prefix\n\n## LoopForge 澄清结论\n\nnew summary" {
 		t.Fatalf("legacy clarification block was not replaced: %q", legacy)
 	}
@@ -206,6 +215,40 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 	}
 	if _, err := parseIssueListInt("nope", 0); err == nil {
 		t.Fatal("invalid integer accepted")
+	}
+}
+
+func TestIssueAuditDetailStoresChangedMarkdown(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const id = "markdown-audit"
+	prefix := strings.Repeat("前文内容\n", 1000)
+	issue := domain.Issue{ID: id, ProjectID: "platform", Title: "Long requirement", Description: prefix + "## Old", Priority: "medium", Status: "todo", Kind: "requirement", Source: "local"}
+	if err := f.s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	issue.Description = prefix + "## New"
+	recording := cvBRequest(t, f, http.MethodPut, "/api/issues", issue, true)
+	if recording.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", recording.Code, recording.Body.String())
+	}
+	detail := cvBRequest(t, f, http.MethodGet, "/api/issues/"+id, nil, true)
+	var result struct {
+		Issue domain.Issue `json:"issue"`
+	}
+	if detail.Code != http.StatusOK || json.Unmarshal(detail.Body.Bytes(), &result) != nil {
+		t.Fatalf("detail: %d %s", detail.Code, detail.Body.String())
+	}
+	if len(result.Issue.Operations) != 1 || len(result.Issue.Operations[0].Changes) != 1 {
+		t.Fatalf("operations = %+v", result.Issue.Operations)
+	}
+	change := result.Issue.Operations[0].Changes[0]
+	if change.Field != "描述" || !change.Truncated ||
+		!strings.HasSuffix(change.Before, "## Old") || !strings.HasSuffix(change.After, "## New") {
+		t.Fatalf("description change = %+v", change)
+	}
+	list := cvBRequest(t, f, http.MethodGet, "/api/issues", nil, true)
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), `"changes":`) || !strings.Contains(list.Body.String(), `"action":"update"`) {
+		t.Fatalf("list should keep only compact operation summaries: %d", list.Code)
 	}
 }
 
@@ -273,16 +316,16 @@ func TestIssuesMoreRepositoryWorkflowHelpers(t *testing.T) {
 	}
 
 	if _, err := h.normalizeIssueSOPBindings(projectID, []domain.IssueSOPBinding{{WorkflowID: "missing"}}); err == nil {
-		t.Fatal("missing SOP accepted")
+		t.Fatal("missing LOOP accepted")
 	}
 	if _, err := h.normalizeIssueSOPBindings(projectID, []domain.IssueSOPBinding{{WorkflowID: workflow, AssigneeUserID: 999999}}); err == nil {
 		t.Fatal("missing assignee accepted")
 	}
 	if _, err := h.normalizeIssueSOPBindings(otherID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err == nil {
-		t.Fatal("foreign SOP accepted")
+		t.Fatal("foreign LOOP accepted")
 	}
 	if bindings, err := h.normalizeIssueSOPBindings(projectID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err != nil || len(bindings) != 1 {
-		t.Fatalf("valid SOP binding: %+v %v", bindings, err)
+		t.Fatalf("valid LOOP binding: %+v %v", bindings, err)
 	}
 	if _, err := h.createIssueOnTracker(domain.Issue{}, "gongfeng"); err == nil {
 		t.Fatal("gongfeng issue without repository accepted")

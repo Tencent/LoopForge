@@ -26,12 +26,15 @@ const (
 	RunnerWorkspaceOperationTree              = "tree"
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
+	RunnerWorkspaceOperationReviewDiff        = "review_diff"
 	RunnerWorkspaceOperationSearch            = "search"
 	RunnerWorkspaceOperationLog               = "log"
 	RunnerWorkspaceOperationCommit            = "commit"
 	RunnerWorkspaceOperationBrowser           = "browser"
+	RunnerWorkspaceOperationPreviewService    = "preview_service"
 	RunnerWorkspaceOperationCheckouts         = "checkouts"
 	RunnerWorkspaceOperationMaintenance       = "maintenance"
+	RunnerWorkspaceOperationRootSettings      = "workspace_root_settings"
 	RunnerWorkspaceOperationLoginModels       = "login_models"
 	RunnerWorkspaceOperationSSHHostKeyProbe   = "ssh_host_key_probe"
 	RunnerWorkspaceOperationConversationCLI   = "conversation_process"
@@ -40,6 +43,10 @@ const (
 // RunnerSSHKnownHostsWireLimit is the encoded allowance for the optional
 // known_hosts field in a runner task claim.
 const RunnerSSHKnownHostsWireLimit = 1 << 20
+
+// RunnerTaskAssetWireLimit is the claim allowance for one Agent's skill and
+// MCP file payloads at their upload caps; JSON carries the bytes as base64.
+const RunnerTaskAssetWireLimit = (SkillTotalMaxBytes + MCPTotalMaxBytes + 2) / 3 * 4
 
 // RunnerSSHHostKeyProbeHeader advertises host key discovery on the authenticated
 // control connection. Older runners can still receive and use known_hosts pins.
@@ -58,9 +65,12 @@ type GitSSHKnownHosts struct {
 // runner's outbound control socket. Responses are transient and are never
 // persisted in runner_tasks or the run record.
 type RunnerWorkspaceRequest struct {
-	Maintenance       *RunnerMaintenanceRequest `json:"maintenance,omitempty"`
-	ModelProvider     string                    `json:"modelProvider,omitempty"`
-	SSHHostKeyAddress string                    `json:"sshHostKeyAddress,omitempty"`
+	WorkspaceRootSettings *RunnerWorkspaceRootSettings `json:"workspaceRootSettings,omitempty"`
+	// WorkspaceRootOwnerID is checked against the control socket before dispatch.
+	WorkspaceRootOwnerID int64                     `json:"workspaceRootOwnerId,omitempty"`
+	Maintenance          *RunnerMaintenanceRequest `json:"maintenance,omitempty"`
+	ModelProvider        string                    `json:"modelProvider,omitempty"`
+	SSHHostKeyAddress    string                    `json:"sshHostKeyAddress,omitempty"`
 	// SSHHostKeyOwnerID accompanies probes across platform handover. The
 	// control hub checks it against the socket and clears it before sending.
 	SSHHostKeyOwnerID int64           `json:"sshHostKeyOwnerId,omitempty"`
@@ -89,6 +99,7 @@ type RunnerWorkspaceRequest struct {
 	GitSSHKnownHosts      *GitSSHKnownHosts         `json:"gitSshKnownHosts,omitempty"`
 	// TerminalGitHTTPCredentials belongs to TerminalOwner and is sent only on open.
 	TerminalGitHTTPCredentials map[string]GitHTTPExecutionCredential `json:"terminalGitHttpCredentials,omitempty"`
+	PreviewService             *WorkspacePreviewServiceRequest       `json:"previewService,omitempty"`
 	// WorkspaceRunID selects the shared checkout owner; RunID continues to
 	// identify this run's independent sandbox, terminal scope and locks.
 	Browser         *BrowserRequest     `json:"browser,omitempty"`
@@ -97,12 +108,28 @@ type RunnerWorkspaceRequest struct {
 	RunStatus       string              `json:"runStatus,omitempty"`
 	WorkspaceLayout string              `json:"workspaceLayout,omitempty"`
 	Operation       string              `json:"operation"`
+	IncludeHostPath bool                `json:"includeHostPath,omitempty"`
 	Content         string              `json:"content,omitempty"`
 	ExpectedSHA256  string              `json:"expectedSha256,omitempty"`
 	Path            string              `json:"path,omitempty"`
 	Query           string              `json:"query,omitempty"`
 	Ref             string              `json:"ref,omitempty"`
 	Repositories    []RepositoryContext `json:"repositories,omitempty"`
+}
+
+// ReadsGit distinguishes revision reads from ordinary file browsing.
+func (r RunnerWorkspaceRequest) ReadsGit() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationInfo, RunnerWorkspaceOperationReviewDiff, RunnerWorkspaceOperationDiff, RunnerWorkspaceOperationLog, RunnerWorkspaceOperationCommit:
+		return true
+	case RunnerWorkspaceOperationFile:
+		return r.Ref != ""
+	}
+	return false
+}
+
+type RunnerWorkspaceRootSettings struct {
+	Path string `json:"path"`
 }
 
 type RunnerMaintenanceRequest struct {
@@ -148,10 +175,32 @@ type WorkspaceCheckpointTransfer struct {
 	Data   []byte `json:"data,omitempty"`
 }
 
-// IsCancelableRunnerWorkspaceOperation identifies synchronous requests that
-// hold a workspace fence. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) IsBrowserPreview() bool {
+	return r.Operation == RunnerWorkspaceOperationBrowser && r.Browser != nil &&
+		(r.Browser.Operation == "http" || r.Browser.Operation == "file")
+}
+
+func (r RunnerWorkspaceRequest) IsFileOperation() bool {
+	switch r.Operation {
+	case RunnerWorkspaceOperationTree, RunnerWorkspaceOperationFile, RunnerWorkspaceOperationWrite, RunnerWorkspaceOperationSearch:
+		return true
+	default:
+		return false
+	}
+}
+
+// CancelWithCaller marks synchronous requests that stop when their caller
+// leaves. Conversation processes have their own stop protocol.
+func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
+	return r.IsFileOperation() || r.IsBrowserPreview() || IsCancelableRunnerWorkspaceOperation(r.Operation)
+}
+
+// IsCancelableRunnerWorkspaceOperation identifies operations that always
+// follow the caller's lifetime, regardless of their request payload.
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
-	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint || op == RunnerWorkspaceOperationPrepare
+	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
+		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||
+		op == RunnerWorkspaceOperationRootSettings
 }
 
 func IsWorkspaceCheckpointTransferOperation(op string) bool {
@@ -164,9 +213,11 @@ func IsWorkspaceCheckpointTransferOperation(op string) bool {
 
 type RunnerWorkspaceResponse struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Code    string          `json:"code,omitempty"`
-	Status  int             `json:"status,omitempty"`
+	// HostPath is internal metadata. The API decides who may see it.
+	HostPath string `json:"hostPath,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Status   int    `json:"status,omitempty"`
 }
 
 const (
@@ -178,9 +229,13 @@ const (
 	// WorkspaceErrorConversationState carries a safe, conversation-relative
 	// preparation error from the execution machine.
 	WorkspaceErrorConversationState = "conversation_state"
+	// Conversation errors distinguish workspace setup from process setup shared
+	// by both runtime modes. Older runners may omit the code.
+	WorkspaceErrorConversationSetup   = "conversation_workspace_setup"
+	WorkspaceErrorConversationProcess = "conversation_process"
 )
 
-// WorkspaceRestoreStatus describes restoration separately from SOP execution.
+// WorkspaceRestoreStatus describes restoration separately from LOOP execution.
 type WorkspaceRestoreStatus struct {
 	Status    string     `json:"status"`
 	StartedAt *time.Time `json:"startedAt,omitempty"`

@@ -27,14 +27,16 @@ func withSpaceDeliverable(req assistantRequest, prompt string) string {
 	if strings.TrimSpace(req.SpaceID) == "" {
 		return prompt
 	}
-	return prompt + "\n" + spaceDeliverablePrompt
+	return prompt + "\n" + req.language.Text(spaceDeliverablePrompt, englishSpaceDeliverablePrompt)
 }
+
+const englishSpaceDeliverablePrompt = "Publish deliverable documents, spreadsheets, presentations, and pages through workbench_publish_artifact so the user can open them in the browser. Include the resulting artifact link."
 
 func spaceDeliverableSuffix(session *AgentToolSession) string {
 	if session == nil || strings.TrimSpace(session.SpaceID) == "" {
 		return ""
 	}
-	return "\n" + spaceDeliverablePrompt
+	return "\n" + sessionLanguage(session).Text(spaceDeliverablePrompt, englishSpaceDeliverablePrompt)
 }
 
 // internalCall replays a request against the API router with the caller's
@@ -124,7 +126,7 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 }
 
 // aiPrompt gives the assistant the conversation as context: it sees the
-// same requirement, artifacts, SOPs and recent discussion the members see.
+// same requirement, artifacts, LOOPs and recent discussion the members see.
 func (h *spacesHandlers) aiPrompt(room domain.ChatRoom, space domain.RequirementSpace, msg domain.ChatMessage) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "你是会话「%s」里的 AI 协作者。回答要具体、简洁，用中文；不确定就直说。\n", room.Name)
@@ -168,7 +170,7 @@ func (h *spacesHandlers) aiPrompt(room domain.ChatRoom, space domain.Requirement
 		}
 	}
 	if lanes := h.lanes(room, space); len(lanes) > 0 {
-		b.WriteString("\nSOP：\n")
+		b.WriteString("\nLOOP：\n")
 		for _, l := range lanes {
 			fmt.Fprintf(&b, "- %s：%s", l.WorkflowName, laneStatusText(l.Status))
 			for _, n := range l.Nodes {

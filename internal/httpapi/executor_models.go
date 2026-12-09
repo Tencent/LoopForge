@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -27,13 +28,18 @@ type executorEffortOption struct {
 
 // executorModelCatalog is the per-CLI model and effort catalog used by the
 // agent wizard. CustomModel marks CLIs that accept free-form model IDs
-// (custom base URLs); Credits is only surfaced for CodeBuddy.
+// (custom base URLs). Configured means a SOP run can use the CLI for the
+// caller; Personal means the caller saved their own key for it.
 type executorModelCatalog struct {
+	Configured  bool                   `json:"configured"`
+	Personal    bool                   `json:"personal"`
 	Source      string                 `json:"source,omitempty"`
 	Default     string                 `json:"default,omitempty"`
 	CustomModel bool                   `json:"customModel,omitempty"`
 	Models      []executorModelInfo    `json:"models"`
 	Efforts     []executorEffortOption `json:"efforts"`
+	// RunnerDisabled marks a CLI the requested machine does not enable.
+	RunnerDisabled bool `json:"runnerDisabled,omitempty"`
 }
 
 type builtinExecutorModel struct {
@@ -225,21 +231,41 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	}
 	_, kimiBaseURL := assistantEngineCredential(user, runtime.AgentCLIKimi)
 	catalogs := executorModelCatalogs(kimiBaseURL, loadAssistantModels(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey))
-	if antigravityUsesCustomEndpoint(user) {
-		catalog := catalogs[runtime.AgentCLIAntigravity]
-		catalog.Models = []executorModelInfo{}
-		catalogs[runtime.AgentCLIAntigravity] = catalog
+	// A project SOP runs on the caller's project default machine, so the
+	// picker resolves credentials against the same machine.
+	// Without a default machine the run goes to the cloud pool, if any.
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	hasCredential := engine.ExecutorCredentials(h.repo, user.ID, projectID)
+	if h.engine != nil {
+		hasCredential = h.engine.ExecutorCredentials(user.ID, projectID)
+	}
+	// A role or step bound to a machine runs only the CLIs that machine enables.
+	var boundRunner *domain.Runner
+	if runnerID := strings.TrimSpace(c.Query("runnerId")); runnerID != "" && projectID != "" {
+		if runner, found := h.repo.Runner(runnerID); found && h.repo.CanUseRunner(runner, projectID, user.ID) {
+			boundRunner = &runner
+			hasCredential = engine.RunnerExecutorAccess(h.repo, user.ID, projectID, runner.ID)
+		}
 	}
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
-		models, _ := assistantDiscoveredModelsFor(c.Request.Context(), user, engine)
-		if len(models) == 0 {
-			continue
-		}
 		id := engine
 		if engine == assistantEngineClaude {
 			id = "claude"
 		}
 		catalog := catalogs[id]
+		key, baseURL := assistantEngineCredential(user, engine)
+		catalog.Configured = hasCredential(engine)
+		catalog.RunnerDisabled = boundRunner != nil && !boundRunner.SupportsProvider(engine)
+		catalog.Personal = key != ""
+		catalogs[id] = catalog
+		models := assistantDiscoveredModelsFor(c.Request.Context(), user, engine).models
+		if len(models) == 0 {
+			if engine != assistantEngineCodeBuddy && !assistantUsesBuiltinModels(user, engine) {
+				catalog.Models = []executorModelInfo{}
+				catalogs[id] = catalog
+			}
+			continue
+		}
 		catalog.Source = "personal"
 		catalog.Models = make([]executorModelInfo, 0, len(models))
 		personal := cliModelsOf(models)
@@ -259,7 +285,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 				ID:      model.ID,
 				Name:    name,
 				Family:  assistantModelFamily(model.ID, engine),
-				Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, kimiBaseURL)),
+				Efforts: effortOptions(assistantModelEffortsForBaseURL(modelID, personal, baseURL)),
 			})
 		}
 		if len(catalog.Models) > 0 {

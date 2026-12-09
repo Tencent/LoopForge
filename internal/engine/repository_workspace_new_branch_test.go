@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 )
 
 // newBranchRemote builds a bare remote whose master branch has one commit and
@@ -29,6 +30,7 @@ func newBranchRemote(t *testing.T) string {
 	mustGit(t, source, "add", ".")
 	mustGit(t, source, "commit", "-qm", "base")
 	mustGit(t, source, "branch", "feature/existing")
+	mustGit(t, source, "commit", "--allow-empty", "-qm", "next base")
 	mustGit(t, "", "clone", "--bare", source, remote)
 	return remote
 }
@@ -47,6 +49,9 @@ func TestPrepareRepositoryCreatesCallerNamedBranchOnly(t *testing.T) {
 	}
 	if branch, _ := gitC(ctx, workspace, "branch", "--show-current"); strings.TrimSpace(branch) != create.WorkBranch {
 		t.Fatalf("work branch = %q, want %q", branch, create.WorkBranch)
+	}
+	if count, err := gitC(ctx, workspace, "rev-list", "--count", "HEAD"); err != nil || count != "1" {
+		t.Fatalf("fresh checkout should have one commit: count=%q err=%v", count, err)
 	}
 	if _, ok := gitRevParse(ctx, workspace, "origin/"+create.WorkBranch); ok {
 		t.Fatal("a new work branch must not be published by the checkout")
@@ -154,5 +159,61 @@ func TestResumeRejectsRemoteBranchCreatedElsewhere(t *testing.T) {
 	}
 	if branch, _ := gitC(ctx, workspace, "branch", "--show-current"); strings.TrimSpace(branch) != continued.WorkBranch {
 		t.Fatalf("continued branch = %q", branch)
+	}
+}
+
+// The host cache produces an independent checkout with the same branch scope
+// as the normal platform clone.
+func TestPrepareRepositoryClonesFromRepositoryCache(t *testing.T) {
+	remote := newBranchRemote(t)
+	root := t.TempDir()
+	ctx := gitwork.WithRepositoryCache(context.Background(), root)
+	create := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, BaseBranch: "master", DefaultBranch: "master", WorkBranch: "feature/cached", CreateNewWorkBranch: true}
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := prepareRepository(ctx, workspace, create); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "repo.git", "objects")); err != nil {
+		t.Fatalf("host cache was not used: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".git", "objects", "info", "alternates")); !os.IsNotExist(err) {
+		t.Fatalf("checkout depends on the host cache: %v", err)
+	}
+	if shallow, err := gitwork.IsShallowRepository(ctx, workspace); err != nil || !shallow {
+		t.Fatalf("workspace cloned from the bare cache should be shallow: shallow=%t err=%v", shallow, err)
+	}
+	if origin, _ := gitC(ctx, workspace, "remote", "get-url", "origin"); strings.TrimSpace(origin) != remote {
+		t.Fatalf("origin = %q, want %q", origin, remote)
+	}
+	if branch, _ := gitC(ctx, workspace, "branch", "--show-current"); strings.TrimSpace(branch) != create.WorkBranch {
+		t.Fatalf("work branch = %q", branch)
+	}
+	if _, ok := gitRevParse(ctx, workspace, "origin/feature/existing"); ok {
+		t.Fatal("platform checkout fetched branches outside its requested ref")
+	}
+}
+
+func TestPrepareRepositoryFreshCloneUsesFetchedBaseline(t *testing.T) {
+	remote := newBranchRemote(t)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	fetches := 0
+	ctx := gitwork.WithWorkspaceExecutor(t.Context(), func(_ context.Context, dir string, command gitwork.WorkspaceCommand) (string, error) {
+		if command.Args[0] == "fetch" {
+			fetches++
+		}
+		return gitwork.RunWorkspaceCommand(t.Context(), dir, command)
+	})
+	repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, BaseBranch: "master"}
+	if err := prepareRepository(ctx, workspace, repository); err != nil {
+		t.Fatal(err)
+	}
+	if fetches != 0 {
+		t.Fatalf("fresh checkout fetched the baseline again %d times", fetches)
+	}
+	base, _ := gitRevParse(ctx, workspace, "refs/remotes/origin/master")
+	head, _ := gitRevParse(ctx, workspace, "HEAD")
+	baseline, err := os.ReadFile(gitwork.BaselinePath(workspace))
+	if err != nil || base == "" || head != base || string(baseline) != base {
+		t.Fatalf("unexpected checkout baseline: ref=%q HEAD=%q frozen=%q error=%v", base, head, baseline, err)
 	}
 }

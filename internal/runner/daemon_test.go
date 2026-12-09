@@ -25,7 +25,7 @@ func TestBindInvocationCredentials(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, CodeBuddyAPIKey: "fixture-key", CodeBuddyBaseURL: "https://gateway.example/v1", CodeBuddyInternetEnvironment: "ioa"}
 		for _, baseURL := range []string{inv.CodeBuddyBaseURL, ""} {
 			inv.CodeBuddyBaseURL = baseURL
-			_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodeBuddy}, []string{"codebuddy", "-p", "prompt"})
+			_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodeBuddy}, []string{"codebuddy", "-p", "prompt"}, "", false)
 			boundURL, present := env["CODEBUDDY_BASE_URL"]
 			if err != nil || !present || boundURL != baseURL || env["CODEBUDDY_INTERNET_ENVIRONMENT"] != "ioa" {
 				t.Fatalf("unexpected CodeBuddy endpoint binding: %q, %v", boundURL, err)
@@ -34,14 +34,14 @@ func TestBindInvocationCredentials(t *testing.T) {
 	})
 	t.Run("local login leaves codex invocation unchanged", func(t *testing.T) {
 		argv := []string{"codex", "exec", "prompt"}
-		gotArgv, env, err := bindInvocationCredentials(&domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthLocal}, []runtime.CredentialBinding{runtime.BindCodex}, argv)
+		gotArgv, env, err := bindInvocationCredentials(&domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthLocal}, []runtime.CredentialBinding{runtime.BindCodex}, argv, "", false)
 		if err != nil || len(env) != 0 || strings.Join(gotArgv, "|") != strings.Join(argv, "|") {
 			t.Fatalf("argv=%v env=%v err=%v", gotArgv, env, err)
 		}
 	})
 	t.Run("personal codex injects key and provider config", func(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, CodexAPIKey: "codex-secret", CodexBaseURL: "https://gateway.example/v1"}
-		argv, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodex}, []string{"codex", "exec", "prompt"})
+		argv, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindCodex}, []string{"codex", "exec", "prompt"}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,9 +52,28 @@ func TestBindInvocationCredentials(t *testing.T) {
 	})
 	t.Run("personal claude injects key and base URL", func(t *testing.T) {
 		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "claude-secret", ClaudeCodeBaseURL: "https://claude.example"}
-		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"})
-		if err != nil || env["ANTHROPIC_API_KEY"] != "claude-secret" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
-			t.Fatalf("env=%v err=%v", env, err)
+		_, env, err := bindInvocationCredentials(inv, []runtime.CredentialBinding{runtime.BindClaudeCode}, []string{"claude", "-p", "prompt"}, "", false)
+		if err != nil || env["ANTHROPIC_API_KEY"] != "claude-secret" || env["ANTHROPIC_AUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "https://claude.example" {
+			t.Fatalf("unexpected Claude API Key binding: %v", err)
+		}
+	})
+	t.Run("personal claude uses only the gateway token and local login stays independent", func(t *testing.T) {
+		inv := &domain.RunnerInvocation{CredentialSource: domain.RuntimeAuthPersonal, ClaudeCodeAPIKey: "Bearer fixture-gateway-token", ClaudeCodeBaseURL: "https://gateway.example/anthropic"}
+		bindings := []runtime.CredentialBinding{runtime.BindClaudeCode}
+		argv := []string{"claude", "-p", "prompt"}
+		_, env, err := bindInvocationCredentials(inv, bindings, argv, "", false)
+		if err != nil || env["ANTHROPIC_AUTH_TOKEN"] != "fixture-gateway-token" || env["ANTHROPIC_BASE_URL"] != inv.ClaudeCodeBaseURL {
+			t.Fatalf("unexpected Claude Bearer binding: %v", err)
+		}
+		for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
+			if value, found := env[name]; !found || value != "" {
+				t.Fatalf("personal mode must override %s", name)
+			}
+		}
+		inv.CredentialSource = domain.RuntimeAuthLocal
+		_, env, err = bindInvocationCredentials(inv, bindings, argv, "", false)
+		if err != nil || len(env) != 0 {
+			t.Fatalf("local mode changed its environment: %v", err)
 		}
 	})
 }
@@ -204,6 +223,143 @@ func TestDeleteFailedRunCleansRunnerWorkspace(t *testing.T) {
 	})
 }
 
+func TestSOPReusesRunnerConversationCheckout(t *testing.T) {
+	testSOPReusesRunnerConversationCheckout(t, false)
+}
+
+func TestSOPReusesRunnerConversationCheckoutInDocker(t *testing.T) {
+	if os.Getenv("AGENTFLOW_TEST_DOCKER") != "1" {
+		t.Skip("set AGENTFLOW_TEST_DOCKER=1 for local Docker sandbox tests")
+	}
+	useTempDirOutsideTmp(t, os.Getenv("AGENTFLOW_DOCKER_TEST_ROOT"))
+	t.Setenv("AGENTFLOW_DOCKER_NETWORK", "none")
+	testSOPReusesRunnerConversationCheckout(t, true)
+}
+
+func testSOPReusesRunnerConversationCheckout(t *testing.T, docker bool) {
+	t.Helper()
+	server, st, en := newDaemonTestServer(t)
+	machineRoot := t.TempDir()
+	daemon, err := New(Config{
+		ServerURL: server.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"),
+		Name: "conversation-workspace-runner", MaxConcurrency: 1, HeartbeatInterval: time.Second,
+		LongPollTimeout: 2 * time.Second, DefaultWorkspaceRoot: machineRoot, DisableAutoUpdate: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Error("test runner did not stop")
+		}
+	})
+	go func() {
+		defer close(done)
+		_ = daemon.Run(ctx)
+	}()
+	waitFor(t, 10*time.Second, "runner workspace control", daemon.wsOnline.Load)
+	runner := st.Runners()[0]
+	const projectID = "runner-handoff"
+	if err := st.PutProject(domain.Project{ID: projectID, Name: "Runner Handoff"}); err != nil {
+		t.Fatal(err)
+	}
+	sopSandbox := repo.TestNativeSandboxID
+	if docker {
+		sopSandbox = "runner-conversation-sop-docker"
+		if err := st.PutSandbox(domain.SandboxProfile{ID: sopSandbox, Name: "LOOP Docker", ProjectID: projectID,
+			Driver: domain.SandboxDriverDocker, Dockerfile: &domain.SandboxDockerfile{
+				Content: "FROM golang:1.26.11-bookworm\nCOPY --chmod=0755 git /usr/local/bin/git\n",
+				Files: map[string]string{"git": `#!/bin/sh
+mkdir -p /workspace/.agentflow
+printf '%s\t%s\n' "$PWD" "$*" >> /workspace/.agentflow/sop-git.log
+exec /usr/bin/git "$@"
+`},
+			}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, err := en.StartConversationWorkspace("Conversation", domain.TelemetryContext{
+		ProjectID: projectID, ExecutionPinned: true, ExecutionRunnerID: runner.ID,
+	}, repo.TestNativeSandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := bareRemoteWithBaseline(t)
+	root := filepath.Join(machineRoot, "runs", owner.ID, "workspace")
+	const checkout = "custom/checkout"
+	dir := filepath.Join(root, checkout)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, root, "init", "-q", "-b", "outer")
+	runGitT(t, root, "remote", "add", "origin", "https://example.invalid/outer.git")
+	runGitT(t, dir, "clone", "-q", remote, ".")
+	localFile := filepath.Join(dir, "local-commit.txt")
+	if err := os.WriteFile(localFile, []byte("local commit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, dir, "add", "local-commit.txt")
+	runGitT(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "local commit")
+	head := runGitT(t, dir, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("staged edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, dir, "add", "README.md")
+	if err := os.WriteFile(localFile, []byte("unstaged edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{
+		ID: "edit-runner-workspace", Name: "Continue on the runner", SandboxProfileID: sopSandbox,
+		Nodes: []domain.WorkflowNode{{
+			ID: "verify", Name: "Verify", Type: "script", ScriptLanguage: "shell", ExecutionScope: domain.ExecutionScopeRepositories, MaxAttempts: 1,
+			Script: `test "$(git branch --show-current)" = "$AGENTFLOW_WORK_BRANCH" &&
+test "$(git diff --cached --name-only)" = README.md &&
+test "$(git diff --name-only)" = local-commit.txt &&
+test "$(cat local-commit.txt)" = 'unstaged edit' &&
+printf done > sop-result.txt`,
+		}},
+	}
+	if err := st.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	run, err := en.StartWithExecutionContext(wf.ID, "", domain.RepositoryContext{
+		RepositoryID: "repo", Name: "Different catalog name", CloneURL: remote, BaseBranch: "master",
+	}, domain.TelemetryContext{ProjectID: projectID, WorkspaceRunID: owner.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finished domain.Run
+	timeout := 15 * time.Second
+	if docker {
+		timeout = time.Minute
+	}
+	waitFor(t, timeout, "LOOP in the conversation checkout", func() bool {
+		finished, _ = st.RunState(run.ID)
+		return domain.TerminalRunStatus(finished.Status)
+	})
+	if finished.Status != "succeeded" || finished.Repository.WorkspaceDir != checkout {
+		t.Fatalf("LOOP %s in %q: %+v", finished.Status, finished.Repository.WorkspaceDir, finished.Nodes["verify"])
+	}
+	if got := runGitT(t, dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("LOOP did not start at the conversation HEAD: %s, want %s", got, head)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "sop-result.txt")); err != nil || string(data) != "done" {
+		t.Fatalf("output in the conversation checkout = %q, %v", data, err)
+	}
+	if docker {
+		log, err := os.ReadFile(filepath.Join(root, ".agentflow", "sop-git.log"))
+		if err != nil || !strings.Contains(string(log), "config --local --no-includes --get-regexp") ||
+			!strings.Contains(string(log), "checkout --quiet -b "+finished.Repository.WorkBranch) {
+			t.Fatalf("LOOP sandbox did not discover and switch the shared checkout: %s (%v)", log, err)
+		}
+	}
+}
+
 func TestWorkflowScriptsShareRunnerRunWorkspace(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
 	repository := t.TempDir()
@@ -251,7 +407,7 @@ func TestWorkflowScriptsShareRunnerRunWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	wf := domain.WorkflowDefinition{
-		ID: "runner-shared-scripts", Name: "Runner shared scripts", SandboxProfileID: "local",
+		ID: "runner-shared-scripts", Name: "Runner shared scripts", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			{ID: "prepare", Name: "Prepare", Type: "script", ScriptLanguage: "shell", ExecutionScope: domain.ExecutionScopeRepositories, Script: "test \"$(git branch --show-current)\" = fix/shared-runner-workspace && mkdir -p .git/info vendor/new && printf '/vendor/\\n' >> .git/info/exclude && git ls-files -z -- vendor/ | git update-index --skip-worktree -z --stdin && printf 'changed\\n' > vendor/tracked/dependency.php && printf 'new\\n' > vendor/new/dependency.php && printf 'shared-ready\\n' > workspace-marker", MaxAttempts: 1},
 			{ID: "consume", Name: "Consume", Type: "script", ScriptLanguage: "python", ExecutionScope: domain.ExecutionScopeRepositories, Script: "from pathlib import Path\nimport subprocess\nassert subprocess.check_output(['git', 'status', '--short', '--', 'vendor']).decode() == ''\nprint(Path(\"workspace-marker\").read_text().strip() + \" it's visible\")", MaxAttempts: 1},
@@ -467,6 +623,7 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	if before.Status != domain.RunnerStatusOffline {
 		t.Fatal("daemon shutdown did not mark runner offline")
 	}
+	cfg.BootstrapToken = "" // The one-time binding code is no longer available after the initial setup.
 	restarted, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -484,6 +641,126 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	})
 	if restarted.runnerID() != first.runnerID() || restarted.clientSession() != first.clientSession() || len(s.Runners()) != 1 {
 		t.Fatal("restart must retain the runner identity and session")
+	}
+}
+
+func TestSavedSessionIsBoundToItsServer(t *testing.T) {
+	cfg := Config{ServerURL: "http://localhost:8001", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	state := daemonState{RunnerID: "sample", SessionToken: "example", ServerURL: "http://localhost:8002"}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.StatePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "different server") {
+		t.Fatalf("mismatching server: %v", err)
+	}
+}
+
+// newDaemonTestServers exposes one platform behind two addresses so a runner
+// can rebind after an address change without leaking the previous session.
+func newDaemonTestServers(t *testing.T) (*httptest.Server, *httptest.Server, *repo.Store) {
+	t.Helper()
+	root := t.TempDir()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	e := engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
+	h := httpapi.New(s, e, tracker.NewService(), "", "")
+	first, second := httptest.NewServer(h), httptest.NewServer(h)
+	t.Cleanup(first.Close)
+	t.Cleanup(second.Close)
+	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", "boot-secret")
+	return first, second, s
+}
+
+func TestDaemonRebindsToANewServerAddressWithFreshBindingCode(t *testing.T) {
+	first, second, s := newDaemonTestServers(t)
+	cfg := Config{ServerURL: first.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	original, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := original.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The platform moves to a new address (new domain, TLS, or just a
+	// different spelling); the operator rebinds with a fresh binding code
+	// and the same state file.
+	cfg.ServerURL = second.URL
+	rebound, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rebound.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rebound.runnerID() != original.runnerID() {
+		t.Fatalf("rebinding the same platform must renew the runner identity: %q vs %q", rebound.runnerID(), original.runnerID())
+	}
+	if session := rebound.clientSession(); session == "" || session == original.clientSession() {
+		t.Fatal("rebinding must issue a fresh session")
+	}
+	var saved daemonState
+	raw, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.ServerURL != second.URL || saved.RunnerID != original.runnerID() {
+		t.Fatalf("rebind must rewrite the state for the new address: %+v", saved)
+	}
+	if runner, _ := s.Runner(original.runnerID()); runner.Status != domain.RunnerStatusOnline {
+		t.Fatalf("rebound runner must be online: %+v", runner)
+	}
+}
+
+func TestDaemonDiscardsForeignStateWithFreshBindingCode(t *testing.T) {
+	server, s, _ := newDaemonTestServer(t)
+	cfg := Config{ServerURL: server.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"), DefaultWorkspaceRoot: t.TempDir()}
+	// A state file saved by a different platform while holding a session
+	// that is still valid there.
+	foreign := daemonState{RunnerID: "runner-foreign", SessionToken: "foreign-session", ServerURL: "http://192.0.2.10:8001", ExpiresAt: time.Now().Add(time.Hour)}
+	data, err := json.Marshal(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.StatePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ensureRegistered(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if session := d.clientSession(); session == "" || session == foreign.SessionToken {
+		t.Fatal("rebinding must issue a fresh session and never send the foreign one")
+	}
+	var saved daemonState
+	raw, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.ServerURL != server.URL || saved.RunnerID == "" || saved.RunnerID == foreign.RunnerID {
+		t.Fatalf("rebind must rewrite the state with a new identity for this server: %+v", saved)
+	}
+	runner, ok := s.Runner(saved.RunnerID)
+	if !ok || runner.Status != domain.RunnerStatusOnline {
+		t.Fatalf("rebound runner must be online: %+v", runner)
+	}
+	if _, ok := s.Runner(foreign.RunnerID); ok {
+		t.Fatal("the foreign runner identity must not leak into this server")
 	}
 }
 
@@ -765,7 +1042,7 @@ func TestWorkflowAgentNodeDispatchesToRunner(t *testing.T) {
 	}
 	putMockDeveloperPlaybook(t, s)
 	wf := domain.WorkflowDefinition{
-		ID: "runner-e2e", Name: "Runner e2e", SandboxProfileID: "local",
+		ID: "runner-e2e", Name: "Runner e2e", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "work", Name: "Work", Type: "agent", AgentID: "developer", ExecutorID: "mock", MaxAttempts: 1}},
 	}
 	if err := s.PutWorkflow(wf); err != nil {
@@ -819,6 +1096,51 @@ func TestWorkflowAgentNodeDispatchesToRunner(t *testing.T) {
 	cancel()
 }
 
+func TestWorkflowConditionalScriptRoutesOnRunner(t *testing.T) {
+	server, s, e := newDaemonTestServer(t)
+	daemon, err := New(Config{ServerURL: server.URL, BootstrapToken: "boot-secret", StatePath: filepath.Join(t.TempDir(), "state.json"), Name: "route-runner", MaxConcurrency: 1, HeartbeatInterval: time.Second, LongPollTimeout: 2 * time.Second, DefaultWorkspaceRoot: filepath.Join(t.TempDir(), "workspace")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx) }()
+	waitFor(t, 5*time.Second, "runner registration", func() bool { return len(s.Runners()) == 1 })
+	runner := s.Runners()[0]
+	runner.OwnerUserID = 42
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDefaultRunner(42, runner.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{ID: "runner-route", Name: "route", SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{
+		{ID: "route", Type: "script", Script: `printf '{"route":"small"}' > "$LOOPFORGE_ROUTE_FILE"`, MaxAttempts: 1},
+		{ID: "small", Type: "script", Script: "echo small", MaxAttempts: 1},
+		{ID: "large", Type: "script", Script: "echo large", MaxAttempts: 1},
+		{ID: "join", Type: "script", Script: "echo done", MaxAttempts: 1, JoinRule: "none_failed_min_one_success"},
+	}, Edges: []domain.WorkflowEdge{
+		{ID: "small", Source: "route", Target: "small", Condition: &domain.WorkflowCondition{Type: "route", Values: []string{"small"}}},
+		{ID: "large", Source: "route", Target: "large", Condition: &domain.WorkflowCondition{Type: "route", Values: []string{"large"}}},
+		{ID: "s-join", Source: "small", Target: "join"}, {ID: "l-join", Source: "large", Target: "join"},
+	}}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.StartWithExecutionContext(wf.ID, "", domain.RepositoryContext{}, domain.TelemetryContext{ResponsibleUserID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 30*time.Second, "routing run completion", func() bool {
+		current, _ := s.Run(run.ID)
+		return current.Status == "succeeded" || current.Status == "failed"
+	})
+	got, _ := s.Run(run.ID)
+	if got.Status != "succeeded" || got.Nodes["small"].Status != "succeeded" || got.Nodes["large"].Status != "skipped" || got.Nodes["join"].Status != "succeeded" {
+		t.Fatalf("route run: status=%s nodes=%+v", got.Status, got.Nodes)
+	}
+}
+
 func TestRunnerPauseWaitsForRemoteStopAndRestartsScriptInSameWorkspace(t *testing.T) {
 	server, s, e := newDaemonTestServer(t)
 	workspaceRoot := filepath.Join(t.TempDir(), "workspace")
@@ -852,7 +1174,7 @@ func TestRunnerPauseWaitsForRemoteStopAndRestartsScriptInSameWorkspace(t *testin
 	if err := s.SetDefaultRunner(42, runner.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	wf := domain.WorkflowDefinition{ID: "runner-pause", Name: "Runner pause", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{{
+	wf := domain.WorkflowDefinition{ID: "runner-pause", Name: "Runner pause", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{
 		ID: "work", Name: "Work", Type: "command", Command: "if test -f .script-started; then printf restarted; else touch .script-started; sleep 30; fi", MaxAttempts: 1,
 	}}}
 	if err := s.PutWorkflow(wf); err != nil {
@@ -940,7 +1262,7 @@ func TestRunnerBoundRoleRunsGatesOnRunnerMachine(t *testing.T) {
 	}
 	putMockDeveloperPlaybook(t, s)
 	wf := domain.WorkflowDefinition{
-		ID: "runner-gate-e2e", Name: "Runner gate e2e", SandboxProfileID: "local",
+		ID: "runner-gate-e2e", Name: "Runner gate e2e", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{
 			ID: "work", Name: "Work", Type: "agent", AgentID: "developer", ExecutorID: "mock",
 			MaxAttempts: 1,

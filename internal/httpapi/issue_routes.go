@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"errors"
@@ -19,19 +20,46 @@ func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
 		respond(c, err)
 		return
 	}
-	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID)})
+	images, err := h.repo.IssueImages(issue.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	attachments, err := h.repo.IssueAttachments(issue.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if attachments == nil {
+		attachments = []repo.IssueAttachment{}
+	}
+	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images, "attachments": attachments})
 }
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
 	var v domain.IssueComment
-	if decode(c, &v) && v.Body != "" {
-		v.ID = fmt.Sprintf("comment-%d", time.Now().UnixNano())
-		v.IssueID = issue.ID
-		if v.AuthorType == "" {
-			v.AuthorType = "member"
-		}
-		respond(c, h.repo.PutComment(v))
+	if !decode(c, &v) {
+		return
 	}
+	v.Body = strings.TrimSpace(v.Body)
+	if v.Body == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写评论"})
+		return
+	}
+	v.ID = "comment-" + randomID()
+	v.IssueID = issue.ID
+	v.CreatedAt = time.Now().UTC()
+	if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 {
+		v.AuthorType = "member"
+		v.AuthorID, _ = actorLabel(user)
+	} else if v.AuthorType == "" {
+		v.AuthorType = "member"
+	}
+	if err := h.repo.PutComment(v); err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "comment": v})
 }
 
 func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
@@ -47,7 +75,7 @@ func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
 			issueRuns = append(issueRuns, r)
 		}
 	}
-	c.JSON(200, runSummaries(issueRuns))
+	c.JSON(200, runSummaries(issueRuns, locale.Request(c.Request)))
 }
 
 // clarificationSubmission is the clarify panel's save payload: a draft
@@ -65,6 +93,8 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 	if !decode(c, &request) {
 		return
 	}
+	lang := locale.Request(c.Request)
+	issue.Clarification.Language = string(lang)
 	issue, err := applyClarificationSubmission(issue, request)
 	if err != nil {
 		respond(c, err)
@@ -83,6 +113,9 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			if err := h.sync.WriteBackClarification(h.repo, issue, body); err != nil {
 				assessment.WriteBackStatus = "failed"
 				assessment.WriteBackError = err.Error()
+				if lang == locale.English {
+					assessment.WriteBackError = englishErrorMessage(err.Error(), http.StatusBadGateway)
+				}
 			} else {
 				assessment.WriteBackStatus = "succeeded"
 				assessment.WriteBackError = ""
@@ -141,7 +174,7 @@ func applyClarificationSubmission(issue domain.Issue, request clarificationSubmi
 	}
 	issue.Clarification = assessment
 	if request.Ready || request.Retry {
-		issue.Description = appendClarificationDescription(issue.Description, assessment.Summary)
+		issue.Description = appendClarificationDescription(locale.Language(assessment.Language), issue.Description, assessment.Summary)
 	}
 	return issue, nil
 }
@@ -306,25 +339,59 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
-		Rerun      bool   `json:"rerun"`
-		WorkflowID string `json:"workflowId"`
+		Rerun         bool   `json:"rerun"`
+		WorkflowID    string `json:"workflowId"`
+		Reopen        bool   `json:"reopen"`
+		Clarification string `json:"clarification"`
 	}
 	if !decodeOptional(c, &request) {
+		return
+	}
+	if len(strings.TrimSpace(request.Clarification)) > maxDispatchClarificationBytes {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("clarification 不能超过 %d 字节，请只保留确认的结论和答复", maxDispatchClarificationBytes)})
 		return
 	}
 	var triggerUserID int64
 	if current, ok := h.requestUser(c.Request, true); ok && current != nil && current.ID > 0 {
 		triggerUserID = current.ID
 	}
-	task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID})
+	req := dispatchRequest{
+		Language: string(locale.Request(c.Request)),
+		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Clarification:  request.Clarification,
+		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+	}
+	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
+		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		plan, err := planIssueDispatch(h.deps, req, issue, responsibleUserID)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		check, err := h.engine.PreflightSOPRun(c.Request.Context(), plan.workflowID, plan.repositories, plan.execution)
+		if err != nil {
+			check.Blocker = err.Error()
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, check)
+		return
+	}
+	if origin, ok := botStartOriginFrom(c.Request.Context()); ok {
+		req.ChatOrigin = &origin
+	}
+	task, err := dispatchIssue(h.deps, req)
 	if err != nil {
 		respond(c, err)
 		return
 	}
 	linkDispatchingConversation(h.deps, c.Request, triggerUserID, issue)
-	detail := "触发 SOP"
+	detail := "触发 LOOP"
 	if request.Rerun {
-		detail = "重新运行 SOP"
+		detail = "重新运行 LOOP"
 	}
 	_, _ = h.appendStoredOperation(c, issue.ID, "dispatch", detail)
 	c.JSON(201, publicTask(task))
@@ -337,7 +404,7 @@ func (h issuesHandlers) deleteIssue(c *gin.Context, issue domain.Issue) {
 		mode = repo.IssueDeleteForce
 	}
 	// Same as close: Task status trails a just-cancelled Run until the next
-	// sync, which would answer 409 "正在执行 SOP" for a stopped requirement.
+	// sync, which would answer 409 "正在执行 LOOP" for a stopped requirement.
 	if h.tasks != nil {
 		h.tasks.settleIssueTasks(issue.ID)
 	}

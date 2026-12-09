@@ -1,3 +1,4 @@
+import fcntl
 import importlib.util
 import hashlib
 import io
@@ -6,6 +7,7 @@ import pty
 import select
 import shlex
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -32,30 +34,88 @@ class InstallerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
         (self.root / 'migrations/seed').mkdir(parents=True)
-        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
+        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'offline-images.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
-        for name in ('001_run_obs_generated_columns.sql', '031_generic_backend_openssh.sql', '033_generic_sop_mr_node.sql', '038_generic_sop_host_credentials.sql'):
+        for name in (
+            '001_run_obs_generated_columns.sql',
+            '033_generic_sop_mr_node.sql',
+            '038_generic_sop_host_credentials.sql',
+            '041_native_sandbox_inline_assets.sql',
+            '043_loop_terminology.sql',
+            '044_product_delivery_review_rework.sql',
+        ):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
+        artifact_migration = '042_run_artifacts_content_mediumtext.sql'
+        shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
         (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
         (self.root / 'mock').mkdir()
+        # The Docker group, sudo and Compose plugin cases exercise Linux. The
+        # Docker Desktop case supplies its own Darwin response below.
+        self.executable('uname', '#!/usr/bin/env bash\nif [[ "$1" == -s ]]; then echo Linux; else exec /usr/bin/uname "$@"; fi\n')
         self.executable('docker', '''#!/usr/bin/env bash
 printf '%s %s\\n' "${MOCK_PRIVILEGED:-0}" "$*" >> "$MOCK_LOG"
 if [[ "$1" == info ]]; then
   [[ "${MOCK_USER:-0}" == 0 || "${MOCK_PRIVILEGED:-0}" == 1 || "${MOCK_DIRECT:-0}" == 1 ]]
   exit
 fi
+if [[ "$*" == 'compose --profile platform ps --all --quiet platform' ]]; then
+  [[ -z "${MOCK_WORKSPACE_HOST:-}" ]] || echo container-to-upgrade
+  exit 0
+fi
+if [[ "$1" == inspect && "${@: -1}" == container-to-upgrade ]]; then
+  echo "$MOCK_WORKSPACE_HOST"
+  exit 0
+fi
+if [[ "$*" == 'compose --profile platform config --format json platform' ]]; then
+  printf '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next","environment":{"AGENTFLOW_BROWSER":"%s","AGENTFLOW_BROWSER_IMAGE":"%s"}}}}\\n' "${MOCK_BROWSER_ENABLED:-}" "${MOCK_BROWSER_OVERRIDE:-}"
+  exit 0
+fi
+if [[ "$*" == 'compose --profile platform config --images' ]]; then
+  printf '%s\\n' mysql:8.4 ghcr.io/example/target:next mysql:8.4
+  exit 0
+fi
+if [[ "$1" == image && "$2" == inspect && "$3" == --format ]]; then
+  [[ "$5" == ghcr.io/example/target:next ]] || exit 1
+  if [[ "$4" == *io.loopforge.browser-image* ]]; then
+    printf '%s\\n' "${MOCK_BROWSER_IMAGE:-}"
+  else
+    printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+  fi
+  exit 0
+fi
 if [[ "$1" == image && "$2" == inspect && "${MOCK_IMAGE_PRESENT:-0}" != 1 ]]; then exit 1; fi
+if [[ "$1" == image && "$2" == pull && "${MOCK_BROWSER_PULL_FAIL:-0}" == 1 ]]; then exit 42; fi
+if [[ "$1" == image && "$2" == save ]]; then printf 'image archive\\n'; exit 0; fi
+if [[ "$1" == image && "$2" == load ]]; then cat > "$MOCK_LOG.loaded"; exit 0; fi
 if [[ "$1" == pull && "${MOCK_PULL_FAIL:-0}" == 1 ]]; then exit 42; fi
 if [[ "$1" == tag && "${MOCK_TAG_FAIL:-0}" == 1 ]]; then exit 1; fi
 if [[ "$*" == 'compose version' && "${MOCK_COMPOSE_MISSING:-0}" == 1 && ! -f "$MOCK_COMPOSE_INSTALLED" ]]; then exit 1; fi
+if [[ "$*" == *'ps --all --status running --status restarting --status paused --services platform' ]]; then
+  case "${MOCK_MIGRATION_PLATFORM:-stopped}" in
+    running) echo platform ;;
+    error) exit 1 ;;
+  esac
+  exit 0
+fi
 if [[ "$*" == *'ps --status running'* ]]; then echo platform; fi
 if [[ "${MOCK_EXPIRE_AFTER_BUILD:-0}" == 1 && "$*" == *'build platform'* ]]; then touch "$MOCK_SUDO_EXPIRED_FILE"; fi
 if [[ "$*" == *'exec -T mysql'* ]]; then
   if [[ "$*" == *'count(*) from users'* ]]; then echo 0; exit 0; fi
+  if [[ "$*" == *mysqldump* ]]; then
+    printf 'database backup\\n'
+    [[ "${MOCK_BACKUP_FAILURE:-0}" != 1 ]]
+    exit
+  fi
   query=$(cat)
   printf '%s\n' "$query" >> "$MOCK_SQL_LOG"
   if [[ "$query" == *'information_schema.columns'* ]]; then printf '%s\n' "${MOCK_COLUMN_COUNT:-1}"; fi
+  if [[ "$query" == 'SELECT COUNT(*) FROM information_schema.tables'* ]]; then
+    printf '%s\\n' "${MOCK_LEGACY_SANDBOX_TABLES:-0}"
+  fi
+  if [[ "$query" == *'DROP TABLE IF EXISTS dockerfiles, environments;'* && "${MOCK_SANDBOX_MIGRATION_FAILURE:-0}" == 1 ]]; then
+    exit 1
+  fi
 fi
 ''')
         self.executable('id', '#!/usr/bin/env bash\nif [[ "$1" == -u ]]; then echo "${MOCK_USER:-0}"; else /usr/bin/id "$@"; fi\n')
@@ -70,6 +130,10 @@ exec "$@"
         for name in ('LOOPFORGE_DOCKER_USE_SUDO', 'LOOPFORGE_DATA_DIR', 'LOOPFORGE_IMAGE', 'COMPOSE_FILE', 'LOOPFORGE_BUILD_FROM_SOURCE', 'LOOPFORGE_PULL_POLICY', 'MIRROR', 'MOCK_USER', 'MOCK_DIRECT', 'MOCK_SUDO_DENIED', 'MOCK_IMAGE_PRESENT', 'MOCK_PULL_FAIL', 'MOCK_TAG_FAIL', 'MOCK_MIRROR_GHCR', 'MOCK_MIRROR_NJU', 'MOCK_CURL_LOG'):
             self.environ.pop(name, None)
         self.environ.pop('MOCK_COLUMN_COUNT', None)
+        self.environ.pop('MOCK_MIGRATION_PLATFORM', None)
+        self.environ.pop('AGENTFLOW_PROJECT_CREDENTIAL_KEY', None)
+        for name in ('MOCK_SANDBOX_CATALOG', 'MOCK_LEGACY_SANDBOX_TABLES', 'MOCK_BACKUP_FAILURE', 'MOCK_SANDBOX_MIGRATION_FAILURE'):
+            self.environ.pop(name, None)
 
     def executable(self, name, contents):
         target = self.root / 'mock' / name
@@ -100,17 +164,72 @@ exec "$@"
     def install(self, shell=None, **values):
         return subprocess.run([shell or self.shell(), 'scripts/install.sh'], cwd=self.root, env=dict(self.environ, **values), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
 
+    def pull(self, **values):
+        (self.root / '.env').touch()
+        return subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root,
+            env=dict(self.environ, **values), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+
+    def test_pull_retains_the_existing_workspace_owner_across_recreates(self):
+        for hostname in ('previous-platform', 'replacement-container'):
+            result = self.pull(MOCK_WORKSPACE_HOST=hostname)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        owners = [line for line in (self.root / '.env').read_text().splitlines()
+                  if line.startswith('LOOPFORGE_WORKSPACE_HOSTNAME=')]
+        self.assertEqual(owners, ['LOOPFORGE_WORKSPACE_HOSTNAME=previous-platform'])
+
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('https://team.example.test', result.stdout)
         self.assertNotIn('running at http://127.0.0.1', result.stdout)
 
     def test_root_install_and_repeat_preserve_secrets(self):
-        self.assert_success(self.install())
+        self.assert_success(self.install(MOCK_SANDBOX_CATALOG='inline'))
+        sql = (self.root / 'mysql.log').read_text()
+        self.assertIn('INSERT IGNORE', sql)
+        self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
         secrets = (self.root / '.env').read_text()
         self.assert_success(self.install())
         self.assertEqual((self.root / '.env').read_text(), secrets)
         self.assertEqual((self.root / '.env').stat().st_mode & 0o777, 0o600)
+
+    def test_credential_key_generated_once_and_added_to_existing_env(self):
+        import base64, re
+        self.assert_success(self.install())
+        env = self.root / '.env'
+        match = re.search(r"^AGENTFLOW_CREDENTIAL_KEYS=k\d{6}:(\S+)$", env.read_text(), re.M)
+        self.assertIsNotNone(match, env.read_text())
+        self.assertEqual(len(base64.b64decode(match.group(1))), 32)
+        # An installation from before chat Bots gains a key; an existing key is kept.
+        env.write_text(''.join(l + '\n' for l in env.read_text().splitlines() if not l.startswith('AGENTFLOW_CREDENTIAL_KEYS=')))
+        self.assert_success(self.install())
+        first = env.read_text()
+        self.assertEqual(first.count('AGENTFLOW_CREDENTIAL_KEYS='), 1)
+        self.assert_success(self.install())
+        self.assertEqual(env.read_text(), first)
+        compose = (ROOT / 'compose.yaml').read_text()
+        for name in ('AGENTFLOW_CREDENTIAL_KEYS', 'AGENTFLOW_PUBLIC_URL', 'AGENTFLOW_BOT_WORKERS_ENABLED', 'AGENTFLOW_BOT_BODY_RETENTION_DAYS', 'AGENTFLOW_BOT_RECORD_RETENTION_DAYS'):
+            self.assertIn(f'      {name}: ${{{name}:-', compose)
+
+    def test_project_credential_key_is_generated_and_preserved(self):
+        import base64
+        result = self.install()
+        self.assert_success(result)
+        env = self.root / '.env'
+        prefix = 'AGENTFLOW_PROJECT_CREDENTIAL_KEY='
+        first = env.read_text()
+        key, = [line[len(prefix):] for line in first.splitlines() if line.startswith(prefix)]
+        self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
+        self.assertNotIn(key, result.stdout + result.stderr)
+        self.assert_success(self.install())
+        self.assertEqual(env.read_text(), first)
+
+        old_env = '\n'.join(line for line in first.splitlines() if not line.startswith(prefix))
+        env.write_text(old_env + '\n# ' + prefix + 'example\n')
+        provided = base64.b64encode(bytes(32)).decode()
+        self.assert_success(self.install(AGENTFLOW_PROJECT_CREDENTIAL_KEY=provided))
+        self.assertIn(prefix + provided, env.read_text().splitlines())
+        self.assert_success(self.install())
+        self.assertIn(prefix + provided, env.read_text().splitlines())
 
     def test_non_root_without_docker_group_uses_sudo_everywhere(self):
         self.assert_success(self.install(MOCK_USER='1000'))
@@ -150,7 +269,54 @@ exec "$@"
         self.assertIn('pull --policy missing platform mysql', log)
         self.assertNotIn('build platform', log)
         self.assertNotIn('ghcr.nju.edu.cn', log)
-        self.assertIn("LOOPFORGE_IMAGE=''", (self.root / '.env').read_text())
+        self.assertNotIn('LOOPFORGE_IMAGE=', (self.root / '.env').read_text())
+
+    def test_offline_install_keeps_local_images_and_persists_setting(self):
+        self.use_compose_file()
+        browser = 'ghcr.io/example/target-browser:next'
+        self.assert_success(self.install(LOOPFORGE_OFFLINE='1', MOCK_IMAGE_PRESENT='1', MOCK_BROWSER_IMAGE=browser))
+        log = (self.root / 'docker.log').read_text()
+        self.assertIn('compose --profile platform up -d --no-build --wait --wait-timeout 180 --pull never', log)
+        self.assertIn(f'image inspect {browser}', log)
+        self.assertNotIn('compose --profile platform pull', log)
+        self.assertNotIn('image pull ', log)
+        self.assertIn('LOOPFORGE_OFFLINE=1', (self.root / '.env').read_text().splitlines())
+
+    def test_offline_install_reports_missing_images_before_starting(self):
+        self.use_compose_file()
+        result = self.install(LOOPFORGE_OFFLINE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Offline image ghcr.io/example/target:next is missing', result.stderr)
+        self.assertNotIn('up -d', (self.root / 'docker.log').read_text())
+
+    def test_offline_source_request_preserves_release_configuration(self):
+        self.use_compose_file()
+        result = self.install(LOOPFORGE_OFFLINE='1', LOOPFORGE_BUILD_FROM_SOURCE='1', MOCK_IMAGE_PRESENT='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Offline installation uses the packaged release images', result.stderr)
+        self.assertNotIn('COMPOSE_FILE=', (self.root / '.env').read_text())
+        self.assertNotIn('build platform', (self.root / 'docker.log').read_text())
+
+    def test_offline_install_reads_quoted_setting_before_installing_prerequisites(self):
+        self.use_compose_file()
+        (self.root / '.env').write_text('LOOPFORGE_OFFLINE="1" # air-gapped host\n')
+        result = self.install(MOCK_COMPOSE_MISSING='1', LOOPFORGE_YES='0')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Install the Docker Compose plugin before starting the offline install', result.stderr)
+
+    def test_export_and_load_archive_keep_named_images(self):
+        self.use_compose_file()
+        browser = 'ghcr.io/example/target:browser-next'
+        env = dict(self.environ, MOCK_IMAGE_PRESENT='1', MOCK_BROWSER_IMAGE=browser)
+        command = [self.shell(), 'start.sh']
+        save = subprocess.run(command + ['export-images', 'offline.tar'], cwd=self.root, env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(save.returncode, 0, save.stdout + save.stderr)
+        log = (self.root / 'docker.log').read_text()
+        self.assertIn(f'image save ghcr.io/example/target:next mysql:8.4 {browser}', log)
+        self.assertEqual((self.root / 'offline.tar').read_text(), 'image archive\n')
+        load = subprocess.run(command + ['load-images', 'offline.tar'], cwd=self.root, env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(load.returncode, 0, load.stdout + load.stderr)
+        self.assertEqual((self.root / 'docker.log.loaded').read_text(), 'image archive\n')
 
     def test_mirror_host_replaces_ghcr_and_tags_the_pinned_name(self):
         self.use_compose_file()
@@ -174,6 +340,45 @@ exec "$@"
         self.assertNotIn('ghcr.nju.edu.cn', log)
         self.assertIn('pull --policy missing platform mysql', log)
         self.assertIn('Using local image', result.stdout)
+
+    def test_install_and_upgrade_prefetch_browser_through_the_mirror(self):
+        self.use_compose_file()
+        browser = 'ghcr.io/example/target:browser-next'
+        mirror_browser = 'mirror.example.test/example/target:browser-next'
+        log_path = self.root / 'docker.log'
+        env = dict(MIRROR='mirror.example.test', MOCK_BROWSER_IMAGE=browser)
+        self.assert_success(self.install(**env))
+        install_log = log_path.read_text()
+        log_path.unlink()
+        upgrade = subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root,
+                                 env=dict(self.environ, **env, MOCK_IMAGE_PRESENT='1'),
+                                 text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(upgrade.returncode, 0, upgrade.stdout + upgrade.stderr)
+        for log in (install_log, log_path.read_text()):
+            pull = log.index(f'pull {mirror_browser}')
+            tag = log.index(f'tag {mirror_browser} {browser}')
+            self.assertLess(pull, tag)
+            self.assertLess(tag, log.index('up -d --no-build'))
+            self.assertNotIn(f'pull {browser}', log)
+
+    def test_browser_prefetch_honors_disabled_and_explicit_images(self):
+        self.use_compose_file()
+        browser = 'registry.example.test/loopforge/browser:custom'
+        log_path = self.root / 'docker.log'
+        env = dict(MIRROR='mirror.example.test', MOCK_BROWSER_OVERRIDE=browser)
+        self.assert_success(self.install(**env, MOCK_BROWSER_ENABLED='off'))
+        self.assertNotIn(browser, log_path.read_text())
+        log_path.unlink()
+        self.assert_success(self.install(**env))
+        self.assertIn(f'image pull {browser}', log_path.read_text())
+
+    def test_unavailable_upstream_browser_image_can_be_retried_after_startup(self):
+        browser = 'ghcr.io/example/target:browser-next'
+        result = self.install(MIRROR='ghcr.io', MOCK_BROWSER_IMAGE=browser, MOCK_BROWSER_PULL_FAIL='1')
+        self.assert_success(result)
+        self.assertIn(f'Browser image {browser} is unavailable', result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        self.assertLess(log.index(f'image pull {browser}'), log.index('up -d --no-build'))
 
     def test_mirror_always_refreshes_from_the_configured_host(self):
         self.use_compose_file()
@@ -449,6 +654,42 @@ esac
         self.assertIn('pull --ignore-buildable --policy always', log)
         self.assertNotIn('ghcr.nju.edu.cn', log)
 
+    def test_start_pull_configures_project_credential_key_once(self):
+        import base64
+
+        env = self.root / '.env'
+        key_name = 'AGENTFLOW_PROJECT_CREDENTIAL_KEY'
+        legacy = "COMPOSE_PROJECT_NAME=existing\nAGENTFLOW_SESSION_SECRET=existing-session\n"
+        provided = base64.b64encode(bytes(32)).decode()
+        scenarios = (
+            ('missing', '', '', None),
+            ('empty', f'{key_name}=\n', '', None),
+            ('quoted empty', f'{key_name}="" # project key\n', '', None),
+            ('provided', '', provided, provided),
+            ('configured', f'{key_name}={provided}\n', '', provided),
+        )
+        for name, setting, override, expected in scenarios:
+            with self.subTest(name=name):
+                env.write_text(legacy + setting)
+                env.chmod(0o600)
+                result = self.pull(MIRROR='ghcr.io', AGENTFLOW_PROJECT_CREDENTIAL_KEY=override)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                configured = env.read_text()
+                self.assertTrue(configured.startswith(legacy))
+                entries = [line for line in configured.splitlines() if line.startswith(key_name + '=')]
+                self.assertEqual(len(entries), 1)
+                key = shlex.split(entries[0], comments=True)[0].split('=', 1)[1]
+                self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
+                if expected is not None:
+                    self.assertEqual(key, expected)
+                self.assertNotIn(key, result.stdout + result.stderr)
+                self.assertNotIn('LOOPFORGE_DATA_DIR=', configured)
+                self.assertNotIn('AGENTFLOW_CREDENTIAL_KEYS=', configured)
+                self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+                result = self.pull(MIRROR='ghcr.io')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(env.read_text(), configured)
+
     def test_start_pull_reapplies_schema_extensions_after_containers_are_up(self):
         self.assert_success(self.install())
         (self.root / 'docker.log').unlink()
@@ -461,13 +702,128 @@ esac
         self.assertIn('ALTER TABLE run_telemetry', sql)
         self.assertIn('ALTER TABLE run_logs', sql)
         self.assertIn('INSERT IGNORE', sql)
-        # The 「发起 MR」 node of the code delivery SOPs is replayed too, instead
+        self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
+        # The 「发起 MR」 node of the code delivery LOOPs is replayed too, instead
         # of waiting for an operator to run migration 033 by hand.
         self.assertIn('JSON_ARRAY_APPEND', sql)
         self.assertIn('git credential fill', sql)
         self.assertLess(sql.index('JSON_ARRAY_APPEND'), sql.index('SET @new_mr_auth'))
+        self.assertLess(sql.index('SET @new_mr_auth'), sql.index('-- Align shipped template names'))
+        # An upgraded catalog also gets the product review's rework target;
+        # the INSERT IGNORE seed cannot change the existing template row.
+        self.assertLess(sql.index('-- Align shipped template names'), sql.index("'$.Workflow.nodes[2].rejectTo', 'design'"))
         # Recreated containers come first; the old volume then gets the columns.
         self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
+
+    def test_live_install_fixture_copies_every_replayed_migration(self):
+        # test-install-live.sh runs install.sh from a trimmed copy of the repo,
+        # so each migration the installer replays has to be in its copy list.
+        replayed = set()
+        for name in ('install-schema-extensions.sh', 'install-observability-schema.sh'):
+            replayed.update(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', (ROOT / 'scripts' / name).read_text()))
+        self.assertIn('043_loop_terminology.sql', replayed)
+        live = (ROOT / 'scripts/test-install-live.sh').read_text()
+        copy = re.search(r'^\s*cp (migrations/\d{3}_.*?)"\$fixture/migrations/"', live, re.M | re.S)
+        self.assertIsNotNone(copy, 'test-install-live.sh no longer copies migrations into the fixture')
+        copied = set(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', copy.group(1)))
+        self.assertEqual(replayed - copied, set())
+
+    def test_start_pull_migrates_legacy_sandboxes_before_startup(self):
+        result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        steps = (
+            'pull --ignore-buildable',
+            'image inspect --format',
+            'up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql',
+            'stop platform',
+            'mysqldump',
+            'ps --all --status running',
+            'up -d --no-build --wait --wait-timeout 180 --pull never',
+        )
+        offsets = [log.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
+        migration_start = log.index('exec -T mysql', offsets[-2])
+        self.assertLess(migration_start, offsets[-1])
+        sql = (self.root / 'mysql.log').read_text()
+        self.assertLess(sql.index('FROM information_schema.tables'), sql.index('DROP TABLE IF EXISTS dockerfiles'))
+        self.assertLess(sql.index('DROP TABLE IF EXISTS dockerfiles'), sql.index('INSERT IGNORE'))
+        backup, = (self.root / '.local').glob('loopforge-before-041.*/loopforge.sql')
+        self.assertEqual(backup.read_text(), 'database backup\n')
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+    def test_start_pull_skips_migration_for_legacy_images_and_current_schemas(self):
+        for target, legacy_tables in (('', '2'), ('inline', '0')):
+            with self.subTest(target=target, legacy_tables=legacy_tables):
+                (self.root / 'docker.log').unlink(missing_ok=True)
+                (self.root / 'mysql.log').unlink(missing_ok=True)
+                result = self.pull(MOCK_SANDBOX_CATALOG=target, MOCK_LEGACY_SANDBOX_TABLES=legacy_tables)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                log = (self.root / 'docker.log').read_text()
+                self.assertNotIn('stop platform', log)
+                self.assertNotIn('mysqldump', log)
+                sql = (self.root / 'mysql.log').read_text()
+                self.assertEqual('FROM information_schema.tables' in sql, target == 'inline')
+                self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
+                self.assertIn('INSERT IGNORE', sql)
+
+    def test_start_pull_keeps_platform_stopped_on_backup_or_migration_failure(self):
+        for failure, message in (('MOCK_BACKUP_FAILURE', 'Database backup failed'), ('MOCK_SANDBOX_MIGRATION_FAILURE', 'Sandbox migration 041 failed')):
+            with self.subTest(failure=failure):
+                (self.root / 'docker.log').unlink(missing_ok=True)
+                (self.root / 'mysql.log').unlink(missing_ok=True)
+                result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='1', **{failure: '1'})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                log = (self.root / 'docker.log').read_text()
+                self.assertIn('stop platform', log)
+                self.assertNotIn('up -d --no-build --wait', log)
+                sql = (self.root / 'mysql.log').read_text()
+                self.assertNotIn('INSERT IGNORE', sql)
+                has_backup = any((self.root / '.local').glob('loopforge-before-041.*'))
+                self.assertEqual(has_backup, failure == 'MOCK_SANDBOX_MIGRATION_FAILURE')
+
+        result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Applied sandbox migration 041', result.stdout)
+        self.assertEqual(len(list((self.root / '.local').glob('loopforge-before-041.*/loopforge.sql'))), 2)
+
+    def test_start_pull_and_manual_sandbox_migration_share_an_upgrade_lock(self):
+        (self.root / '.local').mkdir()
+        with (self.root / '.local/compose-upgrade.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            pull = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+            migrate = subprocess.run([self.shell(), 'start.sh', 'migrate-sandboxes'], cwd=self.root,
+                env=self.environ, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        for result in (pull, migrate):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Could not lock the installation', result.stderr)
+        self.assertFalse((self.root / 'mysql.log').exists())
+
+    def test_migrate_sandboxes_requires_a_stopped_platform(self):
+        (self.root / '.env').touch()
+        command = [self.shell(), 'start.sh', 'migrate-sandboxes']
+        for state in ('running', 'error'):
+            with self.subTest(platform=state):
+                result = subprocess.run(command, cwd=self.root,
+                    env=dict(self.environ, MOCK_MIGRATION_PLATFORM=state),
+                    text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                if state == 'running':
+                    self.assertIn('stop platform', result.stderr)
+                self.assertFalse((self.root / 'mysql.log').exists())
+
+        result = subprocess.run([self.shell(), 'start.sh', 'stop', 'platform'],
+            cwd=self.root, env=self.environ, text=True, capture_output=True,
+            stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('compose --profile platform stop platform', (self.root / 'docker.log').read_text())
+
+        result = subprocess.run(command, cwd=self.root, env=self.environ,
+            text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        migration = self.root / 'migrations/041_native_sandbox_inline_assets.sql'
+        self.assertEqual((self.root / 'mysql.log').read_text(), migration.read_text())
 
     def test_start_pull_names_the_migration_when_columns_cannot_be_checked(self):
         self.assert_success(self.install())
@@ -710,8 +1066,8 @@ if [[ "${!#}" == */docker-compose ]]; then touch "$MOCK_COMPOSE_INSTALLED"; fi
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('Team URL', result.stdout)
         config = (self.root / '.env').read_text()
-        self.assertIn('LOOPFORGE_BIND=0.0.0.0', config)
-        self.assertIn("LOOPFORGE_PUBLIC_URL=''", config)
+        self.assertNotIn('LOOPFORGE_BIND=', config)
+        self.assertNotIn('LOOPFORGE_PUBLIC_URL=', config)
 
     def test_existing_empty_url_can_be_set_without_rotating_secrets(self):
         self.assert_success(self.install())

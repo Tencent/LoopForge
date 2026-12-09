@@ -163,6 +163,19 @@ func TestCancelWaitingRunWithoutScheduler(t *testing.T) {
 	}
 }
 
+func TestCancelRejectsCompletedFailure(t *testing.T) {
+	t.Parallel()
+	e, store := newRecoveryEngine(t)
+	run := leaseRun(t, store, "cancel-completed-failure", "failed", "failed")
+	if err := e.Cancel(run.ID); err == nil || err.Error() != "run is not active" {
+		t.Fatalf("cancel completed run error = %v", err)
+	}
+	got, _ := store.RunState(run.ID)
+	if got.Status != "failed" || got.CancelRequested {
+		t.Fatalf("rejected cancellation changed a completed run: status=%q cancel=%t", got.Status, got.CancelRequested)
+	}
+}
+
 func TestFinishStopsScheduler(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -171,7 +184,7 @@ func TestFinishStopsScheduler(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	wf := domain.WorkflowDefinition{ID: "finish-stop", Name: "finish stop", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{
+	wf := domain.WorkflowDefinition{ID: "finish-stop", Name: "finish stop", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
 		{ID: "wait", Name: "wait", Type: "command", Command: "sleep 30", MaxAttempts: 1},
 	}}
 	if err := s.PutWorkflow(wf); err != nil {
@@ -262,7 +275,7 @@ func TestPassPausedScriptContinuesDownstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	wf := domain.WorkflowDefinition{ID: "pass-paused-script", Name: "pass paused script", SandboxProfileID: "local", Nodes: []domain.WorkflowNode{
+	wf := domain.WorkflowDefinition{ID: "pass-paused-script", Name: "pass paused script", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
 		{ID: "hard", Name: "hard", Type: "script", ScriptLanguage: "shell", Script: "exit 1", MaxAttempts: 1},
 		{ID: "next", Name: "next", Type: "script", ScriptLanguage: "shell", Script: "printf 'ok\\n'", MaxAttempts: 1},
 	}, Edges: []domain.WorkflowEdge{{ID: "e1", Source: "hard", Target: "next", When: "success"}}}
@@ -336,7 +349,7 @@ func TestRefreshRunSOPPreservesCompletedNodesAndAddsLatestNodes(t *testing.T) {
 	e, s := newRecoveryEngine(t)
 	old := domain.WorkflowDefinition{ID: "refresh-paused", Name: "old", Version: 1, Revision: 2, SandboxProfileID: "frozen", Nodes: []domain.WorkflowNode{{ID: "done", Name: "done"}, {ID: "work", Name: "work"}}}
 	latest := domain.WorkflowDefinition{ID: old.ID, Name: "latest", Version: 2, Revision: 1, SandboxProfileID: "new-environment", Nodes: []domain.WorkflowNode{{ID: "done", Name: "done latest"}, {ID: "work", Name: "work latest"}, {ID: "verify", Name: "verify"}}, Edges: []domain.WorkflowEdge{{ID: "e", Source: "work", Target: "verify", When: "success"}}}
-	for _, sandbox := range []domain.SandboxProfile{{ID: "frozen", Name: "frozen", Driver: "local"}, {ID: "new-environment", Name: "new", Driver: "local"}} {
+	for _, sandbox := range []domain.SandboxProfile{{ID: "frozen", Name: "frozen", Driver: "native"}, {ID: "new-environment", Name: "new", Driver: "native"}} {
 		if err := s.PutSandbox(sandbox); err != nil {
 			t.Fatal(err)
 		}
@@ -425,7 +438,7 @@ func TestRefreshWorkflowForStoppedRunStatuses(t *testing.T) {
 			got, _ := s.Run(run.ID)
 			if tc.wantError {
 				if got.WorkflowSnapshot.Version != 1 {
-					t.Fatalf("active run changed SOP: v%d", got.WorkflowSnapshot.Version)
+					t.Fatalf("active run changed LOOP: v%d", got.WorkflowSnapshot.Version)
 				}
 				return
 			}
@@ -526,7 +539,7 @@ func TestFailedRunCanRefreshSOPThenReplayWithContext(t *testing.T) {
 	}
 	run := domain.Run{ID: "run-repair-failed-sop", WorkflowID: old.ID, WorkflowSnapshot: old, Status: "failed", Nodes: map[string]*domain.NodeRun{
 		"done":   {NodeID: "done", Status: "succeeded"},
-		"broken": {NodeID: "broken", Status: "failed", Error: "SOP script is wrong"},
+		"broken": {NodeID: "broken", Status: "failed", Error: "LOOP script is wrong"},
 	}}
 	if err := s.PutRun(run); err != nil {
 		t.Fatal(err)
@@ -534,7 +547,7 @@ func TestFailedRunCanRefreshSOPThenReplayWithContext(t *testing.T) {
 	if err := e.RefreshRunSOP(run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Retry(run.ID, "broken", "SOP 修正后重跑", "按新检查步骤执行"); err != nil {
+	if err := e.Retry(run.ID, "broken", "LOOP 修正后重跑", "按新检查步骤执行"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.Run(run.ID)
@@ -559,7 +572,7 @@ func TestResumePausedAfterLastStepWithoutInterruptedNode(t *testing.T) {
 	}
 	got, _ := s.Run(finished.ID)
 	if got.PauseRequested || got.Status != "running" || got.Nodes["close"].Status != "succeeded" {
-		t.Fatalf("finished SOP was not handed back: status=%s pause=%v", got.Status, got.PauseRequested)
+		t.Fatalf("finished LOOP was not handed back: status=%s pause=%v", got.Status, got.PauseRequested)
 	}
 
 	gated := finished
@@ -570,7 +583,14 @@ func TestResumePausedAfterLastStepWithoutInterruptedNode(t *testing.T) {
 	if err := s.PutRun(gated); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.ResumePaused(gated.ID, ""); err == nil || !strings.Contains(err.Error(), "paused node not found") {
-		t.Fatalf("human gate resume err = %v", err)
+	// A pause flag left on a run parked at an ordinary gate is stale: resume
+	// drops the flag so the gate decision becomes available again, without
+	// approving the gate itself.
+	if err := e.ResumePaused(gated.ID, ""); err != nil {
+		t.Fatalf("stale pause at gate resume err = %v", err)
+	}
+	gotGate, _ := s.Run(gated.ID)
+	if gotGate.PauseRequested || gotGate.Status != "waiting" || gotGate.Nodes["close"].Status != "waiting_approval" {
+		t.Fatalf("stale pause at gate not dropped: status=%s pause=%v node=%s", gotGate.Status, gotGate.PauseRequested, gotGate.Nodes["close"].Status)
 	}
 }

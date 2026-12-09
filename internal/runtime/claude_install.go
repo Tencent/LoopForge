@@ -48,6 +48,10 @@ func ResolveClaudeCode(ctx context.Context) (string, error) {
 // EnsureClaudeCode installs the pinned Claude Code release into
 // RuntimeCLIDir once and returns its absolute binary path.
 func EnsureClaudeCode(ctx context.Context) (string, error) {
+	return ensureClaudeCode(ctx, nil)
+}
+
+func ensureClaudeCode(ctx context.Context, report CLIInstallReporter) (string, error) {
 	root := RuntimeCLIDir()
 	if root == "" {
 		return "", errors.New("claude CLI 未安装")
@@ -76,10 +80,12 @@ func EnsureClaudeCode(ctx context.Context) (string, error) {
 	}
 	install := exec.CommandContext(ctx, "npm", "install", "--prefix", stage, "--no-audit", "--no-fund", "--omit=dev", "--save-exact", "@anthropic-ai/claude-code@"+ClaudeCodeVersion)
 	install.Dir = stage
+	report.phase(CLIInstallInstalling)
 	if out, err := install.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("install Claude Code %s from npm: %w: %s", ClaudeCodeVersion, err, tailOutput(out))
 	}
 	staged := filepath.Join(stage, claudeCodePackageBinary)
+	report.phase(CLIInstallVerifying)
 	if out, err := exec.CommandContext(ctx, staged, "--version").CombinedOutput(); err != nil {
 		return "", fmt.Errorf("installed Claude Code does not run on this platform: %w: %s", err, tailOutput(out))
 	}

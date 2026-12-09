@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"errors"
@@ -18,13 +19,27 @@ type projectsHandlers struct{ *deps }
 func (h *projectsHandlers) projects(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		c.JSON(200, domain.PublicProjects(h.repo.Projects()))
+		all := h.repo.Projects()
+		if strings.EqualFold(strings.TrimSpace(c.Query("scope")), "all") {
+			out := make([]domain.Project, 0, len(all))
+			for _, p := range all {
+				if h.projectReadAllowed(r, p) {
+					out = append(out, domain.PublicProject(p))
+				} else {
+					out = append(out, domain.PublicProjectSummary(p))
+				}
+			}
+			c.JSON(200, out)
+			return
+		}
+		c.JSON(200, domain.PublicProjects(h.filterVisibleProjects(r, all)))
 		return
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
 		var body struct {
 			domain.Project
-			TAPDClear bool `json:"tapdClear"`
+			TAPDClear  bool `json:"tapdClear"`
+			CreateOnly bool `json:"createOnly"`
 		}
 		if !decode(c, &body) {
 			return
@@ -35,6 +50,12 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		}
 		v := body.Project
 		existing, exists := h.repo.Project(v.ID)
+		if !exists {
+			if err := domain.ValidateResourceID(v.ID); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "项目" + err.Error()})
+				return
+			}
+		}
 		if v.BusinessDomainID != "" && (!exists || v.BusinessDomainID != existing.BusinessDomainID) {
 			c.JSON(400, gin.H{"error": "请通过业务域归属接口调整项目归属"})
 			return
@@ -42,7 +63,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		if exists {
 			v.BusinessDomainID = existing.BusinessDomainID
 		}
-		if exists && existing.ArchivedAt != nil {
+		if exists && existing.ArchivedAt != nil && !body.CreateOnly {
 			c.JSON(http.StatusConflict, gin.H{"error": "项目「" + existing.Name + "」已删除，标识 " + existing.ID + " 仍被占用；请换一个标识，或先恢复该项目"})
 			return
 		}
@@ -53,7 +74,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				c.JSON(401, gin.H{"error": "请先登录"})
 				return
 			}
-			if !h.isPlatformAdmin(r) {
+			if !h.isPlatformAdmin(r) && (!exists || !body.CreateOnly) {
 				if exists && existing.OwnerID != user.ID {
 					c.JSON(403, gin.H{"error": "只有项目 Owner 或平台管理员可以修改项目设置"})
 					return
@@ -69,14 +90,14 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				}
 			}
 		}
-		isNew := true
-		if existing, ok := h.repo.Project(v.ID); ok {
-			isNew = false
+		if exists && body.CreateOnly {
+			respond(c, apperr.New(apperr.Conflict, "项目标识已被占用，请换一个").With("code", "project_id_conflict"))
+			return
+		}
+		isNew := !exists
+		if exists {
 			if v.OwnerID == 0 {
 				v.OwnerID = existing.OwnerID
-			}
-			if v.Members == nil {
-				v.Members = existing.Members
 			}
 			if v.SOPBindings == nil {
 				v.SOPBindings = existing.SOPBindings
@@ -90,7 +111,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			return
 		}
 		// A brand-new project starts with the built-in LoopForge backend
-		// delivery SOP when none was picked, so synced and newly created
+		// delivery LOOP when none was picked, so synced and newly created
 		// requirements run out of the box (see repo.bindDefaultWorkflow).
 		if isNew && strings.TrimSpace(v.WorkflowID) == "" {
 			v.WorkflowID = repo.GenericBackendDeliveryWorkflowID
@@ -102,7 +123,13 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			}
 		}
 		seenMembers := map[int64]bool{}
-		for _, member := range v.Members {
+		for i, member := range v.Members {
+			role, ok := domain.NormalizeProjectMemberRole(member.Role)
+			if !ok {
+				c.JSON(400, map[string]string{"error": "project member role must be maintainer, member or viewer"})
+				return
+			}
+			v.Members[i].Role = role
 			if member.UserID <= 0 || seenMembers[member.UserID] {
 				c.JSON(400, map[string]string{"error": "project members must reference unique existing users"})
 				return
@@ -148,7 +175,15 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		} else if !v.RunEval.IsZero() {
 			v.RunEval = domain.EffectiveRunEvalPolicy(v.RunEval)
 		}
-		if err := h.repo.PutProject(v); err != nil {
+		if exists && v.Members != nil && v.MembersVersion == "" {
+			c.JSON(http.StatusConflict, gin.H{"error": "更新成员名单需要 membersVersion，请刷新项目后重试"})
+			return
+		}
+		writeProject := h.repo.PutProject
+		if isNew {
+			writeProject = h.repo.CreateProject
+		}
+		if err := writeProject(v); err != nil {
 			respond(c, err)
 			return
 		}
@@ -204,6 +239,9 @@ func (h *projectsHandlers) project(c *gin.Context) {
 	project, ok := h.repo.Project(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
+		return
+	}
+	if !h.requireProjectReader(c, project.ID) {
 		return
 	}
 	c.JSON(http.StatusOK, domain.PublicProject(project))

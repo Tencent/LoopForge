@@ -138,6 +138,34 @@ func assistantGlobalSaveTool(tool string) bool {
 	}
 }
 
+// assistantProjectScopedSaveTool 报告该写入工具的请求体是否带项目归属。
+func assistantProjectScopedSaveTool(tool string) bool {
+	tool = strings.TrimSpace(tool)
+	return tool != "assistant_tasks_save" && (strings.HasSuffix(tool, "_save") || tool == "workflows_clone")
+}
+
+// scopeAssistantSaveProjectID 处理保存请求体的 projectId：平台级资源去掉
+// 误填的 projectId，项目资源在缺失或为空时补上会话项目，显式值不动。
+// 返回请求体是否被修改。
+func scopeAssistantSaveProjectID(tool string, obj map[string]any, projectID string) bool {
+	projectID = strings.TrimSpace(projectID)
+	if assistantGlobalSaveTool(tool) {
+		if _, exists := obj["projectId"]; exists {
+			delete(obj, "projectId")
+			return true
+		}
+		return false
+	}
+	if projectID == "" {
+		return false
+	}
+	if raw, exists := obj["projectId"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
+		obj["projectId"] = projectID
+		return true
+	}
+	return false
+}
+
 // injectAssistantDraftProjectID 给保存类草稿补上缺失的 projectId 与 name。
 // 模型有时省略这些字段（校验只在字段存在时才比对），平台保存端点却必填；
 // 自动执行前注入可避免必然失败的写入。平台级资源不归属会话所在项目：
@@ -145,26 +173,14 @@ func assistantGlobalSaveTool(tool string) bool {
 // “项目：<当前项目>”。
 func injectAssistantDraftProjectID(tool string, body json.RawMessage, projectID string) json.RawMessage {
 	tool = strings.TrimSpace(tool)
-	projectID = strings.TrimSpace(projectID)
-	if tool == "assistant_tasks_save" || (!strings.HasSuffix(tool, "_save") && tool != "workflows_clone") || len(body) == 0 {
+	if !assistantProjectScopedSaveTool(tool) || len(body) == 0 {
 		return body
 	}
 	var obj map[string]any
 	if json.Unmarshal(body, &obj) != nil || obj == nil {
 		return body
 	}
-	changed := false
-	if assistantGlobalSaveTool(tool) {
-		if _, exists := obj["projectId"]; exists {
-			delete(obj, "projectId")
-			changed = true
-		}
-	} else if projectID != "" {
-		if raw, exists := obj["projectId"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
-			obj["projectId"] = projectID
-			changed = true
-		}
-	}
+	changed := scopeAssistantSaveProjectID(tool, obj, projectID)
 	if raw, exists := obj["name"]; !exists || func() bool { s, _ := raw.(string); return strings.TrimSpace(s) == "" }() {
 		if id, _ := obj["id"].(string); strings.TrimSpace(id) != "" {
 			obj["name"] = id
@@ -183,7 +199,7 @@ func injectAssistantDraftProjectID(tool string, body json.RawMessage, projectID 
 
 // workflowDraftNodeWarnings 检查 workflows_save 草稿的节点完整性：
 // agent 节点必须绑定已存在的角色，script 节点必须有脚本。缺失绑定的
-// SOP 保存后无法执行，应在用户确认前暴露而不是等运行时失败。
+// LOOP 保存后无法执行，应在用户确认前暴露而不是等运行时失败。
 func (h *assistantHandlers) workflowDraftNodeWarnings(d assistantDraft) []string {
 	if len(d.Body) == 0 {
 		return nil
@@ -312,23 +328,8 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 			return []string{fmt.Sprintf("技能 %s 不存在，执行将失败", id)}
 		}
 		return sharedAssetWarnings("技能", skill.Shared, h.agentNamesReferencing("skill", id), "角色")
-	case "dockerfiles_delete":
-		item, ok := h.repo.Dockerfile(id)
-		if !ok {
-			return []string{fmt.Sprintf("Dockerfile %s 不存在，执行将失败", id)}
-		}
-		if id == repo.GenericBackendDockerfileID {
-			return []string{"内置 Dockerfile generic-backend 不能删除"}
-		}
-		return sharedAssetWarnings("Dockerfile", item.Shared, h.sandboxNamesReferencing("dockerfile", id), "沙箱")
-	case "environments_delete":
-		item, ok := h.repo.Environment(id)
-		if !ok {
-			return []string{fmt.Sprintf("环境安装脚本 %s 不存在，执行将失败", id)}
-		}
-		return sharedAssetWarnings("环境安装脚本", item.Shared, h.sandboxNamesReferencing("environment", id), "沙箱")
 	case "sandboxes_delete":
-		if id == "local" || id == repo.GenericDockerSandboxID {
+		if strings.EqualFold(id, "local") || strings.EqualFold(id, repo.GenericDockerSandboxID) {
 			return []string{fmt.Sprintf("内置沙箱 %s 不能删除", id)}
 		}
 		item, ok := h.repo.Sandbox(id)
@@ -343,12 +344,12 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 	}
 }
 
-// workflowDeleteWarnings 汇总删除 SOP 前的冲突：通用模板不可删、仍有进行中的
+// workflowDeleteWarnings 汇总删除 LOOP 前的冲突：通用模板不可删、仍有进行中的
 // 运行、仍被未关闭的 Issue 绑定。
 func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 	workflow, ok := h.repo.Workflow(id)
 	if !ok {
-		return []string{fmt.Sprintf("SOP %s 不存在，执行将失败", id)}
+		return []string{fmt.Sprintf("LOOP %s 不存在，执行将失败", id)}
 	}
 	out := []string{}
 	if workflow.Generic {
@@ -361,7 +362,7 @@ func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 		}
 	}
 	if running > 0 {
-		out = append(out, fmt.Sprintf("该 SOP 还有 %d 个进行中的运行，请先终止后再删除", running))
+		out = append(out, fmt.Sprintf("该 LOOP 还有 %d 个进行中的运行，请先终止后再删除", running))
 	}
 	var boundIssues []string
 	for _, issue := range h.repo.Issues() {
@@ -370,7 +371,7 @@ func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 		}
 	}
 	if len(boundIssues) > 0 {
-		out = append(out, fmt.Sprintf("该 SOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, "、")))
+		out = append(out, fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, "、")))
 	}
 	return out
 }
@@ -403,20 +404,19 @@ func (h *assistantHandlers) agentNamesReferencing(kind, id string) []string {
 	return names
 }
 
-func (h *assistantHandlers) sandboxNamesReferencing(kind, id string) []string {
-	var names []string
-	for _, sandbox := range h.repo.Sandboxes() {
-		if (kind == "dockerfile" && sandbox.DockerfileID == id) || (kind == "environment" && sandbox.EnvironmentID == id) {
-			names = append(names, sandbox.Name)
-		}
-	}
-	return names
-}
-
 func (h *assistantHandlers) workflowNamesReferencingSandbox(id string) []string {
+	id = strings.TrimSpace(id)
+	canonicalID := id
+	if profile, ok := h.repo.Sandbox(id); ok && strings.TrimSpace(profile.ID) != "" {
+		canonicalID = strings.TrimSpace(profile.ID)
+	}
 	var names []string
 	for _, workflow := range h.repo.Workflows() {
-		if workflow.SandboxProfileID == id {
+		if workflow.AutoSelectSandbox {
+			continue
+		}
+		ref := strings.TrimSpace(workflow.SandboxProfileID)
+		if strings.EqualFold(ref, id) || strings.EqualFold(ref, canonicalID) {
 			names = append(names, workflow.Name)
 		}
 	}

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -19,6 +20,45 @@ import (
 // skillUploadBodyLimit bounds one multipart upload request (64MB of file
 // content plus multipart framing overhead).
 const skillUploadBodyLimit = domain.SkillTotalMaxBytes + 1<<20
+
+// Inline SKILL.md text can take six JSON bytes per file byte (e.g. \u003c).
+// Track the size of the encoded value so metadata keeps its normal budget.
+type skillJSONContent struct {
+	text         string
+	encodedBytes int64
+}
+
+func (s *skillJSONContent) UnmarshalJSON(raw []byte) error {
+	s.encodedBytes = int64(len(raw))
+	if err := json.Unmarshal(raw, &s.text); err != nil {
+		return err
+	}
+	if int64(len(s.text)) > domain.SkillFileMaxBytes {
+		return fmt.Errorf("skill 文件 SKILL.md 超过 %dMB 限制", domain.SkillFileMaxBytes>>20)
+	}
+	return nil
+}
+
+func decodeSkillDefinition(c *gin.Context, skill *domain.SkillDefinition) bool {
+	var input struct {
+		*domain.SkillDefinition
+		Content skillJSONContent `json:"content"`
+	}
+	input.SkillDefinition = skill
+	const wireLimit = defaultJSONBodyLimit + 6*domain.SkillFileMaxBytes + 2 // JSON string quotes
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, wireLimit)
+	decoder := json.NewDecoder(c.Request.Body)
+	if err := decoder.Decode(&input); err != nil {
+		respond(c, err)
+		return false
+	}
+	if decoder.InputOffset()-input.Content.encodedBytes > defaultJSONBodyLimit {
+		respond(c, &http.MaxBytesError{Limit: defaultJSONBodyLimit})
+		return false
+	}
+	skill.Content = input.Content.text
+	return true
+}
 
 // skillFiles handles POST /api/skills/:id/files — a multipart upload of one
 // or more files (or a .zip archive that is unpacked server-side). File parts
@@ -89,7 +129,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 			name = logicalPaths[i]
 		}
 		if strings.EqualFold(path.Ext(name), ".zip") {
-			extracted, err := readSkillZip(header, seen)
+			extracted, err := readSkillZip(header, seen, domain.SkillFileMaxBytes)
 			if err != nil {
 				reject(err)
 				return
@@ -125,7 +165,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		content, err := readBoundedPart(part.header)
+		content, err := readBoundedPart(part.header, domain.SkillFileMaxBytes)
 		if err != nil {
 			reject(err)
 			return
@@ -217,24 +257,24 @@ func cleanUploadPath(name string) (string, error) {
 }
 
 // readBoundedPart reads one multipart file part enforcing the per-file cap.
-func readBoundedPart(header *multipart.FileHeader) ([]byte, error) {
+func readBoundedPart(header *multipart.FileHeader, maxFileBytes int64) ([]byte, error) {
 	file, err := header.Open()
 	if err != nil {
 		return nil, fmt.Errorf("无法读取上传文件 %s", header.Filename)
 	}
 	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, domain.SkillFileMaxBytes+1))
+	content, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("无法读取上传文件 %s", header.Filename)
 	}
-	if int64(len(content)) > domain.SkillFileMaxBytes {
-		return nil, fmt.Errorf("文件 %s 超过 1MB 限制", header.Filename)
+	if int64(len(content)) > maxFileBytes {
+		return nil, fmt.Errorf("文件 %s 超过 %dMB 限制", header.Filename, maxFileBytes>>20)
 	}
 	return content, nil
 }
 
 // readSkillZip unpacks one uploaded .zip part into skill file inputs.
-func readSkillZip(header *multipart.FileHeader, seen map[string]bool) ([]repo.SkillFileInput, error) {
+func readSkillZip(header *multipart.FileHeader, seen map[string]bool, maxFileBytes int64) ([]repo.SkillFileInput, error) {
 	file, err := header.Open()
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 zip %s", header.Filename)
@@ -244,14 +284,14 @@ func readSkillZip(header *multipart.FileHeader, seen map[string]bool) ([]repo.Sk
 	if err != nil || len(raw) == 0 {
 		return nil, fmt.Errorf("无法读取 zip %s", header.Filename)
 	}
-	return readSkillZipBytes(raw, header.Filename, seen)
+	return readSkillZipBytes(raw, header.Filename, seen, maxFileBytes)
 }
 
 // readSkillZipBytes unpacks a zip archive into skill file inputs. It rejects
 // path traversal and non-regular entries (symlinks), strips a shared
 // top-level directory and macOS metadata noise, and enforces the size caps
 // while decompressing. label names the archive in error messages.
-func readSkillZipBytes(raw []byte, label string, seen map[string]bool) ([]repo.SkillFileInput, error) {
+func readSkillZipBytes(raw []byte, label string, seen map[string]bool, maxFileBytes int64) ([]repo.SkillFileInput, error) {
 	if seen == nil {
 		seen = map[string]bool{}
 	}
@@ -275,13 +315,13 @@ func readSkillZipBytes(raw []byte, label string, seen map[string]bool) ([]repo.S
 		if err != nil {
 			return nil, fmt.Errorf("无法解压 %s", name)
 		}
-		content, err := io.ReadAll(io.LimitReader(rc, domain.SkillFileMaxBytes+1))
+		content, err := io.ReadAll(io.LimitReader(rc, maxFileBytes+1))
 		rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("无法解压 %s", name)
 		}
-		if int64(len(content)) > domain.SkillFileMaxBytes {
-			return nil, fmt.Errorf("zip 内文件 %s 超过 1MB 限制", name)
+		if int64(len(content)) > maxFileBytes {
+			return nil, fmt.Errorf("zip 内文件 %s 超过 %dMB 限制", name, maxFileBytes>>20)
 		}
 		total += int64(len(content))
 		if total > domain.SkillTotalMaxBytes {
