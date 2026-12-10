@@ -292,3 +292,22 @@ func writeFeatureResponses(w http.ResponseWriter, step int32, item map[string]an
 		"usage": map[string]int{"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
 	}})
 }
+
+// A CLI that requires an explicit model has no "<cli>:default" to fall back
+// to. Fabricating one sent the literal string "default" to the provider, which
+// rejected API-key turns with HTTP 403.
+func TestFeatureDefaultModelDoesNotFabricateCLIDefault(t *testing.T) {
+	if got := featureDefaultModel(domain.User{}, "opencode"); got != "" {
+		t.Fatalf("opencode default = %q, want empty so callers pick a concrete model", got)
+	}
+	if got := featureDefaultModel(domain.User{}, "cursor"); got != "cursor:auto" {
+		t.Fatalf("cursor default = %q, want its built-in auto model", got)
+	}
+	if got := featureDefaultModel(domain.User{}, assistantEngineCodeBuddy); got != "codebuddy:default" {
+		t.Fatalf("codebuddy default = %q, want the deployment default", got)
+	}
+	saved := domain.User{AssistantDefaults: domain.AssistantDefaults{Executor: "opencode", Model: "glm-fixture"}}
+	if got := featureDefaultModel(saved, "opencode"); got != "opencode:glm-fixture" {
+		t.Fatalf("saved opencode default = %q", got)
+	}
+}

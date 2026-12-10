@@ -359,7 +359,12 @@ func scheduledAssistantDefault(r *repo.Store, user domain.User, projectID, model
 			// Resolve the legacy default with this account's CodeBuddy catalog.
 			return model
 		}
-		return featureDefaultModel(user, option.ID)
+		// A CLI that requires an explicit model may not have a concrete
+		// default: skip it instead of persisting "<cli>:default", which the
+		// provider rejects as an unknown model at run time.
+		if resolved := featureDefaultModel(user, option.ID); resolved != "" {
+			return resolved
+		}
 	}
 	return model
 }

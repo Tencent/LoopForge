@@ -426,3 +426,26 @@ func TestChatCatalogsListTheDefaultFirst(t *testing.T) {
 		}
 	}
 }
+
+// A shared-key turn that omits the model must resolve to the model the
+// catalog advertises as the sponsor default. Passing the empty request
+// through made the CLI fall back to its own "default" model, which the
+// shared key rejects with a 502.
+func TestSharedKeyUnspecifiedModelResolvesToSponsoredDefault(t *testing.T) {
+	st, newcomer := sponsorFixture(t)
+	if err := st.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{APIKey: "shared-fixture", Models: []string{"allowed-flash"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	h := &assistantHandlers{deps: &deps{repo: st}}
+	for _, model := range []string{"", "default", "default-model"} {
+		if got := h.assistantChatRequestModel(assistantRequest{Model: model}, domain.AssistantSession{}, newcomer); got != "allowed-flash" {
+			t.Fatalf("model %q resolved to %q, want the sponsored default", model, got)
+		}
+	}
+	if got := h.assistantChatRequestModel(assistantRequest{Model: "allowed-flash"}, domain.AssistantSession{}, newcomer); got != "allowed-flash" {
+		t.Fatalf("an allowed model must stay selected, got %q", got)
+	}
+	if got := h.assistantChatRequestModel(assistantRequest{Model: "other-model"}, domain.AssistantSession{}, newcomer); got != "other-model" {
+		t.Fatalf("an unsupported model must reach the sponsor check unchanged, got %q", got)
+	}
+}
