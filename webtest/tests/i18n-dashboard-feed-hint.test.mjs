@@ -39,7 +39,10 @@ test('English mode translates the dashboard empty state and the sync hint, with 
   const doc = dom.window.document;
   const hint = doc.querySelector('#dashFeedHint');
 
-  assert.equal(doc.querySelector('#dashActive').textContent.trim(), 'Nothing is in progress right now');
+  // The empty state stays an exact-dictionary key (LF_I18N_EXACT_EN), like main:
+  // it must not become a fragment rule, or a requirement title containing the
+  // same words would be rewritten mid-sentence.
+  assert.equal(doc.querySelector('#dashActive').textContent.trim(), 'No requirements in progress');
 
   const cases = [
     [`最近同步 ${TS}`, `Last synced ${TS}`],
@@ -61,6 +64,23 @@ test('English mode translates the dashboard empty state and the sync hint, with 
   assert.equal(hint.textContent, `Last synced ${TS} · Failed`);
   // Only the runtime timestamp (2026年… here) may keep its characters; no product copy is left.
   assert.ok(!/[㐀-鿿]/.test(hint.textContent.replace(TS, '')));
+  dom.window.close();
+});
+
+// A requirement title is user copy: the same words the empty state uses must
+// stay exactly as written when they appear inside a longer title, and the
+// empty state itself keeps main's exact-dictionary wording.
+test('English mode never rewrites a requirement title that contains the empty-state words', async () => {
+  const title = '修复当前没有进行中的需求时的空态';
+  const dom = await englishWindow(`
+    <div id="dashActive"><div class="row-item running"><div class="strong ellipsis">${title}</div></div></div>
+    <div id="dashActiveEmpty"><div class="empty-box">当前没有进行中的需求</div></div>`);
+  const doc = dom.window.document;
+  await settle(dom);
+  assert.equal(doc.querySelector('#dashActive .strong.ellipsis').textContent, title);
+  assert.equal(doc.querySelector('#dashActiveEmpty .empty-box').textContent, 'No requirements in progress');
+  // The phrase on its own still resolves through the dictionary, not a fragment rule.
+  assert.equal(dom.window.lfTranslate('当前没有进行中的需求'), 'No requirements in progress');
   dom.window.close();
 });
 
