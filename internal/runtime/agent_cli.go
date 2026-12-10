@@ -140,6 +140,8 @@ type AgentCLIMCPOptions struct {
 	ReadOnly bool
 	// SubagentBlockedTools are session tools reserved for the main agent.
 	SubagentBlockedTools []string
+	// SessionGatewayID identifies LoopForge's own conversation MCP server.
+	SessionGatewayID string
 }
 
 var dshServerNameRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -171,7 +173,12 @@ func WriteAgentCLIMCPConfig(kind string, home AgentCLIHome, entries map[string]a
 		case kind == AgentCLIOpenCode && (url != "" || command != ""):
 			servers[id] = openCodeMCPServer(entry)
 		case kind == AgentCLIZCode && (url != "" || command != ""):
-			servers[id] = zcodeMCPServer(entry)
+			server := zcodeMCPServer(entry)
+			if url != "" && id == options.SessionGatewayID {
+				// Snapshot restoration and approval can exceed ZCode's 30-second default.
+				server["timeoutMs"] = 600000
+			}
+			servers[id] = server
 		case kind == AgentCLIDeepSeek && (url != "" || command != ""):
 			dshInserts = append(dshInserts, deepSeekMCPInsert(id, entry))
 		case url != "":

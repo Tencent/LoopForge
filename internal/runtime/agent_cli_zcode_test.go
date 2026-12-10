@@ -193,18 +193,22 @@ func TestApplyZCodeCredentialProtocols(t *testing.T) {
 func TestWriteAgentCLIMCPConfigZCode(t *testing.T) {
 	home := t.TempDir()
 	entries := map[string]any{
-		"web":   map[string]any{"type": "http", "url": "https://m.example/mcp", "headers": map[string]any{"Authorization": "Bearer t"}},
-		"bare":  map[string]any{"type": "http", "url": "https://m.example/bare", "headers": map[string]string(nil)},
-		"local": map[string]any{"command": "node", "args": []string(nil), "cwd": "", "env": map[string]string{}},
-		"full":  map[string]any{"command": "npx", "args": []string{"-y", "x"}, "cwd": "/w", "env": map[string]string{"A": "1"}},
+		"web":     map[string]any{"type": "http", "url": "https://m.example/mcp", "headers": map[string]any{"Authorization": "Bearer t"}},
+		"gateway": map[string]any{"type": "http", "url": "https://m.example/gateway"},
+		"bare":    map[string]any{"type": "http", "url": "https://m.example/bare", "headers": map[string]string(nil)},
+		"local":   map[string]any{"command": "node", "args": []string(nil), "cwd": "", "env": map[string]string{}},
+		"full":    map[string]any{"command": "npx", "args": []string{"-y", "x"}, "cwd": "/w", "env": map[string]string{"A": "1"}},
 	}
-	if err := WriteAgentCLIMCPConfig(AgentCLIZCode, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{ReadOnly: true}); err != nil {
+	if err := WriteAgentCLIMCPConfig(AgentCLIZCode, HostAgentCLIHome(home), entries, AgentCLIMCPOptions{ReadOnly: true, SessionGatewayID: "gateway"}); err != nil {
 		t.Fatal(err)
 	}
 	doc := readJSONFile(t, filepath.Join(home, zcodeConfigPath))
 	servers := doc["mcp"].(map[string]any)["servers"].(map[string]any)
-	if doc["features"].(map[string]any)["mcp"] != true || len(servers) != 4 {
+	if doc["features"].(map[string]any)["mcp"] != true || len(servers) != 5 {
 		t.Fatalf("document: %v", doc)
+	}
+	if got := servers["gateway"].(map[string]any)["timeoutMs"]; got != float64(600000) {
+		t.Fatalf("ZCode session gateway timeout = %v", got)
 	}
 	// ZCode drops a server with an unknown or null field.
 	keys := func(name string) []string {
@@ -216,10 +220,11 @@ func TestWriteAgentCLIMCPConfigZCode(t *testing.T) {
 		return out
 	}
 	for name, want := range map[string][]string{
-		"web":   {"headers", "type", "url"},
-		"bare":  {"type", "url"},
-		"local": {"command", "enabled", "timeoutMs", "type"},
-		"full":  {"args", "command", "cwd", "enabled", "env", "timeoutMs", "type"},
+		"web":     {"headers", "type", "url"},
+		"gateway": {"timeoutMs", "type", "url"},
+		"bare":    {"type", "url"},
+		"local":   {"command", "enabled", "timeoutMs", "type"},
+		"full":    {"args", "command", "cwd", "enabled", "env", "timeoutMs", "type"},
 	} {
 		if got := keys(name); !slices.Equal(got, want) {
 			t.Errorf("%s keys %v, want %v", name, got, want)

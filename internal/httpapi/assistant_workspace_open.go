@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -187,6 +188,8 @@ func workspaceRepositoryURL(raw string) string {
 type workspaceOpenChoice struct {
 	SandboxID      string
 	WorkspaceRunID string
+	// After waiting for a restore, don't override a newer workspace choice.
+	previousBinding *string
 }
 
 func parseWorkspaceOpenChoice(args map[string]any) (workspaceOpenChoice, error) {
@@ -303,6 +306,10 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 		}
 	}
 	out["files"] = json.RawMessage(truncateJSONForTool(tree, 6000))
+	if bound.Restored {
+		out["workspaceRestored"] = true
+		notice.WriteString(lang.Text("工作区文件已从快照恢复。", "Workspace files were restored from the snapshot. "))
+	}
 	if run.IsWorkspace() || sopStopped(run) {
 		s.requestMode(domain.AssistantModeWorkspace)
 		out["handoff"] = true
@@ -434,9 +441,12 @@ type conversationWorkspaceBinding struct {
 	Run domain.Run
 	// Reused is set when Run was already bound; Created when this call opened
 	// it.
-	Reused  bool
-	Created bool
-	// Previous is the workspace this call switched away from.
+	Reused    bool
+	Created   bool
+	Restoring bool
+	Restored  bool
+	// Previous is the workspace this call switched away from, or still uses
+	// while a restore is underway.
 	Previous string
 	// CheckpointError is why saving Previous before the switch failed.
 	CheckpointError string
@@ -448,6 +458,49 @@ type conversationWorkspaceBinding struct {
 // creates the conversation's own workspace in wanted. Switching saves the
 // previous workspace via checkpoint before releasing it.
 func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *AgentToolSession, choice workspaceOpenChoice) (conversationWorkspaceBinding, error) {
+	restored := false
+	for {
+		binding, err := h.tryBindConversationWorkspace(ctx, s, choice)
+		if err != nil || !binding.Restoring {
+			binding.Restored = binding.Restored || restored
+			return binding, err
+		}
+		// Waiting is cancellable. The restore retains its own lease and keeps
+		// running if the CLI times out. Keep the previous binding until ready.
+		if err := h.waitForConversationWorkspaceRestore(ctx, binding.Run.ID); err != nil {
+			return binding, err
+		}
+		restored = true
+		choice = workspaceOpenChoice{WorkspaceRunID: binding.Run.ID, previousBinding: &binding.Previous}
+	}
+}
+
+func (h *agentToolGateway) waitForConversationWorkspaceRestore(ctx context.Context, runID string) error {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		state, err := h.engine.WorkspaceRestoreStatus(runID)
+		if err != nil {
+			return err
+		}
+		switch state.Status {
+		case "ready":
+			return nil
+		case "failed":
+			return errors.New(state.Error)
+		case "restoring":
+		default:
+			return errors.New("工作区恢复状态已变化，请重新打开工作区")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *AgentToolSession, choice workspaceOpenChoice) (conversationWorkspaceBinding, error) {
 	if s.workspaceTurn != nil {
 		s.workspaceTurn.operations.Lock()
 		defer s.workspaceTurn.operations.Unlock()
@@ -458,6 +511,12 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 	}
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return conversationWorkspaceBinding{}, err
+	}
+	if choice.previousBinding != nil && s.workspaceRunID != *choice.previousBinding && s.workspaceRunID != choice.WorkspaceRunID {
+		return conversationWorkspaceBinding{}, errors.New("工作区已切换，请重新调用工具")
+	}
 	conv, exists := h.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID)
 	if s.ProjectID == "" {
 		if !s.canOpenConversationWorkspace() || s.User.ID != s.UserID || !exists || conv.ProjectID != "" || conv.Shared || conv.RunID != "" {
@@ -520,6 +579,27 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 	}
 	if snapshot := binding.Run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && !domain.ConversationSandboxDriver(snapshot.Profile.Driver) {
 		return binding, fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱（工作区 %s 使用的是 %s）", binding.Run.ID, snapshot.Profile.Driver)
+	}
+	if h.engine != nil && !binding.Created {
+		state, err := h.engine.StartWorkspaceRestore(binding.Run.ID)
+		if err != nil {
+			return binding, err
+		}
+		switch state.Status {
+		case "restoring":
+			binding.Restoring = true
+			binding.Previous = s.workspaceRunID
+			return binding, nil
+		case "failed":
+			return binding, errors.New(state.Error)
+		case "ready":
+			if !binding.Run.WorkspaceCleanedAt.IsZero() {
+				// A fast restore can finish before StartWorkspaceRestore returns.
+				if run, ok := h.repo.RunState(binding.Run.ID); ok && run.WorkspaceCleanedAt.IsZero() {
+					binding.Run, binding.Restored = run, true
+				}
+			}
+		}
 	}
 	if binding.Run.ID == s.workspaceRunID {
 		binding.Reused = true
