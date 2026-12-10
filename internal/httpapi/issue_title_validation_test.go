@@ -29,8 +29,18 @@ func TestIssueWriteRejectsWhitespaceOnlyTitle(t *testing.T) {
 	for _, body := range []map[string]any{
 		{"projectId": "blank-title", "title": "   "},
 		{"projectId": "blank-title", "title": "\t\n", "description": "描述不能替代标题"},
+		// Invisible format characters render blank too, so they are just as
+		// unusable as spaces.
+		{"projectId": "blank-title", "title": "\u200b"},
+		{"projectId": "blank-title", "title": "\ufeff\u200b\u3000"},
 	} {
 		requestJSON[map[string]string](t, h, http.MethodPost, "/api/issues", body, http.StatusBadRequest)
+	}
+	// A zero-width space inside readable text must not be rejected.
+	if got := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
+		"projectId": "blank-title", "title": "版本\u200b说明",
+	}, http.StatusOK); got.Title != "版本\u200b说明" {
+		t.Fatalf("a title containing a zero-width space must be stored unchanged: %q", got.Title)
 	}
 	created := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", map[string]any{
 		"projectId": "blank-title", "title": "  带空格的标题  ",
