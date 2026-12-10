@@ -57,6 +57,16 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     workflowStages: wf => [wf.nodes],
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
     workflowVersionLabel: w => (w.publishedRevision || w.status === 'published' ? `v${w.version || 1}` : ''),
+    // flow-palette.js searches roles by the nodes using them (#1814), which
+    // app.js defines next to agentOwnerLabels.
+    agentReferenceNodes: () => {
+      const map = new Map();
+      for (const w of [ctx.state.workflow, ...(ctx.state.data?.workflows || [])]) {
+        if (!w || ctx.catalogGeneric(w)) continue;
+        for (const n of w.nodes || []) if (n.agentId) map.set(n.agentId, [...(map.get(n.agentId) || []), n]);
+      }
+      return map;
+    },
     rememberOpenWorkflow: () => {},
     renderAll: () => {},
   };
@@ -246,6 +256,19 @@ test('the node library search filters roles and built-in items and shows an empt
   assert.deepEqual(control.map(i => i.hidden), [true, true, true]);
   assert.equal(groups[1].hidden, true, 'a group without matches is hidden');
   assert.equal(empty.hidden, true);
+
+  // A role's search text covers every node using it in the open LOOP (#1814),
+  // not only the nodes named in its owner label.
+  const relay = node('relay', { type: 'agent', agentId: 'qa', name: '节点甲' });
+  ctx.state.workflow = { ...graph(), nodes: [...graph().nodes, relay] };
+  q.value = '节点甲';
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="qa"/, 'search matches a node name using the role');
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="dev"/);
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="qa"/);
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="dev"/);
+  ctx.state.workflow = graph();
 
   q.value = '脚本';
   run('flowPalette.render()');
