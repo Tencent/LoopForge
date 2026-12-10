@@ -20,6 +20,22 @@
   window.lfT = (zh, en) => (lang === 'en' && en !== undefined ? en : zh);
   root.dataset.lang = lang;
   root.lang = lang === 'en' ? 'en' : 'zh-CN';
+  // i18n.js imports the English dictionary and only then rewrites the page, so on
+  // a cold cache the first paint would still be Chinese. The boot mask
+  // (app.js finishBootLoader) waits for it; app.js caps the wait, so a dictionary
+  // that never arrives cannot hang the boot.
+  window.lfI18nWait = lang === 'en';
+  // The console requests this identity after its scripts load. Begin that
+  // same read while the HTML is arriving. SSO callbacks exchange a code first.
+  if ((location.pathname === '/' || location.pathname === '/index.html') &&
+      !new URLSearchParams(location.search).has('code')) {
+    const auth = document.createElement('link');
+    auth.rel = 'preload';
+    auth.as = 'fetch';
+    auth.crossOrigin = 'anonymous';
+    auth.href = '/api/auth/current?return_url=' + encodeURIComponent(location.href);
+    document.head.append(auth);
+  }
   try {
     if (sessionStorage.getItem('loopforge.lang.motion') === 'in') {
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) sessionStorage.removeItem('loopforge.lang.motion');
