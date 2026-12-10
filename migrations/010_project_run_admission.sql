@@ -48,10 +48,18 @@ SET
   r.quota_exempt = (m.owner_user_id IS NOT NULL AND m.owner_user_id > 0)
 WHERE r.quota_bucket IS NULL;
 
+--    An unbound project auto-assignment run (executionPool=project-auto,
+--    no mode and no machine yet) still waits in its elastic project queue.
 UPDATE runs
-SET quota_bucket = IF(quota_exempt,
-  CONCAT('runner:', COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$.executionRunnerId')), ''), '')),
-  CONCAT('project:', quota_project_id))
+SET quota_bucket = CASE
+  WHEN JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$.executionPool')) = 'project-auto'
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$.executionMode')), '') = ''
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$.executionRunnerId')), '') = ''
+    THEN CONCAT('project-auto:', quota_project_id)
+  WHEN quota_exempt
+    THEN CONCAT('runner:', COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$.executionRunnerId')), ''), ''))
+  ELSE CONCAT('project:', quota_project_id)
+END
 WHERE quota_bucket IS NULL;
 
 -- 4. Upgrade from an earlier build of this branch (only if it was deployed):

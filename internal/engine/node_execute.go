@@ -1053,6 +1053,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			err = errResolve
 			break
 		}
+		if _, planned := wf.ExecutorDefaults[node.ID]; planned && strings.TrimSpace(ex.Model) == "" {
+			ex.Model = e.defaultExecutorModel(current.ExecutionContext, ex.Kind)
+		}
 		effectiveNode.ArtifactOutputs = mergeArtifactContracts(agent.ArtifactOutputs, node.ArtifactOutputs)
 		if repositoryPreview != nil {
 			agent.Prompt = preview.RepositoryBuildPrompt(lang, repositoryPreview)
