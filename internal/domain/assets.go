@@ -338,9 +338,11 @@ const (
 	SkillMaxFileCount = 500
 	// SkillTotalMaxBytes caps the combined size of all files per skill (64MB).
 	SkillTotalMaxBytes int64 = 64 << 20
-	MCPFileMaxBytes    int64 = 1 << 20
-	MCPMaxFileCount          = SkillMaxFileCount
-	MCPTotalMaxBytes         = SkillTotalMaxBytes
+	// SkillFilePathMaxLength caps one skill file path, matching the storage column.
+	SkillFilePathMaxLength       = 512
+	MCPFileMaxBytes        int64 = 1 << 20
+	MCPMaxFileCount              = SkillMaxFileCount
+	MCPTotalMaxBytes             = SkillTotalMaxBytes
 )
 
 // NormalizeSkillFileMode keeps only the unix permission bits and defaults to
