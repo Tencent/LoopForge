@@ -87,10 +87,10 @@ func TestGenericTemplateWritesRejectInvalidPublishedDAG(t *testing.T) {
 	invalid.Workflow.Status = "published"
 	nodeID := invalid.Workflow.Nodes[0].ID
 	invalid.Workflow.Edges = []domain.WorkflowEdge{{Source: nodeID, Target: nodeID}}
-	if _, err := s.UpdateGenericWorkflow(invalid.Workflow); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+	if _, err := s.UpdateGenericWorkflow(invalid.Workflow); err == nil || !strings.Contains(err.Error(), "依赖形成了循环") {
 		t.Fatalf("update published template error = %v", err)
 	}
-	if err := s.PutGenericTemplate(invalid); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+	if err := s.PutGenericTemplate(invalid); err == nil || !strings.Contains(err.Error(), "依赖形成了循环") {
 		t.Fatalf("replace published template error = %v", err)
 	}
 	saved, _ := s.GenericWorkflowByID(before.Workflow.ID)

@@ -85,6 +85,12 @@ func (h *assistantHandlers) putTask(c *gin.Context) {
 		c.JSON(403, gin.H{"error": "无权访问项目"})
 		return
 	}
+	// Same rule as schedule jobs: a deleted project's task may be edited or
+	// turned off, but only turned on again once the project is restored.
+	if task.Enabled && assistantTaskProjectDeleted(h.repo, task.ProjectID) {
+		c.JSON(409, gin.H{"error": "所属项目已删除，恢复项目后才能启用该定时任务"})
+		return
+	}
 	if len(task.References) > 0 {
 		refs, err := h.normalizeScheduledReferences(task.ProjectID, task.References)
 		if err != nil {
@@ -160,12 +166,23 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "定时任务不存在"})
 		return
 	}
+	if assistantTaskProjectDeleted(h.repo, task.ProjectID) {
+		c.JSON(409, gin.H{"error": "所属项目已删除，恢复项目后才能运行该定时任务"})
+		return
+	}
 	if _, loaded := h.active.Load(assistantTaskActiveKey(task.ID, current.ID)); loaded {
 		c.JSON(429, gin.H{"error": "该定时任务正在运行，请稍后重试"})
 		return
 	}
 	go h.runStoredAssistantTask(user, task)
 	c.JSON(202, task)
+}
+
+// assistantTaskProjectDeleted reports whether the task's project exists but
+// was deleted (archived). A missing project is left to the existing checks.
+func assistantTaskProjectDeleted(st *repo.Store, projectID string) bool {
+	p, ok := st.Project(projectID)
+	return ok && p.ArchivedAt != nil
 }
 
 func (h *assistantHandlers) startTaskTicker() {

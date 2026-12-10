@@ -68,7 +68,7 @@ func TestValidateDAGRejectsMissingNodesAndCycles(t *testing.T) {
 		t.Fatalf("missing target err = %v", err)
 	}
 	wf.Edges = []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}
-	if err := validate(wf); err == nil || !strings.Contains(err.Error(), "workflow must be a DAG") {
+	if err := validate(wf); err == nil || !strings.Contains(err.Error(), "依赖形成了循环") {
 		t.Fatalf("cycle err = %v", err)
 	}
 }

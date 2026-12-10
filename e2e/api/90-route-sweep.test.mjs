@@ -114,6 +114,15 @@ test('read-only status endpoints answer for a signed-in user', async () => {
   await status('GET', '/api/assistant/cli-install?engine=not-a-cli', undefined, [400]);
 });
 
+test('assistant CLI install and the approval probe refuse early without a model', async () => {
+  // Installing a CLI downloads a binary into the deployment: only the refusal
+  // path is exercised here.
+  await status('POST', '/api/assistant/cli-install', { engine: 'not-a-cli' }, [400]);
+  // Without a key the probe reports it in the body before any egress.
+  const probe = await post('/api/assistant/approval-review/probe', { protocol: 'chat', apiKey: '' }, { expect: 200 });
+  assert.match(probe.error, /API Key/);
+});
+
 test('OTLP ingest accepts an empty export', async () => {
   await status('POST', '/api/otel/v1/traces', {}, [200, 202]);
 });

@@ -26,9 +26,9 @@ func TestWorkflowPublishRejectsInvalidDAG(t *testing.T) {
 		edges     []domain.WorkflowEdge
 		wantError string
 	}{
-		{"cycle", []string{"a", "b", "c"}, []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}, "workflow must be a DAG"},
-		{"self-loop", []string{"a"}, []domain.WorkflowEdge{{Source: "a", Target: "a"}}, "workflow must be a DAG"},
-		{"disconnected-cycle", []string{"a", "b", "c"}, []domain.WorkflowEdge{{Source: "b", Target: "c"}, {Source: "c", Target: "b"}}, "workflow must be a DAG"},
+		{"cycle", []string{"a", "b", "c"}, []domain.WorkflowEdge{{Source: "a", Target: "b"}, {Source: "b", Target: "c"}, {Source: "c", Target: "b"}}, "依赖形成了循环"},
+		{"self-loop", []string{"a"}, []domain.WorkflowEdge{{Source: "a", Target: "a"}}, "依赖形成了循环"},
+		{"disconnected-cycle", []string{"a", "b", "c"}, []domain.WorkflowEdge{{Source: "b", Target: "c"}, {Source: "c", Target: "b"}}, "依赖形成了循环"},
 		{"missing-target", []string{"a"}, []domain.WorkflowEdge{{Source: "a", Target: "missing"}}, "edge references missing node"},
 		{"missing-source", []string{"a"}, []domain.WorkflowEdge{{Source: "missing", Target: "a"}}, "edge references missing node"},
 		{"duplicate-node", []string{"a", "a"}, nil, "duplicate node a"},

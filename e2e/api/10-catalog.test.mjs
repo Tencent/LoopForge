@@ -183,7 +183,12 @@ test('LOOP CRUD, validation, publish, revisions, restore and clone', async () =>
   assert.ok(revisions.length >= 1);
   const rev = revisions[revisions.length - 1].id;
   assert.equal((await get(`/api/workflows/${id}/revisions/${rev}`)).entityId, id);
-  await post(`/api/workflows/${id}/revisions/${rev}/restore`, {});
+  const restored = await post(`/api/workflows/${id}/revisions/${rev}/restore`, {});
+  // The editor keeps the restore response and saves on top of its revision.
+  const current = await get(`/api/workflows/${id}`);
+  assert.equal(restored.revision, current.revision);
+  assert.equal(restored.publishedRevision, current.publishedRevision);
+  assert.equal((await put('/api/workflows', { ...restored, description: 'edited after restore' })).description, 'edited after restore');
 
   const cloneId = uid('sop-clone');
   track(`workflow ${cloneId}`, () => del(`/api/workflows/${cloneId}`));

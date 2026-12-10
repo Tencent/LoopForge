@@ -1127,7 +1127,21 @@ func (r *CatalogRepo) snapshotRevision(kind, entityID, name string, version, rev
 
 func (r *CatalogRepo) Revisions(kind, entityID string) []domain.DefinitionRevision {
 	out := payloadList[domain.DefinitionRevision](r.DB, "definition_revisions", "kind = ? AND entity_id = ?", kind, entityID)
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		// Saves within the same instant keep the newer snapshot first. Compare
+		// the parsed counters, not the ID string: IDs are not zero-padded, so
+		// "...-1-9-<nanos>" sorts above "...-1-10-<nanos>" and would invert them.
+		if out[i].Version != out[j].Version {
+			return out[i].Version > out[j].Version
+		}
+		if out[i].Revision != out[j].Revision {
+			return out[i].Revision > out[j].Revision
+		}
+		return out[i].ID > out[j].ID
+	})
 	return out
 }
 
@@ -1154,7 +1168,17 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 	// draft on top of the latest release, so publishing it must not reuse a
 	// version number that already names different content.
 	wf.Version = max(wf.Version, current.Version)
-	return wf, r.PutWorkflow(wf)
+	if err := r.PutWorkflow(wf); err != nil {
+		return domain.WorkflowDefinition{}, err
+	}
+	// Return the stored row like publish does: saving advances the revision
+	// and recomputes status/publishedRevision, and editors send that revision
+	// back on their next save.
+	stored, ok := r.storedWorkflow(wf.ID)
+	if !ok {
+		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
+	}
+	return stored, nil
 }
 
 func (r *CatalogRepo) RestoreAgentRevision(id string) (domain.AgentDefinition, error) {
@@ -1169,7 +1193,14 @@ func (r *CatalogRepo) RestoreAgentRevision(id string) (domain.AgentDefinition, e
 	if current, found := r.Agent(agent.ID); found {
 		agent.Version = current.Version + 1
 	}
-	return agent, r.PutAgent(agent)
+	if err := r.PutAgent(agent); err != nil {
+		return domain.AgentDefinition{}, err
+	}
+	stored, ok := r.Agent(agent.ID)
+	if !ok {
+		return domain.AgentDefinition{}, fmt.Errorf("agent %s not found", agent.ID)
+	}
+	return stored, nil
 }
 
 // ---------- Production LOOP ids ----------
