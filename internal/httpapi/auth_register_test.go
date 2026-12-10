@@ -146,6 +146,13 @@ func TestRegisterFirstAccountBecomesAdminAndSignupToggle(t *testing.T) {
 	if w := call("POST", "/api/auth/register", "http://localhost", `{"login":"owner","password":"short"}`); w.Code != 400 {
 		t.Fatalf("short password: %d", w.Code)
 	}
+	// 25 Chinese characters are 75 bytes: the limit is in bytes and the
+	// message must say so, or the refusal contradicts it. This call runs in
+	// English, so the dictionary translation must survive the English error
+	// rewriting (a generic fallback would not mention bytes at all).
+	if w := call("POST", "/api/auth/register", "http://localhost", `{"login":"owner","password":"`+strings.Repeat("密", 25)+`"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "bytes") {
+		t.Fatalf("multi-byte password over the limit: %d %s", w.Code, w.Body.String())
+	}
 	w := register("owner")
 	if w.Code != 200 || len(w.Result().Cookies()) != 1 || !strings.Contains(w.Body.String(), `"admin":true`) {
 		t.Fatalf("first register: %d %s", w.Code, w.Body.String())

@@ -19,6 +19,10 @@ import (
 var (
 	registerMu   sync.Mutex
 	loginPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{1,63}$`)
+	// The password limits count bytes (bcrypt reads at most 72), so a
+	// Chinese character counts three times. Saying "characters" made a
+	// 30-character Chinese password look valid and still be refused.
+	passwordLengthMessage = fmt.Sprintf("密码需 %d–%d 个字节（一个汉字占 3 个字节）", repo.MinPasswordLength, repo.MaxPasswordLength)
 )
 
 // signupEnabled reports whether visitors may create accounts after the first
@@ -101,7 +105,7 @@ func (h *authHandlers) authRegister(c *gin.Context) {
 		return
 	}
 	if len(input.Password) < repo.MinPasswordLength || len(input.Password) > repo.MaxPasswordLength {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("密码需 %d–%d 个字符", repo.MinPasswordLength, repo.MaxPasswordLength)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": passwordLengthMessage})
 		return
 	}
 	// Only a valid request reaches the accounts, so only it spends the shared

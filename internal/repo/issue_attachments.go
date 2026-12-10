@@ -83,11 +83,7 @@ func (r *IssuesRepo) IssueImagesWithData(issueID string) ([]IssueImage, error) {
 func (r *IssuesRepo) CreateIssueWithAssets(issue domain.Issue, images []IssueImage, attachments []IssueAttachment) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
-	if err != nil {
-		return err
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.withPreparedIssue(issue, false, false, func(tx *gorm.DB, issue domain.Issue) error {
 		return createIssueWithAssets(tx, issue, images, attachments)
 	})
 }
