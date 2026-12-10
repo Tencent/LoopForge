@@ -1602,11 +1602,11 @@ func assistantAnnouncesAnswer(line string) bool {
 // it: a "然后…" step or a list item naming a step still to take.
 func assistantPlanStep(line string) bool {
 	if rest, ok := cutAssistantListMarker(line); ok {
-		return rest != "" && !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest)
+		return rest != "" && !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest) && !assistantStepListsFinding(rest)
 	}
 	for _, prefix := range []string{"然后", "接着", "随后", "之后", "再", "Then", "Next"} {
 		if rest, ok := strings.CutPrefix(line, prefix); ok {
-			return !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest)
+			return !assistantReportsDoneWork(rest) && !assistantPlanStatesVerdict(rest) && !assistantStepListsFinding(rest)
 		}
 	}
 	return false
@@ -1784,16 +1784,27 @@ func assistantStepColonLists(object, list string) bool {
 	return bareStates < len(parts)
 }
 
+// assistantStepBareStatePhrase names how a run turned out as a short noun
+// phrase ("卡住", "内存溢出", "连接重置", "重启") or as a noun carrying such
+// a state ("数据库连接超时", "端口被占用"): a colon or 、 list made only of
+// these reports what was found, not the aspects the step will check. The
+// list of single verdict words above is not enough here: a reply such as
+// "查看日志：报错、卡住" was read as a plan and retried.
+var assistantStepBareStatePhrase = regexp.MustCompile(`(?i)^(?:` +
+	`\p{Han}{0,4}(?:超时|报错|失败|卡住|卡死|卡顿|卡着|溢出|泄漏|泄露|重置|重启|断开|掉线|阻塞|死锁|挂起|崩溃|异常|错误|占用|冲突|拒绝|耗尽|无响应|未响应|不响应)` +
+	`|空指针|宕机|熔断|限流|降级|雪崩|丢包|OOM|panic|crash|hang|hung|stuck|timeout|timed out|error|failed|failure|overflow|reset` +
+	`)$`)
+
 // assistantStepBareStateName reports whether part is a bare state word
-// ("报错", "超时", "失败") rather than an aspect of the object a colon
-// list names ("端口", "并发", "重试次数").
+// ("报错", "超时", "失败", "卡住", "内存溢出") rather than an aspect of the
+// object a colon list names ("端口", "并发", "重试次数").
 func assistantStepBareStateName(part string) bool {
 	for _, word := range assistantRerunVerdictWord {
 		if part == word && assistantRerunObjectNoun(word, word) {
 			return true
 		}
 	}
-	return false
+	return assistantStepBareStatePhrase.MatchString(strings.TrimSpace(part))
 }
 
 func assistantStepListName(part string, allowVerdictNoun bool) bool {
@@ -1814,6 +1825,50 @@ func assistantStepListName(part string, allowVerdictNoun bool) bool {
 		}
 	}
 	return true
+}
+
+// assistantStepListsFinding reports whether a step's object lists only what
+// the step found rather than the parts it will check: a colon list made of
+// states only ("查看日志：报错、卡住", "查看日志：端口冲突、超时") or a 、
+// list whose later item is a bare state ("查看日志、内存溢出"). A list that
+// names an aspect besides the states ("查看日志：端口、超时") or whose later
+// items are further steps ("查看日志、修复报错") is still a plan.
+func assistantStepListsFinding(line string) bool {
+	line = strings.TrimSpace(line)
+	for _, prefix := range []string{"然后", "接着", "随后", "之后", "再", "Then", "Next"} {
+		line = strings.TrimPrefix(line, prefix)
+	}
+	line = strings.TrimSpace(line)
+	loc := assistantStepOpener.FindStringIndex(line)
+	if loc == nil {
+		return false
+	}
+	object := strings.TrimSpace(strings.TrimRight(line[loc[1]:], "。.!！；;"))
+	if object == "" {
+		return false
+	}
+	if i := strings.IndexAny(object, "：:"); i >= 0 {
+		before := strings.TrimSpace(object[:i])
+		if !assistantStepScopeNoun.MatchString(before) {
+			return false
+		}
+		_, size := utf8.DecodeRuneInString(object[i:])
+		return !assistantStepColonLists(before, object[i+size:])
+	}
+	parts := assistantStepListSep.Split(object, -1)
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts[1:] {
+		part = strings.TrimSpace(part)
+		if part == "" || assistantRerunPlanVerb.MatchString(part) {
+			continue
+		}
+		if assistantStepBareStateName(part) || assistantStepListPartState.MatchString(part) {
+			return true
+		}
+	}
+	return false
 }
 
 // assistantStepListPartMax bounds, in runes, one name in such a list.
@@ -2112,6 +2167,11 @@ func assistantPlanProse(line string) bool {
 	if assistantReportsDoneWork(strings.TrimSpace(line)) || assistantPlanHasPerfective(line) || assistantPlanStatesVerdict(line) || assistantPlanReportHeader.MatchString(line) {
 		return false
 	}
+	// "查看日志：报错、卡住。" names what the log showed, not the parts of
+	// the log the step will check.
+	if assistantStepListsFinding(line) {
+		return false
+	}
 	// A goal ("确保 lint 干净", "保证构建通过") names the state a step is to
 	// reach, not one already found.
 	for _, goal := range assistantPlanGoal {
@@ -2186,6 +2246,9 @@ func assistantPlanBareStep(line string) bool {
 	}
 	if assistantReportsDoneWork(line) || assistantPlanHasPerfective(line) || assistantPlanStatesVerdict(line) ||
 		assistantPlanReportHeader.MatchString(line) || assistantPlanStatesTotal(line) || assistantPlanStatesStatus(line) {
+		return false
+	}
+	if assistantStepListsFinding(line) {
 		return false
 	}
 	// assistantPlanProse already accepts a precondition that plans a step;

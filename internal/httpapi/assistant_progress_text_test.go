@@ -1104,3 +1104,66 @@ func TestAssistantStepFindingInColonWidth(t *testing.T) {
 		}
 	}
 }
+
+// A colon or 、 list made only of state names reports what the run found and
+// is the answer. Reviewing head 61670b95 showed the list was still read as a
+// plan for every state besides 报错/超时/失败, so "查看日志：报错、卡住" was
+// retried and the answer was lost.
+func TestAssistantProgressOnlyJudgesStateListsAsFindings(t *testing.T) {
+	for _, line := range []string{
+		"查看日志：报错、卡住。",
+		"查看日志：超时、卡死。",
+		"查看日志：内存溢出、超时。",
+		"查看日志：内存溢出、连接重置。",
+		"查看日志：超时、重启。",
+		"查看日志：报错、OOM。",
+		"查看日志：空指针、超时。",
+		"查看日志：报错、超时、卡住。",
+		"查看日志：卡住。",
+		"查看日志、卡住。",
+		"查看日志、内存溢出。",
+		"然后查看日志：报错、卡住。",
+		"然后查看日志、内存溢出。",
+	} {
+		if assistantProgressOnly("我先看一下。\n"+line, nil) {
+			t.Errorf("state list %q was judged a plan", line)
+		}
+	}
+	for _, line := range []string{
+		"查看日志：端口、超时。",
+		"查看日志：端口、超时、并发。",
+		"查看日志：端口、重试次数。",
+		"查看现在的配置：端口和超时。",
+		"查看日志、修复报错。",
+		"查看日志、排查超时。",
+		"查看日志、修复报错、排查超时。",
+		"然后查看日志：端口、超时。",
+		"然后查看日志、修复报错。",
+	} {
+		if !assistantProgressOnly("我先看一下。\n"+line, nil) {
+			t.Errorf("aspect list %q was judged the answer", line)
+		}
+	}
+	for _, tc := range []struct {
+		object, list string
+		want         bool
+	}{
+		{"日志", "报错、卡住", false},
+		{"日志", "超时、重启", false},
+		{"日志", "内存溢出、连接重置", false},
+		{"日志", "端口、超时", true},
+		{"现在的配置", "端口、超时、并发", true},
+	} {
+		if got := assistantStepColonLists(tc.object, tc.list); got != tc.want {
+			t.Errorf("assistantStepColonLists(%q, %q) = %v, want %v", tc.object, tc.list, got, tc.want)
+		}
+	}
+}
+
+// The state-list answer goes through the real chat path: a Cursor-style
+// joined result repeats the plan before the tool call, and the turn must be
+// delivered once instead of being retried as a progress note.
+func TestAssistantJoinedStateListAnswerIsNotRetried(t *testing.T) {
+	runMultiLinePlanCase(t, "joined-state-list-answer", `我先看一下。\n查看日志：报错、卡住。`, "1", "报错、卡住")
+	runMultiLinePlanCase(t, "joined-state-list-restart", `我先看一下。\n查看日志：超时、重启。`, "1", "超时、重启")
+}
