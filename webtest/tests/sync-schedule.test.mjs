@@ -159,8 +159,14 @@ test('schedule form switches job kind and timing and sends validated assistant a
   assert.equal(aiCall.body.cron, '0 9 * * 1-5');
   assert.equal(aiCall.body.workflowId, '');
   assert.equal(aiCall.body.timeoutMinutes, 75);
+  app.evaluate(`fillScheduleJobForm({id:'older-interval-job',skipDispatch:true,intervalSec:300})`);
+  assert.equal(form.elements.intervalSec.value, '300');
   app.evaluate(`fillScheduleJobForm(state.data.scheduleJobs.find(j => j.id==='new-ai'))`);
   assert.equal(form.elements.timeoutMinutes.value, '75');
+  assert.equal(form.elements.cron.value, '0 9 * * 1-5');
+  form.querySelector('[data-schedule-tab="interval"]').click();
+  assert.equal(form.elements.intervalSec.hidden, false);
+  assert.equal(form.elements.intervalSec.value, '3600');
 
   app.evaluate(`(() => {
     fillScheduleJobForm({});
