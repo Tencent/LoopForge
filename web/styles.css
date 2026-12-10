@@ -270,3 +270,9 @@ input::placeholder,textarea::placeholder{color:var(--muted-2)}
 @media (prefers-reduced-motion:reduce){
   *,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* 中文界面替代浏览器原生校验气泡（英文）的提示，样式接近浏览器自带气泡。
+   放在两个页面都加载的 styles.css 里：主界面（platform.css）和登录页（styles.css）共用一份。 */
+.validation-notice{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1100;max-width:min(480px,calc(100vw - 32px));padding:10px 14px;border-radius:8px;border:1px solid color-mix(in srgb,var(--red) 40%,var(--line-strong));background:var(--panel-2);color:var(--text);font-size:13px;line-height:1.45;box-shadow:0 8px 24px rgba(0,0,0,.18);pointer-events:none}
+.validation-notice[hidden]{display:none}
+.validation-notice::before{content:'!';display:inline-grid;place-items:center;width:16px;height:16px;margin-right:8px;border-radius:50%;background:var(--red);color:#fff;font-size:11px;font-weight:700;vertical-align:-2px}
