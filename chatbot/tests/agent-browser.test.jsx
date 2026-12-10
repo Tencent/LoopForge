@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import AgentBrowser from "../src/AgentBrowser.jsx";
 import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import { RichContent } from "../src/RichContent.jsx";
-import { AgentBrowserLinks, agentBrowserTarget, devServerAddress, devServerTarget } from "../src/agent-browser-links.js";
+import { AgentBrowserLinks, agentBrowserTarget, devServerAddress, devServerFrameURL, devServerTarget } from "../src/agent-browser-links.js";
 
 class FakeSocket {
   static OPEN = 1;
@@ -73,6 +73,23 @@ describe("devServerTarget", () => {
     expect(devServerAddress("run-1", "file", { pathname: "/devpreview/run-1/file/workspace/site/", search: "", hash: "" })).toBe(
       "file:///workspace/site/",
     );
+  });
+
+  test("restores the /devpreview prefix when history_shim stripped the iframe location", () => {
+    const origin = window.location.origin;
+    expect(devServerFrameURL("run-1", 8000, { href: `${origin}/`, origin, pathname: "/", search: "", hash: "" })).toBe(
+      `${origin}/devpreview/run-1/8000/`,
+    );
+    expect(
+      devServerFrameURL("run-1", 8000, { href: `${origin}/admin?tab=2#top`, origin, pathname: "/admin", search: "?tab=2", hash: "#top" }),
+    ).toBe(`${origin}/devpreview/run-1/8000/admin?tab=2#top`);
+    expect(
+      devServerFrameURL("run-1", 8000, { href: `${origin}/devpreview/run-1/8000/ok`, origin, pathname: "/devpreview/run-1/8000/ok", search: "", hash: "" }),
+    ).toBe(`${origin}/devpreview/run-1/8000/ok`);
+    expect(
+      devServerFrameURL("run-1", 8000, { href: "https://external.example/page", origin: "https://external.example", pathname: "/page", search: "", hash: "" }),
+    ).toBe("https://external.example/page");
+    expect(devServerFrameURL("run-1", 8000, { href: "about:blank" }, "/devpreview/run-1/8000/fallback")).toBe("/devpreview/run-1/8000/fallback");
   });
 });
 
@@ -167,6 +184,21 @@ describe("AgentBrowser", () => {
     expect(FakeSocket.instances).toHaveLength(0);
     fireEvent.click(screen.getByLabelText("在新窗口打开"));
     expect(open).toHaveBeenCalledWith(expect.stringContaining("/devpreview/run-5/5173/"), "_blank", "noopener");
+    // Simulate history_shim.js stripping the iframe location to the platform root.
+    const origin = window.location.origin;
+    const reloadSpy = vi.fn();
+    Object.defineProperty(frame, "contentWindow", {
+      configurable: true,
+      value: {
+        location: { href: `${origin}/`, origin, pathname: "/", search: "", hash: "", reload: reloadSpy },
+      },
+    });
+    open.mockClear();
+    fireEvent.click(screen.getByLabelText("在新窗口打开"));
+    expect(open).toHaveBeenCalledWith(`${origin}/devpreview/run-5/5173/`, "_blank", "noopener");
+    fireEvent.click(screen.getByLabelText("刷新"));
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(frame).toHaveAttribute("src", `${origin}/devpreview/run-5/5173/`);
     fireEvent.click(screen.getByLabelText("切换到 Agent 浏览器画面"));
     expect(container.querySelector("iframe.agent-browser-frame")).toBeNull();
     expect(lastSocket().url).toContain("/api/runs/run-5/browser/stream");

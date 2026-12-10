@@ -130,7 +130,7 @@ func (t *runnerPreviewTunnel) request(ctx context.Context, request domain.Runner
 		return domain.BrowserState{}, "", err
 	}
 	if reply.State.HTTP != nil {
-		reply.State = runtime.ReadDevServerResponse(reply.State, body)
+		reply.State = runtime.ReadDevServerResponseWithLimit(reply.State, body, runtime.DevServerTunnelBodyLimit)
 		if response.Trailer.Get(preview.RunnerTunnelBodyError) != "" {
 			reply.State.HTTP = nil
 			reply.State.Reason = "读取开发服务器响应失败"

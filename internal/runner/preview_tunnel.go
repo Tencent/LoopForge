@@ -74,7 +74,7 @@ func (d *Daemon) servePreviewStream(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(reply); err != nil || body == nil {
 		return
 	}
-	if _, err := io.Copy(w, io.LimitReader(body, runtime.DevServerBodyLimit+1)); err != nil {
+	if _, err := io.Copy(w, io.LimitReader(body, runtime.DevServerTunnelBodyLimit+1)); err != nil {
 		w.Header().Set(preview.RunnerTunnelBodyError, "1")
 	}
 }

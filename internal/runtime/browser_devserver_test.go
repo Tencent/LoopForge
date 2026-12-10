@@ -129,3 +129,24 @@ func TestDevServerDialFailuresAreNotReportedAsIdlePorts(t *testing.T) {
 		t.Fatalf("state=%+v err=%v", state, err)
 	}
 }
+
+func TestReadDevServerResponseWithLimit(t *testing.T) {
+	base := domain.BrowserState{Available: true, HTTP: &domain.BrowserHTTPResponse{Status: http.StatusOK}}
+	ok := ReadDevServerResponseWithLimit(base, strings.NewReader("12345"), 5)
+	if ok.HTTP == nil || string(ok.HTTP.Body) != "12345" {
+		t.Fatalf("within limit: %+v", ok)
+	}
+
+	over := ReadDevServerResponseWithLimit(domain.BrowserState{Available: true, HTTP: &domain.BrowserHTTPResponse{Status: http.StatusOK}}, strings.NewReader("123456"), 2<<20-1)
+	if over.HTTP == nil || string(over.HTTP.Body) != "123456" {
+		t.Fatalf("below custom limit: %+v", over)
+	}
+
+	tooLarge := ReadDevServerResponseWithLimit(domain.BrowserState{Available: true, HTTP: &domain.BrowserHTTPResponse{Status: http.StatusOK}}, strings.NewReader(strings.Repeat("a", 1<<20+1)), 1<<20)
+	if tooLarge.HTTP != nil || !strings.Contains(tooLarge.Reason, "响应超过 1 MB") {
+		t.Fatalf("exceeded limit: %+v", tooLarge)
+	}
+	if DevServerTunnelBodyLimit <= DevServerBodyLimit {
+		t.Fatalf("tunnel limit %d should exceed legacy control-socket limit %d", DevServerTunnelBodyLimit, DevServerBodyLimit)
+	}
+}
