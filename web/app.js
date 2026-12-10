@@ -98,7 +98,7 @@ async function api(path, options={}) {
     const res = await fetch(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
-      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';
+      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';err.status=res.status;
       if(body.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
       throw err;
     }
@@ -985,7 +985,12 @@ function syncWorkflowToProject(){
 }
 function isStaleRun(r){if(r?.status!=='running')return false;const t=new Date(r.updatedAt||r.createdAt||0).getTime();return !t||(Date.now()-t)>4*60*1000}
 function isGhostRun(r){if(!['failed','cancelled'].includes(r?.status))return false;return Object.values(r?.nodes||{}).some(n=>n?.status==='running'||n?.status==='pending_input')}
-function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.status==='waiting'||(r.status==='running'&&!isStaleRun(r))||isGhostRun(r)))}
+// An ended run belongs under failed steps only when a node actually failed.
+function sopSettledStepFailures(r){
+  return ['failed','cancelled'].includes(normalizeRunStatus(r?.status)) &&
+    Object.values(r?.nodes||{}).some(n=>n?.status==='failed');
+}
+function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.status==='waiting'||(r.status==='running'&&!isStaleRun(r))||isGhostRun(r)||sopSettledStepFailures(r)))}
 function staleRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(isStaleRun))}
 async function refreshDashboard(){
   try{

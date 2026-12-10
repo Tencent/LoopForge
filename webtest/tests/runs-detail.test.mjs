@@ -38,6 +38,49 @@ test('a workflow card opens only its waiting runs and keeps delivered artifacts 
       name:'artifact.published',attributes:{artifactId:'final'}})`),/data-review-artifact="final"/);
 });
 
+test('a LOOP card files a run that is only finishing after a failed step under the failure', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  await app.evaluate(`
+    const flow = state.data.workflows[0];
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter},kind:'loop',projectId:state.projectFilter};
+    state.data.runs=[
+      {...base,id:'settling',status:'running',nodes:{a:{status:'failed'}}},
+      {...base,id:'active',status:'running',nodes:{a:{status:'running'}}}
+    ];
+    switchView('sops');
+  `);
+  // Only the healthy run is executing; the settling run is the failure the card reports.
+  const counts = JSON.parse(JSON.stringify(app.evaluate('sopRunCounts(state.data.runs)')));
+  assert.deepEqual(counts, { active: 1, waiting: 0, failing: 1 });
+  const hint = app.document.querySelector('#sopCatalog [data-sop="flow-1"] .sop-card-hint').textContent;
+  assert.equal(hint, '1 个实例有节点失败');
+});
+
+test('English LOOP cards keep the step-failed state readable and colored', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  await app.evaluate(`
+    const flow = state.data.workflows[0];
+    flow.status='published';
+    const now=new Date().toISOString();
+    const base={workflowId:flow.id,createdAt:now,updatedAt:now,executionContext:{projectId:state.projectFilter},kind:'loop',projectId:state.projectFilter};
+    state.data.runs=[{...base,id:'settling',status:'running',nodes:{a:{status:'failed'}}}];
+    switchView('sops');
+  `);
+  const card = app.document.querySelector('#sopCatalog [data-sop="flow-1"]');
+  // The badge of a LOOP with a failed step is translated and keeps the error tone.
+  assert.equal(card.querySelector('.sop-card-hint').textContent, '1 with a failed step');
+  const tones = [...card.querySelectorAll('[class*="tone-"]')].map(n => n.className);
+  assert.ok(tones.includes('sop-badge tone-error'), tones.join(' | '));
+  assert.match(card.textContent, /Step failed|step failed/);
+  // Run status labels in the list were translated as well.
+  assert.equal(app.evaluate(`runStatus('running')`), 'Running');
+  assert.equal(app.evaluate(`runStatus('succeeded')`), 'Completed');
+  assert.equal(app.evaluate(`runDisplayStatus({id:'w',kind:'workspace',status:'running'})`), 'Conversation workspace');
+});
+
 test('a failed step beside a gate stays visible after a sibling step finishes', async t => {
   const app = await loadApp();
   t.after(app.close);
@@ -68,7 +111,7 @@ test('a failed step beside a gate stays visible after a sibling step finishes', 
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(n=>n.dataset.id), []);
 });
 
-test('a running LOOP stopped at a gate or with a failed step is not counted as running', async t => {
+test('the LOOP card and run list distinguish open and ended runs with failed steps', async t => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`
@@ -82,7 +125,9 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
       {...base,id:'user-paused',pauseRequested:true,nodes:{'node-1':{status:'running'},'node-2':{status:'waiting_approval',activity:'已由用户暂停，等待补充信息'}}},
       {...base,id:'failed-beside-gate',nodes:{'node-1':{status:'failed',activity:'exit status 1'},'node-2':{status:'waiting_approval'},'node-3':{status:'running'}}},
       {...base,id:'failed-at-gate',status:'waiting',nodes:{'node-1':{status:'failed'},'node-2':{status:'waiting_approval'},'node-3':{status:'succeeded'}}},
-      {...base,id:'failed-in-other-loop',workflowId:'unrelated-loop',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}}
+      {...base,id:'failed-in-other-loop',workflowId:'unrelated-loop',nodes:{'node-1':{status:'failed'},'node-2':{status:'running'}}},
+      {...base,id:'settled-failure',status:'failed',finishedAt:now,nodes:{'node-1':{status:'failed'},'node-2':{status:'pending'}}},
+      {...base,id:'preflight-failure',status:'failed',finishedAt:now,error:'template unavailable',nodes:{'node-1':{status:'pending'}}}
     ];
     switchView('sops');
   `);
@@ -92,17 +137,21 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
   assert.doesNotMatch(card.querySelector('.sop-badge-label').textContent, /待确认/);
   assert.match(card.querySelector('.sop-run-kpis').textContent, /1执行中/);
   assert.match(card.querySelector('[data-sop-waiting]').textContent, /1待确认/);
-  assert.match(card.querySelector('[data-sop-failing]').textContent, /3有节点失败/);
+  // The settled run's failure is counted too, not only the open ones.
+  assert.match(card.querySelector('[data-sop-failing]').textContent, /4有节点失败/);
+  assert.match(card.querySelector('[data-sop-failing]').getAttribute('title')||'', /已结束/);
+  assert.doesNotMatch(card.querySelector('.sop-run-kpis').textContent, /4执行中/);
   const overview = app.document.querySelector('#sopOverview').textContent;
   assert.match(overview, /执行中1/);
   assert.match(overview, /待确认1/);
-  assert.match(overview, /另有 4 个未结束的运行有节点失败/);
+  assert.match(overview, /另有 4 个未结束的运行有节点失败，1 个已结束的运行有节点失败/);
 
   card.querySelector('[data-sop-failing]').click();
   assert.equal(app.document.querySelector('#runWorkflowFilter').value, 'flow-1');
   assert.equal(app.document.querySelector('[data-run-filter="failedstep"]').getAttribute('aria-selected'), 'true');
-  const failedIds = ['failed-at-gate','failed-beside-gate','step-failed'];
-  assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
+  const failedIds = ['failed-at-gate','failed-beside-gate','settled-failure','step-failed'];
+  const visibleRunIds = () => [...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort();
+  assert.deepEqual(visibleRunIds(), failedIds);
   assert.match(app.document.querySelector('#runList [data-id="failed-at-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
   app.document.querySelector('[data-run-filter="waiting"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running']);
@@ -111,13 +160,92 @@ test('a running LOOP stopped at a gate or with a failed step is not counted as r
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['still-running']);
   app.document.querySelector('[data-run-filter="paused"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['user-paused']);
-  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '3');
+  assert.equal(app.document.querySelector('[data-run-filter="failedstep"] .sliding-tab-count').textContent, '4');
   app.document.querySelector('[data-run-filter="failedstep"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id).sort(), failedIds);
   assert.match(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').textContent, /待确认 · 有节点失败/);
   assert.equal(app.document.querySelector('#runList [data-id="failed-beside-gate"] .hui-badge').dataset.status, 'failed');
   app.document.querySelector('[data-run-filter="waiting"]').click();
   assert.deepEqual([...app.document.querySelectorAll('#runList .run-card')].map(node=>node.dataset.id), ['gate-running'], 'a run with a failed step is not filed as merely awaiting confirmation');
+});
+
+test('a finished LOOP follows reruns from another tab and exits when deleted', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const ticks = new Map();
+  let timer = 10000;
+  const nativeSetInterval = app.window.setInterval.bind(app.window);
+  const nativeClearInterval = app.window.clearInterval.bind(app.window);
+  app.window.setInterval = (fn, delay, ...args) => {
+    if (delay !== 4000) return nativeSetInterval(fn, delay, ...args);
+    ticks.set(++timer, fn);
+    return timer;
+  };
+  app.window.clearInterval = (id) => {
+    if (!ticks.delete(id)) nativeClearInterval(id);
+  };
+
+  const id = 'run-statement-parent';
+  const now = new Date().toISOString();
+  const parent = {
+    id, status: 'succeeded', revision: 5, workflowId: 'statement-parent', createdAt: now,
+    workflowSnapshot: {
+      id: 'statement-parent', name: 'Statement handoff',
+      nodes: [{ id: 'audit', name: 'Audit statement', type: 'sop', sopWorkflowId: 'statement-child' }],
+      edges: [],
+    },
+    nodes: { audit: { status: 'succeeded', attempt: 1, childRunId: 'run-child-original' } },
+  };
+  const child = (id, name, status) => ({
+    id, workflowId: 'statement-child', status,
+    workflowSnapshot: {
+      id: 'statement-child', name,
+      nodes: [{ id: 'signoff', name: 'Confirm the totals', type: 'approval' }], edges: [],
+    },
+    nodes: { signoff: { status: status === 'waiting' ? 'waiting_approval' : 'succeeded', attempt: 1 } },
+  });
+  let serverParent = parent;
+  app.router.get('/api/runs/' + id, () => serverParent);
+  app.router.get('/api/runs/run-child-original', () => child('run-child-original', 'Original audit', 'succeeded'));
+  app.router.get('/api/runs/run-child-completed', () => child('run-child-completed', 'Completed rerun', 'succeeded'));
+  app.router.get('/api/runs/run-child-current', () => child('run-child-current', 'Current audit', 'waiting'));
+  app.evaluate(`switchView('runs');showRunDetail('${id}')`);
+  await settle(8);
+  const panel = () => app.document.querySelector('#runDetail .child-sop-panel')?.textContent || '';
+  assert.match(panel(), /Original audit/);
+  const poll = async () => {
+    const tick = ticks.get(app.evaluate('state.poll'));
+    assert.equal(typeof tick, 'function', 'open finished detail has a snapshot poll');
+    tick();
+    await settle(8);
+  };
+
+  // This rerun completed between polls. The parent status stayed the same,
+  // but its child link and the associated panel have to move to the new attempt.
+  serverParent = { ...parent, revision: 6, nodes: {
+    audit: { status: 'succeeded', attempt: 2, childRunId: 'run-child-completed' },
+  } };
+  await poll();
+  assert.match(panel(), /Completed rerun/);
+  assert.doesNotMatch(panel(), /Original audit/);
+
+  serverParent = { ...parent, status: 'running', revision: 7, nodes: {
+    audit: { status: 'running', attempt: 3, childRunId: 'run-child-current' },
+  } };
+  await poll();
+  assert.match(panel(), /Current audit/);
+  assert.match(app.evaluate('state.runStream?.url'), /run-statement-parent\/stream/);
+  assert.equal(app.evaluate('state.poll'), null);
+
+  // A live connection that sees the run finish hands it back to the same watch.
+  const stream = app.evaluate('state.runStream');
+  stream.emit(JSON.stringify({ run: { ...serverParent, status: 'succeeded', revision: 8 } }), 'run');
+  app.router.get('/api/runs/' + id, { error: 'run not found' }, 404);
+  await poll();
+  assert.equal(app.evaluate('state.selectedRun'), null);
+  assert.equal(app.evaluate('state.poll'), null);
+  assert.equal(app.evaluate(`state.data.runs.some(run=>run.id==='${id}')`), false);
+  assert.equal(app.document.querySelector('#runsListSection').hidden, false);
 });
 
 test('run detail loads logs, telemetry, preview, workspace, evaluation, and child runs', async (t) => {
