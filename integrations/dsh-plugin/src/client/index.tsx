@@ -1,3 +1,4 @@
+import { SidebarWorkspaceIcon } from './compat/WorkspaceIcon'
 import { LfCore } from './core/core'
 import { en, NS, zh } from './core/locale'
 import { chatFeature } from './features/chat'
@@ -20,6 +21,12 @@ function apply(ctx: any) {
   ctx.inject(['locale'], (scoped: any) => scoped.effect(() => scoped.locale.register(NS, { zh, en }), 'loopforge-dsh.locale'))
   ctx.inject(['workspaces'], (scoped: any) => scoped.effect(() => core.followWorkspaces(scoped.workspaces), 'loopforge-dsh.workspaces'))
   ctx.effect(() => core.status.watch(), 'loopforge-dsh.status')
+
+  // An always-present, style-only entry: it renders no box, only the rule
+  // that gives the LoopForge folder its mark in the sidebar.
+  ctx.inject(['slots'], (scoped: any) => scoped.effect(() => scoped.slots.inject('shell.overlay', () => scoped.slots.register({
+    name: 'shell.overlay', id: 'loopforge/workspace-icon', order: 0,
+  }, () => <SidebarWorkspaceIcon core={core} />)), 'loopforge-dsh.workspace-icon'))
 
   const features: Feature[] = [settingsFeature(core), sessionFeature(core), panelFeature(core), chatFeature(core)]
   for (const feature of features) {

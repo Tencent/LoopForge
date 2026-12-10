@@ -1,3 +1,5 @@
+import { LOOPFORGE_SESSION_ICON_CSS } from './WorkspaceIcon'
+
 // The only place the plugin affects host-rendered elements. Rendered by a
 // LoopForge-only slot entry, so the rules exist exactly while a LoopForge
 // conversation is on screen and disappear with it. Slot wrappers are
@@ -19,7 +21,7 @@ export const HOST_RULES: { slot: string; selector: string }[] = [
   { slot: 'conversation.chat.assistant-actions', selector: '[data-slot="conversation.chat.assistant-actions"]~button' },
 ]
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }`
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>
