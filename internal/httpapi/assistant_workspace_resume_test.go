@@ -610,7 +610,7 @@ func TestWorkspaceOpenKeepsRestoreAfterToolCancellation(t *testing.T) {
 	for _, changeBinding := range []bool{false, true} {
 		name := "retry joins background restore"
 		if changeBinding {
-			name = "older call respects a newer binding"
+			name = "older call respects switching away and back"
 		}
 		t.Run(name, func(t *testing.T) {
 			h, owner, session := chatSandboxFixture(t)
@@ -719,9 +719,15 @@ func TestWorkspaceOpenKeepsRestoreAfterToolCancellation(t *testing.T) {
 			}
 
 			if changeBinding {
-				newBinding, err := gateway.bindConversationWorkspace(context.Background(), session, workspaceOpenChoice{SandboxID: "shared"})
+				if _, err := gateway.bindConversationWorkspace(context.Background(), session, workspaceOpenChoice{SandboxID: "shared"}); err != nil {
+					t.Fatal(err)
+				}
+				newBinding, err := gateway.bindConversationWorkspace(context.Background(), session, workspaceOpenChoice{SandboxID: "business"})
 				if err != nil {
 					t.Fatal(err)
+				}
+				if newBinding.Run.ID != previous.Run.ID {
+					t.Fatalf("expected to switch back to %s, got %s", previous.Run.ID, newBinding.Run.ID)
 				}
 				allow.Do(func() { close(finish) })
 				if result := resultText(first); !strings.Contains(result, "工作区已切换") {

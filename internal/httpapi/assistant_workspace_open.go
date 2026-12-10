@@ -189,7 +189,7 @@ type workspaceOpenChoice struct {
 	SandboxID      string
 	WorkspaceRunID string
 	// After waiting for a restore, don't override a newer workspace choice.
-	previousBinding *string
+	expectedBindingVersion *uint64
 }
 
 func parseWorkspaceOpenChoice(args map[string]any) (workspaceOpenChoice, error) {
@@ -422,7 +422,10 @@ func (h *agentToolGateway) rollbackConversationWorkspaceBinding(ctx context.Cont
 			log.Printf("release failed workspace lease session=%s run=%s: %v", s.ChatSessionID, bound.Run.ID, err)
 		}
 	}
-	s.workspaceRunID = active
+	if s.workspaceRunID != active {
+		s.workspaceRunID = active
+		s.workspaceBindingVersion++
+	}
 	return active, nil
 }
 
@@ -445,8 +448,9 @@ type conversationWorkspaceBinding struct {
 	Created   bool
 	Restoring bool
 	Restored  bool
-	// Previous is the workspace this call switched away from, or still uses
-	// while a restore is underway.
+	// BindingVersion records the chat binding when restoration starts or is joined.
+	BindingVersion uint64
+	// Previous is the workspace this call switched away from.
 	Previous string
 	// CheckpointError is why saving Previous before the switch failed.
 	CheckpointError string
@@ -471,12 +475,12 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 			return binding, err
 		}
 		restored = true
-		choice = workspaceOpenChoice{WorkspaceRunID: binding.Run.ID, previousBinding: &binding.Previous}
+		choice = workspaceOpenChoice{WorkspaceRunID: binding.Run.ID, expectedBindingVersion: &binding.BindingVersion}
 	}
 }
 
 func (h *agentToolGateway) waitForConversationWorkspaceRestore(ctx context.Context, runID string) error {
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		state, err := h.engine.WorkspaceRestoreStatus(runID)
@@ -514,7 +518,7 @@ func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *
 	if err := ctx.Err(); err != nil {
 		return conversationWorkspaceBinding{}, err
 	}
-	if choice.previousBinding != nil && s.workspaceRunID != *choice.previousBinding && s.workspaceRunID != choice.WorkspaceRunID {
+	if choice.expectedBindingVersion != nil && s.workspaceBindingVersion != *choice.expectedBindingVersion && s.workspaceRunID != choice.WorkspaceRunID {
 		return conversationWorkspaceBinding{}, errors.New("工作区已切换，请重新调用工具")
 	}
 	conv, exists := h.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID)
@@ -580,7 +584,10 @@ func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *
 	if snapshot := binding.Run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && !domain.ConversationSandboxDriver(snapshot.Profile.Driver) {
 		return binding, fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱（工作区 %s 使用的是 %s）", binding.Run.ID, snapshot.Profile.Driver)
 	}
-	if h.engine != nil && !binding.Created {
+	workspaceCtx := s.workspaceTurn.withLease(ctx, binding.Run.ID)
+	// A turn already using this workspace must keep its own lease, even if
+	// an older restore still has a failed outcome recorded.
+	if h.engine != nil && !binding.Created && engine.ConversationWorkspaceToken(workspaceCtx, binding.Run.ID) == "" {
 		state, err := h.engine.StartWorkspaceRestore(binding.Run.ID)
 		if err != nil {
 			return binding, err
@@ -588,7 +595,7 @@ func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *
 		switch state.Status {
 		case "restoring":
 			binding.Restoring = true
-			binding.Previous = s.workspaceRunID
+			binding.BindingVersion = s.workspaceBindingVersion
 			return binding, nil
 		case "failed":
 			return binding, errors.New(state.Error)
@@ -627,6 +634,7 @@ func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *
 		return conversationWorkspaceBinding{}, fmt.Errorf("保存对话工作区绑定失败：%w", err)
 	}
 	s.workspaceRunID = binding.Run.ID
+	s.workspaceBindingVersion++
 	if binding.Previous != "" && h.engine != nil {
 		if err := h.engine.ReleaseConversationWorkspace(binding.Previous); err != nil {
 			log.Printf("release conversation workspace session=%s run=%s: %v", s.ChatSessionID, binding.Previous, err)
