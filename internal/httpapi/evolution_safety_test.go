@@ -3,6 +3,9 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,8 +101,9 @@ func TestEvolutionTrialStatsExcludeForeignProjects(t *testing.T) {
 
 func TestEvolutionUnsupportedSamplesDoNotCallImprover(t *testing.T) {
 	env := newEvoTestEnv(t)
-	source := env.seedRun(t, "repository-source", "failed", "failed", "failed")
+	source := env.seedRun(t, "repository-runner-source", "failed", "failed", "failed")
 	source.Repository.RepositoryID = "bound-repo"
+	source.ExecutionContext.ExecutionMode = domain.ExecutionModeRunner
 	if err := env.store.PutRun(source); err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +115,77 @@ func TestEvolutionUnsupportedSamplesDoNotCallImprover(t *testing.T) {
 	t.Cleanup(func() { setEvoImproveForTest(nil) })
 	p := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
 	failed := env.waitProposal(t, p.ID, domain.EvoProposalFailed)
-	if !strings.Contains(failed.Error, "代码仓库") || len(env.store.EvoReplays(p.ID)) != 0 {
+	if !strings.Contains(failed.Error, "远程执行机器") || len(env.store.EvoReplays(p.ID)) != 0 {
 		t.Fatalf("unsupported sample was not rejected early: %+v", failed)
 	}
 	select {
 	case <-called:
 		t.Fatal("unsupported sample incurred a model call")
 	default:
+	}
+}
+
+func TestEvolutionBoundRepositoryCloudSampleRunsReplay(t *testing.T) {
+	env := newEvoTestEnv(t)
+	repoDir := filepath.Join(t.TempDir(), "sample-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repoDir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.name", "Tester")
+	runGit("config", "user.email", "tester@example.test")
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-m", "init")
+	sha := runGit("rev-parse", "HEAD")
+
+	source := env.seedRun(t, "bound-repo-cloud-source", "failed", "failed", "failed")
+	source.Repository = domain.RepositoryContext{
+		RepositoryID:    "bound-repo",
+		Name:            "sample-repo",
+		LocalPath:       repoDir,
+		BaseBranch:      "main",
+		BaseCommit:      sha,
+		WorkBranch:      "feature/prod",
+		IntegrateBranch: "release",
+	}
+	if err := env.store.PutRun(source); err != nil {
+		t.Fatal(err)
+	}
+	setEvoImproveForTest(func(context.Context, domain.EvoProposal, string, string, domain.User) (string, error) {
+		return `{"title":"改进代码修复提示","rationale":"明确检查仓库代码后再输出","content":"{{input}}\n先检查仓库代码再修复问题。"}`, nil
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+	p := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
+	done := env.waitProposal(t, p.ID, domain.EvoProposalPending)
+	replays := env.store.EvoReplays(done.ID)
+	if len(replays) == 0 {
+		t.Fatalf("expected offline git replay to run, got proposal=%+v", done)
+	}
+	for _, r := range replays {
+		if r.Status != "succeeded" || r.Outcome == domain.EvoOutcomeBlocked {
+			t.Fatalf("unexpected bound-repo replay result: %+v", r)
+		}
+		run, ok := env.store.RunState(r.RunID)
+		if !ok {
+			t.Fatalf("missing replay run %s", r.RunID)
+		}
+		if run.Repository.IntegrateBranch != "" || !strings.HasPrefix(run.Repository.WorkBranch, "evo/") {
+			t.Fatalf("replay run repository not isolated: %+v", run.Repository)
+		}
+		if run.Repository.BaseCommit != sha {
+			t.Fatalf("replay run lost BaseCommit: got %q, want %q", run.Repository.BaseCommit, sha)
+		}
 	}
 }

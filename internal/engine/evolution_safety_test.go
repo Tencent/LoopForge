@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,9 +30,10 @@ func TestEvolutionReplayRejectsExternalWorkflows(t *testing.T) {
 		change func(*domain.WorkflowDefinition, *domain.AgentDefinition, *domain.Run)
 		want   string
 	}{
-		{"repository", func(_ *domain.WorkflowDefinition, _ *domain.AgentDefinition, r *domain.Run) {
+		{"repository on remote runner", func(_ *domain.WorkflowDefinition, _ *domain.AgentDefinition, r *domain.Run) {
 			r.Repository.RepositoryID = "bound-repo"
-		}, "代码仓库"},
+			r.ExecutionContext.ExecutionMode = domain.ExecutionModeRunner
+		}, "远程执行机器"},
 		{"current script", func(w *domain.WorkflowDefinition, _ *domain.AgentDefinition, _ *domain.Run) {
 			w.Nodes[0].Type = "script"
 			w.Nodes[0].Script = "exit 0"
@@ -72,12 +75,15 @@ func TestEvolutionReplayRejectsExternalWorkflows(t *testing.T) {
 	if err := st.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
-	ctx := domain.TelemetryContext{ProjectID: "welcome", Purpose: domain.RunPurposeEvolutionReplay}
-	if _, err := e.StartWithExecutionContext(wf.ID, "direct", domain.RepositoryContext{RepositoryID: "repo"}, ctx); err == nil {
-		t.Fatal("direct replay start bypassed the repository restriction")
+	runnerCtx := domain.TelemetryContext{ProjectID: "welcome", Purpose: domain.RunPurposeEvolutionReplay, ExecutionMode: domain.ExecutionModeRunner, ExecutionPinned: true}
+	if _, err := e.StartWithExecutionContext(wf.ID, "direct", domain.RepositoryContext{RepositoryID: "repo"}, runnerCtx); err == nil {
+		t.Fatal("direct remote-runner replay start bypassed the repository restriction")
 	}
 	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: wf.ID}); err != nil {
 		t.Fatal(err)
+	}
+	if err := e.ValidateEvolutionReplay(domain.Run{WorkflowID: wf.ID, Repository: domain.RepositoryContext{RepositoryID: "bound-repo"}}); err != nil {
+		t.Fatalf("cloud bound-repository workflow should be allowed for offline replay, got: %v", err)
 	}
 	// Command verification gates are ONLY allowed in replay when the workflow runs
 	// in a cloud non-privileged Docker sandbox (where gate commands execute inside
@@ -255,5 +261,200 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 	inv := tasks[0].Invocation
 	if !inv.DisableBrowser || inv.GitHTTPUserID != 0 || inv.GitSSHUserID != 0 || len(inv.MCPCallServers) != 0 || len(inv.GitHTTPCredentials) != 0 {
 		t.Fatal("runner payload can acquire external bindings")
+	}
+}
+
+func initTestGitRepo(t *testing.T) (repoDir, sha1, sha2 string) {
+	t.Helper()
+	repoDir = filepath.Join(t.TempDir(), "origin-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGitCmd("init", "-b", "main")
+	runGitCmd("config", "user.name", "Tester")
+	runGitCmd("config", "user.email", "tester@example.test")
+	if err := os.WriteFile(filepath.Join(repoDir, "app.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd("add", "app.txt")
+	runGitCmd("commit", "-m", "v1")
+	sha1 = runGitCmd("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(repoDir, "app.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd("add", "app.txt")
+	runGitCmd("commit", "-m", "v2")
+	sha2 = runGitCmd("rev-parse", "HEAD")
+	return repoDir, sha1, sha2
+}
+
+func TestEvolutionReplayBoundRepositoryOfflineSnapshot(t *testing.T) {
+	srcRepo, sha1, sha2 := initTestGitRepo(t)
+	// 1. Direct offline snapshot checkout pins BaseCommit and strips remotes.
+	wsDir := filepath.Join(t.TempDir(), "replay-ws")
+	rc := domain.RepositoryContext{
+		RepositoryID: "repo-app",
+		Name:         "app",
+		LocalPath:    srcRepo,
+		BaseBranch:   "main",
+		BaseCommit:   sha1,
+		WorkBranch:   "evo/evr-snap",
+	}
+	if err := prepareReplayRepository(context.Background(), wsDir, rc); err != nil {
+		t.Fatalf("prepareReplayRepository: %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(wsDir, "app.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(body)) != "v1" {
+		t.Fatalf("replay checked out %q, want pinned v1 commit (not newer %s)", strings.TrimSpace(string(body)), sha2)
+	}
+	if head, ok := gitRevParse(context.Background(), wsDir, "HEAD"); !ok || head != sha1 {
+		t.Fatalf("replay HEAD = %q, want %q", head, sha1)
+	}
+	if baseline := readRepositoryBaselineCommit(wsDir); baseline != sha1 {
+		t.Fatalf("replay baseline = %q, want %q", baseline, sha1)
+	}
+	if branch, err := gitC(context.Background(), wsDir, "branch", "--show-current"); err != nil || strings.TrimSpace(branch) != "evo/evr-snap" {
+		t.Fatalf("replay branch = %q (%v), want evo/evr-snap", strings.TrimSpace(branch), err)
+	}
+	if remotes, err := gitC(context.Background(), wsDir, "remote"); err != nil || strings.TrimSpace(remotes) != "" {
+		t.Fatalf("replay remotes must be empty, got %q (%v)", strings.TrimSpace(remotes), err)
+	}
+	if _, err := gitC(context.Background(), wsDir, "push", "origin", "HEAD"); err == nil {
+		t.Fatal("git push from offline replay workspace must fail")
+	}
+	// Idempotent resume when .git already exists must succeed without any remote.
+	if err := prepareReplayRepository(context.Background(), wsDir, rc); err != nil {
+		t.Fatalf("resume prepareReplayRepository: %v", err)
+	}
+
+	// 2. End-to-end StartEvolutionReplay with a bound repository runs in cloud mode,
+	// isolates branch/integration settings, injects offline prompt hints, and never touches srcRepo.
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	agent := domain.AgentDefinition{
+		ID:         "repo-replay-agent",
+		Name:       "Repo Replay",
+		ProjectID:  "welcome",
+		ExecutorID: "mock",
+		Prompt:     "repo={{repository}}\nmr={{existingMR}}\ninput={{input}}",
+	}
+	if err := st.PutAgent(agent); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{
+		ID:               "repo-replay-wf",
+		Name:             "Repo Replay WF",
+		SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes:            []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: agent.ID, ExecutorID: "mock", MaxAttempts: 1}},
+	}
+	if err := st.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	source := domain.Run{
+		ID:               "src-repo-run",
+		WorkflowID:       wf.ID,
+		WorkflowSnapshot: wf,
+		Status:           "failed",
+		Input:            "修复登录校验",
+		Repository: domain.RepositoryContext{
+			RepositoryID:    "repo-app",
+			Name:            "app",
+			LocalPath:       srcRepo,
+			BaseBranch:      "main",
+			BaseCommit:      sha1,
+			WorkBranch:      "feature/prod",
+			IntegrateBranch: "release",
+		},
+		ExecutionContext: domain.TelemetryContext{ProjectID: "welcome"},
+		Nodes:            map[string]*domain.NodeRun{"work": {NodeID: "work", Status: "failed"}},
+	}
+	if err := st.PutRun(source); err != nil {
+		t.Fatal(err)
+	}
+	execCtx := domain.TelemetryContext{
+		ProjectID:         "welcome",
+		Purpose:           domain.RunPurposeEvolutionReplay,
+		EvolutionReplayID: "evr-e2e",
+	}
+	run, _, err := e.StartEvolutionReplay(source, evolution.ReplayRepositories(source, "evr-e2e"), execCtx, nil)
+	if err != nil {
+		t.Fatalf("StartEvolutionReplay bound repo: %v", err)
+	}
+	waitFor(t, st, run.ID, "succeeded")
+	done, _ := st.RunState(run.ID)
+	if done.Repository.WorkBranch != "evo/evr-e2e" || done.Repository.IntegrateBranch != "" {
+		t.Fatalf("replay repository not isolated: %+v", done.Repository)
+	}
+	if done.ExecutionContext.ExecutionMode != domain.ExecutionModeCloud {
+		t.Fatalf("replay execution mode = %q, want cloud", done.ExecutionContext.ExecutionMode)
+	}
+	out := done.Nodes["work"].Output
+	if !strings.Contains(out, "离线进化回放副本") || !strings.Contains(out, "不要尝试 git push") {
+		t.Fatalf("replay prompt missing offline git hint: %s", out)
+	}
+	// Verify origin repo was completely untouched (no evo branch pushed, HEAD still sha2).
+	if branches, err := gitC(context.Background(), srcRepo, "branch", "--list", "evo/*"); err != nil || strings.TrimSpace(branches) != "" {
+		t.Fatalf("origin repo must not receive replay branches: %q (%v)", branches, err)
+	}
+	if head, ok := gitRevParse(context.Background(), srcRepo, "main"); !ok || head != sha2 {
+		t.Fatalf("origin main moved: got %q, want %q", head, sha2)
+	}
+}
+
+func TestNormalRunRecordsRepositoryBaseCommit(t *testing.T) {
+	srcRepo, _, sha2 := initTestGitRepo(t)
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	agent := domain.AgentDefinition{ID: "base-commit-agent", Name: "BaseCommit", ProjectID: "welcome", ExecutorID: "mock", Prompt: "{{input}}"}
+	if err := st.PutAgent(agent); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{
+		ID:               "base-commit-wf",
+		Name:             "BaseCommit WF",
+		SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes:            []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: agent.ID, ExecutorID: "mock", MaxAttempts: 1}},
+	}
+	if err := st.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	run, err := e.StartWithExecutionContext(wf.ID, "check baseline", domain.RepositoryContext{
+		RepositoryID: "repo-app",
+		Name:         "app",
+		LocalPath:    srcRepo,
+		BaseBranch:   "main",
+		WorkBranch:   "feature/baseline-test",
+	}, domain.TelemetryContext{ProjectID: "welcome", ExecutionMode: domain.ExecutionModeCloud, ExecutionPinned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, st, run.ID, "succeeded")
+	done, _ := st.RunState(run.ID)
+	if done.Repository.BaseCommit != sha2 {
+		t.Fatalf("recorded BaseCommit = %q, want %q", done.Repository.BaseCommit, sha2)
+	}
+	if len(done.Repositories) != 1 || done.Repositories[0].BaseCommit != sha2 {
+		t.Fatalf("recorded Repositories[0].BaseCommit = %+v, want %q", done.Repositories, sha2)
 	}
 }

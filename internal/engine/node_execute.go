@@ -63,7 +63,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		return
 	}
 	if r.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
 			e.finishAt(runID, r.Generation, "failed", err.Error())
 			e.clearRunning(runID)
 			return
@@ -568,7 +568,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 	}
 	if currentLease.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts(), currentLease.ExecutionContext); err != nil {
 			failNode(err, false)
 			return
 		}
@@ -760,14 +760,33 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if !stagingCheckout {
 			return nil
 		}
+		if current.ExecutionContext.IsEvolutionReplay() {
+			replayCreds := e.resolveReplayCloneCredentials(current)
+			replayCtx := withRunGitCredentials(ctx, replayCreds)
+			replayCtx = gitwork.WithSSHKeys(e.withSSHKnownHosts(replayCtx), replayCreds.GitSSHKeys)
+			replayCtx = runtime.WithRepositoryCacheIn(replayCtx, sb.Unwrap())
+			if err := prepareReplayRepositories(replayCtx, sb.Workspace(), current.RepositoryContexts()); err != nil {
+				return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), len(replayCreds.GitHTTPCredentials) > 0)
+			}
+			for _, rc := range current.RepositoryContexts() {
+				baseCommit := readRepositoryBaselineCommit(repositoryWorkspacePath(sb.Workspace(), rc))
+				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + firstNonEmptyString(rc.WorkBranch, "agentflow-base") + "（离线回放快照）", Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "baseCommit": baseCommit, "workBranch": rc.WorkBranch, "offlineReplay": true}})
+			}
+			return nil
+		}
 		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
 			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
 		}
+		e.recordRunRepositoryBaseCommits(runID, sb.Workspace())
 		for _, rc := range current.RepositoryContexts() {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + rc.WorkBranch, Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "workBranch": rc.WorkBranch}})
 		}
 		return nil
 	}); err != nil {
+		if current.ExecutionContext.IsEvolutionReplay() {
+			failNode(err, false)
+			return
+		}
 		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
 			failNode(err, nodeRejects(node))
 			return

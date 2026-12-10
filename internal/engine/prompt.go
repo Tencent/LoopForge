@@ -141,7 +141,11 @@ func promptRepositoryLine(run domain.Run) string {
 	if run.Repository.Provider == domain.RepositoryProviderHTTP {
 		identity = "Git HTTP"
 	}
-	return fmt.Sprintf("%s (%s), 最新远端基线 %s, 本次工作分支 %s", run.Repository.Name, identity, run.Repository.BaseBranch, run.Repository.WorkBranch)
+	line := fmt.Sprintf("%s (%s), 最新远端基线 %s, 本次工作分支 %s", run.Repository.Name, identity, run.Repository.BaseBranch, run.Repository.WorkBranch)
+	if run.ExecutionContext.IsEvolutionReplay() {
+		return line + "（离线进化回放副本：已剥离远端 origin 与 Git 凭据，仅在本地修改、提交与验证，勿执行 git push 或创建 MR/PR）"
+	}
+	return line
 }
 
 // upstreamNodeOutputs collects, in edge order, the non-empty outputs of the
@@ -173,6 +177,9 @@ func sshDeliveryHint(run domain.Run) string {
 }
 
 func existingMRBlurb(st *repo.Store, run domain.Run) string {
+	if run.ExecutionContext.IsEvolutionReplay() {
+		return "当前为离线进化回放沙箱：代码仓库已剥离远端 origin 与全部 Git 凭据，请仅在本地工作区完成代码修改、本地提交与验证，不要尝试 git push 或创建/更新远端 MR/PR。"
+	}
 	hint := sshDeliveryHint(run)
 	if hint == "" {
 		return hostedMRBlurb(st, run)

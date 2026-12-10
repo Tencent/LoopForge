@@ -103,7 +103,8 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 // artifacts) after every node is initialized and before it is persisted.
 func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
 	if executionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
+		repositories = sanitizeReplayRepositories(repositories, executionContext.EvolutionReplayID)
+		if err := e.validateEvolutionReplayDefinition(wf, repositories, executionContext); err != nil {
 			return domain.Run{}, err
 		}
 	}
@@ -169,7 +170,20 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
+	if executionContext.IsEvolutionReplay() && len(repositories) > 0 && strings.TrimSpace(executionContext.ExecutionMode) == "" && !executionContext.ExecutionPinned && !e.cloudPoolRequired(executionContext.ProjectID) {
+		executionContext.ExecutionMode = domain.ExecutionModeCloud
+		executionContext.ExecutionPinned = true
+	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	if executionContext.IsEvolutionReplay() {
+		effectiveCtx := executionContext
+		if autoAssign {
+			effectiveCtx.ExecutionMode = domain.ExecutionModeRunner
+		}
+		if err := e.validateEvolutionReplayDefinition(wf, repositories, effectiveCtx); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
 			return domain.Run{}, err

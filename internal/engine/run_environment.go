@@ -270,6 +270,21 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	return credentials
 }
 
+// resolveReplayCloneCredentials returns ephemeral Git HTTP/SSH credentials
+// used strictly on the control plane to perform a read-only snapshot clone
+// before stripping remotes. These credentials are NEVER stored on
+// runEnvironment or exposed to replay agent or gate executions.
+func (e *Engine) resolveReplayCloneCredentials(run domain.Run) runtime.RunCredentials {
+	if !run.ExecutionContext.IsEvolutionReplay() {
+		return runtime.RunCredentials{}
+	}
+	userID := run.ExecutionContext.ResponsibleUserID
+	return runtime.RunCredentials{
+		GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(context.Background(), userID),
+		GitSSHKeys:         e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts())),
+	}
+}
+
 func (env *runEnvironment) credentialSnapshot() runtime.RunCredentials {
 	env.credentialsMu.RLock()
 	defer env.credentialsMu.RUnlock()
