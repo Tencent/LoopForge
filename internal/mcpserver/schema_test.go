@@ -90,3 +90,26 @@ func TestIssueSaveContractOffersSOPMode(t *testing.T) {
 		t.Fatal("undocumented sopMode accepted")
 	}
 }
+
+// A script node that runs tests or git commands has to start in the
+// repository checkout, so the LOOP contract agents read must offer the scope.
+func TestWorkflowSaveContractOffersScriptExecutionScope(t *testing.T) {
+	var save application.Operation
+	for _, op := range application.PublicOperations() {
+		if op.Name == "workflows_save" {
+			save = op
+		}
+	}
+	schema, _ := json.Marshal(ToolInputSchema(save))
+	if !strings.Contains(string(schema), `"executionScope"`) || !strings.Contains(string(schema), `"repositories"`) {
+		t.Fatalf("workflows_save body lacks the script executionScope: %s", schema)
+	}
+	node := map[string]any{"id": "test", "name": "npm test", "type": "script", "script": "npm test", "executionScope": "repositories"}
+	if err := ValidateToolInput(save, map[string]any{"body": map[string]any{"id": "wf", "name": "WF", "nodes": []any{node}, "edges": []any{}}}); err != nil {
+		t.Fatalf("repository-scoped script node rejected: %v", err)
+	}
+	node["executionScope"] = "workspace"
+	if err := ValidateToolInput(save, map[string]any{"body": map[string]any{"id": "wf", "name": "WF", "nodes": []any{node}, "edges": []any{}}}); err == nil {
+		t.Fatal("undocumented executionScope accepted")
+	}
+}
