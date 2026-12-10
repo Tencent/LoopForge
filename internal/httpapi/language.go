@@ -68,6 +68,12 @@ func englishErrorMessage(message string, status int) string {
 	if translated, ok := locale.EnglishMessage(message); ok {
 		return translated
 	}
+	// Errors formatted from a dictionary template (for example a run id inside
+	// the workspace-binding refusal) carry runtime values, so the exact lookup
+	// cannot match them; rewrite them through the same template instead.
+	if translated, ok := locale.EnglishMessageTemplate(message); ok {
+		return translated
+	}
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		return "The request could not be accepted. Check the form and try again."
