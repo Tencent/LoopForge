@@ -728,6 +728,20 @@ test('English mode translates the copy that used to survive as mixed Chinese', a
   window.close();
 });
 
+test('the assistant personal settings panels render in English', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const skills = app.evaluate('assistantSkillsPanelHTML({skills:[]})');
+  const memory = app.evaluate('assistantMemoryPanelHTML({memoryEnabled:true})');
+  for (const html of [skills, memory]) assert.doesNotMatch(html, HAN);
+  assert.match(skills, /Skills and MCP/);
+  assert.match(skills, /No bindable skills yet/);
+  assert.match(skills, /Manage MCP/);
+  assert.match(memory, /Memory across sessions/);
+  assert.match(memory, /Memory content/);
+  assert.match(memory, /e\.g\. I mainly maintain the LoopForge backend/);
+});
+
 test('CSS pseudo-elements switch with the language', async () => {
   const chat = await readFile(path.join(WEB_ROOT, 'chat-codex.css'), 'utf8');
   const mcp = await readFile(path.join(WEB_ROOT, 'app/mcp.css'), 'utf8');

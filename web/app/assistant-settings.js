@@ -213,9 +213,10 @@ function assistantPrefsDirty(form){
 // Skills the user can bind, as listed by /api/assistant/preferences/skills
 // with the same rule the save endpoint checks.
 function assistantSkillOptions(){
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  return (assistantPrefsUI.skills||[]).filter(s=>s?.id).map(s=>({
   id:s.id,name:s.name||s.id,description:String(s.description||'').trim(),
-  scope:s.shared?'共享技能':(s.projectName||s.projectId),
+  scope:s.shared?t('共享技能','Shared skill'):(s.projectName||s.projectId),
  }));
 }
 function assistantSavedSkillIds(saved){
@@ -227,22 +228,25 @@ function assistantSkillsCountText(n){
  return t(`已选 ${n} / ${ASSISTANT_SKILLS_MAX}`,`${n} / ${ASSISTANT_SKILLS_MAX} selected`);
 }
 function assistantSkillsPanelHTML(p){
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  const options=assistantSkillOptions();
  const bound=new Set(p.skills||[]);
  const checked=options.filter(o=>bound.has(o.id)).length;
  const rows=options.map(o=>`<label class="asst-skill-row"><input type="checkbox" name="boundSkill" value="${escapeHTML(o.id)}" ${bound.has(o.id)?'checked':''}><span><b>${escapeHTML(o.name)}</b><small><em data-i18n-data>${escapeHTML(o.scope)}</em>${o.description?` · <span data-i18n-data>${escapeHTML(o.description)}</span>`:''}</small></span></label>`).join('');
- return `<section class="asst-panel"><header class="asst-panel-head"><h2>绑定技能和 MCP</h2><p>绑定的技能每轮都会交给 AI 助手，任务对得上时它会主动加载，不用每次 @。项目技能只在所属项目的对话里生效。</p></header>
-  <div id="assistantPrefsSkills" class="asst-skill-list">${rows||'<p class="asst-review-note">还没有可以绑定的技能，可以先到「能力资产 · 技能」创建或安装。</p>'}</div>
+ const empty=t('还没有可以绑定的技能，可以先到「能力资产 · 技能」创建或安装。','No bindable skills yet. Create or install one under “Assets · Skills”.');
+ return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('绑定技能和 MCP','Skills and MCP')}</h2><p>${t('绑定的技能每轮都会交给 AI 助手，任务对得上时它会主动加载，不用每次 @。项目技能只在所属项目的对话里生效。','Bound skills go to the AI assistant every turn; it loads them automatically when they fit the task, so you do not have to @ them. Project skills only apply to conversations in their own project.')}</p></header>
+  <div id="assistantPrefsSkills" class="asst-skill-list">${rows||`<p class="asst-review-note">${empty}</p>`}</div>
   ${options.length?`<div class="asst-rules-foot"><span id="assistantPrefsSkillsCount" class="asst-count">${assistantSkillsCountText(checked)}</span></div>`:''}
-  <p class="asst-review-note asst-mcp-note">MCP 无需单独绑定：当前项目接入的 HTTP MCP 和你在「能力资产 · MCP」添加的个人 MCP，会自动挂载到 AI 助手的每轮对话。<button type="button" class="asst-link-btn" id="assistantPrefsManageMcp">管理 MCP</button></p>
+  <p class="asst-review-note asst-mcp-note">${t('MCP 无需单独绑定：当前项目接入的 HTTP MCP 和你在「能力资产 · MCP」添加的个人 MCP，会自动挂载到 AI 助手的每轮对话。','No separate MCP binding: HTTP MCPs connected to this project and personal MCPs you added under “Assets · MCP” are attached to every assistant turn automatically.')}<button type="button" class="asst-link-btn" id="assistantPrefsManageMcp">${t('管理 MCP','Manage MCP')}</button></p>
  </section>`;
 }
 function assistantMemoryPanelHTML(p){
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  const memory=p.memory||'';
- return `<section class="asst-panel"><header class="asst-panel-head"><h2>记忆</h2><p>打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。</p></header>
-  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled','跨会话记忆','关闭后 AI 助手不再读取或更新记忆，已有内容会保留。',p.memoryEnabled)}</div>
-  <label class="asst-rules-label" for="assistantPrefsMemory">记忆内容</label>
-  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。">${escapeHTML(memory)}</textarea>
+ return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('记忆','Memory')}</h2><p>${t('打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。','When on, the AI assistant carries these memories into every turn and updates them itself when you ask it to remember something or when it notices a lasting preference; saving needs no confirmation. They apply only to you, and keys and passwords are never stored.')}</p></header>
+  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled',t('跨会话记忆','Memory across sessions'),t('关闭后 AI 助手不再读取或更新记忆，已有内容会保留。','When off, the assistant no longer reads or updates memories; existing content is kept.'),p.memoryEnabled)}</div>
+  <label class="asst-rules-label" for="assistantPrefsMemory">${t('记忆内容','Memory content')}</label>
+  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="${t('例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。','e.g. I mainly maintain the LoopForge backend; write commit messages in English; include test commands in PR descriptions.')}">${escapeHTML(memory)}</textarea>
   <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div></section>`;
 }
 function assistantPrefsSwitchRow(name,title,help,on){
