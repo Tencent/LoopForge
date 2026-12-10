@@ -18,21 +18,70 @@ import (
 )
 
 // ValidateEvolutionReplay fails closed for workflows whose external effects
-// cannot yet be isolated. Check the current definition, not just the historic
-// snapshot: an operator may have added a script or delivery step since then.
+// cannot yet be isolated. Check the current definition and current project
+// execution target, not just the historic snapshot: an operator may have added
+// a script/delivery step or enabled a mandatory runner pool since then.
 func (e *Engine) ValidateEvolutionReplay(source domain.Run) error {
 	wf, ok := e.repo.Workflow(source.WorkflowID)
 	if !ok {
 		return fmt.Errorf("workflow not found")
 	}
-	return e.validateEvolutionReplayDefinition(wf, source.RepositoryContexts(), source.ExecutionContext)
+	repos := source.RepositoryContexts()
+	exec := source.ExecutionContext
+	if !strings.EqualFold(strings.TrimSpace(exec.ExecutionMode), domain.ExecutionModeRunner) {
+		replayExec := domain.TelemetryContext{
+			ProjectID:         firstNonEmptyString(exec.ProjectID, wf.ProjectID),
+			ResponsibleUserID: exec.ResponsibleUserID,
+			Purpose:           domain.RunPurposeEvolutionReplay,
+		}
+		target, autoAssign := e.resolveEvolutionReplayTarget(wf, repos, replayExec)
+		exec = evolutionReplayValidationContext(target, autoAssign)
+	}
+	return e.validateEvolutionReplayDefinition(wf, repos, exec)
+}
+
+func evolutionReplayValidationContext(target domain.TelemetryContext, autoAssign bool) domain.TelemetryContext {
+	if autoAssign {
+		target.ExecutionMode = domain.ExecutionModeRunner
+	}
+	return target
+}
+
+// resolveEvolutionReplayTarget computes the effective execution context that a
+// replay run will execute under given the project's current runner/pool policy.
+// Both ValidateEvolutionReplay and startWorkflowDefinitionSeeded share this
+// resolution so unsupported samples fail before invoking the improver.
+func (e *Engine) resolveEvolutionReplayTarget(wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, exec domain.TelemetryContext) (domain.TelemetryContext, bool) {
+	target := exec
+	target.Purpose = domain.RunPurposeEvolutionReplay
+	if strings.TrimSpace(target.ProjectID) == "" {
+		target.ProjectID = wf.ProjectID
+	}
+	if len(normalizeRepositories(repositories)) > 0 && strings.TrimSpace(target.ExecutionMode) == "" && !target.ExecutionPinned && !e.cloudPoolRequired(target.ProjectID) {
+		// Control-plane cloud sandboxes perform credential-stripped offline
+		// repository snapshots; pin cloud execution so users with a default
+		// remote CLI runner can still replay repository-bound workflows safely.
+		target.ExecutionMode = domain.ExecutionModeCloud
+		target.ExecutionPinned = true
+	}
+	autoAssign := e.selectSOPExecutionTarget(&target, true)
+	return target, autoAssign
 }
 
 func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, execCtx ...domain.TelemetryContext) error {
-	hasRepos := len(normalizeRepositories(repositories)) > 0
+	normalizedRepos := normalizeRepositories(repositories)
+	hasRepos := len(normalizedRepos) > 0
 	isRemoteRunner := len(execCtx) > 0 && strings.EqualFold(strings.TrimSpace(execCtx[0].ExecutionMode), domain.ExecutionModeRunner)
 	if hasRepos && isRemoteRunner {
 		return fmt.Errorf("绑定代码仓库的进化回放仅支持云端沙箱离线快照执行，远程执行机器暂不支持")
+	}
+	for _, rc := range normalizedRepos {
+		if strings.TrimSpace(rc.CloneURL) == "" && strings.TrimSpace(rc.LocalPath) != "" {
+			if info, err := os.Stat(strings.TrimSpace(rc.LocalPath)); err == nil && info.IsDir() && !isLocalGitRepository(strings.TrimSpace(rc.LocalPath)) {
+				label := firstNonEmptyString(rc.Name, rc.RepositoryID, rc.LocalPath)
+				return fmt.Errorf("仓库「%s」为本地非 Git 目录，无法按历史提交复现代码快照，暂不支持进化回放", label)
+			}
+		}
 	}
 	for _, node := range wf.Nodes {
 		if len(node.CredentialEnv) > 0 {
@@ -120,13 +169,6 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 		exec.Language = source.ExecutionContext.Language
 	}
 	repositories = sanitizeReplayRepositories(repositories, exec.EvolutionReplayID)
-	if len(repositories) > 0 && strings.TrimSpace(exec.ExecutionMode) == "" && !exec.ExecutionPinned && !e.cloudPoolRequired(exec.ProjectID) {
-		// Control-plane cloud sandboxes perform credential-stripped offline
-		// repository snapshots; pin cloud execution so users with a default
-		// remote CLI runner can still replay repository-bound workflows safely.
-		exec.ExecutionMode = domain.ExecutionModeCloud
-		exec.ExecutionPinned = true
-	}
 	wf, ok := e.repo.Workflow(source.WorkflowID)
 	if !ok {
 		return domain.Run{}, nil, fmt.Errorf("workflow not found")
@@ -398,6 +440,37 @@ func isGitCommitSHA(value string) bool {
 	return true
 }
 
+const replaySnapshotReadyFile = "agentflow-replay-ready"
+
+func replaySnapshotReadyPath(workspace string) string {
+	return filepath.Join(workspace, ".git", replaySnapshotReadyFile)
+}
+
+func isReplaySnapshotReady(workspace string) bool {
+	if _, err := os.Stat(filepath.Join(workspace, ".git")); err != nil {
+		return false
+	}
+	readyInfo, err := os.Stat(replaySnapshotReadyPath(workspace))
+	if err != nil || !readyInfo.Mode().IsRegular() {
+		return false
+	}
+	baseInfo, err := os.Stat(gitwork.BaselinePath(workspace))
+	return err == nil && baseInfo.Mode().IsRegular()
+}
+
+func markReplaySnapshotReady(workspace, sha string) error {
+	return os.WriteFile(replaySnapshotReadyPath(workspace), []byte(strings.TrimSpace(sha)+"\n"), 0o600)
+}
+
+func isLocalGitRepository(path string) bool {
+	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+		return true
+	}
+	headInfo, headErr := os.Stat(filepath.Join(path, "HEAD"))
+	objInfo, objErr := os.Stat(filepath.Join(path, "objects"))
+	return headErr == nil && headInfo.Mode().IsRegular() && objErr == nil && objInfo.IsDir()
+}
+
 // prepareReplayRepositories checks out every bound repository as an isolated
 // offline snapshot for an evolution replay run. Ephemeral Git credentials on
 // ctx are used solely for the read-only clone/fetch step; every remote and
@@ -426,10 +499,11 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return fmt.Errorf("create replay repository directory: %w", err)
 	}
-	// Resuming an already-prepared offline snapshot (e.g., process restart or
-	// lease takeover): never attempt to contact any remote; just re-assert
-	// remote stripping and branch checkout.
-	if _, err := os.Stat(filepath.Join(workspace, ".git")); err == nil {
+	// Resuming an already-completed offline snapshot (e.g., process restart or
+	// lease takeover): only reuse when the completion marker and baseline file
+	// are both present, so an interrupted clone before BaseCommit checkout is
+	// always rebuilt cleanly while completed replays keep their local commits.
+	if isReplaySnapshotReady(workspace) {
 		if err := stripReplayRepositoryRemotes(ctx, workspace); err != nil {
 			return err
 		}
@@ -441,6 +515,11 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 			}
 		}
 		return nil
+	}
+
+	rawBaseCommit := strings.TrimSpace(repository.BaseCommit)
+	if rawBaseCommit != "" && !isGitCommitSHA(rawBaseCommit) {
+		return fmt.Errorf("invalid replay baseCommit %q", rawBaseCommit)
 	}
 
 	localPath := strings.TrimSpace(repository.LocalPath)
@@ -456,21 +535,11 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 			localPath = ""
 		} else {
 			localIsDir = true
-			if _, err := os.Stat(filepath.Join(localPath, ".git")); err == nil {
-				localIsGit = true
-			}
+			localIsGit = isLocalGitRepository(localPath)
 		}
 	}
 	if localIsDir && !localIsGit && cloneURL == "" {
-		if err := prepareLocalSnapshotRepository(ctx, workspace, localPath, repository); err != nil {
-			return err
-		}
-		if !repository.ReadOnly && strings.TrimSpace(repository.WorkBranch) != "" {
-			if err := createWorkBranchFromBase(ctx, workspace, strings.TrimSpace(repository.WorkBranch)); err != nil {
-				return err
-			}
-		}
-		return stripReplayRepositoryRemotes(ctx, workspace)
+		return fmt.Errorf("local directory %s is not a Git repository; historical snapshot cannot be reproduced for evolution replay", localPath)
 	}
 
 	remote := cloneURL
@@ -484,13 +553,17 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 		return fmt.Errorf("git clone: %w", err)
 	}
 	baseBranch := repositoryBaseBranch(repository)
-	options := gitwork.CloneOptions{
+	branchOptions := gitwork.CloneOptions{
 		SingleBranch: true,
 		Shallow:      false,
 	}
-	clone := func(branch string, useReference bool) error {
+	defaultOptions := gitwork.CloneOptions{
+		SingleBranch: false,
+		Shallow:      false,
+	}
+	cloneBranch := func(branch string, useReference bool) error {
 		if useReference {
-			if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch, options); cloned || err != nil {
+			if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch, branchOptions); cloned || err != nil {
 				return err
 			}
 		}
@@ -501,30 +574,78 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 			watch.Stall = 0
 		}
 		args = append(args, "--", cloneRemoteForGit(ctx, remote), ".")
-		if _, err := gitwork.WatchClone(ctx, workspace, watch, options, args...); err != nil {
+		if _, err := gitwork.WatchClone(ctx, workspace, watch, branchOptions, args...); err != nil {
 			return fmt.Errorf("git clone: %w", err)
 		}
 		return nil
 	}
-	reset := resetCloneDestination
-	if liveDockerSandbox(workspace) {
-		reset = func(string) error { return nil }
+	cloneDefault := func(useReference bool) error {
+		args := []string{"--no-hardlinks"}
+		watch := cloneWatch(repository)
+		if useReference && localIsGit && cloneURL != "" && localPath != cloneURL {
+			args = append(args, "--reference", localPath, "--dissociate")
+			watch.Stall = 0
+		}
+		args = append(args, "--", cloneRemoteForGit(ctx, remote), ".")
+		if _, err := gitwork.WatchClone(ctx, workspace, watch, defaultOptions, args...); err != nil {
+			return fmt.Errorf("git clone: %w", err)
+		}
+		return nil
 	}
-	if err := reset(workspace); err != nil {
+	initCommitRepo := func(commit string) error {
+		if _, err := runGit(ctx, workspace, "init", "-q", "."); err != nil {
+			return fmt.Errorf("git init: %w", err)
+		}
+		if _, err := gitC(ctx, workspace, "remote", "add", "--", "origin", cloneRemoteForGit(ctx, remote)); err != nil {
+			return fmt.Errorf("git remote add: %w", err)
+		}
+		if _, err := gitC(ctx, workspace, "fetch", "--depth=1", "origin", commit); err != nil {
+			return fmt.Errorf("git fetch %s: %w", commit, err)
+		}
+		return nil
+	}
+
+	// Always clear any stale/incomplete contents in workspace (resetCloneDestination
+	// empties children without unlinking workspace, keeping Docker bind-mount inodes valid).
+	if err := resetCloneDestination(workspace); err != nil {
 		return err
 	}
-	if err := clone(baseBranch, true); err != nil {
-		if procwatch.Stopped(err) || ctx.Err() != nil {
-			return err
+	if rawBaseCommit != "" {
+		if err := cloneBranch(baseBranch, true); err != nil {
+			if procwatch.Stopped(err) || ctx.Err() != nil {
+				return err
+			}
+			if clearErr := resetCloneDestination(workspace); clearErr != nil {
+				return clearErr
+			}
+			// Branch may have been renamed (e.g. main -> trunk) while the frozen
+			// BaseCommit still exists in the repository; retry without --branch.
+			if defaultErr := cloneDefault(false); defaultErr != nil {
+				if procwatch.Stopped(defaultErr) || ctx.Err() != nil {
+					return defaultErr
+				}
+				if clearErr := resetCloneDestination(workspace); clearErr != nil {
+					return clearErr
+				}
+				if initErr := initCommitRepo(rawBaseCommit); initErr != nil {
+					return fmt.Errorf("prepare replay snapshot for commit %s: %w", rawBaseCommit, initErr)
+				}
+			}
 		}
-		if gitwork.UsesSSH(ctx) && !localIsGit {
-			return err
-		}
-		if clearErr := reset(workspace); clearErr != nil {
-			return clearErr
-		}
-		if retryErr := clone(baseBranch, false); retryErr != nil {
-			return retryErr
+	} else {
+		if err := cloneBranch(baseBranch, true); err != nil {
+			if procwatch.Stopped(err) || ctx.Err() != nil {
+				return err
+			}
+			if gitwork.UsesSSH(ctx) && !localIsGit {
+				return err
+			}
+			if clearErr := resetCloneDestination(workspace); clearErr != nil {
+				return clearErr
+			}
+			if retryErr := cloneBranch(baseBranch, false); retryErr != nil {
+				return retryErr
+			}
 		}
 	}
 	if origin := strings.TrimSpace(cloneURL); origin != "" {
@@ -532,20 +653,36 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 			return fmt.Errorf("set origin url: %w", err)
 		}
 	}
-	if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
-		if err := gitwork.FetchBranch(ctx, workspace, baseBranch); err != nil {
-			return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
+
+	var targetRef string
+	if rawBaseCommit != "" {
+		if _, ok := gitRevParse(ctx, workspace, rawBaseCommit+"^{commit}"); !ok {
+			_, fetchCommitErr := gitC(ctx, workspace, "fetch", "--depth=1", "origin", rawBaseCommit)
+			if _, ok := gitRevParse(ctx, workspace, rawBaseCommit+"^{commit}"); !ok {
+				// Some Git hosts disallow fetching an unadvertised raw SHA directly;
+				// pull advertised branch heads (including renamed or work branches) before failing.
+				_, fetchAllErr := gitC(ctx, workspace, "fetch", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
+				if _, ok := gitRevParse(ctx, workspace, rawBaseCommit+"^{commit}"); !ok {
+					if fetchCommitErr != nil {
+						return fmt.Errorf("replay base commit %s is unavailable: %w", rawBaseCommit, fetchCommitErr)
+					}
+					if fetchAllErr != nil {
+						return fmt.Errorf("replay base commit %s is unavailable: %w", rawBaseCommit, fetchAllErr)
+					}
+					return fmt.Errorf("replay base commit %s is unavailable in repository", rawBaseCommit)
+				}
+			}
 		}
+		targetRef = rawBaseCommit
+	} else {
+		if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
+			if err := gitwork.FetchBranch(ctx, workspace, baseBranch); err != nil {
+				return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
+			}
+		}
+		targetRef = "origin/" + baseBranch
 	}
-	targetRef := "origin/" + baseBranch
-	if baseCommit := strings.TrimSpace(repository.BaseCommit); isGitCommitSHA(baseCommit) {
-		if _, ok := gitRevParse(ctx, workspace, baseCommit+"^{commit}"); !ok {
-			_, _ = gitC(ctx, workspace, "fetch", "--depth=1", "origin", baseCommit)
-		}
-		if _, ok := gitRevParse(ctx, workspace, baseCommit+"^{commit}"); ok {
-			targetRef = baseCommit
-		}
-	}
+
 	if _, err := gitC(ctx, workspace, "checkout", "--force", "-B", "agentflow-base", targetRef); err != nil {
 		return fmt.Errorf("checkout replay baseline %s: %w", targetRef, err)
 	}
@@ -560,7 +697,11 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 	if err := stripReplayRepositoryRemotes(ctx, workspace); err != nil {
 		return err
 	}
-	return gitwork.RecordBaselineContext(ctx, workspace, "")
+	if err := gitwork.RecordBaselineContext(ctx, workspace, ""); err != nil {
+		return err
+	}
+	checkedOutSHA := readRepositoryHeadCommit(workspace)
+	return markReplaySnapshotReady(workspace, checkedOutSHA)
 }
 
 func stripReplayRepositoryRemotes(ctx context.Context, workspace string) error {
@@ -598,21 +739,26 @@ func stripReplayRepositoryRemotes(ctx context.Context, workspace string) error {
 	return nil
 }
 
-func readRepositoryBaselineCommit(workspace string) string {
-	if data, err := os.ReadFile(gitwork.BaselinePath(workspace)); err == nil {
-		if sha := strings.TrimSpace(string(data)); isGitCommitSHA(sha) {
-			return sha
-		}
-	}
+func readRepositoryHeadCommit(workspace string) string {
 	if sha, ok := gitRevParse(context.Background(), workspace, "HEAD"); ok && isGitCommitSHA(sha) {
 		return sha
 	}
 	return ""
 }
 
+func readRepositoryBaselineCommit(workspace string) string {
+	if data, err := os.ReadFile(gitwork.BaselinePath(workspace)); err == nil {
+		if sha := strings.TrimSpace(string(data)); isGitCommitSHA(sha) {
+			return sha
+		}
+	}
+	return readRepositoryHeadCommit(workspace)
+}
+
 // recordRunRepositoryBaseCommits freezes each bound repository's checked-out
-// baseline SHA onto the run record so later evolution replays reproduce the
-// same commit rather than drifting with newer commits on BaseBranch.
+// HEAD SHA onto the run record so later evolution replays reproduce the exact
+// starting commit (including continued work-branch commits) while keeping
+// .git/agentflow-baseline's patch-comparison semantics intact.
 func (e *Engine) recordRunRepositoryBaseCommits(runID, workspace string) {
 	if e == nil || strings.TrimSpace(runID) == "" || strings.TrimSpace(workspace) == "" {
 		return
@@ -625,7 +771,7 @@ func (e *Engine) recordRunRepositoryBaseCommits(runID, workspace string) {
 			if rc == nil || strings.TrimSpace(rc.RepositoryID) == "" || strings.TrimSpace(rc.BaseCommit) != "" {
 				return
 			}
-			if sha := readRepositoryBaselineCommit(repositoryWorkspacePath(workspace, *rc)); sha != "" {
+			if sha := readRepositoryHeadCommit(repositoryWorkspacePath(workspace, *rc)); sha != "" {
 				rc.BaseCommit = sha
 			}
 		}

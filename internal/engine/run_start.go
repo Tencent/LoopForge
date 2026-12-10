@@ -185,19 +185,14 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	if executionContext.IsEvolutionReplay() && len(repositories) > 0 && strings.TrimSpace(executionContext.ExecutionMode) == "" && !executionContext.ExecutionPinned && !e.cloudPoolRequired(executionContext.ProjectID) {
-		executionContext.ExecutionMode = domain.ExecutionModeCloud
-		executionContext.ExecutionPinned = true
-	}
-	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	var autoAssign bool
 	if executionContext.IsEvolutionReplay() {
-		effectiveCtx := executionContext
-		if autoAssign {
-			effectiveCtx.ExecutionMode = domain.ExecutionModeRunner
-		}
-		if err := e.validateEvolutionReplayDefinition(wf, repositories, effectiveCtx); err != nil {
+		executionContext, autoAssign = e.resolveEvolutionReplayTarget(wf, repositories, executionContext)
+		if err := e.validateEvolutionReplayDefinition(wf, repositories, evolutionReplayValidationContext(executionContext, autoAssign)); err != nil {
 			return domain.Run{}, err
 		}
+	} else {
+		autoAssign = e.selectSOPExecutionTarget(&executionContext, !workspace)
 	}
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {

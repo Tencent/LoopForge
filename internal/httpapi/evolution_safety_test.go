@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 )
 
 func TestEvolutionSharedAssetCannotStartOrPublish(t *testing.T) {
@@ -187,5 +188,37 @@ func TestEvolutionBoundRepositoryCloudSampleRunsReplay(t *testing.T) {
 		if run.Repository.BaseCommit != sha {
 			t.Fatalf("replay run lost BaseCommit: got %q, want %q", run.Repository.BaseCommit, sha)
 		}
+	}
+}
+
+func TestEvolutionMandatoryCloudPoolRejectsBeforeImprover(t *testing.T) {
+	env := newEvoTestEnv(t)
+	source := env.seedRun(t, "cloud-then-pool-source", "failed", "failed", "failed")
+	source.Repository.RepositoryID = "bound-repo"
+	source.ExecutionContext.ExecutionMode = domain.ExecutionModeCloud
+	if err := env.store.PutRun(source); err != nil {
+		t.Fatal(err)
+	}
+	env.engine.ConfigureCloudRunnerPool(engine.CloudRunnerPool{
+		Label:    "cloud-pool",
+		Projects: []string{"evo-p"},
+		Required: true,
+	})
+	called := make(chan struct{}, 1)
+	setEvoImproveForTest(func(context.Context, domain.EvoProposal, string, string, domain.User) (string, error) {
+		called <- struct{}{}
+		return "", nil
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+	p := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
+	failed := env.waitProposal(t, p.ID, domain.EvoProposalFailed)
+	if !strings.Contains(failed.Error, "远程执行机器") || len(env.store.EvoReplays(p.ID)) != 0 {
+		t.Fatalf("mandatory cloud pool sample was not rejected before improver: %+v", failed)
+	}
+	select {
+	case <-called:
+		t.Fatal("mandatory cloud pool sample incurred a model call")
+	default:
 	}
 }
