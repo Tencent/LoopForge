@@ -1,4 +1,7 @@
+import { useMemo } from 'react'
 import type { LfCore } from '../../core/core'
+import { useResource } from '../../core/resource'
+import { conversationResource, pendingItems } from '../conversation/model'
 import { NS, type T } from '../../core/locale'
 import { LoopForgeMark } from '../../ui/icons'
 import { LfRoot } from '../../ui/root'
@@ -34,10 +37,18 @@ export function panelFeature(core: LfCore) {
   function TitleEntry({ sessionId, t }: { sessionId: string; t?: T }) {
     return <LfRoot core={core} t={t} area="panel-title" as="span" className="lf-inline"><PanelTitle sessionId={sessionId} /></LfRoot>
   }
+  // The dock slot is a spaced column: an entry with nothing to show must not
+  // render an element at all, or the composer shifts by one gap.
   function DockEntry({ sessionId, t }: { sessionId: string; t?: T }) {
     const loopforge = useIsLoopForge(core, sessionId)
-    if (!loopforge) return null
-    return <LfRoot core={core} t={t} area="pending-dock" className="lfq-dock-root"><PendingDock sessionId={sessionId} onOpen={() => openPanel(core, sessionId)} /></LfRoot>
+    return loopforge ? <PendingDockGate sessionId={sessionId} t={t} /> : null
+  }
+  function PendingDockGate({ sessionId, t }: { sessionId: string; t?: T }) {
+    const resource = useMemo(() => conversationResource(core, sessionId), [sessionId])
+    const { data } = useResource(resource)
+    const items = pendingItems(data)
+    if (!items.length) return null
+    return <LfRoot core={core} t={t} area="pending-dock" className="lfq-dock-root"><PendingDock items={items} onOpen={() => openPanel(core, sessionId)} /></LfRoot>
   }
 
   return {

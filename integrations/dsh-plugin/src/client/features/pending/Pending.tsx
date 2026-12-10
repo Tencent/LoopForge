@@ -1,12 +1,11 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { toLfError, type LfError } from '../../core/errors'
-import { useResource } from '../../core/resource'
 import { ErrorNotice } from '../../ui/ErrorNotice'
 import { ChevronRight, Shield, Spinner, Warn } from '../../ui/icons'
 import { useLf } from '../../ui/root'
 import { Select } from '../../ui/Select'
 import {
-  confirmDraft, conversationResource, decideNative, decideProposal, fetchRun, pendingItems, pendingSummary, runAction, sendAsPerson,
+  confirmDraft, decideNative, decideProposal, fetchRun, pendingSummary, runAction, sendAsPerson,
   type Draft, type PendingItem, type RunDetail,
 } from '../conversation/model'
 
@@ -216,12 +215,7 @@ function GateCard({ sessionId, item, onChanged }: { sessionId: string; item: Ext
 }
 
 /** "N 项等你处理 · most urgent · 去处理" above the composer; it never opens the panel by itself. */
-export function PendingDock({ sessionId, onOpen }: { sessionId: string; onOpen: () => void }) {
-  const { core } = useLf()
-  const resource = useMemo(() => conversationResource(core, sessionId), [core, sessionId])
-  const { data } = useResource(resource)
-  const items = pendingItems(data)
-  if (!items.length) return null
+export function PendingDock({ items, onOpen }: { items: PendingItem[]; onOpen: () => void }) {
   return (
     <div className="lfq-dock" role="status" aria-live="polite">
       <span className="lfq-dock-mark" aria-hidden>⏸</span>

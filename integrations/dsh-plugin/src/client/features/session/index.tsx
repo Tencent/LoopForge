@@ -4,17 +4,35 @@ import { NS, type T } from '../../core/locale'
 import { LfRoot } from '../../ui/root'
 import { ModelButton } from '../composer/ModelButton'
 import { PlaceRow } from '../place/PlaceRow'
-import { useIsLoopForge } from './hooks'
+import { useEffect } from 'react'
+import { useStore } from '../../core/store'
+import { composerResource, useIsLoopForge } from './hooks'
 import { SESSION_CSS } from './styles'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+// Entries render no element until their data is ready: slot rows are spaced
+// flex containers, so an empty element still moves the host's own controls.
 function entry(core: LfCore, area: string, render: (sessionId: string) => React.ReactNode) {
   return function Entry({ sessionId, t }: { sessionId: string; t?: T }) {
     const loopforge = useIsLoopForge(core, sessionId)
+    const ready = useStore(composerResource(core, sessionId).store, state => !!state.data)
     if (!loopforge) return null
-    return <LfRoot core={core} t={t} area={area} as="span" className="lf-inline">{render(sessionId)}</LfRoot>
+    return ready
+      ? <LfRoot core={core} t={t} area={area} as="span" className="lf-inline">{render(sessionId)}</LfRoot>
+      : <><WarmUp core={core} sessionId={sessionId} /><HostCompatOnly /></>
   }
+}
+
+/** Starts loading the composer state without rendering anything. */
+function WarmUp({ core, sessionId }: { core: LfCore; sessionId: string }) {
+  useEffect(() => composerResource(core, sessionId).watch(), [core, sessionId])
+  return null
+}
+
+/** Hides the host controls LoopForge replaces even before the plugin's own controls appear. */
+function HostCompatOnly() {
+  return <HostCompat />
 }
 
 /** The conversation's own LoopForge controls: model button, "machine › project", host compatibility. */
