@@ -19,15 +19,29 @@ test('GitHub authorization has a separate manual token path',async({page},info)=
   const panel=page.locator('#credentialPanel');
   await expect(panel).toBeVisible();
   const add=panel.getByRole('button',{name:'新增 Git 配置',exact:true});
-  const chooser=await add.isVisible();
   const row=panel.locator('[data-credential-row="gitToken"]');
-  if(chooser)await expect(row).toHaveCount(0);
-  else await expect(row).toContainText('GitHub');
-  await page.screenshot({path:info.outputPath('github-settings.png'),fullPage:true});
-  if(chooser){
+  // The Git add menu stays available for further credential types once one is
+  // configured, and picking GitHub then reveals the configured row instead of
+  // opening the wizard, so the row — not the always-visible chooser — tells
+  // the two account states apart.
+  const configured=(await row.count())>0;
+  if(configured){
+    await expect(row).toContainText('GitHub');
+    await page.screenshot({path:info.outputPath('github-settings.png'),fullPage:true});
     await add.click();
     await page.getByRole('listbox',{name:'新增 Git 配置',exact:true}).getByRole('option',{name:'GitHub',exact:true}).click();
-  }else await row.locator('[data-credential-act="setup"]').click();
+    // The configured row opens in place of the wizard; its replace form is
+    // this account state's manual token path.
+    await expect(row).toHaveClass(/is-open/);
+    await expect(row.locator('[data-credential-act="replace"]')).toBeVisible();
+    expect(errors).toEqual([]);
+    expect(failed).toEqual([]);
+    return;
+  }
+  await expect(row).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('github-settings.png'),fullPage:true});
+  await add.click();
+  await page.getByRole('listbox',{name:'新增 Git 配置',exact:true}).getByRole('option',{name:'GitHub',exact:true}).click();
   const wizard=page.locator('#credentialWizard');
   if(capability.enabled){
     await expect(wizard.locator('[data-github-start]')).toBeVisible();
