@@ -26,6 +26,7 @@
 - Studio 使用 `/login.html` 密码登录后签发的 HttpOnly Cookie；`POST /api/auth/password` 需要同源 Origin 和 JSON `{login,password}`。
 - 登录用户在「接入方式 → 我的 Token」申请个人 Token；REST API 与 MCP 使用
   `Authorization: Bearer afp_<token>`。
+- API 客户端可以用同一 Token 请求 `GET /api/auth/current` 查询所属用户。过期或撤销的 Token 返回 `401`。
 - Token 明文只展示一次，支持有效期、最近使用时间和即时撤销。
 - `GET/POST /api/auth/tokens`、`DELETE /api/auth/tokens/{id}` 只接受登录 Cookie，
   不允许 Bearer Token 自行创建更多 Token。
@@ -41,6 +42,9 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 ```
 
 ### 通用响应和状态码
+
+`GET /api/projects` 和 `GET /api/runs` 返回数组，空结果为 `[]`。
+助手引用选项 `GET /api/assistant/references` 默认返回数组。使用 `scope=all` 时按页返回 `items` 和 `nextOffset`。
 
 错误通常为：
 
@@ -156,6 +160,10 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 | `POST` | `/api/sync/create` |
 
 ## 公共能力发现与 MCP
+
+已确认的工具调用可以携带 `X-AgentFlow-Chat-Session`，让支持会话工作区的操作找到对应上下文。
+工具的访问权限由调用者身份和目标资源决定。普通只读工具可以独立于会话使用。
+对话中的草稿回执用于展示执行结果，客户端需要核对需求或运行的当前状态时，按回执中的 ID 读取对应资源。
 
 ### `GET /api/capabilities`
 

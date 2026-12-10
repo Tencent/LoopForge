@@ -216,6 +216,19 @@ func (h *authHandlers) syncAuthUserRecord(user *auth.User, source string) {
 func (h *authHandlers) authCurrent(c *gin.Context) {
 	r := c.Request
 
+	// API clients use the same bearer identity as REST and MCP. Looking up
+	// that identity must not mint an interactive browser session.
+	if _, supplied := bearerToken(r); supplied {
+		user, ok := h.requestUser(r, true)
+		if !ok {
+			c.Header("WWW-Authenticate", `Bearer realm="AgentFlow"`)
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"user": h.annotateUser(user), "authRequired": authRequired(), "appDomain": h.getAuthClient().Config().AppDomain})
+		return
+	}
+
 	// 1. 优先检查认证网关透传的员工身份 Header
 	staffName := gatewayLoginName(r)
 	if staffName != "" {

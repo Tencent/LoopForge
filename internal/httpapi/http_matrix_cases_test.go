@@ -231,6 +231,16 @@ func TestAuthRunnerScheduleSyncValidationHTTP(t *testing.T) {
 	}
 }
 
+func TestEmptyRunListsReturnArrays(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	for _, path := range []string{"/api/runs", "/api/runs?limit=5", "/api/runs?projectId=platform"} {
+		rec := cvBRequest(t, f, http.MethodGet, path, nil, true)
+		if rec.Code != http.StatusOK || !bytes.Equal(bytes.TrimSpace(rec.Body.Bytes()), []byte("[]")) {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestRunTaskEvalSuccessHTTP(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	run := domain.Run{
