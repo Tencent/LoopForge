@@ -298,7 +298,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				v.AssigneeUserID = current.ID
 			}
 		}
-		if v.ProjectID == "" || v.Title == "" {
+		if v.ProjectID == "" || strings.TrimSpace(v.Title) == "" {
 			c.JSON(400, map[string]string{"error": "projectId and title are required"})
 			return
 		}
