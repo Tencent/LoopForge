@@ -103,6 +103,23 @@ test('draft configuration locates its gate and the AI drawer fits the workflow a
   assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]');
 });
 
+test('a review gate cannot send work back to a later step', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={...clone(state.data.workflows[0]),id:'review-flow',projectId:state.projectFilter,
+      nodes:['plan','review','build','deliver'].map((id,i)=>({id,name:id,type:'approval',position:{x:i*300,y:80}})),
+      edges:[{source:'plan',target:'review'},{source:'review',target:'build'},{source:'build',target:'deliver'}]};
+    state.selectedNode='review';state.flowWantReject=true;renderProperties();
+  `);
+  const options = [...app.document.querySelectorAll('#rejectTarget option')].map(o=>o.value);
+  assert.deepEqual(options, ['', 'plan']);
+  assert.equal(app.evaluate("flowConnectCheck(state.workflow.nodes[1],state.workflow.nodes[3],'reject').ok"), false);
+  assert.equal(app.evaluate("setRejectTo('review','deliver')"), false);
+  assert.equal(app.evaluate("setRejectTo('review','plan')"), true);
+});
+
 test('flow designer adds, duplicates, connects, rejects, renames, arranges, and removes nodes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
