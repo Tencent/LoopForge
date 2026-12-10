@@ -1,0 +1,4 @@
+interface:
+  display_name: "LoopForge ops"
+  short_description: "Install and manage LoopForge with ./start.sh"
+  default_prompt: "Use $loopforge-ops to install or upgrade LoopForge with the documented ./start.sh commands and .env settings."
