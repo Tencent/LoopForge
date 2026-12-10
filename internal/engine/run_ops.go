@@ -209,6 +209,19 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	n.RouteDecision = routeDecision
 	n.FinishedAt = time.Now().UTC()
 	note := recordHumanContext(&r, nodeID, lang.Text("人工批准继续", "Approved to continue"), humanContext)
+	if r.WorkflowSnapshot.Squad != nil && n.SquadDecision == nil {
+		// A member can ask for human input before choosing a successor.
+		// Continue that turn so approval alone cannot complete the squad.
+		n.Status = "pending"
+		n.Feedback = note
+		n.ResumeSessionID = n.SessionID
+		n.GateResult = nil
+		n.Error, n.Activity = "", ""
+		n.FinishedAt = time.Time{}
+	} else {
+		n.Status = "succeeded"
+		n.FinishedAt = time.Now().UTC()
+	}
 	decision := "# Approval\n\nApproved by a human gate.\n"
 	if note != "" {
 		decision += "\n" + note + "\n"
@@ -366,6 +379,17 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			return fmt.Errorf("rework limit reached")
 		}
 	}
+	contextNodeID := req.NodeID
+	if wf.Squad != nil {
+		// Rewinding removes the later turns. Attach the note and its artifact
+		// to the attempt that will actually receive the feedback.
+		contextNodeID = target
+		if n := r.Nodes[req.NodeID]; n == nil || n.Status != "waiting_approval" || r.HasActiveNode() || (target != req.NodeID && !ancestors(wf, req.NodeID)[target]) {
+			return fmt.Errorf("请在小队等待审批时选择当前轮或之前的轮次返工")
+		}
+		rewindSquad(&r, target)
+		wf = r.WorkflowSnapshot
+	}
 	if err := e.guardRoutingRoleDrift(r, target); err != nil {
 		return err
 	}
@@ -404,7 +428,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.FinishedAt = time.Time{}
 			if id == target {
 				nr.ReworkCount++
-				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
+				nr.Feedback = recordHumanContext(&r, contextNodeID, req.Reason, req.Context)
 			} else {
 				nr.Feedback = ""
 			}
@@ -579,6 +603,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if !explicitNode && !replaySucceeded && (r.Status == "cancelled" || cleaned && !e.hasSavedWorkspaceCheckpoint(runID)) {
 		return fmt.Errorf("run workspace has been cleaned or scheduled for cleanup; this run can no longer be retried")
 	}
+	rewindSquad(&r, nodeID)
 	reset := descendants(r.WorkflowSnapshot, nodeID)
 	reset[nodeID] = true
 	wholeWorkflow := len(reset) >= len(r.WorkflowSnapshot.Nodes)
@@ -606,6 +631,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			return err
 		}
 		r, _ = e.repo.RunState(runID)
+		// The reload above restores the pre-rewind snapshot from storage, so
+		// the squad rewind done before the restore is lost. RewindSquad is
+		// idempotent; re-apply it so the replay still drops the later squad
+		// rounds and the kept round's decision.
+		rewindSquad(&r, nodeID)
 		if err := e.repo.ResetRunWorkspaceCleanup(runID); err != nil {
 			return err
 		}
@@ -934,6 +964,9 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
+	if r.WorkflowSnapshot.Squad != nil {
+		return fmt.Errorf("小队采用本次运行的成员名单")
+	}
 	if r.Status == "running" || r.HasActiveNode() || (r.Status != "waiting" && !domain.TerminalRunStatus(r.Status)) {
 		return fmt.Errorf("only a stopped run can update its LOOP")
 	}
@@ -1201,7 +1234,7 @@ func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation)
 }
 
 func overlayLatestNodeBindings(st *repo.Store, r *domain.Run, nodeIDs map[string]bool) {
-	if st == nil || r == nil || len(nodeIDs) == 0 {
+	if st == nil || r == nil || r.WorkflowSnapshot.Squad != nil || len(nodeIDs) == 0 {
 		return
 	}
 	// A frozen artifact condition resolves a contract by name, so pair this node
