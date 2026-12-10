@@ -20,7 +20,7 @@ async function englishPage(extra = []) {
 // Chinese left in product copy; user data (data-i18n-skip, data-i18n-data) may stay Chinese.
 function leftoverChinese(root, { skipHidden = false } = {}) {
   const left = [];
-  const skip = `[data-i18n-data],[data-i18n-skip],code${skipHidden ? ',[hidden]' : ''}`;
+  const skip = `[data-i18n-data],[data-i18n-message],[data-i18n-skip],code${skipHidden ? ',[hidden]' : ''}`;
   for (const el of [root, ...root.querySelectorAll('*')]) {
     if (el.closest(skip)) continue;
     for (const node of el.childNodes) if (node.nodeType === 3 && HAN.test(node.nodeValue)) left.push(node.nodeValue.trim());

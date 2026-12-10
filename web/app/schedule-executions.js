@@ -154,9 +154,9 @@ function scheduleExecConversationURL(e){
 }
 function scheduleExecSummaryLine(e){
   const error=String(e.error||'').trim();
-  // Errors are server copy (whole-string hits only); AI replies are user data
-  // and are never translated.
-  if(error)return `<p class="sched-exec-error${e.status==='waiting'?' is-warn':''}" data-i18n-data>${escapeHTML(error)}</p>`;
+  // Errors are server copy: explicit wrapped rules may translate them, while
+  // AI replies are user data and are never translated.
+  if(error)return `<p class="sched-exec-error${e.status==='waiting'?' is-warn':''}" data-i18n-message>${escapeHTML(error)}</p>`;
   if(e.jobKind==='assistant')return e.assistantMessage?`<p class="sched-exec-message" data-i18n-skip>${escapeHTML(e.assistantMessage)}</p>`:'';
   const runs=(e.runs||[]).filter(r=>r.runId).map(r=>r.issueTitle||r.issueId||r.runId);
   return `<p class="sched-exec-message">${lfT(`候选 ${Number(e.pulled)||0} · 启动 ${Number(e.dispatched)||0}`,`Candidates ${Number(e.pulled)||0} · Started ${Number(e.dispatched)||0}`)}${runs.length?` · <span data-i18n-skip>${escapeHTML(runs.join(lfT('、',', ')))}</span>`:''}</p>`;
@@ -176,10 +176,12 @@ function scheduleExecDetailHTML(e,detailId){
   const assistant=e.jobKind==='assistant';
   const field=(label,value)=>value?`<div><dt>${label}</dt><dd>${value}</dd></div>`:'';
   const error=String(e.error||'').trim();
+  // <pre> is skipped by the DOM pass, so product-owned error copy is translated here.
+  const errorText=error&&window.lfTranslateError?window.lfTranslateError(error):error;
   const runs=(e.runs||[]).filter(r=>r.runId);
   const runLinks=runs.length?`<div class="sched-exec-runs">${runs.map(r=>`<button type="button" class="sched-exec-run" data-open-exec-run="${escapeHTML(r.runId)}" title="${escapeHTML(lfT(`打开运行 ${r.runId}`,`Open run ${r.runId}`))}">${scheduleExecIcon('workflow',12)}<span data-i18n-skip>${escapeHTML(r.issueTitle||r.issueId||r.runId)}</span></button>`).join('')}</div>`:'';
   const finished=knownTime(e.finishedAt);
-  return `<tr class="sched-exec-detail" id="${detailId}" ${scheduleExecExpanded.has(e.id)?'':'hidden'}><td colspan="8"><div class="sched-exec-detail-body"><dl class="sched-exec-fields">${field('触发方式',escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin)))}${field('开始时间',escapeHTML(scheduleExecTimeLabel(e.startedAt)))}${field('结束时间',finished?escapeHTML(scheduleExecTimeLabel(e.finishedAt)):'')}${field('耗时',e.status==='running'?'进行中':escapeHTML(scheduleExecDurationLabel(e.durationMs)))}${field('Trace ID',e.traceId?`<code>${escapeHTML(e.traceId)}</code>`:'')}${assistant?'':field('候选 / 启动',`${Number(e.pulled)||0} / ${Number(e.dispatched)||0}`)}${scheduleExecUsageDetailHTML(e)}</dl>${error?`<div class="sched-exec-detail-text is-error"><b>错误</b><pre>${escapeHTML(error)}</pre></div>`:''}${!error&&assistant&&e.assistantMessage?`<div class="sched-exec-detail-text"><b>AI 回复</b><pre>${escapeHTML(e.assistantMessage)}</pre></div>`:''}${runLinks?`<div class="sched-exec-detail-text"><b>派发运行</b>${runLinks}</div>`:''}</div></td></tr>`;
+  return `<tr class="sched-exec-detail" id="${detailId}" ${scheduleExecExpanded.has(e.id)?'':'hidden'}><td colspan="8"><div class="sched-exec-detail-body"><dl class="sched-exec-fields">${field('触发方式',escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin)))}${field('开始时间',escapeHTML(scheduleExecTimeLabel(e.startedAt)))}${field('结束时间',finished?escapeHTML(scheduleExecTimeLabel(e.finishedAt)):'')}${field('耗时',e.status==='running'?'进行中':escapeHTML(scheduleExecDurationLabel(e.durationMs)))}${field('Trace ID',e.traceId?`<code>${escapeHTML(e.traceId)}</code>`:'')}${assistant?'':field('候选 / 启动',`${Number(e.pulled)||0} / ${Number(e.dispatched)||0}`)}${scheduleExecUsageDetailHTML(e)}</dl>${error?`<div class="sched-exec-detail-text is-error"><b>错误</b><pre>${escapeHTML(errorText)}</pre></div>`:''}${!error&&assistant&&e.assistantMessage?`<div class="sched-exec-detail-text"><b>AI 回复</b><pre>${escapeHTML(e.assistantMessage)}</pre></div>`:''}${runLinks?`<div class="sched-exec-detail-text"><b>派发运行</b>${runLinks}</div>`:''}</div></td></tr>`;
 }
 // Every row has the same two action slots, so ⋯ lines up down the column:
 // the primary slot says why there is nothing to open instead of vanishing.
