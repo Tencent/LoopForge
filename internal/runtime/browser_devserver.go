@@ -285,8 +285,13 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	// Pipe, not a shared bytes.Buffer: os/exec would copy the child's stderr on
+	// its own goroutine, which raced the read below. Only a failed handshake
+	// reports it, so the pipe stays unread on the success path.
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -303,8 +308,12 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	select {
 	case err := <-ready:
 		if err != nil {
+			// Read the relay's stderr before closing the connection: Close calls
+			// cmd.Wait, which closes the StderrPipe and would race this read
+			// into an empty string, degrading "ECONNREFUSED" to "EOF".
+			msg := strings.TrimSpace(readStderr(stderr))
 			_ = conn.Close()
-			if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			if msg != "" {
 				return nil, errors.New(msg)
 			}
 			return nil, err
@@ -316,6 +325,23 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	case <-time.After(15 * time.Second):
 		_ = conn.Close()
 		return nil, errors.New("连接开发服务器超时")
+	}
+}
+
+// readStderr drains a relay's stderr once it has exited (Close kills it), with a
+// short bound so a grandchild that inherited the pipe cannot hang the dial.
+func readStderr(r io.Reader) string {
+	done := make(chan string, 1)
+	go func() {
+		var buf bytes.Buffer
+		_, _ = io.Copy(&buf, io.LimitReader(r, 64<<10))
+		done <- buf.String()
+	}()
+	select {
+	case msg := <-done:
+		return msg
+	case <-time.After(500 * time.Millisecond):
+		return ""
 	}
 }
 

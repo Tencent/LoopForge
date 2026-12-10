@@ -107,7 +107,10 @@ for (const project of projects) {
         // The AI workbench is the native chat app inside an iframe.
         const content = view === 'collaboration' ? page.frameLocator('#chatNextFrame').locator('body') : pane;
         await expect.poll(async () => (await content.innerText()).trim().length, { message: `${view} rendered nothing` }).toBeGreaterThan(10);
-        await expect(pane.locator('text=/undefined|NaN|\\[object Object\\]/')).toHaveCount(0);
+        // Word boundaries keep the guard on rendered symptoms: a random runner
+        // bind code (base64 of random bytes) can contain "NaN" inside its
+        // token run, which must not read as a rendering bug.
+        await expect(pane.locator('text=/\\bundefined\\b|\\bNaN\\b|\\[object Object\\]/')).toHaveCount(0);
         await page.screenshot({ path: test.info().outputPath(`${projectId}-${view}.png`), fullPage: false });
         expect(errors.slice(before), `errors on ${view}`).toEqual([]);
       });
