@@ -49,8 +49,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
 			return
 		}
-		if msg := catalogNameError(locale.Request(r), body.Name); msg != "" {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+		if !validateNameLength(c, body.Name) {
 			return
 		}
 		v := body.Project

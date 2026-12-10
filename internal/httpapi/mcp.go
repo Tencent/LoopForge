@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -44,8 +43,7 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 		if !decode(c, &v) {
 			return
 		}
-		if msg := catalogNameError(locale.Request(c.Request), v.Name); msg != "" {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+		if !validateNameLength(c, v.Name) {
 			return
 		}
 		existing, found := h.repo.MCPServer(v.ID)
@@ -59,8 +57,14 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 			}
 			v.Scope, v.ProjectID, v.OwnerUserID = existing.Scope, existing.ProjectID, existing.OwnerUserID
 			v.MarketID, v.IconURL = "", ""
-		} else if !h.authorizeMCPDestination(c, &v) {
-			return
+		} else {
+			if err := domain.ValidateResourceID(v.ID); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": "MCP " + err.Error()})
+				return
+			}
+			if !h.authorizeMCPDestination(c, &v) {
+				return
+			}
 		}
 		saved, err := h.repo.SaveMCPServers(repo.MCPServerChange{Definition: v, Previous: existing})
 		if err != nil {
