@@ -73,3 +73,40 @@ func TestBusinessCompletionToMerge(t *testing.T) {
 		})
 	}
 }
+
+func TestBusinessCompletionToMergeFromDeliveryArtifact(t *testing.T) {
+	for _, tc := range []struct {
+		name, project string
+	}{
+		{"GitHub", "github:example/repo"},
+		{"Gongfeng", "example/repo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			completed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+			run := domain.Run{ID: "delivery-run", Status: "succeeded", CreatedAt: completed.Add(-time.Hour)}
+			if err := s.DB.Create(&runArtifactRow{ID: "delivery", RunID: run.ID, Name: "mr-body",
+				Content: domain.GongfengMRURL(tc.project, 7)}).Error; err != nil {
+				t.Fatal(err)
+			}
+			runs := []domain.Run{run}
+			refs, err := s.AnalyticsRepo.businessDeliveryMRs(runs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := businessIssueTiming{issue: domain.Issue{ID: "issue"}, runs: runs}
+			states := map[domain.MRDeliveryKey]domain.MRDeliveryState{
+				{Project: tc.project, IID: 7}: {IssueID: "issue", MergedAt: completed.Add(time.Hour)},
+			}
+			events := map[string][]domain.RunEvent{run.ID: {{Type: "run.succeeded", Timestamp: completed}}}
+			got := businessCompletionToMerge(item, refs, states, events, domain.AnalyticsFilter{})
+			if len(got) != 1 || got[0].missing || got[0].beforeCompletion || got[0].duration != time.Hour.Milliseconds() {
+				t.Fatalf("want one 60-minute sample from %s artifact, got %+v", tc.name, got)
+			}
+		})
+	}
+}
