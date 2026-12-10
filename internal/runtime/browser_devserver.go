@@ -285,11 +285,8 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	if err != nil {
 		return nil, err
 	}
-	// os/exec copies the child's stderr on its own goroutine, so the buffer is
-	// read below while that copy may still be writing; bytes.Buffer is not safe
-	// for concurrent use and the race detector flags it.
-	// Pipe, not /dev/null: os/exec then copies the child's stderr on its own
-	// goroutine, which is what raced a bytes.Buffer here. Only a failed handshake
+	// Pipe, not a shared bytes.Buffer: os/exec would copy the child's stderr on
+	// its own goroutine, which raced the read below. Only a failed handshake
 	// reports it, so the pipe stays unread on the success path.
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -311,8 +308,12 @@ func dialExecPort(ctx context.Context, name string, args ...string) (net.Conn, e
 	select {
 	case err := <-ready:
 		if err != nil {
+			// Read the relay's stderr before closing the connection: Close calls
+			// cmd.Wait, which closes the StderrPipe and would race this read
+			// into an empty string, degrading "ECONNREFUSED" to "EOF".
+			msg := strings.TrimSpace(readStderr(stderr))
 			_ = conn.Close()
-			if msg := strings.TrimSpace(readStderr(stderr)); msg != "" {
+			if msg != "" {
 				return nil, errors.New(msg)
 			}
 			return nil, err
