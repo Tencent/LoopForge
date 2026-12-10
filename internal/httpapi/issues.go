@@ -428,9 +428,6 @@ func (h issuesHandlers) issues(c *gin.Context) {
 	}
 }
 
-// mergeIssueEdit fills fields the editor left empty from the stored issue.
-// The editor payload does not round-trip the audit log, so the server copy
-// of Operations always wins.
 // blankIssueTitle reports whether a title would render as an empty row.
 // Trimming whitespace alone misses invisible format characters: a title made
 // only of zero-width spaces or a BOM is just as unidentifiable in the list.
@@ -440,6 +437,9 @@ func blankIssueTitle(title string) bool {
 	}) == ""
 }
 
+// mergeIssueEdit fills fields the editor left empty from the stored issue.
+// The editor payload does not round-trip the audit log, so the server copy
+// of Operations always wins.
 func mergeIssueEdit(v, existing domain.Issue) domain.Issue {
 	if v.ProjectID == "" {
 		v.ProjectID = existing.ProjectID
