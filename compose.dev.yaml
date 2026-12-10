@@ -9,6 +9,8 @@ services:
       args:
         LOOPFORGE_BUILD_JOBS: ${LOOPFORGE_BUILD_JOBS:-}
         LOOPFORGE_COMMIT: ${LOOPFORGE_COMMIT:-}
+        LOOPFORGE_BUILD_DATE: ${LOOPFORGE_BUILD_DATE:-}
         CODEBUDDY_PACKAGE: ${CODEBUDDY_PACKAGE-@tencent-ai/codebuddy-code@2.167.0}
     environment:
+      LOOPFORGE_UPDATE_MODE: source
       AGENTFLOW_ISOLATED_IMAGE: loopforge-platform:local

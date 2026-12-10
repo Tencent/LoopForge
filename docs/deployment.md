@@ -71,10 +71,12 @@ Run it as the installation owner, including an ordinary Linux user. If that user
 
 `compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.5`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
-To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
+Open **Settings → Version and updates** to see the installed version, date and release history. The workbench checks the official stable GitHub Release in the background, and **Check for updates** refreshes it on demand. With the official pinned Compose stack, a platform administrator can select **Upgrade to …** when the target supports a direct upgrade from the installed release. Schedule this operation after active jobs finish. A detached worker checks out the official tag and runs the target release's `./start.sh pull`. The page reconnects after the API restarts. The worker retains its exit status and logs in the container named `<compose-project>-platform-upgrade` until the next upgrade.
+
+The worker checks that the checkout is clean and that its `.env` reproduces the running platform's environment, bind mounts and published ports before switching tags. For older installations, custom deployments, or releases requiring operator-run migrations, update the checkout first, apply the manual steps in the tagged release notes, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
 ```bash
-git fetch --tags && git checkout vX.Y.Z
+git fetch --tags && git checkout "$release_tag"  # set release_tag to the tag shown in the update page
 ./start.sh pull
 ```
 
@@ -124,6 +126,8 @@ Enable **Keep dependency download cache** on a platform-hosted Docker sandbox pr
 ### Access and release publishing
 
 Pushing a `vX.Y.Z` tag on `main` runs the `release` workflow once the `platform` workflow has passed on that commit. The tagged `compose.yaml` must already pin `loopforge:X.Y.Z`. It publishes `ghcr.io/<owner>/loopforge` as `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, smoke-tests the pushed digest with `./start.sh`, and creates the GitHub Release. Forks publish under their own owner; set the GHCR package visibility/access for your team before distributing the image. Images are pulled only when missing by default; use an immutable tag/digest, or set `LOOPFORGE_PULL_POLICY=always` when updating a mutable tag. Existing `.env` values take precedence; change the saved image or URL there when updating an installation. Compose waits for the API's health check with a bounded timeout before installing schema extensions and seeds.
+
+For each new platform release, increment the semantic version: the updater compares semantic versions, so each stable release must use a higher `X.Y.Z` than the release it supersedes. For a stable release, prepend its tag, ISO date and bilingual summary to `internal/platformupdate/releases.json`. Set its optional `upgradeFrom` to the oldest stable version from which the target's Compose scripts handle all required migrations. Omit it when an operator must intervene. Prereleases use `vX.Y.Z-rc.N` and stay off the stable update channel.
 
 On a password-only installation, open the platform and create the first account in the browser. If no administrator is configured, the login page offers this setup step and grants the account platform administration.
 

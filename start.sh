@@ -40,7 +40,10 @@ compose() {
 lock_compose_upgrade() {
   (umask 077 && mkdir -p .local)
   # Keep the lock on the shell's file descriptor until the command exits.
-  exec 9>>.local/compose-upgrade.lock
+  # A web upgrade holds the same lock across checkout and the target script.
+  if ! python3 -c 'import os,sys; sys.exit(not os.path.samestat(os.fstat(9), os.stat(".local/compose-upgrade.lock")))' 2>/dev/null; then
+    exec 9>>.local/compose-upgrade.lock
+  fi
   python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
     docker_access_fail 'Could not lock the installation. Wait for any running upgrade to finish and retry.'
 }

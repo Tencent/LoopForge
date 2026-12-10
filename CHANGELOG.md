@@ -2,6 +2,10 @@
 
 Platform releases use `vX.Y.Z` tags and publish `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+- Settings → Version and updates shows the installed build, release dates and changes. The workbench announces new stable releases. Platform administrators can upgrade compatible official Compose installations from this page and follow the result across a restart.
+
 ## 0.4.5 — English interface fixes and child LOOP status
 
 - Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.

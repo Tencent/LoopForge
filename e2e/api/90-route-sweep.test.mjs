@@ -118,6 +118,19 @@ test('OTLP ingest accepts an empty export', async () => {
   await status('POST', '/api/otel/v1/traces', {}, [200, 202]);
 });
 
+test('platform update rejects an empty target before scheduling an upgrade', async () => {
+  const viewer = await get('/api/platform/updates');
+  assert.ok(viewer.current?.version, 'missing the current platform version');
+  const response = await status('POST', '/api/platform/updates', { target: '' }, [400, 403], {
+    headers: { Origin: new URL(cfg.base).origin },
+  });
+  if (response.status === 400) {
+    assert.equal(response.data.error, '无效的平台版本号');
+  } else {
+    assert.equal(response.data.error, '只有平台管理员可以执行该操作');
+  }
+});
+
 test('platform admins and repository registration validate required fields', async () => {
   await status('PUT', '/api/platform/admins', {}, [400, 403]);
   assert.match((await status('PUT', '/api/repositories', {}, [400])).data.error, /projectId/);
