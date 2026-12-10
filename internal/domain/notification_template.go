@@ -61,6 +61,11 @@ func ValidateNotificationBinding(binding NotificationBinding) error {
 	if err := validateNotificationTemplate(binding.Template); err != nil {
 		return err
 	}
+	if binding.Mentions != nil {
+		if _, err := NormalizeBotMentions(*binding.Mentions); err != nil {
+			return err
+		}
+	}
 	return validateNotificationEvents(binding.Events, binding.Scope)
 }
 

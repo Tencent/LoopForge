@@ -86,6 +86,25 @@ func (r *RunsRepo) SaveCapturedWorkspaceCheckpoint(ctx context.Context, runID, t
 	return r.publishWorkspaceCheckpointFile(ctx, runID, token, file)
 }
 
+// CreateWorkspaceCheckpointTempFile reserves a staging file in the same
+// directory as the published archive, so publishing is an atomic rename.
+func (r *RunsRepo) CreateWorkspaceCheckpointTempFile() (*os.File, error) {
+	return os.CreateTemp(r.checkpointDir, workspaceCheckpointTempPrefix)
+}
+
+// PublishWorkspaceCheckpointFile publishes an already captured staging file
+// as the current checkpoint. Installations without a directory still use
+// MySQL chunks.
+func (r *RunsRepo) PublishWorkspaceCheckpointFile(ctx context.Context, runID, token string, file *os.File) error {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if r.checkpointDir == "" {
+		return r.SaveWorkspaceCheckpointStream(runID, token, time.Now().UTC(), checkpointFileContextReader{ctx, file})
+	}
+	return r.publishWorkspaceCheckpointFile(ctx, runID, token, file)
+}
+
 func (r *RunsRepo) publishWorkspaceCheckpointFile(ctx context.Context, runID, token string, file *os.File) error {
 	info, err := file.Stat()
 	if err != nil {

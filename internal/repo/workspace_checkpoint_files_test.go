@@ -172,3 +172,70 @@ func TestWorkspaceCheckpointFilesPublishWithLapsedLease(t *testing.T) {
 		t.Fatalf("restore: %q %v", got, err)
 	}
 }
+
+// The engine captures into a staging file and then publishes it; the merge of
+// the file-backed store with the retryable-save flow must keep pooling and
+// reusing unchanged archives through that entry point.
+func TestWorkspaceCheckpointFilesPublishStagingFile(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspaces")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigureWorkspaceCheckpointDirectory(filepath.Join(base, "checkpoints"), root); err != nil {
+		t.Fatal(err)
+	}
+	runID := "checkpoint-file-staging"
+	if err := store.PutRun(domain.Run{ID: runID, Status: "succeeded"}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.BeginWorkspaceUse(runID, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(token string, content []byte) error {
+		file, err := store.CreateWorkspaceCheckpointTempFile()
+		if err != nil {
+			return err
+		}
+		defer func() { file.Close(); os.Remove(file.Name()) }()
+		if _, err := file.Write(content); err != nil {
+			return err
+		}
+		return store.PublishWorkspaceCheckpointFile(t.Context(), runID, token, file)
+	}
+	firstContent := bytes.Repeat([]byte("staged archive"), 128)
+	if err := write(token, firstContent); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := store.WorkspaceCheckpoint(runID)
+	if !isWorkspaceCheckpointFileID(first.ArchiveID) || first.ArchiveBytes != int64(len(firstContent)) {
+		t.Fatalf("staged checkpoint manifest: %+v", first)
+	}
+	got, err := store.WorkspaceCheckpointArchive(runID)
+	if err != nil || !bytes.Equal(got, firstContent) {
+		t.Fatalf("staged archive did not round trip: %d, %v", len(got), err)
+	}
+	if err := write(token, firstContent); err != nil {
+		t.Fatal(err)
+	}
+	if reused, _ := store.WorkspaceCheckpoint(runID); reused.ArchiveID != first.ArchiveID {
+		t.Fatal("an unchanged staged checkpoint created a second archive")
+	}
+	changed := append(append([]byte{}, firstContent...), []byte("late edit")...)
+	if err := write(token, changed); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := store.WorkspaceCheckpoint(runID)
+	if second.ArchiveID == first.ArchiveID {
+		t.Fatal("a changed staged checkpoint reused the old archive")
+	}
+	if got, err := store.WorkspaceCheckpointArchive(runID); err != nil || !bytes.Equal(got, changed) {
+		t.Fatalf("changed staged archive did not round trip: %d, %v", len(got), err)
+	}
+}

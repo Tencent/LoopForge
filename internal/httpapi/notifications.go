@@ -6,6 +6,8 @@ import (
 	"agentflow/internal/locale"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
@@ -151,14 +153,33 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	req.Name = strings.TrimSpace(req.Name)
 	req.BotID = strings.TrimSpace(req.BotID)
 	req.Secret = strings.TrimSpace(req.Secret)
-	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
-		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
-		return
-	}
 	// Clients without a channel field only ever managed WeCom Bots.
 	channel := domain.NotificationBot{Channel: strings.TrimSpace(req.Channel)}.ChannelKind()
 	if req.Channel != "" && req.Channel != channel {
 		c.JSON(400, gin.H{"error": "不支持的渠道"})
+		return
+	}
+	if channel == domain.BotChannelWeComWebhook || (old != nil && old.IsWebhook()) {
+		// The webhook key is the secret; the application identity is a
+		// fixed, non-secret reference derived from the first key.
+		if req.Secret != "" {
+			key, err := botinteraction.WeComWebhookKey(req.Secret)
+			if err != nil {
+				c.JSON(400, gin.H{"error": err.Error(), "code": "credential_invalid"})
+				return
+			}
+			req.Secret = key
+		}
+		switch {
+		case old != nil:
+			req.BotID = old.BotID
+		case req.Secret != "":
+			sum := sha256.Sum256([]byte(req.Secret))
+			req.BotID = "webhook-" + hex.EncodeToString(sum[:8])
+		}
+	}
+	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
+		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
 		return
 	}
 	bot := domain.NotificationBot{ID: "bot-" + randomID(), ProjectID: strings.TrimSpace(req.ProjectID), Name: req.Name, Channel: channel, BotID: req.BotID, Enabled: req.Enabled, Health: "unchecked", WriteApproval: domain.BotWriteReadOnly}
@@ -205,6 +226,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	}
 	if req.InteractionEnabled != nil {
 		bot.InteractionEnabled = *req.InteractionEnabled
+	}
+	if channel == domain.BotChannelWeComWebhook && bot.InteractionEnabled {
+		c.JSON(400, gin.H{"error": "企业微信群机器人只能发送通知，不能启用对话"})
+		return
 	}
 	if channel == domain.BotChannelDingTalk {
 		corp := ""
@@ -299,7 +324,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		}
 	}
 	var switchedTarget *domain.BotChat
-	if req.TargetID != nil {
+	if channel == domain.BotChannelWeComWebhook {
+		target := domain.WeComWebhookTarget()
+		bot.Target = &target
+	} else if req.TargetID != nil {
 		if *req.TargetID == "" {
 			bot.Target = nil
 		} else if channel != domain.BotChannelWeCom {
@@ -387,7 +415,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 
 // botChannelOpen reports the channels configurable in this release.
 func botChannelOpen(channel string) bool {
-	return channel == domain.BotChannelWeCom || channel == domain.BotChannelFeishu || channel == domain.BotChannelDingTalk
+	return channel == domain.BotChannelWeCom || channel == domain.BotChannelFeishu || channel == domain.BotChannelDingTalk || channel == domain.BotChannelWeComWebhook
 }
 
 func botSaveError(c *gin.Context, err error) {
@@ -413,7 +441,7 @@ func (h *notificationHandlers) tenant(c *gin.Context) {
 		return
 	}
 	adapter, err := h.service.Interactions.Channel(bot)
-	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom {
+	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom || bot.IsWebhook() {
 		c.JSON(409, gin.H{"error": "该渠道没有企业确认", "code": "channel_not_ready"})
 		return
 	}
@@ -511,6 +539,19 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请先选择并保存接收会话"})
 		return
 	}
+	if bot.IsWebhook() {
+		target, err := h.service.SendWebhookTest(c.Request.Context(), bot)
+		var failed *notification.PushTargetError
+		switch {
+		case errors.As(err, &failed):
+			c.JSON(502, gin.H{"error": failed.Error(), "code": "push_trial_failed", "outcome": failed.Result.Outcome})
+		case err != nil:
+			c.JSON(409, gin.H{"error": err.Error(), "code": "push_target_unavailable"})
+		default:
+			c.JSON(200, gin.H{"success": true, "targetName": target.Name})
+		}
+		return
+	}
 	if bot.ChannelKind() != domain.BotChannelWeCom {
 		// The test re-runs the trial send and refreshes the verification.
 		target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, bot.Target.ID)
@@ -564,7 +605,7 @@ func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if bot.ChannelKind() == domain.BotChannelWeCom {
+	if bot.ChannelKind() == domain.BotChannelWeCom || bot.IsWebhook() {
 		c.JSON(409, gin.H{"error": "企业微信不需要试发验证", "code": "state_conflict"})
 		return
 	}

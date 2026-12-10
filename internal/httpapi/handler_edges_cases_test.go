@@ -424,7 +424,7 @@ func TestMarketAndWorkspaceMRHelpers(t *testing.T) {
 	}
 	visible := visibleMCPServersForUser([]domain.MCPServerDefinition{
 		{ID: "project", Scope: "project"}, {ID: "mine", Scope: "personal", OwnerUserID: 7}, {ID: "other", Scope: "personal", OwnerUserID: 8},
-	}, 7)
+	}, 7, nil)
 	if len(visible) != 2 {
 		t.Fatalf("visible=%v", visible)
 	}
