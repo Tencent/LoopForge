@@ -10,10 +10,23 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 )
+
+// maxConnectorNameLength matches knowledge_connectors.name (varchar(128)).
+// Checking before storage keeps a too-long name from surfacing a raw MySQL
+// error to the user.
+const maxConnectorNameLength = 128
+
+func validateConnectorName(name string) error {
+	if utf8.RuneCountInString(name) > maxConnectorNameLength {
+		return apperr.New(apperr.Invalid, fmt.Sprintf("连接器名称不能超过 %d 个字符", maxConnectorNameLength))
+	}
+	return nil
+}
 
 // Store is the persistence contract required by the knowledge Service.
 type Store interface {
@@ -178,6 +191,9 @@ func (s *Service) CreateConnector(_ context.Context, ownerUserID int64, input Co
 	if name == "" {
 		return domain.KnowledgeConnector{}, apperr.New(apperr.Invalid, "连接器名称不能为空")
 	}
+	if err := validateConnectorName(name); err != nil {
+		return domain.KnowledgeConnector{}, err
+	}
 
 	var rawCfg domain.KnowledgeConnectorConfig
 	if input.Config != nil {
@@ -253,6 +269,9 @@ func (s *Service) UpdateConnector(_ context.Context, ownerUserID int64, id strin
 	name := strings.TrimSpace(firstNonEmpty(input.Name, existing.Name))
 	if name == "" {
 		return domain.KnowledgeConnector{}, apperr.New(apperr.Invalid, "连接器名称不能为空")
+	}
+	if err := validateConnectorName(name); err != nil {
+		return domain.KnowledgeConnector{}, err
 	}
 	endpointIn := strings.TrimSpace(input.Endpoint)
 	if endpointIn == "" {
