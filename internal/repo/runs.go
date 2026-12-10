@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -450,8 +451,8 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
-			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
+		if notice := run.AdmissionNoticeEventType(); notice != "" {
+			if err := r.loadRunViewEvent(&run, notice, "seq DESC"); err != nil {
 				return domain.Run{}, false
 			}
 		}
@@ -461,7 +462,23 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 			}
 		}
 	}
+	run.Events = r.VisibleAdmissionEvents(run)
 	return run, true
+}
+
+// VisibleAdmissionEvents hides a settled archive warning in detail and live
+// views while preserving the release decision in the event history.
+func (r *RunsRepo) VisibleAdmissionEvents(run domain.Run) []domain.RunEvent {
+	isRelease := func(event domain.RunEvent) bool { return event.Type == domain.RunEventAdmissionReleased }
+	if !slices.ContainsFunc(run.Events, isRelease) {
+		return run.Events
+	}
+	if run.AdmissionNoticeEventType() == domain.RunEventAdmissionReleased {
+		if checkpoint, ok := r.WorkspaceCheckpoint(run.ID); ok && checkpoint.Error != "" {
+			return run.Events
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(run.Events), isRelease)
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
@@ -618,6 +635,11 @@ func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []
 
 // TerminalWorkspaceCleanupRuns returns every successful and cancelled run for
 // immediate cleanup or cleanup reconciliation.
+//
+// Failed and waiting runs are deliberately absent: they stay retryable, so the
+// sweep only reclaims their checkout once it has been idle for the SOP grace
+// (ClaimCheckpointWorkspaceCleanup, via IdleReclaimableSOPRuns). Listing them
+// here would delete the checkout of a run a human can still retry in place.
 func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 	var rows []runRow
 	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
@@ -685,6 +707,10 @@ func (r *RunsRepo) RunsAwaitingBuiltPreview() []string {
 // unavailable before cleanup starts. This prevents a concurrent retry from
 // reusing a directory while a local deletion or durable Runner cleanup is in
 // flight.
+// ClaimRunWorkspaceCleanup reserves the cleanup of a succeeded or cancelled
+// run. Idle failed/waiting SOP runs are claimed by
+// ClaimCheckpointWorkspaceCleanup instead, which first saves their snapshot
+// and honours the idle grace.
 func (r *RunsRepo) ClaimRunWorkspaceCleanup(runID string, now time.Time) (bool, error) {
 	result := r.DB.Model(&runRow{}).
 		Where("id = ? AND status IN ? AND workspace_cleaned_at IS NULL AND (workspace_cleanup_not_before IS NULL OR workspace_cleanup_not_before <= ?)",

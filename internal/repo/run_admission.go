@@ -455,14 +455,15 @@ func (r *RunsRepo) ReleaseCleanedRunAdmission(runID, eventMessage string) (bool,
 			return nil
 		}
 		released = true
-		return releaseRunAdmission(tx, runID, eventMessage)
+		return releaseRunAdmission(tx, runID, "workspace.reclaimed", eventMessage)
 	})
 	return released && err == nil, err
 }
 
-// ReleaseIdleBorrowedSOPAdmission frees a slot while leaving the conversation
-// checkout under its owner's lifecycle.
-func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, now time.Time) (bool, error) {
+// ReleaseStoppedSOPAdmission frees only the execution slot. A borrowed checkout
+// belongs to its conversation. An owned checkout whose archive failed stays
+// available for inspection and the normal checkpoint retry.
+func (r *RunsRepo) ReleaseStoppedSOPAdmission(runID string, revision int, now time.Time) (bool, error) {
 	released := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -470,8 +471,8 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 			return err
 		}
 		run := runFromRow(row)
-		if row.Revision != revision || !isTopLevelSOP(run) || !run.UsesConversationWorkspace() ||
-			(row.Status != "failed" && row.Status != "waiting") || row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
+		if row.Revision != revision || !isTopLevelSOP(run) || row.WorkspaceCleaned != nil ||
+			row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
 			row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
 			return nil
 		}
@@ -479,7 +480,19 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 		if err := tx.Omit("archive").Where("run_id = ?", runID).Take(&checkpoint).Error; err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if !sopWorkspaceIdleAt(run, checkpoint, now) {
+		message := ""
+		if run.UsesConversationWorkspace() && run.ExecutionContext.WorkspaceRunID != run.ID {
+			if row.Status != "failed" && row.Status != "waiting" {
+				return nil
+			}
+		} else {
+			if row.Status != "failed" && row.Status != "cancelled" || checkpoint.Error == "" || checkpoint.SaveRetryAt == nil ||
+				checkpoint.LeaseUntil != nil && checkpoint.LeaseUntil.After(now) {
+				return nil
+			}
+			message = "工作区归档失败，运行名额已释放。系统将重试归档，详情见工作区。"
+		}
+		if (row.Status != "cancelled" || checkpoint.FollowUp && !checkpoint.Released()) && !sopWorkspaceIdleAt(run, checkpoint, now) {
 			return nil
 		}
 		active, err := r.hasActiveSOPTree(tx, run)
@@ -487,19 +500,19 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 			return err
 		}
 		released = true
-		return releaseRunAdmission(tx, runID, "")
+		return releaseRunAdmission(tx, runID, domain.RunEventAdmissionReleased, message)
 	}, r.admissionTxOptions()...)
 	return released && err == nil, err
 }
 
-func releaseRunAdmission(tx *gorm.DB, runID, eventMessage string) error {
+func releaseRunAdmission(tx *gorm.DB, runID, eventType, eventMessage string) error {
 	if err := tx.Model(&runRow{}).Where("id = ?", runID).Updates(map[string]any{
 		"admission_state": "released", "revision": gorm.Expr("revision + 1"),
 	}).Error; err != nil {
 		return err
 	}
 	if eventMessage != "" {
-		return appendAdmissionRunEvent(tx, runID, "workspace.reclaimed", eventMessage, time.Now().UTC())
+		return appendAdmissionRunEvent(tx, runID, eventType, eventMessage, time.Now().UTC())
 	}
 	return nil
 }

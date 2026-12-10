@@ -147,7 +147,11 @@ func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, pa
 		payload["idleExpiresAt"] = meta.LastUsedAt.Add(engine.ConversationWorkspaceIdleTimeout())
 	}
 	if meta.Error != "" {
-		payload["checkpointWarning"] = "工作区保存未完成，暂缓回收：" + meta.Error
+		warning := "工作区保存未完成，暂缓回收："
+		if run.AdmissionNoticeEventType() == domain.RunEventAdmissionReleased {
+			warning = "运行名额已释放，工作区归档将自动重试。"
+		}
+		payload["checkpointWarning"] = warning + meta.Error
 		payload["checkpointRetryAt"] = meta.SaveRetryAt
 	}
 }

@@ -29,7 +29,18 @@ func (e *Engine) foreignWorkspaceBind(r domain.Run) bool {
 	if boundRoot == "" {
 		return false
 	}
-	return boundRoot != e.sandboxes.Root() || host != e.workspaceHost
+	// The same root on the same host is this instance's own checkout whatever
+	// the run's host column says: runs on the platform's own machine keep an
+	// empty workspace_host, so comparing it alone sent every local failed run
+	// to a "worker control URL" that never exists. Checkout saves then failed
+	// with a control-channel error, the idle sweep never produced the snapshot
+	// it waits for, and failed runs were never parked (and never retried in
+	// place after one was parked elsewhere).
+	if boundRoot != e.sandboxes.Root() {
+		return true
+	}
+	host = strings.TrimSpace(host)
+	return host != "" && host != e.workspaceHost
 }
 
 // workspaceBlocked reports whether a foreign bind must still be honoured: the

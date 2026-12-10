@@ -163,6 +163,107 @@ func TestSOPIdleReclaimReleasesSlotsAtOneHour(t *testing.T) {
 	}
 }
 
+func TestStoppedSOPCheckpointFailureReleasesAdmissionOnly(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"failed", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			if err := s.SetPlatformRunnerRunLimit(1, 1); err != nil {
+				t.Fatal(err)
+			}
+			ec := domain.TelemetryContext{ProjectID: "archive-backoff"}
+			run := stoppedSOPForReclaim(t, s, ec, status, false)
+			if err := s.PutRun(domain.Run{ID: "next", Status: "running", ExecutionContext: ec}); err != nil {
+				t.Fatal(err)
+			}
+			root := e.RunWorkspace(run.ID)
+			writeSOPIdleFile(t, root)
+			now := time.Now().UTC()
+			idle := now.Add(-2 * ConversationWorkspaceIdleTTL)
+			// A failed maintenance save leaves the original checkout and a
+			// durable backoff. The next sweep may run on a restarted platform.
+			token, err := s.BeginWorkspaceCheckpointSave(run.ID, idle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.FinishWorkspaceCheckpointSave(run.ID, token, idle, now, "archive unavailable"); err != nil {
+				t.Fatal(err)
+			}
+			if status == "failed" {
+				e.cleanupWorkspace(run, now)
+				if got, _ := s.RunState(run.ID); got.AdmissionState != "held" {
+					t.Fatal("fresh failure lost its retry window")
+				}
+				run = setSOPIdleTime(t, s, run, idle)
+				if err := s.DB.Model(&repo.WorkspaceCheckpoint{}).Where("run_id = ?", run.ID).Update("last_used_at", idle).Error; err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				token, err := s.BeginWorkspaceUse(run.ID, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.cleanupWorkspace(run, now)
+				if got, _ := s.RunState(run.ID); got.AdmissionState != "held" {
+					t.Fatal("released while the checkout was in use")
+				}
+				if err := s.FinishWorkspaceUse(run.ID, token, now, nil, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.reconcileTerminalWorkspaceCleanup()
+			e.reconcileTerminalWorkspaceCleanup()
+			got, _ := s.RunState(run.ID)
+			if got.Status != status || got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() ||
+				len(got.Events) != 1 || got.Events[0].Type != domain.RunEventAdmissionReleased {
+				t.Fatalf("after checkpoint failure: status=%s admission=%s cleaned=%v events=%v", got.Status, got.AdmissionState, got.WorkspaceCleanedAt, got.Events)
+			}
+			if view, ok := s.RunView(run.ID); !ok || !slices.Equal(view.Events, got.Events) {
+				t.Fatalf("run details lost the release notice: %+v", view.Events)
+			}
+			meta, _ := s.WorkspaceCheckpoint(run.ID)
+			if meta.Error != "archive unavailable" || meta.SaveRetryAt == nil || meta.SavedAt != nil {
+				t.Fatalf("lost checkpoint failure or retry: %+v", meta)
+			}
+			if content, err := os.ReadFile(filepath.Join(root, "kept.txt")); err != nil || string(content) != sopIdleFile {
+				t.Fatalf("lost checkout during backoff: %q, %v", content, err)
+			}
+			if promoted, err := s.PromoteQueuedRuns(); err != nil || !slices.Equal(promoted, []string{"next"}) {
+				t.Fatalf("waiting run was not promoted: %v, %v", promoted, err)
+			}
+			// The original save still retries and archives the user's file.
+			e.cleanupWorkspace(got, meta.SaveRetryAt.Add(time.Second))
+			after, _ := s.RunState(run.ID)
+			if after.WorkspaceCleanedAt.IsZero() || after.AdmissionState != "released" {
+				t.Fatalf("workspace cleanup did not recover: %+v", after)
+			}
+			archive, err := s.WorkspaceCheckpointArchive(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored := filepath.Join(t.TempDir(), "restored")
+			if err := runtime.RestoreWorkspaceCheckpoint(restored, archive); err != nil {
+				t.Fatal(err)
+			}
+			if content, err := os.ReadFile(filepath.Join(restored, "kept.txt")); err != nil || string(content) != sopIdleFile {
+				t.Fatalf("restored retry checkpoint: %q, %v", content, err)
+			}
+			// Restoring the archived checkout clears the cleanup marker. The
+			// original release event stays in history, but its warning is over.
+			if err := s.ResetRunWorkspaceCleanup(run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if view, ok := s.RunView(run.ID); !ok || slices.ContainsFunc(view.Events, func(ev domain.RunEvent) bool { return ev.Type == domain.RunEventAdmissionReleased }) {
+				t.Fatalf("restored checkout still has a release warning: %+v", view.Events)
+			}
+			if history, ok := s.RunState(run.ID); !ok || len(history.Events) == 0 || history.Events[0].Type != domain.RunEventAdmissionReleased {
+				t.Fatal("the original slot release is missing from run history")
+			}
+
+		})
+	}
+}
+
 func TestSOPIdleReclaimTouchAndDescendantActivity(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)
