@@ -62,6 +62,23 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
   };
   ctx.window = ctx;
   ctx.lfT = zh => zh;
+  // app.js supplies this when the page loads; the palette calls it to search
+  // roles by the nodes that use them. Mirror it from the loaded LOOPs and the
+  // unsaved editor draft so the palette's node-name search stays covered.
+  ctx.agentReferenceNodes = () => {
+    const map = new Map(), draft = ctx.state.workflow;
+    let drafted = false;
+    const loaded = (ctx.state.data.workflows || []).map(w => {
+      if (draft && w.id === draft.id) { drafted = true; return draft; }
+      return w;
+    });
+    if (draft && !drafted) loaded.push(draft);
+    loaded.forEach(w => {
+      if (ctx.catalogGeneric(w)) return;
+      (w.nodes || []).forEach(n => { if (n.agentId) map.set(n.agentId, [...(map.get(n.agentId) || []), n]); });
+    });
+    return map;
+  };
   vm.createContext(ctx);
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), ctx, { filename: f });
   const run = code => vm.runInContext(code, ctx);
@@ -359,4 +376,21 @@ test('arrangeWorkflowNodes is idempotent and arrangeBeforeCommit organizes messy
     { x: 120, y: 400 },
   ]);
   assert.equal(run('flowHistory.canUndo()'), false, 'the second no-op call did not push an extra undo entry');
+});
+
+
+test('the node library search also matches the nodes that use a role', () => {
+  const item = text => fakeEl({ textContent: text });
+  const q = fakeEl(), roles = fakeEl(), empty = fakeEl({ hidden: true }), count = fakeEl();
+  const elements = { flowPaletteQ: q, flowPaletteRoles: roles, flowPaletteEmpty: empty, flowPaletteRoleCount: count, flowPalette: fakeEl() };
+  const agents = [{ id: 'dev', name: '开发工程师', projectId: 'p1' }, { id: 'qa', name: '测试工程师', projectId: 'p1' }];
+  const workflows = [{ id: 'wf-a', projectId: 'p1', name: 'build-loop', nodes: [{ id: 'build', name: '构建镜像', type: 'agent', agentId: 'dev', position: { x: 0, y: 0 } }], edges: [] }];
+  const { ctx, run } = load({ elements, groups: [], agents, workflows });
+  ctx.state.workflow = graph();
+
+  q.value = '构建';
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="dev"/);
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="qa"/);
+  assert.equal(count.textContent, '1');
 });

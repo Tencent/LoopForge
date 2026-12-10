@@ -9,6 +9,8 @@ test('AI schedule group names and counts fit narrow cards with visible keyboard 
     window: { addEventListener() {} },
     escapeHTML: value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
     knownTime: () => null,
+    // boot.js defines the page's i18n helper before app scripts run.
+    lfT: zh => zh,
   });
   for (const name of ['shared-schedules', 'sync-schedule']) {
     vm.runInContext(await readFile(new URL(`../../web/app/${name}.js`, import.meta.url), 'utf8'), context);
