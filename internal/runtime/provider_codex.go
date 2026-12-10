@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -265,12 +266,16 @@ func withCodexShellEnv(argv, names []string) []string {
 	return append(out, argv[core+1:]...)
 }
 
+var codexShellVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func codexIsolationEnvKey(key string) bool {
-	key = strings.TrimSpace(key)
-	if key == "" {
+	if !codexShellVariable.MatchString(key) {
 		return false
 	}
 	upper := strings.ToUpper(key)
+	if upper == SessionGatewayEnv || upper == GitHostsEnv {
+		return false // supplied by the live Git binding, never by profile set.*
+	}
 	if upper == "GIT_CEILING_DIRECTORIES" {
 		return true // a non-secret workspace boundary, needed by tool shells
 	}

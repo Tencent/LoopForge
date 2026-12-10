@@ -12,19 +12,27 @@ import (
 	"agentflow/internal/gitwork"
 )
 
-// BindGitSSH attaches a command-scoped agent for the repositories it can access.
-func BindGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, keys map[string]string) (func(), error) {
-	return bindSandboxGitSSH(ctx, sandbox, workspace, command, keys, false)
+// BindRunGitTransport finalizes the live Git binding for a workflow command.
+// SSH may append Git config entries that the Codex tool shell also needs.
+func BindRunGitTransport(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, keys map[string]string) (func(), error) {
+	stop, err := bindSandboxGitSSH(ctx, sandbox, workspace, command, keys, false)
+	if err == nil && command.Provider == "codex" && slices.Contains(command.CredentialBindings, BindGit) {
+		if err := bindCodexRunGit(ctx, sandbox, workspace, command); err != nil {
+			stop()
+			return nil, err
+		}
+	}
+	return stop, err
 }
 
-func bindCommandGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, credentials RunCredentials) (func(), error) {
+func bindCommandGitTransport(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, credentials RunCredentials) (func(), error) {
 	if slices.Contains(command.CredentialBindings, BindGitWorkspace) {
 		return bindSandboxGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHHostKeys, true)
 	}
 	if !slices.Contains(command.CredentialBindings, BindGit) {
 		return func() {}, nil
 	}
-	return BindGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHKeys)
+	return BindRunGitTransport(ctx, sandbox, workspace, command, credentials.GitSSHKeys)
 }
 
 func bindSandboxGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, keys map[string]string, byHost bool) (func(), error) {
@@ -82,7 +90,7 @@ func shellSingleQuoted(value string) string {
 const terminalGitSSHUnavailable = `sh -c 'echo "当前工作区环境无法把个人 Git SSH 密钥只开放给这个终端，终端内不能直接用 SSH 访问仓库；请使用平台的提交/推送" >&2; exit 1' --`
 
 // BindTerminalGitSSH gives one interactive terminal its requester's SSH
-// identity. Unlike BindGitSSH, the agent socket never lives in the workspace:
+// identity. Unlike BindRunGitTransport, the agent socket never lives in the workspace:
 // the workspace is shared by every terminal and Agent of the run, all running
 // as the same uid, so a socket there would let anyone sign as the requester.
 //

@@ -111,7 +111,7 @@ func TestMacDockerGitSSHRelayOnLiveDaemon(t *testing.T) {
 	defer stopNode()
 	node := runtime.CommandSpec{Argv: []string{"sh", "-ec",
 		"git ls-remote \"$1\" HEAD && touch node-git-ready && sleep 30", "git-node", remote}}
-	stopSSH, err := runtime.BindGitSSH(nodeCtx, sandbox, workspace, &node, map[string]string{remote: privateKey})
+	stopSSH, err := runtime.BindRunGitTransport(nodeCtx, sandbox, workspace, &node, map[string]string{remote: privateKey})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,6 +73,7 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 	for _, policyArgs := range [][]string{
 		{"-c", `shell_environment_policy.filters={PATH = "include"}`},
 		{`--config=shell_environment_policy.include_only=["PATH"]`},
+		{"-c", `shell_environment_policy.include_only=["PATH"]`},
 	} {
 		withPolicy := append([]string{"codex", "exec"}, policyArgs...)
 		withPolicy = append(withPolicy, "-c", codexCoreShellEnvironment, "prompt")
@@ -80,6 +81,12 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 		got, err := sandboxCommandEnvironment(ctx, command, nil)
 		if err != nil || !slices.Equal(got.Argv, withPolicy) {
 			t.Fatalf("executor's explicit shell policy was replaced: %q, %v", got.Argv, err)
+		}
+		// Exec must keep the same promise when it applies the whole command.
+		withExecutorPolicy := CommandSpec{Provider: "codex", Argv: withPolicy}
+		applied, err := sandboxCommandEnvironment(ctx, withExecutorPolicy, nil)
+		if err != nil || !slices.Equal(applied.Argv, withPolicy) {
+			t.Fatalf("executor's explicit shell policy was replaced by Exec: %q, %v", applied.Argv, err)
 		}
 	}
 

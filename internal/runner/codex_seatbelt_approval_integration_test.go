@@ -110,7 +110,7 @@ func runCodexSeatbeltApprovalFixture(t *testing.T, binary string, fixture codexS
 	type action struct{ namespace, name, args string }
 	write := "printf seatbelt-ok > " + workspaceFile
 	if useDaemon {
-		write = `test "$LOOPFORGE_PROFILE_FIXTURE" = inherited && ` + write
+		write = `printf 'protocol=https\nhost=workflow-git.example.invalid\n\n' | git credential fill | grep -qx 'username=workflow-test' && test "$LOOPFORGE_PROFILE_FIXTURE" = inherited && ` + write
 	}
 	if fixture.worktreeAsWorkspace {
 		write = "git check-ignore -v -- .agentflow/.gitignore > " + gitProbe + " 2>&1 && " + write
@@ -432,6 +432,21 @@ func assertCodexFixtureTrust(t *testing.T, workspace, configPath string) {
 func runCodexSeatbeltDaemonTask(t *testing.T, ctx context.Context, profile domain.SandboxProfile, workspace, prompt string, inv *domain.RunnerInvocation, expectUntrusted bool, resetFixture func()) string {
 	t.Helper()
 	server, store, _ := newDaemonTestServer(t)
+	if err := store.PutUser(domain.User{LoginName: "git-flow-test"}); err != nil {
+		t.Fatal(err)
+	}
+	requester, found := store.UserByLoginName("git-flow-test")
+	if !found {
+		t.Fatal("Git fixture requester missing")
+	}
+	inv.GitHTTPUserID = requester.ID
+	if err := store.SaveGitHTTPCredential(requester.ID, "", domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: domain.GitHTTPCredential{Host: "workflow-git.example.invalid", Username: "workflow-test", Platform: domain.GitPlatformOther},
+		Token:             "fixture-credential",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	daemon, err := New(Config{
 		ServerURL: server.URL, BootstrapToken: "boot-secret", Name: "codex-native-test",
 		StatePath: filepath.Join(t.TempDir(), "runner-state.json"), DefaultWorkspaceRoot: workspace,

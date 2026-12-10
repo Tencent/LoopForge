@@ -83,7 +83,7 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 		}
 		command = WithCommandEnvironment(command, environment)
 		if len(sshKeys) > 0 {
-			stop, err := BindGitSSH(ctx, execution, workspace, &command, sshKeys)
+			stop, err := BindRunGitTransport(ctx, execution, workspace, &command, sshKeys)
 			if err != nil {
 				return "", err
 			}

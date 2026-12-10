@@ -145,8 +145,22 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		if path == "." {
 			return nil
 		}
+		// A plain checkout may have no excluded directories to trigger keeps.
+		// Validate its index before this capture can replace the last good one.
+		if entry.IsDir() && entry.Name() == ".git" {
+			if _, err := tracker.repoIndex(pathpkg.Dir(path)); err != nil {
+				return err
+			}
+		}
 		if checkpointExcluded(path) {
-			if checkpointRestoreExcluded(path) || !tracker.keeps(path, entry.IsDir()) {
+			keep := false
+			if !checkpointRestoreExcluded(path) {
+				keep, err = tracker.keeps(path, entry.IsDir())
+				if err != nil {
+					return err
+				}
+			}
+			if !keep {
 				if entry.IsDir() {
 					return fs.SkipDir
 				}
@@ -212,6 +226,9 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		}
 		return nil
 	})
+	if err == nil {
+		err = tracker.verifyIndexes()
+	}
 	closeTar := writer.Close()
 	closeZip := zipped.Close()
 	if err != nil {
@@ -257,6 +274,7 @@ func checkpointEntryHeader(base *os.Root, path string, info fs.FileInfo) (*tar.H
 }
 
 type checkpointGitIndex struct {
+	info  fs.FileInfo
 	files map[string]bool
 	dirs  map[string]bool
 }
@@ -275,7 +293,7 @@ func (b *checkpointLimitedBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-// checkpointGitTracker lazily indexes Git-tracked files matching
+// checkpointGitTracker indexes Git-tracked files matching
 // checkpointExcludedNames per repository inside root, so tracked files (such
 // as committed web/*/node_modules assets) survive snapshots while untracked
 // dependency installs are still skipped.
@@ -287,23 +305,26 @@ type checkpointGitTracker struct {
 	indexes   map[string]*checkpointGitIndex
 }
 
-func (t *checkpointGitTracker) keeps(rel string, isDir bool) bool {
+func (t *checkpointGitTracker) keeps(rel string, isDir bool) (bool, error) {
 	repoRel, ok := t.findRepo(pathpkg.Dir(filepath.ToSlash(rel)))
 	if !ok {
-		return false
+		return false, nil
 	}
-	idx := t.repoIndex(repoRel)
-	if idx == nil || len(idx.files) == 0 {
-		return false
+	idx, err := t.repoIndex(repoRel)
+	if err != nil {
+		return false, err
+	}
+	if len(idx.files) == 0 {
+		return false, nil
 	}
 	repoFile := filepath.ToSlash(rel)
 	if repoRel != "." {
 		repoFile = strings.TrimPrefix(repoFile, repoRel+"/")
 	}
 	if isDir {
-		return idx.dirs[repoFile] || idx.files[repoFile]
+		return idx.dirs[repoFile] || idx.files[repoFile], nil
 	}
-	return idx.files[repoFile]
+	return idx.files[repoFile], nil
 }
 
 func (t *checkpointGitTracker) findRepo(startDir string) (string, bool) {
@@ -336,21 +357,26 @@ func (t *checkpointGitTracker) findRepo(startDir string) (string, bool) {
 	}
 }
 
-func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
+func (t *checkpointGitTracker) repoIndex(repoRel string) (*checkpointGitIndex, error) {
 	if t.indexes == nil {
 		t.indexes = map[string]*checkpointGitIndex{}
 	}
 	if idx, cached := t.indexes[repoRel]; cached {
-		return idx
+		return idx, nil
 	}
 	idx := &checkpointGitIndex{}
-	t.indexes[repoRel] = idx
-	if indexInfo, statErr := t.base.Lstat(filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))); statErr == nil {
+	indexPath := filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))
+	if indexInfo, statErr := t.base.Lstat(indexPath); statErr == nil {
 		if !indexInfo.Mode().IsRegular() {
-			return idx
+			return nil, fmt.Errorf("unsupported checkpoint file: %s", indexPath)
 		}
-	} else if !os.IsNotExist(statErr) {
-		return idx
+		idx.info = indexInfo
+	} else if os.IsNotExist(statErr) {
+		// A new repository without an index has no tracked files to retain.
+		t.indexes[repoRel] = idx
+		return idx, nil
+	} else {
+		return nil, fmt.Errorf("inspect checkpoint Git index %s: %w", repoRel, statErr)
 	}
 	repoAbs := t.root
 	if repoRel != "." {
@@ -376,13 +402,22 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 		"-c", "credential.helper=",
 		"ls-files", "-z", "--",
 	)
+	// Git still has to read the index. Restrict its output to paths for which
+	// the walk needs a tracking decision, including matches at the repo root.
+	for _, name := range checkpointExcludedNames {
+		if !slices.Contains(checkpointRestoreExcludedNames, name) {
+			pattern := ":(glob)**/" + name
+			cmd.Args = append(cmd.Args, pattern, pattern+"/**")
+		}
+	}
 	cmd.WaitDelay = time.Second
 	cmd.Dir = repoAbs
 	env := make([]string, 0, len(os.Environ())+7)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
 			continue
 		}
 		env = append(env, entry)
@@ -398,8 +433,14 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	)
 	out := &checkpointLimitedBuffer{limit: checkpointGitOutputMaxBytes}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil || out.overflow || out.buf.Len() == 0 {
-		return idx
+	if err := cmd.Run(); err != nil {
+		if ctxErr := cmdCtx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		return nil, fmt.Errorf("read checkpoint Git index %s: %w", indexPath, err)
+	}
+	if out.overflow {
+		return nil, fmt.Errorf("tracked checkpoint files in %s exceed Git output limit", repoRel)
 	}
 	idx.files = map[string]bool{}
 	idx.dirs = map[string]bool{}
@@ -419,7 +460,27 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 			idx.dirs[dir] = true
 		}
 	}
-	return idx
+	t.indexes[repoRel] = idx
+	return idx, nil
+}
+
+// Git replaces its index on write. An archive containing one index and files
+// selected using another cannot faithfully restore staged and unstaged changes.
+func (t *checkpointGitTracker) verifyIndexes() error {
+	for repoRel, idx := range t.indexes {
+		path := filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))
+		now, err := t.base.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) && idx.info == nil {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("recheck checkpoint Git index %s: %w", path, err)
+		}
+		if idx.info == nil || !os.SameFile(idx.info, now) || idx.info.Size() != now.Size() || !idx.info.ModTime().Equal(now.ModTime()) {
+			return fmt.Errorf("Git index %s changed during checkpoint", path)
+		}
+	}
+	return nil
 }
 
 func ensureReplaceableWorkspaceTarget(root string) (bool, error) {

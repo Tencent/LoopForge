@@ -84,6 +84,7 @@ func RunGitEnvironment(ctx context.Context, sandbox Sandbox, workspace string, c
 	}
 	credentials.GitHTTPHosts = runGitHosts(credentials)
 	env := CommandEnvironment(command)
+	defer clearGitBindingSources(env)
 	for _, key := range workspaceGitSecretEnvironment {
 		env[key] = ""
 	}
