@@ -4,6 +4,7 @@
 // to edit and replays the streamed draft as nodes and wires on the canvas.
 let aiBuildToken = 0;
 let aiBuild = null;
+let aiRoleReviewPending = false;
 
 const AI_FRAME_PATH = '/chatbot/';
 const AI_MESSAGES = {
@@ -323,14 +324,14 @@ async function handleAIOrchestratorMessage(event) {
     case AI_MESSAGES.draft:
       return ingestAIDraftBuffer(data.buffer);
     case AI_MESSAGES.reply:
-      if (data.draft?.tool === 'agents_save') {
+      if (data.draft?.tool === 'agents_save' || data.draft?.tool === 'agents_delete') {
         abortAIBuild();
         return;
       }
       return finishAIOrchestration(data.draft?.body || null);
     case AI_MESSAGES.role:
       if (!aiBuild && data.projectId === state.projectFilter && data.workflowId === state.workflow?.id) {
-        configureAIRoleDraft(data.role);
+        return configureAIRoleDraft(data.role, data.tool);
       }
       return;
     case AI_MESSAGES.end:
@@ -629,8 +630,9 @@ async function validateAIBuildRoles(build) {
   return false;
 }
 
-function configureAIRoleDraft(role) {
-  if (!role?.name || catalogGeneric(state.workflow)) return;
+function configureAIRoleDraft(role, tool) {
+  if (!role?.name || catalogGeneric(state.workflow) || flowReadOnly()) return;
+  if (tool === 'agents_delete' || role.changes) return reviewAIRoleDraft(role, tool === 'agents_delete');
   const {id, name, description, prompt, executorId, model} = role;
   if (id && agentIdTaken(id)) return toast('这个角色标识已存在，请使用已保存的角色继续编排');
   openAgentWizard({id: '', name, description, prompt, executorId, model, projectId: state.projectFilter});
@@ -640,6 +642,73 @@ function configureAIRoleDraft(role) {
     syncAgentSlug();
   }
   setAgentCreateStep(2);
+}
+
+async function reviewAIRoleDraft(draft, deleting) {
+  if (aiRoleReviewPending) return;
+  const {projectId, workflowId} = aiOrchestratorContext();
+  const userId = state.currentUser?.id;
+  const stillCurrent = () => !aiBuild && activeViewName() === 'flow'
+    && state.projectFilter === projectId && state.workflow?.id === workflowId
+    && state.currentUser?.id === userId && !flowReadOnly();
+  if (!draft.id || draft.projectId !== projectId || !draft.updatedAt) {
+    return toast(lfT('请让助手重新生成当前项目的角色草稿', 'Ask the assistant for a new role draft in this project.'));
+  }
+  aiRoleReviewPending = true;
+  try {
+    const role = await catalogItemFull('agent', draft.id);
+    if (!stillCurrent()) return;
+    if (role.projectId !== projectId || role.updatedAt !== draft.updatedAt) {
+      return toast(lfT('角色已变更，请让助手重新生成草稿', 'The role has changed. Ask the assistant for a new draft.'));
+    }
+    if (deleting) {
+      const canDelete = () => {
+        if (!stillCurrent()) return false;
+        if ((state.workflow.nodes || []).some(node => node.type === 'agent' && node.agentId === role.id)) {
+          toast(lfT('请先解除当前画布对该角色的引用并保存 LOOP', 'Remove this role from the canvas and save the LOOP first.'));
+          return false;
+        }
+        return true;
+      };
+      if (canDelete()) await deleteAgent(role.id, {agent: role, canDelete});
+      return;
+    }
+    const addedSharedBindings = role.shared && ['rules', 'skills'].some(field =>
+      Array.isArray(draft.changes[field]) && draft.changes[field].some(id => !role[field]?.includes(id)));
+    const sharingNote = addedSharedBindings
+      ? lfT(' 增加到共享角色的本项目规则和技能也会共享。', ' Project rules and skills added to this shared role will also become shared.')
+      : '';
+    const confirmed = await afConfirm({
+      title: lfT('保存角色修改', 'Save role changes'),
+      message: lfT('将更新「' + role.name + '」。引用它的 LOOP 将在后续运行时使用更新后的角色。',
+        'This updates "' + role.name + '". LOOPs that reference it will use the updated role in future runs.') + sharingNote,
+      confirmText: lfT('保存修改', 'Save changes'),
+    });
+    if (!confirmed || !stillCurrent()) return;
+    const saved = await api('/api/agents', {
+      method: 'PUT',
+      body: JSON.stringify({id: role.id, name: role.name, projectId, updatedAt: draft.updatedAt, changes: draft.changes}),
+    });
+    if (state.currentUser?.id !== userId) return;
+    replaceCatalogItem('agent', saved);
+    if (addedSharedBindings) {
+      for (const field of ['rules', 'skills']) {
+        for (const asset of state.data[field] || []) {
+          if (asset.projectId === projectId && saved[field]?.includes(asset.id) && !role[field]?.includes(asset.id)) asset.shared = true;
+        }
+      }
+    }
+    if (stillCurrent()) {
+      renderAgents();
+      renderCanvas();
+      renderProperties();
+      toast(lfT('角色修改已保存', 'Role changes saved'));
+    }
+  } catch (err) {
+    if (stillCurrent()) toast(err.message);
+  } finally {
+    aiRoleReviewPending = false;
+  }
 }
 
 function aiClone(value) {
@@ -655,7 +724,9 @@ function mergeAIEdit(base, incoming) {
     const prev = prevNodes.find(node => node.id === normalized.id);
     if (!prev) return normalized;
     const merged = {...prev, ...normalized};
-    if (!raw.script && prev.script) merged.script = prev.script;
+    for (const key of Object.keys(raw)) {
+      if (raw[key] === null) delete merged[key];
+    }
     if (!raw.position || !Number.isFinite(raw.position.x)) merged.position = prev.position;
     return merged;
   });
@@ -736,7 +807,7 @@ async function beginAIOrchestration() {
 
 async function completeAIEdit(build, finalRaw) {
   if (!isCurrentAIBuild(build)) return false;
-  if (!finalRaw || !Array.isArray(finalRaw.nodes) || !finalRaw.nodes.length) {
+  if (!finalRaw || !Array.isArray(finalRaw.nodes)) {
     abortAIBuild();
     return false;
   }
@@ -753,6 +824,7 @@ async function completeAIEdit(build, finalRaw) {
   const immediateEdges = merged.edges.filter(edge => keptIds.has(edge.source) && keptIds.has(edge.target));
   const laterEdges = merged.edges.filter(edge => !keptIds.has(edge.source) || !keptIds.has(edge.target));
   state.workflow = {...merged, nodes: kept.slice(), edges: immediateEdges.slice()};
+  if (!merged.nodes.some(node => node.id === state.selectedNode)) state.selectedNode = null;
   build.placed = new Map(kept.map(node => [node.id, node]));
   build.wired = new Set(immediateEdges.map(edge => edge.source + '→' + edge.target));
   build.queue = [];
@@ -775,7 +847,7 @@ async function completeAIEdit(build, finalRaw) {
   renderCanvas();
   renderProperties();
   setAIBuildStatus('已改在当前流程上，确认后点保存');
-  return (state.workflow.nodes || []).length > 0;
+  return true;
 }
 
 function restoreAIBuildFailure(build) {

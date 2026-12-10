@@ -14,7 +14,7 @@ import (
 //
 //	{"tool":"workflows_save","body":{"operations":[
 //	  {"op":"add_node","node":{"id":"review","name":"评审","type":"approval"}},
-//	  {"op":"update_node","id":"impl","set":{"prompt":"…"}},
+//	  {"op":"update_node","id":"impl","set":{"nodePrompt":"…"}},
 //	  {"op":"remove_node","id":"old"},
 //	  {"op":"add_edge","source":"impl","target":"review"},
 //	  {"op":"remove_edge","source":"a","target":"b"},
@@ -63,6 +63,7 @@ func expandSOPDesignerReply(raw, canvas json.RawMessage) (json.RawMessage, error
 		}
 		ops, ok := obj["operations"]
 		if !ok {
+			normalizeSOPDesignerWorkflowPrompts(obj)
 			// A full body keeps the canvas's identity and sandbox unless the
 			// model chose them, so a new graph is not rejected for a field
 			// the user never sees.
@@ -115,6 +116,9 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 		return nil, fmt.Errorf("画布数据无效")
 	}
 	nodes := sopDesignerObjects(wf["nodes"])
+	for _, node := range nodes {
+		normalizeSOPDesignerNodePrompt(node, node["type"])
+	}
 	edges := sopDesignerObjects(wf["edges"])
 	indexOf := func(id string) int {
 		for i, node := range nodes {
@@ -163,6 +167,7 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 			if t, _ := node["type"].(string); strings.TrimSpace(t) == "" {
 				node["type"] = "agent"
 			}
+			normalizeSOPDesignerNodePrompt(node, node["type"])
 			nodes = append(nodes, node)
 		case "update_node":
 			at := indexOf(op.ID)
@@ -172,6 +177,11 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 			if len(op.Set) == 0 {
 				return nil, fail("set 为空")
 			}
+			kind := nodes[at]["type"]
+			if next, ok := op.Set["type"]; ok {
+				kind = next
+			}
+			normalizeSOPDesignerNodePrompt(op.Set, kind)
 			for k, v := range op.Set {
 				switch k {
 				case "id":
@@ -179,11 +189,9 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 				case "position":
 					continue
 				}
-				if v == nil {
-					delete(nodes[at], k)
-				} else {
-					nodes[at][k] = v
-				}
+				// Keep explicit nulls so the canvas can distinguish clearing
+				// a field from a draft that left it unchanged.
+				nodes[at][k] = v
 			}
 		case "remove_node":
 			at := indexOf(op.ID)
@@ -254,6 +262,39 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 		}
 	}
 	return json.Marshal(wf)
+}
+
+func normalizeSOPDesignerWorkflowPrompts(wf map[string]json.RawMessage) {
+	var nodes []map[string]any
+	if err := json.Unmarshal(wf["nodes"], &nodes); err != nil || nodes == nil {
+		return
+	}
+	for _, node := range nodes {
+		normalizeSOPDesignerNodePrompt(node, node["type"])
+	}
+	wf["nodes"], _ = json.Marshal(nodes)
+}
+
+// Earlier designer prompts asked for "prompt". Translate it to the stored
+// field so an older conversation can still change a node's instructions.
+func normalizeSOPDesignerNodePrompt(fields map[string]any, kind any) {
+	legacy, ok := fields["prompt"]
+	if !ok {
+		return
+	}
+	var field string
+	switch kind {
+	case "agent":
+		field = "nodePrompt"
+	case "approval":
+		field = "taskPrompt"
+	default:
+		return
+	}
+	if _, exists := fields[field]; !exists {
+		fields[field] = legacy
+	}
+	delete(fields, "prompt")
 }
 
 func sopDesignerObjects(value any) []map[string]any {

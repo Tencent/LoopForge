@@ -382,9 +382,18 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodPut {
-		var v domain.AgentDefinition
-		if decode(c, &v) && v.ID != "" {
+		var req struct {
+			domain.AgentDefinition
+			UpdatedAt *time.Time      `json:"updatedAt"`
+			Changes   json.RawMessage `json:"changes"`
+		}
+		if decode(c, &req) && req.ID != "" {
+			v := req.AgentDefinition
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			if len(req.Changes) > 0 && string(req.Changes) != "null" {
+				h.editAgentContent(c, v.ID, v.ProjectID, req.UpdatedAt, req.Changes)
+				return
+			}
 			if existing, ok := h.repo.Agent(v.ID); ok {
 				// A role without a project is platform-wide: every project can
 				// use it, so only administrators may change it, as for rules
@@ -443,13 +452,8 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				respond(c, err)
 				return
 			}
-			if hadExisting && existing.Prompt != v.Prompt {
-				source, note := catalogEditSource(c.Request.Context())
-				var uid int64
-				if user, ok := h.requestUser(c.Request, true); ok {
-					uid = user.ID
-				}
-				_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetAgent, v.ID, existing.Prompt, v.Prompt, source, note, uid)
+			if hadExisting {
+				h.recordAgentPromptEdit(c, existing, v)
 			}
 			stored, _ := h.repo.Agent(v.ID)
 			c.JSON(200, stored)
@@ -769,7 +773,11 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Rules()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
+			if c.Query("includeShared") == "true" {
+				items = filterProjectCatalog(items, projectID, func(item domain.RuleDefinition) (string, bool) { return item.ProjectID, item.Shared })
+			} else {
+				items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
+			}
 		}
 		c.JSON(200, items)
 		return

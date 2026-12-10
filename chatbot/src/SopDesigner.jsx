@@ -54,6 +54,20 @@ function sameDesignerTarget(previous, selected) {
 }
 
 function DraftNote({ draft, onPlace, onConfigureRole }) {
+  const changes = draft.tool === "agents_save" && draft.body.changes;
+  const deleting = draft.tool === "agents_delete";
+  const fields = [
+    ["name", sopText("名称", "Name")],
+    ["description", sopText("职责", "Responsibility")],
+    ["prompt", "Prompt"],
+  ];
+  const bindingLabels = {
+    rules: sopText("规则", "Rules"),
+    skills: sopText("技能", "Skills"),
+    mcpServers: "MCP",
+  };
+  const bindingList = (refs) => refs.map(({ id, name }) => name && name !== id ? `${name} (${id})` : id)
+    .join(sopText("、", ", ")) || sopText("无", "None");
   return (
     <div className="sop-designer-draft">
       <div className="sop-designer-draft-title">
@@ -65,9 +79,25 @@ function DraftNote({ draft, onPlace, onConfigureRole }) {
           {draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}
         </ul>
       ) : null}
-      {onConfigureRole ? (
+      {changes ? (
+        <dl className="sop-designer-role-changes">
+          {fields.filter(([key]) => typeof changes[key] === "string").map(([key, label]) => (
+            <div key={key}><dt>{label}</dt><dd data-i18n-skip="">{changes[key] || sopText("清空", "Clear")}</dd></div>
+          ))}
+          {draft.body.bindingChanges?.map(({ field, before, after }) => (
+            <div key={field}>
+              <dt>{bindingLabels[field]}</dt>
+              <dd data-i18n-skip="">{sopText("当前 ", "Current ")}{bindingList(before)}<br />
+                {sopText("修改后 ", "After save ")}{bindingList(after)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {onConfigureRole && !(deleting && draft.warnings.length) ? (
         <button type="button" className="sop-designer-place" onClick={() => onConfigureRole(draft)}>
-          配置并创建角色
+          {deleting
+            ? sopText("审阅并删除角色", "Review role deletion")
+            : changes ? sopText("审阅并保存修改", "Review role changes") : sopText("配置并创建角色", "Configure and create role")}
         </button>
       ) : null}
       {onPlace ? (
@@ -440,7 +470,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
               {draft ? <DraftNote
                 draft={draft}
                 onPlace={!busy && draft.tool === "workflows_save" ? (d) => postToCanvas(PLACE, { draft: d.body }, canvas) : null}
-                onConfigureRole={!busy && draft.tool === "agents_save" ? (d) => postToCanvas(CONFIGURE_ROLE, { ...context, role: d.body }, canvas) : null}
+                onConfigureRole={!busy && ["agents_save", "agents_delete"].includes(draft.tool)
+                  ? (d) => postToCanvas(CONFIGURE_ROLE, { ...context, tool: d.tool, role: d.body }, canvas) : null}
               /> : null}
             </div>
           );

@@ -2806,6 +2806,15 @@ paths:
     get:
       tags: [Assets]
       operationId: listRules
+      parameters:
+        - name: projectId
+          in: query
+          description: Filter to rules owned by this project.
+          schema: {type: string}
+        - name: includeShared
+          in: query
+          description: With projectId, include rules shared by other projects.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           $ref: "#/components/responses/AssetList"
@@ -5233,7 +5242,38 @@ components:
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/AgentDefinition"
+            allOf:
+              - $ref: "#/components/schemas/AgentDefinition"
+              - type: object
+                properties:
+                  projectId:
+                    type: string
+                    description: Owning project of the role.
+                  changes:
+                    type: object
+                    description: A partial edit of a role's text and asset bindings. Include the owning projectId and the updatedAt from the role being reviewed. Each included binding list replaces that list. An empty list clears it.
+                    additionalProperties: false
+                    minProperties: 1
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                      description:
+                        type: string
+                      prompt:
+                        type: string
+                      rules:
+                        type: array
+                        uniqueItems: true
+                        items: {type: string, minLength: 1}
+                      skills:
+                        type: array
+                        uniqueItems: true
+                        items: {type: string, minLength: 1}
+                      mcpServers:
+                        type: array
+                        uniqueItems: true
+                        items: {type: string, minLength: 1}
     RuleAsset:
       required: true
       content:

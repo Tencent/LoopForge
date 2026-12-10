@@ -624,7 +624,7 @@ func sopDesignerCatalog(session *AgentToolSession) []agentToolDescriptor {
 			UpstreamName: name,
 		})
 	}
-	out = append(out, agentToolDescriptor{Name: "workbench_tool_schema", Description: "读取平台工具的准确参数契约。提交 workflows_save 草稿前先读取它的 schema；不要猜字段或参数包装。", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}`), Kind: "workbench"})
+	out = append(out, agentToolDescriptor{Name: "workbench_tool_schema", Description: "读取 LOOP 或角色草稿的参数契约，包括 workflows_save、agents_save 和 agents_delete。", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}`), Kind: "workbench"})
 	out = append(out, terminalToolDescriptors(session.Mode, session.ExecMode)...)
 	return out
 }

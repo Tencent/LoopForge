@@ -61,7 +61,7 @@ export function latestSession(rows, projectId, workflowId) {
 // The LOOP or role draft, with its body as an object.
 export function replyDraft(message) {
   const reply = parseReply(message || { content: "" });
-  const draft = (reply.drafts || []).find((item) => ["workflows_save", "agents_save"].includes(item?.tool) && item.body);
+  const draft = (reply.drafts || []).find((item) => ["workflows_save", "agents_save", "agents_delete"].includes(item?.tool) && item.body);
   if (!draft) return null;
   let body = draft.body;
   if (typeof body === "string") {
@@ -76,6 +76,8 @@ export function replyDraft(message) {
 }
 
 export function draftSummary(draft) {
+  if (draft.tool === "agents_delete") return uiText("删除角色 · " + draft.body.name, "Delete role · " + draft.body.name);
+  if (draft.tool === "agents_save" && draft.body.changes) return uiText("修改角色 · " + draft.body.name, "Edit role · " + draft.body.name);
   if (draft.tool === "agents_save") return uiText("角色草稿 · " + draft.body.name, "Role draft · " + draft.body.name);
   const nodes = Array.isArray(draft?.body?.nodes) ? draft.body.nodes.length : 0;
   const edges = Array.isArray(draft?.body?.edges) ? draft.body.edges.length : 0;
