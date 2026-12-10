@@ -431,7 +431,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 			// 重新打开）。这类坏数据只应跳过该需求，不能让整批派发中止。
 			// 任务默认 LOOP 被删除则不同：那是任务级配置错误，其余候选需求
 			// 会以同样方式失败并被置为 blocked，所以在第一次失败时就中止。
-			if strings.Contains(err.Error(), "workflow not found") {
+			if isMissingWorkflowError(err) {
 				if job.UseIssueWorkflow && strings.TrimSpace(issue.WorkflowID) != "" {
 					log.Printf("schedule job %s trace=%s: skip issue %s: %v", job.ID, job.LastTraceID, issue.ID, err)
 					missingWorkflow = append(missingWorkflow, issue)
@@ -522,6 +522,14 @@ func (s *Service) dispatchIssue(job domain.ScheduleJob, issue domain.Issue, trig
 		return "", fmt.Errorf("schedule dispatcher is not configured")
 	}
 	return "", s.dispatch(job, issue, triggerOrigin)
+}
+
+// isMissingWorkflowError reports a dispatch that failed because the resolved
+// LOOP does not exist: the engine says "workflow not found", while the HTTP
+// dispatcher rejects the start before reserving a task.
+func isMissingWorkflowError(err error) bool {
+	message := err.Error()
+	return strings.Contains(message, "workflow not found") || strings.Contains(message, "LOOP 不存在或已删除")
 }
 
 // beginExecution records the claimed job as a running execution. The trace
