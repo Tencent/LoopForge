@@ -1695,19 +1695,24 @@ function bindGlobalModals(){
           const start=textarea.selectionStart;
           const end=textarea.selectionEnd;
           const val=textarea.value;
-          if(e.shiftKey){
-            const lineStart=val.lastIndexOf('\n', start-1)+1;
-            if(val.slice(lineStart, lineStart+2)==='  '){
-              textarea.value=val.slice(0, lineStart)+val.slice(lineStart+2);
-              textarea.selectionStart=Math.max(lineStart, start-2);
-              textarea.selectionEnd=Math.max(lineStart, end-2);
-              textarea.dispatchEvent(new Event('input'));
-            }
-          } else {
-            textarea.value=val.substring(0, start)+'  '+val.substring(end);
-            textarea.selectionStart=textarea.selectionEnd=start+2;
-            textarea.dispatchEvent(new Event('input'));
+          if(!e.shiftKey&&start===end){
+            textarea.setRangeText('  ',start,end,'end');
+          }else{
+            const lineStart=val.lastIndexOf('\n',start-1)+1;
+            const last=end>start&&val[end-1]==='\n'?end-1:end;
+            const next=val.indexOf('\n',last),lineEnd=next<0?val.length:next;
+            let firstDelta=0,totalDelta=0;
+            const block=val.slice(lineStart,lineEnd).split('\n').map((line,i)=>{
+              const removed=e.shiftKey?(line.match(/^(?: {1,2}|\t)/)?.[0].length||0):0;
+              const delta=e.shiftKey?-removed:2;
+              if(i===0)firstDelta=delta;
+              totalDelta+=delta;
+              return e.shiftKey?line.slice(removed):'  '+line;
+            }).join('\n');
+            textarea.setRangeText(block,lineStart,lineEnd,'preserve');
+            textarea.setSelectionRange(Math.max(lineStart,start+firstDelta),Math.max(lineStart,end+totalDelta));
           }
+          textarea.dispatchEvent(new Event('input'));
         } else if(e.key==='Enter'){
           const start=textarea.selectionStart;
           const val=textarea.value;
