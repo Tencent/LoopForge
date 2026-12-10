@@ -115,10 +115,6 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		if wf.Status == "archived" {
 			return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该 LOOP 已归档，请先恢复或选择其他流程"}
 		}
-	} else {
-		// 派发前就报出来，免得先预留任务、把需求改成 in_progress，
-		// 再在引擎启动时失败并把需求置为 blocked。
-		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "LOOP 不存在或已删除，请重新选择 LOOP"}
 	}
 	if issue.SOPBindings != nil {
 		if binding, ok := domain.ResolveSOPBinding(issue, project, workflowID); ok && binding.AssigneeUserID > 0 {
@@ -171,6 +167,12 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 			}
 		}
 		repositories = append(repositories, rc)
+	}
+	// 派发前就报出来，免得先预留任务、把需求改成 in_progress，
+	// 再在引擎启动时失败并把需求置为 blocked。放在其它入参校验之后，
+	// 让更早发现的坏数据（如无效仓库）保持原来的报错。
+	if _, ok := d.repo.Workflow(workflowID); !ok {
+		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "LOOP 不存在或已删除，请重新选择 LOOP"}
 	}
 	execution := domain.TelemetryContext{
 		Language:  req.Language,
