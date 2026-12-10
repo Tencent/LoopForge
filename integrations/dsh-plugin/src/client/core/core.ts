@@ -53,7 +53,7 @@ export class LfCore {
   readonly pendingKinds = createRegistry<{ id: string; order: number; [key: string]: unknown }>()
   readonly settingsSections = createRegistry<{ id: string; order: number; [key: string]: unknown }>()
   /** Which DSH sessions are LoopForge conversations, derived from the LoopForge workspace. */
-  readonly membership = createStore<{ workspaceId?: string; sessions: ReadonlySet<string> }>({ sessions: new Set() })
+  readonly membership = createStore<{ workspaceId?: string; index: number; sessions: ReadonlySet<string> }>({ index: -1, sessions: new Set() })
   readonly extraStyles: { id: string; css: string }[] = []
   private readonly resources = new Map<string, Resource<unknown>>()
 
@@ -98,11 +98,12 @@ export class LfCore {
       const workspaceId = this.status.get().data?.workspace?.id
       const path = this.status.get().data?.workspace?.path
       const items: WorkspaceItem[] = list.getSnapshot()?.items ?? []
-      const workspace = items.find(item => item.workspaceId === workspaceId) ?? (path ? items.find(item => item.path === path) : undefined)
+      const index = items.findIndex(item => item.workspaceId === workspaceId || (!!path && item.path === path))
+      const workspace = index >= 0 ? items[index] : undefined
       const sessions = new Set(workspace?.sessionIds ?? [])
       const current = this.membership.get()
-      const same = current.workspaceId === workspace?.workspaceId && current.sessions.size === sessions.size && [...sessions].every(id => current.sessions.has(id))
-      if (!same) this.membership.set({ workspaceId: workspace?.workspaceId, sessions })
+      const same = current.workspaceId === workspace?.workspaceId && current.index === index && current.sessions.size === sessions.size && [...sessions].every(id => current.sessions.has(id))
+      if (!same) this.membership.set({ workspaceId: workspace?.workspaceId, index, sessions })
     }
     update()
     const offList = list.subscribe?.(update) ?? (() => {})

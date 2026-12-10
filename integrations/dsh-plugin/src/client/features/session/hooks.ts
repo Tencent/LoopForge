@@ -42,6 +42,8 @@ export function composerResource(core: LfCore, sessionId: string): Resource<Comp
   return core.resource(`composer:${sessionId}`, () => new Resource<ComposerState>({
     load: signal => request<ComposerState>('/composer', { query: { session: sessionId }, signal, op: 'composer.read' }),
     persistKey: `loopforge.v2.composer:${sessionId}`,
+    // A new conversation paints the last one's catalog and projects at once.
+    sharedKey: 'loopforge.v2.composer:last',
     isStale: data => !!data.stale,
     interval: 30_000,
   }))

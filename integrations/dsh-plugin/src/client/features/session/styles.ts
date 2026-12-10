@@ -15,6 +15,11 @@ export const SESSION_CSS = String.raw`
 .lfp-place-item.is-static { cursor: default; }
 .lfp-place-sep { color: var(--lf-fg4); flex: none; }
 .lfp-place-error { flex-basis: 100%; margin-top: 4px; }
+/* In the mode button's seat: DSH's own seat metrics (500 13/20, primary, 0 8px, gap 4, caption chevron). */
+.lfp-place.is-seat { flex-wrap: nowrap; }
+.lfp-place.is-seat .lfp-place-item { gap: 4px; padding: 0 8px; font: var(--dsw-font-xs-strong-13, 500 13px/20px system-ui); color: var(--lf-fg); }
+.lfp-place.is-seat .lfp-place-item .lf-chevron { color: var(--lf-fg4); }
+.lfp-place.is-seat .lfp-place-error { position: absolute; margin-top: 34px; }
 
 /* —— model button: DSH's own trigger metrics (conversation.input.model) —— */
 .lfc-native { display: flex; align-items: center; gap: 4px; height: 28px; max-width: 360px; padding: 0 4px 0 8px; border: 0; border-radius: var(--lf-r-sm); background: transparent; color: var(--lf-fg2); font: var(--dsw-font-xs-13, 400 13px/20px system-ui); cursor: pointer; transition: background var(--lf-fast) var(--lf-ease), color var(--lf-fast) var(--lf-ease); }

@@ -14,11 +14,18 @@ const FOLDER = 'svg:has(> path[d^="M2.55912 7.93683"])'
 const MENU_FOLDER = 'svg:has(> path[d^="M1.50439 3.11059"])'
 const paint = (selector: string) => `${selector} { background: ${MARK_URL} center / 13px 13px no-repeat; } ${selector} > * { visibility: hidden; }`
 
-/** Sidebar rows of the LoopForge workspace, everywhere in the app. */
+/**
+ * The LoopForge workspace everywhere in the app: its sidebar rows (by id) and
+ * its entry in the workspace menu, which lists workspaces in the same order
+ * as DSH's workspace list (by position, among entries carrying the folder glyph).
+ */
 export function SidebarWorkspaceIcon({ core }: { core: LfCore }) {
   const id = useStore(core.status.store, state => state.data?.workspace?.id ?? '')
+  const index = useStore(core.membership, membership => membership.index)
   if (!id) return null
-  return <style data-lf-compat="workspace-icon">{paint(`[data-row-key="workspace:${id}"] ${FOLDER}`)}</style>
+  const rules = [paint(`[data-row-key="workspace:${id}"] ${FOLDER}`)]
+  if (index >= 0) rules.push(paint(`[role="menu"] [class*="_viewport"] > [class*="_itemWrap"]:nth-child(${index + 1}) ${MENU_FOLDER}`))
+  return <style data-lf-compat="workspace-icon">{rules.join('\n')}</style>
 }
 
 /**
@@ -27,5 +34,4 @@ export function SidebarWorkspaceIcon({ core }: { core: LfCore }) {
  */
 export const LOOPFORGE_SESSION_ICON_CSS = [
   paint(`button[aria-haspopup="menu"] > ${FOLDER}`),
-  paint(`[role="menu"] [role="menuitem"][class*="_selected"] ${MENU_FOLDER}`),
 ].join('\n')

@@ -14,7 +14,7 @@ import { useComposer, type ComposerState, type Place } from '../session/hooks'
  * repeated here). The project can change until LoopForge fixes it; a pick
  * shows at once and rolls back with a reason if LoopForge refuses it.
  */
-export function PlaceRow({ sessionId, variant }: { sessionId: string; variant: 'hero' | 'header' }) {
+export function PlaceRow({ sessionId, variant }: { sessionId: string; variant: 'seat' | 'header' }) {
   const { t, core } = useLf()
   const { resource, data } = useComposer(core, sessionId)
   const [error, setError] = useState<LfError>()
@@ -44,11 +44,11 @@ export function PlaceRow({ sessionId, variant }: { sessionId: string; variant: '
       {editable ? (
         <button ref={popover.anchor} type="button" className="lfp-place-item is-button" aria-haspopup="listbox" aria-expanded={popover.open && !popover.leaving}
           aria-label={`${t('place.project')}：${projectName}`} onClick={popover.toggle}>
-          {place.projectId ? <Project size={14} /> : <Person size={14} />}<span>{projectName}</span><ChevronDown size={12} className="lf-chevron" />
+          {place.projectId ? <Project size={variant === 'seat' ? 16 : 14} /> : <Person size={variant === 'seat' ? 16 : 14} />}<span>{projectName}</span><ChevronDown size={variant === 'seat' ? 14 : 12} className="lf-chevron" />
         </button>
       ) : (
         <Tooltip text={place.started ? t('place.project.locked') : undefined}>
-          <span className="lfp-place-item is-static" tabIndex={0}>{place.projectId ? <Project size={14} /> : <Person size={14} />}<span>{projectName}</span></span>
+          <span className="lfp-place-item is-static" tabIndex={0}>{place.projectId ? <Project size={variant === 'seat' ? 16 : 14} /> : <Person size={variant === 'seat' ? 16 : 14} />}<span>{projectName}</span></span>
         </Tooltip>
       )}
       {place.knowledgeRefs.map(ref => (

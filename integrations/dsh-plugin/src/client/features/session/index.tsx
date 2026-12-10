@@ -40,7 +40,7 @@ function HostCompatOnly() {
 export function sessionFeature(core: LfCore) {
   core.extraStyles.push({ id: 'session', css: SESSION_CSS })
   const Composer = entry(core, 'composer', sessionId => <><HostCompat /><ModelButton sessionId={sessionId} /></>)
-  const Hero = entry(core, 'place-hero', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="hero" /></>)
+  const Hero = entry(core, 'place-hero', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="seat" /></>)
   const Header = entry(core, 'place-header', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="header" /></>)
   // Outside the LoopForge folder: style-only, keeps DSH's model menu free of LoopForge.
   function Standard({ sessionId }: { sessionId: string }) {
@@ -57,7 +57,8 @@ export function sessionFeature(core: LfCore) {
       // Sits where DSH's own (hidden) model button is: the seat right before it.
       register('conversation.input.right', 'loopforge/model', 1000, 'LoopForge', Composer)
       register('conversation.input.right', 'loopforge/standard', 1001, 'LoopForge', Standard)
-      register('conversation.hero.options', 'loopforge/place', -100, 'LoopForge', Hero)
+      // The project takes the seat of DSH's mode button, right after the workspace.
+      register('conversation.hero.agentPreset', 'loopforge/place', -100, 'LoopForge', Hero)
       register('conversation.session.header.actions', 'loopforge/place', 10, 'LoopForge', Header)
     },
   }

@@ -18,6 +18,8 @@ interface Options<T> {
   persistKey?: string
   /** True when the Host answered with a cached value and is refreshing behind it. */
   isStale?: (data: T) => boolean
+  /** Also kept under this key; a resource with nothing of its own paints that copy first. */
+  sharedKey?: string
 }
 
 const STALE_RETRIES = [700, 1400, 2100, 2800]
@@ -59,7 +61,7 @@ export class Resource<T> {
   private readonly onVisibility = () => { if (document.visibilityState === 'visible') this.refresh() }
 
   constructor(private readonly options: Options<T>) {
-    const persisted = readPersisted<T>(options.persistKey)
+    const persisted = readPersisted<T>(options.persistKey) ?? readPersisted<T>(options.sharedKey)
     this.store = createStore<ResourceState<T>>({ data: persisted, loading: false, at: 0 })
   }
 
@@ -99,6 +101,9 @@ export class Resource<T> {
         if (controller.signal.aborted) return
         this.store.set({ data, loading: false, at: Date.now() })
         writePersisted(this.options.persistKey, data)
+        if (this.options.sharedKey) {
+          try { localStorage.setItem(this.options.sharedKey, JSON.stringify(data)) } catch { /* storage full or disabled */ }
+        }
         const stale = this.options.isStale?.(data)
         this.staleAttempt = stale ? this.staleAttempt + 1 : 0
         this.schedule(stale && this.staleAttempt <= STALE_RETRIES.length ? STALE_RETRIES[this.staleAttempt - 1] : undefined)
