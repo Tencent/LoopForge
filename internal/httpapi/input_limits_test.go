@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +13,9 @@ import (
 func TestCatalogNameLengthValidation(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	if err := f.s.PutProject(mapProjectForNameTest(f, "nm-cat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutWorkflow(domain.WorkflowDefinition{ID: "nm-wf", Name: "Name limits LOOP", ProjectID: "nm-cat", SandboxProfileID: repo.TestNativeSandboxID}); err != nil {
 		t.Fatal(err)
 	}
 	long := strings.Repeat("名", catalogNameMaxRunes+1)
@@ -27,6 +31,7 @@ func TestCatalogNameLengthValidation(t *testing.T) {
 		{"sandbox", "/api/sandboxes", map[string]any{"id": "nm-box", "name": long, "projectId": "nm-cat", "driver": "native"}},
 		{"repository", "/api/repositories", map[string]any{"id": "nm-repo", "name": long, "projectId": "nm-cat", "repoUrl": "https://git.example.com/a/b"}},
 		{"workflow", "/api/workflows", map[string]any{"id": "nm-flow", "name": long, "projectId": "nm-cat", "sandboxProfileId": "e2e-native"}},
+		{"schedule job", "/api/schedule-jobs", map[string]any{"id": "nm-job", "name": long, "projectId": "nm-cat", "workflowId": "nm-wf", "cron": "0 0 * * *"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -86,6 +86,10 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "name is required"})
 			return
 		}
+		if msg := catalogNameError(locale.Request(c.Request), job.Name); msg != "" {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+			return
+		}
 		job.Cron = strings.TrimSpace(job.Cron)
 		job.AssistantPrompt = strings.TrimSpace(job.AssistantPrompt)
 		job.AssistantModel = strings.TrimSpace(job.AssistantModel)
