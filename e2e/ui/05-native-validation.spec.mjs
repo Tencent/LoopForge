@@ -118,3 +118,64 @@ test.describe('native form validation follows the interface language', () => {
     await context.close();
   });
 });
+// 页面自己的 invalid 监听会展开隐藏字段、用 setCustomValidity 换文案：
+// 点击提交必须先让浏览器派发 invalid，再聚焦/提示，提示文案要读修正后的 validationMessage。
+test('a click on submit lets the page react to invalid before the notice is shown', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('loopforge.lang', 'zh'));
+  await openView(page, 'guide');
+  await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.innerHTML = `
+      <div id="probeHint" hidden>hint</div>
+      <input name="probe" required aria-invalid="false">
+      <button type="submit" id="probeSubmit">save</button>`;
+    document.body.appendChild(form);
+    // The page's own listeners run in the capture phase (invalid does not
+    // bubble): they open a panel, replace the copy and mark the field.
+    form.addEventListener('invalid', (event) => {
+      const input = event.target;
+      if (input.name !== 'probe') return;
+      document.getElementById('probeHint').hidden = false;
+      input.setCustomValidity('请填写名称');
+      input.setAttribute('aria-invalid', 'true');
+    }, true);
+    window.__probeSubmitted = 0;
+    form.addEventListener('submit', (event) => { event.preventDefault(); window.__probeSubmitted += 1; });
+  });
+  const probe = page.locator('input[name="probe"]');
+  await page.locator('#probeSubmit').click();
+  const notice = page.locator('#validationNotice');
+  await expect(page.locator('#probeHint')).toBeVisible();
+  await expect(probe).toHaveAttribute('aria-invalid', 'true');
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveText('请填写名称');
+  await expect(probe).toHaveJSProperty('validationMessage', '请填写名称');
+  await expect(probe).toBeFocused();
+  expect(await page.evaluate(() => window.__probeSubmitted)).toBe(0);
+  await page.evaluate(() => document.querySelector('input[name="probe"]')?.form?.remove());
+});
+
+// Enter 的隐式提交走 invalid 事件：提示同样要等页面监听改完文案再显示。
+test('pressing Enter shows the message the page set during invalid', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('loopforge.lang', 'zh'));
+  await openView(page, 'guide');
+  await page.evaluate(() => {
+    const form = document.createElement('form');
+    const input = document.createElement('input');
+    input.name = 'probe'; input.required = true;
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.addEventListener('invalid', (event) => {
+      if (event.target.name === 'probe') event.target.setCustomValidity('请填写名称');
+    }, true);
+    input.focus();
+  });
+  const probe = page.locator('input[name="probe"]');
+  await page.keyboard.press('Enter');
+  const notice = page.locator('#validationNotice');
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveText('请填写名称');
+  await expect(probe).toHaveJSProperty('validationMessage', '请填写名称');
+  await expect(probe).toBeFocused();
+  await page.evaluate(() => document.querySelector('input[name="probe"]')?.form?.remove());
+});
