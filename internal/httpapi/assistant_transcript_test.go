@@ -445,6 +445,30 @@ func TestAssistantVisibleReplyDropsTheLastPhaseResult(t *testing.T) {
 	}
 }
 
+func TestAssistantVisibleReplyPreservesUnstreamedContinuation(t *testing.T) {
+	for _, tc := range []struct{ streamed, final string }{
+		{"成功导入 12", "成功导入 128 条需求。"},
+		{"The result is pro", "The result is progress."},
+		{"Cost: 1", "Cost: 1.25"},
+		{"Everything", "Everything is ready."},
+		{"Step one.", "Step one.\n\nNext step."},
+	} {
+		events := []domain.AssistantActivityEvent{
+			{Kind: "text", Text: "Opened."},
+			{Kind: "tool", ID: "open"},
+			{Kind: "text", Text: "Validated."},
+			{Kind: "tool", ID: "validate"},
+			{Kind: "text", Text: tc.streamed},
+		}
+		for _, final := range []string{tc.final, "Validated.\n\n" + tc.final} {
+			want := "Opened.\n\nValidated.\n\n" + tc.final
+			if got := assistantVisibleReply(final, events); got != want {
+				t.Errorf("final %q: got %q, want %q", final, got, want)
+			}
+		}
+	}
+}
+
 func TestAssistantVisibleReplyKeepsWhitespaceCorrections(t *testing.T) {
 	const earlier = "I checked both setting names."
 	const streamed = "The configured value is \"read only\"."

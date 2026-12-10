@@ -312,12 +312,13 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 	if replyCompact(final) == replyCompact(last) {
 		return strings.TrimSuffix(joined, last) + replyRicher(last, final)
 	}
-	if strings.HasPrefix(final, last) {
-		suffix := trimAssistantReplyText(strings.TrimPrefix(final, last))
-		if suffix == "" || replyCompact(suffix) == replyCompact(last) {
+	if suffix, ok := strings.CutPrefix(final, last); ok {
+		if replyCompact(suffix) == replyCompact(last) {
 			return joined
 		}
-		return dropRepeatedReply(joined + "\n\n" + suffix)
+		// The stream may stop inside a number or word. The final reply
+		// already supplies the exact boundary before its remaining text.
+		return dropRepeatedReply(joined + suffix)
 	}
 	// A turn that switches phases (opening a workspace, falling back to the
 	// platform, a handoff) streams every phase, while the result of the last
@@ -330,10 +331,10 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 		if !ok {
 			continue
 		}
-		if rest = trimAssistantReplyText(strings.TrimLeftFunc(rest, unicode.IsSpace)); rest == "" {
+		if rest == "" {
 			return joined
 		}
-		return dropRepeatedReply(joined + "\n\n" + rest)
+		return dropRepeatedReply(joined + rest)
 	}
 	return dropRepeatedReply(joined + "\n\n" + final)
 }
