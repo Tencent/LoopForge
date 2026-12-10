@@ -894,7 +894,17 @@ func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, save
 		}
 	}
 	if _, shared, available := h.assistantChatUser(user); available {
-		if len(shared) == 0 || assistantModelUnspecified(req.Model) || slices.Contains(shared, req.Model) {
+		if len(shared) == 0 {
+			return req.Model
+		}
+		if strings.TrimSpace(req.Model) == "" || codeBuddyIsDefaultModel(req.Model) {
+			// The shared key only accepts its own model list. Leaving the
+			// request empty would fall through to the CLI's "default" model,
+			// which the shared key cannot use, so preselect the model the
+			// catalog advertises as the sponsor default.
+			return shared[0]
+		}
+		if slices.Contains(shared, req.Model) {
 			return req.Model
 		}
 	}

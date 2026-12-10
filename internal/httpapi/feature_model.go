@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"agentflow/internal/domain"
@@ -54,8 +55,11 @@ func resolveFeatureModel(user domain.User, requested string) (string, error) {
 			return preferred, nil
 		}
 		for _, option := range assistantEngineOptions(user, false) {
-			if option.Configured {
-				return featureDefaultModel(user, option.ID), nil
+			if !option.Configured {
+				continue
+			}
+			if model := featureDefaultModel(user, option.ID); model != "" {
+				return model, nil
 			}
 		}
 		return "", errFeatureCredentials
@@ -65,7 +69,10 @@ func resolveFeatureModel(user domain.User, requested string) (string, error) {
 		return "", errors.New(assistantEngineMissingKey(engine))
 	}
 	if id == assistantDefaultModel || engine == assistantEngineCodeBuddy && codeBuddyIsDefaultModel(id) {
-		return featureDefaultModel(user, engine), nil
+		if model := featureDefaultModel(user, engine); model != "" {
+			return model, nil
+		}
+		return "", fmt.Errorf("%s 需要先选择一个模型：请在个人配置中填写模型后再使用", assistantEngineLabel(engine))
 	}
 	return model, nil
 }
@@ -84,5 +91,10 @@ func featureDefaultModel(user domain.User, engine string) string {
 	if models := assistantEngineBuiltinModels(engine); len(models) > 0 {
 		return engine + ":" + models[0].ID
 	}
-	return engine + ":" + assistantDefaultModel
+	// Engines that require an explicit model have none to default to yet.
+	// Returning "<engine>:default" would send the literal string "default"
+	// to the CLI, which these providers reject as an unknown model (HTTP
+	// 403/400). Callers fall back to another configured CLI or ask the user
+	// to choose a model instead.
+	return ""
 }

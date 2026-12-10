@@ -343,10 +343,17 @@ func scheduleHasPersonalCredential(r *repo.Store, user domain.User, projectID, e
 
 // Keep explicit schedule selections, including a CLI's own default. Unset
 // legacy selections can use the actor's default or another available CLI.
+// A "<cli>:default" saved for a CLI with no concrete default is not a model
+// ID: earlier builds persisted it when the flag was unset, so resolve it the
+// same way instead of sending the literal "default" to the provider.
 func scheduledAssistantDefault(r *repo.Store, user domain.User, projectID, model string) string {
 	model = strings.TrimSpace(model)
 	if !assistantModelUnspecified(model) {
-		return model
+		engine, id := assistantModelEngine(model)
+		if engine == assistantEngineCodeBuddy || id != assistantDefaultModel || featureDefaultModel(user, engine) != "" {
+			return model
+		}
+		model = ""
 	}
 	if preferred := personalDefaultModel(user); preferred != "" {
 		return preferred
@@ -359,7 +366,12 @@ func scheduledAssistantDefault(r *repo.Store, user domain.User, projectID, model
 			// Resolve the legacy default with this account's CodeBuddy catalog.
 			return model
 		}
-		return featureDefaultModel(user, option.ID)
+		// A CLI that requires an explicit model may not have a concrete
+		// default: skip it instead of persisting "<cli>:default", which the
+		// provider rejects as an unknown model at run time.
+		if resolved := featureDefaultModel(user, option.ID); resolved != "" {
+			return resolved
+		}
 	}
 	return model
 }
