@@ -93,6 +93,7 @@ describe("conversation hooks", () => {
       expect(postMessage).not.toHaveBeenCalledWith(visible, location.origin);
       await act(async () => auth.resolve());
       await waitFor(() => expect(postMessage).toHaveBeenCalledWith(visible, location.origin));
+      await waitFor(() => expect(result.current.sessions.map(row => row.id)).toEqual(["s1"]));
       expect(result.current.session).toBeNull();
       expect(result.current.ready).toBe(false);
       expect(postMessage).not.toHaveBeenCalledWith(ready, location.origin);

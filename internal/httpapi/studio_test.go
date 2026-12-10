@@ -49,6 +49,14 @@ func TestStudioIndexStampsAssetsWithContentHash(t *testing.T) {
 	if !strings.Contains(html, "/app.js?v="+want) {
 		t.Fatalf("index.html should stamp app.js with content hash %s, got snippet around script: %s", want, snippet(html, "app.js"))
 	}
+	revalidate := httptest.NewRequest(http.MethodGet, "/", nil)
+	revalidate.Header.Set("Accept-Encoding", "gzip")
+	revalidate.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	cached := httptest.NewRecorder()
+	h.ServeHTTP(cached, revalidate)
+	if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 {
+		t.Fatalf("conditional GET with gzip: %d, %d bytes", cached.Code, cached.Body.Len())
+	}
 	if strings.Contains(html, "/app.js?v=20260820s6") || strings.Contains(html, "/app.js?v=20260820s5") {
 		t.Fatal("hand-edited cache-bust versions should be replaced")
 	}
@@ -95,6 +103,37 @@ func TestStudioStylesheetChangesInvalidateURLWithoutEditingIndex(t *testing.T) {
 			t.Fatalf("stamped URL must serve the matching stylesheet: status=%d body=%q", asset.Code, asset.Body.String())
 		}
 		previousURL = url
+	}
+}
+
+func TestStudioIndexRevalidatesThePageAndNativeChatEntry(t *testing.T) {
+	static := fstest.MapFS{
+		"index.html": {Data: []byte(`<meta name="loopforge-chat-assets" content="">`)},
+		"native-chat/index.html": {Data: []byte(`<script type="module" src="/chatbot/assets/main-12345678.js"></script>
+<link rel="stylesheet" href="/chatbot/assets/main-abc12345.css">`)},
+	}
+	h := studioFileServer(static)
+	get := func(tag string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/?chatSession=example", nil)
+		if tag != "" {
+			r.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	page := get("")
+	tag := page.Header().Get("ETag")
+	if tag == "" || !strings.Contains(page.Body.String(), `content="/chatbot/assets/main-12345678.js /chatbot/assets/main-abc12345.css"`) {
+		t.Fatalf("missing ETag or chat entry assets: %q %q", tag, page.Body.String())
+	}
+	if cached := get(tag); cached.Code != http.StatusNotModified || cached.Body.Len() != 0 {
+		t.Fatalf("unchanged index: status %d, body %d bytes", cached.Code, cached.Body.Len())
+	}
+	static["native-chat/index.html"].Data = []byte(`<script src="/chatbot/assets/main-99999999.js"></script>`)
+	updated := get(tag)
+	if updated.Code != http.StatusOK || updated.Header().Get("ETag") == tag || !strings.Contains(updated.Body.String(), "main-99999999.js") {
+		t.Fatalf("new chatbot build: %d %q", updated.Code, updated.Body.String())
 	}
 }
 

@@ -82,11 +82,13 @@ test('code editor keyboard controls indent, outdent, auto-indent, save, and clos
 });
 
 test('refresh restores a hash-only chat and reveals its frame before the composer is ready', async (t) => {
-  const app = await loadApp({ hash: '/collaboration/session-42' });
+  const app = await loadApp({ hash: '/collaboration/session-42', chatPaint: false });
   t.after(app.close);
   const frame = app.document.querySelector('#chatNextFrame');
   assert.equal(new URL(frame.src).searchParams.get('session'), 'session-42');
   assert.ok(app.document.body.classList.contains('booting'));
+  assert.equal(app.files.some(file => file.endsWith('/app/observability.js')), false);
+  assert.equal(app.router.calls.some(call => call.path === '/api/bootstrap'), false);
   app.window.dispatchEvent(new app.window.MessageEvent('message', {
     data: { type: 'agentflow-chat-visible' }, origin: app.window.location.origin, source: frame.contentWindow,
   }));
@@ -94,6 +96,8 @@ test('refresh restores a hash-only chat and reveals its frame before the compose
   assert.equal(app.evaluate('nativeChatReady'), false);
   app.evaluate('settleBootLoader()');
   assert.equal(app.evaluate('bootLoaderTimer'), 0);
+  assert.equal(await app.evaluate('studioReady'), true);
+  assert.ok(app.files.some(file => file.endsWith('/app/observability.js')));
 
   app.window.history.replaceState({}, '', '/?chatIssue=issue-1#/collaboration/session-42');
   app.evaluate("$('#chatNextFrame').dataset.src='';mountNativeChat()");
@@ -475,4 +479,16 @@ test('boot selects a project the signed-in user belongs to before an unrelated f
   t.after(app.close);
   await settle(6);
   assert.equal(app.evaluate('state.projectFilter'), 'joined');
+});
+
+test('a settings click during chat startup opens settings once the platform is ready', async (t) => {
+  const app = await loadApp({ hash: '/collaboration/session-42', chatPaint: false });
+  t.after(app.close);
+  const frame = app.document.querySelector('#chatNextFrame').contentWindow;
+  app.document.querySelector('#railSettingsEntry').click();
+  assert.equal(await app.evaluate('studioReady'), true);
+  await settle();
+  assert.equal(app.evaluate('activeViewName()'), 'settings');
+  assert.equal(app.document.querySelector('#chatNextFrame').contentWindow, frame);
+  assert.equal(app.router.calls.filter(call => call.path === '/api/bootstrap').length, 1);
 });

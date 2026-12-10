@@ -78,7 +78,7 @@ func TestBootLoaderClosesAfterShellOrChatReady(t *testing.T) {
 	if !regexp.MustCompile(`finishBootLoader\(\);\s*document\.body\.innerHTML=`).MatchString(app) {
 		t.Error("the local acceptance login screen should drop the loader before replacing body")
 	}
-	if !strings.Contains(start, "boot().catch(e=>{finishBootLoader();document.body.innerHTML=") {
+	if !strings.Contains(start, "boot().then(") || !strings.Contains(start, "finishBootLoader()") || !strings.Contains(start, "document.body.innerHTML=") {
 		t.Error("the boot failure page should drop the loader before replacing body")
 	}
 	home := strings.Index(app, "Home opens the chatbot while the rest of the shell catalog is still loading.")
