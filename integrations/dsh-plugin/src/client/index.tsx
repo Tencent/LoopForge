@@ -1,0 +1,28 @@
+import { LfCore } from './core/core'
+import { en, NS, zh } from './core/locale'
+import { sessionFeature } from './features/session'
+import { settingsFeature } from './features/settings'
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+interface Feature { id: string; inject: string[]; apply(ctx: any): void }
+
+/**
+ * Client entry. Each feature declares the DSH services it needs and activates
+ * on its own: a composition that lacks one of them disables only that
+ * feature. Every registration is owned by a Cordis effect, so unloading the
+ * plugin removes it.
+ */
+function apply(ctx: any) {
+  const core = new LfCore(ctx)
+  ctx.inject(['locale'], (scoped: any) => scoped.effect(() => scoped.locale.register(NS, { zh, en }), 'loopforge-dsh.locale'))
+  ctx.inject(['workspaces'], (scoped: any) => scoped.effect(() => core.followWorkspaces(scoped.workspaces), 'loopforge-dsh.workspaces'))
+  ctx.effect(() => core.status.watch(), 'loopforge-dsh.status')
+
+  const features: Feature[] = [settingsFeature(core), sessionFeature(core)]
+  for (const feature of features) {
+    ctx.inject(feature.inject, (scoped: any) => feature.apply(scoped))
+  }
+}
+
+export default { inject: [], apply }

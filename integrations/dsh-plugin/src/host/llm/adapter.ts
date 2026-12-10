@@ -1,0 +1,184 @@
+import { asPluginError } from '../errors.js'
+import type { LoopForgeClient } from '../loopforge/client.js'
+import type { Activity, ExecutionTarget, KnowledgeRef, Message } from '../loopforge/types.js'
+import { extractReferences } from '../references.js'
+import { DEFAULT_MODEL, defaultEffort, type CatalogService } from '../services/catalog.js'
+import type { Drafts } from '../services/drafts.js'
+import { newTraceId, type TraceStore } from '../trace.js'
+import { chatTurn } from './turn.js'
+
+export const PROVIDER = 'loopforge'
+const TITLE_LIMIT = 30
+const CONTEXT_WINDOW = 200_000
+const EFFORT_NAMES: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+
+/** One activity item as reasoning text: thinking arrives as fragments, status and tools as lines. */
+export function thoughtText(activity: Activity, written: boolean): string {
+  const line = (text: string) => `${written ? '\n' : ''}${text}\n`
+  switch (activity.kind) {
+    case 'thinking': return activity.text ?? ''
+    case 'thinkingStart': return written ? '\n' : ''
+    case 'status': return activity.text ? line(`· ${activity.text}`) : ''
+    case 'tool': return activity.tool ? line(`· ${[activity.tool, activity.detail].filter(Boolean).join(': ')}`) : ''
+    default: return ''
+  }
+}
+
+interface DshMessage { role: string; content: unknown; source?: { kind?: string } }
+
+function messageText(message: DshMessage): string {
+  if (typeof message.content === 'string') return message.content
+  if (!Array.isArray(message.content)) return ''
+  return message.content.filter(block => block?.type === 'text').map(block => block.text).join('\n').trim()
+}
+
+/** What the person typed and what LoopForge answered; DSH's runtime notices stay in DSH. */
+export function conversationMessages(messages: DshMessage[]): Message[] {
+  return messages
+    .filter(message => (message.role === 'user' && (!message.source || message.source.kind === 'user')) || message.role === 'assistant')
+    .map(message => ({ role: message.role as Message['role'], content: messageText(message) }))
+    .filter(message => message.content)
+}
+
+function titleFrom(messages: DshMessage[]): string {
+  const prompt = messages.filter(message => message.role === 'user').map(messageText).find(Boolean) ?? ''
+  let text = prompt
+  const start = prompt.indexOf('[')
+  if (start >= 0) {
+    try {
+      const items = JSON.parse(prompt.slice(start))
+      const first = Array.isArray(items) ? items.find(Boolean) : undefined
+      const value = typeof first === 'string' ? first : first?.text ?? first?.content
+      if (typeof value === 'string' && value.trim()) text = value
+    } catch { /* not the JSON framing */ }
+  }
+  const line = extractReferences(text).content.split('\n').map(part => part.trim()).find(Boolean) ?? ''
+  return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1)}…` : line || 'LoopForge'
+}
+
+function* textReply(text: string, index = 0) {
+  yield { type: 'block-start', index, blockType: 'text' }
+  yield { type: 'text-delta', index, text }
+  yield { type: 'block-end', index, block: { type: 'text', text } }
+  yield { type: 'finish', reason: { kind: 'stop' } }
+}
+
+export interface AdapterDeps {
+  client: () => LoopForgeClient
+  catalog: CatalogService
+  drafts: Drafts
+  traces: TraceStore
+  approvalOf: (dshSessionId: string) => Promise<string>
+  placeOf: (dshSessionId: string, signal?: AbortSignal) => Promise<{ projectId: string; knowledgeRefs: KnowledgeRef[]; execution: ExecutionTarget }>
+  onTurn: (dshSessionId: string) => void
+}
+
+/**
+ * LoopForge assistant models served as a DSH model provider. A turn on one of
+ * these models is answered by the LoopForge assistant with its own platform
+ * tools; DSH's tool schemas and system prompt are not forwarded.
+ */
+export class LoopForgeModels {
+  constructor(private readonly deps: AdapterDeps) {}
+
+  providerInfo(provider: string) { return { id: provider, name: 'LoopForge' } }
+  providerRetryPolicy() { return undefined }
+  imageRequestPricing() { return undefined }
+  imageRequestTarget(_provider: string, _model: string, image: { width: number; height: number; bytes: number }) {
+    return { width: image.width, height: image.height, maxBytes: image.bytes }
+  }
+
+  async listModels(provider: string) {
+    try {
+      const { models } = await this.deps.catalog.get()
+      return models.map(model => ({ provider, id: model.id, name: model.name || model.id, ...(model.family ? { description: model.family } : {}) }))
+    } catch {
+      return []
+    }
+  }
+
+  async resolveModel(provider: string, model: string, signal?: AbortSignal) {
+    const entry = (await this.deps.catalog.get(signal).catch(() => undefined))?.models.find(candidate => candidate.id === model)
+    const efforts = entry?.efforts ?? []
+    return {
+      provider,
+      id: model,
+      name: entry?.name || model,
+      context: { contextWindow: CONTEXT_WINDOW },
+      ...(efforts.length ? { reasoning: { efforts: efforts.map(id => ({ id, name: EFFORT_NAMES[id] ?? id })), defaultEffort: defaultEffort(efforts) } } : {}),
+    }
+  }
+
+  async prepareCall(provider: string, model: string, signal?: AbortSignal) {
+    return { model: await this.resolveModel(provider, model, signal), stream: (options: Record<string, unknown>) => this.stream(options) }
+  }
+
+  async *stream(options: Record<string, any>) {
+    const messages = (options.messages ?? []) as DshMessage[]
+    // DSH's own housekeeping calls are answered locally: sending them to
+    // LoopForge would open extra conversations.
+    if (options.purpose) {
+      yield* textReply(options.purpose === 'session-title' ? titleFrom(messages) : 'The full conversation is kept by the LoopForge assistant session for this DSH session.')
+      return
+    }
+    const dshSessionId = options.sessionId ? String(options.sessionId) : 'default'
+    const traceId = newTraceId()
+    const record = this.deps.traces.open(traceId, 'llm.turn')
+    this.deps.onTurn(dshSessionId)
+    let reasoning = ''
+    let reasoningOpen = false
+    try {
+      const steps = await this.deps.traces.run(traceId, 'llm.turn', async () => this.turn(options, messages, dshSessionId))
+      for await (const step of steps) {
+        const delta = 'activity' in step ? thoughtText(step.activity, reasoning !== '') : 'notice' in step ? thoughtText({ kind: 'status', text: step.notice }, reasoning !== '') : ''
+        if ('result' in step) {
+          if (reasoningOpen) yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: reasoning } }
+          const awaiting = step.result.awaiting ? `\n\n> 有 ${step.result.awaiting} 项操作等你确认，在输入框上方或右侧面板「待处理」里确认后继续。` : ''
+          yield* textReply(`${step.result.message || '（空回复）'}${awaiting}`, reasoningOpen ? 1 : 0)
+          return
+        }
+        if (!delta) continue
+        if (!reasoningOpen) {
+          reasoningOpen = true
+          yield { type: 'block-start', index: 0, blockType: 'reasoning' }
+        }
+        reasoning += delta
+        yield { type: 'reasoning-delta', index: 0, text: delta }
+      }
+    } catch (error) {
+      if (options.signal?.aborted) throw error
+      const failure = asPluginError(error)
+      this.deps.traces.fail(traceId, failure.code, failure.message)
+      record.ms = Date.now() - Date.parse(record.at)
+      throw new Error(`${failure.message}${failure.detail ? ` ${failure.detail}` : ''}（追踪号 ${traceId}，可在插件配置的「诊断」里复制详情）`, { cause: error })
+    } finally {
+      this.deps.onTurn(dshSessionId)
+    }
+  }
+
+  private async turn(options: Record<string, any>, messages: DshMessage[], dshSessionId: string) {
+    const conversation = conversationMessages(messages)
+    const latest = conversation.findLastIndex(message => message.role === 'user')
+    const typed = extractReferences(latest >= 0 ? conversation[latest].content : '')
+    const approvalMode = await this.deps.approvalOf(dshSessionId)
+    const traceId = this.deps.traces.current()?.traceId
+    const generator = chatTurn(this.deps.client(), this.deps.drafts, dshSessionId, {
+      message: typed.content || '(empty message)',
+      references: typed.references,
+      history: conversation.slice(0, Math.max(latest, 0)).map(message => ({ ...message, content: extractReferences(message.content).content })),
+      model: options.model && options.model !== DEFAULT_MODEL ? String(options.model) : undefined,
+      effort: options.reasoningEffort ? String(options.reasoningEffort) : undefined,
+      approvalMode,
+      place: signal => this.deps.placeOf(dshSessionId, signal),
+    }, options.signal)
+    // Keep every LoopForge call of this turn inside its trace.
+    const traces = this.deps.traces
+    return (async function* () {
+      for (;;) {
+        const next = await traces.run(traceId!, 'llm.turn', () => generator.next())
+        if (next.done) return
+        yield next.value
+      }
+    })()
+  }
+}
