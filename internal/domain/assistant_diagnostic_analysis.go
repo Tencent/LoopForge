@@ -3,6 +3,7 @@ package domain
 import (
 	"agentflow/internal/locale"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -27,6 +28,7 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 	traceIDs := map[string]bool{}
 	pending := analyzeDiagnosticTools(d, a, requestIDs, traceIDs, lang)
 	hasEarlyError := false
+	hasStderr := false
 	for i := range d.Attempts {
 		attempt := &d.Attempts[i]
 		if attempt.CLIVersion == "" {
@@ -48,6 +50,13 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 				traceIDs[attempt.FirstError.TraceID] = true
 			}
 			a.Evidence = append(a.Evidence, fmt.Sprintf(lang.Text("调用 %s 首次捕获异常事件：%s", "First captured error event in attempt %s: %s"), attempt.ID, desc))
+		}
+		if len(attempt.FirstStderr) > 0 && d.Status == "failed" {
+			// The CLI's own first stderr lines are real evidence even when it
+			// exposed no structured error event, so the failure is not
+			// "undetermined" just because only stderr carried the cause.
+			hasStderr = true
+			a.Evidence = append(a.Evidence, fmt.Sprintf(lang.Text("调用 %s 的 CLI 首批 stderr：%s", "First stderr from the CLI in attempt %s: %s"), attempt.ID, diagnosticSnippet(firstErrorLikeLine(attempt.FirstStderr), 200)))
 		}
 		if p := attempt.Process; p != nil {
 			if p.State == "start_failed" {
@@ -108,7 +117,7 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 			if d.Failure != nil {
 				a.Summary = d.Failure.Message
 				a.Evidence = append(a.Evidence, lang.Text("失败阶段：", "Failure phase: ")+d.Failure.Phase+lang.Text("；分类：", "; code: ")+d.Failure.Code)
-				if d.Failure.Code != "GENERATION_FAILED" && d.Failure.Code != "CLI_EXIT_NONZERO" && d.Failure.Code != "MISSING_RESULT" {
+				if hasStderr || (d.Failure.Code != "GENERATION_FAILED" && d.Failure.Code != "CLI_EXIT_NONZERO" && d.Failure.Code != "MISSING_RESULT") {
 					a.Outcome = "failure_observed"
 				}
 				switch d.Failure.Code {
@@ -186,4 +195,27 @@ func appendUniqueDiagnostic(items []string, value string) []string {
 		}
 	}
 	return append(items, value)
+}
+
+// diagnosticSnippet trims a log line to at most max runes for evidence text.
+func diagnosticSnippet(line string, max int) string {
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return line
+}
+
+var stderrErrorLine = regexp.MustCompile(`(?i)error|fail|invalid|denied|unauthori|forbidden|timed? ?out|refused|exception|panic|fatal|\b[45]\d\d\b`)
+
+// firstErrorLikeLine picks the first stderr line that looks like an error. A
+// CLI often prints a banner or warning first; fall back to line one if none
+// of the captured lines look like one.
+func firstErrorLikeLine(lines []string) string {
+	for _, line := range lines {
+		if stderrErrorLine.MatchString(line) {
+			return line
+		}
+	}
+	return lines[0]
 }
