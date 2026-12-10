@@ -138,11 +138,9 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
 		visit(run)
 	}
-	// A failed LOOP whose workspace a preview hold keeps is in neither list above
-	// while the hold runs: the idle sweep skips it and it still holds its slot.
-	for _, run := range e.repo.HeldSlotReleaseRuns() {
-		visit(run)
-	}
+	// A failed LOOP whose workspace a preview hold keeps is deliberately absent
+	// from these lists until the hold expires: the hold postpones archiving and
+	// the slot release together, so a continue or retry still finds its files.
 }
 
 // recoverBuiltPreviewArchives covers a finished preview build that never
@@ -214,67 +212,16 @@ func admissionHoldBlocksQueue(run domain.Run) bool {
 	return run.Status == "failed"
 }
 
-// heldCleanupRun reports a top-level failed LOOP whose workspace a preview hold
-// keeps: neither the idle sweep nor the cleaned-slot sweep lists it while the
-// hold runs, so the slot-release pull handles it directly.
-func heldCleanupRun(run domain.Run) bool {
-	return !run.WorkspaceCleanupNotBefore.IsZero() && !run.IsWorkspace() && !sharesWorkspace(run) &&
-		run.WorkflowID != domain.FreeCollaborationWorkflowID && run.ExecutionContext.ParentRunID == ""
-}
-
-// claimHeldFailedRunSlot releases the slot of a failed run whose workspace a
-// preview hold keeps. The hold can outlast the idle grace by hours, and the
-// save backoff keeps the slot out of reach there, so the queue behind it would
-// wait for the whole preview. Only the slot moves: the workspace, its hold and
-// its checkpoint stay as the preview left them, the claim marker keeps every
-// later sweep off the files until the hold expires, and the ordinary path then
-// reclaims them.
-func (e *Engine) claimHeldFailedRunSlot(run domain.Run, now time.Time) error {
-	if e.conversationGenerationRunning(run) {
-		return nil
-	}
-	if meta, exists := e.repo.WorkspaceCheckpoint(run.ID); exists && meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
-		return nil
-	}
-	// A pending save backoff postpones the archive, not the slot.
-	lease, err := e.repo.BeginWorkspaceSlotReleaseUse(run.ID, now)
-	if err != nil {
-		if errors.Is(err, repo.ErrWorkspaceCheckpointBackoff) || errors.Is(err, repo.ErrWorkspaceInUse) {
-			return nil
-		}
-		return err
-	}
-	claimed, err := e.repo.ClaimFailedRunWorkspaceCleanup(run.ID, now)
-	if err != nil || !claimed {
-		_ = e.repo.FinishWorkspaceUse(run.ID, lease, now, nil, "")
-		return err
-	}
-	if err := e.repo.FinishWorkspaceUse(run.ID, lease, now, nil, ""); err != nil {
-		log.Printf("finish held workspace use %s: %v", run.ID, err)
-	}
-	e.releaseCleanedRunAdmission(run, "已释放运行名额，工作区在预览占用结束后回收")
-	log.Printf("released the slot of held workspace %s", run.ID)
-	return nil
-}
-
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "running" || run.Status == "queued" {
 		return
 	}
 	runnerID := e.defaultExecutionRunner(run)
-	// A failed LOOP whose workspace a preview hold keeps can hand back its slot
-	// without waiting for the preview; neither the idle sweep nor the
-	// cleaned-slot sweep reaches it while the hold runs. The hold stays, the
-	// claim marker keeps every later sweep off the files, and the calls below
-	// see the slot unchanged so they do not release it twice or reclaim files a
-	// retry may still restore from.
-	if run.Status == "failed" && heldCleanupRun(run) && run.WorkspaceCleanedAt.IsZero() && now.Before(run.WorkspaceCleanupNotBefore) {
-		if run.AdmissionState != "released" && run.AdmissionState != "unstarted" {
-			if err := e.claimHeldFailedRunSlot(run, now); err != nil {
-				log.Printf("claim held workspace %s: %v", run.ID, err)
-				return
-			}
-		}
+	// A preview hold postpones both archiving and the slot release. Releasing
+	// the slot here would mark the workspace cleaned without a saved checkpoint,
+	// so a retry or continue could no longer restore it while the preview still
+	// owns the files. The idle sweep picks the run up once the hold expires.
+	if run.Status == "failed" && run.WorkspaceCleanedAt.IsZero() && now.Before(run.WorkspaceCleanupNotBefore) {
 		return
 	}
 	if !run.WorkspaceCleanedAt.IsZero() {

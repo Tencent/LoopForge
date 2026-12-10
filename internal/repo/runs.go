@@ -664,27 +664,6 @@ func (r *RunsRepo) topLevelSOPCleanupRuns(query *gorm.DB) []domain.Run {
 	return runs
 }
 
-// HeldSlotReleaseRuns lists failed top-level LOOPs that still hold a slot while
-// a not-before hold keeps their workspace. The idle sweep skips them until the
-// hold expires and the cleaned-slot sweep only lists runs whose slot is back,
-// so the sweep needs this list to hand the slot back and, later, to reclaim.
-func (r *RunsRepo) HeldSlotReleaseRuns() []domain.Run {
-	var rows []runRow
-	err := r.DB.Where("status = ? AND workspace_cleanup_not_before IS NOT NULL AND (admission_state IS NULL OR admission_state NOT IN ?)",
-		"failed", []string{"released", "unstarted"}).Find(&rows).Error
-	if err != nil {
-		return nil
-	}
-	var runs []domain.Run
-	for _, row := range rows {
-		run := runFromRow(row)
-		if isTopLevelSOP(run) {
-			runs = append(runs, run)
-		}
-	}
-	return runs
-}
-
 // RunsAwaitingBuiltPreview returns runs whose static-site build already
 // succeeded and whose workspace is still on disk, but which have no preview
 // row yet. The run may still be waiting on a later gate.

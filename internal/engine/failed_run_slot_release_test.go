@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -41,11 +43,9 @@ func assertSlotReleased(t *testing.T, st *repo.Store, id string) {
 
 // A failed top-level LOOP that failed before its first checkpoint keeps no
 // workspace on disk. Batched runs settle inside the sweep window without a
-// checkpoint row, so the idle sweep never lists them; a not-before hold (set
-// while a preview is pending) keeps the slot past the idle sweep the same way.
-// Each of them used to hold its admission slot with no workspace to reclaim:
-// once enough failed, every later run stayed queued until someone manually
-// retried and succeeded.
+// checkpoint row, so the idle sweep never lists them, and they used to hold
+// their admission slot with no workspace to reclaim: once enough failed, every
+// later run stayed queued until someone manually retried and succeeded.
 func TestFailedRunReleasesSlotWithoutWorkspace(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {
@@ -57,172 +57,83 @@ func TestFailedRunReleasesSlotWithoutWorkspace(t *testing.T) {
 
 	now := time.Now().UTC()
 	failedAt := now.Add(-2 * time.Hour)
-	// The hold runs past the moment the sweep looks at the run, so the run is
-	// only reachable through the released-row sweep it is listed in.
-	hold := time.Now().UTC().Add(2 * time.Hour)
-	cases := []struct {
-		name string
-		run  domain.Run
-	}{
-		{
-			name: "failed before its first checkpoint",
-			run:  domain.Run{ID: "slot-nocheckpoint", Status: "failed", AdmissionState: "held", WorkflowID: "wf-1", WorkspaceCleanupNotBefore: hold},
-		},
-		{
-			name: "cleanup deferred by a not-before hold",
-			run:  domain.Run{ID: "slot-held", Status: "failed", AdmissionState: "held", WorkflowID: "wf-2", WorkspaceCleanupNotBefore: hold},
-		},
-	}
-	var failed []string
-	for _, tc := range cases {
-		failed = append(failed, failedSlotFixture(t, st, tc.run, failedAt).ID)
-	}
-	now = time.Now().UTC()
+	stored := failedSlotFixture(t, st, domain.Run{ID: "slot-nocheckpoint", Status: "failed", AdmissionState: "held", WorkflowID: "wf-1"}, failedAt)
 
-	for _, id := range st.IdleReclaimableSOPRuns(now) {
-		if id.ID == "slot-held" {
-			t.Fatalf("a hold should keep %s out of the idle sweep", id.ID)
-		}
-	}
-	for _, id := range failed {
-		run, _ := st.RunState(id)
-		e.cleanupWorkspace(run, now)
-	}
-	for _, id := range failed {
-		assertSlotReleased(t, st, id)
-	}
+	e.cleanupWorkspace(stored, now)
+	assertSlotReleased(t, st, stored.ID)
 
-	// The slot-release path only covers failed runs; a waiting LOOP either keeps
-	// its slot until it is continued, or its workspace stays under a preview
-	// hold that the idle sweep respects.
+	// The slot-release path only covers failed runs; a waiting LOOP keeps its
+	// slot until it is continued.
 	if admissionHoldBlocksQueue(domain.Run{ID: "slot-waiting", Status: "waiting", WorkflowID: "wf-4"}) {
 		t.Fatal("a waiting run must not be released by the failed-run slot path")
 	}
-	waiting := failedSlotFixture(t, st, domain.Run{ID: "slot-waiting", Status: "waiting", AdmissionState: "held", WorkflowID: "wf-4", WorkspaceCleanupNotBefore: now.Add(time.Hour)}, now)
+	waiting := failedSlotFixture(t, st, domain.Run{ID: "slot-waiting", Status: "waiting", AdmissionState: "held", WorkflowID: "wf-4"}, now)
 	e.cleanupWorkspace(waiting, now)
 	if got, _ := st.RunState(waiting.ID); got.AdmissionState == "released" {
 		t.Fatal("a waiting run released its slot without continuing or cancelling")
 	}
-	// The hold only postpones the preview; releasing the slot must not drop it
-	// (the preview still needs the archived workspace).
-	held, _ := st.RunState("slot-held")
-	if !held.WorkspaceCleanupNotBefore.Equal(hold) {
-		t.Fatalf("released slot cleared the preview hold: notBefore=%v", held.WorkspaceCleanupNotBefore)
+}
+
+// A preview hold (workspace_cleanup_not_before) postpones archiving and the
+// slot release together. Releasing the slot while the hold runs used to mark
+// the workspace cleaned without a saved checkpoint, so retry answered "run
+// workspace has been cleaned or scheduled for cleanup" and the failed run
+// could never be retried until the preview ended.
+func TestHeldFailedRunKeepsSlotAndRetryable(t *testing.T) {
+	e, st := newRecoveryEngine(t)
+	ec := domain.TelemetryContext{ProjectID: "held", ExecutionMode: domain.ExecutionModeCloud}
+	run := stoppedSOPForReclaim(t, st, ec, "failed", false)
+	root := e.RunWorkspace(run.ID)
+	writeSOPIdleFile(t, root)
+	now := time.Now().UTC()
+	hold := now.Add(15 * time.Minute)
+	if err := e.repo.SetRunWorkspaceCleanupHold(run.ID, hold); err != nil {
+		t.Fatal(err)
+	}
+
+	e.reconcileTerminalWorkspaceCleanup()
+	e.cleanupWorkspace(run, now)
+	got, _ := st.RunState(run.ID)
+	if !got.WorkspaceCleanedAt.IsZero() || got.AdmissionState == "released" {
+		t.Fatalf("hold released the slot: cleaned=%v admission=%q", !got.WorkspaceCleanedAt.IsZero(), got.AdmissionState)
+	}
+	if !got.WorkspaceCleanupNotBefore.Equal(hold) {
+		t.Fatalf("cleanup cleared the preview hold: notBefore=%v", got.WorkspaceCleanupNotBefore)
+	}
+	if body, err := os.ReadFile(filepath.Join(root, "kept.txt")); err != nil || string(body) != sopIdleFile {
+		t.Fatalf("held cleanup changed the workspace: %q, %v", body, err)
+	}
+	if err := e.Retry(run.ID, "", "", ""); err != nil {
+		t.Fatalf("retry during the preview hold: %v", err)
 	}
 }
 
-// The idle sweep lists only runs whose hold already expired, so it can never
-// hand the slot back while a preview still owns the files. The periodic sweep
-// therefore has to list a held failed LOOP by its hold itself, or nothing
-// releases it before the preview ends.
-func TestTerminalSweepListsHeldFailedRun(t *testing.T) {
-	st, err := repo.OpenTest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	e := New(st, runtime.NewManager(t.TempDir()))
-	e.ConfigureExecution("slot-release", "slot-release-host", time.Minute, true)
-
+// Once the hold expires the ordinary idle sweep reclaims the workspace and
+// hands the slot back with a saved checkpoint, so a later restore still works.
+func TestHeldFailedRunReclaimedAfterHoldExpires(t *testing.T) {
+	e, st := newRecoveryEngine(t)
+	ec := domain.TelemetryContext{ProjectID: "held", ExecutionMode: domain.ExecutionModeCloud}
+	run := stoppedSOPForReclaim(t, st, ec, "failed", false)
+	writeSOPIdleFile(t, e.RunWorkspace(run.ID))
 	now := time.Now().UTC()
-	hold := now.Add(10 * time.Minute)
-	failedAt := now.Add(-2 * time.Hour)
-	stored := failedSlotFixture(t, st, domain.Run{ID: "sweep-held", Status: "failed", AdmissionState: "held", WorkflowID: "wf-sweep"}, failedAt)
-	if err := e.repo.SetRunWorkspaceCleanupHold(stored.ID, hold); err != nil {
+	run = setSOPIdleTime(t, st, run, now.Add(-2*time.Hour))
+	hold := now.Add(15 * time.Minute)
+	if err := e.repo.SetRunWorkspaceCleanupHold(run.ID, hold); err != nil {
 		t.Fatal(err)
 	}
-	if !containsRun(st.HeldSlotReleaseRuns(), stored.ID) {
-		t.Fatal("the sweep cannot see a held failed run")
-	}
-	for _, run := range st.IdleReclaimableSOPRuns(now) {
-		if run.ID == stored.ID {
-			t.Fatal("a hold must keep the run out of the idle sweep")
-		}
-	}
-}
-
-// A slot handed back under a hold must not become a reclaim of the workspace:
-// the preview still owns those files. While the hold runs and after it expires,
-// the files stay and only the slot is gone, so a continue or retry can still
-// restore them.
-func TestHeldFailedRunKeepsWorkspaceWhenSlotReleased(t *testing.T) {
-	st, err := repo.OpenTest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	e := New(st, runtime.NewManager(t.TempDir()))
-	e.ConfigureExecution("slot-release", "slot-release-host", time.Minute, true)
-
-	now := time.Now().UTC()
-	hold := now.Add(10 * time.Minute)
-	failedAt := now.Add(-2 * time.Hour)
-	// Both flavours of hold entry: a plain failed LOOP without a checkpoint row,
-	// and the released metadata row a preview puts under a hold.
-	cases := []struct {
-		id         string
-		checkpoint bool
-	}{
-		{id: "slot-keep-plain"},
-		{id: "slot-keep-released", checkpoint: true},
-	}
-	for i, tc := range cases {
-		// The hold was set while the preview was pending; PutRun only stamps
-		// updated_at, so set it through the same write the preview uses.
-		stored := failedSlotFixture(t, st, domain.Run{ID: tc.id, Status: "failed", AdmissionState: "held", WorkflowID: "wf-" + tc.id}, failedAt)
-		if err := e.repo.SetRunWorkspaceCleanupHold(stored.ID, hold); err != nil {
-			t.Fatalf("hold %d: %v", i, err)
-		}
-		stored, _ = st.RunState(stored.ID)
-		if tc.checkpoint {
-			releasedAt := hold.Add(-time.Hour)
-			row := repo.WorkspaceCheckpoint{RunID: stored.ID, LastUsedAt: failedAt, ReleasedAt: &releasedAt, Error: "runner offline", SaveFailures: 1}
-			row.SaveRetryAt = &hold
-			if err := st.DB.Create(&row).Error; err != nil {
-				t.Fatal(err)
-			}
+	for _, candidate := range st.IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTimeout())) {
+		if candidate.ID == run.ID {
+			t.Fatal("a live hold must keep the run out of the idle sweep")
 		}
 	}
 
-	for _, tc := range cases {
-		run, _ := st.RunState(tc.id)
-		e.cleanupWorkspace(run, now)
-		assertSlotReleased(t, st, tc.id)
-		if run, _ := st.RunState(tc.id); !run.WorkspaceCleanupNotBefore.Equal(hold) {
-			t.Fatalf("%s: slot release dropped the preview hold: notBefore=%v", tc.id, run.WorkspaceCleanupNotBefore)
-		}
-	}
-
-	// Sweeping again while the hold runs must not reclaim the files.
-	for _, tc := range cases {
-		run, _ := st.RunState(tc.id)
-		e.cleanupWorkspace(run, now.Add(time.Minute))
-		if run, _ := st.RunState(tc.id); !run.WorkspaceCleanupNotBefore.Equal(hold) || run.AdmissionState != "released" {
-			t.Fatalf("%s: a second pass changed the held run: notBefore=%v admission=%q", tc.id, run.WorkspaceCleanupNotBefore, run.AdmissionState)
-		}
-	}
-
-	// After the hold expires the files are still there and the slot stays back:
-	// the workspace is reclaimed, and the run does not re-hold its slot.
 	later := hold.Add(time.Minute)
-	for _, tc := range cases {
-		run, _ := st.RunState(tc.id)
-		e.cleanupWorkspace(run, later)
-		run, _ = st.RunState(tc.id)
-		if run.AdmissionState != "released" {
-			t.Fatalf("%s: expired hold re-held the slot: admission=%q", tc.id, run.AdmissionState)
-		}
-		if run.WorkspaceCleanedAt.IsZero() {
-			t.Fatalf("%s: expired hold left the workspace unreclaimed: cleaned=%v", tc.id, run.WorkspaceCleanedAt)
+	run, _ = st.RunState(run.ID)
+	e.cleanupWorkspace(run, later)
+	assertSOPReclaimed(t, st, run.ID)
+	for _, candidate := range st.IdleReclaimableSOPRuns(later.Add(-ConversationWorkspaceIdleTimeout())) {
+		if candidate.ID == run.ID {
+			t.Fatal("a reclaimed run must leave the idle sweep")
 		}
 	}
-}
-
-func containsRun(runs []domain.Run, id string) bool {
-	for _, run := range runs {
-		if run.ID == id {
-			return true
-		}
-	}
-	return false
 }
