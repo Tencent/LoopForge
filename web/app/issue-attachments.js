@@ -510,7 +510,7 @@ function enhanceMarkdownHtmlBlocks(root) {
     if (!source.trim()) return;
     protoIndex += 1;
     const idx = protoIndex;
-    const label = meta.filename ? `HTML 原型 · ${meta.filename}` : 'HTML 原型';
+    const label = meta.filename ? lfT(`HTML 原型 · ${meta.filename}`, `HTML prototype · ${meta.filename}`) : lfT('HTML 原型', 'HTML prototype');
     const modalName = meta.filename || `inline-prototype-${idx}.html`;
 
     let header = block.querySelector('.md-code-header');
@@ -549,7 +549,7 @@ function enhanceMarkdownHtmlBlocks(root) {
           frameWrap.className = 'md-html-preview-wrap';
           const frame = document.createElement('iframe');
           frame.className = 'md-html-preview-frame';
-          frame.title = meta.filename || `HTML 原型预览 ${idx}`;
+          frame.title = meta.filename || lfT(`HTML 原型预览 ${idx}`, `HTML prototype preview ${idx}`);
           frameWrap.appendChild(frame);
           block.appendChild(frameWrap);
           mountSandboxedHtmlFrame(frame, { source });
@@ -608,7 +608,7 @@ function renderReqAttachmentTray(listEl, items, opts = {}) {
     const canPreview = kind === 'html' || kind === 'markdown' || isTextPreviewableAttachment(item.name, kind);
     const previewBtn = canPreview ? `<button type="button" class="req-att-act" data-preview-att="${index}"${disabled ? ' disabled' : ''}>${kind === 'html' ? '预览原型' : '预览'}</button>` : '';
     const insertBtn = (kind === 'markdown' && typeof opts.onInsertMarkdown === 'function')
-      ? `<button type="button" class="req-att-act" data-insert-md="${index}"${disabled ? ' disabled' : ''}>填入描述</button>`
+      ? `<button type="button" class="req-att-act" data-insert-md="${index}"${disabled ? ' disabled' : ''}>${lfT('填入描述','Fill description')}</button>`
       : '';
     return `<li class="req-att-card is-${escapeHTML(kind)}" data-kind="${escapeHTML(kind)}">
       <span class="req-att-icon">${reqAssetIcon(iconName, 16)}</span>
