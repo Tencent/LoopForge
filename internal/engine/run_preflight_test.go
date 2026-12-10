@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -94,5 +96,41 @@ func TestSOPPreflightUnconditionalRepositorySteps(t *testing.T) {
 		if results[id] {
 			t.Errorf("%s is a conditional step", id)
 		}
+	}
+}
+
+// A native sandbox on a host that cannot create namespaces must be refused by
+// the preflight with a reason; before the fix it passed and every node failed
+// at execution with the raw bwrap error.
+func TestPreflightRefusesNativeSandboxWithoutHostIsolation(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("the bwrap probe is Linux-only")
+	}
+	t.Setenv("PATH", t.TempDir())
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	const projectID = "native-preflight-project"
+	if err := store.PutProject(domain.Project{ID: projectID, Key: "NPF", Name: "Native", OwnerID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutSandbox(domain.SandboxProfile{ID: "proj-native", Name: "Native", ProjectID: projectID, Driver: domain.SandboxDriverNative}); err != nil {
+		t.Fatal(err)
+	}
+	wf := domain.WorkflowDefinition{ID: "native-preflight-wf", Name: "Native", ProjectID: projectID, Status: "published", SandboxProfileID: "proj-native",
+		Nodes: []domain.WorkflowNode{{ID: "s1", Name: "echo", Type: "script", Script: "echo hi", MaxAttempts: 1}}}
+	if err := store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(store, nil)
+	e.executeRuns = true
+	_, err = e.PreflightSOPRun(context.Background(), wf.ID, nil, domain.TelemetryContext{ProjectID: projectID})
+	if err == nil {
+		t.Fatal("preflight accepted a native sandbox the host cannot isolate")
+	}
+	if !strings.Contains(err.Error(), "bubblewrap") {
+		t.Fatalf("preflight error does not explain host isolation: %v", err)
 	}
 }

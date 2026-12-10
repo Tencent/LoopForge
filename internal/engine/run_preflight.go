@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	goruntime "runtime"
 	"strings"
 
 	"agentflow/internal/apperr"
@@ -225,8 +226,8 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		if e.executes() && profile.Driver == domain.SandboxDriverDocker && !runtime.DockerReady() {
 			return out, errors.New(lang.Text("平台当前无法连接 Docker，请修复执行环境或选择其他沙箱", "The platform cannot connect to Docker. Repair the execution environment or select another sandbox."))
 		}
-		if e.executes() && profile.Driver != domain.SandboxDriverDocker && !runtime.NativeSandboxAvailable(profile.Driver) {
-			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」", "The platform does not support sandbox %q."), out.Sandbox)
+		if e.executes() && profile.Driver != domain.SandboxDriverDocker && !hostSupportsNativeSandbox(profile.Driver) {
+			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」：轻量隔离需要 macOS 的 sandbox-exec 或 Linux 上可用的 bubblewrap（docker 等容器内需开启用户命名空间）", "The platform does not support sandbox %q: native isolation needs macOS sandbox-exec or a working bubblewrap on Linux (containers must allow user namespaces)."), out.Sandbox)
 		}
 	}
 	if err := e.requireRunnerSandboxVersion(ec.ExecutionRunnerID, profile); err != nil {
@@ -346,4 +347,19 @@ func unconditionalSOPSteps(wf domain.WorkflowDefinition) map[string]bool {
 		reaches(node.ID)
 	}
 	return cache
+}
+
+// hostSupportsNativeSandbox reports whether a profile driver can run on this
+// host. The catalog stores host isolation as "native"; the probe needs the
+// resolved mechanism (seatbelt on macOS, bwrap on Linux).
+func hostSupportsNativeSandbox(driver string) bool {
+	resolved, err := domain.ResolveSandboxDriver(driver, goruntime.GOOS)
+	if err != nil {
+		return false
+	}
+	switch resolved {
+	case domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
+		return runtime.NativeSandboxAvailable(resolved)
+	}
+	return false
 }
