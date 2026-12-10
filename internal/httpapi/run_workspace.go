@@ -243,7 +243,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	}
 	var isolatedGit, gitUnavailable bool
 	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
-		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+		if discovered := gitwork.UnboundWorkspaceRepositories(browseCtx, root); len(discovered) > 0 {
 			run.Repositories = discovered
 			isolatedGit = true
 			var err error
@@ -906,10 +906,7 @@ func readWorkspaceDiff(ctx context.Context, root string, run domain.Run, raw str
 		}
 		// Browsing must never take .git/index.lock: a concurrent preparation
 		// or commit would otherwise fail with "index.lock: File exists".
-		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}
-		if rel != "" {
-			args = append(args, filepath.FromSlash(rel))
-		}
+		args := gitwork.WorkspaceDiffArgs(repository.label, rel)
 		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, args...)
 		if err != nil {
 			return "", false, fmt.Errorf("read git diff: %w", err)

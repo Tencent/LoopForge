@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"agentflow/internal/procwatch"
@@ -15,6 +16,7 @@ type WorkspaceCommand struct {
 	Args       []string
 	Stdin      io.Reader
 	StdoutOnly bool
+	Offline    bool
 	Watch      *procwatch.Options
 }
 
@@ -57,9 +59,26 @@ func ReadWorkspaceGit(ctx context.Context, dir string, args ...string) ([]byte, 
 		return RunOfflineWorkspaceGit(ctx, dir, args...)
 	}
 	out, err := RunWorkspaceCommand(ctx, dir, WorkspaceCommand{
-		Args: append([]string{"--no-optional-locks"}, args...), StdoutOnly: true,
+		Args:       append([]string{"--no-optional-locks", "-c", "core.quotePath=false"}, args...),
+		StdoutOnly: true,
+		Offline:    true,
 	})
 	return []byte(out), err
+}
+
+// WorkspaceDiffArgs gives patches the same workspace-relative paths as the
+// changed file list, even when checkouts contain files with the same name.
+func WorkspaceDiffArgs(label, relativePath string) []string {
+	prefix := ""
+	if label != "" {
+		prefix = label + "/"
+	}
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color",
+		"--src-prefix=a/" + prefix, "--dst-prefix=b/" + prefix, "HEAD", "--"}
+	if relativePath != "" {
+		args = append(args, ":(literal)"+filepath.ToSlash(relativePath))
+	}
+	return args
 }
 
 // WorkspaceRemote returns the expected transport endpoint for the command.
