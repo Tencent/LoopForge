@@ -1318,6 +1318,8 @@ function evoSOPVersionsTableHTML(versions, assets = []) {
         const name = escapeHTML(assetLabel);
         const title = lfT(`将「${name}」回滚到 v${v.rollbackVersion}`, `Roll “${name}” back to v${v.rollbackVersion}`);
         const shown = `<span data-i18n-skip>${name}</span>`;
+        // lfT matches its zh argument verbatim in the dictionary; the asset name
+        // must not be part of it, or the markup would never match a key.
         const label = lfT(`回滚「${shown}」到 v${v.rollbackVersion}`, `Roll back “${shown}” to v${v.rollbackVersion}`);
         actionHTML = `<button type="button" class="kb-btn quiet small" data-evo-rollback="${v.rollbackVersion}" data-kind="${escapeHTML(v.assetKind)}" data-id="${escapeHTML(v.assetId)}" title="${title}" data-i18n-data-attrs="title">${label}</button>`;
       } else if (primaryAsset) {
