@@ -4,7 +4,11 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
+  // Project names are user data. The built-in demo project's name is product
+  // copy only while it is still the built-in name — once renamed it is user
+  // data again, so the i18n-data guard must come back (projectDisplayName
+  // uses the same check when deciding whether to translate it at render time).
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}"${p.id==='welcome'&&(p.name||p.id)==='LoopForge 体验项目'?'':' data-i18n-data'} ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
@@ -497,7 +501,7 @@ function syncProjectAdminRouteState(){
 async function confirmDiscardProjectDraft(){
   if(!projectAdminDirty())return true;
   const name=String(state.projectDraft?.name||'').trim()||lfT('新项目','New project');
-  return afConfirm({title:lfT('放弃未保存的修改？','Discard unsaved changes?'),message:lfT(`「${name}」有未保存的修改，离开后这些修改会丢失。`,`“${name}” has unsaved changes that will be lost if you leave.`),danger:true,confirmText:lfT('放弃修改','Discard'),cancelText:lfT('继续编辑','Keep editing')});
+  return afConfirm({title:lfT('放弃未保存的修改？','Discard unsaved changes?'),message:lfT(`「${name}」有未保存的修改，离开后这些修改会丢失。`,`“${name}” has unsaved changes that will be lost if you leave.`),messageData:true,danger:true,confirmText:lfT('放弃修改','Discard'),cancelText:lfT('继续编辑','Keep editing')});
 }
 let projectAdminListScroll=0;
 function openProjectAdminDetail(id,tab='basic'){
@@ -720,7 +724,7 @@ function projectDeleteRow(project){
 }
 async function deleteProjectAdmin(projectId){
   const project=(state.data.projects||[]).find(p=>p.id===projectId);if(!project)return;
-  const ok=await afConfirm({title:lfT('删除项目','Delete project'),message:lfT(`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,`Delete project “${project.name||project.id}”?\n\nIt will be hidden from the list while requirements, runs, and settings are kept and can be restored; ID ${project.id} remains reserved.`),danger:true,confirmText:lfT('确定删除','Delete')});
+  const ok=await afConfirm({title:lfT('删除项目','Delete project'),message:lfT(`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,`Delete project “${project.name||project.id}”?\n\nIt will be hidden from the list while requirements, runs, and settings are kept and can be restored; ID ${project.id} remains reserved.`),messageData:true,danger:true,confirmText:lfT('确定删除','Delete')});
   if(!ok)return;
   try{
     await api('/api/projects/'+encodeURIComponent(project.id),{method:'DELETE'});
@@ -739,7 +743,7 @@ async function deleteProjectAdmin(projectId){
 async function deleteProjectRepository(repoId){
   const repo=(state.data.repositories||[]).find(r=>r.id===repoId);if(!repo)return;
   const project=(state.data.projects||[]).find(p=>p.id===repo.projectId),isDefault=project?.defaultRepositoryId===repo.id;
-  const ok=await afConfirm({title:lfT('删除关联仓库','Delete linked repository'),message:lfT(`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,`Delete repository “${repo.name||repo.gongfengProjectId||repo.id}”? Running LOOPs are unaffected, and this cannot be undone.${isDefault?'\n\nThis is the default repository; removing it resets the default to Unbound.':''}`),danger:true,confirmText:lfT('确定删除','Delete')});
+  const ok=await afConfirm({title:lfT('删除关联仓库','Delete linked repository'),message:lfT(`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,`Delete repository “${repo.name||repo.gongfengProjectId||repo.id}”? Running LOOPs are unaffected, and this cannot be undone.${isDefault?'\n\nThis is the default repository; removing it resets the default to Unbound.':''}`),messageData:true,danger:true,confirmText:lfT('确定删除','Delete')});
   if(!ok)return;
   try{
     captureProjectAdminForm();
