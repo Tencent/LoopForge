@@ -22,7 +22,7 @@ if [[ -n "${LOOPFORGE_CONTAINER_TEST_IMAGE:-}" ]]; then
 import json,os,pathlib
 p=pathlib.Path(os.environ['TASK_DIR'])/'image.json'
 image=os.environ['LOOPFORGE_CONTAINER_TEST_IMAGE']
-p.write_text(json.dumps({'services':{'platform':{'image':image,'environment':{'AGENTFLOW_ISOLATED_IMAGE':image}}}}))
+p.write_text(json.dumps({'services':{'platform-schema':{'image':image},'platform':{'image':image,'environment':{'AGENTFLOW_ISOLATED_IMAGE':image}}}}))
 PY_IMAGE
 fi
 COMPOSE=(docker compose -f "$ROOT_DIR/compose.yaml")
@@ -45,10 +45,19 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 if [[ "$TASK_READY" != '1' ]]; then echo 'Container did not become ready' >&2; exit 1; fi
-# Fresh schema only; keep migrations explicit and outside application startup.
-for sql in migrations/001_run_obs_generated_columns.sql migrations/seed/001_public_catalog.sql migrations/seed/002_welcome_project.sql; do
-  "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < "$sql"
-done
+check_compose_database() {
+  "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -NB -u loopforge loopforge' <<'SQL' | grep -qx 1
+SELECT adapter FROM run_telemetry LIMIT 0;
+SELECT level FROM run_logs LIMIT 0;
+SELECT (SELECT COUNT(*) FROM generic_templates) = 4
+   AND EXISTS (SELECT 1 FROM sandboxes WHERE id = 'generic-docker')
+   AND EXISTS (SELECT 1 FROM projects WHERE id = 'welcome')
+   AND (SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = DATABASE()
+        AND ((table_name = 'run_logs' AND index_name = 'idx_run_logs_run_level')
+          OR (table_name = 'run_telemetry' AND index_name = 'idx_run_telemetry_run_adapter'))) = 2;
+SQL
+}
+check_compose_database
 export LOOPFORGE_TEST_URL="http://127.0.0.1:$TASK_PORT"
 export LOOPFORGE_TEST_PASSWORD
 LOOPFORGE_TEST_PASSWORD="$(cat "$TASK_DIR/admin-password")"
@@ -67,6 +76,12 @@ for task_os in linux darwin; do
   done
 done
 node e2e/container-persistence.mjs prepare "$TASK_DIR/persistence.json"
+"${COMPOSE[@]}" --profile platform stop platform
+# Simulate an existing volume with one missing generated column and one missing index.
+"${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u loopforge loopforge' <<'SQL'
+ALTER TABLE run_telemetry DROP INDEX idx_run_telemetry_run_adapter, DROP COLUMN adapter;
+ALTER TABLE run_logs DROP INDEX idx_run_logs_run_level;
+SQL
 "${COMPOSE[@]}" --profile platform up --no-build -d --force-recreate platform
 TASK_READY=0
 for attempt in $(seq 1 60); do
@@ -74,6 +89,7 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 if [[ "$TASK_READY" != '1' ]]; then echo 'Recreated container did not become ready' >&2; exit 1; fi
+check_compose_database
 node e2e/container-persistence.mjs verify "$TASK_DIR/persistence.json"
 # This isolated installation tests packaging and script execution without model credentials.
 AGENTFLOW_E2E_MODEL=0 npx --prefix e2e playwright test --config e2e/public/playwright.config.mjs

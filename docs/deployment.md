@@ -71,7 +71,29 @@ Run it as the installation owner, including an ordinary Linux user. If that user
 
 `compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.5`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
-To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
+### Direct Docker Compose installation
+
+Run these commands from the matching release checkout. The automatic SQL step is present in checkouts whose `compose.yaml` contains `catalog-init`. On the original v0.4.3 tag, run `bash scripts/install-schema-extensions.sh` after the platform becomes healthy.
+
+```bash
+bash scripts/configure.sh
+docker compose --profile platform up -d --wait
+docker compose --profile platform ps -a
+```
+
+Open `http://localhost:8090` and create the first administrator. The `platform` profile starts the full stack. Without a profile, Compose starts MySQL alone. The one-shot services `artifact-migration`, `platform-schema` and `catalog-init` should all show exit code 0 before the platform is healthy. They widen legacy artifact storage, create the base tables using the platform image and then install the generated columns, starter LOOPs, default sandbox and welcome project. This also applies when starting only the `platform` service with its dependencies. If initialization fails, inspect the failing service with `docker compose --profile platform logs catalog-init` (substitute the service name), correct the error and repeat `up -d --wait`.
+
+### Upgrading a Compose installation
+
+Keep the original `.env`, Compose project name, data directory and volumes. Back up MySQL, the application data and the keys in `.env`. Stop other API or worker processes sharing the database before applying release-specific migrations. With MySQL running, use the existing checkout to stop the platform and take a dump.
+
+```bash
+docker compose --profile platform stop platform
+backup_dir=$(mktemp -d "$HOME/loopforge-backup.XXXXXX")
+(umask 077 && docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump --single-transaction --quick --hex-blob --no-tablespaces --set-gtid-purged=OFF -u loopforge loopforge' > "$backup_dir/loopforge.sql")
+```
+
+Check that the dump succeeded. Check out the target tag (replace `vX.Y.Z` below), review [the migration list](#which-migrations-an-upgrade-needs) and apply any required manual migrations. The upgrade command also [backs up and migrates legacy sandbox tables](#migrating-existing-sandboxes-to-inline-assets) when needed.
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z
@@ -79,6 +101,16 @@ git fetch --tags && git checkout vX.Y.Z
 ```
 
 The new `compose.yaml` brings the image pin and any new platform settings together, and `./start.sh pull` recreates the platform container when either changes. A source build from `./start.sh dev` is not rebuilt by `./start.sh pull`; run `./start.sh dev` again after updating the checkout. Running `./start.sh pull` alone keeps the pinned version. With `LOOPFORGE_IMAGE` saved in `.env`, change it to the checked-out release as well; a newer image with an older `compose.yaml` can miss settings that release needs.
+
+After checking out the matching release and completing its manual migrations, installations already on the inline sandbox format can also use these commands.
+
+```bash
+bash scripts/configure.sh
+docker compose --profile platform pull platform mysql
+docker compose --profile platform up -d --wait
+```
+
+If Compose reports legacy sandbox tables, run `./start.sh pull`. To roll back across a data migration, restore the pre-upgrade database, matching application data and configuration before starting the old release.
 
 The profile menu shows the installed version and build date when available. By default, a platform administrator visiting Studio triggers a background check of public release metadata on `api.github.com` for tagged builds. The request sends no credentials. Each instance caches successful checks for six hours and retries failed checks after fifteen minutes. Offline installations skip the check. Set `LOOPFORGE_RELEASE_CHECK=0` in `.env` to disable it. The update notice links to the release and upgrade instructions.
 
@@ -339,9 +371,9 @@ After upgrading, the machine owner can resume a conversation already bound to th
 
 ## Observability schema
 
-After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
+Compose runs `catalog-init` on installation and upgrade before starting the platform. It installs the absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, replays the `INSERT IGNORE` starter catalog, then the built-in catalog updates `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installers run it before printing the address and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. For an already-running installation with empty templates or MySQL error 1054 on these fields, run `bash scripts/install-schema-extensions.sh` from the matching checkout against the existing volume (`--mysql-client` when it runs inside the Compose network). Application startup does not run data migrations.
 
-For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
+For external MySQL, apply the same release SQL after the base tables exist. Adding stored generated columns can rebuild large tables, so schedule the operation accordingly.
 
 ### Which migrations an upgrade needs
 
@@ -349,7 +381,7 @@ For an external MySQL deployment, review that migration and check column existen
 
 | Kind | Example | What an operator does |
 | --- | --- | --- |
-| Already applied by the installer and `./start.sh pull` | `001_run_obs_generated_columns.sql`, `migrations/seed/*.sql`, `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql` | Nothing; the script above covers it |
+| Applied by Compose, including the installer and `./start.sh pull` | `001_run_obs_generated_columns.sql`, `migrations/seed/*.sql`, `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` | Nothing; the script above covers it |
 | Applied before startup by `./start.sh pull` for an existing Compose database | `041_native_sandbox_inline_assets.sql` | See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets) |
 | Required manual upgrade migrations | `009_bot_interactions_utf8mb4.sql`, `036_git_http_credentials.sql` | Follow each migration's timing and prerequisites. [Migrating existing GitHub credentials](#migrating-existing-github-credentials) |
 | Optional backfills and rewrites of existing rows | `016_public_optional_repositories.sql`, `021_assistant_session_sources.sql` | Run them if the installation needs the converted rows |
@@ -457,4 +489,4 @@ Asset evolution adds optional manual DDL and a separately applied product-templa
 
 Run `python3 scripts/test-install.py -v` for installer regression tests covering sudo selection, direct Docker access, unattended permission failures, repeated installation, image mode and access URLs. With a locally built platform image, `LOOPFORGE_INSTALL_TEST_IMAGE=your-image bash scripts/test-install-live.sh` verifies real root and UID 65534 installations, non-loopback HTTP access, first-account creation and repeated installation in isolated Compose projects on random ports. This live test requires a Linux root test runner to drop privileges; it removes its own containers and volumes afterwards. To also exercise real sudo inside a disposable UID 1000 installer container, build `scripts/testdata/install-sudo.Dockerfile` with `--build-arg LOOPFORGE_TEST_BASE=your-image`, then pass that test image as `LOOPFORGE_INSTALL_SUDO_TEST_IMAGE`. The production installer itself does not require root.
 
-From the repository root, run `bash scripts/test-container.sh` after installing `e2e/` dependencies and Chromium. It builds the production image, creates an isolated Compose project and database on ports 8093/33317, provisions test accounts, explicitly applies the observability baseline and public catalog, checks bundled CLIs and cross-platform runner/gate binaries, and runs the public browser suite. Its containers and volumes are removed afterwards. Override `LOOPFORGE_CONTAINER_TEST_PORT` and `LOOPFORGE_CONTAINER_MYSQL_PORT` when those ports are in use. Model calls are disabled for this clean-install check.
+From the repository root, run `bash scripts/test-container.sh` after installing `e2e/` dependencies and Chromium. It builds the production image, creates an isolated Compose project and database on ports 8093/33317, checks the observability columns and public catalog installed by Compose, provisions test accounts, checks bundled CLIs and cross-platform runner/gate binaries, and runs the public browser suite. Its containers and volumes are removed afterwards. Override `LOOPFORGE_CONTAINER_TEST_PORT` and `LOOPFORGE_CONTAINER_MYSQL_PORT` when those ports are in use. Model calls are disabled for this clean-install check.

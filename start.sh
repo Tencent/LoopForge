@@ -130,15 +130,13 @@ PY
       if mirror_published_ghcr always; then
         compose pull --policy always mysql
       else
-        compose pull --ignore-buildable --policy always
+        compose pull --ignore-buildable --policy always platform mysql
       fi
       pull_release_browser_image always
     fi
     upgrade_sandbox_catalog
     # Use the images just pulled and inspected, including for mutable tags.
     compose up -d --no-build --wait --wait-timeout 180 --pull never
-    # A newer image may read generated columns the old volume never got.
-    bash scripts/install-schema-extensions.sh
     ;;
   export-images)
     [[ $# == 1 && -n "$1" ]] || docker_access_fail 'Usage: ./start.sh export-images <archive.tar>'
