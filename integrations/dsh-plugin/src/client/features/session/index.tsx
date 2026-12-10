@@ -3,6 +3,7 @@ import { StandardGuard } from '../../compat/StandardGuard'
 import type { LfCore } from '../../core/core'
 import { NS, type T } from '../../core/locale'
 import { LfRoot } from '../../ui/root'
+import { APPROVAL_CSS, ApprovalButton } from '../composer/ApprovalButton'
 import { ModelButton } from '../composer/ModelButton'
 import { PlaceRow } from '../place/PlaceRow'
 import { useEffect } from 'react'
@@ -38,9 +39,10 @@ function HostCompatOnly() {
 
 /** The conversation's own LoopForge controls: model button, "machine › project", host compatibility. */
 export function sessionFeature(core: LfCore) {
-  core.extraStyles.push({ id: 'session', css: SESSION_CSS })
+  core.extraStyles.push({ id: 'session', css: SESSION_CSS }, { id: 'approval', css: APPROVAL_CSS })
   const Composer = entry(core, 'composer', sessionId => <><HostCompat /><ModelButton sessionId={sessionId} /></>)
   const Hero = entry(core, 'place-hero', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="seat" /></>)
+  const Approval = entry(core, 'approval', sessionId => <ApprovalButton sessionId={sessionId} />)
   const Header = entry(core, 'place-header', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="header" /></>)
   // Outside the LoopForge folder: style-only, keeps DSH's model menu free of LoopForge.
   function Standard({ sessionId }: { sessionId: string }) {
@@ -57,8 +59,13 @@ export function sessionFeature(core: LfCore) {
       // Sits where DSH's own (hidden) model button is: the seat right before it.
       register('conversation.input.right', 'loopforge/model', 1000, 'LoopForge', Composer)
       register('conversation.input.right', 'loopforge/standard', 1001, 'LoopForge', Standard)
-      // The project takes the seat of DSH's mode button, right after the workspace.
-      register('conversation.hero.agentPreset', 'loopforge/place', -100, 'LoopForge', Hero)
+      // conversation.input.permission is a single slot; input.left directly
+      // follows it, so the first entry there sits where the hidden button was.
+      register('conversation.input.left', 'loopforge/approval', -1000, 'LoopForge', Approval)
+      // hero.agentPreset is a single slot (it would replace DSH's mode button in
+      // every session), so the project uses the options list and the compat
+      // layer moves that list beside the workspace in LoopForge conversations.
+      register('conversation.hero.options', 'loopforge/place', -100, 'LoopForge', Hero)
       register('conversation.session.header.actions', 'loopforge/place', 10, 'LoopForge', Header)
     },
   }

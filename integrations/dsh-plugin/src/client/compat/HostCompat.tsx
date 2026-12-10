@@ -12,7 +12,7 @@ import { LOOPFORGE_SESSION_ICON_CSS } from './WorkspaceIcon'
 // - answer feedback and "branch into a new conversation" (they act on DSH's copy only)
 export const HOST_RULES: { slot: string; selector: string }[] = [
   { slot: 'conversation.input.model', selector: '[data-slot="conversation.input.model"]>*' },
-  { slot: 'conversation.input.permission', selector: '[data-slot="conversation.input.permission"]>*' },
+  { slot: 'conversation.input.permission', selector: '[data-slot="conversation.input.permission"]>*:not(.lf)' },
   { slot: 'conversation.hero.agentPreset', selector: '[data-slot="conversation.hero.agentPreset"]>*:not(.lf)' },
   // The agent-preset label ("标准模式") beside the title: the folder is the mode.
   { slot: 'conversation.session.header.actions', selector: '[data-slot="conversation.session.header.actions"]>span[class$="_label"]:not(.lf)' },
@@ -21,7 +21,11 @@ export const HOST_RULES: { slot: string; selector: string }[] = [
   { slot: 'conversation.chat.assistant-actions', selector: '[data-slot="conversation.chat.assistant-actions"]~button' },
 ]
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${LOOPFORGE_SESSION_ICON_CSS}`
+// The new-conversation options list sits right after the workspace (where the
+// hidden mode button was) instead of being pushed to the far right.
+const HERO_OPTIONS = '[class*="_heroOptions"]:has(> [data-slot="conversation.hero.options"] .lf) { margin-left: 0 !important; }'
+
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>

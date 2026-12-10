@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { request } from '../../core/api'
-import { toLfError, type LfError } from '../../core/errors'
 import { ErrorNotice } from '../../ui/ErrorNotice'
 import { Check, ChevronDown, ChevronRight, Search } from '../../ui/icons'
 import { Popover, usePopover } from '../../ui/overlay'
@@ -11,7 +9,6 @@ import { DEFAULT_MODEL, useComposer, useModelSelection, type ComposerState, type
 const EFFORT_KEYS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 // The names DSH's own model button shows for reasoning effort.
 const EFFORT_NAMES: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-const APPROVALS = ['confirm', 'assisted', 'auto'] as const
 
 const pickEffort = (efforts: string[], wanted?: string) => (wanted && efforts.includes(wanted) ? wanted : efforts.includes('high') ? 'high' : efforts.at(-1))
 
@@ -71,39 +68,23 @@ export function ModelButton({ sessionId }: { sessionId: string }) {
         <ChevronDown size={14} className="lfc-native-chevron" />
       </button>
       <Popover anchor={popover.anchor} open={popover.open} leaving={popover.leaving} onClose={popover.close} placement="top-end" label={t('composer.model')} className="lfc-pop">
-        <Picker data={data} sessionId={sessionId} current={current} onSelect={next => selection.select(next)} onDone={() => popover.close()}
-          onApproval={mode => setApproval(resource, sessionId, mode)} />
+        <Picker data={data} current={current} onSelect={next => selection.select(next)} onDone={() => popover.close()} />
       </Popover>
     </>
   )
 }
 
-async function setApproval(resource: ReturnType<typeof useComposer>['resource'], sessionId: string, mode: string): Promise<LfError | undefined> {
-  const previous = resource?.get().data
-  resource?.update(state => (state ? { ...state, approvalMode: mode as ComposerState['approvalMode'] } : state))
-  try {
-    await request('/composer/approval', { body: { session: sessionId, mode }, op: 'composer.approval' })
-    return undefined
-  } catch (error) {
-    resource?.update(() => previous)
-    return toLfError(error, 'composer.approval')
-  }
-}
-
-function Picker({ data, sessionId, current, onSelect, onDone, onApproval }: {
+function Picker({ data, current, onSelect, onDone }: {
   data: ComposerState
-  sessionId: string
   current: { model: string; reasoningEffort?: string } | null
   onSelect: (selection: { model: string; reasoningEffort?: string }) => Promise<void>
   onDone: () => void
-  onApproval: (mode: string) => Promise<LfError | undefined>
 }) {
   const { t } = useLf()
   const currentModel = data.models.find(entry => entry.id === current?.model)
   const [engineId, setEngineId] = useState(currentModel?.engine ?? data.lockedEngine ?? data.engines.find(e => e.configured)?.id ?? '')
   const [query, setQuery] = useState('')
   const [pane, setPane] = useState<'models' | 'effort'>('models')
-  const [error, setError] = useState<LfError>()
   const search = useRef<HTMLInputElement>(null)
   useEffect(() => { if (pane === 'models') search.current?.focus() }, [pane, engineId])
 
@@ -167,26 +148,14 @@ function Picker({ data, sessionId, current, onSelect, onDone, onApproval }: {
           </div>
         </div>
       </div>
-      <div className="lfc-foot">
-        {currentModel?.efforts.length ? (
+      {currentModel?.efforts.length ? (
+        <div className="lfc-foot">
           <button type="button" className="lfc-row" onClick={() => setPane('effort')}>
             <span className="lfc-row-label">{t('composer.effort')}</span>
             <span className="lfc-row-value">{EFFORT_NAMES[pickEffort(currentModel.efforts, current?.reasoningEffort) ?? ''] ?? ''}<ChevronRight size={12} /></span>
           </button>
-        ) : null}
-        <div className="lfc-approval" role="radiogroup" aria-label={t('composer.approval')}>
-          <span className="lfc-row-label">{t('composer.approval')}</span>
-          <div className="lfc-segment">
-            {APPROVALS.map(mode => (
-              <button key={mode} type="button" role="radio" aria-checked={data.approvalMode === mode} className={`lfc-segment-item${data.approvalMode === mode ? ' is-on' : ''}`}
-                title={t(`approval.${mode}.desc`)} onClick={async () => setError(await onApproval(mode))}>
-                {t(`approval.${mode}`)}
-              </button>
-            ))}
-          </div>
         </div>
-        {error ? <ErrorNotice compact error={error} op="composer.approval" session={sessionId} /> : null}
-      </div>
+      ) : null}
     </div>
   )
 }
