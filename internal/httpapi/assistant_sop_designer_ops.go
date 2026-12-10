@@ -14,7 +14,7 @@ import (
 //
 //	{"tool":"workflows_save","body":{"operations":[
 //	  {"op":"add_node","node":{"id":"review","name":"评审","type":"approval"}},
-//	  {"op":"update_node","id":"impl","set":{"prompt":"…"}},
+//	  {"op":"update_node","id":"impl","set":{"nodePrompt":"…"}},
 //	  {"op":"remove_node","id":"old"},
 //	  {"op":"add_edge","source":"impl","target":"review"},
 //	  {"op":"remove_edge","source":"a","target":"b"},
@@ -159,6 +159,7 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 					node[k] = v
 				}
 			}
+			aliasSOPDesignerNodePrompt(node)
 			node["id"] = id
 			if t, _ := node["type"].(string); strings.TrimSpace(t) == "" {
 				node["type"] = "agent"
@@ -173,15 +174,26 @@ func applySOPDesignerOperations(canvas json.RawMessage, body map[string]json.Raw
 				return nil, fail("set 为空")
 			}
 			for k, v := range op.Set {
+				if k == "prompt" {
+					if _, explicit := op.Set["nodePrompt"]; explicit {
+						continue
+					}
+					k = "nodePrompt"
+				}
 				switch k {
 				case "id":
 					return nil, fail("不能修改节点 id；需要换 id 时先 remove_node 再 add_node")
 				case "position":
 					continue
 				}
-				if v == nil {
+				switch {
+				case v == nil && k == "nodePrompt":
+					// Keep a cleared node prompt in the draft: the canvas
+					// keeps a value the draft leaves out.
+					nodes[at][k] = ""
+				case v == nil:
 					delete(nodes[at], k)
-				} else {
+				default:
 					nodes[at][k] = v
 				}
 			}
@@ -363,4 +375,18 @@ func restoreSOPDesignerScripts(body, canvas json.RawMessage) (json.RawMessage, b
 
 func sopDesignerOmittedScript(script string) bool {
 	return strings.HasPrefix(script, "（脚本共 ") && strings.Contains(script, "已省略")
+}
+
+// aliasSOPDesignerNodePrompt moves a node's legacy "prompt" key to
+// "nodePrompt". Node instructions are stored as nodePrompt; a model that still
+// writes prompt would otherwise have them dropped silently on save.
+func aliasSOPDesignerNodePrompt(node map[string]any) {
+	legacy, ok := node["prompt"]
+	if !ok {
+		return
+	}
+	delete(node, "prompt")
+	if _, explicit := node["nodePrompt"]; !explicit {
+		node["nodePrompt"] = legacy
+	}
 }

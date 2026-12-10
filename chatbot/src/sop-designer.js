@@ -76,7 +76,11 @@ export function replyDraft(message) {
 }
 
 export function draftSummary(draft) {
-  if (draft.tool === "agents_save") return uiText("角色草稿 · " + draft.body.name, "Role draft · " + draft.body.name);
+  if (draft.tool === "agents_save") {
+    return draft.body.changes
+      ? uiText("角色修改 · " + draft.body.name, "Role changes · " + draft.body.name)
+      : uiText("角色草稿 · " + draft.body.name, "Role draft · " + draft.body.name);
+  }
   const nodes = Array.isArray(draft?.body?.nodes) ? draft.body.nodes.length : 0;
   const edges = Array.isArray(draft?.body?.edges) ? draft.body.edges.length : 0;
   return uiText(
