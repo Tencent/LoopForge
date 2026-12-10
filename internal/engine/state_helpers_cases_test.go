@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 )
@@ -361,6 +362,10 @@ func TestSafeGitRefAndNodeFormattingHelpers(t *testing.T) {
 	}
 	if len(clipHumanGateDetail(strings.Repeat("x ", 400))) > 303 || clipHumanGateDetail(" a \n b ") != "a b" {
 		t.Fatal("gate clipping")
+	}
+	// 300 bytes falls inside the 101st CJK rune; the clip must stay valid UTF-8.
+	if got := clipHumanGateDetail(strings.Repeat("评", 200)); !utf8.ValidString(got) || got != strings.Repeat("评", 100)+"…" {
+		t.Fatalf("gate clipping cut a rune: %q", got)
 	}
 	if joinGateCommands([]string{" ", "echo one"}, nil) != "echo one" || !strings.HasPrefix(joinGateCommands([]string{"echo one", "echo two"}, nil), "set -e") {
 		t.Fatal("gate command joining")

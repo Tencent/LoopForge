@@ -15,8 +15,17 @@ func (e *Engine) AppendRunEvent(runID, typ, msg string) {
 	})
 }
 
+// clipEventDetail bounds a user-influenced event message before it reaches
+// run_events.message (a MySQL TEXT column, 65,535 bytes). A longer message
+// failed the whole write in strict mode, so the state change it accompanied
+// (a node parked for a human, a rejection) was lost and the request answered
+// 400. It trims on a character boundary so no half character is stored either.
+func clipEventDetail(msg string) string {
+	return domain.ClipUTF8(msg, maxHumanContextBytes)
+}
+
 func (e *Engine) event(r *domain.Run, nodeID, t, msg string) {
-	r.Events = append(r.Events, domain.RunEvent{ID: fmt.Sprintf("evt-%d", time.Now().UnixNano()), RunID: r.ID, NodeID: nodeID, Type: t, Message: msg, Timestamp: time.Now().UTC()})
+	r.Events = append(r.Events, domain.RunEvent{ID: fmt.Sprintf("evt-%d", time.Now().UnixNano()), RunID: r.ID, NodeID: nodeID, Type: t, Message: clipEventDetail(msg), Timestamp: time.Now().UTC()})
 }
 
 func (e *Engine) observe(runID, nodeID string, observation domain.TelemetryEvent) {
@@ -289,7 +298,7 @@ func compactProgressText(value string) string {
 func appendControlTelemetry(r *domain.Run, nodeID, name, message string) {
 	now := time.Now().UTC()
 	r.TelemetrySequence++
-	r.Telemetry = append(r.Telemetry, domain.TelemetryEvent{ID: fmt.Sprintf("obs-%d", now.UnixNano()), RunID: r.ID, NodeID: nodeID, Sequence: r.TelemetrySequence, Timestamp: now, Category: "verification", Name: name, Phase: "finish", Level: "info", Message: message})
+	r.Telemetry = append(r.Telemetry, domain.TelemetryEvent{ID: fmt.Sprintf("obs-%d", now.UnixNano()), RunID: r.ID, NodeID: nodeID, Sequence: r.TelemetrySequence, Timestamp: now, Category: "verification", Name: name, Phase: "finish", Level: "info", Message: clipEventDetail(message)})
 }
 
 func (e *Engine) NodeKnowledgeReads(runID, nodeID string, attempt int) []domain.KnowledgeRead {

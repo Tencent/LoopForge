@@ -46,6 +46,12 @@ func autoMigrateIncremental(db *gorm.DB) error {
 				if err := m.AddColumn(model, field.DBName); err != nil {
 					return fmt.Errorf("add column %T.%s: %w", model, field.DBName, err)
 				}
+				continue
+			}
+			if field.DataType == "mediumtext" {
+				if err := widenTextColumn(db, model, field.DBName); err != nil {
+					return fmt.Errorf("widen column %T.%s: %w", model, field.DBName, err)
+				}
 			}
 		}
 		for _, index := range stmt.Schema.ParseIndexes() {
@@ -57,6 +63,32 @@ func autoMigrateIncremental(db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// widenTextColumn upgrades a legacy TEXT column to MEDIUMTEXT in place. TEXT
+// caps a value at 65,535 bytes, so installations created before a column
+// moved to mediumtext kept rejecting larger writes (run input and human
+// context before migration 057). Only the type is revised; existing rows and
+// indexes are untouched, and wide rows are stored out of line either way.
+func widenTextColumn(db *gorm.DB, model any, column string) error {
+	if db.Dialector.Name() != "mysql" {
+		// SQLite stores column types loosely and never enforces TEXT's size.
+		return nil
+	}
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(model); err != nil {
+		return err
+	}
+	var dataType string
+	if err := db.Raw(`SELECT DATA_TYPE FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`, stmt.Schema.Table, column).
+		Scan(&dataType).Error; err != nil {
+		return err
+	}
+	if !strings.EqualFold(dataType, "text") {
+		return nil
+	}
+	return db.Exec(fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN `%s` MEDIUMTEXT NULL", stmt.Schema.Table, column)).Error
 }
 
 func needsUTF8MB4Table(model any) bool {

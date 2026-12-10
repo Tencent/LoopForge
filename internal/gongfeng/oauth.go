@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agentflow/internal/config"
+	"agentflow/internal/domain"
 )
 
 const (
@@ -238,9 +239,5 @@ func redact(cfg Config, msg string) string {
 }
 
 func truncate(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
+	return domain.ClipUTF8(strings.TrimSpace(s), n)
 }

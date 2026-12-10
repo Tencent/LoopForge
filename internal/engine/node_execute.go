@@ -1441,7 +1441,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if verifyErr != nil {
 					detail := strings.TrimSpace(verifyOutput)
 					if len(detail) > 2_000 {
-						detail = detail[len(detail)-2_000:]
+						detail = domain.TailUTF8(detail, 2_000)
 					}
 					if detail == "" {
 						detail = "no command output"
@@ -1538,7 +1538,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error())
+				e.event(r, node.ID, "agent.loop.exhausted", clipEventDetail(agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error()))
 			}) {
 				return
 			}
@@ -1823,7 +1823,7 @@ func clipHumanGateDetail(detail string) string {
 	if len(detail) <= limit {
 		return detail
 	}
-	return detail[:limit] + "…"
+	return domain.ClipUTF8(detail, limit) + "…"
 }
 
 // joinGateCommands binds each configured gate command against the node's
