@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,9 +22,9 @@ type GitHTTPCredentialStore interface {
 	GitHTTPCredentialForHost(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool)
 }
 
-// refreshExternalDelivery refreshes a GitHub Enterprise PR or GitLab MR with
-// the Git HTTP credential of the user who registered it. Without one the row
-// is left as is: ok is false and there is no error.
+// refreshExternalDelivery refreshes a GitHub Enterprise PR, GitLab MR or Gitea
+// PR with the Git HTTP credential of the user who registered it. Without one
+// the row is left as is: ok is false and there is no error.
 func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDeliveryState) (ok bool, err error) {
 	platform, host, path, valid := domain.ExternalMRProject(row.MRProject)
 	if strings.HasPrefix(row.MRProject, "github:") {
@@ -47,7 +48,13 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	}
 	var state, target string
 	var mergedAt time.Time
-	if platform == domain.GitPlatformGitLab {
+	switch platform {
+	case domain.GitPlatformGitea:
+		var err error
+		if state, target, mergedAt, err = s.refreshGiteaDelivery(ctx, store.PlatformGitHTTPSAddresses, cred, row.MRProject, path, row.MRIID); err != nil {
+			return false, err
+		}
+	case domain.GitPlatformGitLab:
 		var mr struct {
 			State        string     `json:"state"`
 			TargetBranch string     `json:"target_branch"`
@@ -63,7 +70,7 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 		if mr.MergedAt != nil && state == "merged" {
 			mergedAt = mr.MergedAt.UTC()
 		}
-	} else {
+	default:
 		var p githubPull
 		if err := s.gitHostGet(ctx, store.PlatformGitHTTPSAddresses, cred, "/repos/"+path+"/pulls/"+strconv.Itoa(row.MRIID), &p); err != nil {
 			return false, err
@@ -77,7 +84,23 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	return true, store.UpdateMRDeliveryState(row.MRProject, row.MRIID, state, target, mergedAt, time.Now().UTC())
 }
 
+// gitHostStatusError is a hosting API answer outside 2xx.
+type gitHostStatusError struct {
+	Host   string
+	Status int
+}
+
+func (e *gitHostStatusError) Error() string {
+	return fmt.Sprintf("%s returned HTTP %d; check the registering user's Git access token for this host", e.Host, e.Status)
+}
+
 func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, path string, out any) error {
+	return s.gitHostCall(ctx, lookup, cred, http.MethodGet, path, nil, out)
+}
+
+// gitHostCall sends body as JSON when it is not nil and decodes a 2xx answer
+// into out when out is not nil. Other answers are a *gitHostStatusError.
+func (s *Service) gitHostCall(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, method, path string, body, out any) error {
 	base, client := cred.APIBase(), gitegress.Client(lookup)
 	if cred.Host == "github.com" && s.githubAPIBase != "" {
 		base, client = s.githubAPIBase, http.DefaultClient
@@ -88,11 +111,22 @@ func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLook
 	if base == "" {
 		return fmt.Errorf("%s has no API the platform can call", cred.Host)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	var payload io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, payload)
 	if err != nil {
 		return err
 	}
 	req.Header.Set(cred.APIAuthHeader())
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if cred.Platform == domain.GitPlatformGitHub {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -103,7 +137,10 @@ func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLook
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("%s returned HTTP %d; check the registering user's Git access token for this host", cred.Host, res.StatusCode)
+		return &gitHostStatusError{Host: cred.Host, Status: res.StatusCode}
+	}
+	if out == nil {
+		return nil
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
 }
