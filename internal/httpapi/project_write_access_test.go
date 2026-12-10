@@ -48,7 +48,7 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	call := func(cookie *http.Cookie, method, path, body string) int {
 		return request(cookie, method, path, body).Code
 	}
-	session("admin")
+	admin := session("admin")
 	owner, member, viewer, other := session("owner"), session("member"), session("viewer"), session("other")
 	ownerUser, _ := s.UserByLoginName("owner")
 	memberUser, _ := s.UserByLoginName("member")
@@ -61,6 +61,56 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if err := s.PutProject(domain.Project{ID: "shared", Name: "Shared"}); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("imports and skill updates check project write access", func(t *testing.T) {
+		for _, skill := range []domain.SkillDefinition{
+			{ID: "project-skill", Name: "Project skill", ProjectID: "p1"},
+			{ID: "global-skill", Name: "Global skill"},
+		} {
+			if err := s.PutSkill(skill); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Each request stops at local validation even for a writer, so the
+		// permission checks can be tested without an upstream service.
+		for _, route := range []struct {
+			path, body string
+			platform   bool
+		}{
+			{path: "/api/issues/import-tapd", body: `{"projectId":"p1","url":"https://www.tapd.cn/10000000/prong/stories/view/1010000000100000001"}`},
+			{path: "/api/skillhub/install", body: `{"projectId":"p1","slug":"sample","id":"invalid id"}`},
+			{path: "/api/skillhub/update", body: `{"skillId":"project-skill"}`},
+			{path: "/api/skillhub/update", body: `{"skillId":"global-skill"}`, platform: true},
+		} {
+			for name, cookie := range map[string]*http.Cookie{
+				"owner": owner, "member": member, "viewer": viewer, "other": other, "admin": admin,
+			} {
+				want := http.StatusForbidden
+				if name == "admin" || (!route.platform && (name == "owner" || name == "member")) {
+					want = http.StatusBadRequest
+				}
+				if w := request(cookie, http.MethodPost, route.path, route.body); w.Code != want {
+					t.Errorf("%s %s: want %d, got %d %s", name, route.path, want, w.Code, w.Body.String())
+				}
+			}
+		}
+	})
+
+	t.Run("create-only rejects a taken ID without editing the existing project", func(t *testing.T) {
+		body := `{"id":"p1","name":"A different project","createOnly":true}`
+		for _, cookie := range []*http.Cookie{owner, other} {
+			w := request(cookie, "POST", "/api/projects", body)
+			if w.Code != http.StatusConflict || !bytes.Contains(w.Body.Bytes(), []byte("project_id_conflict")) {
+				t.Fatalf("create-only should give a project ID conflict: %d %s", w.Code, w.Body.String())
+			}
+		}
+		if saved, _ := s.Project("p1"); saved.Name != "P1" || saved.OwnerID != ownerUser.ID {
+			t.Fatalf("existing project was changed: %+v", saved)
+		}
+		if code := call(other, "POST", "/api/projects", `{"id":"p2","name":"A different project","createOnly":true}`); code != http.StatusOK {
+			t.Fatalf("create-only should create a free ID: %d", code)
+		}
+	})
 
 	issue := fmt.Sprintf(`{"id":"i1","projectId":"p1","title":"Fix login","assigneeUserId":%d}`, ownerUser.ID)
 	if code := call(other, "POST", "/api/issues", issue); code != 403 {
@@ -272,6 +322,28 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutProject(domain.Project{ID: "shared", Key: "SH", Name: "Shared Project"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("MCP catalogs follow project read access", func(t *testing.T) {
+		const privateMCP = "private-project-server"
+		const sharedMCP = "shared-project-server"
+		for _, item := range []struct{ id, project string }{{privateMCP, "p1"}, {sharedMCP, "shared"}} {
+			if err := s.PutMCPServer(domain.MCPServerDefinition{
+				ID: item.id, Name: item.id, ProjectID: item.project, Scope: "project",
+				Transport: "stdio", Command: "example-mcp",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, cookie := range map[string]*http.Cookie{"owner": owner, "viewer": viewer, "other": other, "admin": admin} {
+			for _, path := range []string{"/api/mcp-servers", "/api/bootstrap"} {
+				w := request(cookie, http.MethodGet, path)
+				if w.Code != http.StatusOK ||
+					bytes.Contains(w.Body.Bytes(), []byte(privateMCP)) != (name != "other") ||
+					!bytes.Contains(w.Body.Bytes(), []byte(sharedMCP)) {
+					t.Errorf("%s %s: unexpected catalog visibility (status %d)", name, path, w.Code)
+				}
+			}
+		}
+	})
 	if err := s.PutRepository(domain.Repository{ID: "repo1", ProjectID: "p1", Name: "secret-repo", DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}

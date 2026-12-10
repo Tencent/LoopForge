@@ -116,6 +116,9 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 	// The replay API always creates a replay, even if its caller omitted the
 	// marker. Otherwise it could acquire business credentials and notifications.
 	exec.Purpose = domain.RunPurposeEvolutionReplay
+	if exec.Language == "" {
+		exec.Language = source.ExecutionContext.Language
+	}
 	repositories = sanitizeReplayRepositories(repositories, exec.EvolutionReplayID)
 	if len(repositories) > 0 && strings.TrimSpace(exec.ExecutionMode) == "" && !exec.ExecutionPinned && !e.cloudPoolRequired(exec.ProjectID) {
 		// Control-plane cloud sandboxes perform credential-stripped offline
@@ -481,20 +484,24 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 		return fmt.Errorf("git clone: %w", err)
 	}
 	baseBranch := repositoryBaseBranch(repository)
+	options := gitwork.CloneOptions{
+		SingleBranch: true,
+		Shallow:      false,
+	}
 	clone := func(branch string, useReference bool) error {
 		if useReference {
-			if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch); cloned || err != nil {
+			if cloned, err := cloneFromRepositoryCache(ctx, workspace, repository, branch, options); cloned || err != nil {
 				return err
 			}
 		}
-		args := []string{"clone", "--progress", "--no-hardlinks", "--single-branch", "--branch", branch}
+		args := []string{"--no-hardlinks", "--branch", branch}
 		watch := cloneWatch(repository)
 		if useReference && localIsGit && cloneURL != "" && localPath != cloneURL {
 			args = append(args, "--reference", localPath, "--dissociate")
 			watch.Stall = 0
 		}
 		args = append(args, "--", cloneRemoteForGit(ctx, remote), ".")
-		if _, err := gitwork.Watch(ctx, workspace, watch, args...); err != nil {
+		if _, err := gitwork.WatchClone(ctx, workspace, watch, options, args...); err != nil {
 			return fmt.Errorf("git clone: %w", err)
 		}
 		return nil
@@ -526,7 +533,7 @@ func prepareReplayRepository(ctx context.Context, workspace string, repository d
 		}
 	}
 	if _, ok := gitRevParse(ctx, workspace, "refs/remotes/origin/"+baseBranch); !ok {
-		if err := fetchRemoteWorkBranch(ctx, workspace, baseBranch); err != nil {
+		if err := gitwork.FetchBranch(ctx, workspace, baseBranch); err != nil {
 			return fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
 		}
 	}

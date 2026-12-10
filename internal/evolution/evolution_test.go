@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func testWorkflow() domain.WorkflowDefinition {
@@ -329,7 +330,7 @@ func TestBuildEvidenceAndPrompt(t *testing.T) {
 	if ev.NodeID != "code" || ev.Error != "编译失败" || ev.Output != "输出" || ev.Input != "做一个登录页" {
 		t.Fatalf("evidence: %+v", ev)
 	}
-	system, prompt := BuildImproverPrompt(domain.EvoAssetRule, "提交规范", "旧正文", finding, []Evidence{ev}, []string{"上次补充了自测清单"})
+	system, prompt := BuildImproverPrompt(locale.Chinese, domain.EvoAssetRule, "提交规范", "旧正文", finding, []Evidence{ev}, []string{"上次补充了自测清单"})
 	if !strings.Contains(system, "规则正文") || !strings.Contains(system, `"content"`) {
 		t.Fatalf("system prompt: %s", system)
 	}

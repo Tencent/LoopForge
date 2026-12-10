@@ -128,6 +128,88 @@ test('notification editors load bots, add bindings, choose presets, insert varia
   assert.match(host.textContent, /Generated successfully|完成汇报/);
 });
 
+test('a WeCom group webhook notification chooses who to remind', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/notification-bots?projectId=project-1', [
+    { id: 'bot-1', name: 'Delivery Bot', channel: 'wecom', enabled: true, target: { type: 'group', name: 'Dev group' } },
+    { id: 'bot-wh', name: 'Ops Webhook', channel: 'wecom_webhook', enabled: true, target: { id: 'webhook', type: 'group', name: 'Webhook 所在群聊' } },
+  ]);
+  app.router.post('/api/notification-preview', { content: 'preview' });
+  const host = app.document.createElement('div');
+  app.document.body.append(host);
+  const bindings = [{ botId: 'bot-1', events: ['succeeded', 'failed'], template: '', scope: 'node', contentMode: 'template' }];
+  app.window.__bindings = bindings;
+  app.window.__notifyHost = host;
+  app.evaluate(`nodeBotCache.clear();mountNotificationEditor(__notifyHost,__bindings,{projectId:'project-1',sourceType:'schedule_job'},()=>{})`);
+  await settle(8);
+  assert.equal(host.querySelector('[data-notification-mentions]'), null);
+
+  const bot = host.querySelector('[data-notification-bot]');
+  bot.value = 'bot-wh';
+  bot.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(4);
+  const box = host.querySelector('[data-notification-mentions]');
+  assert.match(box.textContent, /通讯录/);
+  box.querySelector('[data-mention-user-ids]').value = 'lisi\nwangwu、lisi';
+  box.querySelector('[data-mention-mobiles]').value = '13800000000';
+  box.querySelector('[data-mention-user-ids]').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.deepEqual(JSON.parse(app.evaluate(`JSON.stringify(notificationPayload(__bindings)[0].mentions)`)),
+    { userIds: ['lisi', 'wangwu', 'lisi'], mobiles: ['13800000000'], all: false });
+
+  box.querySelector('[data-mention-user-ids]').value = '';
+  box.querySelector('[data-mention-mobiles]').value = '';
+  box.querySelector('[data-mention-mobiles]').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(app.evaluate(`'mentions' in notificationPayload(__bindings)[0]`), false);
+
+  box.querySelector('[data-mention-all]').checked = true;
+  box.querySelector('[data-mention-all]').dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(app.evaluate(`__bindings[0].mentions.all`), true);
+  host.querySelector('[data-notification-bot]').value = 'bot-1';
+  host.querySelector('[data-notification-bot]').dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(4);
+  assert.equal(app.evaluate(`'mentions' in __bindings[0]`), false);
+
+  const sopBindings = [{ botId: 'bot-wh', events: ['succeeded'], scope: 'run', contentMode: 'ai', template: '', mentions: { userIds: ['lisi'], mobiles: [], all: false } }];
+  app.window.__sopBindings = sopBindings;
+  app.evaluate(`mountSOPNotificationEditor(__notifyHost,__sopBindings,{projectId:'project-1'},()=>{})`);
+  assert.equal(host.querySelector('[data-mention-user-ids]').value, 'lisi');
+  host.querySelector('[data-mention-user-ids]').value = 'lisi\nzhaoliu';
+  host.querySelector('[data-mention-user-ids]').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.deepEqual(JSON.parse(app.evaluate(`JSON.stringify(__sopBindings[0].mentions.userIds)`)), ['lisi', 'zhaoliu']);
+});
+
+test('a step can remind its own members when the LOOP notifies through a WeCom group webhook', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/notification-bots?projectId=project-1', [
+    { id: 'bot-1', name: 'Delivery Bot', channel: 'wecom', enabled: true, target: { type: 'group', name: 'Dev group' } },
+    { id: 'bot-wh', name: 'Ops Webhook', channel: 'wecom_webhook', enabled: true, target: { id: 'webhook', type: 'group', name: 'Webhook 所在群聊' } },
+  ]);
+  app.evaluate(`nodeBotCache.clear();switchView('flow');
+    state.workflow={id:'node-mentions',projectId:'project-1',name:'需求开发',status:'draft',version:1,sandboxProfileId:'sandbox-1',
+      notifications:[{botId:'bot-wh',scope:'run',events:['succeeded'],contentMode:'ai',template:'',mentions:{userIds:['zhangsan'],mobiles:[],all:false}}],
+      nodes:[{id:'review',name:'代码评审',type:'script',script:'true',position:{x:20,y:30}},{id:'build',name:'构建',type:'script',script:'true',position:{x:320,y:30}}],edges:[]};
+    state.workflowDirty=false;state.selectedNode='review';renderCanvas();renderProperties();`);
+  await settle(8);
+  const pane = () => app.document.querySelector('#properties [data-fold="nodeMentions"]');
+  assert.ok(pane(), 'the step shows its own member fields');
+  assert.match(pane().textContent, /沿用 LOOP：zhangsan/);
+  const ids = pane().querySelector('[data-mention-user-ids]');
+  ids.value = 'lisi';
+  ids.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.deepEqual(JSON.parse(app.evaluate(`JSON.stringify(state.workflow.nodes[0].notificationMentions)`)), { userIds: ['lisi'], mobiles: [], all: false });
+  assert.equal(app.evaluate(`'notificationMentions' in state.workflow.nodes[1]`), false);
+  assert.equal(app.evaluate(`state.workflowDirty`), true);
+
+  ids.value = '';
+  ids.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(app.evaluate(`'notificationMentions' in state.workflow.nodes[0]`), false, 'clearing the step falls back to the LOOP members');
+
+  app.evaluate(`state.workflow.notifications[0].botId='bot-1';renderProperties()`);
+  assert.equal(pane(), null, 'channels that cannot @ members hide the step fields');
+});
+
 test('issue bulk delete confirms, deletes each issue, and keeps failures selected', async (t) => {
   const app = await loadApp();
   t.after(app.close);

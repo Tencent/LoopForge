@@ -3,11 +3,43 @@ package runtime
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestDeepSeekSubagentToolPolicyUsesExecutingAgent(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	const script = `
+import assert from 'node:assert/strict';
+const {apply} = await import(process.argv[1]);
+const reserved = [
+  'mcp__agentflow_session__submit_assistant_reply',
+  'mcp__agentflow_session__workbench_workspace_open',
+  'mcp__agentflow_session__workbench_platform_mode',
+];
+let guard;
+apply({tools: {guard: (check) => { guard = check; }}}, {subagentBlockedTools: reserved});
+const root = {session: {header: {id: 'main'}}};
+const child = {session: {header: {origin: 'subagent', id: 'child'}}};
+const resumed = {session: {header: {delegationDepth: 1, id: 'resumed'}}};
+for (const name of reserved) {
+  assert.match(guard({name, agent: child}), /Only Main Bot/);
+  assert.match(guard({name, agent: resumed}), /Only Main Bot/);
+  assert.match(guard({name}), /Only Main Bot/);
+  assert.equal(guard({name, agent: root}), undefined);
+}
+assert.equal(guard({name: 'mcp__agentflow_session__workbench_publish_artifact', agent: child}), undefined);
+`
+	if out, err := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", script, dshSubagentToolPolicyURL).CombinedOutput(); err != nil {
+		t.Fatalf("DeepSeek subagent tool policy: %v\n%s", err, out)
+	}
+}
 
 func TestDeepSeekOversizedPromptReachesCLIOnStdin(t *testing.T) {
 	dir := t.TempDir()
@@ -116,6 +148,70 @@ func TestApplyDeepSeekCredentialCustomBaseURL(t *testing.T) {
 	}
 	if patch[2].ID != "agent-default-model" || patch[2].Config["provider"] != "agentflow" || patch[2].Config["model"] != "m" {
 		t.Fatalf("default model patch: %s", data)
+	}
+}
+
+func TestApplyDeepSeekCredentialDefaultModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, baseURL, effort, resume, wantEffort string
+	}{
+		{name: "official", model: "default"},
+		{name: "official with provider prefix", model: " dsh:default "},
+		{name: "official with reasoning override", model: "default", effort: "max", wantEffort: "max"},
+		{name: "official resume", model: "default", resume: "native-session", wantEffort: "high"},
+		{name: "custom gateway", model: "default", baseURL: "https://gw.example/v1"},
+		{name: "custom gateway with provider prefix", model: "dsh:default", baseURL: "https://gw.example/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			command := AgentCLICommand(AgentCLIDeepSeek, AgentCLICommandOptions{
+				Model: tc.model, Effort: tc.effort, Resume: tc.resume, Prompt: "fixture",
+			})
+			_, env, err := ApplyAgentCLICredential(AgentCLIDeepSeek, ProviderCredential{APIKey: "fixture", BaseURL: tc.baseURL},
+				command.AgentCLI, HostAgentCLIHome(home), home, command.Argv)
+			path := filepath.Join(home, ".dsh", "agentflow-model.json")
+			if tc.baseURL != "" {
+				if err == nil || !strings.Contains(err.Error(), "需要指定模型") {
+					t.Fatalf("custom gateway should require a model ID, got %v", err)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("failed binding should not write a model patch, stat error = %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env["DEEPSEEK_API_KEY"] != "fixture" {
+				t.Fatal("official route did not bind the DeepSeek credential")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var patch []struct {
+				ID     string         `json:"id"`
+				Config map[string]any `json:"config"`
+			}
+			if err := json.Unmarshal(data, &patch); err != nil || len(patch) == 0 {
+				t.Fatalf("invalid model patch: %s (%v)", data, err)
+			}
+			var selection map[string]any
+			for _, module := range patch {
+				if module.ID == "agent-default-model" {
+					selection = module.Config
+				}
+			}
+			if tc.wantEffort == "" {
+				if selection != nil {
+					t.Fatalf("official default should leave model selection to the CLI, got %#v", selection)
+				}
+				return
+			}
+			if selection["provider"] != "deepseek-official" || selection["model"] != "deepseek-flash" || selection["reasoningEffort"] != tc.wantEffort {
+				t.Fatalf("reasoning override should include the default model, got %#v", selection)
+			}
+		})
 	}
 }
 

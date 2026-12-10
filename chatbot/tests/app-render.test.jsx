@@ -660,9 +660,16 @@ describe("App", () => {
     }
   });
 
-  test("create-and-clarify handoff pre-fills a clarify prompt and cleans mentionIntent", async () => {
+  test.each([
+    ["zh", "帮我澄清这个需求"],
+    ["en", "Help me clarify this requirement."],
+  ])("create-and-clarify uses the %s prompt and preserves the requirement title", async (lang, prompt) => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
+    const originalTranslate = window.lfTranslate;
+    if (lang === "en") {
+      window.lfTranslate = (text) => text === "帮我澄清这个需求" ? prompt : text;
+    }
     const issues = {
       i1: { id: "i1", title: "导出 CSV", projectId: "p1" },
       i2: { id: "i2", title: "筛选条件", projectId: "p1" },
@@ -678,7 +685,7 @@ describe("App", () => {
     try {
       view = render(<App />);
       const box = screen.getByRole("textbox");
-      await waitFor(() => expect(box.value).toBe("@导出 CSV 帮我澄清这个需求"));
+      await waitFor(() => expect(box.value).toBe(`@导出 CSV ${prompt}`));
       expect(new URLSearchParams(location.search).has("mentionIssue")).toBe(false);
       expect(new URLSearchParams(location.search).has("mentionIntent")).toBe(false);
 
@@ -687,10 +694,11 @@ describe("App", () => {
         origin: location.origin,
         source: window.parent,
       }));
-      await waitFor(() => expect(box.value).toBe("@筛选条件 帮我澄清这个需求"));
+      await waitFor(() => expect(box.value).toBe(`@筛选条件 ${prompt}`));
     } finally {
       view?.unmount();
       globalThis.fetch = originalFetch;
+      window.lfTranslate = originalTranslate;
       Object.assign(chat, previous);
       delete chat.startProjectDraft;
       localStorage.clear();
@@ -827,10 +835,8 @@ describe("App", () => {
     const view = render(<App />);
 
     expect(screen.getByText("项目快速接入")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "查看交付示例" }));
-    expect(screen.getByRole("dialog", { name: "查看交付示例" })).toHaveTextContent("无需配置执行器");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(chat.send).not.toHaveBeenCalled();
+    // The home delivery example entry point is gone, so the starter grid is the only hint row.
+    expect(screen.queryByRole("button", { name: "查看交付示例" })).not.toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -984,6 +990,7 @@ describe("App", () => {
       const badge = screen.getByText("项目可见");
       expect(badge).toHaveAttribute("title", expect.stringContaining("附件"));
       expect(badge).toHaveAttribute("title", expect.stringContaining("持链接可只读查看"));
+      expect(badge.querySelector(".sr-only")).toHaveTextContent("持链接可只读查看");
       chat.session = { ...session, knowledgeRestricted: true };
       view.rerender(<App />);
       expect(screen.getByText("项目可见").getAttribute("title")).not.toContain("持链接");

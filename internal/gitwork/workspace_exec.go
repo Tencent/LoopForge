@@ -53,6 +53,9 @@ func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand)
 // NUL separators and leading or trailing whitespace. Discovered conversation
 // checkouts use the workspace's own sandbox executor.
 func ReadWorkspaceGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	if !HasWorkspaceExecutor(ctx) && (len(args) != 1 || args[0] != "--version") {
+		return RunOfflineWorkspaceGit(ctx, dir, args...)
+	}
 	out, err := RunWorkspaceCommand(ctx, dir, WorkspaceCommand{
 		Args: append([]string{"--no-optional-locks"}, args...), StdoutOnly: true,
 	})

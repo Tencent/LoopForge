@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 
 	"gorm.io/gorm"
 )
@@ -727,6 +728,9 @@ func (r *CatalogRepo) publishStoredWorkflow(id string) (domain.WorkflowDefinitio
 		return domain.WorkflowDefinition{}, errors.New("workflow not found")
 	}
 	if !workflowNeedsPublish(v) {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
 		return v, nil
 	}
 	v.Version = nextWorkflowVersion(v)
@@ -751,7 +755,15 @@ func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) 
 	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
 		return err
 	}
+	if err := domain.ValidateWorkflowApprovers(v); err != nil {
+		return err
+	}
 	v = normalizeWorkflowDefinition(v)
+	if publishing || v.Status == "published" {
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			return err
+		}
+	}
 	if !v.AutoSelectSandbox {
 		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
 			return fmt.Errorf("sandbox profile %q not found", v.SandboxProfileID)
@@ -974,7 +986,7 @@ func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
 			if result == "" {
 				result = v.LastAssistantMessage
 			}
-			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError)
+			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError, locale.Language(v.Language))
 		}
 		return nil
 	})
@@ -1257,6 +1269,7 @@ func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.Work
 	}
 	for index := range workflow.Nodes {
 		node := &workflow.Nodes[index]
+		node.Approvers = domain.NormalizeNodeApprovers(node.Approvers)
 		if node.Type == "command" {
 			node.Type = "script"
 			if strings.TrimSpace(node.Script) == "" {
