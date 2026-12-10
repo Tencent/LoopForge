@@ -48,6 +48,9 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
 			return
 		}
+		if !validateNameLength(c, body.Name) {
+			return
+		}
 		v := body.Project
 		existing, exists := h.repo.Project(v.ID)
 		if !exists {
