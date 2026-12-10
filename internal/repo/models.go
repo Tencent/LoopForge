@@ -472,6 +472,7 @@ type runPreviewRow struct {
 	EntryFile         string     `gorm:"column:entry_file;size:512"`
 	SPAFallback       bool       `gorm:"column:spa_fallback"`
 	BackendURL        string     `gorm:"column:backend_url;size:1024"`
+	SiteBackends      []byte     `gorm:"column:site_backends;type:longtext"`
 	OwnerRunnerID     string     `gorm:"column:owner_runner_id;size:64"`
 	ScreenshotKey     string     `gorm:"column:screenshot_key;size:1024"`
 	ErrorText         string     `gorm:"column:error_text;type:text"`
@@ -541,6 +542,7 @@ func (definitionRevisionRow) TableName() string { return "definition_revisions" 
 type runnerRow struct {
 	ID                     string     `gorm:"column:id;primaryKey;size:64"`
 	Name                   string     `gorm:"column:name;size:255"`
+	DisplayName            string     `gorm:"column:display_name;size:120"`
 	Status                 string     `gorm:"column:status;index:idx_runners_status;size:32"`
 	OS                     string     `gorm:"column:os;size:32"`
 	Arch                   string     `gorm:"column:arch;size:32"`
@@ -628,6 +630,9 @@ type assistantPreferenceRow struct {
 	SteerOnSend         bool       `gorm:"column:steer_on_send;not null;default:false"`
 	WorkspaceDriver     string     `gorm:"column:workspace_driver;type:varchar(16);not null;default:''"`
 	Instructions        string     `gorm:"column:instructions;type:text"`
+	Skills              *string    `gorm:"column:skills_json;type:text"`
+	MemoryEnabled       bool       `gorm:"column:memory_enabled;not null;default:false"`
+	Memory              string     `gorm:"column:memory;type:text"`
 	ApprovalReviewMode  string     `gorm:"column:approval_review_mode;size:32;not null;default:''"`
 	ApprovalReviewModel string     `gorm:"column:approval_review_model;size:160;not null;default:''"`
 	ApprovalReviewAPI   *string    `gorm:"column:approval_review_api_json;type:text"`
@@ -895,12 +900,12 @@ func allModels() []any {
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
 		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
-		issueRow{}, issueCommentRow{}, issueImageRow{}, taskRow{},
-		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{},
+		issueRow{}, issueCommentRow{}, issueImageRow{}, issueAttachmentRow{}, taskRow{},
+		runAdmissionLockRow{}, runRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{}, runIssueAssetRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},
-		assistantSessionRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
+		assistantSessionRow{}, assistantActivityChunkRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{},
 		chatRoomRow{}, chatMessageRow{},
 		requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{},
 		engineInstanceRow{},

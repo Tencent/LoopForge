@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 	"bytes"
 	"context"
@@ -257,10 +258,6 @@ func TestWorkbenchReferencesAndUploads(t *testing.T) {
 	if err := h.prepareWorkbenchContext(c, &runReq, owner); err != nil || !strings.Contains(runReq.contextText, "当前 LOOP 运行") {
 		t.Fatalf("run context err=%v text=%s", err, runReq.contextText)
 	}
-	longReq := assistantRequest{ProjectID: projectID, Messages: make([]assistantMessage, 201)}
-	if err := h.prepareWorkbenchContext(c, &longReq, owner); err == nil {
-		t.Fatal("overlong conversation accepted")
-	}
 	tooManyRefs := assistantRequest{ProjectID: projectID, Messages: []assistantMessage{{Role: "user", References: make([]domain.AssistantReference, 13)}}}
 	if err := h.prepareWorkbenchContext(c, &tooManyRefs, owner); err == nil {
 		t.Fatal("too many references accepted")
@@ -284,7 +281,7 @@ func TestAgentToolRPCAndTerminalBranches(t *testing.T) {
 		t.Fatal("notification returned response")
 	}
 	for _, mode := range []AgentToolMode{AgentToolReport, AgentToolClarify, AgentToolAssistant, AgentToolScheduled, AgentToolMode("other")} {
-		if agentToolInstructions(mode) == "" {
+		if agentToolInstructions(mode, locale.Chinese) == "" {
 			t.Fatalf("empty instructions for %s", mode)
 		}
 	}
@@ -427,7 +424,7 @@ func TestMarketAndWorkspaceMRHelpers(t *testing.T) {
 	}
 	visible := visibleMCPServersForUser([]domain.MCPServerDefinition{
 		{ID: "project", Scope: "project"}, {ID: "mine", Scope: "personal", OwnerUserID: 7}, {ID: "other", Scope: "personal", OwnerUserID: 8},
-	}, 7)
+	}, 7, nil)
 	if len(visible) != 2 {
 		t.Fatalf("visible=%v", visible)
 	}

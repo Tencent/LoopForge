@@ -133,6 +133,76 @@ func TestExistingWorkBranchPushAndPull(t *testing.T) {
 	}
 }
 
+func TestPullWorkBranchKeepsShallowCheckoutWithKnownHistory(t *testing.T) {
+	const branch = "feature/existing"
+	remote, peer := workBranchFixture(t)
+	cacheTestCommit(t, peer, "shared.txt")
+	workBranchGit(t, peer, "push", "-q", "origin", branch)
+	checkout := t.TempDir()
+	workBranchGit(t, checkout, "clone", "-q", "--no-local", "--depth=1", "--branch", branch, remote, ".")
+
+	pull := func() string {
+		t.Helper()
+		head, err := PullWorkBranch(t.Context(), checkout, branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shallow := workBranchGit(t, checkout, "rev-parse", "--is-shallow-repository"); shallow != "true" {
+			t.Fatal("pull fetched older history despite having the commits it needed")
+		}
+		return head
+	}
+	if head := pull(); head != "" {
+		t.Fatalf("unchanged work branch moved to %s", head)
+	}
+	advanced := cacheTestCommit(t, peer, "advanced.txt")
+	workBranchGit(t, peer, "push", "-q", "origin", branch)
+	if head := pull(); head != advanced {
+		t.Fatalf("fast-forward = %s, want %s", head, advanced)
+	}
+
+	local := cacheTestCommit(t, checkout, "local.txt")
+	if head := pull(); head != "" {
+		t.Fatalf("local branch was ahead but moved to %s", head)
+	}
+	diverged := cacheTestCommit(t, peer, "peer.txt")
+	workBranchGit(t, peer, "push", "-q", "origin", branch)
+	if head := pull(); head == "" || head == local {
+		t.Fatalf("local commit was not rebased: HEAD = %s", head)
+	}
+	if parent := workBranchGit(t, checkout, "rev-parse", "HEAD^"); parent != diverged {
+		t.Fatalf("rebase parent = %s, want %s", parent, diverged)
+	}
+	if got := workBranchGit(t, checkout, "show", "HEAD:local.txt"); got != "local.txt" {
+		t.Fatalf("local work was lost in the rebase: %q", got)
+	}
+}
+
+func TestPullWorkBranchRestoresHistoryForAnOlderFork(t *testing.T) {
+	const branch = "feature/existing"
+	remote, peer := workBranchFixture(t)
+	remoteHead := cacheTestCommit(t, peer, "peer.txt")
+	workBranchGit(t, peer, "push", "-q", "origin", branch)
+	workBranchGit(t, peer, "checkout", "-q", "main")
+	cacheTestCommit(t, peer, "new-base.txt")
+	workBranchGit(t, peer, "push", "-q", "origin", "main")
+	checkout := t.TempDir()
+	workBranchGit(t, checkout, "clone", "-q", "--no-local", "--depth=1", "--branch", "main", remote, ".")
+	workBranchGit(t, checkout, "checkout", "-qb", branch)
+	cacheTestCommit(t, checkout, "local.txt")
+
+	if head, err := PullExistingWorkBranch(t.Context(), checkout, branch); err != nil || head == "" {
+		t.Fatalf("pull against older fork: head=%q err=%v", head, err)
+	}
+	if shallow := workBranchGit(t, checkout, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatal("pull failed to retrieve the common history")
+	}
+	workBranchGit(t, checkout, "merge-base", "--is-ancestor", remoteHead, "HEAD")
+	if got := workBranchGit(t, checkout, "show", "HEAD:local.txt"); got != "local.txt" {
+		t.Fatalf("local work was lost in the rebase: %q", got)
+	}
+}
+
 func TestExistingWorkBranchNeverRecreatesMissingRemote(t *testing.T) {
 	for _, tagOnly := range []bool{false, true} {
 		t.Run(map[bool]string{false: "deleted", true: "same-named tag"}[tagOnly], func(t *testing.T) {

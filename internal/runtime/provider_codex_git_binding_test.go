@@ -246,7 +246,7 @@ func TestCodexGitBindingKeepsProjectCredentialNames(t *testing.T) {
 	}
 	defer stop()
 
-	final, err := projectCommandEnvironment(ctx, bound, nil)
+	final, err := sandboxCommandEnvironment(ctx, bound, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

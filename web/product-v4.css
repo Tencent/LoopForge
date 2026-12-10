@@ -30,8 +30,10 @@ html[data-theme="dark"] {
 .app-shell {
   display: grid !important;
   grid-template-columns: var(--rail-w) var(--sidebar-w) minmax(0, 1fr) !important;
-  width: 100vw;
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
   height: 100vh;
+  height: 100dvh;
   box-sizing: border-box;
   padding-left: var(--shell-inset-x);
   overflow: hidden;
@@ -445,6 +447,8 @@ html[data-theme="dark"] .platform-rail [data-tooltip]::before {
   max-width: 100% !important;
   margin-left: 0 !important;
   height: 100vh !important;
+  height: 100dvh !important;
+  min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -2301,7 +2305,8 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-workspace-error{margin:0;color:var(--hui-error);font-size:12px;line-height:1.4}
 #runnersView .runner-workspace-error[hidden]{display:none}
 #runnersView .runner-command-box{display:flex;align-items:center;gap:12px;padding:6px 8px 6px 16px;border:0;border-radius:10px;background:var(--rv-term)}
-#runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:7px 0;overflow-x:auto;overflow-y:hidden;white-space:nowrap;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+/* Preserve whitespace in workspace paths when the command is selected. */
+#runnersView .runner-command-box pre{flex:1;min-width:0;margin:0;padding:7px 0;overflow-x:auto;overflow-y:hidden;white-space:pre;word-break:normal;border:0;background:transparent;color:var(--rv-term-text);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
 /* Chrome 121+ ignores ::-webkit-scrollbar unless standard scrollbar properties are reset to auto. */
 @supports selector(::-webkit-scrollbar){
   #runnersView .runner-command-box pre{scrollbar-width:auto;scrollbar-color:auto}
@@ -2378,6 +2383,7 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-machine-icon .harness-icon{width:17px;height:17px}
 #runnersView .runner-card-title{flex:1;min-width:0}
 #runnersView .runner-card-name{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+#runnersView .runner-card-name-line{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%}
 #runnersView .runner-card-name b{max-width:100%;overflow:hidden;color:var(--rv-text);font-size:14px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
 #runnersView .runner-card-title small{display:block;margin-top:3px;color:var(--rv-muted);font-size:11.5px;line-height:1.45}
 #runnersView .runner-platform-card .runner-card-name{flex-wrap:wrap}
@@ -2420,9 +2426,10 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runnersView .runner-auth-tip{display:grid;place-items:center;flex:none;width:24px;height:24px;margin-right:-4px;padding:0;border:0;border-radius:6px;background:none;color:var(--rv-muted);cursor:help}
 #runnersView .runner-auth-tip span{box-sizing:border-box;display:grid;place-items:center;width:15px;height:15px;border:1px solid currentColor;border-radius:50%;font-size:10px;font-weight:700;line-height:1}
 #runnersView .runner-auth-tip:is(:hover,:focus-visible){background:var(--rv-hover);color:var(--rv-text)}
-#runnersView .runner-more{display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--rv-muted);cursor:pointer;transition:background .16s,color .16s}
-#runnersView .runner-more:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--rv-hover);color:var(--rv-text)}
-#runnersView .runner-more .harness-icon{width:16px;height:16px}
+#runnersView :is(.runner-more,.runner-card-rename){display:grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--rv-muted);cursor:pointer;transition:background .16s,color .16s}
+#runnersView .runner-card-rename{flex:none;width:24px;height:24px}
+#runnersView :is(.runner-more,.runner-card-rename):is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--rv-hover);color:var(--rv-text)}
+#runnersView :is(.runner-more,.runner-card-rename) .harness-icon{width:16px;height:16px}
 #runnersView .runner-runtime-empty{padding:12px 0;color:var(--rv-muted-2);font-size:12px}
 #confirmModal .runner-model-card{box-sizing:border-box;width:min(660px,94vw)}
 #confirmModal .runner-model-editor{max-height:min(55dvh,540px);overflow:auto;margin-top:14px}
@@ -2491,6 +2498,8 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 .repo-checks .repo-check input[type=checkbox],
 #issueForm .repo-checks input[type=checkbox]{margin:0;flex:none}
 .repo-checks .repo-check span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.issue-dependency-checks .repo-check small{flex:none;color:var(--muted,#6b7280);font-size:11px}
+.issue-dependency-checks>.muted{margin:4px 6px;font-size:12px}
 .repo-picker-field{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:38px;padding:4px 8px;border:1px solid var(--line-strong,#d1d5db);border-radius:var(--radius-sm,9px);background:var(--bg-soft,#f8fafc)}
 .repo-picker-field:focus-within{border-color:var(--blue);box-shadow:var(--glow-blue,0 0 0 3px color-mix(in srgb,var(--blue) 18%,transparent))}
 .repo-picker-tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 8px;border:1px solid var(--line,#e5e7eb);border-radius:999px;background:var(--panel-2,#f3f4f6);color:var(--text,#111827);font-size:12px;font-weight:650;line-height:1.4;cursor:pointer}
@@ -2621,6 +2630,9 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 /* 主体内容 Body */
 .flow-settings-body {
   display: grid;
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
   grid-template-columns: 1.25fr 1fr;
   gap: 24px;
   padding: 20px 22px;
@@ -3005,9 +3017,9 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-search:focus-within{border-color:var(--hu-accent);box-shadow:0 0 0 3px var(--hu-accent-soft)}
 
 /* --- 角色定义页：单行列表 --- */
-#agentsView .agent-list-table{display:block;width:100%;margin:4px 0 0}
+#agentsView .agent-list-table{display:block;width:100%;margin:4px 0 0;container:agent-list / inline-size}
 #agentsView .agent-row{
-  display:grid;grid-template-columns:minmax(0,1fr) 180px 220px 76px 32px;align-items:center;gap:16px;
+  display:grid;grid-template-columns:minmax(0,1fr) 180px 180px 200px 32px;align-items:center;gap:16px;
   height:72px;padding:0 14px;border-radius:var(--hu-r);color:var(--hu-text);font-size:14px;cursor:pointer;outline:0;
   transition:background-color var(--hu-dur);
 }
@@ -3030,6 +3042,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-row-config .loop{color:var(--hu-accent)}
 #agentsView .agent-row-config .empty{color:var(--hu-faint)}
 #agentsView .agent-row-uses{color:var(--hu-muted);font-size:13px;text-align:right}
+#agentsView .agent-row-uses em{display:block;margin-top:2px;color:var(--hu-faint);font-size:12px;font-style:normal;line-height:16px}
 #agentsView .agent-row-uses.zero{color:var(--hu-faint)}
 #agentsView .agent-row-more{display:flex;justify-content:flex-end;overflow:visible}
 #agentsView .agent-more-btn{
@@ -3055,9 +3068,19 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #agentsView .agent-row-menu hr{margin:4px 0;border:0;border-top:1px solid var(--hu-border)}
 #agentsView .agent-row-menu small{display:block;padding:2px 10px 6px;color:var(--hu-faint);font-size:12px;line-height:1.45;white-space:normal}
 @media (max-width:960px){
-  #agentsView .agent-row{grid-template-columns:minmax(0,1fr) 150px 32px}
-  #agentsView .agent-row>.agent-col-config,#agentsView .agent-row>.agent-col-uses{display:none}
   #agentsView .agent-search{width:180px}
+}
+/* The settings sidebar narrows the list without changing the viewport, so the
+   columns follow the list width. */
+#agentsView .agent-row-owner{display:none}
+@container agent-list (max-width:880px){
+  #agentsView .agent-row{grid-template-columns:minmax(0,1fr) 150px 140px 32px}
+  #agentsView .agent-row>.agent-col-config{display:none}
+}
+@container agent-list (max-width:600px){
+  #agentsView .agent-row{grid-template-columns:minmax(0,1fr) 150px 32px}
+  #agentsView .agent-row>.agent-col-uses{display:none}
+  #agentsView .agent-row-owner{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--hu-faint);font-size:12px;line-height:16px}
 }
 
 /* --- 角色弹窗：外框、标题、导航、底栏 --- */
@@ -3246,7 +3269,8 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runsView .runs-layout{flex:1 1 auto}
 #runsView .runs-layout:has(>.run-list>.run-list-empty){display:flex;flex-direction:column}
 #runsView .run-list:has(>.run-list-empty){flex:1 1 auto;display:flex;flex-direction:column}
-#runsView .run-row{box-sizing:border-box;display:grid;grid-template-columns:28px minmax(0,1fr) 104px 148px 64px 64px;gap:16px;align-items:center;width:100%;min-height:72px;margin:0;padding:14px 16px;border:0;border-radius:0;background:transparent;box-shadow:inset 0 -1px 0 var(--rl-line-soft);color:var(--rl-text);text-align:left;cursor:pointer;transition:background-color .18s}
+/* A status column narrower than its longest label ("待确认 · 有节点失败") takes the room from the title column, not from the rest of the row. */
+#runsView .run-row{box-sizing:border-box;display:grid;grid-template-columns:28px minmax(0,1fr) minmax(104px,max-content) 148px 64px 64px;gap:16px;align-items:center;width:100%;min-height:72px;margin:0;padding:14px 16px;border:0;border-radius:0;background:transparent;box-shadow:inset 0 -1px 0 var(--rl-line-soft);color:var(--rl-text);text-align:left;cursor:pointer;transition:background-color .18s}
 #runsView .run-row:hover,#runsView .run-row:focus-within{background:var(--rl-hover)}
 #runsView .run-row:focus-visible{outline:2px solid color-mix(in srgb,var(--rl-focus) 60%,transparent);outline-offset:-2px}
 #runsView .run-glyph{box-sizing:border-box;display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--rl-line-soft);border-radius:8px;background:var(--rl-neutral-fill);color:var(--rl-muted);transition:color .18s}
@@ -3294,7 +3318,7 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 @media(max-width:860px){
   #runsView .run-kpis{order:3;width:100%;margin-left:0}
   #runsView #refreshRuns{margin-left:auto}
-  #runsView .run-row{grid-template-columns:28px minmax(0,1fr) auto}
+  #runsView .run-row{grid-template-columns:28px minmax(0,1fr) max-content}
   #runsView .run-row-progress,#runsView .run-row-time,#runsView .run-row-actions{display:none}
 }
 @media(prefers-reduced-motion:reduce){

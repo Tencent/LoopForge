@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agentflow/internal/locale"
 )
 
 type Issue struct {
@@ -40,11 +42,14 @@ type Issue struct {
 	// RepositoryBranches selects existing work branches by repository ID. When
 	// provided, it replaces BaseBranch; an unlisted repository creates a new branch.
 	RepositoryBranches map[string]string `json:"repositoryBranches,omitempty"`
-	LatestTaskID       string            `json:"latestTaskId,omitempty"`
-	AutomationState    string            `json:"automationState,omitempty"` // ignored means scheduled LOOPs must not claim it
-	DeliveryState      string            `json:"deliveryState,omitempty"`   // merged, reopened
-	DeliveryMRURL      string            `json:"deliveryMrUrl,omitempty"`
-	DeliveryMRState    string            `json:"deliveryMrState,omitempty"` // merged (default branch), integrated (baseline), opened, closed, reopened, unknown
+	// ExecutionRunnerID runs this requirement's LOOPs on a project-shared
+	// machine, ahead of step and role bindings. Empty follows them.
+	ExecutionRunnerID string `json:"executionRunnerId,omitempty"`
+	LatestTaskID      string `json:"latestTaskId,omitempty"`
+	AutomationState   string `json:"automationState,omitempty"` // ignored means scheduled LOOPs must not claim it
+	DeliveryState     string `json:"deliveryState,omitempty"`   // merged, reopened
+	DeliveryMRURL     string `json:"deliveryMrUrl,omitempty"`
+	DeliveryMRState   string `json:"deliveryMrState,omitempty"` // merged (default branch), integrated (baseline), opened, closed, reopened, unknown
 	// DeliveryMRs lists one MR per delivered repository. DeliveryMRURL is its
 	// first entry and DeliveryMRState the aggregate (see SetDeliveryMRs).
 	DeliveryMRs       []DeliveryMR            `json:"deliveryMrs,omitempty"`
@@ -56,6 +61,16 @@ type Issue struct {
 	// It does not create a tracker binding or authorize TAPD write-back.
 	TapdID      string       `json:"tapdId,omitempty"`
 	ExternalRef *ExternalRef `json:"externalRef,omitempty"`
+	// ParentID places this requirement under a system-level parent in the same
+	// project. A parent is the integration acceptance of its children and
+	// cannot start a LOOP until every child has completed.
+	ParentID string `json:"parentId,omitempty"`
+	// DependsOn lists requirements in the same project that must complete
+	// before this one may start a LOOP.
+	DependsOn []string `json:"dependsOn,omitempty"`
+	// AutoDispatch starts the bound LOOP once every prerequisite (DependsOn
+	// and, for a parent, its children) has completed.
+	AutoDispatch bool `json:"autoDispatch,omitempty"`
 	// ConversationSessionID is the conversation that identified and created
 	// this requirement while changing code directly, without a LOOP.
 	ConversationSessionID string    `json:"conversationSessionId,omitempty"`
@@ -169,7 +184,8 @@ func (i Issue) WorkBranchForRepository(repositoryID string) string {
 
 type ClarificationAssessment struct {
 	Summary              string                  `json:"summary,omitempty"`
-	Status               string                  `json:"status,omitempty"` // analyzing, in_progress, ready, needs_user
+	Status               string                  `json:"status,omitempty"`   // analyzing, in_progress, ready, needs_user
+	Language             string                  `json:"language,omitempty"` // language of the latest analysis round
 	History              []ClarificationMessage  `json:"history,omitempty"`
 	Questions            []ClarificationQuestion `json:"questions,omitempty"`
 	SessionID            string                  `json:"sessionId,omitempty"`
@@ -283,6 +299,12 @@ const issueIdentityMarker = "需求身份（平台权威，禁止忽略）"
 // and the compiled task prompt. Agents must not guess a TAPD/Gongfeng ID from
 // branch names when this block is present.
 func (i Issue) IdentityBlock() string {
+	return i.IdentityBlockFor(locale.Chinese)
+}
+
+const issueEnglishIdentityMarker = "Requirement identity"
+
+func (i Issue) IdentityBlockFor(lang locale.Language) string {
 	id := strings.TrimSpace(i.ID)
 	if id == "" {
 		return ""
@@ -292,48 +314,48 @@ func (i Issue) IdentityBlock() string {
 		source = "local"
 	}
 	var b strings.Builder
-	b.WriteString(issueIdentityMarker)
-	b.WriteString("：\n")
-	b.WriteString("- 平台工作项：")
+	b.WriteString(lang.Text(issueIdentityMarker, issueEnglishIdentityMarker))
+	b.WriteString(lang.Text("：\n", ":\n"))
+	b.WriteString(lang.Text("- 平台工作项：", "- Platform work item: "))
 	b.WriteString(id)
-	b.WriteString("\n- 来源：")
+	b.WriteString(lang.Text("\n- 来源：", "\n- Source: "))
 	switch source {
 	case "tapd":
 		b.WriteString("TAPD")
 	case "gongfeng":
-		b.WriteString("工蜂")
+		b.WriteString(lang.Text("工蜂", "Gongfeng"))
 	default:
-		b.WriteString("本地")
+		b.WriteString(lang.Text("本地", "Local"))
 	}
 	b.WriteByte('\n')
 	ref := i.ExternalRef
 	if ref == nil {
 		if tapdID := i.RequirementTAPDID(); tapdID != "" {
-			b.WriteString("- 统计关联 TAPD ID：")
+			b.WriteString(lang.Text("- 统计关联 TAPD ID：", "- TAPD ID for reporting: "))
 			b.WriteString(tapdID)
-			b.WriteString("（仅用于指标归集，不代表 TAPD 同步关系）\n")
+			b.WriteString(lang.Text("（仅用于指标归集，不代表 TAPD 同步关系）\n", " (reporting only; no TAPD sync)\n"))
 		} else {
-			b.WriteString("- 外部 ID：无\n")
+			b.WriteString(lang.Text("- 外部 ID：无\n", "- External ID: None\n"))
 		}
 		return b.String()
 	}
 	if kind := strings.TrimSpace(ref.ExternalType); kind != "" {
-		b.WriteString("- 类型：")
+		b.WriteString(lang.Text("- 类型：", "- Type: "))
 		b.WriteString(kind)
 		b.WriteByte('\n')
 	}
 	if extID := strings.TrimSpace(ref.ExternalID); extID != "" {
-		b.WriteString("- 外部 ID：")
+		b.WriteString(lang.Text("- 外部 ID：", "- External ID: "))
 		b.WriteString(extID)
 		b.WriteByte('\n')
 	}
 	if ref.ExternalIID != 0 {
-		b.WriteString("- 外部编号：")
+		b.WriteString(lang.Text("- 外部编号：", "- External number: "))
 		b.WriteString(strconv.Itoa(ref.ExternalIID))
 		b.WriteByte('\n')
 	}
 	if url := strings.TrimSpace(ref.ExternalURL); url != "" {
-		b.WriteString("- 链接：")
+		b.WriteString(lang.Text("- 链接：", "- URL: "))
 		b.WriteString(url)
 		b.WriteByte('\n')
 	}
@@ -341,7 +363,7 @@ func (i Issue) IdentityBlock() string {
 }
 
 func (i Issue) HasIdentityBlock(text string) bool {
-	return strings.Contains(text, issueIdentityMarker)
+	return strings.Contains(text, issueIdentityMarker) || strings.Contains(text, issueEnglishIdentityMarker+":")
 }
 
 const (

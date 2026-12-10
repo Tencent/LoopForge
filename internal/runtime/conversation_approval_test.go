@@ -23,8 +23,9 @@ func TestNativeHookForwardsExactInputAndFailsClosed(t *testing.T) {
 	}
 	var received struct {
 		Params struct {
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
+			Name     string          `json:"name"`
+			Input    json.RawMessage `json:"input"`
+			Subagent bool            `json:"subagent"`
 		} `json:"params"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,19 +38,24 @@ func TestNativeHookForwardsExactInputAndFailsClosed(t *testing.T) {
 	if err := os.WriteFile(script, []byte(conversationApprovalPython), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, input := range []string{
-		`{"tool_name":"Bash","tool_input":{"command":"printf exact"}}`,
-		`{"toolName":"Bash","toolInput":{"command":"printf exact"}}`,
-		`{"toolCall":{"name":"Bash","args":{"command":"printf exact"}}}`,
+	for _, tc := range []struct {
+		input, provider string
+		subagent        bool
+	}{
+		{input: `{"tool_name":"Bash","tool_input":{"command":"printf exact"}}`},
+		{input: `{"toolName":"Bash","toolInput":{"command":"printf exact"}}`},
+		{input: `{"toolCall":{"name":"Bash","args":{"command":"printf exact"}}}`},
+		{input: `{"tool_name":"Bash","tool_input":{"command":"printf exact"}}`, provider: "codex"},
+		{input: `{"tool_name":"Bash","tool_input":{"command":"printf exact"},"agent_id":"child-thread"}`, provider: "codex", subagent: true},
 	} {
-		cmd := exec.Command("python3", script)
+		cmd := exec.Command("python3", script, tc.provider)
 		cmd.Env = append(os.Environ(), "AGENTFLOW_NATIVE_APPROVAL_URL="+server.URL)
-		cmd.Stdin = strings.NewReader(input)
+		cmd.Stdin = strings.NewReader(tc.input)
 		output, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(output), `"permissionDecision": "deny"`) {
 			t.Fatalf("hook failed open: %s %v", output, err)
 		}
-		if received.Params.Name != "Bash" || !bytes.Contains(received.Params.Input, []byte("printf exact")) {
+		if received.Params.Name != "Bash" || !bytes.Contains(received.Params.Input, []byte("printf exact")) || received.Params.Subagent != tc.subagent {
 			t.Fatalf("lost exact input: %+v", received)
 		}
 	}
@@ -83,13 +89,10 @@ func TestZCodeConversationSetupRequiresOfficialPreinstallation(t *testing.T) {
 	}
 }
 
-func TestZCodeConversationApprovalPreservesMCPAndCredentialCleanup(t *testing.T) {
+func TestZCodeConversationApprovalPreservesMCPAndKeepsProviderAvailable(t *testing.T) {
 	root := t.TempDir()
 	home := AgentCLIHome{Base: root, Rel: "home"}
 	if err := WriteAgentCLIMCPConfig(AgentCLIZCode, home, map[string]any{"agentflow_session": map[string]any{"type": "http", "url": "http://127.0.0.1/mcp"}}, AgentCLIMCPOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := addZCodeKeyCleanupHook(home); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := InstallConversationApproval(root, AgentCLIZCode, CommandSpec{Argv: []string{"zcode"}}); err != nil {
@@ -98,8 +101,8 @@ func TestZCodeConversationApprovalPreservesMCPAndCredentialCleanup(t *testing.T)
 	config := readJSONFile(t, filepath.Join(root, "home", zcodeConfigPath))
 	hooks := config["hooks"].(map[string]any)
 	events := hooks["events"].(map[string]any)
-	if hooks["enabled"] != true || events["SessionStart"] == nil || events["PreToolUse"] == nil || config["mcp"] == nil {
-		t.Fatalf("lost approval, MCP or credential cleanup: %+v", config)
+	if hooks["enabled"] != true || events["SessionStart"] != nil || events["PreToolUse"] == nil || config["mcp"] == nil {
+		t.Fatalf("approval and MCP should remain enabled without an early provider cleanup: %+v", config)
 	}
 	guard := events["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
 	if guard["timeout"] != float64(conversationApprovalHookWatchdog) {
@@ -115,7 +118,7 @@ func TestZCodeConversationApprovalPreservesMCPAndCredentialCleanup(t *testing.T)
 	config = readJSONFile(t, filepath.Join(root, "home", zcodeConfigPath))
 	hooks = config["hooks"].(map[string]any)
 	events = hooks["events"].(map[string]any)
-	if hooks["enabled"] != true || events["PreToolUse"] == nil || events["SessionStart"] == nil {
+	if hooks["enabled"] != true || events["PreToolUse"] == nil || events["SessionStart"] != nil {
 		t.Fatal("credential binding replaced the native approval guard")
 	}
 }
@@ -417,5 +420,129 @@ assert.equal(denied.block,true);assert.match(denied.reason,/native write denied/
 	defer mu.Unlock()
 	if strings.Join(tools, ",") != "mcp__agentflow_session__workbench_tool_schema,write" {
 		t.Fatalf("wrong concrete approvals: %v", tools)
+	}
+}
+
+func TestOpenCodeApprovalDeclaresPluginDependencyInstalled(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "home", ".config", "opencode")
+	if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(config, "node_modules")); err != nil || !info.IsDir() {
+		t.Fatalf("node_modules = %v, %v", info, err)
+	}
+	var manifest struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	data, err := os.ReadFile(filepath.Join(config, "package.json"))
+	if err != nil || json.Unmarshal(data, &manifest) != nil || manifest.Dependencies["@opencode-ai/plugin"] == "" {
+		t.Fatalf("package.json = %s, %v", data, err)
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Dependencies map[string]string `json:"dependencies"`
+		} `json:"packages"`
+	}
+	data, err = os.ReadFile(filepath.Join(config, "package-lock.json"))
+	if err != nil || json.Unmarshal(data, &lock) != nil || lock.Packages[""].Dependencies["@opencode-ai/plugin"] == "" {
+		t.Fatalf("package-lock.json = %s, %v", data, err)
+	}
+
+}
+
+func TestOpenCodeApprovalKeepsExistingPluginDependencyInstall(t *testing.T) {
+	manifest := `{"dependencies":{"@opencode-ai/plugin":"1.19.6","fixture":"1.0.0"}}`
+	lock := `{"lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.19.6","fixture":"1.0.0"}}}}`
+	for name, existing := range map[string]map[string]string{
+		"manifests without node_modules": {"package.json": manifest, "package-lock.json": lock},
+		"manifest only":                  {"package.json": manifest},
+		"node_modules only":              {"node_modules/": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			config := filepath.Join(root, "home", ".config", "opencode")
+			if err := os.MkdirAll(config, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for rel, data := range existing {
+				var err error
+				if strings.HasSuffix(rel, "/") {
+					err = os.Mkdir(filepath.Join(config, rel), 0o700)
+				} else {
+					err = os.WriteFile(filepath.Join(config, rel), []byte(data), 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range []string{"node_modules/", "package.json", "package-lock.json"} {
+				data, err := os.ReadFile(filepath.Join(config, rel))
+				want, ok := existing[rel]
+				switch {
+				case strings.HasSuffix(rel, "/"):
+					if _, statErr := os.Stat(filepath.Join(config, rel)); ok != (statErr == nil) {
+						t.Fatalf("%s present=%v, want %v", rel, statErr == nil, ok)
+					}
+				case !ok && !os.IsNotExist(err):
+					t.Fatalf("%s was created: %s", rel, data)
+				case ok && string(data) != want:
+					t.Fatalf("%s replaced: %s", rel, data)
+				}
+			}
+		})
+	}
+}
+
+func TestOpenCodeApprovalSupportsBothPluginContracts(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node unavailable")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "home"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallConversationApproval(root, AgentCLIOpenCode, CommandSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(root, "home", ".config", "opencode", "plugins", "loopforge-approval.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(root, "approval.mjs")
+	if err := os.WriteFile(plugin, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	probe := `import assert from 'node:assert/strict';
+const calls=[];
+globalThis.fetch=async (_url, options)=>{
+  const {name,input}=JSON.parse(options.body).params;
+  calls.push({name,input});
+  return Response.json({result:{allow:false,reason:'fixture tool denied'}});
+};
+
+const args={filePath:'fixture.read'};
+process.env.AGENTFLOW_OPENCODE_APPROVAL_VERSION='1';
+const {default:legacyPlugin}=await import('./approval.mjs?version=1');
+const legacy=await legacyPlugin();
+await assert.rejects(legacy['tool.execute.before']({tool:'read'},{args}), /fixture tool denied/);
+
+let current;
+process.env.AGENTFLOW_OPENCODE_APPROVAL_VERSION='2';
+const {default:currentPlugin}=await import('./approval.mjs?version=2');
+await currentPlugin.setup({tool:{hook:(name,callback)=>{assert.equal(name,'execute.before'); current=callback;}}});
+await assert.rejects(current({tool:'read',input:args}), /fixture tool denied/);
+assert.deepEqual(calls,[{name:'read',input:args},{name:'read',input:args}]);
+`
+	path := filepath.Join(root, "probe.mjs")
+	if err := os.WriteFile(path, []byte(probe), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "node", path)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("OpenCode approval: %s: %v", output, err)
 	}
 }
