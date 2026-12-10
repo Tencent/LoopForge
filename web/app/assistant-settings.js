@@ -232,7 +232,7 @@ function assistantSkillsPanelHTML(p){
  const options=assistantSkillOptions();
  const bound=new Set(p.skills||[]);
  const checked=options.filter(o=>bound.has(o.id)).length;
- const rows=options.map(o=>`<label class="asst-skill-row"><input type="checkbox" name="boundSkill" value="${escapeHTML(o.id)}" ${bound.has(o.id)?'checked':''}><span><b>${escapeHTML(o.name)}</b><small><em data-i18n-data>${escapeHTML(o.scope)}</em>${o.description?` · <span data-i18n-data>${escapeHTML(o.description)}</span>`:''}</small></span></label>`).join('');
+ const rows=options.map(o=>`<label class="asst-skill-row"><input type="checkbox" name="boundSkill" value="${escapeHTML(o.id)}" ${bound.has(o.id)?'checked':''}><span><b data-i18n-skip>${escapeHTML(o.name)}</b><small><em data-i18n-skip>${escapeHTML(o.scope)}</em>${o.description?` · <span data-i18n-skip>${escapeHTML(o.description)}</span>`:''}</small></span></label>`).join('');
  const empty=t('还没有可以绑定的技能，可以先到「能力资产 · 技能」创建或安装。','No bindable skills yet. Create or install one under “Assets · Skills”.');
  return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('绑定技能和 MCP','Skills and MCP')}</h2><p>${t('绑定的技能每轮都会交给 AI 助手，任务对得上时它会主动加载，不用每次 @。项目技能只在所属项目的对话里生效。','Bound skills go to the AI assistant every turn; it loads them automatically when they fit the task, so you do not have to @ them. Project skills only apply to conversations in their own project.')}</p></header>
   <div id="assistantPrefsSkills" class="asst-skill-list">${rows||`<p class="asst-review-note">${empty}</p>`}</div>
