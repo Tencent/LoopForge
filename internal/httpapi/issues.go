@@ -23,6 +23,8 @@ import (
 const (
 	issueListMaxLimit     = 200
 	issueListDefaultLimit = 50
+	// issuesTitleMaxRunes matches the character width of issues.title(size:512).
+	issuesTitleMaxRunes = 512
 )
 
 type issueListPage struct {
@@ -300,6 +302,14 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		if v.ProjectID == "" || v.Title == "" {
 			c.JSON(400, map[string]string{"error": "projectId and title are required"})
+			return
+		}
+		// The issues.title column holds 512 characters. Reject longer input here
+		// so API, MCP and sync clients get a clear validation error instead of a
+		// raw MySQL "Data too long for column 'title'" failure from the store.
+		if len([]rune(v.Title)) > issuesTitleMaxRunes {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": locale.Request(c.Request).Text(
+				"标题不能超过 512 个字符", "Title must be 512 characters or fewer")})
 			return
 		}
 		if v.Status == "" {
