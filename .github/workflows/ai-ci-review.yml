@@ -1,0 +1,94 @@
+name: AI CI review
+
+on:
+  workflow_run:
+    workflows: [validate]
+    types: [completed]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  review:
+    name: Review the validated PR diff
+    if: >-
+      vars.AI_GATES_ENABLED == 'true' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ai-ci-review
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Find the current PR for the validated commit
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && -n "$HEAD_BRANCH" ]]
+          pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f "head=$GITHUB_REPOSITORY_OWNER:$HEAD_BRANCH" -f "base=$DEFAULT_BRANCH" |
+            jq -r --arg head "$HEAD_SHA" --argjson repo "$GITHUB_REPOSITORY_ID" \
+              '.[] | select(.head.repo.id == $repo and .head.sha == $head) | [.number, .base.sha] | @tsv')
+          if [[ -z "$pr" ]]; then
+            echo 'The validated commit has no current pull request to the default branch.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          read -r number base <<< "$pr"
+          [[ "$pr" != *$'\n'* && "$number" =~ ^[1-9][0-9]*$ && "$base" =~ ^[0-9a-f]{40}$ ]]
+          printf 'number=%s\nbase=%s\n' "$number" "$base" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the trusted default branch snapshot
+        if: steps.pr.outputs.number != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Fetch the PR commits as Git objects
+        if: steps.pr.outputs.number != ''
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          BASE_SHA: ${{ steps.pr.outputs.base }}
+        run: |
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            -c http.followRedirects=false fetch --unshallow --no-tags --no-recurse-submodules origin \
+            "$BASE_SHA" "refs/pull/$PR_NUMBER/head:refs/ai-ci/pr"
+          if [[ "$(git rev-parse refs/ai-ci/pr)" != "$HEAD_SHA" ]]; then
+            echo 'The pull request changed after validation.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Review with DeepSeek
+        if: steps.fetch.outputs.ready == 'true'
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          BASE_SHA: ${{ steps.pr.outputs.base }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
+        run: |
+          printf 'Pull request #%s\n\n' "$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I .ci/ai-gates/review.py --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --output "$RUNNER_TEMP/ai-ci-review"
+
+      - name: Upload the review report
+        if: ${{ always() && steps.fetch.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ai-ci-review-pr-${{ steps.pr.outputs.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ai-ci-review/
+          retention-days: 7
