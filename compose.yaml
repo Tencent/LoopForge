@@ -8,6 +8,7 @@ services:
     profiles: [postgres]
     # Debian (glibc) image, the same one CI runs the repository tests on.
     image: ${LOOPFORGE_POSTGRES_IMAGE:-postgres:17}
+    restart: unless-stopped
     environment:
       POSTGRES_DB: loopforge
       POSTGRES_USER: loopforge
