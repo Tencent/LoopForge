@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -401,6 +402,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 		}
+		// Same as the close endpoint: Task status trails a just-finished Run
+		// until the next sync, which would reject closing a settled one.
+		if found && v.Status == "closed" && !existing.ManuallyClosed() && h.tasks != nil {
+			h.tasks.settleIssueTasks(v.ID)
+		}
 		var invalid error
 		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
 			stored, found := domain.Issue{}, false
@@ -416,6 +422,10 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		})
 		if invalid != nil {
 			c.JSON(400, map[string]string{"error": invalid.Error()})
+			return
+		}
+		if errors.Is(err, repo.ErrIssueCloseBusy) {
+			c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
 		if err != nil {
