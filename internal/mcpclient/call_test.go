@@ -112,6 +112,18 @@ func TestCallToolParsesSSE(t *testing.T) {
 	}
 }
 
+// The space after the colon of an SSE field is optional.
+func TestCallToolParsesSSEWithoutSpaceAfterColon(t *testing.T) {
+	_, client := newFake(t, func(w http.ResponseWriter, id int64) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event:message\ndata:{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"streamed\"}]}}\n\n"))
+	})
+	out, err := client.CallTool("search", nil)
+	if err != nil || out != "streamed" {
+		t.Fatalf("SSE CallTool = %q, %v", out, err)
+	}
+}
+
 func TestCallToolErrors(t *testing.T) {
 	cases := map[string]struct {
 		respond func(w http.ResponseWriter, id int64)
