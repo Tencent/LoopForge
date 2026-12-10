@@ -8,6 +8,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 export interface Span {
   method: string
+  /** Scheme and host of the LoopForge the call went to. */
+  origin?: string
   path: string
   status: number
   ms: number

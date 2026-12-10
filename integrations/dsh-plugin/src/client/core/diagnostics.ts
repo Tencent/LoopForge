@@ -8,7 +8,7 @@ import type { LfError } from './errors'
 declare const __PLUGIN_VERSION__: string
 declare const __PACKAGE_NAME__: string
 
-interface TraceRecord { traceId: string; at: string; op: string; ms?: number; error?: { code: string; message: string }; spans: { method: string; path: string; status: number; ms: number; note?: string }[] }
+interface TraceRecord { traceId: string; at: string; op: string; ms?: number; error?: { code: string; message: string }; spans: { method: string; origin?: string; path: string; status: number; ms: number; note?: string }[] }
 
 export const scrub = (text: string) => text.replace(/afp_[A-Za-z0-9_-]+/gu, 'afp_…').replace(/bearer\s+\S+/giu, 'Bearer …')
 
@@ -19,8 +19,9 @@ const browser = () => {
 
 function spanLines(record: TraceRecord | undefined): string[] {
   if (!record?.spans.length) return ['  （这次操作没有调用 LoopForge）']
-  return record.spans.map((span, index) =>
-    `  ${String(index + 1).padStart(2)}  ${span.method.padEnd(5)} ${span.path.padEnd(52)} ${String(span.status || '—').padStart(3)}  ${String(span.ms).padStart(5)}ms${span.note ? `  ${span.note}` : ''}`)
+  const origins = [...new Set(record.spans.map(span => span.origin).filter(Boolean))]
+  return [...origins.map(origin => `  LoopForge: ${origin}`), ...record.spans.map((span, index) =>
+    `  ${String(index + 1).padStart(2)}  ${span.method.padEnd(5)} ${span.path.padEnd(52)} ${String(span.status || '—').padStart(3)}  ${String(span.ms).padStart(5)}ms${span.note ? `  ${span.note}` : ''}`)]
 }
 
 /** Diagnostics for one failure: the error, its trace, and where it happened. */

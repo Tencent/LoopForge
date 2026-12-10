@@ -58,6 +58,7 @@ export class LoopForgeClient {
     }
     const started = Date.now()
     const spanPath = `${url.pathname}${url.search}`
+    const origin = url.origin
     let response: Response
     try {
       response = await this.fetchImpl(url, {
@@ -69,16 +70,16 @@ export class LoopForgeClient {
     } catch (error) {
       if (options.signal?.aborted) throw error
       const timedOut = timeout.aborted
-      this.traces.span({ method, path: spanPath, status: 0, ms: Date.now() - started, note: timedOut ? 'timeout' : causeOf(error) })
+      this.traces.span({ method, origin, path: spanPath, status: 0, ms: Date.now() - started, note: timedOut ? 'timeout' : causeOf(error) })
       if (timedOut) throw new PluginError('net.timeout', `LoopForge 没有及时响应（${method} ${url.pathname}）。`)
       throw new PluginError('net.unreachable', `无法连接 LoopForge（${this.settings.baseUrl}）：${causeOf(error)}`, { cause: error })
     }
     if (!response.ok) {
       const text = await errorText(response)
-      this.traces.span({ method, path: spanPath, status: response.status, ms: Date.now() - started, note: text })
+      this.traces.span({ method, origin, path: spanPath, status: response.status, ms: Date.now() - started, note: text })
       throw fromLoopForge(response.status, text, this.settings.baseUrl)
     }
-    this.traces.span({ method, path: spanPath, status: response.status, ms: Date.now() - started })
+    this.traces.span({ method, origin, path: spanPath, status: response.status, ms: Date.now() - started })
     return response
   }
 

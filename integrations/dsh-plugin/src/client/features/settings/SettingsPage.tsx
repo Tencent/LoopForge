@@ -47,10 +47,23 @@ export function SettingsPage({ controller }: { controller: SettingsController })
     persistKey: 'loopforge.v2.projects',
   })), [core])
 
-  // A save changes what LoopForge answers; the connection status is checked again.
+  // A save changes what LoopForge answers, but the Host applies the new values
+  // a moment later: check again until the status reflects the saved address.
+  const savedUrl = String(state.form.value?.baseUrl ?? '').replace(/\/+$/u, '')
   useEffect(() => {
-    if (state.savedAt) void core.status.refresh()
-  }, [state.savedAt, core])
+    if (!state.savedAt) return
+    let cancelled = false
+    void (async () => {
+      for (const delay of [0, 400, 800, 1600, 3200]) {
+        await new Promise(resolve => window.setTimeout(resolve, delay))
+        if (cancelled) return
+        await core.status.refresh()
+        const current = core.status.get().data
+        if (!savedUrl || current?.baseUrl === savedUrl) return
+      }
+    })()
+    return () => { cancelled = true }
+  }, [state.savedAt, savedUrl, core])
 
   return (
     <div className="lfs">

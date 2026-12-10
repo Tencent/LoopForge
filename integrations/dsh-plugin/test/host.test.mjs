@@ -46,6 +46,7 @@ describe('traces', () => {
       const record = traces.get('lf-abcdef12-000001')
       assert.deepEqual(record.spans.map(span => [span.method, span.path, span.status]), [['GET', '/api/projects', 200], ['GET', '/api/runners?mine={…}', 500]])
       assert.equal(record.spans[1].note, 'boom afp_…')
+      assert.equal(record.spans[0].origin, lf.url)
       assert.equal(lf.calls[0].headers['x-request-id'], 'lf-abcdef12-000001')
     } finally {
       await lf.close()
