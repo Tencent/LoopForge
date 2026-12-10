@@ -216,10 +216,18 @@ test('the approval page keeps LOOP and repository names apart in English mode', 
   const page = await approvalPage(approvalDraft(), 'en');
   const { document } = page;
   assert.deepEqual(optionTexts(document, 'select.wf'), [['', 'Project default LOOP (Source default)'], ['w-zh', '分支'], ['w-en', 'Branch']]);
-  assert.deepEqual(optionTexts(document, 'select.repo'), [['', 'Project default repository (分支)'], ['r-zh', '分支'], ['r-en', 'Branch']]);
+  const repos = document.querySelector('fieldset.repos');
+  assert.equal(repos.querySelector('legend').textContent, 'Repositories (select any)');
+  assert.deepEqual([...repos.querySelectorAll('label')].map((l) => [l.querySelector('input.repo').value, l.textContent.trim()]), [['r-zh', '分支'], ['r-en', 'Branch']]);
+  assert.equal(repos.querySelector('small').textContent, 'Leave all unchecked to use the project default repository (分支)');
   assert.equal(document.querySelector('ol li').textContent, 'Save requirement: 分支（仓库：分支）（LOOP：分支）');
   assert.deepEqual(leftover(document), [], 'bot-approve: pending');
   page.close();
+  const noDefault = await approvalPage(approvalDraft({ newIssues: [{ index: 0, title: '分支', workflowId: '', defaultWorkflowName: '', repositoryIds: ['r-en'], defaultRepositoryName: '' }] }), 'en');
+  assert.equal(noDefault.document.querySelector('fieldset.repos small').textContent, 'Leave all unchecked to link no repository (this project has no default)');
+  assert.deepEqual([...noDefault.document.querySelectorAll('input.repo:checked')].map((i) => i.value), ['r-en']);
+  assert.deepEqual(leftover(noDefault.document), [], 'bot-approve: no default repository');
+  noDefault.close();
 });
 
 test('the approval page translates the fixed result wording and keeps names as typed', async () => {
