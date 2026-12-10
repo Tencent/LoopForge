@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -41,6 +42,10 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 	case http.MethodPut:
 		var v domain.MCPServerDefinition
 		if !decode(c, &v) {
+			return
+		}
+		if msg := catalogNameError(locale.Request(c.Request), v.Name); msg != "" {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
 			return
 		}
 		existing, found := h.repo.MCPServer(v.ID)

@@ -337,6 +337,10 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 }
 
 func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
+	if msg := catalogNameError(locale.Request(c.Request), v.Name); msg != "" {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+		return
+	}
 	if _, ok := h.repo.Project(v.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 		return
@@ -412,6 +416,10 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			if !h.requireProjectWriter(c, v.ProjectID) {
+				return
+			}
+			if msg := catalogNameError(lang, v.Name); msg != "" {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
 				return
 			}
 			if err := validateCatalogAgentExecutor(&v); err != nil {
@@ -789,6 +797,10 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})
 				return
 			}
+			if msg := catalogNameError(locale.Request(c.Request), v.Name); msg != "" {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+				return
+			}
 			if _, ok := h.repo.Project(v.ProjectID); !ok {
 				c.JSON(404, map[string]string{"error": "project not found"})
 				return
@@ -847,6 +859,10 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
 			if v.ID == "" || v.Name == "" || v.ProjectID == "" {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})
+				return
+			}
+			if msg := catalogNameError(locale.Request(c.Request), v.Name); msg != "" {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
 				return
 			}
 			if _, ok := h.repo.Project(v.ProjectID); !ok {
@@ -1060,6 +1076,10 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 			}
 			if exists && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
 				c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("沙箱标识已被其他项目使用", "This sandbox ID is already used by another project.")})
+				return
+			}
+			if msg := catalogNameError(lang, v.Name); msg != "" {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
 				return
 			}
 			if !v.Shared && (reserved || exists && existing.Shared && h.sharedWorkflowUsesSandbox(v.ID)) {
@@ -1281,6 +1301,10 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				return
 			}
 			if !h.requireProjectWriter(c, v.ProjectID, previousProjectID) {
+				return
+			}
+			if msg := catalogNameError(locale.Request(c.Request), v.Name); msg != "" {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
 				return
 			}
 			if v.Status == "archived" {

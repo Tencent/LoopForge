@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"errors"
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,10 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		}
 		if body.ID == "" || body.Name == "" {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
+			return
+		}
+		if msg := catalogNameError(locale.Request(r), body.Name); msg != "" {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
 			return
 		}
 		v := body.Project
@@ -149,6 +154,10 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		}
 		if v.Key == "" {
 			v.Key = strings.ToUpper(v.ID)
+		}
+		if msg := projectKeyError(locale.Request(r), v.Key); msg != "" {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+			return
 		}
 		v.TAPDWorkspaceID = strings.TrimSpace(v.TAPDWorkspaceID)
 		v.TAPDIterationID = strings.TrimSpace(v.TAPDIterationID)
