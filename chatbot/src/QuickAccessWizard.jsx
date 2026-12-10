@@ -1805,7 +1805,7 @@ export default function QuickAccessWizard({
                           <StatusPill ok={cliReady} />
                         </header>
                         <div className="qa-cred-body">
-                          <button type="button" className="qa-btn qa-btn-secondary" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{uiText("执行器配置", "Configure executors")}</button>
+                          <button type="button" className="qa-btn qa-btn-outline" disabled={verifyingGit} onClick={() => openCredentialSettings("executors", undefined, { returnToQuickAccess: true })}>{uiText("执行器配置", "Configure executors")}</button>
                           <p className="qa-hint">{uiText("在个人配置中保存后，点击「返回快速接入」继续。", "Save in Personal settings, then select Back to quick setup.")}</p>
                         </div>
                       </section>

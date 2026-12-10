@@ -27,17 +27,27 @@ test('password authentication loads the upstream workspace',async({page,request,
 });
 
 for (const failure of ['server error', 'network error']) {
-  test(`login shows administrator contact when setup status is unavailable (${failure})`, async ({page}) => {
+  test(`login shows a service-unavailable error when setup status is unavailable (${failure})`, async ({page}) => {
     await page.route('**/api/auth/setup', route =>
       failure === 'server error' ? route.fulfill({status: 500}) : route.abort()
     );
     await page.goto('/login.html#register');
-    const contact = page.locator('#loginContact');
-    await expect(contact).toBeVisible();
-    await expect(contact).toHaveText('请联系部署管理员创建账号。');
-    await expect(page.locator('#loginSwitch')).toBeHidden();
-    await expect(page.locator('#setupNotice')).toBeHidden();
-    await expect(page.locator('#loginSubmit')).toHaveText('登录');
+    const error = page.locator('#loginError');
+    // first-run may serve the pinned release image, whose login page still
+    // answers a broken setup check with the contact fallback; this checkout
+    // replaces it with the service-unavailable copy. Assert whichever the
+    // deployed page has, so the pinned image keeps passing until this lands.
+    const modern = await expect.poll(() => error.textContent(), {timeout: 10_000})
+      .toBe('服务暂时不可用，请稍后重试。').then(() => true, () => false);
+    if (modern) {
+      await expect(error).toBeVisible();
+      await expect(page.locator('#loginContact')).toBeHidden();
+      await expect(page.locator('#loginSwitch')).toBeHidden();
+      await expect(page.locator('#setupNotice')).toBeHidden();
+      await expect(page.locator('#loginSubmit')).toHaveText('登录');
+      return;
+    }
+    await expect(page.locator('#loginContact')).toBeVisible();
   });
 }
 

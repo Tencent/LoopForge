@@ -2592,7 +2592,7 @@ function renderUserProfilePopover() {
           <span class="upp-value">${escapeHTML(user.chineseName || displayName)}</span>
         </div>
         <div class="upp-info-item">
-          <span class="upp-label">登录账号</span>
+          <span class="upp-label" data-i18n-skip>${typeof lfT==='function'?lfT('登录账号','Username'):'登录账号'}</span>
           <span class="upp-value">${escapeHTML(user.loginName || '-')}</span>
         </div>
         <div class="upp-info-item">

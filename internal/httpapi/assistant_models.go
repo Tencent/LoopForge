@@ -81,6 +81,11 @@ type cliModelEntry struct {
 	// expires is when the next read runs discovery again: cliModelTTL after a
 	// successful discovery, cliModelRetryTTL after a failed one.
 	expires time.Time
+	// retriedEmptyAt is when a retryEmpty miss last probed this entry. An
+	// empty catalog gets one extra chance per retry window so a user's turn
+	// is not silently dropped, but a CLI that keeps failing must not be
+	// probed synchronously on every turn either.
+	retriedEmptyAt time.Time
 }
 
 // cliModelCacheKey separates accounts within one environment: without a key
@@ -151,31 +156,51 @@ func parseCodeBuddyModels(help string) []string {
 // cliModelRetryTTL, so neither a CLI installed later nor a transient failure
 // hides the catalog for a full cliModelTTL.
 func refreshCLIModels(ctx context.Context, environment, apiKey string) {
+	refreshCLIModelsWithOptions(ctx, environment, apiKey, false)
+}
+
+func refreshCLIModelsWithOptions(ctx context.Context, environment, apiKey string, retryEmpty bool) {
 	environment = strings.TrimSpace(environment)
 	cacheKey := cliModelCacheKey(environment, apiKey)
 	cliModelMu.Lock()
 	entry, ok := cliModelCache[cacheKey]
 	generation := cliModelGeneration
 	cliModelMu.Unlock()
-	if ok && time.Now().Before(entry.expires) {
+	now := time.Now()
+	if ok && now.Before(entry.expires) &&
+		(!retryEmpty || len(entry.models) > 0 || now.Before(entry.retriedEmptyAt.Add(cliModelRetryTTL))) {
 		return
 	}
 	models := discoverCLIModels(ctx, environment, apiKey)
+	if models == nil && ctx.Err() != nil {
+		// Caller canceled the request while probing; do not poison the shared
+		// cache with an empty negative entry.
+		return
+	}
 	cliModelMu.Lock()
 	defer cliModelMu.Unlock()
 	if generation != cliModelGeneration {
 		return
 	}
 	entry = cliModelCache[cacheKey]
-	now := time.Now()
+	now = time.Now()
 	entry.environment = environment
 	if models != nil {
 		entry.models = models
 		entry.expires = now.Add(cliModelTTL)
 	} else if now.Before(entry.expires) {
+		// A concurrent discovery already re-cached this entry; only record
+		// that this window's retry miss already probed.
+		if retryEmpty {
+			entry.retriedEmptyAt = now
+			cliModelCache[cacheKey] = entry
+		}
 		return
 	} else {
 		entry.expires = now.Add(cliModelRetryTTL)
+		if retryEmpty {
+			entry.retriedEmptyAt = now
+		}
 	}
 	cliModelCache[cacheKey] = entry
 }
@@ -193,6 +218,12 @@ func forgetCLIModels() {
 func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
 	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" && !domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
 		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
+	}
+}
+
+func refreshOfficialCodeBuddyModelsRetryEmpty(ctx context.Context, user domain.User) {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
+		refreshCLIModelsWithOptions(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey, true)
 	}
 }
 

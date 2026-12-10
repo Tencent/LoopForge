@@ -895,7 +895,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	load.Wait()
 	businessDomains, err := s.repo.BusinessDomains()
 	if err != nil {
-		respond(c, err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error": locale.Request(c.Request).Text(
+				"服务暂时不可用，无法连接数据库，请稍后重试",
+				"Service temporarily unavailable: database unreachable. Please try again later.",
+			),
+		})
 		return
 	}
 	var currentUserID int64

@@ -994,7 +994,7 @@ a.conv-branch::after{content:" ↗";opacity:.7}
 .pa-tab.on .pa-tab-n{background:var(--blue-soft);color:var(--pa-ink)}
 .pa-tab-dot{width:6px;height:6px;border-radius:50%;background:var(--pa-err)}
 .pa-tab-ind{position:absolute;left:0;bottom:-1px;width:0;height:2px;border-radius:2px;background:var(--blue);pointer-events:none;transition:transform 420ms var(--pa-ease),width 420ms var(--pa-ease)}
-.pa-body{max-width:880px;padding:28px 0 96px}
+.pa-body{max-width:880px;padding:28px 0 32px}
 .pa-panel{animation:pa-fade .24s var(--pa-ease)}
 .pa-sec+.pa-sec{margin-top:36px}
 .pa-sec-h{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:12px}
@@ -1070,7 +1070,7 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .pa-rc-foot small{color:var(--muted-2);font-size:11px}
 .pa-rc-add{min-height:138px;gap:8px}
 /* sticky save bar */
-.pa-savebar-dock{position:sticky;bottom:20px;z-index:20;height:0;display:flex;justify-content:center;pointer-events:none}
+.pa-savebar-dock{position:sticky;bottom:20px;z-index:20;height:0;margin-top:68px;display:flex;justify-content:center;pointer-events:none}
 .pa-savebar{position:absolute;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 16px;border:1px solid var(--line);border-radius:12px;background:var(--pa-bar-bg);box-shadow:var(--pa-lift);backdrop-filter:blur(8px);opacity:0;transform:translateY(calc(100% + 32px));transition:transform .35s var(--pa-ease),opacity .2s;pointer-events:none}
 .pa-savebar.show{opacity:1;transform:none;pointer-events:auto}
 .pa-savebar-tx{display:inline-flex;align-items:center;gap:8px;margin-right:12px;color:var(--muted);font-size:13px;white-space:nowrap}
@@ -2492,6 +2492,7 @@ body:has(#collaborationView.active:not(:where([data-chat-layout="home"]))) #toas
 .credential-group-heading{min-width:0;margin:0;color:var(--hui-text);font-size:15px;font-weight:600;line-height:1.4}
 .credential-group-note{margin:0;color:var(--hui-muted);font-size:12px;line-height:1.45}
 .credential-task-preparation{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
+.credential-task-preparation .button{white-space:nowrap;flex-shrink:0}
 .credential-task-preparation>div{flex:1 1 320px;min-width:0}
 .credential-task-preparation b{font-size:13px}
 .credential-task-preparation p{margin:4px 0;color:var(--hui-muted);font-size:12px}

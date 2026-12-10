@@ -187,6 +187,17 @@ async function loadProjectCredentialsPage() {
     }
   } catch (error) {
     if (stamp !== projectCredentialsRequest) return;
+    const forbidden = error?.status === 403 || /权限|无权|forbidden/i.test(String(error?.message || ''));
+    if (forbidden) {
+      host.innerHTML = pcNoticeHTML({
+        icon: 'lock',
+        title: lfT('无权限访问', 'Access restricted'),
+        body: error?.message || lfT('当前账号无权查看或管理该项目的凭据，如需协助请联系项目 Owner。', 'Your account does not have permission to view or manage credentials for this project. Contact a project Owner if needed.'),
+        isError: false,
+      });
+      pcHydrate(host);
+      return;
+    }
     host.innerHTML = pcNoticeHTML({
       icon: 'alert',
       title: '加载失败',
