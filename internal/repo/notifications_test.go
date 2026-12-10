@@ -187,10 +187,19 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 	}
 	defer s.Close()
 	bot, run := notificationFixture(t, s, fmt.Sprint(time.Now().UnixNano()))
-	t.Cleanup(func() {
+	// defer (not t.Cleanup): it must run before the deferred s.Close() above,
+	// or every delete fails on a closed database. The fixture run stays
+	// running, so without this it keeps holding a platform admission slot and
+	// fails every later test that counts them.
+	defer func() {
 		_ = s.DeleteNotificationBot(bot.ID)
 		_ = s.DB.Where("project_id = ?", bot.ProjectID).Delete(&domain.NotificationDelivery{}).Error
-	})
+		for _, table := range []string{"run_logs", "run_telemetry", "run_events", "run_nodes", "run_artifacts"} {
+			_ = s.DB.Table(table).Where("run_id = ?", run.ID).Delete(map[string]any{}).Error
+		}
+		_ = s.DB.Where("id = ?", run.ID).Delete(&runRow{}).Error
+		_ = s.DB.Where("id = ?", bot.ProjectID).Delete(&projectRow{}).Error
+	}()
 	if err = s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}

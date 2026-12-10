@@ -321,6 +321,17 @@ func TestMySQLAdmissionBucketsDoNotBlockEachOther(t *testing.T) {
 
 func TestMySQLConversationWorkspacesDoNotHoldSOPSlots(t *testing.T) {
 	stores, prefix := admissionMySQLStores(t)
+	// Register a prefix-wide cleanup before the helper runs: a failed
+	// assertion inside it fatals without returning its ids, and the leaked
+	// rows would keep holding platform admission slots for the rest of the
+	// suite. The id-based cleanup below still runs when it returns.
+	t.Cleanup(func() {
+		for _, table := range []string{"run_artifacts", "run_logs", "run_telemetry", "run_events", "run_nodes"} {
+			_ = stores[0].DB.Table(table).Where("run_id LIKE ?", prefix+"%").Delete(map[string]any{}).Error
+		}
+		_ = stores[0].DB.Where("id LIKE ?", prefix+"%").Delete(&runRow{}).Error
+		_ = stores[0].DB.Where("id = ?", prefix+"-project").Delete(&projectRow{}).Error
+	})
 	ids := checkConversationWorkspaces(t, stores[0], prefix+"-project", prefix+"-")
 	admissionMySQLCleanup(t, stores[0], ids)
 }
