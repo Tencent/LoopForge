@@ -166,3 +166,31 @@ func TestUnboundWorkspaceRepositoriesFindShallowClonesPastADeepTree(t *testing.T
 		t.Fatalf("discovered %v, want [web]", paths)
 	}
 }
+
+// The directory budget must not drop a checkout at depth 2 (the depth the
+// credential scrub and the changes panel rely on): a large sibling tree that
+// sorts first cannot make a clone invisible.
+func TestCheckoutsFindDepthTwoClonesPastALargeTree(t *testing.T) {
+	root := t.TempDir()
+	// More directories at depth 2 than the budget holds; they sort before the
+	// clone's parent.
+	for i := 0; i < 5200; i++ {
+		if err := os.MkdirAll(filepath.Join(root, "aaa-build", "pkg"+strconv.Itoa(i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := filepath.Join(root, "zzz", "repo")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	got := Checkouts(context.Background(), root)
+	if len(got) != 1 || got[0].Dir != "zzz/repo" {
+		t.Fatalf("checkouts = %+v, want zzz/repo", got)
+	}
+}

@@ -96,7 +96,14 @@ func checkoutDirectories(ctx context.Context, root string, maxDepth int, include
 	}
 	queue := []pending{{root, 0}}
 	for len(queue) > 0 {
-		if len(dirs) >= checkoutScanLimit || visited >= checkoutScanDirectoryLimit || ctx.Err() != nil {
+		if len(dirs) >= checkoutScanLimit || ctx.Err() != nil {
+			break
+		}
+		// The directory budget bounds deep walks only. A checkout scan stops
+		// at checkoutScanDepth and every directory up to that depth is visited
+		// regardless: skipping a clone there would leave its credentials in
+		// .git/config and hide it from the changes panel.
+		if visited >= checkoutScanDirectoryLimit && queue[0].depth > checkoutScanDepth {
 			break
 		}
 		dir, depth := queue[0].dir, queue[0].depth
@@ -122,7 +129,14 @@ func checkoutDirectories(ctx context.Context, root string, maxDepth int, include
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
 				continue
 			}
-			queue = append(queue, pending{filepath.Join(dir, name), depth + 1})
+			child := pending{filepath.Join(dir, name), depth + 1}
+			// Shallow directories are always queued (see the budget note
+			// above); deeper ones stop growing the queue once the budget is
+			// spent so a million-directory tree cannot balloon it.
+			if child.depth > checkoutScanDepth && len(queue)+visited >= checkoutScanDirectoryLimit {
+				continue
+			}
+			queue = append(queue, child)
 		}
 	}
 	// The scan order decides which clones fit the budget, but callers keep
