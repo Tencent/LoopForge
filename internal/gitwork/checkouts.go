@@ -87,42 +87,47 @@ func UnboundWorkspaceRepositories(ctx context.Context, root string) []domain.Rep
 func checkoutDirectories(ctx context.Context, root string, maxDepth int, includeNested bool) []string {
 	dirs := []string{}
 	visited := 0
-	scanDone := func() bool {
-		return len(dirs) >= checkoutScanLimit || visited >= checkoutScanDirectoryLimit || ctx.Err() != nil
+	// Breadth first: a clone at a shallow depth must be found before a deep
+	// non-repository tree (venv/site-packages, build output) can spend the
+	// directory budget, or a sibling clone would silently disappear.
+	type pending struct {
+		dir   string
+		depth int
 	}
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
-		if scanDone() {
-			return
+	queue := []pending{{root, 0}}
+	for len(queue) > 0 {
+		if len(dirs) >= checkoutScanLimit || visited >= checkoutScanDirectoryLimit || ctx.Err() != nil {
+			break
 		}
+		dir, depth := queue[0].dir, queue[0].depth
+		queue = queue[1:]
 		visited++
 		// Only a real .git directory: a .git file or symlink could point
 		// the scan at a repository outside the workspace.
 		if info, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && info.IsDir() {
 			dirs = append(dirs, dir)
 			if !includeNested {
-				return
+				continue
 			}
 		}
 		if depth == maxDepth {
-			return
+			continue
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return
+			continue
 		}
 		for _, entry := range entries {
-			if scanDone() {
-				break
-			}
 			name := entry.Name()
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
 				continue
 			}
-			walk(filepath.Join(dir, name), depth+1)
+			queue = append(queue, pending{filepath.Join(dir, name), depth + 1})
 		}
 	}
-	walk(root, 0)
+	// The scan order decides which clones fit the budget, but callers keep
+	// listing them in path order, as the previous depth-first walk did.
+	sort.Strings(dirs)
 	return dirs
 }
 

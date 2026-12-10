@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,5 +135,34 @@ func TestCheckoutsDoesNotRunRepositoryConfiguredPrograms(t *testing.T) {
 	}
 	if data, err := os.ReadFile(marker); err == nil {
 		t.Fatalf("scan ran a repository-configured program: %q", data)
+	}
+}
+
+// A deep dependency tree that sorts before a clone must not spend the scan
+// budget: the clone sits at a shallow depth, so a breadth-first scan finds it
+// even when the tree below holds thousands of directories.
+func TestUnboundWorkspaceRepositoriesFindShallowClonesPastADeepTree(t *testing.T) {
+	root := t.TempDir()
+	var deep []string
+	for pkg := 0; pkg < 60; pkg++ {
+		for mod := 0; mod < 100; mod++ {
+			deep = append(deep, filepath.Join(root, "venv", "lib", "python3.12", "site-packages",
+				"pkg"+strconv.Itoa(pkg), "m"+strconv.Itoa(mod)))
+		}
+	}
+	for _, dir := range deep {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "web", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, repo := range UnboundWorkspaceRepositories(t.Context(), root) {
+		paths = append(paths, repo.WorkspaceDir)
+	}
+	if !slices.Equal(paths, []string{"web"}) {
+		t.Fatalf("discovered %v, want [web]", paths)
 	}
 }
