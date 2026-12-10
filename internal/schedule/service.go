@@ -427,12 +427,21 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 			if strings.Contains(err.Error(), "已经跑过") || strings.Contains(err.Error(), "澄清未达标") {
 				continue
 			}
-			// 一条需求绑定的 LOOP 可能已被删除（关闭需求 -> 删除 LOOP ->
+			// 一条需求自身绑定的 LOOP 可能已被删除（关闭需求 -> 删除 LOOP ->
 			// 重新打开）。这类坏数据只应跳过该需求，不能让整批派发中止。
+			// 任务默认 LOOP 被删除则不同：那是任务级配置错误，其余候选需求
+			// 会以同样方式失败并被置为 blocked，所以在第一次失败时就中止。
 			if strings.Contains(err.Error(), "workflow not found") {
-				log.Printf("schedule job %s trace=%s: skip issue %s: %v", job.ID, job.LastTraceID, issue.ID, err)
-				missingWorkflow = append(missingWorkflow, issue)
-				continue
+				if job.UseIssueWorkflow && strings.TrimSpace(issue.WorkflowID) != "" {
+					log.Printf("schedule job %s trace=%s: skip issue %s: %v", job.ID, job.LastTraceID, issue.ID, err)
+					missingWorkflow = append(missingWorkflow, issue)
+					continue
+				}
+				job.LastStatus = "failed"
+				job.LastDispatched = dispatched
+				job.Blockers = nil
+				job.LastError = fmt.Sprintf("任务默认 LOOP（%s）已不存在，请先在任务里重新选择 LOOP 后重试；未改动其余需求", strings.TrimSpace(job.WorkflowID))
+				return finish(job, errors.New(job.LastError))
 			}
 			job.LastStatus = "failed"
 			job.LastError = err.Error()
@@ -456,7 +465,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 			names = append(names, title)
 		}
 		job.LastStatus = "failed"
-		job.LastError = fmt.Sprintf("需求绑定的 LOOP 已不存在，无法派发：%s", strings.Join(names, "、"))
+		job.LastError = fmt.Sprintf("需求自身绑定的 LOOP 已不存在，无法派发：%s", strings.Join(names, "、"))
 		job.Blockers = nil
 		return finish(job, errors.New(job.LastError))
 	}
