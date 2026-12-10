@@ -614,25 +614,25 @@ func TestGongfengServiceRoundTrip(t *testing.T) {
 	if err := s.PullAll(store); err != nil {
 		t.Fatalf("pull all Gongfeng = %v", err)
 	}
-	if mr, ok, err := s.FindBranchMR("group/repo", "feature"); err != nil || !ok || mr.IID != 9 {
+	if mr, ok, err := s.FindBranchMR("group/repo", "feature", ""); err != nil || !ok || mr.IID != 9 {
 		t.Fatalf("branch MR = %#v, %v, %v", mr, ok, err)
 	}
-	if merged, err := s.EnsureAndMergeBranchMR("group/repo", "feature", "main", "merge title", ""); err != nil || merged != "!9" {
+	if merged, err := s.EnsureAndMergeBranchMR("group/repo", "feature", "main", "merge title", "", ""); err != nil || merged != "!9" {
 		t.Fatalf("merge branch MR = %q, %v", merged, err)
 	}
-	if merged, err := s.EnsureAndMergeBranchMR("group/repo", "same", "same", "", ""); err != nil || merged != "" {
+	if merged, err := s.EnsureAndMergeBranchMR("group/repo", "same", "same", "", "", ""); err != nil || merged != "" {
 		t.Fatalf("same branch MR = %q, %v", merged, err)
 	}
-	if _, err := s.EnsureAndMergeBranchMR("", "", "", "", ""); err == nil {
+	if _, err := s.EnsureAndMergeBranchMR("", "", "", "", "", ""); err == nil {
 		t.Fatal("empty source MR accepted")
 	}
-	if _, err := s.EnsureAndMergeBranchMR("", "feature", "main", "", ""); err == nil {
+	if _, err := s.EnsureAndMergeBranchMR("", "feature", "main", "", "", ""); err == nil {
 		t.Fatal("MR without project accepted")
 	}
 	if _, err := s.CreateGongfengIssue(store, domain.Issue{RepositoryID: "missing"}); err == nil {
 		t.Fatal("Gongfeng issue without repository accepted")
 	}
-	if _, ok, err := s.FindBranchMR("", "feature"); err != nil || ok {
+	if _, ok, err := s.FindBranchMR("", "feature", ""); err != nil || ok {
 		t.Fatalf("empty branch MR = %v, %v", ok, err)
 	}
 	job := domain.ScheduleJob{Source: "gongfeng", ProjectID: "project"}

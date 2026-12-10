@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"log"
 	"strings"
 	"time"
@@ -179,6 +180,34 @@ func orphanSettleStatus(reason string) string {
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
 // lookup by work branch first, MR-bearing artifacts of the same project next.
 func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
+	run = e.withMRArtifactBodies(run)
+	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
+	if e.FindBranchMR != nil {
+		// Resolve delivery MRs with the credentials the run pushed with, so
+		// repositories in projects whose Owner has no stored credential (for
+		// example an ownerless project) still resolve their delivery MR. A
+		// bare engine without a store (unit tests) resolves none and the
+		// lookup falls back to its own identity.
+		credentials := map[string]domain.GitHTTPExecutionCredential{}
+		if e.repo != nil {
+			credentials = e.repo.GitHTTPCredentialSecrets(context.Background(), run.ExecutionContext.ResponsibleUserID)
+		}
+		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
+			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch, gitRunToken(credentials, rc))
+			if err != nil {
+				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
+				return domain.DeliveryMR{}, false
+			}
+			return mr, ok
+		}
+	}
+	return domain.ResolveRunDeliveryMRs(run, byBranch)
+}
+
+// withMRArtifactBodies loads the stored bodies of MR-bearing artifacts that
+// arrive without content (blob-backed or summary loads), since MR links are
+// parsed from those bodies.
+func (e *Engine) withMRArtifactBodies(run domain.Run) domain.Run {
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
 		if artifact.Content != "" || domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {
@@ -188,16 +217,5 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 			run.Artifacts[i] = stored
 		}
 	}
-	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
-	if e.FindBranchMR != nil {
-		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
-			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
-			if err != nil {
-				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
-				return domain.DeliveryMR{}, false
-			}
-			return mr, ok
-		}
-	}
-	return domain.ResolveRunDeliveryMRs(run, byBranch)
+	return run
 }

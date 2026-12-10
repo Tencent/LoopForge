@@ -115,16 +115,16 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	}
 	filename := "loopforge-e2e-" + strings.TrimPrefix(stamp, "loopforge-e2e/") + ".txt"
 	call("PUT", "/contents/"+filename, map[string]string{"message": "test: isolated LoopForge delivery", "branch": head, "content": base64.StdEncoding.EncodeToString([]byte("live-delivery-ok\n"))}, nil)
-	pr, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "LoopForge isolated delivery acceptance", "Only merges disposable test branches. Default branch remains unchanged.")
+	pr, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "LoopForge isolated delivery acceptance", "Only merges disposable test branches. Default branch remains unchanged.", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	delivery, found, err := s.FindBranchMR(info.Project, head)
+	delivery, found, err := s.FindBranchMR(info.Project, head, "")
 	if err != nil || !found || delivery.State != "merged" {
 		t.Fatalf("delivery state: %+v found=%v err=%v", delivery, found, err)
 	}
 	t.Log("Created acceptance PR:", delivery.URL)
-	if again, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "", ""); err != nil || again != pr {
+	if again, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "", "", ""); err != nil || again != pr {
 		t.Fatalf("idempotent merge: %s %v", again, err)
 	}
 	var content struct {

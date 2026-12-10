@@ -91,24 +91,26 @@ func TestIntegrationCallbacksRepairPatchAndCompleteness(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := domain.RepositoryContext{RepositoryID: "repo", Name: "Repo", GongfengProjectID: "group/repo", WorkBranch: "work", IntegrateBranch: "integrate"}
-	e.MergeIntoBranch = func(project, source, target, title, description string) (string, error) {
+	e.MergeIntoBranch = func(project, source, target, title, description, runGitToken string) (string, error) {
 		if project == "" || source != "work" || target != "integrate" || title == "" || description == "" {
 			t.Fatalf("merge args: %q %q %q %q %q", project, source, target, title, description)
 		}
 		return "!1", nil
 	}
-	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", func() error { return errors.New("must not call") }); err != nil {
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", "", func() error { return errors.New("must not call") }); err != nil {
 		t.Fatal(err)
 	}
-	e.MergeIntoBranch = func(string, string, string, string, string) (string, error) { return "", errors.New("merge failed") }
-	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", func() error { return nil }); err == nil {
+	e.MergeIntoBranch = func(string, string, string, string, string, string) (string, error) {
+		return "", errors.New("merge failed")
+	}
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", "", func() error { return nil }); err == nil {
 		t.Fatal("merge failure ignored")
 	}
 	e.MergeIntoBranch = nil
-	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", func() error { return errors.New("push failed") }); err == nil {
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", "", func() error { return errors.New("push failed") }); err == nil {
 		t.Fatal("push failure ignored")
 	}
-	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", func() error { return nil }); err != nil {
+	if err := e.mergeWorkBranchIntoIntegrate(run.ID, run, rc, "work", "integrate", "", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got := integrationRepairNode(run.WorkflowSnapshot); got != "implement" {

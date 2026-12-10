@@ -89,13 +89,13 @@ func TestParseGongfengOpenMRSkipsWrongTarget(t *testing.T) {
 
 func TestEnsureAndMergeBranchMRValidatesPromotion(t *testing.T) {
 	s := &Service{}
-	if ref, err := s.EnsureAndMergeBranchMR("proj", "main", "main", "", ""); err != nil || ref != "" {
+	if ref, err := s.EnsureAndMergeBranchMR("proj", "main", "main", "", "", ""); err != nil || ref != "" {
 		t.Fatalf("same-branch promotion should be a no-op, ref=%q err=%v", ref, err)
 	}
-	if _, err := s.EnsureAndMergeBranchMR("proj", "agentflow/integration", "main", "", ""); err == nil || errors.Is(err, ErrNoOpenMR) {
+	if _, err := s.EnsureAndMergeBranchMR("proj", "agentflow/integration", "main", "", "", ""); err == nil || errors.Is(err, ErrNoOpenMR) {
 		t.Fatalf("want configuration error, got %v", err)
 	}
-	if _, err := s.EnsureAndMergeBranchMR("", "agentflow/integration", "main", "", ""); err == nil {
+	if _, err := s.EnsureAndMergeBranchMR("", "agentflow/integration", "main", "", "", ""); err == nil {
 		t.Fatal("empty project must be rejected")
 	}
 }
@@ -153,7 +153,7 @@ func TestEnsureAndMergeBranchMRCreatesThenMerges(t *testing.T) {
 	defer gateway.Close()
 
 	s := &Service{gongfeng: NewMCPClient(gateway.URL, nil)}
-	ref, err := s.EnsureAndMergeBranchMR("proj", "feature/fix-issue-30", "agentflow/integration", "AgentFlow: issue #30 → agentflow/integration", "body")
+	ref, err := s.EnsureAndMergeBranchMR("proj", "feature/fix-issue-30", "agentflow/integration", "AgentFlow: issue #30 → agentflow/integration", "body", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestEnsureAndMergeBranchMRReusesOpenTargetMR(t *testing.T) {
 	defer gateway.Close()
 
 	s := &Service{gongfeng: NewMCPClient(gateway.URL, nil)}
-	ref, err := s.EnsureAndMergeBranchMR("proj", "feature/x", "agentflow/integration", "title", "body")
+	ref, err := s.EnsureAndMergeBranchMR("proj", "feature/x", "agentflow/integration", "title", "body", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestEnsureAndMergeBranchMRCreatesReusesAndMerges(t *testing.T) {
 
 	s := NewService()
 	s.gongfeng = NewMCPClient(server.URL, nil)
-	ref, err := s.EnsureAndMergeBranchMR("team/service", "agentflow/integration", "release/2026", "", "")
+	ref, err := s.EnsureAndMergeBranchMR("team/service", "agentflow/integration", "release/2026", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

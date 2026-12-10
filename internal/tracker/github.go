@@ -110,13 +110,29 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("GitHub returned HTTP %d; check the project owner's Git token and repository permissions", res.StatusCode)
+		return githubStatusError{status: res.StatusCode, rateLimited: res.Header.Get("X-RateLimit-Remaining") == "0" || res.Header.Get("Retry-After") != ""}
 	}
 	if output == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<20))
 		return err
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(output)
+}
+
+// githubStatusError is a GitHub response outside 2xx.
+type githubStatusError struct {
+	status      int
+	rateLimited bool
+}
+
+func (e githubStatusError) Error() string {
+	return fmt.Sprintf("GitHub returned HTTP %d; check the Git token and repository permissions", e.status)
+}
+
+// identityRefused reports a refusal that lasts until the token or its
+// repository access changes. Rate limits and server errors pass with time.
+func (e githubStatusError) identityRefused() bool {
+	return !e.rateLimited && (e.status == http.StatusUnauthorized || e.status == http.StatusForbidden || e.status == http.StatusNotFound)
 }
 
 type githubPull struct {
@@ -199,8 +215,8 @@ func githubPullsInto(pulls []githubPull, project, branch, target string) []domai
 	return out
 }
 
-func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, bool, error) {
-	g, err := s.githubClient(project)
+func (s *Service) githubFindBranch(project, branch, runGitToken string) (domain.DeliveryMR, bool, error) {
+	g, _, err := s.githubClientForRun(project, "", runGitToken)
 	if err != nil {
 		return domain.DeliveryMR{}, false, err
 	}
@@ -211,20 +227,20 @@ func (s *Service) githubFindBranch(project, branch string) (domain.DeliveryMR, b
 	return p.delivery(project), true, nil
 }
 
-func (s *Service) githubMergeBranch(project, branch, target, title, description string) (string, error) {
+func (s *Service) githubMergeBranch(project, branch, target, title, description, runGitToken string) (string, error) {
 	if branch == "" {
 		return "", fmt.Errorf("source branch is required")
 	}
 	if branch == target {
 		return "", nil
 	}
-	g, err := s.githubClient(project)
+	g, identity, err := s.githubClientForRun(project, "", runGitToken)
 	if err != nil {
 		return "", err
 	}
 	p, found, err := g.findPull(branch, target)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("以%s查询 GitHub 失败：%w", identity, err)
 	}
 	if found && p.merged() {
 		return p.ref(), nil
@@ -237,14 +253,14 @@ func (s *Service) githubMergeBranch(project, branch, target, title, description 
 			title = "LoopForge: " + branch + " → " + target
 		}
 		if err := g.request("POST", "/pulls", map[string]any{"head": branch, "base": target, "title": title, "body": description}, &p); err != nil {
-			return "", err
+			return "", fmt.Errorf("以%s创建 GitHub PR 失败：%w", identity, err)
 		}
 	}
 	var result struct {
 		Merged bool `json:"merged"`
 	}
 	if err := g.request("PUT", "/pulls/"+strconv.Itoa(p.Number)+"/merge", map[string]any{"merge_method": "merge", "sha": p.Head.SHA}, &result); err != nil {
-		return "", err
+		return "", fmt.Errorf("以%s合并 GitHub PR #%d 失败：%w", identity, p.Number, err)
 	}
 	if !result.Merged {
 		return "", fmt.Errorf("GitHub did not merge pull request #%d", p.Number)
