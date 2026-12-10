@@ -48,7 +48,9 @@ var providerSpecs = map[string]providerSpec{
 		Flags: []string{"--output-format", "--agent-file", "--session"},
 	},
 	"opencode": {
-		Package: "opencode-ai", Binary: "opencode", Help: []string{"run", "--help"},
+		// 2.x moved to its own namespace; opencode-ai stays on the 1.x line, so
+		// keeping that name would pin every new installation to 1.x.
+		Package: "@opencode/cli", Binary: "opencode", Help: []string{"run", "--help"},
 		Flags: []string{"--format", "--thinking", "--model", "--session"},
 	},
 	"pi": {
