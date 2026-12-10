@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -107,6 +108,12 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
+	if executionContext.Language == "" && locale.FromContext(ctx) == locale.English {
+		executionContext.Language = string(locale.English)
+	}
+	if wf.ID == BaselineAlignWorkflowID {
+		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
+	}
 	workflowID := wf.ID
 	repositories = normalizeRepositories(repositories)
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
@@ -153,6 +160,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
 		}
+		if executionContext.Language == "" {
+			executionContext.Language = parent.ExecutionContext.Language
+		}
 		if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
 		}
@@ -164,8 +174,13 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	if !workspace && executionContext.ParentRunID == "" && executionContext.WorkspaceRunID != "" {
-		workspaceSandboxID, err = e.bindSOPConversationWorkspace(&executionContext, repositories)
+		workspaceSandboxID, err = e.bindSOPConversationWorkspace(locale.Language(executionContext.Language), &executionContext, repositories)
 		if err != nil {
+			return domain.Run{}, err
+		}
+	}
+	if !workspace {
+		if err := e.applyWorkflowRunnerBinding(wf, &executionContext); err != nil {
 			return domain.Run{}, err
 		}
 	}
@@ -198,6 +213,12 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if err != nil {
 		return domain.Run{}, err
 	}
+	if executionContext.WorkflowRunnerPinned && profile.Driver != domain.SandboxDriverDocker {
+		runner, _ := e.repo.Runner(executionContext.ExecutionRunnerID)
+		if !runner.SupportsNativeSandbox(profile.Driver) {
+			return domain.Run{}, apperr.Newf(apperr.Conflict, "绑定的执行机器不支持沙箱「%s」", profile.ID)
+		}
+	}
 	if err := e.requireRunnerSandboxVersion(executionContext.ExecutionRunnerID, profile); err != nil {
 		return domain.Run{}, err
 	}
@@ -212,6 +233,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	wf.ExecutorDefaults = nil
 	if !autoAssign {
 		if err := e.requireProjectCredentialRunner(wf, executionContext.ExecutionRunnerID); err != nil {
+			return domain.Run{}, err
+		}
+		if err := e.requireRunnerExecutors(wf, executionContext); err != nil {
 			return domain.Run{}, err
 		}
 		if executionContext.ResponsibleUserID > 0 {
@@ -324,7 +348,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return false
 	}
-	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned {
+	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
 		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {

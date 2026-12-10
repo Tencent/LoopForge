@@ -10,12 +10,14 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -92,7 +94,7 @@ func (d *assistantDiagnosticsCollector) fail(ctx context.Context, err error, use
 		f.Message = sanitizeAssistantDiagnostic(f.Message, user, 2048)
 	}
 	if d == nil {
-		return f
+		return localizeAssistantFailure(locale.FromContext(ctx), f)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -124,6 +126,7 @@ func (d *assistantDiagnosticsCollector) fail(ctx context.Context, err error, use
 			f.Message = credential.Error()
 		}
 	}
+	f = localizeAssistantFailure(locale.FromContext(ctx), f)
 	d.report.Failure = &f
 	if err != nil {
 		d.report.Error = sanitizeAssistantDiagnostic(err.Error(), user, 4096)
@@ -383,7 +386,7 @@ func (a *assistantDiagnosticAttempt) protocol(line string) {
 	if a == nil {
 		return
 	}
-	if len(line) > 256<<10 {
+	if len(line) > diagnosticProtocolLineLimit {
 		a.update(func(*domain.AssistantCLIAttempt) { a.d.report.Truncated = true })
 		return
 	}
@@ -463,7 +466,8 @@ var (
 )
 
 func sanitizeAssistantDiagnostic(text string, user domain.User, limit int) string {
-	secrets := []string{user.CodeBuddyAPIKey, user.CodexAPIKey, user.ClaudeCodeAPIKey, user.GitToken, user.GongfengRefreshToken}
+	claudeSecret, _ := domain.SplitClaudeCodeCredential(user.ClaudeCodeAPIKey)
+	secrets := []string{user.CodeBuddyAPIKey, user.CodexAPIKey, claudeSecret, user.GitToken, user.GongfengRefreshToken}
 	for _, credential := range user.AgentCLICredentials {
 		secrets = append(secrets, credential.APIKey)
 	}
@@ -495,6 +499,28 @@ func sanitizeAssistantDiagnostic(text string, user domain.User, limit int) strin
 	return truncateRunes(text, limit)
 }
 
+func englishDiagnosticTimeline(timeline []domain.AssistantDiagnosticEvent) []domain.AssistantDiagnosticEvent {
+	events := slices.Clone(timeline)
+	for i := range events {
+		event := &events[i]
+		if event.Source != "platform" {
+			continue
+		}
+		switch event.Kind {
+		case "mcp.gateway_initialized":
+			event.Message = "CLI connected to the LoopForge session MCP gateway."
+		case "mcp.tools_listed":
+			var count, elapsedMS int
+			if n, err := fmt.Sscanf(event.Message, "平台网关返回 %d 个工具（耗时 %dms）", &count, &elapsedMS); n == 2 && err == nil {
+				event.Message = fmt.Sprintf("The gateway returned %d tools in %d ms.", count, elapsedMS)
+			}
+		default:
+			event.Message = locale.English.Message(event.Message)
+		}
+	}
+	return events
+}
+
 func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
 	if !ok {
@@ -519,6 +545,15 @@ func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 		if l.diagnostics != nil {
 			report = l.diagnostics()
 		}
+	}
+	if lang := locale.Request(c.Request); lang == locale.English {
+		report.Timeline = englishDiagnosticTimeline(report.Timeline)
+		if report.Failure != nil {
+			failure := localizeAssistantFailure(lang, *report.Failure)
+			report.Failure = &failure
+			report.Error = failure.Message
+		}
+		domain.AnalyzeAssistantDiagnostics(&report, lang)
 	}
 	c.Header("Cache-Control", "no-store")
 	if c.Query("download") == "1" {

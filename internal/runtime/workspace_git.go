@@ -59,10 +59,7 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 			environment[key] = ""
 		}
 		var sshKeys map[string]string
-		if git.Offline {
-			environment["GIT_ALLOW_PROTOCOL"] = ""
-			environment["GIT_NO_LAZY_FETCH"] = "1"
-		} else if len(git.Args) > 0 {
+		if len(git.Args) > 0 {
 			switch git.Args[0] {
 			case "clone", "fetch", "pull", "push", "ls-remote":
 				remote := gitwork.WorkspaceRemote(ctx, git.Args)

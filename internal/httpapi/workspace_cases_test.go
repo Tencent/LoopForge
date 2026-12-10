@@ -94,18 +94,18 @@ func TestWorkspaceMoreFilesystemGitPaths(t *testing.T) {
 		{RepositoryID: "bad", WorkspaceDir: "../outside"},
 		{RepositoryID: "two", WorkspaceDir: "two"},
 	}}
-	roots := workspaceRepositoryRoots(context.Background(), root, run)
-	if len(roots) != 2 || roots[0].Label != "one" || roots[1].Label != "two" {
+	roots := workspaceRepositoryRoots(root, run)
+	if len(roots) != 2 || roots[0].label != "one" || roots[1].label != "two" {
 		t.Fatalf("repository roots: %#v", roots)
 	}
-	if got := collectWorkspaceGitRepositories(context.Background(), root, run); len(got) != 2 {
+	if got := collectWorkspaceGitRepositories(root, run); len(got) != 2 {
 		t.Fatalf("git repositories: %#v", got)
 	}
-	if _, ok := gitwork.FindBrowserRepository(context.Background(), root, run.RepositoryContexts(), "workspace"); ok {
+	if _, _, ok := findWorkspaceRepository(root, run, "workspace"); ok {
 		t.Fatal("ambiguous workspace repository resolved")
 	}
-	if repository, ok := gitwork.FindBrowserRepository(context.Background(), root, run.RepositoryContexts(), "one"); !ok || repository.Path != filepath.Join(root, "one") || repository.Label != "one" {
-		t.Fatalf("find one: %+v %v", repository, ok)
+	if path, label, ok := findWorkspaceRepository(root, run, "one"); !ok || path != filepath.Join(root, "one") || label != "one" {
+		t.Fatalf("find one: %q %q %v", path, label, ok)
 	}
 
 	cvBWrite(t, filepath.Join(root, "one", "tracked.txt"), []byte("changed\n"))

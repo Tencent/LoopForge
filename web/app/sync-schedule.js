@@ -124,7 +124,7 @@ function renderScheduleLatestExecBar(job){
     :`<span class="hui-badge" data-size="sm" data-tone="neutral"><span class="hui-badge-label">${escapeHTML(job.lastStatus||'尚未运行')}</span></span>`;
   const lastRunAt=knownTime(job.lastRunAt);
   const when=lastRunAt?lastRunAt.toLocaleString():'';
-  const summary=running?'正在服务端执行，会话就绪后可直接点击跳转实时观看。':(job.lastError||job.lastAssistantMessage||'');
+  const summary=running?lfT('正在服务端执行，会话就绪后可直接点击跳转实时观看。','Running on the server. Once the conversation is ready, click to watch it live.'):(job.lastError||job.lastAssistantMessage||'');
   const action=scheduleLatestExecutionAction(job);
   const jumpBtn=action
     ?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(action.tone)}" data-modal-jump-latest="${escapeHTML(job.id)}">${escapeHTML(action.label)}</button>`
@@ -170,10 +170,10 @@ function scheduleRunningCount(jobs, projectId){
 }
 function scheduleIntervalLabel(sec){
   const n=Number(sec)||0;
-  if(n>=86400&&n%86400===0)return n===86400?'每天':`每 ${n/86400} 天`;
-  if(n>=3600&&n%3600===0)return n===3600?'每小时':`每 ${n/3600} 小时`;
-  if(n>=60&&n%60===0)return `每 ${n/60} 分钟`;
-  return n?`每 ${n} 秒`:'';
+  if(n>=86400&&n%86400===0)return n===86400?lfT('每天','Daily'):lfT(`每 ${n/86400} 天`,`Every ${n/86400} days`);
+  if(n>=3600&&n%3600===0)return n===3600?lfT('每小时','Hourly'):lfT(`每 ${n/3600} 小时`,`Every ${n/3600} hours`);
+  if(n>=60&&n%60===0)return lfT(`每 ${n/60} 分钟`,n===60?'Every minute':`Every ${n/60} minutes`);
+  return n?lfT(`每 ${n} 秒`,n===1?'Every second':`Every ${n} seconds`):'';
 }
 function scheduleJobKind(job){
   return job?.skipDispatch?'assistant':'dispatch';
@@ -361,8 +361,11 @@ function paintScheduleEngines(selected){
   }
   select.replaceChildren(...list.map(e=>{
     const hasModel=e.id==='codebuddy'||scheduleEngineModels(e.id).length>0;
-    const label=!e.configured?`${e.name}（缺少凭据）`:hasModel?e.name:`${e.name}（暂无可选模型）`;
+    const label=!e.configured
+      ?lfT(`${e.name}（缺少凭据）`,`${e.name} (credentials missing)`)
+      :hasModel?e.name:lfT(`${e.name}（暂无可选模型）`,`${e.name} (no models available)`);
     const option=new Option(label,e.id);
+    option.setAttribute('data-i18n-skip','');
     option.disabled=!e.configured||!hasModel;
     return option;
   }));
@@ -555,7 +558,12 @@ function syncScheduleJobKind(){
   const assistant=kind==='assistant';
   f.elements.timeoutMinutes.disabled=!assistant;
   $('#scheduleModalTitle').textContent=assistant?'AI 定时任务':'触发配置';
-  $('#scheduleModalHint').textContent=assistant?'按计划以保存人的身份和完全权限执行提示词，可调用 LOOP、平台工具、工作区及浏览器。':'按计划扫描本项目选定状态、尚未跑过 LOOP 的需求，通过基线门禁后派发 LOOP。基线冲突会先由对齐 Agent 解决并合入，期间暂停派发。';
+  $('#scheduleModalHint').textContent=assistant
+    ?'按计划以保存人的身份和完全权限执行提示词，可调用 LOOP、平台工具、工作区及浏览器。'
+    :lfT(
+      '按计划扫描本项目选定状态、尚未跑过 LOOP 的需求，通过基线门禁后派发 LOOP。基线冲突会先由对齐 Agent 解决并合入，期间暂停派发。',
+      'On schedule, scans this project for requirements in the selected statuses that have never run a LOOP. Dispatch starts after the baseline check passes. If the baseline conflicts, dispatch pauses while an alignment agent resolves and merges the conflict.'
+    );
   $('#scheduleModal').querySelector('.schedule-head').hidden=assistant;
   $('#scheduleJobList').hidden=assistant||!projectTriggerJob();
   f.querySelector('[type="submit"]').textContent=assistant?'仅保存':'保存触发配置';
@@ -593,7 +601,7 @@ function fillScheduleJobForm(job={}){
  mountNotificationEditor($('#scheduleNotificationEditor'),scheduleNotificationBindings,{sourceType:'schedule_job',projectId:job.projectId||state.projectFilter});
   const f=$('#scheduleJobForm');
   f.elements.id.value=job.id||'';
-  f.elements.name.value=job.name||((job.id?scheduleJobKind(job):scheduleEditorKind)==='assistant'?'':'触发配置');
+  f.elements.name.value=job.name||((job.id?scheduleJobKind(job):scheduleEditorKind)==='assistant'?'':lfT('触发配置','LOOP trigger'));
   const cron=String(job.cron||'').trim();
   f.elements.scheduleMode.value=cron?'cron':'interval';
   f.elements.cron.value=cron;
@@ -620,7 +628,7 @@ function fillScheduleJobForm(job={}){
   const sops=runnableWorkflowOptions();
   const preferred=job.workflowId||defaultSOPForIssue({source:'tapd',projectId:state.projectFilter})||'';
   const chosen=sops.some(w=>w.id===preferred)?preferred:(sops[0]&&sops[0].id)||'';
-  f.elements.workflowId.innerHTML=(sops.length?'':`<option value="">请选择默认 LOOP</option>`)+sops.map(w=>`<option value="${escapeHTML(w.id)}"${w.id===chosen?' selected':''}>${escapeHTML(w.name)}</option>`).join('');
+  f.elements.workflowId.innerHTML=(sops.length?'':`<option value="">请选择默认 LOOP</option>`)+sops.map(w=>`<option value="${escapeHTML(w.id)}"${w.id===chosen?' selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   f.elements.workflowId.value=chosen;
   syncScheduleJobTiming();
   syncScheduleJobKind();
@@ -775,7 +783,7 @@ function renderScheduleJobs(){
 // The schedule is started and stopped on the row, not in the editor.
 function scheduleEnabledSwitchHTML(j){
   const on=!!j.enabled,label=on?'已启用':'已停用';
-  return `<label class="schedule-enabled" title="${on?'点击停用：不再按计划执行，正在运行的这次不受影响':'点击启用：按计划执行'}"><input type="checkbox" class="hui-switch" role="switch" data-toggle-schedule="${escapeHTML(j.id)}" aria-label="${escapeHTML(lfT(`启用 ${j.name}`,`Enable ${j.name}`))}" data-i18n-data ${on?'checked':''}><span data-schedule-enabled-label>${label}</span></label>`;
+  return `<label class="schedule-enabled" title="${on?lfT('点击停用：不再按计划执行，正在运行的这次不受影响','Click to disable: stop future scheduled runs without affecting the current run'):lfT('点击启用：按计划执行','Click to enable scheduled runs')}"><input type="checkbox" class="hui-switch" role="switch" data-toggle-schedule="${escapeHTML(j.id)}" aria-label="${escapeHTML(lfT(`启用 ${j.name}`,`Enable ${j.name}`))}" data-i18n-data ${on?'checked':''}><span data-schedule-enabled-label>${label}</span></label>`;
 }
 async function toggleScheduleJobEnabled(input){
   const id=input.dataset.toggleSchedule,enabled=input.checked;
@@ -787,7 +795,11 @@ async function toggleScheduleJobEnabled(input){
     const saved=await api(`/api/schedule-jobs/${encodeURIComponent(id)}/enabled`,{method:'POST',body:JSON.stringify({enabled})});
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]=saved;
-    toast(enabled?`已启用「${saved.name||jobs[idx].name}」`:`已停用「${saved.name||jobs[idx].name}」，正在运行的这次不受影响`);
+    const name=saved.name||jobs[idx].name;
+    const message=enabled
+      ?lfT(`已启用「${name}」`,`Enabled "${name}"`)
+      :lfT(`已停用「${name}」，正在运行的这次不受影响`,`Disabled "${name}". Any run in progress will continue.`);
+    toast(message,'info',2600,{data:true});
   }catch(err){
     const at=(state.data.scheduleJobs||[]).findIndex(j=>j.id===id);
     if(at>=0)state.data.scheduleJobs[at]={...state.data.scheduleJobs[at],enabled:before};
@@ -863,9 +875,9 @@ function scheduleJobGroupHTML(g,rowHTML){
   const brokenRefs=g.jobs.filter(j=>scheduleMissingReferences(j).length>0).length;
   const timings=[...new Set(g.jobs.map(scheduleJobTimingLabel))];
   const last=g.jobs.map(j=>knownTime(j.lastRunAt)).filter(Boolean).sort((a,b)=>b-a)[0];
-  const summary=[timings.slice(0,3).join('、')+(timings.length>3?` 等 ${timings.length} 种`:''),`已启用 ${enabled}/${g.jobs.length}`,running?`${running} 个运行中`:'',failed?`${failed} 个失败`:'',brokenRefs?`${brokenRefs} 个引用失效`:'',updates?`${updates} 个待升级`:''].filter(Boolean).join(' · ');
+  const summary=[timings.slice(0,3).join(lfT('、',', '))+(timings.length>3?lfT(` 等 ${timings.length} 种`,` and ${timings.length} schedules`):''),lfT(`已启用 ${enabled}/${g.jobs.length}`,`Enabled ${enabled}/${g.jobs.length}`),running?lfT(`${running} 个运行中`,`${running} running`):'',failed?lfT(`${failed} 个失败`,`${failed} failed`):'',brokenRefs?lfT(`${brokenRefs} 个引用失效`,`${brokenRefs} broken refs`):'',updates?lfT(`${updates} 个待升级`,`${updates} updates`):''].filter(Boolean).join(' · ');
   const key=escapeHTML(g.key),id=`schedule-group-${g.jobs[0].id}`;
-  return `<div class="schedule-job-group${open?' is-open':''}${running?' is-running':''}${enabled?'':' is-paused'}" data-group-for="${key}"><button type="button" class="schedule-job-group-head" data-schedule-group="${key}" aria-expanded="${open}" aria-controls="${escapeHTML(id)}"><svg class="agent-icon harness-icon schedule-job-group-chevron" data-icon="chevron-right" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="schedule-job-group-text"><b><span class="schedule-kind-tag is-assistant">AI</span><span class="schedule-job-group-name" data-i18n-skip>${escapeHTML(g.name)}</span><span class="hui-badge" data-tone="neutral" data-size="sm">${g.jobs.length} 个</span></b><span class="${running?'schedule-run-live':''}">${escapeHTML(summary)}</span><small>${last?`最近：${last.toLocaleString()}`:'尚未运行'}</small></span></button><div class="schedule-job-group-body" id="${escapeHTML(id)}" ${open?'':'hidden'}>${g.jobs.map(rowHTML).join('')}</div></div>`;
+  return `<div class="schedule-job-group${open?' is-open':''}${running?' is-running':''}${enabled?'':' is-paused'}" data-group-for="${key}"><button type="button" class="schedule-job-group-head" data-schedule-group="${key}" aria-expanded="${open}" aria-controls="${escapeHTML(id)}"><svg class="agent-icon harness-icon schedule-job-group-chevron" data-icon="chevron-right" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="schedule-job-group-text"><b><span class="schedule-kind-tag is-assistant">AI</span><span class="schedule-job-group-name" data-i18n-skip>${escapeHTML(g.name)}</span><span class="hui-badge" data-tone="neutral" data-size="sm">${lfT(`${g.jobs.length} 个`,`${g.jobs.length}`)}</span></b><span class="${running?'schedule-run-live':''}">${escapeHTML(summary)}</span><small>${last?lfT(`最近：${last.toLocaleString()}`,`Last: ${last.toLocaleString()}`):'尚未运行'}</small></span></button><div class="schedule-job-group-body" id="${escapeHTML(id)}" ${open?'':'hidden'}>${g.jobs.map(rowHTML).join('')}</div></div>`;
 }
 function renderScheduleJobList(list,jobs,kind,canRun){
   if(!list)return;
@@ -886,7 +898,7 @@ function renderScheduleJobList(list,jobs,kind,canRun){
     const extra=running?'':assistant?(j.lastAssistantMessage?`${lfT('，',', ')}${scheduleUserTextHTML(String(j.lastAssistantMessage).slice(0,80))}`:''):`，${scheduleSourceLabel(j)}，${scheduleIssueStatusValues(j).map(issueStatusLabel).join('、')}，候选 ${j.lastPulled||0}，启动 ${j.lastDispatched||0}`;
     const status=scheduleJobStatusText(j)?`，${scheduleJobStatusHTML(j)}`:'';
     const runDisabled=running||!canRun;
-    const runTitle=running?'任务正在服务端运行，关闭页面不会中断':(canRun?'':'本实例未启用 scheduler');
+    const runTitle=running?lfT('任务正在服务端运行，关闭页面不会中断','Running on the server; closing this page will not interrupt it'):(canRun?'':lfT('本实例未启用 scheduler','Scheduler is disabled on this instance'));
     const session=assistant&&j.sessionMode==='fixed'?' · 同一会话':'';
     const latestAction=assistant?scheduleLatestExecutionAction(j):null;
     const latestBtn=latestAction?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(latestAction.tone)}" data-open-latest-schedule="${escapeHTML(j.id)}">${escapeHTML(latestAction.label)}</button>`:'';
@@ -932,7 +944,7 @@ async function saveScheduleJob(e,{runNow=false}={}){
   }
   const payload={
     id:f.elements.id.value,
-    name:f.elements.name.value.trim()||(assistant?'':'触发配置'),
+    name:f.elements.name.value.trim()||(assistant?'':lfT('触发配置','LOOP trigger')),
     projectId:state.projectFilter||'platform',
     skipDispatch:assistant,
     notifications:assistant?notificationPayload(scheduleNotificationBindings):[],
@@ -1120,7 +1132,7 @@ async function deleteScheduleJob(id){
   }catch(err){toast(err.message)}
 }
 async function refreshSyncStatus(){try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api('/api/sync/status',{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent='连接异常'}}
-async function syncNow(){try{$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true;state.data.syncing=true;renderSync();await api('/api/sync/now',{method:'POST',body:'{}'});toast('同步已启动…');let attempts=0,checking=false;const poll=setInterval(async()=>{if(checking)return;checking=true;attempts++;try{const status=await api('/api/sync/status');state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;if(!state.data.syncing){clearInterval(poll);const issues=await api('/api/issues');state.data.issues=issues;renderIssues();renderSync();const scoped=state.data.syncLogs.filter(l=>!state.projectFilter||!l.projectId||l.projectId===state.projectFilter);const failed=['github','gongfeng','tapd'].map(source=>scoped.find(l=>l.source===source)).filter(l=>l&&l.status==='failed');toast(failed.length?`同步未完全成功：${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'工蜂':'TAPD').join('、')}，详见诊断`:`同步完成：已刷新外部工作项`)}else if(attempts>=80){clearInterval(poll);renderSync();toast('同步仍在后台执行，可稍后查看结果')}}catch(e){if(attempts>=80){clearInterval(poll);state.data.syncing=false;renderSync();toast(`同步状态检查失败：${e.message}`)}}finally{checking=false}},1500)}catch(e){toast(e.message);state.data.syncing=false;renderSync()}}
+async function syncNow(){try{$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true;state.data.syncing=true;renderSync();await api('/api/sync/now',{method:'POST',body:'{}'});toast('同步已启动…');let attempts=0,checking=false;const poll=setInterval(async()=>{if(checking)return;checking=true;attempts++;try{const status=await api('/api/sync/status');state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;if(!state.data.syncing){clearInterval(poll);await refreshIssues();renderSync();const listError=state.issueSnapshotError;const scoped=state.data.syncLogs.filter(l=>!state.projectFilter||!l.projectId||l.projectId===state.projectFilter);const failed=['github','gongfeng','tapd'].map(source=>scoped.find(l=>l.source===source)).filter(l=>l&&l.status==='failed');if(failed.length)toast(lfT(`同步未完全成功：${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'工蜂':'TAPD').join('、')}，详见诊断`,`Sync completed with errors: ${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'Gongfeng':'TAPD').join(', ')}. See diagnostics.`));if(listError)toast(lfT(`同步已结束，但需求列表刷新失败：${listError}`,`Sync finished, but the requirement list could not be refreshed: ${listError}`),'err');else if(!failed.length)toast(lfT('同步完成：已刷新外部工作项','Sync complete: external work items refreshed'))}else if(attempts>=80){clearInterval(poll);renderSync();toast('同步仍在后台执行，可稍后查看结果')}}catch(e){if(attempts>=80){clearInterval(poll);state.data.syncing=false;renderSync();toast(lfT(`同步状态检查失败：${e.message}`,`Sync status check failed: ${e.message}`))}}finally{checking=false}},1500)}catch(e){toast(e.message);state.data.syncing=false;renderSync()}}
 async function saveSyncConfig(){
   const project=currentProject();
   const tapdWs=$('#syncTAPDWorkspace').value.trim(),tapdIt=$('#syncTAPDIteration').value.trim();
@@ -1144,4 +1156,4 @@ async function saveSyncConfig(){
     toast('同步配置已保存');
   }catch(e){toast(e.message)}
 }
-async function pushIssue(target){const issueId=$('#syncPushIssue').value;if(!issueId)return toast('请先选择一个本地工作项');try{const updated=await api('/api/sync/create',{method:'POST',body:JSON.stringify({issueId,target})});const idx=state.data.issues.findIndex(i=>i.id===issueId);if(idx>=0)state.data.issues[idx]=updated;renderIssues();toast(target==='gongfeng'?`已在工蜂创建 Issue #${updated.externalRef?.externalIid}`:`已在 TAPD 创建需求 ${updated.externalRef?.externalId}`)}catch(e){toast(e.message)}}
+async function pushIssue(target){const issueId=$('#syncPushIssue').value;if(!issueId)return toast('请先选择一个本地工作项');try{const updated=await api('/api/sync/create',{method:'POST',body:JSON.stringify({issueId,target})});const idx=state.data.issues.findIndex(i=>i.id===issueId);if(idx>=0)state.data.issues[idx]=updated;renderIssues();toast(target==='gongfeng'?lfT(`已在工蜂创建 Issue #${updated.externalRef?.externalIid}`,`Created Gongfeng issue #${updated.externalRef?.externalIid}`):lfT(`已在 TAPD 创建需求 ${updated.externalRef?.externalId}`,`Created TAPD requirement ${updated.externalRef?.externalId}`))}catch(e){toast(e.message)}}

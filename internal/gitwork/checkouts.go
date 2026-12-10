@@ -22,9 +22,8 @@ type Checkout struct {
 }
 
 const (
-	checkoutScanDepth      = 2
-	checkoutScanLimit      = 50
-	checkoutScanVisitLimit = 5000
+	checkoutScanDepth = 2
+	checkoutScanLimit = 50
 )
 
 // Checkouts lists the git checkouts at most two directory levels below root
@@ -43,7 +42,7 @@ func CheckoutsIncludingNested(ctx context.Context, root string) []Checkout {
 }
 
 func checkouts(ctx context.Context, root string, includeNested bool) []Checkout {
-	dirs := checkoutDirs(ctx, root, checkoutScanDepth, includeNested)
+	dirs := checkoutDirectories(root, includeNested)
 	out := []Checkout{}
 	for _, dir := range dirs {
 		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
@@ -74,7 +73,7 @@ func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
 		return nil
 	}
-	dirs := checkoutDirs(context.Background(), root, checkoutScanDepth, false)
+	dirs := checkoutDirectories(root, false)
 	repositories := make([]domain.RepositoryContext, 0, len(dirs))
 	for _, dir := range dirs {
 		rel, _ := filepath.Rel(root, dir)
@@ -83,15 +82,13 @@ func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
 	return repositories
 }
 
-func checkoutDirs(ctx context.Context, root string, maxDepth int, includeNested bool) []string {
+func checkoutDirectories(root string, includeNested bool) []string {
 	dirs := []string{}
-	visited := 0
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
-		if len(dirs) >= checkoutScanLimit || visited >= checkoutScanVisitLimit || ctx.Err() != nil {
+		if len(dirs) >= checkoutScanLimit {
 			return
 		}
-		visited++
 		// Only a real .git directory: a .git file or symlink could point
 		// the scan at a repository outside the workspace.
 		if info, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && info.IsDir() {
@@ -100,7 +97,7 @@ func checkoutDirs(ctx context.Context, root string, maxDepth int, includeNested 
 				return
 			}
 		}
-		if depth == maxDepth {
+		if depth == checkoutScanDepth {
 			return
 		}
 		entries, err := os.ReadDir(dir)
@@ -108,9 +105,6 @@ func checkoutDirs(ctx context.Context, root string, maxDepth int, includeNested 
 			return
 		}
 		for _, entry := range entries {
-			if len(dirs) >= checkoutScanLimit || visited >= checkoutScanVisitLimit || ctx.Err() != nil {
-				break
-			}
 			name := entry.Name()
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
 				continue

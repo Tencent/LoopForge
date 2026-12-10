@@ -20,12 +20,12 @@ type mcpHandlers struct {
 func (h *mcpHandlers) mcpServers(c *gin.Context) {
 	switch c.Request.Method {
 	case http.MethodGet:
-		items := h.repo.MCPServers()
+		var userID int64
 		if current, ok := h.requestUser(c.Request, true); ok {
-			items = visibleMCPServersForUser(items, current.ID)
-		} else {
-			items = visibleMCPServersForUser(items, 0)
+			userID = current.ID
 		}
+		allowedProjects, _ := h.visibleProjectIDSet(c.Request)
+		items := visibleMCPServersForUser(h.repo.MCPServers(), userID, allowedProjects)
 		c.JSON(200, domain.PublicMCPServers(items))
 	case http.MethodDelete:
 		id := strings.TrimSpace(c.Query("id"))

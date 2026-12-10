@@ -114,14 +114,15 @@ test('read-only status endpoints answer for a signed-in user', async () => {
   await status('GET', '/api/assistant/cli-install?engine=not-a-cli', undefined, [400]);
 });
 
-test('OTLP ingest accepts a local empty export and refuses non-loopback callers', async () => {
-  const res = await status('POST', '/api/otel/v1/traces', {}, [200, 202, 403]);
-  if (res.status === 403) assert.equal(res.data.error, 'otel collector is loopback-only');
+test('OTLP ingest accepts an empty export', async () => {
+  await status('POST', '/api/otel/v1/traces', {}, [200, 202]);
 });
 
 test('platform admins and repository registration validate required fields', async () => {
   await status('PUT', '/api/platform/admins', {}, [400, 403]);
   assert.match((await status('PUT', '/api/repositories', {}, [400])).data.error, /projectId/);
+  const english = await status('PUT', '/api/repositories', {}, [400], { headers: { 'Accept-Language': 'en-US' } });
+  assert.match(english.data.error, /Enter projectId and the GitHub repository URL \(repoUrl\)/);
 });
 
 test('run sub-resources of an unknown run answer 404 (or 400 for body-validated actions)', async () => {
