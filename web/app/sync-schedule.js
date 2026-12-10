@@ -130,7 +130,7 @@ function renderScheduleLatestExecBar(job){
     ?`<button type="button" class="button ghost small schedule-latest-btn" data-tone="${escapeHTML(action.tone)}" data-modal-jump-latest="${escapeHTML(job.id)}">${escapeHTML(action.label)}</button>`
     :'';
   const runBtn=`<button type="button" class="button ghost small" data-modal-run-schedule="${escapeHTML(job.id)}" ${running||!canRun?'disabled':''}>${running?'运行中…':'立即执行一次'}</button>`;
-  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b>${badge}${when?`<span>${escapeHTML(when)}</span>`:''}${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-data':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
+  host.innerHTML=`<div class="schedule-latest-exec-head"><div class="schedule-latest-exec-meta"><b>最近一次执行</b>${badge}${when?`<span>${escapeHTML(when)}</span>`:''}${scheduleNextRunHTML(job)}</div><div class="schedule-latest-exec-actions">${runBtn}${jumpBtn}</div></div>${summary?`<p class="schedule-latest-exec-summary${job.lastStatus==='failed'?' is-error':''}"${running?'':(job.lastError?' data-i18n-message':' data-i18n-skip')}>${escapeHTML(String(summary).slice(0,220))}</p>`:''}`;
   window.AgentFlowHarnessIcons?.hydrate(host);
   const runEl=host.querySelector('[data-modal-run-schedule]');
   if(runEl)runEl.onclick=()=>{
@@ -153,9 +153,10 @@ function scheduleJobStatusText(job){
 // A task name is pure user data: data-i18n-skip never translates it, so a name
 // that happens to equal product copy ("执行记录") keeps showing as typed.
 function scheduleUserTextHTML(text){return `<span data-i18n-skip>${escapeHTML(text)}</span>`}
-// Errors come from the server and are product copy: data-i18n-data lets i18n.js
-// swap a whole-string dictionary hit but never rewrites fragments of it.
-function scheduleErrorTextHTML(text){return `<span data-i18n-data>${escapeHTML(text)}</span>`}
+// Errors come from the server and are product copy: data-i18n-message lets
+// i18n.js apply the explicit wrapped rules (which may keep names inside) but
+// never general fragment rewrites.
+function scheduleErrorTextHTML(text){return `<span data-i18n-message>${escapeHTML(text)}</span>`}
 function scheduleJobStatusHTML(job){
   if(scheduleJobRunning(job))return escapeHTML(scheduleJobStatusText(job));
   if(job?.lastStatus==='waiting')return `${lfT('待对齐基线：','Waiting for baseline alignment: ')}${scheduleErrorTextHTML(job.lastError||'')}`;

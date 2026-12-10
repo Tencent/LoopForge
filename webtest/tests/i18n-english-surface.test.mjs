@@ -766,3 +766,39 @@ test('rendered English views leave no Chinese product copy', async (t) => {
   })()`);
   assert.deepEqual([...left], []);
 });
+
+test('English scheduled-task failure reasons translate the model and keep the name', async (t) => {
+  // The AI schedule execution list shows the stored failure text verbatim. An
+  // English reader must not get the Chinese-only reason for a model the owner
+  // cannot use, and the model name itself stays as stored.
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = app.window.lfTranslate;
+  const unavailable = translate('定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型');
+  assert.equal(unavailable, "The scheduled task's model gone-model isn't available to the owner's account, so the run was skipped. Choose an available model for this task.");
+  const shared = translate('定时任务使用平台共享 Key 执行，只能用平台管理员允许的模型（deepseek-v4.1-flash、glm-5.3-flash），任务指定的 gone-model 不在其中，本次没有运行；请在定时任务里改选允许的模型，或在个人配置中填写自己的 Key');
+  assert.match(shared, /shared key/);
+  assert.match(shared, /gone-model/);
+  assert.ok(!HAN.test(shared), shared);
+  // A caller prefix ("失败：") stays translatable and the stored model name stays as typed.
+  const prefixed = translate('失败：定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型');
+  assert.equal(prefixed, "Failed: The scheduled task's model gone-model isn't available to the owner's account, so the run was skipped. Choose an available model for this task.");
+  // The execution list marks stored errors with data-i18n-message so the
+  // explicit rules above apply without enabling general fragment rewrites.
+  app.evaluate(`
+    const host = document.createElement('span');
+    host.setAttribute('data-i18n-message', '');
+    host.textContent = '定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型';
+    document.body.appendChild(host);
+  `);
+  await settle();
+  app.evaluate('lfTranslateRoot(document.body)');
+  const rendered = app.document.querySelector('[data-i18n-message]').textContent;
+  assert.ok(!HAN.test(rendered), rendered);
+  assert.match(rendered, /gone-model/);
+  // The execution-detail <pre> is skipped by the DOM pass and is translated at render time.
+  assert.equal(app.window.lfTranslateError('定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型'), unavailable);
+  const detail = app.evaluate(`scheduleExecDetailHTML({id:'exec-1',status:'failed',error:${JSON.stringify('定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型')},startedAt:'2026-12-10T00:00:00Z',runs:[]},'detail-1')`);
+  assert.ok(!detail.includes('定时任务指定的模型'), detail);
+  assert.match(detail, /isn&#39;t available to the owner&#39;s account/);
+});

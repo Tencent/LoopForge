@@ -102,6 +102,9 @@
   // User-authored text only gets whole-string dictionary hits, never fragment
   // rewrites, so a sentence typed by a person is not turned into mixed prose.
   const DATA_SEL = '[data-i18n-data],.ai-user-bubble,.ai-think-body,.collab-process-body,.collab-list-item,.issue-title-cell b,#issueDetailTitle,.detail-desc,.comment-row p';
+  // Server error copy is product text that embeds names (models, users). It
+  // may only use the explicit wrapped rules above, never general fragments.
+  const MSG_SEL = '[data-i18n-message]';
   const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip'];
   // data-i18n-data-attrs="aria-label title" marks only those attributes as
   // user data, for an element whose own copy must still be translated (a card
@@ -226,6 +229,8 @@
       return `The CodeBuddy ${CODEBUDDY_SITE_LABELS[site]} site ${result} (HTTP ${status}). CodeBuddy keys only work on the site that issued them. In Personal settings, check the ${checks}, then test the connection again.`;
     }],
     [/执行机器需升级至 (\S+) 才能使用 CodeBuddy 企业域(?=\s*$)/, (_, version) => `Update Runner to ${version} or later to use CodeBuddy enterprise domains`],
+    [/定时任务指定的模型 (\S+) 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型$/, (_, model) => `The scheduled task's model ${model} isn't available to the owner's account, so the run was skipped. Choose an available model for this task.`],
+    [/定时任务使用平台共享 Key 执行，只能用平台管理员允许的模型（(.+)），任务指定的 (\S+) 不在其中，本次没有运行；请在定时任务里改选允许的模型，或在个人配置中填写自己的 Key$/, (_, allowed, model) => `This scheduled task runs on the platform's shared key, so it can only use models a platform administrator allows (${allowed}). The task's model ${model} isn't one of them, so the run was skipped. Choose an allowed model for this task, or enter your own key in Personal settings.`],
     // Chat home: the count or the name is filled in, so no dictionary key can match.
     [/^执行机器：(.+)$/, (_, name) => `Runner: ${placeholder(name)}`],
     [/^运行环境：(.+)$/, (_, name) => `Environment: ${placeholder(name)}`],
@@ -327,6 +332,8 @@
   }
   window.lfTranslate = translate;
   window.lfTranslateExact = translateExact;
+  // For product-owned error copy rendered inside a skip element (a <pre>).
+  window.lfTranslateError = text => translateWrapped(text) ?? translateExact(text);
 
   function skipped(el) {
     return !el || SKIP.has(el.tagName) || (el.closest && el.closest(SKIP_SEL));
@@ -336,7 +343,8 @@
     if (skipped(parent)) return;
     const text = node.nodeValue;
     const inline = window.LF_I18N_INLINE_EN;
-    const next = parent.closest(DATA_SEL) ? translateExact(text)
+    const next = parent.closest(MSG_SEL) ? (translateWrapped(text) ?? translateExact(text))
+      : parent.closest(DATA_SEL) ? translateExact(text)
       : inline && Object.hasOwn(inline, text) ? inline[text] : translate(text);
     if (next !== node.nodeValue) node.nodeValue = next;
   }
