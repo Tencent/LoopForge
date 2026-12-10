@@ -126,3 +126,30 @@ func TestRunControlFormattedRejectionKeepsValues(t *testing.T) {
 		t.Fatalf("translated = %q, want %q", got, want)
 	}
 }
+
+// refresh-sop on an active run is platform copy too: an English page must get
+// the specific sentence, not the generic 400 fallback.
+func TestRunControlRefreshSOPLocalizedByRequest(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	if err := f.s.PutRun(domain.Run{ID: "active", Status: "running", ExecutionContext: domain.TelemetryContext{Language: "zh"},
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf", Version: 1, Nodes: []domain.WorkflowNode{{ID: "implement", Type: "script", ScriptLanguage: "shell", Script: "true", MaxAttempts: 1}}},
+		Nodes:            map[string]*domain.NodeRun{"implement": {NodeID: "implement", Status: "running"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ lang, want string }{
+		{"en", "Only a stopped run can update its LOOP."},
+		{"zh", "只有已停止的运行可以更新其 LOOP"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/runs/active/refresh-sop", nil)
+		req.Header.Set("X-LoopForge-Language", tc.lang)
+		req = authedRequest(t, req, f.user)
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400: %s", tc.lang, rec.Code, rec.Body.String())
+		}
+		if body := rec.Body.String(); !strings.Contains(body, tc.want) {
+			t.Fatalf("%s: body = %s, want %q", tc.lang, body, tc.want)
+		}
+	}
+}

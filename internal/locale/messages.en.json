@@ -186,6 +186,7 @@
   "运行当前未暂停": "The run is not paused.",
   "运行不在进行中": "Run is not active",
   "运行已取消": "Run canceled",
+  "只有已停止的运行可以更新其 LOOP": "Only a stopped run can update its LOOP.",
   "通用产品交付 LOOP": "Product delivery LOOP",
   "通用产品交付 SOP": "Product delivery LOOP",
   "通用产品方案 LOOP": "Product planning LOOP",
