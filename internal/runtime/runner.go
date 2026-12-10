@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -93,19 +94,8 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			return "", err
 		}
 	}
-	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options, SOP: true})
-	if err != nil {
-		return "", err
-	}
-	command = withBwrapManagedCLI(command, driver)
-	if cliLease != nil {
-		command = WithCommandEnvironment(command, managedcli.AutoUpdateEnvironment(command.Provider))
-	}
-	if strings.EqualFold(command.Provider, "codex") {
-		overlay := map[string]string{}
-		for key, value := range sandboxIsolationEnv(sb) {
-			overlay[key] = value
-		}
+	if provider.Kind() == "codex" {
+		options.codexIsolationEnv = mergeEnvironmentMaps(sandboxIsolationEnv(sb))
 		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
 			ceiling := filepath.Dir(sb.Workspace())
 			// A conversation CLI runs at <ConversationRoot>/ws, which the
@@ -114,9 +104,18 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			if value := sandboxGitCeiling(sb); value != "" {
 				ceiling = value
 			}
-			overlay["GIT_CEILING_DIRECTORIES"] = ceiling
+			options.codexIsolationEnv["GIT_CEILING_DIRECTORIES"] = ceiling
 		}
-		command.Argv = withCodexIsolationEnv(command.Argv, overlay)
+		projectEnv, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+		options.ProjectCredentialNames = slices.Sorted(maps.Keys(projectEnv))
+	}
+	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options, SOP: true})
+	if err != nil {
+		return "", err
+	}
+	command = withBwrapManagedCLI(command, driver)
+	if cliLease != nil {
+		command = WithCommandEnvironment(command, managedcli.AutoUpdateEnvironment(command.Provider))
 	}
 	if compiled.HookOutput != "" {
 		command.HookOutput = compiled.HookOutput

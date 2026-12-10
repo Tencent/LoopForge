@@ -103,6 +103,10 @@ type InvocationOptions struct {
 	Repositories          []domain.RepositoryContext
 	RunnerLogin           bool
 	CodexContextWindow    int64
+	// ProjectCredentialNames are resolved on the executing host. Only names
+	// belong in provider configuration; values travel via the process environment.
+	ProjectCredentialNames []string `json:"-"`
+	codexIsolationEnv      map[string]string
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -143,6 +147,7 @@ type CommandSpec struct {
 	credentialEnvKeys []string
 	// Project values are set just before launching a sandbox command.
 	projectCredentialEnv map[string]string
+	codexShellNames      []string
 	// Stdin is forwarded by local, Docker and remote conversation execution.
 	Stdin       io.Reader
 	environment map[string]string

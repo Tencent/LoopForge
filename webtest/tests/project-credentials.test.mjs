@@ -97,7 +97,7 @@ test('project credentials use placeholder hints on create, save write-only value
 
 test('LOOP credential selection shows project credentials and allows clearing a stale binding', async (t) => {
   const app = await loadApp({ routes: [{ path: endpoint, body: { credentials: [
-    { id: 'active', name: 'Active credential' },
+    { id: 'active', name: 'Active credential', variables: ['PORTAL_USER', 'PORTAL_PASSWORD'] },
     { id: 'disabled', name: 'Disabled credential', disabled: true },
   ] } }] });
   t.after(app.close);
@@ -108,6 +108,7 @@ test('LOOP credential selection shows project credentials and allows clearing a 
   `);
   const group = app.document.querySelector('#workflowProjectCredentials');
   assert.equal(group.hidden, false);
+  assert.deepEqual([...group.querySelectorAll('code[data-i18n-skip]')].map(el => el.textContent), ['PORTAL_USER', 'PORTAL_PASSWORD']);
   assert.equal(group.querySelector('[value=disabled]'), null);
   const stale = group.querySelector('[value=missing]');
   assert.equal(stale.checked, true);
