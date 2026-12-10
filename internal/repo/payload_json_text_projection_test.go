@@ -53,7 +53,7 @@ func TestBusinessDeliveryIssuesProjectsPayloadJSONColumns(t *testing.T) {
 	t.Cleanup(s.Close)
 	started := time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC)
 	issue := domain.Issue{
-		ID: "iss-lifecycle", ProjectID: "alpha", Title: "lifecycle", Status: "open", Kind: "requirement", Source: "platform",
+		ID: "iss-lifecycle", ProjectID: "alpha", Title: "lifecycle", Status: "todo", Kind: "requirement", Source: "platform",
 		Clarification: domain.ClarificationAssessment{StartedAt: started},
 		Operations:    []domain.IssueOperation{{At: started, Action: "create"}, {At: started.Add(time.Hour), Action: "close"}},
 	}

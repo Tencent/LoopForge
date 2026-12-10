@@ -181,6 +181,20 @@ func validate(wf domain.WorkflowDefinition) error {
 	return validateWithStore(nil, wf)
 }
 
+// ValidateWorkflowForSave is the save-time validator HTTP handlers call. Main
+// keeps one graph validator, domain.ValidateWorkflowDAG (#1892); this only runs
+// it before the routing rules so a dangling or cyclic draft is refused on save
+// too, not only on publish.
+func ValidateWorkflowForSave(st *repo.Store, wf domain.WorkflowDefinition) error {
+	if err := domain.ValidateWorkflowDAG(wf); err != nil {
+		return err
+	}
+	if st != nil {
+		return ValidateWorkflowRoutingWithStore(st, wf)
+	}
+	return validateRouting(wf)
+}
+
 func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 	if err := domain.ValidateWorkflowKnowledge(wf); err != nil {
 		return err
