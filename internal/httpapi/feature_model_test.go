@@ -311,3 +311,25 @@ func TestFeatureDefaultModelDoesNotFabricateCLIDefault(t *testing.T) {
 		t.Fatalf("saved opencode default = %q", got)
 	}
 }
+
+// Earlier builds persisted "<cli>:default" for a schedule whose model flag was
+// unset. Those rows must resolve like an unset selection: use the CLI's real
+// default when it has one, otherwise fall back instead of sending the literal
+// "default" to the provider.
+func TestScheduledDefaultHealsLegacyCLIDefault(t *testing.T) {
+	opencode := domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"opencode": {APIKey: "fixture"}}}
+	if got := scheduledAssistantDefault(nil, opencode, "", "opencode:default"); got != "" {
+		t.Fatalf("legacy opencode:default = %q, want it treated as unset", got)
+	}
+	cursor := domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"cursor": {APIKey: "fixture"}}}
+	if got := scheduledAssistantDefault(nil, cursor, "", "cursor:default"); got != "cursor:default" {
+		t.Fatalf("cursor:default = %q, want the explicit CLI default kept", got)
+	}
+	if got := scheduledAssistantDefault(nil, domain.User{}, "", "codebuddy:default"); got != "codebuddy:default" {
+		t.Fatalf("codebuddy:default = %q, want the explicit deployment default kept", got)
+	}
+	concrete := domain.User{AgentCLICredentials: map[string]domain.AgentCLICredential{"opencode": {APIKey: "fixture", Models: []domain.CLIModel{{ID: "glm-flash"}}}}}
+	if got := scheduledAssistantDefault(nil, concrete, "", "opencode:glm-flash"); got != "opencode:glm-flash" {
+		t.Fatalf("explicit model = %q, want it kept", got)
+	}
+}
