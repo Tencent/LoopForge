@@ -367,6 +367,8 @@ artifact-migration`, resolve the database error and rerun the upgrade.
 
 ### Migrating existing sandboxes to inline assets
 
+Ordinary startup, including offline and source builds, checks the selected image and database. If migration 041 is needed, startup exits with instructions to run `./start.sh pull`. The running platform and its data stay in place until the operator upgrades.
+
 For a published Compose release, check out the target release and run `./start.sh pull`. If other API or worker processes share the Compose database, stop them first. After pulling the images, the command checks that the target image supports inline Dockerfiles and that the database still has a legacy asset table. When both conditions hold, it stops the platform, saves a database dump in `.local/loopforge-before-041.*/loopforge.sql`, and runs 041 before starting the new platform. An empty database or one whose legacy tables are already gone skips 041.
 
 If the backup or migration fails, the platform stays stopped. Fix the error and rerun `./start.sh pull`. Keep the original backup if you plan to roll back to a release that uses the old sandbox format, and restore it before starting that release.
@@ -381,6 +383,8 @@ For a Compose source upgrade, stop the old platform and any other processes usin
 For external MySQL deployments, stop the platform processes, back up the database and apply `migrations/041_native_sandbox_inline_assets.sql` directly before starting the upgraded platform.
 
 The migration copies Dockerfiles into sandboxes, converts local sandboxes to native, drops the legacy Dockerfile and environment tables and includes the built-in Dockerfile fix from `031_generic_backend_openssh.sql`. Fresh installations seed the new sandbox format directly.
+
+If `generic-docker` reports `has no Dockerfile` after the legacy tables have been dropped, inspect a separate copy of the pre-041 backup. Use the sandbox's original `dockerfileId` to find its `dockerfiles` row. A platform administrator can restore that row's `content` and `files` as the existing sandbox's `dockerfile` with `PUT /api/sandboxes`, preserving the rest of the profile. Then rerun the original requirement.
 
 ## Updating existing public LOOPs
 
