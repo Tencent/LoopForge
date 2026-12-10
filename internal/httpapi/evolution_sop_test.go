@@ -535,7 +535,7 @@ func TestEvolutionModelKeepsSelectedExecutor(t *testing.T) {
 	}
 	// A refused shared model points at personal executors, like chat does,
 	// so the UI offers executor setup instead of a CodeBuddy key.
-	if _, _, err := env.h.sopModelCredentials(user, "codebuddy:unlisted", env.wf, true); err == nil || err.Error() != errAssistantSponsoredModel([]string{"allowed-flash"}) {
+	if _, _, err := env.h.sopModelCredentials(user, "codebuddy:unlisted", env.wf, true); err == nil || err.Error() != errAssistantSponsoredModel("CodeBuddy", []string{"allowed-flash"}) {
 		t.Fatalf("unlisted shared model error = %v", err)
 	}
 	actor, got, err := env.h.sopModelCredentials(user, "codebuddy:allowed-flash", env.wf, true)
