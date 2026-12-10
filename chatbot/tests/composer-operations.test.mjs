@@ -330,3 +330,22 @@ test("a run card names the LOOP and the node from the conversation's loaded run"
     { 项目: "unitkit", 目标: "run-other", 节点: "accept" },
   );
 });
+test("a requirement save card shows the priority it will store", () => {
+  const priorityOf = (priority) =>
+    operationSummary(
+      { tool: "issues_save", body: { id: "i1", title: "登录", priority } },
+      { projectId: "p" },
+    ).fields.find(([label]) => label === "优先级")?.[1];
+  assert.equal(priorityOf("high"), "高");
+  assert.equal(priorityOf("URGENT"), "紧急");
+  // A value the platform does not know is shown as written, not hidden.
+  assert.equal(priorityOf("P1"), "P1");
+  assert.equal(priorityOf(undefined), undefined);
+  assert.equal(
+    operationSummary(
+      { tool: "projects_save", body: { id: "p", name: "P", priority: "high" } },
+      { projectId: "p" },
+    ).fields.find(([label]) => label === "优先级"),
+    undefined,
+  );
+});
