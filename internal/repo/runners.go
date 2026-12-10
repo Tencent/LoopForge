@@ -868,7 +868,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 	var recovered []domain.RunnerTask
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var rows []runnerTaskRow
-		if err := r.locking(tx).
+		if err := r.lockingSkipLocked(tx).
 			Where("status IN ? AND lease_until IS NOT NULL AND lease_until < ?", []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
 			Find(&rows).Error; err != nil {
 			return err
@@ -897,7 +897,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		// past the grace period so awaitRunnerTask does not hang forever with no logs.
 		var queuedRows []runnerTaskRow
 		cutoff := now.Add(-queuedOfflineGrace)
-		if err := r.locking(tx).
+		if err := r.lockingSkipLocked(tx).
 			Where("status = ? AND runner_id <> '' AND updated_at < ?", domain.RunnerTaskQueued, cutoff).
 			Find(&queuedRows).Error; err != nil {
 			return err
