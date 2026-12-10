@@ -728,6 +728,43 @@ test('English mode translates the copy that used to survive as mixed Chinese', a
   window.close();
 });
 
+test('the assistant personal settings panels render in English', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const skills = app.evaluate('assistantSkillsPanelHTML({skills:[]})');
+  const memory = app.evaluate('assistantMemoryPanelHTML({memoryEnabled:true})');
+  for (const html of [skills, memory]) assert.doesNotMatch(html, HAN);
+  assert.match(skills, /Skills and MCP/);
+  assert.match(skills, /No bindable skills yet/);
+  assert.match(skills, /Manage MCP/);
+  assert.match(memory, /Memory across sessions/);
+  assert.match(memory, /Memory content/);
+  assert.match(memory, /e\.g\. I mainly maintain the LoopForge backend/);
+});
+
+test('the assistant skill list keeps names and project data untranslated', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    assistantPrefsUI.skills=[
+      {id:'s1',name:'代码审查',description:'检查改动',shared:true},
+      {id:'s2',name:'部署助手',description:'发布流程',shared:false,projectName:'代码审查项目',projectId:'p1'}
+    ];
+    const host=document.createElement('div');
+    host.id='tmpAssistantSkillsHost';
+    host.innerHTML=assistantSkillsPanelHTML({skills:['s1']});
+    document.body.appendChild(host);
+    lfTranslateRoot(host);
+  `);
+  const text = app.document.querySelector('#tmpAssistantSkillsHost').textContent;
+  assert.match(text, /Skills and MCP/);
+  assert.match(text, /Shared skill/);
+  assert.doesNotMatch(text, /共享技能/);
+  // Names, descriptions and project names are typed by people and must survive.
+  for (const typed of ['代码审查', '检查改动', '部署助手', '发布流程', '代码审查项目']) assert.match(text, new RegExp(typed));
+  assert.doesNotMatch(text, /Code review/);
+});
+
 test('CSS pseudo-elements switch with the language', async () => {
   const chat = await readFile(path.join(WEB_ROOT, 'chat-codex.css'), 'utf8');
   const mcp = await readFile(path.join(WEB_ROOT, 'app/mcp.css'), 'utf8');

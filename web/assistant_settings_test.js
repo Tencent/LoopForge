@@ -167,9 +167,9 @@ mb.assistantPrefsUI.skills = [
 const skillsHtml = mb.assistantPrefsFormHTML({ skills: ['p1-deploy', 'p2-secret'], memoryEnabled: true, memory: '用英文 <commit>' });
 assert.match(skillsHtml, /name="boundSkill" value="shared-review" >/);
 assert.match(skillsHtml, /name="boundSkill" value="p1-deploy" checked>/);
-assert.match(skillsHtml, /<em data-i18n-data>共享技能<\/em>/);
+assert.match(skillsHtml, /<em data-i18n-skip>共享技能<\/em>/);
 assert.doesNotMatch(skillsHtml, /p2-secret/, 'a stale binding the endpoint no longer lists stays hidden');
-assert.match(skillsHtml, /<em data-i18n-data>Alpha<\/em> · <span data-i18n-data>发布 &lt;prod&gt;<\/span>/);
+assert.match(skillsHtml, /<em data-i18n-skip>Alpha<\/em> · <span data-i18n-skip>发布 &lt;prod&gt;<\/span>/);
 assert.match(skillsHtml, /已选 1 \/ 20/);
 assert.match(skillsHtml, /id="assistantPrefsManageMcp"/);
 assert.match(skillsHtml, /role="switch" name="memoryEnabled" checked/);
