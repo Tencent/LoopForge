@@ -778,6 +778,8 @@ function openIssue(issue=null){
   const f=$('#issueForm'),projects=state.data.projects||[];
   const v=issue||{id:'',projectId:state.projectFilter||projects[0]?.id||'',title:'',description:'',priority:'medium',status:'backlog',workflowId:'',repositoryId:'',repositoryIds:[],baseBranch:''};
   f.elements.projectId.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}" data-i18n-skip>${escapeHTML(projectDisplayName(p))}</option>`).join('');
+  // A requirement delivered without a LOOP runs no default flow, so the empty
+  // choice says so; picking a LOOP here switches it to LOOP delivery.
   const defaultWorkflow=issueWithoutSOP(v)?lfT('不使用 LOOP','No LOOP'):lfT('使用来源默认流程',"Use source's default LOOP");
   f.elements.workflowId.innerHTML=`<option value="">${escapeHTML(defaultWorkflow)}</option>`+runnableWorkflowOptions().map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(workflowDisplayName(w))}</option>`).join('');
   ['id','projectId','title','description','priority','status','workflowId','baseBranch','tapdId'].forEach(k=>f.elements[k].value=v[k]||'');
@@ -1031,12 +1033,20 @@ function issueFromForm(){
   const assigneeUserId=Number(f.elements.assigneeUserId?.value)||0;
   const syncTarget=document.querySelector('#issueForm [name="syncTarget"]:checked')?.value||'';
   const source=old.source||(id?'local':syncTarget);
-  const selectedWorkflow=f.elements.workflowId.value;
-  const workflowId=selectedWorkflow||defaultSOPForIssue({...old,source});
-  const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
+  const pickedWorkflowId=f.elements.workflowId.value;
+  const workflowId=pickedWorkflowId||defaultSOPForIssue({...old,source});
+  // Picking a LOOP for a requirement delivered without one is the switch to
+  // LOOP delivery: "sop" lifts the stored "none" (an echoed "none" would make
+  // the server drop the LOOP). The checkbox decides what is sent, so the store
+  // never contradicts what the editor still shows: an untouched checked box
+  // keeps the requirement out of scheduled claims, and only unchecking it (or
+  // an API call that omits the field) rejoins them.
+  const switchesToSOP=issueWithoutSOP(old)&&!!pickedWorkflowId;
+  const sopMode=switchesToSOP?'sop':old.sopMode;
+  const automationState=f.elements.automationIgnored.checked?'ignored':'eligible';
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
-  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
+  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState,sopMode,source,workflowId,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
 }
 
 // ParseGongfengRepoURL 与后端 domain.ParseGongfengRepoURL 保持一致：把粘贴的
@@ -1235,7 +1245,7 @@ async function dispatchIssue(){
   try{
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
-    if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
+    if(issueWithoutSOP(draft)&&!String(draft.workflowId||'').trim())return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
     const uploadIssueId=issueEditAttachmentsState.issueId,failedBefore=issueAttachmentUploadFailures(uploadIssueId);
     const onWait=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
     if(!await settleIssueAttachmentUploads(uploadIssueId,failedBefore,onWait))return;

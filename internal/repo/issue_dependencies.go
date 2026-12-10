@@ -44,10 +44,10 @@ func projectIssues(db *gorm.DB, projectID string) ([]domain.Issue, error) {
 // prerequisites against the project's requirements as they are under that
 // lock, so two concurrent saves cannot each pass on a stale graph and together
 // form a cycle. An error from relate aborts the save and is returned unchanged.
-func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueImage, attachments []IssueAttachment, relate func(*domain.Issue, []domain.Issue) error) error {
+func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueImage, attachments []IssueAttachment, relate func(*domain.Issue, []domain.Issue) error, audit func(domain.Issue, *domain.Issue)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
+	issue, err := r.prepareIssueForSave(issue, false, false, audit)
 	if err != nil {
 		return err
 	}

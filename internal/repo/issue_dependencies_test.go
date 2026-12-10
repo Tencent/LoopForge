@@ -34,7 +34,7 @@ func TestPutIssueWithRelationsChecksTheGraphTheSaveBeforeItWrote(t *testing.T) {
 			entered <- struct{}{}
 			<-release
 			return validate(v, projectIssues)
-		})
+		}, nil)
 	}()
 	<-entered
 	second := make(chan error, 1)
@@ -43,7 +43,7 @@ func TestPutIssueWithRelationsChecksTheGraphTheSaveBeforeItWrote(t *testing.T) {
 		second <- st.PutIssueWithRelations(b, nil, nil, func(v *domain.Issue, projectIssues []domain.Issue) error {
 			entered <- struct{}{}
 			return validate(v, projectIssues)
-		})
+		}, nil)
 	}()
 	select {
 	case <-entered:
