@@ -130,26 +130,15 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 			c.JSON(http.StatusOK, probeCodeBuddyConnection(c.Request.Context(), id, credential))
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
-		defer cancel()
 		if enterprise {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+			defer cancel()
 			c.JSON(http.StatusOK, probeEnterpriseCodeBuddyModels(ctx, credential))
 			return
 		}
-		models := cliModelsOf(codeBuddyDiscoveredModels(discoverCLIModels(ctx, environment, apiKey)))
-		if len(models) == 0 {
-			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
-				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
-				return
-			}
-			c.JSON(http.StatusOK, cliModelProbeResult{Error: "CodeBuddy CLI 没有返回模型，请检查 CLI 和个人凭据"})
-			return
-		}
-		source := "official"
-		if apiKey == "" {
-			source = "builtin"
-		}
-		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, models, ""), Source: source})
+		// The official site keeps the settings probe: it waits out a cold CLI
+		// instead of failing after 15s and reports structured results.
+		c.JSON(http.StatusOK, probeOfficialCodeBuddyModels(c.Request.Context(), environment, apiKey))
 		return
 	}
 	if engine == runtime.AgentCLICursor {

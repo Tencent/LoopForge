@@ -477,3 +477,18 @@ fi`)
 		t.Errorf("cold connection: %+v", connection)
 	}
 }
+
+// 「获取可用模型」在官方环境下必须走设置页的 catalog 探测：CLI 异常时
+// 返回结构化原因（例如退出码），而不是 15s 超时后的一句通用错误。
+func TestProbeOfficialCodeBuddyModelsUsesTheSettingsProbe(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	installCodeBuddyProbeFixture(t, `[ "$1" = --help ] || exit 91
+exit 17`)
+	body := bytes.NewBufferString(`{"engine":"codebuddy","apiKey":"ck_fixture","baseUrl":"","environment":"ioa"}`)
+	c, response := workbenchContext(owner, http.MethodPost, "/", body)
+	c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+	(&usersHandlers{deps: h.deps}).probeCLIModels(c)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "退出码 17") {
+		t.Fatalf("official catalog probe did not use the settings probe: %d %s", response.Code, response.Body.String())
+	}
+}
