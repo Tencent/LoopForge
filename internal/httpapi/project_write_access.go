@@ -144,6 +144,17 @@ func (d deps) workflowVisible(wf domain.WorkflowDefinition, allowedProjects map[
 	return allowedProjects[wf.ProjectID]
 }
 
+// catalogAssetVisible applies the same read rule as workflowVisible to the
+// other project-scoped catalog assets (roles, rules, skills and sandboxes):
+// platform-wide and shared assets stay readable, while an ordinary project's
+// assets are only listed for its members.
+func catalogAssetVisible(projectID string, shared bool, allowedProjects map[string]bool, restricted bool) bool {
+	if !restricted || shared || strings.TrimSpace(projectID) == "" {
+		return true
+	}
+	return allowedProjects[projectID]
+}
+
 var guardedRunWrites = map[string]bool{
 	"/api/runs/:id":                    true,
 	"/api/runs/:id/approve":            true,

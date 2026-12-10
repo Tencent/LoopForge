@@ -207,6 +207,9 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
 	}
+	if c.Request.Method == http.MethodGet && !skill.Shared && strings.TrimSpace(skill.ProjectID) != "" && !h.requireProjectReader(c, skill.ProjectID) {
+		return
+	}
 	if err := domain.ValidateRelativeFilePath(filePath); err != nil {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
