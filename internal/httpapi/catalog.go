@@ -368,6 +368,15 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			agents = filterAgentsForProject(agents, projectID)
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.AgentDefinition, 0, len(agents))
+			for _, agent := range agents {
+				if catalogAssetVisible(agent.ProjectID, agent.Shared, allowedProjects, restricted) {
+					visible = append(visible, agent)
+				}
+			}
+			agents = visible
+		}
 		if lang == locale.English {
 			localized := make([]domain.AgentDefinition, len(agents))
 			for i, agent := range agents {
@@ -512,6 +521,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 		return
 	}
 	if c.Request.Method != http.MethodGet && c.FullPath() != "/api/agents/:id/clone" && !h.requireAgentWriter(c, current) {
+		return
+	}
+	if c.Request.Method == http.MethodGet && !current.Shared && strings.TrimSpace(current.ProjectID) != "" && !h.requireProjectReader(c, current.ProjectID) {
 		return
 	}
 	switch c.FullPath() {
@@ -771,6 +783,15 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.RuleDefinition, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
 		c.JSON(200, items)
 		return
 	}
@@ -830,6 +851,15 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 			} else {
 				items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
 			}
+		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.SkillDefinition, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
 		}
 		c.JSON(200, items)
 		return
@@ -1028,6 +1058,15 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		items := h.repo.Sandboxes()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterProjectCatalog(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
+		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.SandboxProfile, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
 		}
 		c.JSON(200, items)
 		return
