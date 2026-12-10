@@ -68,6 +68,7 @@ var publicTokenPrices = map[string]TokenPrice{
 	"minimax-m3":             {"CNY", 2.1, 8.4, .42, 2.1},
 	"minimax-m2.7":           {"CNY", 2.1, 8.4, .42, 2.1},
 	"minimax-m3.1-flash":     {"CNY", 1, 4, .1, 1},
+	"minimax-m4":             {"CNY", 5, 20, .3, 5},
 	"mimo-v2.6-pro":          {"CNY", 3, 6, .025, 3},
 	"qwen3-coder-plus":       {"CNY", 4, 16, .4, 5},
 	"qwen3-coder-flash":      {"CNY", 1, 4, .1, 1.25},
