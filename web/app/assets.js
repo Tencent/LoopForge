@@ -869,7 +869,7 @@ async function openSkillFilePreview(skill, path, opener){
     const iconEl=$('#artifactPreviewHeading .artifact-preview-icon');
     if(iconEl&&isHtml){iconEl.textContent='HTML';iconEl.classList.add('is-html')}
     function renderModal(){
-      const vpSwitch=isHtml&&viewMode==='preview'?`<div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="预览视口"><button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">桌面</button><button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">平板</button><button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">手机</button></div>`:'';
+      const vpSwitch=isHtml&&viewMode==='preview'?`<div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="${lfT('预览视口','Preview viewport')}"><button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">${lfT('桌面','Desktop')}</button><button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">${lfT('平板','Tablet')}</button><button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">${lfT('手机','Mobile')}</button></div>`:'';
       const body=isImg
         ? `<div class="artifact-body"><img src="${objectURL}" alt="${escapeHTML(path)}" style="max-width:100%"></div>`
         : isHtml&&viewMode==='preview'

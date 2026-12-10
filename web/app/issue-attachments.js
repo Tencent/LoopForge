@@ -153,7 +153,7 @@ function ensureReqAssetPreviewModal() {
           <span id="reqAssetPreviewSize" class="req-asset-size"></span>
         </div>
         <div id="reqAssetPreviewTools" class="req-asset-preview-tools"></div>
-        <button type="button" class="hui-icon-btn" data-close-asset-preview aria-label="关闭预览">${reqAssetIcon('close', 16)}</button>
+        <button type="button" class="hui-icon-btn" data-close-asset-preview aria-label="${lfT('关闭预览','Close preview')}">${reqAssetIcon('close', 16)}</button>
       </header>
       <div id="reqAssetPreviewBody" class="req-asset-preview-body"></div>
     </div>
@@ -216,7 +216,7 @@ async function openReqAssetPreview(item) {
     a.className = 'button ghost small';
     a.href = downloadHref;
     a.download = item.name || 'attachment';
-    a.innerHTML = `${reqAssetIcon('download', 13)}下载`;
+    a.innerHTML = `${reqAssetIcon('download', 13)}${lfT('下载','Download')}`;
     tools.appendChild(a);
   };
 
@@ -227,7 +227,7 @@ async function openReqAssetPreview(item) {
       openBtn.href = item.url;
       openBtn.target = '_blank';
       openBtn.rel = 'noopener noreferrer';
-      openBtn.innerHTML = `${reqAssetIcon('preview-expand', 13)}新窗口`;
+      openBtn.innerHTML = `${reqAssetIcon('preview-expand', 13)}${lfT('新窗口','Open in new window')}`;
       tools.appendChild(openBtn);
     }
     addDownloadTool();
@@ -244,35 +244,35 @@ async function openReqAssetPreview(item) {
     const modeBtn = document.createElement('button');
     modeBtn.type = 'button';
     modeBtn.className = 'button ghost small';
-    modeBtn.textContent = '查看源码';
+    modeBtn.textContent = lfT('查看源码','View source');
 
     const vpGroup = document.createElement('div');
     vpGroup.className = 'req-proto-vp-group';
     vpGroup.innerHTML = `
-      <button type="button" class="button quiet small is-active" data-vp="desktop" title="桌面视口">${reqAssetIcon('monitor', 13)}桌面</button>
-      <button type="button" class="button quiet small" data-vp="tablet" title="平板视口">平板</button>
-      <button type="button" class="button quiet small" data-vp="mobile" title="手机视口">${reqAssetIcon('mobile', 13)}手机</button>
+      <button type="button" class="button quiet small is-active" data-vp="desktop" title="${lfT('桌面视口','Desktop viewport')}">${reqAssetIcon('monitor', 13)}${lfT('桌面','Desktop')}</button>
+      <button type="button" class="button quiet small" data-vp="tablet" title="${lfT('平板视口','Tablet viewport')}">${lfT('平板','Tablet')}</button>
+      <button type="button" class="button quiet small" data-vp="mobile" title="${lfT('手机视口','Mobile viewport')}">${reqAssetIcon('mobile', 13)}${lfT('手机','Mobile')}</button>
     `;
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'button ghost small';
-    copyBtn.innerHTML = `${reqAssetIcon('copy', 13)}复制 HTML`;
+    copyBtn.innerHTML = `${reqAssetIcon('copy', 13)}${lfT('复制 HTML','Copy HTML')}`;
 
     tools.append(vpGroup, modeBtn, copyBtn);
     addDownloadTool();
     hydrateReqAssetIcons(tools);
 
     const renderHtmlStage = async () => {
-      body.innerHTML = '<div class="req-asset-loading">正在加载 HTML 原型…</div>';
+      body.innerHTML = `<div class="req-asset-loading">${lfT('正在加载 HTML 原型…','Loading HTML prototype…')}</div>`;
       if (mode === 'preview') {
         vpGroup.hidden = false;
-        modeBtn.textContent = '查看源码';
+        modeBtn.textContent = lfT('查看源码','View source');
         const wrap = document.createElement('div');
         wrap.className = `req-proto-stage is-${viewport}`;
         const frame = document.createElement('iframe');
         frame.className = 'req-proto-frame';
-        frame.title = item.name || 'HTML 原型预览';
+        frame.title = item.name || lfT('HTML 原型预览','HTML prototype preview');
         wrap.appendChild(frame);
         body.replaceChildren(wrap);
         if (item.previewUrl) {
@@ -310,8 +310,8 @@ async function openReqAssetPreview(item) {
       try {
         if (cachedSource === null) cachedSource = await resolveReqAssetText(item);
         await navigator.clipboard.writeText(cachedSource);
-        toast('已复制 HTML 源码', 'ok');
-      } catch (err) { toast('复制失败：' + (err?.message || ''), 'err'); }
+        toast(lfT('已复制 HTML 源码','Copied the HTML source'), 'ok');
+      } catch (err) { toast(lfT('复制失败：','Copy failed: ') + (err?.message || ''), 'err'); }
     };
     renderHtmlStage().catch(err => { body.innerHTML = `<div class="req-asset-error">${escapeHTML(err.message)}</div>`; });
     return;
@@ -323,15 +323,15 @@ async function openReqAssetPreview(item) {
     const modeBtn = document.createElement('button');
     modeBtn.type = 'button';
     modeBtn.className = 'button ghost small';
-    modeBtn.textContent = '查看源码';
+    modeBtn.textContent = lfT('查看源码','View source');
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'button ghost small';
-    copyBtn.innerHTML = `${reqAssetIcon('copy', 13)}复制 Markdown`;
+    copyBtn.innerHTML = `${reqAssetIcon('copy', 13)}${lfT('复制 Markdown','Copy Markdown')}`;
     tools.append(modeBtn, copyBtn);
     addDownloadTool();
     hydrateReqAssetIcons(tools);
-    body.innerHTML = '<div class="req-asset-loading">正在加载 Markdown…</div>';
+    body.innerHTML = `<div class="req-asset-loading">${lfT('正在加载 Markdown…','Loading Markdown…')}</div>`;
     try {
       text = await resolveReqAssetText(item);
     } catch (err) {
@@ -340,14 +340,14 @@ async function openReqAssetPreview(item) {
     }
     const renderMdStage = () => {
       if (mode === 'preview') {
-        modeBtn.textContent = '查看源码';
+        modeBtn.textContent = lfT('查看源码','View source');
         const div = document.createElement('div');
         div.className = 'req-asset-md markdown-body';
         div.innerHTML = typeof renderRequirementMarkdown === 'function' ? renderRequirementMarkdown(text) : `<pre>${escapeHTML(text)}</pre>`;
         body.replaceChildren(div);
         enhanceMarkdownHtmlBlocks(div);
       } else {
-        modeBtn.textContent = '渲染预览';
+        modeBtn.textContent = lfT('渲染预览','Rendered preview');
         const pre = document.createElement('pre');
         pre.className = 'req-asset-code';
         const code = document.createElement('code');
@@ -358,8 +358,8 @@ async function openReqAssetPreview(item) {
     };
     modeBtn.onclick = () => { mode = mode === 'preview' ? 'source' : 'preview'; renderMdStage(); };
     copyBtn.onclick = async () => {
-      try { await navigator.clipboard.writeText(text); toast('已复制 Markdown 内容', 'ok'); }
-      catch (err) { toast('复制失败', 'err'); }
+      try { await navigator.clipboard.writeText(text); toast(lfT('已复制 Markdown 内容','Copied the Markdown'), 'ok'); }
+      catch (err) { toast(lfT('复制失败','Copy failed'), 'err'); }
     };
     renderMdStage();
     return;
@@ -368,7 +368,7 @@ async function openReqAssetPreview(item) {
   // Previewable plain-text file
   addDownloadTool();
   hydrateReqAssetIcons(tools);
-  body.innerHTML = '<div class="req-asset-loading">正在加载文件内容…</div>';
+  body.innerHTML = `<div class="req-asset-loading">${lfT('正在加载文件内容…','Loading file…')}</div>`;
   try {
     const text = await resolveReqAssetText(item);
     const pre = document.createElement('pre');
@@ -393,27 +393,27 @@ function openHtmlPrototypeComposer(onCreate) {
         <header class="req-asset-preview-head">
           <div class="req-asset-preview-meta">
             <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
-            <h3 id="reqHtmlProtoTitle">添加 HTML 原型</h3>
+            <h3 id="reqHtmlProtoTitle">${lfT('添加 HTML 原型','Add HTML prototype')}</h3>
           </div>
           <div class="req-asset-preview-tools">
-            <button type="button" id="reqHtmlProtoTogglePreview" class="button ghost small" aria-pressed="false">${reqAssetIcon('eye', 13)}实时预览</button>
+            <button type="button" id="reqHtmlProtoTogglePreview" class="button ghost small" aria-pressed="false">${reqAssetIcon('eye', 13)}${lfT('实时预览','Live preview')}</button>
           </div>
           <button type="button" class="hui-icon-btn" data-close-html-proto aria-label="关闭">${reqAssetIcon('close', 16)}</button>
         </header>
         <div class="req-html-proto-body">
           <label class="req-html-proto-name">
-            <span>原型文件名</span>
-            <input id="reqHtmlProtoName" class="input" type="text" value="prototype.html" placeholder="例如：checkout-prototype.html" autocomplete="off">
+            <span>${lfT('原型文件名','Prototype file name')}</span>
+            <input id="reqHtmlProtoName" class="input" type="text" value="prototype.html" placeholder="${lfT('例如：checkout-prototype.html','e.g. checkout-prototype.html')}" autocomplete="off">
           </label>
           <textarea id="reqHtmlProtoCode" class="req-html-proto-code" rows="12" placeholder="粘贴或编写 HTML 原型代码，例如：&#10;&lt;!doctype html&gt;&#10;&lt;html&gt;&#10;  &lt;body&gt;...&lt;/body&gt;&#10;&lt;/html&gt;"></textarea>
           <div id="reqHtmlProtoPreviewWrap" class="req-proto-stage is-desktop" hidden>
-            <iframe id="reqHtmlProtoFrame" class="req-proto-frame" title="HTML 原型预览"></iframe>
+            <iframe id="reqHtmlProtoFrame" class="req-proto-frame" title="${lfT('HTML 原型预览','HTML prototype preview')}"></iframe>
           </div>
         </div>
         <footer class="req-html-proto-foot">
-          <span class="req-foot-note">预览在隔离沙箱中运行；保存后 AI 与团队成员均可查看和预览此原型</span>
+          <span class="req-foot-note">${lfT('预览在隔离沙箱中运行；保存后 AI 与团队成员均可查看和预览此原型','The preview runs in an isolated sandbox; once saved, the AI and team members can view and preview this prototype.')}</span>
           <button type="button" class="button ghost" data-close-html-proto>取消</button>
-          <button type="button" id="reqHtmlProtoConfirm" class="button primary">添加原型</button>
+          <button type="button" id="reqHtmlProtoConfirm" class="button primary">${lfT('添加原型','Add prototype')}</button>
         </footer>
       </div>
     `;
@@ -435,10 +435,12 @@ function openHtmlPrototypeComposer(onCreate) {
 
   nameInput.value = 'prototype.html';
   codeInput.value = '';
+  codeInput.placeholder = lfT('粘贴或编写 HTML 原型代码，例如：\n<!doctype html>\n<html>\n  <body>...</body>\n</html>',
+    'Paste or write HTML prototype code, e.g.:\n<!doctype html>\n<html>\n  <body>...</body>\n</html>');
   previewWrap.hidden = true;
   codeInput.hidden = false;
   previewToggle.setAttribute('aria-pressed', 'false');
-  previewToggle.innerHTML = `${reqAssetIcon('eye', 13)}实时预览`;
+  previewToggle.innerHTML = `${reqAssetIcon('eye', 13)}${lfT('实时预览','Live preview')}`;
   hydrateReqAssetIcons(previewToggle);
 
   previewToggle.onclick = () => {
@@ -446,7 +448,7 @@ function openHtmlPrototypeComposer(onCreate) {
     previewWrap.hidden = !show;
     codeInput.hidden = show;
     previewToggle.setAttribute('aria-pressed', String(show));
-    previewToggle.innerHTML = show ? `${reqAssetIcon('edit', 13)}返回代码` : `${reqAssetIcon('eye', 13)}实时预览`;
+    previewToggle.innerHTML = show ? `${reqAssetIcon('edit', 13)}${lfT('返回代码','Back to code')}` : `${reqAssetIcon('eye', 13)}${lfT('实时预览','Live preview')}`;
     hydrateReqAssetIcons(previewToggle);
     if (show) {
       mountSandboxedHtmlFrame(frame, { source: codeInput.value || '<p style="font-family:sans-serif;color:#666;padding:16px">暂无 HTML 内容</p>' });
@@ -459,7 +461,7 @@ function openHtmlPrototypeComposer(onCreate) {
       codeInput.hidden = false;
       previewWrap.hidden = true;
       codeInput.focus();
-      return toast('请先输入 HTML 原型代码');
+      return toast(lfT('请先输入 HTML 原型代码','Enter the HTML prototype code first'));
     }
     let name = (nameInput.value || '').trim().replace(/[\\/]/g, '_') || 'prototype.html';
     if (!/\.html?$/i.test(name)) name += '.html';
@@ -528,11 +530,11 @@ function enhanceMarkdownHtmlBlocks(root) {
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'md-html-btn';
-    toggleBtn.textContent = '预览原型';
+    toggleBtn.textContent = lfT('预览原型', 'Preview prototype');
     const expandBtn = document.createElement('button');
     expandBtn.type = 'button';
     expandBtn.className = 'md-html-btn';
-    expandBtn.textContent = '放大预览';
+    expandBtn.textContent = lfT('放大预览', 'Enlarge preview');
     actions.append(toggleBtn, expandBtn);
     header.appendChild(actions);
 
@@ -540,7 +542,7 @@ function enhanceMarkdownHtmlBlocks(root) {
     let showing = false;
     const setShowing = next => {
       showing = !!next;
-      toggleBtn.textContent = showing ? '查看源码' : '预览原型';
+      toggleBtn.textContent = showing ? lfT('查看源码','View source') : lfT('预览原型','Preview prototype');
       toggleBtn.classList.toggle('is-active', showing);
       if (pre) pre.hidden = showing;
       if (showing) {
@@ -606,7 +608,7 @@ function renderReqAttachmentTray(listEl, items, opts = {}) {
     const badge = escapeHTML(reqAttachmentBadgeText(item.name, kind));
     const iconName = kind === 'html' ? 'globe' : (kind === 'markdown' ? 'doc' : 'paperclip');
     const canPreview = kind === 'html' || kind === 'markdown' || isTextPreviewableAttachment(item.name, kind);
-    const previewBtn = canPreview ? `<button type="button" class="req-att-act" data-preview-att="${index}"${disabled ? ' disabled' : ''}>${kind === 'html' ? '预览原型' : '预览'}</button>` : '';
+    const previewBtn = canPreview ? `<button type="button" class="req-att-act" data-preview-att="${index}"${disabled ? ' disabled' : ''}>${kind === 'html' ? lfT('预览原型','Preview prototype') : lfT('预览','Preview')}</button>` : '';
     const insertBtn = (kind === 'markdown' && typeof opts.onInsertMarkdown === 'function')
       ? `<button type="button" class="req-att-act" data-insert-md="${index}"${disabled ? ' disabled' : ''}>填入描述</button>`
       : '';

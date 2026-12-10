@@ -741,7 +741,7 @@ function overviewPane(issue,data){
           <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
         </div>
         <div class="issue-proto-actions">
-          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
           <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
           <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(active.id)}">删除</button>
         </div>
@@ -772,7 +772,7 @@ function overviewPane(issue,data){
   }).join('');
   const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
     <div class="issue-att-sec-head">
-      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <span>${lfT('需求材料','Requirement materials')}${attachments.length?lfT(`（${attachments.length}）`,` (${attachments.length})`):''}</span>
       <div class="issue-att-sec-btns">
         <input type="file" id="issueDrawerFileInput" multiple hidden>
         <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
@@ -1104,7 +1104,7 @@ function issueAttachmentProtoPreviewHTML(issue,attachments){
         <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
       </div>
       <div class="issue-proto-actions">
-        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
         <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
       </div>
     </div>
