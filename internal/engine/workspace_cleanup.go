@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -79,8 +80,16 @@ func (e *Engine) ReleaseWorkspace(runID string) {
 	e.cleanupRunWorkspace(runID)
 }
 
-func (e *Engine) sandboxSweep(ctx context.Context) {
-	ticker := time.NewTicker(20 * time.Second)
+func (e *Engine) sandboxSweep(ctx context.Context, interval time.Duration) {
+	// Archiving can block on a workspace or a remote worker. Keep the
+	// container-only sweep running while those files wait for a checkpoint.
+	var idle sync.WaitGroup
+	if e.executes() && e.sandboxes != nil {
+		idle.Go(func() { e.sweepIdleRunContainers(ctx, interval) })
+	}
+	defer idle.Wait()
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -129,6 +138,9 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
 		visit(run)
 	}
+	// A failed LOOP whose workspace a preview hold keeps is deliberately absent
+	// from these lists until the hold expires: the hold postpones archiving and
+	// the slot release together, so a continue or retry still finds its files.
 }
 
 // recoverBuiltPreviewArchives covers a finished preview build that never
@@ -181,11 +193,37 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 	e.cleanupWorkspace(run, time.Now().UTC())
 }
 
+// admissionHoldBlocksQueue reports a failed top-level LOOP that still holds its
+// slot. The idle sweep selects the same runs, but claimIdleConversationWorkspace
+// answers "nothing to reclaim" for a failure that never wrote a checkpoint row
+// (it failed before its first checkpoint) and "busy" while its metadata row is
+// mid-save, so cleanupWorkspace returns without a workspace_cleaned_at and the
+// slot is never handed back. Releasing a failed run's workspace is safe: a retry
+// restores it from the checkpoint and a continue without one rebuilds it. A
+// waiting run, a shared workspace and a running node keep theirs until they are
+// continued; cleanup already frees cancelled and succeeded runs.
+func admissionHoldBlocksQueue(run domain.Run) bool {
+	if run.WorkflowID == domain.FreeCollaborationWorkflowID || run.AdmissionState == "released" || run.AdmissionState == "unstarted" {
+		return false
+	}
+	if !run.WorkspaceCleanedAt.IsZero() || run.IsWorkspace() || sharesWorkspace(run) {
+		return false
+	}
+	return run.Status == "failed"
+}
+
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "running" || run.Status == "queued" {
 		return
 	}
 	runnerID := e.defaultExecutionRunner(run)
+	// A preview hold postpones both archiving and the slot release. Releasing
+	// the slot here would mark the workspace cleaned without a saved checkpoint,
+	// so a retry or continue could no longer restore it while the preview still
+	// owns the files. The idle sweep picks the run up once the hold expires.
+	if run.Status == "failed" && run.WorkspaceCleanedAt.IsZero() && now.Before(run.WorkspaceCleanupNotBefore) {
+		return
+	}
 	if !run.WorkspaceCleanedAt.IsZero() {
 		// A checkpoint claim marks the workspace before its files are removed.
 		// Only its lease holder may release the slot while cleanup is in flight.
@@ -287,9 +325,21 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "cancelled" {
 		e.cleanupCancelledRunBranches(run)
 	}
+	// Drop any checkpoint the slot-release claim started, so a later continue
+	// or retry rebuilds the workspace instead of believing one is archived.
+	if admissionHoldBlocksQueue(run) && !idleSOPStatus(run) {
+		if err := e.repo.DiscardWorkspaceCheckpoints(run.ID); err != nil {
+			log.Printf("discard workspace checkpoint %s: %v", run.ID, err)
+		}
+	}
 	message := ""
 	if idleSOPStatus(run) {
 		message = "工作区已达到空闲时限，已归档回收并释放运行名额"
+	} else if admissionHoldBlocksQueue(run) {
+		// A failed run kept its slot past the idle grace because the idle sweep
+		// found nothing it could claim. continue/retry re-acquire the slot, so
+		// hand it back here or later runs queue forever.
+		message = "工作区已回收，已释放运行名额"
 	}
 	e.releaseCleanedRunAdmission(run, message)
 	log.Printf("cleaned workspace %s", run.ID)
@@ -589,9 +639,6 @@ func (e *Engine) reclaimSandboxes() {
 	if containers > 0 {
 		log.Printf("reclaimed %d finished sandbox container(s)", containers)
 	}
-	if idle := e.discardIdleRunContainers(context.Background(), time.Now().UTC()); idle > 0 {
-		log.Printf("discarded %d idle run environment(s)", idle)
-	}
 	liveDockerfiles, err := e.repo.LiveSandboxDockerfiles()
 	if err != nil {
 		log.Printf("skip cached docker image cleanup: load run Dockerfiles: %v", err)
@@ -608,6 +655,21 @@ func (e *Engine) reclaimSandboxes() {
 	}
 	if images > 0 {
 		log.Printf("reclaimed %d unused docker image cache tag(s)", images)
+	}
+}
+
+func (e *Engine) sweepIdleRunContainers(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if n := e.discardIdleRunContainers(ctx, time.Now().UTC()); n > 0 {
+			log.Printf("discarded %d idle run environment(s)", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -668,6 +730,9 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 	// Retry and Approve take this lock before resuming a run.
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
 	run, err := e.repo.RunWithNodes(runID)
 	if err != nil || run.ID == "" || !runContainerIdle(run, now) || e.foreignWorkspaceBind(run) {
 		return false
