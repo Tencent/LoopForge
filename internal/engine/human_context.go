@@ -48,19 +48,31 @@ func feedbackWithoutHumanContext(feedback, humanContext string) string {
 	if feedback == "" || humanContext == "" {
 		return feedback
 	}
-	stripped := feedback
-	for _, note := range append([]string{humanContext}, strings.Split(humanContext, humanContextSeparator)...) {
-		if note = strings.TrimSpace(note); note == "" {
-			continue
+	notes := append([]string{humanContext}, strings.Split(humanContext, humanContextSeparator)...)
+	for {
+		previous := feedback
+		for _, note := range notes {
+			if note = strings.TrimSpace(note); note == "" {
+				continue
+			}
+			block := humanContextLabel + note
+			if feedback == block {
+				return ""
+			}
+			if prefix, ok := strings.CutSuffix(feedback, "\n"+block); ok {
+				// composeHumanFeedback uses a blank line after the reason.
+				// Resume appends another note with a single newline.
+				if reason, composed := strings.CutSuffix(prefix, "\n"); composed {
+					return reason
+				}
+				feedback = prefix
+				break
+			}
 		}
-		block := humanContextLabel + note
-		stripped = strings.ReplaceAll(stripped, "\n\n"+block, "")
-		stripped = strings.ReplaceAll(stripped, block, "")
+		if feedback == previous {
+			return feedback
+		}
 	}
-	if stripped == feedback {
-		return feedback
-	}
-	return strings.TrimSpace(stripped)
 }
 
 func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {

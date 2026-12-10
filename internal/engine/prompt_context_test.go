@@ -46,6 +46,22 @@ func TestHumanContextReachesTheNodeOnce(t *testing.T) {
 	}
 }
 
+func TestRetryFeedbackPreservesReasonWhenNotesOverlap(t *testing.T) {
+	const first = "按接口文档核对"
+	const second = first + "超时字段"
+	history := first + humanContextSeparator + second
+	for _, reason := range []string{"再次重试", "", "保留原话\n\n" + humanContextLabel + first, "保留原话\n\n" + humanContextLabel + first + "\n引文结束"} {
+		got := feedbackWithoutHumanContext(composeHumanFeedback(reason, second), history)
+		if got != reason {
+			t.Errorf("reason %q became %q", reason, got)
+		}
+	}
+	feedback := "按原文处理\n\n" + humanContextLabel + second + "，其余照旧"
+	if got := feedbackWithoutHumanContext(feedback, history); got != feedback {
+		t.Errorf("feedback without an appended note was changed to %q", got)
+	}
+}
+
 // A role node's brief comes from the role prompt alone: the node's taskPrompt
 // (an approval node's 「需要确认什么」) never reaches it, while the run input
 // and upstream output always do, exactly once.
