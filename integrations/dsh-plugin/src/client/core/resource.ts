@@ -89,9 +89,14 @@ export class Resource<T> {
     }
   }
 
-  /** Loads now; concurrent calls share the request in flight. */
-  refresh(): Promise<void> {
-    if (this.controller && !this.controller.signal.aborted && this.store.get().loading) return Promise.resolve()
+  /**
+   * Loads now; concurrent calls share the request in flight. `force` abandons
+   * that request instead: an explicit check (e.g. "test connection") must
+   * reflect the state after the click, not an answer started before it.
+   */
+  refresh(options: { force?: boolean } = {}): Promise<void> {
+    if (!options.force && this.controller && !this.controller.signal.aborted && this.store.get().loading) return Promise.resolve()
+    if (options.force) this.controller?.abort()
     clearTimeout(this.timer)
     const controller = new AbortController()
     this.controller = controller

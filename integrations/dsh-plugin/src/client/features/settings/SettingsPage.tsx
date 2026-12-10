@@ -57,7 +57,7 @@ export function SettingsPage({ controller }: { controller: SettingsController })
       for (const delay of [0, 400, 800, 1600, 3200]) {
         await new Promise(resolve => window.setTimeout(resolve, delay))
         if (cancelled) return
-        await core.status.refresh()
+        await core.status.refresh({ force: true })
         const current = core.status.get().data
         if (!savedUrl || current?.baseUrl === savedUrl) return
       }
@@ -75,7 +75,7 @@ export function SettingsPage({ controller }: { controller: SettingsController })
           invalid={invalid.includes('baseUrl')} />
         <TokenField controller={controller} state={state} status={status.data} />
         <Row label={t('settings.status')}>
-          <ConnectionStatus status={status.data} loading={status.loading} error={status.error} dirty={dirty} onTest={() => core.status.refresh()} />
+          <ConnectionStatus status={status.data} loading={status.loading} error={status.error} dirty={dirty} onTest={() => core.status.refresh({ force: true })} />
         </Row>
         <Advanced label={t('settings.advanced')}>
           <UrlField controller={controller} state={state} field="studioUrl" label={t('settings.studio')} hint={t('settings.studio.hint')} disabled={disabled} invalid={invalid.includes('studioUrl')} />
