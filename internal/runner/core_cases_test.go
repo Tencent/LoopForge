@@ -278,6 +278,45 @@ func TestReadRunnerWorkspaceDispatch(t *testing.T) {
 	}
 }
 
+func TestRunnerConversationWorkspaceReadsDeepCheckout(t *testing.T) {
+	const runID = "runner-deep-clone"
+	const checkout = "services/region/账单"
+	base := t.TempDir()
+	dir := filepath.Join(base, "runs", runID, "workspace", filepath.FromSlash(checkout))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "README.md")
+	if err := os.WriteFile(file, []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cvRGit(t, dir, "init", "-q")
+	cvRGit(t, dir, "add", "README.md")
+	cvRGit(t, dir, "-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-qm", "initial")
+	if err := os.WriteFile(file, []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: base}, client: NewClient("http://127.0.0.1")}
+	t.Cleanup(func() { d.closeRunSandboxes(context.Background(), runID) })
+	path := checkout + "/README.md"
+	res := d.readRunnerWorkspace(t.Context(), domain.RunnerWorkspaceRequest{
+		RunID: runID, RunKind: domain.RunKindWorkspace, WorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		Operation: domain.RunnerWorkspaceOperationDiff, Path: path,
+		Sandbox: &domain.RunnerSandboxSpec{
+			Profile: domain.SandboxProfile{ID: "native-workspace", Driver: domain.SandboxDriverNative},
+		},
+		Workflow: &domain.WorkflowDefinition{ID: domain.ConversationWorkspaceWorkflowID},
+	})
+	var fileDiff struct{ Diff, Original, Modified string }
+	if res.Status != http.StatusOK || json.Unmarshal(res.Payload, &fileDiff) != nil {
+		t.Fatalf("Runner workspace diff = %d: %s %s", res.Status, res.Error, res.Payload)
+	}
+	if !strings.HasPrefix(fileDiff.Diff, "diff --git a/"+path+" b/"+path+"\n") ||
+		fileDiff.Original != "before\n" || fileDiff.Modified != "after\n" {
+		t.Fatalf("Runner file diff = %+v", fileDiff)
+	}
+}
+
 func TestDetectRuntimesReportsAgentCLIs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

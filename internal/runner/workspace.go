@@ -210,7 +210,7 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	}
 
 	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && request.Sandbox != nil && len(request.Repositories) == 0 {
-		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+		if discovered := gitwork.UnboundWorkspaceRepositories(ctx, root); len(discovered) > 0 {
 			task, err := d.workspaceSandboxTask(root, request)
 			if err != nil {
 				return runnerWorkspaceError(err)
@@ -804,10 +804,7 @@ func runnerReadWorkspaceDiff(ctx context.Context, root string, repositories []do
 		}
 		// Browsing must never take .git/index.lock: a concurrent preparation
 		// or commit would otherwise fail with "index.lock: File exists".
-		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}
-		if rel != "" {
-			args = append(args, filepath.FromSlash(rel))
-		}
+		args := gitwork.WorkspaceDiffArgs(repository.label, rel)
 		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, args...)
 		if err != nil {
 			return "", false, fmt.Errorf("read git diff: %w", err)

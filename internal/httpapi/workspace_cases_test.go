@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,10 +51,10 @@ func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
 	cvBGit(t, dir, "add", "README.md")
 	cvBGit(t, dir, "-c", "user.name=qa", "-c", "user.email=qa@example.test", "commit", "-m", "handoff")
 	cvBWrite(t, file, []byte("old\nnew receipt\n"))
-	run := domain.Run{Repositories: gitwork.UnboundWorkspaceRepositories(root)}
+	run := domain.Run{Repositories: gitwork.UnboundWorkspaceRepositories(t.Context(), root)}
 	calls := 0
 	ctx := gitwork.WithWorkspaceExecutor(context.Background(), func(ctx context.Context, checkout string, cmd gitwork.WorkspaceCommand) (string, error) {
-		if checkout != dir || !cmd.StdoutOnly {
+		if checkout != dir || !cmd.StdoutOnly || !cmd.Offline {
 			t.Fatalf("unexpected Git request at %q: %+v", checkout, cmd)
 		}
 		calls++
@@ -64,12 +65,74 @@ func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
 		t.Fatalf("changes = %+v, warning = %q", changes, warning)
 	}
 	diff, _, err := readWorkspaceDiff(ctx, root, run, changes[0].Path)
-	if err != nil || !strings.Contains(diff, "+new receipt") {
+	if err != nil || !strings.Contains(diff, "diff --git a/ledger/README.md b/ledger/README.md") || !strings.Contains(diff, "+new receipt") {
 		t.Fatalf("diff = %q, err = %v", diff, err)
 	}
 	base, _, err := readWorkspaceBaseFile(ctx, root, run, changes[0].Path)
 	if err != nil || base != "old\n" || calls < 3 {
 		t.Fatalf("base = %q, err = %v, calls = %d", base, err, calls)
+	}
+}
+
+func TestConversationWorkspaceChangesFindDeepCheckouts(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	run := domain.Run{
+		ID: "workspace-deep-clones", Kind: domain.RunKindWorkspace, Status: "waiting",
+		ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ResponsibleUserID: f.user.ID},
+		WorkflowSnapshot: domain.WorkflowDefinition{
+			ID: domain.ConversationWorkspaceWorkflowID, SandboxProfileID: "native-workspace",
+			SandboxSnapshot: &domain.RunnerSandboxSpec{
+				Profile: domain.SandboxProfile{ID: "native-workspace", Driver: domain.SandboxDriverNative},
+			},
+		},
+	}
+	if err := f.s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	root := f.e.RunWorkspace(run.ID)
+	checkouts := []string{"api", "services/region/账单", "worker"}
+	for _, checkout := range checkouts {
+		dir := filepath.Join(root, filepath.FromSlash(checkout))
+		file := filepath.Join(dir, "README.md")
+		cvBWrite(t, file, []byte("before\n"))
+		cvBGit(t, dir, "init", "-q")
+		cvBGit(t, dir, "add", "README.md")
+		cvBGit(t, dir, "-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-qm", "initial")
+		cvBWrite(t, file, []byte(checkout+" edited\n"))
+	}
+	get := func(suffix string, body any) {
+		t.Helper()
+		resp := cvBRequest(t, f, http.MethodGet, "/api/runs/"+run.ID+"/workspace"+suffix, nil, true)
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), body) != nil {
+			t.Fatalf("workspace %s = %d: %s", suffix, resp.Code, resp.Body.String())
+		}
+	}
+	var info struct {
+		Changes      []workspaceChange
+		Repositories []string
+		Warning      string
+	}
+	get("", &info)
+	if len(info.Changes) != len(checkouts) || len(info.Repositories) != len(checkouts) || info.Warning != "" {
+		t.Fatalf("workspace overview = %+v", info)
+	}
+	var combined struct{ Diff string }
+	get("/diff", &combined)
+	for i, checkout := range checkouts {
+		path := checkout + "/README.md"
+		if info.Changes[i].Path != path {
+			t.Fatalf("changed path = %q, want %q", info.Changes[i].Path, path)
+		}
+		header := "diff --git a/" + path + " b/" + path
+		if !strings.Contains(combined.Diff, header) {
+			t.Fatalf("missing %q from combined diff: %s", header, combined.Diff)
+		}
+		var file struct{ Diff, Original, Modified string }
+		get("/diff?path="+url.QueryEscape(path), &file)
+		if !strings.HasPrefix(file.Diff, header+"\n") || strings.Count(file.Diff, "diff --git ") != 1 ||
+			file.Original != "before\n" || file.Modified != checkout+" edited\n" {
+			t.Fatalf("file diff for %q = %+v", path, file)
+		}
 	}
 }
 

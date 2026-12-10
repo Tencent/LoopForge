@@ -22,8 +22,10 @@ type Checkout struct {
 }
 
 const (
-	checkoutScanDepth = 2
-	checkoutScanLimit = 50
+	checkoutScanDepth          = 2
+	workspaceBrowseScanDepth   = 8
+	checkoutScanLimit          = 50
+	checkoutScanDirectoryLimit = 5000
 )
 
 // Checkouts lists the git checkouts at most two directory levels below root
@@ -42,7 +44,7 @@ func CheckoutsIncludingNested(ctx context.Context, root string) []Checkout {
 }
 
 func checkouts(ctx context.Context, root string, includeNested bool) []Checkout {
-	dirs := checkoutDirectories(root, includeNested)
+	dirs := checkoutDirectories(ctx, root, checkoutScanDepth, includeNested)
 	out := []Checkout{}
 	for _, dir := range dirs {
 		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
@@ -69,11 +71,11 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 // UnboundWorkspaceRepositories returns relative paths for clones created by a chat
 // inside an initially empty workspace. A checkout at the root already has
 // the standard workspace label.
-func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
+func UnboundWorkspaceRepositories(ctx context.Context, root string) []domain.RepositoryContext {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
 		return nil
 	}
-	dirs := checkoutDirectories(root, false)
+	dirs := checkoutDirectories(ctx, root, workspaceBrowseScanDepth, false)
 	repositories := make([]domain.RepositoryContext, 0, len(dirs))
 	for _, dir := range dirs {
 		rel, _ := filepath.Rel(root, dir)
@@ -82,13 +84,18 @@ func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
 	return repositories
 }
 
-func checkoutDirectories(root string, includeNested bool) []string {
+func checkoutDirectories(ctx context.Context, root string, maxDepth int, includeNested bool) []string {
 	dirs := []string{}
+	visited := 0
+	scanDone := func() bool {
+		return len(dirs) >= checkoutScanLimit || visited >= checkoutScanDirectoryLimit || ctx.Err() != nil
+	}
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
-		if len(dirs) >= checkoutScanLimit {
+		if scanDone() {
 			return
 		}
+		visited++
 		// Only a real .git directory: a .git file or symlink could point
 		// the scan at a repository outside the workspace.
 		if info, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && info.IsDir() {
@@ -97,7 +104,7 @@ func checkoutDirectories(root string, includeNested bool) []string {
 				return
 			}
 		}
-		if depth == checkoutScanDepth {
+		if depth == maxDepth {
 			return
 		}
 		entries, err := os.ReadDir(dir)
@@ -105,6 +112,9 @@ func checkoutDirectories(root string, includeNested bool) []string {
 			return
 		}
 		for _, entry := range entries {
+			if scanDone() {
+				break
+			}
 			name := entry.Name()
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
 				continue

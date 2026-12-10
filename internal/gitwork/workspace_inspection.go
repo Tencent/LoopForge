@@ -78,6 +78,9 @@ func (w *workspaceInspection) git(input io.Reader, args ...string) ([]byte, erro
 		commonDir = filepath.Join(w.root.Name(), w.metadata.common)
 	}
 	opts := []string{"-c", "safe.directory=", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}
+	if args[0] == "diff" {
+		opts = append(opts, "-c", "core.quotePath=false")
+	}
 	cmd := checkoutCommand(ctx, worktree, gitDir, append(opts, args...)...)
 	// Start from the same executable-option overrides as checkout discovery.
 	// Exclude inherited overrides for the index, object store, and Git config.
