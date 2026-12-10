@@ -335,7 +335,10 @@ func (h *runsHandlers) run(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}
-			c.JSON(200, publicRun(v, false, locale.Request(c.Request)))
+			c.JSON(200, struct {
+				domain.Run
+				ReviewAccess runReviewAccess `json:"reviewAccess"`
+			}{publicRun(v, false, locale.Request(c.Request)), h.reviewAccess(c, v)})
 			return
 		}
 		if err := h.engine.DeleteRun(id); err != nil {
@@ -420,7 +423,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			return
 		}
 		defer body.Close()
-		fileName := artifactFileName(artifact)
+		fileName := runArtifactFilename(artifact)
 		isHTML := isHTMLRunArtifact(artifact)
 		c.Header("ETag", `"`+artifact.SHA256+`"`)
 		if c.Query("download") == "1" {
@@ -448,7 +451,14 @@ func (h *runsHandlers) run(c *gin.Context) {
 		} else if strings.HasPrefix(mediaType, "text/") && !strings.Contains(mediaType, ";") {
 			mediaType += "; charset=utf-8"
 		}
-		c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", fileName))
+		if !isHTML {
+			c.Header("Content-Security-Policy", "sandbox")
+		}
+		if cd := mime.FormatMediaType("inline", map[string]string{"filename": fileName}); cd != "" {
+			c.Header("Content-Disposition", cd)
+		} else {
+			c.Header("Content-Disposition", "inline")
+		}
 		c.DataFromReader(http.StatusOK, artifact.Size, mediaType, body, nil)
 	case "/api/runs/:id/approve":
 		var req domain.HumanDecision
@@ -478,9 +488,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/decline-retry":
-		var req struct {
-			NodeID string `json:"nodeId"`
-		}
+		var req domain.HumanDecision
 		if decode(c, &req) {
 			if !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
@@ -517,13 +525,20 @@ func (h *runsHandlers) run(c *gin.Context) {
 	}
 }
 
-// artifactFileName names a downloaded deliverable after the file it came from,
-// so a binary artifact keeps its extension instead of becoming a .txt file.
-func artifactFileName(artifact domain.Artifact) string {
-	if base := path.Base(artifact.Path); path.Ext(base) != "" && base != "." && base != "/" {
+// runArtifactFilename uses the delivered file's name where one is available.
+// Older records can carry only an artifact name and media type.
+func runArtifactFilename(artifact domain.Artifact) string {
+	if base := path.Base(strings.TrimSpace(artifact.Path)); path.Ext(base) != "" && base != "." {
 		return base
 	}
-	return artifact.Name + artifactExtension(artifact.MediaType)
+	name := path.Base(strings.TrimSpace(artifact.Name))
+	if name == "." || name == "/" {
+		name = "artifact"
+	}
+	if path.Ext(name) != "" {
+		return name
+	}
+	return name + artifactExtension(artifact.MediaType)
 }
 
 func baseMediaType(mediaType string) string {
