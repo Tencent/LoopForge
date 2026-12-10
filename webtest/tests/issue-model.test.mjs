@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from '../lib/load-app.mjs';
+import { loadApp, settle } from '../lib/load-app.mjs';
 
 test('issue model derives lanes, health, stages, outcomes, and action markup', async (t) => {
   const app = await loadApp();
@@ -145,6 +145,31 @@ test('issue model derives lanes, health, stages, outcomes, and action markup', a
   assert.match(app.document.querySelector('#issueActionPopover').textContent, /关闭需求/);
 });
 
+test('a tracker reopened into its own state offers the local reopen', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = structuredClone(app.evaluate(`(() => {
+    const base={id:'t1',source:'tapd',status:'closed',closeSource:'external',externalRef:{externalId:'T-1'}};
+    const reopened=['progressing','new','status_4'].map(s=>issueExternalReopened({...base,externalRef:{...base.externalRef,externalState:s}}));
+    return {
+      reopened,
+      stillClosed: [issueExternalReopened({...base,externalRef:{...base.externalRef,externalState:'closed'}}), issueExternalReopened({...base,externalRef:{...base.externalRef,externalState:'已关闭'}})],
+      manual: issueExternalReopened({...base,closeSource:'manual'}),
+      noRef: issueExternalReopened({...base,externalRef:null}),
+      hint: issueExecutionBlocked({...base,externalRef:{...base.externalRef,externalState:'progressing'}}),
+      terminal: ['done','rejected'].map(externalState=>issueExecutionBlocked({...base,externalRef:{...base.externalRef,externalState}})),
+      canReopen: issueCanReopen({...base,externalRef:{...base.externalRef,externalState:'progressing'}}),
+    };
+  })()`));
+  assert.deepEqual(result.reopened, [true, true, true]);
+  for(const hint of result.terminal){assert.match(hint,/平台/);assert.doesNotMatch(hint,/已重新打开/);}
+  assert.deepEqual(result.stillClosed, [false, false]);
+  assert.equal(result.manual, false);
+  assert.equal(result.noRef, false);
+  assert.match(result.hint, /重新打开/);
+  assert.equal(result.canReopen, true);
+});
+
 test('read-only project members can open requirements and logs without mutation controls', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -165,4 +190,72 @@ test('read-only project members can open requirements and logs without mutation 
   assert.doesNotMatch(result.row + result.detail, /data-(?:edit|delete|trigger|dispatch|retry|reopen)-issue/);
   assert.equal(result.writable, false);
   assert.equal(result.restored, true);
+});
+
+test('a discarded drawer load leaves no cached run or live stream for the issue', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  app.evaluate(`if(!(state.data.issues||[]).some(i=>i.id==='seed-issue'))state.data.issues.push({...structuredClone(state.data.issues[0]),id:'seed-issue'})`);
+  const issue = (id) => ({ ...app.evaluate(`structuredClone((state.data.issues||[]).find(i=>i.id==='seed-issue'))`), id, tasks: [] });
+  app.router.get('/api/issues/slow-live', async () => {
+    await sleep(150);
+    return { issue: issue('slow-live'), comments: [] };
+  });
+  app.router.get('/api/issues/fast-live', { issue: issue('fast-live'), comments: [] });
+  app.router.get('/api/issues/slow-live/requirement', async () => {
+    await sleep(150);
+    return {};
+  });
+  app.router.get('/api/issues/fast-live/requirement', {});
+  // The slow issue still has a run in progress, answered after the newer issue was picked.
+  let pickedFast = false;
+  app.router.get('/api/runs/run-for-slow-live', async () => {
+    for (let i = 0; i < 100 && !pickedFast; i++) await sleep(10);
+    return { id: 'run-for-slow-live', executionContext: { issueId: 'slow-live' }, status: 'running', nodes: {} };
+  });
+  const result = structuredClone(await app.evaluate(`(async () => {
+    state.data.tasks.push({id:'task-slow',issueId:'slow-live',runId:'run-for-slow-live',status:'running',createdAt:'2026-12-07T00:00:00Z'});
+    state.data.runs=[]; state.drawerOpen=false; state.selectedIssue=null;
+    const slow=openIssueDetail('slow-live');
+    await openIssueDetail('fast-live');
+    return {picked:state.selectedIssue};
+  })()`));
+  pickedFast = true;
+  await settle(3);
+  await sleep(400);
+  await settle(3);
+  const after = structuredClone(app.evaluate(`({
+    runs: (state.data.runs||[]).map(r=>r.id),
+    selected: state.selectedIssue,
+    data: state.issueDetailData?.issue?.id||null,
+    run: state.issueDetailData?.run?.id||null,
+    body: document.querySelector('#issueDetailBody').textContent,
+  })`));
+  assert.equal(result.picked, 'fast-live');
+  assert.deepEqual(after.runs.filter((id) => id === 'run-for-slow-live'), [], 'a discarded load must not cache its run');
+  assert.equal(after.selected, 'fast-live');
+  assert.equal(after.data, 'fast-live');
+  assert.notEqual(after.run, 'run-for-slow-live');
+  assert.doesNotMatch(after.body, /加载失败/);
+});
+
+test('a synced issue keeps its local status until the user reopens it', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const result = structuredClone(app.evaluate(`(() => {
+    const issue = {id:'sync-local',title:'Local status',source:'github',status:'in_progress',closeSource:'external',
+      externalRef:{externalState:'open'},projectId:state.projectFilter};
+    const closed={...issue,externalRef:{externalState:'closed'}};
+    return {
+      reopen: reopenDeliveredButton(issue),
+      before: reopenDeliveredButton(closed),
+      stage: issueCurrentStage(issue).key,
+      hint: issueExecutionBlocked(issue),
+    };
+  })()`));
+  assert.equal(result.before, '');
+  assert.match(result.reopen, /data-reopen-issue/);
+  assert.equal(result.stage, 'closed');
+  assert.match(result.hint, /在平台重新打开/);
 });

@@ -294,6 +294,13 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		f.Code, f.Phase = "UPSTREAM_UNAVAILABLE", "provider"
 		f.Message = lang.Text("模型服务暂时不可用", "The model provider is temporarily unavailable.")
 		f.Suggestion = lang.Text("请稍后再试，或切换模型服务。", "Try again later or switch to another model provider.")
+	// Only the platform's own "Base URL not filled in" errors (internal/runtime/agent_cli.go,
+	// cli_models_probe.go). A configured-but-unreachable or malformed Base URL must keep its
+	// network / validation classification, so a bare "base url" mention is not enough.
+	case has("需要在个人配置中填写 base url", "请先在个人配置中填写模型服务的 base url", "fill in the base url", "missing base url", "base url is required", "base_url is required"):
+		f.Code, f.Phase = "MODEL_CONFIG_INCOMPLETE", "setup"
+		f.Message = lang.Text("所选 CLI 还没有配置模型服务地址（Base URL）", "The selected CLI has no model service Base URL yet.")
+		f.Suggestion = lang.Text("请到「个人配置 → 模型与 API Key」为这个 CLI 填写 Base URL 后重试。", "Fill in the Base URL for this CLI under My settings → Models and API keys, then try again.")
 	case has("connection refused", "connection reset", "connection closed", "network interrupted", "network error", "network_error", "no such host", "dial tcp", "tls handshake", "tls: ", "i/o timeout", "broken pipe", "stream disconnected", "econnreset", "econnrefused", "unexpected eof"):
 		f.Code, f.Phase = "NETWORK_ERROR", "connection"
 		f.Message = lang.Text("CLI 与模型服务连接失败或连接中断", "The CLI could not connect to the model provider or the connection dropped.")

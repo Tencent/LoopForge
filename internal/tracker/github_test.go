@@ -258,3 +258,64 @@ func TestGitHubImportUsesTheImportingProjectOwnersToken(t *testing.T) {
 		}
 	}
 }
+
+// A GitHub pull refreshes tracker data like Gongfeng/TAPD: an existing issue
+// keeps its platform status when GitHub closes it (the raw closed state still
+// blocks execution), while an issue first seen closed is imported closed.
+func TestGitHubPullKeepsLocalStatusWhenClosedRemotely(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutUser(domain.User{LoginName: "github-owner", GitToken: "project-owner-token"}); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := st.UserByLoginName("github-owner")
+	if err := st.SaveGitHTTPCredential(u.ID, "", domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub}, Token: "project-owner-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutProject(domain.Project{ID: "public", Name: "Public", OwnerID: u.ID}); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Repository{ID: "github-repo", ProjectID: "public", Provider: "github", Name: "repo", GongfengProjectID: "github:example/repo", DefaultBranch: "main", WebURL: "https://github.com/example/repo"}
+	if err := st.PutRepository(r); err != nil {
+		t.Fatal(err)
+	}
+	state2 := "open"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method != "GET" || req.URL.Path != "/repos/example/repo/issues" {
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(404)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":10,"number":2,"title":"Remote issue","body":"Brief","state":"` + state2 + `","html_url":"https://github.com/example/repo/issues/2"},{"id":12,"number":4,"title":"Closed before import","body":"Old","state":"closed","html_url":"https://github.com/example/repo/issues/4"}]`))
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.githubAPIBase = srv.URL
+	if _, err := s.pullGitHubIssues(st, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Issue("gh-github-repo-4"); got.Status != "closed" || got.CloseSource != "external" {
+		t.Fatalf("issue closed before import: status=%s closeSource=%s", got.Status, got.CloseSource)
+	}
+	issue, _ := st.Issue("gh-github-repo-2")
+	issue.Status = "in_progress"
+	if err := st.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	state2 = "closed"
+	if _, err := s.pullGitHubIssues(st, r); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.Issue(issue.ID)
+	if got.Status != "in_progress" || got.CloseSource != "" || got.ExternalRef == nil || got.ExternalRef.ExternalState != "closed" {
+		t.Fatalf("remote close took over the local status: status=%s closeSource=%s ref=%+v", got.Status, got.CloseSource, got.ExternalRef)
+	}
+	if got.ExecutionBlockedReason() == "" {
+		t.Fatal("externally closed GitHub issue must not be executable")
+	}
+}

@@ -44,7 +44,7 @@ function projectWizardDirty(){
 }
 function projectWizardConfirmDiscard(message){
   if(!projectWizardDirty())return Promise.resolve(true);
-  return afConfirm({title:'放弃未保存的修改？',message,danger:true,confirmText:'放弃修改',cancelText:'继续编辑'});
+  return afConfirm({title:'放弃未保存的修改？',message,danger:true,confirmText:'放弃修改',cancelText:lfT('继续编辑','Keep editing')});
 }
 function projectWizardMark(step,done){
   const w=projectWizard;
@@ -132,7 +132,7 @@ async function projectWizardRemoveRepo(repoId){
   const w=projectWizard,project=projectWizardProject(),repo=projectWizardRepos().find(r=>r.id===repoId);
   if(!w||w.saving||!project||!repo)return false;
   const name=repo.name||repo.gongfengProjectId||repo.id,isDefault=project.defaultRepositoryId===repo.id;
-  const confirmed=await afConfirm({title:pwText('移除仓库','Remove repository'),message:pwText(`确定移除仓库「${name}」吗？${isDefault?'\n\n这是当前的默认仓库，移除后会把剩余的第一个仓库设为默认。':''}`,`Remove repository “${name}”?${isDefault?'\n\nThis is the current default repository. Removing it sets the first remaining repository as default.':''}`),danger:true,confirmText:pwText('移除','Remove'),cancelText:pwText('取消','Cancel')});
+  const confirmed=await afConfirm({title:pwText('移除仓库','Remove repository'),message:pwText(`确定移除仓库「${name}」吗？${isDefault?'\n\n这是当前的默认仓库，移除后会把剩余的第一个仓库设为默认。':''}`,`Remove repository “${name}”?${isDefault?'\n\nThis is the current default repository. Removing it sets the first remaining repository as default.':''}`),messageData:true,danger:true,confirmText:pwText('移除','Remove'),cancelText:pwText('取消','Cancel')});
   if(!confirmed||projectWizard!==w)return false;
   let notice=pwText(`已移除仓库「${name}」`,`Removed repository “${name}”`),tone='ok';
   const ok=await projectWizardRequest(async()=>{
