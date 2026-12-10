@@ -140,7 +140,11 @@ func checkoutDirectories(ctx context.Context, root string, maxDepth int, include
 		}
 	}
 	// The scan order decides which clones fit the budget, but callers keep
-	// listing them in path order, as the previous depth-first walk did.
+	// listing them in byte order of the relative path. That is not always the
+	// order the previous depth-first walk discovered: a directory named "a-b"
+	// or "a.c" sorts before "a/x" here, while the walk visited a/x first. Only
+	// names containing '-' or '.' are affected, and the changes panel's default
+	// selection follows this list, so keep it stable and documented.
 	sort.Strings(dirs)
 	return dirs
 }
