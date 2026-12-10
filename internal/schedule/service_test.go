@@ -909,3 +909,110 @@ func TestStartAfterDefersInterruptedJobRecoveryUntilGateCloses(t *testing.T) {
 	svc.Stop()
 	svc.Stop()
 }
+
+// 一个需求绑定的 LOOP 被删除后（先关闭需求、删除 LOOP、再重新打开），
+// 触发任务不应因为这一条坏数据中止整批派发。
+func TestRunJobSkipsIssuesWhoseWorkflowNoLongerExists(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	for _, issue := range []domain.Issue{
+		{ID: "stale", ProjectID: "platform", Status: "todo", Title: "stale"},
+		{ID: "healthy", ProjectID: "platform", Status: "todo", Title: "healthy"},
+	} {
+		if issue.ID == "stale" {
+			issue.WorkflowID = "deleted-wf"
+		}
+		if err := st.PutIssue(issue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := domain.ScheduleJob{ID: "job", ProjectID: "platform", WorkflowID: "wf", UseIssueWorkflow: true, IssueStatuses: []string{"todo"}, Enabled: true}
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	var dispatched []string
+	svc := New(st, tracker.NewService(), func(_ domain.ScheduleJob, issue domain.Issue, _ string) error {
+		if issue.WorkflowID == "deleted-wf" {
+			return errors.New("workflow not found")
+		}
+		dispatched = append(dispatched, issue.ID)
+		return st.PutTask(domain.Task{ID: "task-" + issue.ID, IssueID: issue.ID, WorkflowID: "wf", Status: "queued"})
+	})
+	result, err := svc.RunJob(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(dispatched, ",") != "healthy" || result.LastDispatched != 1 || result.LastPulled != 2 || result.LastStatus != "success" {
+		t.Fatalf("dispatched=%v result=%+v", dispatched, result)
+	}
+}
+
+// 如果所有候选需求绑定的 LOOP 都已不存在，任务仍要失败并给出可定位的错误，
+// 而不是报一个没有任何上下文的 workflow not found。
+func TestRunJobFailsClearlyWhenEveryWorkflowIsGone(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutIssue(domain.Issue{ID: "stale", ProjectID: "platform", Status: "todo", Title: "走查需求", WorkflowID: "deleted-wf"}); err != nil {
+		t.Fatal(err)
+	}
+	job := domain.ScheduleJob{ID: "job", ProjectID: "platform", WorkflowID: "wf", UseIssueWorkflow: true, IssueStatuses: []string{"todo"}, Enabled: true}
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(st, tracker.NewService(), func(domain.ScheduleJob, domain.Issue, string) error {
+		return errors.New("workflow not found")
+	})
+	result, err := svc.RunJob(job.ID)
+	if err == nil {
+		t.Fatal("expected the job to fail when no issue can be dispatched")
+	}
+	if result.LastStatus != "failed" || !strings.Contains(result.LastError, "走查需求") || !strings.Contains(result.LastError, "LOOP") {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+// 任务默认 LOOP 被删除是任务级配置错误：任务在第一次失败后中止，不再尝试
+// 其余候选需求（否则它们会同样失败并被置为 blocked，错误还会归咎于需求），
+// 错误信息指向任务配置而不是需求绑定。
+func TestRunJobAbortsOnFirstFailureWhenDefaultWorkflowIsGone(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	for _, id := range []string{"r1", "r2", "r3"} {
+		if err := st.PutIssue(domain.Issue{ID: id, ProjectID: "platform", Status: "todo", Title: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := domain.ScheduleJob{ID: "job", ProjectID: "platform", WorkflowID: "deleted-default", IssueStatuses: []string{"todo"}, Enabled: true}
+	if err := st.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	svc := New(st, tracker.NewService(), func(domain.ScheduleJob, domain.Issue, string) error {
+		calls++
+		return errors.New("workflow not found")
+	})
+	result, err := svc.RunJob(job.ID)
+	if err == nil {
+		t.Fatal("expected the job to fail")
+	}
+	if calls != 1 {
+		t.Fatalf("dispatch attempted %d times, want 1 (abort after the first task-level failure)", calls)
+	}
+	if result.LastStatus != "failed" || !strings.Contains(result.LastError, "默认 LOOP") || strings.Contains(result.LastError, "r1、") {
+		t.Fatalf("result=%+v", result)
+	}
+	for _, id := range []string{"r1", "r2", "r3"} {
+		if st.IssueHasTask(id) {
+			t.Fatalf("issue %s got a task despite the task-level configuration error", id)
+		}
+	}
+}
