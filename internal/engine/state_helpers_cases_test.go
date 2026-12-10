@@ -359,6 +359,15 @@ func TestSafeGitRefAndNodeFormattingHelpers(t *testing.T) {
 	if lostCLISession("", nil) || !lostCLISession("", errors.New("Session not found")) || !lostCLISession("No conversation found", nil) {
 		t.Fatal("lost session")
 	}
+	if !lostCLISession(`dsh: session "session-227111a0-1a78" does not exist; omit --session-id to start a new Session`, nil) {
+		t.Fatal("lost session: dsh does-not-exist wording")
+	}
+	if lostCLISession("project does not exist", nil) {
+		t.Fatal("lost session: unrelated does-not-exist must not match")
+	}
+	if lostCLISession("FAIL: session does not exist in cache\nok", nil) {
+		t.Fatal("lost session: unquoted session text must not match")
+	}
 	if len(clipHumanGateDetail(strings.Repeat("x ", 400))) > 303 || clipHumanGateDetail(" a \n b ") != "a b" {
 		t.Fatal("gate clipping")
 	}
