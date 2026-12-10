@@ -164,11 +164,57 @@ func (h *tasksHandlers) syncTasks() {
 		_ = h.repo.UpdateTaskStatus(task, status)
 		tasks[i].Status = status
 	}
-	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
+	latest := latestTaskByIssue(tasks)
+	for issueID, task := range keepLiveLanes(tasks, latest) {
+		latest[issueID] = task
+	}
+	h.syncIssuesToLatestTask(latest)
 }
 
-// latestTaskByIssue picks each issue's newest task: the later CreatedAt wins,
-// and on a tie the larger ID wins. Tasks without an IssueID are skipped.
+// keepLiveLanes keeps a requirement on a lane that is still working when the
+// newest-CreatedAt choice settled it on a lane that already finished.
+//
+// CreatedAt is not always a lane's creation order: PutTask stamps it when the
+// row is first written and dispatch writes the task before it starts the run,
+// so a lane that waits behind the executor limit can carry a later instant
+// than a re-dispatched lane that already reached a gate and settled. On an
+// exact tie taskNewer already prefers the live lane; this covers the strictly
+// later settled lane. Among several live lanes a freshly queued one (the
+// engine has not started it yet) outranks a running one, then the ID keeps the
+// choice stable.
+func keepLiveLanes(tasks []domain.Task, latest map[string]domain.Task) map[string]domain.Task {
+	live := map[string]domain.Task{}
+	for _, task := range tasks {
+		if !laneLive(task.Status) {
+			continue
+		}
+		prev, ok := live[task.IssueID]
+		if !ok || (task.Status == "queued" && prev.Status != "queued") ||
+			(task.Status == prev.Status && task.ID > prev.ID) {
+			live[task.IssueID] = task
+		}
+	}
+	out := make(map[string]domain.Task, len(live))
+	for issueID, task := range live {
+		if chosen, ok := latest[issueID]; ok && laneLive(chosen.Status) {
+			continue
+		}
+		out[issueID] = task
+	}
+	return out
+}
+
+// latestTaskByIssue picks each issue's newest task: the later CreatedAt wins.
+// An exact tie needs the same instant down to the nanosecond stored in the
+// payload: dispatch stamps each task with time.Now(), so freshly created
+// lanes never tie, and the store returns rows in no defined order (payloadList
+// has no ORDER BY and the sort in TasksRepo.Tasks is not stable), so the input
+// order must not decide one. On a tie the live lane wins (queued/dispatched/
+// running over settled lanes): linking an issue to its latest task exists to
+// keep the requirement 进行中 while a lane still works, and ID text is not a
+// creation signal ("task-<unixnano>" rerun lanes sort before "task-primary-
+// <hash>" ones). Two live or two settled lanes fall back to the ID for a
+// stable, repeatable choice. Tasks without an IssueID are skipped.
 func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 	latest := map[string]domain.Task{}
 	for _, task := range tasks {
@@ -176,11 +222,35 @@ func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 			continue
 		}
 		prev, ok := latest[task.IssueID]
-		if !ok || task.CreatedAt.After(prev.CreatedAt) || (task.CreatedAt.Equal(prev.CreatedAt) && task.ID > prev.ID) {
+		if !ok || taskNewer(task, prev) {
 			latest[task.IssueID] = task
 		}
 	}
 	return latest
+}
+
+// taskNewer reports whether a is the lane to link the issue to: a strictly
+// later CreatedAt always wins; on an exact tie a live lane outranks a settled
+// one, then the ID keeps the choice stable whatever order the store returned.
+func taskNewer(a, b domain.Task) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.After(b.CreatedAt)
+	}
+	liveA, liveB := laneLive(a.Status), laneLive(b.Status)
+	if liveA != liveB {
+		return liveA
+	}
+	return a.ID > b.ID
+}
+
+// laneLive reports whether a task status means the lane is still working.
+// It mirrors the statuses issueStatusFromLatestTask maps to 进行中.
+func laneLive(status string) bool {
+	switch status {
+	case "queued", "dispatched", "running":
+		return true
+	}
+	return false
 }
 
 // syncIssuesToLatestTask points every issue at its latest task and derives the
@@ -203,6 +273,24 @@ func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
 			return nil
 		})
 	}
+}
+
+// markIssueRunActive points a just-dispatched requirement at its new task and
+// marks it 进行中. Every dispatch is a new lane of work: a delivered requirement
+// (已完成) and one whose earlier LOOP settled (评审中/已阻塞/已取消) must show it
+// while the new run works, not after the run's first node starts.
+func markIssueRunActive(d *deps, issueID, taskID string) {
+	if issueID == "" || taskID == "" || d == nil || d.repo == nil {
+		return
+	}
+	_, _ = d.repo.PatchIssue(issueID, func(current *domain.Issue) error {
+		if strings.EqualFold(current.Status, "closed") {
+			return nil
+		}
+		current.LatestTaskID = taskID
+		current.Status = "in_progress"
+		return nil
+	})
 }
 
 // rejectBlockedIssueRun 由 tasks/runs 两个领域共同调用（跨领域共享走包级函数）。
@@ -242,7 +330,7 @@ func issueStatusFromLatestTask(issue domain.Issue, taskStatus string) string {
 		return "done"
 	}
 	switch taskStatus {
-	case "running":
+	case "running", "queued", "dispatched":
 		return "in_progress"
 	case "completed":
 		if issue.Status == "done" {
