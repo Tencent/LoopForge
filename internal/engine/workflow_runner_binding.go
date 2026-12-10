@@ -126,11 +126,13 @@ func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) err
 // ValidateWorkflowRunnerBindings is the save-time check for a project LOOP.
 // With known false it checks every step of the graph. With known true,
 // previous is the stored LOOP and only the steps this save changes are
-// checked: a step whose machine binding the save adds or moves, and a step of
-// the saved LOOP itself whose CLI ask the save changes. A save that keeps both
-// never blocks an edit after the machine drops a CLI (the run checks it at
-// start), while a changed binding or a changed CLI ask is checked as fully as
-// before.
+// checked: a step the save adds, a step whose machine binding the save adds or
+// moves, and a step of the saved LOOP itself whose CLI ask the save changes.
+// When the save moves the whole graph onto another machine (including the
+// first machine it gets), every step now runs there, so the whole graph is
+// checked as well. A save that keeps the machine and asks never blocks an edit
+// after the machine drops a CLI (the run checks it at start), while a changed
+// binding or a changed CLI ask is checked as fully as before.
 func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefinition, known bool) error {
 	projectID := strings.TrimSpace(wf.ProjectID)
 	if projectID == "" {
@@ -157,11 +159,19 @@ func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefi
 	}
 	changed := map[string]string{}
 	if known {
-		before := e.storedWorkflowGraph(prev, projectID)
-		after := e.storedWorkflowGraph(wf, projectID)
-		for key, runnerID := range after {
-			if before[key] != runnerID {
-				changed[key] = runnerID
+		// Moving the graph onto another machine (or giving it one for the first
+		// time) puts every step on that machine, so check the whole graph.
+		prevBinding, prevErr := e.workflowRunnerBinding(prev, projectID)
+		if prevErr != nil || prevBinding.runnerID != binding.runnerID {
+			known = false
+		} else {
+			before := e.storedWorkflowGraph(prev, projectID)
+			after := e.storedWorkflowGraph(wf, projectID)
+			for key, runnerID := range after {
+				// A key missing before is a step or nested LOOP this save adds.
+				if old, existed := before[key]; !existed || old != runnerID {
+					changed[key] = runnerID
+				}
 			}
 		}
 	}
@@ -214,10 +224,10 @@ func graphPathFrom(root, wfID, nodeID string) string {
 	return wfID + "\x00" + nodeID
 }
 
-// storedWorkflowGraph maps each step of the graph to the machine it binds.
-// The saved LOOP's own definition comes from the save; nested LOOPs resolve
-// from the repository, so a parent save compares what it stores, not its own
-// proposal.
+// storedWorkflowGraph maps each step of the graph to the machine it binds and
+// includes steps that bind none. The saved LOOP's own definition comes from
+// the save; nested LOOPs resolve from the repository, so a parent save compares
+// what it stores, not its own proposal.
 func (e *Engine) storedWorkflowGraph(wf domain.WorkflowDefinition, projectID string) map[string]string {
 	out := make(map[string]string)
 	root := strings.TrimSpace(wf.ID)
@@ -233,9 +243,9 @@ func (e *Engine) storedWorkflowGraph(wf domain.WorkflowDefinition, projectID str
 		},
 	}
 	_ = e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
-		if runnerID := nodeRunnerBinding(current, node, projectID, view); runnerID != "" {
-			out[graphPathFrom(root, current.ID, node.ID)] = runnerID
-		}
+		// Keep steps that bind no machine too: a key missing from the previous
+		// graph then tells a step this save adds apart from one it keeps.
+		out[graphPathFrom(root, current.ID, node.ID)] = nodeRunnerBinding(current, node, projectID, view)
 		return nil
 	})
 	return out

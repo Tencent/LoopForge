@@ -27,7 +27,7 @@ func (h issuesHandlers) bindIssueRunner(c *gin.Context, issue *domain.Issue, req
 	user, signedIn := h.requestUser(c.Request, true)
 	runner, ok := h.repo.Runner(issue.ExecutionRunnerID)
 	if !signedIn || !ok || !h.repo.CanUseRunner(runner, issue.ProjectID, user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只能指定已共享给当前项目的执行机器"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "只能指定已共享给当前项目的执行机器" + unsharedRunnerName(runner, ok, user, signedIn)})
 		return false
 	}
 	return true

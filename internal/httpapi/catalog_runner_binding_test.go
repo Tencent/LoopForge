@@ -417,3 +417,225 @@ func TestIssueExecutionRunnerOverridesStepBinding(t *testing.T) {
 		t.Fatalf("after clearing, preflight = %v, want the step binding", out)
 	}
 }
+
+// A save that puts the whole graph on a new machine (or gives it one for the
+// first time) runs every step there, so the CLI of every step is checked.
+func TestWorkflowSaveChecksWholeGraphWhenMachineChanges(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "runner-whole-graph", Name: "Runner whole graph", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Runner{ID: "claude-only-box", Name: "Box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "claude-code", Status: domain.RuntimeStatusOnline}}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path string, body any, status int) string {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPut, path, body, true)
+		if rec.Code != status {
+			t.Fatalf("PUT %s = %d, want %d: %s", path, rec.Code, status, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	role := domain.AgentDefinition{ID: "whole-codex-role", Name: "Codex role", ProjectID: project.ID, ExecutorID: "codex", Prompt: "x"}
+	put("/api/agents", role, http.StatusOK)
+
+	// (a) A step gains the machine while an unbound sibling asks for Codex.
+	loop := domain.WorkflowDefinition{
+		ID: "whole-loop", Name: "Whole LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "a", Name: "A", Type: "script", Script: "true"},
+			{ID: "b", Name: "B", Type: "agent", AgentID: role.ID},
+		},
+	}
+	var saved domain.WorkflowDefinition
+	if err := json.Unmarshal([]byte(put("/api/workflows", loop, http.StatusOK)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved.Nodes[0].ExecutionRunnerID = machine.ID
+	if body := put("/api/workflows", saved, http.StatusBadRequest); !strings.Contains(body, "B」使用 Codex") || !strings.Contains(body, "未启用该 CLI") {
+		t.Fatalf("a binding that moves the graph onto the machine = %s", body)
+	}
+
+	// A new step that lands on the stored machine is checked as well.
+	fresh := domain.WorkflowDefinition{
+		ID: "whole-loop-new", Name: "Whole new LOOP", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "a", Name: "A", Type: "script", Script: "true", ExecutionRunnerID: machine.ID}},
+	}
+	if err := json.Unmarshal([]byte(put("/api/workflows", fresh, http.StatusOK)), &fresh); err != nil {
+		t.Fatal(err)
+	}
+	fresh.Nodes = append(fresh.Nodes, domain.WorkflowNode{ID: "c", Name: "C", Type: "agent", AgentID: role.ID})
+	if body := put("/api/workflows", fresh, http.StatusBadRequest); !strings.Contains(body, "C」使用 Codex") {
+		t.Fatalf("a newly added step on the stored machine = %s", body)
+	}
+
+	// (b) A parent LOOP already bound to the machine gains a nested LOOP whose
+	// role asks Codex; the nested steps now run on the same machine.
+	child := domain.WorkflowDefinition{
+		ID: "whole-child", Name: "Child", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: role.ID}},
+	}
+	put("/api/workflows", child, http.StatusOK)
+	parent := domain.WorkflowDefinition{
+		ID: "whole-parent", Name: "Parent", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "build", Name: "Build", Type: "script", Script: "true", ExecutionRunnerID: machine.ID}},
+	}
+	if err := json.Unmarshal([]byte(put("/api/workflows", parent, http.StatusOK)), &parent); err != nil {
+		t.Fatal(err)
+	}
+	parent.Nodes = append(parent.Nodes, domain.WorkflowNode{ID: "run", Name: "Run child", Type: "sop", SOPWorkflowID: child.ID})
+	if body := put("/api/workflows", parent, http.StatusBadRequest); !strings.Contains(body, "Child / Review」使用 Codex") {
+		t.Fatalf("a nested LOOP added to a bound parent = %s", body)
+	}
+}
+
+func runnerBindingRevisions(t *testing.T, f cvBHTTPFixture, kind, id string) []domain.DefinitionRevision {
+	t.Helper()
+	rec := cvBRequest(t, f, http.MethodGet, "/api/"+kind+"/"+id+"/revisions", nil, true)
+	var revisions []domain.DefinitionRevision
+	if err := json.Unmarshal(rec.Body.Bytes(), &revisions); err != nil {
+		t.Fatalf("%s revisions = %d: %v %s", kind, rec.Code, err, rec.Body)
+	}
+	return revisions
+}
+
+// Restoring a role revision re-checks the CLI it asks of the stored machine,
+// exactly as saving the same definition would.
+func TestAgentRevisionRestoreChecksCLI(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "runner-agent-restore", Name: "Runner agent restore", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Runner{ID: "restore-agent-box", Name: "Box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}, {Provider: "claude-code", Status: domain.RuntimeStatusOnline}}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	role := domain.AgentDefinition{ID: "restore-agent-role", Name: "Role", ProjectID: project.ID, ExecutorID: "codex", ExecutionRunnerID: machine.ID, Prompt: "x"}
+	saved := cvBRequest(t, f, http.MethodPut, "/api/agents", role, true)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save role v1 = %d: %s", saved.Code, saved.Body)
+	}
+	var v1 domain.AgentDefinition
+	if err := json.Unmarshal(saved.Body.Bytes(), &v1); err != nil {
+		t.Fatal(err)
+	}
+	v2 := v1
+	v2.ExecutorID = "claude"
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", v2, true); rec.Code != http.StatusOK {
+		t.Fatalf("save role v2 = %d: %s", rec.Code, rec.Body)
+	}
+	codexRevision := ""
+	for _, rev := range runnerBindingRevisions(t, f, "agents", role.ID) {
+		var payload domain.AgentDefinition
+		if json.Unmarshal(rev.Payload, &payload) == nil && payload.ExecutorID == "codex" {
+			codexRevision = rev.ID
+		}
+	}
+	if codexRevision == "" {
+		t.Fatal("no revision of the codex role")
+	}
+	// The machine now only offers Claude Code.
+	machine.Runtimes = []domain.RunnerRuntime{{Provider: "claude-code", Status: domain.RuntimeStatusOnline}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	rec := cvBRequest(t, f, http.MethodPost, "/api/agents/"+role.ID+"/revisions/"+codexRevision+"/restore", nil, true)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "未启用该 CLI") {
+		t.Fatalf("restoring a revision whose CLI the machine dropped = %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// Restoring a LOOP revision whose bindings and CLI asks did not change must
+// keep working after the machine drops a CLI, the symptom this PR fixes.
+func TestWorkflowRevisionRestoreKeepsUnchangedBinding(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "runner-loop-restore", Name: "Runner loop restore", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Runner{ID: "restore-loop-box", Name: "Box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline,
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}, {Provider: "claude-code", Status: domain.RuntimeStatusOnline}}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	role := domain.AgentDefinition{ID: "restore-loop-role", Name: "Codex role", ProjectID: project.ID, ExecutorID: "codex", ExecutionRunnerID: machine.ID, Prompt: "x"}
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", role, true); rec.Code != http.StatusOK {
+		t.Fatalf("save role = %d: %s", rec.Code, rec.Body)
+	}
+	loop := domain.WorkflowDefinition{
+		ID: "restore-loop", Name: "L v1", ProjectID: project.ID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "a", Name: "A", Type: "agent", AgentID: role.ID}},
+	}
+	saved := cvBRequest(t, f, http.MethodPut, "/api/workflows", loop, true)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save LOOP v1 = %d: %s", saved.Code, saved.Body)
+	}
+	var v1 domain.WorkflowDefinition
+	if err := json.Unmarshal(saved.Body.Bytes(), &v1); err != nil {
+		t.Fatal(err)
+	}
+	v2 := v1
+	v2.Name = "L v2"
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/workflows", v2, true); rec.Code != http.StatusOK {
+		t.Fatalf("save LOOP v2 = %d: %s", rec.Code, rec.Body)
+	}
+	v1Revision := ""
+	for _, rev := range runnerBindingRevisions(t, f, "workflows", loop.ID) {
+		var payload domain.WorkflowDefinition
+		if json.Unmarshal(rev.Payload, &payload) == nil && payload.Name == "L v1" {
+			v1Revision = rev.ID
+		}
+	}
+	if v1Revision == "" {
+		t.Fatal("no revision of LOOP v1")
+	}
+	machine.Runtimes = []domain.RunnerRuntime{{Provider: "claude-code", Status: domain.RuntimeStatusOnline}}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	rec := cvBRequest(t, f, http.MethodPost, "/api/workflows/"+loop.ID+"/revisions/"+v1Revision+"/restore", nil, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restoring a rename-only LOOP revision = %d: %s", rec.Code, rec.Body)
+	}
+	var restored domain.WorkflowDefinition
+	if err := json.Unmarshal(rec.Body.Bytes(), &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.Name != "L v1" {
+		t.Fatalf("restored LOOP = %+v", restored)
+	}
+}
+
+// The requirement binding refused for an unshared machine still names the
+// machine to its owner, matching the catalog binding error.
+func TestIssueRunnerBindingNamesUnsharedMachine(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	project := domain.Project{ID: "runner-issue-name", Name: "Runner issue name", OwnerID: f.user.ID}
+	if err := f.s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Runner{ID: "issue-name-box", Name: "My private box", OwnerUserID: f.user.ID, Status: domain.RunnerStatusOnline}
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	rec := cvBRequest(t, f, http.MethodPut, "/api/issues", map[string]any{
+		"projectId": project.ID, "title": "Pick a machine", "executionRunnerId": machine.ID,
+	}, true)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "「My private box」还没有共享给这个项目") {
+		t.Fatalf("issue bound to an unshared machine = %d: %s", rec.Code, rec.Body)
+	}
+}
