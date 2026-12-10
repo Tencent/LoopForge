@@ -141,7 +141,7 @@ type SandboxProfile struct {
 	Toolchain       string            `json:"toolchain,omitempty"`
 	ProjectID       string            `json:"projectId,omitempty"`
 	Shared          bool              `json:"shared,omitempty"`
-	Driver          string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
+	Driver          string            `json:"driver"` // native, docker, floo (seatbelt / bwrap are resolved native values)
 	ReadOnlyRootFS  bool              `json:"readOnlyRootFS"`
 	DependencyCache bool              `json:"dependencyCache,omitempty"`
 	Privileged      bool              `json:"privileged,omitempty"`
@@ -208,10 +208,12 @@ func (p SandboxProfile) ValidateResourceLimits() error {
 }
 
 // ValidateSandboxAssets checks the sandbox driver and the recipe it needs:
-// docker requires a Dockerfile, native carries only environment variables.
+// docker requires a Dockerfile, native and floo carry only environment
+// variables (a floo profile's environment holds FLOO_KEY, and optionally
+// FLOO_API_URL, for the remote Floo sandbox service).
 func ValidateSandboxAssets(v SandboxProfile) error {
 	switch strings.TrimSpace(v.Driver) {
-	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
+	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap, SandboxDriverFloo:
 	case SandboxDriverLocal:
 		return fmt.Errorf("local 沙箱已移除，请改用 native 沙箱")
 	default:
@@ -266,6 +268,7 @@ const (
 	SandboxDriverDocker   = "docker"
 	SandboxDriverSeatbelt = "seatbelt"
 	SandboxDriverBwrap    = "bwrap"
+	SandboxDriverFloo     = "floo"
 )
 
 // ConversationSandboxDriver reports whether a conversation workspace can run
