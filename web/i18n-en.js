@@ -2746,7 +2746,7 @@ Object.assign(window.LF_I18N_EN, {
   "最后一步：由原聊天发送者确认": "Last step: the person who started the chat confirms",
   "复制下面的指令，发回提供绑定链接的 Bot。群聊请 @Bot，也可以在同一 Bot 的单聊里发送。": "Copy the command below and send it back to the bot that gave you the link. In a group, @ the bot. You can also send it in a direct chat with the same bot.",
   "复制确认指令": "Copy confirmation command",
-  "请选中上方指令复制": "Select the command above and copy it",
+  "请手动复制上方已选中的指令": "The command above is selected. Copy it manually.",
   "将关联到": "This will link to",
   "请勿转发确认码。": "Don't forward the confirmation code.",
   "等待聊天中的确认，页面会自动更新…": "Waiting for confirmation in the chat. This page updates on its own…",
