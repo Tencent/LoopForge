@@ -46,6 +46,9 @@ assert.doesNotMatch(block, /window\.(confirm|prompt|alert)\b/, 'no native dialog
   assert.strictEqual(document.activeElement, $('#confirmCancelBtn'), 'danger confirms start focus on cancel');
   key($('#confirmCancelBtn'), 'Enter');
   assert.ok(open(), 'Enter on the focused cancel button does not confirm a danger dialog');
+  key(card, 'Enter');
+  assert.ok(open(), 'Enter outside the buttons cannot confirm a dangerous action');
+  key($('#confirmCancelBtn'), 'Tab', { shiftKey: true });
 
   key($('#confirmCancelBtn'), 'Tab', { shiftKey: true });
   assert.strictEqual(document.activeElement, $('#confirmOkBtn'), 'Shift+Tab moves to the confirm button');
