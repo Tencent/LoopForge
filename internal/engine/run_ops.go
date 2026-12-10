@@ -205,9 +205,20 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 			}
 		}
 	}
+	// A node parked here after failing (hard failure, failed verification,
+	// gate verdict fail/rework, exhausted rework budget) still carries its
+	// error. An agent's own "human" question and a clean manual gate do not
+	// count as failures.
+	overriddenFailure := ""
+	if failure := strings.TrimSpace(n.Error); failure != "" && n.Question() == "" {
+		overriddenFailure = failure
+	}
 	n.Status = "succeeded"
 	n.RouteDecision = routeDecision
 	n.FinishedAt = time.Now().UTC()
+	if overriddenFailure != "" {
+		n.HumanOverride = &domain.HumanOverride{Kind: domain.HumanOverrideApprove, Reason: overriddenFailure, At: n.FinishedAt}
+	}
 	note := recordHumanContext(&r, nodeID, lang.Text("人工批准继续", "Approved to continue"), humanContext)
 	decision := "# Approval\n\nApproved by a human gate.\n"
 	if note != "" {
@@ -302,6 +313,9 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	}
 	n.Status = "succeeded"
 	n.FinishedAt = time.Now().UTC()
+	if !pausedScript {
+		n.HumanOverride = &domain.HumanOverride{Kind: domain.HumanOverridePass, Reason: strings.TrimSpace(n.Error), At: n.FinishedAt}
+	}
 	passedMsg := lang.Text("人工跳过脚本，继续下游", "Manually passed script to continue downstream")
 	n.Activity = passedMsg
 	note := recordHumanContext(&r, nodeID, passedMsg, humanContext)
@@ -396,6 +410,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.Status = "pending"
 			nr.Activity = ""
 			nr.ResumeSessionID = ""
+			nr.HumanOverride = nil
 			nr.GateResult = nil
 			nr.RouteDecision, nr.SkipReason = nil, ""
 			nr.Error = ""
@@ -663,6 +678,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			}
 			nr.Status = "pending"
 			nr.RouteDecision, nr.SkipReason = nil, ""
+			nr.HumanOverride = nil
 			nr.Error = ""
 			nr.Output = ""
 			nr.ChildRunID = ""

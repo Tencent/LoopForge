@@ -332,6 +332,7 @@ type WorkflowNodeMetric struct {
 	Executions      int     `json:"executions"`
 	Succeeded       int     `json:"succeeded"`
 	Failed          int     `json:"failed"`
+	Overridden      int     `json:"overridden"` // failed, then approved or passed by a human
 	Waiting         int     `json:"waiting"`
 	Reworks         int     `json:"reworks"`
 	SuccessRate     float64 `json:"successRate"`
