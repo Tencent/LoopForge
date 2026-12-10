@@ -832,7 +832,7 @@ func scrubRunnerTaskCredentials(task *domain.RunnerTask) {
 // CancelRunnerTask asks for cancellation. Queued tasks are canceled outright;
 // live tasks are flagged and the flag reaches the runner on lease renewal.
 func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	cancel := func(tx *gorm.DB) error {
 		res := tx.Model(&runnerTaskRow{}).
 			Where("id = ? AND status = ?", id, domain.RunnerTaskQueued).
 			Updates(map[string]any{"status": domain.RunnerTaskCanceled, "lease_owner": "", "lease_until": nil, "desired_state": "", "updated_at": now})
@@ -841,20 +841,24 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 		}
 		if res.RowsAffected > 0 {
 			// Scrub credentials in the payload of the canceled task.
-			if row, ok := takeRunnerTask(tx, id); ok {
-				task := runnerTaskFromRow(row)
-				scrubRunnerTaskCredentials(&task)
-				completed := now
-				task.CompletedAt = &completed
-				return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
-					"payload": runnerTaskPayloadBytes(task), "updated_at": now,
-				}).Error
+			var row runnerTaskRow
+			if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
+				return err
 			}
-			return nil
+			task := runnerTaskFromRow(row)
+			scrubRunnerTaskCredentials(&task)
+			completed := now
+			task.CompletedAt = &completed
+			return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(map[string]any{
+				"payload": runnerTaskPayloadBytes(task), "updated_at": now,
+			}).Error
 		}
 		return tx.Model(&runnerTaskRow{}).
 			Where("id = ? AND status IN ?", id, []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
 			Updates(map[string]any{"desired_state": domain.RunnerTaskDesiredCancel, "updated_at": now}).Error
+	}
+	return r.retryCancellationWrite(func(db *gorm.DB) error {
+		return db.Transaction(cancel)
 	})
 }
 

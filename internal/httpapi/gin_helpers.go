@@ -11,6 +11,8 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -51,6 +53,18 @@ func respond(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+}
+
+func respondCancellationBusy(c *gin.Context, err error) bool {
+	if !errors.Is(err, repo.ErrCancellationBusy) {
+		return false
+	}
+	message := locale.Request(c.Request).Text(
+		"数据库繁忙，请刷新状态后重试停止操作。",
+		"The database is busy. Refresh the status and try stopping again.",
+	)
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": message})
+	return true
 }
 
 func appErrStatus(kind apperr.Kind) int {

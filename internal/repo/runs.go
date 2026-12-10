@@ -2295,18 +2295,27 @@ func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
 }
 
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
-	now := time.Now().UTC()
-	allowed := "status IN ('running', 'waiting')"
-	res := r.DB.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
-		"cancel_requested": cancelRequested,
-		"pause_requested":  pauseRequested,
-		"revision":         gorm.Expr("revision + 1"),
-		"updated_at":       now,
-	})
-	if res.Error != nil {
-		return domain.Run{}, fmt.Errorf("request run control: %w", res.Error)
+	var affected int64
+	write := func(db *gorm.DB) error {
+		res := db.Model(&runRow{}).Where("id = ? AND status IN ('running', 'waiting')", id).Updates(map[string]any{
+			"cancel_requested": cancelRequested,
+			"pause_requested":  pauseRequested,
+			"revision":         gorm.Expr("revision + 1"),
+			"updated_at":       time.Now().UTC(),
+		})
+		affected = res.RowsAffected
+		return res.Error
 	}
-	if res.RowsAffected == 0 {
+	var err error
+	if cancelRequested {
+		err = r.retryCancellationWrite(write)
+	} else {
+		err = write(r.DB)
+	}
+	if err != nil {
+		return domain.Run{}, fmt.Errorf("request run control: %w", err)
+	}
+	if affected == 0 {
 		if _, ok := takeRun(r.DB, id); !ok {
 			return domain.Run{}, fmt.Errorf("run not found")
 		}

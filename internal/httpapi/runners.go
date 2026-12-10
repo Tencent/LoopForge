@@ -1268,7 +1268,9 @@ func (h *runnersHandlers) runnerTaskCancel(c *gin.Context) {
 	}
 	taskID := c.Param("id")
 	if err := h.repo.CancelRunnerTask(taskID, time.Now().UTC()); err != nil {
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		if !respondCancellationBusy(c, err) {
+			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
 		return
 	}
 	h.engine.NotifyRunnerTaskChanged(taskID)

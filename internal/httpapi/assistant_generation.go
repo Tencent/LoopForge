@@ -258,9 +258,32 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
+	sessionID := c.Param("id")
+	if c.Request.Method == http.MethodPost {
+		// A stop is a write to the named turn. Skip the read path that can
+		// try to reap a stale turn before recording the cancellation.
+		if _, ok := h.repo.PeekAssistantGeneration(ownerID, sessionID); !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "生成不存在"})
+			return
+		}
+		generationID := c.Query("generationId")
+		if err := h.repo.CancelAssistantGeneration(ownerID, sessionID, generationID); err != nil {
+			if !respondCancellationBusy(c, err) {
+				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			}
+			return
+		}
+		if value, ok := assistantLiveGenerations.Load(generationID); ok {
+			if stop := value.(*assistantLiveGeneration).cancel; stop != nil {
+				stop()
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
+	}
 	saved := c.Query("savedReply")
 	if c.Request.Method == "GET" && c.Query("stream") != "1" && saved != "" {
-		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
+		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, sessionID, saved); found {
 			c.Header("Cache-Control", "no-store")
 			c.JSON(200, struct {
 				domain.AssistantGeneration
@@ -269,22 +292,9 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 			return
 		}
 	}
-	g, ok := h.currentGeneration(ownerID, c.Param("id"))
+	g, ok := h.currentGeneration(ownerID, sessionID)
 	if !ok {
 		c.JSON(404, gin.H{"error": "生成不存在"})
-		return
-	}
-	if c.Request.Method == "POST" {
-		if err := h.repo.CancelAssistantGeneration(ownerID, g.SessionID, c.Query("generationId")); err != nil {
-			c.JSON(409, gin.H{"error": err.Error()})
-			return
-		}
-		if value, ok := assistantLiveGenerations.Load(g.ID); ok {
-			if stop := value.(*assistantLiveGeneration).cancel; stop != nil {
-				stop()
-			}
-		}
-		c.JSON(200, gin.H{"ok": true})
 		return
 	}
 	if c.Query("stream") == "1" {
