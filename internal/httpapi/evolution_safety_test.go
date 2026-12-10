@@ -222,3 +222,198 @@ func TestEvolutionMandatoryCloudPoolRejectsBeforeImprover(t *testing.T) {
 	default:
 	}
 }
+
+// Regression for P2: when a replay fails during offline repository snapshot
+// preparation (e.g., recorded BaseCommit is no longer available), it must
+// settle as EvoOutcomeBlocked with the checkout error rather than regressed.
+func TestEvolutionUnavailableBaseCommitSettlesAsBlockedNotRegressed(t *testing.T) {
+	env := newEvoTestEnv(t)
+	repoDir := filepath.Join(t.TempDir(), "blocked-sha-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repoDir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.name", "Tester")
+	runGit("config", "user.email", "tester@example.test")
+	if err := os.WriteFile(filepath.Join(repoDir, "app.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "app.txt")
+	runGit("commit", "-m", "init")
+	validSHA := runGit("rev-parse", "HEAD")
+
+	// Diagnosis sample with valid BaseCommit (fixed on replay) + succeeded
+	// regression sample whose BaseCommit is no longer available in the repo.
+	diag := env.seedRun(t, "diag-valid-sha", "failed", "failed", "failed")
+	diag.Repository = domain.RepositoryContext{
+		RepositoryID: "bound-repo",
+		Name:         "app",
+		LocalPath:    repoDir,
+		BaseBranch:   "main",
+		BaseCommit:   validSHA,
+		WorkBranch:   "feature/diag",
+	}
+	if err := env.store.PutRun(diag); err != nil {
+		t.Fatal(err)
+	}
+	reg := env.seedRun(t, "reg-missing-sha", "succeeded", "succeeded", "")
+	reg.Repository = domain.RepositoryContext{
+		RepositoryID: "bound-repo",
+		Name:         "app",
+		LocalPath:    repoDir,
+		BaseBranch:   "main",
+		BaseCommit:   "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+		WorkBranch:   "feature/gone",
+	}
+	if err := env.store.PutRun(reg); err != nil {
+		t.Fatal(err)
+	}
+	setEvoImproveForTest(func(context.Context, domain.EvoProposal, string, string, domain.User) (string, error) {
+		return `{"title":"改进代码检查","rationale":"先读代码再改","content":"{{input}}\n先检查代码后再完成修复。"}`, nil
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+	p := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
+	done := env.waitProposal(t, p.ID, domain.EvoProposalPending)
+	replays := env.store.EvoReplays(done.ID)
+	foundBlocked := false
+	for _, r := range replays {
+		if r.SourceRunID == reg.ID {
+			foundBlocked = true
+			if r.Outcome != domain.EvoOutcomeBlocked {
+				t.Fatalf("unavailable BaseCommit replay outcome = %q, want %q (error=%q)", r.Outcome, domain.EvoOutcomeBlocked, r.Error)
+			}
+			if !strings.Contains(r.Error, "deadbeef") {
+				t.Fatalf("blocked replay must preserve unavailable commit error, got: %q", r.Error)
+			}
+		}
+	}
+	if !foundBlocked {
+		t.Fatalf("missing replay record for %s: %+v", reg.ID, replays)
+	}
+	if done.Summary.Regressed != 0 || done.Summary.Blocked != 1 {
+		t.Fatalf("unexpected ReplaySummary: %+v", done.Summary)
+	}
+}
+
+// Regression for P2: preflight must resolve execution target using the proposal
+// initiator's configuration, not the historic source run's ResponsibleUserID.
+func TestEvolutionPreflightUsesProposalInitiatorNotSourceUserRunner(t *testing.T) {
+	env := newEvoTestEnv(t)
+	dockerProfile := domain.SandboxProfile{
+		ID:         "docker-std-evo",
+		Name:       "Std Docker",
+		Driver:     domain.SandboxDriverDocker,
+		Dockerfile: &domain.SandboxDockerfile{Content: "FROM alpine:3.20\n"},
+	}
+	if err := env.store.PutSandbox(dockerProfile); err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := env.store.Agent(env.agent.ID)
+	agent.Verification = []domain.VerificationGate{{ID: "cmd", Mode: "command", Commands: []string{"exit 0"}, ExecutionScope: "run"}}
+	if err := env.store.PutAgent(agent); err != nil {
+		t.Fatal(err)
+	}
+	wf, _ := env.store.Workflow(env.wf.ID)
+	wf.SandboxProfileID = dockerProfile.ID
+	if err := env.store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+
+	// Source user originally ran on cloud, then later selected a personal CLI runner.
+	if err := env.store.PutUser(domain.User{StaffID: 3199, LoginName: "source-runner-user", ChineseName: "源用户"}); err != nil {
+		t.Fatal(err)
+	}
+	srcUser, _ := env.store.UserByLoginName("source-runner-user")
+	proj, _ := env.store.Project("evo-p")
+	proj.Members = []domain.ProjectMember{
+		{UserID: env.user.ID, Role: "admin"},
+		{UserID: srcUser.ID, Role: "member"},
+	}
+	if err := env.store.PutProject(proj); err != nil {
+		t.Fatal(err)
+	}
+	runner := domain.Runner{
+		ID:               "src-personal-runner",
+		Name:             "Src Personal Runner",
+		OwnerUserID:      srcUser.ID,
+		SharedProjectIDs: []string{"evo-p"},
+		Status:           domain.RunnerStatusOnline,
+		RunnerVersion:    domain.RunnerVersionEvolutionReplay,
+	}
+	if err := env.store.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetRunnerSharedProjects(runner.ID, srcUser.ID, []string{"evo-p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetDefaultRunner(srcUser.ID, runner.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.store.ResolveRunnerDefaults(srcUser.ID, "evo-p").Runner.ID; got != runner.ID {
+		t.Fatalf("source user default runner did not resolve for evo-p: got %q, want %q", got, runner.ID)
+	}
+
+	source := env.seedRun(t, "cloud-cmd-source", "failed", "failed", "failed")
+	source.WorkflowSnapshot = wf
+	source.ExecutionContext.ResponsibleUserID = srcUser.ID
+	source.ExecutionContext.ExecutionMode = domain.ExecutionModeCloud
+	if err := env.store.PutRun(source); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Proposal initiator (env.user) runs on cloud Docker -> preflight MUST pass
+	// and invoke the improver despite source user's personal runner.
+	called := make(chan struct{}, 1)
+	setEvoImproveForTest(func(context.Context, domain.EvoProposal, string, string, domain.User) (string, error) {
+		called <- struct{}{}
+		return "", context.Canceled // stop after verifying preflight passed and improver was invoked
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+	p := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
+	_ = env.waitProposal(t, p.ID, domain.EvoProposalFailed)
+	select {
+	case <-called:
+	default:
+		t.Fatal("preflight wrongly rejected proposal due to source user's personal runner instead of initiator's cloud config")
+	}
+
+	// 2. Conversely, when the proposal initiator (env.user) selects a personal runner,
+	// preflight MUST reject the command-gate workflow before calling the improver.
+	initRunner := domain.Runner{
+		ID:               "init-personal-runner",
+		Name:             "Init Personal Runner",
+		OwnerUserID:      env.user.ID,
+		SharedProjectIDs: []string{"evo-p"},
+		Status:           domain.RunnerStatusOnline,
+		RunnerVersion:    domain.RunnerVersionEvolutionReplay,
+	}
+	if err := env.store.PutRunner(initRunner); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetRunnerSharedProjects(initRunner.ID, env.user.ID, []string{"evo-p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetDefaultRunner(env.user.ID, initRunner.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	p2 := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
+	failed2 := env.waitProposal(t, p2.ID, domain.EvoProposalFailed)
+	if !strings.Contains(failed2.Error, "非特权 Docker") {
+		t.Fatalf("expected initiator runner rejection for command gate, got: %+v", failed2)
+	}
+	select {
+	case <-called:
+		t.Fatal("initiator with personal runner should have been rejected before calling improver")
+	default:
+	}
+}

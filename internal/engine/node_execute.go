@@ -802,6 +802,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		return nil
 	}); err != nil {
 		if current.ExecutionContext.IsEvolutionReplay() {
+			e.updateRun(runID, func(r *domain.Run) {
+				e.event(r, node.ID, domain.EvoReplayEventWorkspaceBlocked, err.Error())
+			})
+			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: domain.EvoReplayEventWorkspaceBlocked, Phase: "finish", Level: "error", Message: "离线回放历史代码快照准备失败：" + err.Error()})
 			failNode(err, false)
 			return
 		}

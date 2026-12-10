@@ -18,24 +18,40 @@ import (
 )
 
 // ValidateEvolutionReplay fails closed for workflows whose external effects
-// cannot yet be isolated. Check the current definition and current project
-// execution target, not just the historic snapshot: an operator may have added
-// a script/delivery step or enabled a mandatory runner pool since then.
-func (e *Engine) ValidateEvolutionReplay(source domain.Run) error {
+// cannot yet be isolated. Check the current definition and current execution
+// target for the replay actor (when provided, e.g. the proposal initiator's
+// ProjectID and ResponsibleUserID; otherwise falling back to source's
+// context), not just the historic snapshot.
+func (e *Engine) ValidateEvolutionReplay(source domain.Run, actor ...domain.TelemetryContext) error {
 	wf, ok := e.repo.Workflow(source.WorkflowID)
 	if !ok {
 		return fmt.Errorf("workflow not found")
 	}
 	repos := source.RepositoryContexts()
-	exec := source.ExecutionContext
-	if !strings.EqualFold(strings.TrimSpace(exec.ExecutionMode), domain.ExecutionModeRunner) {
-		replayExec := domain.TelemetryContext{
-			ProjectID:         firstNonEmptyString(exec.ProjectID, wf.ProjectID),
-			ResponsibleUserID: exec.ResponsibleUserID,
-			Purpose:           domain.RunPurposeEvolutionReplay,
+	var exec domain.TelemetryContext
+	if len(actor) > 0 {
+		exec = actor[0]
+		if strings.TrimSpace(exec.ProjectID) == "" {
+			exec.ProjectID = firstNonEmptyString(source.ExecutionContext.ProjectID, wf.ProjectID)
 		}
-		target, autoAssign := e.resolveEvolutionReplayTarget(wf, repos, replayExec)
-		exec = evolutionReplayValidationContext(target, autoAssign)
+		if strings.TrimSpace(exec.ExecutionMode) == "" && strings.EqualFold(strings.TrimSpace(source.ExecutionContext.ExecutionMode), domain.ExecutionModeRunner) {
+			exec.ExecutionMode = domain.ExecutionModeRunner
+		}
+		if !strings.EqualFold(strings.TrimSpace(exec.ExecutionMode), domain.ExecutionModeRunner) {
+			target, autoAssign := e.resolveEvolutionReplayTarget(wf, repos, exec)
+			exec = evolutionReplayValidationContext(target, autoAssign)
+		}
+	} else {
+		exec = source.ExecutionContext
+		if !strings.EqualFold(strings.TrimSpace(exec.ExecutionMode), domain.ExecutionModeRunner) {
+			replayExec := domain.TelemetryContext{
+				ProjectID:         firstNonEmptyString(exec.ProjectID, wf.ProjectID),
+				ResponsibleUserID: exec.ResponsibleUserID,
+				Purpose:           domain.RunPurposeEvolutionReplay,
+			}
+			target, autoAssign := e.resolveEvolutionReplayTarget(wf, repos, replayExec)
+			exec = evolutionReplayValidationContext(target, autoAssign)
+		}
 	}
 	return e.validateEvolutionReplayDefinition(wf, repos, exec)
 }
@@ -159,12 +175,12 @@ func (e *Engine) workflowSupportsIsolatedCommandGate(wf domain.WorkflowDefinitio
 // upstream randomness, human gates and tokens are not replayed. It returns the
 // reused node ids (empty for a full replay).
 func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.RepositoryContext, exec domain.TelemetryContext, startNodes map[string]bool) (domain.Run, []string, error) {
-	if err := e.ValidateEvolutionReplay(source); err != nil {
-		return domain.Run{}, nil, err
-	}
 	// The replay API always creates a replay, even if its caller omitted the
 	// marker. Otherwise it could acquire business credentials and notifications.
 	exec.Purpose = domain.RunPurposeEvolutionReplay
+	if err := e.ValidateEvolutionReplay(source, exec); err != nil {
+		return domain.Run{}, nil, err
+	}
 	if exec.Language == "" {
 		exec.Language = source.ExecutionContext.Language
 	}
