@@ -53,7 +53,12 @@ var providerSpecs = map[string]providerSpec{
 	},
 	"pi": {
 		Package: "@earendil-works/pi-coding-agent", Binary: "pi", Help: []string{"--help"},
-		Flags: []string{"--mode", "--session-id", "--model", "--tools", "--exclude-tools", "--append-system-prompt"},
+		// Every turn runs with the flags the executor passes: --mode/--model/
+		// --tools/--append-system-prompt, and --session only to resume an
+		// existing one (a fresh turn must not name a session). --session-id and
+		// --exclude-tools are gone from current Pi builds, and an unknown flag
+		// makes Pi exit before its first turn (see agentCLICommand).
+		Flags: []string{"--mode", "--model", "--tools", "--session", "--append-system-prompt"},
 	},
 	"codex": {
 		Package: "@openai/codex", Binary: "codex", Help: []string{"exec", "--help"},

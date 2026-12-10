@@ -269,11 +269,14 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 		}
 		argv = append(append(argv, extra...), promptArgs...)
 	case AgentCLIPi:
-		session := resume
-		if session == "" {
-			session = newAgentCLISessionID()
+		// Every turn is a new session unless it continues one. Pi saves it
+		// under its HOME (PI_CODING_AGENT_DIR); it has no flag that names a new
+		// session, and --session resolves existing ones only, so a fresh
+		// session must not pass an ID (Pi exits "No session found matching").
+		argv = []string{binary, "--mode", "json"}
+		if resume != "" {
+			argv = append(argv, "--session", resume)
 		}
-		argv = []string{binary, "--mode", "json", "--session-id", session}
 		if model != "" {
 			argv = append(argv, "--model", "agentflow/"+model)
 		}
@@ -292,8 +295,11 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 			}
 			argv = append(argv, "--tools", tools)
 		}
-		if readOnly {
-			argv = append(argv, "--exclude-tools", "bash,edit,write")
+		if readOnly && !o.Chat {
+			// Pi has no exclude list, and passing an unknown flag makes it exit
+			// before the first turn. Chat already passes the read-only loadout
+			// through --tools above; LOOP turns allow the full toolset.
+			argv = append(argv, "--tools", "read,codemode")
 		}
 		argv = append(argv, extra...)
 		if len(o.ImagePaths) > 0 {
