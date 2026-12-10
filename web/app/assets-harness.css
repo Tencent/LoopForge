@@ -17,10 +17,10 @@
 #assetsView .asset-heading {
   display: flex;
   flex-wrap: nowrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
-  margin: 0 0 24px;
+  margin: 0 0 22px;
   padding: 0;
   border: 0;
   background: none;

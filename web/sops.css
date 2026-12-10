@@ -57,7 +57,7 @@
 .template-choice.active{border-color:var(--blue);background:var(--blue-soft)}
 .template-choice input{display:none}
 .template-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;background:var(--panel-2);color:var(--muted);font-size:15px;flex-shrink:0}
-.template-choice.active .template-icon{background:var(--accent-gradient);color:#fff}
+.template-choice.active .template-icon{background:var(--accent-gradient);color:var(--hui-on-accent)}
 .template-icon.blank{font-weight:800}
 .template-choice b,.template-choice p,.template-choice small{display:block}
 .template-choice b{font-size:12px;color:var(--text)}

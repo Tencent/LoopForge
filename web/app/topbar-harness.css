@@ -41,6 +41,12 @@ html[data-theme] .topbar {
   background: color-mix(in srgb, var(--text) 4%, var(--bg-soft)) !important;
   color: var(--muted) !important;
 }
+/* The hint and shortcut badges are text: --hui-muted keeps them at 4.5:1 in both
+   themes, where the tertiary tone (--muted-2) drops to 2.8:1 light / 3.5:1 dark. */
+.topbar .command-trigger:not(:hover),
+.topbar .command-trigger kbd {
+  color: var(--hui-muted, var(--muted)) !important;
+}
 
 /* Theme button: 32px borderless ghost icon button, no switch animation. */
 .topbar .theme-toggle {
@@ -65,6 +71,27 @@ html[data-theme] .topbar {
 
 /* Hover feedback is background/border only (harness-motion.css adds a shadow elsewhere). */
 .topbar :is(.button, .icon-button, .theme-toggle, .command-trigger, .ai-launch):hover { box-shadow: none !important; }
+.topbar #runButton {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hui-accent);
+  border-radius: 7px;
+  background: var(--hui-accent);
+  color: var(--hui-on-accent);
+  font: 500 13px/1 var(--hui-sans);
+  letter-spacing: 0;
+  gap: 6px;
+}
+.topbar #runButton:hover:not(:disabled) {
+  border-color: var(--hui-accent-hover);
+  background: var(--hui-accent-hover);
+  color: var(--hui-on-accent);
+}
+.topbar #runButton:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--topbar-accent) 70%, transparent);
+  outline-offset: 2px;
+}
 .topbar :is(.command-trigger, .theme-toggle, .hui-select-trigger):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--topbar-accent) 70%, transparent);
   outline-offset: 2px;

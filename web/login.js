@@ -1,12 +1,42 @@
-document.getElementById('loginTheme').onclick = () => {
-  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = next;
-  localStorage.setItem('agentflow.theme.v3', next);
-};
-
 const $ = id => document.getElementById(id);
 const t = window.lfT || ((zh) => zh);
 let mode = 'login', signup = false;
+
+const ICON_SUN = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const ICON_MOON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+const ICON_EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const ICON_EYE_OFF = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>';
+
+function syncLoginThemeButton() {
+  const btn = $('loginTheme');
+  if (!btn) return;
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const icon = btn.querySelector('.login-theme-icon');
+  const label = btn.querySelector('.login-theme-label');
+  if (icon) icon.innerHTML = isLight ? ICON_MOON : ICON_SUN;
+  if (label) label.textContent = isLight ? t('深色模式', 'Dark') : t('浅色模式', 'Light');
+  btn.setAttribute('aria-label', isLight ? t('切换到深色主题', 'Switch to dark theme') : t('切换到亮色主题', 'Switch to light theme'));
+}
+
+$('loginTheme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('agentflow.theme.v3', next);
+  syncLoginThemeButton();
+};
+syncLoginThemeButton();
+
+document.querySelectorAll('[data-toggle-password]').forEach(btn => {
+  btn.onclick = () => {
+    const input = $('loginForm')?.elements?.[btn.dataset.togglePassword];
+    if (!input) return;
+    const shown = input.type === 'text';
+    input.type = shown ? 'password' : 'text';
+    btn.setAttribute('aria-pressed', String(!shown));
+    btn.setAttribute('aria-label', shown ? t('显示密码', 'Show password') : t('隐藏密码', 'Hide password'));
+    btn.innerHTML = shown ? ICON_EYE : ICON_EYE_OFF;
+  };
+});
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; show them in the page language like every other message here.
