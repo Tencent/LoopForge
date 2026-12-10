@@ -486,10 +486,15 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			g.Error = "生成未完成，请重试"
 		}
 		if ctx.Err() != nil {
-			if term := rec.diagnostics.termination(); term != nil && term.Code == "WORKSPACE_LEASE_LOST" {
+			term := rec.diagnostics.termination()
+			if term != nil && term.Code == "WORKSPACE_LEASE_LOST" {
 				g.Status = "failed"
 				g.Error = "会话工作区续租失败，生成已中断"
 				g.Failure = &domain.AssistantFailure{Code: "WORKSPACE_LEASE_LOST", Phase: "server", Message: g.Error, Suggestion: "检查已执行操作及工作区状态后再重试；可下载诊断信息排查。"}
+			} else if term != nil && term.Code == "CHECKPOINT_FAILED" {
+				g.Status = "failed"
+				failure := assistantCheckpointFailure(locale.FromContext(ctx))
+				g.Error, g.Failure = failure.Message, &failure
 			} else if ctx.Err() == context.DeadlineExceeded {
 				failure := classifyAssistantFailure(ctx, ctx.Err())
 				failure.Message = "生成超时"
