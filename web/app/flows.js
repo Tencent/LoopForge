@@ -1335,6 +1335,9 @@ function sectionHead(title,hint,count,unit){
   const label=count==null?'':`${count} ${unit||'条'}`;
   return `<div class="prop-section-head"><div><b>${title}</b>${hint?`<small>${hint}</small>`:''}</div>${count!=null?`<em>${label}</em>`:''}</div>`;
 }
+// Mirrors usesSOPExecutorDefault: roles copied from a generic template keep
+// following the responsible user's default even when they name CodeBuddy.
+function flowNodeInheritsExecutor(n,agent){return nodeFollowsOwnerExecutor(n,agent)}
 function agentBindCard(n){
   const agent=workflowAgent(n.agentId);
   const generic=catalogGeneric(state.workflow);
@@ -1353,7 +1356,8 @@ function agentBindCard(n){
   if(!agent)return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId">${opts}</select><p class="prop-hint">${hint}</p><p class="prop-hint">先选一个已定义的角色。画布只编排顺序和打回，不改编排角色内部的任务。</p></div>`;
   const arts=effectiveNodeArtifacts(n,agent),gates=roleGates(agent);
   const duty=String(agent.description||'').trim(),taskHint=duty?(duty.length>48?`${duty.slice(0,48)}…`:duty):'还没写职责，可在角色定义里补';
-  const model=nodeModelLabel(n,agent)||'未选模型';
+  const inheritsExecutor=flowNodeInheritsExecutor(n,agent);
+  const model=inheritsExecutor?'跟随责任人':nodeModelLabel(n,agent)||'未选模型';
   return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId">${opts}</select><p class="prop-hint">${hint}</p></div>
     <div class="fd-role"><div class="fd-role-h"><span class="fd-tile" style="--tint:${flowPalette.roleTint(agent.id)}">${escapeHTML(flowPalette.initial(agent.name))}</span><span class="fd-role-t"><b>${escapeHTML(agent.name)}</b><small>${escapeHTML(taskHint)}</small></span>${boundRoleLink(agent)}</div><div class="fd-stats"><div title="${escapeHTML(model)}"><b class="txt">${escapeHTML(model)}</b><small>模型</small></div><div><b>${arts.length}</b><small>产物</small></div><div><b>${gates.length}</b><small>门禁</small></div><div><b>${agent.loop?.enabled?`${agent.loop.maxIterations||1} 轮`:'单轮'}</b><small>Loop</small></div></div></div>`;
 }
