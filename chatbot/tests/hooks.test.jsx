@@ -1761,6 +1761,60 @@ describe("conversation hooks", () => {
     }
   });
 
+  test.each(["concurrent append", "lost receipt response", "replaced card"])(
+    "saving a platform receipt after a %s never executes the tool twice", async (scenario) => {
+      const { result } = renderHook(useChat);
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      act(() => result.current.open("s1"));
+      await waitFor(() => expect(result.current.session?.id).toBe("s1"));
+      const originalAPI = apiMock.getMockImplementation(), originalWrite = writeMock.getMockImplementation();
+      const path = "/api/assistant/sessions/s1";
+      const reply = { message: "请确认需求", drafts: [{ tool: "issues_save", body: { title: "周三验收" } }] };
+      let stored = { id: "s1", projectId: "p1", updatedAt: "v1", messages: [{ role: "assistant", content: JSON.stringify(reply) }] };
+      let toolCalls = 0, writes = 0;
+      apiMock.mockImplementation((url, options) => {
+        if (url.split("?")[0] === path) return Promise.resolve(structuredClone(stored));
+        if (url === "/mcp") {
+          toolCalls++;
+          if (scenario === "concurrent append") {
+            stored = { ...stored, updatedAt: "v2", messages: [...stored.messages, { role: "user", content: "另一标签页的补充" }] };
+          } else if (scenario === "replaced card") {
+            const different = { ...reply, drafts: [{ tool: "issues_save", body: { title: "另一个需求" } }] };
+            stored = { ...stored, updatedAt: "v2", messages: [{ role: "assistant", content: JSON.stringify(different) }] };
+          }
+        }
+        return originalAPI(url, options);
+      });
+      writeMock.mockImplementation(async (url, body, method) => {
+        if (url !== path || method !== "PUT") return originalWrite(url, body, method);
+        writes++;
+        if (body.updatedAt !== stored.updatedAt) throw Object.assign(Error("会话已更新"), { status: 409 });
+        stored = { ...body, updatedAt: "v3" };
+        if (scenario === "lost receipt response") throw TypeError("connection closed");
+        return structuredClone(stored);
+      });
+      try {
+        if (scenario === "replaced card") {
+          await act(() => expect(result.current.applyDraft(0, 0)).rejects.toThrow("草稿已更改"));
+          expect(JSON.parse(stored.messages[0].content).drafts[0].saved).toBeUndefined();
+        } else {
+          await act(() => result.current.applyDraft(0, 0));
+          expect(JSON.parse(stored.messages[0].content).drafts[0].savedResult).toEqual({ id: "saved" });
+          if (scenario === "concurrent append") {
+            expect(stored.messages[1].content).toBe("另一标签页的补充");
+            const continuation = writeMock.mock.calls.find(([url]) => url === "/api/assistant/generations");
+            expect(continuation[1].messages.slice(0, -1)).toEqual(stored.messages);
+          }
+        }
+        expect(toolCalls).toBe(1);
+        expect(writes).toBe(scenario === "concurrent append" ? 2 : 1);
+      } finally {
+        apiMock.mockImplementation(originalAPI);
+        writeMock.mockImplementation(originalWrite);
+      }
+    },
+  );
+
   test("a proposal card accepts before it runs, and a timed-out one never runs", async () => {
     const { result } = renderHook(() => useChat());
     await waitFor(() => expect(result.current.ready).toBe(true));

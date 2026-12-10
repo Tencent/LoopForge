@@ -914,7 +914,13 @@ paths:
       tags: [Assistant]
       operationId: putAssistantSession
       summary: Update one assistant conversation
-      description: Persists draft execution receipts. Shared sessions require the last updatedAt, preserve existing message bodies and attribution, and reject edits during generation. Stored in MySQL `assistant_sessions`.
+      description: >-
+        To update an existing transcript, send the updatedAt from the full session you read.
+        A stale version returns 409. Read the latest transcript and apply only the intended change.
+        After executing a draft, retry only the receipt write. For private conversations,
+        clients can omit the version when creating a session, sending only metadata, or
+        appending to an unchanged transcript. Shared conversations retain their receipt and
+        attribution restrictions. Writes during generation return 409.
       requestBody:
         required: true
         content:
@@ -927,6 +933,7 @@ paths:
                 projectId: {type: string}
                 sandboxProfileId: {type: string, description: Initial Docker sandbox choice; empty follows project default}
                 model: {type: string}
+                updatedAt: {type: string, format: date-time, description: Version returned by the last session read}
                 messages:
                   type: array
                   items:
@@ -937,6 +944,8 @@ paths:
       responses:
         "200":
           description: Conversation saved
+        "409":
+          description: The transcript changed, is incomplete, or has an active generation
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

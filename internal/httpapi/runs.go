@@ -558,6 +558,9 @@ func artifactExtension(mediaType string) string {
 }
 
 func runSummaries(runs []domain.Run, languages ...locale.Language) []domain.Run {
+	if runs == nil {
+		return []domain.Run{}
+	}
 	for i := range runs {
 		runs[i] = publicRun(runs[i], true, languages...)
 	}

@@ -43,6 +43,38 @@ export function reviewedOperation(draft, review = {}) {
   return result;
 }
 
+// Patch only the reviewed card. Other tabs may have added turns or recorded
+// receipts on other cards while the platform operation was running.
+export function sessionWithDraftReceipt(original, latest, messageIndex, draftIndex, completed) {
+  const source = original.messages?.[messageIndex];
+  const message = latest.messages?.[messageIndex];
+  const changed = () => Error("这条草稿已更改，请核对已执行的结果。");
+  if (
+    source?.role !== "assistant" || message?.role !== "assistant" ||
+    latest.id !== original.id || (latest.historyRevision ?? 0) !== (original.historyRevision ?? 0) ||
+    message.createdAt !== source.createdAt || message.generationId !== source.generationId
+  ) {
+    throw changed();
+  }
+  const before = JSON.parse(source.content);
+  let reply;
+  try {
+    reply = JSON.parse(message.content);
+  } catch {
+    throw changed();
+  }
+  const expected = before.drafts?.[draftIndex];
+  const current = reply?.drafts?.[draftIndex];
+  if (!expected || !current || reply.message !== before.message) throw changed();
+  const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  if (current.saved && same(current, completed)) return null;
+  if (!same(current, expected)) throw changed();
+  reply.drafts[draftIndex] = completed;
+  const messages = [...latest.messages];
+  messages[messageIndex] = { ...message, content: JSON.stringify(reply) };
+  return { ...latest, messages, title: undefined, titleEdited: undefined, titleGenerated: undefined };
+}
+
 export function operationValidation(draft) {
   if (!draft?.tool) return "缺少操作名称，无法执行。";
   if (draft.tool === "issues_import_tapd") {

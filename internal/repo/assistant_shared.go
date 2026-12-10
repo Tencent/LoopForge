@@ -2,9 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
-	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -117,31 +115,7 @@ func (r *AssistantRepo) ListCrossUserAssistantSessions(excludeUserID int64) (sha
 }
 
 func (r *AssistantRepo) PutSharedAssistantReceipt(userID int64, next domain.AssistantSession, expected domain.AssistantSession) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		var row assistantSessionRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", next.ID, userID).Take(&row).Error; err != nil {
-			return err
-		}
-		old := decodeAssistantSession(row)
-		a, _ := json.Marshal(old.Messages)
-		b, _ := json.Marshal(expected.Messages)
-		if !(old.Shared || ProjectSharedAssistantSession(old)) || !old.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(a, b) {
-			return fmt.Errorf("共享会话已更新，请重新打开")
-		}
-		var active int64
-		if err := tx.Model(&assistantGenerationRow{}).Where("session_id = ? AND status = ?", next.ID, "running").Count(&active).Error; err != nil {
-			return err
-		}
-		if active > 0 {
-			return fmt.Errorf("生成期间不能改写会话")
-		}
-		scoped := *r
-		base := *r.deps
-		base.DB = tx
-		scoped.deps = &base
-		next.UpdatedAt = time.Time{}
-		return scoped.putAssistantSession(userID, next)
-	})
+	return r.putAssistantTranscript(userID, next, expected, true)
 }
 
 func validSharedAssistantSession(s domain.AssistantSession) bool {
