@@ -1167,3 +1167,25 @@ func TestAssistantJoinedStateListAnswerIsNotRetried(t *testing.T) {
 	runMultiLinePlanCase(t, "joined-state-list-answer", `我先看一下。\n查看日志：报错、卡住。`, "1", "报错、卡住")
 	runMultiLinePlanCase(t, "joined-state-list-restart", `我先看一下。\n查看日志：超时、重启。`, "1", "超时、重启")
 }
+
+// A 、 list whose first item is itself a state is the object of the leading
+// verb (修复/排查/检查), so the line is still a plan and must be retried;
+// reviewing c77d600 showed these were delivered as the answer.
+func TestAssistantPlanStateListsAreStillPlans(t *testing.T) {
+	for _, line := range []string{
+		"修复报错、卡死。",
+		"排查死锁、内存泄漏。",
+		"1. 修复空指针、超时",
+		"检查超时、重试次数。",
+	} {
+		if !assistantProgressOnly("我先看一下。\n"+line, nil) {
+			t.Errorf("plan state list %q was judged the answer", line)
+		}
+	}
+	// The same lines through the real chat() path: the plan must be retried
+	// once (calls=2) and the second reply delivered.
+	answer := "项目里有四个 LOOP，均在正常运行。"
+	runMultiLinePlanCase(t, "plan-state-list-fix-errors", `我先看一下。\n修复报错、卡死。`, "2", answer)
+	runMultiLinePlanCase(t, "plan-state-list-deadlock", `我先看一下。\n排查死锁、内存泄漏。`, "2", answer)
+	runMultiLinePlanCase(t, "plan-state-list-numbered", `我先看一下。\n1. 修复空指针、超时`, "2", answer)
+}

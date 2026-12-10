@@ -1859,6 +1859,13 @@ func assistantStepListsFinding(line string) bool {
 	if len(parts) < 2 {
 		return false
 	}
+	// When the first item is itself a state, the leading verb governs the
+	// states ("修复报错、卡死", "排查死锁、内存泄漏"): the line lists what the
+	// step will do, not what it found. Only a plain object followed by a
+	// state ("查看日志、内存溢出") reports a finding.
+	if first := strings.TrimSpace(parts[0]); assistantStepBareStateName(first) || assistantStepListPartState.MatchString(first) {
+		return false
+	}
 	for _, part := range parts[1:] {
 		part = strings.TrimSpace(part)
 		if part == "" || assistantRerunPlanVerb.MatchString(part) {
