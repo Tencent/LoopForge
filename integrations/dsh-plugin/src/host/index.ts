@@ -96,7 +96,11 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
   // LoopForge model the person picked, otherwise use LoopForge's default.
   ctx.on('agent/request', async ({ agent }: { agent: { session: SessionLike & { append(type: string, data: unknown): void } } }, next: () => Promise<{ provider: string; model: string }>) => {
     const call = await next()
-    if (!workspace.owns(agent.session)) return call
+    if (!workspace.owns(agent.session)) {
+      // LoopForge answers only in its folder; elsewhere DSH behaves as without the plugin.
+      if (call.provider === PROVIDER) throw new Error('LoopForge 模型只能在左侧「LoopForge」文件夹的会话里使用。请在模型菜单里换一个 DSH 模型，或在 LoopForge 文件夹里新建会话。')
+      return call
+    }
     if (call.provider === PROVIDER) return call
     const preferred = (await catalog.get().catch(() => undefined))?.preferred.model ?? DEFAULT_MODEL
     const routed = { ...call, provider: PROVIDER, model: preferred }

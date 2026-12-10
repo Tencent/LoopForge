@@ -16,7 +16,16 @@ export const SESSION_CSS = String.raw`
 .lfp-place-sep { color: var(--lf-fg4); flex: none; }
 .lfp-place-error { flex-basis: 100%; margin-top: 4px; }
 
-/* —— model button —— */
+/* —— model button: DSH's own trigger metrics (conversation.input.model) —— */
+.lfc-native { display: flex; align-items: center; gap: 4px; height: 28px; max-width: 360px; padding: 0 4px 0 8px; border: 0; border-radius: var(--lf-r-sm); background: transparent; color: var(--lf-fg2); font: var(--dsw-font-xs-13, 400 13px/20px system-ui); cursor: pointer; transition: background var(--lf-fast) var(--lf-ease), color var(--lf-fast) var(--lf-ease); }
+.lfc-native:hover:not(:disabled), .lfc-native[aria-expanded="true"] { background: var(--lf-hover); color: var(--lf-fg); }
+.lfc-native:disabled { cursor: default; }
+.lfc-native-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lfc-native-effort { flex: none; color: var(--lf-fg4); white-space: nowrap; }
+.lfc-native-chevron { flex: none; color: var(--lf-fg4); transition: transform var(--lf-base) var(--lf-ease); }
+.lfc-native[aria-expanded="true"] .lfc-native-chevron { transform: rotate(180deg); }
+.lfc-native.is-error { cursor: default; }
+
 .lfc-trigger { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 280px; padding: 0 6px 0 8px; border: 0; border-radius: var(--lf-r-sm); background: none; color: var(--lf-fg2); font: inherit; cursor: pointer; transition: background var(--lf-fast) var(--lf-ease), color var(--lf-fast); }
 .lfc-trigger:hover:not(:disabled), .lfc-trigger[aria-expanded="true"] { background: var(--lf-hover); color: var(--lf-fg); }
 .lfc-trigger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,4 +1,5 @@
 import { HostCompat } from '../../compat/HostCompat'
+import { StandardGuard } from '../../compat/StandardGuard'
 import type { LfCore } from '../../core/core'
 import { NS, type T } from '../../core/locale'
 import { LfRoot } from '../../ui/root'
@@ -41,6 +42,11 @@ export function sessionFeature(core: LfCore) {
   const Composer = entry(core, 'composer', sessionId => <><HostCompat /><ModelButton sessionId={sessionId} /></>)
   const Hero = entry(core, 'place-hero', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="hero" /></>)
   const Header = entry(core, 'place-header', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="header" /></>)
+  // Outside the LoopForge folder: style-only, keeps DSH's model menu free of LoopForge.
+  function Standard({ sessionId }: { sessionId: string }) {
+    const loopforge = useIsLoopForge(core, sessionId)
+    return loopforge ? null : <StandardGuard core={core} sessionId={sessionId} />
+  }
   const props = (sessionId: string) => ({ sessionId })
   return {
     id: 'session',
@@ -48,7 +54,9 @@ export function sessionFeature(core: LfCore) {
     apply(ctx: any) {
       const register = (name: string, id: string, order: number, label: string, component: unknown) =>
         ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, id, order, label, locale: NS, inject: props }, component)), `loopforge-dsh.${id}`)
-      register('conversation.input.left', 'loopforge/model', -100, 'LoopForge', Composer)
+      // Sits where DSH's own (hidden) model button is: the seat right before it.
+      register('conversation.input.right', 'loopforge/model', 1000, 'LoopForge', Composer)
+      register('conversation.input.right', 'loopforge/standard', 1001, 'LoopForge', Standard)
       register('conversation.hero.options', 'loopforge/place', -100, 'LoopForge', Hero)
       register('conversation.session.header.actions', 'loopforge/place', 10, 'LoopForge', Header)
     },

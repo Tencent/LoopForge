@@ -9,6 +9,8 @@ import { BrandMark, engineLogo, modelBrand } from '../session/brand'
 import { DEFAULT_MODEL, useComposer, useModelSelection, type ComposerState, type Model } from '../session/hooks'
 
 const EFFORT_KEYS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+// The names DSH's own model button shows for reasoning effort.
+const EFFORT_NAMES: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 const APPROVALS = ['confirm', 'assisted', 'auto'] as const
 
 const pickEffort = (efforts: string[], wanted?: string) => (wanted && efforts.includes(wanted) ? wanted : efforts.includes('high') ? 'high' : efforts.at(-1))
@@ -44,30 +46,31 @@ export function ModelButton({ sessionId }: { sessionId: string }) {
     void selection.select({ model: preferred.id, reasoningEffort: pickEffort(preferred.efforts, data.preferred.effort) })
   }, [selection, data, models, current])
 
-  if (!data && error) return <span className="lfc-trigger is-error"><ErrorNotice compact error={error} op="composer.read" session={sessionId} onRetry={() => resource?.refresh()} /></span>
+  if (!data && error) return <span className="lfc-native is-error"><ErrorNotice compact error={error} op="composer.read" session={sessionId} onRetry={() => resource?.refresh()} /></span>
   if (data && !data.configured) {
     return (
-      <button type="button" className="lfc-trigger is-muted" onClick={core.openSettings}>
-        <span className="lf-dot is-warn" />{t('composer.notConnected')} · {t('error.action.open_settings')}
+      <button type="button" className="lfc-native" onClick={core.openSettings} title={t('error.action.open_settings')}>
+        <span className="lf-dot is-warn" /><span className="lfc-native-label">{t('composer.notConnected')}</span><ChevronDown size={14} className="lfc-native-chevron" />
       </button>
     )
   }
-  if (!data) return <span className="lfc-trigger is-loading"><span className="lf-skeleton" style={{ width: 120, height: 12 }} /></span>
+  if (!data) return null
 
   const engine = data.engines.find(entry => entry.id === model?.engine)
   const label = model?.name ?? t('composer.model')
-  const effortText = effort ? t(`effort.${effort}` as 'effort.high') : ''
+  const effortText = effort ? EFFORT_NAMES[effort] ?? effort : ''
+  // Same markup, metrics and colors as DSH's own model button; opening it shows the LoopForge picker.
   return (
     <>
-      <button ref={popover.anchor} type="button" className="lfc-trigger" aria-haspopup="dialog" aria-expanded={popover.open && !popover.leaving}
+      <button ref={popover.anchor} type="button" className="lfc-native" aria-haspopup="dialog" aria-expanded={popover.open && !popover.leaving}
         aria-label={t('composer.label', { engine: engine?.name ?? '', model: label, effort: effortText ? `，${t('composer.effort')} ${effortText}` : '' })}
+        title={effortText ? `${label} · ${effortText}` : label}
         onClick={popover.toggle} disabled={selection.busy && !popover.open}>
-        <BrandMark name={modelBrand(model) || engineLogo(model?.engine ?? '')} label={label} size={15} />
-        <span className="lfc-trigger-name">{label}</span>
-        {effortText ? <span className="lfc-trigger-effort">{effortText}</span> : null}
-        <ChevronDown size={14} className="lf-chevron" />
+        <span className="lfc-native-label">{label}</span>
+        {effortText ? <span className="lfc-native-effort">{effortText}</span> : null}
+        <ChevronDown size={14} className="lfc-native-chevron" />
       </button>
-      <Popover anchor={popover.anchor} open={popover.open} leaving={popover.leaving} onClose={popover.close} placement="top-start" label={t('composer.model')} className="lfc-pop">
+      <Popover anchor={popover.anchor} open={popover.open} leaving={popover.leaving} onClose={popover.close} placement="top-end" label={t('composer.model')} className="lfc-pop">
         <Picker data={data} sessionId={sessionId} current={current} onSelect={next => selection.select(next)} onDone={() => popover.close()}
           onApproval={mode => setApproval(resource, sessionId, mode)} />
       </Popover>
@@ -168,7 +171,7 @@ function Picker({ data, sessionId, current, onSelect, onDone, onApproval }: {
         {currentModel?.efforts.length ? (
           <button type="button" className="lfc-row" onClick={() => setPane('effort')}>
             <span className="lfc-row-label">{t('composer.effort')}</span>
-            <span className="lfc-row-value">{t(`effort.${pickEffort(currentModel.efforts, current?.reasoningEffort)}` as 'effort.high')}<ChevronRight size={12} /></span>
+            <span className="lfc-row-value">{EFFORT_NAMES[pickEffort(currentModel.efforts, current?.reasoningEffort) ?? ''] ?? ''}<ChevronRight size={12} /></span>
           </button>
         ) : null}
         <div className="lfc-approval" role="radiogroup" aria-label={t('composer.approval')}>
@@ -198,7 +201,7 @@ function EffortPane({ model, effort, onPick, onBack }: { model: Model; effort: s
   const shown = efforts[Math.round(position)] ?? effort
   const slider = useRef<HTMLInputElement>(null)
   useEffect(() => slider.current?.focus(), [])
-  const label = (value: string) => (EFFORT_KEYS as readonly string[]).includes(value) ? t(`effort.${value}` as 'effort.high') : value
+  const label = (value: string) => ((EFFORT_KEYS as readonly string[]).includes(value) ? EFFORT_NAMES[value] : value)
   return (
     <div className="lfc-effort" style={{ ['--lfc-ratio' as string]: position / max }}>
       <button type="button" className="lfc-back" onClick={onBack}><ChevronRight size={12} style={{ transform: 'rotate(180deg)' }} />{model.name}</button>
