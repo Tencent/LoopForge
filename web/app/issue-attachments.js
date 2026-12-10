@@ -249,9 +249,9 @@ async function openReqAssetPreview(item) {
     const vpGroup = document.createElement('div');
     vpGroup.className = 'req-proto-vp-group';
     vpGroup.innerHTML = `
-      <button type="button" class="button quiet small is-active" data-vp="desktop" title="桌面视口">${reqAssetIcon('monitor', 13)}桌面</button>
-      <button type="button" class="button quiet small" data-vp="tablet" title="平板视口">平板</button>
-      <button type="button" class="button quiet small" data-vp="mobile" title="手机视口">${reqAssetIcon('mobile', 13)}手机</button>
+      <button type="button" class="button quiet small is-active" data-vp="desktop" title="${lfT('桌面视口','Desktop viewport')}">${reqAssetIcon('monitor', 13)}${lfT('桌面','Desktop')}</button>
+      <button type="button" class="button quiet small" data-vp="tablet" title="${lfT('平板视口','Tablet viewport')}">${lfT('平板','Tablet')}</button>
+      <button type="button" class="button quiet small" data-vp="mobile" title="${lfT('手机视口','Mobile viewport')}">${reqAssetIcon('mobile', 13)}${lfT('手机','Mobile')}</button>
     `;
 
     const copyBtn = document.createElement('button');
@@ -396,13 +396,13 @@ function openHtmlPrototypeComposer(onCreate) {
             <h3 id="reqHtmlProtoTitle">添加 HTML 原型</h3>
           </div>
           <div class="req-asset-preview-tools">
-            <button type="button" id="reqHtmlProtoTogglePreview" class="button ghost small" aria-pressed="false">${reqAssetIcon('eye', 13)}实时预览</button>
+            <button type="button" id="reqHtmlProtoTogglePreview" class="button ghost small" aria-pressed="false">${reqAssetIcon('eye', 13)}${lfT('实时预览','Live preview')}</button>
           </div>
           <button type="button" class="hui-icon-btn" data-close-html-proto aria-label="关闭">${reqAssetIcon('close', 16)}</button>
         </header>
         <div class="req-html-proto-body">
           <label class="req-html-proto-name">
-            <span>原型文件名</span>
+            <span>${lfT('原型文件名','Prototype file name')}</span>
             <input id="reqHtmlProtoName" class="input" type="text" value="prototype.html" placeholder="例如：checkout-prototype.html" autocomplete="off">
           </label>
           <textarea id="reqHtmlProtoCode" class="req-html-proto-code" rows="12" placeholder="粘贴或编写 HTML 原型代码，例如：&#10;&lt;!doctype html&gt;&#10;&lt;html&gt;&#10;  &lt;body&gt;...&lt;/body&gt;&#10;&lt;/html&gt;"></textarea>
@@ -528,11 +528,11 @@ function enhanceMarkdownHtmlBlocks(root) {
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'md-html-btn';
-    toggleBtn.textContent = '预览原型';
+    toggleBtn.textContent = lfT('预览原型', 'Preview prototype');
     const expandBtn = document.createElement('button');
     expandBtn.type = 'button';
     expandBtn.className = 'md-html-btn';
-    expandBtn.textContent = '放大预览';
+    expandBtn.textContent = lfT('放大预览', 'Enlarge preview');
     actions.append(toggleBtn, expandBtn);
     header.appendChild(actions);
 

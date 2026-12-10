@@ -4105,7 +4105,7 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
         <span class="req-asset-size">attempt ${active.attempt||1} · ${sizeKB} KB</span>
       </div>
       <div class="issue-proto-actions">
-        <button type="button" class="button ghost small" data-artifact="${escapeHTML(active.id)}">放大预览</button>
+        <button type="button" class="button ghost small" data-artifact="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
         <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(artifactDownloadName(active))}">下载</a>
       </div>
     </div>
@@ -4190,15 +4190,15 @@ async function previewArtifact(run,artifactId,opener){
       const footerHTML=isMd&&artReads.length?artifactKnowledgeFooterHTML(artReads,artSummary):'';
       const modeSwitchHTML=canPreview?`
         <div class="artifact-view-mode">
-          <button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">${isHtml?'交互预览':'📖 渲染预览'}</button>
+          <button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">${isHtml?lfT('交互预览','Interactive preview'):'📖 渲染预览'}</button>
           <button type="button" class="artifact-mode-btn ${viewMode==='source'?'active':''}" data-mode="source">${isHtml?'源码':'📄 源码'}</button>
         </div>
       `:'';
       const vpSwitchHTML=isHtml&&viewMode==='preview'?`
-        <div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="预览视口">
-          <button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">桌面</button>
-          <button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">平板</button>
-          <button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">手机</button>
+        <div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="${lfT('预览视口','Preview viewport')}">
+          <button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">${lfT('桌面','Desktop')}</button>
+          <button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">${lfT('平板','Tablet')}</button>
+          <button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">${lfT('手机','Mobile')}</button>
         </div>
       `:'';
       const bodyHTML=isHtml&&viewMode==='preview'
