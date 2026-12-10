@@ -590,20 +590,27 @@ func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *
 	if h.engine != nil && !binding.Created && engine.ConversationWorkspaceToken(workspaceCtx, binding.Run.ID) == "" {
 		state, err := h.engine.StartWorkspaceRestore(binding.Run.ID)
 		if err != nil {
-			return binding, err
-		}
-		switch state.Status {
-		case "restoring":
-			binding.Restoring = true
-			binding.BindingVersion = s.workspaceBindingVersion
-			return binding, nil
-		case "failed":
-			return binding, errors.New(state.Error)
-		case "ready":
-			if !binding.Run.WorkspaceCleanedAt.IsZero() {
-				// A fast restore can finish before StartWorkspaceRestore returns.
-				if run, ok := h.repo.RunState(binding.Run.ID); ok && run.WorkspaceCleanedAt.IsZero() {
-					binding.Run, binding.Restored = run, true
+			// The files are still here and a background save owns the lease, so
+			// the restore record left by an interrupted attempt cannot retry
+			// right now. Use the workspace as before: the tree call preempts the
+			// save instead of failing the conversation with "in use".
+			if !errors.Is(err, repo.ErrWorkspaceInUse) || !binding.Run.WorkspaceCleanedAt.IsZero() {
+				return binding, err
+			}
+		} else {
+			switch state.Status {
+			case "restoring":
+				binding.Restoring = true
+				binding.BindingVersion = s.workspaceBindingVersion
+				return binding, nil
+			case "failed":
+				return binding, errors.New(state.Error)
+			case "ready":
+				if !binding.Run.WorkspaceCleanedAt.IsZero() {
+					// A fast restore can finish before StartWorkspaceRestore returns.
+					if run, ok := h.repo.RunState(binding.Run.ID); ok && run.WorkspaceCleanedAt.IsZero() {
+						binding.Run, binding.Restored = run, true
+					}
 				}
 			}
 		}
