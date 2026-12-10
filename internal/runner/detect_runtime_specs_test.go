@@ -8,7 +8,7 @@ import (
 )
 
 func TestRuntimeProviderSpecsDefaultsOnly(t *testing.T) {
-	specs := runtimeProviderSpecs(nil)
+	specs := runtimeProviderSpecs(nil, nil)
 	if len(specs) != len(defaultProviders) {
 		t.Fatalf("len(specs) = %d, want %d", len(specs), len(defaultProviders))
 	}
@@ -24,7 +24,7 @@ func TestRuntimeProviderSpecsAppendsSortedExtraKinds(t *testing.T) {
 		"zeta":        "/opt/zeta",
 		"alpha":       "/opt/alpha",
 		"claude-code": "/opt/claude",
-	})
+	}, nil)
 	if len(specs) != len(defaultProviders)+2 {
 		t.Fatalf("len(specs) = %d, want %d", len(specs), len(defaultProviders)+2)
 	}
@@ -40,6 +40,25 @@ func TestRuntimeProviderSpecsAppendsSortedExtraKinds(t *testing.T) {
 	for i := range want {
 		if extra[i].Kind != want[i].Kind || extra[i].Binary != want[i].Binary {
 			t.Fatalf("extra[%d] = %+v, want %+v", i, extra[i], want[i])
+		}
+	}
+}
+
+func TestRuntimeProviderSpecsAllowlistFiltersDefaultsAndExtras(t *testing.T) {
+	specs := runtimeProviderSpecs(map[string]string{
+		"claude-code": "/opt/claude",
+		"custom":      "/opt/custom",
+	}, []string{"codex", "custom", " unknown "})
+	want := []providerSpec{
+		{Kind: "codex", Binary: "codex", Update: "update"},
+		{Kind: "custom", Binary: "/opt/custom"},
+	}
+	if len(specs) != len(want) {
+		t.Fatalf("len(specs) = %d, want %d: %+v", len(specs), len(want), specs)
+	}
+	for i := range want {
+		if specs[i].Kind != want[i].Kind || specs[i].Binary != want[i].Binary {
+			t.Fatalf("specs[%d] = %+v, want %+v", i, specs[i], want[i])
 		}
 	}
 }
@@ -67,7 +86,7 @@ func TestBuiltinRuntimes(t *testing.T) {
 func TestDetectRuntimesStartsWithBuiltinRuntimes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
-	got := detectRuntimes(context.Background(), nil, nil)
+	got := detectRuntimes(context.Background(), nil, nil, nil)
 	if len(got) < 2 {
 		t.Fatalf("detectRuntimes = %+v, want builtin runtimes first", got)
 	}

@@ -136,7 +136,7 @@ func (d *Daemon) detectManagedRuntimes(ctx context.Context) ([]domain.RunnerRunt
 		return nil, err
 	}
 	// Retain usage during --version so activation cannot race a probe.
-	return detectRuntimes(ctx, d.cfg.ExtraBinaries, inventory), nil
+	return detectRuntimes(ctx, d.cfg.ExtraBinaries, inventory, d.cfg.ProbeProviders), nil
 }
 
 func (d *Daemon) releaseManagedTask(taskID string) {

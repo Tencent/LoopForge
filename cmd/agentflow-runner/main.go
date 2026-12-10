@@ -37,6 +37,8 @@ func main() {
 	longPoll := flag.Duration("long-poll", 35*time.Second, "client-side long-poll timeout; must exceed the server's")
 	autoUpdate := flag.Bool("auto-update", true, "check for platform updates before claiming queued work")
 	labels := flag.String("labels", "", "comma-separated runner labels")
+	probeProviders := flag.String("probe-providers", "", "comma-separated provider kinds to probe (or AGENTFLOW_RUNNER_PROBE_PROVIDERS)")
+	rescanInterval := flag.Duration("rescan-interval", 5*time.Minute, "runtime rescan interval (or AGENTFLOW_RUNNER_RESCAN_INTERVAL)")
 	reuseSandbox := flag.Bool("reuse-run-sandbox", true, "run all nodes of a run in one sandbox per definition instead of one per task")
 	flag.Parse()
 	loadDotEnv()
@@ -56,6 +58,8 @@ func main() {
 		LongPollTimeout:        *longPoll,
 		DisableAutoUpdate:      !*autoUpdate,
 		ManagedCLIRoot:         strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")),
+		ProbeProviders:         parseProviderAllowlist(firstNonEmpty(*probeProviders, os.Getenv("AGENTFLOW_RUNNER_PROBE_PROVIDERS"))),
+		RescanInterval:         rescanIntervalFromEnv(*rescanInterval),
 		DisableRunSandboxReuse: !*reuseSandbox,
 	}
 	cfg.MaxConcurrency = concurrencyFromEnv(cfg.MaxConcurrency)
@@ -93,6 +97,29 @@ func concurrencyFromEnv(fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// rescanIntervalFromEnv lets AGENTFLOW_RUNNER_RESCAN_INTERVAL override the
+// flag value when it holds a positive duration; anything else keeps fallback.
+func rescanIntervalFromEnv(fallback time.Duration) time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_RESCAN_INTERVAL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+// parseProviderAllowlist splits a comma-separated provider allowlist, trimming
+// blanks and dropping empty entries. It returns nil when no provider remains.
+func parseProviderAllowlist(raw string) []string {
+	var providers []string
+	for _, provider := range strings.Split(raw, ",") {
+		if provider = strings.TrimSpace(provider); provider != "" {
+			providers = append(providers, provider)
+		}
+	}
+	return providers
 }
 
 // parseLabels splits the comma-separated -labels flag, trimming blanks and
