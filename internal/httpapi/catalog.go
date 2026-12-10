@@ -1079,6 +1079,12 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 			if !validateNameLength(c, v.Name) {
 				return
 			}
+			if _, exists := h.repo.Sandbox(v.ID); !exists {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "沙箱" + err.Error()})
+					return
+				}
+			}
 			reserved, err := h.repo.IsReservedSandboxID(v.ID)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -1289,6 +1295,12 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 		if decode(c, &v) && v.ID != "" {
 			if !validateNameLength(c, v.Name) {
 				return
+			}
+			if _, exists := h.repo.Workflow(v.ID); !exists {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP" + err.Error()})
+					return
+				}
 			}
 			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
@@ -1685,6 +1697,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		}
 		if !validateNameLength(c, req.Name) {
 			return
+		}
+		if _, exists := h.repo.Workflow(req.ID); !exists {
+			if err := domain.ValidateResourceID(req.ID); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP" + err.Error()})
+				return
+			}
 		}
 		// A generic template id is reserved: no clone, whether its source is a
 		// regular LOOP or the template itself, may occupy it, otherwise the

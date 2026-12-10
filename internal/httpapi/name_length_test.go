@@ -75,6 +75,8 @@ func TestCatalogWriteRejectsOverlongNames(t *testing.T) {
 		{"skill", http.MethodPut, "/api/skills", map[string]any{"id": longID, "projectId": "nlp", "name": "ok", "description": "x"}},
 		{"schedule job", http.MethodPut, "/api/schedule-jobs", map[string]any{"id": longID, "projectId": "nlp", "name": "ok", "enabled": false, "workflowId": "generic-backend-delivery", "cron": "0 3 * * *"}},
 		{"mcp server", http.MethodPut, "/api/mcp-servers", map[string]any{"id": longID, "projectId": "nlp", "name": "ok", "url": "https://mcp.example.com/sse"}},
+		{"sandbox", http.MethodPut, "/api/sandboxes", map[string]any{"id": longID, "projectId": "nlp", "name": "ok", "driver": "native"}},
+		{"workflow", http.MethodPut, "/api/workflows", map[string]any{"id": longID, "projectId": "nlp", "name": "ok", "sandboxProfileId": repo.TestNativeSandboxID, "nodes": []any{}}},
 	}
 	for _, tc := range idCases {
 		t.Run(tc.name+" id", func(t *testing.T) {
@@ -83,5 +85,13 @@ func TestCatalogWriteRejectsOverlongNames(t *testing.T) {
 				t.Fatalf("error = %q, want id length message", body["error"])
 			}
 		})
+	}
+
+	// Cloning a LOOP stores the client-chosen id of the new copy, so the clone
+	// entry point needs the same check as a direct save.
+	requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", map[string]any{"id": "nlp-clone-src", "projectId": "nlp", "name": "clone source", "sandboxProfileId": repo.TestNativeSandboxID, "nodes": []any{}}, http.StatusOK)
+	cloneBody := requestJSON[map[string]string](t, h, http.MethodPost, "/api/workflows/nlp-clone-src/clone", map[string]any{"id": longID, "name": "clone", "projectId": "nlp"}, http.StatusBadRequest)
+	if !strings.Contains(cloneBody["error"], "标识不能超过 64 个字符") {
+		t.Fatalf("clone error = %q, want id length message", cloneBody["error"])
 	}
 }
