@@ -294,14 +294,35 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	case "seatbelt":
 		cmd.Env = upsertEnv(cmd.Env, "TMPDIR", preferredSeatbeltTemp())
 	case "bwrap":
+		// The private /tmp tmpfs may be mounted noexec, and bwrap only makes the
+		// workspace writable. A command that already points TMPDIR inside the
+		// workspace (agent CLIs get a private temp there) keeps it so native
+		// addons can be materialized and loaded; everything else uses /tmp.
+		temp := sandboxTempDir(cmd.Env, s.workspace)
 		for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-			cmd.Env = upsertEnv(cmd.Env, key, "/tmp")
+			cmd.Env = upsertEnv(cmd.Env, key, temp)
 		}
 	}
 	if host := processDockerHost(cmd.Env); host != "" {
 		cmd.Env = upsertEnv(cmd.Env, "DOCKER_HOST", host)
 	}
 	return cmd, nil
+}
+
+// sandboxTempDir returns the temp directory a bwrap command should use. Only
+// the workspace and the private /tmp tmpfs are writable inside the sandbox, so
+// a TMPDIR inside the workspace is kept (agent CLIs materialize native addons
+// there, while the private /tmp can be noexec); anything else falls back to it.
+func sandboxTempDir(env []string, workspace string) string {
+	temp := strings.TrimSpace(lookupEnvSlice(env, "TMPDIR"))
+	if temp == "" || !filepath.IsAbs(temp) {
+		return "/tmp"
+	}
+	rel, err := filepath.Rel(workspace, filepath.Clean(temp))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "/tmp"
+	}
+	return temp
 }
 
 func lookupEnvSlice(env []string, key string) string {
