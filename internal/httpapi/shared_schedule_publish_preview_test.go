@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -137,5 +138,146 @@ func TestPublishSharedSchedulePreviewListsTransitiveAutoSharesAndBlockers(t *tes
 	}
 	if !sawSandbox || !sawIssue {
 		t.Fatalf("expected sandbox and unsupported issue blockers, got %+v", blocked.Blockers)
+	}
+}
+
+// The preview serializes the pinned asset manifest so a client can echo it in
+// the publish payload. A publish echoing a different manifest (a client that
+// reconstructs the list from the visible auto-shared entries) is refused before
+// anything is shared; a publish echoing the manifest its preflight pinned
+// succeeds. Without the echo the comparison never ran for API clients at all.
+func TestPublishEchoesThePinnedAssetManifest(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), nil, "", "")
+	if err := s.PutProject(domain.Project{ID: "proj-echo", Name: "Echo"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRule(domain.RuleDefinition{ID: "rule-echo", Name: "Rule", ProjectID: "proj-echo"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutAgent(domain.AgentDefinition{ID: "role-echo", Name: "Role", ProjectID: "proj-echo", Rules: []string{"rule-echo"}}); err != nil {
+		t.Fatal(err)
+	}
+	job := domain.ScheduleJob{ID: "job-echo", ProjectID: "proj-echo", Name: "Echo task", SkipDispatch: true, AssistantPrompt: "inspect", IntervalSec: 3600,
+		References: []domain.AssistantReference{{Type: "agent", ID: "role-echo"}}}
+	if err := s.PutScheduleJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/schedule-jobs/job-echo/publish-preview", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET publish-preview = %d %s", w.Code, w.Body.String())
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["pinnedAssets"]; !ok {
+		t.Fatalf("preview response missing pinnedAssets: %s", w.Body.String())
+	}
+	var preview domain.SharedSchedulePublishPreview
+	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if !preview.CanPublish || len(preview.PinnedAssets) == 0 {
+		t.Fatalf("preview = %+v", preview)
+	}
+	manifestKey := func(a domain.SharedScheduleAsset) string { return a.Type + "/" + a.ID + "/" + a.ProjectID }
+	pinned := map[string]bool{}
+	for _, asset := range preview.PinnedAssets {
+		pinned[manifestKey(asset)] = true
+	}
+	if !pinned["agent/role-echo/proj-echo"] || !pinned["rule/rule-echo/proj-echo"] {
+		t.Fatalf("pinned manifest missing the role or its rule: %+v", preview.PinnedAssets)
+	}
+	publish := func(assets any) *httptest.ResponseRecorder {
+		body, err := json.Marshal(map[string]any{"baseVersion": 0, "name": "Shared", "prompt": "inspect", "assets": assets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/schedule-jobs/job-echo/publish", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		return out
+	}
+	// Echoing only the visible direct reference (no dependency, wrong shape)
+	// is refused before anything is shared.
+	refused := publish([]map[string]string{{"type": "agent", "id": "role-echo"}})
+	if refused.Code != 400 || !strings.Contains(refused.Body.String(), "引用的资产在预检之后发生了变化") {
+		t.Fatalf("mismatched echo publish = %d %s", refused.Code, refused.Body.String())
+	}
+	if role, _ := s.Agent("role-echo"); role.Shared {
+		t.Fatal("refused publish shared the role")
+	}
+	if rule, _ := s.Rule("rule-echo"); rule.Shared {
+		t.Fatal("refused publish shared the rule")
+	}
+	// A dependency added after the preview is refused even when the publish
+	// echoes the manifest that preview pinned: the replayed preflight pins
+	// more than the user saw, so the late rule is never shared unseen.
+	if err := s.PutRule(domain.RuleDefinition{ID: "rule-late", Name: "Late rule", ProjectID: "proj-echo"}); err != nil {
+		t.Fatal(err)
+	}
+	role, _ := s.Agent("role-echo")
+	role.Rules = append(role.Rules, "rule-late")
+	if err := s.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	stale := publish(preview.PinnedAssets)
+	if stale.Code != 400 || !strings.Contains(stale.Body.String(), "引用的资产在预检之后发生了变化") {
+		t.Fatalf("stale echo publish = %d %s", stale.Code, stale.Body.String())
+	}
+	if rule, _ := s.Rule("rule-late"); rule.Shared {
+		t.Fatal("publish with a stale echo shared the late rule")
+	}
+	if role, _ := s.Agent("role-echo"); role.Shared {
+		t.Fatal("publish with a stale echo shared the role")
+	}
+	// A fresh preview carries the late rule in its pinned manifest; echoing
+	// that manifest publishes with every dependency announced.
+	fresh := httptest.NewRecorder()
+	h.ServeHTTP(fresh, httptest.NewRequest(http.MethodGet, "/api/schedule-jobs/job-echo/publish-preview", nil))
+	var reloaded domain.SharedSchedulePublishPreview
+	if err := json.Unmarshal(fresh.Body.Bytes(), &reloaded); err != nil || !reloaded.CanPublish {
+		t.Fatalf("fresh preview = %+v err = %v", reloaded, err)
+	}
+	latePinned := false
+	for _, asset := range reloaded.PinnedAssets {
+		if asset.Type == "rule" && asset.ID == "rule-late" {
+			latePinned = true
+		}
+	}
+	if !latePinned {
+		t.Fatalf("fresh preview missing the late rule: %+v", reloaded.PinnedAssets)
+	}
+	accepted := publish(reloaded.PinnedAssets)
+	if accepted.Code != 201 {
+		t.Fatalf("echoing publish = %d %s", accepted.Code, accepted.Body.String())
+	}
+	var published domain.SharedScheduleVersion
+	if err := json.Unmarshal(accepted.Body.Bytes(), &published); err != nil {
+		t.Fatal(err)
+	}
+	if published.Version != 1 || !published.HasAsset("agent", "role-echo") {
+		t.Fatalf("published version = %+v", published)
+	}
+	// The pinned manifest's dependency (the role's rule) was shared as a
+	// side effect, exactly as the echoed preflight announced.
+	if role, _ := s.Agent("role-echo"); !role.Shared {
+		t.Fatal("accepted publish did not share the role")
+	}
+	if rule, _ := s.Rule("rule-echo"); !rule.Shared {
+		t.Fatal("accepted publish did not share the role's rule")
+	}
+	if rule, _ := s.Rule("rule-late"); !rule.Shared {
+		t.Fatal("accepted publish did not share the late rule its fresh preflight announced")
 	}
 }

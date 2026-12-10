@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -157,11 +159,29 @@ func (h *scheduleHandlers) previewPublishSharedSchedule(c *gin.Context) {
 		return
 	}
 	preview, err := h.repo.PreviewSharedSchedulePublish(job.ID, job.ProjectID)
-	if err != nil {
+	if err != nil && !errors.Is(err, repo.ErrSharedScheduleReferences) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	preview.BaseVersion = h.latestSharedScheduleVersion(job.ProjectID, job.ID)
 	c.JSON(200, preview)
+}
+
+// sharedScheduleIDFor derives the shared task id of a publishing job the same
+// way PublishSharedSchedule does, so the preview can report its version.
+func sharedScheduleIDFor(projectID, jobID string) string {
+	sum := sha256.Sum256([]byte(projectID + "\x00" + jobID))
+	return "shared-" + hex.EncodeToString(sum[:16])
+}
+
+// latestSharedScheduleVersion is the version the next publish must use as its
+// base; zero before the first release.
+func (h *scheduleHandlers) latestSharedScheduleVersion(projectID, jobID string) int {
+	versions, err := h.repo.SharedScheduleVersions(sharedScheduleIDFor(projectID, jobID))
+	if err != nil || len(versions) == 0 {
+		return 0
+	}
+	return versions[0].Version
 }
 
 func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
@@ -188,6 +208,11 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 		Parameters  []domain.ScheduleParameter `json:"parameters"`
 		ChangeNote  string                     `json:"changeNote"`
 		BaseVersion *int                       `json:"baseVersion"`
+		// Assets echoes the publish-preview's pinnedAssets manifest. The
+		// publish still resolves what it pins from the locked job itself;
+		// the echo only lets it refuse a dependency list that changed
+		// since the preflight the user saw.
+		Assets []domain.SharedScheduleAsset `json:"assets"`
 	}
 	if !decode(c, &input) {
 		return
@@ -200,7 +225,7 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 		input.Parameters = []domain.ScheduleParameter{}
 	}
 	project, _ := h.repo.Project(job.ProjectID)
-	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, TimeoutMinutes: job.TimeoutMinutes, SourceProjectName: project.Name}
+	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Assets: input.Assets, Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, TimeoutMinutes: job.TimeoutMinutes, SourceProjectName: project.Name}
 	if v.Name == "" {
 		v.Name = job.Name
 	}

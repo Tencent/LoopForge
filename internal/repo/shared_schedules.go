@@ -84,6 +84,20 @@ func (r *CatalogRepo) PublishSharedSchedule(jobID, projectID string, v domain.Sh
 		if baseVersion != latest.Version {
 			return ErrSharedScheduleVersionConflict
 		}
+		// The preflight the user saw is replayed here, in the same transaction
+		// as the sharing writes, so a dependency that changed since the
+		// dialog opened is refused rather than shared without notice.
+		preflight, err := catalog.prepareSharedSchedulePublish(jobID, projectID, v)
+		if err != nil {
+			return err
+		}
+		// The dialog sends the manifest its preflight pinned, and the publish
+		// may only pin that: a dependency added or removed since the dialog
+		// opened is refused rather than published unseen. Direct references
+		// are still resolved from the locked job, never from publish JSON.
+		if len(v.Assets) > 0 && !sameScheduleAssets(storedScheduleAssets(v.Assets), preflight.PinnedAssets) {
+			return fmt.Errorf("%w：引用的资产在预检之后发生了变化，请重新发布", ErrSharedScheduleReferences)
+		}
 		refs, err := catalog.directScheduleReferences(job.References)
 		if err != nil {
 			return err
@@ -111,4 +125,25 @@ func (r *CatalogRepo) PublishSharedSchedule(jobID, projectID string, v domain.Sh
 		return tx.Create(&sharedScheduleVersionRow{ID: fmt.Sprintf("%s-v%d", id, v.Version), SharedTaskID: id, Version: v.Version, Payload: mustJSON(v), Created: timePtr(v.CreatedAt)}).Error
 	})
 	return v, err
+}
+
+// sameScheduleAssets reports whether two pinned asset lists name the same
+// assets, ignoring order and the project name each asset carries.
+func sameScheduleAssets(a, b []domain.SharedScheduleAsset) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	key := func(v domain.SharedScheduleAsset) string { return v.Type + "\x00" + v.ID + "\x00" + v.ProjectID }
+	seen := map[string]int{}
+	for _, item := range a {
+		seen[key(item)]++
+	}
+	for _, item := range b {
+		k := key(item)
+		if seen[k] == 0 {
+			return false
+		}
+		seen[k]--
+	}
+	return true
 }
