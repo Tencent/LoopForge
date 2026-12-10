@@ -2,17 +2,17 @@ import { useState } from 'react'
 import { request } from '../../core/api'
 import { toLfError, type LfError } from '../../core/errors'
 import { ErrorNotice } from '../../ui/ErrorNotice'
-import { ChevronDown, ChevronRight, Cloud, Machine, Person, Project } from '../../ui/icons'
+import { ChevronDown, Person, Project } from '../../ui/icons'
 import { Popover, Tooltip, usePopover } from '../../ui/overlay'
 import { useLf } from '../../ui/root'
 import { Listbox } from '../../ui/Select'
 import { useComposer, type ComposerState, type Place } from '../session/hooks'
 
 /**
- * "machine › project" above a new conversation and in its header. The machine
- * comes from the configuration page and is shown, not chosen; the project can
- * change until LoopForge fixes it. A pick shows at once and rolls back with a
- * reason if LoopForge refuses it.
+ * The conversation's LoopForge project, above a new conversation and in its
+ * header (the execution machine is set on the configuration page and not
+ * repeated here). The project can change until LoopForge fixes it; a pick
+ * shows at once and rolls back with a reason if LoopForge refuses it.
  */
 export function PlaceRow({ sessionId, variant }: { sessionId: string; variant: 'hero' | 'header' }) {
   const { t, core } = useLf()
@@ -39,16 +39,8 @@ export function PlaceRow({ sessionId, variant }: { sessionId: string; variant: '
     }
   }
 
-  const machine = place.execution.pool === 'runner'
-    ? { icon: <Machine size={14} />, name: place.machineName || place.execution.runnerId }
-    : { icon: <Cloud size={14} />, name: t('settings.machine.cloud') }
-
   return (
     <div className={`lfp-place is-${variant}`}>
-      <Tooltip text={place.executionSource === 'settings' ? t('place.machine.settings') : t('place.machine.fixed')}>
-        <span className="lfp-place-item is-static" tabIndex={0}>{machine.icon}<span>{machine.name}</span></span>
-      </Tooltip>
-      <ChevronRight size={12} className="lfp-place-sep" />
       {editable ? (
         <button ref={popover.anchor} type="button" className="lfp-place-item is-button" aria-haspopup="listbox" aria-expanded={popover.open && !popover.leaving}
           aria-label={`${t('place.project')}：${projectName}`} onClick={popover.toggle}>
