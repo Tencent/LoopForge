@@ -298,7 +298,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				v.AssigneeUserID = current.ID
 			}
 		}
-		if v.ProjectID == "" || v.Title == "" {
+		if v.ProjectID == "" || blankIssueTitle(v.Title) {
 			c.JSON(400, map[string]string{"error": "projectId and title are required"})
 			return
 		}
@@ -426,6 +426,15 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		h.writeIssueView(c, 200, stored)
 		return
 	}
+}
+
+// blankIssueTitle reports whether a title would render as an empty row.
+// Trimming whitespace alone misses invisible format characters: a title made
+// only of zero-width spaces or a BOM is just as unidentifiable in the list.
+func blankIssueTitle(title string) bool {
+	return strings.TrimFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+	}) == ""
 }
 
 // mergeIssueEdit fills fields the editor left empty from the stored issue.
