@@ -60,6 +60,12 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		existingJob, _ := h.repo.ScheduleJob(job.ID)
+		if existingJob.ID == "" && strings.TrimSpace(job.ID) != "" {
+			if err := domain.ValidateResourceID(job.ID); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": "定时任务" + err.Error()})
+				return
+			}
+		}
 		job.Language = string(locale.Request(c.Request))
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
@@ -84,6 +90,9 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
+			return
+		}
+		if !validateNameLength(c, job.Name) {
 			return
 		}
 		job.Cron = strings.TrimSpace(job.Cron)

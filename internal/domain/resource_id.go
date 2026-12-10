@@ -10,6 +10,11 @@ import (
 // MaxResourceIDLength matches the id columns of the catalog tables (varchar(64)).
 const MaxResourceIDLength = 64
 
+// MaxDisplayNameLength matches the name columns of the catalog tables
+// (varchar(255)): projects, agents, workflows, sandboxes, repositories,
+// rules, skills, MCP servers, schedule jobs and business domains.
+const MaxDisplayNameLength = 255
+
 // resourceIDReserved are characters a URL path segment cannot carry literally.
 // A project or role id is a segment of its own API path (/api/projects/:id,
 // /api/agents/:id), so an id holding one of them creates a record that can no

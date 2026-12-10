@@ -4,16 +4,35 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/apperr"
+	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/locale"
 
 	"github.com/gin-gonic/gin"
 )
+
+// validateNameLength rejects display names longer than the catalog name
+// columns (varchar(255)) before they reach storage. Without it the database
+// error is passed back verbatim ("Data too long for column 'name'"), which
+// leaks storage details to API, MCP and assistant callers.
+func validateNameLength(c *gin.Context, name string) bool {
+	if utf8.RuneCountInString(name) <= domain.MaxDisplayNameLength {
+		return true
+	}
+	message := locale.Request(c.Request).Text(
+		fmt.Sprintf("名称不能超过 %d 个字符", domain.MaxDisplayNameLength),
+		fmt.Sprintf("Name must be %d characters or fewer.", domain.MaxDisplayNameLength))
+	c.JSON(http.StatusBadRequest, gin.H{"error": message})
+	return false
+}
 
 // HTTPError 是携带 HTTP 状态码的领域错误。任何领域在返回错误时都可以用它
 // 表达 404/409 等精确状态，respond 会识别并采用。
