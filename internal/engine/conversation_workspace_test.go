@@ -259,6 +259,64 @@ func TestIdleSandboxReclaimedWhileWorkspaceCheckpointRetries(t *testing.T) {
 	}
 }
 
+func TestCheckpointFailurePrunesOnlyIdleTerminalScratch(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"idle", "terminal bookkeeping", "active terminal", "preview hold"} {
+		t.Run(mode, func(t *testing.T) {
+			e, id := checkpointFixture(t)
+			root := e.RunWorkspace(id)
+			control := filepath.Join(root, ".agentflow")
+			scratch := filepath.Join(control, "script-tmp", "abandoned")
+			home := filepath.Join(control, "private-home")
+			for _, dir := range []string{scratch, home} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "kept.txt"), []byte("sample"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A checkout whose Git metadata lives elsewhere cannot be archived.
+			gitfile := filepath.Join(root, ".git")
+			if err := os.WriteFile(gitfile, []byte("gitdir: /outside\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			if mode == "active terminal" {
+				e.WorkspaceActive = func(domain.Run) bool { return true }
+			}
+			if mode == "preview hold" {
+				if err := e.repo.SetRunWorkspaceCleanupHold(id, now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run, _ := e.repo.RunState(id)
+			if mode == "terminal bookkeeping" {
+				e.AppendRunEvent(id, "test.terminal", "new event without workspace changes")
+				current, _ := e.repo.RunState(id)
+				if current.Revision == run.Revision {
+					t.Fatal("fixture did not advance the run revision")
+				}
+			}
+			e.cleanupWorkspace(run, now)
+			shouldPrune := mode == "idle" || mode == "terminal bookkeeping"
+			if _, err := os.Stat(scratch); os.IsNotExist(err) != shouldPrune {
+				t.Fatalf("unexpected scratch retention: %v", err)
+			}
+			for _, name := range []string{gitfile, filepath.Join(home, "kept.txt"), filepath.Join(root, "README.md")} {
+				if _, err := os.Stat(name); err != nil {
+					t.Fatalf("retained data missing at %s: %v", name, err)
+				}
+			}
+			got, _ := e.repo.RunState(id)
+			meta, _ := e.repo.WorkspaceCheckpoint(id)
+			if !got.WorkspaceCleanedAt.IsZero() || shouldPrune && (meta.Error == "" || meta.SaveRetryAt == nil) {
+				t.Fatalf("lost the checkpoint failure or prematurely marked the checkout cleaned: %+v", meta)
+			}
+		})
+	}
+}
+
 func TestConversationWorkspaceCannotReclaimRunningNodes(t *testing.T) {
 	t.Parallel()
 	e, id := checkpointFixture(t)

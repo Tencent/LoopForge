@@ -19,7 +19,7 @@ import (
 )
 
 func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, token string, previous *repo.WorkspaceCheckpoint) error {
-	file, err := os.CreateTemp("", "agentflow-checkpoint-save-")
+	file, err := e.repo.CreateWorkspaceCheckpointTempFile()
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return e.repo.SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
+	return e.repo.PublishWorkspaceCheckpointFile(ctx, run.ID, token, file)
 }
 
 func (e *Engine) reuseWorkspaceCheckpoint(ctx context.Context, runID, token string, previous *repo.WorkspaceCheckpoint) error {
@@ -123,6 +123,8 @@ func (e *Engine) closeCheckpointTransfer(ctx context.Context, run domain.Run, id
 // legacyCheckpointTerminalActive is the message runners sent before checkpoint
 // responses carried WorkspaceErrorTerminalActive.
 const legacyCheckpointTerminalActive = "workspace terminal is still active"
+
+var errCheckpointExportBusy = fmt.Errorf("runner checkpoint export: %w", repo.ErrWorkspaceInUse)
 
 func workspaceCheckpointResponseError(response domain.RunnerWorkspaceResponse) error {
 	if response.Error == "" && response.Status < 400 {
@@ -176,6 +178,9 @@ func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.
 		return err
 	}
 	if err = workspaceCheckpointResponseError(response); err != nil {
+		if errors.Is(err, repo.ErrWorkspaceInUse) {
+			return errCheckpointExportBusy
+		}
 		if errors.Is(err, os.ErrNotExist) && idleSOPStatus(run) && e.defaultExecutionRunner(run) != "" {
 			// Export may also report a missing file inside the checkout. Only
 			// the Runner's direct probe can confirm that the root is absent.

@@ -462,7 +462,7 @@ func (r *RunsRepo) ReleaseCleanedRunAdmission(runID, eventMessage string) (bool,
 
 // ReleaseIdleBorrowedSOPAdmission frees a slot while leaving the conversation
 // checkout under its owner's lifecycle.
-func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, now time.Time) (bool, error) {
+func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, now time.Time, idleTimeout time.Duration) (bool, error) {
 	released := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -479,7 +479,7 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 		if err := tx.Omit("archive").Where("run_id = ?", runID).Take(&checkpoint).Error; err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if !sopWorkspaceIdleAt(run, checkpoint, now) {
+		if !sopWorkspaceIdleAt(run, checkpoint, now, idleTimeout) {
 			return nil
 		}
 		active, err := r.hasActiveSOPTree(tx, run)

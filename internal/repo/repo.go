@@ -142,6 +142,7 @@ type RunsRepo struct {
 	catalog       *CatalogRepo
 	runners       *RunnersRepo
 	notifications *NotificationsRepo
+	checkpointDir string
 	*BotInteractionsRepo
 }
 
@@ -300,7 +301,7 @@ func (s *Store) StorageInfo() map[string]any {
 	return map[string]any{
 		"driver":   s.DB.Dialector.Name(),
 		"database": true,
-		"note":     "所有状态都在 MySQL：项目、Issue、LOOP、运行记录、助手对话和定时任务都直接读写数据库。",
+		"note":     "项目、Issue、LOOP、运行记录、助手对话和定时任务都读写 MySQL。启用文件存储后，工作区快照和流式制品的内容保存在独立目录。",
 	}
 }
 

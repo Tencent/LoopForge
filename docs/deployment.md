@@ -119,7 +119,23 @@ The Docker sandbox reuses images for identical Dockerfiles and build-context fil
 
 Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` to a Go duration such as `4h` when eligible workspaces should stay available longer between runs. The default is `1h`. Keep this setting consistent across API and worker instances. Checkpoint restores still recreate dependencies excluded from the checkpoint archive.
 
+Compose stores new workspace checkpoints and streamed run artifacts in `${LOOPFORGE_DATA_DIR}/workspace-checkpoints`. MySQL stores the file identifier, size and checksum. Existing MySQL checkpoints and artifacts remain readable. A new save of an older checkpoint writes the replacement to the directory, and an identical file checkpoint can reuse the existing file. The storage sweep removes unreferenced files once they are an hour old. Referenced files follow the run's lifetime.
+
+The `AGENTFLOW_WORKSPACE_CHECKPOINT_DIR` setting accepts a dedicated persistent directory outside the workspace root. Deployments with several API or worker instances should upgrade all processes before enabling file storage and mount the same writable directory in each process. Installations without this setting continue writing to MySQL. Back up the directory and MySQL together. For point-in-time recovery, retain file versions referenced anywhere in the recovery window. A downgrade to a version without file storage support requires restoring a backup that predates the switch.
+
+When a platform-hosted LOOP has stopped and is eligible for cleanup, a failed final checkpoint keeps the checkout and schedules another save. LoopForge can release disposable Script temporary data and Git-ignored files under `.next/cache` and `node_modules/.cache` in the workspace's checkouts during this wait. Tracked files, dependencies, build outputs and CLI state remain available in the retained checkout.
+
 Enable **Keep dependency download cache** on a platform-hosted Docker sandbox profile to let the same run reuse package downloads when its workspace is restored on the same host. The cache belongs to that workspace, sandbox profile and Docker image. npm, pnpm, Yarn Berry, pip and Go can use it through their cache settings. Yarn Berry uses the mount for its global cache or download mirror and honors the project's local cache settings, including committed zero-install cache files. Environment setup runs again when Docker recreates the sandbox and can reinstall dependencies from the cached downloads. Caches live beside the workspaces and final cleanup removes them. Abandoned caches become eligible for removal after seven days. Runner-hosted tasks, remote Docker daemons, privileged, read-only and offline sandboxes, and containers with a configured storage limit use normal package downloads.
+
+### MySQL binary log retention
+
+Compose keeps MySQL's configured binary log retention on upgrade. For a Compose installation where you manage MySQL and want to specify a retention window, set `LOOPFORGE_MYSQL_BINLOG_EXPIRE_LOGS_SECONDS` in `.env` and include the optional override whenever you run Compose for that stack. On a release installation, setting `COMPOSE_FILE=compose.yaml:compose.mysql-binlog.yaml` in `.env` also makes subsequent `./start.sh pull` commands use it.
+
+```bash
+docker compose -f compose.yaml -f compose.mysql-binlog.yaml --profile platform up -d
+```
+
+Choose a window that covers your point-in-time recovery and replica lag requirements. To free space already occupied by old logs, check `SHOW BINARY LOGS` and coordinate [MySQL's binlog purge](https://dev.mysql.com/doc/refman/8.4/en/purge-binary-logs.html) with your backups and replicas. Historical MySQL checkpoint and artifact data remains available after upgrading. Existing database files can retain space for reuse even after their old payloads are removed.
 
 ### Access and release publishing
 
