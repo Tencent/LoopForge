@@ -1299,6 +1299,34 @@ func TestValidateWorkflowRoutingWithRoleArtifacts(t *testing.T) {
 	}
 }
 
+// Graph validation with caller-supplied agents resolves role-level artifact
+// contracts the same way the store-backed variant does, for definitions that
+// travel with their own roles (an import bundle).
+func TestValidateWorkflowGraphWithAgentsResolvesRoleArtifacts(t *testing.T) {
+	role := domain.AgentDefinition{ID: "bundle-classifier", Name: "classifier", ArtifactOutputs: []domain.ArtifactContract{{Name: "classification", Path: "classification.json"}}}
+	wf := domain.WorkflowDefinition{ID: "bundle-routing", SandboxProfileID: "default", Nodes: []domain.WorkflowNode{
+		{ID: "classify", Type: "agent", AgentID: role.ID, DefaultTarget: "large"},
+		{ID: "small", Type: "script", Script: "echo small"},
+		{ID: "large", Type: "script", Script: "echo large"},
+	}, Edges: []domain.WorkflowEdge{
+		{ID: "route-small", Source: "classify", Target: "small", Condition: &domain.WorkflowCondition{Type: "artifact", Artifact: "classification", Pointer: "/size", Equals: json.RawMessage(`"small"`)}},
+		{ID: "route-large", Source: "classify", Target: "large"},
+	}}
+	if err := ValidateWorkflowGraphWithAgents([]domain.AgentDefinition{role}, wf); err != nil {
+		t.Fatalf("bundled role artifact rejected: %v", err)
+	}
+	// Without the role the same definition is not self-contained.
+	if err := ValidateWorkflowGraphWithAgents(nil, wf); err == nil || !strings.Contains(err.Error(), "undeclared artifact") {
+		t.Fatalf("missing bundled role must fail like a hand-edited bundle: %v", err)
+	}
+	// A node contract refines a bundled role contract with the same name.
+	refined := wf
+	refined.Nodes[0].ArtifactOutputs = []domain.ArtifactContract{{Name: "classification", Path: "classification-v2.json"}}
+	if err := ValidateWorkflowGraphWithAgents([]domain.AgentDefinition{role}, refined); err != nil {
+		t.Fatalf("refined role contract rejected: %v", err)
+	}
+}
+
 func TestConditionalRoutingStartsWithRoleOnlyArtifact(t *testing.T) {
 	s, err := repo.OpenTest()
 	if err != nil {
