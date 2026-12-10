@@ -24,7 +24,7 @@ async function createAccount(page,login,secret){
 
 test('the first visitor creates the administrator from the browser',async({page,request},info)=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  expect(await request.get('/api/auth/setup').then(r=>r.json())).toEqual({needsSetup:true,signupEnabled:true});
+  expect(await request.get('/api/auth/setup').then(r=>r.json())).toEqual({needsSetup:true,signupEnabled:true,githubLogin:false});
   await page.goto('/');
   await expect(page).toHaveURL(/login\.html/);
   await expect(page.locator('html')).toHaveAttribute('lang','en');

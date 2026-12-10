@@ -6,7 +6,18 @@ document.getElementById('loginTheme').onclick = () => {
 
 const $ = id => document.getElementById(id);
 const t = window.lfT || ((zh) => zh);
-let mode = 'login', signup = false;
+let mode = 'login', signup = false, githubLogin = false;
+
+const githubErrors = {
+  unavailable: () => t('GitHub 登录未启用，请联系部署管理员', 'GitHub sign-in is not enabled. Ask your deployment administrator.'),
+  denied: () => t('已取消 GitHub 授权', 'GitHub authorization was cancelled'),
+  expired: () => t('登录已失效，请重新点击「使用 GitHub 登录」', 'The sign-in expired. Choose Continue with GitHub again.'),
+  setup: () => t('请先创建管理员账号，再使用 GitHub 登录', 'Create the administrator account before signing in with GitHub'),
+  signup_closed: () => t('该 GitHub 账号尚未注册，且自助注册已关闭，请联系管理员', 'This GitHub account has no LoopForge account and sign-up is closed. Ask your administrator.'),
+  failed: () => t('GitHub 登录失败，请稍后重试', 'GitHub sign-in failed. Try again later.'),
+};
+const githubError = new URLSearchParams(location.search).get('github_error');
+if (githubError) history.replaceState(null, '', location.pathname + location.hash);
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; show them in the page language like every other message here.
@@ -31,6 +42,7 @@ function render() {
   $('switchText').textContent = creating ? t('已有账号？', 'Already have an account?') : t('还没有账号？', 'No account yet?');
   $('switchMode').textContent = creating ? t('登录', 'Sign in') : t('注册', 'Sign up');
   $('loginContact').hidden = mode === 'setup' || signup;
+  $('githubLogin').hidden = mode === 'setup' || !githubLogin;
   $('loginError').textContent = '';
 }
 
@@ -64,11 +76,13 @@ fetch('/api/auth/setup')
       return;
     }
     signup = !!state.signupEnabled;
+    githubLogin = !!state.githubLogin;
     if (state.needsSetup) mode = 'setup';
     else if ((location.hash === '#register' || draft?.mode === 'register') && signup) mode = 'register';
     setMode(mode);
     showDisabledNotice();
     if (draft?.login && mode !== 'setup') $('loginForm').elements.password.focus();
+    if (githubError) $('loginError').textContent = (githubErrors[githubError] || githubErrors.failed)();
   });
 
 // The workbench sends a 停用 account here with ?reason=disabled once its
