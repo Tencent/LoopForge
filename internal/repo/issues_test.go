@@ -227,3 +227,24 @@ func TestRestoreTrackerBindingFromStableID(t *testing.T) {
 		t.Fatalf("existing snapshot should win: %+v", wiped)
 	}
 }
+
+func TestRestoreTrackerBindingKeepsStoredLinkOverEcho(t *testing.T) {
+	hash := "imported-body-hash"
+	stored := domain.Issue{ID: "gh-repo-3", Source: "github", ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: "42", ExternalIID: 3, SourceContentHash: hash}}
+	echo := domain.Issue{ID: stored.ID, Source: "github", ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: "42", ExternalIID: 3}}
+	RestoreTrackerBinding(&echo, stored)
+	if echo.ExternalRef == nil || echo.ExternalRef.SourceContentHash != hash {
+		t.Fatalf("partial echo replaced the stored GitHub link: %+v", echo.ExternalRef)
+	}
+	local := domain.Issue{ID: stored.ID, Source: "local"}
+	RestoreTrackerBinding(&local, stored)
+	if local.Source != "github" || local.ExternalRef != stored.ExternalRef {
+		t.Fatalf("save turned a GitHub issue local: %+v", local)
+	}
+	// An unlinked issue may still be linked by its save (import paths).
+	fresh := domain.Issue{Source: "tapd", ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalID: "1010000000100002002"}}
+	RestoreTrackerBinding(&fresh, domain.Issue{Source: "local"})
+	if fresh.ExternalRef.ExternalID != "1010000000100002002" {
+		t.Fatalf("new link dropped: %+v", fresh.ExternalRef)
+	}
+}
