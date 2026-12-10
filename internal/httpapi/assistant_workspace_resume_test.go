@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -602,5 +603,161 @@ func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(runnerDir, sop.ID, "service.go")); err != nil || string(got) != "package main\n" {
 		t.Fatalf("restored runner file = %q err=%v", got, err)
+	}
+}
+
+func TestWorkspaceOpenKeepsRestoreAfterToolCancellation(t *testing.T) {
+	for _, changeBinding := range []bool{false, true} {
+		name := "retry joins background restore"
+		if changeBinding {
+			name = "older call respects switching away and back"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, owner, session := chatSandboxFixture(t)
+			en := h.engine
+			gateway := &agentToolGateway{deps: h.deps}
+			var hub *runnerControlHub
+			gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls })
+
+			const runnerID = "restore-runner"
+			if err := h.repo.PutRunner(domain.Runner{ID: runnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationWorkspace}); err != nil {
+				t.Fatal(err)
+			}
+			execution := &domain.AssistantExecutionTarget{Pool: "runner", RunnerID: runnerID}
+			if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: session.ChatSessionID, ProjectID: session.ProjectID, ExecutionTarget: execution}); err != nil {
+				t.Fatal(err)
+			}
+			session.ExecutionRunnerID = runnerID
+			previous, err := gateway.bindConversationWorkspace(context.Background(), session, workspaceOpenChoice{SandboxID: "business"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.workspaceTurn = newAssistantWorkspaceTurn(en, nil)
+
+			run := domain.Run{
+				ID: "archived", Status: "failed", WorkspaceCleanedAt: time.Now().UTC(),
+				ExecutionContext: domain.TelemetryContext{ProjectID: session.ProjectID, ExecutionMode: "runner", ExecutionRunnerID: runnerID},
+				WorkflowSnapshot: domain.WorkflowDefinition{ID: "prototype", SandboxProfileID: "business", SandboxSnapshot: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "business", Driver: domain.SandboxDriverDocker}}},
+			}
+			if err := h.repo.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			const content = "an uncommitted prototype draft\n"
+			seedSavedSOPCheckpoint(t, h.repo, run.ID, map[string]string{"prototype.txt": content})
+			checkout := filepath.Join(t.TempDir(), run.ID)
+			fakeRunnerConnection(t, hub, runnerID, func(req domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+				if req.Operation == domain.RunnerWorkspaceOperationTree {
+					if _, err := os.Stat(filepath.Join(checkout, "prototype.txt")); err == nil {
+						return domain.RunnerWorkspaceResponse{Status: 200, Payload: json.RawMessage(`{"entries":[{"path":"prototype.txt","name":"prototype.txt","type":"file"}]}`)}
+					}
+				}
+				return domain.RunnerWorkspaceResponse{Status: 404, Error: "workspace not ready"}
+			})
+			entered := make(chan struct{})
+			finish := make(chan struct{})
+			var allow sync.Once
+			var restores atomic.Int32
+			t.Cleanup(func() {
+				_ = session.workspaceTurn.close(context.Background())
+				waitWorkspaceCheckpointSettled(t, h.repo, run.ID)
+			})
+			t.Cleanup(func() { allow.Do(func() { close(finish) }) })
+			en.WorkspaceCheckpointTransport = func(ctx context.Context, _ domain.Run, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+				switch req.Operation {
+				case domain.RunnerWorkspaceOperationCheckpointStatus:
+					return domain.RunnerWorkspaceResponse{Status: 404, Code: domain.WorkspaceErrorMissing, Error: "workspace not restored"}, nil
+				case domain.RunnerWorkspaceOperationRestore:
+					if restores.Add(1) == 1 {
+						close(entered)
+					}
+					select {
+					case <-ctx.Done():
+						return domain.RunnerWorkspaceResponse{}, ctx.Err()
+					case <-finish:
+						return domain.RunnerWorkspaceResponse{Status: 200}, runtime.RestoreWorkspaceCheckpoint(checkout, req.Checkpoint)
+					}
+				case domain.RunnerWorkspaceOperationCheckpoint:
+					archive, err := runtime.CreateWorkspaceCheckpoint(checkout)
+					if err != nil {
+						return domain.RunnerWorkspaceResponse{}, err
+					}
+					raw, _ := json.Marshal(map[string]any{"checkpoint": archive})
+					return domain.RunnerWorkspaceResponse{Status: 200, Payload: raw}, nil
+				}
+				return domain.RunnerWorkspaceResponse{Status: 400, Error: "unsupported checkpoint operation"}, nil
+			}
+
+			startOpen := func(id int) <-chan *agentToolRPCResponse {
+				result := make(chan *agentToolRPCResponse, 1)
+				go func() {
+					result <- gateway.handleRPC(context.Background(), session, agentToolRPCRequest{
+						JSONRPC: "2.0", ID: id, Method: "tools/call",
+						Params: json.RawMessage(`{"name":"workbench_workspace_open","arguments":{"workspaceRunId":"archived"}}`),
+					})
+				}()
+				return result
+			}
+			resultText := func(result <-chan *agentToolRPCResponse) string {
+				t.Helper()
+				select {
+				case response := <-result:
+					raw, _ := json.Marshal(response)
+					return string(raw)
+				case <-time.After(5 * time.Second):
+					t.Fatal("workspace open did not finish")
+					return ""
+				}
+			}
+			first := startOpen(1)
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("restore did not reach the runner")
+			}
+			if stored, _ := h.repo.AssistantSession(owner.ID, session.ChatSessionID); stored.WorkspaceRunID != previous.Run.ID {
+				t.Fatal("the conversation switched before snapshot restoration finished")
+			}
+
+			if changeBinding {
+				if _, err := gateway.bindConversationWorkspace(context.Background(), session, workspaceOpenChoice{SandboxID: "shared"}); err != nil {
+					t.Fatal(err)
+				}
+				newBinding, err := gateway.bindConversationWorkspace(context.Background(), session, workspaceOpenChoice{SandboxID: "business"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if newBinding.Run.ID != previous.Run.ID {
+					t.Fatalf("expected to switch back to %s, got %s", previous.Run.ID, newBinding.Run.ID)
+				}
+				allow.Do(func() { close(finish) })
+				if result := resultText(first); !strings.Contains(result, "工作区已切换") {
+					t.Fatalf("the older open should report the binding change: %s", result)
+				}
+				if stored, _ := h.repo.AssistantSession(owner.ID, session.ChatSessionID); stored.WorkspaceRunID != newBinding.Run.ID {
+					t.Fatal("a completed restore replaced a newer binding")
+				}
+			} else {
+				gateway.handleRPC(context.Background(), session, agentToolRPCRequest{
+					JSONRPC: "2.0", Method: "notifications/cancelled", Params: json.RawMessage(`{"requestId":1,"reason":"tool timeout"}`),
+				})
+				if result := resultText(first); !strings.Contains(result, "context canceled") {
+					t.Fatalf("tool cancellation did not stop the wait: %s", result)
+				}
+				if state, err := en.WorkspaceRestoreStatus(run.ID); err != nil || state.Status != "restoring" {
+					t.Fatalf("tool cancellation stopped the restore: %+v %v", state, err)
+				}
+				retry := startOpen(2)
+				allow.Do(func() { close(finish) })
+				if result := resultText(retry); !strings.Contains(result, "prototype.txt") || !strings.Contains(result, `\"handoff\":true`) {
+					t.Fatalf("retry did not enter the restored workspace: %s", result)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(checkout, "prototype.txt")); err != nil || string(got) != content {
+				t.Fatalf("restored draft = %q, %v", got, err)
+			}
+			if restores.Load() != 1 {
+				t.Fatalf("same snapshot restored %d times", restores.Load())
+			}
+		})
 	}
 }
