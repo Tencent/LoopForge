@@ -38,7 +38,8 @@ export const validTraceId = (value: unknown): value is string => typeof value ==
 export function redact(text: string): string {
   return String(text)
     .replace(/afp_[A-Za-z0-9_-]+/gu, 'afp_…')
-    .replace(/(authorization|cookie|set-cookie)\s*[:=]\s*[^\s,;]+/giu, '$1: …')
+    .replace(/(authorization)\s*[:=]\s*(?:bearer\s+)?\S+/giu, '$1: …')
+    .replace(/(set-cookie|cookie)\s*[:=]\s*[^\n]+/giu, '$1: …')
     .replace(/bearer\s+[A-Za-z0-9._~+/=-]+/giu, 'Bearer …')
     .slice(0, TEXT_LIMIT)
 }

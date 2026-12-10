@@ -1,5 +1,7 @@
 import { LfCore } from './core/core'
 import { en, NS, zh } from './core/locale'
+import { chatFeature } from './features/chat'
+import { panelFeature } from './features/panel'
 import { sessionFeature } from './features/session'
 import { settingsFeature } from './features/settings'
 
@@ -19,7 +21,7 @@ function apply(ctx: any) {
   ctx.inject(['workspaces'], (scoped: any) => scoped.effect(() => core.followWorkspaces(scoped.workspaces), 'loopforge-dsh.workspaces'))
   ctx.effect(() => core.status.watch(), 'loopforge-dsh.status')
 
-  const features: Feature[] = [settingsFeature(core), sessionFeature(core)]
+  const features: Feature[] = [settingsFeature(core), sessionFeature(core), panelFeature(core), chatFeature(core)]
   for (const feature of features) {
     ctx.inject(feature.inject, (scoped: any) => feature.apply(scoped))
   }

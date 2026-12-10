@@ -56,9 +56,12 @@ const client = {
 client.banner.js += '\n'
 client.footer.js = '__lfModule = __lfExports.default; ' + client.footer.js
 
+// Host internals for the test suite only; not part of the package files.
+const internal = { ...host, entryPoints: ['src/host/internal.ts'], outfile: 'dist/internal.js', logLevel: 'warning' }
+
 if (watch) {
   const contexts = await Promise.all([context(host), context(client)])
   await Promise.all(contexts.map(c => c.watch()))
 } else {
-  await Promise.all([build(host), build(client)])
+  await Promise.all([build(host), build(client), build(internal)])
 }

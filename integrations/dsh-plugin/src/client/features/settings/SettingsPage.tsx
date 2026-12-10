@@ -170,7 +170,11 @@ function ConnectionStatus({ status, loading, error, dirty, onTest }: { status?: 
   let text = t('settings.status.unconfigured')
   if (loading && !status) { tone = 'busy'; text = t('settings.status.checking') }
   else if (status?.ok) { tone = 'ok'; text = status.projects ? t('settings.status.ok', { count: status.projects }) : t('settings.status.okEmpty') }
-  else if (status?.configured && status.error) { tone = 'err'; text = status.error.message }
+  else if (status?.configured && status.error) {
+    tone = 'err'
+    const code = status.error.code
+    text = code === 'auth.rejected' ? '访问密钥被拒绝' : code === 'auth.forbidden' ? '这个账号没有权限' : code.startsWith('net.') ? '连不上 LoopForge' : '连接失败'
+  }
   const failure = error ?? (status?.configured && !status.ok && status.error
     ? new LfError({ code: status.error.code, message: status.error.message, traceId: status.error.traceId, actions: status.error.code === 'auth.rejected' ? ['open_studio'] : [] }, 'settings.status')
     : undefined)

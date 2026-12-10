@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
+  MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
+} from '../dist/internal.js'
+import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
+
+const clientFor = (url, traces = new TraceStore(), extra) => new LoopForgeClient(settingsFor(url, extra), traces)
+
+describe('errors', () => {
+  it('maps LoopForge answers onto stable codes', () => {
+    assert.equal(fromLoopForge(401, 'unauthorized', '').code, 'auth.rejected')
+    assert.equal(fromLoopForge(409, '生成期间不能改写会话', '').code, 'lf.conflict.generation_running')
+    assert.equal(fromLoopForge(409, '会话已更新，请重新打开后发送', '').code, 'lf.conflict.session_changed')
+    assert.equal(fromLoopForge(404, '', '').code, 'lf.not_found')
+    assert.equal(fromLoopForge(503, '', '').code, 'lf.server')
+  })
+
+  it('reports missing configuration before calling LoopForge', async () => {
+    const client = new LoopForgeClient(settingsFor('', { token: undefined }), new TraceStore())
+    await assert.rejects(client.get('/api/projects'), error => error.code === 'config.missing_url')
+  })
+
+  it('names an unreachable LoopForge', async () => {
+    await assert.rejects(clientFor('http://127.0.0.1:9').get('/api/projects'), error => error.code === 'net.unreachable')
+  })
+})
+
+describe('traces', () => {
+  it('never keeps tokens, cookies or query values', () => {
+    assert.equal(redact('Authorization: Bearer afp_secret123 and afp_other'), 'Authorization: … and afp_…')
+    assert.equal(pathTemplate('/api/assistant/sessions/afdsh0123456789abcdef0123/generation?stream=1&q=secret'), '/api/assistant/sessions/{id}/generation?stream={…}&q={…}')
+    assert.equal(pathTemplate('/api/runs/run-1796893496585838056/logs'), '/api/runs/{id}/logs')
+  })
+
+  it('records every LoopForge call of an operation as a span', async () => {
+    const lf = await fakeLoopForge({ 'GET /api/projects': () => [{ id: 'p' }], 'GET /api/runners': () => reply(500, { error: 'boom afp_leak' }) })
+    try {
+      const traces = new TraceStore()
+      const client = clientFor(lf.url, traces)
+      await traces.run('lf-abcdef12-000001', 'test', async () => {
+        await client.get('/api/projects')
+        await client.get('/api/runners', { mine: 1 }).catch(() => {})
+      })
+      const record = traces.get('lf-abcdef12-000001')
+      assert.deepEqual(record.spans.map(span => [span.method, span.path, span.status]), [['GET', '/api/projects', 200], ['GET', '/api/runners?mine={…}', 500]])
+      assert.equal(record.spans[1].note, 'boom afp_…')
+      assert.equal(lf.calls[0].headers['x-request-id'], 'lf-abcdef12-000001')
+    } finally {
+      await lf.close()
+    }
+  })
+})
+
+describe('routes', () => {
+  it('answer failures with one error envelope carrying the trace id', async () => {
+    const traces = new TraceStore()
+    const [route] = registrations([{ method: 'GET', path: '/boom', op: 'boom', handle: async () => { throw fromLoopForge(401, '', '') } }], traces, async () => {})
+    const response = await route.fetch(new Request('http://dsh/api/loopforge/v1/boom', { headers: { 'x-lf-trace': 'lf-abcdef12-00000a' } }))
+    assert.equal(response.status, 401)
+    const body = await response.json()
+    assert.equal(body.error.code, 'auth.rejected')
+    assert.equal(body.error.traceId, 'lf-abcdef12-00000a')
+    assert.deepEqual(body.error.actions, ['open_settings', 'open_studio'])
+    assert.equal(traces.get('lf-abcdef12-00000a').error.code, 'auth.rejected')
+  })
+
+  it('reject malformed trace ids and mint their own', async () => {
+    const [route] = registrations([{ method: 'GET', path: '/ok', op: 'ok', handle: async () => ({ ok: true }) }], new TraceStore(), async () => {})
+    const response = await route.fetch(new Request('http://dsh/api/loopforge/v1/ok', { headers: { 'x-lf-trace': '../../etc' } }))
+    assert.match(response.headers.get('x-lf-trace'), /^lf-[0-9a-z]+-[0-9a-f]{6}$/u)
+  })
+})
+
+describe('conversation turn', () => {
+  const generation = (id, extra) => ({ id, sessionId: 's', status: 'running', events: null, ...extra })
+
+  it('keeps activity from the summary frame and the increments, and ends on "completed"', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}': () => undefined,
+      'POST /api/assistant/generations': () => reply(202, { id: 'g1', status: 'running' }),
+      'GET /api/assistant/sessions/{id}/generation': (_call, response) => sse(response, [
+        generation('g1', { stream: { sequence: 1, answer: '', activity: [{ kind: 'status', text: '正在调用模型…' }] } }),
+        generation('g1', { events: [{ sequence: 2, data: { kind: 'thinking', text: '想一想' } }] }),
+        generation('g1', { events: [{ sequence: 3, data: { kind: 'tool', tool: 'runs_get', detail: 'run-1' } }] }),
+        generation('g1', { status: 'completed', events: [], reply: { message: '好的', drafts: [{ tool: 'runs_start', body: {} }] } }),
+      ]),
+      'GET /api/assistant/sessions/{id}/native-approvals': () => [],
+    })
+    try {
+      const steps = []
+      for await (const step of chatTurn(clientFor(lf.url), new Drafts(() => clientFor(lf.url)), 'dsh-1', {
+        message: 'hi', references: [], history: [], approvalMode: 'confirm',
+        place: async () => ({ projectId: 'welcome', knowledgeRefs: [], execution: { pool: 'cloud' } }),
+      })) steps.push(step)
+      assert.deepEqual(steps.filter(step => step.activity).map(step => step.activity.kind), ['status', 'thinking', 'tool'])
+      assert.deepEqual(steps.at(-1), { result: { message: '好的', awaiting: 1 } })
+      const started = lf.calls.find(call => call.path === '/api/assistant/generations').body
+      assert.equal(started.sessionId, assistantSessionId('dsh-1'))
+      assert.deepEqual(started.executionTarget, { pool: 'cloud' })
+      assert.equal(started.projectId, 'welcome')
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('recovers its own generation when a retried start meets a conflict', async () => {
+    let started
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}': () => ({ id: 's', messages: [] }),
+      'POST /api/assistant/generations': call => { started = call.body; return reply(409, { error: '会话已更新，请重新打开后发送' }) },
+      'GET /api/assistant/sessions/{id}/generation': (call, response) => (call.query.stream
+        ? sse(response, [generation('g7', { status: 'completed', events: [], reply: { message: 'done', drafts: [] } })])
+        : generation('g7', { clientRequestId: started.clientRequestId })),
+    })
+    try {
+      const steps = []
+      for await (const step of chatTurn(clientFor(lf.url), new Drafts(() => clientFor(lf.url)), 'dsh-2', {
+        message: 'again', references: [], history: [], approvalMode: 'auto', place: async () => { throw new Error('not first message') },
+      })) steps.push(step)
+      assert.equal(steps.at(-1).result.message, 'done')
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('turns activity into reasoning text', () => {
+    assert.equal(thoughtText({ kind: 'status', text: '正在调用模型…' }, false), '· 正在调用模型…\n')
+    assert.equal(thoughtText({ kind: 'answer', text: 'x' }, true), '')
+  })
+})
+
+describe('confirming a draft', () => {
+  const drafted = { message: '起草', drafts: [{ tool: 'runs_start', body: { workflowId: 'w' } }] }
+
+  it('merges the receipt into a fresh read, so a message written meanwhile survives', async () => {
+    let stored = { id: 's', title: 't', messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: JSON.stringify(drafted) }] }
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, { error: '生成不存在' }),
+      'GET /api/assistant/sessions/{id}': () => stored,
+      'POST /mcp': () => {
+        // Another client writes while the tool runs.
+        stored = { ...stored, messages: [...stored.messages, { role: 'user', content: 'meanwhile' }] }
+        return { jsonrpc: '2.0', id: 1, result: { isError: false, content: [], structuredContent: { data: { id: 'run-9' } } } }
+      },
+      'PUT /api/assistant/sessions/{id}': call => { stored = call.body; return stored },
+    })
+    try {
+      const outcome = await new Drafts(() => clientFor(lf.url)).apply('s', 1, 0, { tool: 'runs_start', body: { workflowId: 'w' } })
+      assert.equal(outcome.receipt, 'saved')
+      assert.equal(outcome.continuation, continuationText('runs_start'))
+      assert.equal(stored.messages.at(-1).content, 'meanwhile')
+      const draft = JSON.parse(stored.messages[1].content).drafts[0]
+      assert.deepEqual([draft.saved, draft.savedResult], [true, { id: 'run-9' }])
+      assert.equal(lf.calls.find(call => call.path === '/mcp').headers['x-agentflow-chat-session'], 's')
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('refuses a draft that changed since the person saw it', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => ({ id: 's', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }),
+    })
+    try {
+      await assert.rejects(new Drafts(() => clientFor(lf.url)).apply('s', 0, 0, { tool: 'runs_start', body: { workflowId: 'other' } }), error => error.code === 'lf.conflict.draft_changed')
+      assert.equal(lf.calls.some(call => call.path === '/mcp'), false)
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('keeps an unsaved receipt pending and blocks a second confirmation', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => ({ id: 's', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }),
+      'POST /mcp': () => ({ result: { structuredContent: { data: { id: 'run-1' } } } }),
+      'PUT /api/assistant/sessions/{id}': () => reply(503, { error: 'down' }),
+    })
+    try {
+      const drafts = new Drafts(() => clientFor(lf.url))
+      const outcome = await drafts.apply('s', 0, 0, undefined)
+      assert.equal(outcome.receipt, 'pending')
+      assert.equal(drafts.isPending('s', 0, 0), true)
+      await assert.rejects(drafts.apply('s', 0, 0, undefined), error => error.code === 'lf.receipt_pending')
+      assert.equal(lf.calls.filter(call => call.path === '/mcp').length, 1)
+    } finally {
+      await lf.close()
+    }
+  })
+})
+
+describe('execution machine', () => {
+  const runners = [{ id: 'r1', name: 'My Mac', status: 'online', canUseInConversation: true }, { id: 'r2', name: 'Box', status: 'offline', canUseInConversation: true }]
+
+  it('stops the first message when the configured machine cannot run it', async () => {
+    const lf = await fakeLoopForge({ 'GET /api/runners': () => runners, 'GET /api/runners/default': () => ({ cloudPool: { configured: true, online: 1 } }) })
+    try {
+      const machines = new MachineService(() => clientFor(lf.url))
+      assert.deepEqual(await machines.targetFor('', 'p'), { pool: 'cloud' })
+      assert.deepEqual(await machines.targetFor('r1', 'p'), { pool: 'runner', runnerId: 'r1' })
+      await assert.rejects(machines.targetFor('r2', 'p'), error => error.code === 'runner.unavailable' && /离线/u.test(error.message))
+      await assert.rejects(machines.targetFor('gone', 'p'), error => error.code === 'runner.unavailable')
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('shows the configured machine until LoopForge fixes the conversation’s own', () => {
+    assert.deepEqual(placeOf(undefined, undefined, { projectId: 'p', runnerId: 'r1' }).execution, { pool: 'runner', runnerId: 'r1' })
+    const started = placeOf({ id: 's', projectId: 'p', executionTarget: { pool: 'cloud' }, messages: [] }, undefined, { projectId: 'p', runnerId: 'r1' })
+    assert.deepEqual([started.execution, started.executionSource, started.projectEditable], [{ pool: 'cloud' }, 'conversation', false])
+  })
+})
+
+describe('routing and references', () => {
+  it('answers sessions in the LoopForge folder only', () => {
+    const workspace = new LoopForgeWorkspace('/home/me/.dsh/loopforge/workspace')
+    workspace.attach({ id: 'w', path: '/home/me/.dsh/loopforge/workspace', sessionIds: ['moved-in'] })
+    assert.equal(workspace.owns({ id: 'a', header: { cwd: '/home/me/.dsh/loopforge/workspace/' } }), true)
+    assert.equal(workspace.owns({ id: 'moved-in', header: { cwd: '/elsewhere' } }), true)
+    assert.equal(workspace.owns({ id: 'b', header: { cwd: '/home/me/project' } }), false)
+  })
+
+  it('splits draft tokens into text and LoopForge references', () => {
+    const { content, references } = extractReferences('看 @[平台验收](loopforge:sop/welcome/welcome-workflow) 和 @[x](loopforge:file/p/1)')
+    assert.equal(content, '看 @平台验收 和 @x')
+    assert.deepEqual(references, [{ type: 'sop', id: 'welcome-workflow', name: '平台验收', projectId: 'welcome' }])
+  })
+
+  it('locks the CLI to the one that wrote the latest reply', () => {
+    const catalog = catalogOf({ engines: [{ id: 'codebuddy', configured: true }, { id: 'kimi', configured: true }], models: [{ id: 'kimi:k3', engine: 'kimi' }, { id: 'claude-sonnet-5' }] })
+    assert.equal(lockedEngine({ messages: [{ role: 'assistant', content: '{}', model: 'kimi:k3' }] }, catalog), 'kimi')
+    assert.equal(lockedEngine({ messages: [] }, catalog), '')
+    assert.equal(catalog.preferred.model, 'claude-sonnet-5')
+  })
+})

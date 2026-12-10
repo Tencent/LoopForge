@@ -13,7 +13,7 @@ export function settingsFeature(core: LfCore) {
   core.extraStyles.push({ id: 'settings', css: SETTINGS_CSS })
   return {
     id: 'settings',
-    inject: ['slots', 'configForms', 'remote'],
+    inject: ['slots', 'configForms', 'remote', 'remote.credentials'],
     apply(ctx: any) {
       ctx.effect(() => ctx.configForms.whileServed([SETTINGS_NS], () => {
         const controller = new SettingsController(core, ctx.configForms.get(SETTINGS_NS), ctx.remote)

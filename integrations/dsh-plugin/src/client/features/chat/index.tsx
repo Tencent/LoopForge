@@ -1,0 +1,143 @@
+import { request } from '../../core/api'
+import type { LfCore } from '../../core/core'
+import { NS, type T } from '../../core/locale'
+import { Check } from '../../ui/icons'
+import { LfRoot } from '../../ui/root'
+import { composerResource, type ComposerState } from '../session/hooks'
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+const SOURCE = 'loopforge'
+const KINDS: Record<string, string> = { agent: '角色', skill: '技能', issue: '需求', sop: 'LOOP', run: '运行', repository: '仓库' }
+const ORDER = Object.keys(KINDS)
+
+// The draft form of a LoopForge reference: readable, carrying what LoopForge needs.
+const TOKEN = /@\[([^\]\n]*)\]\(loopforge:([a-z]+)\/([^/)\s]*)\/([^)\s]+)\)/gu
+const tokenOf = (item: { type: string; id: string; name: string; projectId?: string }) =>
+  `@[${item.name.replace(/[\]\n]/gu, ' ').trim() || item.id}](loopforge:${item.type}/${encodeURIComponent(item.projectId ?? '')}/${encodeURIComponent(item.id)})`
+
+// The follow-up sent after a confirmed write, worded exactly as LoopForge prompts for it.
+const CONTINUATION = /^已确认并执行 ([a-z_]+)。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。$/u
+const VERBS: Record<string, string> = { save: '保存', approve: '批准', delete: '删除', dispatch: '派发', start: '启动', cancel: '取消', reject: '退回', run: '运行', restore: '恢复', pass: '通过', retry: '重试', pause: '暂停', resume: '继续', reopen: '重新打开', publish: '发布', clone: '复制' }
+const RESOURCES: Record<string, string> = { issues: '需求', workflows: 'LOOP', agents: '角色', projects: '项目', rules: '规则', skills: '技能', runs: '运行', repositories: '仓库' }
+const toolLabel = (tool: string) => {
+  const at = tool.lastIndexOf('_')
+  const verb = at > 0 ? VERBS[tool.slice(at + 1)] : undefined
+  const resource = at > 0 ? RESOURCES[tool.slice(0, at)] : undefined
+  return verb && resource ? `${verb}${resource}` : tool
+}
+
+const continuationRule = {
+  id: 'loopforge-continuation',
+  order: 5,
+  match(text: string, from: number) {
+    if (from !== 0) return undefined
+    const found = CONTINUATION.exec(text.trim())
+    if (!found) return undefined
+    const start = text.indexOf(found[0])
+    return { id: 'loopforge-continuation', start, end: start + found[0].length, data: { tool: found[1] } }
+  },
+}
+
+const referenceRule = {
+  id: 'loopforge-reference',
+  order: 10,
+  match(text: string, from: number) {
+    TOKEN.lastIndex = from
+    const found = TOKEN.exec(text)
+    if (!found) return undefined
+    return { id: 'loopforge-reference', start: found.index, end: found.index + found[0].length, data: { label: found[1] || decodeURIComponent(found[4]), type: found[2] } }
+  },
+}
+
+/** LoopForge objects in the `@` menu, plus knowledge bases a project conversation can attach. */
+function referenceSource(core: LfCore) {
+  const cache = new Map<string, { at: number; value: Promise<any[]> }>()
+  const cached = (key: string, load: () => Promise<any[]>) => {
+    const hit = cache.get(key)
+    if (hit && Date.now() - hit.at < 30_000) return hit.value
+    const value = load()
+    cache.set(key, { at: Date.now(), value })
+    value.catch(() => cache.delete(key))
+    return value
+  }
+  return {
+    trigger: '@',
+    name: SOURCE,
+    order: -100,
+    showGroupTitle: false,
+    async candidates(session: { sessionId: string }, { query, signal }: { query: string; signal?: AbortSignal }) {
+      const sessionId = session.sessionId
+      if (!core.isLoopForge(sessionId)) return []
+      const composer = composerResource(core, sessionId)
+      if (!composer.get().data) await composer.refresh()
+      const place = (composer.get().data as ComposerState | undefined)?.place
+      const q = query.trim()
+      const [found, knowledge] = await Promise.all([
+        cached(`${sessionId}\0${place?.projectId ?? ''}\0${q}`, () => request<{ items: any[] }>('/references', { query: { session: sessionId, q }, signal, op: 'composer.references' }).then(reply => reply.items ?? [])).catch(() => []),
+        place?.projectId
+          ? cached(`${sessionId}\0knowledge\0${place.projectId}`, () => request<{ options: any[] }>('/composer/knowledge-options', { query: { session: sessionId }, signal, op: 'composer.knowledgeOptions' }).then(reply => reply.options ?? [])).catch(() => [])
+          : Promise.resolve([]),
+      ])
+      const linked = new Set((place?.knowledgeRefs ?? []).map(ref => ref.connectorId))
+      const rows = found
+        .sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type))
+        .map(item => ({
+          name: item.name,
+          ...(!place?.projectId && item.projectName ? { description: item.projectName } : {}),
+          section: KINDS[item.type] ?? item.type,
+          value: JSON.stringify({ kind: 'reference', ...item }),
+        }))
+      const needle = q.toLowerCase()
+      const books = knowledge
+        .filter(option => !needle || `${option.name} ${option.kind} 知识库`.toLowerCase().includes(needle))
+        .map(option => ({
+          name: option.name,
+          description: linked.has(option.id) ? '已关联 · 再选取消' : option.kind || '只读检索',
+          section: '知识库',
+          value: JSON.stringify({ kind: 'knowledge', id: option.id }),
+        }))
+      return [...rows, ...books]
+    },
+    onPick({ candidate, session }: { candidate: { value: string }; session: { sessionId: string } }) {
+      const value = JSON.parse(candidate.value)
+      if (value.kind === 'knowledge') {
+        const composer = composerResource(core, session.sessionId)
+        const refs = (composer.get().data as ComposerState | undefined)?.place?.knowledgeRefs ?? []
+        const next = refs.some(ref => ref.connectorId === value.id) ? refs.filter(ref => ref.connectorId !== value.id) : [...refs, { connectorId: value.id, mode: 'all' }]
+        void request('/composer/knowledge', { body: { session: session.sessionId, knowledgeRefs: next }, op: 'composer.knowledge' }).then(() => composer.refresh(), () => composer.refresh())
+        return 'handled'
+      }
+      const token = tokenOf(value)
+      return { insert: { source: SOURCE, ref: token, label: value.name, clipboardText: `@${value.name}` } }
+    },
+    codec: { clipboardText: (ref: string) => ref, serialize: (ref: string) => Promise.resolve(ref) },
+  }
+}
+
+/** `@` references and the confirmed-write follow-up, shown as chips in the transcript. */
+export function chatFeature(core: LfCore) {
+  core.extraStyles.push({ id: 'chat', css: CHAT_CSS })
+  function ContinuationChip({ node, raw, t }: { node: { data: { tool: string } }; raw: string; t?: T }) {
+    return <LfRoot core={core} t={t} area="chip" as="span" className="lf-inline"><span className="lfm-done" title={raw}><Check size={12} />已确认并执行：{toolLabel(node.data.tool)}</span></LfRoot>
+  }
+  function ReferenceChip({ node, raw, t }: { node: { data: { label: string; type: string } }; raw: string; t?: T }) {
+    return <LfRoot core={core} t={t} area="chip" as="span" className="lf-inline"><span className="lfm-ref" title={`${KINDS[node.data.type] ?? node.data.type} · ${node.data.label}`} data-raw={raw}>@{node.data.label}</span></LfRoot>
+  }
+  return {
+    id: 'chat',
+    inject: ['slots', 'uiConversation', 'inputTriggers'],
+    apply(ctx: any) {
+      ctx.effect(() => ctx.inputTriggers.registerSource(referenceSource(core)), 'loopforge-dsh.mentions')
+      ctx.effect(() => ctx.uiConversation.userText.register(continuationRule), 'loopforge-dsh.continuation-text')
+      ctx.effect(() => ctx.uiConversation.userText.register(referenceRule), 'loopforge-dsh.reference-text')
+      ctx.effect(() => ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({ name: 'conversation.user.text.node', key: continuationRule.id, priority: 200, locale: NS }, ContinuationChip)), 'loopforge-dsh.continuation-chip')
+      ctx.effect(() => ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({ name: 'conversation.user.text.node', key: referenceRule.id, priority: 200, locale: NS }, ReferenceChip)), 'loopforge-dsh.reference-chip')
+    },
+  }
+}
+
+const CHAT_CSS = String.raw`
+.lfm-done { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px; border-radius: 12px; corner-shape: round; background: var(--lf-ok-soft); color: var(--lf-ok); font-weight: 500; animation: lf-rise var(--lf-base) var(--lf-ease-out); }
+.lfm-ref { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; margin: 0 1px; border-radius: 6px; background: var(--lf-accent-soft); color: var(--lf-accent); font-weight: 500; vertical-align: baseline; }
+`
