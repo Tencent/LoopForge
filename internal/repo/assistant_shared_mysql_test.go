@@ -2,11 +2,59 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
 	"testing"
+	"time"
 )
+
+func TestMySQLPrivateTranscriptCompareAndSwapAcrossConnections(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("local isolated MySQL required")
+	}
+	first, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	second, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(second.Close)
+	const owner = int64(82)
+	id := fmt.Sprintf("private-cas-%d", time.Now().UnixNano())
+	t.Cleanup(func() { first.DB.Where("id = ?", id).Delete(&assistantSessionRow{}) })
+	var original domain.AssistantSession
+	for _, action := range []string{"create", "append"} {
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for i, store := range []*Store{first, second} {
+			go func() {
+				next := original
+				next.ID = id
+				next.Messages = append(append([]domain.AssistantMessage{}, original.Messages...), domain.AssistantMessage{
+					Role: "user", Content: fmt.Sprintf("%s from tab %d", action, i),
+				})
+				<-start
+				results <- store.PutAssistantSessionIfUnchanged(owner, next, original)
+			}()
+		}
+		close(start)
+		a, b := <-results, <-results
+		if !((a == nil && errors.Is(b, ErrAssistantTranscriptChanged)) || (b == nil && errors.Is(a, ErrAssistantTranscriptChanged))) {
+			t.Fatalf("%s returned %v and %v", action, a, b)
+		}
+		stored, ok := first.AssistantSession(owner, id)
+		if !ok || len(stored.Messages) != len(original.Messages)+1 {
+			t.Fatalf("%s stored messages: %+v", action, stored.Messages)
+		}
+		original = stored
+	}
+}
 
 func TestMySQLSharedConversationSerialClaimAndReceiptCAS(t *testing.T) {
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")

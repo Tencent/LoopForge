@@ -11,7 +11,7 @@ import {
   restoreStream,
   confirmationCaption,
 } from "./api";
-import { reviewedOperation, operationError } from "./operations.js";
+import { reviewedOperation, operationError, sessionWithDraftReceipt } from "./operations.js";
 import { displayProjectName, uiText } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
@@ -1558,7 +1558,7 @@ export function useChat() {
         throw Error("这条建议已经处理过，不能执行。");
       }
       try {
-        Object.assign(draft, reviewedOperation(draft, review));
+        draft = reviewedOperation(draft, review);
       } catch (error) {
         if (error.draftChanged && currentId.current === id) setSession(stored);
         throw error;
@@ -1591,8 +1591,7 @@ export function useChat() {
           ),
         );
       executed = true;
-      draft.saved = true;
-      draft.savedResult = result.result.structuredContent?.data || null;
+      draft = { ...draft, saved: true, savedResult: result.result.structuredContent?.data || null };
       if (PROJECT_LIST_TOOLS.has(draft.tool)) {
         // A project created or removed here must show up in both project
         // pickers right away, not after a hard refresh of the page.
@@ -1605,10 +1604,18 @@ export function useChat() {
             location.origin,
           );
       }
-      stored.messages[messageIndex].content = JSON.stringify(reply);
-      const saved = await write(sessionPath(id), {
-        ...stored, title: undefined, titleEdited: undefined, titleGenerated: undefined,
-      }, "PUT");
+      let saved = stored;
+      for (let attempt = 0; ; attempt++) {
+        const update = sessionWithDraftReceipt(stored, saved, messageIndex, draftIndex, draft);
+        if (!update) break; // The receipt was committed before its response was lost.
+        try {
+          saved = await write(sessionPath(id), update, "PUT");
+          break;
+        } catch (error) {
+          if (attempt >= 2 || (error.status && error.status !== 409 && error.status < 500)) throw error;
+          saved = await readSession(id);
+        }
+      }
       if (currentId.current === id) {
         setSession(saved);
         // Confirmation resumes the original goal, while subsequent writes still
