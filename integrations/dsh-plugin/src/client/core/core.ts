@@ -55,6 +55,8 @@ export class LfCore {
   /** Which DSH sessions are LoopForge conversations, derived from the LoopForge workspace. */
   readonly membership = createStore<{ workspaceId?: string; index: number; sessions: ReadonlySet<string> }>({ index: -1, sessions: new Set() })
   readonly extraStyles: { id: string; css: string }[] = []
+  /** Shows the LoopForge call-log view while the returned release has not run (set by the calls feature). */
+  showCallLog: () => () => void = () => () => {}
   private readonly resources = new Map<string, Resource<unknown>>()
 
   constructor(readonly ctx: Ctx) {}

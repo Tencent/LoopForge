@@ -21,6 +21,8 @@ export interface TurnInput {
   model?: string
   effort?: string
   approvalMode: string
+  /** Told the id of the LoopForge generation this turn started. */
+  onGeneration?: (generationId: string) => void
   /** Where a new conversation starts; resolved only for the first message. */
   place: (signal?: AbortSignal) => Promise<{ projectId: string; knowledgeRefs: KnowledgeRef[]; execution: ExecutionTarget }>
 }
@@ -153,6 +155,7 @@ export async function* chatTurn(client: LoopForgeClient, drafts: Drafts, dshSess
     ...(input.effort ? { effort: input.effort } : {}),
   }
   const generationId = await start(client, body, sessionId, signal)
+  input.onGeneration?.(generationId)
   const cancel = () => { client.post(`${sessionPath(sessionId)}/generation/cancel`, {}, undefined, { generationId }).catch(() => {}) }
   signal?.addEventListener('abort', cancel, { once: true })
   const asked = new Set<string>()

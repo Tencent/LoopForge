@@ -5,6 +5,7 @@ import { LoopForgeClient } from './loopforge/client.js'
 import type { ComposerService } from './services/composer.js'
 import type { ConversationService } from './services/conversation.js'
 import type { Drafts, Operation } from './services/drafts.js'
+import type { CallLogService } from './services/calls.js'
 import type { MachineService } from './services/machines.js'
 import { assistantSessionId } from './sessions.js'
 import type { TraceStore } from './trace.js'
@@ -19,6 +20,7 @@ export interface ApiDeps {
   conversation: ConversationService
   drafts: Drafts
   machines: MachineService
+  calls: CallLogService
   workspace: () => { id?: string; path: string }
   hostVersion: () => string
 }
@@ -140,6 +142,10 @@ export function apiRoutes(deps: ApiDeps): Route[] {
       method: 'GET', path: '/references/catalog', op: 'composer.referenceCatalog',
       handle: ({ params, signal }) => composer.referenceCatalog(required(params, 'session'), scopeOf(params), signal),
     },
+
+    // —— call log ——
+    { method: 'GET', path: '/calls', op: 'calls.list', handle: ({ params, signal }) => deps.calls.turns(required(params, 'session'), signal) },
+    { method: 'GET', path: '/calls/turn', op: 'calls.turn', handle: ({ params, signal }) => deps.calls.turn(required(params, 'session'), required(params, 'generation'), signal) },
 
     // —— conversation panel ——
     {

@@ -23,6 +23,8 @@ export interface TraceRecord {
   spans: Span[]
   error?: { code: string; message: string }
   ms?: number
+  /** The LoopForge generation a conversation turn started. */
+  generationId?: string
 }
 
 const TRACE_LIMIT = 200
@@ -98,6 +100,17 @@ export class TraceStore {
   fail(traceId: string, code: string, message: string) {
     const record = this.records.get(traceId)
     if (record) record.error = { code, message: redact(message) }
+  }
+
+  /** Marks the trace with the LoopForge generation its turn started. */
+  tag(traceId: string, generationId: string) {
+    const record = this.records.get(traceId)
+    if (record) record.generationId = generationId
+  }
+
+  /** The Host's own traces of one LoopForge generation (empty after a restart). */
+  ofGeneration(generationId: string): TraceRecord[] {
+    return [...this.records.values()].filter(record => record.generationId === generationId)
   }
 
   get(traceId: string): TraceRecord | undefined {

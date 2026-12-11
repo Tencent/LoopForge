@@ -25,7 +25,18 @@ export const HOST_RULES: { slot: string; selector: string }[] = [
 // hidden mode button was) instead of being pushed to the far right.
 const HERO_OPTIONS = '[class*="_heroOptions"]:has(> [data-slot="conversation.hero.options"] .lf) { margin-left: 0 !important; }'
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${LOOPFORGE_SESSION_ICON_CSS}`
+// Files attached to a message: the same height and corners as the image tiles
+// beside them, as wide as the name needs, with the type glyph on a tinted tile.
+const FILE = '[data-message-attachments] > [class*="_fileCard"]'
+const ATTACHMENTS = `
+${FILE} { flex: 0 1 auto !important; width: auto !important; min-width: 168px; max-width: 280px; min-height: 64px; padding: 10px 14px 10px 10px !important; gap: 10px !important; border-radius: var(--dsw-radius-xl) !important; border: .5px solid var(--dsw-alias-border-l2) !important; background: var(--dsw-alias-bg-layer-1, transparent) !important; transition: border-color 120ms ease, box-shadow 180ms ease; }
+${FILE}:hover { border-color: var(--dsw-alias-border-l3) !important; box-shadow: 0 2px 10px color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+${FILE} [class*="_fileIcon"] { width: 44px !important; height: 44px !important; padding: 11px; box-sizing: border-box; border-radius: var(--dsw-radius-lg); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); color: var(--dsw-alias-state-business-primary); }
+${FILE} [class*="_fileName"] { font-size: 13px !important; line-height: 20px !important; }
+${FILE} [class*="_fileMeta"] { font-size: 11.5px !important; line-height: 16px !important; letter-spacing: .02em; }
+`
+
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>

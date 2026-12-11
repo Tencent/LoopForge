@@ -2,6 +2,7 @@ import { Config, dshVersion, resolveSettings, tokenRefOf, workspaceDirectory, ty
 import { apiRoutes } from './api.js'
 import { registrations } from './http/routes.js'
 import { shadowCommands } from './commands.js'
+import { CallLogService } from './services/calls.js'
 import { LoopForgeModels, PROVIDER, type ImageRef } from './llm/adapter.js'
 import { LoopForgeClient } from './loopforge/client.js'
 import { ensureWorkspace, LoopForgeWorkspace, type SessionLike, type WorkspaceRegistry } from './routing.js'
@@ -36,6 +37,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
   const machines = new MachineService(client)
   const composer = new ComposerService(client, settings, catalog, machines)
   const conversation = new ConversationService(client, drafts, () => settings().studioUrl)
+  const calls = new CallLogService(client, traces)
   const workspace = new LoopForgeWorkspace(workspaceDirectory(config))
 
   // A new address or token makes every cached LoopForge reading wrong.
@@ -132,7 +134,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
   const ready = () => token.refresh().catch(() => undefined)
   ctx.inject(['connection'], (scoped: Ctx) => {
     const routes = apiRoutes({
-      settings, client, traces, composer, conversation, drafts, machines,
+      settings, client, traces, composer, conversation, drafts, machines, calls,
       workspace: () => ({ id: workspace.id, path: workspace.directory }),
       hostVersion: dshVersion,
     })

@@ -230,6 +230,7 @@ export class LoopForgeModels {
       effort: options.reasoningEffort ? String(options.reasoningEffort) : undefined,
       approvalMode,
       place: signal => this.deps.placeOf(dshSessionId, signal),
+      onGeneration: generationId => { if (traceId) this.deps.traces.tag(traceId, generationId) },
     }, options.signal)
     // Keep every LoopForge call of this turn inside its trace.
     const traces = this.deps.traces

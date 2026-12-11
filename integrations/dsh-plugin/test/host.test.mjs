@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
-  CatalogService, ComposerService, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
+  CatalogService, ComposerService, CallLogService, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -382,6 +382,37 @@ describe('@ menu catalog', () => {
     assert.equal(await cache.get('p', load), 'v3')
     await assert.rejects(cache.get('q', async () => { throw new Error('down') }))
     assert.equal(await cache.get('q', load), 'v4')
+  })
+})
+
+describe('call log', () => {
+  it('lists the conversation\'s turns newest first and opens one with LoopForge\'s diagnostics and the Host\'s requests', async () => {
+    const handle = '[File "a.txt" (5 bytes, sha256:12345678): verbatim read-only copy saved at "/x/a.txt". Read it.]'
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}': () => ({ id: 's', projectId: 'p', executionTarget: { pool: 'cloud' }, runtimeMode: 'platform', messages: [
+        { role: 'user', content: `${handle} 看看` },
+        { role: 'assistant', content: '好的', generationId: 'g1', model: 'm', startedAt: '2026-01-01T00:00:00Z', createdAt: '2026-01-01T00:00:05Z', usage: { inputTokens: 10, outputTokens: 2 } },
+        { role: 'user', content: '再来' },
+      ] }),
+      'GET /api/assistant/sessions/{id}/generation': () => ({ id: 'g2', status: 'running', startedAt: '2026-01-01T00:01:00Z' }),
+      'GET /api/assistant/sessions/{id}/generations/{gid}/diagnostics': call => ({ generationId: call.path.split('/').at(-2), status: 'completed', attempts: [{ id: 'g1/1', engine: 'codebuddy' }] }),
+    })
+    try {
+      const traces = new TraceStore()
+      await traces.run('lf-abcdef12-123456', 'llm.turn', async () => { traces.span({ method: 'POST', path: '/api/assistant/generations', status: 202, ms: 5 }) })
+      traces.tag('lf-abcdef12-123456', 'g1')
+      const calls = new CallLogService(() => clientFor(lf.url, traces), traces)
+      const list = await calls.turns('dsh-1')
+      assert.deepEqual(list.turns.map(turn => [turn.generationId, turn.status]), [['g2', 'running'], ['g1', 'completed']])
+      assert.equal(list.turns[1].prompt, '［附件 a.txt］ 看看')
+      assert.equal(list.turns[0].prompt, '再来')
+      const detail = await calls.turn('dsh-1', 'g1')
+      assert.equal(detail.diagnostics.attempts[0].engine, 'codebuddy')
+      assert.deepEqual(detail.traces.map(trace => trace.spans.length), [1])
+      await assert.rejects(calls.turn('dsh-1', 'other'), error => error.code === 'plugin.not_in_conversation')
+    } finally {
+      await lf.close()
+    }
   })
 })
 

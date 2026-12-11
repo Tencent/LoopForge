@@ -1,6 +1,7 @@
 import { SidebarWorkspaceIcon } from './compat/WorkspaceIcon'
 import { LfCore } from './core/core'
 import { en, NS, zh } from './core/locale'
+import { callsFeature } from './features/calls'
 import { chatFeature } from './features/chat'
 import { panelFeature } from './features/panel'
 import { sessionFeature } from './features/session'
@@ -28,7 +29,7 @@ function apply(ctx: any) {
     name: 'shell.overlay', id: 'loopforge/workspace-icon', order: 0,
   }, () => <SidebarWorkspaceIcon core={core} />)), 'loopforge-dsh.workspace-icon'))
 
-  const features: Feature[] = [settingsFeature(core), sessionFeature(core), panelFeature(core), chatFeature(core)]
+  const features: Feature[] = [settingsFeature(core), sessionFeature(core), panelFeature(core), chatFeature(core), callsFeature(core)]
   for (const feature of features) {
     ctx.inject(feature.inject, (scoped: any) => feature.apply(scoped))
   }

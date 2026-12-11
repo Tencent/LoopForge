@@ -43,7 +43,12 @@ export function sessionFeature(core: LfCore) {
   const Composer = entry(core, 'composer', sessionId => <><HostCompat /><ModelButton sessionId={sessionId} /></>)
   const Hero = entry(core, 'place-hero', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="seat" /></>)
   const Approval = entry(core, 'approval', sessionId => <ApprovalButton sessionId={sessionId} />)
-  const Header = entry(core, 'place-header', sessionId => <><HostCompat /><PlaceRow sessionId={sessionId} variant="header" /></>)
+  const Header = entry(core, 'place-header', sessionId => <><HostCompat /><CallLogTab /><PlaceRow sessionId={sessionId} variant="header" /></>)
+  // The header exists only for an open LoopForge conversation: while it is mounted, so is the call-log view.
+  function CallLogTab() {
+    useEffect(() => core.showCallLog(), [])
+    return null
+  }
   // Outside the LoopForge folder: style-only, keeps DSH's model menu free of LoopForge.
   function Standard({ sessionId }: { sessionId: string }) {
     const loopforge = useIsLoopForge(core, sessionId)
