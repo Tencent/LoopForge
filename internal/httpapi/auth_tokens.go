@@ -133,15 +133,7 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 	}
 	if allowBearer {
 		if raw, ok := bearerToken(r); ok {
-			sum := sha256.Sum256([]byte(raw))
-			token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
-			if valid {
-				// A 停用 account's API tokens stop working with its sessions.
-				if stored, exists := d.repo.User(token.UserID); exists && !stored.Disabled() {
-					return domainUserToAuth(stored), true
-				}
-			}
-			return nil, false
+			return d.userByAPIToken(raw)
 		}
 	}
 	cookie, err := r.Cookie(authCookieName)
@@ -168,6 +160,28 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 		user.DeptName = stored.DeptName
 	}
 	return user, true
+}
+
+// userByAPIToken resolves a raw personal API token (afp_...) to its owner.
+// Callers that carry the token outside the Authorization header, such as a
+// Runner presenting its bootstrap credential, use this instead of
+// requestUser, which only reads Authorization or the browser session.
+func (d deps) userByAPIToken(raw string) (*auth.User, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, false
+	}
+	sum := sha256.Sum256([]byte(raw))
+	token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
+	if !valid {
+		return nil, false
+	}
+	// A 停用 account's API tokens stop working with its sessions.
+	stored, exists := d.repo.User(token.UserID)
+	if !exists || stored.Disabled() {
+		return nil, false
+	}
+	return domainUserToAuth(stored), true
 }
 
 func bearerToken(r *http.Request) (string, bool) {

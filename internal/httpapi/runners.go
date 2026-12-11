@@ -784,6 +784,11 @@ func (h *runnersHandlers) resolveRunnerRegistrant(r *http.Request) (ownerUserID 
 	if bootstrap := runnerBootstrapToken(); bootstrap != "" && constantTimeEqual(provided, bootstrap) {
 		return 0, true
 	}
+	// The Runner CLI presents its bootstrap credential in X-Bootstrap-Token,
+	// not Authorization, so resolve a personal API token from that value.
+	if user, userOK := h.userByAPIToken(provided); userOK && user.ID > 0 {
+		return user.ID, true
+	}
 	if user, userOK := h.requestUser(r, true); userOK && user.ID > 0 {
 		return user.ID, true
 	}

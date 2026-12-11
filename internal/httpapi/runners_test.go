@@ -89,6 +89,57 @@ func registerTestRunner(t *testing.T, h http.Handler) (runnerID, session string)
 	return out.RunnerID, out.SessionToken
 }
 
+// The documented manual Runner start path accepts a personal API token. The
+// Runner CLI sends its bootstrap credential in X-Bootstrap-Token rather than
+// Authorization, so registration must resolve the token from that header too.
+func TestRunnerRegisterAcceptsPersonalTokenInBootstrapHeader(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", "")
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.PutUser(domain.User{ID: 42, LoginName: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	raw := "afp_runner_personal_token"
+	sum := sha256.Sum256([]byte(raw))
+	if err := s.PutAPIToken(domain.APIToken{ID: "tok-runner", UserID: 42, Name: "t", Prefix: "afp_runner", TokenHash: hex.EncodeToString(sum[:]), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces"))), tracker.NewService(), "", "")
+
+	body := map[string]any{
+		"name":           "personal-token-machine",
+		"os":             "linux",
+		"arch":           "amd64",
+		"version":        "0.13.6",
+		"maxConcurrency": 1,
+		"runtimes":       []domain.RunnerRuntime{{Provider: "mock", BinaryPath: "(builtin)", Status: "online"}},
+	}
+	rec := requestWithHeaders(t, h, http.MethodPost, "/runners/register", body, map[string]string{"X-Bootstrap-Token": raw})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("register with personal token = %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		RunnerID string `json:"runnerId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	runner, ok := s.Runner(out.RunnerID)
+	if !ok || runner.OwnerUserID != 42 {
+		t.Fatalf("runner owner = %+v, want 42", runner)
+	}
+	// A wrong token is still rejected.
+	rec = requestWithHeaders(t, h, http.MethodPost, "/runners/register", body, map[string]string{"X-Bootstrap-Token": "afp_not_a_token"})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("register with invalid token = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestRunnerBindCodeRegistersUnderIssuingUser(t *testing.T) {
 	h := newRunnerTestServer(t)
 	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", "")
