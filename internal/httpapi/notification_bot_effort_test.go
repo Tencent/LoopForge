@@ -96,6 +96,17 @@ func TestNotificationBotReasoningEffort(t *testing.T) {
 	if bot, _ := s.NotificationBot(id); bot.Effort != "ultra" {
 		t.Fatalf("unchanged level dropped: %+v", bot)
 	}
+	stored.Model = "legacy-model"
+	if err := s.SaveNotificationBot(stored, ""); err != nil {
+		t.Fatal(err)
+	}
+	rsp = request("PUT", "/bots/"+id, `{"name":"Renamed","botId":"wecom","enabled":true,"model":"codebuddy:legacy-model"}`)
+	if rsp.Code != 200 {
+		t.Fatal(rsp.Body.String())
+	}
+	if bot, _ := s.NotificationBot(id); bot.Effort != stored.Effort {
+		t.Fatal("qualifying the saved model reset its effort")
+	}
 	// Default model aliases take no level, the same way calls resolve them.
 	for _, model := range []string{"default", "codebuddy:default-model", "codebuddy:default", "codex:default"} {
 		body := `{"name":"Bot","botId":"wecom","enabled":true,"model":"` + model + `","effort":"high"}`
