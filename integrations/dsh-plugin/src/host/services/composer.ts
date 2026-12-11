@@ -58,6 +58,7 @@ export class ComposerService {
   private lastApproval: ApprovalMode | undefined
   private readonly drafts = new Map<string, Draft>()
   private lastProject: string | undefined
+  private readonly changes = new Map<string, Promise<unknown>>()
   private projectsCache: { at: number; value: Promise<Project[]> } | undefined
   private readonly transcripts = new Map<string, { at: number; value: Promise<Session | undefined>; pending: boolean }>()
   readonly states: Swr<unknown>
@@ -112,7 +113,29 @@ export class ComposerService {
     return value
   }
 
-  async setProject(dshSessionId: string, projectId: string, signal?: AbortSignal): Promise<Place> {
+  /**
+   * Resolves once the conversation's project and knowledge changes have
+   * landed. The picker shows a pick immediately while the change still needs a
+   * LoopForge round trip, so a message sent right after it waits here.
+   */
+  async settled(dshSessionId: string): Promise<void> {
+    await this.changes.get(dshSessionId)?.catch(() => {})
+  }
+
+  /** Runs a conversation's changes one at a time, in the order they were made. */
+  private change<T>(dshSessionId: string, work: () => Promise<T>): Promise<T> {
+    const result = (this.changes.get(dshSessionId) ?? Promise.resolve()).catch(() => {}).then(work)
+    this.changes.set(dshSessionId, result)
+    const clear = () => { if (this.changes.get(dshSessionId) === result) this.changes.delete(dshSessionId) }
+    result.then(clear, clear)
+    return result
+  }
+
+  setProject(dshSessionId: string, projectId: string, signal?: AbortSignal): Promise<Place> {
+    return this.change(dshSessionId, () => this.applyProject(dshSessionId, projectId, signal))
+  }
+
+  private async applyProject(dshSessionId: string, projectId: string, signal?: AbortSignal): Promise<Place> {
     this.states.forget(dshSessionId)
     const projects = await this.projects(signal)
     if (projectId && !projects.some(project => project.id === projectId)) throw new RangeError('没有这个 LoopForge 项目，或你不是它的成员。')
@@ -155,7 +178,11 @@ export class ComposerService {
     return (Array.isArray(options) ? options : []).map(({ id, name, typeName, type }) => ({ id, name: name || id, kind: typeName || type || '' }))
   }
 
-  async setKnowledge(dshSessionId: string, refs: unknown, signal?: AbortSignal): Promise<Place> {
+  setKnowledge(dshSessionId: string, refs: unknown, signal?: AbortSignal): Promise<Place> {
+    return this.change(dshSessionId, () => this.applyKnowledge(dshSessionId, refs, signal))
+  }
+
+  private async applyKnowledge(dshSessionId: string, refs: unknown, signal?: AbortSignal): Promise<Place> {
     if (!Array.isArray(refs) || refs.some(ref => typeof ref?.connectorId !== 'string' || !ref.connectorId)) throw new RangeError('知识库引用必须带 connectorId。')
     const knowledgeRefs: KnowledgeRef[] = refs.map(ref => ({
       connectorId: ref.connectorId,

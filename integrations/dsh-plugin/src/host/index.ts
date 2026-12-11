@@ -60,6 +60,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
     traces,
     approvalOf: dshSessionId => composer.approvalMode(dshSessionId),
     placeOf: async (dshSessionId, signal) => {
+      await composer.settled(dshSessionId)
       const place = composer.draftPlace(dshSessionId)
       const execution = await machines.targetFor(settings().runnerId, place.projectId, signal)
       return { projectId: place.projectId, knowledgeRefs: place.knowledgeRefs, execution }

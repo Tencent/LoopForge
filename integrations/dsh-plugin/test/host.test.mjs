@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
+  CatalogService, ComposerService,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -204,6 +205,31 @@ describe('execution machine', () => {
       assert.deepEqual(await machines.targetFor('r1', 'p'), { pool: 'runner', runnerId: 'r1' })
       await assert.rejects(machines.targetFor('r2', 'p'), error => error.code === 'runner.unavailable' && /离线/u.test(error.message))
       await assert.rejects(machines.targetFor('gone', 'p'), error => error.code === 'runner.unavailable')
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('sends a first message with the project picked just before it', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/projects': () => [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
+      'GET /api/assistant/sessions/{id}': async () => {
+        await new Promise(resolve => setTimeout(resolve, 150))
+        return reply(404, { error: 'not found' })
+      },
+    })
+    try {
+      const client = () => clientFor(lf.url)
+      const settings = settingsFor(lf.url, { projectId: 'a' })
+      const composer = new ComposerService(client, () => settings, new CatalogService(client), new MachineService(client))
+      const picked = composer.setProject('dsh-1', 'b')
+      assert.equal(composer.draftPlace('dsh-1').projectId, 'a')
+      await composer.settled('dsh-1')
+      assert.equal(composer.draftPlace('dsh-1').projectId, 'b')
+      assert.equal((await picked).projectId, 'b')
+      await assert.rejects(composer.setProject('dsh-1', 'missing'), RangeError)
+      await composer.settled('dsh-1')
+      assert.equal(composer.draftPlace('dsh-1').projectId, 'b')
     } finally {
       await lf.close()
     }
