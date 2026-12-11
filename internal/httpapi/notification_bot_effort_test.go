@@ -83,6 +83,26 @@ func TestNotificationBotReasoningEffort(t *testing.T) {
 	if rsp = request("PUT", "/bots/"+id, `{"name":"Bot","botId":"wecom","enabled":true,"model":"codex:other-model","effort":""}`); rsp.Code != 200 {
 		t.Fatal(rsp.Body.String())
 	}
+	// A level saved by someone whose catalog lists it is kept when another
+	// maintainer saves other fields, even if their catalog lacks it.
+	stored, _ := s.NotificationBot(id)
+	stored.Effort = "ultra"
+	if err := s.SaveNotificationBot(stored, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rsp = request("PUT", "/bots/"+id, `{"name":"Renamed again","botId":"wecom","enabled":true,"model":"codex:other-model"}`); rsp.Code != 200 {
+		t.Fatalf("unchanged level revalidated: %d %s", rsp.Code, rsp.Body.String())
+	}
+	if bot, _ := s.NotificationBot(id); bot.Effort != "ultra" {
+		t.Fatalf("unchanged level dropped: %+v", bot)
+	}
+	// Default model aliases take no level, the same way calls resolve them.
+	for _, model := range []string{"default", "codebuddy:default-model", "codebuddy:default", "codex:default"} {
+		body := `{"name":"Bot","botId":"wecom","enabled":true,"model":"` + model + `","effort":"high"}`
+		if rsp = request("PUT", "/bots/"+id, body); rsp.Code != 400 {
+			t.Fatalf("%s accepted a level: %d %s", model, rsp.Code, rsp.Body.String())
+		}
+	}
 }
 
 // A stored level the caller's model no longer offers falls back to the

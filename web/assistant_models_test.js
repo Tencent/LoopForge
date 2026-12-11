@@ -191,5 +191,15 @@ vm.runInContext(moduleSource, ctx);
   const unknown = pickerFixture(true);
   await api.bindFeaturePicker(unknown.host, {model: 'codex:gpt-5.5', effort: 'ultra'});
   assert.equal(unknown.effort.value, '', 'a level the model lacks falls back to the default');
+  // An edit form (keepSaved) keeps a saved level its catalog lacks, so
+  // showing it is not read as choosing the default.
+  const kept = pickerFixture(true);
+  const keptChanges = [];
+  await api.bindFeaturePicker(kept.host, {model: 'codex:gpt-5.5', effort: 'xhigh', keepSaved: true, onEffortChange: level => keptChanges.push(level)});
+  assert.equal(kept.effort.value, 'xhigh');
+  assert.deepEqual(keptChanges, [], 'painting the form reports no change');
+  kept.model.onchange();
+  assert.equal(kept.effort.value, '', 'another model starts at its default');
+  assert.deepEqual(keptChanges, ['']);
   console.log('assistant models ok');
 })().catch(err => { console.error(err); process.exit(1); });

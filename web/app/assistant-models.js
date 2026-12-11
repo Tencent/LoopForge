@@ -237,10 +237,13 @@
       executor.disabled = readOnly || !engines.some(item => item.models.length && !item.unavailable);
 
       // The levels come from the chosen model; one it lacks falls back to
-      // the default ("") so the saved value never names an unknown level.
-      const paintEfforts = (current, value) => {
+      // the default (""). With keepSaved, the saved level of the saved model
+      // stays listed even if this catalog lacks it, so showing the form
+      // never reads as choosing the default.
+      const paintEfforts = (current, value, saved = false) => {
         if (!efforts) return;
-        const levels = current?.models.find(item => item.id === models.value)?.efforts || [];
+        const levels = [...(current?.models.find(item => item.id === models.value)?.efforts || [])];
+        if (saved && keepSaved && value && !levels.includes(value)) levels.push(value);
         efforts.replaceChildren(new Option(lfT('默认档位', 'Default effort'), ''), ...levels.map(level => new Option(effortLabel(level), level)));
         efforts.value = levels.includes(value) ? value : '';
         efforts.disabled = readOnly || !levels.length;
@@ -260,7 +263,7 @@
       };
       paintModels(engine, selected);
       // A saved level only applies to the saved model.
-      paintEfforts(engine, models.value === selected ? effort : '');
+      paintEfforts(engine, models.value === selected ? effort : '', true);
       const effortChanged = () => onEffortChange?.(efforts?.value || '');
       executor.onchange = () => {
         if (engine) remembered.set(engine.id, models.value);
