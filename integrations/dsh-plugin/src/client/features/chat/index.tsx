@@ -4,12 +4,12 @@ import { NS, type T } from '../../core/locale'
 import { Check } from '../../ui/icons'
 import { LfRoot } from '../../ui/root'
 import { composerResource, type ComposerState } from '../session/hooks'
+import { CatalogCache, KINDS, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText, type Catalog, type KnowledgeOption, type Reference } from './catalog'
+import { KIND_ICONS } from './kindIcons'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const SOURCE = 'loopforge'
-const KINDS: Record<string, string> = { agent: '角色', skill: '技能', issue: '需求', sop: 'LOOP', run: '运行', repository: '仓库' }
-const ORDER = Object.keys(KINDS)
 
 // The draft form of a LoopForge reference: readable, carrying what LoopForge needs.
 const TOKEN = /@\[([^\]\n]*)\]\(loopforge:([a-z]+)\/([^/)\s]*)\/([^)\s]+)\)/gu
@@ -50,57 +50,114 @@ const referenceRule = {
   },
 }
 
-/** LoopForge objects in the `@` menu, plus knowledge bases a project conversation can attach. */
+/** Menu candidates for one query over the scope's objects and knowledge bases. */
+function candidatesFor(query: string, projectId: string, place: ComposerState['place'] | undefined, items: Reference[], knowledge: KnowledgeOption[]) {
+  const linked = new Set((place?.knowledgeRefs ?? []).map(ref => ref.connectorId))
+  return mentionRows({ query, items, knowledge, linked, projectId }).map(row => {
+    if (row.type === 'category') {
+      return { name: row.label, description: row.hint, icon: KIND_ICONS[row.kind], section: 'LoopForge', drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: '' }) }
+    }
+    if (row.type === 'more') {
+      return { name: `查看全部 ${row.count} 个${row.section}`, icon: KIND_ICONS.more, section: row.section, drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: row.text }) }
+    }
+    if (row.type === 'knowledge') {
+      return {
+        name: row.option.name,
+        icon: KIND_ICONS.knowledge,
+        description: row.linked ? '已关联 · 再选取消' : row.option.kind || '只读检索',
+        section: row.section,
+        value: JSON.stringify({ kind: 'knowledge', id: row.option.id }),
+      }
+    }
+    return {
+      name: row.item.name,
+      icon: KIND_ICONS[row.item.type],
+      description: referenceDetail(row.item),
+      section: row.section,
+      value: JSON.stringify({ kind: 'reference', ...row.item }),
+    }
+  })
+}
+
+/**
+ * LoopForge objects in the `@` menu, plus knowledge bases a project
+ * conversation can attach. The scope's catalog is loaded when the session
+ * opens and filtered locally, so these rows settle together with DSH's own
+ * and keyboard selection does not land on a row that later moves.
+ */
 function referenceSource(core: LfCore) {
-  const cache = new Map<string, { at: number; value: Promise<any[]> }>()
-  const cached = (key: string, load: () => Promise<any[]>) => {
-    const hit = cache.get(key)
-    if (hit && Date.now() - hit.at < 30_000) return hit.value
-    const value = load()
-    cache.set(key, { at: Date.now(), value })
-    value.catch(() => cache.delete(key))
-    return value
+  const catalogs = new CatalogCache<Catalog>()
+  const books = new CatalogCache<KnowledgeOption[]>()
+
+  async function placeOf(sessionId: string) {
+    const composer = composerResource(core, sessionId)
+    if (!composer.get().data) await composer.refresh()
+    return (composer.get().data as ComposerState | undefined)?.place
   }
+  const scopeQuery = (session: string, projectId: string) => ({ session, ...(projectId ? { project: projectId } : { scope: 'personal' }) })
+  const catalogOf = (sessionId: string, projectId: string) => catalogs.get(projectId, () =>
+    request<Catalog>('/references/catalog', { query: scopeQuery(sessionId, projectId), op: 'composer.referenceCatalog' }))
+  const knowledgeOf = (sessionId: string, projectId: string) => (projectId
+    ? books.get(projectId, () => request<{ options: KnowledgeOption[] }>('/composer/knowledge-options', { query: scopeQuery(sessionId, projectId), op: 'composer.knowledgeOptions' }).then(reply => reply.options ?? []))
+    : Promise.resolve([]))
+  /** The conversation's scope first, then every scope it can switch to, so a switch finds its catalog warm. */
+  async function prewarm(sessionId: string) {
+    const place = await placeOf(sessionId)
+    const current = place?.projectId ?? ''
+    await Promise.all([catalogOf(sessionId, current), knowledgeOf(sessionId, current)])
+    const projects = (composerResource(core, sessionId).get().data as ComposerState | undefined)?.projects ?? []
+    for (const scope of ['', ...projects.map(project => project.id)].filter(scope => scope !== current)) {
+      await Promise.all([catalogOf(sessionId, scope), knowledgeOf(sessionId, scope)]).catch(() => {})
+    }
+  }
+
+  /** Personal scopes beyond the catalog's pages are searched on LoopForge as before. */
+  async function searched(sessionId: string, catalog: Catalog, text: string, signal?: AbortSignal) {
+    if (catalog.complete || !text) return catalog.items
+    const reply = await request<{ items: Reference[] }>('/references', { query: { session: sessionId, q: text }, signal, op: 'composer.references' }).catch(() => ({ items: [] as Reference[] }))
+    const seen = new Set(catalog.items.map(item => `${item.type}:${item.id}`))
+    return [...catalog.items, ...(reply.items ?? []).filter(item => !seen.has(`${item.type}:${item.id}`))]
+  }
+
   return {
     trigger: '@',
     name: SOURCE,
     order: -100,
     showGroupTitle: false,
-    async candidates(session: { sessionId: string }, { query, signal }: { query: string; signal?: AbortSignal }) {
+    warm(session: { sessionId: string }) {
+      if (core.isLoopForge(session.sessionId)) void prewarm(session.sessionId).catch(() => {})
+    },
+    header(session: { sessionId: string }, { query }: { query: string }) {
+      return core.isLoopForge(session.sessionId) ? viewCrumbs(query, 'LoopForge') : undefined
+    },
+    candidates(session: { sessionId: string }, { query, signal }: { query: string; signal?: AbortSignal }) {
       const sessionId = session.sessionId
-      if (!core.isLoopForge(sessionId)) return []
-      const composer = composerResource(core, sessionId)
-      if (!composer.get().data) await composer.refresh()
-      const place = (composer.get().data as ComposerState | undefined)?.place
-      const q = query.trim()
-      const [found, knowledge] = await Promise.all([
-        cached(`${sessionId}\0${place?.projectId ?? ''}\0${q}`, () => request<{ items: any[] }>('/references', { query: { session: sessionId, q }, signal, op: 'composer.references' }).then(reply => reply.items ?? [])).catch(() => []),
-        place?.projectId
-          ? cached(`${sessionId}\0knowledge\0${place.projectId}`, () => request<{ options: any[] }>('/composer/knowledge-options', { query: { session: sessionId }, signal, op: 'composer.knowledgeOptions' }).then(reply => reply.options ?? [])).catch(() => [])
-          : Promise.resolve([]),
-      ])
-      const linked = new Set((place?.knowledgeRefs ?? []).map(ref => ref.connectorId))
-      const rows = found
-        .sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type))
-        .map(item => ({
-          name: item.name,
-          ...(!place?.projectId && item.projectName ? { description: item.projectName } : {}),
-          section: KINDS[item.type] ?? item.type,
-          value: JSON.stringify({ kind: 'reference', ...item }),
-        }))
-      const needle = q.toLowerCase()
-      const books = knowledge
-        .filter(option => !needle || `${option.name} ${option.kind} 知识库`.toLowerCase().includes(needle))
-        .map(option => ({
-          name: option.name,
-          description: linked.has(option.id) ? '已关联 · 再选取消' : option.kind || '只读检索',
-          section: '知识库',
-          value: JSON.stringify({ kind: 'knowledge', id: option.id }),
-        }))
-      return [...rows, ...books]
+      if (!core.isLoopForge(sessionId)) return Promise.resolve([])
+      // The menu highlights the first group to settle, so a warm answer must
+      // already be settled when it is handed over, not a few awaits later.
+      const place = (composerResource(core, sessionId).get().data as ComposerState | undefined)?.place
+      const projectId = place?.projectId ?? ''
+      if (!query.trim()) return Promise.resolve(candidatesFor(query, projectId, place, [], []))
+      const catalog = place && catalogs.peek(projectId)
+      const knowledge = projectId ? books.peek(projectId) : []
+      if (place && catalog && knowledge && (catalog.complete || !parseQuery(query).text)) {
+        void catalogOf(sessionId, projectId).catch(() => {})
+        if (projectId) void knowledgeOf(sessionId, projectId).catch(() => {})
+        return Promise.resolve(candidatesFor(query, projectId, place, catalog.items, knowledge))
+      }
+      return (async () => {
+        const place = await placeOf(sessionId)
+        const projectId = place?.projectId ?? ''
+        const [catalog, knowledge] = await Promise.all([
+          catalogOf(sessionId, projectId).catch(() => ({ projectId, items: [], complete: false })),
+          knowledgeOf(sessionId, projectId).catch(() => []),
+        ])
+        return candidatesFor(query, projectId, place, await searched(sessionId, catalog, parseQuery(query).text, signal), knowledge)
+      })()
     },
     onPick({ candidate, session }: { candidate: { value: string }; session: { sessionId: string } }) {
       const value = JSON.parse(candidate.value)
+      if (value.kind === 'view') return { text: viewText(value.view, value.text), continue: true }
       if (value.kind === 'knowledge') {
         const composer = composerResource(core, session.sessionId)
         const refs = (composer.get().data as ComposerState | undefined)?.place?.knowledgeRefs ?? []

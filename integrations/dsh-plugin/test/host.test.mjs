@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
-  CatalogService, ComposerService,
+  CatalogService, ComposerService, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -239,6 +239,103 @@ describe('execution machine', () => {
     assert.deepEqual(placeOf(undefined, undefined, { projectId: 'p', runnerId: 'r1' }).execution, { pool: 'runner', runnerId: 'r1' })
     const started = placeOf({ id: 's', projectId: 'p', executionTarget: { pool: 'cloud' }, messages: [] }, undefined, { projectId: 'p', runnerId: 'r1' })
     assert.deepEqual([started.execution, started.executionSource, started.projectEditable], [{ pool: 'cloud' }, 'conversation', false])
+  })
+})
+
+describe('@ menu catalog', () => {
+  const ref = (type, id, name, extra = {}) => ({ type, id, name, ...extra })
+  const loops = Array.from({ length: 7 }, (_, i) => ref('sop', `w${i}`, `平台验收 ${i}`))
+  const items = [...loops, ref('agent', 'a1', '审查员'), ref('run', 'run-9', '平台验收 0 · run-9'), ref('skill', 's1', 'lint', { projectName: '体验项目' })]
+
+  it('filters the way LoopForge does', () => {
+    assert.equal(matches(ref('agent', 'reviewer-7', '审查员'), 'REVIEWER'), true)
+    assert.equal(matches(ref('skill', 's1', 'lint', { projectName: '体验项目' }), '体验'), true)
+    assert.equal(matches(ref('sop', 'x', '发布'), 'loop'), true)
+    assert.equal(matches(ref('agent', 'x', '发布'), 'loop'), false)
+  })
+
+  it('reads a kind view from the query and writes it back', () => {
+    assert.deepEqual(parseQuery('LOOP/平台 '), { kind: 'sop', text: '平台' })
+    assert.deepEqual(parseQuery('loop/'), { kind: 'sop', text: '' })
+    assert.deepEqual(parseQuery('知识库/手册'), { kind: 'knowledge', text: '手册' })
+    assert.deepEqual(parseQuery('src/app'), { kind: '', text: 'src/app' })
+    assert.equal(viewText('sop', '平台'), '@LOOP/平台')
+    assert.equal(viewText('', '平台'), '@平台')
+  })
+
+  it('shows five rows per kind with a way into the rest', () => {
+    const rows = mentionRows({ query: '平台', items, knowledge: [], linked: new Set(), projectId: '' })
+    assert.deepEqual(rows.map(row => row.type), ['reference', 'reference', 'reference', 'reference', 'reference', 'more', 'reference'])
+    assert.deepEqual(rows[5], { type: 'more', section: 'LOOP', kind: 'sop', count: 7, text: '平台' })
+    assert.equal(rows[6].item.id, 'run-9')
+    const view = mentionRows({ query: 'LOOP/平台', items, knowledge: [], linked: new Set(), projectId: '' })
+    assert.equal(view.length, 7)
+    assert.ok(view.every(row => row.type === 'reference' && row.item.type === 'sop'))
+  })
+
+  it('opens on the LoopForge chat\'s kinds, with knowledge bases in a project', () => {
+    const personal = mentionRows({ query: '', items, knowledge: [], linked: new Set(), projectId: '' })
+    assert.deepEqual(personal.map(row => row.label), ['角色', '技能', '需求', 'LOOP', '运行', '仓库'])
+    assert.equal(personal[0].hint, '派给角色去做')
+    const project = mentionRows({ query: '', items, knowledge: [], linked: new Set(), projectId: 'p' })
+    assert.equal(project.at(-1).kind, 'knowledge')
+    assert.equal(referenceDetail(ref('agent', 'a1', '审查员')), '共享 · a1')
+    assert.equal(referenceDetail(ref('run', 'run-1', 'x · run-1', { projectName: 'P' })), 'P')
+  })
+
+  it('lists knowledge bases and marks linked ones', () => {
+    const rows = mentionRows({ query: '手', items: [ref('agent', 'a1', '审查员')], knowledge: [{ id: 'k1', name: '手册', kind: 'Git' }], linked: new Set(['k1']), projectId: 'p' })
+    assert.deepEqual(rows.map(row => row.type), ['knowledge'])
+    assert.equal(rows[0].linked, true)
+  })
+
+  it('heads a kind view with the way back', () => {
+    assert.equal(viewCrumbs('平台', 'LoopForge'), undefined)
+    const crumbs = viewCrumbs('LOOP/平台', 'LoopForge')
+    assert.deepEqual(crumbs.map(crumb => [crumb.label, !!crumb.current]), [['LoopForge', false], ['LOOP', true]])
+    assert.deepEqual(JSON.parse(crumbs[0].value), { kind: 'view', view: '', text: '平台' })
+  })
+
+  it('loads a project catalog in one call and pages the personal scope', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/projects': () => [{ id: 'p', name: 'P' }],
+      'GET /api/assistant/sessions/{id}': () => reply(404, { error: 'not found' }),
+      'GET /api/assistant/references': call => call.query.projectId
+        ? [ref('sop', 'w1', 'LOOP 1'), { type: 'unknown', id: 'x', name: 'x' }]
+        : { items: [ref('agent', `a${call.query.offset}`, `角色 ${call.query.offset}`)], ...(Number(call.query.offset) < 60 ? { nextOffset: Number(call.query.offset) + 30 } : {}) },
+    })
+    try {
+      const client = () => clientFor(lf.url)
+      const composerFor = projectId => new ComposerService(client, () => settingsFor(lf.url, { projectId }), new CatalogService(client), new MachineService(client))
+      const project = await composerFor('p').referenceCatalog('dsh-1')
+      assert.deepEqual(project, { projectId: 'p', items: [ref('sop', 'w1', 'LOOP 1')], complete: true })
+      assert.equal(lf.calls.filter(call => call.path === '/api/assistant/references')[0].query.q, undefined)
+      const personal = await composerFor('').referenceCatalog('dsh-2')
+      assert.deepEqual([personal.items.map(item => item.id), personal.complete], [['a0', 'a30', 'a60'], true])
+      assert.equal((await composerFor('p').referenceCatalog('dsh-3', '')).projectId, '')
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('answers from memory and refreshes stale catalogs in the background', async () => {
+    let now = 0
+    let loads = 0
+    const cache = new CatalogCache({ freshMs: 10, staleMs: 100 }, () => now)
+    const load = async () => `v${++loads}`
+    assert.equal(cache.peek('p'), undefined)
+    assert.equal(await cache.get('p', load), 'v1')
+    now = 5
+    assert.equal(await cache.get('p', load), 'v1')
+    assert.equal(loads, 1)
+    now = 50
+    assert.equal(await cache.get('p', load), 'v1')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(cache.peek('p'), 'v2')
+    now = 500
+    assert.equal(await cache.get('p', load), 'v3')
+    await assert.rejects(cache.get('q', async () => { throw new Error('down') }))
+    assert.equal(await cache.get('q', load), 'v4')
   })
 })
 

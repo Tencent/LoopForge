@@ -23,6 +23,9 @@ export interface ApiDeps {
   hostVersion: () => string
 }
 
+/** An explicit scope for the `@` catalog: `scope=personal`, or `project=<id>`; absent means the conversation's own. */
+const scopeOf = (params: URLSearchParams) => (params.get('scope') === 'personal' ? '' : params.get('project') ?? undefined)
+
 /** What the browser may ask of the Host. Every operation is a Host method; the UI only calls it. */
 export function apiRoutes(deps: ApiDeps): Route[] {
   const { settings, composer, conversation, drafts, machines, traces } = deps
@@ -127,11 +130,15 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     },
     {
       method: 'GET', path: '/composer/knowledge-options', op: 'composer.knowledgeOptions',
-      handle: async ({ params, signal }) => ({ options: await composer.knowledgeOptions(required(params, 'session'), signal) }),
+      handle: async ({ params, signal }) => ({ options: await composer.knowledgeOptions(required(params, 'session'), scopeOf(params), signal) }),
     },
     {
       method: 'GET', path: '/references', op: 'composer.references',
       handle: async ({ params, signal }) => ({ items: await composer.references(required(params, 'session'), params.get('q')?.trim() ?? '', params.get('type') ?? '', signal) }),
+    },
+    {
+      method: 'GET', path: '/references/catalog', op: 'composer.referenceCatalog',
+      handle: ({ params, signal }) => composer.referenceCatalog(required(params, 'session'), scopeOf(params), signal),
     },
 
     // —— conversation panel ——

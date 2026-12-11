@@ -11,6 +11,12 @@ const PROJECTS_TTL_MS = 60_000
 // A transcript only changes when a turn runs or the person re-places the
 // conversation; both forget it, so the TTL is a safety net.
 const TRANSCRIPT_TTL_MS = 30_000
+// LoopForge pages the personal-scope picker 30 at a time.
+const CATALOG_PAGES = 20
+
+const referencesOf = (rows: Record<string, string>[]) => rows
+  .filter(item => (REFERENCE_TYPES as readonly string[]).includes(item.type) && item.id)
+  .map(({ type, id, name, projectId, projectName }) => ({ type, id, name: name || id, ...(projectId ? { projectId } : {}), ...(projectName ? { projectName } : {}) }))
 
 export interface Place {
   started: boolean
@@ -165,16 +171,36 @@ export class ComposerService {
       type: (REFERENCE_TYPES as readonly string[]).includes(type) ? type : '',
       q: query,
     }, signal)
-    const items = (Array.isArray(reply) ? reply : (reply as { items?: unknown[] })?.items ?? []) as Record<string, string>[]
-    return items
-      .filter(item => (REFERENCE_TYPES as readonly string[]).includes(item.type) && item.id)
-      .map(({ type, id, name, projectId, projectName }) => ({ type, id, name: name || id, ...(projectId ? { projectId } : {}), ...(projectName ? { projectName } : {}) }))
+    return referencesOf((Array.isArray(reply) ? reply : (reply as { items?: unknown[] })?.items ?? []) as Record<string, string>[])
   }
 
-  async knowledgeOptions(dshSessionId: string, signal?: AbortSignal) {
-    const place = await this.place(dshSessionId)
-    if (!place.projectId) return []
-    const options = await this.clientOf().get<Record<string, string>[]>('/api/knowledge/reference-options', { projectId: place.projectId }, signal)
+  /**
+   * Everything the `@` menu can offer in the conversation's scope, so the
+   * browser filters locally while the person types. A project answers in one
+   * reply; the personal scope pages, up to CATALOG_PAGES, and says whether it
+   * got everything.
+   */
+  async referenceCatalog(dshSessionId: string, projectId?: string, signal?: AbortSignal) {
+    const scope = projectId ?? (await this.place(dshSessionId)).projectId
+    const client = this.clientOf()
+    if (scope) {
+      const reply = await client.get<Record<string, string>[]>('/api/assistant/references', { projectId: scope }, signal)
+      return { projectId: scope, items: referencesOf(Array.isArray(reply) ? reply : []), complete: true }
+    }
+    const rows: Record<string, string>[] = []
+    let offset: number | undefined = 0
+    for (let page = 0; page < CATALOG_PAGES && offset !== undefined; page++) {
+      const reply: { items?: Record<string, string>[]; nextOffset?: number } | undefined = await client.get('/api/assistant/references', { scope: 'all', offset }, signal)
+      rows.push(...(reply?.items ?? []))
+      offset = typeof reply?.nextOffset === 'number' && reply.nextOffset > offset ? reply.nextOffset : undefined
+    }
+    return { projectId: '', items: referencesOf(rows), complete: offset === undefined }
+  }
+
+  async knowledgeOptions(dshSessionId: string, projectId?: string, signal?: AbortSignal) {
+    const scope = projectId ?? (await this.place(dshSessionId)).projectId
+    if (!scope) return []
+    const options = await this.clientOf().get<Record<string, string>[]>('/api/knowledge/reference-options', { projectId: scope }, signal)
     return (Array.isArray(options) ? options : []).map(({ id, name, typeName, type }) => ({ id, name: name || id, kind: typeName || type || '' }))
   }
 
