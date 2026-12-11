@@ -803,14 +803,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		return nil
 	}); err != nil {
 		if current.ExecutionContext.IsEvolutionReplay() {
-			e.updateRun(runID, func(r *domain.Run) {
-				if nr := r.Nodes[node.ID]; nr != nil && nr.Attempt == executionAttempt && r.Generation == executionGeneration {
-					nr.ReplayWorkspaceBlocked = err.Error()
-				}
-				e.event(r, node.ID, domain.EvoReplayEventWorkspaceBlocked, err.Error())
-			})
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: domain.EvoReplayEventWorkspaceBlocked, Phase: "finish", Level: "error", Message: "离线回放历史代码快照准备失败：" + err.Error()})
-			failNode(err, false)
+			failNode(replayWorkspaceBlockedError{err: err}, false)
 			return
 		}
 		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {

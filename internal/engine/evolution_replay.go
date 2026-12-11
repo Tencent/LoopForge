@@ -458,6 +458,25 @@ func isGitCommitSHA(value string) bool {
 
 const replaySnapshotReadyFile = "agentflow-replay-ready"
 
+// replayWorkspaceBlockedError wraps an offline repository snapshot preparation
+// error so nodeFailedAt persists nr.ReplayWorkspaceBlocked, the blocked event,
+// and the node failure status atomically inside the same DB transaction and
+// deadlock-retry loop.
+type replayWorkspaceBlockedError struct {
+	err error
+}
+
+func (e replayWorkspaceBlockedError) Error() string {
+	if e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e replayWorkspaceBlockedError) Unwrap() error {
+	return e.err
+}
+
 func replaySnapshotReadyPath(workspace string) string {
 	return filepath.Join(workspace, ".git", replaySnapshotReadyFile)
 }

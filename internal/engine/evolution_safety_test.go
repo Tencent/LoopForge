@@ -696,3 +696,65 @@ func TestEvolutionReplayPreflightChecksMandatoryCloudPool(t *testing.T) {
 		t.Fatalf("with mandatory runner pool enabled, preflight must reject bound-repo sample, got: %v", err)
 	}
 }
+
+// Regression for P2: nodeFailedAt must commit ReplayWorkspaceBlocked and the
+// terminal failed node state atomically in the same transaction, honoring
+// attempt/generation checks and clearing ReplayWorkspaceBlocked on agent failures.
+func TestNodeFailedAtPersistsReplayWorkspaceBlockedAtomically(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	e := New(st, runtime.NewManager(t.TempDir()))
+	node := domain.WorkflowNode{ID: "work", Name: "Work", Type: "agent", MaxAttempts: 1}
+	run := domain.Run{
+		ID:         "replay-atomic-blocked",
+		WorkflowID: "wf-atomic",
+		Status:     "running",
+		Generation: 1,
+		ExecutionContext: domain.TelemetryContext{
+			ProjectID: "welcome",
+			Purpose:   domain.RunPurposeEvolutionReplay,
+		},
+		Nodes: map[string]*domain.NodeRun{
+			"work": {NodeID: "work", Status: "running", Attempt: 1},
+		},
+	}
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	// Stale attempt must not mutate ReplayWorkspaceBlocked or status.
+	e.nodeFailedAt(run.ID, node, 99, 1, replayWorkspaceBlockedError{err: errors.New("stale attempt")}, false)
+	mid, _ := st.RunState(run.ID)
+	if mid.Nodes["work"].Status != "running" || mid.Nodes["work"].ReplayWorkspaceBlocked != "" {
+		t.Fatalf("stale attempt mutated node: %+v", mid.Nodes["work"])
+	}
+	// Matching attempt persists ReplayWorkspaceBlocked, blocked event, and failed status atomically.
+	e.nodeFailedAt(run.ID, node, 1, 1, replayWorkspaceBlockedError{err: errors.New("base commit unavailable")}, false)
+	got, _ := st.RunState(run.ID)
+	nr := got.Nodes["work"]
+	if nr.Status != "failed" || nr.ReplayWorkspaceBlocked != "base commit unavailable" || nr.Error != "base commit unavailable" {
+		t.Fatalf("expected atomic blocked failure state, got: %+v", nr)
+	}
+	sawBlockedEvent := false
+	for _, ev := range got.Events {
+		if ev.Type == domain.EvoReplayEventWorkspaceBlocked && ev.Message == "base commit unavailable" {
+			sawBlockedEvent = true
+		}
+	}
+	if !sawBlockedEvent {
+		t.Fatalf("expected %s event persisted atomically, events=%+v", domain.EvoReplayEventWorkspaceBlocked, got.Events)
+	}
+	// A non-workspace failure on a subsequent attempt must clear ReplayWorkspaceBlocked.
+	got.Nodes["work"].Status = "running"
+	got.Nodes["work"].Attempt = 2
+	if err := st.PutRun(got); err != nil {
+		t.Fatal(err)
+	}
+	e.nodeFailedAt(run.ID, node, 2, 1, errors.New("agent submitted fail"), false)
+	final, _ := st.RunState(run.ID)
+	if final.Nodes["work"].Status != "failed" || final.Nodes["work"].ReplayWorkspaceBlocked != "" {
+		t.Fatalf("non-workspace failure must clear ReplayWorkspaceBlocked, got: %+v", final.Nodes["work"])
+	}
+}
