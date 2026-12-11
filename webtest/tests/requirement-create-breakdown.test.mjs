@@ -41,7 +41,7 @@ test('the creation wizard sets the parent, prerequisites and automatic start', a
   assert.deepEqual(deps(), ['web']);
   $('#reqDependsOn input[value="web"]').click();
   $('#reqAutoDispatch').click();
-  assert.equal($('#reqBreakdownSummary').textContent, '属于 ISS-2 · 前置 1 个 · 完成后自动启动');
+  assert.equal($('#reqBreakdownSummary').textContent, '父需求 ISS-2 · 前置 1 个 · 前置和子需求完成后自动启动');
 
   const input = $('#chatInput');
   input.value = '个人中心接入账号服务';
@@ -102,6 +102,48 @@ test('"New child requirement" in the detail opens the wizard under that parent',
   assert.equal($('#requirementModal').classList.contains('open'), true);
   assert.equal($('#reqParent').value, 'sys');
   assert.equal($('#reqBreakdown').open, true);
-  assert.equal($('#reqBreakdownSummary').textContent, '属于 ISS-1');
+  assert.equal($('#reqBreakdownSummary').textContent, '父需求 ISS-1');
   assert.deepEqual([...app.document.querySelectorAll('#reqDependsOn input')].map(i => i.value), ['api', 'web']);
+});
+
+test('a draft restored before the list loads keeps its parent and prerequisites', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  setup(app);
+  const draft = { open: true, projectId: 'project-1', title: '草稿', input: '', target: 'local', delivery: 'sop', parentId: 'sys', dependsOn: ['web'], autoDispatch: true };
+  app.evaluate(`state.data.issues=[];applyRequirementComposerDraft(${JSON.stringify(draft)});$('#requirementModal').classList.add('open');persistRequirementComposer()`);
+  const $ = (s) => app.document.querySelector(s);
+  assert.equal($('#reqParent').value, 'sys', 'kept under a placeholder');
+  assert.deepEqual(json(app, 'selectedReqDependsOn()'), ['web']);
+  assert.equal(json(app, 'readRequirementComposerDraft()').parentId, 'sys', 'saving the draft keeps it');
+  app.evaluate(`state.data.issues=${JSON.stringify(issues)};renderIssues()`);
+  assert.equal($('#reqParent').value, 'sys');
+  assert.match($('#reqParent').selectedOptions[0].textContent, /统一账号体系/);
+  assert.deepEqual(json(app, 'selectedReqDependsOn()'), ['web']);
+});
+
+test('"New child requirement" works from a detail opened before the list', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  setup(app);
+  app.evaluate(`state.data.issues=[]`);
+  app.router.get('/api/issues/sys', { issue: issues[0], comments: [] });
+  await app.evaluate(`openIssueDetail('sys','overview')`);
+  await settle(4);
+  app.document.querySelector('#issueDetailBody [data-new-child-issue]').click();
+  await settle(2);
+  const $ = (s) => app.document.querySelector(s);
+  assert.equal($('#requirementModal').classList.contains('open'), true);
+  assert.equal($('#reqParent').value, 'sys');
+  assert.match($('#reqParent').selectedOptions[0].textContent, /ISS-1 统一账号体系/);
+});
+
+test('the summary shows an automatic start without a parent or prerequisites', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  setup(app);
+  const $ = (s) => app.document.querySelector(s);
+  $('#newIssue').click();
+  $('#reqAutoDispatch').click();
+  assert.equal($('#reqBreakdownSummary').textContent, '子需求完成后自动启动');
 });

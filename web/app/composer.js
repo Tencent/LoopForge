@@ -192,9 +192,15 @@ function renderReqWorkflowPreview(){
 // Parent and prerequisites of the new requirement. Nothing sits below a new
 // requirement yet, so only the chosen parent and its ancestors leave the
 // prerequisites: waiting on one of them always forms a cycle.
+// Requirements the wizard knows apart from the list: a parent opened from
+// its own link before the list loaded.
+const reqKnownIssues=new Map();
 function reqProjectIssues(){
   const projectId=currentProject()?.id;
-  return (state.data.issues||[]).filter(x=>x.projectId===projectId).sort((a,b)=>(a.number||0)-(b.number||0));
+  const list=(state.data.issues||[]).filter(x=>x.projectId===projectId);
+  const ids=new Set(list.map(x=>x.id));
+  for(const x of reqKnownIssues.values())if(x.projectId===projectId&&!ids.has(x.id))list.push(x);
+  return list.sort((a,b)=>(a.number||0)-(b.number||0));
 }
 function selectedReqParentId(){
   return $('#reqParent')?.value||'';
@@ -209,17 +215,21 @@ function selectedReqAutoDispatch(){
 function renderReqBreakdown({parentId,dependsOn,autoDispatch}={}){
   const select=$('#reqParent'),box=$('#reqDependsOn');
   if(!select||!box)return;
-  const all=reqProjectIssues();
-  const label=x=>`${issueKeyLabel(x)} ${x.title||''}`;
   const parent=parentId===undefined?select.value:parentId;
   const deps=new Set(dependsOn===undefined?selectedReqDependsOn():dependsOn);
-  select.innerHTML=`<option value="">${escapeHTML(lfT('无（独立需求）','None (standalone)'))}</option>`+all.map(x=>`<option value="${escapeHTML(x.id)}" data-i18n-skip>${escapeHTML(label(x))}</option>`).join('');
+  // A chosen ID that is not in the list yet (a restored draft before the
+  // list loads) stays chosen under a placeholder; the list re-renders it.
+  const listed=reqProjectIssues(),known=new Set(listed.map(x=>x.id));
+  const missing=id=>({id,missing:true});
+  const all=[...listed,...[parent,...deps].filter(id=>id&&!known.has(id)).filter((id,i,a)=>a.indexOf(id)===i).map(missing)];
+  const label=x=>x.missing?lfT(`需求 ${x.id}（列表加载中或已删除）`,`Requirement ${x.id} (loading or deleted)`):`${issueKeyLabel(x)} ${x.title||''}`;
+  select.innerHTML=`<option value="">${escapeHTML(lfT('无（独立需求）','None (standalone)'))}</option>`+all.filter(x=>!x.missing||x.id===parent).map(x=>`<option value="${escapeHTML(x.id)}" data-i18n-skip>${escapeHTML(label(x))}</option>`).join('');
   select.value=all.some(x=>x.id===parent)?parent:'';
   window.enhanceSelect?.(select)?.refresh?.();
   const above=new Set();
   for(let up=all.find(x=>x.id===select.value);up&&!above.has(up.id);up=all.find(x=>x.id===up.parentId))above.add(up.id);
-  const candidates=all.filter(x=>!above.has(x.id));
-  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check" title="${escapeHTML(label(x))}"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
+  const candidates=all.filter(x=>!above.has(x.id)&&(!x.missing||deps.has(x.id)));
+  box.innerHTML=candidates.length?candidates.map(x=>`<label class="repo-check" title="${escapeHTML(label(x))}"><input type="checkbox" value="${escapeHTML(x.id)}"${deps.has(x.id)?' checked':''}><span data-i18n-skip>${escapeHTML(label(x))}</span><small>${escapeHTML(x.missing?'':issueStatusLabel(x.status||'backlog'))}</small></label>`).join(''):`<p class="muted">${escapeHTML(lfT('当前项目还没有其他需求','This project has no other requirements yet'))}</p>`;
   const auto=$('#reqAutoDispatch');
   if(auto&&autoDispatch!==undefined)auto.checked=!!autoDispatch;
   select.onchange=()=>{renderReqBreakdown();persistRequirementComposer()};
@@ -234,16 +244,24 @@ function renderReqBreakdownSummary(){
   if(row)row.hidden=!reqUsesSOP();
   const summary=$('#reqBreakdownSummary');
   if(!summary)return;
-  const parent=reqProjectIssues().find(x=>x.id===selectedReqParentId());
+  const parentId=selectedReqParentId(),parent=reqProjectIssues().find(x=>x.id===parentId);
   const deps=selectedReqDependsOn().length;
   const parts=[];
-  if(parent)parts.push(lfT(`属于 ${issueKeyLabel(parent)}`,`Under ${issueKeyLabel(parent)}`));
+  if(parentId)parts.push(lfT(`父需求 ${parent?issueKeyLabel(parent):parentId}`,`Parent ${parent?issueKeyLabel(parent):parentId}`));
   if(deps)parts.push(lfT(`前置 ${deps} 个`,`${deps} prerequisite${deps>1?'s':''}`));
-  if(selectedReqAutoDispatch()&&(parent||deps))parts.push(lfT('完成后自动启动','Auto start'));
+  // The start waits on this requirement's own prerequisites and children,
+  // never on its parent.
+  if(selectedReqAutoDispatch())parts.push(deps?lfT('前置和子需求完成后自动启动','Starts once its prerequisites and children finish'):lfT('子需求完成后自动启动','Starts once its children finish'));
   summary.textContent=parts.join(' · ');
 }
 // Only set fields are sent, so a standalone requirement posts what it did
 // before the breakdown section existed.
+// The issue list arrived or changed while the wizard is open: re-render the
+// choices, keeping what is chosen (placeholders resolve to their titles).
+function refreshReqBreakdown(){
+  if(!requirementComposerOpen())return;
+  renderReqBreakdown();
+}
 function reqBreakdownPayload(){
   const out={},parentId=selectedReqParentId(),dependsOn=selectedReqDependsOn();
   if(parentId)out.parentId=parentId;
@@ -560,8 +578,11 @@ function openRequirementWizard(options){
   setTimeout(()=>$('#reqTitle').focus(),0);
 }
 async function openChildRequirementWizard(parentId){
-  const parent=(state.data.issues||[]).find(x=>x.id===parentId);
-  if(!parent)return;
+  // A detail opened from a link can arrive before the list.
+  const detail=state.issueDetailData?.issue;
+  const parent=(state.data.issues||[]).find(x=>x.id===parentId)||(detail?.id===parentId?detail:null);
+  if(!parent)return toast(lfT('需求还在加载，请稍后再试','The requirement is still loading. Try again in a moment.'));
+  reqKnownIssues.set(parent.id,parent);
   if(parent.projectId&&parent.projectId!==currentProject()?.id&&!await selectProject(parent.projectId))return;
   closeIssueDrawer();
   openRequirementWizard({parentId});

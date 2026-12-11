@@ -264,6 +264,7 @@ function renderFirstDeliveryGuide(project,projectIssues,ready){
 }
 
 function renderIssues(){
+  if(typeof refreshReqBreakdown==='function')refreshReqBreakdown();
   const canCreate=issueProjectWritable(state.projectFilter);
   const newIssue=$('#newIssue');
   if(newIssue)newIssue.disabled=!canCreate;
