@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { routeUrl } from '../../core/api'
 import { toLfError, type LfError } from '../../core/errors'
 import { ErrorNotice } from '../../ui/ErrorNotice'
 import { ChevronRight, External } from '../../ui/icons'
@@ -11,8 +12,8 @@ const TABLE_ROWS = 200
 const formatSize = (bytes?: number) => (bytes === undefined ? '' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 
 function rawUrl(sessionId: string, file: FileItem) {
-  const query = new URLSearchParams({ session: sessionId, id: file.source === 'artifact' ? file.runId ?? '' : file.id, ...(file.source === 'artifact' ? { artifact: file.id } : {}) })
-  return `/api/loopforge/v1/${file.source === 'artifact' ? 'run/artifact/raw' : 'attachment'}?${query}`
+  const query = { session: sessionId, id: file.source === 'artifact' ? file.runId ?? '' : file.id, ...(file.source === 'artifact' ? { artifact: file.id } : {}) }
+  return routeUrl(file.source === 'artifact' ? '/run/artifact/raw' : '/attachment', query).href
 }
 
 interface Loaded { kind: Kind; text?: string; truncated?: boolean; size?: number }

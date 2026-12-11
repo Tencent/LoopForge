@@ -1,8 +1,17 @@
 import { LfError, toLfError, type ErrorBody } from './errors'
 import { currentLanguage, tr } from './locale'
 
-const PREFIX = '/api/loopforge/v1'
+const PREFIX = 'api/loopforge/v1'
 const TIMEOUT_MS = 30_000
+
+/** A plugin route under the page's mount, so DSH served behind a path prefix still reaches its Host. */
+export function routeUrl(path: string, query: Record<string, string | number | undefined> = {}): URL {
+  const url = new URL(`${PREFIX}${path}`, document.baseURI)
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') url.searchParams.set(key, String(value))
+  }
+  return url
+}
 
 /** One id per person-visible operation; the Host records every LoopForge call under it. */
 export function newTraceId(): string {
@@ -22,10 +31,7 @@ export interface RequestOptions {
 
 /** Calls the plugin's own Host routes (same origin, authenticated by DSH Web). */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const url = new URL(`${PREFIX}${path}`, location.origin)
-  for (const [key, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined && value !== '') url.searchParams.set(key, String(value))
-  }
+  const url = routeUrl(path, options.query)
   const traceId = options.traceId ?? newTraceId()
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
@@ -57,5 +63,5 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return parsed as T
 }
 
-export const logoUrl = (name: string) => `${PREFIX}/logo?name=${encodeURIComponent(name)}`
-export const attachmentUrl = (session: string, id: string) => `${PREFIX}/attachment?session=${encodeURIComponent(session)}&id=${encodeURIComponent(id)}`
+export const logoUrl = (name: string) => routeUrl('/logo', { name }).href
+export const attachmentUrl = (session: string, id: string) => routeUrl('/attachment', { session, id }).href
