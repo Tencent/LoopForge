@@ -259,8 +259,8 @@ func TestPlanSamplesGroupsAndDedup(t *testing.T) {
 
 func TestReplayRepositoriesIsolatesBranches(t *testing.T) {
 	source := domain.Run{Repositories: []domain.RepositoryContext{
-		{RepositoryID: "app", WorkBranch: "feature/x", BaseBranch: "", DefaultBranch: "main", WorkspaceDir: "/tmp/ws", IntegrateBranch: "release", RequireExistingWorkBranch: true, CreateNewWorkBranch: true},
-		{RepositoryID: "docs", ReadOnly: true, WorkBranch: "main", BaseBranch: "main"},
+		{RepositoryID: "app", WorkBranch: "feature/x", BaseBranch: "", BaseCommit: "0123456789abcdef", DefaultBranch: "main", WorkspaceDir: "/tmp/ws", IntegrateBranch: "release", AlignOnly: true, RequireExistingWorkBranch: true, CreateNewWorkBranch: true},
+		{RepositoryID: "docs", ReadOnly: true, WorkBranch: "main", BaseBranch: "main", BaseCommit: "fedcba9876543210"},
 		{},
 	}}
 	out := ReplayRepositories(source, "evr-1")
@@ -268,10 +268,10 @@ func TestReplayRepositoriesIsolatesBranches(t *testing.T) {
 		t.Fatalf("empty repository context must be dropped: %+v", out)
 	}
 	app := out[0]
-	if app.WorkBranch != "evo/evr-1" || app.BaseBranch != "main" || app.WorkspaceDir != "" || app.IntegrateBranch != "" || app.RequireExistingWorkBranch || app.CreateNewWorkBranch {
+	if app.WorkBranch != "evo/evr-1" || app.BaseBranch != "main" || app.BaseCommit != "0123456789abcdef" || app.WorkspaceDir != "" || app.IntegrateBranch != "" || app.AlignOnly || app.RequireExistingWorkBranch || app.CreateNewWorkBranch {
 		t.Fatalf("writable repo not isolated: %+v", app)
 	}
-	if out[1].WorkBranch != "" || out[1].BaseBranch != "main" {
+	if out[1].WorkBranch != "" || out[1].BaseBranch != "main" || out[1].BaseCommit != "fedcba9876543210" {
 		t.Fatalf("read-only repo should keep base and drop work branch: %+v", out[1])
 	}
 	if source.Repositories[0].WorkBranch != "feature/x" {
