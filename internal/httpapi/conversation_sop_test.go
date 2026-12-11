@@ -59,7 +59,10 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.revokeGrant {
-				if err := h.repo.SetRunnerSharedProjects(runner.ID, user.ID, nil); err != nil {
+				// The owner's own runs need no share, so the machine moves to
+				// a user outside the project.
+				runner.OwnerUserID = user.ID + 1000
+				if err := h.repo.PutRunner(runner); err != nil {
 					t.Fatal(err)
 				}
 			}

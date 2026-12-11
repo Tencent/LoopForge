@@ -69,6 +69,8 @@ func runnerSharedByWritableOwner(runner domain.Runner, project domain.Project) b
 	return runner.SharedWithProject(project.ID) && project.HasWritableMember(runner.OwnerUserID)
 }
 
+// CanUseRunner requires the project share. It guards project configuration
+// that other members also run with, such as machine bindings.
 func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userID int64) bool {
 	if projectID == "" {
 		return userID > 0 && runner.OwnerUserID == userID
@@ -77,22 +79,34 @@ func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userI
 	return writable && runnerSharedByWritableOwner(runner, project)
 }
 
-// CanUseConversationRunner lets a machine owner use it for their own turns
-// in a project where they have write access.
-func (r *RunnersRepo) CanUseConversationRunner(runner domain.Runner, projectID string, userID int64) bool {
+// CanUseRunnerAsRunUser reports whether a LOOP run or conversation turn that
+// acts as userID can execute on the machine. Owners use their own machine in
+// a project where they have write access. Other members need the share.
+func (r *RunnersRepo) CanUseRunnerAsRunUser(runner domain.Runner, projectID string, userID int64) bool {
 	project, writable := r.writableRunnerProject(projectID, userID)
-	owned := userID > 0 && runner.OwnerUserID == userID
-	shared := writable && runnerSharedByWritableOwner(runner, project)
-	return canUseRunnerInConversation(projectID, owned, shared, writable)
+	return (projectID == "" || writable) && runnerUsableAsRunUser(runner, project, userID)
 }
 
-func canUseRunnerInConversation(projectID string, owned, shared, writable bool) bool {
-	return shared || (owned && (projectID == "" || writable))
+// runnerUsableAsRunUser expects the caller to have checked the user's write
+// access to the project. Without a project only ownership counts.
+func runnerUsableAsRunUser(runner domain.Runner, project domain.Project, userID int64) bool {
+	return (userID > 0 && runner.OwnerUserID == userID) || runnerSharedByWritableOwner(runner, project)
+}
+
+// OwnsRunner reports whether the user has registered an execution machine.
+func (r *RunnersRepo) OwnsRunner(userID int64) bool {
+	var count int64
+	r.DB.Model(&runnerRow{}).Where("owner_user_id = ?", userID).Count(&count)
+	return userID > 0 && count > 0
 }
 
 type RunnerProjectView struct {
 	domain.Runner
+	// CanUseInProject covers the user's own LOOP runs in the project.
+	// SharedWithProject is also required to bind the machine to a role,
+	// step or requirement, and to join automatic assignment.
 	CanUseInProject      bool               `json:"canUseInProject,omitempty"`
+	SharedWithProject    bool               `json:"sharedWithProject,omitempty"`
 	CanUseInConversation bool               `json:"canUseInConversation"`
 	SupportsConversation bool               `json:"supportsConversation"`
 	Load                 *domain.RunnerLoad `json:"load,omitempty"`
@@ -106,10 +120,13 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 		owned := userID > 0 && runner.OwnerUserID == userID
 		shared := writable && runnerSharedByWritableOwner(runner, project)
 		if owned || shared {
+			// An owned machine needs write access only inside a project.
+			usable := shared || projectID == "" || writable
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
-				CanUseInProject:      shared,
-				CanUseInConversation: canUseRunnerInConversation(projectID, owned, shared, writable),
+				CanUseInProject:      usable && projectID != "",
+				SharedWithProject:    shared,
+				CanUseInConversation: usable,
 				SupportsConversation: runner.SupportsConversationCLI(),
 			})
 		}
@@ -117,8 +134,9 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 	return out
 }
 
-// SetRunnerSharedProjects replaces the grant list and clears preferences for
-// revoked projects in the same transaction.
+// SetRunnerSharedProjects replaces the grant list and clears other members'
+// preferences for revoked projects in the same transaction. The owner's own
+// project defaults do not depend on the share.
 func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error {
 	projectIDs = append([]string(nil), projectIDs...)
 	for i, id := range projectIDs {
@@ -145,7 +163,7 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 		}).Error; err != nil {
 			return err
 		}
-		revoked := tx.Where("default_runner_id = ?", id)
+		revoked := tx.Where("default_runner_id = ? AND user_id <> ?", id, userID)
 		if len(projectIDs) > 0 {
 			revoked = revoked.Where("project_id NOT IN ?", projectIDs)
 		}
@@ -153,8 +171,8 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 	})
 }
 
-// ProjectDefaultRunner rechecks both memberships and the grant on each resolution
-// so a stale preference cannot allocate a new run on a revoked machine.
+// ProjectDefaultRunner rechecks membership and ownership or the grant on each
+// resolution so a stale preference cannot allocate a new run on a revoked machine.
 func (r *RunnersRepo) ProjectDefaultRunner(userID int64, projectID string) domain.Runner {
 	runner, _ := r.projectRunnerPreference(userID, projectID)
 	return runner
@@ -174,7 +192,7 @@ func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string) (d
 		return domain.Runner{}, pref.SelectionMode
 	}
 	runner, ok := r.Runner(pref.DefaultRunnerID)
-	if !ok || !runnerSharedByWritableOwner(runner, project) {
+	if !ok || !runnerUsableAsRunUser(runner, project, userID) {
 		return domain.Runner{}, ""
 	}
 	return runner, ""
@@ -219,13 +237,14 @@ func (r *RunnersRepo) resolveRunnerDefaults(userID int64, projectID string, conv
 		return defaults
 	}
 	if runner, ok := r.Runner(defaults.PersonalRunnerID); ok {
-		// A personal LOOP can still use a legacy ownerless default.
-		switch {
-		case conversation:
-			if runner.SupportsConversationCLI() && r.CanUseConversationRunner(runner, projectID, userID) {
-				defaults.Runner = runner
-			}
-		case (projectID == "" && runner.OwnerUserID == 0) || r.CanUseRunner(runner, projectID, userID):
+		usable := r.CanUseRunnerAsRunUser(runner, projectID, userID)
+		if conversation {
+			usable = usable && runner.SupportsConversationCLI()
+		} else if projectID == "" && runner.OwnerUserID == 0 {
+			// A personal LOOP can still use a legacy ownerless default.
+			usable = true
+		}
+		if usable {
 			defaults.Runner = runner
 		}
 	}
@@ -261,7 +280,7 @@ func (r *RunnersRepo) SetProjectRunnerPreference(userID int64, projectID, runner
 		if err != nil {
 			return err
 		}
-		if !runnerSharedByWritableOwner(runnerFromRow(row), project) {
+		if !runnerUsableAsRunUser(runnerFromRow(row), project, userID) {
 			return ErrRunnerProjectDenied
 		}
 		return upsert(tx, "user_project_runner_prefs", values)

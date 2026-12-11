@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -184,7 +186,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			return domain.Run{}, err
 		}
 	}
-	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	autoAssign, platformFallback := e.selectSOPExecutionTarget(&executionContext, !workspace)
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
 			return domain.Run{}, err
@@ -291,6 +293,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		e.event(&r, "", "workspace.created", "对话工作区已创建")
 	} else {
 		e.event(&r, "", "run.started", "流水线开始执行")
+		if notice := e.platformFallbackNotice(platformFallback, executionContext.ResponsibleUserID, locale.Language(executionContext.Language)); notice != "" {
+			e.event(&r, "", domain.RunEventPlatformFallback, notice)
+		}
 		if sandboxSelection != "" {
 			e.event(&r, "", domain.RunEventSandboxSelected, sandboxSelection)
 		}
@@ -344,10 +349,14 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	return r, nil
 }
 
-func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryContext, allowAuto bool) bool {
+// selectSOPExecutionTarget reports whether the run awaits automatic
+// assignment. It also returns the run user's unresolved machine defaults when
+// the run reached the platform only because none of them was usable.
+func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryContext, allowAuto bool) (bool, *repo.RunnerDefaults) {
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
-		return false
+		return false, nil
 	}
+	var unresolved *repo.RunnerDefaults
 	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
 		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
@@ -356,9 +365,12 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 			executionContext.ExecutionMode = ""
 			executionContext.ExecutionRunnerID = ""
 			executionContext.RunnerWorkspaceLayout = ""
-			return true
+			return true, nil
 		}
 		executionContext.ExecutionRunnerID = defaults.Runner.ID
+		if defaults.Runner.ID == "" && defaults.ProjectRunnerMode == "" {
+			unresolved = &defaults
+		}
 		executionContext.WorkspaceRunID = ""
 	}
 	if executionContext.ExecutionRunnerID == "" && !executionContext.ExecutionPinned {
@@ -373,10 +385,47 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 	if executionContext.ExecutionRunnerID != "" || executionContext.ExecutionPool == domain.ExecutionModeCloud {
 		executionContext.ExecutionMode = domain.ExecutionModeRunner
 		executionContext.RunnerWorkspaceLayout = domain.RunnerWorkspaceLayoutShared
-	} else {
-		executionContext.ExecutionMode = domain.ExecutionModeCloud
+		return false, nil
 	}
-	return false
+	executionContext.ExecutionMode = domain.ExecutionModeCloud
+	return false, unresolved
+}
+
+// platformFallbackNotice explains a run that reached the platform although its
+// run user owns an execution machine or saved a default one. A user who has
+// never set up a machine sees nothing.
+func (e *Engine) platformFallbackNotice(unresolved *repo.RunnerDefaults, userID int64, lang locale.Language) string {
+	if unresolved == nil || userID <= 0 {
+		return ""
+	}
+	var reason string
+	runner, found := e.repo.Runner(unresolved.PersonalRunnerID)
+	switch {
+	case found:
+		reason = fmt.Sprintf(lang.Text("运行人的个人默认执行机器「%s」不归运行人所有，也没有共享到此项目", "the run user's personal default runner %q belongs to someone else and is not shared with this project"), cmp.Or(runner.Name, runner.ID))
+	case unresolved.PersonalRunnerID != "":
+		reason = lang.Text("运行人的个人默认执行机器已被移除", "the run user's personal default runner was removed")
+	case e.repo.OwnsRunner(userID):
+		reason = lang.Text("运行人没有把自己的执行机器设为项目默认或个人默认", "the run user has not set one of their runners as the project or personal default")
+	default:
+		return ""
+	}
+	return lang.Text("没有可用的执行机器，已改用平台执行：", "No runner is available, so this run uses the platform: ") + reason
+}
+
+// withPlatformFallbackHint adds the fallback notice to a missing API Key
+// failure, which is otherwise the only symptom of the fallback.
+func withPlatformFallbackHint(r domain.Run, message string) string {
+	// The platform's missing API Key and missing credential failures share this prefix.
+	if !strings.Contains(message, "需求责任人未配置") {
+		return message
+	}
+	for _, event := range r.Events {
+		if event.Type == domain.RunEventPlatformFallback {
+			return message + "。" + event.Message
+		}
+	}
+	return message
 }
 
 func (e *Engine) executes() bool {

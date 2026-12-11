@@ -300,8 +300,11 @@ type TelemetryEvent struct {
 }
 
 const (
-	RunEventSandboxSelected    = "sandbox.selected"
-	RunEventFailed             = "run.failed"
+	RunEventSandboxSelected = "sandbox.selected"
+	RunEventFailed          = "run.failed"
+	// RunEventPlatformFallback records that the run user had no usable
+	// execution machine, so the run started on the platform.
+	RunEventPlatformFallback   = "execution.platform_fallback"
 	RunEventUndeliveredChanges = "workspace.undelivered_changes"
 )
 

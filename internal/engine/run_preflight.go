@@ -80,7 +80,7 @@ func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.T
 		if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 			return "", errors.New(lang.Text("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区", "The original runner or workspace does not support a shared checkout directory. Update the runner and reopen the workspace."))
 		}
-		if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID) {
+		if runner.OwnerUserID > 0 && !e.repo.CanUseRunnerAsRunUser(runner, ec.ProjectID, ec.ResponsibleUserID) {
 			return "", apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
 		}
 		if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
@@ -170,7 +170,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if err := e.applyWorkflowRunnerBinding(wf, &ec); err != nil {
 		return out, err
 	}
-	autoAssign := e.selectSOPExecutionTarget(&ec, true)
+	autoAssign, platformFallback := e.selectSOPExecutionTarget(&ec, true)
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
 	}
@@ -222,6 +222,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		}
 	} else {
 		out.Target = "cloud"
+		if notice := e.platformFallbackNotice(platformFallback, ec.ResponsibleUserID, lang); notice != "" {
+			out.Warnings = append(out.Warnings, notice+lang.Text("。平台执行需要运行人的个人 API Key，无法使用执行机器上的本机登录。", ". Platform execution needs the run user's personal API key and cannot use a runner's local sign-in."))
+		}
 		if e.executes() && profile.Driver == domain.SandboxDriverDocker && !runtime.DockerReady() {
 			return out, errors.New(lang.Text("平台当前无法连接 Docker，请修复执行环境或选择其他沙箱", "The platform cannot connect to Docker. Repair the execution environment or select another sandbox."))
 		}

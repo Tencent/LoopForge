@@ -72,7 +72,7 @@ func (e *Engine) autoAssignCandidates(ec domain.TelemetryContext, includeOffline
 	candidates := e.platformAutoCandidates(ec.ProjectID, includeOffline)
 	for _, view := range e.repo.RunnersForUser(ec.ResponsibleUserID, ec.ProjectID) {
 		runner := view.Runner
-		if !view.CanUseInProject {
+		if !view.SharedWithProject {
 			continue
 		}
 		if includeOffline {

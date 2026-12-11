@@ -16,7 +16,7 @@ import (
 func (h *assistantHandlers) addSOPDesignerRunnerModels(ctx context.Context, user domain.User, projectID string, catalog *assistantModelCatalog) {
 	preferred := h.repo.ResolveConversationRunnerDefaults(user.ID, projectID).Runner.ID
 	runners := slices.DeleteFunc(h.repo.Runners(), func(runner domain.Runner) bool {
-		return runner.OwnerUserID != user.ID || !h.repo.CanUseConversationRunner(runner, projectID, user.ID)
+		return runner.OwnerUserID != user.ID || !h.repo.CanUseRunnerAsRunUser(runner, projectID, user.ID)
 	})
 	if index := slices.IndexFunc(runners, func(runner domain.Runner) bool { return runner.ID == preferred }); index > 0 {
 		runners[0], runners[index] = runners[index], runners[0]

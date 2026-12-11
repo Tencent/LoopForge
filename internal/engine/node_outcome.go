@@ -62,7 +62,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			return
 		}
 		previousStatus := nr.Status
-		nr.Error = err.Error()
+		nr.Error = withPlatformFallbackHint(*r, err.Error())
 		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
@@ -86,7 +86,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			e.event(r, node.ID, "gate.waiting", "返工预算耗尽，等待人工决策："+err.Error())
 		} else {
 			nr.Status = "failed"
-			e.event(r, node.ID, "node.failed", err.Error())
+			e.event(r, node.ID, "node.failed", nr.Error)
 		}
 		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
 			r.Nodes[node.RejectTo] != nil && !reworkBudget {

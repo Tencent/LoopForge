@@ -40,7 +40,7 @@ func (h *assistantHandlers) newExecutionTarget(userID int64, projectID string, r
 		}
 	case domain.ExecutionModeRunner:
 		runner, ok := h.repo.Runner(target.RunnerID)
-		if !ok || !h.repo.CanUseConversationRunner(runner, projectID, userID) {
+		if !ok || !h.repo.CanUseRunnerAsRunUser(runner, projectID, userID) {
 			return nil, fmt.Errorf("无权使用此执行机器")
 		}
 		if !runner.SupportsConversationCLI() {
@@ -92,7 +92,7 @@ func (h *assistantHandlers) canUseBoundRunner(runner domain.Runner, projectID st
 	if requireShare {
 		return h.repo.CanUseRunner(runner, projectID, userID)
 	}
-	return h.repo.CanUseConversationRunner(runner, projectID, userID)
+	return h.repo.CanUseRunnerAsRunUser(runner, projectID, userID)
 }
 
 // Use a machine's login only for its owner on a personal execution target.

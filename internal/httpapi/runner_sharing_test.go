@@ -296,7 +296,7 @@ func TestRunnerProjectSharing(t *testing.T) {
 		if !tc.visible && len(rows) != 0 {
 			t.Fatalf("%s exposed %+v", tc.query, rows)
 		}
-		if tc.visible && (len(rows) != 1 || rows[0].ID != runner.ID || !rows[0].CanUseInProject || !rows[0].CanUseInConversation || len(rows[0].SharedProjectIDs) != 0 ||
+		if tc.visible && (len(rows) != 1 || rows[0].ID != runner.ID || !rows[0].CanUseInProject || !rows[0].SharedWithProject || !rows[0].CanUseInConversation || len(rows[0].SharedProjectIDs) != 0 ||
 			len(rows[0].Runtimes) != 1 || rows[0].Runtimes[0].BinaryPath != "" || rows[0].Runtimes[0].AuthMode != "personal") {
 			t.Fatalf("%s returned an invalid shared machine view: %+v", tc.query, rows)
 		}
@@ -306,8 +306,8 @@ func TestRunnerProjectSharing(t *testing.T) {
 		if err := json.Unmarshal(check(owner, http.MethodGet, "/api/runners?projectId="+project, nil, 200), &rows); err != nil {
 			t.Fatal(err)
 		}
-		if len(rows) != 1 || rows[0].ID != runner.ID || rows[0].CanUseInProject != (project == "one") ||
-			rows[0].CanUseInConversation != (project != "other") {
+		if len(rows) != 1 || rows[0].ID != runner.ID || rows[0].SharedWithProject != (project == "one") ||
+			rows[0].CanUseInProject != (project != "other") || rows[0].CanUseInConversation != (project != "other") {
 			t.Fatalf("owner's management view for %s: %+v", project, rows)
 		}
 	}
@@ -337,7 +337,8 @@ func TestRunnerProjectSharing(t *testing.T) {
 	}
 	checkDefault(owner, "", runner.ID, "", "")
 	checkDefault(owner, "one", runner.ID, runner.ID, "")
-	checkDefault(owner, "unassigned", "", runner.ID, "")
+	// The owner's own runs use the machine in a writable project without a share.
+	checkDefault(owner, "unassigned", runner.ID, runner.ID, "")
 	check(member, http.MethodPut, "/api/runners/default", selection, 403)
 	check(member, http.MethodPut, "/api/runners/default?projectId=other", selection, 403)
 	check(member, http.MethodPut, "/api/runners/default?projectId=read-only", selection, 403)
@@ -357,7 +358,9 @@ func TestRunnerProjectSharing(t *testing.T) {
 	}
 	check(owner, http.MethodPut, "/api/assistant/sessions/owner-runner-unassigned", draft("unassigned"), 200)
 	check(owner, http.MethodPut, "/api/assistant/sessions/owner-runner-other", draft("other"), 400)
-	check(owner, http.MethodPut, "/api/runners/default?projectId=unassigned", selection, 403)
+	check(owner, http.MethodPut, "/api/runners/default?projectId=unassigned", selection, 200)
+	checkDefault(owner, "unassigned", runner.ID, runner.ID, runner.ID)
+	check(owner, http.MethodPut, "/api/runners/default?projectId=other", selection, 403)
 	check(owner, http.MethodPut, "/api/assistant/sessions/owner-runner-personal", draft(""), 200)
 	check(owner, http.MethodPut, "/api/assistant/sessions/owner-runner-one", draft("one"), 200)
 	check(member, http.MethodPut, "/api/assistant/sessions/shared-runner-one", draft("one"), 200)
@@ -366,8 +369,9 @@ func TestRunnerProjectSharing(t *testing.T) {
 	check(member, http.MethodPut, "/api/runners/"+runner.ID+"/run-limit", map[string]int{"runLimit": 2}, 403)
 
 	check(owner, http.MethodPut, sharing, grant("two"), 200)
-	checkDefault(owner, "one", "", runner.ID, "")
+	checkDefault(owner, "one", runner.ID, runner.ID, "")
 	checkDefault(owner, "two", runner.ID, runner.ID, "")
+	checkDefault(owner, "unassigned", runner.ID, runner.ID, runner.ID)
 	check(member, http.MethodPut, "/api/assistant/sessions/shared-runner-one", draft(""), 400)
 	staleDraft := assistantRequest{
 		SessionID: "shared-runner-one", ProjectID: "one",

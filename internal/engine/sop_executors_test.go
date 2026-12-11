@@ -140,7 +140,8 @@ func TestSharedRunnerSOPUsesProjectDefaultAndResponsibleUserCredentials(t *testi
 	}{
 		{"", runner.ID, domain.ExecutionModeRunner},
 		{"shared-compute", runner.ID, domain.ExecutionModeRunner},
-		{"unshared-compute", "", domain.ExecutionModeCloud},
+		// The owner's own runs do not need the project share.
+		{"unshared-compute", runner.ID, domain.ExecutionModeRunner},
 	} {
 		ownerExecution := domain.TelemetryContext{ProjectID: tc.projectID, ResponsibleUserID: 42}
 		e.selectSOPExecutionTarget(&ownerExecution, false)
@@ -203,7 +204,14 @@ func TestSharedRunnerSOPUsesProjectDefaultAndResponsibleUserCredentials(t *testi
 		if err := st.SetRunnerSharedProjects(runner.ID, 42, nil); err != nil {
 			t.Fatal(err)
 		}
-		checkRevocation(t)
+		// Only the other member loses the machine. The owner keeps it.
+		for userID, want := range map[int64]string{1: "", 42: runner.ID} {
+			next := domain.TelemetryContext{ProjectID: "shared-compute", ResponsibleUserID: userID}
+			e.selectSOPExecutionTarget(&next, false)
+			if next.ExecutionRunnerID != want {
+				t.Fatalf("user %d's new run uses %q after the grant was withdrawn, want %q", userID, next.ExecutionRunnerID, want)
+			}
+		}
 	})
 }
 
@@ -455,13 +463,13 @@ func TestExecutorCredentialsFollowTheProjectDefaultRunner(t *testing.T) {
 	check("picker-shared", map[string]bool{"codex": true, "claude-code": false})
 	check("", map[string]bool{"codex": false, "claude-code": false})
 
-	// The personal default is not shared with either project, so a project run
-	// does not use it, while a personal SOP does.
+	// The personal default is not shared with either project. Its owner's
+	// runs still use it wherever no project default is set.
 	if err := st.SetDefaultRunner(42, personalMachine.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	check("picker-shared", map[string]bool{"codex": true, "claude-code": false})
-	check("picker-other", map[string]bool{"codex": false, "claude-code": false})
+	check("picker-other", map[string]bool{"codex": false, "claude-code": true})
 	check("", map[string]bool{"codex": false, "claude-code": true})
 }
 

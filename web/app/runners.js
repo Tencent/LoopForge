@@ -335,7 +335,7 @@ async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel
   const render=(runners,value,unavailable)=>{
     const options=[new Option(inheritedLabel,'')];
     for(const runner of runners){
-      if(!runner.canUseInProject)continue;
+      if(!runner.sharedWithProject)continue;
       const suffix=runner.status==='online'?'':lfT(' · 离线',' · Offline');
       options.push(new Option((runner.name||runner.id)+suffix,runner.id));
     }
@@ -457,7 +457,7 @@ function renderRunnersView(){
     const def=runners.find(r=>r.id===defaultId),pool=state.cloudPool;
     let text='',warn=false;
     if(projectMode==='auto'){
-      const usable=runners.filter(r=>r.canUseInProject&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
+      const usable=runners.filter(r=>r.sharedWithProject&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
       text=lfT(`此项目 LOOP 自动分配 · ${usable} 台在线机器可用`,`Project LOOPs auto-assigned · ${usable} online ${usable===1?'runner':'runners'} available`);
       warn=usable===0;
     }else if(projectMode==='platform'){
@@ -904,7 +904,7 @@ function showRunnerModels(runner,runtime){
           const updated=await api(`/api/runners/${encodeURIComponent(runner.id)}/models`,{
             method:'PUT',body:JSON.stringify({provider,models})
           });
-          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...updated,canUseInProject:item.canUseInProject}:item);
+          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...updated,canUseInProject:item.canUseInProject,sharedWithProject:item.sharedWithProject}:item);
           $('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-environments-changed'},location.origin);
         }else{
           await saveCredential(kind.key,{models});

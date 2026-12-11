@@ -566,7 +566,7 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 			c.JSON(http.StatusForbidden, map[string]string{"error": "只能选择自己绑定的执行机器"})
 			return
 		}
-		if projectID != "" && !h.repo.CanUseRunner(runner, projectID, user.ID) {
+		if projectID != "" && !h.repo.CanUseRunnerAsRunUser(runner, projectID, user.ID) {
 			runnerPreferenceError(c, repo.ErrRunnerProjectDenied)
 			return
 		}

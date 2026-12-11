@@ -334,7 +334,7 @@ func (e *Engine) SOPExecutorRequirements(wf domain.WorkflowDefinition, userID in
 		return nil, err
 	}
 	ec := domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID}
-	if e.selectSOPExecutionTarget(&ec, true) {
+	if auto, _ := e.selectSOPExecutionTarget(&ec, true); auto {
 		var best []SOPExecutorRequirement
 		var fewestMissing int
 		for _, candidate := range e.autoAssignCandidates(ec, false) {
