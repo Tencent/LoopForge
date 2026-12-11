@@ -133,4 +133,41 @@ export const PANEL_CSS = String.raw`
 .lfx-diff .is-add { color: var(--dsw-alias-file-diff-added-marker, var(--lf-ok)); background: var(--dsw-alias-file-diff-added-bg, var(--lf-ok-soft)); display: block; }
 .lfx-diff .is-del { color: var(--dsw-alias-file-diff-deleted-marker, var(--lf-err)); background: var(--dsw-alias-file-diff-deleted-bg, var(--lf-err-soft)); display: block; }
 .lfx-diff .is-hunk { color: var(--lf-accent); }
+.lfv-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lfv-actions { display: inline-flex; align-items: center; gap: 4px; }
+.lfv-act { height: 24px; font-size: 12px; text-decoration: none; gap: 4px; }
+.lfv-seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--lf-sunken); margin-right: 4px; }
+.lfv-seg button { all: unset; cursor: pointer; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--lf-fg3); transition: background var(--lf-fast) var(--lf-ease), color var(--lf-fast) var(--lf-ease); }
+.lfv-seg button[aria-pressed="true"] { background: var(--lf-surface); color: var(--lf-fg); box-shadow: 0 1px 2px color-mix(in srgb, var(--lf-fg) 10%, transparent); }
+.lfv-loading { height: 160px; margin-top: 8px; border-radius: 10px; background: linear-gradient(90deg, var(--lf-sunken), var(--lf-hover), var(--lf-sunken)); background-size: 200% 100%; animation: lfv-shimmer 1.2s linear infinite; }
+@keyframes lfv-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.lfv-media { margin-top: 8px; border-radius: 10px; overflow: hidden; border: .5px solid var(--lf-line); display: flex; justify-content: center; background: var(--lf-sunken); }
+.lfv-media img, .lfv-media video { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; }
+.lfv-checker { background-color: var(--lf-surface); background-image: linear-gradient(45deg, var(--lf-hover) 25%, transparent 25%, transparent 75%, var(--lf-hover) 75%), linear-gradient(45deg, var(--lf-hover) 25%, transparent 25%, transparent 75%, var(--lf-hover) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.lfv-frame { display: block; width: 100%; height: 70vh; margin-top: 8px; border: .5px solid var(--lf-line); border-radius: 10px; background: #fff; }
+.lfv-audio { width: 100%; margin-top: 10px; }
+.lfv-empty { margin-top: 8px; padding: 28px 16px; border: .5px dashed var(--lf-line-strong); border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: 12px; color: var(--lf-fg3); }
+.lfv-empty b { font-size: 13px; font-weight: 500; color: var(--lf-fg); }
+.lfv-empty .lf-btn { margin-top: 6px; text-decoration: none; }
+.lfv-note { margin: 6px 0 0; font-size: 11.5px; color: var(--lf-fg3); }
+.lfv-code { padding-left: 0; white-space: pre; overflow-x: auto; counter-reset: none; }
+.lfv-line { display: block; padding-right: 12px; }
+.lfv-no { display: inline-block; width: 36px; margin-right: 12px; padding-right: 8px; text-align: right; color: var(--lf-fg4); border-right: .5px solid var(--lf-line); user-select: none; }
+.lfv-table-wrap { margin-top: 8px; overflow: auto; max-height: 70vh; border: .5px solid var(--lf-line); border-radius: 10px; }
+.lfv-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12px; }
+.lfv-table th, .lfv-table td { padding: 5px 10px; border-bottom: .5px solid var(--lf-line); text-align: left; white-space: nowrap; }
+.lfv-table th { position: sticky; top: 0; background: var(--lf-sunken); font-weight: 500; color: var(--lf-fg2); }
+.lfv-table tr:hover td { background: var(--lf-hover); }
+.lfv-md { margin-top: 6px; font-size: 13px; line-height: 21px; color: var(--lf-fg); overflow-wrap: anywhere; }
+.lfv-md h2, .lfv-md h3, .lfv-md h4, .lfv-md h5, .lfv-md h6 { margin: 14px 0 6px; line-height: 1.4; }
+.lfv-md h2 { font-size: 16px; } .lfv-md h3 { font-size: 14.5px; } .lfv-md h4, .lfv-md h5, .lfv-md h6 { font-size: 13px; }
+.lfv-md p { margin: 6px 0; }
+.lfv-md ul, .lfv-md ol { margin: 6px 0; padding-left: 20px; }
+.lfv-md li { margin: 2px 0; }
+.lfv-md blockquote { margin: 8px 0; padding: 2px 12px; border-left: 2px solid var(--lf-line-strong); color: var(--lf-fg2); }
+.lfv-md code { padding: 1px 5px; border-radius: 4px; background: var(--lf-sunken); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.lfv-md pre code { padding: 0; background: none; }
+.lfv-md a { color: var(--lf-accent); text-decoration: none; }
+.lfv-md a:hover { text-decoration: underline; }
+.lfv-md hr { border: 0; border-top: .5px solid var(--lf-line); margin: 12px 0; }
 `

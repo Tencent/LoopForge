@@ -277,6 +277,12 @@ export class ConversationService {
     }
   }
 
+  /** An artifact's bytes as LoopForge serves them, for previews that are not text. */
+  async artifactRaw(dshSessionId: string, runId: string, artifactId: string, signal?: AbortSignal) {
+    await this.owned(dshSessionId, current => current.files.some(file => file.source === 'artifact' && 'runId' in file && file.runId === runId && file.id === artifactId), `产物 ${artifactId} `)
+    return this.clientOf().send('GET', `/api/runs/${enc(runId)}/artifacts/${enc(artifactId)}`, { signal })
+  }
+
   async attachment(dshSessionId: string, attachmentId: string, signal?: AbortSignal) {
     await this.owned(dshSessionId, view => view.files.some(file => file.source === 'attachment' && file.id === attachmentId), `附件 ${attachmentId} `)
     return this.clientOf().send('GET', `/api/assistant/attachments/${enc(attachmentId)}`, { signal })

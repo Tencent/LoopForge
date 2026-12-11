@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
-  CatalogService, ComposerService, CallLogService, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
+  CatalogService, ComposerService, CallLogService, looksLikeText, parseDelimited, previewKind, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -382,6 +382,28 @@ describe('@ menu catalog', () => {
     assert.equal(await cache.get('p', load), 'v3')
     await assert.rejects(cache.get('q', async () => { throw new Error('down') }))
     assert.equal(await cache.get('q', load), 'v4')
+  })
+})
+
+describe('file preview', () => {
+  it('picks a preview by name, then media type, leaving the rest to the bytes', () => {
+    assert.equal(previewKind('lf-badge.png'), 'image')
+    assert.equal(previewKind('reports/welcome.MD'), 'markdown')
+    assert.equal(previewKind('Dockerfile'), 'text')
+    assert.equal(previewKind('archive.zip'), 'binary')
+    assert.equal(previewKind('snapshot', 'image/webp'), 'image')
+    assert.equal(previewKind('report', 'application/pdf'), 'pdf')
+    assert.equal(previewKind('noext', 'application/octet-stream'), undefined)
+  })
+
+  it('tells text from binary by its first bytes', () => {
+    assert.equal(looksLikeText(new TextEncoder().encode('验收附件\nline 2\n')), true)
+    assert.equal(looksLikeText(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d])), false)
+  })
+
+  it('splits CSV with quoted fields and line breaks', () => {
+    assert.deepEqual(parseDelimited('a,b\r\n"x, y","say ""hi"""\n3,', ','), [['a', 'b'], ['x, y', 'say "hi"'], ['3', '']])
+    assert.deepEqual(parseDelimited('k\tv\n1\t2', '\t'), [['k', 'v'], ['1', '2']])
   })
 })
 

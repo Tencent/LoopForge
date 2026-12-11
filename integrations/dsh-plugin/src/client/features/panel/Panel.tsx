@@ -12,6 +12,7 @@ import {
   type ConversationView, type FileItem, type PendingItem, type RunSummary,
 } from '../conversation/model'
 import { PendingList } from '../pending/Pending'
+import { FilePreview } from './FilePreview'
 
 export interface PanelTab {
   id: string
@@ -174,28 +175,6 @@ function RunRow({ sessionId, run, studioUrl, onChanged }: { sessionId: string; r
         {error ? <ErrorNotice compact error={error} op="run.action" session={sessionId} /> : null}
         {studioUrl ? <a className="lfs-link lfx-studio" href={`${studioUrl}/#/runs/${encodeURIComponent(run.id)}`} target="_blank" rel="noopener noreferrer">在 LoopForge 中查看<External size={12} /></a> : null}
       </div></div>
-    </div>
-  )
-}
-
-function FilePreview({ sessionId, file, onBack }: { sessionId: string; file: FileItem; onBack: () => void }) {
-  const [state, setState] = useState<{ content?: string; truncated?: boolean; error?: LfError }>({})
-  useEffect(() => {
-    const controller = new AbortController()
-    const load = file.source === 'artifact'
-      ? request<{ content: string; truncated: boolean }>('/run/artifact', { query: { session: sessionId, id: file.runId, artifact: file.id }, signal: controller.signal, op: 'run.artifact' })
-      : fetch(`/api/loopforge/v1/attachment?session=${encodeURIComponent(sessionId)}&id=${encodeURIComponent(file.id)}`, { signal: controller.signal }).then(response => response.text()).then(content => ({ content, truncated: false }))
-    load.then(value => setState(value), failure => { if (!controller.signal.aborted) setState({ error: toLfError(failure, 'run.artifact') }) })
-    return () => controller.abort()
-  }, [sessionId, file])
-  return (
-    <div className="lfx-preview">
-      <button type="button" className="lfc-back" onClick={onBack}><ChevronRight size={12} style={{ transform: 'rotate(180deg)' }} />返回</button>
-      <h3 className="lfx-preview-title">{file.name}</h3>
-      {file.path ? <p className="lfx-file-meta">{file.path}</p> : null}
-      {state.error ? <ErrorNotice error={state.error} op="run.artifact" session={sessionId} /> : state.content === undefined ? <PanelSkeleton /> : (
-        <pre className="lfx-pre">{state.content}{state.truncated ? '\n\n…（内容较长，只显示前 512KB）' : ''}</pre>
-      )}
     </div>
   )
 }

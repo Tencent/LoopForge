@@ -28,6 +28,23 @@ export interface ApiDeps {
 /** An explicit scope for the `@` catalog: `scope=personal`, or `project=<id>`; absent means the conversation's own. */
 const scopeOf = (params: URLSearchParams) => (params.get('scope') === 'personal' ? '' : params.get('project') ?? undefined)
 
+/**
+ * A LoopForge file served from DSH's origin. Its content is not ours: unless
+ * it is a PDF (the browser's viewer needs a normal document) it is sandboxed,
+ * so an HTML or SVG file opened on its own cannot run script as DSH.
+ */
+function fileResponse(upstream: Response) {
+  const type = upstream.headers.get('content-type') ?? 'application/octet-stream'
+  return new Response(upstream.body, {
+    headers: {
+      'content-type': type,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      ...(/^application\/pdf/iu.test(type) ? {} : { 'content-security-policy': "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src 'self'" }),
+    },
+  })
+}
+
 /** What the browser may ask of the Host. Every operation is a Host method; the UI only calls it. */
 export function apiRoutes(deps: ApiDeps): Route[] {
   const { settings, composer, conversation, drafts, machines, traces } = deps
@@ -161,10 +178,11 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     { method: 'GET', path: '/run/artifact', op: 'run.artifact', handle: ({ params, signal }) => conversation.artifact(required(params, 'session'), required(params, 'id'), required(params, 'artifact'), signal) },
     {
       method: 'GET', path: '/attachment', op: 'attachment.read',
-      handle: async ({ params, signal }) => {
-        const upstream = await conversation.attachment(required(params, 'session'), required(params, 'id'), signal)
-        return new Response(upstream.body, { headers: { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'no-store' } })
-      },
+      handle: async ({ params, signal }) => fileResponse(await conversation.attachment(required(params, 'session'), required(params, 'id'), signal)),
+    },
+    {
+      method: 'GET', path: '/run/artifact/raw', op: 'run.artifactRaw',
+      handle: async ({ params, signal }) => fileResponse(await conversation.artifactRaw(required(params, 'session'), required(params, 'id'), required(params, 'artifact'), signal)),
     },
     { method: 'GET', path: '/workflow', op: 'workflow.read', handle: ({ params, signal }) => conversation.workflow(required(params, 'session'), required(params, 'id'), signal) },
     { method: 'GET', path: '/changes/diff', op: 'changes.diff', handle: ({ params, signal }) => conversation.diff(required(params, 'session'), required(params, 'path'), signal) },
