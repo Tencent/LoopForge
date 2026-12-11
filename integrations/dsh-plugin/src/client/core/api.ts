@@ -1,4 +1,5 @@
 import { LfError, toLfError, type ErrorBody } from './errors'
+import { currentLanguage, tr } from './locale'
 
 const PREFIX = '/api/loopforge/v1'
 const TIMEOUT_MS = 30_000
@@ -32,7 +33,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   try {
     response = await fetch(url, {
       method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
-      headers: { Accept: 'application/json', 'x-lf-trace': traceId, ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Accept: 'application/json', 'x-lf-trace': traceId, 'x-lf-language': currentLanguage(), ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       credentials: 'same-origin',
       signal,
@@ -51,7 +52,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (!response.ok) {
     const body = (parsed as { error?: ErrorBody } | undefined)?.error
     if (body && typeof body === 'object' && body.code) throw new LfError({ ...body, traceId: body.traceId ?? traceId }, options.op)
-    throw new LfError({ code: 'unknown', message: typeof parsed === 'string' && parsed ? parsed.slice(0, 300) : `DSH 返回了 HTTP ${response.status}。`, retryable: true, actions: ['retry'], traceId }, options.op)
+    throw new LfError({ code: 'unknown', message: typeof parsed === 'string' && parsed ? parsed.slice(0, 300) : tr('error.http', { status: response.status }), retryable: true, actions: ['retry'], traceId }, options.op)
   }
   return parsed as T
 }

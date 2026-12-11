@@ -1,5 +1,6 @@
 import type { LfCore } from '../../core/core'
 import { LfError, toLfError } from '../../core/errors'
+import { tr } from '../../core/locale'
 import { createStore, type Store } from '../../core/store'
 
 export const SETTINGS_NS = 'loopforge-dsh'
@@ -120,7 +121,7 @@ export class SettingsController {
       const token = state.drafts.token?.trim()
       if (token) {
         const result = await this.remote.credentials.set(state.credential.ref, token)
-        if (result && result.ok === false) throw result.error ?? new Error('访问密钥没有保存成功。')
+        if (result && result.ok === false) throw result.error ?? new Error(tr('error.tokenNotSaved'))
         await this.readCredential()
       }
       this.baseRevision = undefined

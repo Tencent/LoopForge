@@ -4,6 +4,7 @@ import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
   CatalogService, ComposerService, CallLogService, looksLikeText, parseDelimited, previewKind, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
+  draftLabel, fallbackT, followLanguage, msg,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -335,6 +336,17 @@ describe('@ menu catalog', () => {
     assert.equal(rows[0].linked, true)
   })
 
+  it('speaks the page language and reads a kind named in either', () => {
+    const t = fallbackT('en')
+    const personal = mentionRows({ query: '', items, knowledge: [], linked: new Set(), projectId: '' }, t)
+    assert.deepEqual(personal.map(row => row.label), ['Agent', 'Skill', 'Issue', 'LOOP', 'Run', 'Repository'])
+    assert.equal(referenceDetail(ref('agent', 'a1', 'x'), t), 'Shared · a1')
+    assert.equal(viewText('agent', '', t), '@Agent/')
+    assert.deepEqual(parseQuery('agent/x'), { kind: 'agent', text: 'x' })
+    assert.deepEqual(parseQuery('角色/x'), { kind: 'agent', text: 'x' })
+    assert.deepEqual(viewCrumbs('Agent/', 'LoopForge', t).map(crumb => crumb.label), ['LoopForge', 'Agent'])
+  })
+
   it('heads a kind view with the way back', () => {
     assert.equal(viewCrumbs('平台', 'LoopForge'), undefined)
     const crumbs = viewCrumbs('LOOP/平台', 'LoopForge')
@@ -475,5 +487,22 @@ describe('routing and references', () => {
     assert.equal(lockedEngine({ messages: [{ role: 'assistant', content: '{}', model: 'kimi:k3' }] }, catalog), 'kimi')
     assert.equal(lockedEngine({ messages: [] }, catalog), '')
     assert.equal(catalog.preferred.model, 'claude-sonnet-5')
+  })
+})
+
+describe('host language', () => {
+  it('follows the language the page sends', () => {
+    try {
+      followLanguage('en-US')
+      assert.equal(msg('error.missingParam', { name: 'session' }), 'Missing parameter session.')
+      assert.equal(draftLabel('issues_save'), 'Save issue')
+      assert.match(LOOPFORGE_COMMAND_SHADOWS[0].text(), /goal/u)
+      followLanguage('zh-CN')
+      assert.equal(draftLabel('issues_save'), '保存需求')
+      followLanguage(null)
+      assert.equal(draftLabel('runs_start'), '启动运行')
+    } finally {
+      followLanguage('zh')
+    }
   })
 })

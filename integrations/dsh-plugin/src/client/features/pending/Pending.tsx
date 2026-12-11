@@ -63,11 +63,12 @@ function Card({ tone = 'warn', icon, eyebrow, title, children, actions, error, s
 }
 
 function Params({ value }: { value: unknown }) {
+  const { t } = useLf()
   const [open, setOpen] = useState(false)
   if (value === undefined || value === null || (typeof value === 'object' && !Object.keys(value as object).length)) return null
   return (
     <div className={`lfq-params${open ? ' is-open' : ''}`}>
-      <button type="button" className="lfq-params-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}><ChevronRight size={12} />查看参数</button>
+      <button type="button" className="lfq-params-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}><ChevronRight size={12} />{t('pending.params')}</button>
       {open ? <pre className="lfq-code">{JSON.stringify(value, null, 2)}</pre> : null}
     </div>
   )
@@ -80,10 +81,11 @@ function summaryOf(draft: Draft): string {
 }
 
 export function PendingList({ sessionId, items, onChanged }: { sessionId: string; items: PendingItem[]; onChanged: () => void }) {
+  const { t } = useLf()
   const groups = [
-    { kind: 'native', title: '授权外部写入', hint: '这一轮正在等你决定' },
-    { kind: 'gate', title: 'LOOP 人工门禁', hint: '' },
-    { kind: 'draft', title: '确认平台写入', hint: '' },
+    { kind: 'native', title: t('pending.group.native'), hint: t('pending.group.nativeHint') },
+    { kind: 'gate', title: t('pending.group.gate'), hint: '' },
+    { kind: 'draft', title: t('pending.group.draft'), hint: '' },
   ] as const
   return (
     <div className="lfq-list">
@@ -108,22 +110,23 @@ export function PendingList({ sessionId, items, onChanged }: { sessionId: string
 }
 
 function NativeCard({ sessionId, item, onChanged }: { sessionId: string; item: Extract<PendingItem, { kind: 'native' }>; onChanged: () => void }) {
+  const { t } = useLf()
   const action = useAction()
   const decide = (decision: 'allow' | 'deny') => action.run(decision, async () => { await decideNative(sessionId, item.approval.id, decision); onChanged() })
   return (
     <Card icon={<Shield size={16} />} eyebrow={item.approval.tool} title={item.approval.summary || item.approval.tool} error={action.error} sessionId={sessionId}
       actions={<>
-        <ActionButton busy={action.busy} name="deny" label="拒绝" busyLabel="拒绝中…" onClick={() => decide('deny')} />
-        <ActionButton busy={action.busy} name="allow" label="允许" busyLabel="允许中…" tone="primary" onClick={() => decide('allow')} />
+        <ActionButton busy={action.busy} name="deny" label={t('pending.deny')} busyLabel={t('pending.denying')} onClick={() => decide('deny')} />
+        <ActionButton busy={action.busy} name="allow" label={t('pending.allow')} busyLabel={t('pending.allowing')} tone="primary" onClick={() => decide('allow')} />
       </>}>
-      <p className="lfq-text">这一步会写入工作区以外的地方（外部服务或仓库），允许后这一轮继续。</p>
+      <p className="lfq-text">{t('pending.nativeText')}</p>
       <Params value={item.approval.input} />
     </Card>
   )
 }
 
 function DraftCard({ sessionId, draft, onChanged }: { sessionId: string; draft: Draft; onChanged: () => void }) {
-  const { core } = useLf()
+  const { core, t } = useLf()
   const action = useAction()
   const proposal = !!draft.proposal
   const confirm = () => action.run('confirm', async () => {
@@ -133,15 +136,15 @@ function DraftCard({ sessionId, draft, onChanged }: { sessionId: string; draft: 
   })
   const summary = summaryOf(draft)
   return (
-    <Card tone="accent" icon={<span className="lfq-glyph">✓</span>} eyebrow={<>{draft.tool}{draft.syncing ? <span className="lf-badge is-accent">已执行 · 结果同步中</span> : null}</>}
+    <Card tone="accent" icon={<span className="lfq-glyph">✓</span>} eyebrow={<>{draft.tool}{draft.syncing ? <span className="lf-badge is-accent">{t('pending.syncingBadge')}</span> : null}</>}
       title={draft.label} error={action.error} sessionId={sessionId} onRetry={confirm}
-      actions={draft.syncing ? <span className="lfq-text">已执行，正在把结果写回对话，请不要重复确认。</span> : <>
-        {proposal ? <ActionButton busy={action.busy} name="muted" label="本会话不再建议" busyLabel="处理中…" onClick={() => action.run('muted', async () => { await decideProposal(sessionId, draft, 'muted'); onChanged() })} /> : null}
-        {proposal ? <ActionButton busy={action.busy} name="declined" label="不采纳" busyLabel="处理中…" onClick={() => action.run('declined', async () => { await decideProposal(sessionId, draft, 'declined'); onChanged() })} /> : null}
-        <ActionButton busy={action.busy} name="confirm" label="确认并执行" busyLabel="执行中…" tone="primary" onClick={confirm} />
+      actions={draft.syncing ? <span className="lfq-text">{t('pending.syncing')}</span> : <>
+        {proposal ? <ActionButton busy={action.busy} name="muted" label={t('pending.mute')} busyLabel={t('pending.working')} onClick={() => action.run('muted', async () => { await decideProposal(sessionId, draft, 'muted'); onChanged() })} /> : null}
+        {proposal ? <ActionButton busy={action.busy} name="declined" label={t('pending.decline')} busyLabel={t('pending.working')} onClick={() => action.run('declined', async () => { await decideProposal(sessionId, draft, 'declined'); onChanged() })} /> : null}
+        <ActionButton busy={action.busy} name="confirm" label={t('pending.confirm')} busyLabel={t('pending.confirming')} tone="primary" onClick={confirm} />
       </>}>
       {summary ? <p className="lfq-text lfq-mono">{summary}</p> : null}
-      {draft.review ? <p className="lfq-review"><strong>AI 审查</strong>{draft.review}</p> : null}
+      {draft.review ? <p className="lfq-review"><strong>{t('pending.review')}</strong>{draft.review}</p> : null}
       {draft.warnings?.map(warning => <p key={warning} className="lfq-warn"><Warn size={13} />{warning}</p>)}
       {draft.saveError ? <p className="lfq-warn"><Warn size={13} />{draft.saveError}</p> : null}
       <Params value={{ path: draft.path, query: draft.query, body: draft.body }} />
@@ -150,7 +153,7 @@ function DraftCard({ sessionId, draft, onChanged }: { sessionId: string; draft: 
 }
 
 function GateCard({ sessionId, item, onChanged }: { sessionId: string; item: Extract<PendingItem, { kind: 'gate' }>; onChanged: () => void }) {
-  const { core } = useLf()
+  const { core, t } = useLf()
   const action = useAction()
   const [detail, setDetail] = useState<RunDetail>()
   const [rejecting, setRejecting] = useState(false)
@@ -184,28 +187,28 @@ function GateCard({ sessionId, item, onChanged }: { sessionId: string; item: Ext
     onChanged()
   })
   return (
-    <Card icon={<span className="lfq-glyph">⏸</span>} eyebrow={<>{item.run.workflowName} · 第 {item.step}/{item.run.progress.total} 步</>} title={item.nodeName}
+    <Card icon={<span className="lfq-glyph">⏸</span>} eyebrow={<>{item.run.workflowName} · {t('pending.step', { step: item.step, total: item.run.progress.total })}</>} title={item.nodeName}
       error={action.error} sessionId={sessionId}
       actions={rejecting ? <>
-        <button type="button" className="lf-btn is-sm" onClick={() => setRejecting(false)} disabled={!!action.busy}>取消</button>
-        <ActionButton busy={action.busy} name="reject" label="确认打回" busyLabel="打回中…" tone="danger" onClick={reject} disabled={!reason.trim()} />
+        <button type="button" className="lf-btn is-sm" onClick={() => setRejecting(false)} disabled={!!action.busy}>{t('common.cancel')}</button>
+        <ActionButton busy={action.busy} name="reject" label={t('pending.rejectConfirm')} busyLabel={t('pending.rejecting')} tone="danger" onClick={reject} disabled={!reason.trim()} />
       </> : <>
-        <ActionButton busy={action.busy} name="open-reject" label="打回…" busyLabel="" onClick={() => setRejecting(true)} />
-        <ActionButton busy={action.busy} name="approve" label="批准" busyLabel="批准中…" tone="primary" onClick={approve} />
+        <ActionButton busy={action.busy} name="open-reject" label={t('pending.reject')} busyLabel="" onClick={() => setRejecting(true)} />
+        <ActionButton busy={action.busy} name="approve" label={t('pending.approve')} busyLabel={t('pending.approving')} tone="primary" onClick={approve} />
       </>}>
-      {item.run.input ? <p className="lfq-text"><span className="lfq-k">运行输入</span>{item.run.input}</p> : null}
+      {item.run.input ? <p className="lfq-text"><span className="lfq-k">{t('pending.input')}</span>{item.run.input}</p> : null}
       {outputs.length ? (
-        <div className="lfq-outputs"><span className="lfq-k">前面产出</span>{outputs.map(artifact => <span key={artifact.id} className="lf-badge">{artifact.name}</span>)}</div>
+        <div className="lfq-outputs"><span className="lfq-k">{t('pending.outputs')}</span>{outputs.map(artifact => <span key={artifact.id} className="lf-badge">{artifact.name}</span>)}</div>
       ) : null}
-      {item.draft ? <p className="lfq-hint">助手也建议批准，批准后它会接着完成剩下的工作。</p> : null}
+      {item.draft ? <p className="lfq-hint">{t('pending.assistantAgrees')}</p> : null}
       {rejecting ? (
         <div className="lfq-reject">
-          <label className="lfq-k" htmlFor={reasonId}>打回原因（必填）</label>
-          <textarea id={reasonId} className="lf-input lfq-textarea" value={reason} onChange={event => setReason(event.target.value)} autoFocus rows={3} placeholder="说明哪里需要改，执行者会照此返工" />
+          <label className="lfq-k" htmlFor={reasonId}>{t('pending.reason')}</label>
+          <textarea id={reasonId} className="lf-input lfq-textarea" value={reason} onChange={event => setReason(event.target.value)} autoFocus rows={3} placeholder={t('pending.reasonPlaceholder')} />
           {upstream.length ? (
             <div className="lfq-target">
-              <span className="lfq-k">退回到</span>
-              <Select label="退回到" value={target} onChange={setTarget} options={[{ value: '', label: '默认（上一步）' }, ...upstream.map(node => ({ value: node.id, label: node.name }))]} />
+              <span className="lfq-k">{t('pending.target')}</span>
+              <Select label={t('pending.target')} value={target} onChange={setTarget} options={[{ value: '', label: t('pending.targetDefault') }, ...upstream.map(node => ({ value: node.id, label: node.name }))]} />
             </div>
           ) : null}
         </div>
@@ -216,12 +219,13 @@ function GateCard({ sessionId, item, onChanged }: { sessionId: string; item: Ext
 
 /** "N 项等你处理 · most urgent · 去处理" above the composer; it never opens the panel by itself. */
 export function PendingDock({ items, onOpen }: { items: PendingItem[]; onOpen: () => void }) {
+  const { t } = useLf()
   return (
     <div className="lfq-dock" role="status" aria-live="polite">
       <span className="lfq-dock-mark" aria-hidden>⏸</span>
-      <strong className="lfq-dock-count">{items.length} 项等你处理</strong>
-      <span className="lfq-dock-first">{pendingSummary(items[0])}</span>
-      <button type="button" className="lfq-dock-go" onClick={onOpen}>去处理<ChevronRight size={12} /></button>
+      <strong className="lfq-dock-count">{t('panel.pendingCount', { count: items.length })}</strong>
+      <span className="lfq-dock-first">{pendingSummary(items[0], t)}</span>
+      <button type="button" className="lfq-dock-go" onClick={onOpen}>{t('pending.go')}<ChevronRight size={12} /></button>
     </div>
   )
 }

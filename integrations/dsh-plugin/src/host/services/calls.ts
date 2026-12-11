@@ -3,6 +3,7 @@ import type { LoopForgeClient } from '../loopforge/client.js'
 import type { Session } from '../loopforge/types.js'
 import { assistantSessionId, sessionPath } from '../sessions.js'
 import type { TraceStore } from '../trace.js'
+import { msg } from '../i18n.js'
 
 const SNIPPET = 140
 
@@ -33,7 +34,7 @@ const FILE_HANDLE = /\[File "((?:[^"\\]|\\.)*)" \(\d+ bytes[^\]]*\]/gu
 
 const snippet = (value: unknown) => {
   const text = (typeof value === 'string' ? value : JSON.stringify(value ?? ''))
-    .replace(FILE_HANDLE, (_match, name: string) => `［附件 ${name}］`)
+    .replace(FILE_HANDLE, (_match, name: string) => msg('calls.attachment', { name }))
     .replace(/\s+/gu, ' ')
     .trim()
   return text.length > SNIPPET ? `${text.slice(0, SNIPPET - 1)}…` : text
@@ -89,7 +90,7 @@ export class CallLogService {
   async turn(dshSessionId: string, generationId: string, signal?: AbortSignal) {
     const { turns, sessionId } = await this.turns(dshSessionId, signal)
     if (!turns.some(turn => turn.generationId === generationId)) {
-      throw new PluginError('plugin.not_in_conversation', `这一轮（${generationId}）不属于当前会话。`)
+      throw new PluginError('plugin.not_in_conversation', msg('error.turnNotHere', { id: generationId }))
     }
     const diagnostics = await this.clientOf().get<Record<string, unknown>>(`${sessionPath(sessionId)}/generations/${encodeURIComponent(generationId)}/diagnostics`, undefined, signal)
     return { generationId, diagnostics, traces: this.traces.ofGeneration(generationId) }

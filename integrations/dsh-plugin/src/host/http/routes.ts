@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { asPluginError, errorBody, PluginError } from '../errors.js'
 import { newTraceId, validTraceId, type TraceStore } from '../trace.js'
+import { followLanguage, msg } from '../i18n.js'
 
 export const ROUTE_PREFIX = '/api/loopforge/v1'
 
@@ -28,7 +29,7 @@ export function json(body: unknown, status = 200, traceId?: string): Response {
 
 export function required(params: URLSearchParams, name: string): string {
   const value = params.get(name)?.trim()
-  if (!value) throw new PluginError('plugin.invalid_input', `缺少参数 ${name}。`)
+  if (!value) throw new PluginError('plugin.invalid_input', msg('error.missingParam', { name }))
   return value
 }
 
@@ -46,6 +47,7 @@ export function registrations(routes: Route[], traces: TraceStore, ready: () => 
     methods: [route.method],
     requestBody: 'buffered' as const,
     fetch: async (request: Request) => {
+      followLanguage(request.headers.get('x-lf-language'))
       const header = request.headers.get('x-lf-trace')
       const traceId = validTraceId(header) ? header : newTraceId()
       const params = new URL(request.url).searchParams
@@ -53,13 +55,13 @@ export function registrations(routes: Route[], traces: TraceStore, ready: () => 
       const body = <T,>() => {
         parsed ??= request.json().then(
           value => (value && typeof value === 'object' ? value : {}),
-          () => { throw new PluginError('plugin.invalid_input', '请求体不是有效的 JSON。') },
+          () => { throw new PluginError('plugin.invalid_input', msg('error.invalidJson')) },
         )
         return parsed as Promise<T>
       }
       const session = async () => {
         const value = params.get('session')?.trim() || textField((await body().catch(() => ({})) as Record<string, unknown>).session)
-        if (!value) throw new PluginError('plugin.invalid_input', '缺少参数 session。')
+        if (!value) throw new PluginError('plugin.invalid_input', msg('error.missingParam', { name: 'session' }))
         return value
       }
       try {
@@ -86,7 +88,7 @@ const logoCache = new Map<string, string>()
 
 /** A CLI or model brand mark shipped with the plugin. */
 export function logoResponse(name: string): Response {
-  if (!LOGO_NAMES.has(name)) throw new PluginError('lf.not_found', '没有这个图标。')
+  if (!LOGO_NAMES.has(name)) throw new PluginError('lf.not_found', msg('error.noLogo'))
   let svg = logoCache.get(name)
   if (!svg) {
     svg = readFileSync(new URL(`../assets/logos/${name}.svg`, import.meta.url), 'utf8')

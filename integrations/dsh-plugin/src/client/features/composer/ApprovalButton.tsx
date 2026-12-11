@@ -46,7 +46,7 @@ export function ApprovalButton({ sessionId }: { sessionId: string }) {
   return (
     <>
       <button ref={popover.anchor} type="button" className="lfa-trigger" aria-haspopup="menu" aria-expanded={popover.open && !popover.leaving}
-        aria-label={`${t('composer.approval')}，当前：${t(`approval.${mode}`)}`} title={t(`approval.${mode}.desc`)} onClick={popover.toggle}>
+        aria-label={t('composer.approvalCurrent', { label: t('composer.approval'), mode: t(`approval.${mode}`) })} title={t(`approval.${mode}.desc`)} onClick={popover.toggle}>
         <span className="lfa-icon">{ICONS[mode]}</span>
         <span className="lfa-label">{t(`approval.${mode}`)}</span>
         <span className="lfa-chevron">{CHEVRON}</span>

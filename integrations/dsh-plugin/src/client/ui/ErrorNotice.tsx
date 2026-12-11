@@ -55,7 +55,7 @@ export function ErrorNotice({ error, op, session, onRetry, onRefresh, retryLabel
   }
   const actions = (error.actions.length ? error.actions : onRetry ? ['retry' as const] : []).filter(action => handlers[action])
   if (onRetry && !actions.includes('retry') && error.retryable) actions.unshift('retry')
-  const report = () => errorReport(error, { op, session })
+  const report = () => errorReport(t, error, { op, session })
   return (
     <div className={`lf-error${compact ? ' is-compact' : ''}${tone === 'warn' ? ' is-warn' : ''}`} role="alert">
       {tone === 'warn' ? <Warn size={compact ? 14 : 16} /> : <Alert size={compact ? 14 : 16} />}

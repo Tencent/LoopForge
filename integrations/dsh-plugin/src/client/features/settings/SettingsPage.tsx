@@ -3,6 +3,7 @@ import { request } from '../../core/api'
 import type { Status } from '../../core/core'
 import { errorReport, fullReport } from '../../core/diagnostics'
 import { LfError } from '../../core/errors'
+import { isMessageKey, type T } from '../../core/locale'
 import { Resource, useResource } from '../../core/resource'
 import { useStore } from '../../core/store'
 import { CopyButton, ErrorNotice } from '../../ui/ErrorNotice'
@@ -22,10 +23,9 @@ const inert = (on: boolean) => (on ? ({ inert: '' } as Record<string, string>) :
 
 interface TraceSummary { traceId: string; at: string; op: string; error?: { code: string; message: string } }
 
-const OP_NAMES: Record<string, string> = {
-  'llm.turn': '对话轮次', 'settings.status': '测试连接', 'settings.machines': '读取执行机器', 'settings.projects': '读取项目', 'settings.save': '保存配置',
-  'composer.read': '读取输入框状态', 'composer.project': '选择项目', 'composer.approval': '设置审批方式', 'composer.knowledge': '关联知识库', 'composer.references': '@ 搜索',
-  'conversation.read': '读取面板', 'confirm': '确认操作', 'run.action': '门禁操作', 'run.read': '读取运行', 'run.logs': '读取日志', 'run.artifact': '读取产物',
+const opName = (op: string, t: T) => {
+  const key = `op.${op}`
+  return isMessageKey(key) ? t(key) : op
 }
 
 export function SettingsPage({ controller }: { controller: SettingsController }) {
@@ -186,7 +186,7 @@ function ConnectionStatus({ status, loading, error, dirty, onTest }: { status?: 
   else if (status?.configured && status.error) {
     tone = 'err'
     const code = status.error.code
-    text = code === 'auth.rejected' ? '访问密钥被拒绝' : code === 'auth.forbidden' ? '这个账号没有权限' : code.startsWith('net.') ? '连不上 LoopForge' : '连接失败'
+    text = t(code === 'auth.rejected' ? 'settings.status.rejected' : code === 'auth.forbidden' ? 'settings.status.forbidden' : code.startsWith('net.') ? 'settings.status.unreachable' : 'settings.status.failed')
   }
   const failure = error ?? (status?.configured && !status.ok && status.error
     ? new LfError({ code: status.error.code, message: status.error.message, traceId: status.error.traceId, actions: status.error.code === 'auth.rejected' ? ['open_studio'] : [] }, 'settings.status')
@@ -310,7 +310,7 @@ function Diagnostics({ version, dsh }: { version: string; dsh: string }) {
     <div className="lfs-diag">
       <div className="lfs-diag-head">
         <span className="lfs-diag-version">{t('settings.diag.versions', { plugin: version || '—', dsh: dsh || '—' })}</span>
-        <CopyButton text={fullReport} label={t('settings.diag.copyAll')} />
+        <CopyButton text={() => fullReport(t)} label={t('settings.diag.copyAll')} />
       </div>
       {traces.length ? (
         <ul className="lfs-diag-list">
@@ -318,10 +318,10 @@ function Diagnostics({ version, dsh }: { version: string; dsh: string }) {
             <li key={trace.traceId} className="lfs-diag-item">
               <time className="lfs-diag-time" dateTime={trace.at}>{new Date(trace.at).toLocaleTimeString()}</time>
               <span className="lfs-diag-what">
-                <span>{OP_NAMES[trace.op] ?? trace.op}</span>
+                <span>{opName(trace.op, t)}</span>
                 <span className="lfs-diag-msg">{trace.error?.message}</span>
               </span>
-              <CopyButton className="lf-btn is-ghost is-sm" label="" text={() => errorReport(new LfError({ code: trace.error?.code ?? 'unknown', message: trace.error?.message ?? '', traceId: trace.traceId }), { op: OP_NAMES[trace.op] ?? trace.op })} />
+              <CopyButton className="lf-btn is-ghost is-sm" label="" text={() => errorReport(t, new LfError({ code: trace.error?.code ?? 'unknown', message: trace.error?.message ?? '', traceId: trace.traceId }), { op: opName(trace.op, t) })} />
             </li>
           ))}
         </ul>

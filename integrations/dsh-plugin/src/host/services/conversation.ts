@@ -4,6 +4,7 @@ import type { Run, Session, Workflow } from '../loopforge/types.js'
 import { assistantSessionId, sessionPath } from '../sessions.js'
 import { pendingDrafts, replyOf, type Drafts } from './drafts.js'
 import { Swr } from './swr.js'
+import { msg } from '../i18n.js'
 
 const WORKFLOW_TTL_MS = 60_000
 const LOG_LIMIT = 200
@@ -238,17 +239,17 @@ export class ConversationService {
     const cached = this.views.peek(dshSessionId) as T | undefined
     if (cached && predicate(cached)) return cached
     const view = (await this.views.rebuild(dshSessionId)) as T
-    if (!predicate(view)) throw new PluginError('plugin.not_in_conversation', `${what}不属于当前对话。`)
+    if (!predicate(view)) throw new PluginError('plugin.not_in_conversation', msg('error.notInConversation', { what }))
     return view
   }
 
   async run(dshSessionId: string, runId: string, signal?: AbortSignal) {
-    await this.owned(dshSessionId, view => view.runs.some(run => run.id === runId), `运行 ${runId} `)
+    await this.owned(dshSessionId, view => view.runs.some(run => run.id === runId), msg('error.what.run', { id: runId }))
     return runDetail(await this.clientOf().get<Run>(`/api/runs/${enc(runId)}`, undefined, signal))
   }
 
   async runLogs(dshSessionId: string, runId: string, nodeId: string, signal?: AbortSignal) {
-    await this.owned(dshSessionId, view => view.runs.some(run => run.id === runId), `运行 ${runId} `)
+    await this.owned(dshSessionId, view => view.runs.some(run => run.id === runId), msg('error.what.run', { id: runId }))
     const page = await this.clientOf().get<{ logs?: Record<string, unknown>[]; hasMore?: boolean }>(`/api/runs/${enc(runId)}/logs`, { nodeId, limit: LOG_LIMIT }, signal)
     return {
       logs: (page?.logs ?? []).map(log => ({
@@ -264,7 +265,7 @@ export class ConversationService {
   }
 
   async artifact(dshSessionId: string, runId: string, artifactId: string, signal?: AbortSignal) {
-    const view = await this.owned(dshSessionId, current => current.files.some(file => file.source === 'artifact' && 'runId' in file && file.runId === runId && file.id === artifactId), `产物 ${artifactId} `)
+    const view = await this.owned(dshSessionId, current => current.files.some(file => file.source === 'artifact' && 'runId' in file && file.runId === runId && file.id === artifactId), msg('error.what.artifact', { id: artifactId }))
     const file = view.files.find(entry => 'runId' in entry && entry.runId === runId && entry.id === artifactId)!
     const response = await this.clientOf().send('GET', `/api/runs/${enc(runId)}/artifacts/${enc(artifactId)}`, { signal })
     const content = await response.text()
@@ -279,12 +280,12 @@ export class ConversationService {
 
   /** An artifact's bytes as LoopForge serves them, for previews that are not text. */
   async artifactRaw(dshSessionId: string, runId: string, artifactId: string, signal?: AbortSignal) {
-    await this.owned(dshSessionId, current => current.files.some(file => file.source === 'artifact' && 'runId' in file && file.runId === runId && file.id === artifactId), `产物 ${artifactId} `)
+    await this.owned(dshSessionId, current => current.files.some(file => file.source === 'artifact' && 'runId' in file && file.runId === runId && file.id === artifactId), msg('error.what.artifact', { id: artifactId }))
     return this.clientOf().send('GET', `/api/runs/${enc(runId)}/artifacts/${enc(artifactId)}`, { signal })
   }
 
   async attachment(dshSessionId: string, attachmentId: string, signal?: AbortSignal) {
-    await this.owned(dshSessionId, view => view.files.some(file => file.source === 'attachment' && file.id === attachmentId), `附件 ${attachmentId} `)
+    await this.owned(dshSessionId, view => view.files.some(file => file.source === 'attachment' && file.id === attachmentId), msg('error.what.attachment', { id: attachmentId }))
     return this.clientOf().send('GET', `/api/assistant/attachments/${enc(attachmentId)}`, { signal })
   }
 
@@ -294,20 +295,20 @@ export class ConversationService {
   }
 
   async diff(dshSessionId: string, path: string, signal?: AbortSignal) {
-    const view = await this.owned(dshSessionId, current => current.workspace.changes.some(change => change.path === path), `文件 ${path} `)
+    const view = await this.owned(dshSessionId, current => current.workspace.changes.some(change => change.path === path), msg('error.what.file', { path }))
     const result = await this.clientOf().get<{ diff?: string; truncated?: boolean }>(`/api/runs/${enc(view.workspace.runId)}/workspace/diff`, { path }, signal)
     return { path, diff: result?.diff ?? '', truncated: result?.truncated === true }
   }
 
   async act(dshSessionId: string, input: { runId?: string; action?: string; nodeId?: string; reason?: string; targetId?: string }, signal?: AbortSignal) {
     const { runId, action, nodeId, reason, targetId } = input
-    if (!runId || !action || !ACTIONS.has(action)) throw new RangeError('action 只能是 approve、reject 或 retry。')
-    if (!nodeId) throw new RangeError('缺少节点 nodeId。')
-    if (action === 'reject' && !reason?.trim()) throw new RangeError('打回需要填写原因。')
+    if (!runId || !action || !ACTIONS.has(action)) throw new RangeError(msg('error.runAction'))
+    if (!nodeId) throw new RangeError(msg('error.missingNode'))
+    if (action === 'reject' && !reason?.trim()) throw new RangeError(msg('error.rejectReason'))
     const detail = await this.run(dshSessionId, runId, signal)
     const node = detail.nodes.find(entry => entry.id === nodeId)
     const allowed = action === 'retry' ? node?.status === 'failed' : node?.status === 'waiting_approval'
-    if (!allowed) throw new PluginError('lf.conflict.session_changed', `节点「${node?.name ?? nodeId}」当前不能${action === 'retry' ? '重试' : '审批'}（状态 ${node?.status ?? '未知'}），请刷新后再看。`)
+    if (!allowed) throw new PluginError('lf.conflict.session_changed', msg('error.nodeBlocked', { name: node?.name ?? nodeId, action: msg(action === 'retry' ? 'error.nodeBlocked.retry' : 'error.nodeBlocked.approve'), status: node?.status ?? msg('error.unknownStatus') }))
     const body: Record<string, string> = { nodeId }
     if (reason?.trim()) body.reason = reason.trim()
     if (action === 'reject' && targetId) body.targetId = targetId

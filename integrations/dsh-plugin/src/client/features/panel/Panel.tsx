@@ -6,9 +6,10 @@ import { useResource } from '../../core/resource'
 import { useStore } from '../../core/store'
 import { ErrorNotice } from '../../ui/ErrorNotice'
 import { ChevronRight, External, LoopForgeMark, Refresh, Search, Spinner } from '../../ui/icons'
+import type { MessageKey } from '../../core/locale'
 import { useLf } from '../../ui/root'
 import {
-  STATUS_TEXT, STATUS_TONE, conversationResource, pendingItems, relativeTime, runAction,
+  STATUS_TONE, conversationResource, pendingItems, relativeTime, runAction, statusText,
   type ConversationView, type FileItem, type PendingItem, type RunSummary,
 } from '../conversation/model'
 import { PendingList } from '../pending/Pending'
@@ -17,7 +18,7 @@ import { FilePreview } from './FilePreview'
 export interface PanelTab {
   id: string
   order: number
-  title: string
+  title: MessageKey
   badge?: (view: ConversationView, pending: PendingItem[]) => number | undefined
   visible?: (view: ConversationView, pending: PendingItem[]) => boolean
   render: (props: { sessionId: string; view: ConversationView; pending: PendingItem[]; refresh: () => void }) => ReactNode
@@ -27,20 +28,20 @@ export interface PanelTab {
 export function registerBuiltinTabs(core: LfCore) {
   const tabs: PanelTab[] = [
     {
-      id: 'pending', order: 0, title: '待处理',
+      id: 'pending', order: 0, title: 'panel.tab.pending',
       visible: (_view, pending) => pending.length > 0,
       badge: (_view, pending) => pending.length,
       render: ({ sessionId, pending, refresh }) => <PendingList sessionId={sessionId} items={pending} onChanged={refresh} />,
     },
-    { id: 'artifacts', order: 10, title: '产物', badge: view => (view.runs?.length ?? 0) + (view.files?.length ?? 0) || undefined, render: props => <ArtifactsTab {...props} /> },
-    { id: 'loops', order: 20, title: 'LOOP', badge: view => view.workflows?.length || undefined, render: props => <LoopsTab {...props} /> },
-    { id: 'changes', order: 30, title: '改动', badge: view => view.workspace?.changes.length || undefined, render: props => <ChangesTab {...props} /> },
+    { id: 'artifacts', order: 10, title: 'panel.tab.artifacts', badge: view => (view.runs?.length ?? 0) + (view.files?.length ?? 0) || undefined, render: props => <ArtifactsTab {...props} /> },
+    { id: 'loops', order: 20, title: 'panel.tab.loops', badge: view => view.workflows?.length || undefined, render: props => <LoopsTab {...props} /> },
+    { id: 'changes', order: 30, title: 'panel.tab.changes', badge: view => view.workspace?.changes.length || undefined, render: props => <ChangesTab {...props} /> },
   ]
   return tabs.map(tab => core.panelTabs.register(tab as never))
 }
 
 export function Panel({ sessionId, visible }: { sessionId: string; visible: boolean }) {
-  const { core } = useLf()
+  const { core, t } = useLf()
   const resource = useMemo(() => (visible ? conversationResource(core, sessionId) : undefined), [core, sessionId, visible])
   const { data, error, loading } = useResource(resource)
   const tabs = useStore(core.panelTabs.store) as unknown as PanelTab[]
@@ -69,9 +70,9 @@ export function Panel({ sessionId, visible }: { sessionId: string; visible: bool
     return (
       <div className="lfx-empty">
         <LoopForgeMark size={28} />
-        <p className="lfx-empty-title">尚未连接 LoopForge</p>
-        <p className="lfx-empty-text">在插件配置里填写地址和访问密钥后，这里会显示本对话的运行、产物和等你处理的事。</p>
-        <button type="button" className="lf-btn is-primary" onClick={core.openSettings}>去设置</button>
+        <p className="lfx-empty-title">{t('panel.unconfigured.title')}</p>
+        <p className="lfx-empty-text">{t('panel.unconfigured.text')}</p>
+        <button type="button" className="lf-btn is-primary" onClick={core.openSettings}>{t('error.action.open_settings')}</button>
       </div>
     )
   }
@@ -83,18 +84,18 @@ export function Panel({ sessionId, visible }: { sessionId: string; visible: bool
           return (
             <button key={tab.id} type="button" role="tab" aria-selected={tab.id === current?.id} className={`lfx-tab${tab.id === 'pending' ? ' is-pending' : ''}`}
               onClick={() => setSelected(tab.id)}>
-              {tab.title}{badge ? <span className={`lfx-tab-badge${tab.id === 'pending' ? ' is-hot' : ''}`}>{badge}</span> : null}
+              {t(tab.title)}{badge ? <span className={`lfx-tab-badge${tab.id === 'pending' ? ' is-hot' : ''}`}>{badge}</span> : null}
             </button>
           )
         })}
         <span className="lfx-tabs-spacer" />
-        <button type="button" className="lf-btn is-ghost is-sm" aria-label="刷新" onClick={refresh} disabled={loading}>{loading ? <Spinner size={12} /> : <Refresh size={13} />}</button>
+        <button type="button" className="lf-btn is-ghost is-sm" aria-label={t('common.refresh')} onClick={refresh} disabled={loading}>{loading ? <Spinner size={12} /> : <Refresh size={13} />}</button>
       </div>
       {error && (!data || isConnectionError(error)) ? <div className="lfx-error"><ErrorNotice error={error} op="conversation.read" session={sessionId} onRetry={refresh} /></div> : null}
-      {data?.stale ? <span className="lf-sr">数据可能不是最新的，正在刷新</span> : null}
+      {data?.stale ? <span className="lf-sr">{t('panel.stale')}</span> : null}
       <div className="lfx-body" key={current?.id} role="tabpanel">
         {!data ? <PanelSkeleton /> : !data.exists ? (
-          <div className="lfx-empty is-quiet"><p className="lfx-empty-text">发送第一条消息后，这里会显示 LoopForge 为这个对话做的事：运行、产物、改动和等你处理的审批。</p></div>
+          <div className="lfx-empty is-quiet"><p className="lfx-empty-text">{t('panel.notSent')}</p></div>
         ) : current?.render({ sessionId, view: data, pending, refresh })}
       </div>
     </div>
@@ -106,11 +107,13 @@ function PanelSkeleton() {
 }
 
 function StatusPill({ status }: { status: string }) {
+  const { t } = useLf()
   const tone = STATUS_TONE[status] ?? 'idle'
-  return <span className={`lfx-pill is-${tone}`}><span className={`lf-dot is-${tone === 'busy' ? 'busy' : tone}`} />{STATUS_TEXT[status] ?? status}</span>
+  return <span className={`lfx-pill is-${tone}`}><span className={`lf-dot is-${tone === 'busy' ? 'busy' : tone}`} />{statusText(status, t)}</span>
 }
 
 function ArtifactsTab({ sessionId, view, refresh }: { sessionId: string; view: ConversationView; refresh: () => void }) {
+  const { t } = useLf()
   const [query, setQuery] = useState('')
   const [preview, setPreview] = useState<FileItem>()
   const q = query.trim().toLowerCase()
@@ -121,26 +124,27 @@ function ArtifactsTab({ sessionId, view, refresh }: { sessionId: string; view: C
     <div className="lfx-section-list">
       {(view.runs?.length ?? 0) + (view.files?.length ?? 0) > 4 ? (
         <div className="lf-input-wrap lfx-search">
-          <input className="lf-input" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索运行和文件" />
+          <input className="lf-input" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('panel.search')} />
           <span className="lf-input-tail" style={{ color: 'var(--lf-fg4)', display: 'inline-flex', padding: '0 6px' }}><Search size={14} /></span>
         </div>
       ) : null}
-      {runs.length ? <h3 className="lfx-h">运行</h3> : null}
+      {runs.length ? <h3 className="lfx-h">{t('panel.runs')}</h3> : null}
       {runs.map(run => <RunRow key={run.id} sessionId={sessionId} run={run} studioUrl={view.studioUrl} onChanged={refresh} />)}
-      {files.length ? <h3 className="lfx-h">文件</h3> : null}
+      {files.length ? <h3 className="lfx-h">{t('panel.files')}</h3> : null}
       {files.map(file => (
         <button key={`${file.source}:${file.runId ?? ''}:${file.id}`} type="button" className="lfx-file" onClick={() => setPreview(file)}>
           <span className="lfx-file-icon" aria-hidden>{fileBadge(file)}</span>
-          <span className="lfx-file-main"><span className="lfx-file-name">{file.name}</span><span className="lfx-file-meta">{file.source === 'artifact' ? `${file.runName ?? ''}${file.path ? ` · ${file.path}` : ''}` : '对话附件'}</span></span>
+          <span className="lfx-file-main"><span className="lfx-file-name">{file.name}</span><span className="lfx-file-meta">{file.source === 'artifact' ? `${file.runName ?? ''}${file.path ? ` · ${file.path}` : ''}` : t('panel.attachment')}</span></span>
           <ChevronRight size={14} className="lfx-file-go" />
         </button>
       ))}
-      {!runs.length && !files.length ? <p className="lfx-none">{q ? '没有匹配的内容。' : '这个对话还没有运行或文件。'}</p> : null}
+      {!runs.length && !files.length ? <p className="lfx-none">{q ? t('panel.noMatch') : t('panel.empty')}</p> : null}
     </div>
   )
 }
 
 function RunRow({ sessionId, run, studioUrl, onChanged }: { sessionId: string; run: RunSummary; studioUrl?: string; onChanged: () => void }) {
+  const { t } = useLf()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<LfError>()
@@ -156,7 +160,7 @@ function RunRow({ sessionId, run, studioUrl, onChanged }: { sessionId: string; r
         <ChevronRight size={14} className="lfx-run-chevron" />
         <span className="lfx-run-main">
           <span className="lfx-run-name">{run.workflowName}</span>
-          <span className="lfx-run-meta">{run.input ? `${run.input} · ` : ''}{relativeTime(run.updatedAt || run.createdAt)}</span>
+          <span className="lfx-run-meta">{run.input ? `${run.input} · ` : ''}{relativeTime(run.updatedAt || run.createdAt, t)}</span>
         </span>
         <StatusPill status={run.status} />
       </button>
@@ -167,13 +171,13 @@ function RunRow({ sessionId, run, studioUrl, onChanged }: { sessionId: string; r
             <li key={node.id} className={`lfx-step is-${STATUS_TONE[node.status] ?? 'idle'}`}>
               <span className="lfx-step-dot" />
               <span className="lfx-step-name">{node.name}</span>
-              <span className="lfx-step-status">{STATUS_TEXT[node.status] ?? node.status}</span>
-              {node.status === 'failed' ? <button type="button" className="lf-btn is-sm" onClick={() => retry(node.id)} disabled={!!busy}>{busy === node.id ? <Spinner size={11} /> : null}重试</button> : null}
+              <span className="lfx-step-status">{statusText(node.status, t)}</span>
+              {node.status === 'failed' ? <button type="button" className="lf-btn is-sm" onClick={() => retry(node.id)} disabled={!!busy}>{busy === node.id ? <Spinner size={11} /> : null}{t('error.action.retry')}</button> : null}
             </li>
           ))}
         </ol>
         {error ? <ErrorNotice compact error={error} op="run.action" session={sessionId} /> : null}
-        {studioUrl ? <a className="lfs-link lfx-studio" href={`${studioUrl}/#/runs/${encodeURIComponent(run.id)}`} target="_blank" rel="noopener noreferrer">在 LoopForge 中查看<External size={12} /></a> : null}
+        {studioUrl ? <a className="lfs-link lfx-studio" href={`${studioUrl}/#/runs/${encodeURIComponent(run.id)}`} target="_blank" rel="noopener noreferrer">{t('panel.openInStudio')}<External size={12} /></a> : null}
       </div></div>
     </div>
   )
@@ -186,14 +190,15 @@ const fileBadge = (file: FileItem) => {
 }
 
 function LoopsTab({ view }: { view: ConversationView }) {
+  const { t } = useLf()
   const loops = view.workflows ?? []
-  if (!loops.length) return <p className="lfx-none">这个对话还没有涉及 LOOP。</p>
+  if (!loops.length) return <p className="lfx-none">{t('panel.noLoops')}</p>
   return (
     <div className="lfx-section-list">
       {loops.map(loop => (
         <a key={loop.id} className="lfx-file" href={view.studioUrl ? `${view.studioUrl}/#/flow/${encodeURIComponent(loop.id)}` : undefined} target="_blank" rel="noopener noreferrer">
           <span className="lfx-file-icon is-loop" aria-hidden><LoopForgeMark size={14} /></span>
-          <span className="lfx-file-main"><span className="lfx-file-name">{loop.name}</span><span className="lfx-file-meta">{loop.nodes} 个节点 · v{loop.version} · {loop.status}</span></span>
+          <span className="lfx-file-main"><span className="lfx-file-name">{loop.name}</span><span className="lfx-file-meta">{t('panel.loopMeta', { nodes: loop.nodes, version: loop.version, status: statusText(loop.status, t) })}</span></span>
           <External size={13} className="lfx-file-go" />
         </a>
       ))}
@@ -202,6 +207,7 @@ function LoopsTab({ view }: { view: ConversationView }) {
 }
 
 function ChangesTab({ sessionId, view }: { sessionId: string; view: ConversationView }) {
+  const { t } = useLf()
   const [open, setOpen] = useState<string>()
   const [diff, setDiff] = useState<{ path: string; diff?: string; error?: LfError }>()
   const changes = view.workspace?.changes ?? []
@@ -213,7 +219,7 @@ function ChangesTab({ sessionId, view }: { sessionId: string; view: Conversation
       .then(result => setDiff({ path: open, diff: result.diff }), failure => { if (!controller.signal.aborted) setDiff({ path: open, error: toLfError(failure, 'changes.diff') }) })
     return () => controller.abort()
   }, [open, sessionId])
-  if (!changes.length) return <p className="lfx-none">{view.workspace?.reason || '对话工作区里还没有未提交的改动。'}</p>
+  if (!changes.length) return <p className="lfx-none">{view.workspace?.reason || t('panel.noChanges')}</p>
   return (
     <div className="lfx-section-list">
       {changes.map(change => (
@@ -235,9 +241,9 @@ function ChangesTab({ sessionId, view }: { sessionId: string; view: Conversation
 }
 
 export function PanelTitle({ sessionId }: { sessionId: string }) {
-  const { core } = useLf()
+  const { core, t } = useLf()
   const resource = useMemo(() => conversationResource(core, sessionId), [core, sessionId])
   const { data } = useResource(resource)
   const count = pendingItems(data).length
-  return <span className="lfx-title"><LoopForgeMark size={14} />LoopForge{count ? <span className="lfx-tab-badge is-hot" aria-label={`${count} 项等你处理`}>{count}</span> : null}</span>
+  return <span className="lfx-title"><LoopForgeMark size={14} />LoopForge{count ? <span className="lfx-tab-badge is-hot" aria-label={t('panel.pendingCount', { count })}>{count}</span> : null}</span>
 }

@@ -2,6 +2,7 @@ import type { Settings } from '../config.js'
 import { fromLoopForge, PluginError } from '../errors.js'
 import type { TraceStore } from '../trace.js'
 import type { Attachment, Generation, McpResult } from './types.js'
+import { msg } from '../i18n.js'
 
 const ERROR_TEXT_LIMIT = 500
 
@@ -31,9 +32,9 @@ export class LoopForgeClient {
 
   assertConfigured() {
     const { baseUrl, token, tokenRef } = this.settings
-    if (!baseUrl) throw new PluginError('config.missing_url', '还没有设置 LoopForge 地址：请在插件配置里填写，或设置环境变量 LOOPFORGE_URL。')
-    if (!/^https?:\/\//u.test(baseUrl)) throw new PluginError('config.invalid_url', `LoopForge 地址必须以 http:// 或 https:// 开头：${baseUrl}`)
-    if (!token) throw new PluginError('config.missing_token', `还没有设置 LoopForge 访问密钥：请在插件配置里填写，或设置环境变量 ${tokenRef}。`)
+    if (!baseUrl) throw new PluginError('config.missing_url', msg('error.missingUrl'))
+    if (!/^https?:\/\//u.test(baseUrl)) throw new PluginError('config.invalid_url', msg('error.invalidUrl', { url: baseUrl }))
+    if (!token) throw new PluginError('config.missing_token', msg('error.missingToken', { ref: tokenRef }))
   }
 
   url(path: string, query?: Query): URL {
@@ -73,8 +74,8 @@ export class LoopForgeClient {
       if (options.signal?.aborted) throw error
       const timedOut = timeout.aborted
       this.traces.span({ method, origin, path: spanPath, status: 0, ms: Date.now() - started, note: timedOut ? 'timeout' : causeOf(error) })
-      if (timedOut) throw new PluginError('net.timeout', `LoopForge 没有及时响应（${method} ${url.pathname}）。`)
-      throw new PluginError('net.unreachable', `无法连接 LoopForge（${this.settings.baseUrl}）：${causeOf(error)}`, { cause: error })
+      if (timedOut) throw new PluginError('net.timeout', msg('error.timeout', { method, path: url.pathname }))
+      throw new PluginError('net.unreachable', msg('error.unreachable', { url: this.settings.baseUrl, cause: causeOf(error) }), { cause: error })
     }
     if (!response.ok) {
       const text = await errorText(response)
@@ -135,7 +136,7 @@ export class LoopForgeClient {
       signal,
     })
     if (reply?.error || reply?.result?.isError || !reply?.result) {
-      const text = reply?.error?.message || reply?.result?.content?.[0]?.text || 'LoopForge 没有执行这项操作。'
+      const text = reply?.error?.message || reply?.result?.content?.[0]?.text || msg('error.notExecuted')
       throw new PluginError('lf.bad_request', text)
     }
     return reply.result.structuredContent?.data ?? null

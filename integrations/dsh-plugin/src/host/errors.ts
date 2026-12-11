@@ -2,6 +2,8 @@
 // browser carries a stable code, a sentence the person can act on, the next
 // steps the UI may offer, and the trace that explains it.
 
+import { msg } from './i18n.js'
+
 export type ErrorAction = 'open_settings' | 'retry' | 'refresh' | 'open_studio' | 'new_session'
 
 export type ErrorCode =
@@ -81,7 +83,7 @@ export function asPluginError(error: unknown): PluginError {
   if (error instanceof PluginError) return error
   if (error instanceof RangeError) return new PluginError('plugin.invalid_input', error.message)
   const message = error instanceof Error ? error.message : String(error)
-  return new PluginError('unknown', message || '出现了未预期的错误。', { cause: error })
+  return new PluginError('unknown', message || msg('error.unexpected'), { cause: error })
 }
 
 export function errorBody(error: PluginError, traceId: string): ErrorBody {
@@ -104,14 +106,14 @@ const CONFLICTS: [RegExp, ErrorCode][] = [
 /** Maps one LoopForge HTTP failure onto the plugin's vocabulary. */
 export function fromLoopForge(status: number, text: string, baseUrl: string): PluginError {
   if (status === 401) {
-    return new PluginError('auth.rejected', 'LoopForge 拒绝了访问密钥（401）：它可能无效、已过期或已被撤销，请在插件配置里重新填写。', { upstream: status })
+    return new PluginError('auth.rejected', msg('error.auth.rejected'), { upstream: status })
   }
-  if (status === 403) return new PluginError('auth.forbidden', text || '当前账号没有权限执行这个操作。', { upstream: status })
-  if (status === 404) return new PluginError('lf.not_found', text || '要找的内容在 LoopForge 中不存在。', { upstream: status })
+  if (status === 403) return new PluginError('auth.forbidden', text || msg('error.auth.forbidden'), { upstream: status })
+  if (status === 404) return new PluginError('lf.not_found', text || msg('error.notFound'), { upstream: status })
   if (status === 409) {
     const code = CONFLICTS.find(([pattern]) => pattern.test(text))?.[1] ?? 'lf.conflict.session_changed'
-    return new PluginError(code, text || '内容已在别处更新。', { upstream: status })
+    return new PluginError(code, text || msg('error.conflict'), { upstream: status })
   }
-  if (status >= 400 && status < 500) return new PluginError('lf.bad_request', text || `LoopForge 拒绝了这个请求（${status}）。`, { upstream: status })
-  return new PluginError('lf.server', text || `LoopForge 出错了（${status}）。`, { upstream: status, detail: baseUrl })
+  if (status >= 400 && status < 500) return new PluginError('lf.bad_request', text || msg('error.badRequest', { status }), { upstream: status })
+  return new PluginError('lf.server', text || msg('error.server', { status }), { upstream: status, detail: baseUrl })
 }

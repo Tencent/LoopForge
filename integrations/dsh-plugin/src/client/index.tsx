@@ -1,6 +1,6 @@
 import { SidebarWorkspaceIcon } from './compat/WorkspaceIcon'
 import { LfCore } from './core/core'
-import { en, NS, zh } from './core/locale'
+import { en, NS, attachLocale, zh } from './core/locale'
 import { callsFeature } from './features/calls'
 import { chatFeature } from './features/chat'
 import { panelFeature } from './features/panel'
@@ -19,7 +19,10 @@ interface Feature { id: string; inject: string[]; apply(ctx: any): void }
  */
 function apply(ctx: any) {
   const core = new LfCore(ctx)
-  ctx.inject(['locale'], (scoped: any) => scoped.effect(() => scoped.locale.register(NS, { zh, en }), 'loopforge-dsh.locale'))
+  ctx.inject(['locale'], (scoped: any) => {
+    scoped.effect(() => scoped.locale.register(NS, { zh, en }), 'loopforge-dsh.locale')
+    scoped.effect(() => attachLocale(scoped.locale), 'loopforge-dsh.locale-service')
+  })
   ctx.inject(['workspaces'], (scoped: any) => scoped.effect(() => core.followWorkspaces(scoped.workspaces), 'loopforge-dsh.workspaces'))
   ctx.effect(() => core.status.watch(), 'loopforge-dsh.status')
 

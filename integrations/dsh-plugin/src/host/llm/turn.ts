@@ -4,6 +4,7 @@ import type { LoopForgeClient } from '../loopforge/client.js'
 import type { Activity, Attachment, ExecutionTarget, Generation, KnowledgeRef, Message, Reference, Session } from '../loopforge/types.js'
 import { pendingDrafts, type Drafts } from '../services/drafts.js'
 import { assistantSessionId, sessionPath } from '../sessions.js'
+import { msg } from '../i18n.js'
 
 const IDLE_RECONNECT_MS = 20_000
 const RECONNECT_DELAY_MS = 500
@@ -164,7 +165,7 @@ export async function* chatTurn(client: LoopForgeClient, drafts: Drafts, dshSess
     const waiting = await drafts.nativeApprovals(sessionId, signal)
     return waiting.filter(item => !asked.has(item.id)).map(item => {
       asked.add(item.id)
-      return `等待你授权：${item.summary || item.tool}。请在输入框上方或右侧 LoopForge 面板里允许或拒绝。`
+      return msg('reply.authorize', { text: item.summary || item.tool })
     })
   }
   try {
@@ -179,13 +180,13 @@ export async function* chatTurn(client: LoopForgeClient, drafts: Drafts, dshSess
         continue
       }
       const generation = item as Generation
-      if (generation.status === 'cancelled') throw new PluginError('lf.bad_request', generation.error || '生成已停止。')
-      if (generation.error || !generation.reply) throw new PluginError('lf.server', generation.error || `LoopForge 助手没有给出回复（${generation.status}）。`)
+      if (generation.status === 'cancelled') throw new PluginError('lf.bad_request', generation.error || msg('error.generationStopped'))
+      if (generation.error || !generation.reply) throw new PluginError('lf.server', generation.error || msg('error.noReply', { status: generation.status }))
       const awaiting = pendingDrafts({ messages: [{ role: 'assistant', content: JSON.stringify(generation.reply) }] }).length
       yield { result: { message: generation.reply.message ?? '', awaiting } }
       return
     }
-    throw new PluginError('net.unreachable', 'LoopForge 的回复流意外结束了。')
+    throw new PluginError('net.unreachable', msg('error.streamEnded'))
   } finally {
     signal?.removeEventListener('abort', cancel)
   }

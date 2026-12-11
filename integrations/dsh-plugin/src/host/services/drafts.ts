@@ -2,6 +2,7 @@ import { PluginError } from '../errors.js'
 import type { LoopForgeClient } from '../loopforge/client.js'
 import type { Draft, NativeApproval, Reply, Session } from '../loopforge/types.js'
 import { sessionPath } from '../sessions.js'
+import { isHostMessageKey, msg } from '../i18n.js'
 
 // 「请求批准」(confirm): LoopForge returns platform writes as drafts that the
 // client confirms, executes and records, the way LoopForge's own chat does,
@@ -15,15 +16,12 @@ const NATIVE_ANSWERS = new Set(['allow', 'deny'])
 export const continuationText = (tool: string) =>
   `已确认并执行 ${tool}。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。`
 
-const RESOURCES: Record<string, string> = { issues: '需求', workflows: 'LOOP', agents: '角色', projects: '项目', rules: '规则', skills: '技能', schedule_jobs: '定时任务', runs: '运行', assistant_tasks: 'AI 助手任务', sandboxes: '沙箱', dockerfiles: 'Dockerfile', environments: '环境安装脚本', business_domains: '业务领域', repositories: '仓库' }
-const VERBS: Record<string, string> = { save: '保存', approve: '批准', delete: '删除', dispatch: '派发', start: '启动', cancel: '取消', reject: '退回', run: '运行', restore: '恢复', pass: '通过', retry: '重试', pause: '暂停', resume: '继续', reopen: '重新打开', publish: '发布', clone: '复制' }
-
-/** "issues_save" → "保存需求", as LoopForge names platform writes. */
+/** "issues_save" → "保存需求" (or "Save issue"), as LoopForge names platform writes. */
 export function draftLabel(tool: string): string {
   const at = tool.lastIndexOf('_')
-  const verb = at > 0 ? VERBS[tool.slice(at + 1)] : undefined
-  const resource = at > 0 ? RESOURCES[tool.slice(0, at)] : undefined
-  return verb && resource ? `${verb}${resource}` : tool
+  const verb = `draft.verb.${tool.slice(at + 1)}`
+  const resource = `draft.resource.${tool.slice(0, at)}`
+  return at > 0 && isHostMessageKey(verb) && isHostMessageKey(resource) ? msg('draft.label', { verb: msg(verb), resource: msg(resource) }) : tool
 }
 
 /** An assistant message's reply: LoopForge stores it as JSON with its drafts. */
@@ -107,12 +105,12 @@ export class Drafts {
   }
 
   decideNative(sessionId: string, approvalId: string, decision: string, signal?: AbortSignal) {
-    if (!NATIVE_ANSWERS.has(decision)) throw new RangeError('decision 只能是 allow 或 deny。')
+    if (!NATIVE_ANSWERS.has(decision)) throw new RangeError(msg('error.nativeDecision'))
     return this.clientOf().post(`${sessionPath(sessionId)}/native-approvals/${encodeURIComponent(approvalId)}`, { decision }, signal)
   }
 
   async decideProposal(sessionId: string, messageIndex: number, draftIndex: number, decision: string, signal?: AbortSignal) {
-    if (!PROPOSAL_ANSWERS.has(decision)) throw new RangeError('decision 只能是 declined 或 muted。')
+    if (!PROPOSAL_ANSWERS.has(decision)) throw new RangeError(msg('error.proposalDecision'))
     await this.clientOf().post(`${sessionPath(sessionId)}/proposals`, { messageIndex, draftIndex, decision }, signal)
     return { decision }
   }
@@ -129,24 +127,24 @@ export class Drafts {
     const client = this.clientOf()
     const path = sessionPath(sessionId)
     if (this.isPending(sessionId, messageIndex, draftIndex)) {
-      throw new PluginError('lf.receipt_pending', '这项操作已经执行，结果正在同步，请不要重复确认。')
+      throw new PluginError('lf.receipt_pending', msg('error.receiptPending'))
     }
     const generation = await client.find<{ status?: string }>(`${path}/generation`, undefined, signal)
-    if (generation?.status === 'running') throw new PluginError('lf.conflict.generation_running', '请等待回复结束后再确认操作。')
+    if (generation?.status === 'running') throw new PluginError('lf.conflict.generation_running', msg('error.generationRunning'))
     let stored = await client.get<Session>(path, undefined, signal)
     let draft = replyOf(stored?.messages?.[messageIndex])?.drafts?.[draftIndex]
-    if (!draft) throw new PluginError('lf.not_found', '这项操作已不存在，请刷新后再看。')
+    if (!draft) throw new PluginError('lf.not_found', msg('error.draftGone'))
     if (draft.saved) return { tool: draft.tool, alreadyDone: true }
-    if (draft.decision && DECLINED.has(draft.decision)) throw new PluginError('lf.conflict.proposal_done', '这条建议已经处理过，不能执行。')
+    if (draft.decision && DECLINED.has(draft.decision)) throw new PluginError('lf.conflict.proposal_done', msg('error.proposalDone'))
     if (draft.proposal && !draft.decision) {
       // Accept before running: once a timed-out proposal went back to the
       // assistant, accepting fails and the operation must not run.
       stored = (await client.post<{ session: Session }>(`${path}/proposals`, { messageIndex, draftIndex, decision: 'accepted' }, signal)).session
       draft = replyOf(stored?.messages?.[messageIndex])?.drafts?.[draftIndex]
-      if (!draft || draft.decision !== 'accepted') throw new PluginError('lf.conflict.proposal_done', '这条建议已经处理过，不能执行。')
+      if (!draft || draft.decision !== 'accepted') throw new PluginError('lf.conflict.proposal_done', msg('error.proposalDone'))
     }
     if (expected && !sameOperation(operation(draft), expected)) {
-      throw new PluginError('lf.conflict.draft_changed', '操作内容已更新，请重新核对后再确认。')
+      throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))
     }
     const args = {
       ...(draft.path ? { path: draft.path } : {}),
@@ -173,7 +171,7 @@ export class Drafts {
     const message = latest?.messages?.[receipt.messageIndex]
     const reply = replyOf(message)
     const draft = reply?.drafts?.[receipt.draftIndex]
-    if (!message || !reply || !draft || draft.tool !== receipt.tool) throw new PluginError('lf.not_found', '找不到要写入回执的草稿。')
+    if (!message || !reply || !draft || draft.tool !== receipt.tool) throw new PluginError('lf.not_found', msg('error.noDraftForReceipt'))
     if (draft.saved) return
     draft.saved = true
     draft.savedResult = receipt.result

@@ -2,6 +2,8 @@
 // the person is an LfError: a stable code, a sentence to act on, the next
 // steps the UI may offer, and the trace id that explains it.
 
+import { tr } from './locale'
+
 export type ErrorAction = 'open_settings' | 'retry' | 'refresh' | 'open_studio' | 'new_session'
 
 export interface ErrorBody {
@@ -36,10 +38,10 @@ export class LfError extends Error {
 export function toLfError(error: unknown, op?: string): LfError {
   if (error instanceof LfError) return error
   if (error instanceof DOMException && error.name === 'TimeoutError') {
-    return new LfError({ code: 'net.timeout', message: 'DSH 没有及时响应，请稍后重试。', retryable: true, actions: ['retry'] }, op)
+    return new LfError({ code: 'net.timeout', message: tr('error.timeout'), retryable: true, actions: ['retry'] }, op)
   }
   const message = error instanceof Error ? error.message : String(error)
-  return new LfError({ code: 'unknown', message: message || '出现了未预期的错误。', retryable: true, actions: ['retry'] }, op)
+  return new LfError({ code: 'unknown', message: message || tr('error.unexpected'), retryable: true, actions: ['retry'] }, op)
 }
 
 export const isConnectionError = (error: LfError | undefined) =>

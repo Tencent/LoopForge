@@ -9,6 +9,7 @@ import type { CallLogService } from './services/calls.js'
 import type { MachineService } from './services/machines.js'
 import { assistantSessionId } from './sessions.js'
 import type { TraceStore } from './trace.js'
+import { msg } from './i18n.js'
 
 declare const __PLUGIN_VERSION__: string
 
@@ -103,7 +104,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
       method: 'GET', path: '/diagnostics/trace', op: 'diagnostics.trace',
       handle: async ({ params }) => {
         const record = traces.get(required(params, 'id'))
-        if (!record) throw new PluginError('lf.not_found', '这条追踪记录已经不在了（插件只在内存里保留最近 200 条，重启后清空）。')
+        if (!record) throw new PluginError('lf.not_found', msg('error.traceGone'))
         return record
       },
     },
@@ -117,8 +118,8 @@ export function apiRoutes(deps: ApiDeps): Route[] {
           node: process.version,
           settings: {
             baseUrl: current.baseUrl, studioUrl: current.studioUrl, tokenRef: current.tokenRef,
-            token: current.token ? 'afp_…（已配置）' : '（未配置）',
-            runnerId: current.runnerId || '（云端）', projectId: current.projectId || '（未设置）', approvalMode: current.approvalMode || '（LoopForge 默认）',
+            token: current.token ? msg('diag.configured') : msg('diag.unconfigured'),
+            runnerId: current.runnerId || msg('diag.cloud'), projectId: current.projectId || msg('diag.unset'), approvalMode: current.approvalMode || msg('diag.lfDefault'),
           },
           workspace: deps.workspace(),
           errors: traces.recent(20, true).filter(record => !record.op.startsWith('diagnostics.')),
@@ -211,7 +212,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
             case 'native':
               return await drafts.decideNative(sessionId, textField(input.approvalId), textField(input.decision), signal)
             default:
-              throw new PluginError('plugin.invalid_input', 'kind 只能是 draft、proposal 或 native。')
+              throw new PluginError('plugin.invalid_input', msg('error.kind'))
           }
         } finally {
           conversation.forget(dshSessionId)

@@ -7,6 +7,7 @@ import type { Drafts } from '../services/drafts.js'
 import { newTraceId, type TraceStore } from '../trace.js'
 import { readFile } from 'node:fs/promises'
 import { chatTurn, type LocalFile } from './turn.js'
+import { msg } from '../i18n.js'
 
 export const PROVIDER = 'loopforge'
 const TITLE_LIMIT = 30
@@ -54,8 +55,8 @@ export function attachedFiles(messages: DshMessage[], imagePath: (ref: ImageRef)
   const start = messages.findLastIndex(message => message.role === 'assistant') + 1
   const files: LocalFile[] = []
   const take = (name: string, bytes: number, path: string | undefined, mimeType: string) => {
-    if (!path) throw new PluginError('plugin.invalid_input', `读不到附件「${name}」，这条消息没有发送。`, { detail: '重新添加这个附件后再发送。' })
-    if (bytes > ATTACHMENT_LIMIT) throw new PluginError('plugin.invalid_input', `附件「${name}」超过 LoopForge 的 10 MB 上限，这条消息没有发送。`)
+    if (!path) throw new PluginError('plugin.invalid_input', msg('error.attachmentUnreadable', { name }), { detail: msg('error.attachmentUnreadable.detail') })
+    if (bytes > ATTACHMENT_LIMIT) throw new PluginError('plugin.invalid_input', msg('error.attachmentTooLarge', { name }))
     files.push({ name, mimeType, read: () => readFile(path) })
   }
   for (const message of messages.slice(start)) {
@@ -188,8 +189,8 @@ export class LoopForgeModels {
         const delta = 'activity' in step ? thoughtText(step.activity, reasoning !== '') : 'notice' in step ? thoughtText({ kind: 'status', text: step.notice }, reasoning !== '') : ''
         if ('result' in step) {
           if (reasoningOpen) yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: reasoning } }
-          const awaiting = step.result.awaiting ? `\n\n> 有 ${step.result.awaiting} 项操作等你确认，在输入框上方或右侧面板「待处理」里确认后继续。` : ''
-          yield* textReply(`${step.result.message || '（空回复）'}${awaiting}`, reasoningOpen ? 1 : 0)
+          const awaiting = step.result.awaiting ? `\n\n> ${msg('reply.awaiting', { count: step.result.awaiting })}` : ''
+          yield* textReply(`${step.result.message || msg('reply.empty')}${awaiting}`, reasoningOpen ? 1 : 0)
           return
         }
         if (!delta) continue
@@ -205,7 +206,7 @@ export class LoopForgeModels {
       const failure = asPluginError(error)
       this.deps.traces.fail(traceId, failure.code, failure.message)
       record.ms = Date.now() - Date.parse(record.at)
-      throw new Error(`${failure.message}${failure.detail ? ` ${failure.detail}` : ''}（追踪号 ${traceId}，可在插件配置的「诊断」里复制详情）`, { cause: error })
+      throw new Error(`${failure.message}${failure.detail ? ` ${failure.detail}` : ''}${msg('error.traceSuffix', { trace: traceId })}`, { cause: error })
     } finally {
       this.deps.onTurn(dshSessionId)
     }
@@ -213,7 +214,7 @@ export class LoopForgeModels {
 
   private async turn(options: Record<string, any>, messages: DshMessage[], dshSessionId: string) {
     if (citesDshSessions(messages)) {
-      throw new PluginError('plugin.unsupported_reference', 'LoopForge 不支持引用 DSH 对话，这条消息没有发送。', { detail: '删掉其中的 DSH 对话引用后重新发送；要引用 LoopForge 的角色、技能、需求、LOOP、运行或仓库，在 @ 菜单的 LoopForge 分组里选。' })
+      throw new PluginError('plugin.unsupported_reference', msg('error.dshReference'), { detail: msg('error.dshReference.detail') })
     }
     const files = attachedFiles(messages, this.deps.imagePath)
     const conversation = conversationMessages(messages)

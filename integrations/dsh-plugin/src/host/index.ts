@@ -13,6 +13,7 @@ import { Drafts } from './services/drafts.js'
 import { MachineService } from './services/machines.js'
 import { TokenSource, type CredentialsService } from './token.js'
 import { TraceStore } from './trace.js'
+import { msg } from './i18n.js'
 
 export const name = 'loopforge-dsh'
 export { Config }
@@ -114,7 +115,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
     const call = await next()
     if (!workspace.owns(agent.session)) {
       // LoopForge answers only in its folder; elsewhere DSH behaves as without the plugin.
-      if (call.provider === PROVIDER) throw new Error('LoopForge 模型只能在左侧「LoopForge」文件夹的会话里使用。请在模型菜单里换一个 DSH 模型，或在 LoopForge 文件夹里新建会话。')
+      if (call.provider === PROVIDER) throw new Error(msg('error.wrongFolder'))
       return call
     }
     if (call.provider === PROVIDER) return call

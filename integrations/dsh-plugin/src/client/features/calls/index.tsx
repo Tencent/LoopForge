@@ -1,5 +1,5 @@
 import type { LfCore } from '../../core/core'
-import { NS, type T } from '../../core/locale'
+import { NS, tr, type T } from '../../core/locale'
 import { LfRoot } from '../../ui/root'
 import { CallLogView } from './CallLog'
 import { CALLS_CSS } from './styles'
@@ -27,7 +27,7 @@ export function callsFeature(core: LfCore) {
       name: 'conversation.view',
       id: 'loopforge-calls',
       order: 11,
-      label: () => '轨迹',
+      label: () => tr('view.trajectory'),
       locale: NS,
       inject: (sessionId: string) => ({ sessionId }),
     }, View))

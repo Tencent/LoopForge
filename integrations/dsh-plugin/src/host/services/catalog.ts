@@ -1,5 +1,6 @@
 import type { LoopForgeClient } from '../loopforge/client.js'
 import type { Engine, Model, ModelCatalogReply, Session } from '../loopforge/types.js'
+import { msg } from '../i18n.js'
 
 export const DEFAULT_MODEL = 'default'
 export const DEFAULT_ENGINE = 'codebuddy'
@@ -25,7 +26,7 @@ export const defaultEffort = (efforts: string[]) => (efforts.includes('high') ? 
 export function catalogOf(reply: ModelCatalogReply | undefined): Catalog {
   const engines = (reply?.engines ?? []).map(({ id, name, configured }) => ({ id, name: name || id, configured: !!configured }))
   const models: CatalogModel[] = [
-    { id: DEFAULT_MODEL, name: 'LoopForge 默认模型', engine: DEFAULT_ENGINE, efforts: reply?.defaultEfforts ?? [], concrete: false },
+    { id: DEFAULT_MODEL, name: msg('model.default'), engine: DEFAULT_ENGINE, efforts: reply?.defaultEfforts ?? [], concrete: false },
     ...(reply?.models ?? []).map(model => {
       const engine = model.engine || enginePrefix(model.id) || DEFAULT_ENGINE
       return { ...model, engine, efforts: Array.isArray(model.efforts) ? model.efforts : [], concrete: isConcrete(model.id, engine) }

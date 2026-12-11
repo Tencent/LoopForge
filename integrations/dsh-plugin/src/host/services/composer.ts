@@ -6,6 +6,7 @@ import { assistantSessionId, sessionPath } from '../sessions.js'
 import { lockedEngine, type CatalogService } from './catalog.js'
 import { targetOf, type MachineService } from './machines.js'
 import { Swr } from './swr.js'
+import { msg } from '../i18n.js'
 
 const PROJECTS_TTL_MS = 60_000
 // A transcript only changes when a turn runs or the person re-places the
@@ -88,7 +89,7 @@ export class ComposerService {
   }
 
   setApprovalMode(dshSessionId: string, mode: string): ApprovalMode {
-    if (!(APPROVAL_MODES as readonly string[]).includes(mode)) throw new RangeError(`审批方式只能是 ${APPROVAL_MODES.join(' / ')}。`)
+    if (!(APPROVAL_MODES as readonly string[]).includes(mode)) throw new RangeError(msg('error.approvalMode', { modes: APPROVAL_MODES.join(' / ') }))
     this.approvals.set(dshSessionId, mode as ApprovalMode)
     this.lastApproval = mode as ApprovalMode
     this.states.clear()
@@ -144,7 +145,7 @@ export class ComposerService {
   private async applyProject(dshSessionId: string, projectId: string, signal?: AbortSignal): Promise<Place> {
     this.states.forget(dshSessionId)
     const projects = await this.projects(signal)
-    if (projectId && !projects.some(project => project.id === projectId)) throw new RangeError('没有这个 LoopForge 项目，或你不是它的成员。')
+    if (projectId && !projects.some(project => project.id === projectId)) throw new RangeError(msg('error.noProject'))
     const place = await this.place(dshSessionId)
     if (place.projectId === projectId) return place
     if (!place.started) {
@@ -152,7 +153,7 @@ export class ComposerService {
       this.lastProject = projectId
       return this.draftPlace(dshSessionId)
     }
-    if (!place.projectEditable || !projectId) throw new RangeError('这个对话已经开始，不能再换项目。要换项目，请新建会话。')
+    if (!place.projectEditable || !projectId) throw new RangeError(msg('error.projectLocked'))
     const client = this.clientOf()
     const path = sessionPath(assistantSessionId(dshSessionId))
     const full = await client.get<Session>(path, undefined, signal)
@@ -209,7 +210,7 @@ export class ComposerService {
   }
 
   private async applyKnowledge(dshSessionId: string, refs: unknown, signal?: AbortSignal): Promise<Place> {
-    if (!Array.isArray(refs) || refs.some(ref => typeof ref?.connectorId !== 'string' || !ref.connectorId)) throw new RangeError('知识库引用必须带 connectorId。')
+    if (!Array.isArray(refs) || refs.some(ref => typeof ref?.connectorId !== 'string' || !ref.connectorId)) throw new RangeError(msg('error.knowledgeRef'))
     const knowledgeRefs: KnowledgeRef[] = refs.map(ref => ({
       connectorId: ref.connectorId,
       mode: ref.mode === 'allowlist' ? 'allowlist' : 'all',
@@ -219,7 +220,7 @@ export class ComposerService {
     const transcript = await this.transcript(dshSessionId)
     if (!transcript) {
       const draft = this.draftPlace(dshSessionId)
-      if (!draft.projectId) throw new RangeError('先选择一个 LoopForge 项目，再关联知识库。')
+      if (!draft.projectId) throw new RangeError(msg('error.knowledgeNeedsProject'))
       this.drafts.set(dshSessionId, { projectId: draft.projectId, knowledgeRefs })
       return this.draftPlace(dshSessionId)
     }

@@ -1,6 +1,7 @@
 import { PluginError } from '../errors.js'
 import type { LoopForgeClient } from '../loopforge/client.js'
 import type { ExecutionTarget, Runner, RunnerDefaults } from '../loopforge/types.js'
+import { msg } from '../i18n.js'
 
 const TTL_MS = 30_000
 
@@ -71,11 +72,11 @@ export class MachineService {
       const own = (await this.mine(signal).catch(() => undefined))?.machines.find(entry => entry.id === runnerId)
       const name = own?.name ?? runnerId
       throw new PluginError('runner.unavailable', projectId
-        ? `执行机器「${name}」不能用于当前项目，这条消息没有发送。`
-        : `找不到执行机器「${name}」，这条消息没有发送。`, { detail: '可以在插件配置里换成其他机器或 LoopForge 云端，再重新发送。' })
+        ? msg('error.machineNotForProject', { name })
+        : msg('error.machineMissing', { name }), { detail: msg('error.machine.detail') })
     }
     if (!machine.online) {
-      throw new PluginError('runner.unavailable', `执行机器「${machine.name}」当前离线，这条消息没有发送。`, { detail: '可以在插件配置里换成其他机器或 LoopForge 云端，再重新发送。' })
+      throw new PluginError('runner.unavailable', msg('error.machineOffline', { name: machine.name }), { detail: msg('error.machine.detail') })
     }
     return { pool: 'runner', runnerId }
   }

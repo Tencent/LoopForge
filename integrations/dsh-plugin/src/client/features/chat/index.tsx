@@ -1,10 +1,10 @@
 import { request } from '../../core/api'
 import type { LfCore } from '../../core/core'
-import { NS, type T } from '../../core/locale'
+import { isMessageKey, NS, tr, type T } from '../../core/locale'
 import { Check } from '../../ui/icons'
 import { LfRoot } from '../../ui/root'
 import { composerResource, type ComposerState } from '../session/hooks'
-import { CatalogCache, KINDS, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText, type Catalog, type KnowledgeOption, type Reference } from './catalog'
+import { CatalogCache, labelOf, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText, type Catalog, type KnowledgeOption, type Reference } from './catalog'
 import { KIND_ICONS } from './kindIcons'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,15 +16,13 @@ const TOKEN = /@\[([^\]\n]*)\]\(loopforge:([a-z]+)\/([^/)\s]*)\/([^)\s]+)\)/gu
 const tokenOf = (item: { type: string; id: string; name: string; projectId?: string }) =>
   `@[${item.name.replace(/[\]\n]/gu, ' ').trim() || item.id}](loopforge:${item.type}/${encodeURIComponent(item.projectId ?? '')}/${encodeURIComponent(item.id)})`
 
-// The follow-up sent after a confirmed write, worded exactly as LoopForge prompts for it.
+// The follow-up sent after a confirmed write, worded exactly as LoopForge prompts for it (sent to LoopForge, not shown in the UI's language).
 const CONTINUATION = /^已确认并执行 ([a-z_]+)。请核对这条草稿的保存回执，继续完成原始请求；不要重复刚才的写入，下一项需要确认时提交草稿，全部完成时总结实际结果。$/u
-const VERBS: Record<string, string> = { save: '保存', approve: '批准', delete: '删除', dispatch: '派发', start: '启动', cancel: '取消', reject: '退回', run: '运行', restore: '恢复', pass: '通过', retry: '重试', pause: '暂停', resume: '继续', reopen: '重新打开', publish: '发布', clone: '复制' }
-const RESOURCES: Record<string, string> = { issues: '需求', workflows: 'LOOP', agents: '角色', projects: '项目', rules: '规则', skills: '技能', runs: '运行', repositories: '仓库' }
-const toolLabel = (tool: string) => {
+const toolLabel = (tool: string, t: T) => {
   const at = tool.lastIndexOf('_')
-  const verb = at > 0 ? VERBS[tool.slice(at + 1)] : undefined
-  const resource = at > 0 ? RESOURCES[tool.slice(0, at)] : undefined
-  return verb && resource ? `${verb}${resource}` : tool
+  const verb = `tool.verb.${tool.slice(at + 1)}`
+  const resource = `tool.resource.${tool.slice(0, at)}`
+  return at > 0 && isMessageKey(verb) && isMessageKey(resource) ? t('tool.label', { verb: t(verb), resource: t(resource) }) : tool
 }
 
 const continuationRule = {
@@ -53,10 +51,10 @@ const referenceRule = {
 /** Menu candidates for one query over the scope's objects and knowledge bases. */
 function candidatesFor(query: string, projectId: string, place: ComposerState['place'] | undefined, items: Reference[], knowledge: KnowledgeOption[]) {
   const linked = new Set((place?.knowledgeRefs ?? []).map(ref => ref.connectorId))
-  const rows = mentionRows({ query, items, knowledge, linked, projectId })
+  const rows = mentionRows({ query, items, knowledge, linked, projectId }, tr)
   // Always a visible row of our own: DSH's (hidden) rows must never be the only ones the highlight can land on.
   if (!rows.length) {
-    return [{ name: '没有匹配的 LoopForge 对象', description: '换个关键词，或按类查找：@需求/、@LOOP/…', icon: KIND_ICONS.more, section: 'LoopForge', value: JSON.stringify({ kind: 'none' }) }]
+    return [{ name: tr('mention.none'), description: tr('mention.noneHint', { issue: labelOf('issue', tr), loop: labelOf('sop', tr) }), icon: KIND_ICONS.more, section: 'LoopForge', value: JSON.stringify({ kind: 'none' }) }]
   }
   // A kind's own view is one kind, already named by the breadcrumb above it.
   const inView = Boolean(parseQuery(query).kind)
@@ -65,13 +63,13 @@ function candidatesFor(query: string, projectId: string, place: ComposerState['p
       return { name: row.label, description: row.hint, icon: KIND_ICONS[row.kind], section: 'LoopForge', drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: '' }) }
     }
     if (row.type === 'more') {
-      return { name: `查看全部 ${row.count} 个${row.section}`, icon: KIND_ICONS.more, section: row.section, drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: row.text }) }
+      return { name: tr('mention.more', { count: row.count, kind: row.section }), icon: KIND_ICONS.more, section: row.section, drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: row.text }) }
     }
     if (row.type === 'knowledge') {
       return {
         name: row.option.name,
         icon: KIND_ICONS.knowledge,
-        description: row.linked ? '已关联 · 再选取消' : row.option.kind || '只读检索',
+        description: row.linked ? tr('mention.linked') : row.option.kind || tr('mention.readonly'),
         section: inView ? undefined : row.section,
         value: JSON.stringify({ kind: 'knowledge', id: row.option.id }),
       }
@@ -79,7 +77,7 @@ function candidatesFor(query: string, projectId: string, place: ComposerState['p
     return {
       name: row.item.name,
       icon: KIND_ICONS[row.item.type],
-      description: referenceDetail(row.item),
+      description: referenceDetail(row.item, tr),
       section: inView ? undefined : row.section,
       value: JSON.stringify({ kind: 'reference', ...row.item }),
     }
@@ -135,7 +133,7 @@ function referenceSource(core: LfCore) {
       if (core.isLoopForge(session.sessionId)) void prewarm(session.sessionId).catch(() => {})
     },
     header(session: { sessionId: string }, { query }: { query: string }) {
-      return core.isLoopForge(session.sessionId) ? viewCrumbs(query, 'LoopForge') : undefined
+      return core.isLoopForge(session.sessionId) ? viewCrumbs(query, 'LoopForge', tr) : undefined
     },
     candidates(session: { sessionId: string }, { query, signal }: { query: string; signal?: AbortSignal }) {
       const sessionId = session.sessionId
@@ -165,7 +163,7 @@ function referenceSource(core: LfCore) {
     onPick({ candidate, session }: { candidate: { value: string }; session: { sessionId: string } }) {
       const value = JSON.parse(candidate.value)
       if (value.kind === 'none') return 'handled'
-      if (value.kind === 'view') return { text: viewText(value.view, value.text), continue: true }
+      if (value.kind === 'view') return { text: viewText(value.view, value.text, tr), continue: true }
       if (value.kind === 'knowledge') {
         const composer = composerResource(core, session.sessionId)
         const refs = (composer.get().data as ComposerState | undefined)?.place?.knowledgeRefs ?? []
@@ -202,7 +200,7 @@ function commandNotice(core: LfCore) {
     candidates(session: { sessionId: string }, { query }: { query: string }) {
       const q = query.trim().toLowerCase()
       if (!core.isLoopForge(session.sessionId) || !q || KEPT_COMMANDS.some(name => subsequence(q, name))) return Promise.resolve([])
-      return Promise.resolve([{ name: 'LoopForge 会话里没有这个指令', description: '可用：文件（添加附件）、下载日志', icon: KIND_ICONS.more, value: 'none' }])
+      return Promise.resolve([{ name: tr('command.none'), description: tr('command.noneHint'), icon: KIND_ICONS.more, value: 'none' }])
     },
     onPick: () => 'handled' as const,
   }
@@ -212,10 +210,10 @@ function commandNotice(core: LfCore) {
 export function chatFeature(core: LfCore) {
   core.extraStyles.push({ id: 'chat', css: CHAT_CSS })
   function ContinuationChip({ node, raw, t }: { node: { data: { tool: string } }; raw: string; t?: T }) {
-    return <LfRoot core={core} t={t} area="chip" as="span" className="lf-inline"><span className="lfm-done" title={raw}><Check size={12} />已确认并执行：{toolLabel(node.data.tool)}</span></LfRoot>
+    return <LfRoot core={core} t={t} area="chip" as="span" className="lf-inline"><span className="lfm-done" title={raw}><Check size={12} />{(t ?? tr)('chip.confirmed', { action: toolLabel(node.data.tool, t ?? tr) })}</span></LfRoot>
   }
   function ReferenceChip({ node, raw, t }: { node: { data: { label: string; type: string } }; raw: string; t?: T }) {
-    return <LfRoot core={core} t={t} area="chip" as="span" className="lf-inline"><span className="lfm-ref" title={`${KINDS[node.data.type] ?? node.data.type} · ${node.data.label}`} data-raw={raw}>@{node.data.label}</span></LfRoot>
+    return <LfRoot core={core} t={t} area="chip" as="span" className="lf-inline"><span className="lfm-ref" title={`${labelOf(node.data.type, t ?? tr)} · ${node.data.label}`} data-raw={raw}>@{node.data.label}</span></LfRoot>
   }
   return {
     id: 'chat',

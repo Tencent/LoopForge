@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { toLfError, type LfError } from '../../core/errors'
 import { ErrorNotice } from '../../ui/ErrorNotice'
 import { ChevronRight, External } from '../../ui/icons'
+import { useLf } from '../../ui/root'
 import type { FileItem } from '../conversation/model'
 import { looksLikeText, parseDelimited, previewKind, type Kind } from './preview'
 
@@ -18,6 +19,7 @@ interface Loaded { kind: Kind; text?: string; truncated?: boolean; size?: number
 
 /** One LoopForge file, shown the way its type is read: media inline, documents rendered, code as text, the rest offered for download. */
 export function FilePreview({ sessionId, file, onBack }: { sessionId: string; file: FileItem; onBack: () => void }) {
+  const { t } = useLf()
   const url = useMemo(() => rawUrl(sessionId, file), [sessionId, file])
   const declared = previewKind(file.path || file.name, file.mediaType || file.mimeType)
   const [state, setState] = useState<{ loaded?: Loaded; error?: LfError }>({})
@@ -47,16 +49,16 @@ export function FilePreview({ sessionId, file, onBack }: { sessionId: string; fi
   return (
     <div className="lfx-preview">
       <div className="lfv-bar">
-        <button type="button" className="lfc-back" onClick={onBack}><ChevronRight size={12} style={{ transform: 'rotate(180deg)' }} />返回</button>
+        <button type="button" className="lfc-back" onClick={onBack}><ChevronRight size={12} style={{ transform: 'rotate(180deg)' }} />{t('preview.back')}</button>
         <span className="lfv-actions">
           {renderable ? (
-            <span className="lfv-seg" role="group" aria-label="显示方式">
-              <button type="button" aria-pressed={!source} onClick={() => setSource(false)}>预览</button>
-              <button type="button" aria-pressed={source} onClick={() => setSource(true)}>源码</button>
+            <span className="lfv-seg" role="group" aria-label={t('preview.mode')}>
+              <button type="button" aria-pressed={!source} onClick={() => setSource(false)}>{t('preview.rendered')}</button>
+              <button type="button" aria-pressed={source} onClick={() => setSource(true)}>{t('preview.source')}</button>
             </span>
           ) : null}
-          {loaded && ['image', 'pdf', 'video', 'audio'].includes(loaded.kind) ? <a className="lf-btn is-ghost lfv-act" href={url} target="_blank" rel="noopener noreferrer"><External size={13} />新标签打开</a> : null}
-          <a className="lf-btn is-ghost lfv-act" href={url} download={file.name}>下载</a>
+          {loaded && ['image', 'pdf', 'video', 'audio'].includes(loaded.kind) ? <a className="lf-btn is-ghost lfv-act" href={url} target="_blank" rel="noopener noreferrer"><External size={13} />{t('preview.openTab')}</a> : null}
+          <a className="lf-btn is-ghost lfv-act" href={url} download={file.name}>{t('preview.download')}</a>
         </span>
       </div>
       <h3 className="lfx-preview-title">{file.name}</h3>
@@ -67,13 +69,14 @@ export function FilePreview({ sessionId, file, onBack }: { sessionId: string; fi
 }
 
 function Body({ loaded, url, name, source }: { loaded: Loaded; url: string; name: string; source: boolean }) {
-  const tail = loaded.truncated ? <p className="lfv-note">内容较长，只显示前 512 KB，完整内容请下载。</p> : null
+  const { t } = useLf()
+  const tail = loaded.truncated ? <p className="lfv-note">{t('preview.truncated')}</p> : null
   switch (loaded.kind) {
     case 'image': return <div className="lfv-media lfv-checker"><img src={url} alt={name} /></div>
     case 'pdf': return <iframe className="lfv-frame" src={url} title={name} />
     case 'audio': return <audio className="lfv-audio" src={url} controls preload="metadata" />
     case 'video': return <div className="lfv-media"><video src={url} controls preload="metadata" /></div>
-    case 'binary': return <div className="lfv-empty"><b>暂不支持预览这种文件</b><span>下载后用本地应用打开。</span><a className="lf-btn" href={url} download={name}>下载</a></div>
+    case 'binary': return <div className="lfv-empty"><b>{t('preview.unsupported')}</b><span>{t('preview.unsupportedHint')}</span><a className="lf-btn" href={url} download={name}>{t('preview.download')}</a></div>
     case 'markdown': return source ? <><Code text={loaded.text ?? ''} />{tail}</> : <><div className="lfv-md">{markdown(loaded.text ?? '')}</div>{tail}</>
     case 'html': return source ? <><Code text={loaded.text ?? ''} />{tail}</> : <iframe className="lfv-frame" sandbox="" srcDoc={loaded.text} title={name} />
     case 'json': return <><Code text={prettyJson(loaded.text ?? '')} />{tail}</>
@@ -97,16 +100,17 @@ function Code({ text }: { text: string }) {
 }
 
 function Table({ text, tab }: { text: string; tab: boolean }) {
+  const { t } = useLf()
   const rows = parseDelimited(text, tab ? '\t' : ',')
   const [head, ...body] = rows
-  if (!head) return <p className="lfv-note">空文件</p>
+  if (!head) return <p className="lfv-note">{t('preview.empty')}</p>
   return (
     <div className="lfv-table-wrap">
       <table className="lfv-table">
         <thead><tr>{head.map((cell, index) => <th key={index}>{cell}</th>)}</tr></thead>
         <tbody>{body.slice(0, TABLE_ROWS).map((cells, index) => <tr key={index}>{cells.map((cell, column) => <td key={column}>{cell}</td>)}</tr>)}</tbody>
       </table>
-      {body.length > TABLE_ROWS ? <p className="lfv-note">只显示前 {TABLE_ROWS} 行，共 {body.length} 行。</p> : null}
+      {body.length > TABLE_ROWS ? <p className="lfv-note">{t('preview.rows', { shown: TABLE_ROWS, total: body.length })}</p> : null}
     </div>
   )
 }

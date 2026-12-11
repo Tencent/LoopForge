@@ -1,5 +1,6 @@
 import { request } from '../../core/api'
 import type { LfCore } from '../../core/core'
+import { isMessageKey, tr, type T } from '../../core/locale'
 import { Resource } from '../../core/resource'
 
 export interface RunSummary {
@@ -107,11 +108,11 @@ export function pendingItems(view: ConversationView | undefined): PendingItem[] 
   ]
 }
 
-export function pendingSummary(item: PendingItem): string {
+export function pendingSummary(item: PendingItem, t: T): string {
   switch (item.kind) {
-    case 'native': return `授权：${item.approval.summary || item.approval.tool}`
-    case 'gate': return `门禁：${item.nodeName}`
-    case 'draft': return `确认：${item.draft.label}`
+    case 'native': return t('pending.summary.native', { text: item.approval.summary || item.approval.tool })
+    case 'gate': return t('pending.summary.gate', { text: item.nodeName })
+    case 'draft': return t('pending.summary.draft', { text: item.draft.label })
   }
 }
 
@@ -145,26 +146,27 @@ export function fetchRun(sessionId: string, runId: string, signal?: AbortSignal)
 /** Sends LoopForge's continuation as the person, so the assistant carries on after a confirmed write. */
 export async function sendAsPerson(core: LfCore, sessionId: string, text: string) {
   const live = core.ctx.get('sessions')?.binding(sessionId)?.session
-  if (!live) throw new Error('这个会话还没有打开，无法继续对话。')
+  if (!live) throw new Error(tr('error.sessionClosed'))
   const result = await live.prompt([{ type: 'text', text }], 'queue')
-  if (result && result.ok === false) throw new Error(result.error?.message ?? '继续语没有发送成功。')
+  if (result && result.ok === false) throw new Error(result.error?.message ?? tr('error.continuationFailed'))
 }
 
 export const STATUS_TONE: Record<string, 'ok' | 'warn' | 'err' | 'busy' | 'idle'> = {
   succeeded: 'ok', completed: 'ok', skipped: 'idle', waiting: 'warn', waiting_approval: 'warn', failed: 'err', cancelled: 'idle',
   running: 'busy', queued: 'idle', pending: 'idle', unknown: 'idle',
 }
-export const STATUS_TEXT: Record<string, string> = {
-  succeeded: '已完成', completed: '已完成', skipped: '已跳过', waiting: '等你审批', waiting_approval: '等你审批', failed: '失败', cancelled: '已取消',
-  running: '运行中', queued: '排队中', pending: '未开始', unknown: '未知',
+/** A run or node status in words; an unknown status shows as it is. */
+export function statusText(status: string, t: T): string {
+  const key = `status.${status}`
+  return isMessageKey(key) ? t(key) : status
 }
 
-export function relativeTime(iso: string | undefined): string {
+export function relativeTime(iso: string | undefined, t: T): string {
   if (!iso) return ''
   const seconds = Math.round((Date.now() - Date.parse(iso)) / 1000)
   if (!Number.isFinite(seconds)) return ''
-  if (seconds < 45) return '刚刚'
-  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟前`
-  if (seconds < 86_400) return `${Math.round(seconds / 3600)} 小时前`
-  return `${Math.round(seconds / 86_400)} 天前`
+  if (seconds < 45) return t('time.now')
+  if (seconds < 3600) return t('time.minutes', { n: Math.round(seconds / 60) })
+  if (seconds < 86_400) return t('time.hours', { n: Math.round(seconds / 3600) })
+  return t('time.days', { n: Math.round(seconds / 86_400) })
 }

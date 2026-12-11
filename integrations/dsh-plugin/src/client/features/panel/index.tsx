@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { LfCore } from '../../core/core'
 import { useResource } from '../../core/resource'
 import { conversationResource, pendingItems } from '../conversation/model'
-import { NS, type T } from '../../core/locale'
+import { NS, tr, type T } from '../../core/locale'
 import { LoopForgeMark } from '../../ui/icons'
 import { LfRoot } from '../../ui/root'
 import { useIsLoopForge } from '../session/hooks'
@@ -60,7 +60,7 @@ export function panelFeature(core: LfCore) {
         kind: PANEL_KIND,
         title: () => 'LoopForge',
         keepMounted: true,
-        guide: [{ id: 'panel', order: 5, title: () => 'LoopForge', description: () => '本会话的运行、产物、改动和等你处理的事', icon: () => <LoopForgeMark size={24} /> }],
+        guide: [{ id: 'panel', order: 5, title: () => 'LoopForge', description: () => tr('panel.guide.description'), icon: () => <LoopForgeMark size={24} /> }],
       }), 'loopforge-dsh.panel-type')
       const props = (sessionId: string) => ({ sessionId })
       ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: PANEL_ID, locale: NS, inject: props }, PanelEntry)), 'loopforge-dsh.panel')
