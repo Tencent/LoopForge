@@ -1811,7 +1811,7 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .mcp-advanced[open] summary{margin-bottom:12px;color:var(--text)}
 .kv-editor{display:grid;gap:8px;margin:8px 0}
 .kv-editor-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center}
-.kv-editor-row input{min-width:0}
+.kv-editor-row input,.kv-editor-row textarea{min-width:0}
 @media(max-width:1100px){.mcp-market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.mcp-toolbar{flex-wrap:wrap}.mcp-search{margin-left:0;flex:1}}
 .scope-share.share-action{height:30px;padding:0 11px;border-radius:8px;border-color:color-mix(in srgb,var(--blue) 28%,var(--line));background:color-mix(in srgb,var(--blue) 7%,var(--panel));color:var(--blue);font-size:11px;letter-spacing:0}
 .scope-share.share-action:hover{border-color:var(--blue);background:var(--blue-soft)}
