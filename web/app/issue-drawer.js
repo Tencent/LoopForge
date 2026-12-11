@@ -45,9 +45,6 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
     const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed,operations:issue.operations};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
     const task=latestIssueTask(issue);
     const runId=task?.runId||latestIssueRun(issue, task)?.id;
     let requirement=null;
@@ -69,6 +66,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
     if(request!==issueDetailRequest)return;
+    if(localIssue)Object.assign(localIssue,issue);
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
