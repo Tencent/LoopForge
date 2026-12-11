@@ -53,7 +53,12 @@ const referenceRule = {
 /** Menu candidates for one query over the scope's objects and knowledge bases. */
 function candidatesFor(query: string, projectId: string, place: ComposerState['place'] | undefined, items: Reference[], knowledge: KnowledgeOption[]) {
   const linked = new Set((place?.knowledgeRefs ?? []).map(ref => ref.connectorId))
-  return mentionRows({ query, items, knowledge, linked, projectId }).map(row => {
+  const rows = mentionRows({ query, items, knowledge, linked, projectId })
+  // Always a visible row of our own: DSH's (hidden) rows must never be the only ones the highlight can land on.
+  if (!rows.length) {
+    return [{ name: '没有匹配的 LoopForge 对象', description: '换个关键词，或按类查找：@需求/、@LOOP/…', icon: KIND_ICONS.more, section: 'LoopForge', value: JSON.stringify({ kind: 'none' }) }]
+  }
+  return rows.map(row => {
     if (row.type === 'category') {
       return { name: row.label, description: row.hint, icon: KIND_ICONS[row.kind], section: 'LoopForge', drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: '' }) }
     }
@@ -157,6 +162,7 @@ function referenceSource(core: LfCore) {
     },
     onPick({ candidate, session }: { candidate: { value: string }; session: { sessionId: string } }) {
       const value = JSON.parse(candidate.value)
+      if (value.kind === 'none') return 'handled'
       if (value.kind === 'view') return { text: viewText(value.view, value.text), continue: true }
       if (value.kind === 'knowledge') {
         const composer = composerResource(core, session.sessionId)

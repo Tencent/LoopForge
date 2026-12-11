@@ -36,7 +36,19 @@ ${FILE} [class*="_fileName"] { font-size: 13px !important; line-height: 20px !im
 ${FILE} [class*="_fileMeta"] { font-size: 11.5px !important; line-height: 16px !important; letter-spacing: .02em; }
 `
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${LOOPFORGE_SESSION_ICON_CSS}`
+// DSH's own `@` source offers DSH sessions and local files, which LoopForge
+// cannot use; DSH has no per-session switch for it, so its rows, their section
+// headings and its loading rows are hidden. The LoopForge source always answers
+// a typed query with at least one row and settles first, so the keyboard
+// highlight starts on a visible row; a hidden row reached by arrowing down is
+// still refused when the message is sent.
+const DSH_REFERENCES = `
+[data-trigger-menu] [id^="dsh-slash-option-reference-"],
+[data-trigger-menu] [class*="_sectionTitle"]:has(+ [id^="dsh-slash-option-reference-"]),
+[data-trigger-menu] [data-source="reference"] { display: none !important; }
+`
+
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>
