@@ -15,13 +15,10 @@ test('requirement relation columns may shrink below long prerequisite titles', a
   const columns = selector => getComputedStyle(document.querySelector(selector)).gridTemplateColumns.replace(/\s+/g, '');
   assert.equal(columns('#issueRelationFields .form-grid'), 'minmax(0,1fr)minmax(0,1fr)');
   assert.equal(columns('#other'), '1fr1fr', 'other forms keep their columns');
-  // Titles show in full and the list scrolls sideways; every row is as wide
-  // as the longest, so the statuses form one column pinned to the right
-  // edge. Other check lists still cut their names off.
+  // Long prerequisite titles are cut off like every other check list; the
+  // status keeps its width at the right and the row tooltip shows the title.
   const style = selector => getComputedStyle(document.querySelector(selector));
-  assert.equal(style('.issue-dependency-checks').gridTemplateColumns.replace(/\s+/g, ''), 'minmax(max-content,1fr)');
-  assert.equal(style('.issue-dependency-checks .repo-check span').textOverflow, 'clip');
-  assert.equal(style('.issue-dependency-checks .repo-check small').position, 'sticky');
-  assert.equal(style('#other .repo-check span').textOverflow, 'ellipsis');
+  assert.equal(style('.issue-dependency-checks .repo-check span').textOverflow, 'ellipsis');
+  assert.equal(style('.issue-dependency-checks .repo-check small').flexShrink, '0');
   dom.window.close();
 });
