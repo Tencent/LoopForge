@@ -75,7 +75,15 @@ const TRAJECTORY = `
 [class*="_viewArea"] > [data-slot="conversation.view"] > :not(.lf):not(:has([data-slot="conversation.chat.flow"])) { display: none !important; }
 `
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${TRAJECTORY}\n${LOOPFORGE_SESSION_ICON_CSS}`
+// The right sidebar's 开始 page offers DSH's workspace files and a terminal in
+// the conversation's folder; the LoopForge folder is an empty directory and
+// LoopForge runs nothing there, so only the LoopForge entry stays.
+const GUIDE = `
+[data-sidebar-right-guide] > :has([data-sidebar-right-guide-entry="files"]),
+[data-sidebar-right-guide] > :has([data-sidebar-right-guide-entry="terminal"]) { display: none !important; }
+`
+
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${TRAJECTORY}\n${GUIDE}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>
