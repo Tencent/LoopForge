@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,5 +417,140 @@ func TestEvolutionPreflightUsesProposalInitiatorNotSourceUserRunner(t *testing.T
 	case <-called:
 		t.Fatal("initiator with personal runner should have been rejected before calling improver")
 	default:
+	}
+}
+
+// Regression for P2: when Attempt 1 fails during offline checkout (transient
+// HTTP 503) and Attempt 2 retries, checks out successfully, and then the agent
+// explicitly submits fail, settlement must count it as regressed (not blocked
+// by Attempt 1's historical workspace_blocked event).
+func TestEvolutionTransientCheckout503ThenAgentFailSettlesAsRegressed(t *testing.T) {
+	env := newEvoTestEnv(t)
+	wf, _ := env.store.Workflow(env.wf.ID)
+	wf.Nodes[0].MaxAttempts = 2
+	if err := env.store.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	env.wf, _ = env.store.Workflow(wf.ID)
+
+	// Prepare a bare Git repository served over dumb HTTP.
+	workRepo := filepath.Join(t.TempDir(), "work-repo")
+	bareRepo := filepath.Join(t.TempDir(), "bare-repo.git")
+	if err := os.MkdirAll(workRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitIn := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git -C %s %v: %v\n%s", dir, args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGitIn(workRepo, "init", "-b", "main")
+	runGitIn(workRepo, "config", "user.name", "Tester")
+	runGitIn(workRepo, "config", "user.email", "tester@example.test")
+	if err := os.WriteFile(filepath.Join(workRepo, "app.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitIn(workRepo, "add", "app.txt")
+	runGitIn(workRepo, "commit", "-m", "init")
+	sha := runGitIn(workRepo, "rev-parse", "HEAD")
+	if out, err := exec.Command("git", "clone", "--bare", workRepo, bareRepo).CombinedOutput(); err != nil {
+		t.Fatalf("clone bare: %v\n%s", err, out)
+	}
+	runGitIn(bareRepo, "update-server-info")
+
+	// Return HTTP 503 on Attempt 1's 3 clone/fetch probes (cloneBranch,
+	// cloneDefault, initCommitRepo), then serve the real bare repo on Attempt 2.
+	var infoRefsHits atomic.Int32
+	fs := http.FileServer(http.Dir(bareRepo))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/info/refs") {
+			if infoRefsHits.Add(1) <= 3 {
+				http.Error(w, "temporary git 503", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		fs.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	// Seed a failed diagnosis sample using the local git repo (always clones cleanly)
+	// and a succeeded regression sample using srv.URL (deterministically gets 503 on
+	// Attempt 1 and 200 on Attempt 2).
+	diag := env.seedRun(t, "diag-transient", "failed", "failed", "failed")
+	diag.Repository = domain.RepositoryContext{
+		RepositoryID: "local-repo",
+		Name:         "app",
+		LocalPath:    workRepo,
+		BaseBranch:   "main",
+		BaseCommit:   sha,
+		WorkBranch:   "feature/diag",
+	}
+	if err := env.store.PutRun(diag); err != nil {
+		t.Fatal(err)
+	}
+	reg := env.seedRun(t, "reg-transient", "succeeded", "succeeded", "")
+	reg.Repository = domain.RepositoryContext{
+		RepositoryID: "http-repo",
+		Name:         "app",
+		Provider:     domain.RepositoryProviderHTTP,
+		CloneURL:     srv.URL,
+		BaseBranch:   "main",
+		BaseCommit:   sha,
+		WorkBranch:   "feature/transient",
+	}
+	if err := env.store.PutRun(reg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Candidate forces the mock agent to explicitly submit fail once checkout succeeds.
+	// Return a distinct candidate on reflection rounds and reset infoRefsHits so every
+	// round exercises Attempt 1 HTTP 503 -> Attempt 2 clean checkout + agent fail.
+	var draftCalls atomic.Int32
+	setEvoImproveForTest(func(context.Context, domain.EvoProposal, string, string, domain.User) (string, error) {
+		n := draftCalls.Add(1)
+		infoRefsHits.Store(0)
+		return `{"title":"触发候选失败","rationale":"测试重试成功后候选退化","content":"原始正文：请完成开发任务并自测。\n[[mock:gate=fail]]\n请先检查代码再提交结果（第 ` + string(rune('0'+n)) + ` 轮）。"}`, nil
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+	p := requestJSONAuthed[domain.EvoProposal](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "assetKind": "agent", "assetId": env.agent.ID}, http.StatusAccepted)
+	done := env.waitProposal(t, p.ID, domain.EvoProposalPending, domain.EvoProposalFailed)
+	replays := env.store.EvoReplays(done.ID)
+	foundReg := false
+	for _, r := range replays {
+		if r.SourceRunID != reg.ID {
+			continue
+		}
+		foundReg = true
+		if r.Outcome != domain.EvoOutcomeRegressed {
+			t.Fatalf("after transient 503 retry succeeded and agent failed, outcome = %q, want %q (error=%q)", r.Outcome, domain.EvoOutcomeRegressed, r.Error)
+		}
+		run, ok := env.store.RunState(r.RunID)
+		if !ok {
+			t.Fatalf("missing replay run %s", r.RunID)
+		}
+		nr := run.Nodes["code"]
+		if nr == nil || nr.Attempt != 2 || nr.Status != "failed" || nr.ReplayWorkspaceBlocked != "" {
+			t.Fatalf("unexpected final node state after retry: %+v", nr)
+		}
+		sawBlockedEvent := false
+		for _, ev := range run.Events {
+			if ev.Type == domain.EvoReplayEventWorkspaceBlocked {
+				sawBlockedEvent = true
+				break
+			}
+		}
+		if !sawBlockedEvent {
+			t.Fatalf("expected Attempt 1 transient 503 to record %s event before Attempt 2 succeeded checkout", domain.EvoReplayEventWorkspaceBlocked)
+		}
+	}
+	if !foundReg {
+		t.Fatalf("missing replay record for %s: %+v", reg.ID, replays)
+	}
+	if done.Summary.Regressed < 1 || done.Summary.Blocked != 0 {
+		t.Fatalf("expected Regressed>=1 and Blocked=0, got summary=%+v", done.Summary)
 	}
 }

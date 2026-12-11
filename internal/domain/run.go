@@ -193,6 +193,12 @@ type NodeRun struct {
 	// artifact router whose original role configuration was not recorded.
 	LegacyRoutingReplay bool `json:"legacyRoutingReplay,omitempty"`
 
+	// ReplayWorkspaceBlocked records the offline repository snapshot error when
+	// the current attempt of an evolution replay failed before agent execution.
+	// Cleared at the start of every new attempt so a retry that successfully
+	// checks out the snapshot settles on the agent's own outcome.
+	ReplayWorkspaceBlocked string `json:"replayWorkspaceBlocked,omitempty"`
+
 	// Stream cursors are message-scoped; pending usage is already included in
 	// Usage until a session result replaces it with authoritative totals.
 	UsageStreamCursors map[string]TokenUsage `json:"usageStreamCursors,omitempty"`

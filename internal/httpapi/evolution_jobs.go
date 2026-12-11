@@ -714,10 +714,45 @@ func replayActorExecutionContext(projectID string, user domain.User, replayID st
 }
 
 func evoReplayWorkspaceBlockedError(run domain.Run) (string, bool) {
-	for i := len(run.Events) - 1; i >= 0; i-- {
-		if run.Events[i].Type == domain.EvoReplayEventWorkspaceBlocked {
-			return firstNonEmpty(strings.TrimSpace(run.Events[i].Message), "历史代码快照准备失败"), true
+	// Only treat a failed replay as workspace-blocked when every terminal failed
+	// node failed during snapshot preparation on its final attempt. If a node
+	// retried after a transient checkout error, succeeded in preparing the
+	// snapshot, and then failed during agent execution, ReplayWorkspaceBlocked
+	// was cleared on the retry so the candidate's actual regression is preserved.
+	var blockedMsg string
+	failedNodes := 0
+	for _, node := range run.WorkflowSnapshot.Nodes {
+		nr := run.Nodes[node.ID]
+		if nr == nil || nr.Status != "failed" {
+			continue
 		}
+		failedNodes++
+		msg := strings.TrimSpace(nr.ReplayWorkspaceBlocked)
+		if msg == "" {
+			return "", false
+		}
+		if blockedMsg == "" {
+			blockedMsg = msg
+		}
+	}
+	if failedNodes > 0 {
+		return blockedMsg, true
+	}
+	for _, nr := range run.Nodes {
+		if nr == nil || nr.Status != "failed" {
+			continue
+		}
+		failedNodes++
+		msg := strings.TrimSpace(nr.ReplayWorkspaceBlocked)
+		if msg == "" {
+			return "", false
+		}
+		if blockedMsg == "" {
+			blockedMsg = msg
+		}
+	}
+	if failedNodes > 0 {
+		return blockedMsg, true
 	}
 	return "", false
 }

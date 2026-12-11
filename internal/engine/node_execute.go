@@ -553,6 +553,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		nr.GateResult = nil
 		nr.RouteDecision = nil
 		nr.SkipReason = ""
+		nr.ReplayWorkspaceBlocked = ""
 		e.event(r, node.ID, "node.started", node.Name+lang.Text(" 开始执行", " started"))
 	})
 	if !stored || !started {
@@ -803,6 +804,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}); err != nil {
 		if current.ExecutionContext.IsEvolutionReplay() {
 			e.updateRun(runID, func(r *domain.Run) {
+				if nr := r.Nodes[node.ID]; nr != nil && nr.Attempt == executionAttempt && r.Generation == executionGeneration {
+					nr.ReplayWorkspaceBlocked = err.Error()
+				}
 				e.event(r, node.ID, domain.EvoReplayEventWorkspaceBlocked, err.Error())
 			})
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: domain.EvoReplayEventWorkspaceBlocked, Phase: "finish", Level: "error", Message: "离线回放历史代码快照准备失败：" + err.Error()})
