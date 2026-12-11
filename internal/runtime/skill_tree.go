@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +13,21 @@ import (
 // SkillName is the name a skill is invoked by once written to disk: its
 // frontmatter name is always forced to this sanitized ID.
 func SkillName(id string) string {
-	return safeID(id)
+	name := safeID(id)
+	for _, r := range id {
+		if r > 127 {
+			name = strings.Trim(name, "-")
+			if name == "" {
+				name = "skill"
+			}
+			if len(name) > 35 {
+				name = name[:35]
+			}
+			digest := sha256.Sum256([]byte(id))
+			return fmt.Sprintf("%s-%x", name, digest[:6])
+		}
+	}
+	return name
 }
 
 // WriteSkillTree replaces dir with one directory per skill holding SKILL.md
