@@ -1,4 +1,5 @@
-import { Config, dshVersion, resolveSettings, tokenRefOf, workspaceDirectory, type Settings } from './config.js'
+import { join } from 'node:path'
+import { Config, dshHome, dshVersion, resolveSettings, tokenRefOf, workspaceDirectory, type Settings } from './config.js'
 import { apiRoutes } from './api.js'
 import { registrations } from './http/routes.js'
 import { shadowCommands } from './commands.js'
@@ -33,7 +34,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
   const settings = (): Settings => resolveSettings(config, process.env, token.current())
   const client = () => new LoopForgeClient(settings(), traces)
 
-  const drafts = new Drafts(client)
+  const drafts = new Drafts(client, { file: join(dshHome(), 'loopforge', 'receipts.json') })
   const catalog = new CatalogService(client)
   const machines = new MachineService(client)
   const composer = new ComposerService(client, settings, catalog, machines)

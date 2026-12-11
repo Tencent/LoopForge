@@ -1,8 +1,9 @@
 // The Host's own words: errors, notes it writes into a transcript, labels it
 // sends to the page. DSH gives the Host no locale, so it follows the language
 // the page sends with every plugin request (`x-lf-language`); turns DSH runs
-// on its own use the language of the latest request. Text sent to LoopForge
-// (the continuation prompt, message content) is not translated.
+// on its own use the language of the latest request. The continuation prompt
+// and what the person typed reach LoopForge as they are; the few words the
+// plugin adds to a message follow LoopForge's own web client.
 
 const zh = {
   'error.unexpected': '出现了未预期的错误。',
@@ -58,6 +59,12 @@ const zh = {
   'error.nativeDecision': 'decision 只能是 allow 或 deny。',
   'error.proposalDecision': 'decision 只能是 declined 或 muted。',
   'error.receiptPending': '这项操作已经执行，结果正在同步，请不要重复确认。',
+  'error.receiptFailed': '这项操作已经执行，但结果没能写回对话。请点「重试写回」，不要重复确认。',
+  'error.noReceiptToRetry': '没有需要写回的结果，它可能已经写回了。',
+  'error.noSession': 'DSH 没有告诉插件这是哪个会话，这条消息没有发送。',
+  'turn.seeAttachments': '（见附件）',
+  'turn.emptyMessage': '（空消息）',
+  'turn.compactionNote': '完整对话保存在这个 DSH 会话对应的 LoopForge 助手会话里。',
   'error.generationRunning': '请等待回复结束后再确认操作。',
   'error.draftGone': '这项操作已不存在，请刷新后再看。',
   'error.proposalDone': '这条建议已经处理过，不能执行。',
@@ -171,6 +178,12 @@ const en: Record<HostMessageKey, string> = {
   'error.nativeDecision': 'decision must be allow or deny.',
   'error.proposalDecision': 'decision must be declined or muted.',
   'error.receiptPending': 'This operation already ran and its result is syncing; don’t confirm it again.',
+  'error.receiptFailed': 'This operation already ran, but its result could not be written back to the conversation. Use “Retry write-back”; don’t confirm it again.',
+  'error.noReceiptToRetry': 'There is no result left to write back; it may already be written.',
+  'error.noSession': 'DSH did not say which conversation this is, so the message was not sent.',
+  'turn.seeAttachments': '(see attachments)',
+  'turn.emptyMessage': '(empty message)',
+  'turn.compactionNote': 'The full conversation is kept by the LoopForge assistant session for this DSH session.',
   'error.generationRunning': 'Wait for the reply to finish before confirming.',
   'error.draftGone': 'This operation no longer exists; refresh and look again.',
   'error.proposalDone': 'This suggestion was already handled and can’t run.',

@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
   CatalogService, ComposerService, CallLogService, looksLikeText, parseDelimited, previewKind, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
-  draftLabel, fallbackT, followLanguage, msg,
+  draftLabel, fallbackT, followLanguage, msg, traceparent,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -229,15 +232,114 @@ describe('confirming a draft', () => {
       'PUT /api/assistant/sessions/{id}': () => reply(503, { error: 'down' }),
     })
     try {
-      const drafts = new Drafts(() => clientFor(lf.url))
+      const drafts = new Drafts(() => clientFor(lf.url), { retryMs: [] })
       const outcome = await drafts.apply('s', 0, 0, undefined)
       assert.equal(outcome.receipt, 'pending')
+      // No continuation yet: it would ask the assistant to check a receipt that is not stored.
+      assert.equal('continuation' in outcome, false)
       assert.equal(drafts.isPending('s', 0, 0), true)
       await assert.rejects(drafts.apply('s', 0, 0, undefined), error => error.code === 'lf.receipt_pending')
       assert.equal(lf.calls.filter(call => call.path === '/mcp').length, 1)
     } finally {
       await lf.close()
     }
+  })
+
+  const until = async (check, ms = 2000) => {
+    const end = Date.now() + ms
+    while (!check()) {
+      if (Date.now() > end) throw new Error('timed out')
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+
+  it('waits for a running turn, then stores the receipt and owes the continuation once', async () => {
+    let stored = { id: 's', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }
+    let running = false
+    let puts = 0
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => (running ? { status: 'running' } : reply(404, {})),
+      'GET /api/assistant/sessions/{id}': () => stored,
+      'POST /mcp': () => ({ result: { structuredContent: { data: { id: 'run-1' } } } }),
+      'PUT /api/assistant/sessions/{id}': call => {
+        puts += 1
+        if (puts === 1) return reply(503, { error: 'down' })
+        stored = call.body
+        return stored
+      },
+    })
+    try {
+      const drafts = new Drafts(() => clientFor(lf.url), { retryMs: [20, 20], busyMs: 20 })
+      assert.equal((await drafts.apply('s', 0, 0, undefined)).receipt, 'pending')
+      running = true
+      await new Promise(resolve => setTimeout(resolve, 80))
+      assert.equal(puts, 1, 'no write while a turn is running')
+      assert.equal(drafts.receiptState('s', 0, 0), 'syncing')
+      running = false
+      await until(() => !drafts.isPending('s', 0, 0))
+      assert.equal(JSON.parse(stored.messages[0].content).drafts[0].saved, true)
+      assert.deepEqual(drafts.owedContinuations('s').map(item => item.tool), ['runs_start'])
+      assert.equal(drafts.claimContinuation('s', 0, 0).continuation, continuationText('runs_start'))
+      assert.equal(drafts.claimContinuation('s', 0, 0), undefined)
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('gives up visibly, then writes back on request', async () => {
+    let failing = true
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => ({ id: 's', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }),
+      'POST /mcp': () => ({ result: { structuredContent: { data: { id: 'run-1' } } } }),
+      'PUT /api/assistant/sessions/{id}': call => (failing ? reply(503, { error: 'down' }) : call.body),
+    })
+    try {
+      const drafts = new Drafts(() => clientFor(lf.url), { retryMs: [10] })
+      await drafts.apply('s', 0, 0, undefined)
+      await until(() => drafts.receiptState('s', 0, 0) === 'failed')
+      await assert.rejects(drafts.apply('s', 0, 0, undefined), error => error.code === 'lf.receipt_pending')
+      await assert.rejects(drafts.retryReceipt('s', 0, 0), error => error.code === 'lf.server')
+      assert.equal(drafts.receiptState('s', 0, 0), 'failed')
+      failing = false
+      assert.deepEqual(await drafts.retryReceipt('s', 0, 0), { receipt: 'saved' })
+      assert.equal(drafts.isPending('s', 0, 0), false)
+      assert.equal(drafts.owedContinuations('s').length, 1)
+      assert.equal(lf.calls.filter(call => call.path === '/mcp').length, 1)
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('remembers an unrecorded receipt across a restart', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => ({ id: 's', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }),
+      'POST /mcp': () => ({ result: { structuredContent: { data: { id: 'run-1' } } } }),
+      'PUT /api/assistant/sessions/{id}': () => reply(503, { error: 'down' }),
+    })
+    const dir = await mkdtemp(join(tmpdir(), 'lf-receipts-'))
+    try {
+      const file = join(dir, 'receipts.json')
+      await new Drafts(() => clientFor(lf.url), { file, retryMs: [] }).apply('s', 0, 0, undefined)
+      const restarted = new Drafts(() => clientFor(lf.url), { file, retryMs: [] })
+      assert.equal(restarted.receiptState('s', 0, 0), 'failed')
+      await assert.rejects(restarted.apply('s', 0, 0, undefined), error => error.code === 'lf.receipt_pending')
+      assert.equal(lf.calls.filter(call => call.path === '/mcp').length, 1)
+    } finally {
+      await lf.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('trace context', () => {
+  it('sends one W3C trace per plugin trace, with a fresh span per request', () => {
+    const [a, b] = [traceparent('lf-abcdef12-000001'), traceparent('lf-abcdef12-000001')]
+    assert.match(a, /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/u)
+    assert.equal(a.split('-')[1], b.split('-')[1])
+    assert.notEqual(a.split('-')[2], b.split('-')[2])
+    assert.notEqual(traceparent('lf-abcdef12-000002').split('-')[1], a.split('-')[1])
   })
 })
 

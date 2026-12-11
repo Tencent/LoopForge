@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { LfCore } from '../../core/core'
 import { useResource } from '../../core/resource'
 import { conversationResource, pendingItems } from '../conversation/model'
@@ -6,7 +6,7 @@ import { NS, tr, type T } from '../../core/locale'
 import { LoopForgeMark } from '../../ui/icons'
 import { LfRoot } from '../../ui/root'
 import { useIsLoopForge } from '../session/hooks'
-import { PendingDock } from '../pending/Pending'
+import { PendingDock, useContinuationRelay } from '../pending/Pending'
 import { Panel, PanelTitle, registerBuiltinTabs } from './Panel'
 import { PANEL_CSS } from './styles'
 
@@ -14,6 +14,8 @@ import { PANEL_CSS } from './styles'
 
 const PANEL_ID = 'loopforge-dsh.panel'
 const PANEL_KIND = 'loopforge-dsh.panel'
+// The card's cell holds nothing but this style, so the 开始 grid closes the gap.
+const GUIDE_CELL_CSS = '[data-sidebar-right-guide] > :has(style[data-lf-guide]):not(:has([data-sidebar-right-guide-entry])) { display: none !important; }'
 
 /** Opens (or focuses) this session's LoopForge panel on the right. */
 export function openPanel(core: LfCore, sessionId: string) {
@@ -46,9 +48,23 @@ export function panelFeature(core: LfCore) {
   function PendingDockGate({ sessionId, t }: { sessionId: string; t?: T }) {
     const resource = useMemo(() => conversationResource(core, sessionId), [sessionId])
     const { data } = useResource(resource)
+    useContinuationRelay(core, sessionId, data, () => void resource.refresh())
     const items = pendingItems(data)
     if (!items.length) return null
     return <LfRoot core={core} t={t} area="pending-dock" className="lfq-dock-root"><PendingDock items={items} onOpen={() => openPanel(core, sessionId)} /></LfRoot>
+  }
+
+  // The LoopForge card on the right sidebar's 开始 page. In a LoopForge
+  // conversation it is the only entry left, so it opens at once, the way
+  // picking it would; elsewhere there is no LoopForge conversation to show, so
+  // the card is left out and 开始 is DSH's own.
+  function GuideEntry({ sessionId, kind, useTabInfo }: { sessionId: string; kind: string; useTabInfo?: () => { tab?: { visible?: boolean; actions?: { openTab(kind: string, options?: { replaceTab?: boolean }): void } } } }) {
+    const loopforge = useIsLoopForge(core, sessionId)
+    const tab = useTabInfo?.().tab
+    useEffect(() => {
+      if (loopforge && tab?.visible) tab.actions?.openTab(kind, { replaceTab: true })
+    }, [loopforge, tab?.visible])
+    return <style data-lf-guide="">{GUIDE_CELL_CSS}</style>
   }
 
   return {
@@ -65,6 +81,7 @@ export function panelFeature(core: LfCore) {
       const props = (sessionId: string) => ({ sessionId })
       ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: PANEL_ID, locale: NS, inject: props }, PanelEntry)), 'loopforge-dsh.panel')
       ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: PANEL_ID, locale: NS, inject: props }, TitleEntry)), 'loopforge-dsh.panel-title')
+      ctx.effect(() => ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({ name: 'sidebar.right.tab.guide.entry', key: PANEL_ID, locale: NS, inject: props }, GuideEntry)), 'loopforge-dsh.panel-guide')
       ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'loopforge/pending', order: -100, label: 'LoopForge', locale: NS, inject: props }, DockEntry)), 'loopforge-dsh.pending-dock')
     },
   }

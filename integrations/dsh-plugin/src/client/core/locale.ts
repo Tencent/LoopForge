@@ -215,6 +215,10 @@ export const zh = {
   'pending.nativeText': '这一步会写入工作区以外的地方（外部服务或仓库），允许后这一轮继续。',
   'pending.syncingBadge': '已执行 · 结果同步中',
   'pending.syncing': '已执行，正在把结果写回对话，请不要重复确认。',
+  'pending.writeBackFailedBadge': '已执行 · 写回失败',
+  'pending.writeBackFailed': '已执行，但结果没能写回对话，助手暂时看不到它。',
+  'pending.writeBack': '重试写回',
+  'pending.writingBack': '正在写回…',
   'pending.mute': '本会话不再建议',
   'pending.decline': '不采纳',
   'pending.working': '处理中…',
@@ -306,6 +310,11 @@ export const zh = {
   'diag.registered': '已注册',
   'diag.unregistered': '未注册',
   'diag.recent': '最近的错误（{count}）',
+  'diag.compat': '宿主兼容',
+  'diag.compatOk': '正常',
+  'diag.compatIssues': '找不到 DSH 页面上的 {list}，对应的隐藏规则可能已失效',
+  'compat.placeholder': '发消息或创建任务, / 调用指令, @ 引用 LoopForge 内容',
+  'compat.placeholderHero': '描述你想要构建的内容, / 调用指令, @ 引用 LoopForge 内容',
   'settings.status.rejected': '访问密钥被拒绝',
   'settings.status.forbidden': '这个账号没有权限',
   'settings.status.unreachable': '连不上 LoopForge',
@@ -543,6 +552,10 @@ export const en: Record<MessageKey, string> = {
   'pending.nativeText': 'This step writes outside the workspace (an external service or repository); the turn continues once you allow it.',
   'pending.syncingBadge': 'Done · syncing result',
   'pending.syncing': 'Done; the result is being written back to the conversation. Don’t confirm it again.',
+  'pending.writeBackFailedBadge': 'Done · write-back failed',
+  'pending.writeBackFailed': 'Done, but the result could not be written back, so the assistant cannot see it yet.',
+  'pending.writeBack': 'Retry write-back',
+  'pending.writingBack': 'Writing back…',
   'pending.mute': 'Don’t suggest again here',
   'pending.decline': 'Decline',
   'pending.working': 'Working…',
@@ -634,6 +647,11 @@ export const en: Record<MessageKey, string> = {
   'diag.registered': 'registered',
   'diag.unregistered': 'not registered',
   'diag.recent': 'Recent errors ({count})',
+  'diag.compat': 'Host compatibility',
+  'diag.compatOk': 'OK',
+  'diag.compatIssues': 'DSH page parts not found: {list}; the rules that hide them may no longer apply',
+  'compat.placeholder': 'Message or run a task, / commands, @ LoopForge items',
+  'compat.placeholderHero': 'Describe what you want to build, / commands, @ LoopForge items',
   'settings.status.rejected': 'Access key rejected',
   'settings.status.forbidden': 'This account lacks permission',
   'settings.status.unreachable': 'Cannot reach LoopForge',
@@ -679,6 +697,12 @@ export function attachLocale(next: LocaleService) {
 
 /** DSH's active language: it writes it on <html lang>. */
 export const currentLanguage = () => (typeof document === 'undefined' ? 'zh' : document.documentElement.lang || navigator.language || 'zh')
+
+/** One of DSH's own strings (another namespace), or undefined when DSH has none for it. */
+export function hostText(ns: string, key: string): string | undefined {
+  const text = service?.bind(ns)(key)
+  return text && text !== key ? text : undefined
+}
 
 /** Translation for code outside slot components (menus, view labels, plain functions). */
 export const tr: T = (key, vars) => (service ? service.bind(NS)(key, vars) : fallbackT(currentLanguage())(key, vars))

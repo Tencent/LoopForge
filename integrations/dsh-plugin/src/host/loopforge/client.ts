@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import type { Settings } from '../config.js'
 import { fromLoopForge, PluginError } from '../errors.js'
 import type { TraceStore } from '../trace.js'
@@ -183,9 +184,10 @@ export async function* readEvents(body: AsyncIterable<Uint8Array> | ReadableStre
   }
 }
 
-function traceparent(traceId: string): string {
-  const hex = Buffer.from(traceId).toString('hex').padEnd(32, '0').slice(0, 32)
-  return `00-${hex}-${hex.slice(0, 16)}-01`
+/** W3C trace context: one trace id per plugin trace, one span id per request. */
+export function traceparent(traceId: string): string {
+  const trace = createHash('sha256').update(traceId).digest('hex').slice(0, 32)
+  return `00-${trace}-${randomBytes(8).toString('hex')}-01`
 }
 
 function causeOf(error: unknown): string {

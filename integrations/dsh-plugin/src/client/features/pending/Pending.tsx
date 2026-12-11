@@ -4,9 +4,10 @@ import { ErrorNotice } from '../../ui/ErrorNotice'
 import { ChevronRight, Shield, Spinner, Warn } from '../../ui/icons'
 import { useLf } from '../../ui/root'
 import { Select } from '../../ui/Select'
+import type { LfCore } from '../../core/core'
 import {
-  confirmDraft, decideNative, decideProposal, fetchRun, pendingSummary, runAction, sendAsPerson,
-  type Draft, type PendingItem, type RunDetail,
+  claimContinuation, confirmDraft, decideNative, decideProposal, fetchRun, pendingSummary, retryReceipt, runAction, sendAsPerson,
+  type ConversationView, type Draft, type PendingItem, type RunDetail,
 } from '../conversation/model'
 
 /** One action button with its own busy state; failures stay on the card. */
@@ -134,11 +135,18 @@ function DraftCard({ sessionId, draft, onChanged }: { sessionId: string; draft: 
     onChanged()
     if (!outcome.alreadyDone && outcome.continuation) await sendAsPerson(core, sessionId, outcome.continuation)
   })
+  const writeBack = () => action.run('writeBack', async () => { await retryReceipt(sessionId, draft); onChanged() })
   const summary = summaryOf(draft)
+  const badge = draft.receipt === 'failed'
+    ? <span className="lf-badge is-warn">{t('pending.writeBackFailedBadge')}</span>
+    : draft.receipt === 'syncing' ? <span className="lf-badge is-accent">{t('pending.syncingBadge')}</span> : null
   return (
-    <Card tone="accent" icon={<span className="lfq-glyph">✓</span>} eyebrow={<>{draft.tool}{draft.syncing ? <span className="lf-badge is-accent">{t('pending.syncingBadge')}</span> : null}</>}
-      title={draft.label} error={action.error} sessionId={sessionId} onRetry={confirm}
-      actions={draft.syncing ? <span className="lfq-text">{t('pending.syncing')}</span> : <>
+    <Card tone="accent" icon={<span className="lfq-glyph">✓</span>} eyebrow={<>{draft.tool}{badge}</>}
+      title={draft.label} error={action.error} sessionId={sessionId} onRetry={draft.receipt === 'failed' ? writeBack : confirm}
+      actions={draft.receipt === 'syncing' ? <span className="lfq-text">{t('pending.syncing')}</span> : draft.receipt === 'failed' ? <>
+        <span className="lfq-text">{t('pending.writeBackFailed')}</span>
+        <ActionButton busy={action.busy} name="writeBack" label={t('pending.writeBack')} busyLabel={t('pending.writingBack')} tone="primary" onClick={writeBack} />
+      </> : <>
         {proposal ? <ActionButton busy={action.busy} name="muted" label={t('pending.mute')} busyLabel={t('pending.working')} onClick={() => action.run('muted', async () => { await decideProposal(sessionId, draft, 'muted'); onChanged() })} /> : null}
         {proposal ? <ActionButton busy={action.busy} name="declined" label={t('pending.decline')} busyLabel={t('pending.working')} onClick={() => action.run('declined', async () => { await decideProposal(sessionId, draft, 'declined'); onChanged() })} /> : null}
         <ActionButton busy={action.busy} name="confirm" label={t('pending.confirm')} busyLabel={t('pending.confirming')} tone="primary" onClick={confirm} />
@@ -215,6 +223,33 @@ function GateCard({ sessionId, item, onChanged }: { sessionId: string; item: Ext
       ) : null}
     </Card>
   )
+}
+
+const relayed = new Set<string>()
+
+/**
+ * Sends a continuation the Host still owes, once the receipt it refers to is
+ * stored and no turn is running. The Host hands each one out once, so
+ * several open pages never send it twice.
+ */
+export function useContinuationRelay(core: LfCore, sessionId: string, view: ConversationView | undefined, refresh: () => void) {
+  const next = view?.generating ? undefined : view?.confirmations?.continuations?.[0]
+  const key = next ? `${sessionId}:${next.messageIndex}:${next.draftIndex}` : ''
+  useEffect(() => {
+    if (!next || relayed.has(key)) return
+    relayed.add(key)
+    void (async () => {
+      try {
+        const { continuation } = await claimContinuation(sessionId, next)
+        if (continuation) await sendAsPerson(core, sessionId, continuation)
+      } catch (error) {
+        console.warn('[loopforge] continuation not sent', error)
+        relayed.delete(key)
+      } finally {
+        refresh()
+      }
+    })()
+  }, [key])
 }
 
 /** "N 项等你处理 · most urgent · 去处理" above the composer; it never opens the panel by itself. */

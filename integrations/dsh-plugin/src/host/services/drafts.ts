@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { PluginError } from '../errors.js'
 import type { LoopForgeClient } from '../loopforge/client.js'
 import type { Draft, NativeApproval, Reply, Session } from '../loopforge/types.js'
@@ -80,21 +82,90 @@ export function pendingDrafts(session: Pick<Session, 'messages'> | undefined): P
 }
 
 export interface Receipt { messageIndex: number; draftIndex: number; tool: string; result: unknown }
+export type ReceiptState = 'syncing' | 'failed'
+interface Unsaved extends Receipt { state: ReceiptState }
+/** A continuation the person still owes the assistant: its receipt is stored now, so it can be sent. */
+export interface OwedContinuation { messageIndex: number; draftIndex: number; tool: string; label: string }
 
+/**
+ * `saved`: the receipt is stored and the continuation may be sent now.
+ * `pending`: the operation ran but its receipt is not stored yet; the Host
+ * keeps retrying, and only once it is stored does the conversation offer the
+ * continuation (sending it earlier would ask the assistant to check a receipt
+ * that is not there, and it might run the write again).
+ */
 export type DraftOutcome =
-  | { tool: string; label: string; continuation: string; receipt: 'saved' | 'pending' }
+  | { tool: string; label: string; continuation: string; receipt: 'saved' }
+  | { tool: string; label: string; receipt: 'pending' }
   | { tool: string; alreadyDone: true }
 
 const RECEIPT_RETRY_MS = [1_000, 3_000, 10_000, 30_000]
+/** How long a retry waits while a generation is running before it looks again. */
+const RECEIPT_BUSY_MS = 5_000
+
+interface Ledger { unsaved: Record<string, Unsaved[]>; owed: Record<string, OwedContinuation[]> }
+
+export interface DraftsOptions {
+  /** Where executed-but-unrecorded receipts survive a restart; in memory only when absent. */
+  file?: string
+  retryMs?: number[]
+  busyMs?: number
+}
 
 export class Drafts {
   /** Executed drafts whose receipt LoopForge has not stored yet, by session. */
-  private readonly unsaved = new Map<string, Receipt[]>()
+  private readonly unsaved = new Map<string, Unsaved[]>()
+  /** Stored receipts whose continuation has not been sent yet, by session. */
+  private readonly owed = new Map<string, OwedContinuation[]>()
+  private readonly retryMs: number[]
+  private readonly busyMs: number
 
-  constructor(private readonly clientOf: () => LoopForgeClient) {}
+  constructor(private readonly clientOf: () => LoopForgeClient, private readonly options: DraftsOptions = {}) {
+    this.retryMs = options.retryMs ?? RECEIPT_RETRY_MS
+    this.busyMs = options.busyMs ?? RECEIPT_BUSY_MS
+    this.load()
+  }
+
+  receiptState(sessionId: string, messageIndex: number, draftIndex: number): ReceiptState | undefined {
+    return this.unsaved.get(sessionId)?.find(item => item.messageIndex === messageIndex && item.draftIndex === draftIndex)?.state
+  }
 
   isPending(sessionId: string, messageIndex: number, draftIndex: number) {
-    return !!this.unsaved.get(sessionId)?.some(item => item.messageIndex === messageIndex && item.draftIndex === draftIndex)
+    return this.receiptState(sessionId, messageIndex, draftIndex) !== undefined
+  }
+
+  owedContinuations(sessionId: string): OwedContinuation[] {
+    return this.owed.get(sessionId) ?? []
+  }
+
+  /**
+   * Hands out one owed continuation exactly once: the page that claims it
+   * sends it, so two open pages never both send it.
+   */
+  claimContinuation(sessionId: string, messageIndex: number, draftIndex: number): { tool: string; continuation: string } | undefined {
+    const list = this.owed.get(sessionId) ?? []
+    const found = list.find(item => item.messageIndex === messageIndex && item.draftIndex === draftIndex)
+    if (!found) return undefined
+    this.setList(this.owed, sessionId, list.filter(item => item !== found))
+    this.save()
+    return { tool: found.tool, continuation: continuationText(found.tool) }
+  }
+
+  /** Stores a receipt whose automatic retries gave up, when the person asks. */
+  async retryReceipt(sessionId: string, messageIndex: number, draftIndex: number): Promise<{ receipt: 'saved' }> {
+    const item = this.unsaved.get(sessionId)?.find(entry => entry.messageIndex === messageIndex && entry.draftIndex === draftIndex)
+    if (!item) throw new PluginError('lf.not_found', msg('error.noReceiptToRetry'))
+    item.state = 'syncing'
+    this.save()
+    try {
+      await this.storeReceipt(sessionId, item)
+    } catch (error) {
+      item.state = 'failed'
+      this.save()
+      throw error
+    }
+    this.settle(sessionId, item)
+    return { receipt: 'saved' }
   }
 
   async nativeApprovals(sessionId: string, signal?: AbortSignal): Promise<NativeApproval[]> {
@@ -126,9 +197,8 @@ export class Drafts {
   async apply(sessionId: string, messageIndex: number, draftIndex: number, expected: Operation | undefined, signal?: AbortSignal): Promise<DraftOutcome> {
     const client = this.clientOf()
     const path = sessionPath(sessionId)
-    if (this.isPending(sessionId, messageIndex, draftIndex)) {
-      throw new PluginError('lf.receipt_pending', msg('error.receiptPending'))
-    }
+    const state = this.receiptState(sessionId, messageIndex, draftIndex)
+    if (state) throw new PluginError('lf.receipt_pending', msg(state === 'failed' ? 'error.receiptFailed' : 'error.receiptPending'))
     const generation = await client.find<{ status?: string }>(`${path}/generation`, undefined, signal)
     if (generation?.status === 'running') throw new PluginError('lf.conflict.generation_running', msg('error.generationRunning'))
     let stored = await client.get<Session>(path, undefined, signal)
@@ -153,20 +223,26 @@ export class Drafts {
     }
     const result = await client.callTool(sessionId, draft.tool, args, signal)
     const receipt: Receipt = { messageIndex, draftIndex, tool: draft.tool, result }
-    const base = { tool: draft.tool, label: draftLabel(draft.tool), continuation: continuationText(draft.tool) }
+    const label = draftLabel(draft.tool)
     try {
       await this.storeReceipt(sessionId, receipt)
-      return { ...base, receipt: 'saved' }
+      return { tool: draft.tool, label, continuation: continuationText(draft.tool), receipt: 'saved' }
     } catch {
       this.keepForRetry(sessionId, receipt)
-      return { ...base, receipt: 'pending' }
+      return { tool: draft.tool, label, receipt: 'pending' }
     }
   }
 
-  /** Writes one receipt onto the latest stored session, touching nothing else. */
+  /**
+   * Writes one receipt onto the latest stored session, touching nothing else.
+   * LoopForge stores a session whole, so this never runs while a generation
+   * is writing the same session.
+   */
   private async storeReceipt(sessionId: string, receipt: Receipt) {
     const client = this.clientOf()
     const path = sessionPath(sessionId)
+    const generation = await client.find<{ status?: string }>(`${path}/generation`)
+    if (generation?.status === 'running') throw new PluginError('lf.conflict.generation_running', msg('error.generationRunning'))
     const latest = await client.get<Session>(path)
     const message = latest?.messages?.[receipt.messageIndex]
     const reply = replyOf(message)
@@ -181,26 +257,64 @@ export class Drafts {
   }
 
   private keepForRetry(sessionId: string, receipt: Receipt) {
-    const list = this.unsaved.get(sessionId) ?? []
-    list.push(receipt)
-    this.unsaved.set(sessionId, list)
-    const attempt = (index: number) => {
-      const delay = RECEIPT_RETRY_MS[index]
-      if (delay === undefined) return
-      const timer = setTimeout(() => {
-        this.storeReceipt(sessionId, receipt).then(
-          () => this.settle(sessionId, receipt),
-          () => attempt(index + 1),
-        )
-      }, delay)
-      timer.unref?.()
-    }
-    attempt(0)
+    const item: Unsaved = { ...receipt, state: 'syncing' }
+    this.setList(this.unsaved, sessionId, [...(this.unsaved.get(sessionId) ?? []), item])
+    this.save()
+    this.retry(sessionId, item, 0)
   }
 
-  private settle(sessionId: string, receipt: Receipt) {
-    const rest = (this.unsaved.get(sessionId) ?? []).filter(item => item !== receipt)
-    if (rest.length) this.unsaved.set(sessionId, rest)
-    else this.unsaved.delete(sessionId)
+  /** Automatic retries; a running generation postpones an attempt without using it up. */
+  private retry(sessionId: string, item: Unsaved, index: number, delay = this.retryMs[index]) {
+    if (delay === undefined) {
+      item.state = 'failed'
+      this.save()
+      return
+    }
+    const timer = setTimeout(() => {
+      if (item.state !== 'syncing' || !this.unsaved.get(sessionId)?.includes(item)) return
+      this.storeReceipt(sessionId, item).then(
+        () => this.settle(sessionId, item),
+        error => {
+          if (error instanceof PluginError && error.code === 'lf.conflict.generation_running') this.retry(sessionId, item, index, this.busyMs)
+          else this.retry(sessionId, item, index + 1)
+        },
+      )
+    }, delay)
+    timer.unref?.()
+  }
+
+  /** The receipt is stored: the draft is done, and its continuation is now owed. */
+  private settle(sessionId: string, item: Unsaved) {
+    this.setList(this.unsaved, sessionId, (this.unsaved.get(sessionId) ?? []).filter(entry => entry !== item))
+    const owed = { messageIndex: item.messageIndex, draftIndex: item.draftIndex, tool: item.tool, label: draftLabel(item.tool) }
+    this.setList(this.owed, sessionId, [...(this.owed.get(sessionId) ?? []).filter(entry => entry.messageIndex !== item.messageIndex || entry.draftIndex !== item.draftIndex), owed])
+    this.save()
+  }
+
+  private setList<T>(map: Map<string, T[]>, sessionId: string, list: T[]) {
+    if (list.length) map.set(sessionId, list)
+    else map.delete(sessionId)
+  }
+
+  private load() {
+    if (!this.options.file || !existsSync(this.options.file)) return
+    try {
+      const ledger = JSON.parse(readFileSync(this.options.file, 'utf8')) as Partial<Ledger>
+      for (const [sessionId, list] of Object.entries(ledger.owed ?? {})) this.setList(this.owed, sessionId, list)
+      for (const [sessionId, list] of Object.entries(ledger.unsaved ?? {})) {
+        this.setList(this.unsaved, sessionId, list)
+        // A restart interrupted these retries: start them again.
+        for (const item of list) if (item.state === 'syncing') this.retry(sessionId, item, 0)
+      }
+    } catch { /* an unreadable ledger starts empty */ }
+  }
+
+  private save() {
+    if (!this.options.file) return
+    const ledger: Ledger = { unsaved: Object.fromEntries(this.unsaved), owed: Object.fromEntries(this.owed) }
+    try {
+      mkdirSync(dirname(this.options.file), { recursive: true })
+      writeFileSync(this.options.file, JSON.stringify(ledger), { mode: 0o600 })
+    } catch { /* kept in memory for this run */ }
   }
 }

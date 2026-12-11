@@ -174,10 +174,13 @@ export class LoopForgeModels {
     // DSH's own housekeeping calls are answered locally: sending them to
     // LoopForge would open extra conversations.
     if (options.purpose) {
-      yield* textReply(options.purpose === 'session-title' ? titleFrom(messages) : 'The full conversation is kept by the LoopForge assistant session for this DSH session.')
+      yield* textReply(options.purpose === 'session-title' ? titleFrom(messages) : msg('turn.compactionNote'))
       return
     }
-    const dshSessionId = options.sessionId ? String(options.sessionId) : 'default'
+    // Without the DSH session there is no conversation to bind to; a shared
+    // fallback id would merge unrelated conversations into one.
+    if (!options.sessionId) throw new PluginError('plugin.not_in_conversation', msg('error.noSession'))
+    const dshSessionId = String(options.sessionId)
     const traceId = newTraceId()
     const record = this.deps.traces.open(traceId, 'llm.turn')
     this.deps.onTurn(dshSessionId)
@@ -223,7 +226,7 @@ export class LoopForgeModels {
     const approvalMode = await this.deps.approvalOf(dshSessionId)
     const traceId = this.deps.traces.current()?.traceId
     const generator = chatTurn(this.deps.client(), this.deps.drafts, dshSessionId, {
-      message: typed.content || (files.length ? '（见附件）' : '(empty message)'),
+      message: typed.content || msg(files.length ? 'turn.seeAttachments' : 'turn.emptyMessage'),
       references: typed.references,
       files,
       history: conversation.slice(0, Math.max(latest, 0)).map(message => ({ ...message, content: extractReferences(message.content).content })),

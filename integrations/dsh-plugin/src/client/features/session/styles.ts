@@ -51,6 +51,8 @@ export const SESSION_CSS = String.raw`
 .lfc-models { display: flex; flex-direction: column; min-width: 0; padding: 6px 6px 4px; }
 .lfc-model-list { flex: 1; max-height: 290px; }
 .lfc-foot { border-top: .5px solid var(--lf-line); padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.lfc-note { display: flex; align-items: center; gap: 6px; margin: 0; padding: 7px 12px; border-top: .5px solid var(--lf-line); color: var(--lf-fg3); font-size: 11.5px; line-height: 16px; }
+.lfc-note > svg { flex: none; }
 .lfc-row { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--lf-fg); font: inherit; cursor: pointer; }
 .lfc-row:hover { background: var(--lf-hover); }
 .lfc-row-label { color: var(--lf-fg2); }

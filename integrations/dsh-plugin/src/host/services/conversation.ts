@@ -171,7 +171,7 @@ export class ConversationService {
     const sessionId = assistantSessionId(dshSessionId)
     const base = { studioUrl: this.studioUrl(), sessionId }
     const session = await client.find<Session>(sessionPath(sessionId))
-    const none = { drafts: [] as ReturnType<typeof pendingDrafts>, approvals: [] as Awaited<ReturnType<Drafts['nativeApprovals']>> }
+    const none = { drafts: [] as ReturnType<typeof pendingDrafts>, approvals: [] as Awaited<ReturnType<Drafts['nativeApprovals']>>, continuations: [] as ReturnType<Drafts['owedContinuations']> }
     if (!session) {
       return { ...base, exists: false, title: '', projectId: '', runs: [], workflows: [], roles: [], files: [], workspace: { available: false, runId: '', reason: '', changes: [] as { path: string; repository: string; status: string }[] }, pendingCount: 0, confirmations: none, generating: false, active: false }
     }
@@ -184,8 +184,12 @@ export class ConversationService {
     ])
     const generating = generation?.status === 'running'
     const confirmations = {
-      drafts: generating ? [] : pendingDrafts(session).map(draft => ({ ...draft, syncing: this.drafts.isPending(sessionId, draft.messageIndex, draft.draftIndex) })),
+      drafts: generating ? [] : pendingDrafts(session).map(draft => {
+        const receipt = this.drafts.receiptState(sessionId, draft.messageIndex, draft.draftIndex)
+        return { ...draft, ...(receipt ? { receipt } : {}) }
+      }),
       approvals: generating ? await this.drafts.nativeApprovals(sessionId).catch(() => []) : [],
+      continuations: this.drafts.owedContinuations(sessionId),
     }
     const extra = [...new Set(details.map(run => ('workflowId' in run ? run.workflowId : '')).filter(id => id && !refs.workflows.includes(id)))]
     const workflows = [...await known, ...await Promise.all(extra.map(id => this.workflowSummary(id)))]

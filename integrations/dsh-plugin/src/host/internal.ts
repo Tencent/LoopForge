@@ -2,7 +2,7 @@
 export { asPluginError, errorBody, fromLoopForge, PluginError } from './errors.js'
 export { pathTemplate, redact, TraceStore } from './trace.js'
 export { resolveSettings } from './config.js'
-export { LoopForgeClient, readEvents } from './loopforge/client.js'
+export { LoopForgeClient, readEvents, traceparent } from './loopforge/client.js'
 export { chatTurn } from './llm/turn.js'
 export { attachedFiles, citesDshSessions, conversationMessages, thoughtText } from './llm/adapter.js'
 export { LOOPFORGE_COMMAND_SHADOWS, shadowCommands } from './commands.js'

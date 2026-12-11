@@ -1,3 +1,4 @@
+import { compatIssues } from '../compat/HostCompat'
 import { request } from './api'
 import type { LfError } from './errors'
 import type { T } from './locale'
@@ -56,12 +57,14 @@ interface Report {
 /** Everything the configuration page's "copy all diagnostics" shares. */
 export async function fullReport(t: T): Promise<string> {
   const report = await request<Report>('/diagnostics/report', { op: 'diagnostics.report' })
+  const compat = compatIssues()
   const lines = [
     t('diag.titleFull'),
     `${t('diag.time')}: ${new Date().toISOString()}`,
     `${t('diag.plugin')}: ${__PACKAGE_NAME__} ${report.plugin} · DSH ${report.dsh || t('diag.unknown')} · Node ${report.node} · ${t('diag.browser')} ${browser()}`,
     `${t('diag.settings')}: ${Object.entries(report.settings).map(([key, value]) => `${key}=${value}`).join(' · ')}`,
     `${t('diag.folder')}: ${report.workspace.id ? t('diag.registered') : t('diag.unregistered')}`,
+    `${t('diag.compat')}: ${compat.length ? t('diag.compatIssues', { list: compat.join(', ') }) : t('diag.compatOk')}`,
     `${t('diag.recent', { count: report.errors.length })}:`,
     ...(report.errors.length
       ? report.errors.flatMap(record => [

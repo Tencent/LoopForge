@@ -55,7 +55,7 @@ Traces are kept in Host memory only (the latest 200) and are cleared when DSH re
 dsh plugin --profile web remove @tencent/loopforge-dsh
 ```
 
-To delete stored credentials as well, remove `LOOPFORGE_TOKEN` from `$DSH_HOME/.credentials.yaml` and the `loopforge-dsh` row from the profile's `cordis.patch.yml`. The empty folder `$DSH_HOME/loopforge/workspace` can also be deleted.
+To delete stored credentials as well, remove `LOOPFORGE_TOKEN` from `$DSH_HOME/.credentials.yaml` and the `loopforge-dsh` row from the profile's `cordis.patch.yml`. The empty folder `$DSH_HOME/loopforge/workspace` can also be deleted, as can `$DSH_HOME/loopforge/receipts.json`, which keeps the results of confirmed operations that have not been written back to LoopForge yet.
 
 ## Architecture
 

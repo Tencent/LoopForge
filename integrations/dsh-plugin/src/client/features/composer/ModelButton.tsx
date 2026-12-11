@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ErrorNotice } from '../../ui/ErrorNotice'
-import { Check, ChevronDown, ChevronRight, Search } from '../../ui/icons'
+import { Check, ChevronDown, ChevronRight, Lock, Search } from '../../ui/icons'
 import { Popover, usePopover } from '../../ui/overlay'
 import { useLf } from '../../ui/root'
 import { BrandMark, engineLogo, modelBrand } from '../session/brand'
@@ -89,6 +89,10 @@ function Picker({ data, current, onSelect, onDone }: {
   useEffect(() => { if (pane === 'models') search.current?.focus() }, [pane, engineId])
 
   const engines = data.engines.filter(engine => data.models.some(model => model.engine === engine.id))
+  const lockNote = data.lockedEngine && engines.some(engine => engine.id !== data.lockedEngine)
+    ? t('composer.locked', { engine: data.engines.find(e => e.id === data.lockedEngine)?.name ?? data.lockedEngine })
+    : ''
+  const lockNoteId = useId()
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
     return data.models.filter(model => model.engine === engineId && (!q || `${model.name} ${model.id} ${model.family ?? ''}`.toLowerCase().includes(q)))
@@ -115,7 +119,8 @@ function Picker({ data, current, onSelect, onDone }: {
             const disabled = !engine.configured || locked
             return (
               <button key={engine.id} type="button" className={`lfc-engine${engine.id === engineId ? ' is-active' : ''}`} aria-pressed={engine.id === engineId}
-                disabled={disabled} title={locked ? t('composer.locked', { engine: data.engines.find(e => e.id === data.lockedEngine)?.name ?? data.lockedEngine }) : !engine.configured ? t('composer.unconfigured') : engine.name}
+                disabled={disabled} title={locked ? lockNote : !engine.configured ? t('composer.unconfigured') : engine.name}
+                aria-describedby={locked ? lockNoteId : undefined}
                 onClick={() => { setEngineId(engine.id); setQuery('') }}>
                 <BrandMark name={engineLogo(engine.id)} label={engine.name} size={18} />
                 <span className="lfc-engine-name">{engine.name}</span>
@@ -148,6 +153,7 @@ function Picker({ data, current, onSelect, onDone }: {
           </div>
         </div>
       </div>
+      {lockNote ? <p id={lockNoteId} className="lfc-note"><Lock size={12} />{lockNote}</p> : null}
       {currentModel?.efforts.length ? (
         <div className="lfc-foot">
           <button type="button" className="lfc-row" onClick={() => setPane('effort')}>

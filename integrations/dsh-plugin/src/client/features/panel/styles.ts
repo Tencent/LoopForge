@@ -66,7 +66,8 @@ export const PANEL_CSS = String.raw`
 .lfx-error { padding: 10px 12px 0; }
 .lfx-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; animation: lfx-fade var(--lf-base) var(--lf-ease); }
 @keyframes lfx-fade { from { opacity: 0; } to { opacity: 1; } }
-.lfx-title { display: inline-flex; align-items: center; gap: 6px; }
+/* The tab's close button sits over the end of its title: leave it room. */
+.lfx-title { display: inline-flex; align-items: center; gap: 6px; padding-right: 18px; }
 .lfx-blank { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 64px 24px 40px; animation: lf-rise var(--lf-slow) var(--lf-ease-out); }
 .lfx-blank-icon { position: relative; display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 18px; border-radius: 16px; corner-shape: squircle; color: var(--lf-fg2); background: linear-gradient(180deg, var(--lf-surface), color-mix(in srgb, var(--lf-sunken) 70%, var(--lf-surface))); box-shadow: 0 0 0 .5px var(--lf-line), 0 1px 2px color-mix(in srgb, var(--lf-fg) 5%, transparent), 0 6px 16px -6px color-mix(in srgb, var(--lf-fg) 12%, transparent); }
 .lfx-blank-icon::before { content: ''; position: absolute; inset: -9px; border-radius: 22px; corner-shape: squircle; border: 1px dashed color-mix(in srgb, var(--lf-fg) 10%, transparent); }

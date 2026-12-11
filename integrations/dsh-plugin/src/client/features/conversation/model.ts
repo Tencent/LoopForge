@@ -37,8 +37,11 @@ export interface Draft {
   review?: string
   proposal?: { timing: string; expiresAt: string }
   decision?: string
-  syncing?: boolean
+  /** The operation ran; its result is being written back, or writing it back gave up. */
+  receipt?: 'syncing' | 'failed'
 }
+/** A confirmed write whose result is now stored: its continuation can be sent. */
+export interface OwedContinuation { messageIndex: number; draftIndex: number; tool: string; label: string }
 export interface NativeApproval { id: string; tool: string; summary: string; input: unknown; createdAt: string }
 export interface FileItem { id: string; name: string; path?: string; mediaType?: string; mimeType?: string; size?: number; nodeId?: string; source: 'attachment' | 'artifact'; runId?: string; runName?: string }
 export interface ConversationView {
@@ -57,7 +60,7 @@ export interface ConversationView {
   roles?: { id: string; name: string }[]
   files?: FileItem[]
   workspace?: { available: boolean; runId: string; reason: string; changes: { path: string; repository: string; status: string }[] }
-  confirmations?: { drafts: Draft[]; approvals: NativeApproval[] }
+  confirmations?: { drafts: Draft[]; approvals: NativeApproval[]; continuations?: OwedContinuation[] }
 }
 
 const POLL_GENERATING_MS = 2_500
@@ -94,7 +97,8 @@ export function pendingItems(view: ConversationView | undefined): PendingItem[] 
   const isApproveFor = (draft: Draft, runId: string, nodeId: string) =>
     draft.tool === 'runs_approve' && (draft.path?.id === runId || draft.path?.runId === runId) && (!draft.body?.nodeId || draft.body.nodeId === nodeId)
   const gates: PendingItem[] = (view.runs ?? []).flatMap(run => run.waiting.map(nodeId => {
-    const draft = drafts.find(entry => isApproveFor(entry, run.id, nodeId))
+    // A draft that already ran keeps its own card: it offers the write-back, not approval.
+    const draft = drafts.find(entry => !entry.receipt && isApproveFor(entry, run.id, nodeId))
     if (draft) used.add(draft)
     const index = run.nodes.findIndex(node => node.id === nodeId)
     return { kind: 'gate' as const, key: `gate:${run.id}:${nodeId}`, run, nodeId, nodeName: run.nodes[index]?.name ?? nodeId, step: index + 1, draft }
@@ -125,6 +129,16 @@ export function confirmDraft(sessionId: string, draft: Draft) {
     body: { session: sessionId, kind: 'draft', messageIndex: draft.messageIndex, draftIndex: draft.draftIndex, expected: operationOf(draft) },
     op: 'confirm',
   })
+}
+
+/** Writes back the result of an operation that already ran, after automatic retries gave up. */
+export function retryReceipt(sessionId: string, draft: Draft) {
+  return request<{ receipt: 'saved' }>('/confirm', { body: { session: sessionId, kind: 'receipt', messageIndex: draft.messageIndex, draftIndex: draft.draftIndex }, op: 'confirm' })
+}
+
+/** Takes an owed continuation; empty when another page already took it. */
+export function claimContinuation(sessionId: string, owed: OwedContinuation) {
+  return request<{ continuation?: string }>('/confirm', { body: { session: sessionId, kind: 'continue', messageIndex: owed.messageIndex, draftIndex: owed.draftIndex }, op: 'confirm' })
 }
 
 export function decideProposal(sessionId: string, draft: Draft, decision: 'declined' | 'muted') {

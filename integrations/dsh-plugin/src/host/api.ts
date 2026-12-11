@@ -211,6 +211,11 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               return await drafts.decideProposal(sessionId, indexField(input.messageIndex), indexField(input.draftIndex), textField(input.decision), signal)
             case 'native':
               return await drafts.decideNative(sessionId, textField(input.approvalId), textField(input.decision), signal)
+            case 'receipt':
+              return await drafts.retryReceipt(sessionId, indexField(input.messageIndex), indexField(input.draftIndex))
+            case 'continue':
+              // Empty when another page already took it: send nothing then.
+              return drafts.claimContinuation(sessionId, indexField(input.messageIndex), indexField(input.draftIndex)) ?? {}
             default:
               throw new PluginError('plugin.invalid_input', msg('error.kind'))
           }

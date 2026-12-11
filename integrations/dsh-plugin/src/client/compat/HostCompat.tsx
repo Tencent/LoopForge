@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { hostText, tr } from '../core/locale'
 import { LOOPFORGE_SESSION_ICON_CSS } from './WorkspaceIcon'
 
 // The only place the plugin affects host-rendered elements. Rendered by a
@@ -16,7 +18,7 @@ export const HOST_RULES: { slot: string; selector: string }[] = [
   { slot: 'conversation.hero.agentPreset', selector: '[data-slot="conversation.hero.agentPreset"]>*:not(.lf)' },
   // The agent-preset label ("标准模式") beside the title: the folder is the mode.
   { slot: 'conversation.session.header.actions', selector: '[data-slot="conversation.session.header.actions"]>span[class$="_label"]:not(.lf)' },
-  { slot: 'conversation.session.header.utilities', selector: '[data-slot="conversation.session.header.utilities"]>:has([class*="_split"])' },
+  { slot: 'conversation.session.header.utilities', selector: '[data-slot="conversation.session.header.utilities"]>:has([data-open-target])' },
   { slot: 'conversation.chat.assistant-actions', selector: '[data-slot="conversation.chat.assistant-actions"]>*' },
   { slot: 'conversation.chat.assistant-actions', selector: '[data-slot="conversation.chat.assistant-actions"]~button' },
 ]
@@ -85,12 +87,62 @@ const GUIDE = `
 
 const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${TRAJECTORY}\n${GUIDE}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
-export function HostCompat() {
-  return <style data-lf-compat="">{CSS}</style>
+// The composer's own hint offers "@ files or sessions", which a LoopForge
+// conversation does not take. DSH draws the hint in a separate element and has
+// no per-session text for it, so its default and new-conversation wordings are
+// matched exactly (read from DSH's own locale) and covered with LoopForge's;
+// every other hint (queueing, plan mode, offline) keeps DSH's words.
+function placeholderCss(): string {
+  const rules: string[] = []
+  for (const [hostKey, ownKey] of [['placeholder.default', 'compat.placeholder'], ['placeholder.hero', 'compat.placeholderHero']] as const) {
+    const host = hostText('conversation', hostKey)
+    if (!host) continue
+    const input = `[data-composer-input][data-placeholder=${JSON.stringify(host)}]`
+    rules.push(`:has(> ${input}) > [data-composer-placeholder] { visibility: hidden; }
+:has(> ${input}) > [data-composer-placeholder]::after { content: ${JSON.stringify(tr(ownKey))}; visibility: visible; position: absolute; inset: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`)
+  }
+  return rules.join('\n')
 }
 
-/** Which host slots the rules expect but the page does not have (reported in diagnostics). */
-export function missingHostSlots(): string[] {
-  const slots = new Set(HOST_RULES.map(rule => rule.slot))
-  return [...slots].filter(slot => !document.querySelector(`[data-slot="${slot}"]`))
+export function HostCompat() {
+  useEffect(() => scheduleCompatCheck(), [])
+  return <style data-lf-compat="">{`${CSS}\n${placeholderCss()}`}</style>
+}
+
+// What the rules above rely on, checked while a LoopForge conversation is on
+// screen. Each probe names a part of DSH's page and what must be inside it
+// whenever it is there; a DSH release that renames or removes the inner part
+// would silently bring the hidden control back, so it is reported instead.
+const PROBES: { id: string; where: string; expect: string }[] = [
+  { id: 'input.model', where: '[data-composer-input]', expect: '[data-slot="conversation.input.model"]' },
+  { id: 'input.permission', where: '[data-composer-input]', expect: '[data-slot="conversation.input.permission"]' },
+  // DSH draws the hint only while the draft is empty.
+  { id: 'input.placeholder', where: '[data-composer-input]:not(:has([data-lexical-text]))', expect: '[data-composer-placeholder]' },
+  { id: 'header.actions', where: '[data-slot="conversation.session.header"]', expect: '[data-slot="conversation.session.header.actions"]' },
+  { id: 'header.modeLabel', where: '[data-slot="conversation.session.header.actions"]', expect: '[data-slot="conversation.session.header.actions"]>span[class$="_label"]:not(.lf)' },
+  { id: 'header.trajectoryTab', where: '[data-slot="conversation.session.header"] [role="tablist"]', expect: '[data-slot="conversation.session.header"] [role="tablist"] > [role="tab"]:nth-last-child(2):not(:first-child)' },
+  { id: 'header.viewArea', where: '[data-slot="conversation.view"]', expect: '[class*="_viewArea"] > [data-slot="conversation.view"]' },
+]
+
+const issues = new Set<string>()
+let timer: ReturnType<typeof setTimeout> | undefined
+
+function runCompatCheck() {
+  for (const probe of PROBES) {
+    if (!document.querySelector(probe.where)) continue
+    if (document.querySelector(probe.expect)) issues.delete(probe.id)
+    else issues.add(probe.id)
+  }
+}
+
+/** Checks once the page has settled; several mounted copies share one check. */
+function scheduleCompatCheck(): () => void {
+  clearTimeout(timer)
+  timer = setTimeout(runCompatCheck, 1500)
+  return () => clearTimeout(timer)
+}
+
+/** The DSH page parts the compatibility rules could not find (reported in diagnostics). */
+export function compatIssues(): string[] {
+  return [...issues].sort()
 }
