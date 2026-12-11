@@ -23,6 +23,7 @@ export type ErrorCode =
   | 'runner.unavailable'
   | 'plugin.not_in_conversation'
   | 'plugin.invalid_input'
+  | 'plugin.unsupported_reference'
   | 'unknown'
 
 interface Kind { status: number; retryable: boolean; actions: ErrorAction[] }
@@ -46,6 +47,7 @@ const KINDS: Record<ErrorCode, Kind> = {
   'runner.unavailable': { status: 409, retryable: false, actions: ['open_settings'] },
   'plugin.not_in_conversation': { status: 403, retryable: false, actions: [] },
   'plugin.invalid_input': { status: 400, retryable: false, actions: [] },
+  'plugin.unsupported_reference': { status: 400, retryable: false, actions: [] },
   unknown: { status: 500, retryable: true, actions: ['retry'] },
 }
 

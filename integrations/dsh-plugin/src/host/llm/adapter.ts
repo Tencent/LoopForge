@@ -1,4 +1,4 @@
-import { asPluginError } from '../errors.js'
+import { asPluginError, PluginError } from '../errors.js'
 import type { LoopForgeClient } from '../loopforge/client.js'
 import type { Activity, ExecutionTarget, KnowledgeRef, Message } from '../loopforge/types.js'
 import { extractReferences } from '../references.js'
@@ -38,6 +38,15 @@ export function conversationMessages(messages: DshMessage[]): Message[] {
     .filter(message => (message.role === 'user' && (!message.source || message.source.kind === 'user')) || message.role === 'assistant')
     .map(message => ({ role: message.role as Message['role'], content: messageText(message) }))
     .filter(message => message.content)
+}
+
+// DSH appends a snapshot of each `@` cited DSH session after the citing message.
+const SESSION_SNAPSHOT = '<referenced-sessions>'
+
+/** Whether the turn being sent cites DSH sessions, which LoopForge has no notion of. */
+export function citesDshSessions(messages: DshMessage[]): boolean {
+  const start = messages.findLastIndex(message => message.role === 'assistant') + 1
+  return messages.slice(start).some(message => message.role === 'user' && messageText(message).includes(SESSION_SNAPSHOT))
 }
 
 function titleFrom(messages: DshMessage[]): string {
@@ -157,6 +166,9 @@ export class LoopForgeModels {
   }
 
   private async turn(options: Record<string, any>, messages: DshMessage[], dshSessionId: string) {
+    if (citesDshSessions(messages)) {
+      throw new PluginError('plugin.unsupported_reference', 'LoopForge 不支持引用 DSH 对话，这条消息没有发送。', { detail: '删掉其中的 DSH 对话引用后重新发送；要引用 LoopForge 的角色、技能、需求、LOOP、运行或仓库，在 @ 菜单的 LoopForge 分组里选。' })
+    }
     const conversation = conversationMessages(messages)
     const latest = conversation.findLastIndex(message => message.role === 'user')
     const typed = extractReferences(latest >= 0 ? conversation[latest].content : '')

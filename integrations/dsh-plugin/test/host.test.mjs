@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
-  CatalogService, ComposerService, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
+  CatalogService, ComposerService, citesDshSessions, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -340,6 +340,14 @@ describe('@ menu catalog', () => {
 })
 
 describe('routing and references', () => {
+  it('notices a turn citing DSH sessions, which LoopForge cannot use', () => {
+    const user = (text, kind = 'user') => ({ role: 'user', content: [{ type: 'text', text }], source: { kind } })
+    const snapshot = user('## Referenced sessions\n<referenced-sessions>\n[]\n</referenced-sessions>', 'context')
+    assert.equal(citesDshSessions([user('看看 @旧会话'), snapshot]), true)
+    assert.equal(citesDshSessions([user('看看 @旧会话'), snapshot, { role: 'assistant', content: 'x' }, user('继续')]), false)
+    assert.equal(citesDshSessions([user('@平台验收 · 脚本与审批 请看')]), false)
+  })
+
   it('answers sessions in the LoopForge folder only', () => {
     const workspace = new LoopForgeWorkspace('/home/me/.dsh/loopforge/workspace')
     workspace.attach({ id: 'w', path: '/home/me/.dsh/loopforge/workspace', sessionIds: ['moved-in'] })
