@@ -63,7 +63,15 @@ ${COMMAND}:has([class*="_itemIcon"] path[d^="M4.74024 9.11029"]),
 [data-trigger-menu] [data-source="command"] { display: none !important; }
 `
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${LOOPFORGE_SESSION_ICON_CSS}`
+// DSH's own 轨迹 (its system prompt and tools, which LoopForge never receives)
+// gives way to the LoopForge one, the last tab: the tab before it, unless that
+// is the first, and its content if it was left open.
+const TRAJECTORY = `
+[data-slot="conversation.session.header"] [role="tablist"] > [role="tab"]:nth-last-child(2):not(:first-child),
+[class*="_viewArea"] > [data-slot="conversation.view"] > :not(.lf):not(:has([data-slot="conversation.chat.flow"])) { display: none !important; }
+`
+
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${TRAJECTORY}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>

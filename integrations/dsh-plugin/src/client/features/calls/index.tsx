@@ -7,9 +7,10 @@ import { CALLS_CSS } from './styles'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /**
- * The "调用日志" conversation view. DSH's views are shared by every session,
- * so the view is registered only while a LoopForge conversation is on screen
- * (its header mounts `core.showCallLog`) and removed when none is.
+ * The 轨迹 of a LoopForge conversation: LoopForge's record of each turn. DSH's
+ * views are shared by every session, so this one is registered only while a
+ * LoopForge conversation is on screen (its header mounts `core.showCallLog`);
+ * it sorts after DSH's own 轨迹, which the compatibility rules hide there.
  */
 export function callsFeature(core: LfCore) {
   core.extraStyles.push({ id: 'calls', css: CALLS_CSS })
@@ -25,8 +26,8 @@ export function callsFeature(core: LfCore) {
     dispose = ctx.slots.inject('conversation.view', () => ctx.slots.register({
       name: 'conversation.view',
       id: 'loopforge-calls',
-      order: 5,
-      label: () => '调用日志',
+      order: 11,
+      label: () => '轨迹',
       locale: NS,
       inject: (sessionId: string) => ({ sessionId }),
     }, View))

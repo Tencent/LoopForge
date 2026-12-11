@@ -75,7 +75,7 @@ export function CallLogView({ core, sessionId }: { core: LfCore; sessionId: stri
     <div className="lfl-root">
       <header className="lfl-head">
         <div className="lfl-title">
-          <h2>调用日志</h2>
+          <h2>轨迹</h2>
           <p>LoopForge 记录的每一轮：CLI 调用、工具调用与事件时间线</p>
         </div>
         <button type="button" className="lf-btn is-ghost" onClick={() => resource.refresh({ force: true })} disabled={loading} aria-label="刷新">
