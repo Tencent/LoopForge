@@ -264,7 +264,6 @@ function renderFirstDeliveryGuide(project,projectIssues,ready){
 }
 
 function renderIssues(){
-  if(typeof refreshReqBreakdown==='function')refreshReqBreakdown();
   const canCreate=issueProjectWritable(state.projectFilter);
   const newIssue=$('#newIssue');
   if(newIssue)newIssue.disabled=!canCreate;
@@ -605,6 +604,7 @@ function applyIssueSnapshot(ticket,data){
   state.issueSnapshotReady=true;
   state.issueSnapshotError='';
   state.issueSnapshotAt=Date.now();
+  if(Array.isArray(data.issues)&&typeof refreshReqBreakdown==='function')refreshReqBreakdown();
   return true;
 }
 // A successful local write is newer than every snapshot requested before it,

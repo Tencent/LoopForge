@@ -194,12 +194,11 @@ function renderReqWorkflowPreview(){
 // prerequisites: waiting on one of them always forms a cycle.
 // Requirements the wizard knows apart from the list: a parent opened from
 // its own link before the list loaded.
-const reqKnownIssues=new Map();
+let reqParentDetail=null;
 function reqProjectIssues(){
   const projectId=currentProject()?.id;
   const list=(state.data.issues||[]).filter(x=>x.projectId===projectId);
-  const ids=new Set(list.map(x=>x.id));
-  for(const x of reqKnownIssues.values())if(x.projectId===projectId&&!ids.has(x.id))list.push(x);
+  if(reqParentDetail?.projectId===projectId&&!list.some(issue=>issue.id===reqParentDetail.id))list.push(reqParentDetail);
   return list.sort((a,b)=>(a.number||0)-(b.number||0));
 }
 function selectedReqParentId(){
@@ -506,6 +505,7 @@ function clearRequirementComposer(){
   try{sessionStorage.removeItem('agentflow.requirementComposer')}catch{}
 }
 function resetRequirementComposer(){
+  reqParentDetail=null;
   Object.assign(state,{reqCreating:'',reqTarget:'local',reqDelivery:'sop'});
   const preview=$('#reqWorkflowPreview');if(preview)preview.open=false;
   const breakdown=$('#reqBreakdown');if(breakdown)breakdown.open=false;
@@ -544,7 +544,7 @@ function applyRequirementComposerDraft(raw){
 }
 function restoreRequirementComposer(){
   const raw=readRequirementComposerDraft();
-  if(!raw?.open)return false;
+  if(!raw?.open || (raw.projectId&&raw.projectId!==currentProject()?.id))return false;
   applyRequirementComposerDraft(raw);
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
@@ -563,12 +563,14 @@ function openRequirementWizard(options){
   if(!(state.data.projects||[]).length){switchView('projects');return toast('请先创建项目')}
   const parentId=typeof options?.parentId==='string'?options.parentId:'';
   if(requirementComposerOpen()){
+    if(options?.parent)reqParentDetail=options.parent;
     if(parentId){renderReqBreakdown({parentId});$('#reqBreakdown').open=true;persistRequirementComposer()}
     setTimeout(()=>$('#chatInput')?.focus(),0);
     return;
   }
   resetRequirementComposer();
   clearRequirementComposer();
+  reqParentDetail=options?.parent||null;
   if(parentId){
     renderReqBreakdown({parentId});
     const breakdown=$('#reqBreakdown');if(breakdown)breakdown.open=true;
@@ -582,10 +584,9 @@ async function openChildRequirementWizard(parentId){
   const detail=state.issueDetailData?.issue;
   const parent=(state.data.issues||[]).find(x=>x.id===parentId)||(detail?.id===parentId?detail:null);
   if(!parent)return toast(lfT('需求还在加载，请稍后再试','The requirement is still loading. Try again in a moment.'));
-  reqKnownIssues.set(parent.id,parent);
   if(parent.projectId&&parent.projectId!==currentProject()?.id&&!await selectProject(parent.projectId))return;
   closeIssueDrawer();
-  openRequirementWizard({parentId});
+  openRequirementWizard({parentId,parent});
 }
 function parseClarifyPayload(data){
   if(data?.parsed && typeof data.parsed==='object') return normalizeClarifyParsed(data.parsed);

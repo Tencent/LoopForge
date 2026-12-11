@@ -116,7 +116,7 @@ test('a draft restored before the list loads keeps its parent and prerequisites'
   assert.equal($('#reqParent').value, 'sys', 'kept under a placeholder');
   assert.deepEqual(json(app, 'selectedReqDependsOn()'), ['web']);
   assert.equal(json(app, 'readRequirementComposerDraft()').parentId, 'sys', 'saving the draft keeps it');
-  app.evaluate(`state.data.issues=${JSON.stringify(issues)};renderIssues()`);
+  app.evaluate(`applyIssueSnapshot(issueSnapshotTicket(),{issues:${JSON.stringify(issues)}})`);
   assert.equal($('#reqParent').value, 'sys');
   assert.match($('#reqParent').selectedOptions[0].textContent, /统一账号体系/);
   assert.deepEqual(json(app, 'selectedReqDependsOn()'), ['web']);
