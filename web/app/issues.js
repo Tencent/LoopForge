@@ -671,6 +671,13 @@ function fillIssueRepositories(projectId,selected){
     const checked=sel.includes(r.id)?' checked':'';
     return `<label class="repo-check"><input type="checkbox" value="${escapeHTML(r.id)}"${checked}><span>${escapeHTML(r.name)} · ${escapeHTML(r.defaultBranch)}${r.id===def?'（默认）':''}</span></label>`;
   }).join('');
+  const bulk=$('#issueRepoBulk');if(bulk)bulk.hidden=repos.length<2;
+}
+// Select every repository, or invert the selection (with all selected this
+// clears the list, so picking one of many repositories takes two clicks).
+function bulkSelectIssueRepositories(mode){
+  document.querySelectorAll('#issueRepoChecks input[type="checkbox"]').forEach(input=>{input.checked=mode==='all'||!input.checked});
+  refreshIssueBaseBranchInput();
 }
 function selectedIssueRepositoryIds(){
   return [...document.querySelectorAll('#issueRepoChecks input[type="checkbox"]:checked')].map(i=>i.value).filter(Boolean);
@@ -795,6 +802,7 @@ function openIssue(issue=null){
   renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
   f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(f.elements.projectId.value,{id:v.id});renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
+  const repoBulk=$('#issueRepoBulk');if(repoBulk)repoBulk.onclick=e=>{const mode=e.target.closest('[data-repo-bulk]')?.dataset.repoBulk;if(mode)bulkSelectIssueRepositories(mode)};
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
   let stateHtml=task?`最近任务 ${escapeHTML(task.id)} · ${taskStatusLabel(task.status)} · Run ${escapeHTML(task.runId)}`:'';

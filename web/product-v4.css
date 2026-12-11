@@ -2498,6 +2498,11 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 .repo-checks .repo-check input[type=checkbox],
 #issueForm .repo-checks input[type=checkbox]{margin:0;flex:none}
 .repo-checks .repo-check span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.issue-repo-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.issue-repo-bulk{display:inline-flex;gap:2px}
+.issue-repo-bulk[hidden]{display:none}
+.issue-repo-bulk button{border:0;background:transparent;padding:2px 6px;border-radius:6px;color:var(--blue,#2563eb);font-size:12px;cursor:pointer}
+.issue-repo-bulk button:hover{background:var(--bg-hover,#f6f7f9)}
 .issue-dependency-checks .repo-check small{flex:none;color:var(--muted,#6b7280);font-size:11px}
 .issue-dependency-checks>.muted{margin:4px 6px;font-size:12px}
 /* Long prerequisite titles are nowrap; without a zero minimum they widen
