@@ -178,6 +178,34 @@ function referenceSource(core: LfCore) {
   }
 }
 
+// The `/` commands a LoopForge conversation keeps (see compat UNUSED_COMMANDS), by name and label.
+const KEPT_COMMANDS = ['file', '文件', 'export', '下载日志']
+const subsequence = (needle: string, text: string) => {
+  let at = 0
+  for (const char of text) if (char === needle[at]) at += 1
+  return at === needle.length
+}
+
+/**
+ * In a LoopForge conversation, answers a `/` query that only hidden DSH
+ * commands match with one row of its own, so the menu is not an empty box and
+ * Enter cannot pick a command the person does not see.
+ */
+function commandNotice(core: LfCore) {
+  return {
+    trigger: '/',
+    name: 'loopforge-commands',
+    order: 100,
+    showGroupTitle: false,
+    candidates(session: { sessionId: string }, { query }: { query: string }) {
+      const q = query.trim().toLowerCase()
+      if (!core.isLoopForge(session.sessionId) || !q || KEPT_COMMANDS.some(name => subsequence(q, name))) return Promise.resolve([])
+      return Promise.resolve([{ name: 'LoopForge 会话里没有这个指令', description: '可用：文件（添加附件）、下载日志', icon: KIND_ICONS.more, value: 'none' }])
+    },
+    onPick: () => 'handled' as const,
+  }
+}
+
 /** `@` references and the confirmed-write follow-up, shown as chips in the transcript. */
 export function chatFeature(core: LfCore) {
   core.extraStyles.push({ id: 'chat', css: CHAT_CSS })
@@ -192,6 +220,7 @@ export function chatFeature(core: LfCore) {
     inject: ['slots', 'uiConversation', 'inputTriggers'],
     apply(ctx: any) {
       ctx.effect(() => ctx.inputTriggers.registerSource(referenceSource(core)), 'loopforge-dsh.mentions')
+      ctx.effect(() => ctx.inputTriggers.registerSource(commandNotice(core)), 'loopforge-dsh.command-notice')
       ctx.effect(() => ctx.uiConversation.userText.register(continuationRule), 'loopforge-dsh.continuation-text')
       ctx.effect(() => ctx.uiConversation.userText.register(referenceRule), 'loopforge-dsh.reference-text')
       ctx.effect(() => ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({ name: 'conversation.user.text.node', key: continuationRule.id, priority: 200, locale: NS }, ContinuationChip)), 'loopforge-dsh.continuation-chip')

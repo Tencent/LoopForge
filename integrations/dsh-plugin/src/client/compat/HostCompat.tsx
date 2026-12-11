@@ -48,7 +48,22 @@ const DSH_REFERENCES = `
 [data-trigger-menu] [data-source="reference"] { display: none !important; }
 `
 
-const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${LOOPFORGE_SESSION_ICON_CSS}`
+// `/` commands LoopForge does not use: the four DSH loop commands the Host
+// shadows (registered without a built-in face, so they are the icon-less
+// command rows), DSH's model picker (the LoopForge model button replaces it)
+// and DSH's feedback (it reports on DSH's copy). Rows carry no command name,
+// so the last two are told apart by their glyphs. File and Export stay. The
+// group heading of a typed query goes too; the LoopForge `/` source answers a
+// query that only hidden commands match, so the menu is never an empty box.
+const COMMAND = '[data-trigger-menu] [id^="dsh-slash-option-command-"]'
+const UNUSED_COMMANDS = `
+${COMMAND}:not(:has([class*="_itemIcon"])),
+${COMMAND}:has([class*="_itemIcon"] path[d^="M7.8667 0.349609"]),
+${COMMAND}:has([class*="_itemIcon"] path[d^="M4.74024 9.11029"]),
+[data-trigger-menu] [data-source="command"] { display: none !important; }
+`
+
+const CSS = `${HOST_RULES.map(rule => rule.selector).join(',\n')} { display: none !important; }\n${HERO_OPTIONS}\n${ATTACHMENTS}\n${DSH_REFERENCES}\n${UNUSED_COMMANDS}\n${LOOPFORGE_SESSION_ICON_CSS}`
 
 export function HostCompat() {
   return <style data-lf-compat="">{CSS}</style>
