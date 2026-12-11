@@ -706,8 +706,14 @@ function updateIssueBaseBranchInput(input,hint,repositoryIds){
   input.placeholder=mainBranch?t(`留空从主分支 ${mainBranch} 新建`,`Leave blank to branch from ${mainBranch}`):t('留空从各仓库配置的主分支新建','Leave blank to branch from each repo’s default branch');
   if(hint)hint.textContent=repos.length!==1?'指定继续开发分支时请选择一个仓库；留空从各仓库配置的主分支分别新建工作分支。':'留空从配置主分支新建工作分支；填写时直接继续该已有分支，不新建。';
 }
+// Branches typed in this edit form, by repository. Unticking a repository
+// hides its input; ticking it again brings the branch back. Saving only
+// sends the ticked ones.
+let issueBranchMemo={};
 function refreshIssueBaseBranchInput(){
-  renderIssueRepositoryBranchInputs($('#issueForm')?.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds());
+  const input=$('#issueForm')?.elements.baseBranch,host=$('#issueRepositoryBranches');
+  Object.assign(issueBranchMemo,selectedIssueRepositoryBranches(input,host));
+  renderIssueRepositoryBranchInputs(input,$('#issueBaseBranchHint'),host,selectedIssueRepositoryIds(),{...issueBranchMemo});
 }
 function selectedIssueRepositoryBranches(input,host){
   const branches={};
@@ -799,8 +805,9 @@ function openIssue(issue=null){
   let workflowTouched=Boolean(v.workflowId);
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
-  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
-  f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(f.elements.projectId.value,{id:v.id});renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
+  issueBranchMemo={...(v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)})};
+  renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{...issueBranchMemo});
+  f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(f.elements.projectId.value,{id:v.id});issueBranchMemo={};renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
   $('#issueRepoChecks').onchange=refreshIssueBaseBranchInput;
   const repoBulk=$('#issueRepoBulk');if(repoBulk)repoBulk.onclick=e=>{const mode=e.target.closest('[data-repo-bulk]')?.dataset.repoBulk;if(mode)bulkSelectIssueRepositories(mode)};
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
@@ -1222,6 +1229,12 @@ async function persistIssue(issue){
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
+  // With nothing ticked the server keeps the stored repositories while the
+  // form already dropped their branches; ask for a choice instead.
+  if($('#issueRepoChecks input[type="checkbox"]')&&!selectedIssueRepositoryIds().length){
+    $('#issueRepoChecks')?.scrollIntoView?.({block:'nearest'});
+    return toast(lfT('请至少选择一个代码仓库','Select at least one repository'),'warn');
+  }
   const edit=issueEditAttachmentsState;
   try{
     button.disabled=true;
