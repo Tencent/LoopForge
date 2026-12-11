@@ -15,7 +15,7 @@ export async function fakeLoopForge(routes, { token = 'afp_test' } = {}) {
     const url = new URL(request.url, 'http://fake')
     let body = ''
     for await (const chunk of request) body += chunk
-    const call = { method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers: request.headers, body: body ? JSON.parse(body) : undefined }
+    const call = { method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers: request.headers, body: body ? ((request.headers['content-type'] ?? '').includes('json') ? JSON.parse(body) : body) : undefined }
     calls.push(call)
     if (request.headers.authorization !== `Bearer ${token}`) {
       response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'unauthorized' }))

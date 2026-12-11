@@ -5,7 +5,8 @@ import { extractReferences } from '../references.js'
 import { DEFAULT_MODEL, defaultEffort, type CatalogService } from '../services/catalog.js'
 import type { Drafts } from '../services/drafts.js'
 import { newTraceId, type TraceStore } from '../trace.js'
-import { chatTurn } from './turn.js'
+import { readFile } from 'node:fs/promises'
+import { chatTurn, type LocalFile } from './turn.js'
 
 export const PROVIDER = 'loopforge'
 const TITLE_LIMIT = 30
@@ -26,10 +27,53 @@ export function thoughtText(activity: Activity, written: boolean): string {
 
 interface DshMessage { role: string; content: unknown; source?: { kind?: string } }
 
+// DSH hands every attached file to adapters as this handle text naming its
+// stored copy (dsh-llm fileHandleText); names and paths are JSON strings.
+const FILE_HANDLE = /\[File ("(?:[^"\\]|\\.)*") \((\d+) bytes, sha256:[0-9a-f]+\)(?:: verbatim read-only copy saved at ("(?:[^"\\]|\\.)*")\.[^\]]*| was uploaded[^\]]*)\]/gu
+// LoopForge's own limit for one conversation attachment.
+const ATTACHMENT_LIMIT = 10 * 1024 * 1024
+const MIME_TYPES: Record<string, string> = {
+  txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', yaml: 'text/yaml', yml: 'text/yaml', log: 'text/plain',
+  pdf: 'application/pdf', zip: 'application/zip', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+}
+
 function messageText(message: DshMessage): string {
   if (typeof message.content === 'string') return message.content
   if (!Array.isArray(message.content)) return ''
-  return message.content.filter(block => block?.type === 'text').map(block => block.text).join('\n').trim()
+  return message.content.filter(block => block?.type === 'text').map(block => String(block.text).replace(FILE_HANDLE, '')).join('\n').trim()
+}
+
+export interface ImageRef { attachmentId: string; mediaType: string; bytes: number; name?: string }
+
+/**
+ * The files and images the person attached to the message being sent, ready
+ * to upload to LoopForge. A file LoopForge could not take stops the turn: it
+ * is never dropped silently.
+ */
+export function attachedFiles(messages: DshMessage[], imagePath: (ref: ImageRef) => string | undefined): LocalFile[] {
+  const start = messages.findLastIndex(message => message.role === 'assistant') + 1
+  const files: LocalFile[] = []
+  const take = (name: string, bytes: number, path: string | undefined, mimeType: string) => {
+    if (!path) throw new PluginError('plugin.invalid_input', `读不到附件「${name}」，这条消息没有发送。`, { detail: '重新添加这个附件后再发送。' })
+    if (bytes > ATTACHMENT_LIMIT) throw new PluginError('plugin.invalid_input', `附件「${name}」超过 LoopForge 的 10 MB 上限，这条消息没有发送。`)
+    files.push({ name, mimeType, read: () => readFile(path) })
+  }
+  for (const message of messages.slice(start)) {
+    if (message.role !== 'user' || (message.source && message.source.kind !== 'user') || !Array.isArray(message.content)) continue
+    for (const block of message.content) {
+      if (block?.type === 'image' && block.attachment) {
+        const ref = block.attachment as ImageRef
+        take(ref.name || `image-${files.length + 1}.${ref.mediaType.split('/')[1] ?? 'png'}`, ref.bytes, imagePath(ref), ref.mediaType)
+      }
+      if (block?.type !== 'text') continue
+      for (const found of String(block.text).matchAll(FILE_HANDLE)) {
+        const name = JSON.parse(found[1]!) as string
+        const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+        take(name, Number(found[2]), found[3] ? JSON.parse(found[3]) as string : undefined, MIME_TYPES[extension] ?? 'application/octet-stream')
+      }
+    }
+  }
+  return files
 }
 
 /** What the person typed and what LoopForge answered; DSH's runtime notices stay in DSH. */
@@ -80,6 +124,8 @@ export interface AdapterDeps {
   approvalOf: (dshSessionId: string) => Promise<string>
   placeOf: (dshSessionId: string, signal?: AbortSignal) => Promise<{ projectId: string; knowledgeRefs: KnowledgeRef[]; execution: ExecutionTarget }>
   onTurn: (dshSessionId: string) => void
+  /** Where DSH keeps an attached image's bytes on this machine. */
+  imagePath: (ref: ImageRef) => string | undefined
 }
 
 /**
@@ -169,14 +215,16 @@ export class LoopForgeModels {
     if (citesDshSessions(messages)) {
       throw new PluginError('plugin.unsupported_reference', 'LoopForge 不支持引用 DSH 对话，这条消息没有发送。', { detail: '删掉其中的 DSH 对话引用后重新发送；要引用 LoopForge 的角色、技能、需求、LOOP、运行或仓库，在 @ 菜单的 LoopForge 分组里选。' })
     }
+    const files = attachedFiles(messages, this.deps.imagePath)
     const conversation = conversationMessages(messages)
     const latest = conversation.findLastIndex(message => message.role === 'user')
     const typed = extractReferences(latest >= 0 ? conversation[latest].content : '')
     const approvalMode = await this.deps.approvalOf(dshSessionId)
     const traceId = this.deps.traces.current()?.traceId
     const generator = chatTurn(this.deps.client(), this.deps.drafts, dshSessionId, {
-      message: typed.content || '(empty message)',
+      message: typed.content || (files.length ? '（见附件）' : '(empty message)'),
       references: typed.references,
+      files,
       history: conversation.slice(0, Math.max(latest, 0)).map(message => ({ ...message, content: extractReferences(message.content).content })),
       model: options.model && options.model !== DEFAULT_MODEL ? String(options.model) : undefined,
       effort: options.reasoningEffort ? String(options.reasoningEffort) : undefined,

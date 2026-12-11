@@ -1,7 +1,7 @@
 import type { Settings } from '../config.js'
 import { fromLoopForge, PluginError } from '../errors.js'
 import type { TraceStore } from '../trace.js'
-import type { Generation, McpResult } from './types.js'
+import type { Attachment, Generation, McpResult } from './types.js'
 
 const ERROR_TEXT_LIMIT = 500
 
@@ -10,6 +10,8 @@ type Query = Record<string, string | number | boolean | undefined | null>
 interface RequestOptions {
   query?: Query
   body?: unknown
+  /** Multipart body; fetch sets its own content type. */
+  form?: FormData
   headers?: Record<string, string>
   signal?: AbortSignal
   timeoutMs?: number
@@ -64,7 +66,7 @@ export class LoopForgeClient {
       response = await this.fetchImpl(url, {
         method,
         headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        body: options.form ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
         signal,
       })
     } catch (error) {
@@ -105,6 +107,14 @@ export class LoopForgeClient {
 
   put<T = unknown>(path: string, body: unknown, signal?: AbortSignal) {
     return this.request<T>('PUT', path, { body, signal })
+  }
+
+  /** Uploads one conversation attachment the way LoopForge's chat does; LoopForge checks the project. */
+  upload(file: { name: string; mimeType: string; bytes: Uint8Array }, projectId: string, signal?: AbortSignal) {
+    const form = new FormData()
+    if (projectId) form.set('projectId', projectId)
+    form.set('file', new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.name)
+    return this.request<Attachment>('POST', '/api/assistant/attachments', { form, signal })
   }
 
   /** The resource, or undefined when LoopForge answers 404. */

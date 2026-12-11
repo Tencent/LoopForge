@@ -18,11 +18,14 @@ export interface ModelCatalogReply {
   preferences?: { executor?: string; model?: string; effort?: string; approval?: string }
 }
 
+/** A stored conversation attachment, as LoopForge's upload answers it. */
+export interface Attachment { id: string; name: string; mimeType: string; size: number }
+
 export interface Message {
   role: 'user' | 'assistant'
   content: string
   references?: Reference[]
-  attachments?: { id: string; name?: string; mimeType?: string; size?: number }[]
+  attachments?: (Partial<Attachment> & { id: string })[]
   model?: string
   speakerAgentId?: string
   runIds?: string[]

@@ -1,7 +1,8 @@
 import { Config, dshVersion, resolveSettings, tokenRefOf, workspaceDirectory, type Settings } from './config.js'
 import { apiRoutes } from './api.js'
 import { registrations } from './http/routes.js'
-import { LoopForgeModels, PROVIDER } from './llm/adapter.js'
+import { shadowCommands } from './commands.js'
+import { LoopForgeModels, PROVIDER, type ImageRef } from './llm/adapter.js'
 import { LoopForgeClient } from './loopforge/client.js'
 import { ensureWorkspace, LoopForgeWorkspace, type SessionLike, type WorkspaceRegistry } from './routing.js'
 import { CatalogService, DEFAULT_MODEL } from './services/catalog.js'
@@ -22,6 +23,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
   const logger = ctx.logger?.('loopforge') ?? console
   const traces = new TraceStore()
   let credentials: CredentialsService | undefined
+  let attachments: { imageHostPath(ref: ImageRef): string | undefined } | undefined
   let connectionKey: string | undefined
   let adapterHandle: { replace(providers: string[]): void } | undefined
 
@@ -65,6 +67,7 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
       const execution = await machines.targetFor(settings().runnerId, place.projectId, signal)
       return { projectId: place.projectId, knowledgeRefs: place.knowledgeRefs, execution }
     },
+    imagePath: ref => attachments?.imageHostPath(ref),
     onTurn: dshSessionId => {
       conversation.forget(dshSessionId)
       composer.forget(dshSessionId)
@@ -72,6 +75,10 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
   })
 
   void token.refresh().catch(() => {})
+  ctx.inject(['attachments'], (scoped: Ctx) => {
+    attachments = scoped.attachments
+    scoped.effect(() => () => { attachments = undefined }, 'loopforge-dsh: attachments')
+  })
   ctx.inject(['credentials'], (scoped: Ctx) => {
     credentials = scoped.credentials
     void token.refresh().catch(() => {})
@@ -91,6 +98,12 @@ export function apply(ctx: Ctx, config: Record<string, unknown> = {}) {
 
   ctx.inject(['llm'], (scoped: Ctx) => {
     adapterHandle = scoped.llm.registerAdapter([PROVIDER], models)
+  })
+
+  // DSH commands that drive DSH's own loop are shadowed on LoopForge agents.
+  ctx.on('agent/created', ({ agent }: { agent: { session: SessionLike; ctx: Ctx } }) => {
+    if (!workspace.owns(agent.session)) return
+    agent.ctx.inject(['commands'], (scoped: Ctx) => shadowCommands(scoped.commands))
   })
 
   // Sessions in the LoopForge folder are answered by LoopForge: keep a

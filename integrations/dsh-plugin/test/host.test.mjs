@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   assistantSessionId, chatTurn, continuationText, Drafts, extractReferences, fromLoopForge, LoopForgeClient, LoopForgeWorkspace,
   MachineService, pathTemplate, placeOf, redact, registrations, TraceStore, thoughtText, catalogOf, lockedEngine,
-  CatalogService, ComposerService, citesDshSessions, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
+  CatalogService, ComposerService, citesDshSessions, attachedFiles, conversationMessages, shadowCommands, LOOPFORGE_COMMAND_SHADOWS, CatalogCache, matches, mentionRows, parseQuery, referenceDetail, viewCrumbs, viewText,
 } from '../dist/internal.js'
 import { fakeLoopForge, reply, settingsFor, sse } from './fake-loopforge.mjs'
 
@@ -105,6 +105,52 @@ describe('conversation turn', () => {
     } finally {
       await lf.close()
     }
+  })
+
+  it('uploads attached files into the conversation\'s project and sends them with the message', async () => {
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}': () => undefined,
+      'POST /api/assistant/attachments': call => ({ id: `att-${lf.calls.filter(c => c.path === '/api/assistant/attachments').length}`, name: /filename="([^"]+)"/u.exec(call.body)[1], mimeType: 'text/plain', size: 5 }),
+      'POST /api/assistant/generations': () => reply(202, { id: 'g1', status: 'running' }),
+      'GET /api/assistant/sessions/{id}/generation': (_call, response) => sse(response, [generation('g1', { status: 'completed', events: [], reply: { message: '收到', drafts: [] } })]),
+      'GET /api/assistant/sessions/{id}/native-approvals': () => [],
+    })
+    try {
+      const files = [{ name: 'a.txt', mimeType: 'text/plain', read: async () => new TextEncoder().encode('hello') }, { name: 'b.png', mimeType: 'image/png', read: async () => new Uint8Array([1, 2]) }]
+      for await (const _ of chatTurn(clientFor(lf.url), new Drafts(() => clientFor(lf.url)), 'dsh-1', {
+        message: '看附件', references: [], history: [], approvalMode: 'confirm', files,
+        place: async () => ({ projectId: 'welcome', knowledgeRefs: [], execution: { pool: 'cloud' } }),
+      })) { /* drain */ }
+      const uploads = lf.calls.filter(call => call.path === '/api/assistant/attachments')
+      assert.equal(uploads.length, 2)
+      assert.match(uploads[0].body, /name="projectId"\r\n\r\nwelcome/u)
+      assert.match(uploads[0].body, /hello/u)
+      const sent = lf.calls.find(call => call.path === '/api/assistant/generations').body.messages.at(-1)
+      assert.deepEqual(sent.attachments.map(item => [item.id, item.name]), [['att-1', 'a.txt'], ['att-2', 'b.png']])
+    } finally {
+      await lf.close()
+    }
+  })
+
+  it('takes the files of the message being sent and stops on one LoopForge cannot take', async () => {
+    const handle = (name, bytes, path) => `[File ${JSON.stringify(name)} (${bytes} bytes, sha256:766883b7): verbatim read-only copy saved at ${JSON.stringify(path)}. Read that path with your file tools when its contents are needed.]`
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const dir = await mkdtemp('/tmp/lf-attach-')
+    await writeFile(`${dir}/note.md`, '# hi')
+    await writeFile(`${dir}/shot.png`, 'png')
+    const user = (content, kind = 'user') => ({ role: 'user', content, source: { kind } })
+    const latest = user([
+      { type: 'image', attachment: { attachmentId: 'img-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+      { type: 'text', text: handle('note.md', 4, `${dir}/note.md`) },
+      { type: 'text', text: '看看' },
+    ])
+    const earlier = user([{ type: 'text', text: handle('old.txt', 1, '/gone/old.txt') }])
+    const files = attachedFiles([earlier, { role: 'assistant', content: 'ok' }, latest, user([{ type: 'text', text: '<runtime/>' }], 'runtime-context')], () => `${dir}/shot.png`)
+    assert.deepEqual(files.map(file => [file.name, file.mimeType]), [['image-1.png', 'image/png'], ['note.md', 'text/markdown']])
+    assert.equal(new TextDecoder().decode(await files[1].read()), '# hi')
+    assert.deepEqual(conversationMessages([latest]).map(message => message.content), ['看看'])
+    assert.throws(() => attachedFiles([latest], () => undefined), error => error.code === 'plugin.invalid_input' && /读不到附件/u.test(error.message))
+    assert.throws(() => attachedFiles([user([{ type: 'text', text: handle('big.zip', 11 * 1024 * 1024, `${dir}/note.md`) }])], () => undefined), error => /10 MB/u.test(error.message))
   })
 
   it('recovers its own generation when a retried start meets a conflict', async () => {
@@ -340,6 +386,15 @@ describe('@ menu catalog', () => {
 })
 
 describe('routing and references', () => {
+  it('shadows DSH loop commands on LoopForge agents with what LoopForge offers instead', () => {
+    const registered = []
+    shadowCommands({ register: definition => { registered.push(definition); return () => {} } })
+    assert.deepEqual(registered.map(definition => definition.name), ['goal', 'plan', 'compact', 'permission'])
+    assert.ok(registered.every(definition => definition.handler().kind === 'error' && definition.input.attachments === true))
+    assert.match(registered.find(definition => definition.name === 'permission').handler().text, /审批方式/u)
+    assert.equal(LOOPFORGE_COMMAND_SHADOWS.length, 4)
+  })
+
   it('notices a turn citing DSH sessions, which LoopForge cannot use', () => {
     const user = (text, kind = 'user') => ({ role: 'user', content: [{ type: 'text', text }], source: { kind } })
     const snapshot = user('## Referenced sessions\n<referenced-sessions>\n[]\n</referenced-sessions>', 'context')

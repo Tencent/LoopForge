@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { PluginError } from '../errors.js'
 import type { LoopForgeClient } from '../loopforge/client.js'
-import type { Activity, ExecutionTarget, Generation, KnowledgeRef, Message, Reference, Session } from '../loopforge/types.js'
+import type { Activity, Attachment, ExecutionTarget, Generation, KnowledgeRef, Message, Reference, Session } from '../loopforge/types.js'
 import { pendingDrafts, type Drafts } from '../services/drafts.js'
 import { assistantSessionId, sessionPath } from '../sessions.js'
 
@@ -14,6 +14,8 @@ const TERMINAL = new Set(['completed', 'succeeded', 'cancelled', 'failed', 'erro
 export interface TurnInput {
   message: string
   references: Reference[]
+  /** Files the person attached to this message, uploaded to LoopForge into the conversation's project. */
+  files?: LocalFile[]
   /** DSH's history, used only when LoopForge has not stored the conversation yet. */
   history: Message[]
   model?: string
@@ -22,6 +24,8 @@ export interface TurnInput {
   /** Where a new conversation starts; resolved only for the first message. */
   place: (signal?: AbortSignal) => Promise<{ projectId: string; knowledgeRefs: KnowledgeRef[]; execution: ExecutionTarget }>
 }
+
+export interface LocalFile { name: string; mimeType: string; read: () => Promise<Uint8Array> }
 
 export type TurnStep =
   | { activity: Activity }
@@ -131,10 +135,17 @@ export async function* chatTurn(client: LoopForgeClient, drafts: Drafts, dshSess
       messages,
     }, signal)
   }
+  const attachments: Attachment[] = []
+  for (const file of input.files ?? []) attachments.push(await client.upload({ name: file.name, mimeType: file.mimeType, bytes: await file.read() }, projectId, signal))
   const body: Record<string, unknown> = {
     sessionId,
     clientRequestId: randomUUID().replaceAll('-', ''),
-    messages: [...messages, { role: 'user', content: input.message, ...(input.references.length ? { references: input.references } : {}) }],
+    messages: [...messages, {
+      role: 'user',
+      content: input.message,
+      ...(input.references.length ? { references: input.references } : {}),
+      ...(attachments.length ? { attachments } : {}),
+    }],
     approvalMode: input.approvalMode,
     ...(projectId ? { projectId } : {}),
     ...(place ? { executionTarget: place.execution } : {}),
