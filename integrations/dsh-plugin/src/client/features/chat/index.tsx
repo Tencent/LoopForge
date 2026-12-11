@@ -58,6 +58,8 @@ function candidatesFor(query: string, projectId: string, place: ComposerState['p
   if (!rows.length) {
     return [{ name: '没有匹配的 LoopForge 对象', description: '换个关键词，或按类查找：@需求/、@LOOP/…', icon: KIND_ICONS.more, section: 'LoopForge', value: JSON.stringify({ kind: 'none' }) }]
   }
+  // A kind's own view is one kind, already named by the breadcrumb above it.
+  const inView = Boolean(parseQuery(query).kind)
   return rows.map(row => {
     if (row.type === 'category') {
       return { name: row.label, description: row.hint, icon: KIND_ICONS[row.kind], section: 'LoopForge', drill: true, value: JSON.stringify({ kind: 'view', view: row.kind, text: '' }) }
@@ -70,7 +72,7 @@ function candidatesFor(query: string, projectId: string, place: ComposerState['p
         name: row.option.name,
         icon: KIND_ICONS.knowledge,
         description: row.linked ? '已关联 · 再选取消' : row.option.kind || '只读检索',
-        section: row.section,
+        section: inView ? undefined : row.section,
         value: JSON.stringify({ kind: 'knowledge', id: row.option.id }),
       }
     }
@@ -78,7 +80,7 @@ function candidatesFor(query: string, projectId: string, place: ComposerState['p
       name: row.item.name,
       icon: KIND_ICONS[row.item.type],
       description: referenceDetail(row.item),
-      section: row.section,
+      section: inView ? undefined : row.section,
       value: JSON.stringify({ kind: 'reference', ...row.item }),
     }
   })

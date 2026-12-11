@@ -41,11 +41,15 @@ ${FILE} [class*="_fileMeta"] { font-size: 11.5px !important; line-height: 16px !
 // headings and its loading rows are hidden. The LoopForge source always answers
 // a typed query with at least one row and settles first, so the keyboard
 // highlight starts on a visible row; a hidden row reached by arrowing down is
-// still refused when the message is sent.
+// still refused when the message is sent. A drill into a LoopForge kind (`@角色/`)
+// also reads to DSH as a folder, and it adds a "工作区 › 角色" breadcrumb row
+// after the LoopForge one; breadcrumb rows carry no source, but the LoopForge
+// source is ordered first, so every row after the first is DSH's.
 const DSH_REFERENCES = `
 [data-trigger-menu] [id^="dsh-slash-option-reference-"],
 [data-trigger-menu] [class*="_sectionTitle"]:has(+ [id^="dsh-slash-option-reference-"]),
-[data-trigger-menu] [data-source="reference"] { display: none !important; }
+[data-trigger-menu] [data-source="reference"],
+[data-trigger-menu] > nav ~ nav { display: none !important; }
 `
 
 // `/` commands LoopForge does not use: the four DSH loop commands the Host
