@@ -427,7 +427,7 @@ function highlightJSON(src){
 function renderMarkdown(md, options={}){
   if(!md)return '';
   const text=String(md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const inline=text=>parseInlineMarkdown(text,options.images);
+  const inline=text=>parseInlineMarkdown(text,options.images,options.baseURL);
   const copyButton=options.copyCode===false?'':'<button type="button" class="md-code-copy">复制</button>';
   const lines=text.split('\n');
   const out=[];
@@ -589,21 +589,21 @@ function renderRequirementMarkdown(text){
   return renderMarkdown(text,{images:true,copyCode:false});
 }
 
-function parseInlineMarkdown(text, allowImages=false){
+function parseInlineMarkdown(text, allowImages=false, baseURL){
   if(allowImages){
     const parts=[];
     let offset=0;
     for(const match of text.matchAll(/`[^`]+`|!\[([^\]]*)\]\(([^()\s]+)\)/g)){
       const [,alt,src]=match;
       if(!src)continue;
-      parts.push(parseInlineMarkdown(text.slice(offset,match.index)));
-      const url=safeURL(src);
+      parts.push(parseInlineMarkdown(text.slice(offset,match.index),false,baseURL));
+      const url=safeURL(src,baseURL);
       if(url==='#')parts.push(escapeHTML(match[0]));
       else if(new URL(url).origin===location.origin)parts.push(`<img src="${escapeHTML(url)}" alt="${escapeHTML(alt)}" loading="lazy">`);
       else parts.push(`<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(alt||src)}</a>`);
       offset=match.index+match[0].length;
     }
-    if(parts.length)return parts.join('')+parseInlineMarkdown(text.slice(offset));
+    if(parts.length)return parts.join('')+parseInlineMarkdown(text.slice(offset),false,baseURL);
   }
   // Inline code is literal: hold each span aside so emphasis syntax inside it
   // (snake_case identifiers such as `todo_id`) is not rewritten.
@@ -616,7 +616,7 @@ function parseInlineMarkdown(text, allowImages=false){
   s=s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![\w])/g, '$1<em>$2</em>');
   s=s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   s=s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url)=>{
-    const cleanUrl=safeURL(url.trim());
+    const cleanUrl=safeURL(url.trim(),baseURL);
     return `<a href="${escapeHTML(cleanUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
   return s.replace(/\u0000(\d+)\u0000/g,(match,i)=>`<code>${codeSpans[Number(i)]}</code>`);
@@ -742,7 +742,7 @@ function clarifyQuestionOptions(q){
   }
   return list.map(clarifyOptionLabel).filter(Boolean);
 }
-function safeURL(value){try{const url=new URL(String(value||''),location.origin);return ['http:','https:'].includes(url.protocol)?url.href:'#'}catch{return '#'}}
+function safeURL(value,baseURL=location.origin){try{const url=new URL(String(value||''),baseURL);return ['http:','https:'].includes(url.protocol)?url.href:'#'}catch{return '#'}}
 function safeColor(value){return /^#[0-9a-f]{3,8}$/i.test(String(value||''))?value:'#74829a'}
 // Mirrors domain.ValidateResourceID: a project or role id is a path segment of
 // its API, so it must fit the 64-character column and avoid URL delimiters.
