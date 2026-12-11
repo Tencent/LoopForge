@@ -6204,3 +6204,4 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+Object.assign(window.LF_I18N_EN,{"需求拆解":"Requirement breakdown","父需求":"Parent requirement","前置需求（必须先完成）":"Prerequisites (must finish first)","子需求全部完成后，父需求才能启动集成验收 LOOP。":"The parent can start its integration acceptance LOOP only after every child finishes.","前置需求完成前不能启动 LOOP，定时 LOOP 也会跳过。":"The LOOP cannot start until the prerequisites finish; scheduled LOOPs skip it too.","前置需求和子需求全部完成后自动启动 LOOP":"Start the LOOP automatically once all prerequisites and children finish"});
