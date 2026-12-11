@@ -87,7 +87,7 @@ export function workflowView(workflow: Workflow) {
   }
 }
 
-/** Everything a stored conversation points at: runs it started, LOOPs and roles it saved, files exchanged. */
+/** Everything a stored conversation points at: runs it started, Loops and roles it saved, files exchanged. */
 export function conversationRefs(session: Session | undefined) {
   const runs = new Set<string>()
   const workflows = new Set<string>()
@@ -103,7 +103,7 @@ export function conversationRefs(session: Session | undefined) {
     for (const file of message.attachments ?? []) {
       if (file.id) attachments.set(file.id, { id: file.id, name: file.name || file.id, mimeType: file.mimeType ?? '', size: file.size ?? 0 })
     }
-    // A confirmed draft carries its receipt instead: the run or LOOP it made.
+    // A confirmed draft carries its receipt instead: the run or Loop it made.
     for (const draft of replyOf(message)?.drafts ?? []) {
       const receipt = draft?.saved ? (draft.savedResult as Record<string, unknown> | undefined) : undefined
       if (!receipt || typeof receipt !== 'object') continue
@@ -116,7 +116,7 @@ export function conversationRefs(session: Session | undefined) {
 }
 
 /**
- * The panel's view of one DSH session. It answers only for runs, LOOPs, files
+ * The panel's view of one DSH session. It answers only for runs, Loops, files
  * and workspace changes that belong to that session's conversation.
  */
 export class ConversationService {
@@ -232,7 +232,7 @@ export class ConversationService {
   }
 
   /**
-   * A conversation only gains runs, LOOPs and files, so any cached view that
+   * A conversation only gains runs, Loops and files, so any cached view that
    * already contains the item proves membership; only a miss rebuilds.
    */
   private async owned<T extends Awaited<ReturnType<ConversationService['build']>>>(dshSessionId: string, predicate: (view: T) => boolean, what: string) {
@@ -290,7 +290,7 @@ export class ConversationService {
   }
 
   async workflow(dshSessionId: string, workflowId: string, signal?: AbortSignal) {
-    await this.owned(dshSessionId, view => view.workflows.some(workflow => workflow.id === workflowId), `LOOP ${workflowId} `)
+    await this.owned(dshSessionId, view => view.workflows.some(workflow => workflow.id === workflowId), `Loop ${workflowId} `)
     return workflowView(await this.clientOf().get<Workflow>(`/api/workflows/${enc(workflowId)}`, undefined, signal))
   }
 

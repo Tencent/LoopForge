@@ -21,13 +21,13 @@ export const SECTION_LIMIT = 5
 export const KIND_LIMIT = 200
 
 const ORDER: Kind[] = [...REFERENCE_KINDS, KNOWLEDGE]
-// LoopForge lists every LOOP for these queries; keep in sync with workflowKindQuery.
+// LoopForge lists every Loop for these queries; keep in sync with workflowKindQuery.
 const LOOP_WORDS = new Set(['sop', 'sops', 'loop', 'loops', '流程', '工作流程'])
 
 export const labelOf = (kind: string, t: T = ZH) => (isKind(kind) ? t(`kind.${kind}`) : kind)
 const hintOf = (kind: Kind, t: T) => t(`kind.${kind}.hint`)
 
-/** `LOOP/平台` narrows to one kind, named in either language; anything else searches every kind. */
+/** `Loop/平台` narrows to one kind, named in either language; anything else searches every kind. */
 export function parseQuery(query: string): { kind: string; text: string } {
   const found = /^([^/\s]+)\/(.*)$/su.exec(query)
   if (found) {

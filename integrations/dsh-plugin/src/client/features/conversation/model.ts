@@ -82,7 +82,7 @@ export type PendingItem =
 
 /**
  * Everything waiting on the person, most urgent first: a write this turn is
- * paused on, then LOOP gates, then platform writes to confirm. A drafted
+ * paused on, then Loop gates, then platform writes to confirm. A drafted
  * `runs_approve` for a waiting gate is the same decision and joins its card;
  * one for a gate no longer waiting is stale and is dropped.
  */

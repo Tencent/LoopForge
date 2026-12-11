@@ -34,8 +34,8 @@ Saved values take effect immediately, with no restart. After each save the page 
 
 - Start a conversation from the **LoopForge** folder in the sidebar.
 - The model button combines four choices: CLI › model › reasoning effort › approval mode. The row above the composer shows *machine › project*.
-- `@` searches LoopForge roles, skills, issues, LOOPs, runs and repositories. In a project conversation it also lists knowledge bases you can attach.
-- When something needs your decision (a write outside the workspace, a LOOP gate, or a platform write to confirm), a reminder appears above the composer. Click **去处理** to open the right panel at **待处理**.
+- `@` searches LoopForge roles, skills, issues, Loops, runs and repositories. In a project conversation it also lists knowledge bases you can attach.
+- When something needs your decision (a write outside the workspace, a Loop gate, or a platform write to confirm), a reminder appears above the composer. Click **去处理** to open the right panel at **待处理**.
 
 ## When something fails
 

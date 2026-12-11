@@ -306,14 +306,14 @@ describe('@ menu catalog', () => {
     assert.deepEqual(parseQuery('loop/'), { kind: 'sop', text: '' })
     assert.deepEqual(parseQuery('知识库/手册'), { kind: 'knowledge', text: '手册' })
     assert.deepEqual(parseQuery('src/app'), { kind: '', text: 'src/app' })
-    assert.equal(viewText('sop', '平台'), '@LOOP/平台')
+    assert.equal(viewText('sop', '平台'), '@Loop/平台')
     assert.equal(viewText('', '平台'), '@平台')
   })
 
   it('shows five rows per kind with a way into the rest', () => {
     const rows = mentionRows({ query: '平台', items, knowledge: [], linked: new Set(), projectId: '' })
     assert.deepEqual(rows.map(row => row.type), ['reference', 'reference', 'reference', 'reference', 'reference', 'more', 'reference'])
-    assert.deepEqual(rows[5], { type: 'more', section: 'LOOP', kind: 'sop', count: 7, text: '平台' })
+    assert.deepEqual(rows[5], { type: 'more', section: 'Loop', kind: 'sop', count: 7, text: '平台' })
     assert.equal(rows[6].item.id, 'run-9')
     const view = mentionRows({ query: 'LOOP/平台', items, knowledge: [], linked: new Set(), projectId: '' })
     assert.equal(view.length, 7)
@@ -322,7 +322,7 @@ describe('@ menu catalog', () => {
 
   it('opens on the LoopForge chat\'s kinds, with knowledge bases in a project', () => {
     const personal = mentionRows({ query: '', items, knowledge: [], linked: new Set(), projectId: '' })
-    assert.deepEqual(personal.map(row => row.label), ['角色', '技能', '需求', 'LOOP', '运行', '仓库'])
+    assert.deepEqual(personal.map(row => row.label), ['角色', '技能', '需求', 'Loop', '运行', '仓库'])
     assert.equal(personal[0].hint, '派给角色去做')
     const project = mentionRows({ query: '', items, knowledge: [], linked: new Set(), projectId: 'p' })
     assert.equal(project.at(-1).kind, 'knowledge')
@@ -339,7 +339,7 @@ describe('@ menu catalog', () => {
   it('speaks the page language and reads a kind named in either', () => {
     const t = fallbackT('en')
     const personal = mentionRows({ query: '', items, knowledge: [], linked: new Set(), projectId: '' }, t)
-    assert.deepEqual(personal.map(row => row.label), ['Agent', 'Skill', 'Issue', 'LOOP', 'Run', 'Repository'])
+    assert.deepEqual(personal.map(row => row.label), ['Agent', 'Skill', 'Issue', 'Loop', 'Run', 'Repository'])
     assert.equal(referenceDetail(ref('agent', 'a1', 'x'), t), 'Shared · a1')
     assert.equal(viewText('agent', '', t), '@Agent/')
     assert.deepEqual(parseQuery('agent/x'), { kind: 'agent', text: 'x' })
@@ -350,7 +350,7 @@ describe('@ menu catalog', () => {
   it('heads a kind view with the way back', () => {
     assert.equal(viewCrumbs('平台', 'LoopForge'), undefined)
     const crumbs = viewCrumbs('LOOP/平台', 'LoopForge')
-    assert.deepEqual(crumbs.map(crumb => [crumb.label, !!crumb.current]), [['LoopForge', false], ['LOOP', true]])
+    assert.deepEqual(crumbs.map(crumb => [crumb.label, !!crumb.current]), [['LoopForge', false], ['Loop', true]])
     assert.deepEqual(JSON.parse(crumbs[0].value), { kind: 'view', view: '', text: '平台' })
   })
 
