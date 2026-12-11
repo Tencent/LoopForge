@@ -1050,6 +1050,10 @@ function issueFromForm(){
   const workflowId=selectedWorkflow||defaultSOPForIssue({...old,source});
   const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
+  if(!repositoryIds.length&&$('#issueRepoChecks input[type="checkbox"]')){
+    $('#issueRepoChecks input[type="checkbox"]').focus();
+    throw new Error(lfT('请至少选择一个代码仓库','Select at least one repository'));
+  }
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
   return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
 }
@@ -1229,12 +1233,6 @@ async function persistIssue(issue){
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
-  // With nothing ticked the server keeps the stored repositories while the
-  // form already dropped their branches; ask for a choice instead.
-  if($('#issueRepoChecks input[type="checkbox"]')&&!selectedIssueRepositoryIds().length){
-    $('#issueRepoChecks')?.scrollIntoView?.({block:'nearest'});
-    return toast(lfT('请至少选择一个代码仓库','Select at least one repository'),'warn');
-  }
   const edit=issueEditAttachmentsState;
   try{
     button.disabled=true;

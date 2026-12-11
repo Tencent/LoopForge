@@ -55,11 +55,12 @@ test('repository branches survive bulk changes and an empty choice is refused', 
   assert.equal(branchOf('repo-b'), 'feature/b');
   const branches = JSON.parse(app.evaluate('JSON.stringify(issueFromForm().repositoryBranches)'));
   assert.deepEqual(Object.keys(branches).sort(), ['repo-a', 'repo-b'], 'only ticked repositories are sent');
+  doc.querySelector('#issueRepoBulk [data-repo-bulk="all"]').click();
   doc.querySelector('#issueRepoBulk [data-repo-bulk="invert"]').click();
-  doc.querySelector('#issueRepoBulk [data-repo-bulk="invert"]').click();
-  doc.querySelector('#issueRepoChecks').querySelectorAll('input').forEach(i => { i.checked = false; });
   doc.querySelector('#issueForm').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise(r => setTimeout(r, 50));
   assert.equal(puts, 0);
   assert.match(doc.querySelector('#toastContainer').textContent, /至少选择一个代码仓库/);
+  await app.evaluate('dispatchIssue()');
+  assert.equal(puts, 0, 'save and start also keeps the stored branch map');
 });
