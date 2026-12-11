@@ -5,7 +5,7 @@ import { isConnectionError, toLfError, type LfError } from '../../core/errors'
 import { useResource } from '../../core/resource'
 import { useStore } from '../../core/store'
 import { ErrorNotice } from '../../ui/ErrorNotice'
-import { ChevronRight, External, LoopForgeMark, Refresh, Search, Spinner } from '../../ui/icons'
+import { Box, Branch, ChevronRight, External, Flow, LoopForgeMark, Refresh, Search, Spinner } from '../../ui/icons'
 import type { MessageKey } from '../../core/locale'
 import { useLf } from '../../ui/root'
 import {
@@ -68,12 +68,8 @@ export function Panel({ sessionId, visible }: { sessionId: string; visible: bool
 
   if (data && !data.configured) {
     return (
-      <div className="lfx-empty">
-        <LoopForgeMark size={28} />
-        <p className="lfx-empty-title">{t('panel.unconfigured.title')}</p>
-        <p className="lfx-empty-text">{t('panel.unconfigured.text')}</p>
-        <button type="button" className="lf-btn is-primary" onClick={core.openSettings}>{t('error.action.open_settings')}</button>
-      </div>
+      <EmptyState icon={<LoopForgeMark size={24} />} title={t('panel.unconfigured.title')} text={t('panel.unconfigured.text')}
+        action={<button type="button" className="lf-btn is-primary" onClick={core.openSettings}>{t('error.action.open_settings')}</button>} />
     )
   }
   return (
@@ -95,9 +91,21 @@ export function Panel({ sessionId, visible }: { sessionId: string; visible: bool
       {data?.stale ? <span className="lf-sr">{t('panel.stale')}</span> : null}
       <div className="lfx-body" key={current?.id} role="tabpanel">
         {!data ? <PanelSkeleton /> : !data.exists ? (
-          <div className="lfx-empty is-quiet"><p className="lfx-empty-text">{t('panel.notSent')}</p></div>
+          <EmptyState icon={<LoopForgeMark size={24} />} title={t('panel.blank.notSent.title')} text={t('panel.notSent')} />
         ) : current?.render({ sessionId, view: data, pending, refresh })}
       </div>
+    </div>
+  )
+}
+
+/** A tab with nothing to show yet: what will appear here, and how to get it there. */
+function EmptyState({ icon, title, text, action }: { icon: ReactNode; title: string; text?: string; action?: ReactNode }) {
+  return (
+    <div className="lfx-blank">
+      <span className="lfx-blank-icon" aria-hidden>{icon}</span>
+      <p className="lfx-blank-title">{title}</p>
+      {text ? <p className="lfx-blank-text">{text}</p> : null}
+      {action ? <div className="lfx-blank-action">{action}</div> : null}
     </div>
   )
 }
@@ -138,7 +146,9 @@ function ArtifactsTab({ sessionId, view, refresh }: { sessionId: string; view: C
           <ChevronRight size={14} className="lfx-file-go" />
         </button>
       ))}
-      {!runs.length && !files.length ? <p className="lfx-none">{q ? t('panel.noMatch') : t('panel.empty')}</p> : null}
+      {!runs.length && !files.length ? (q
+        ? <EmptyState icon={<Search size={22} />} title={t('panel.blank.search.title')} text={t('panel.blank.search.text')} />
+        : <EmptyState icon={<Box size={22} />} title={t('panel.blank.artifacts.title')} text={t('panel.blank.artifacts.text')} />) : null}
     </div>
   )
 }
@@ -192,7 +202,12 @@ const fileBadge = (file: FileItem) => {
 function LoopsTab({ view }: { view: ConversationView }) {
   const { t } = useLf()
   const loops = view.workflows ?? []
-  if (!loops.length) return <p className="lfx-none">{t('panel.noLoops')}</p>
+  if (!loops.length) {
+    return (
+      <EmptyState icon={<Flow size={22} />} title={t('panel.blank.loops.title')} text={t('panel.blank.loops.text')}
+        action={view.studioUrl ? <a className="lf-btn is-sm" href={`${view.studioUrl}/#/flow`} target="_blank" rel="noopener noreferrer">{t('panel.blank.loops.action')}<External size={12} /></a> : null} />
+    )
+  }
   return (
     <div className="lfx-section-list">
       {loops.map(loop => (
@@ -219,7 +234,11 @@ function ChangesTab({ sessionId, view }: { sessionId: string; view: Conversation
       .then(result => setDiff({ path: open, diff: result.diff }), failure => { if (!controller.signal.aborted) setDiff({ path: open, error: toLfError(failure, 'changes.diff') }) })
     return () => controller.abort()
   }, [open, sessionId])
-  if (!changes.length) return <p className="lfx-none">{view.workspace?.reason || t('panel.noChanges')}</p>
+  if (!changes.length) {
+    return view.workspace?.reason
+      ? <EmptyState icon={<Branch size={22} />} title={t('panel.blank.changes.unavailable')} text={view.workspace.reason} />
+      : <EmptyState icon={<Branch size={22} />} title={t('panel.blank.changes.title')} text={t('panel.blank.changes.text')} />
+  }
   return (
     <div className="lfx-section-list">
       {changes.map(change => (

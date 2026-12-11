@@ -67,16 +67,18 @@ export const PANEL_CSS = String.raw`
 .lfx-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; animation: lfx-fade var(--lf-base) var(--lf-ease); }
 @keyframes lfx-fade { from { opacity: 0; } to { opacity: 1; } }
 .lfx-title { display: inline-flex; align-items: center; gap: 6px; }
-.lfx-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 48px 24px; }
-.lfx-empty.is-quiet { padding: 32px 12px; }
-.lfx-empty-title { margin: 4px 0 0; font-weight: 500; }
-.lfx-empty-text { margin: 0; max-width: 300px; color: var(--lf-fg3); font-size: 12px; line-height: 18px; }
+.lfx-blank { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 64px 24px 40px; animation: lf-rise var(--lf-slow) var(--lf-ease-out); }
+.lfx-blank-icon { position: relative; display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 18px; border-radius: 16px; corner-shape: squircle; color: var(--lf-fg2); background: linear-gradient(180deg, var(--lf-surface), color-mix(in srgb, var(--lf-sunken) 70%, var(--lf-surface))); box-shadow: 0 0 0 .5px var(--lf-line), 0 1px 2px color-mix(in srgb, var(--lf-fg) 5%, transparent), 0 6px 16px -6px color-mix(in srgb, var(--lf-fg) 12%, transparent); }
+.lfx-blank-icon::before { content: ''; position: absolute; inset: -9px; border-radius: 22px; corner-shape: squircle; border: 1px dashed color-mix(in srgb, var(--lf-fg) 10%, transparent); }
+.lfx-blank-title { margin: 0; color: var(--lf-fg); font-size: 13px; font-weight: 500; line-height: 20px; }
+.lfx-blank-text { margin: 4px 0 0; max-width: 260px; color: var(--lf-fg3); font-size: 12px; line-height: 18px; text-wrap: balance; overflow-wrap: anywhere; }
+.lfx-blank-action { margin-top: 16px; }
+.lfx-blank-action .lf-btn { gap: 5px; text-decoration: none; }
 .lfx-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
 .lfx-section-list { display: flex; flex-direction: column; gap: 6px; }
 .lfx-search { margin-bottom: 4px; }
 .lfx-h { margin: 8px 2px 2px; color: var(--lf-fg3); font: var(--dsw-font-xxxs-strong-11, 600 11px/16px system-ui); }
 .lfx-h:first-child { margin-top: 0; }
-.lfx-none { margin: 8px 2px; color: var(--lf-fg3); font-size: 12px; line-height: 18px; }
 
 .lfx-run { border-radius: var(--lf-r-md); background: var(--lf-surface); box-shadow: 0 0 0 .5px var(--lf-line); overflow: hidden; }
 .lfx-run-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 10px 7px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

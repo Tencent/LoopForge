@@ -29,6 +29,9 @@ export const External = (p: IconProps) => <Icon {...p}><path d="M9.5 2.75h3.75V6
 export const Eye = (p: IconProps) => <Icon {...p}><path d="M1.75 8s2.25-4.25 6.25-4.25S14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z" /><circle cx="8" cy="8" r="1.75" /></Icon>
 export const EyeOff = (p: IconProps) => <Icon {...p}><path d="M6.4 3.95A6 6 0 0 1 8 3.75C12 3.75 14.25 8 14.25 8a10.6 10.6 0 0 1-1.6 2.13M4.1 5.05A10.4 10.4 0 0 0 1.75 8S4 12.25 8 12.25c1.1 0 2.08-.32 2.92-.8M2.5 2.5l11 11" /></Icon>
 export const Shield = (p: IconProps) => <Icon {...p}><path d="M8 2.25 3.25 4v3.75c0 2.9 2 4.95 4.75 6 2.75-1.05 4.75-3.1 4.75-6V4L8 2.25Z" /></Icon>
+export const Box = (p: IconProps) => <Icon {...p}><path d="M8 1.75 13.75 4.75v6.5L8 14.25l-5.75-3v-6.5z" /><path d="M2.25 4.75 8 7.75l5.75-3M8 7.75v6.5" /></Icon>
+export const Flow = (p: IconProps) => <Icon {...p}><rect x="1.75" y="2.25" width="4.5" height="4.5" rx="1.25" /><rect x="9.75" y="9.25" width="4.5" height="4.5" rx="1.25" /><path d="M6.25 4.5h2.5a3.25 3.25 0 0 1 3.25 3.25v1.5" /></Icon>
+export const Branch = (p: IconProps) => <Icon {...p}><circle cx="4.5" cy="3.75" r="1.5" /><circle cx="4.5" cy="12.25" r="1.5" /><circle cx="11.5" cy="5.25" r="1.5" /><path d="M4.5 5.25v5.5M11.5 6.75c0 2.75-2.25 3.5-5.5 4.25" /></Icon>
 export const Pulse = (p: IconProps) => <Icon {...p}><path d="M1.75 8h2.5l1.5-3.5 2.5 7 1.5-3.5h4.5" /></Icon>
 
 export function Spinner({ size = 14 }: { size?: number }) {
