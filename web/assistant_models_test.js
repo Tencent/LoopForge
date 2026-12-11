@@ -42,7 +42,7 @@ const icon = createElement('span'); icon.className = 'ai-model-icon';
 const label = createElement('span'); label.setAttribute('data-model-label', '');
 toggle.append(icon, label);
 
-function pickerFixture() {
+function pickerFixture(withEffort = false) {
   const field = () => ({
     options: [], value: '', disabled: true, attrs: {},
     setAttribute(name, value) { this.attrs[name] = String(value); },
@@ -51,12 +51,12 @@ function pickerFixture() {
     append(option) { this.options.push(option); },
     prepend(option) { this.options.unshift(option); },
   });
-  const executor = field(), model = field();
+  const executor = field(), model = field(), effort = withEffort ? field() : null;
   const host = {
     isConnected: true,
-    querySelector(selector) { return selector === '[data-feature-executor]' ? executor : model; },
+    querySelector(selector) { return {'[data-feature-executor]': executor, '[data-feature-model]': model, '[data-feature-effort]': effort}[selector] ?? null; },
   };
-  return {host, executor, model};
+  return {host, executor, model, effort};
 }
 
 const ctx = {
@@ -79,7 +79,7 @@ const ctx = {
         { id: 'codex:default', name: 'Codex 默认', engine: 'codex' },
         { id: 'model-a', name: 'Model A', family: 'claude', credits: 'x1.00' },
         { id: 'model-b', name: 'Model B', family: 'glm', credits: 'x0.06' },
-        { id: 'codex:gpt-5.5', name: 'GPT-5.5', family: 'gpt', engine: 'codex' },
+        { id: 'codex:gpt-5.5', name: 'GPT-5.5', family: 'gpt', engine: 'codex', efforts: ['low', 'medium', 'high'] },
       ],
       engines: [{ id: 'codebuddy', name: 'CodeBuddy', configured: true, personal: true }, { id: 'codex', name: 'Codex', configured: true, personal: true }],
     }),
@@ -172,5 +172,24 @@ vm.runInContext(moduleSource, ctx);
   })});
   assert.equal(saved.executor.value, 'claude-code');
   assert.equal(saved.model.value, 'claude-code:old-model');
+  // The optional effort select lists the chosen model's levels, keeps the
+  // saved level only for the saved model and resets when the model changes.
+  assert.match(api.featurePickerHTML('model', 'effort'), /data-feature-effort name="effort"/);
+  assert.doesNotMatch(api.featurePickerHTML('model'), /data-feature-effort/);
+  const leveled = pickerFixture(true);
+  const efforts = [];
+  await api.bindFeaturePicker(leveled.host, {model: 'codex:gpt-5.5', effort: 'high', onEffortChange: level => efforts.push(level)});
+  assert.deepEqual(leveled.effort.options.map(option => option.value), ['', 'low', 'medium', 'high']);
+  assert.deepEqual(leveled.effort.options.map(option => option.text), ['默认档位', '低', '中', '高']);
+  assert.equal(leveled.effort.value, 'high');
+  assert.equal(leveled.effort.disabled, false);
+  leveled.executor.value = 'codebuddy';
+  leveled.executor.onchange();
+  assert.equal(leveled.effort.value, '');
+  assert.equal(leveled.effort.disabled, true, 'a model without levels only offers the default');
+  assert.deepEqual(efforts, ['']);
+  const unknown = pickerFixture(true);
+  await api.bindFeaturePicker(unknown.host, {model: 'codex:gpt-5.5', effort: 'ultra'});
+  assert.equal(unknown.effort.value, '', 'a level the model lacks falls back to the default');
   console.log('assistant models ok');
 })().catch(err => { console.error(err); process.exit(1); });
