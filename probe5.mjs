@@ -1,0 +1,14 @@
+import { chromium } from '/var/lib/open-projects-node/workspaces/thr_441aa41aa8e0/lf/chatbot/node_modules/playwright/index.mjs';
+const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args:['--no-sandbox'] });
+const ctx = await browser.newContext({ locale:'zh-CN', viewport:{width:1440,height:900} });
+await ctx.addCookies([{name:'agentflow_user', value:process.env.CV, domain:'127.0.0.1', path:'/'}]);
+const page = await ctx.newPage();
+await page.goto('http://127.0.0.1:18090/', {waitUntil:'networkidle'});
+await page.waitForTimeout(1500);
+console.log('rail count', await page.locator('[data-view="issues"]').count());
+await page.locator('[data-view="issues"]').first().click();
+await page.waitForTimeout(2000);
+await page.screenshot({path:'/tmp/ui-issues.png'});
+const txt = await page.evaluate(()=>document.body.innerText);
+console.log('outer text len', txt.length, JSON.stringify(txt.slice(0,800)));
+await browser.close();
