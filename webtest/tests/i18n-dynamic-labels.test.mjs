@@ -40,6 +40,9 @@ test('the requirement drawer translates image action labels around the file name
   const labels = [...app.document.querySelectorAll('#issueDetailDrawer .issue-desc-img-item [aria-label]')]
     .map(button => button.getAttribute('aria-label'));
   assert.deepEqual(labels.sort(), ['Delete image 登录页截图.png', 'Preview image 登录页截图.png']);
+  // The attachments heading carries a count, so it also needs render-time translation.
+  const heading = app.document.querySelector('#issueDetailDrawer .issue-att-sec-head span');
+  assert.equal(heading.textContent.trim(), 'Attachments (1)');
 });
 
 test('English notification variable buttons translate the insert tooltip', async (t) => {

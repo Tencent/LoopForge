@@ -774,7 +774,7 @@ function overviewPane(issue,data){
   }).join('');
   const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
     <div class="issue-att-sec-head">
-      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <span>${lfT(`需求材料${attachments.length?`（${attachments.length}）`:''}`,`Attachments${attachments.length?` (${attachments.length})`:''}`)}</span>
       <div class="issue-att-sec-btns">
         <input type="file" id="issueDrawerFileInput" multiple hidden>
         <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
