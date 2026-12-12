@@ -2,66 +2,75 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 
 	"agentflow/internal/gitwork"
 )
 
-// BindGitSSH keeps the SSH agent alive for exactly one command. Only the
-// public configuration and socket are visible in the sandbox's control dir.
-func BindGitSSH(ctx context.Context, sandbox Sandbox, workspace string, environment map[string]string, keys map[string]string) (func(), error) {
-	if len(keys) == 0 {
-		return func() {}, nil
-	}
-	root, err := EnsureControlDirectory(workspace, "runtime")
-	if err != nil {
-		return nil, err
-	}
-	clientRoot := ""
-	if sandboxDriver(sandbox) == "docker" {
-		clientRoot = "/workspace/.agentflow/runtime"
-	}
-	environment["GIT_ALLOW_PROTOCOL"] = gitwork.AllowedProtocols
-	return gitwork.StartSSH(ctx, environment, keys, root, clientRoot)
+// BindGitSSH attaches a command-scoped agent for the repositories it can access.
+func BindGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, keys map[string]string) (func(), error) {
+	return bindSandboxGitSSH(ctx, sandbox, workspace, command, keys, false)
 }
 
-func bindCommandGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command CommandSpec, credentials RunCredentials) (func(), error) {
+func bindCommandGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, credentials RunCredentials) (func(), error) {
 	if slices.Contains(command.CredentialBindings, BindGitWorkspace) {
-		return bindWorkspaceGitSSH(ctx, sandbox, filepath.Clean(workspace), command.environment, credentials.GitSSHHostKeys)
+		return bindSandboxGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHHostKeys, true)
 	}
 	if !slices.Contains(command.CredentialBindings, BindGit) {
 		return func() {}, nil
 	}
-	return BindGitSSH(ctx, sandbox, filepath.Clean(workspace), command.environment, credentials.GitSSHKeys)
+	return BindGitSSH(ctx, sandbox, workspace, command, credentials.GitSSHKeys)
 }
 
-// bindWorkspaceGitSSH starts the requester's SSH agent for every configured
-// host for as long as the workspace CLI runs. A host the administrator has not
-// pinned in the known hosts file cannot be used; SSH then fails with that
-// reason while HTTPS with the Git Token keeps working.
-func bindWorkspaceGitSSH(ctx context.Context, sandbox Sandbox, workspace string, environment map[string]string, keys map[string]string) (func(), error) {
+func bindSandboxGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command *CommandSpec, keys map[string]string, byHost bool) (func(), error) {
 	if len(keys) == 0 {
 		return func() {}, nil
 	}
-	root, err := EnsureControlDirectory(workspace, "runtime")
+	root, err := EnsureControlDirectory(filepath.Clean(workspace), "runtime")
 	if err != nil {
 		return nil, err
 	}
-	clientRoot := ""
+	opts := gitwork.SSHSessionOptions{Root: root}
+	var relay *dockerGitSSHRelay
 	if sandboxDriver(sandbox) == "docker" {
-		clientRoot = "/workspace/.agentflow/runtime"
+		opts.ClientRoot = mcpCallGuestPath("")
+		if goruntime.GOOS == "darwin" {
+			// A macOS socket on the workspace bind mount cannot be used
+			// from a Linux VM. The Docker exec owns an in-container socket.
+			relay = &dockerGitSSHRelay{dir: "/tmp/lf-git-ssh-" + rand.Text(), optional: byHost}
+			opts.AgentSocket = relay.dir + "/agent"
+		}
 	}
-	environment["GIT_ALLOW_PROTOCOL"] = gitwork.AllowedProtocols
-	stop, err := gitwork.StartSSHHosts(ctx, environment, keys, root, clientRoot)
+	env := mergeEnvironmentMaps(command.environment, map[string]string{"GIT_ALLOW_PROTOCOL": gitwork.AllowedProtocols})
+	start := gitwork.StartSSH
+	if byHost {
+		start = gitwork.StartSSHHosts
+	}
+	session, err := start(ctx, env, keys, opts)
 	if err != nil {
-		environment["GIT_SSH_VARIANT"] = "ssh"
-		environment["GIT_SSH_COMMAND"] = "sh -c 'echo " + shellSingleQuoted("个人 Git SSH 密钥不可用："+err.Error()+"；可改用 HTTPS 地址（使用个人 Git Token）") + " >&2; exit 1' --"
-		return func() {}, nil
+		if !byHost {
+			return nil, err
+		}
+		// Keep the conversation usable with HTTPS and surface the cause
+		// when the agent tries SSH.
+		workspaceGitSSHUnavailable(env, err)
 	}
-	return stop, nil
+	command.environment = env
+	if session.ServeRelay != nil {
+		relay.serve = session.ServeRelay
+		command.gitSSHRelay = relay
+	}
+	return session.Close, nil
+}
+
+func workspaceGitSSHUnavailable(env map[string]string, err error) {
+	env["GIT_SSH_VARIANT"] = "ssh"
+	env["GIT_SSH_COMMAND"] = "sh -c 'echo " + shellSingleQuoted("个人 Git SSH 密钥不可用："+err.Error()+"；可改用 HTTPS 地址（使用个人 Git Token）") + " >&2; exit 1' --"
 }
 
 func shellSingleQuoted(value string) string {
@@ -107,7 +116,7 @@ func BindTerminalGitSSH(ctx context.Context, sandbox Sandbox, command *CommandSp
 		_ = os.RemoveAll(root)
 		return nil, err
 	}
-	stop, err := gitwork.StartSSH(ctx, command.environment, keys, root, "")
+	session, err := gitwork.StartSSH(ctx, command.environment, keys, gitwork.SSHSessionOptions{Root: root})
 	if err != nil {
 		_ = os.RemoveAll(root)
 		return nil, err
@@ -116,7 +125,7 @@ func BindTerminalGitSSH(ctx context.Context, sandbox Sandbox, command *CommandSp
 		command.privateBinds = append(command.privateBinds, root)
 	}
 	return func() {
-		stop()
+		session.Close()
 		_ = os.RemoveAll(root)
 	}, nil
 }

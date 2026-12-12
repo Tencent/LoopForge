@@ -62,11 +62,11 @@ func TestBindSSHRemotesRejectsInvalidRemote(t *testing.T) {
 func TestStartSSHWithoutAssignedKeyOnlyRewritesURLs(t *testing.T) {
 	raw := "git@gitlab.com:group/a.git"
 	env := map[string]string{}
-	stop, err := StartSSH(t.Context(), env, map[string]string{raw: ""}, t.TempDir(), "")
+	session, err := StartSSH(t.Context(), env, map[string]string{raw: ""}, SSHSessionOptions{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop()
+	session.Close()
 	if env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_VALUE_0"] != raw || env["GIT_SSH_VARIANT"] != "ssh" {
 		t.Fatalf("env = %v", env)
 	}
@@ -79,12 +79,12 @@ func TestStartSSHWithoutAssignedKeyOnlyRewritesURLs(t *testing.T) {
 // by host:port instead of by registered remote.
 func TestStartSSHHostsBindsByEndpoint(t *testing.T) {
 	env := map[string]string{}
-	stop, err := StartSSHHosts(t.Context(), env, map[string]string{"git.example.org:22": "", "other.example.org:2222": " "}, t.TempDir(), "")
+	session, err := StartSSHHosts(t.Context(), env, map[string]string{"git.example.org:22": "", "other.example.org:2222": " "}, SSHSessionOptions{Root: t.TempDir()})
 	if err != nil || len(env) != 0 {
 		t.Fatalf("keys without content must bind nothing: env=%v err=%v", env, err)
 	}
-	stop()
-	if _, err := StartSSHHosts(t.Context(), map[string]string{}, map[string]string{"git.example.org": "KEY"}, t.TempDir(), ""); err == nil {
+	session.Close()
+	if _, err := StartSSHHosts(t.Context(), map[string]string{}, map[string]string{"git.example.org": "KEY"}, SSHSessionOptions{Root: t.TempDir()}); err == nil {
 		t.Fatal("an endpoint without a port was accepted")
 	}
 	if got := (sshBinding{alias: "lf-x", match: "git.example.org"}).matchHost(); got != "git.example.org" {

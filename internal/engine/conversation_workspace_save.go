@@ -15,7 +15,8 @@ func (e *Engine) saveConversationWorkspaceAfterUse(ctx context.Context, id, toke
 	if !ok || !run.WorkspaceCleanedAt.IsZero() || !e.conversationWorkspaceIdle(run) {
 		return nil
 	}
-	err := e.saveConversationWorkspace(ctx, run, token)
+	ctx = WithConversationWorkspaceToken(ctx, token, id)
+	err := e.saveConversationWorkspace(ctx, run, token, nil)
 	if os.IsNotExist(err) {
 		return nil // a fresh task may not have materialized files yet
 	}

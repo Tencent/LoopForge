@@ -1,19 +1,25 @@
 package engine
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/repo"
-	"agentflow/internal/runtime"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/locale"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string) {
 	e.updateRun(runID, func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		nr.Status = "waiting_approval"
+		nr.RecoveryState = domain.RunRecoveryNone
 		nr.FinishedAt = time.Now().UTC()
 		e.event(r, node.ID, "gate.waiting", msg)
 	})
@@ -48,14 +54,16 @@ func shouldCommitNodeOutcome(r domain.Run, nr *domain.NodeRun, generation, attem
 }
 
 func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, generation int, err error, allowReject bool) {
-	shouldReject := false
+	var rejectFrom NodeExpectation
 	configurationFailure := errors.Is(err, ErrWorkspaceControlConfiguration)
-	e.updateRun(runID, func(r *domain.Run) {
+	storeFailure := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		if !shouldCommitNodeOutcome(*r, nr, generation, attempt, false) {
 			return
 		}
+		previousStatus := nr.Status
 		nr.Error = err.Error()
+		nr.RecoveryState = domain.RunRecoveryForError(err)
 		nr.FinishedAt = time.Now().UTC()
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
@@ -72,6 +80,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			// the node on a human gate instead: approve accepts the current
 			// upstream output and continues; anything else stays a human call.
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Activity = "返工预算耗尽，等待人工决策"
 			nr.Error = fmt.Sprintf("上游节点 %s 返工次数已用尽（MaxReworks=%d），无法再次打回，等待人工决策（批准=接受当前结果继续下游）。Agent 理由：%s", node.RejectTo, max(1, node.MaxReworks), err.Error())
 			e.event(r, node.ID, "gate.waiting", "返工预算耗尽，等待人工决策："+err.Error())
@@ -79,22 +88,67 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			nr.Status = "failed"
 			e.event(r, node.ID, "node.failed", err.Error())
 		}
-		shouldReject = !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount < max(1, node.MaxReworks)
-	})
-	if shouldReject {
-		_ = e.Reject(runID, domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()})
+		if !configurationFailure && allowReject && nr.Status == "failed" && node.RejectTo != "" &&
+			r.Nodes[node.RejectTo] != nil && !reworkBudget {
+			rejectFrom = NodeExpectation{NodeID: node.ID, Status: previousStatus, Attempt: nr.Attempt, ReworkCount: nr.ReworkCount}
+		}
+	}
+	// Every attempt reloads the run and checks the lease, generation and attempt.
+	writeFailure := func() error {
+		rejectFrom = NodeExpectation{}
+		return e.updateRunErr(runID, storeFailure)
+	}
+	writeErr := repo.RetryDeadlock(writeFailure)
+	if runWriteLockErrorCode(writeErr) == mysqlLockWaitTimeout {
+		// PutRun rolls back the transaction on a lock wait timeout.
+		writeErr = repo.RetryDeadlock(writeFailure)
+	}
+	if errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
+		// Another worker owns the run now; it decides what happens next.
+		return
+	}
+	// Any other write failure keeps the auto-reject: Reject reloads the run
+	// and resets this node with its upstream, so the run still moves on
+	// instead of leaving a running node that nobody executes.
+	if rejectFrom.NodeID != "" {
+		if writeErr == nil {
+			rejectFrom.Status = "failed"
+		}
+		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()}
+		if rejectErr := e.Reject(runID, req, rejectFrom); rejectErr != nil {
+			log.Printf("automatically reject run %s node %s: %v", runID, node.ID, rejectErr)
+		}
 	}
 }
 
+const (
+	mysqlLockWaitTimeout = 1205
+	mysqlDeadlock        = 1213
+)
+
+func runWriteLockErrorCode(err error) uint16 {
+	var sqlErr *mysql.MySQLError
+	if errors.As(err, &sqlErr) {
+		return sqlErr.Number
+	}
+	return 0
+}
+
+var errNodeArtifactCommit = errors.New("保存节点终态和产物失败")
+
 func shouldRetryFailedAttempt(node domain.WorkflowNode, attempt int, err error) bool {
-	// A failed artifact write must not repeat a child that already succeeded.
-	if errors.Is(err, ErrWorkspaceControlConfiguration) || errors.Is(err, errSOPArtifactWrite) {
+	// A failed artifact write follows a completed execution, which may have side effects.
+	if errors.Is(err, ErrWorkspaceControlConfiguration) || errors.Is(err, errSOPArtifactWrite) || errors.Is(err, errNodeArtifactCommit) || isArtifactHandoffFailure(err) {
 		return false
 	}
 	if err != nil && (isMaxTurnsErr(err) || strings.Contains(err.Error(), "verification ") || runtime.IsCwdMountFailure(err)) {
 		return false
 	}
 	return attempt < max(1, node.MaxAttempts)
+}
+
+func isArtifactHandoffFailure(err error) bool {
+	return errors.Is(err, errArtifactTransfer) || errors.Is(err, errOutputTooLarge) || errors.Is(err, errLegacyOutputTooLarge)
 }
 
 // gateReworkReject reports whether this failure is the node's explicit
@@ -120,14 +174,14 @@ func isMaxTurnsErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, runtime.ErrMaxTurns) {
+	if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) == domain.RunRecoveryRetryDecision {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "max turns") || strings.Contains(msg, "executor reached max turns")
 }
 
-var errGongfengIssueClosed = fmt.Errorf("工蜂 Issue 已关闭，不能触发 SOP")
+var errGongfengIssueClosed = fmt.Errorf("工蜂 Issue 已关闭，不能触发 LOOP")
 
 func forbidClosedGongfengIssue(st *repo.Store, r domain.Run) error {
 	id := strings.TrimSpace(r.ExecutionContext.IssueID)
@@ -174,7 +228,7 @@ func mergeArtifactContracts(agentContracts, nodeContracts []domain.ArtifactContr
 			key = strings.TrimSpace(contract.Path)
 		}
 		if i, exists := index[key]; exists {
-			merged[i] = contract // the SOP node may refine an Agent-owned contract
+			merged[i] = contract // the LOOP node may refine an Agent-owned contract
 			continue
 		}
 		index[key] = len(merged)
@@ -188,6 +242,7 @@ func (e *Engine) nodeCancelled(runID string, node domain.WorkflowNode) {
 		nr := r.Nodes[node.ID]
 		if r.PauseRequested {
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Error = ""
 			nr.Activity = "已由用户暂停，等待补充信息"
 			if isScriptNode(node) {
@@ -218,9 +273,9 @@ func (e *Engine) finishInterruptedAt(runID string, generation int) {
 		return
 	}
 	if ok {
-		status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, current), current)
+		status, msg, reason, done := settleStatusForCompletedGraph(workflowForRun(e.repo, current), current)
 		if done && !(status == "succeeded" && scheduledIntegratePending(current)) {
-			e.finishAt(runID, generation, status, msg)
+			e.finishAtReason(runID, generation, status, msg, reason)
 			return
 		}
 	}
@@ -265,7 +320,32 @@ func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generatio
 
 func (e *Engine) pauseAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
-	e.updateRun(runID, func(r *domain.Run) {
+	_, _ = e.updateRunAfterCheck(runID, false, func(r domain.Run) (bool, bool, error) {
+		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(r)) {
+			return false, false, nil
+		}
+		if !r.PauseRequested || r.CancelRequested || !isLiveStatus(r.Status) {
+			return true, false, nil
+		}
+		if !parkedAtOrdinaryGate(r) {
+			if !r.HasActiveNode() {
+				// A decision between the header and node reads can make a
+				// gate disappear from this snapshot. Skip that obsolete pause.
+				revision, ok := e.repo.RunRevision(runID)
+				if !ok || revision != r.Revision {
+					return true, false, nil
+				}
+			}
+			return false, false, nil
+		}
+		// The ordinary gate already stops the run. Settle only this snapshot
+		// so an approval or cancellation from another instance wins the race.
+		settled, err := e.repo.SettleRunPauseAtGate(r)
+		if err != nil {
+			log.Printf("settle superseded pause for run %s: %v", runID, err)
+		}
+		return true, settled, err
+	}, func(r *domain.Run) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)) {
 			return
 		}
@@ -275,6 +355,7 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 				continue
 			}
 			nr.Status = "waiting_approval"
+			nr.RecoveryState = domain.RunRecoveryNone
 			nr.Error = ""
 			nr.Activity = "已由用户暂停，等待补充信息"
 			for _, node := range r.WorkflowSnapshot.Nodes {
@@ -301,11 +382,10 @@ func (e *Engine) finish(id, status, msg string) {
 	e.finishAt(id, r.Generation, status, msg)
 }
 
-// stalePipelineFailure reports that a "graph failed" settle is looking at a
-// failure the rework has already cleared. Stopping the scheduler or writing
-// run.failed in that window aborts the rewind.
-func (e *Engine) stalePipelineFailure(id, status, msg string) bool {
-	if status != "failed" || msg != pipelineFailedMessage {
+// staleGraphFailure prevents an outdated graph outcome from stopping a
+// scheduler after a concurrent retry or completion changed the graph.
+func (e *Engine) staleGraphFailure(id string, reason graphFinishReason) bool {
+	if reason != finishFailedNode && reason != finishAllSinksSkipped {
 		return false
 	}
 	e.stateMu.Lock()
@@ -314,48 +394,64 @@ func (e *Engine) stalePipelineFailure(id, status, msg string) bool {
 	if !ok {
 		return false
 	}
-	return !hasFailed(workflowForRun(e.repo, current), current)
+	wf := workflowForRun(e.repo, current)
+	if reason == finishFailedNode {
+		return !hasFailed(wf, current)
+	}
+	return !allRoutingFinished(wf, current) || allSucceeded(wf, current)
 }
 
 func (e *Engine) finishAt(id string, generation int, status, msg string) {
-	if e.stalePipelineFailure(id, status, msg) {
+	e.finishAtReason(id, generation, status, msg, finishOther)
+}
+
+func (e *Engine) finishAtReason(id string, generation int, status, msg string, reason graphFinishReason) {
+	if e.staleGraphFailure(id, reason) {
 		return
 	}
 	e.stopRunScheduler(id)
-	ignored := false
+	var settledStatus string
 	var delivered *domain.Run
 	var deliveredAt time.Time
 	if !e.updateRunSettling(id, func(r *domain.Run) {
+		settledStatus, delivered = "", nil
 		unowned := (r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)
 		if (r.Generation != generation || unowned) && !canSettleUnowned(*r, status) {
-			ignored = true
 			return
 		}
 		if domain.TerminalRunStatus(r.Status) {
-			ignored = true
 			return
 		}
-		if status == "failed" && msg == pipelineFailedMessage && !hasFailed(workflowForRun(e.repo, *r), *r) {
-			ignored = true
-			e.event(r, "", "run.finish_ignored", "失败节点已被打回，忽略过期的失败收尾")
-			return
+		finalStatus, finalMessage := status, msg
+		if r.CancelRequested && finalStatus != "cancelled" {
+			finalStatus = "cancelled"
+			finalMessage = locale.Language(r.ExecutionContext.Language).Text("流水线已取消", "Pipeline cancelled")
 		}
-		if status == "failed" && hasActiveNode(*r) {
-			ignored = true
-			e.event(r, "", "run.finish_ignored", "仍有活动节点，忽略过期的失败收尾")
-			return
+		if finalStatus == "failed" {
+			if reason == finishFailedNode && !hasFailed(workflowForRun(e.repo, *r), *r) {
+				e.event(r, "", "run.finish_ignored", "失败节点已被打回，忽略过期的失败收尾")
+				return
+			}
+			if reason == finishAllSinksSkipped && (!allRoutingFinished(workflowForRun(e.repo, *r), *r) || allSucceeded(workflowForRun(e.repo, *r), *r)) {
+				return
+			}
+			if hasActiveNode(*r) {
+				e.event(r, "", "run.finish_ignored", "仍有活动节点，忽略过期的失败收尾")
+				return
+			}
 		}
-		if status == "cancelled" || status == "failed" {
+		if finalStatus == "cancelled" || finalStatus == "failed" {
 			e.cancelRunningNodes(r)
 		}
-		r.Status = status
-		e.event(r, "", "run."+status, msg)
-		// A child SOP shares the parent's issue; only the top-level run delivers it.
-		if status == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" {
+		r.Status, settledStatus = finalStatus, finalStatus
+		e.event(r, "", "run."+finalStatus, finalMessage)
+		// A child LOOP shares the parent's issue; only the top-level run delivers it.
+		// Evolution replays never deliver.
+		if finalStatus == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" && !r.ExecutionContext.IsEvolutionReplay() {
 			snapshot := *r
 			delivered, deliveredAt = &snapshot, time.Now().UTC()
 		}
-	}) || ignored {
+	}) || settledStatus == "" {
 		return
 	}
 	// Resolving MRs calls Gongfeng, so it runs outside the run state lock.
@@ -365,9 +461,9 @@ func (e *Engine) finishAt(id string, generation int, status, msg string) {
 	// Failed runs can be retried in the same workspace. Successful and
 	// cancelled runs release their workspace immediately to keep control-plane
 	// and low-capacity Runner disks bounded.
-	if status == "succeeded" || status == "cancelled" {
+	if settledStatus == "succeeded" || settledStatus == "cancelled" {
 		e.observe(id, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
-		if status == "succeeded" && e.preview != nil {
+		if settledStatus == "succeeded" && e.preview != nil {
 			if current, ok := e.repo.RunState(id); ok && e.preview.BeginFinalization(current) {
 				return
 			}

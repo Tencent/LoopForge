@@ -165,3 +165,56 @@ test('inline version errors can retry without losing edits or opening another di
  const f=app.document.querySelector('#scheduleJobForm');assert.equal(f.elements.sharedTaskVersion.value,'2');assert.equal(f.querySelector('[data-shared-param=days]').value,'9');
  assert.equal(app.document.querySelectorAll('.modal.open').length,1);
 });
+
+test('publish modal displays auto-shared assets checklist and requires confirmation before publishing',async t=>{
+ const app=await loadApp();t.after(app.close);
+ const source={id:'job-auto',projectId:'project-1',name:'巡检',skipDispatch:true,assistantPrompt:'检查',references:[{type:'agent',id:'role-1',name:'私有角色'}]};
+ app.evaluate(`state.data.scheduleJobs=${JSON.stringify([source])};renderScheduleJobs()`);
+ app.router.get('/api/shared-schedule-tasks',[]);
+ app.router.get('/api/schedule-jobs/job-auto/publish-preview',{
+  canPublish:true,
+  autoShared:[
+   {type:'agent',id:'role-1',name:'私有角色',via:'直接引用'},
+   {type:'rule',id:'rule-1',name:'内部规范',via:'来自角色「私有角色」'},
+  ],
+  alreadyShared:[],
+  blockers:[],
+ });
+ app.router.post('/api/schedule-jobs/job-auto/publish',call=>({...definition(),sourceProjectId:'project-1',sourceJobId:'job-auto',...call.body,version:1}));
+ await app.evaluate("openSharedSchedulePublish('job-auto')");await settle(4);
+ const form=app.document.querySelector('#sharedSchedulePublishForm');
+ const preflight=app.document.querySelector('#sharedSchedulePublishPreflight');
+ assert.equal(preflight.hidden,false);
+ assert.match(preflight.textContent,/私有角色/);
+ assert.match(preflight.textContent,/内部规范/);
+ const submit=form.querySelector('[type=submit]');
+ assert.equal(submit.disabled,true,'submit stays disabled until auto-share is confirmed');
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(3);
+ assert.equal(app.router.calls.filter(c=>c.path.endsWith('/publish')&&c.method==='POST').length,0);
+ const checkbox=app.document.querySelector('#sharedScheduleConfirmAutoShare');
+ checkbox.checked=true;checkbox.dispatchEvent(new app.window.Event('change'));
+ assert.equal(submit.disabled,false);
+ form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));await settle(4);
+ assert.equal(app.router.calls.filter(c=>c.path.endsWith('/publish')&&c.method==='POST').length,1);
+});
+
+test('publish modal surfaces unshareable blockers upfront and disables publishing',async t=>{
+ const app=await loadApp();t.after(app.close);
+ const source={id:'job-blocked',projectId:'project-1',name:'巡检',skipDispatch:true,assistantPrompt:'检查',references:[{type:'sop',id:'wf-1',name:'私有流程'}]};
+ app.evaluate(`state.data.scheduleJobs=${JSON.stringify([source])};renderScheduleJobs()`);
+ app.router.get('/api/shared-schedule-tasks',[]);
+ app.router.get('/api/schedule-jobs/job-blocked/publish-preview',{
+  canPublish:false,
+  autoShared:[{type:'sop',id:'wf-1',name:'私有流程',via:'直接引用'}],
+  alreadyShared:[],
+  blockers:[{type:'sandbox',id:'sb-1',name:'私有沙箱',message:'LOOP「私有流程」绑定的沙箱「私有沙箱」尚未共享'}],
+ });
+ await app.evaluate("openSharedSchedulePublish('job-blocked')");await settle(4);
+ const form=app.document.querySelector('#sharedSchedulePublishForm');
+ const preflight=app.document.querySelector('#sharedSchedulePublishPreflight');
+ assert.equal(preflight.hidden,false);
+ assert.ok(preflight.classList.contains('is-danger'));
+ assert.match(preflight.textContent,/私有沙箱/);
+ assert.equal(form.querySelector('[type=submit]').disabled,true);
+ assert.equal(app.document.querySelector('#sharedScheduleConfirmAutoShare'),null);
+});

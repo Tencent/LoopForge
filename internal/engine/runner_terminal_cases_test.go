@@ -74,6 +74,24 @@ func TestRunnerTerminalDispatchResults(t *testing.T) {
 	}
 }
 
+func TestRunnerNodeErrorUsesReportedRecoveryState(t *testing.T) {
+	for _, test := range []struct {
+		message string
+		state   string
+		want    string
+	}{
+		{"worker budget reached", domain.RunRecoveryRetryDecision, domain.RunRecoveryRetryDecision},
+		{"failed to prepare the checkout", domain.RunRecoveryRepositoryMismatch, domain.RunRecoveryRepositoryMismatch},
+		{"logs mention max turns", domain.RunRecoveryNone, domain.RunRecoveryNone},
+		{"executor reached max turns", "", domain.RunRecoveryRetryDecision},
+	} {
+		err := runnerNodeError(&domain.RunnerTaskOutputs{RecoveryState: test.state}, test.message)
+		if got := domain.RunRecoveryForError(err); got != test.want || err.Error() != test.message {
+			t.Errorf("runner error %q, recovery %q; want %q, %q", err, got, test.message, test.want)
+		}
+	}
+}
+
 func TestRunnerScriptAndCommandTerminalResults(t *testing.T) {
 	for _, status := range []string{domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled} {
 		t.Run("script-"+status, func(t *testing.T) {

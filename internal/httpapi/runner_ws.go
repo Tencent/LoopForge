@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/preview"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -91,13 +92,18 @@ type runnerWorkspaceWaiter struct {
 }
 
 type runnerControlConn struct {
-	runnerID                string
-	ownerUserID             int64
-	supportsSSHHostKeyProbe bool
-	ws                      *websocket.Conn
-	send                    chan runnerControlMessage
-	done                    chan struct{}
-	once                    sync.Once
+	runnerID                    string
+	ownerUserID                 int64
+	supportsSSHHostKeyProbe     bool
+	supportsDockerSandboxLimits bool
+	supportsPrivilegedSandbox   bool
+	ws                          *websocket.Conn
+	send                        chan runnerControlMessage
+	done                        chan struct{}
+	once                        sync.Once
+	legacyPreview               runnerPreviewQueue
+	preview                     *runnerPreviewTunnel // guarded by runnerControlHub.mu
+	previewConnection           string               // guarded by runnerControlHub.mu
 }
 
 func newRunnerControlHub() *runnerControlHub {
@@ -124,7 +130,10 @@ var errRunnerWorkspaceUnavailable = errors.New("runner workspace unavailable")
 // request already handed to the socket is never replayed, so writes and
 // commands cannot run twice.
 func (h *runnerControlHub) requestWorkspace(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
-	return h.request(ctx, runnerID, request, true, false)
+	// The settings endpoint checks presence before dispatch. Registration can
+	// mark a Runner online just before its first control socket connects.
+	waitForControl := request.Operation == domain.RunnerWorkspaceOperationRootSettings
+	return h.request(ctx, runnerID, request, true, waitForControl)
 }
 
 // requestRelayed serves a request a handed-over predecessor relayed here. It
@@ -147,7 +156,13 @@ func (h *runnerControlHub) request(ctx context.Context, runnerID string, request
 		if err != nil {
 			return domain.RunnerWorkspaceResponse{}, err
 		}
-		response, sent, err := h.send(ctx, conn, request)
+		send := h.send
+		if request.IsBrowserPreview() {
+			send = h.sendLegacyPreview
+		} else if request.IsFileOperation() {
+			send = h.sendWorkspaceFile
+		}
+		response, sent, err := send(ctx, conn, request)
 		if sent || !errors.Is(err, errRunnerWorkspaceUnavailable) {
 			return response, err
 		}
@@ -155,6 +170,31 @@ func (h *runnerControlHub) request(ctx context.Context, runnerID string, request
 		expectReconnect = true
 	}
 	return domain.RunnerWorkspaceResponse{}, errRunnerWorkspaceUnavailable
+}
+
+func runnerWorkspaceAtCapacity(response domain.RunnerWorkspaceResponse) bool {
+	return response.Status == http.StatusTooManyRequests && response.Error == "too many workspace requests"
+}
+
+func (h *runnerControlHub) sendWorkspaceFile(ctx context.Context, conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, bool, error) {
+	for ctx.Err() == nil {
+		response, sent, err := h.send(ctx, conn, request)
+		if err != nil || !runnerWorkspaceAtCapacity(response) {
+			return response, sent, err
+		}
+		// Older Runners report this rejection before doing any work.
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-conn.done:
+			timer.Stop()
+			return domain.RunnerWorkspaceResponse{}, false, errRunnerWorkspaceUnavailable
+		case <-ctx.Done():
+			timer.Stop()
+			return domain.RunnerWorkspaceResponse{}, false, ctx.Err()
+		}
+	}
+	return domain.RunnerWorkspaceResponse{}, false, ctx.Err()
 }
 
 // connFor returns a live socket for runnerID, a relay to the successor, or
@@ -201,7 +241,7 @@ func (h *runnerControlHub) connFor(ctx context.Context, runnerID string, mayRela
 			return nil, nil, errRunnerWorkspaceUnavailable
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, nil, ctx.Err()
+			return nil, nil, fmt.Errorf("%w: %w", errRunnerWorkspaceUnavailable, ctx.Err())
 		}
 	}
 }
@@ -237,6 +277,16 @@ func runnerWorkspaceSSHKnownHosts(ctx context.Context, request domain.RunnerWork
 // send delivers one request; sent reports whether it reached the socket's
 // queue, after which it must not be retried elsewhere.
 func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, bool, error) {
+	if request.Sandbox != nil && request.Sandbox.Profile.Privileged && !conn.supportsPrivilegedSandbox {
+		return domain.RunnerWorkspaceResponse{
+			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerPrivilegedSandboxUpgradeMessage,
+		}, false, nil
+	}
+	if request.Sandbox != nil && request.Sandbox.Profile.HasCPUMemoryLimits() && !conn.supportsDockerSandboxLimits {
+		return domain.RunnerWorkspaceResponse{
+			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerDockerSandboxLimitsUpgradeMessage,
+		}, false, nil
+	}
 	if request.Operation == domain.RunnerWorkspaceOperationSSHHostKeyProbe {
 		// Runner IDs can be rebound before an old connection disconnects.
 		if request.SSHHostKeyOwnerID <= 0 || request.SSHHostKeyOwnerID != conn.ownerUserID {
@@ -250,6 +300,14 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 			}, false, nil
 		}
 		request.SSHHostKeyOwnerID = 0
+	}
+	if request.Operation == domain.RunnerWorkspaceOperationRootSettings {
+		if request.WorkspaceRootOwnerID <= 0 || request.WorkspaceRootOwnerID != conn.ownerUserID {
+			return domain.RunnerWorkspaceResponse{
+				Status: http.StatusConflict, Error: "执行机器绑定已变更，请刷新后重试",
+			}, false, nil
+		}
+		request.WorkspaceRootOwnerID = 0
 	}
 	// Older runners ignore the optional workspace field when decoding JSON.
 	request.GitSSHKnownHosts = runnerWorkspaceSSHKnownHosts(gitwork.WithSSHKnownHostsLookup(ctx, h.sshHostLookup), request)
@@ -284,9 +342,9 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 	case <-conn.done:
 		return domain.RunnerWorkspaceResponse{}, true, errRunnerWorkspaceUnavailable
 	case <-ctx.Done():
-		// Checkpoints and preparation hold the runner's workspace fence.
-		// End the remote work too so the next turn can use the workspace.
-		if domain.IsCancelableRunnerWorkspaceOperation(request.Operation) {
+		// Cancel queued file operations and release any workspace fences held by
+		// the request once the caller stops waiting.
+		if request.CancelWithCaller() {
 			message := runnerControlMessage{Type: "workspace.cancel", RequestID: requestID}
 			select {
 			case conn.send <- message:
@@ -328,10 +386,12 @@ func (h *runnerControlHub) resolveWorkspace(conn *runnerControlConn, requestID s
 	}
 }
 
-func (h *runnerControlHub) register(runner domain.Runner, ws *websocket.Conn, supportsSSHHostKeyProbe bool) *runnerControlConn {
+func (h *runnerControlHub) register(runner domain.Runner, ws *websocket.Conn, supportsSSHHostKeyProbe, supportsDockerSandboxLimits, supportsPrivilegedSandbox bool) *runnerControlConn {
 	c := &runnerControlConn{
 		runnerID: runner.ID, ownerUserID: runner.OwnerUserID, ws: ws, supportsSSHHostKeyProbe: supportsSSHHostKeyProbe,
-		send: make(chan runnerControlMessage, 64), done: make(chan struct{}),
+		supportsDockerSandboxLimits: supportsDockerSandboxLimits,
+		supportsPrivilegedSandbox:   supportsPrivilegedSandbox,
+		send:                        make(chan runnerControlMessage, 64), done: make(chan struct{}),
 	}
 	h.mu.Lock()
 	old := h.conns[runner.ID]
@@ -385,6 +445,11 @@ func (h *runnerControlHub) closeWhenIdle(limit time.Duration) {
 	for time.Now().Before(deadline) {
 		h.mu.Lock()
 		busy := len(h.pending)
+		for _, conn := range h.conns {
+			if conn.preview != nil {
+				busy += conn.preview.client.State().StreamsActive
+			}
+		}
 		h.mu.Unlock()
 		if busy == 0 {
 			break
@@ -623,6 +688,7 @@ var runnerWSUpgrader = websocket.Upgrader{
 	HandshakeTimeout: 10 * time.Second,
 	ReadBufferSize:   1024,
 	WriteBufferSize:  1024,
+	Subprotocols:     []string{preview.RunnerTunnelProtocol},
 }
 
 type legacyRunnerToolRequestKey struct{}
@@ -638,8 +704,14 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	conn := h.runnerControls.register(runner, ws, c.GetHeader(domain.RunnerSSHHostKeyProbeHeader) == "1")
+	conn := h.runnerControls.register(runner, ws, c.GetHeader(domain.RunnerSSHHostKeyProbeHeader) == "1",
+		c.GetHeader(domain.RunnerDockerSandboxLimitsHeader) == "1", c.GetHeader(domain.RunnerPrivilegedSandboxHeader) == "1")
 	defer h.runnerControls.unregister(conn)
+	if ws.Subprotocol() == preview.RunnerTunnelProtocol {
+		h.runnerControls.mu.Lock()
+		conn.previewConnection = c.GetHeader(preview.RunnerTunnelConnection)
+		h.runnerControls.mu.Unlock()
+	}
 	connCtx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	var toolCancels sync.Map // request ID -> context.CancelFunc

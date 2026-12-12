@@ -188,12 +188,10 @@ func (r RunEvalRecommendation) AppendText() string {
 		return text
 	}
 	for _, key := range []string{"text", "instructionsDelta"} {
-		raw, ok := r.Set[key]
-		if !ok || raw == nil {
-			continue
-		}
-		if text := strings.TrimSpace(fmt.Sprint(raw)); text != "" && text != "<nil>" {
-			return text
+		if raw, ok := r.Set[key].(string); ok {
+			if text := strings.TrimSpace(raw); text != "" {
+				return text
+			}
 		}
 	}
 	return ""
@@ -240,20 +238,29 @@ type RunEvalResult struct {
 	Recommendations []RunEvalRecommendation `json:"recommendations,omitempty"`
 }
 
+// SOPDetectionConfig enables trace analysis for new project SOP runs.
+type SOPDetectionConfig struct {
+	Enabled      bool      `json:"enabled"`
+	Model        string    `json:"model,omitempty"`
+	EnabledAt    time.Time `json:"enabledAt,omitempty"`
+	ConfiguredBy int64     `json:"configuredBy,omitempty"`
+}
+
 type RunEvalRecord struct {
-	ID         string        `json:"id"`
-	RunID      string        `json:"runId"`
-	Status     string        `json:"status"`
-	Score      int           `json:"score"`
-	Passed     bool          `json:"passed"`
-	Model      string        `json:"model,omitempty"`
-	Policy     RunEvalPolicy `json:"policy"`
-	Facts      RunEvalFacts  `json:"facts,omitempty"`
-	Result     RunEvalResult `json:"result,omitempty"`
-	Error      string        `json:"error,omitempty"`
-	CreatedBy  int64         `json:"createdBy,omitempty"`
-	CreatedAt  time.Time     `json:"createdAt"`
-	FinishedAt time.Time     `json:"finishedAt,omitempty"`
+	SOPDetection bool          `json:"sopDetection,omitempty"`
+	ID           string        `json:"id"`
+	RunID        string        `json:"runId"`
+	Status       string        `json:"status"`
+	Score        int           `json:"score"`
+	Passed       bool          `json:"passed"`
+	Model        string        `json:"model,omitempty"`
+	Policy       RunEvalPolicy `json:"policy"`
+	Facts        RunEvalFacts  `json:"facts,omitempty"`
+	Result       RunEvalResult `json:"result,omitempty"`
+	Error        string        `json:"error,omitempty"`
+	CreatedBy    int64         `json:"createdBy,omitempty"`
+	CreatedAt    time.Time     `json:"createdAt"`
+	FinishedAt   time.Time     `json:"finishedAt,omitempty"`
 }
 
 func ScoreRunEvalDimensions(policy RunEvalPolicy, ratings map[string]int) (int, map[string]int, error) {
