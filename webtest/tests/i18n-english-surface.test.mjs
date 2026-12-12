@@ -71,6 +71,29 @@ test('English shared sandbox detail translates the display name and built-in LOO
   assert.equal(app.evaluate('state.data.sandboxes[0].name'), 'Docker 隔离沙箱');
 });
 
+test('English shared rule list translates the platform rule and keeps project copies', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.rules=[
+      {id:'public-engineering',name:'工程与验证约束',shared:true,description:'',content:'先阅读仓库约束',priority:100},
+      {id:'public-engineering-e2e-auto',name:'工程与验证约束',projectId:'e2e-auto',shared:true,description:'',content:'先阅读仓库约束',priority:100}
+    ];
+    state.ruleScope='shared';
+    switchView('rules');
+    renderAssets();
+  `);
+  const platformCard = app.document.querySelector('[data-asset-id="public-engineering"]');
+  assert.ok(platformCard);
+  assert.equal(platformCard.querySelector('h3').textContent, 'Engineering and verification rules');
+  // An adopted copy is project data: the saved name stays as typed.
+  const copyCard = app.document.querySelector('[data-asset-id="public-engineering-e2e-auto"]');
+  assert.ok(copyCard);
+  assert.equal(copyCard.querySelector('h3').textContent, '工程与验证约束');
+  assert.equal(app.evaluate("catalogRuleDisplayName('工程与验证约束','public-engineering')"), 'Engineering and verification rules');
+  assert.equal(app.evaluate("catalogRuleDisplayName('工程与验证约束','public-engineering-e2e-auto')"), '工程与验证约束');
+});
+
 async function englishWindow() {
   const dom = new JSDOM('<!doctype html><html data-lang="en"><body></body></html>', {
     runScripts: 'outside-only', url: 'http://127.0.0.1/',

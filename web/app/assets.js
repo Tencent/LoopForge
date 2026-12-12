@@ -49,6 +49,7 @@ function assetMetaHTML(a){
 }
 function assetDisplayName(a,type=state.assetType){
   const name=a?.name||a?.id||'';
+  if(type==='rules')return catalogRuleDisplayName(name,a?.id);
   if(type==='sandboxes'&&a?.id==='generic-docker'&&(name==='Docker 隔离沙箱'||name==='通用后端容器沙箱')){
     return typeof lfT==='function'?lfT(name,'Docker sandbox'):name;
   }
