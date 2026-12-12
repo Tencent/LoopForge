@@ -278,6 +278,14 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		input += "\n- LOOP deliverables (fix-plan.md and other reports not tied to one repository) go to the workspace root, never inside a repository directory\n- do not write to any host absolute path"
 	}
 	input = appendSOPHandoff(issue, project, workflowID, input)
+	// runs.input is TEXT. A requirement whose frozen input outgrows it used to
+	// reach MySQL and fail with a raw 1406 error after the task was reserved.
+	if runInputTooLong(input) {
+		return domain.Task{}, HTTPError{http.StatusBadRequest, locale.Language(req.Language).Text(
+			"需求内容超过单次运行可接受的 64 KB，请精简需求描述后重试",
+			"This requirement is longer than the 64 KB a single run can accept. Trim the description and try again.",
+		)}
+	}
 	taskID, dispatchMode := primaryTaskID(issue.ID, workflowID), "primary"
 	if scheduled {
 		dispatchMode = "scheduled"
