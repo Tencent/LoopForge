@@ -55,7 +55,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		// oversized one here so MySQL's 1406 never reaches the client.
 		if utf8.RuneCountInString(body.Key) > domain.MaxProjectKeyLength {
 			message := locale.Request(c.Request).Text(
-				fmt.Sprintf("项目代号不能超过 %d 个字符", domain.MaxProjectKeyLength),
+				fmt.Sprintf("项目 Key 不能超过 %d 个字符", domain.MaxProjectKeyLength),
 				fmt.Sprintf("Project key must be %d characters or fewer.", domain.MaxProjectKeyLength))
 			c.JSON(http.StatusBadRequest, gin.H{"error": message})
 			return

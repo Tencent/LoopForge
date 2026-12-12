@@ -31,7 +31,7 @@ func TestProjectKeyLengthRejectedBeforeStorage(t *testing.T) {
 	rejected := requestJSON[map[string]string](t, h, http.MethodPost, "/api/projects", domain.Project{
 		ID: "key-too-long", Key: longKey, Name: "长代号",
 	}, http.StatusBadRequest)
-	if !strings.Contains(rejected["error"], "项目代号不能超过 64 个字符") {
+	if !strings.Contains(rejected["error"], "项目 Key 不能超过 64 个字符") {
 		t.Fatalf("unexpected error: %q", rejected["error"])
 	}
 	if _, exists := s.Project("key-too-long"); exists {
@@ -50,7 +50,7 @@ func TestProjectKeyLengthRejectedBeforeStorage(t *testing.T) {
 	updated := requestJSON[map[string]string](t, h, http.MethodPut, "/api/projects", domain.Project{
 		ID: created.ID, Key: longKey, Name: created.Name,
 	}, http.StatusBadRequest)
-	if !strings.Contains(updated["error"], "项目代号不能超过 64 个字符") {
+	if !strings.Contains(updated["error"], "项目 Key 不能超过 64 个字符") {
 		t.Fatalf("unexpected update error: %q", updated["error"])
 	}
 	stored, ok := s.Project(created.ID)
