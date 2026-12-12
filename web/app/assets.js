@@ -47,6 +47,14 @@ function assetMetaHTML(a){
   meta.push(item(assetRefIconName(),refs?lfT(`${refs} 个${assetRefKindLabel()}引用`,`Used by ${refs} ${assetRefKindLabelEn(refs)}`):'未被引用'));
   return meta.join('');
 }
+// The platform's own shared rule is product copy, like the generic-docker
+// sandbox name: English mode translates it. Copies adopted by a project keep
+// their saved name (the id gains a project suffix), and user-renamed rules are
+// never matched here.
+function catalogRuleDisplayName(name,id){
+  if(id==='public-engineering'&&name==='工程与验证约束')return typeof lfT==='function'?lfT(name,'Engineering and verification rules'):name;
+  return name;
+}
 function assetDisplayName(a,type=state.assetType){
   const name=a?.name||a?.id||'';
   if(type==='rules')return catalogRuleDisplayName(name,a?.id);

@@ -759,14 +759,6 @@ function catalogOwned(projectId){return !!state.projectFilter&&projectId===state
 function catalogForeign(projectId){return !!projectId&&projectId!==state.projectFilter}
 function catalogShared(projectId,shared){return !projectId||(!!shared&&projectId!==state.projectFilter)}
 function catalogVisible(projectId,shared){return catalogOwned(projectId)||catalogShared(projectId,shared)}
-// The platform's own shared rule is product copy, like the generic-docker
-// sandbox name: English mode translates it. Copies adopted by a project keep
-// their saved name (the id gains a project suffix), and user-renamed rules are
-// never matched here.
-function catalogRuleDisplayName(name,id){
-  if(id==='public-engineering'&&name==='工程与验证约束')return typeof lfT==='function'?lfT(name,'Engineering and verification rules'):name;
-  return name;
-}
 // Generic templates are platform-provided and project independent: every
 // project sees them, but they are read-only blueprints until adopted.
 function isPlatformAdmin(){return !!(state.currentUser&&!state.currentUser.isGuest&&state.currentUser.isPlatformAdmin)}
