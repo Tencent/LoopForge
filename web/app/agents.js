@@ -88,8 +88,9 @@ function openAgentRowMenu(btn,a){
   if(wasOpen)return;
   const id=escapeHTML(a.id);
   if(catalogOwned(a.projectId)){
-    const why=agentDeleteBlockReason(a);
-    menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">编辑</button><button type="button" role="menuitem" data-agent-act="clone">复制</button><button type="button" role="menuitem" data-agent-act="share">${a.shared?'取消共享':'共享给其他项目'}</button><hr><button type="button" role="menuitem" class="danger" data-agent-act="delete" ${why?`disabled title="${why}"`:''}>删除</button>${why?`<small>${why}</small>`:''}`;
+    // LOOP names reach this reason text, so escape it before it enters innerHTML.
+    const why=agentDeleteBlockReason(a),whyHTML=why?escapeHTML(why):'';
+    menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">编辑</button><button type="button" role="menuitem" data-agent-act="clone">复制</button><button type="button" role="menuitem" data-agent-act="share">${a.shared?'取消共享':'共享给其他项目'}</button><hr><button type="button" role="menuitem" class="danger" data-agent-act="delete" ${why?`disabled title="${whyHTML}"`:''}>删除</button>${why?`<small>${whyHTML}</small>`:''}`;
   }else{
     menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">查看</button><button type="button" role="menuitem" data-agent-act="clone">复制到本项目</button>`;
   }
