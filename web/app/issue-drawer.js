@@ -720,8 +720,10 @@ function overviewPane(issue,data){
   const allImages=[...legacyImages,...attachmentImages];
   const imagesHTML=allImages.map((img,idx)=>{
     const name=escapeHTML(img.name);
-    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="删除图片 ${name}">×</button>`:'';
-    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="预览图片 ${name}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
+    // The description container is translated by exact match only, so these
+    // labels carrying a file name have to translate the phrase themselves.
+    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="${lfT(`删除图片 ${name}`,`Delete image ${name}`)}">×</button>`:'';
+    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="${lfT(`预览图片 ${name}`,`Preview image ${name}`)}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
   }).join('');
   const gallery=imagesHTML?`<ul class="issue-description-images" aria-label="需求图片">${imagesHTML}</ul>`:'';
 
@@ -772,7 +774,7 @@ function overviewPane(issue,data){
   }).join('');
   const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
     <div class="issue-att-sec-head">
-      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <span>${lfT(`需求材料${attachments.length?`（${attachments.length}）`:''}`,`Attachments${attachments.length?` (${attachments.length})`:''}`)}</span>
       <div class="issue-att-sec-btns">
         <input type="file" id="issueDrawerFileInput" multiple hidden>
         <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
