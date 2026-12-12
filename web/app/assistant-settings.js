@@ -11,10 +11,10 @@ const ASSISTANT_REVIEW_MODES=[
  {id:'api',label:'自定义 API 和模型'},
 ];
 const ASSISTANT_REVIEW_PROTOCOLS=[
- {id:'chat',label:'OpenAI 兼容（Chat Completions）',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-4.1-mini、deepseek-chat'},
- {id:'responses',label:'OpenAI（Responses）',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-5.4-mini、gpt-4.1-mini'},
- {id:'messages',label:'Anthropic（Messages）',basePlaceholder:'例如 https://gateway.example.com（留空用 Anthropic 官方）',modelPlaceholder:'例如 claude-haiku-4-5'},
- {id:'gemini',label:'Google Gemini',basePlaceholder:'留空用 Gemini 官方地址，或填写代理 Base URL',modelPlaceholder:'例如 gemini-2.5-flash'},
+ {id:'chat',label:'OpenAI 兼容（Chat Completions）',labelEn:'OpenAI-compatible (Chat Completions)',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-4.1-mini、deepseek-chat'},
+ {id:'responses',label:'OpenAI（Responses）',labelEn:'OpenAI (Responses)',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-5.4-mini、gpt-4.1-mini'},
+ {id:'messages',label:'Anthropic（Messages）',labelEn:'Anthropic (Messages)',basePlaceholder:'例如 https://gateway.example.com（留空用 Anthropic 官方）',modelPlaceholder:'例如 claude-haiku-4-5'},
+ {id:'gemini',label:'Google Gemini',labelEn:'Google Gemini',basePlaceholder:'留空用 Gemini 官方地址，或填写代理 Base URL',modelPlaceholder:'例如 gemini-2.5-flash'},
 ];
 const ASSISTANT_ENGINE_ICONS={
  codebuddy:'/images/credentials/codebuddy.svg',
@@ -370,7 +370,7 @@ function assistantReviewApiBoxHTML(mode,saved){
  const hidden=mode==='api'?'':' hidden';
  const cfg=assistantReviewSavedApi(saved);
  const meta=assistantReviewProtocolMeta(cfg.protocol);
- const protocolOptions=ASSISTANT_REVIEW_PROTOCOLS.map(p=>`<option value="${escapeHTML(p.id)}" ${cfg.protocol===p.id?'selected':''}>${escapeHTML(p.label)}</option>`).join('');
+ const protocolOptions=ASSISTANT_REVIEW_PROTOCOLS.map(p=>`<option value="${escapeHTML(p.id)}" ${cfg.protocol===p.id?'selected':''}>${escapeHTML(typeof lfT==='function'?lfT(p.label,p.labelEn):p.label)}</option>`).join('');
  const keyAction=cfg.apiKeyConfigured?`<button type="button" class="asst-key-clear" id="assistantPrefsApiKeyClearBtn" data-clear-state="0">清除已存 Key</button>`:'';
  const keyPlaceholder=cfg.apiKeyConfigured?'已配置，留空保持不变':'填写 API Key（仅用于帮我批准审查）';
  return `<div id="assistantPrefsReviewApiBox" class="asst-review-sub"${hidden}>
