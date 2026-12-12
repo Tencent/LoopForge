@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
@@ -18,6 +19,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// scheduleJobNameMaxRunes matches the width of schedule_jobs.name.
+const scheduleJobNameMaxRunes = 255
 
 type scheduleHandlers struct {
 	*deps
@@ -84,6 +88,15 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
+			return
+		}
+		// schedule_jobs.name is VARCHAR(255); reject longer names here so the
+		// localized message reaches the caller instead of the driver's raw
+		// "Data too long for column 'name'" error.
+		if utf8.RuneCountInString(job.Name) > scheduleJobNameMaxRunes {
+			c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text(
+				"定时任务名称最多 255 个字符",
+				"Schedule job name must be at most 255 characters")})
 			return
 		}
 		job.Cron = strings.TrimSpace(job.Cron)
