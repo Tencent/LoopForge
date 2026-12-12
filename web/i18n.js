@@ -244,6 +244,11 @@
     [/^定时任务 (.+) 的会话$/, (_, name) => `Conversations for scheduled task ${name}`],
     [/^立即执行 (?!一次$)(.+)$/, (_, name) => `Run ${name} now`],
     [/^打开 (.+) 设置$/, (_, name) => `Open settings for ${name}`],
+    // Requirement image actions carry the file name, and the notification
+    // variable buttons carry the placeholder, so no dictionary key can match.
+    [/^删除图片 (.+)$/, (_, name) => `Delete image ${name}`],
+    [/^预览图片 (.+)$/, (_, name) => `Preview image ${name}`],
+    [/^插入 \{\{([^{}]+)\}\}$/, (_, name) => `Insert {{${name}}}`],
     [/^(.+)的会话$/, (_, name) => `${name} conversations`],
     [/^(.+)的搜索结果$/, (_, name) => `Search results in ${name}`],
     [/^移除引用 (.+)$/, (_, name) => `Remove reference ${name}`],
