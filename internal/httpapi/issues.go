@@ -302,6 +302,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "projectId and title are required"})
 			return
 		}
+		if !validIssueTitleLength(c, v.Title) {
+			return
+		}
 		if v.Status == "" {
 			v.Status = "backlog"
 		}

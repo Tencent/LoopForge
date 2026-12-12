@@ -178,6 +178,9 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if !decode(c, &req) {
 			return
 		}
+		if !validRunInputLength(c, req.Input) {
+			return
+		}
 		preflight := c.FullPath() == "/api/runs/preflight"
 		if req.Draft != nil && !preflight {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请先保存草稿再发起运行"})
