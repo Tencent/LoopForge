@@ -3,8 +3,15 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
 )
 
 func TestIssueTitleLengthLimits(t *testing.T) {
@@ -81,5 +88,36 @@ func TestOverlongRunInputIsRejectedBeforeTheDatabase(t *testing.T) {
 	}
 	if !strings.Contains(body, "64 KB") {
 		t.Fatalf("limit not explained: %s", body)
+	}
+}
+
+// A LOOP dispatch freezes the issue title, description and repository context
+// into the run input, which is also stored in runs.input TEXT. A requirement
+// longer than that column used to fail after the task was reserved with a raw
+// MySQL 1406 error, so dispatch now rejects it with an actionable message.
+func TestOverlongDispatchedIssueInputIsRejectedBeforeTheDatabase(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	wf := domain.WorkflowDefinition{ID: "input-limit-dispatch", Name: "Input limit", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "run", Name: "Run", Type: "script", ScriptLanguage: "shell", Script: "echo ok"}}}
+	if err := st.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	issue := domain.Issue{ID: "input-limit-requirement", Title: "Huge requirement", ProjectID: "platform", Kind: "issue",
+		WorkflowID: wf.ID, Description: strings.Repeat("D", runInputMaxBytes)}
+	if err := st.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	deps := &deps{repo: st, engine: eng, sync: tracker.NewService()}
+	_, err = dispatchIssue(deps, dispatchRequest{IssueID: issue.ID, Language: "en"})
+	if cvBHTTPStatusRound2(err) != http.StatusBadRequest {
+		t.Fatalf("overlong dispatch = %v want 400", err)
+	}
+	if !strings.Contains(err.Error(), "64 KB") || strings.Contains(err.Error(), "1406") {
+		t.Fatalf("dispatch error = %q", err)
 	}
 }
