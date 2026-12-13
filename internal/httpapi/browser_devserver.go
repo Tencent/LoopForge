@@ -265,8 +265,9 @@ var devServerDroppedRequestHeaders = map[string]bool{
 	// Proxy chain identity: the sandbox must not trust a client-supplied hop.
 	"Forwarded": true,
 	// Platform gateway identity: the dev server is user code and must not see
-	// the platform's own authentication headers.
-	"Staffname": true, "X-Agentflow-Gateway-Secret": true,
+	// the platform's own authentication headers. The gateway may send them as
+	// Staffname/Staffid or x-staff-name/x-staff-id; auth.go reads all four.
+	"Staffname": true, "Staffid": true, "X-Agentflow-Gateway-Secret": true,
 	// Origin and Referer are rebuilt below: only the dev server's own origin
 	// and a referer under this preview prefix may reach the sandbox, never
 	// the platform page that hosts the preview.
@@ -276,7 +277,7 @@ var devServerDroppedRequestHeaders = map[string]bool{
 	"Cookie": true,
 }
 
-var devServerBlockedXHeaders = []string{"X-Forwarded-", "X-Real-", "X-Client-", "X-Rio-", "X-Tai-", "X-Ext-", "X-Original-"}
+var devServerBlockedXHeaders = []string{"X-Forwarded-", "X-Real-", "X-Client-", "X-Rio-", "X-Tai-", "X-Ext-", "X-Original-", "X-Staff-"}
 
 func devServerRequestHeader(r *http.Request, prefix string, port int) map[string][]string {
 	out := map[string][]string{}

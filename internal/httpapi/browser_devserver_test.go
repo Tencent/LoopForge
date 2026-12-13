@@ -215,6 +215,9 @@ func TestDevServerRequestHeaderKeepsApplicationHeaders(t *testing.T) {
 	req.Header.Set("X-Real-IP", "10.0.0.2")
 	req.Header.Set("Forwarded", "for=10.0.0.3")
 	req.Header.Set("Staffname", "platform-admin")
+	req.Header.Set("Staffid", "4242")
+	req.Header.Set("x-staff-name", "platform-admin")
+	req.Header.Set("x-staff-id", "4242")
 	req.Header.Set("X-AgentFlow-Gateway-Secret", "gateway-secret")
 	req.Header.Set("Connection", "keep-alive")
 	req.Header.Set("Accept-Encoding", "br")
@@ -232,7 +235,8 @@ func TestDevServerRequestHeaderKeepsApplicationHeaders(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"X-Forwarded-For", "X-Real-Ip", "Forwarded", "Staffname",
+		"X-Forwarded-For", "X-Real-Ip", "Forwarded", "Staffname", "Staffid",
+		"X-Staff-Name", "X-Staff-Id",
 		"X-Agentflow-Gateway-Secret", "Connection", "Accept-Encoding",
 		"Content-Length", "Host",
 	} {
