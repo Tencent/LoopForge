@@ -76,6 +76,31 @@ test('editing an offline sandbox keeps networkDisabled and leaves the dependency
   assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body.networkDisabled, undefined);
 });
 
+test('switching the sandbox driver keeps the offline dependency cache switch disabled', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.put(/^\/api\/sandboxes$/, (call) => ({ status: 200, body: call.body }));
+  app.evaluate(`
+    state.authRequired=true;
+    state.currentUser={...state.currentUser,isGuest:false,isPlatformAdmin:false};
+    state.data.sandboxes[0].networkDisabled=true;
+    state.assetType='sandboxes';
+    state.selectedAsset='sandbox-1';
+    renderAssets();
+  `);
+  const form = app.document.querySelector('#assetForm');
+  assert.equal(form.elements.dependencyCache.disabled, true, 'an offline sandbox cannot use the download cache');
+  chooseOption(form.elements.driver, 'native');
+  assert.equal(form.elements.dependencyCache.disabled, true, 'the native panel keeps the cache off');
+  chooseOption(form.elements.driver, 'docker');
+  assert.equal(form.elements.dependencyCache.disabled, true, 'switching back to Docker must not offer the cache');
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  const saved = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
+  assert.equal(saved.networkDisabled, true, 'the offline flag survives the driver switch');
+  assert.equal(saved.dependencyCache, undefined, 'the offline sandbox never submits a dependency cache');
+});
+
 test('sandbox form saves Docker limits and privilege and clears them when omitted or disabled', async (t) => {
   const app = await loadApp();
   t.after(app.close);

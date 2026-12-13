@@ -527,20 +527,24 @@ function renderAssetForm(a){
   setAssetTab(state.assetTab||tabs[0][0]);
   if(state.assetType==='rules')bindRuleGlobalPicker(a);
   if(state.assetType==='sandboxes'){
-    f.elements.driver.onchange=()=>syncSandboxDriverFields(f.elements.driver);
+    const cache=f.elements.dependencyCache;
+    const security=[f.elements.readOnlyRootFS,f.elements.privileged];
+    // The dependency cache needs network access, so an offline sandbox
+    // (networkDisabled, kept on save below) cannot turn it on. A driver switch
+    // re-enables every field of the panel it shows, so re-apply this rule
+    // after that reset or switching back to Docker offers the cache again.
+    const syncCache=()=>{
+      if(!cache)return;
+      const panel=cache.closest('[data-sandbox-drivers]');
+      cache.disabled=readonly||!!a.networkDisabled||security.some(input=>input.checked)||!!(panel&&panel.hidden);
+      if(cache.disabled&&!readonly)cache.checked=false;
+    };
+    f.elements.driver.onchange=()=>{syncSandboxDriverFields(f.elements.driver);syncCache()};
     syncSandboxDriverFields(f.elements.driver);
     const advanced=f.querySelector('.sandbox-advanced');
     advanced?.addEventListener('invalid',()=>{advanced.open=true},true);
     f.querySelectorAll('.field-help').forEach(button=>button.addEventListener('click',event=>window.HuiTooltip?.show(event.currentTarget)));
-    const cache=f.elements.dependencyCache;
     if(cache){
-      const security=[f.elements.readOnlyRootFS,f.elements.privileged];
-      // The dependency cache needs network access, so an offline sandbox
-      // (networkDisabled, kept on save below) cannot turn it on.
-      const syncCache=()=>{
-        cache.disabled=readonly||!!a.networkDisabled||security.some(input=>input.checked);
-        if(cache.disabled&&!readonly)cache.checked=false;
-      };
       security.forEach(input=>input.addEventListener('change',syncCache));
       syncCache();
     }
