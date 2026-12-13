@@ -12,7 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+// maxProjectNameLength matches projects.name varchar(255); counting runes
+// keeps a long Chinese name inside the column instead of leaking MySQL 1406.
+const maxProjectNameLength = 255
 
 type projectsHandlers struct{ *deps }
 
@@ -44,11 +49,17 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		if !decode(c, &body) {
 			return
 		}
-		if body.ID == "" || body.Name == "" {
+		name := strings.TrimSpace(body.Name)
+		if body.ID == "" || name == "" {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
 			return
 		}
+		if utf8.RuneCountInString(name) > maxProjectNameLength {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "项目名称不能超过 255 个字符"})
+			return
+		}
 		v := body.Project
+		v.Name = name
 		existing, exists := h.repo.Project(v.ID)
 		if !exists {
 			if err := domain.ValidateResourceID(v.ID); err != nil {
