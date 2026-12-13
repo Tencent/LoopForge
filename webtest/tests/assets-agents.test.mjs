@@ -36,6 +36,46 @@ test('asset catalog filters, opens, marks dirty, shares, saves, and deletes asse
   assert.equal(app.evaluate(`state.data.rules.some(x=>x.id==='rule-1')`), false);
 });
 
+test('editing an offline sandbox keeps networkDisabled and leaves the dependency cache off', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.put(/^\/api\/sandboxes$/, (call) => ({ status: 200, body: call.body }));
+  app.evaluate(`
+    state.authRequired=true;
+    state.currentUser={...state.currentUser,isGuest:false,isPlatformAdmin:false};
+    state.data.sandboxes[0].networkDisabled=true;
+    state.assetType='sandboxes';
+    state.selectedAsset='sandbox-1';
+    renderAssets();
+  `);
+  let form = app.document.querySelector('#assetForm');
+  assert.equal(form.elements.dependencyCache.disabled, true, 'an offline sandbox cannot use the download cache');
+  form.elements.readOnlyRootFS.click();
+  form.elements.readOnlyRootFS.click();
+  assert.equal(form.elements.dependencyCache.disabled, true, 'toggling other switches keeps the cache off');
+  form.elements.name.value = 'Restricted renamed';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  const saved = app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body;
+  assert.equal(saved.name, 'Restricted renamed');
+  assert.equal(saved.networkDisabled, true, 'a form edit must not re-enable the network');
+  assert.equal(saved.dependencyCache, undefined);
+
+  app.evaluate(`state.assetDetailKey='';renderAssets()`);
+  form = app.document.querySelector('#assetForm');
+  form.elements.description.value = 'second edit';
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body.networkDisabled, true, 'the cached copy keeps the flag for the next save');
+
+  app.evaluate(`state.data.sandboxes.find(s=>s.id==='sandbox-1').networkDisabled=false;state.assetDetailKey='';renderAssets()`);
+  form = app.document.querySelector('#assetForm');
+  assert.equal(form.elements.dependencyCache.disabled, false, 'a networked sandbox still offers the cache');
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(app.router.calls.filter((c) => c.path === '/api/sandboxes' && c.method === 'PUT').at(-1).body.networkDisabled, undefined);
+});
+
 test('sandbox form saves Docker limits and privilege and clears them when omitted or disabled', async (t) => {
   const app = await loadApp();
   t.after(app.close);

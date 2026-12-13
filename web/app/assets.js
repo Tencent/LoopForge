@@ -535,8 +535,10 @@ function renderAssetForm(a){
     const cache=f.elements.dependencyCache;
     if(cache){
       const security=[f.elements.readOnlyRootFS,f.elements.privileged];
+      // The dependency cache needs network access, so an offline sandbox
+      // (networkDisabled, kept on save below) cannot turn it on.
       const syncCache=()=>{
-        cache.disabled=readonly||security.some(input=>input.checked);
+        cache.disabled=readonly||!!a.networkDisabled||security.some(input=>input.checked);
         if(cache.disabled&&!readonly)cache.checked=false;
       };
       security.forEach(input=>input.addEventListener('change',syncCache));
@@ -911,6 +913,9 @@ async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=sta
   if(state.assetType==='sandboxes'){
     const driver=f.elements.driver.value;
     const sandbox={driver,toolchain:f.elements.toolchain.value.trim(),environment:JSON.parse(f.elements.environment.value||'{}')};
+    // PUT replaces the whole profile and the form has no network switch, so
+    // carry an API-set network isolation over instead of silently dropping it.
+    if(existing?.networkDisabled)sandbox.networkDisabled=true;
     if(driver==='docker'){
       sandbox.dockerfile={content:f.elements.dockerfileContent.value,files:sandboxContextFiles(f)};
       sandbox.readOnlyRootFS=f.elements.readOnlyRootFS.checked;
