@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -205,5 +207,66 @@ func TestProjectSaveSettlesPendingJoinRequestsOfGrantedUsers(t *testing.T) {
 	}
 	if _, err := s.CreateProjectJoinRequest("p", 30, "member", "again"); err != nil {
 		t.Fatalf("removed member cannot apply again: %v", err)
+	}
+}
+
+// A project save locks the project row and then settles the applicant's
+// pending request, so reviewing that request must take the locks in the same
+// order. Hold the project lock, let a review start, and settle the request the
+// way a save does: with the request locked first the two transactions
+// deadlock and one of them fails with MySQL error 1213.
+func TestReviewJoinRequestLocksProjectBeforeRequestOnMySQL(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("AGENTFLOW_TEST_MYSQL_DSN is not set")
+	}
+	st, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	seq := time.Now().UnixNano() % 100_000_000
+	projectID := fmt.Sprintf("jr-lock-%d", seq)
+	owner, applicant := 910_000_000+seq, 920_000_000+seq
+	t.Cleanup(func() {
+		st.DB.Where("project_id = ?", projectID).Delete(&projectJoinRequestRow{})
+		st.DB.Where("project_id = ?", projectID).Delete(&projectMemberRow{})
+		st.DB.Where("id = ?", projectID).Delete(&projectRow{})
+	})
+	if err := st.PutProject(domain.Project{ID: projectID, Key: fmt.Sprintf("JRL%d", seq), Name: projectID, OwnerID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	request, err := st.CreateProjectJoinRequest(projectID, applicant, domain.ProjectRoleMember, "lock order")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	save := st.DB.Begin()
+	defer save.Rollback()
+	var locked string
+	if err := save.Raw("SELECT id FROM projects WHERE id = ? FOR UPDATE", projectID).Scan(&locked).Error; err != nil {
+		t.Fatal(err)
+	}
+	reviewed := make(chan error, 1)
+	go func() {
+		_, err := st.ReviewProjectJoinRequest(request.ID, owner, true, true, domain.ProjectRoleMember)
+		reviewed <- err
+	}()
+	// Give the review time to queue behind the project lock.
+	time.Sleep(300 * time.Millisecond)
+	if err := save.Model(&projectJoinRequestRow{}).Where("id = ?", request.ID).
+		Update("status", domain.JoinRequestApproved).Error; err != nil {
+		t.Fatalf("project save could not settle the request it was waiting on: %v", err)
+	}
+	if err := save.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err = <-reviewed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("review did not finish after the project save committed")
+	}
+	if app, ok := apperr.As(err); !ok || app.Kind != apperr.Conflict {
+		t.Fatalf("review after the save settled the request = %v, want conflict", err)
 	}
 }

@@ -278,7 +278,7 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 				return err
 			}
 		}
-		if err := settleGrantedJoinRequests(tx, v, now); err != nil {
+		if err := r.settleGrantedJoinRequests(tx, v, now); err != nil {
 			return err
 		}
 		if v.OwnerID > 0 {
