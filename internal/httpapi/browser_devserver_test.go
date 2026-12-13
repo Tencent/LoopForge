@@ -139,6 +139,10 @@ func TestDevServerPreviewProxiesTheSandboxPort(t *testing.T) {
 		"Origin":           "http://platform.test",
 		"Referer":          "http://platform.test" + prefix + "/admin?a=1",
 		"Staffname":        "bob",
+		"token":            "app-token",
+		"authcode":         "app-authcode",
+		"routeid":          "app-route",
+		"X-Token":          "x-app-token",
 		"X-Forwarded-For":  "10.0.0.1",
 		"X-Requested-With": "XMLHttpRequest",
 		"Authorization":    "Basic cGxhdGZvcm06cGFzcw==",
@@ -157,8 +161,15 @@ func TestDevServerPreviewProxiesTheSandboxPort(t *testing.T) {
 			t.Fatalf("upstream got %s", name)
 		}
 	}
-	if seen.Header.Get("X-Requested-With") != "XMLHttpRequest" {
-		t.Fatal("app headers must pass")
+	// The dev server's own application headers must survive the proxy; only
+	// platform and proxy-chain headers are stripped.
+	for name, want := range map[string]string{
+		"token": "app-token", "authcode": "app-authcode",
+		"routeid": "app-route", "X-Token": "x-app-token", "X-Requested-With": "XMLHttpRequest",
+	} {
+		if got := seen.Header.Get(name); got != want {
+			t.Fatalf("upstream %s = %q, want %q", name, got, want)
+		}
 	}
 
 	if rec := serve("GET", prefix+"/", map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Sec-Websocket-Version": "13"}); rec.Code != 501 {
@@ -185,6 +196,54 @@ func TestDevServerPreviewProxiesTheSandboxPort(t *testing.T) {
 	user = outsider
 	if rec := serve("GET", prefix+"/", nil); rec.Code != 403 {
 		t.Fatalf("outsider: %d", rec.Code)
+	}
+}
+
+func TestDevServerRequestHeaderKeepsApplicationHeaders(t *testing.T) {
+	prefix := "/devpreview/run-1/5173"
+	req := httptest.NewRequest(http.MethodPost, "http://platform.test"+prefix+"/api/login", nil)
+	req.Header.Set("token", "app-token")
+	req.Header.Set("authcode", "app-authcode")
+	req.Header.Set("routeid", "app-route")
+	req.Header.Set("X-Token", "x-app-token")
+	req.Header.Set("Authorization", "Bearer app-bearer")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://platform.test")
+	req.Header.Set("Referer", "http://platform.test"+prefix+"/login")
+	req.Header.Set("Cookie", "agentflow_user=platform-secret; af_devpreview_run-1_5173_sid=1")
+	req.Header.Set("X-Forwarded-For", "10.0.0.1")
+	req.Header.Set("X-Real-IP", "10.0.0.2")
+	req.Header.Set("Forwarded", "for=10.0.0.3")
+	req.Header.Set("Staffname", "platform-admin")
+	req.Header.Set("X-AgentFlow-Gateway-Secret", "gateway-secret")
+	req.Header.Set("Connection", "keep-alive")
+	req.Header.Set("Accept-Encoding", "br")
+	req.Header.Set("Content-Length", "12")
+
+	got := devServerRequestHeader(req, prefix, 5173)
+	for name, want := range map[string]string{
+		"Token": "app-token", "Authcode": "app-authcode", "Routeid": "app-route",
+		"X-Token": "x-app-token", "Authorization": "Bearer app-bearer",
+		"Content-Type": "application/json", "Origin": "http://localhost:5173",
+		"Referer": "http://localhost:5173/login", "Cookie": "sid=1",
+	} {
+		if values := got[name]; len(values) != 1 || values[0] != want {
+			t.Fatalf("%s = %v, want %q", name, values, want)
+		}
+	}
+	for _, name := range []string{
+		"X-Forwarded-For", "X-Real-Ip", "Forwarded", "Staffname",
+		"X-Agentflow-Gateway-Secret", "Connection", "Accept-Encoding",
+		"Content-Length", "Host",
+	} {
+		if _, ok := got[name]; ok {
+			t.Fatalf("%s must not reach the dev server: %v", name, got[name])
+		}
+	}
+	// A platform page that is not part of this preview must not leak its URL.
+	req.Header.Set("Referer", "http://platform.test/#/chatbot")
+	if values := devServerRequestHeader(req, prefix, 5173)["Referer"]; len(values) != 0 {
+		t.Fatalf("platform referer leaked: %v", values)
 	}
 }
 

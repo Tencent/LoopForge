@@ -250,15 +250,30 @@ func devServerNavigation(r *http.Request) bool {
 }
 
 // Request headers that carry the platform's identity or the proxy chain stay
-// on this side; the sandbox only sees what a browser talking to the dev
-// server directly would send.
-var devServerRequestHeaders = map[string]bool{
-	"Accept": true, "Accept-Language": true, "Cache-Control": true, "Pragma": true,
-	"Content-Type": true, "If-None-Match": true, "If-Modified-Since": true, "If-Match": true,
-	"If-Unmodified-Since": true, "Range": true, "If-Range": true, "User-Agent": true,
-	"Sec-Fetch-Dest": true, "Sec-Fetch-Mode": true, "Sec-Fetch-Site": true, "Sec-Fetch-User": true,
-	"Sec-Ch-Ua": true, "Sec-Ch-Ua-Mobile": true, "Sec-Ch-Ua-Platform": true,
-	"Upgrade-Insecure-Requests": true, "Purpose": true, "Sec-Purpose": true,
+// on this side; everything else is application traffic and reaches the sandbox
+// exactly as the browser sent it. A transparent preview proxy must not drop a
+// dev server's own headers (token, authcode, routeid, ...): proxying only an
+// allowlist makes authenticated pages fail in the preview though they work
+// when the same browser talks to the dev server directly.
+var devServerDroppedRequestHeaders = map[string]bool{
+	// Set by the transport for the proxied request, not by the page.
+	"Host": true, "Content-Length": true, "Accept-Encoding": true,
+	// Hop-by-hop headers (RFC 7230 §6.1).
+	"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true,
+	"Proxy-Authorization": true, "Te": true, "Trailer": true,
+	"Transfer-Encoding": true, "Upgrade": true,
+	// Proxy chain identity: the sandbox must not trust a client-supplied hop.
+	"Forwarded": true,
+	// Platform gateway identity: the dev server is user code and must not see
+	// the platform's own authentication headers.
+	"Staffname": true, "X-Agentflow-Gateway-Secret": true,
+	// Origin and Referer are rebuilt below: only the dev server's own origin
+	// and a referer under this preview prefix may reach the sandbox, never
+	// the platform page that hosts the preview.
+	"Origin": true, "Referer": true,
+	// The platform session cookie; only this preview's namespaced cookies
+	// pass below in the Cookie header.
+	"Cookie": true,
 }
 
 var devServerBlockedXHeaders = []string{"X-Forwarded-", "X-Real-", "X-Client-", "X-Rio-", "X-Tai-", "X-Ext-", "X-Original-"}
@@ -267,16 +282,14 @@ func devServerRequestHeader(r *http.Request, prefix string, port int) map[string
 	out := map[string][]string{}
 	for name, values := range r.Header {
 		key := http.CanonicalHeaderKey(name)
-		switch {
-		case devServerRequestHeaders[key]:
-		case key == "Authorization":
+		if devServerDroppedRequestHeaders[key] || devServerBlockedXHeader(key) {
+			continue
+		}
+		if key == "Authorization" {
 			// Browsers replay cached Basic credentials of the platform itself.
 			if v := r.Header.Get(key); v == "" || strings.HasPrefix(strings.ToLower(v), "basic ") {
 				continue
 			}
-		case strings.HasPrefix(key, "X-") && !devServerBlockedXHeader(key):
-		default:
-			continue
 		}
 		out[key] = values
 	}
