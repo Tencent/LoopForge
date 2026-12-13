@@ -17,13 +17,16 @@ func TestReviewProjectJoinRequestChecksLockedProject(t *testing.T) {
 		approve  bool
 		role     string
 		want     apperr.Kind
+		// settled is the role recorded when the change itself already granted
+		// access, which closes the request before anyone reviews it.
+		settled string
 	}{
-		{name: "already viewer", reviewer: 10, approve: true, role: "member", want: apperr.Conflict,
+		{name: "already viewer", reviewer: 10, approve: true, role: "member", want: apperr.Conflict, settled: "viewer",
 			change: func(s *Store, p domain.Project) error {
 				p.Members = append(p.Members, domain.ProjectMember{UserID: 30, Role: "viewer"})
 				return s.PutProject(p)
 			}},
-		{name: "already owner", reviewer: 10, admin: true, approve: true, role: "member", want: apperr.Conflict,
+		{name: "already owner", reviewer: 10, admin: true, approve: true, role: "member", want: apperr.Conflict, settled: "member",
 			change: func(s *Store, p domain.Project) error { p.OwnerID = 30; return s.PutProject(p) }},
 		{name: "archived approval", reviewer: 10, admin: true, approve: true, role: "member", want: apperr.NotFound,
 			change: func(s *Store, p domain.Project) error { now := time.Now(); return s.SetProjectArchived(p.ID, &now, 10) }},
@@ -63,7 +66,11 @@ func TestReviewProjectJoinRequestChecksLockedProject(t *testing.T) {
 				t.Fatalf("want error kind %v, got %v", tc.want, err)
 			}
 			stored, _ := s.ProjectJoinRequest(req.ID)
-			if stored.Status != domain.JoinRequestPending || stored.ReviewerID != 0 || stored.ReviewedAt != nil || stored.Role != "member" {
+			if tc.settled != "" {
+				if stored.Status != domain.JoinRequestApproved || stored.ReviewerID != 0 || stored.ReviewedAt == nil || stored.Role != tc.settled {
+					t.Fatalf("request not settled by the membership change: %+v", stored)
+				}
+			} else if stored.Status != domain.JoinRequestPending || stored.ReviewerID != 0 || stored.ReviewedAt != nil || stored.Role != "member" {
 				t.Fatalf("failed review changed request: %+v", stored)
 			}
 			after, _ := s.Project("p")
@@ -131,5 +138,72 @@ func TestProjectMembersVersionProtectsReplacement(t *testing.T) {
 	}
 	if err := s.PutProject(fresh); err == nil {
 		t.Fatal("stale roles could overwrite a current member edit")
+	}
+}
+
+// Adding an applicant from the members list (or making them owner) grants the
+// access they asked for, so their pending request must not stay in the review
+// queue where approving it can only fail.
+func TestProjectSaveSettlesPendingJoinRequestsOfGrantedUsers(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.PutProject(domain.Project{ID: "p", Name: "P", OwnerID: 10}); err != nil {
+		t.Fatal(err)
+	}
+	added, err := s.CreateProjectJoinRequest("p", 30, "member", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateProjectJoinRequest("p", 40, "viewer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := s.CreateProjectJoinRequest("p", 50, "member", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.Project("p")
+	p.Members = append(p.Members, domain.ProjectMember{UserID: 30, Role: "viewer"})
+	if err := s.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ProjectJoinRequest(added.ID); got.Status != domain.JoinRequestApproved || got.Role != "viewer" || got.ReviewedAt == nil || got.ReviewerID != 0 {
+		t.Fatalf("added member's request = %+v, want approved as viewer", got)
+	}
+	if got, _ := s.ProjectJoinRequest(other.ID); got.Status != domain.JoinRequestPending || got.Role != "viewer" {
+		t.Fatalf("unrelated request changed: %+v", got)
+	}
+	pending, err := s.ProjectJoinRequests([]string{"p"}, 0, domain.JoinRequestPending)
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending after add = %+v (%v), want requests of users 40 and 50", pending, err)
+	}
+
+	p, _ = s.Project("p")
+	p.OwnerID = 50
+	if err := s.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ProjectJoinRequest(owner.ID); got.Status != domain.JoinRequestApproved || got.Role != "member" {
+		t.Fatalf("new owner's request = %+v, want approved", got)
+	}
+
+	// Removing the member later must not leave a request that re-adds them;
+	// they can ask again instead.
+	p, _ = s.Project("p")
+	p.Members = []domain.ProjectMember{}
+	if err := s.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReviewProjectJoinRequest(added.ID, 50, false, true, "member"); err == nil {
+		t.Fatal("settled request was approved again after the member was removed")
+	}
+	if p, _ := s.Project("p"); p.HasMember(30) {
+		t.Fatalf("removed member re-added: %+v", p.Members)
+	}
+	if _, err := s.CreateProjectJoinRequest("p", 30, "member", "again"); err != nil {
+		t.Fatalf("removed member cannot apply again: %v", err)
 	}
 }

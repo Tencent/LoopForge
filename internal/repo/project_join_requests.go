@@ -184,6 +184,55 @@ func (r *ProjectsRepo) ReviewProjectJoinRequest(id, reviewerID int64, admin, app
 	return joinRequestFromRow(out), nil
 }
 
+// settleGrantedJoinRequests closes the pending requests of users a project
+// save made owner or member. Access granted outside the review flow (adding
+// the applicant from the members list, transferring ownership) otherwise left
+// the request pending forever: reviewers kept seeing it, approving it failed
+// because the applicant already belongs to the project, and a later removal
+// would let that stale request re-add them. The request is recorded as
+// approved with the role actually granted; the reviewer stays unset because
+// the save does not go through a review.
+func settleGrantedJoinRequests(tx *gorm.DB, p domain.Project, now time.Time) error {
+	granted := map[int64]string{}
+	for _, member := range p.Members {
+		if member.UserID <= 0 {
+			continue
+		}
+		role, valid := domain.NormalizeProjectMemberRole(member.Role)
+		if !valid {
+			role = domain.ProjectRoleMember
+		}
+		granted[member.UserID] = role
+	}
+	if p.OwnerID > 0 {
+		if _, member := granted[p.OwnerID]; !member {
+			granted[p.OwnerID] = ""
+		}
+	}
+	if len(granted) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(granted))
+	for id := range granted {
+		ids = append(ids, id)
+	}
+	var pending []projectJoinRequestRow
+	if err := tx.Where("project_id = ? AND status = ? AND user_id IN ?", p.ID, domain.JoinRequestPending, ids).Find(&pending).Error; err != nil {
+		return err
+	}
+	at := timePtr(now)
+	for _, row := range pending {
+		row.Status, row.Reviewed, row.Updated = domain.JoinRequestApproved, at, at
+		if role := granted[row.UserID]; role != "" {
+			row.Role = role
+		}
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // WithdrawProjectJoinRequest lets the applicant cancel a pending request.
 func (r *ProjectsRepo) WithdrawProjectJoinRequest(id, userID int64) (domain.ProjectJoinRequest, error) {
 	var out projectJoinRequestRow

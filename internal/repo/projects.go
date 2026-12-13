@@ -278,6 +278,9 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 				return err
 			}
 		}
+		if err := settleGrantedJoinRequests(tx, v, now); err != nil {
+			return err
+		}
 		if v.OwnerID > 0 {
 			// Backfill issue responsibility for issues that have no assignee.
 			var issueRows []issueRow

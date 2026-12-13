@@ -174,7 +174,9 @@ func TestProjectJoinRequests(t *testing.T) {
 	expect(call(owner, "POST", fmt.Sprintf("/api/project-join-requests/%d/approve", bobReq.ID), ""), 409, "already-member approval must not report a different role")
 	stored, _ := s.ProjectJoinRequest(bobReq.ID)
 	p, _ = s.Project("p1")
-	if stored.Status != domain.JoinRequestPending || domain.ProjectMemberRole(p, user("bob")) != "viewer" {
+	// The direct addition already granted access, so it closed the request with
+	// the role actually granted; the late approval must not change either.
+	if stored.Status != domain.JoinRequestApproved || stored.Role != "viewer" || stored.ReviewerID != 0 || domain.ProjectMemberRole(p, user("bob")) != "viewer" {
 		t.Fatalf("conflicting approval changed request or existing role: %+v %+v", stored, p.Members)
 	}
 
