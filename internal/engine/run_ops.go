@@ -1175,7 +1175,7 @@ func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation)
 		return err
 	}
 	n := r.Nodes[nodeID]
-	if n == nil || n.Status != "waiting_approval" {
+	if n == nil || n.Status != "waiting_approval" || domain.TerminalRunStatus(r.Status) || r.CancelRequested {
 		return fmt.Errorf("node is not waiting for approval")
 	}
 	n.Status = "failed"
@@ -1186,7 +1186,14 @@ func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation)
 	n.FinishedAt = time.Now().UTC()
 	e.event(&r, nodeID, "agent.turns.declined", "人工选择不重试本节点")
 	appendControlTelemetry(&r, nodeID, "agent.turns.declined", "人工选择不重试本节点")
-	r.Status = "failed"
+	// Declining settles only this branch, like an ordinary node failure. While
+	// a parallel sibling is still executing or parked on its own gate, the run
+	// stays live and fails once that sibling settles (finishAtReason applies
+	// the same rule); failing it here would strand the sibling inside a
+	// terminal run.
+	if !hasActiveNode(r) {
+		r.Status = "failed"
+	}
 	var err error
 	if len(expected) > 0 {
 		err = e.repo.PutRunAtRevision(r, r.Revision)
