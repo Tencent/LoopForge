@@ -60,9 +60,12 @@ function effortPreference(executor, model) {
 const runnerLoginExecutors = ["codex", "claude-code", "agy"];
 const historyPendingMessage = "正在补齐更早的对话，请稍候再操作。";
 
+// A CLI the owner unchecked on the machine is reported as "disabled" and the
+// server refuses it, so it must not be offered as a login-backed executor.
 function usesRunnerLogin(machine, executor) {
   return runnerLoginExecutors.includes(executor) &&
-    machine?.runtimes?.some((runtime) => runtime.provider === executor && runtime.authMode !== "personal");
+    machine?.runtimes?.some((runtime) => runtime.provider === executor &&
+      runtime.status !== "disabled" && runtime.authMode !== "personal");
 }
 
 function runnerModelEntries(models, executor) {
