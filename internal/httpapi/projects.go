@@ -13,12 +13,23 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 // maxProjectNameLength matches projects.name varchar(255); counting runes
 // keeps a long Chinese name inside the column instead of leaking MySQL 1406.
 const maxProjectNameLength = 255
+
+// blankProjectName reports whether a name would render as an empty project
+// card. Trimming whitespace alone misses invisible format characters: a name
+// made only of zero-width spaces or a BOM is just as unidentifiable in the
+// list and switcher as one made of plain spaces.
+func blankProjectName(name string) bool {
+	return strings.TrimFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+	}) == ""
+}
 
 type projectsHandlers struct{ *deps }
 
@@ -51,7 +62,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			return
 		}
 		name := strings.TrimSpace(body.Name)
-		if body.ID == "" || name == "" {
+		if body.ID == "" || blankProjectName(name) {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
 			return
 		}

@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/tracker"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -36,10 +37,19 @@ func TestProjectNameIsTrimmedAndBounded(t *testing.T) {
 	admin, _ := s.UserByLoginName("pn-admin")
 	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
 
-	blank := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost, "/api/projects",
-		map[string]any{"id": "pn-blank", "name": "   "}, 400)
-	if blank["error"] == "" {
-		t.Fatalf("blank name was accepted: %v", blank)
+	// Plain whitespace, a non-breaking space and invisible format characters
+	// all render as a blank card, so each is rejected.
+	for i, blankName := range []string{"   ", "\t\n", "\u00a0", "\u200b", "\ufeff\u200b\u3000"} {
+		blank := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost, "/api/projects",
+			map[string]any{"id": fmt.Sprintf("pn-blank-%d", i), "name": blankName}, 400)
+		if blank["error"] == "" {
+			t.Fatalf("blank name %q was accepted: %v", blankName, blank)
+		}
+	}
+	// Readable text that merely contains an invisible character is preserved.
+	if kept := requestJSONAuthed[domain.Project](t, h, admin, http.MethodPost, "/api/projects",
+		map[string]any{"id": "pn-zwsp", "name": "版本\u200b说明"}, 200); kept.Name != "版本\u200b说明" {
+		t.Fatalf("inner zero-width space was stripped: %q", kept.Name)
 	}
 	long := requestJSONAuthed[map[string]string](t, h, admin, http.MethodPost, "/api/projects",
 		map[string]any{"id": "pn-long", "name": strings.Repeat("项", 256)}, 400)
