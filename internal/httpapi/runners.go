@@ -21,6 +21,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -853,6 +854,14 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	if !decode(c, &input) {
 		return
 	}
+	name := strings.TrimSpace(input.Name)
+	osName := strings.TrimSpace(input.OS)
+	arch := strings.TrimSpace(input.Arch)
+	version := strings.TrimSpace(input.Version)
+	if msg := validateRunnerReport(locale.Request(c.Request), name, osName, arch, version); msg != "" {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+		return
+	}
 	if input.MaxConcurrency < 1 {
 		input.MaxConcurrency = 1
 	}
@@ -863,10 +872,10 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	// credentials can renew platform runners, whose owner is zero.
 	now := time.Now().UTC()
 	runner := domain.Runner{
-		Name:                   strings.TrimSpace(input.Name),
-		OS:                     strings.TrimSpace(input.OS),
-		Arch:                   strings.TrimSpace(input.Arch),
-		RunnerVersion:          strings.TrimSpace(input.Version),
+		Name:                   name,
+		OS:                     osName,
+		Arch:                   arch,
+		RunnerVersion:          version,
 		Labels:                 input.Labels,
 		MaxConcurrency:         input.MaxConcurrency,
 		Status:                 domain.RunnerStatusOnline,
@@ -907,6 +916,29 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		"heartbeatInterval": 30 * time.Second,
 		"leaseTTL":          runnerTaskLeaseTTL,
 	})
+}
+
+// validateRunnerReport bounds the identity a Runner reports to the column
+// widths of the runners table, so an oversized report is rejected as a 400
+// with a localized message instead of surfacing a raw storage error as a 500.
+// Empty values are allowed where the daemon may omit them.
+func validateRunnerReport(lang locale.Language, name, osName, arch, version string) string {
+	checks := []struct {
+		value      string
+		limit      int
+		zh, enText string
+	}{
+		{name, 255, "执行机器名称不能超过 255 个字符", "Runner name cannot exceed 255 characters."},
+		{osName, 32, "执行机器系统标识不能超过 32 个字符", "Runner OS cannot exceed 32 characters."},
+		{arch, 32, "执行机器架构标识不能超过 32 个字符", "Runner architecture cannot exceed 32 characters."},
+		{version, 64, "执行机器版本号不能超过 64 个字符", "Runner version cannot exceed 64 characters."},
+	}
+	for _, check := range checks {
+		if utf8.RuneCountInString(check.value) > check.limit {
+			return lang.Text(check.zh, check.enText)
+		}
+	}
+	return ""
 }
 
 func normalizeRunnerRuntimes(reported, existing []domain.RunnerRuntime) []domain.RunnerRuntime {
@@ -955,7 +987,12 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+	version := strings.TrimSpace(input.Version)
+	if msg := validateRunnerReport(locale.Request(c.Request), "", "", "", version); msg != "" {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": msg})
+		return
+	}
+	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, version, input.NativeSandboxAvailable, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
