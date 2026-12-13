@@ -33,6 +33,10 @@ func serveGateMCPBinary(c *gin.Context) {
 		serveGateMCPFile(c, path)
 		return
 	}
+	if path := sidecarBinary(targetOS, targetArch, "agentflow-gate-mcp"); path != "" {
+		serveGateMCPFile(c, path)
+		return
+	}
 
 	gateMCPBinaryMu.Lock()
 	defer gateMCPBinaryMu.Unlock()
