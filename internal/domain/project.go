@@ -8,6 +8,17 @@ import (
 	"agentflow/internal/config"
 )
 
+// NormalizeProjectKey canonicalizes the requirement prefix. An empty or
+// all-whitespace key falls back to the project id, matching the historical
+// default, so requirement references never render as "-12".
+func NormalizeProjectKey(key, id string) string {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if key == "" {
+		return strings.ToUpper(strings.TrimSpace(id))
+	}
+	return key
+}
+
 type Project struct {
 	BusinessDomainID string `json:"businessDomainId,omitempty"`
 	ID               string `json:"id"`

@@ -35,7 +35,10 @@ func (r *ProjectsRepo) lockProjectInTx(tx *gorm.DB, id string) error {
 
 // Projects lists live projects; deleted (archived) ones are left out. Project
 // still returns an archived project so its history and restore keep working.
-func (r *ProjectsRepo) Projects() []domain.Project {
+// AllProjects returns every stored project including archived (deleted) ones,
+// so identifier checks can see keys a restore would bring back. Visible
+// listings use Projects.
+func (r *ProjectsRepo) AllProjects() []domain.Project {
 	var rows []projectRow
 	if err := r.DB.Find(&rows).Error; err != nil {
 		return []domain.Project{}
@@ -51,7 +54,7 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 	out := make([]domain.Project, 0, len(rows))
 	for _, row := range rows {
 		var project domain.Project
-		if jsonUnmarshal(row.Payload, &project) != nil || project.ArchivedAt != nil {
+		if jsonUnmarshal(row.Payload, &project) != nil {
 			continue
 		}
 		if row.OwnerUserID != nil {
@@ -71,6 +74,18 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 		out = append(out, project)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Projects returns the visible projects, hiding archived ones.
+func (r *ProjectsRepo) Projects() []domain.Project {
+	all := r.AllProjects()
+	out := make([]domain.Project, 0, len(all))
+	for _, project := range all {
+		if project.ArchivedAt == nil {
+			out = append(out, project)
+		}
+	}
 	return out
 }
 

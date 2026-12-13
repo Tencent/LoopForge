@@ -3,8 +3,10 @@ package httpapi
 import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"errors"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"log"
@@ -15,6 +17,21 @@ import (
 )
 
 type projectsHandlers struct{ *deps }
+
+// projectKeyTaken reports the first other project whose requirement key would
+// render identically. Keys are compared case-insensitively because the stored
+// column collation is case-insensitive and the UI uppercases them.
+func (h *projectsHandlers) projectKeyTaken(id, key string) (domain.Project, bool) {
+	for _, other := range h.repo.AllProjects() {
+		if other.ID == id {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(other.Key), key) {
+			return other, true
+		}
+	}
+	return domain.Project{}, false
+}
 
 func (h *projectsHandlers) projects(c *gin.Context) {
 	r := c.Request
@@ -147,8 +164,20 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				return
 			}
 		}
-		if v.Key == "" {
-			v.Key = strings.ToUpper(v.ID)
+		// The key prefixes every platform requirement (<KEY>-<number>), so a
+		// blank or duplicated key makes two requirements indistinguishable in
+		// lists, search and approvals. The web client already keeps keys
+		// unique; the API has to as well for MCP, assistant and scripted
+		// callers.
+		v.Key = domain.NormalizeProjectKey(v.Key, v.ID)
+		if !exists || !strings.EqualFold(strings.TrimSpace(existing.Key), v.Key) {
+			if other, taken := h.projectKeyTaken(v.ID, v.Key); taken {
+				message := locale.Request(c.Request).Text(
+					fmt.Sprintf("项目 Key「%s」已被项目「%s」使用，请换一个", v.Key, other.Name),
+					fmt.Sprintf("Project key %q is already used by %q. Choose another key.", v.Key, other.Name))
+				c.JSON(http.StatusConflict, gin.H{"error": message})
+				return
+			}
 		}
 		v.TAPDWorkspaceID = strings.TrimSpace(v.TAPDWorkspaceID)
 		v.TAPDIterationID = strings.TrimSpace(v.TAPDIterationID)
