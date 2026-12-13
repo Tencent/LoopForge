@@ -169,8 +169,21 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		// lists, search and approvals. The web client already keeps keys
 		// unique; the API has to as well for MCP, assistant and scripted
 		// callers.
+		// The uniqueness check reads every project before the row is written,
+		// so hold a cross-instance lock over both to keep concurrent callers
+		// from saving the same key twice.
+		unlockKeys, err := h.repo.LockProjectKeys(c.Request.Context(), 5*time.Second)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "项目保存繁忙，请重试"})
+			return
+		}
+		defer unlockKeys()
 		v.Key = domain.NormalizeProjectKey(v.Key, v.ID)
-		if !exists || !strings.EqualFold(strings.TrimSpace(existing.Key), v.Key) {
+		// Re-read under the lock: another request may have changed this
+		// project's key while this one waited, and a stale read would skip
+		// the conflict check for what is now a new key.
+		current, currentExists := h.repo.Project(v.ID)
+		if !currentExists || !strings.EqualFold(strings.TrimSpace(current.Key), v.Key) {
 			if other, taken := h.projectKeyTaken(v.ID, v.Key); taken {
 				message := locale.Request(c.Request).Text(
 					fmt.Sprintf("项目 Key「%s」已被项目「%s」使用，请换一个", v.Key, other.Name),
@@ -216,6 +229,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			respond(c, err)
 			return
 		}
+		unlockKeys() // the key is committed; release before follow-up work
 		if isNew {
 			if err := ensureDefaultProjectMCPs(h.repo, v.ID); err != nil {
 				log.Printf("ensure default MCPs for project %s: %v", v.ID, err)
