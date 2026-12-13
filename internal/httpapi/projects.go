@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"errors"
 	"github.com/gin-gonic/gin"
@@ -55,7 +56,9 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			return
 		}
 		if utf8.RuneCountInString(name) > maxProjectNameLength {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "项目名称不能超过 255 个字符"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text(
+				"项目名称最多 255 个字符",
+				"Project name must be 255 characters or fewer.")})
 			return
 		}
 		v := body.Project

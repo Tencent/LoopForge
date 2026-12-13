@@ -1,15 +1,21 @@
 package httpapi
 
 import (
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+	"bytes"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 // A name made only of spaces rendered as a blank project card, and a name over
@@ -40,6 +46,19 @@ func TestProjectNameIsTrimmedAndBounded(t *testing.T) {
 	if !strings.Contains(long["error"], "255") || strings.Contains(long["error"], "1406") {
 		t.Fatalf("long name error = %q, want a localized length error", long["error"])
 	}
+	// The limit counts characters, the way varchar(255) does: a 255-rune
+	// Chinese name fits, and the English UI gets the same actionable message
+	// instead of the generic "request could not be accepted" fallback.
+	fits := requestJSONAuthed[domain.Project](t, h, admin, http.MethodPost, "/api/projects",
+		map[string]any{"id": "pn-255", "name": strings.Repeat("项", 255)}, 200)
+	if utf8.RuneCountInString(fits.Name) != 255 {
+		t.Fatalf("255-rune name was altered: %d runes", utf8.RuneCountInString(fits.Name))
+	}
+	longEN := requestJSONAuthedLang[map[string]string](t, h, admin, http.MethodPost, "/api/projects",
+		map[string]any{"id": "pn-long-en", "name": strings.Repeat("项", 256)}, 400)
+	if !strings.Contains(longEN["error"], "255") || strings.Contains(longEN["error"], "request could not be accepted") {
+		t.Fatalf("english long name error = %q, want the length guidance", longEN["error"])
+	}
 	created := requestJSONAuthed[domain.Project](t, h, admin, http.MethodPost, "/api/projects",
 		map[string]any{"id": "pn-trim", "name": "  支付网关  "}, 200)
 	if created.Name != "支付网关" {
@@ -50,4 +69,33 @@ func TestProjectNameIsTrimmedAndBounded(t *testing.T) {
 	if latest, ok := s.Project("pn-trim"); !ok || latest.Name != "支付网关" {
 		t.Fatalf("rejected update changed the project: %+v", latest)
 	}
+}
+
+// requestJSONAuthedLang mirrors requestJSONAuthed but asks for English so the
+// localized error path (including the English rewrite middleware) is covered.
+func requestJSONAuthedLang[T any](t *testing.T, h http.Handler, user domain.User, method, path string, body any, wantStatus int) T {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	token, err := auth.NewClientFromEnv().SignUser(&auth.User{ID: user.ID, LoginName: user.LoginName, AuthTime: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: authCookieName, Value: token})
+	req.Header.Set("Origin", "http://"+req.Host)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != wantStatus {
+		t.Fatalf("%s %s: status %d, body %s", method, path, rec.Code, rec.Body.String())
+	}
+	var out T
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
