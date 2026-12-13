@@ -257,7 +257,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	finish := func(status, detail string) (bool, error) {
 		return true, s.Store.FinishNotification(*item, status, detail, now)
 	}
-	if now.Sub(item.CreatedAt) > 24*time.Hour {
+	if now.Sub(item.ValidFrom()) > 24*time.Hour {
 		return finish("expired", "通知已超过有效期")
 	}
 	bot, err := s.Store.NotificationBot(item.BotID)
