@@ -1250,7 +1250,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	}
 	if c.Request.Method == http.MethodPut {
 		var v domain.WorkflowDefinition
-		if decode(c, &v) && v.ID != "" {
+		if decode(c, &v) && h.validateNewWorkflowID(c, v.ID) {
 			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
 			for _, node := range v.Nodes {
@@ -1409,6 +1409,25 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			c.JSON(200, stored)
 		}
 	}
+}
+
+// validateNewWorkflowID applies the project/role identifier rules to a LOOP
+// that does not exist yet. A LOOP id is a segment of its own API path
+// (/api/workflows/:id, /publish, /clone, DELETE), so an id holding "/", "%",
+// spaces or more than 64 characters would be saved (or fail with a raw column
+// error) but could never be opened, published or deleted again. Existing LOOPs are not re-validated, so
+// older ids stay editable. On failure it has already written the 400.
+func (h *catalogHandlers) validateNewWorkflowID(c *gin.Context, id string) bool {
+	if id != "" {
+		if _, exists := h.repo.Workflow(id); exists {
+			return true
+		}
+	}
+	if err := domain.ValidateResourceID(id); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+		return false
+	}
+	return true
 }
 
 // requireWorkflowSandbox 校验固定沙箱：标识必填且档案必须存在。
@@ -1654,6 +1673,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
 		if req.ProjectID == "" {
 			req.ProjectID = strings.TrimSpace(v.ProjectID)
+		}
+		if !h.validateNewWorkflowID(c, req.ID) {
+			return
 		}
 		taken, _ := h.repo.Workflow(req.ID)
 		if !h.requireProjectWriter(c, req.ProjectID, taken.ProjectID) {
