@@ -208,5 +208,8 @@
   "飞书知识库 / 云文档": "Feishu Wiki / Docs",
   "Docker 隔离沙箱": "Docker sandbox",
   "通用后端容器沙箱": "Docker sandbox",
-  "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox."
+  "默认运行沙箱不能删除；可编辑配置或新建其他沙箱": "The default sandbox cannot be deleted; edit its settings or create another sandbox.",
+  "LOOP 标识不能为空": "LOOP ID is required.",
+  "LOOP 标识不能超过 64 个字符": "LOOP ID cannot exceed 64 characters.",
+  "LOOP 标识不能包含空格或 / \\ ? # % 字符": "LOOP ID cannot contain spaces or / \\ ? # % characters."
 }
