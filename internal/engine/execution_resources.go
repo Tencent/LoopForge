@@ -88,6 +88,7 @@ func (e *Engine) ExecutionResources(project string, user int64) []ExecutionResou
 // ProjectAvailability derives platform and chat status from the same eligible
 // runners. A worker that can run a LOOP need not support a conversation.
 type ProjectAvailability struct {
+	Concurrency                              int
 	Online, Configured, Required, NativeOnly bool
 	Runners, Conversations                   int
 }
@@ -99,6 +100,7 @@ func (e *Engine) ProjectAvailability(projectID string) ProjectAvailability {
 		allManaged := true
 		for _, r := range e.eligiblePoolRunners(pool.Label) {
 			result.Runners++
+			result.Concurrency += max(1, r.MaxConcurrency)
 			if r.SupportsConversationCLI() {
 				result.Conversations++
 				allManaged = allManaged && domain.IsOpenSandboxRunner(r.ID)

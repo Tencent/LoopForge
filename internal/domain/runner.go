@@ -33,13 +33,25 @@ const (
 // DefaultRunnerRunLimit is the initial LOOP run limit for each execution machine.
 const DefaultRunnerRunLimit = 10
 
+// RunnerActivity partitions admitted running LOOPs by their current work.
+// Parallel tasks and nested SOP runs count once under the top-level run.
+type RunnerActivity struct {
+	ClaimedRuns       int   `json:"claimedRuns"`
+	WaitingForRunner  int   `json:"waitingForRunner"`
+	WaitingForChild   int   `json:"waitingForChild"`
+	OtherRuns         int   `json:"otherRuns"`
+	OldestWaitSeconds int64 `json:"oldestWaitSeconds,omitempty"`
+}
+
 type RunnerLoad struct {
-	OccupiedRuns int `json:"occupiedRuns"`
-	RunningRuns  int `json:"runningRuns"`
-	QueuedRuns   int `json:"queuedRuns"`
+	Activity     *RunnerActivity `json:"activity,omitempty"`
+	OccupiedRuns int             `json:"occupiedRuns"`
+	RunningRuns  int             `json:"runningRuns"`
+	QueuedRuns   int             `json:"queuedRuns"`
 }
 
 type PlatformRunnerStatus struct {
+	CloudPoolConcurrency    int         `json:"cloudPoolConcurrency,omitempty"`
 	CloudConversationOnline int         `json:"cloudConversationOnline"`
 	CloudNativeOnly         bool        `json:"cloudNativeOnly"`
 	CloudPoolRequired       bool        `json:"cloudPoolRequired"`
