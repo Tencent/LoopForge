@@ -14,7 +14,7 @@ import { sessionName } from "../src/session-status.js";
 import HarnessSelect from "../src/HarnessSelect.jsx";
 import { AgentBrowserLinks } from "../src/agent-browser-links.js";
 import { approvalWaitReason, loopRunStatusLabel } from "../src/runs.js";
-import { conversationSandboxOptions } from "../src/SandboxPicker.jsx";
+import { conversationSandboxOptions } from "../src/SandboxPicker";
 import { EXECUTORS } from "../src/engines.js";
 import { api, projectPickerOptions, restoreStream, UNJOINED_PROJECTS_SECTION } from "../src/api.js";
 import { activityFace } from "../src/activity.js";

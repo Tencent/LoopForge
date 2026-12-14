@@ -11,14 +11,14 @@ export default mergeConfig(
       ...(process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
         ? { execArgv: ["--no-experimental-webstorage"] }
         : {}),
-      include: ["tests/**/*.test.{mjs,js,jsx}"],
+      include: ["tests/**/*.test.{mjs,js,jsx,ts,tsx}"],
       setupFiles: ["tests/setup.js"],
       maxWorkers: 2,
       minWorkers: 1,
       testTimeout: 20000,
       coverage: {
         provider: "v8",
-        include: ["src/**/*.{js,jsx}"],
+        include: ["src/**/*.{js,jsx,ts,tsx}"],
         reporter: ["text-summary", "text", "json-summary", "json"],
         reportsDirectory: "coverage",
         // Vitest 4 remaps V8 coverage with an AST-aware mapper. The same

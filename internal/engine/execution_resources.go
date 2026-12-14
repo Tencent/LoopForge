@@ -84,3 +84,28 @@ func (e *Engine) ExecutionResources(project string, user int64) []ExecutionResou
 	}
 	return out
 }
+
+// ProjectAvailability derives platform and chat status from the same eligible
+// runners. A worker that can run a LOOP need not support a conversation.
+type ProjectAvailability struct {
+	Online, Configured, Required, NativeOnly bool
+	Runners, Conversations                   int
+}
+
+func (e *Engine) ProjectAvailability(projectID string) ProjectAvailability {
+	pool := e.ProjectPool(projectID)
+	result := ProjectAvailability{Configured: pool.Label != "", Required: pool.Required}
+	if result.Configured {
+		allManaged := true
+		for _, r := range e.eligiblePoolRunners(pool.Label) {
+			result.Runners++
+			if r.SupportsConversationCLI() {
+				result.Conversations++
+				allManaged = allManaged && domain.IsOpenSandboxRunner(r.ID)
+			}
+		}
+		result.NativeOnly = allManaged && result.Conversations > 0
+	}
+	result.Online = result.Runners > 0 || (!pool.Required && e.localPlatformOnline())
+	return result
+}

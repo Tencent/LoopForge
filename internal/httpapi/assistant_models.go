@@ -310,7 +310,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		engines = assistantEngineOptions(user, usingSharedKey)
 		cloudPool := false
 		if h.engine != nil {
-			cloudPool, _ = h.engine.CloudPoolStatus()
+			cloudPool = h.engine.ProjectPool(strings.TrimSpace(c.Query("projectId"))).Label != ""
 		}
 		if !cloudPool {
 			for i := range engines {

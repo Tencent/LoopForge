@@ -15,8 +15,8 @@ import { reviewedOperation, operationError } from "./operations.js";
 import { displayProjectName, uiText } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
-import { useExecutionMachines } from "./useExecutionMachines.js";
-import { executionLocked } from "./execution-target.js";
+import { useExecutionMachines } from "./useExecutionMachines";
+import { executionLocked, nativeOnlyCloud } from "./execution-target";
 import { knownEffort, modelEffort } from "./effort.js";
 import { EXECUTORS, concreteModel, conversationEngine, engineModels, engineOfModel, personalEngineConfigured, validCustomModelID } from "./engines.js";
 import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
@@ -796,7 +796,7 @@ export function useChat() {
   }
   const runnerId = composerRunnerId(session);
   const runner = executionMachines.machines.find(machine => machine.id === runnerId && machine.ownerUserId === user?.id);
-  const checkServerCLI = executionMachines.machinesReady && !runnerId &&
+  const checkServerCLI = executionMachines.machinesReady && !runnerId && !executionMachines.cloudPool?.configured &&
     !(session?.executionTarget?.pool === "cloud" && session.executionTarget.runnerId) &&
     !session?.runId && session?.runtimeMode !== "workspace";
   const availableExecutors = EXECUTORS.flatMap(item => {
@@ -1270,6 +1270,14 @@ export function useChat() {
     if (!executionLocked(sessionRef.current) && !executionMachines.machinesReady) {
       setError(executionMachines.machineError || "执行机器仍在加载，请稍后发送。");
       return false;
+    }
+    if (!executionLocked(sessionRef.current) && nativeOnlyCloud(executionMachines)) {
+      const selected = sessionRef.current?.sandboxProfileId || (!currentId.current && sandboxProfileId);
+      const profile = selected && sandboxes.find(row => row.id === selected);
+      if (profile && !["native", "bwrap"].includes(profile.driver)) {
+        setError("当前云端仅支持 Linux 轻量隔离。请切换运行环境，或选择支持该沙箱的执行机器。");
+        return false;
+      }
     }
     // Claim the send and its target before a credential check can yield.
     let s = sessionRef.current?.id === currentId.current ? sessionRef.current : null;

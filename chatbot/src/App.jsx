@@ -102,7 +102,7 @@ import "../../web/app/knowledge-refs.js";
 import "../../web/app/knowledge-refs.css";
 import SandboxPicker from "./SandboxPicker";
 import ExecutionMachinePicker from "./ExecutionMachinePicker";
-import { executionLocked } from "./execution-target.js";
+import { executionLocked } from "./execution-target";
 import { shouldRevealTitle, titleRevealTiming } from "./title-reveal.js";
 import {
   THEME_KEY,

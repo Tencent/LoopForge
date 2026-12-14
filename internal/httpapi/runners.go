@@ -315,11 +315,15 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		respond(c, err)
 		return
 	}
+	online := platform.CloudPoolOnline
+	if c.Query("conversation") == "1" {
+		online = platform.CloudConversationOnline
+	}
 	result := map[string]any{
 		"runnerId":       runner.ID,
 		"runner":         runnerViewForUser(runner, user.ID),
 		"online":         runner.Status == domain.RunnerStatusOnline,
-		"cloudPool":      gin.H{"configured": platform.CloudPool, "online": platform.CloudPoolOnline},
+		"cloudPool":      gin.H{"configured": platform.CloudPool, "online": online, "nativeOnly": platform.CloudNativeOnly, "required": platform.CloudPoolRequired},
 		"platformRunner": platform,
 		// minRunnerVersion lets the runners page disable「设为默认」with the
 		// same rule PUT /api/runners/default enforces.
@@ -350,8 +354,10 @@ func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID st
 		AllowPrivilegedSandbox: allowed,
 	}
 	if h.engine != nil {
-		status.CloudPool, status.CloudPoolOnline = h.engine.CloudPoolStatus()
-		if h.engine.PlatformRunnerOnline(projectID) {
+		summary := h.engine.ProjectAvailability(projectID)
+		status.CloudPool, status.CloudPoolOnline = summary.Configured, summary.Runners
+		status.CloudConversationOnline, status.CloudNativeOnly, status.CloudPoolRequired = summary.Conversations, summary.NativeOnly, summary.Required
+		if summary.Online {
 			status.Status = domain.RunnerStatusOnline
 		}
 	}

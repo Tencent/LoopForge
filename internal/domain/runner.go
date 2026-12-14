@@ -40,13 +40,16 @@ type RunnerLoad struct {
 }
 
 type PlatformRunnerStatus struct {
-	Name            string      `json:"name"`
-	Status          string      `json:"status"`
-	RunLimit        int         `json:"runLimit"`
-	CanEditLimit    bool        `json:"canEditLimit"`
-	CloudPool       bool        `json:"cloudPool"`
-	CloudPoolOnline int         `json:"cloudPoolOnline"`
-	Load            *RunnerLoad `json:"load"`
+	CloudConversationOnline int         `json:"cloudConversationOnline"`
+	CloudNativeOnly         bool        `json:"cloudNativeOnly"`
+	CloudPoolRequired       bool        `json:"cloudPoolRequired"`
+	Name                    string      `json:"name"`
+	Status                  string      `json:"status"`
+	RunLimit                int         `json:"runLimit"`
+	CanEditLimit            bool        `json:"canEditLimit"`
+	CloudPool               bool        `json:"cloudPool"`
+	CloudPoolOnline         int         `json:"cloudPoolOnline"`
+	Load                    *RunnerLoad `json:"load"`
 
 	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
 }

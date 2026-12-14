@@ -59,3 +59,32 @@ func TestEligiblePoolRunnersFiltersRegisteredRunners(t *testing.T) {
 		t.Fatal("picked runner for unknown label")
 	}
 }
+
+func TestProjectAvailabilityFiltersByProjectAndConversation(t *testing.T) {
+	e, st := cvEEngine(t)
+	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "pool", Projects: []string{"allowed"}, Required: true})
+	add := func(id, version string) {
+		t.Helper()
+		r := domain.Runner{ID: id, OS: "linux", Status: domain.RunnerStatusOnline, NativeSandboxAvailable: true, RunnerVersion: version, Labels: []string{"pool"}}
+		if err := st.PutRunner(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("legacy", domain.RunnerVersionWorkspaceOwnerPreparation)
+	if s := e.ProjectAvailability("allowed"); !s.Online || s.Runners != 1 || s.Conversations != 0 || !s.Required || s.NativeOnly {
+		t.Fatalf("LOOP only: %+v", s)
+	}
+	add("runner-osb-test", domain.RunnerVersionCodeBuddyEnterprise)
+	if s := e.ProjectAvailability("allowed"); !s.Configured || s.Runners != 2 || s.Conversations != 1 || !s.NativeOnly {
+		t.Fatalf("managed: %+v", s)
+	}
+	for _, project := range []string{"", "elsewhere"} {
+		if s := e.ProjectAvailability(project); s.Configured || s.Runners != 0 || s.Conversations != 0 || s.Required || s.NativeOnly {
+			t.Fatalf("unrelated project: %+v", s)
+		}
+	}
+	add("external", domain.RunnerVersionCodeBuddyEnterprise)
+	if s := e.ProjectAvailability("allowed"); s.Runners != 3 || s.Conversations != 2 || s.NativeOnly {
+		t.Fatalf("mixed: %+v", s)
+	}
+}

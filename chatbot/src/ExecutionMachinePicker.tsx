@@ -1,13 +1,35 @@
 import React, { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { SelectMenu } from "./ui";
-import { executionLocked } from "./execution-target";
+import {
+  executionLocked,
+  type Machine,
+  type Placement,
+} from "./execution-target";
 import { sandboxDriverPresentation } from "./SandboxPicker";
 import { uiText } from "./display-copy.js";
 import "./execution-machine-picker.css";
 
-export default function ExecutionMachinePicker({ chat, onManage }) {
-  const trigger = useRef(null);
+type MachinePickerState = Placement & {
+  user?: { id: number; isGuest?: boolean };
+  machines?: Machine[];
+  availableMachines?: Machine[];
+  machinesReady?: boolean;
+  machineSaving?: boolean;
+  machineError?: string;
+  local?: boolean;
+  refreshMachines?: () => Promise<void>;
+  selectMachine: (id: string) => Promise<boolean>;
+};
+
+export default function ExecutionMachinePicker({
+  chat,
+  onManage,
+}: {
+  chat: MachinePickerState;
+  onManage?: () => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const locked = executionLocked(chat.session);
   const disabled = !!(
@@ -49,30 +71,47 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
   const location = !known
     ? ""
     : runnerId
-      ? uiText("由 Runner 在所选机器上执行", "Runs via Runner on the selected machine")
-      : uiText("由平台托管的执行环境运行", "Runs in the platform-managed execution environment");
+      ? uiText(
+          "由 Runner 在所选机器上执行",
+          "Runs via Runner on the selected machine",
+        )
+      : uiText(
+          "由平台托管的执行环境运行",
+          "Runs in the platform-managed execution environment",
+        );
   const title = locked
-    ? loadError || uiText(`${location}。会话已绑定到 ${label}。`, `${location}. Conversation is bound to ${label}.`)
-    : chat.machineError || uiText(`${location ? location + "。" : ""}发送首条消息后固定执行位置。`, `${location ? location + ". " : ""}Execution location locks after the first message.`);
+    ? loadError ||
+      uiText(
+        `${location}。会话已绑定到 ${label}。`,
+        `${location}. Conversation is bound to ${label}.`,
+      )
+    : chat.machineError ||
+      uiText(
+        `${location ? location + "。" : ""}发送首条消息后固定执行位置。`,
+        `${location ? location + ". " : ""}Execution location locks after the first message.`,
+      );
   const sandbox = chat.workspaceSandbox;
   const sandboxType = sandboxDriverPresentation(sandbox?.driver);
   const sandboxLabel = sandbox?.id ? `${sandboxType.label}-${sandbox.id}` : "";
 
   if (locked)
     return (
-      <span className={`machine-context machine-fixed${sandboxLabel ? " has-sandbox" : ""}`}>
+      <span
+        className={`machine-context machine-fixed${sandboxLabel ? " has-sandbox" : ""}`}
+      >
         <span className="machine-name" title={title}>
           <HarnessIcon name="server" size={13} interactive={false} />
           <span data-i18n-skip={named ? "" : undefined}>{label}</span>
           <HarnessIcon name="lock" size={11} interactive={false} />
         </span>
         {sandboxLabel ? (
-          <span
-            className="machine-sandbox"
-            title={sandboxLabel}
-          >
-            <HarnessIcon name={sandboxType.icon} size={13} interactive={false} />
-            <span data-i18n-skip="">{sandbox.id}</span>
+          <span className="machine-sandbox" title={sandboxLabel}>
+            <HarnessIcon
+              name={sandboxType.icon}
+              size={13}
+              interactive={false}
+            />
+            <span data-i18n-skip="">{sandbox?.id}</span>
           </span>
         ) : null}
       </span>
@@ -85,19 +124,33 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
           label: "LoopForge 云端",
           system: true,
           icon: "server",
-          description:
-            chat.cloudPool?.configured && !chat.cloudPool.online
-              ? "暂无在线机器"
-              : "由平台分配和托管",
+          description: chat.cloudPool?.configured
+            ? chat.cloudPool.online > 0
+              ? uiText(
+                  `${chat.cloudPool.online} 台支持对话`,
+                  `${chat.cloudPool.online} available for chat`,
+                ) +
+                (chat.cloudPool.nativeOnly
+                  ? uiText(" · 仅轻量隔离", " · Native only")
+                  : "")
+              : uiText(
+                  "暂无支持对话的在线机器",
+                  "No online machines available for chat",
+                )
+            : uiText("由平台分配和托管", "Managed by the platform"),
         },
         ...(chat.availableMachines || []).map((row) => ({
           id: row.id,
           label: row.name || row.id,
           icon: "monitor",
           description: [
-            row.ownerUserId && row.ownerUserId !== chat.user?.id ? "项目共享" : "",
+            row.ownerUserId && row.ownerUserId !== chat.user?.id
+              ? "项目共享"
+              : "",
             row.status === "online" ? "在线" : "离线，执行前需启动",
-          ].filter(Boolean).join(" · "),
+          ]
+            .filter(Boolean)
+            .join(" · "),
         })),
       ]
     : [];
@@ -132,7 +185,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
         label="会话执行机器"
         value={chat.defaultRunnerId || ""}
         options={options}
-        onSelect={(id) => void chat.selectMachine(id)}
+        onSelect={(id: string) => void chat.selectMachine(id)}
         onClose={() => setOpen(false)}
         anchorRef={trigger}
         searchable
