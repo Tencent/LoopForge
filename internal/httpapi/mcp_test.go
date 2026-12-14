@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,5 +171,70 @@ func TestRepositoryMCPPasteWinsOverGeneratedIdentity(t *testing.T) {
 	saved, ok := st.Repository("mcp-url")
 	if !ok || saved.GongfengProjectID != "example/login" || saved.WebURL != "https://git.example.com/example/login" || saved.CloneURL != "https://git.example.com/example/login.git" {
 		t.Fatalf("URL and stored identity diverged: %+v", saved)
+	}
+}
+
+func TestGiteaRepositoryAndDeliveryOverMCP(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	call := func(name string, args map[string]any, out any) {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPost, "/mcp", map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args},
+		}, true)
+		var rpc struct {
+			Result struct {
+				Content struct {
+					Status int             `json:"status"`
+					Data   json.RawMessage `json:"data"`
+				} `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil || rec.Code != http.StatusOK || rpc.Result.Content.Status != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s", name, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rpc.Result.Content.Data, out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	const remote = "https://gitea.example.com/team/api.git"
+	var saved domain.Repository
+	call("repositories_save", map[string]any{"body": map[string]string{
+		"projectId": "platform", "repoUrl": remote, "provider": "https",
+		"defaultBranch": "master", "integrateBranch": "test",
+	}}, &saved)
+	stored, ok := f.s.Repository(saved.ID)
+	if !ok || stored.Name != "api" || stored.Provider != "https" || stored.CloneURL != remote ||
+		stored.DefaultBranch != "master" || stored.IntegrateBranch != "test" {
+		t.Fatalf("stored repository: %+v", stored)
+	}
+	var web domain.Repository
+	call("repositories_save", map[string]any{"body": map[string]string{
+		"projectId": "platform", "repoUrl": "https://gitea.example.com/team/web.git",
+	}}, &web)
+	if web.ID == "" || web.Provider != "https" || web.DefaultBranch != "main" || web.IntegrateBranch != "" {
+		t.Fatalf("unexpected defaults for HTTPS repository: %+v", web)
+	}
+
+	issue := domain.Issue{ID: "issue-delivery", ProjectID: "platform", Title: "Multi-repository delivery", Status: "in_review"}
+	issue.SetDeliveryMRs([]domain.DeliveryMR{
+		{RepositoryID: saved.ID, Repository: "api", IID: 17, URL: "https://gitea.example.com/team/api/pulls/17", TargetBranch: "master", State: "merged"},
+		{RepositoryID: web.ID, Repository: "web", IID: 24, URL: "https://gitea.example.com/team/web/pulls/24", TargetBranch: "test", State: "integrated"},
+		{RepositoryID: "worker", Repository: "worker", IID: 31, URL: "https://gitea.example.com/team/worker/pulls/31", TargetBranch: "master", State: "opened"},
+	})
+	if err := f.s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	var detail struct {
+		Issue struct {
+			MRs   []domain.DeliveryMR `json:"deliveryMrs"`
+			URL   string              `json:"deliveryMrUrl"`
+			State string              `json:"deliveryMrState"`
+		} `json:"issue"`
+	}
+	call("issues_get", map[string]any{"path": map[string]string{"id": issue.ID}}, &detail)
+	if got := detail.Issue; !slices.Equal(got.MRs, issue.DeliveryMRs) || got.URL != issue.DeliveryMRs[0].URL || got.State != "opened" {
+		t.Fatalf("per-repository delivery and summary: %+v", got)
 	}
 }
