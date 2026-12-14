@@ -237,9 +237,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 	}
 	if err := clone(baseBranch, true); err != nil {
 		// The retries below recover from a bad --reference cache or an empty
-		// remote. A clone that stalled, timed out or outlived the caller would
-		// only repeat the same wait on the same network.
-		if procwatch.Stopped(err) || ctx.Err() != nil {
+		// remote. A clone that stalled, timed out, failed auth, or outlived the
+		// caller would only repeat the same wait or failure.
+		if procwatch.Stopped(err) || ctx.Err() != nil || gitwork.IsAuthError(err) {
 			return err
 		}
 		if gitwork.UsesSSH(ctx) && !localIsGit {

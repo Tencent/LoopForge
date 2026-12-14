@@ -96,6 +96,38 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 	})
 }
 
+var (
+	repositoryCacheRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+	gitAuthErrorPattern        = regexp.MustCompile(`(?i)could not read Username|Authentication failed|HTTP Basic: Access denied|requested URL returned error: 40[13]|Invalid username or password|Permission denied \(publickey\)|Permission denied, please try again`)
+	gitTransientNetworkPattern = regexp.MustCompile(`(?i)Connection reset by peer|Could not resolve host|Temporary failure in name resolution|Name or service not known|Failed to connect|Connection timed out|Operation timed out|Network is unreachable|unexpected EOF|TLS handshake timeout|SSL_ERROR_SYSCALL|Empty reply from server|Recv failure|Send failure|requested URL returned error: (502|503|504)|HTTP/\d(?:\.\d)? (502|503|504)`)
+)
+
+// IsAuthError reports whether err is a Git authentication or authorization failure.
+func IsAuthError(err error) bool {
+	return err != nil && gitAuthErrorPattern.MatchString(err.Error())
+}
+
+// IsTransientNetworkError reports whether err is a transient network or DNS failure.
+func IsTransientNetworkError(err error) bool {
+	return err != nil && gitTransientNetworkPattern.MatchString(err.Error())
+}
+
+func watchWithTransientRetry(ctx context.Context, dir string, watch procwatch.Options, args ...string) (string, error) {
+	for attempt := 0; ; attempt++ {
+		out, err := Watch(ctx, dir, watch, args...)
+		if err == nil || ctx.Err() != nil || procwatch.Stopped(err) || !IsTransientNetworkError(err) || attempt >= len(repositoryCacheRetryDelays) {
+			return out, err
+		}
+		timer := time.NewTimer(repositoryCacheRetryDelays[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func refreshLockedCache(ctx context.Context, dir, remote string, watch procwatch.Options) error {
 	configured, err := localGitOutput(ctx, "--git-dir", dir, "config", "--local", "--get", "remote.origin.url")
 	if err := ctx.Err(); err != nil {
@@ -105,12 +137,12 @@ func refreshLockedCache(ctx context.Context, dir, remote string, watch procwatch
 		return replaceLockedCache(ctx, dir, remote, watch)
 	}
 	watch.Label = strings.Replace(watch.Label, "克隆", "更新", 1)
-	if _, err := Watch(ctx, dir, watch, "-C", dir, "fetch", "--progress", "--prune", "--force", "--", remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+	if _, err := watchWithTransientRetry(ctx, dir, watch, "-C", dir, "fetch", "--progress", "--prune", "--force", "--", remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
 		return fmt.Errorf("git fetch: %w", err)
 	}
 	// Fetch updates refs but leaves the bare repository's symbolic HEAD intact.
 	// The subsequent clone uses it to construct origin/HEAD.
-	advertised, err := Watch(ctx, dir, watch, "-C", dir, "ls-remote", "--symref", "--", remote, "HEAD")
+	advertised, err := watchWithTransientRetry(ctx, dir, watch, "-C", dir, "ls-remote", "--symref", "--", remote, "HEAD")
 	if err != nil {
 		return fmt.Errorf("git ls-remote HEAD: %w", err)
 	}
