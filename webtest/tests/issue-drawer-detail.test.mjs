@@ -453,3 +453,16 @@ test('top-level tabs support keyboard movement while preserving delivery sub-nav
     assert.equal(d.querySelector('#issueDetailBody').getAttribute('aria-labelledby'),d.activeElement.id);
   }
 });
+
+test('detail and requirement requests encode the entire tracker identifier as a single path segment', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const id = 'release/26 #40?d=1';
+  const path = '/api/issues/release%2F26%20%2340%3Fd%3D1';
+  app.router.get(path, {issue: {id, projectId: 'project-1', title: 'Import'}, comments: []});
+  app.router.get(path + '/requirement', {overall: {status: 'active'}});
+  await app.evaluate("openIssueDetail('release/26 #40?d=1', 'overview')");
+  const calls = app.router.calls.filter(c => c.path.startsWith(path));
+  assert.deepEqual(calls.map(c => c.path + c.search), [path, path + '/requirement']);
+  assert.equal(app.evaluate('state.issueDetailData.requirement.overall.status'), 'active');
+});
