@@ -515,7 +515,7 @@ func (e *Engine) resumeParentAfterChildRecoveryContext(ctx context.Context, chil
 	e.resumeParentAfterChildRecoveryContext(ctx, parentID)
 }
 
-func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanContext, keepChildRunID string, expected ...NodeExpectation) error {
+func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanContext, keepChildRunID string, expected ...NodeExpectation) (retryErr error) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -530,6 +530,19 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		r, err = e.acquireLease(r)
 		if err != nil {
 			return err
+		}
+		// A stopped run gets a new lease generation for this retry. If
+		// validation or persistence fails, no scheduler will release it.
+		// A running scheduler keeps its existing lease on a rejected retry.
+		if r.Status != "running" && e.ownsRun(r) {
+			owner, generation := r.OwnerInstanceID, r.Generation
+			defer func() {
+				if retryErr != nil {
+					if err := e.repo.ReleaseRunLease(runID, owner, generation); err != nil && err != repo.ErrRunLeaseLost {
+						log.Printf("release rejected retry lease for %s: %v", runID, err)
+					}
+				}
+			}()
 		}
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {

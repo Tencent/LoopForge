@@ -868,3 +868,37 @@ func TestDrainParksRunningRunForResume(t *testing.T) {
 	}
 	t.Fatalf("worker-b did not resume node: %+v", got.Nodes["wait"])
 }
+
+func TestRejectedRetryReleasesOnlyNewLease(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	e.ConfigureExecution("worker", "host", time.Minute, true)
+	for _, status := range []string{"succeeded", "failed", "cancelled", "waiting", "running"} {
+		t.Run(status, func(t *testing.T) {
+			run := leaseRun(t, s, "reject-"+status, status, status)
+			if status == "running" {
+				var err error
+				run, err = e.acquireLease(run)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.Retry(run.ID, "missing", "", ""); err == nil || err.Error() != "retry node not found" {
+				t.Fatalf("expected retry validation failure, got %v", err)
+			}
+			got, ok := s.RunState(run.ID)
+			if !ok || got.Status != status {
+				t.Fatalf("retry changed the run: %s", got.Status)
+			}
+			if status == "running" {
+				if !e.ownsRun(got) || got.Generation != run.Generation {
+					t.Fatal("rejected retry released the executing worker's lease")
+				}
+				return
+			}
+			if got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+				t.Fatalf("rejected retry left a lease with %q until %v", got.OwnerInstanceID, got.LeaseUntil)
+			}
+		})
+	}
+}
