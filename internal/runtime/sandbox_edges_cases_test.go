@@ -174,6 +174,13 @@ func TestIdleDockerTeardownReportsPartialFailureAndKeepsCheckout(t *testing.T) {
 	logPath := filepath.Join(dir, "calls")
 	t.Setenv("DOCKER_TEST_CALLS", logPath)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// dockerAvailable is a process-wide sync.OnceValue: once any other test in
+	// this package probes it on a host without docker, it stays false and
+	// removeDockerSandbox returns before touching the fake script below. Pin it
+	// to the Docker branch so this case no longer depends on test ordering.
+	originalDockerAvailable := dockerAvailable
+	dockerAvailable = func() bool { return true }
+	t.Cleanup(func() { dockerAvailable = originalDockerAvailable })
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
 echo "$*" >> "$DOCKER_TEST_CALLS"
 case "$*" in
