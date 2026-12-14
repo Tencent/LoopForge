@@ -554,7 +554,9 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 				deadline := time.Now().Add(10 * time.Second)
 				for time.Now().Before(deadline) {
 					current, _ := s.Run(run.ID)
-					if current.Status == "succeeded" {
+					// Success commits before the scheduler reclaims the worktree.
+					// Wait for its lease release before TempDir tears down the parent.
+					if current.Status == "succeeded" && current.OwnerInstanceID == "" {
 						if len(current.Artifacts) == 0 {
 							t.Fatal("workspace delivery was not archived")
 						}
