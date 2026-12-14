@@ -15,7 +15,7 @@
 | 9 | notifications | bot_pending_drafts | 22 | [id] |
 | 10 | notifications | bot_chat_origins | 11 | [id] |
 | 11 | notifications | bot_clarify_sessions | 17 | [id] |
-| 12 | notifications | notification_deliveries | 39 | [id] |
+| 12 | notifications | notification_deliveries | 40 | [id] |
 | 13 | identity | users | 12 | [id] |
 | 14 | identity | local_accounts | 2 | [user_id] |
 | 15 | identity | user_configs | 18 | [user_id] |
