@@ -185,3 +185,46 @@ func TestEditPrunesStoredDanglingRelations(t *testing.T) {
 		t.Fatalf("stale prerequisites = %v, want only %q", edited.DependsOn, kept.ID)
 	}
 }
+
+// The board and the detail drawer resend the whole requirement, so an edit of
+// stored dangling data echoes the stale links back. Those must be pruned the
+// same way, while a link the request newly names still fails validation.
+func TestEditPrunesEchoedStaleRelations(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutProject(domain.Project{ID: "echo", Name: "Echo", OwnerID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	h := New(st, e, tracker.NewService(), "", "")
+	issue := domain.Issue{ID: "echo-dependent", ProjectID: "echo", Title: "旧数据", Status: "backlog", Source: "local", ParentID: "gone-parent", DependsOn: []string{"gone-prereq", "kept-prereq"}}
+	kept := domain.Issue{ID: "kept-prereq", ProjectID: "echo", Title: "仍存在", Status: "todo", Source: "local"}
+	for _, item := range []domain.Issue{issue, kept} {
+		if err := st.PutIssue(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A new unknown link next to the echoed stale ones is still rejected.
+	bad := requestJSON[map[string]string](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": issue.Title, "parentId": issue.ParentID, "dependsOn": []string{"gone-prereq", "kept-prereq", "issue-missing"}}, http.StatusBadRequest)
+	if !strings.Contains(bad["error"], "前置需求不存在") || !strings.Contains(bad["error"], "issue-missing") {
+		t.Fatalf("newly named unknown prerequisite = %v", bad)
+	}
+	badParent := requestJSON[map[string]string](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": issue.Title, "parentId": "issue-missing", "dependsOn": issue.DependsOn}, http.StatusBadRequest)
+	if !strings.Contains(badParent["error"], "父需求不存在") {
+		t.Fatalf("newly named unknown parent = %v", badParent)
+	}
+
+	// The board drag: the whole stored record with only the status changed.
+	moved := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": issue.Title, "status": "in_progress", "parentId": issue.ParentID, "dependsOn": issue.DependsOn}, http.StatusOK)
+	if moved.Status != "in_progress" || moved.ParentID != "" || !slices.Equal(moved.DependsOn, []string{kept.ID}) {
+		t.Fatalf("echoed stale links were not pruned: %+v", moved)
+	}
+	stored, ok := st.Issue(issue.ID)
+	if !ok || stored.ParentID != "" || !slices.Equal(stored.DependsOn, []string{kept.ID}) {
+		t.Fatalf("stored relations after echo save = %+v", stored)
+	}
+}

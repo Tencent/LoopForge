@@ -38,29 +38,41 @@ func applyIssueRelationEdit(v *domain.Issue, req issueWriteRequest, existing dom
 		v.AutoDispatch = existing.AutoDispatch
 	}
 	domain.NormalizeIssueRelations(v)
-	pruneStaleIssueRelations(v, req, projectIssues)
+	pruneStaleIssueRelations(v, req, existing, found, projectIssues)
 }
 
-// pruneStaleIssueRelations drops parent and prerequisite links that were
-// carried over from the stored requirement but no longer resolve in its
-// project — the referenced requirement was deleted (or moved to another
-// project) after the link was made. Values the caller sent in this request are
-// left alone, so naming an unknown requirement still answers with a validation
-// error instead of silently saving a different graph.
-func pruneStaleIssueRelations(v *domain.Issue, req issueWriteRequest, projectIssues []domain.Issue) {
+// pruneStaleIssueRelations drops parent and prerequisite links that the
+// stored requirement already held but that no longer resolve in its project —
+// the referenced requirement was deleted (or moved to another project) after
+// the link was made. A link counts as stored when the edit omits the field, or
+// when it sends back the same link the record already has: the board and the
+// detail drawer resend the whole requirement, so their saves echo stale links
+// too. A link the request newly names is left alone, so naming an unknown
+// requirement still answers with a validation error instead of silently saving
+// a different graph.
+func pruneStaleIssueRelations(v *domain.Issue, req issueWriteRequest, existing domain.Issue, found bool, projectIssues []domain.Issue) {
 	exists := make(map[string]bool, len(projectIssues))
 	for _, other := range projectIssues {
 		exists[other.ID] = true
 	}
-	if req.ParentID == nil && v.ParentID != "" && !exists[v.ParentID] {
+	storedParent := ""
+	storedDeps := map[string]bool{}
+	if found {
+		storedParent = strings.TrimSpace(existing.ParentID)
+		for _, id := range existing.DependsOn {
+			storedDeps[strings.TrimSpace(id)] = true
+		}
+	}
+	if v.ParentID != "" && !exists[v.ParentID] && (req.ParentID == nil || v.ParentID == storedParent) {
 		v.ParentID = ""
 	}
-	if req.DependsOn == nil && len(v.DependsOn) > 0 {
+	if len(v.DependsOn) > 0 {
 		kept := make([]string, 0, len(v.DependsOn))
 		for _, id := range v.DependsOn {
-			if exists[id] {
-				kept = append(kept, id)
+			if !exists[id] && (req.DependsOn == nil || storedDeps[id]) {
+				continue
 			}
+			kept = append(kept, id)
 		}
 		v.DependsOn = kept
 	}
