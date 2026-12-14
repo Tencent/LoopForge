@@ -1033,6 +1033,13 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
+		id := strings.TrimSpace(c.Query("id"))
+		if profile, ok := h.repo.Sandbox(id); id != "" && ok && profile.ProjectID != "" {
+			if project, found := h.repo.Project(profile.ProjectID); found && project.DefaultSandboxProfileID == profile.ID {
+				c.JSON(http.StatusConflict, gin.H{"error": "请先在项目配置中更换或清空默认对话沙箱"})
+				return
+			}
+		}
 		h.deleteCatalogAsset(c, "沙箱", "sandbox not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Sandbox(id)
 			return item.Shared, ok

@@ -38,8 +38,9 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
 		var body struct {
 			domain.Project
-			TAPDClear  bool `json:"tapdClear"`
-			CreateOnly bool `json:"createOnly"`
+			DefaultSandboxProfileID *string `json:"defaultSandboxProfileId"`
+			TAPDClear               bool    `json:"tapdClear"`
+			CreateOnly              bool    `json:"createOnly"`
 		}
 		if !decode(c, &body) {
 			return
@@ -139,6 +140,21 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				return
 			}
 			seenMembers[member.UserID] = true
+		}
+		// An omitted field preserves the default for older clients. An empty
+		// string explicitly restores automatic workspace selection.
+		v.DefaultSandboxProfileID = existing.DefaultSandboxProfileID
+		if body.DefaultSandboxProfileID != nil {
+			id := strings.TrimSpace(*body.DefaultSandboxProfileID)
+			if id != "" && id != existing.DefaultSandboxProfileID {
+				profile, err := h.repo.ConversationSandbox(v.ID, id)
+				if err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+					return
+				}
+				id = profile.ID
+			}
+			v.DefaultSandboxProfileID = id
 		}
 		if v.DefaultRepositoryID != "" {
 			repo, ok := h.repo.Repository(v.DefaultRepositoryID)

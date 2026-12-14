@@ -23,7 +23,7 @@ import (
 // earlier workspace of this conversation on the same execution machine). Empty
 // workspaces start empty so the agent clones, branches, commits and pushes with
 // its own git using the requester's Git credentials.
-const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置、AI 助手设置里倾向的环境或 generic-docker）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
+const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置、项目默认沙箱、AI 助手设置里倾向的环境或 generic-docker）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
 
 func workspaceOpenDescriptor() agentToolDescriptor {
 	return agentToolDescriptor{
@@ -34,6 +34,16 @@ func workspaceOpenDescriptor() agentToolDescriptor {
 	}
 }
 
+// The project default only guides the first workspace. A pinned session,
+// a task or a previously opened workspace keeps its own environment.
+func (h *agentToolGateway) initialProjectSandbox(s *AgentToolSession) string {
+	if s.ProjectID == "" || s.RunID != "" || s.conversationWorkspace() != "" {
+		return ""
+	}
+	project, _ := h.repo.Project(s.ProjectID)
+	return project.DefaultSandboxProfileID
+}
+
 // workspaceOpenDescriptorFor lists the environments this conversation may
 // choose from, so the model can pick without extra lookups.
 func (h *agentToolGateway) workspaceOpenDescriptorFor(s *AgentToolSession) agentToolDescriptor {
@@ -42,6 +52,8 @@ func (h *agentToolGateway) workspaceOpenDescriptorFor(s *AgentToolSession) agent
 	b.WriteString(d.Description)
 	if fixed := strings.TrimSpace(s.SandboxProfileID); fixed != "" {
 		fmt.Fprintf(&b, "\n\n用户已在高级设置中指定运行环境 %s，不要填 sandboxProfileId。", fixed)
+	} else if id := h.initialProjectSandbox(s); id != "" {
+		fmt.Fprintf(&b, "\n\n首次打开工作区使用项目默认沙箱 %s，无需传 sandboxProfileId。用户可在会话中手动选择其他运行环境。", id)
 	} else {
 		choices, preferred := h.conversationSandboxChoices(s)
 		fmt.Fprintf(&b, "\n\n可选运行环境（sandboxProfileId，%s）：", workspaceSandboxGuide(choices, preferred))
@@ -463,8 +475,16 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		if !s.canOpenConversationWorkspace() || s.User.ID != s.UserID || !exists || conv.ProjectID != "" || conv.Shared || conv.RunID != "" {
 			return conversationWorkspaceBinding{}, errAgentToolForbidden
 		}
-	} else if _, ok := h.repo.Project(s.ProjectID); !ok {
-		return conversationWorkspaceBinding{}, fmt.Errorf("项目不存在")
+	} else {
+		project, ok := h.repo.Project(s.ProjectID)
+		if !ok {
+			return conversationWorkspaceBinding{}, fmt.Errorf("项目不存在")
+		}
+		// An agent can supply a sandbox even when the user left the picker
+		// untouched. Enforce the project default before the first allocation.
+		if choice.WorkspaceRunID == "" && s.RunID == "" && s.workspaceRunID == "" && s.SandboxProfileID == "" && project.DefaultSandboxProfileID != "" {
+			choice.SandboxID = project.DefaultSandboxProfileID
+		}
 	}
 	binding := conversationWorkspaceBinding{}
 	if choice.WorkspaceRunID != "" {

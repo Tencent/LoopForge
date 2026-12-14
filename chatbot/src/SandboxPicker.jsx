@@ -34,8 +34,11 @@ export function conversationSandboxOptions(sandboxes, project, selected = "") {
   const available = (sandboxes || [])
     .filter((s) => s.projectId === project?.id || s.shared)
     .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
+  const defaultId = project?.defaultSandboxProfileId;
+  const profile = available.find((s) => s.id === defaultId);
+  const defaultLabel = profile ? (sandboxDisplayName(profile)) : "环境已不可用";
   const options = [
-    { value: "", label: "由 Agent 选择" },
+    { value: "", label: defaultId ? `项目默认 · ${defaultLabel}` : "由 Agent 选择" },
     ...available.map((s) => ({ value: s.id, label: sandboxDisplayName(s), kind: sandboxKind(s) })),
   ];
   if (selected && !available.some((s) => s.id === selected)) {
@@ -88,7 +91,9 @@ export default function SandboxPicker({ chat, onCreate }) {
       id: o.value,
       label: o.label,
       system: !o.value,
-      description: o.value ? SANDBOX_KIND_LABELS[o.kind] : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
+      description: o.value ? SANDBOX_KIND_LABELS[o.kind] : project?.defaultSandboxProfileId
+        ? "首次打开工作区时使用项目默认沙箱"
+        : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
       icon: o.value ? "terminal" : "folder",
     }));
   return (
