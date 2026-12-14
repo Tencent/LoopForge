@@ -46,7 +46,7 @@ const runnerResourcesPanel = (() => {
           trigger.focus?.();
         },
       });
-      panel.scrollIntoView?.({ block: "nearest" });
+      panel.scrollIntoView?.({ block: "start" });
     } catch (err) {
       if (current !== epoch) return;
       panel.textContent = lfT(

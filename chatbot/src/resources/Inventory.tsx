@@ -38,7 +38,7 @@ export function History({ events, host }: { events: Entry[]; host: Host }) {
       <p className="rc-empty">{t("还没有回收记录", "No cleanup history")}</p>
     );
   return (
-    <div className="rc-grid">
+    <div className="rc-grid rc-history">
       <table>
         <thead>
           <tr>
@@ -56,11 +56,13 @@ export function History({ events, host }: { events: Entry[]; host: Host }) {
         <tbody>
           {events.map((e, i) => (
             <tr key={i}>
-              <td>{date(e.at)}</td>
-              <td>{e.userId ? user(e.userId) : t("执行机器", "Runner")}</td>
-              <td>{e.runId}</td>
-              <td>{label(e.action)}</td>
-              <td>{label(e.outcome)}</td>
+              <td data-col={t("时间", "Time")}>{date(e.at)}</td>
+              <td data-col={t("操作人", "Operator")}>
+                {e.userId ? user(e.userId) : t("执行机器", "Runner")}
+              </td>
+              <td data-col={t("运行", "Run")}>{e.runId}</td>
+              <td data-col={t("操作", "Action")}>{label(e.action)}</td>
+              <td data-col={t("结果", "Outcome")}>{label(e.outcome)}</td>
             </tr>
           ))}
         </tbody>
@@ -81,11 +83,20 @@ export function InventoryView({ host, data, tab, selectTab, act }: View) {
     workspaces: rows.filter((w) => w.exists).length,
     events: data.events?.length ?? 0,
   };
+  const live = rows.flatMap((w) =>
+    w.containers.filter((c) => c.state === "running"),
+  );
+  const capacity = data.limit > 0;
+  const localNote = live.length
+    ? t("运行中容器合计", "Running containers")
+    : t("没有运行中的容器", "No active containers");
   const stats = [
     [
-      t("任务并发", "Tasks"),
-      used + " / " + (data.limit || "—"),
-      t("排队", "Queued") + " " + (tasks.queued ?? 0),
+      capacity ? t("任务并发", "Tasks") : t("运行中容器", "Running containers"),
+      capacity ? used + " / " + data.limit : live.length,
+      capacity
+        ? t("排队", "Queued") + " " + (tasks.queued ?? 0)
+        : t("工作区", "Workspaces") + " " + counts.workspaces,
     ],
     [
       t("可回收容器", "Reclaimable"),
@@ -95,14 +106,26 @@ export function InventoryView({ host, data, tab, selectTab, act }: View) {
       t("容器总数", "Total") + " " + counts.containers,
     ],
     [
-      "CPU",
-      percent(m.cpu),
-      m.cores + t(" 核", " cores") + (m.load ? " · " + m.load : ""),
+      m.cpu == null
+        ? t("容器 CPU", "Container CPU")
+        : t("主机 CPU", "Host CPU"),
+      percent(m.cpu ?? (live.length ? sum(live.map((c) => c.cpu)) : 0)),
+      m.cpu == null
+        ? localNote
+        : m.cores + t(" 核", " cores") + (m.load ? " · " + m.load : ""),
     ],
     [
-      t("可用内存", "Free memory"),
-      bytes(m.available),
-      t("共", "Total") + " " + bytes(m.memory || undefined),
+      m.memory
+        ? t("可用内存", "Free memory")
+        : t("容器内存", "Container memory"),
+      bytes(
+        m.memory
+          ? m.available
+          : live.length
+            ? sum(live.map((c) => c.memory))
+            : 0,
+      ),
+      m.memory ? t("共", "Total") + " " + bytes(m.memory) : localNote,
     ],
     [
       t("可用磁盘", "Free disk"),
@@ -347,108 +370,119 @@ function Listing({
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {list.map((w) => {
-                  const items = containers ? w.containers : [null],
-                    span = items.length;
-                  return items.map((c, index) => (
-                    <tr key={w.runId + "-" + c?.id}>
-                      {!index && (
-                        <>
-                          <td rowSpan={span}>
-                            <label>
-                              <input
-                                type="checkbox"
-                                data-pick={w.runId}
-                                checked={picked.has(w.runId)}
-                                disabled={!w[action]}
-                                onChange={() => toggle(w.runId)}
-                                aria-label={t("选择", "Select") + " " + w.runId}
-                              />{" "}
-                              {w.project}
-                              {w.issue ? " #" + w.issue : ""}
-                            </label>
-                            <a href={"#/runs/" + encodeURIComponent(w.runId)}>
-                              {w.runId}
-                            </a>
-                            <small>
-                              {t("用户", "User")} · {w.owner}
-                            </small>
-                          </td>
-                          <td rowSpan={span}>
-                            <span className="rc-state" data-active={active(w)}>
-                              {label(w.activity)}
-                            </span>
-                            {containers && w.failure && (
-                              <small>{label(w.failure)}</small>
+              {list.map((w) => {
+                const items = containers ? w.containers : [null],
+                  span = items.length;
+                return (
+                  <tbody key={w.runId}>
+                    {items.map((c, index) => (
+                      <tr key={w.runId + "-" + c?.id}>
+                        {!index && (
+                          <>
+                            <td data-col={cols[0]} rowSpan={span}>
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  data-pick={w.runId}
+                                  checked={picked.has(w.runId)}
+                                  disabled={!w[action]}
+                                  onChange={() => toggle(w.runId)}
+                                  aria-label={
+                                    t("选择", "Select") + " " + w.runId
+                                  }
+                                />{" "}
+                                {w.project}
+                                {w.issue ? " #" + w.issue : ""}
+                              </label>
+                              <a href={"#/runs/" + encodeURIComponent(w.runId)}>
+                                {w.runId}
+                              </a>
+                              {w.owner && w.owner !== "—" && (
+                                <small>
+                                  {t("用户", "User")} · {w.owner}
+                                </small>
+                              )}
+                            </td>
+                            <td data-col={cols[1]} rowSpan={span}>
+                              <span
+                                className="rc-state"
+                                data-active={active(w)}
+                              >
+                                {label(w.activity)}
+                              </span>
+                              {containers && w.failure && (
+                                <small>{label(w.failure)}</small>
+                              )}
+                            </td>
+                            <td data-col={cols[2]} rowSpan={span}>
+                              {active(w) || w.minutes == null
+                                ? "—"
+                                : w.minutes === 0
+                                  ? t("刚刚", "Just now")
+                                  : w.minutes + t(" 分钟", " min")}
+                            </td>
+                          </>
+                        )}
+                        {c ? (
+                          <>
+                            <td data-col={cols[3]}>
+                              <b>
+                                {c.name.endsWith("-browser")
+                                  ? t("浏览器", "Browser")
+                                  : c.name.endsWith("-scripts")
+                                    ? t("脚本", "Scripts")
+                                    : t("主容器", "Main")}{" "}
+                                · {c.name}
+                              </b>
+                              <small>
+                                {label(c.state)} · {c.id.slice(0, 12)} ·{" "}
+                                {date(c.created)}
+                              </small>
+                            </td>
+                            <td data-col={cols[4]}>{percent(c.cpu)}</td>
+                            <td data-col={cols[5]}>{bytes(c.memory)}</td>
+                            <td data-col={cols[6]}>{bytes(c.writable)}</td>
+                          </>
+                        ) : (
+                          <>
+                            <td data-col={cols[3]}>{bytes(w.bytes)}</td>
+                            <td data-col={cols[4]}>{date(w.lastUsed)}</td>
+                            <td data-col={cols[5]}>
+                              {w.failure ? label(w.failure) : date(w.saved)}
+                            </td>
+                          </>
+                        )}
+                        {!index && (
+                          <td data-col={cols[cols.length - 1]} rowSpan={span}>
+                            {w[action] ? (
+                              <button
+                                className={button}
+                                data-rc={action}
+                                data-id={w.runId}
+                                onClick={() => act(action, [w])}
+                              >
+                                {label(action)}
+                              </button>
+                            ) : (
+                              "—"
+                            )}
+                            {!containers && w.discard && (
+                              <button
+                                className={button}
+                                data-rc="discard"
+                                data-id={w.runId}
+                                onClick={() => act("discard", [w])}
+                              >
+                                {label("discard")}
+                              </button>
                             )}
                           </td>
-                          <td rowSpan={span}>
-                            {active(w) || w.minutes == null
-                              ? "—"
-                              : w.minutes + " min"}
-                          </td>
-                        </>
-                      )}
-                      {c ? (
-                        <>
-                          <td>
-                            <b>
-                              {c.name.endsWith("-browser")
-                                ? t("浏览器", "Browser")
-                                : c.name.endsWith("-scripts")
-                                  ? t("脚本", "Scripts")
-                                  : t("主容器", "Main")}{" "}
-                              · {c.name}
-                            </b>
-                            <small>
-                              {label(c.state)} · {c.id.slice(0, 12)} ·{" "}
-                              {date(c.created)}
-                            </small>
-                          </td>
-                          <td>{percent(c.cpu)}</td>
-                          <td>{bytes(c.memory)}</td>
-                          <td>{bytes(c.writable)}</td>
-                        </>
-                      ) : (
-                        <>
-                          <td>{bytes(w.bytes)}</td>
-                          <td>{date(w.lastUsed)}</td>
-                          <td>
-                            {w.failure ? label(w.failure) : date(w.saved)}
-                          </td>
-                        </>
-                      )}
-                      {!index && (
-                        <td rowSpan={span}>
-                          {w[action] ? (
-                            <button
-                              className={button}
-                              data-rc={action}
-                              data-id={w.runId}
-                              onClick={() => act(action, [w])}
-                            >
-                              {label(action)}
-                            </button>
-                          ) : (
-                            "—"
-                          )}
-                          {!containers && w.discard && (
-                            <button
-                              className={button}
-                              data-rc="discard"
-                              data-id={w.runId}
-                              onClick={() => act("discard", [w])}
-                            >
-                              {label("discard")}
-                            </button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ));
-                })}
-              </tbody>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                );
+              })}
             </table>
           </div>
         </>
