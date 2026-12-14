@@ -191,17 +191,13 @@ func projectIDConflict() error {
 
 func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 	v.Key = domain.NormalizeProjectKey(v.Key, v.ID)
-	return r.withProjectKeyTx(func(tx *gorm.DB) error {
-		var current projectRow
-		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
+	return r.withProjectKeyTx(v, func(tx *gorm.DB, current *projectRow) error {
+		err := r.locking(tx).Where("id = ?", v.ID).Take(current).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
 		if createOnly && err == nil {
 			return projectIDConflict()
-		}
-		if keyErr := checkProjectKey(tx, v, &current); keyErr != nil {
-			return keyErr
 		}
 		now := time.Now().UTC()
 		v.CreatedAt, v.UpdatedAt = now, now
