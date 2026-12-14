@@ -309,7 +309,7 @@ func (e *Engine) Drain(ctx context.Context) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if e.ActiveRunCount() == 0 {
+		if e.ActiveRunCount() == 0 && !e.preview.Finalizing() {
 			e.detachAllRunEnvironments()
 			return nil
 		}

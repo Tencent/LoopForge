@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"path"
@@ -514,6 +515,11 @@ func TestMultiRepositoryPreviewBuildArchivesItsAttempt(t *testing.T) {
 	}
 	if archived.Status != domain.PreviewReady || archived.SourcePath != plan.SourcePath || archived.FileCount != 3 {
 		t.Fatalf("archive did not include both sites and their index: %+v", archived)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := engine.Drain(ctx); err != nil || engine.Preview().Finalizing() {
+		t.Fatal("scheduler or preview still holding workspace", err)
 	}
 }
 

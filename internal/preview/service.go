@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/domain"
@@ -33,15 +34,16 @@ type Host interface {
 }
 
 type Service struct {
-	repo      Repository
-	store     Store
-	cfg       Config
-	host      Host
-	now       Clock
-	archiveMu sync.Mutex
-	archiving map[string]struct{}
-	routedMu  sync.Mutex
-	routed    map[string]bool
+	repo       Repository
+	store      Store
+	cfg        Config
+	host       Host
+	now        Clock
+	finalizers atomic.Int64
+	archiveMu  sync.Mutex
+	archiving  map[string]struct{}
+	routedMu   sync.Mutex
+	routed     map[string]bool
 }
 
 func NewService(st Repository, store Store, cfg Config) *Service {
@@ -215,9 +217,19 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 		s.event(run.ID, "preview.archive.started", "waiting for runner to archive "+source)
 		return true
 	}
-	go s.finalizeLocal(run, preview)
+	// Register before scheduling. A preview can be ready in SQL while
+	// ReleaseWorkspace is still cleaning up the checkout.
+	s.finalizers.Add(1)
+	go func() {
+		defer s.finalizers.Add(-1)
+		s.finalizeLocal(run, preview)
+	}()
 	return true
 }
+
+// Finalizing reports local background work through the final host callback.
+// External Runner uploads use their own durable ownership and request lifetime.
+func (s *Service) Finalizing() bool { return s != nil && s.finalizers.Load() > 0 }
 
 func (s *Service) tryLocalArchive(id string) bool {
 	s.archiveMu.Lock()
