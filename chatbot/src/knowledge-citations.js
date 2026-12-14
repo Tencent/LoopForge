@@ -1,3 +1,5 @@
+import { endsInCode, mapProse } from "./markdown-code";
+
 export const knowledgeCitePrefix = "#knowledge-cite:";
 
 export const knowledgeCitePattern = /\[\[knowledge:([A-Za-z0-9_.-]+)\]\]/g;
@@ -28,155 +30,9 @@ export function filterKnowledgeReadsForAttempt(reads, attempt) {
   return list;
 }
 
-function stripInlineCodeSpans(line) {
-  if (!line.includes("`")) return line;
-  let out = "";
-  for (let i = 0; i < line.length; ) {
-    if (line[i] !== "`") {
-      out += line[i++];
-      continue;
-    }
-    let tickLen = 0;
-    while (i + tickLen < line.length && line[i + tickLen] === "`") tickLen++;
-    let closeIdx = -1;
-    for (let j = i + tickLen; j < line.length; ) {
-      if (line[j] !== "`") {
-        j++;
-        continue;
-      }
-      let closeLen = 0;
-      while (j + closeLen < line.length && line[j + closeLen] === "`") {
-        closeLen++;
-      }
-      if (closeLen === tickLen) {
-        closeIdx = j + closeLen;
-        break;
-      }
-      j += closeLen;
-    }
-    if (closeIdx >= 0) {
-      out += " ";
-      i = closeIdx;
-    } else {
-      out += line.slice(i, i + tickLen);
-      i += tickLen;
-    }
-  }
-  return out;
-}
-
 export function stripMarkdownCode(text = "") {
   const raw = String(text || "");
-  if (!raw.includes("`") && !raw.includes("~")) return raw;
-  const lines = raw.split("\n");
-  const out = [];
-  let fenceChar = "";
-  let fenceLen = 0;
-  for (const line of lines) {
-    const trimmed = line.replace(/^ +/, "");
-    const leadingSpaces = line.length - trimmed.length;
-    if (!fenceChar) {
-      if (
-        leadingSpaces <= 3 &&
-        trimmed.length >= 3 &&
-        (trimmed[0] === "`" || trimmed[0] === "~")
-      ) {
-        const ch = trimmed[0];
-        let cnt = 0;
-        while (cnt < trimmed.length && trimmed[cnt] === ch) cnt++;
-        if (cnt >= 3 && (ch === "~" || !trimmed.slice(cnt).includes("`"))) {
-          fenceChar = ch;
-          fenceLen = cnt;
-          continue;
-        }
-      }
-      out.push(stripInlineCodeSpans(line));
-    } else if (
-      leadingSpaces <= 3 &&
-      trimmed.length >= fenceLen &&
-      trimmed[0] === fenceChar
-    ) {
-      let cnt = 0;
-      while (cnt < trimmed.length && trimmed[cnt] === fenceChar) cnt++;
-      if (cnt >= fenceLen && trimmed.slice(cnt).trim() === "") {
-        fenceChar = "";
-        fenceLen = 0;
-      }
-    }
-  }
-  return out.join("\n");
-}
-
-function isInOpenMarkdownCode(raw) {
-  const lines = raw.split("\n");
-  let fenceChar = "";
-  let fenceLen = 0;
-  for (const line of lines) {
-    const trimmed = line.replace(/^ +/, "");
-    const leadingSpaces = line.length - trimmed.length;
-    if (!fenceChar) {
-      if (
-        leadingSpaces <= 3 &&
-        trimmed.length >= 3 &&
-        (trimmed[0] === "`" || trimmed[0] === "~")
-      ) {
-        const ch = trimmed[0];
-        let cnt = 0;
-        while (cnt < trimmed.length && trimmed[cnt] === ch) cnt++;
-        if (cnt >= 3 && (ch === "~" || !trimmed.slice(cnt).includes("`"))) {
-          fenceChar = ch;
-          fenceLen = cnt;
-        }
-      }
-    } else if (
-      leadingSpaces <= 3 &&
-      trimmed.length >= fenceLen &&
-      trimmed[0] === fenceChar
-    ) {
-      let cnt = 0;
-      while (cnt < trimmed.length && trimmed[cnt] === fenceChar) cnt++;
-      if (cnt >= fenceLen && trimmed.slice(cnt).trim() === "") {
-        fenceChar = "";
-        fenceLen = 0;
-      }
-    }
-  }
-  if (fenceChar) return true;
-  const lastLine = lines.at(-1) || "";
-  let unclosed = false;
-  for (let i = 0; i < lastLine.length; ) {
-    if (lastLine[i] !== "`") {
-      i++;
-      continue;
-    }
-    let tickLen = 0;
-    while (i + tickLen < lastLine.length && lastLine[i + tickLen] === "`") {
-      tickLen++;
-    }
-    let closeIdx = -1;
-    for (let j = i + tickLen; j < lastLine.length; ) {
-      if (lastLine[j] !== "`") {
-        j++;
-        continue;
-      }
-      let closeLen = 0;
-      while (j + closeLen < lastLine.length && lastLine[j + closeLen] === "`") {
-        closeLen++;
-      }
-      if (closeLen === tickLen) {
-        closeIdx = j + closeLen;
-        break;
-      }
-      j += closeLen;
-    }
-    if (closeIdx >= 0) {
-      i = closeIdx;
-    } else {
-      unclosed = true;
-      break;
-    }
-  }
-  return unclosed;
+  return raw.includes("`") || raw.includes("~") ? mapProse(raw) : raw;
 }
 
 const partialCiteTailPattern =
@@ -185,7 +41,7 @@ const partialCiteTailPattern =
 export function maskIncompleteStreamingCitation(text = "") {
   const raw = String(text || "");
   if (!raw.includes("[[") || !partialCiteTailPattern.test(raw)) return raw;
-  if (isInOpenMarkdownCode(raw)) return raw;
+  if (endsInCode(raw)) return raw;
   return raw.replace(partialCiteTailPattern, "");
 }
 
@@ -633,88 +489,7 @@ export function buildKnowledgeSummary(
 
 function replaceCiteMarkersOutsideCode(raw, replacer) {
   if (!raw.includes("[[knowledge:")) return raw;
-  const replaceSegment = (seg) => {
-    if (!seg.includes("[[knowledge:")) return seg;
-    if (!seg.includes("`")) return replacer(seg);
-    let out = "";
-    let plainStart = 0;
-    for (let i = 0; i < seg.length; ) {
-      if (seg[i] !== "`") {
-        i++;
-        continue;
-      }
-      let tickLen = 0;
-      while (i + tickLen < seg.length && seg[i + tickLen] === "`") tickLen++;
-      let closeIdx = -1;
-      for (let j = i + tickLen; j < seg.length; ) {
-        if (seg[j] !== "`") {
-          j++;
-          continue;
-        }
-        let closeLen = 0;
-        while (j + closeLen < seg.length && seg[j + closeLen] === "`") {
-          closeLen++;
-        }
-        if (closeLen === tickLen) {
-          closeIdx = j + closeLen;
-          break;
-        }
-        j += closeLen;
-      }
-      if (closeIdx >= 0) {
-        out += replacer(seg.slice(plainStart, i));
-        out += seg.slice(i, closeIdx);
-        i = closeIdx;
-        plainStart = i;
-      } else {
-        i += tickLen;
-      }
-    }
-    out += replacer(seg.slice(plainStart));
-    return out;
-  };
-
-  const lines = raw.split("\n");
-  const out = [];
-  let fenceChar = "";
-  let fenceLen = 0;
-  for (const line of lines) {
-    const trimmed = line.replace(/^ +/, "");
-    const leadingSpaces = line.length - trimmed.length;
-    if (!fenceChar) {
-      if (
-        leadingSpaces <= 3 &&
-        trimmed.length >= 3 &&
-        (trimmed[0] === "`" || trimmed[0] === "~")
-      ) {
-        const ch = trimmed[0];
-        let cnt = 0;
-        while (cnt < trimmed.length && trimmed[cnt] === ch) cnt++;
-        if (cnt >= 3 && (ch === "~" || !trimmed.slice(cnt).includes("`"))) {
-          fenceChar = ch;
-          fenceLen = cnt;
-          out.push(line);
-          continue;
-        }
-      }
-      out.push(replaceSegment(line));
-    } else {
-      out.push(line);
-      if (
-        leadingSpaces <= 3 &&
-        trimmed.length >= fenceLen &&
-        trimmed[0] === fenceChar
-      ) {
-        let cnt = 0;
-        while (cnt < trimmed.length && trimmed[cnt] === fenceChar) cnt++;
-        if (cnt >= fenceLen && trimmed.slice(cnt).trim() === "") {
-          fenceChar = "";
-          fenceLen = 0;
-        }
-      }
-    }
-  }
-  return out.join("\n");
+  return mapProse(raw, (text) => text.includes("[[knowledge:") ? replacer(text) : text);
 }
 
 export function collapseAdjacentDuplicateCitations(text = "", summary = null) {
