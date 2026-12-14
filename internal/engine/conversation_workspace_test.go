@@ -705,6 +705,16 @@ exec sleep 30
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	e, id := checkpointFixture(t)
+	// Use the host Chromium stub above. The default Docker profile would
+	// build a real sidecar and never see the test executables on PATH.
+	run, ok := e.repo.RunState(id)
+	if !ok {
+		t.Fatal("fixture run missing")
+	}
+	run.WorkflowSnapshot.SandboxProfileID = repo.TestNativeSandboxID
+	if err := e.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_, _ = runtime.HandleBrowser(context.Background(), id, domain.BrowserRequest{Operation: "stop"})
 		_ = e.releaseRunEnvironment(id, true)
