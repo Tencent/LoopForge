@@ -68,6 +68,9 @@ test('conditional routing designer and real engine', { skip: !process.env.LOOPFO
     const reason = app.document.querySelector('#runDetail .node-skip-reason');
     assert.ok(reason, 'skipped node reason appears in run detail');
     assert.match(reason.textContent, new RegExp(`路由.*${route}.*未选择此分支`));
+    // The run detail resolves the upstream node ID to its name and names the skipped branch.
+    const skippedName = skipped === 'small' ? 'Small branch' : 'Large branch';
+    assert.match(reason.textContent, new RegExp(`上游Classify 路由 .*未选择此分支，因此跳过 ${skippedName}`));
     console.log(`route=${route}: ${route}=succeeded, ${skipped}=skipped, join=succeeded; UI: ${reason.textContent.trim()}`);
   }
 });

@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import SopDesigner from "./SopDesigner";
+const SopRunReview = React.lazy(() => import("./SopRunReview"));
 import { isDesignerSurface } from "./sop-designer.js";
 import "./styles.css";
 import "./home.css";
@@ -32,8 +33,9 @@ class Boundary extends React.Component {
     );
   }
 }
+const surface = new URLSearchParams(location.search).get("surface");
 createRoot(document.getElementById("root")).render(
   <Boundary>
-    {isDesignerSurface(location.search) ? <SopDesigner /> : <App />}
+    {surface === "run-review" ? <React.Suspense fallback={<div role="status">正在打开节点记录…</div>}><SopRunReview /></React.Suspense> : isDesignerSurface(location.search) ? <SopDesigner /> : <App />}
   </Boundary>,
 );
