@@ -98,11 +98,17 @@ func safePathSegment(value string) string {
 }
 
 func extensionFor(mediaType string) string {
-	if mediaType == "text/markdown" || mediaType == "" {
+	base := strings.ToLower(strings.TrimSpace(strings.Split(mediaType, ";")[0]))
+	switch base {
+	case "", "text/markdown":
 		return ".md"
-	}
-	if mediaType == "application/json" {
+	case "application/json":
 		return ".json"
+	case "text/html":
+		return ".html"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".txt"
 	}
-	return ".txt"
 }

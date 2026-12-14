@@ -36,7 +36,7 @@ function evoHomeRowHTML(row){
   const problem=evoHomeProblem(row),rawProblem=p?.review?.problem||r?.title||p?.title||problem;
   const change=p?.review?.changes?.[0]?.title||(p?.status!=='drafting'&&p?.title!==rawProblem?p?.title:'')||'';
   const workflows=evoFindingWorkflows(r?.f);
-  const related=workflows.length===1?`LOOP · ${workflows[0].name}`:workflows.length>1?`${workflows.length} 个 LOOP`:asset.assetName||asset.assetId||'未知对象';
+  const related=workflows.length===1?`LOOP · ${workflows[0].name}`:workflows.length>1?`${workflows.length} 个 LOOP`:evoProductName(asset.assetName||asset.assetId||'未知对象',asset.assetKind,asset.assetId);
   const glyph=r?.c?.kind==='user_feedback'?'user':'alert';
   const updated=evoHomeUpdated(row),date=updated?new Date(updated):null;
   const time=date&&!Number.isNaN(+date)?`<time datetime="${escapeHTML(updated)}" data-tooltip="${escapeHTML(date.toLocaleString())}">${escapeHTML(evoIssueDate(updated))}</time>`:'—';
@@ -56,8 +56,8 @@ function evoHomeRowHTML(row){
 }
 function evoHomeStatusHTML(){
   const check=evoHomeCheck();
-  const checkNote=check?`<p class="evo-home-check-note" role="status">${evoReviewIcon('check')}上次检查 ${check.runs} 次运行 · ${check.findings} 个问题<span>${escapeHTML(relativeTime(check.at))}</span></p>`:'';
-  const error=evo.checkError?`<div class="evo-home-check-error" role="alert">检查失败：${escapeHTML(evo.checkError)}${evoHomeButton('重试','data-evo-home-check')}</div>`:'';
+  const checkNote=check?`<p class="evo-home-check-note" role="status">${evoReviewIcon('check')}${lfT(`上次检查 ${check.runs} 次运行 · ${check.findings} 个问题`,`Last checked ${check.runs} runs · ${check.findings} issues`)}<span>${escapeHTML(relativeTime(check.at))}</span></p>`:'';
+  const error=evo.checkError?`<div class="evo-home-check-error" role="alert">${lfT('检查失败：','Check failed: ')}${escapeHTML(evo.checkError)}${evoHomeButton(lfT('重试','Retry'),'data-evo-home-check')}</div>`:'';
   return error+checkNote;
 }
 function evoReadErrorHTML(){
@@ -127,7 +127,7 @@ function evoHomeTasksHTML(all){
       ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="status" data-evo-key="task-status" aria-label="任务状态">${EVO_TASK_STATUSES.map(([key,label])=>
         `<option value="${key}"${evo.list.status===key?' selected':''}>${label}</option>`).join('')}</select>`:''}
       ${workflows.length?`<select class="kb-input" data-evo-task-filter="sop" data-evo-key="task-sop" aria-label="关联 LOOP"><option value="">全部 LOOP</option>${workflows.map(w=>
-        `<option value="${escapeHTML(w.id)}"${evo.list.sop===w.id?' selected':''}>${escapeHTML(w.name)}</option>`).join('')}</select>`:''}
+        `<option value="${escapeHTML(w.id)}"${evo.list.sop===w.id?' selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')}</select>`:''}
       <label class="evo-home-search">${evoReviewIcon('search')}<input class="kb-input" type="search" data-evo-task-search data-evo-key="task-search" aria-label="搜索问题、LOOP 或任务" placeholder="搜索问题、LOOP 或任务" value="${escapeHTML(evo.list.q||'')}"></label>
       ${section==='tasks'?`<select class="kb-input" data-evo-task-filter="sort" data-evo-key="task-sort" aria-label="改进任务排序">
         <option value="impact">按影响度</option><option value="recent"${evo.list.sort==='recent'?' selected':''}>最近更新</option></select>`:''}

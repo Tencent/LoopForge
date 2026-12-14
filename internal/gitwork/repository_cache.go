@@ -47,7 +47,7 @@ func RepositoryCachePath(root, repositoryID string) string {
 // CloneFromRepositoryCache authenticates to the remote and makes an
 // independent checkout of branch using the refreshed cache as the transport.
 // The destination must be empty. The cache is never needed at runtime.
-func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, branch, workspace string, singleBranch bool, watch procwatch.Options) error {
+func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, branch, workspace string, options CloneOptions, watch procwatch.Options) error {
 	dir := RepositoryCachePath(root, repositoryID)
 	if dir == "" {
 		return fmt.Errorf("仓库 %q 不能用作缓存目录名", repositoryID)
@@ -82,11 +82,7 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 
 		// Use Git's transport so the worktree gets its own objects and only
 		// reaches the refs advertised in the authenticated fetch.
-		args := []string{"clone", "--progress", "--no-local", "--branch", branch}
-		if singleBranch {
-			args = append(args, "--single-branch")
-		}
-		args = append(args, "--", dir, ".")
+		args := options.command(true, "--branch", branch, "--", dir, ".")
 		watch.Redact = func(line string) string {
 			return redactContextGitSecrets(ctx, Redact(line, TokenFrom(ctx)))
 		}

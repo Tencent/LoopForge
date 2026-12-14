@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/preview"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -100,6 +101,9 @@ type runnerControlConn struct {
 	send                        chan runnerControlMessage
 	done                        chan struct{}
 	once                        sync.Once
+	legacyPreview               runnerPreviewQueue
+	preview                     *runnerPreviewTunnel // guarded by runnerControlHub.mu
+	previewConnection           string               // guarded by runnerControlHub.mu
 }
 
 func newRunnerControlHub() *runnerControlHub {
@@ -152,7 +156,13 @@ func (h *runnerControlHub) request(ctx context.Context, runnerID string, request
 		if err != nil {
 			return domain.RunnerWorkspaceResponse{}, err
 		}
-		response, sent, err := h.send(ctx, conn, request)
+		send := h.send
+		if request.IsBrowserPreview() {
+			send = h.sendLegacyPreview
+		} else if request.IsFileOperation() {
+			send = h.sendWorkspaceFile
+		}
+		response, sent, err := send(ctx, conn, request)
 		if sent || !errors.Is(err, errRunnerWorkspaceUnavailable) {
 			return response, err
 		}
@@ -160,6 +170,31 @@ func (h *runnerControlHub) request(ctx context.Context, runnerID string, request
 		expectReconnect = true
 	}
 	return domain.RunnerWorkspaceResponse{}, errRunnerWorkspaceUnavailable
+}
+
+func runnerWorkspaceAtCapacity(response domain.RunnerWorkspaceResponse) bool {
+	return response.Status == http.StatusTooManyRequests && response.Error == "too many workspace requests"
+}
+
+func (h *runnerControlHub) sendWorkspaceFile(ctx context.Context, conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, bool, error) {
+	for ctx.Err() == nil {
+		response, sent, err := h.send(ctx, conn, request)
+		if err != nil || !runnerWorkspaceAtCapacity(response) {
+			return response, sent, err
+		}
+		// Older Runners report this rejection before doing any work.
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-conn.done:
+			timer.Stop()
+			return domain.RunnerWorkspaceResponse{}, false, errRunnerWorkspaceUnavailable
+		case <-ctx.Done():
+			timer.Stop()
+			return domain.RunnerWorkspaceResponse{}, false, ctx.Err()
+		}
+	}
+	return domain.RunnerWorkspaceResponse{}, false, ctx.Err()
 }
 
 // connFor returns a live socket for runnerID, a relay to the successor, or
@@ -307,9 +342,9 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 	case <-conn.done:
 		return domain.RunnerWorkspaceResponse{}, true, errRunnerWorkspaceUnavailable
 	case <-ctx.Done():
-		// Checkpoints and preparation hold the runner's workspace fence.
-		// End the remote work too so the next turn can use the workspace.
-		if domain.IsCancelableRunnerWorkspaceOperation(request.Operation) {
+		// Cancel queued file operations and release any workspace fences held by
+		// the request once the caller stops waiting.
+		if request.CancelWithCaller() {
 			message := runnerControlMessage{Type: "workspace.cancel", RequestID: requestID}
 			select {
 			case conn.send <- message:
@@ -410,6 +445,11 @@ func (h *runnerControlHub) closeWhenIdle(limit time.Duration) {
 	for time.Now().Before(deadline) {
 		h.mu.Lock()
 		busy := len(h.pending)
+		for _, conn := range h.conns {
+			if conn.preview != nil {
+				busy += conn.preview.client.State().StreamsActive
+			}
+		}
 		h.mu.Unlock()
 		if busy == 0 {
 			break
@@ -648,6 +688,7 @@ var runnerWSUpgrader = websocket.Upgrader{
 	HandshakeTimeout: 10 * time.Second,
 	ReadBufferSize:   1024,
 	WriteBufferSize:  1024,
+	Subprotocols:     []string{preview.RunnerTunnelProtocol},
 }
 
 type legacyRunnerToolRequestKey struct{}
@@ -666,6 +707,11 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 	conn := h.runnerControls.register(runner, ws, c.GetHeader(domain.RunnerSSHHostKeyProbeHeader) == "1",
 		c.GetHeader(domain.RunnerDockerSandboxLimitsHeader) == "1", c.GetHeader(domain.RunnerPrivilegedSandboxHeader) == "1")
 	defer h.runnerControls.unregister(conn)
+	if ws.Subprotocol() == preview.RunnerTunnelProtocol {
+		h.runnerControls.mu.Lock()
+		conn.previewConnection = c.GetHeader(preview.RunnerTunnelConnection)
+		h.runnerControls.mu.Unlock()
+	}
 	connCtx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	var toolCancels sync.Map // request ID -> context.CancelFunc

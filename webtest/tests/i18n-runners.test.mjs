@@ -155,7 +155,7 @@ test('English mode translates the runner default toasts the server sends', async
 });
 
 test('Chinese 执行机器 page keeps its Chinese copy', async (t) => {
-  const app = await runnersPage('', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
+  const app = await runnersPage('zh', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
   t.after(app.close);
   const { document } = app;
   assert.equal(document.documentElement.dataset.lang, 'zh');

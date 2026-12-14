@@ -1,6 +1,6 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import assert from "node:assert/strict";
-import { runSessionState, sessionReplyStatus, sessionTooltip } from "../src/session-status.js";
+import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip } from "../src/session-status.js";
 import { createLocalConversations } from "../src/local-conversation-fixtures.js";
 
 test("the current generation corrects an old sidebar snapshot without borrowing another session's state", () => {
@@ -86,4 +86,18 @@ test("hover text names a run conversation's LOOP and run state, a chat's reply s
     sessionTooltip({ ...run, displayTitle: "模拟90s流程 · 10月13日 11:23", sopName: "模拟90s流程" }),
     "模拟90s流程 · 10月13日 11:23 · 已完成",
   );
+});
+
+test("the legacy generated branch label follows English without changing a renamed conversation", () => {
+  document.documentElement.dataset.lang = "en";
+  try {
+    const oldBranch = { id: "branch", parentSessionId: "original", title: "分支 · 用户内容" };
+    assert.equal(sessionName(oldBranch), "Branch · 用户内容");
+    assert.equal(sessionTooltip(oldBranch), "Branch · 用户内容");
+    assert.equal(sessionName({ ...oldBranch, titleEdited: true }), "分支 · 用户内容");
+    assert.equal(sessionName({ ...oldBranch, parentSessionId: "" }), "分支 · 用户内容");
+    assert.equal(sessionName({ ...oldBranch, title: "用户内容" }), "用户内容");
+  } finally {
+    delete document.documentElement.dataset.lang;
+  }
 });

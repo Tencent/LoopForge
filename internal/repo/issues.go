@@ -256,6 +256,8 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			v.Status = old.Status
 			v.CloseSource = old.CloseSource
 			v.AutomationState = old.AutomationState
+			// Trackers know nothing of the platform's requirement breakdown.
+			v.ParentID, v.DependsOn, v.AutoDispatch = old.ParentID, old.DependsOn, old.AutoDispatch
 		}
 		v.CreatedAt = old.CreatedAt
 		if v.Number == 0 {
@@ -343,6 +345,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		v.SOPMode = ""
 		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
+	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
 	return v, nil
 }
@@ -454,7 +457,9 @@ func (r *IssuesRepo) Comments(issueID string) []domain.IssueComment {
 }
 
 func (r *IssuesRepo) PutComment(v domain.IssueComment) error {
-	v.CreatedAt = time.Now().UTC()
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = time.Now().UTC()
+	}
 	return upsert(r.DB, "issue_comments", map[string]any{
 		"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
 	})

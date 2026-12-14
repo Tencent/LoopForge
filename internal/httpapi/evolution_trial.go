@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/locale"
 )
 
 // Trials and post-release watches.
@@ -193,7 +194,7 @@ func (h *evolutionHandlers) sweepCanary(p domain.EvoProposal, now time.Time) dom
 	p.Canary.Canary = h.armStats(p.ProjectID, pins, domain.ContentHash(p.CandidateContent), asset, 0)
 	p.Canary.Control = h.armStats(p.ProjectID, pins, p.BaseHash, asset, 0)
 	p.Canary.ProbWorse = evolution.ProbWorse(p.Canary.Canary, p.Canary.Control)
-	status, verdict := evolution.JudgeCanaryWithPreferences(*p.Canary, h.proposalPreferences(p))
+	status, verdict := evolution.JudgeCanaryWithPreferences(locale.Language(p.Language), *p.Canary, h.proposalPreferences(p))
 	p.Canary.Verdict = verdict
 	if status == domain.EvoCanaryFailed {
 		h.endCanary(p, now, domain.EvoCanaryFailed, verdict)
@@ -260,7 +261,7 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 	pins := h.repo.AssetPinsBetween(asset.Kind, asset.ID, w.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
 	w.Current = h.armStats(p.ProjectID, pins, w.Hash, asset, 0)
 	w.ProbWorse = evolution.ProbWorse(w.Current, w.Baseline)
-	status, verdict := evolution.JudgeWatchWithHealthyRuns(*w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(p))
+	status, verdict := evolution.JudgeWatchWithHealthyRuns(locale.Language(p.Language), *w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(p))
 	w.Status, w.Verdict = status, verdict
 	if status == domain.EvoWatchHealthy || status == domain.EvoWatchEnded {
 		w.EndedAt = now

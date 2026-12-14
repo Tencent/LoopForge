@@ -120,7 +120,10 @@ func assistantRequestApprovalMode(req assistantRequest) string {
 
 func assistantSystemPromptForRequest(req assistantRequest, mode string) string {
 	if req.sopDesigner() {
-		return assistantSOPDesignerSystemPrompt
+		return req.language.Text(assistantSOPDesignerSystemPrompt, assistantEnglishDesignerSystem)
+	}
+	if req.language == "en" {
+		return withSpaceDeliverable(req, assistantEnglishSystemPrompt(mode))
 	}
 	return withSpaceDeliverable(req, assistantSystemPromptForMode(mode))
 }

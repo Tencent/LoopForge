@@ -97,7 +97,7 @@ test('English approvals card shows a whole English gate reason and keeps LOOP an
 });
 
 test('Chinese approvals card keeps the original gate reason and stuck-at line', async (t) => {
-  const { app, html, reason } = await approvalCard('');
+  const { app, html, reason } = await approvalCard('zh');
   t.after(app.close);
   assert.equal(reason,
     `LOOP「${LOOP_NAME}」在这一步设置了人工门禁：「测试验证」已完成，需要有权限的成员检查结果后确认，确认后继续「发起 MR」；不通过可打回到「开发实现」重做。确认要求：只看测试报告`);
@@ -105,6 +105,35 @@ test('Chinese approvals card keeps the original gate reason and stuck-at line', 
   assert.match(squash(card.querySelector('.ap-meta').textContent), /·卡在「人工验收」·刚刚进入等待$/);
   assert.match(card.textContent, /为什么需要人工确认/);
   assert.equal(squash(card.querySelector('[data-reject]').textContent), '退回上游「开发实现」并重跑后续');
+});
+
+test('English approval displays the seeded welcome LOOP and its rework step in English', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const result = app.evaluate(`(() => {
+    const workflow = {
+      id:'welcome-workflow', name:'平台验收 · 脚本与审批', nodes:[
+        {id:'prepare',name:'生成验收报告',type:'script'},
+        {id:'approve',name:'请确认验收报告',type:'approval',rejectTo:'prepare'},
+        {id:'finish',name:'完成验收',type:'script'},
+      ],
+    };
+    const run={id:'run-welcome',status:'waiting',workflowSnapshot:workflow,nodes:{
+      prepare:{status:'succeeded'},approve:{status:'waiting_approval'},
+    }};
+    return {
+      reason:approvalWaitReason(run,'approve'),
+      button:waitingActionButtons(run.id,'approve',run.nodes.approve,workflow.nodes[1],workflow.nodes,run),
+      customized:workflowStepDisplayName(workflow,{id:'prepare',name:'用户自定义'}),
+      customLoop:workflowStepDisplayName({id:'my-loop'},workflow.nodes[0]),
+    };
+  })()`);
+  assert.match(result.reason, /The LOOP “Platform check · script & approval”/);
+  assert.match(result.reason, /“Generate acceptance report” is done/);
+  assert.match(result.reason, /Approving continues to “Finish acceptance”/);
+  assert.match(result.button, /Send back to “Generate acceptance report” and rerun downstream/);
+  assert.equal(result.customized, '用户自定义');
+  assert.equal(result.customLoop, '生成验收报告');
 });
 
 test('gate reason without neighbours or LOOP name and waiting time read naturally in English', async (t) => {
@@ -290,7 +319,7 @@ test('bulk approve failures keep the LOOP name and translate the server error in
 });
 
 test('bulk approve failures stay in Chinese in Chinese mode', async (t) => {
-  const app = await loadApp({ lang: '' });
+  const app = await loadApp({ lang: 'zh' });
   t.after(app.close);
   app.router.post('/api/runs/run-a/approve', { status: 409, body: { error: '工作项已交付闭环，请先重新打开后再触发 LOOP' } });
   const runs = [{ ...run, id: 'run-a', events: [] }];

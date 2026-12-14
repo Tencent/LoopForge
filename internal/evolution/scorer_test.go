@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func TestScoreRunProcessDeterministicAndRelativeBaseline(t *testing.T) {
@@ -151,7 +152,7 @@ func TestAssertionsEvaluateBacktestAndParse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate badRule: %v", err)
 	}
-	btBad := BacktestAssertion(badRule, []domain.Run{goodRun})
+	btBad := BacktestAssertion(locale.Chinese, badRule, []domain.Run{goodRun})
 	if btBad.AllPassed || btBad.PassedRuns != 0 || btBad.TestedRuns != 1 {
 		t.Fatalf("expected backtest 0/1 fail, got %+v", btBad)
 	}
@@ -171,7 +172,7 @@ func TestSemanticJudgeSwappedConsistencyAndReplayHardGate(t *testing.T) {
 	if !ok1 || !ok2 || w1 != "new" || w2 != "new" {
 		t.Fatalf("expected both swapped rounds to map to 'new', got w1=%q w2=%q", w1, w2)
 	}
-	consistent := CombineSemanticJudgeRounds(w1, w2, i1, i2, "gpt-5")
+	consistent := CombineSemanticJudgeRounds(locale.Chinese, w1, w2, i1, i2, "gpt-5")
 	if !consistent.Consistent || consistent.Winner != "new" {
 		t.Fatalf("expected consistent new winner, got %+v", consistent)
 	}
@@ -179,7 +180,7 @@ func TestSemanticJudgeSwappedConsistencyAndReplayHardGate(t *testing.T) {
 	// Position bias: model always picks A regardless of swap -> inconsistent.
 	wb1, _, _ := ParseSemanticJudgeResponse(`{"winner":"A"}`, false)
 	wb2, _, _ := ParseSemanticJudgeResponse(`{"winner":"A"}`, true)
-	biased := CombineSemanticJudgeRounds(wb1, wb2, nil, nil, "gpt-5")
+	biased := CombineSemanticJudgeRounds(locale.Chinese, wb1, wb2, nil, nil, "gpt-5")
 	if biased.Consistent || biased.Winner != "inconsistent" {
 		t.Fatalf("expected position-biased judge to be marked inconsistent, got %+v", biased)
 	}
@@ -198,7 +199,7 @@ func TestSemanticJudgeSwappedConsistencyAndReplayHardGate(t *testing.T) {
 			AssertionReport:    &domain.EvoRunAssertionReport{Configured: true, Total: 2, Passed: 1, AllPassed: false},
 		},
 	}
-	sum := SummarizeWithPreferences(replays, []string{domain.EvoPrefTokens})
+	sum := SummarizeWithPreferences(locale.Chinese, replays, []string{domain.EvoPrefTokens})
 	if sum.Passed || sum.AssertionsFailed != 1 || !strings.Contains(sum.Verdict, "L2 结果验收拦截") {
 		t.Fatalf("expected L2 assertion failure to hard-block summary, got %+v", sum)
 	}

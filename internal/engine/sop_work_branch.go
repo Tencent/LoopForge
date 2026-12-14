@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
@@ -58,7 +59,7 @@ func (e *Engine) assignSOPWorkBranches(ctx context.Context, ec domain.TelemetryC
 			executor, _ := repo.BuiltInExecutor(naming.ExecutorID)
 			task := input
 			if issue, found := getIssue(); found {
-				task = strings.Join([]string{issue.Title, issue.Description, issue.Clarification.Summary, issue.IdentityBlock()}, "\n\n")
+				task = strings.Join([]string{issue.Title, issue.Description, issue.Clarification.Summary, issue.IdentityBlockFor(locale.Language(ec.Language))}, "\n\n")
 			}
 			branch, err = e.generateSOPWorkBranch(ctx, SOPWorkBranchRequest{
 				Execution: e.sopWorkBranchExecution(ec, candidates, executor.Kind),

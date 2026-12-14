@@ -2,6 +2,107 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('sharing names the team catalog and offers a direct revoke action', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  let workflow = { id: 'share-test', name: 'Launch SOP', projectId: 'project-1', nodes: [], edges: [] };
+  app.router.get('/api/workflows/share-test', () => workflow);
+  app.router.put('/api/workflows', call => workflow = call.body);
+  app.evaluate(`state.projectFilter='project-1';state.data.workflows=[${JSON.stringify(workflow)}];renderSOPCatalog()`);
+
+  const sharing = app.evaluate(`toggleShare('workflow','share-test')`);
+  await settle(3);
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /other projects.*Team shared/i);
+  app.document.querySelector('#confirmOkBtn').click();
+  await sharing;
+  assert.equal(workflow.shared, true);
+  assert.ok(app.document.querySelector('[data-revoke-sop-share="share-test"]'));
+  const receipt = app.document.querySelector('.toast-item:last-child');
+  assert.match(receipt.textContent, /Launch SOP.*Team shared/);
+  receipt.querySelector('.toast-item-action').click();
+  await settle(3);
+  assert.match(app.document.querySelector('#confirmTitle').textContent, /Unshare LOOP/);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(4);
+  assert.equal(workflow.shared, false);
+  assert.equal(app.document.querySelector('[data-revoke-sop-share="share-test"]'), null);
+});
+
+test('a shared read-only workflow offers to copy into the selected project in the designer', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const source = { id: 'foreign-copy', name: 'Release SOP', projectId: 'other', status: 'published',
+    shared: true, revision: 1, nodes: [], edges: [] };
+  app.router.post('/api/workflows/foreign-copy/clone', call => ({ ...source, ...call.body, id: 'project-copy', shared: false, status: 'draft' }));
+  app.evaluate(`state.projectFilter='project-1';state.data.projects=[{id:'project-1',name:'Team Alpha'}];
+    state.workflow=${JSON.stringify(source)};state.data.workflows=[state.workflow];renderFlowHeader()`);
+  const copy = app.document.querySelector('#flowCopyToProject');
+  assert.equal(copy.hidden, false);
+  assert.match(copy.textContent, /Copy to this project and edit/);
+  assert.equal(app.document.querySelector('#publishWorkflow').hidden, true);
+  copy.click();
+  assert.match(app.document.querySelector('#confirmMessage').textContent, /Team Alpha/);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(2);
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle(6);
+  const request = app.router.calls.find(call => call.path === '/api/workflows/foreign-copy/clone');
+  assert.equal(request.body.projectId, 'project-1');
+  assert.equal(app.evaluate('state.workflow.id'), 'project-copy');
+  assert.equal(copy.hidden, true);
+});
+
+test('draft configuration locates its gate and the AI drawer fits the workflow and restores the viewport', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.post('/api/runs/preflight', call => ({
+    workflowId: call.body.workflowId, responsibleUser: 'Test owner', repositories: [],
+  }));
+  app.evaluate(`
+    switchView('flow');
+    Object.defineProperties($('#canvas'), {clientWidth:{value:840}, clientHeight:{value:500}});
+    state.workflow={id:'unsaved-check',projectId:state.projectFilter,name:'Draft check',status:'draft',
+      nodes:[
+        {id:'plan',name:'Plan',type:'script',script:'true',position:{x:40,y:40}},
+        {id:'gate',name:'Review',type:'approval',position:{x:1100,y:80}},
+        {id:'deliver',name:'Deliver',type:'script',script:'true',position:{x:2200,y:40}}
+      ],edges:[
+        {id:'plan-review',source:'plan',target:'gate',when:'success'},
+        {id:'review-deliver',source:'gate',target:'deliver',when:'success'}
+      ]};
+    state.workflowDirty=true;
+    setFlowView('check');
+  `);
+  await settle(6);
+  const request = app.router.calls.find(call => call.method === 'POST' && call.path === '/api/runs/preflight');
+  assert.equal(request.body.draft.nodes[1].name, 'Review');
+  assert.equal(app.router.calls.some(call => call.method === 'PUT' && call.path === '/api/workflows'), false);
+  const gate = app.document.querySelector('[data-check-node="gate"]');
+  assert.match(gate.closest('.flow-check-item').textContent, /上游连接Plan.*确认后继续Deliver/s);
+  gate.click();
+  await settle(6);
+  assert.equal(app.evaluate('state.selectedNode'), 'gate');
+  assert.ok(app.evaluate('flowViewport.zoom >= .7'));
+  assert.match(app.document.querySelector('#properties .flow-gate-connections').textContent, /Plan.*Deliver/s);
+
+  app.evaluate(`
+    Object.defineProperty($('#aiOrchestrator'),'offsetWidth',{value:368});
+    flowViewport._set({x:71,y:58,zoom:1.08});flowViewport.apply();setAIOrchestratorOpen(true);
+  `);
+  await settle(6);
+  assert.ok(app.evaluate(`
+    state.workflow.nodes.every(node=>{
+      const {x,y,zoom}=flowViewport;
+      const left=node.position.x*zoom+x,top=node.position.y*zoom+y;
+      const right=left+244*zoom,bottom=top+132*zoom;
+      return left>=0&&right<=$('#canvas').clientWidth-$('#aiOrchestrator').offsetWidth&&top>=0&&bottom<=$('#canvas').clientHeight;
+    })
+  `), 'the assistant leaves every node inside the unobstructed part of the canvas');
+  app.evaluate(`setAIOrchestratorOpen(false)`);
+  await settle(6);
+  assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]');
+});
+
 test('flow designer adds, duplicates, connects, rejects, renames, arranges, and removes nodes', async (t) => {
   const app = await loadApp();
   t.after(app.close);

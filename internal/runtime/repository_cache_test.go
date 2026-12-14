@@ -12,7 +12,7 @@ import (
 	"agentflow/internal/gitwork"
 )
 
-func TestWithRepositoryCacheForOnlyNativeDrivers(t *testing.T) {
+func TestWithRepositoryCacheForHostSideCheckout(t *testing.T) {
 	previous := RepositoryCacheRoot()
 	t.Cleanup(func() { repositoryCacheRoot.Store(previous) })
 	if err := SetRepositoryCacheRoot(t.TempDir()); err != nil {
@@ -24,11 +24,18 @@ func TestWithRepositoryCacheForOnlyNativeDrivers(t *testing.T) {
 	}
 	for driver, want := range map[string]string{
 		domain.SandboxDriverNative: root, domain.SandboxDriverSeatbelt: root, domain.SandboxDriverBwrap: root,
-		domain.SandboxDriverDocker: "", domain.SandboxDriverLocal: "", "": "",
+		domain.SandboxDriverDocker: root, domain.SandboxDriverLocal: "", "": "",
 	} {
 		if got := gitwork.RepositoryCacheFrom(WithRepositoryCacheFor(context.Background(), driver)); got != want {
 			t.Fatalf("%q workspace cache = %q, want %q", driver, got, want)
 		}
+	}
+	inside := gitwork.WithWorkspaceExecutor(context.Background(), func(context.Context, string, gitwork.WorkspaceCommand) (string, error) {
+		t.Fatal("cache selection should not execute commands")
+		return "", nil
+	})
+	if got := gitwork.RepositoryCacheFrom(WithRepositoryCacheFor(inside, domain.SandboxDriverDocker)); got != "" {
+		t.Fatalf("sandbox-managed checkout was given the host cache %q", got)
 	}
 }
 

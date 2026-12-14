@@ -16,7 +16,8 @@ func TestExpandedConversationPreservesToolAndArtifactIdentity(t *testing.T) {
 	if got.Attributes["artifactId"] != "file-1" || got.Attributes["path"] != "result.md" || len(got.Attributes) != 3 {
 		t.Fatalf("artifact linkage lost or extra attributes exposed: %#v", got.Attributes)
 	}
-	if slimTelemetryEvent(tool).Tool != nil || slimTelemetryEvent(artifact).Attributes != nil {
-		t.Fatal("compact telemetry contract changed")
+	compact := slimTelemetryEvent(artifact)
+	if slimTelemetryEvent(tool).Tool != nil || compact.Attributes["artifactId"] != "file-1" || len(compact.Attributes) != 3 {
+		t.Fatalf("compact telemetry must retain safe artifact linkage: %#v", compact.Attributes)
 	}
 }

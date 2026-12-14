@@ -26,7 +26,7 @@ function evoGroupFacts(group){
   const current=group.issues.filter(r=>!group.p||r.f.id===group.p.findingId||r.f.proposalId===group.p.id),runs=new Set();
   for(const r of current){for(const x of r.c.occurrences||[])if(x.runId)runs.add(x.runId);for(const x of r.f.sampleRunIds||[])runs.add(x)}
   const queued=evoFollowupCount(group);
-  return `${runs.size?`${runs.size} 条问题运行`:current.length?`${current.length} 条问题线索`:'未关联问题样本'}${queued?` · 后续建议 ${queued}`:''}${group.proposals.length>1?` · 历史尝试 ${group.proposals.length-1}`:''}`;
+  return `${runs.size?lfT(`${runs.size} 条问题运行`,`${runs.size} problem runs`):current.length?lfT(`${current.length} 条问题线索`,`${current.length} issue signals`):lfT('未关联问题样本','No linked problem samples')}${queued?lfT(` · 后续建议 ${queued}`,` · ${queued} follow-ups`):''}${group.proposals.length>1?lfT(` · 历史尝试 ${group.proposals.length-1}`,` · ${group.proposals.length-1} past attempts`):''}`;
 }
 function evoFollowupCount(group){
   if(!group)return 0;
@@ -38,7 +38,7 @@ function evoOpenQueue(kind,id){
   const group=evoGroupForAsset({assetKind:kind,assetId:id}),items=evoAssetQueue(kind,id),busy=group?.proposals.some(evoOccupiesAsset),level=evoLevelOf(kind,id),key=evoAssetKey(kind,id);
   const pending=[...new Map((group?.issues||[]).filter(r=>r.f.status==='open'&&!r.f.proposalId&&!items.some(q=>q.findingId===r.f.id)).map(r=>[r.f.id,r])).values()];
   const body=`<p class="evo-panel-lead">同一角色或规则只处理一项当前改进。相关问题合并；后续改进等当前修改、验证、灰度与发布后观察结束。</p>${pending.map(r=>`<section class="evo-queue-item"><h3>${escapeHTML(r.title)}</h3><button type="button" class="kb-btn small" data-evo-propose="${escapeHTML(r.f.id)}"${level<2?' disabled':''}>${busy?'加入后续改进':'开始修改'}</button></section>`).join('')}${items.map((q,i)=>`<section class="evo-queue-item"><h3>${i+1}. ${escapeHTML(q.title||'后续改进')}</h3><p>尚未生成修改稿。开始时按最新正文重新生成并验证。</p><button type="button" class="kb-btn small" data-evo-queue-start="${escapeHTML(q.id)}"${busy||level<2?' disabled':''}>开始这项改进</button><button type="button" class="kb-btn quiet small" data-evo-queue-reject="${escapeHTML(q.id)}">取消排队</button></section>`).join('')||'<p class="evo-muted">暂无排队的改进。</p>'}${group?.proposals.length>1?`<h3>历史尝试与冲突修改稿</h3>${group.proposals.map(p=>`<button type="button" class="kb-btn small" data-evo-proposal="${escapeHTML(p.id)}">${escapeHTML(p.title||p.id)} · ${escapeHTML(evoChangeState(p).label)}</button>`).join('')}`:''}<p class="evo-muted">结束当前改进不会自动开始下一项。L3 仅自动推进当前修改稿的试用、发布与退化回滚。</p>`;
-  evoDrawerOpen(group?.asset.assetName||id,'后续改进与处理规则',body,'',{openerKey:`asset:${key}`,wide:true});
+  evoDrawerOpen(evoProductName(group?.asset.assetName||id,group?.asset.assetKind||kind,group?.asset.assetId||id),'后续改进与处理规则',body,'',{openerKey:`asset:${key}`,wide:true});
 }
 async function evoQueueAction(id,start,btn){
   const context={pid:evo.projectId,detail:evo.modal},seq=kb.drawer.seq;
@@ -51,7 +51,7 @@ async function evoAdjustTraffic(id,btn){
   const context={pid:evo.projectId,detail:evo.modal},p=context.detail?.proposal,percent=Number($('#evoTrafficPercent')?.value);
   if(!p||p.id!==id||p.status!=='canary'||p.canary?.status!=='running'||!EVO_CANARY_PERCENTS.includes(percent))return;
   if(percent===p.canary.percent){toast('当前已使用该比例','ok');return}
-  if(!await afConfirm({title:'调整灰度流量',message:`将试用流量从 ${p.canary.percent}% 调整为 ${percent}%。已发生的运行和统计保留；只影响之后启动的新运行。`}))return;
+  if(!await afConfirm({title:lfT('调整灰度流量','Adjust canary traffic'),message:lfT(`将试用流量从 ${p.canary.percent}% 调整为 ${percent}%。已发生的运行和统计保留；只影响之后启动的新运行。`,`Change canary traffic from ${p.canary.percent}% to ${percent}%? Existing runs and metrics are kept; only new runs are affected.`)}))return;
   if(evo.modal!==context.detail||context.pid!==evoProjectId())return;
   btn.disabled=true;
   try{await api(`/api/evolution/proposals/${encodeURIComponent(id)}/canary/traffic`,{method:'POST',body:JSON.stringify({percent})});toast('已调整灰度流量','ok');await evoAfterChange(id,context)}catch(err){toast(err.message,'err');if(btn.isConnected)evoSyncTraffic()}

@@ -6,7 +6,26 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
+
+func TestEnglishEvolutionPrompts(t *testing.T) {
+	lang := locale.English
+	finding := domain.EvoFinding{Title: "The verification gate failed."}
+	system, prompt := BuildImproverPrompt(lang, domain.EvoAssetAgent, "Reviewer", "Review {{input}}.", finding, nil, nil)
+	refineSystem, refinePrompt := BuildRefinePrompt(lang, domain.EvoAssetAgent, "Reviewer", "Review {{input}}.", "Check the gate.", finding,
+		[]string{domain.EvoPrefTokens}, "Two replays regressed.", nil, "One holdout failed.", nil)
+	assertSystem, assertPrompt := BuildAssertionGenPrompt(lang, domain.WorkflowDefinition{Name: "Review"}, "The report must exist.", nil)
+	judgeSystem, judgePrompt := BuildSemanticJudgePrompt(lang, "Baseline", "Candidate", false, nil)
+	for _, text := range []string{system, prompt, refineSystem, refinePrompt, assertSystem, assertPrompt, judgeSystem, judgePrompt} {
+		if strings.TrimSpace(text) == "" || locale.ContainsHan(text) {
+			t.Fatalf("non-English evolution prompt: %s", text)
+		}
+	}
+	if !strings.Contains(prompt, "{{input}}") || !strings.Contains(refinePrompt, "Reduce token usage") {
+		t.Fatal("English prompts omitted the asset or optimization priority")
+	}
+}
 
 func int64Ptr(v int64) *int64 { return &v }
 func intPtr(v int) *int       { return &v }
@@ -119,12 +138,12 @@ func TestBuildEvidenceWithToolsAndRefinePrompt(t *testing.T) {
 	if ev.ToolTrace == nil || ev.ToolTrace.DuplicateCalls != 1 {
 		t.Fatalf("expected tool trace on evidence, got %+v", ev)
 	}
-	sys, prompt := BuildImproverPrompt(domain.EvoAssetAgent, "开发", "原始正文", finding, []Evidence{ev}, []string{"[避免重复失败] 粗暴截断"})
+	sys, prompt := BuildImproverPrompt(locale.Chinese, domain.EvoAssetAgent, "开发", "原始正文", finding, []Evidence{ev}, []string{"[避免重复失败] 粗暴截断"})
 	if !strings.Contains(sys, "toolTrace") || !strings.Contains(prompt, "grep(TODO) ×2") || !strings.Contains(prompt, "避免重复失败") {
 		t.Fatalf("improver prompt missing toolTrace or negative experience:\nsys=%s\nprompt=%s", sys, prompt)
 	}
 
-	refSys, refPrompt := BuildRefinePrompt(
+	refSys, refPrompt := BuildRefinePrompt(locale.Chinese,
 		domain.EvoAssetAgent, "开发", "原始正文", "第一轮草稿", finding,
 		[]string{domain.EvoPrefTokens}, "未通过（P1 省 Token 未达标）",
 		[]ReplayCritique{{SourceRunID: "run-1", Outcome: domain.EvoOutcomeSame, SourceTokens: 120000, ReplayTokens: 118000, ToolTrace: ev.ToolTrace}},
@@ -146,7 +165,7 @@ func TestSummarizeWithPreferencesGoalGate(t *testing.T) {
 	}
 
 	// P1=tokens, source already clean (fixable==0): 20% token drop passes!
-	passed := SummarizeWithPreferences([]domain.EvoReplay{
+	passed := SummarizeWithPreferences(locale.Chinese, []domain.EvoReplay{
 		makeReplay(domain.EvoGroupDiagnosis, domain.EvoOutcomeSame, 2, 2, 100000, 80000, 10, 8, 60000, 50000),
 		makeReplay(domain.EvoGroupHoldout, domain.EvoOutcomeSame, 2, 2, 100000, 80000, 10, 8, 60000, 50000),
 	}, []string{domain.EvoPrefTokens})
@@ -155,7 +174,7 @@ func TestSummarizeWithPreferencesGoalGate(t *testing.T) {
 	}
 
 	// P1=tokens, source already clean, no regression, but tokens only dropped 2% -> MUST FAIL!
-	flat := SummarizeWithPreferences([]domain.EvoReplay{
+	flat := SummarizeWithPreferences(locale.Chinese, []domain.EvoReplay{
 		makeReplay(domain.EvoGroupDiagnosis, domain.EvoOutcomeSame, 2, 2, 100000, 98000, 10, 10, 60000, 59000),
 	}, []string{domain.EvoPrefTokens})
 	if flat.Passed || flat.GoalMet || !strings.Contains(flat.Verdict, "未达标") {
@@ -163,13 +182,13 @@ func TestSummarizeWithPreferencesGoalGate(t *testing.T) {
 	}
 
 	// P1=tools: 10 -> 8 (-20%) passes; 10 -> 10 fails.
-	toolsOK := SummarizeWithPreferences([]domain.EvoReplay{
+	toolsOK := SummarizeWithPreferences(locale.Chinese, []domain.EvoReplay{
 		makeReplay(domain.EvoGroupDiagnosis, domain.EvoOutcomeSame, 2, 2, 100000, 99000, 10, 8, 60000, 60000),
 	}, []string{domain.EvoPrefTools})
 	if !toolsOK.Passed || !toolsOK.GoalMet || toolsOK.GoalMetric != domain.EvoPrefTools {
 		t.Fatalf("expected P1 tools pass, got %+v", toolsOK)
 	}
-	toolsFlat := SummarizeWithPreferences([]domain.EvoReplay{
+	toolsFlat := SummarizeWithPreferences(locale.Chinese, []domain.EvoReplay{
 		makeReplay(domain.EvoGroupDiagnosis, domain.EvoOutcomeSame, 2, 2, 100000, 80000, 10, 10, 60000, 50000),
 	}, []string{domain.EvoPrefTools})
 	if toolsFlat.Passed || toolsFlat.GoalMet {
@@ -177,7 +196,7 @@ func TestSummarizeWithPreferencesGoalGate(t *testing.T) {
 	}
 
 	// P1=duration: 60s -> 50s (-16.7%) passes; 60s -> 65s fails.
-	durOK := SummarizeWithPreferences([]domain.EvoReplay{
+	durOK := SummarizeWithPreferences(locale.Chinese, []domain.EvoReplay{
 		makeReplay(domain.EvoGroupDiagnosis, domain.EvoOutcomeSame, 2, 2, 100000, 100000, 10, 10, 60000, 50000),
 	}, []string{domain.EvoPrefDuration})
 	if !durOK.Passed || !durOK.GoalMet {
@@ -185,7 +204,7 @@ func TestSummarizeWithPreferencesGoalGate(t *testing.T) {
 	}
 
 	// P1=clean or nil preserves feedback pass behavior when nothing regressed.
-	cleanOnly := SummarizeWithPreferences([]domain.EvoReplay{
+	cleanOnly := SummarizeWithPreferences(locale.Chinese, []domain.EvoReplay{
 		makeReplay(domain.EvoGroupDiagnosis, domain.EvoOutcomeSame, 2, 2, 100000, 100000, 10, 10, 60000, 60000),
 	}, []string{domain.EvoPrefClean})
 	if !cleanOnly.Passed || cleanOnly.GoalMetric != "" {
@@ -199,7 +218,7 @@ func TestJudgeCanaryWithPreferencesGoalGate(t *testing.T) {
 		Control: domain.EvoArmStats{Runs: 5, Clean: 5, Rate: 1, AvgTokens: 100000, AvgTools: 10, AvgDuration: 60},
 		Canary:  domain.EvoArmStats{Runs: 5, Clean: 5, Rate: 1, AvgTokens: 82000, AvgTools: 8, AvgDuration: 48},
 	}
-	status, verdict := JudgeCanaryWithPreferences(base, []string{domain.EvoPrefTokens})
+	status, verdict := JudgeCanaryWithPreferences(locale.Chinese, base, []string{domain.EvoPrefTokens})
 	if status != domain.EvoCanaryPassed || !strings.Contains(verdict, "已达成 P1 目标") {
 		t.Fatalf("expected P1 tokens canary pass, got status=%s verdict=%q", status, verdict)
 	}
@@ -207,7 +226,7 @@ func TestJudgeCanaryWithPreferencesGoalGate(t *testing.T) {
 	// Clean rate holds (5/5 vs 5/5), but candidate uses MORE tokens -> MUST FAIL!
 	worseTok := base
 	worseTok.Canary.AvgTokens = 106000
-	status, verdict = JudgeCanaryWithPreferences(worseTok, []string{domain.EvoPrefTokens})
+	status, verdict = JudgeCanaryWithPreferences(locale.Chinese, worseTok, []string{domain.EvoPrefTokens})
 	if status != domain.EvoCanaryFailed || !strings.Contains(verdict, "未达成 P1 目标") {
 		t.Fatalf("expected higher-token canary to fail P1 tokens gate, got status=%s verdict=%q", status, verdict)
 	}
@@ -215,7 +234,7 @@ func TestJudgeCanaryWithPreferencesGoalGate(t *testing.T) {
 	// Candidate lowers tokens massively, but clean rate collapses -> MUST FAIL correctness guardrail!
 	worseClean := base
 	worseClean.Canary = domain.EvoArmStats{Runs: 5, Clean: 1, Failed: 4, Rate: 0.2, AvgTokens: 20000}
-	status, _ = JudgeCanaryWithPreferences(worseClean, []string{domain.EvoPrefTokens})
+	status, _ = JudgeCanaryWithPreferences(locale.Chinese, worseClean, []string{domain.EvoPrefTokens})
 	if status != domain.EvoCanaryFailed {
 		t.Fatalf("expected degraded clean rate to fail regardless of token savings, got %s", status)
 	}
@@ -224,7 +243,7 @@ func TestJudgeCanaryWithPreferencesGoalGate(t *testing.T) {
 	running := base
 	running.Canary.Runs = 3
 	running.Canary.Clean = 3
-	status, verdict = JudgeCanaryWithPreferences(running, []string{domain.EvoPrefTokens})
+	status, verdict = JudgeCanaryWithPreferences(locale.Chinese, running, []string{domain.EvoPrefTokens})
 	if status != domain.EvoCanaryRunning || !strings.Contains(verdict, "当前 P1 省 Token") {
 		t.Fatalf("expected running canary verdict with live P1 progress, got status=%s verdict=%q", status, verdict)
 	}
@@ -284,13 +303,13 @@ func TestJudgeWatchWithHealthyRunsAlignedToSOPBatchSize(t *testing.T) {
 	if st, _ := JudgeWatch(w, time.Hour); st != domain.EvoWatchWatching {
 		t.Fatalf("legacy JudgeWatch at 5/10 should still watch, got %s", st)
 	}
-	if st, _ := JudgeWatchWithHealthyRuns(w, time.Hour, 5); st != domain.EvoWatchHealthy {
+	if st, _ := JudgeWatchWithHealthyRuns(locale.Chinese, w, time.Hour, 5); st != domain.EvoWatchHealthy {
 		t.Fatalf("SOP-aligned JudgeWatchWithHealthyRuns(5) at 5/5 clean should settle healthy, got %s", st)
 	}
 	// Degraded release at 5 runs must STILL flag degraded even when healthyRuns=5!
 	wBad := w
 	wBad.Current = domain.EvoArmStats{Runs: 5, Clean: 2, Failed: 3, Rate: 0.4}
-	if st, _ := JudgeWatchWithHealthyRuns(wBad, time.Hour, 5); st != domain.EvoWatchDegraded {
+	if st, _ := JudgeWatchWithHealthyRuns(locale.Chinese, wBad, time.Hour, 5); st != domain.EvoWatchDegraded {
 		t.Fatalf("degraded release must stay degraded, got %s", st)
 	}
 }

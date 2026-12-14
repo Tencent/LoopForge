@@ -206,6 +206,9 @@ func (r *AssistantRepo) CreateAssistantSessionBranch(source domain.AssistantSess
 		scoped.deps = &base
 		target := old.Execution()
 		branch.ExecutionTarget = &target
+		if err := scoped.copyAssistantActivity(source.ID, branch); err != nil {
+			return err
+		}
 		return scoped.putAssistantSession(branch.UserID, branch)
 	})
 }
@@ -261,6 +264,9 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		base := *r.deps
 		base.DB = tx
 		scoped.deps = &base
+		if err := scoped.copyAssistantActivity(source.ID, old); err != nil {
+			return err
+		}
 		if err := scoped.putAssistantSession(old.UserID, old); err != nil {
 			return err
 		}

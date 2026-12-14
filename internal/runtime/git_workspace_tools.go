@@ -39,6 +39,13 @@ func nativeGitToolsRoot() (string, error) {
 	return filepath.Join(cache, "LoopForge", "git-helpers"), nil
 }
 
+func ensureNativeGitToolsRoot(root string) error {
+	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
+		return err
+	}
+	return ensureRunnerGitDir(root)
+}
+
 func ensureRunnerGitDir(dir string) error {
 	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
 		return err
@@ -90,10 +97,7 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		if err != nil {
 			return "", "", err
 		}
-		if err := os.MkdirAll(filepath.Dir(host), 0o700); err != nil {
-			return "", "", err
-		}
-		if err := ensureRunnerGitDir(host); err != nil {
+		if err := ensureNativeGitToolsRoot(host); err != nil {
 			return "", "", err
 		}
 		self, err := os.Executable()

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 )
 
 func TestApplyGateResultDistinguishesTerminalDecisions(t *testing.T) {
@@ -46,15 +47,40 @@ func TestApplyGateResultDegradesReworkWithoutTarget(t *testing.T) {
 
 func TestSubmitGateInstructionExplainsReworkAvailability(t *testing.T) {
 	t.Parallel()
-	withTarget := appendSubmitGateInstruction("task", "implement", false)
+	withTarget := appendSubmitGateInstruction(locale.Chinese, "task", "implement", false)
 	for _, want := range []string{"pass", "rework", "fail", "human", "implement"} {
 		if !strings.Contains(withTarget, want) {
 			t.Fatalf("instruction missing %q:\n%s", want, withTarget)
 		}
 	}
-	withoutTarget := appendSubmitGateInstruction("task", "", false)
+	withoutTarget := appendSubmitGateInstruction(locale.Chinese, "task", "", false)
 	if !strings.Contains(withoutTarget, "rework：本节点没有配置返工目标，不可选择") {
 		t.Fatalf("missing no-target warning:\n%s", withoutTarget)
+	}
+}
+
+func TestSubmitGateRetryInstructionCoversCursor(t *testing.T) {
+	t.Parallel()
+	retry := appendSubmitGateInstruction(locale.Chinese, "请从刚才中断的位置继续执行。", "", true)
+	for _, want := range []string{"agentflow-gate-submit_gate_result", "不要根据进程命令行有没有 --mcp-config 判断工具是否存在"} {
+		if !strings.Contains(retry, want) {
+			t.Fatalf("retry instruction missing %q:\n%s", want, retry)
+		}
+	}
+	if first := appendSubmitGateInstruction(locale.Chinese, "task", "", false); !strings.Contains(first, "agentflow-gate-submit_gate_result") {
+		t.Fatalf("instruction missing the Cursor tool name:\n%s", first)
+	}
+}
+
+func TestEnglishGateInstructionSupportsRetryAndRework(t *testing.T) {
+	t.Parallel()
+	for _, retry := range []bool{false, true} {
+		prompt := appendSubmitGateInstruction(locale.English, "Check this work item", "implement", retry)
+		for _, want := range []string{"submit_gate_result", "actionRequired", "route", "English"} {
+			if locale.ContainsHan(prompt) || !strings.Contains(prompt, want) {
+				t.Fatalf("gate prompt with retry=%v is missing %q: %s", retry, want, prompt)
+			}
+		}
 	}
 }
 

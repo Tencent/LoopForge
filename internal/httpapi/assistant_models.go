@@ -51,6 +51,8 @@ type assistantModelCatalog struct {
 	Engines             []assistantEngineOption   `json:"engines,omitempty"`
 	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
 	CursorModelsPending bool                      `json:"cursorModelsPending,omitempty"`
+	// An explicit model can reach the CLI during a temporary enterprise catalog outage.
+	codeBuddyDiscoveryUnavailable bool
 }
 
 func prefetchAssistantModels() {}
@@ -118,6 +120,16 @@ func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []
 	return parseCodeBuddyModels(string(out))
 }
 
+func codeBuddyDiscoveredModels(ids []string) []assistantDiscoveredModel {
+	var models []assistantDiscoveredModel
+	for _, id := range ids {
+		if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
+			models = append(models, assistantDiscoveredModel{ID: id})
+		}
+	}
+	return models
+}
+
 func parseCodeBuddyModels(help string) []string {
 	m := cliModelPattern.FindStringSubmatch(help)
 	if m == nil {
@@ -179,7 +191,7 @@ func forgetCLIModels() {
 }
 
 func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
-	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" && !domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
 		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
 	}
 }
@@ -215,6 +227,19 @@ func cachedCLIModels(environment, apiKey string) []string {
 // models returns the available CLIs and the caller's models. Public catalog
 // reads require no credential. Running a model requires a configured identity.
 func (h *assistantHandlers) models(c *gin.Context) {
+	designer := c.Query("surface") == assistantSurfaceSOPDesigner
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if designer {
+		current, ok := h.requestUser(c.Request, true)
+		if !ok {
+			c.JSON(401, gin.H{"error": "请先登录后使用编排助手"})
+			return
+		}
+		if projectID == "" || !h.workbenchProjectAllowed(c, projectID, current.ID) {
+			c.JSON(403, gin.H{"error": "请选择可访问的项目后使用编排助手"})
+			return
+		}
+	}
 	if raw := strings.TrimSpace(c.Query("executor")); raw != "" && assistantExecutor(raw) != "codebuddy" {
 		engine := assistantExecutor(raw)
 		if engine == "claude" {
@@ -248,6 +273,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		user, signedIn = h.repo.User(current.ID)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
+	if designer && key.SponsorID == user.ID {
+		usingSharedKey = false
+	}
 	switch {
 	case usingSharedKey:
 		// Chat runs on the shared key, so list what that key's environment offers.
@@ -297,7 +325,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		var runnerLogin map[string]bool
-		if c.Query("schedule") == "1" {
+		if !designer && c.Query("schedule") == "1" {
 			projectID := strings.TrimSpace(c.Query("projectId"))
 			runnerLogin = make(map[string]bool)
 			for i := range catalog.Engines {
@@ -311,6 +339,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
+		if designer {
+			h.addSOPDesignerRunnerModels(c.Request.Context(), user, projectID, &catalog)
+		}
 		h.saveCursorCatalog(user)
 	}
 	c.JSON(200, catalog)
@@ -322,7 +353,7 @@ func personalCodeBuddyCatalog(ctx context.Context, user domain.User) assistantMo
 	}
 	refreshOfficialCodeBuddyModels(ctx, user)
 	catalog := assistantChatCatalog(user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey, nil)
-	if personal := codeBuddyPersonalModels(ctx, user); len(personal) > 0 {
+	if personal, _ := codeBuddyPersonalModels(ctx, user); len(personal) > 0 {
 		catalog.Default = personal[0].ID
 		if listed := selectableCodeBuddyModels(personal); len(listed) > 0 {
 			catalog.Models = listed
@@ -351,7 +382,8 @@ func codeBuddyIsDefaultModel(id string) bool {
 // defaults requests without a model to the first of them. The environment's
 // models stay accepted.
 func withCodeBuddyPersonalModels(ctx context.Context, catalog assistantModelCatalog, user domain.User) assistantModelCatalog {
-	personal := codeBuddyPersonalModels(ctx, user)
+	personal, unavailable := codeBuddyPersonalModels(ctx, user)
+	catalog.codeBuddyDiscoveryUnavailable = unavailable
 	if len(personal) == 0 {
 		return catalog
 	}
@@ -360,13 +392,13 @@ func withCodeBuddyPersonalModels(ctx context.Context, catalog assistantModelCata
 	return catalog
 }
 
-func codeBuddyPersonalModels(ctx context.Context, user domain.User) []assistantModel {
+func codeBuddyPersonalModels(ctx context.Context, user domain.User) ([]assistantModel, bool) {
 	if strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
-		return nil
+		return nil, false
 	}
 	var models []assistantModel
-	personal, _ := assistantDiscoveredModelsFor(ctx, user, assistantEngineCodeBuddy)
-	for _, item := range personal {
+	discovery := assistantDiscoveredModelsFor(ctx, user, assistantEngineCodeBuddy)
+	for _, item := range discovery.models {
 		name := item.Name
 		if name == "" {
 			name = item.ID
@@ -375,7 +407,7 @@ func codeBuddyPersonalModels(ctx context.Context, user domain.User) []assistantM
 		model.Efforts = assistantModelEffortsIn(item.ID, user.CodeBuddyModels)
 		models = append(models, model)
 	}
-	return models
+	return models, discovery.enterpriseUnavailable
 }
 
 // assistantChatCatalog is the catalog used by chat conversations: the same
@@ -407,6 +439,9 @@ func assistantChatCatalog(environment, apiKey string, shared []string) assistant
 // loadAssistantModels never blocks on discovery; validation accepts models the
 // caller's environment has advertised.
 func loadAssistantModels(environment, apiKey string) assistantModelCatalog {
+	if domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
+		return assistantModelCatalog{Default: assistantDefaultModel}
+	}
 	catalog := assistantFixedCatalog()
 	seen := map[string]bool{}
 	for _, model := range catalog.Models {

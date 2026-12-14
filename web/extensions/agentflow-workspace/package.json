@@ -9,6 +9,7 @@
   },
   "activationEvents": [
     "onFileSystem:agentflow",
+    "onCommand:agentflow.workspaceReady",
     "onStartupFinished"
   ],
   "browser": "./extension.js",

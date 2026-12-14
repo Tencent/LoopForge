@@ -135,20 +135,21 @@ type DockerfileDefinition struct {
 }
 
 type SandboxProfile struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Description    string            `json:"description,omitempty"`
-	Toolchain      string            `json:"toolchain,omitempty"`
-	ProjectID      string            `json:"projectId,omitempty"`
-	Shared         bool              `json:"shared,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description,omitempty"`
+	Toolchain       string            `json:"toolchain,omitempty"`
+	ProjectID       string            `json:"projectId,omitempty"`
+	Shared          bool              `json:"shared,omitempty"`
 	Driver          string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
 	ReadOnlyRootFS  bool              `json:"readOnlyRootFS"`
+	DependencyCache bool              `json:"dependencyCache,omitempty"`
 	Privileged      bool              `json:"privileged,omitempty"`
 	NetworkDisabled bool              `json:"networkDisabled,omitempty"`
 	CPUMillicores   int64             `json:"cpuMillicores,omitempty"`
-	MemoryMiB      int64             `json:"memoryMiB,omitempty"`
-	StorageMiB     int64             `json:"storageMiB,omitempty"`
-	Environment    map[string]string `json:"environment,omitempty"`
+	MemoryMiB       int64             `json:"memoryMiB,omitempty"`
+	StorageMiB      int64             `json:"storageMiB,omitempty"`
+	Environment     map[string]string `json:"environment,omitempty"`
 	// Dockerfile is the image recipe of a docker sandbox.
 	Dockerfile *SandboxDockerfile `json:"dockerfile,omitempty"`
 	// DockerfileID names the recipe in runner specs (see RunnerSandbox);
@@ -181,6 +182,10 @@ func (p SandboxProfile) HasCPUMemoryLimits() bool {
 // model API connectivity intact.
 func (p SandboxProfile) SupportsIsolatedCommandGate() bool {
 	return strings.EqualFold(strings.TrimSpace(p.Driver), SandboxDriverDocker) && !p.Privileged
+}
+
+func (p SandboxProfile) SupportsDependencyCache() bool {
+	return strings.TrimSpace(p.Driver) == SandboxDriverDocker && !p.Privileged && !p.ReadOnlyRootFS && !p.NetworkDisabled
 }
 
 func (p SandboxProfile) ValidateResourceLimits() error {
@@ -216,6 +221,9 @@ func ValidateSandboxAssets(v SandboxProfile) error {
 		return err
 	}
 	docker := strings.TrimSpace(v.Driver) == SandboxDriverDocker
+	if v.DependencyCache && !v.SupportsDependencyCache() {
+		return fmt.Errorf("依赖下载缓存需要联网、非特权且根文件系统可写的 Docker 沙箱")
+	}
 	switch {
 	case docker && (v.Dockerfile == nil || strings.TrimSpace(v.Dockerfile.Content) == ""):
 		return fmt.Errorf("Docker 沙箱需要 Dockerfile 内容")

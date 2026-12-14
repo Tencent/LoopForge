@@ -7,13 +7,15 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
 type SOPExecutorRequirement struct {
-	Kind       string `json:"kind,omitempty"`
-	Name       string `json:"name"`
-	Configured bool   `json:"configured"`
+	Kind             string `json:"kind,omitempty"`
+	Name             string `json:"name"`
+	Configured       bool   `json:"configured"`
+	CredentialSource string `json:"credentialSource,omitempty"`
 }
 
 var errSOPExecutorUnconfigured = errors.New("请在个人配置中添加当前执行环境可用的执行器，再重试此节点")
@@ -48,6 +50,12 @@ func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutor
 func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(kind string) bool {
 	runnerID := s.ResolveRunnerDefaults(userID, projectID).Runner.ID
 	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).hasCredential
+}
+
+// RunnerExecutorAccess reports which CLIs a run bound to runnerID can use: the
+// machine must enable the CLI and the user needs a credential for it there.
+func RunnerExecutorAccess(s *repo.Store, userID int64, projectID, runnerID string) func(kind string) bool {
+	return newSOPExecutorAccess(s, domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID, ExecutionRunnerID: runnerID}).configured
 }
 
 // ExecutorCredentials also follows the cloud runner pool: a user without a
@@ -116,10 +124,20 @@ func (a sopExecutorAccess) configured(kind string) bool {
 // hasCredential accepts a personal key, the platform's shared CodeBuddy Key,
 // or account login on the run's machine.
 func (a sopExecutorAccess) hasCredential(kind string) bool {
+	return a.credentialSource(kind) != ""
+}
+
+func (a sopExecutorAccess) credentialSource(kind string) string {
 	if a.runner.SupportsProvider(kind) && a.runnerLogin(kind) {
-		return true
+		return "runner_login"
 	}
-	return a.user.HasExecutorCredential(kind) || kind == "codebuddy" && a.sharedCodeBuddy
+	if a.user.HasExecutorCredential(kind) {
+		return "personal"
+	}
+	if kind == "codebuddy" && a.sharedCodeBuddy {
+		return "platform_shared"
+	}
+	return ""
 }
 
 func (a sopExecutorAccess) defaults() domain.AssistantDefaults {
@@ -230,14 +248,29 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 		strings.TrimSpace(role.Model) == "" && strings.TrimSpace(role.Effort) == ""
 }
 
+func usesSOPExecutorDefault(roleIDs map[string]bool, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) bool {
+	legacyTemplate := roleIDs[role.ID] && role.ProjectID == wf.ProjectID
+	baselineResolver := wf.ID == BaselineAlignWorkflowID && role.ID == BaselineAlignAgentID
+	return (role.ExecutorID == "" || legacyTemplate || baselineResolver) && followsSOPExecutorDefault(node, role)
+}
+
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+	return e.planSOPExecutorSteps(wf, ec, preflight, nil)
+}
+
+func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool, steps []SOPPreflightStep, languages ...locale.Language) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+	var lang locale.Language
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	roleIDs := templateSOPRoleIDs(e.repo, wf)
 	access := e.sopExecutorAccess(ec)
 	defaults := access.defaults()
+	preferred := access.user.AssistantDefaults
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
 	seen := make(map[string]bool)
-	for _, node := range wf.Nodes {
+	for index, node := range wf.Nodes {
 		if node.Type != "agent" {
 			continue
 		}
@@ -248,10 +281,13 @@ func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.Teleme
 			}
 			return nil, nil, fmt.Errorf("agent %q not found", node.AgentID)
 		}
-		legacyTemplate := roleIDs[role.ID] && role.ProjectID == wf.ProjectID
-		baselineResolver := wf.ID == BaselineAlignWorkflowID && role.ID == BaselineAlignAgentID
 		var ex domain.ExecutorDefinition
-		if (role.ExecutorID == "" || legacyTemplate || baselineResolver) && followsSOPExecutorDefault(node, role) {
+		// A role pinned to the same executor can use the responsible user's
+		// selected model without changing its executor.
+		matchesPreferredExecutor := role.ExecutorID == defaults.Executor && role.ExecutorID == preferred.Executor &&
+			strings.TrimSpace(preferred.Model) != ""
+		if usesSOPExecutorDefault(roleIDs, wf, node, role) ||
+			(matchesPreferredExecutor && followsSOPExecutorDefault(node, role)) {
 			selected[node.ID] = defaults
 			if defaults.Executor != "" {
 				ex, _ = repo.BuiltInExecutor(defaults.Executor)
@@ -263,11 +299,24 @@ func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.Teleme
 				return nil, nil, err
 			}
 		}
-		if preflight && !seen[ex.Kind] {
-			seen[ex.Kind] = true
-			requirements = append(requirements, SOPExecutorRequirement{
+		if preflight {
+			requirement := SOPExecutorRequirement{
 				Kind: ex.Kind, Name: ex.Name, Configured: ex.Kind != "" && access.configured(ex.Kind),
-			})
+			}
+			if steps != nil {
+				if requirement.Configured {
+					requirement.CredentialSource = access.credentialSource(ex.Kind)
+				}
+				roleName := role.Name
+				if lang == locale.English && (wf.Generic || wf.ID == BaselineAlignWorkflowID || roleIDs[role.ID]) {
+					roleName = role.LocalizedTemplateRole(lang).Name
+				}
+				steps[index].Role, steps[index].Executor = roleName, &requirement
+			}
+			if !seen[ex.Kind] {
+				seen[ex.Kind] = true
+				requirements = append(requirements, requirement)
+			}
 		}
 	}
 	return selected, requirements, nil

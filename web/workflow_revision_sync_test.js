@@ -130,6 +130,7 @@ async function testSyncWorkflowFromServerAndSaveConflict() {
     clone: (v) => JSON.parse(JSON.stringify(v)),
     catalogGeneric: () => false,
     catalogForeign: () => false,
+    issueProjectWritable: () => true,
     isPlatformAdmin: () => false,
     markWorkflowClean: () => { cleaned++; },
     renderWorkflowMeta: () => {},

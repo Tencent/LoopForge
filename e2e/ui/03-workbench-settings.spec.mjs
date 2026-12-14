@@ -12,6 +12,42 @@ test.afterAll(cleanup);
 const stamp = () => `${cfg.runTag}-${Date.now() % 100000}`;
 const userById = async id => list(await get('/api/users')).find(u => u.id === id);
 
+for (const [layout, width] of [['desktop', 1440], ['narrow', 390]]) {
+  test(`AI workbench: the ${layout} settings language persists in the workbench`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openView(page, 'collaboration');
+
+    const rail = page.locator('#platformRail');
+    const settings = rail.locator('#railSettingsEntry');
+    const languages = page.locator('#langToggle');
+    const workbench = page.frameLocator('#chatNextFrame');
+    await expect(rail.locator('.lang-switch')).toHaveCount(0);
+    await expect(languages).toBeHidden();
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'zh-CN');
+
+    await settings.click();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(languages).toBeVisible();
+    await languages.getByRole('radio', { name: 'EN', exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    const english = languages.getByRole('radio', { name: 'English', exact: true });
+    await expect(english).toHaveAttribute('aria-checked', 'true');
+    await expect(languages.getByRole('radio', { name: 'Chinese', exact: true })).toHaveText('ZH');
+
+    await settings.click();
+    await expect(page).toHaveURL(/#\/collaboration$/);
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'en');
+
+    await settings.click();
+    await english.press('ArrowLeft');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await settings.click();
+    await expect(page).toHaveURL(/#\/collaboration$/);
+    await expect(workbench.locator('html')).toHaveAttribute('lang', 'zh-CN');
+  });
+}
+
 async function createBot(name, extra = {}) {
   const bot = await post('/api/notification-bots', { projectId: P, name, botId: uid('ui-bot'), secret: `e2e-${cfg.runTag}`, enabled: false, ...extra });
   track(`notification bot ${bot.id}`, () => del(`/api/notification-bots/${bot.id}`));
@@ -21,10 +57,11 @@ async function createBot(name, extra = {}) {
 test('AI workbench: a saved conversation is listed, opened, searched, renamed, archived and deleted', async ({ page }) => {
   const id = `af-e2e-ui-${stamp()}`;
   const title = `E2E UI 会话 ${stamp()}`;
+  const question = `UI 第一问 ${id}`;
   const renamed = `${title} 改`;
   await put(`/api/assistant/sessions/${id}`, {
     title, projectId: P,
-    messages: [{ role: 'user', content: 'UI 第一问' }, { role: 'assistant', content: 'UI 第一答' }],
+    messages: [{ role: 'user', content: question }, { role: 'assistant', content: 'UI 第一答' }],
   });
   track(`assistant session ${id}`, () => del(`/api/assistant/sessions/${id}`, { expect: [200, 404] }));
 
@@ -36,13 +73,16 @@ test('AI workbench: a saved conversation is listed, opened, searched, renamed, a
 
   await expect(row(title)).toBeVisible({ timeout: 30_000 });
   await row(title).locator('.session-link').click();
-  await expect(app.locator('.message.user').filter({ hasText: 'UI 第一问' })).toBeVisible();
+  await expect(app.locator('.message.user').filter({ hasText: question })).toBeVisible();
   await expect(app.locator('.message.assistant').filter({ hasText: 'UI 第一答' })).toBeVisible();
 
   await app.getByRole('button', { name: '搜索会话', exact: true }).click();
-  const search = dialog.getByRole('textbox', { name: '搜索会话名称' });
+  const search = dialog.getByRole('textbox', { name: '搜索会话标题、项目或消息' });
+  const result = dialog.locator('.search-results button').filter({ hasText: title });
   await search.fill(title);
-  await expect(dialog.locator('.search-results button').filter({ hasText: title })).toBeVisible();
+  await expect(result).toBeVisible();
+  await search.fill(question);
+  await expect(result).toContainText('消息正文匹配');
   await search.fill(`不存在的会话 ${stamp()}`);
   await expect(dialog.locator('.search-results')).toContainText('没有匹配的会话');
   await dialog.getByRole('button', { name: '关闭' }).click();

@@ -120,8 +120,8 @@ func TestApplyZCodeCredential(t *testing.T) {
 		t.Fatalf("reasoning rule: %v", modelRule)
 	}
 
-	// The cleanup hook joins the MCP configuration without replacing it, and
-	// the key itself never reaches config.json.
+	// The credential stays available to background agents and never reaches
+	// config.json.
 	cli, _ := os.ReadFile(filepath.Join(home, zcodeConfigPath))
 	if strings.Contains(string(cli), "secret-key") {
 		t.Fatalf("key leaked into config.json:\n%s", cli)
@@ -130,9 +130,8 @@ func TestApplyZCodeCredential(t *testing.T) {
 	if doc["features"].(map[string]any)["mcp"] != true || doc["mcp"].(map[string]any)["servers"].(map[string]any)["gw"] == nil {
 		t.Fatalf("MCP configuration lost: %v", doc)
 	}
-	hook := doc["hooks"].(map[string]any)["events"].(map[string]any)["SessionStart"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
-	if hook["type"] != "command" || hook["command"] != `rm -f "$ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"` {
-		t.Fatalf("hook: %v", hook)
+	if doc["hooks"] != nil {
+		t.Fatalf("credential binding unexpectedly added hooks: %v", doc["hooks"])
 	}
 
 	// Existing hooks stay, and every call gets its own key file.
@@ -148,7 +147,7 @@ func TestApplyZCodeCredential(t *testing.T) {
 	}
 	doc = readJSONFile(t, filepath.Join(home, zcodeConfigPath))
 	events := doc["hooks"].(map[string]any)["events"].(map[string]any)
-	if starts := events["SessionStart"].([]any); len(starts) != 2 || events["Stop"] == nil || doc["other"] != float64(1) {
+	if starts := events["SessionStart"].([]any); len(starts) != 1 || events["Stop"] == nil || doc["other"] != float64(1) {
 		t.Fatalf("merged config: %v", doc)
 	}
 }
@@ -429,6 +428,33 @@ func TestZCodeTranslatorUnauthorizedSample(t *testing.T) {
 	}
 	if len(events) != 2 || events[0]["subtype"] != "init" {
 		t.Fatalf("events: %v", events)
+	}
+}
+
+func TestZCodeTranslatorRoutesConcurrentChildSessions(t *testing.T) {
+	translate := NewAgentCLITranslator(AgentCLIZCode)
+	translate(`{"type":"turn.started","sessionId":"sess_main"}`)
+	if out := translate(`{"type":"model.streaming","sessionId":"sess_subagent_agent_1","payload":{"kind":"text_delta","assistantMessageId":"message","delta":"Child progress"}}`); len(out) != 0 {
+		t.Fatalf("unbound child text reached the main session: %v", out)
+	}
+	start := strings.Join(translate(`{"type":"session.updated","sessionId":"sess_main","payload":{"taskKind":"subagent","taskId":"agent_1","toolCallId":"dispatch-1","childSessionId":"sess_subagent_agent_1","status":"running"}}`), "\n")
+	if !strings.Contains(start, `"subtype":"task_started"`) || !strings.Contains(start, `"parent_tool_use_id":"dispatch-1"`) || !strings.Contains(start, "Child progress") {
+		t.Fatalf("missing live child events: %s", start)
+	}
+	translate(`{"type":"session.updated","sessionId":"sess_main","payload":{"taskKind":"subagent","taskId":"agent_2","toolCallId":"dispatch-2","childSessionId":"sess_subagent_agent_2","status":"running"}}`)
+	if childFailure := translate(`{"type":"turn.failed","sessionId":"sess_subagent_agent_2","payload":{"error":{"message":"child failure"}}}`); len(childFailure) != 0 {
+		t.Fatalf("child failure ended the main turn: %v", childFailure)
+	}
+	translate(`{"type":"turn.completed","sessionId":"sess_subagent_agent_1","payload":{"response":"Full report"}}`)
+	for _, tt := range []struct{ id, status, report string }{{"1", "completed", "Full report"}, {"2", "failed", "child failure"}} {
+		line := `{"type":"session.updated","sessionId":"sess_main","payload":{"taskKind":"subagent","taskId":"agent_` + tt.id + `","toolCallId":"dispatch-` + tt.id + `","childSessionId":"sess_subagent_agent_` + tt.id + `","status":"` + tt.status + `"}}`
+		done := strings.Join(translate(line), "\n")
+		if !strings.Contains(done, `"tool_use_id":"dispatch-`+tt.id+`"`) || !strings.Contains(done, `"status":"`+tt.status+`"`) || !strings.Contains(done, `"summary":"`+tt.report+`"`) {
+			t.Fatalf("wrong child result: %s", done)
+		}
+	}
+	if root := strings.Join(translate(`{"type":"result","sessionId":"sess_main","response":"Main report"}`), "\n"); !strings.Contains(root, `"result":"Main report"`) || strings.Contains(root, "parent_tool_use_id") {
+		t.Fatalf("wrong main result: %s", root)
 	}
 }
 

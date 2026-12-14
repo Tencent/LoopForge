@@ -2,6 +2,39 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('issue dispatch preflight works before its workflow is loaded into the catalog', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+
+  const preview = await app.evaluate(`(async () => {
+    state.data.workflows = [];
+    const host = document.createElement('section');
+    document.body.append(host);
+    let checks = 0;
+    const readiness = [];
+    await renderWorkflowStartPreflight(host, undefined, {
+      projectId: 'refunds',
+      showSteps: true,
+      loadCheck: async () => {
+        checks++;
+        return {
+          workflowId: 'refund-audit',
+          target: 'cloud',
+          responsibleUser: 'auditor',
+          steps: [{ id: 'check', type: 'script', name: '核对退款' }],
+          edges: [],
+        };
+      },
+      onResult: ready => readiness.push(ready),
+    });
+    return { checks, readiness, steps: host.querySelector('[data-preflight-steps]').textContent };
+  })()`);
+
+  assert.equal(preview.checks, 1);
+  assert.deepEqual(Array.from(preview.readiness), [false, true]);
+  assert.match(preview.steps, /核对退款/);
+});
+
 test('HuiUpload enhances file inputs, validates drag/drop, lists files, and cleans up', async (t) => {
   const app = await loadApp();
   t.after(app.close);

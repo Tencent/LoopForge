@@ -177,7 +177,7 @@
     const req = s.requirement;
     slots.header.innerHTML = `
       <div class="sh-left">
-        ${S.sidebar ? '' : `<button class="icon-btn" data-act="sidebar" type="button" title="展开侧栏">${icon('panel')}</button>`}
+        ${S.sidebar ? '' : `<button class="icon-btn" data-act="sidebar" type="button" title="${typeof lfT === 'function' ? lfT('展开侧栏', 'Expand sidebar') : '展开侧栏'}">${icon('panel')}</button>`}
         <div class="sh-title"><h1 data-act="rename" title="重命名">${esc(s.title)}</h1><span>${esc(s.draft ? '新会话 · ' + s.project : s.project)}</span></div>
         ${s.draft ? '' : `<button class="icon-btn sm${s.pinned ? ' on' : ''}" data-act="pin" type="button" title="${s.pinned ? '取消置顶' : '置顶'}">${icon('pin')}</button>`}
       </div>
@@ -268,7 +268,7 @@
     if (m.kind === 'artifact' && m.artifactId) {
       const a = artOf(m.artifactId) || { id: m.artifactId, title: m.body || '产物', kind: 'file' };
       if (isImage(a.format)) return `<figure class="cx-figure"><img class="cx-shot" alt="${esc(a.title)}" src="${rawURL(a.id)}"><figcaption><button type="button" data-artifact="${esc(a.id)}">${esc(a.title)}</button></figcaption></figure>`;
-      return `<div class="msg-card"><button class="cx-card" type="button" data-artifact="${esc(m.artifactId)}"><b>${esc(a.title || m.body || '产物')}</b><small>${esc(KIND[a.kind] || '产物')} · 在侧边栏打开</small></button></div>`;
+      return `<div class="msg-card"><button class="cx-card" type="button" data-artifact="${esc(m.artifactId)}"><b>${esc(a.title || m.body || '产物')}</b><small>${esc(KIND[a.kind] || '产物')} · ${typeof lfT === 'function' ? lfT('在侧边栏打开', 'Open in sidebar') : '在侧边栏打开'}</small></button></div>`;
     }
     if (m.kind === 'progress') return `<div class="cx-quiet${m.nodeStatus === 'failed' ? ' bad' : ''}">${esc(m.body)} · ${esc(timeLabel(m.at))}</div>`;
     if (m.author !== 'ai') {
@@ -316,7 +316,7 @@
         <ul class="member-list">${s.members.map(id => `<li>${esc(person(id).name)}</li>`).join('')}</ul>`;
     }
     const title = view.type === 'overview' ? '产物和进度' : view.type === 'lane' ? 'LOOP 进度' : '预览';
-    slots.panel.innerHTML = `<div class="panel-head"><b>${title}</b><span class="grow"></span>${view.type !== 'overview' ? '<button class="icon-btn" type="button" data-act="panel-home" title="返回">←</button>' : ''}<button class="icon-btn" type="button" data-act="panel-toggle" title="关闭">×</button></div><div class="panel-body">${body}</div>`;
+    slots.panel.innerHTML = `<div class="panel-head"><b>${title}</b><span class="grow"></span>${view.type !== 'overview' ? `<button class="icon-btn" type="button" data-act="panel-home" title="${typeof lfT === 'function' ? lfT('返回', 'Back') : '返回'}">←</button>` : ''}<button class="icon-btn" type="button" data-act="panel-toggle" title="关闭">×</button></div><div class="panel-body">${body}</div>`;
   }
 
   function lanePreview(lane) {
