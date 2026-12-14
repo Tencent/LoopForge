@@ -143,6 +143,14 @@ func TestRepositoryCacheShallowRefresh(t *testing.T) {
 	if got := cacheTestGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/other" {
 		t.Fatalf("new default not reflected: %s", got)
 	}
+	// Reproduce clients which omit the symbolic ref after a single-branch clone.
+	cacheTestGit(t, dir, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+	if err := alignShallowOriginHEAD(t.Context(), RepositoryCachePath(root, "repo"), dir, "other"); err != nil {
+		t.Fatal(err)
+	}
+	if got := cacheTestGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/other" {
+		t.Fatalf("repaired HEAD: %s", got)
+	}
 	if got := cacheTestGit(t, dir, "tag"); got != "release" {
 		t.Fatalf("missing new tag: %s", got)
 	}

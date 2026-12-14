@@ -102,8 +102,31 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 		if err != nil {
 			return fmt.Errorf("git clone from repository cache: %w (%s)", err, tail)
 		}
+		// Git versions differ in whether an explicit shallow --branch clone
+		// materializes origin/HEAD. The cache already holds the authenticated
+		// advertisement. Do not re-query the remote or assume a branch name.
+		if shallowBranch != "" {
+			if err := alignShallowOriginHEAD(ctx, dir, workspace, shallowBranch); err != nil {
+				return err
+			}
+		}
 		return localGit(ctx, "-C", workspace, "remote", "set-url", "origin", remote)
 	})
+}
+
+func alignShallowOriginHEAD(ctx context.Context, cache, workspace, branch string) error {
+	head, err := localGitOutput(ctx, "--git-dir", cache, "symbolic-ref", "HEAD")
+	if err != nil {
+		return err
+	}
+	if head != "refs/heads/"+branch {
+		return nil
+	}
+	target := "refs/remotes/origin/" + branch
+	if err := localGit(ctx, "-C", workspace, "show-ref", "--verify", "--quiet", target); err != nil {
+		return err
+	}
+	return localGit(ctx, "-C", workspace, "symbolic-ref", "refs/remotes/origin/HEAD", target)
 }
 
 func refreshLockedCache(ctx context.Context, dir, remote, shallowBranch string, watch procwatch.Options) error {
