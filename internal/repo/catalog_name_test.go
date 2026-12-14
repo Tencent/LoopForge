@@ -18,7 +18,12 @@ func TestCatalogNameRejectsBlankAndControlCharacters(t *testing.T) {
 	}
 	t.Cleanup(s.Close)
 
-	for _, name := range []string{"", "   ", "\t\n ", "a\x00b", "a\u0007b"} {
+	for _, name := range []string{
+		"", "   ", "\t\n ", "a\x00b", "a\u0007b",
+		// Invisible-only names: NBSP alone, a zero-width space, a mix of
+		// zero-width/format characters, bidi marks, and a word joiner.
+		"\u00a0", "\u200b", " \u200b\u200c\ufeff ", "\u200e\u200f", "\u2060",
+	} {
 		if err := s.PutRule(domain.RuleDefinition{ID: "bad-rule", Name: name, ProjectID: "p1"}); err == nil {
 			t.Fatalf("PutRule accepted name %q", name)
 		}
@@ -56,6 +61,36 @@ func TestCatalogNameRejectsBlankAndControlCharacters(t *testing.T) {
 	}
 	if got, _ := s.Agent("padded-agent"); got.Name != "开发工程师" {
 		t.Fatalf("agent name = %q, want it trimmed", got.Name)
+	}
+
+	// The content-bearing create and the SkillHub snapshot install paths are
+	// separate writers and must reject the same names.
+	for _, name := range []string{"   ", "\u200b", "a\x00b"} {
+		if err := s.CreateSkill(domain.SkillDefinition{ID: "bad-create", Name: name, ProjectID: "p1"}); err == nil {
+			t.Fatalf("CreateSkill accepted name %q", name)
+		}
+		if err := s.CreateSkill(domain.SkillDefinition{ID: "bad-create-body", Name: name, Content: "# body", ProjectID: "p1"}); err == nil {
+			t.Fatalf("CreateSkill with content accepted name %q", name)
+		}
+		if err := s.PutSkillSnapshot(domain.SkillDefinition{ID: "bad-snapshot", Name: name, ProjectID: "p1"}, []SkillFileInput{{Path: "SKILL.md", Content: []byte("x")}}, true); err == nil {
+			t.Fatalf("PutSkillSnapshot accepted name %q", name)
+		}
+	}
+	if _, ok := s.Skill("bad-create"); ok {
+		t.Fatal("a rejected skill was stored")
+	}
+	if _, ok := s.Skill("bad-snapshot"); ok {
+		t.Fatal("a rejected snapshot skill was stored")
+	}
+
+	// A real emoji sequence contains ZWJ and must not be mistaken for an
+	// invisible name.
+	emoji := "👨‍👩‍👧"
+	if err := s.PutRule(domain.RuleDefinition{ID: "emoji-rule", Name: emoji, ProjectID: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Rule("emoji-rule"); got.Name != emoji {
+		t.Fatalf("rule name = %q, want %q", got.Name, emoji)
 	}
 
 	// A name that is only whitespace around an interior control character is

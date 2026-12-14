@@ -102,18 +102,29 @@ func (r *CatalogRepo) Agent(id string) (domain.AgentDefinition, bool) {
 }
 
 // catalogName trims a catalog asset name and rejects the forms that render as
-// an unnamed row: blank text and embedded control characters. Handlers check
-// the same input, but the repo is also reached by sharing transitions, the
-// generic template clone and the OpenTest seed, which must not store either.
+// an unnamed row: blank text, text made only of invisible format characters,
+// and embedded control characters. Handlers check the same input, but the repo
+// is also reached by sharing transitions, the generic template clone and the
+// OpenTest seed, which must not store any of them.
 func catalogName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", errors.New("name is required")
 	}
+	visible := false
 	for _, r := range name {
 		if unicode.IsControl(r) {
 			return "", errors.New("name must not contain control characters")
 		}
+		// Format characters (zero-width space, bidi marks, ...) are invisible,
+		// but a name may legitimately contain them, e.g. the ZWJ in an emoji
+		// sequence, so only reject a name with nothing visible in it.
+		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) {
+			visible = true
+		}
+	}
+	if !visible {
+		return "", errors.New("name is required")
 	}
 	return name, nil
 }
