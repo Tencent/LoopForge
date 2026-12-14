@@ -9,6 +9,10 @@ export default defineConfig({
       name: "workspace-entry-contract",
       apply: "build",
       generateBundle(_, bundle) {
+        const resources = bundle["resources.js"];
+        if (resources?.type !== "chunk" || !resources.exports.includes("mount")) {
+          this.error("The runner console must export mount() to the application shell.");
+        }
         const settings = bundle["settings.js"];
         if (settings?.type !== "chunk" || !settings.exports.includes("mount")) {
           this.error("Personal settings must export mount() to the application shell.");
@@ -30,12 +34,13 @@ export default defineConfig({
       preserveEntrySignatures: "exports-only",
       input: {
         main: new URL("./index.html", import.meta.url).pathname,
+        resources: new URL("./src/resources/index.tsx", import.meta.url).pathname,
         settings: new URL("./src/settings/index.tsx", import.meta.url).pathname,
         "integrations": new URL("./src/integrations/index.tsx", import.meta.url).pathname,
         "workspace": new URL("./src/workspace/index.tsx", import.meta.url).pathname,
         "prompt-editor": new URL("./src/prompt-editor-entry.jsx", import.meta.url).pathname,
       },
-      output: { entryFileNames: (chunk) => ["prompt-editor","workspace","integrations","settings"].includes(chunk.name) ? chunk.name+".js" : "assets/[name]-[hash].js" },
+      output: { entryFileNames: (chunk) => ["prompt-editor","workspace","integrations","settings","resources"].includes(chunk.name) ? chunk.name+".js" : "assets/[name]-[hash].js" },
     },
   },
   server: {

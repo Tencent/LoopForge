@@ -2562,6 +2562,7 @@ function switchView(name){
   if(previous==='observability'&&name!=='observability'&&typeof obsDisposeCharts==='function'){obsCollapse?.({silent:true});obsDisposeCharts();obsDisposeSelects?.()}
   if(previous==='evolution'&&name!=='evolution'&&typeof evoDispose==='function')evoDispose();
   if(!staying&&['workspace','plugins','integrations'].includes(previous))workspacePage.dispose();
+  if(name!=='runners' && typeof runnerResourcesPanel!=='undefined') runnerResourcesPanel.close();
   state.currentView=name;
   if(name==='workspace'||name==='plugins'||name==='integrations')workspacePage.show(name);
   if(name!=='runs')stopQueuedRunRefresh();
