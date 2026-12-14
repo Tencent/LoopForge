@@ -100,7 +100,16 @@ func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinit
 	if err := json.Unmarshal(rev.Payload, &wf); err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
-	current, found := r.Workflow(wf.ID)
+	// A generic template lives in generic_templates, and UpdateGenericWorkflow
+	// snapshots it under the same id. Restoring it must rewrite the template,
+	// not add a workflows row that the template id would shadow.
+	if template, generic := r.GenericTemplateByWorkflow(wf.ID); generic {
+		wf.Sharing = nil
+		wf.Revision = template.Workflow.Revision
+		wf.Version = max(wf.Version, template.Workflow.Version)
+		return r.UpdateGenericWorkflow(wf)
+	}
+	current, found := r.storedWorkflow(wf.ID)
 	if !found {
 		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
 	}

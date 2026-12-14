@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -47,6 +48,9 @@ type assistantModelCatalog struct {
 	// SponsoredModel is the first (the default).
 	SponsoredModel  string   `json:"sponsoredModel,omitempty"`
 	SponsoredModels []string `json:"sponsoredModels,omitempty"`
+	// SharedEngines lists, per CLI, the models the platform lends to a
+	// signed-in user who configured no key of their own for it.
+	SharedEngines map[string][]string `json:"sharedEngines,omitempty"`
 	// Engines lists the CLIs a signed-in user can switch between.
 	Engines             []assistantEngineOption   `json:"engines,omitempty"`
 	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
@@ -60,7 +64,7 @@ func prefetchAssistantModels() {}
 // CodeBuddy publishes the models available in each network environment in its
 // --help output; the list differs between international, internal and iOA.
 var (
-	cliModelPattern   = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
+	cliModelPattern   = regexp.MustCompile(`(?i)Currently\s+supported\s*:\s*\(([^)]*)\)`)
 	cliModelMu        sync.Mutex
 	cliModelCache     = map[string]cliModelEntry{}
 	cliModelPending   = map[string]chan struct{}{}
@@ -81,6 +85,11 @@ type cliModelEntry struct {
 	// expires is when the next read runs discovery again: cliModelTTL after a
 	// successful discovery, cliModelRetryTTL after a failed one.
 	expires time.Time
+	// retriedEmptyAt is when a retryEmpty miss last probed this entry. An
+	// empty catalog gets one extra chance per retry window so a user's turn
+	// is not silently dropped, but a CLI that keeps failing must not be
+	// probed synchronously on every turn either.
+	retriedEmptyAt time.Time
 }
 
 // cliModelCacheKey separates accounts within one environment: without a key
@@ -96,28 +105,59 @@ func cliModelCacheKey(environment, apiKey string) string {
 }
 
 func discoverCodeBuddyModels(ctx context.Context, environment, apiKey string) []string {
-	bin, err := resolveCodeBuddyBin()
-	if err != nil {
+	models, _ := readCodeBuddyModels(ctx, environment, apiKey, 20*time.Second)
+	if len(models) == 0 {
 		return nil
+	}
+	return models
+}
+
+func readCodeBuddyModels(ctx context.Context, environment, apiKey string, timeout time.Duration) ([]string, error) {
+	bin, err := resolveAssistantEngineBin(assistantEngineCodeBuddy)
+	if err != nil {
+		if errors.Is(err, errAssistantCLIMissing) {
+			return nil, err
+		}
+		return nil, errors.New("无法定位 CodeBuddy CLI，请检查平台服务器上的 CLI 配置")
 	}
 	dir, err := os.MkdirTemp("", "loopforge-models-")
 	if err != nil {
-		return nil
+		return nil, errors.New("无法为 CodeBuddy CLI 创建临时目录，请检查平台服务器上的目录权限")
 	}
 	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--help")
 	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "CODEBUDDY_CONFIG_DIR=" + dir, "CODEBUDDY_INTERNET_ENVIRONMENT=" + environment}
 	if key := strings.TrimSpace(apiKey); key != "" {
 		cmd.Env = append(cmd.Env, "CODEBUDDY_API_KEY="+key)
 	}
 	out, err := cmd.Output()
-	if err != nil {
-		return nil
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, errors.New("获取 CodeBuddy 模型列表超时，请重试或手动添加模型")
 	}
-	return parseCodeBuddyModels(string(out))
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if assistantAuthFailureText(string(exit.Stderr)) || isCredentialRejection(string(out)) {
+				return nil, errAssistantCredentialRejected
+			}
+			return nil, fmt.Errorf("CodeBuddy CLI 获取模型时异常退出（退出码 %d），请检查平台服务器上的 CLI", exit.ExitCode())
+		}
+		return nil, errors.New("无法启动 CodeBuddy CLI，请检查平台服务器上的安装与文件权限")
+	}
+	// ErrWaitDelay means the CLI exited and its output was captured, but a
+	// child process it left behind still held stdout; keep the list we read.
+	models := parseCodeBuddyModels(string(out))
+	if models == nil {
+		if isCredentialRejection(string(out)) {
+			return nil, errAssistantCredentialRejected
+		}
+		return nil, errors.New("无法解析 CodeBuddy CLI 的模型列表，请检查 CLI 版本或手动添加模型")
+	}
+	return models, nil
 }
 
 func codeBuddyDiscoveredModels(ids []string) []assistantDiscoveredModel {
@@ -135,7 +175,7 @@ func parseCodeBuddyModels(help string) []string {
 	if m == nil {
 		return nil
 	}
-	var models []string
+	models := []string{}
 	for _, id := range strings.Split(m[1], ",") {
 		id = strings.TrimSpace(id)
 		if id == "" || id == "echo" || strings.Contains(id, ":") {
@@ -151,6 +191,9 @@ func parseCodeBuddyModels(help string) []string {
 // cliModelRetryTTL, so neither a CLI installed later nor a transient failure
 // hides the catalog for a full cliModelTTL.
 func refreshCLIModels(ctx context.Context, environment, apiKey string) {
+	refreshCLIModelsWithOptions(ctx, environment, apiKey, false)
+}
+func refreshCLIModelsWithOptions(ctx context.Context, environment, apiKey string, retryEmpty bool) {
 	environment = strings.TrimSpace(environment)
 	cacheKey := cliModelCacheKey(environment, apiKey)
 	// A catalog read and the first message can both miss the same cold
@@ -159,7 +202,7 @@ func refreshCLIModels(ctx context.Context, environment, apiKey string) {
 	for ctx.Err() == nil {
 		cliModelMu.Lock()
 		entry := cliModelCache[cacheKey]
-		if time.Now().Before(entry.expires) {
+		if time.Now().Before(entry.expires) && (!retryEmpty || len(entry.models) > 0 || time.Since(entry.retriedEmptyAt) < cliModelRetryTTL) {
 			cliModelMu.Unlock()
 			return
 		}
@@ -186,6 +229,9 @@ func refreshCLIModels(ctx context.Context, environment, apiKey string) {
 		close(done)
 		if ctx.Err() != nil {
 			return
+		}
+		if retryEmpty && len(models) == 0 {
+			entry.retriedEmptyAt = time.Now()
 		}
 		entry.environment = environment
 		entry.expires = time.Now().Add(cliModelRetryTTL)
@@ -214,6 +260,12 @@ func forgetCLIModels() {
 func refreshOfficialCodeBuddyModels(ctx context.Context, user domain.User) {
 	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" && !domain.CodeBuddyUsesEnterpriseEndpoint(user.CodeBuddyInternetEnvironment) {
 		refreshCLIModels(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey)
+	}
+}
+
+func refreshOfficialCodeBuddyModelsRetryEmpty(ctx context.Context, user domain.User) {
+	if user.CodeBuddyBaseURL == "" && strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
+		refreshCLIModelsWithOptions(ctx, user.CodeBuddyInternetEnvironment, user.CodeBuddyAPIKey, true)
 	}
 }
 
@@ -280,8 +332,13 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
 		key, baseURL := assistantEngineCredential(user, engine)
 		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
-		if len(models) > 0 {
-			result.Default = models[0].ID
+		if sharedEngine(engine) && user.ID > 0 && key == "" {
+			if allowed := assistantSharedEngineModels(h.repo, user)[engine]; len(allowed) > 0 {
+				result.Models = assistantSharedPickerModels(engine, models, allowed)
+			}
+		}
+		if len(result.Models) > 0 {
+			result.Default = result.Models[0].ID
 		}
 		c.JSON(200, result)
 		return
@@ -294,6 +351,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		user, signedIn = h.repo.User(current.ID)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
+	sharedModels := assistantSharedEngineModels(h.repo, user)
 	if designer && key.SponsorID == user.ID {
 		usingSharedKey = false
 	}
@@ -307,7 +365,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if strings.TrimSpace(c.Query("refresh")) == "1" {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
-		engines = assistantEngineOptions(user, usingSharedKey)
+		engines = assistantEngineOptions(user, sharedModels)
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool = h.engine.ProjectPool(strings.TrimSpace(c.Query("projectId"))).Label != ""
@@ -334,7 +392,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		ctx := c.Request.Context()
-		probes.Go(func() { extra, cursorPending = assistantEngineModels(ctx, user, runnerLogin) })
+		probes.Go(func() { extra, cursorPending = assistantEngineModels(ctx, user, runnerLogin, sharedModels) })
 	}
 	switch {
 	case usingSharedKey:
@@ -369,6 +427,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		}
 		probes.Wait()
 		catalog.Engines = engines
+		if len(sharedModels) > 0 {
+			catalog.SharedEngines = sharedModels
+		}
 		catalog.Models = append(catalog.Models, extra...)
 		catalog.CursorModelsPending = cursorPending
 		if designer {

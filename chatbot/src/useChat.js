@@ -151,6 +151,7 @@ export function useChat() {
     [selection, setSelection] = useState(() => ({ executor: storedExecutor(), model: null, effort: null })),
     [codeBuddyDefault, setCodeBuddyDefault] = useState({ id: "default", name: "默认" }),
     [sponsoredModels, setSponsoredModels] = useState([]),
+    [sharedEngines, setSharedEngines] = useState({}),
     [providerCatalogs, setProviderCatalogs] = useState({}),
     [generation, setGeneration] = useState(null),
     [stopRequest, setStopRequest] = useState(null),
@@ -335,6 +336,7 @@ export function useChat() {
     setCatalogEngines(catalog.engines || []);
     setCodeBuddyDefault({ id: catalog.default || "default", name: "默认", efforts: catalog.defaultEfforts });
     setSponsoredModels(sponsoredModelList(catalog));
+    setSharedEngines(catalog.sharedEngines || {});
   }, []);
   useEffect(() => {
     if (!user?.id || user.isGuest) {
@@ -845,7 +847,9 @@ export function useChat() {
       ? (providerCatalog?.models || []).filter((model) => concreteModel(model, executor))
       : listed;
     const canEnterCustomModel = usesProviderCatalog && !useLogin && !!providerCatalog?.customModel && !executorModels.length;
-    const sponsored = codeBuddy && missingKey && !user.isGuest && !!sponsoredModel;
+    const allowed = !useLogin && !user?.isGuest && !personalEngineConfigured(user, executor)
+      ? (codeBuddy && missingKey ? sponsoredModels : sharedEngines[executor]) ?? [] : [];
+    const sponsored = allowed.length > 0;
     const listedModel = findExecutorModel(executorModels, executor, model);
     const concrete = concreteModel({ id: model }, executor);
     const changedDraftRunner = conversation?.executionTarget?.pool === "runner" &&
@@ -863,7 +867,8 @@ export function useChat() {
       inheritsDefault ? (codeBuddy ? codeBuddyDefault.id : providerCatalog?.default) : null,
       draft && (!saved || canEnterCustomModel) ? readComposerPreference(`model.${executor}`) : null,
     );
-    const availableModel = sponsored && !sponsoredModels.includes(selectedModel) ? sponsoredModel : selectedModel;
+    const availableModel = sponsored && !allowed.includes(unprefixedModel(executor,selectedModel)) ?
+      (codeBuddy ? allowed[0] : executor + ":" + allowed[0]) : selectedModel;
     const catalogEntry = findExecutorModel(executorModels, executor, availableModel);
     const activeModel = catalogEntry?.id ?? availableModel;
     const requestedModelId = unprefixedModel(executor, availableModel);
@@ -886,7 +891,7 @@ export function useChat() {
     const activeEffort = modelEffort(activeModelEntry, preferredEffort || legacyEffort);
     return {
       personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
-      sponsored, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
+      sponsored, allowed, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
     };
   }
   const composerModel = resolveComposerModel({ executor, model, effort }, session, !activeId);
@@ -1011,8 +1016,8 @@ export function useChat() {
 
   function chooseModel(id) {
     if (sessionLoading() || replyStatePending()) return false;
-    if (sponsored && !sponsoredModels.includes(id)) {
-      setError(sponsoredModelMessage(sponsoredModels));
+    if (sponsored && !composerModel.allowed.includes(unprefixedModel(executor,id))) {
+      setError(sponsoredModelMessage(composerModel.allowed));
       return false;
     }
     const entry = executorModels.find((item) => item.id === id);
@@ -1847,6 +1852,7 @@ export function useChat() {
     sponsored,
     sponsoredModel,
     sponsoredModels,
+    sharedEngines,
     generation,
     live,
     error,

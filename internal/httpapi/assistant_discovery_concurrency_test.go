@@ -107,7 +107,7 @@ func TestAssistantGatewayDiscoveryOverlapsAndKeepsPickerOrder(t *testing.T) {
 		started := time.Now()
 		var results [8][]assistantModel
 		for i := range results {
-			go func() { results[i], _ = assistantEngineModels(t.Context(), user, nil) }()
+			go func() { results[i], _ = assistantEngineModels(t.Context(), user, nil, nil) }()
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()

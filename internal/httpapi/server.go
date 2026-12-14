@@ -307,6 +307,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/platform/accounts", api.users.platformAccounts)
 	g.PUT("/api/platform/accounts/:id/password", api.users.resetPlatformAccountPassword)
 	g.PUT("/api/platform/accounts/:id/disabled", api.users.setPlatformAccountDisabled)
+	g.GET("/api/platform/model-keys", api.users.platformModelKeyList)
+	g.GET("/api/platform/model-keys/:provider", api.users.platformModelKeys)
+	g.PUT("/api/platform/model-keys/:provider", api.users.platformModelKeys)
+	g.DELETE("/api/platform/model-keys/:provider", api.users.platformModelKeys)
+	g.POST("/api/platform/model-keys/:provider/probe", api.users.probePlatformModelKey)
+	// The single shared CodeBuddy key endpoint stays for older cached
+	// frontends; the page now calls /api/platform/model-keys/:provider.
 	g.GET("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.PUT("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.DELETE("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
@@ -950,7 +957,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	load.Wait()
 	businessDomains, err := s.repo.BusinessDomains()
 	if err != nil {
-		respond(c, err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error": locale.Request(c.Request).Text(
+				"服务暂时不可用，无法连接数据库，请稍后重试",
+				"Service temporarily unavailable: database unreachable. Please try again later.",
+			),
+		})
 		return
 	}
 	var currentUserID int64

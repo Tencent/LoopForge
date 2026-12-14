@@ -1094,7 +1094,10 @@ export default function App() {
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
   }, [chat.newChat]);
-  const closeMenu = () => setMenu(null),
+  const closeMenu = () => {
+      setMenu(null);
+      setSessionContext(null);
+    },
     closeDialog = () => {
       setDialog(null);
     };
@@ -3449,6 +3452,7 @@ export default function App() {
         defaultModel={chat.model}
         sponsoredModel={chat.sponsoredModel}
         sponsoredModels={chat.sponsoredModels}
+        sharedEngines={chat.sharedEngines}
         onClose={closeQuickAccess}
         onOpenView={(view) => navigate(view)}
         onCredentialsSaved={chat.refreshCredentials}

@@ -21,7 +21,7 @@ SANDBOX = "041_native_sandbox_inline_assets.sql"
 GIT = "036_git_http_credentials.sql"
 SKILLS = "042_skill_bodies_to_files.sql"
 COLUMNS = (("run_telemetry", "adapter"), ("run_logs", "level"))
-MANAGED = {"metadata", "pre", "columns", "catalog"}
+MANAGED = {"metadata", "pre", "columns", "catalog", "backfill"}
 
 
 class Release:
@@ -292,7 +292,7 @@ def run(db, release, args):
     data = pending_data(db, tags, args.workers)
     if args.action == "plan" or not status:
         review(db, tags)
-    required = [name for name, phase in release.phases.items() if phase in ("metadata", "columns", "catalog")]
+    required = [name for name, phase in release.phases.items() if phase in ("metadata", "columns", "catalog", "backfill")]
     todo = [name for name in required if status.get(name) != "applied"]
     if OBS not in todo and missing_columns(db):
         todo.insert(0, OBS)
@@ -365,6 +365,12 @@ AND 4=(SELECT COUNT(*) FROM generic_templates WHERE id IN ('generic-backend-deli
                     raise UpgradeError("Missing starter catalog rows.")
 
         record(db, release, name, apply_catalog)
+
+    # The schema and seeds must both exist before idempotent data repairs.
+    # Record each script separately, including an interrupted DML attempt.
+    for name in todo:
+        if release.phases[name] == "backfill":
+            record(db, release, name, lambda: db.sql(release.scripts[name]))
 
     tags = inspect(db)
     final = history(db, release, tags)

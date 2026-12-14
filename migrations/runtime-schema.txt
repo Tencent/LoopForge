@@ -17,6 +17,7 @@ user_git_ssh_keys @primary=0,user_id,id host id name private_key user_id
 user_git_http_credentials @primary=0,user_id,id created_at host http_host id name platform token updated_at user_id username
 auth_integrations @primary=0,provider client_id provider
 platform_codebuddy_keys @primary=0,id api_key id internet_environment models updated_at updated_by
+platform_model_keys @primary=0,provider api_key base_url internet_environment models provider updated_at updated_by
 api_tokens @idx_api_tokens_user=1,user_id @primary=0,id @uq_api_tokens_hash=0,token_hash created_at expires_at id last_used_at name prefix revoked_at sealed_token token_hash user_id
 generic_templates @primary=0,id id name payload updated_at
 insight_sources @idx_insight_sources_project_id=1,project_id @idx_insight_sources_token_hash=0,token_hash @primary=0,id expires_at id payload project_id revoked_at token_hash

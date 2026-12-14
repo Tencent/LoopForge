@@ -33,11 +33,15 @@ func prepareAssistantAgentCLIInvocation(kind string, o assistantEngineInvocation
 		}
 		entries[id] = entry
 	}
-	if err := runtime.WriteAgentCLIMCPConfig(kind, runtime.AgentCLIHome{Base: o.Root, Rel: "home"}, entries, runtime.AgentCLIMCPOptions{
+	opts := runtime.AgentCLIMCPOptions{
 		ReadOnly:             !o.Workspace,
 		SubagentBlockedTools: subagentBlockedTools,
 		SessionGatewayID:     agentToolSessionMCPServerID,
-	}); err != nil {
+	}
+	if !o.Workspace {
+		opts.ReadableDirs = []string{filepath.Join(o.Root, conversationAttachmentsDir)}
+	}
+	if err := runtime.WriteAgentCLIMCPConfig(kind, runtime.AgentCLIHome{Base: o.Root, Rel: "home"}, entries, opts); err != nil {
 		return assistantCLIInvocation{}, err
 	}
 	resume := ""

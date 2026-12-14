@@ -134,6 +134,13 @@ func TestFixedProvidersAndSafetyBounds(t *testing.T) {
 			Package: "@anthropic-ai/claude-code", Binary: "claude", Help: []string{"--help"},
 			Flags: []string{"--print", "--output-format", "--verbose", "--permission-mode", "--setting-sources", "--system-prompt-file", "--mcp-config", "--settings", "--resume", "--plugin-dir"},
 		},
+		// Current Pi builds do not advertise --session-id / --exclude-tools;
+		// the executor never passes them, so requiring them would fail every
+		// managed update for the installed 1.7.x package.
+		"pi": {
+			Package: "@earendil-works/pi-coding-agent", Binary: "pi", Help: []string{"--help"},
+			Flags: []string{"--mode", "--model", "--tools", "--session", "--append-system-prompt"},
+		},
 	}
 	for provider, spec := range want {
 		if !reflect.DeepEqual(providerSpecs[provider], spec) {

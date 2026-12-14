@@ -27,7 +27,7 @@ type schemaGroup struct {
 func schemaGroups() []schemaGroup {
 	return []schemaGroup{
 		{"notifications", []any{domain.BotUserBinding{}, domain.BotBindingChallenge{}, domain.BotConnection{}, domain.BotConversation{}, domain.BotInteraction{}, notificationBotRow{}, botCredentialRow{}, botNativeSessionRow{}, botPendingDraftRow{}, botChatOriginRow{}, botClarifySessionRow{}, domain.NotificationDelivery{}}},
-		{"identity", []any{userRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}}},
+		{"identity", []any{userRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, platformModelKeyRow{}, apiTokenRow{}}},
 		{"catalog", []any{genericTemplateRow{}}},
 		{"platform", []any{insightSourceRow{}, insightExecutionRow{}}},
 		{"projects", []any{projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{}}},

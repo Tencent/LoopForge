@@ -34,8 +34,11 @@ type cliModelProbeResult struct {
 
 const assistantAnthropicAPIBase = "https://api.anthropic.com"
 
-// probeCLIModels backs 「获取可用模型」 for a personal model catalog.
-// The form's unsaved credential and connection settings win over the stored ones
+// Both settings actions start the same CLI, which can need a cold start.
+const codeBuddySettingsProbeTimeout = 45 * time.Second
+
+// probeCLIModels backs 「获取可用模型」 and 「测试连接」 for a personal model catalog.
+// The form's unsaved API Key, Base URL and protocol win over the stored ones
 // so a user can probe before saving; nothing is stored. Like
 // verifyGitToken it answers 200 with a structured result.
 func (h *usersHandlers) probeCLIModels(c *gin.Context) {
@@ -59,6 +62,7 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		Protocol           *string `json:"protocol"`
 		Environment        *string `json:"environment"`
 		ConnectOnly        bool    `json:"connectOnly"`
+		Model              string  `json:"model"`
 		ClaudeCodeAuthMode string  `json:"claudeCodeAuthMode"`
 	}
 	if !decode(c, &req) {
@@ -119,29 +123,22 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	if engine == assistantEngineCodeBuddy && (baseURL == "" || enterprise) {
 		credential := runtime.CodeBuddyCredential{APIKey: apiKey, BaseURL: baseURL, InternetEnvironment: environment}
 		if req.ConnectOnly {
+			if !enterprise {
+				c.JSON(http.StatusOK, probeCodeBuddyConnectionWithModel(c.Request.Context(), environment, apiKey, strings.TrimSpace(req.Model)))
+				return
+			}
 			c.JSON(http.StatusOK, probeCodeBuddyConnection(c.Request.Context(), id, credential))
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
-		defer cancel()
 		if enterprise {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+			defer cancel()
 			c.JSON(http.StatusOK, probeEnterpriseCodeBuddyModels(ctx, credential))
 			return
 		}
-		models := cliModelsOf(codeBuddyDiscoveredModels(discoverCLIModels(ctx, environment, apiKey)))
-		if len(models) == 0 {
-			if _, err := resolveAssistantEngineBin(engine); errors.Is(err, errAssistantCLIMissing) {
-				c.JSON(http.StatusOK, cliModelProbeResult{Error: err.Error()})
-				return
-			}
-			c.JSON(http.StatusOK, cliModelProbeResult{Error: "CodeBuddy CLI 没有返回模型，请检查 CLI 和个人凭据"})
-			return
-		}
-		source := "official"
-		if apiKey == "" {
-			source = "builtin"
-		}
-		c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, models, ""), Source: source})
+		// The official site keeps the settings probe: it waits out a cold CLI
+		// instead of failing after 15s and reports structured results.
+		c.JSON(http.StatusOK, probeOfficialCodeBuddyModels(c.Request.Context(), environment, apiKey))
 		return
 	}
 	if engine == runtime.AgentCLICursor {
@@ -199,6 +196,28 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 	c.JSON(http.StatusOK, cliModelProbeResult{Models: cliModelsWithEfforts(engine, cliModelsOf(models), configuredBaseURL), Source: source, Connected: true})
 }
 
+func probeOfficialCodeBuddyModels(ctx context.Context, environment, apiKey string) cliModelProbeResult {
+	// The settings action can wait for a cold CLI to start and fetch its catalog.
+	ids, err := readCodeBuddyModels(ctx, environment, apiKey, codeBuddySettingsProbeTimeout)
+	if err != nil {
+		return cliModelProbeResult{Error: err.Error()}
+	}
+	var models []domain.CLIModel
+	for _, id := range ids {
+		if !codeBuddyIsDefaultModel(id) && assistantValidEngineModel(id) {
+			models = append(models, domain.CLIModel{ID: id})
+		}
+	}
+	if len(models) == 0 {
+		return cliModelProbeResult{Error: "CodeBuddy CLI 没有列出可添加的模型，可手动添加模型"}
+	}
+	source := "official"
+	if apiKey == "" {
+		source = "builtin"
+	}
+	return cliModelProbeResult{Models: cliModelsWithEfforts(assistantEngineCodeBuddy, models, ""), Source: source}
+}
+
 func probeEnterpriseCodeBuddyModels(ctx context.Context, credential runtime.CodeBuddyCredential) cliModelProbeResult {
 	if credential.APIKey == "" {
 		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
@@ -245,6 +264,60 @@ func probeCodeBuddyConnection(ctx context.Context, userID int64, credential runt
 	default:
 		return cliModelProbeResult{Error: "无法验证 CodeBuddy 连接，请检查 CLI、网络和密钥后重试"}
 	}
+}
+
+// probeCodeBuddyConnectionWithModel runs the live connection check against the
+// model the user is about to save, so a model the current site cannot serve is
+// reported by name instead of passing a default-model check.
+func probeCodeBuddyConnectionWithModel(ctx context.Context, environment, apiKey, model string) cliModelProbeResult {
+	if apiKey == "" {
+		return cliModelProbeResult{Error: "请先填写 CodeBuddy API Key"}
+	}
+	if model == "" || codeBuddyIsDefaultModel(model) {
+		// This Flash model is available on all three official sites.
+		model = "deepseek-v4.1-flash"
+	}
+	if !assistantValidEngineModel(model) {
+		return cliModelProbeResult{Error: "用于测试连接的模型 ID 无效"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, codeBuddySettingsProbeTimeout)
+	defer cancel()
+	reply, _, err := runAssistantCLI(ctx, assistantCLIRequest{
+		Model:        assistantEngineCodeBuddy + ":" + model,
+		Prompt:       "Reply with OK.",
+		SystemPrompt: "Respond briefly to the connection check.",
+		ReviewOnly:   true,
+	}, domain.User{CodeBuddyAPIKey: apiKey, CodeBuddyInternetEnvironment: environment}, nil)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return cliModelProbeResult{Error: "测试 CodeBuddy 连接超时，请检查平台网络后重试"}
+	case errors.Is(err, errAssistantCLIMissing):
+		return cliModelProbeResult{Error: err.Error()}
+	case errors.Is(err, errAssistantCredentialRejected):
+		return cliModelProbeResult{Code: "credential_rejected", Error: err.Error()}
+	case assistantAuthFailureText(reply), err != nil && assistantAuthFailureText(err.Error()):
+		return cliModelProbeResult{Code: "credential_rejected", Error: errAssistantCredentialRejected.Error()}
+	case err == nil:
+		return cliModelProbeResult{Connected: true, Source: "official"}
+	}
+	failure := classifyAssistantFailureText(domain.AssistantFailure{}, err, err.Error())
+	switch failure.Code {
+	case "MODEL_UNAVAILABLE":
+		failure.Message = "CodeBuddy 无法使用模型 " + model + "，请确认模型 ID 拼写正确，并在当前网络环境下可用"
+	case "NETWORK_ERROR":
+		failure.Message = "CodeBuddy CLI 无法连接模型服务，请检查平台服务器的网络与代理配置后重试"
+	case "UPSTREAM_UNAVAILABLE":
+		failure.Message = "CodeBuddy 模型服务暂时不可用，请稍后重试"
+	case "MISSING_RESULT":
+		// An empty answer with no recognisable reason is almost always a model
+		// the current network environment cannot serve, so name the model and
+		// the way out instead of asking the user to retry blindly.
+		failure.Message = "CodeBuddy 没有返回回答，请确认模型 " + model + " 在当前网络环境下可用，或换成模型目录里的其他模型"
+	}
+	if failure.Message != "" {
+		return cliModelProbeResult{Error: failure.Message}
+	}
+	return cliModelProbeResult{Error: "CodeBuddy 未完成连接测试，请检查平台服务器上的 CLI 或模型服务后重试"}
 }
 
 func discoverGeminiModels(ctx context.Context, key, baseURL string) ([]assistantDiscoveredModel, error) {
