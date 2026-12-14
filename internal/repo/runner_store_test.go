@@ -408,3 +408,35 @@ func TestRunnerSessionLookup(t *testing.T) {
 		t.Fatal("expired session resolved")
 	}
 }
+
+func TestCanceledRunnerTaskCannotRequeueAfterLeaseExpiry(t *testing.T) {
+	s := newTestRunner(t)
+	now := time.Now().UTC()
+	for _, state := range []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning} {
+		task := putQueuedTask(t, s, "cancel-"+state, "codex", "", 0)
+		task.MaxAttempts = 3
+		task.Invocation = &domain.RunnerInvocation{CodexAPIKey: "test-key"}
+		if err := s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, time.Second); err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		if state == domain.RunnerTaskRunning {
+			if err := s.StartRunnerTask(task.ID, "runner-a", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.CancelRunnerTask(task.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		recovered, err := s.ExpireRunnerTasks(now.Add(2 * time.Second))
+		if err != nil || len(recovered) != 1 || recovered[0].Status != domain.RunnerTaskCanceled {
+			t.Fatalf("recovery: %v %v", len(recovered), err)
+		}
+		got, ok := s.RunnerTask(task.ID)
+		if !ok || got.Status != domain.RunnerTaskCanceled || got.CompletedAt == nil || got.LeaseUntil != nil || got.LeaseOwner != "" || got.Invocation.CodexAPIKey != "" {
+			t.Fatalf("cancellation not finalized for %s", state)
+		}
+	}
+}

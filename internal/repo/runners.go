@@ -753,7 +753,8 @@ func (r *RunnersRepo) takeRunnerTaskForLease(tx *gorm.DB, id, runnerID string) (
 func (r *RunnersRepo) RenewRunnerTaskLease(id, runnerID string, ttl time.Duration, now time.Time) (string, error) {
 	var desired string
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
+		// Renewals need only the control flag, never the invocation payload.
+		row, ok := r.takeRunnerTaskForLease(tx.Select("desired_state"), id, runnerID)
 		if !ok {
 			return ErrRunnerTaskLeaseLost
 		}
@@ -875,11 +876,17 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		}
 		for _, row := range rows {
 			task := runnerTaskFromRow(row)
-			if task.Attempt < task.MaxAttempts {
+			// Cancellation wins over retry if the runner disappears before
+			// acknowledging it. A queued retry would clear desired_state.
+			if task.DesiredState != domain.RunnerTaskDesiredCancel && task.Attempt < task.MaxAttempts {
 				task.Status = domain.RunnerTaskQueued
 			} else {
-				task.Status = domain.RunnerTaskFailed
-				task.Error = "lease expired"
+				if task.DesiredState == domain.RunnerTaskDesiredCancel {
+					task.Status = domain.RunnerTaskCanceled
+				} else {
+					task.Status = domain.RunnerTaskFailed
+					task.Error = "lease expired"
+				}
 				completed := now
 				task.CompletedAt = &completed
 				scrubRunnerTaskCredentials(&task)
@@ -1107,7 +1114,9 @@ func (r *RunnersRepo) ActiveRunnerTasksForRun(runID string) ([]domain.RunnerTask
 		return nil, nil
 	}
 	var rows []runnerTaskRow
-	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).Find(&rows).Error; err != nil {
+	// Avoid materializing every other active invocation on each cancellation.
+	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
+		Where(r.sqlPayloadJSONText("runId")+" = ?", runID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.RunnerTask, 0, len(rows))

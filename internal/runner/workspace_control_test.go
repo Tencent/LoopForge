@@ -95,9 +95,9 @@ func TestRunnerWorkspaceFileSlotsAreIndependent(t *testing.T) {
 func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 	d, request, root := runnerPreparationFixture(t)
 	request.Workflow.Nodes[0].Script = "touch preparation-started; sleep 2"
-	d.controls = map[string]chan string{}
+	d.controls = map[string]taskControlState{}
 	d.pendingControls = map[string]string{}
-	control := d.registerTaskControl("active-task")
+	control := d.registerTaskControl("active-task", nil)
 	defer d.unregisterTaskControl("active-task")
 	connections := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
