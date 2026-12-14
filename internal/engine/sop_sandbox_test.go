@@ -16,6 +16,15 @@ func TestAutomaticSOPSandboxRunsSelectedToolchain(t *testing.T) {
 		t.Skip("native sandbox unavailable")
 	}
 	e, store := retryEngine(t)
+	// Observing a terminal status does not imply that the scheduler has
+	// finished releasing its lease and the workspace can be deleted.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	})
 	profile := domain.SandboxProfile{
 		ID: "project-toolchain", Name: "Project toolchain", ProjectID: "platform", Driver: domain.SandboxDriverNative,
 		Environment: map[string]string{"SOP_TOOLCHAIN_TEST": "selected"},
