@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
+	"agentflow/internal/workspaceview"
 )
 
 func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
@@ -66,9 +67,9 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 		t.Fatalf("child returned %q, want owner path %q (error: %s)", childInfo.HostPath, workspace, childInfo.Error)
 	}
 	var infoPayload struct {
-		Available    bool                    `json:"available"`
-		Changes      []runnerWorkspaceChange `json:"changes"`
-		Repositories []string                `json:"repositories"`
+		Available    bool                   `json:"available"`
+		Changes      []workspaceview.Change `json:"changes"`
+		Repositories []string               `json:"repositories"`
 	}
 	if err := json.Unmarshal(info.Payload, &infoPayload); err != nil {
 		t.Fatal(err)
@@ -83,7 +84,7 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 	request.Operation = domain.RunnerWorkspaceOperationTree
 	tree := d.readRunnerWorkspace(context.Background(), request)
 	var treePayload struct {
-		Entries []runnerWorkspaceEntry `json:"entries"`
+		Entries []workspaceview.Entry `json:"entries"`
 	}
 	if err := json.Unmarshal(tree.Payload, &treePayload); err != nil {
 		t.Fatal(err)
@@ -129,7 +130,7 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 		t.Fatal(logResp.Error)
 	}
 	var logPayload struct {
-		Commits []runnerWorkspaceCommit `json:"commits"`
+		Commits []workspaceview.Commit `json:"commits"`
 	}
 	if err := json.Unmarshal(logResp.Payload, &logPayload); err != nil {
 		t.Fatal(err)
@@ -233,7 +234,7 @@ func TestRunnerReadWorkspaceBaseFileForIntentToAdd(t *testing.T) {
 	write("node.txt", "one\n")
 	git("add", "-N", "node.txt")
 	for path, want := range map[string]string{"README.md": "baseline\n", "node.txt": ""} {
-		got, truncated, err := runnerReadWorkspaceBaseFile(context.Background(), root, nil, path)
+		got, truncated, err := workspaceview.BaseFile(context.Background(), root, nil, path)
 		if err != nil || truncated || got != want {
 			t.Fatalf("%s: base=%q truncated=%v err=%v", path, got, truncated, err)
 		}

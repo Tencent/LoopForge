@@ -230,52 +230,12 @@ func (c *obsidianConnector) ListSources(ctx context.Context) ([]Source, error) {
 }
 
 func (c *obsidianConnector) CallTool(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-	started := time.Now()
-	res, err := c.callToolInner(ctx, tool, args, scope)
-	if res.LatencyMs == 0 {
-		res.LatencyMs = time.Since(started).Milliseconds()
-	}
-	logKnowledgeDebugCall(c.spec, "upstream_obsidian", strings.TrimSpace(tool), scope, args, res, err)
-	return res, err
+	return callDocumentTool(ctx, c, c.spec, "Obsidian ", tool, args, scope)
 }
 
-func (c *obsidianConnector) callToolInner(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	switch strings.TrimSpace(tool) {
-	case WeKnoraToolListKnowledgeBases:
-		started := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, CallTimeout)
-		defer cancel()
-		sources, err := c.ListSources(cctx)
-		if err != nil {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable, LatencyMs: time.Since(started).Milliseconds()}, err
-		}
-		return buildListKBsResult(sources, scope, started)
-	case WeKnoraToolListDocuments:
-		kbID := strings.TrimSpace(argString(args["knowledge_base_id"]))
-		keyword := strings.TrimSpace(argString(args["keyword"]))
-		page := argInt(args["page"], 1)
-		pageSize := argInt(args["page_size"], 20)
-		return c.execListDocs(ctx, kbID, keyword, page, pageSize, scope)
-	case WeKnoraToolSearchKnowledge:
-		query := strings.TrimSpace(argString(args["query"]))
-		if query == "" {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, "query 不能为空")
-		}
-		reqIDs := extractSearchKBIDs(args)
-		limit := argInt(args["limit"], 10)
-		return c.execSearch(ctx, query, reqIDs, limit, scope)
-	case WeKnoraToolReadDocument:
-		docID := extractReadDocID(args)
-		offset := argInt(args["offset"], 0)
-		limit := argInt(args["limit"], 20)
-		query := strings.TrimSpace(argString(args["query"]))
-		return c.execReadDoc(ctx, docID, offset, limit, query, scope)
-	default:
-		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, fmt.Sprintf("Obsidian 连接器不支持只读工具 %q", tool))
-	}
+func (c *obsidianConnector) toolSources(ctx context.Context, scope SourceScope) ([]Source, func(string) bool, error) {
+	sources, err := c.ListSources(ctx)
+	return sources, scope.Allows, err
 }
 
 func cleanVaultRelPath(raw string) (relPath string, topSource string, err error) {
@@ -415,34 +375,7 @@ func (c *obsidianConnector) execListDocs(ctx context.Context, kbID, keyword stri
 			FileName:        base,
 		})
 	}
-	paged, total, page, pageSize := paginateSlice(filtered, page, pageSize)
-	status := domain.KnowledgeStatusHit
-	if len(paged) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	var targets []string
-	for _, doc := range paged {
-		if len(targets) >= maxKnowledgeReadTargets {
-			break
-		}
-		if lbl := clipCatalogText(firstNonEmpty(doc.FileName, doc.Title, doc.ID), 120); lbl != "" {
-			targets = append(targets, lbl)
-		}
-	}
-	raw, err := json.Marshal(map[string]any{
-		"documents": paged,
-		"total":     total,
-		"page":      page,
-		"pageSize":  pageSize,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(paged),
-		Targets:   targets,
-		Citeable:  false,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentPage(filtered, page, pageSize, started, func(doc docItem) string { return firstNonEmpty(doc.FileName, doc.Title, doc.ID) })
 }
 
 func (c *obsidianConnector) collectVaultMarkdown(ctx context.Context, dir string, depth int, out *[]string) error {
@@ -479,9 +412,7 @@ func (c *obsidianConnector) collectVaultMarkdown(ctx context.Context, dir string
 }
 
 func (c *obsidianConnector) execSearch(ctx context.Context, query string, reqIDs []string, limit int, scope SourceScope) (CallResult, error) {
-	if limit <= 0 || limit > 30 {
-		limit = 10
-	}
+
 	scopedIDs, err := scope.FilterIDs(reqIDs)
 	if err != nil {
 		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Forbidden, err.Error())
@@ -514,8 +445,6 @@ func (c *obsidianConnector) execSearch(ctx context.Context, query string, reqIDs
 	}
 	results := make([]hitPayload, 0, min(len(hits), limit))
 	evidences := make([]domain.KnowledgeEvidence, 0, min(len(hits), limit))
-	var targets []string
-	seenTarget := map[string]bool{}
 
 	for _, h := range hits {
 		if len(results) >= limit {
@@ -563,31 +492,8 @@ func (c *obsidianConnector) execSearch(ctx context.Context, query string, reqIDs
 			FileName:     clipCatalogText(fileName, 120),
 		}
 		evidences = append(evidences, ev)
-		if lbl := clipCatalogText(firstNonEmpty(ev.FileName, ev.Title, ev.DocumentID), 120); lbl != "" && !seenTarget[lbl] && len(targets) < maxKnowledgeReadTargets {
-			seenTarget[lbl] = true
-			targets = append(targets, lbl)
-		}
 	}
-
-	status := domain.KnowledgeStatusHit
-	if len(results) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	raw, err := json.Marshal(map[string]any{
-		"query":   query,
-		"mode":    "simple",
-		"status":  status,
-		"results": results,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(results),
-		Targets:   targets,
-		Evidences: evidences,
-		Citeable:  true,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentMatches(query, "simple", results, evidences, started)
 }
 
 func (c *obsidianConnector) execReadDoc(ctx context.Context, docID string, offset, limit int, query string, scope SourceScope) (CallResult, error) {

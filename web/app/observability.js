@@ -410,9 +410,6 @@ async function obsLoadAnalytics(){
 async function refreshObs(){return obsLoadAnalytics()}
 
 function runCost(r){return Number((state.analytics?.runTraces||[]).find(t=>t.runId===r.id)?.costCny||0)}
-function runTokens(r){return Number(r.usage?.totalTokens||0)}
-function runArtifactCount(r){return Number(r?.artifactCount??r?.artifacts?.length??0)}
-function obsKpiRow(items){return `<div class="obs-kpi-grid">${items.map(c=>`<div class="obs-metric" style="--accent:${c.color}"><span>${c.label}</span><b>${c.value}</b><small>${c.foot||''}</small></div>`).join('')}</div>`}
 function analyticsQuery(opts){
   opts=opts||{};
   const parts=[];
@@ -513,12 +510,6 @@ function obsFilterBar(){
   const periodControls=cumulative?'':obsSeg('data-obs-grain',[['all','全部'],['day','日'],['week','周'],['month','月']],grain)+obsPeriodPicker();
   return `<div class="obs-fbar"><div class="obs-fbar-row">${obsSeg('data-obs-scope',[['user','个人',!canPersonal,canPersonal?'':lfT('请先登录或添加成员','Sign in to view personal stats'),'user'],['project','项目',0,'','users']],scope)}${userFilter}${originFilter}${sourceFilter}<span class="obs-sp"></span>${periodControls}${manage}</div><div class="obs-scopeline">${chips.join('')}</div></div>`;
 }
-function obsFilteredRuns(){
-  let runs=obsScope()==='user'?(state.data.runs||[]):scopedRuns(state.data.runs||[]);
-  if(obsScope()==='user'&&state.obsUserFilter)runs=runs.filter(r=>obsRunMatchesUser(r,state.obsUserFilter));
-  if(state.obsSourceFilter)runs=runs.filter(r=>String(obsLinkedIssue(r)?.source||'local').toLowerCase()===state.obsSourceFilter);
-  return runs;
-}
 function obsProjectName(id){
   if(!id||id==='unassigned')return lfT('个人对话（无项目）','Personal chats (no project)');
   const project=(state.data.projects||[]).find(p=>p.id===id);
@@ -540,12 +531,6 @@ function obsUserTotals(){
     row.executionDurationMs+=u.executionDurationMs||0;
   }
   return Object.values(bag).sort((a,b)=>(b.tokens-a.tokens)||(b.runs-a.runs));
-}
-function obsTableCard(title,sub,headers,rows,colspan,pageKey){
-  const list=Array.isArray(rows)?rows:(rows?[rows]:[]);
-  const paged=pageKey?paginateList(pageKey,list):{items:list,total:list.length,size:list.length||1,page:1,pages:1,start:0,end:list.length};
-  const body=paged.items.join('')||`<tr><td colspan="${colspan||headers.length}" class="detail-empty">${lfT('暂无数据','No data')}</td></tr>`;
-  return `<div class="obs-card" style="margin-bottom:14px"><div class="obs-card-title">${title}${sub?`<span class="sub">${sub}</span>`:''}</div><table class="obs-table"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>${pageKey?pagerHTML(pageKey,paged):''}</div>`;
 }
 // costLabel 区分"成本为 0"与"成本未识别"，未识别时展示占位而不是 ¥0。
 function costLabel(value,known){
@@ -779,17 +764,6 @@ function obsFailureGroups(){
   }
   return [...groups.values()].sort((a,b)=>b.count-a.count);
 }
-function obsFailureLatest(code,traces){
-  let latest=null;
-  for(const t of traces||[]){
-    if(t.status!=='failed'||!t.errorMessage)continue;
-    const msg=String(t.errorMessage);
-    if(!(msg.includes(code)||code.includes(msg.slice(0,60))))continue;
-    const at=obsTraceEventAt(t);
-    if(at&&(!latest||at>latest))latest=at;
-  }
-  return latest;
-}
 // obsInsights 只用确定性比较生成洞察；条件不满足时不出条。
 function obsInsights(view,kind){
   const a=state.analytics||{};
@@ -882,16 +856,6 @@ function obsCacheStats(view){
 
 // ---------- 明细面板 ----------
 function obsRow(cells,attrs,cls){return {cells,attrs:attrs||'',cls:cls||''}}
-function obsHtmlRows(list){
-  return (list||[]).map(html=>{
-    const m=String(html).match(/^<tr([^>]*)>([\s\S]*)<\/tr>$/);
-    if(!m)return obsRow([html]);
-    let attrs=m[1],cls='';
-    attrs=attrs.replace(/\sclass="([^"]*)"/,(_,c)=>{cls=c;return ''});
-    const cells=[...m[2].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(x=>x[1]);
-    return obsRow(cells,attrs.trim(),cls);
-  });
-}
 function obsDetailScope(){return 'overview'}
 function obsDetailGroups(){return obsUsageDetailGroups(obsScopedView())}
 function obsDetailItems(groups){return (groups||obsDetailGroups()).flatMap(g=>g.items).filter(Boolean)}
@@ -1223,30 +1187,6 @@ function obsConversationKpis(view,rangeName,totalTokens,totalCost){
   ],`<span class="obs-info" tabindex="0">口径<span class="obs-tip" role="tooltip">在对话里直接改代码、不走 LOOP 的部分。Token 和成本已算进「投入」合计；工作区和需求不计入「LOOP 产出与质量」和「Loop 自动化」。</span></span>`);
 }
 
-// ---------- 趋势 ----------
-function obsTrendCard(){
-  const trend=state.analytics?.trend||[];
-  const list=obsTrendWindow(trend);
-  const grainName=obsGrainCaption();
-  const unit={day:'day',week:'week',month:'month',all:'month'}[obsTrendGrain()];
-  const metric=obsTrendMetric();
-  const tokenDelta=obsPeriodDelta(trend,'tokens'),issueDelta=obsPeriodDelta(trend,'issues');
-  const last=list[list.length-1]||{};
-  const seg=obsSeg('data-obs-metric',[['tokens','Token'],['comp','构成'],['cost','成本'],['runs','运行'],['issues','需求'],['rate','成功率']],metric,true);
-  const compare=`<div class="obs-trend-compare"><span>${lfT(`最近一${grainName}（含未结束周期）Token`,`Latest ${unit} tokens (including the current period)`)} <b>${obsFormatTrendValue(tokenDelta?tokenDelta.current:obsTrendValue(last,'tokens'),'tokens')}</b></span>${obsDeltaChip(tokenDelta,true)||'<em class="obs-delta flat">样本不足，暂无环比</em>'}<span>需求 <b>${obsFormatTrendValue(issueDelta?issueDelta.current:obsTrendValue(last,'issues'),'issues')}</b></span>${obsDeltaChip(issueDelta)||''}</div>`;
-  const sel=obsPeriodKey();
-  const prev=obsTrendPrevPoints(trend,list);
-  const hasPrev=metric!=='comp'&&!!prev&&prev.some(p=>p&&obsTrendModeValue(p,metric)!=null);
-  const legend=metric==='comp'?'<div class="obs-legend"><span><i style="background:var(--c1)"></i>输入</span><span><i style="background:var(--c2)"></i>输出</span><span><i style="background:var(--c3)"></i>缓存读</span><span><i style="background:var(--c4)"></i>缓存写</span></div>':`<div class="obs-legend"><span><i style="background:var(--c1)"></i>本期</span>${hasPrev?'<span><i class="dash"></i>上一周期</span>':''}</div>`;
-  const chart=obsChartSlot('trend',{
-    empty:!list.length,emptyText:'暂无趋势',
-    option:(theme,reduced)=>obsTrendOption(list,metric,sel,prev,obsChartFormatters(theme,reduced)),
-    fallback:()=>obsTrendChart(trend,metric==='comp'?'tokens':metric),
-    axisClick:idx=>{const p=list[idx];if(p&&p.date)obsSelectTrendPeriod(p.date)}
-  },240);
-  return obsCard('trend','趋势变化',lfT(`按${grainName}对比；点击某${grainName}查看该时段指标`,`Compare by ${unit}. Select a ${unit} to see its metrics.`),seg,`${compare}${chart}${legend}`,{expand:true,klass:'obs-trend-card'});
-}
-
 // ---------- Token 去向 ----------
 const OBS_BREAKDOWN_DIMS=[['sop','LOOP'],['model','模型'],['node','节点'],['src','来源'],['origin','执行'],['cat','类型']];
 function obsBreakdownRowsFor(dim){
@@ -1290,24 +1230,6 @@ function obsBreakdownState(){
   return {dim,metric};
 }
 function obsBreakdownTarget(dim){return ({sop:'sops',model:'models',node:'nodes',src:'dist',cat:'dist',origin:'traces'})[dim]||'sops'}
-function obsBreakdownCard(){
-  const {dim,metric}=obsBreakdownState();
-  const rows=obsBreakdownRows(dim,metric);
-  const total=obsBreakdownTotal(rows,metric);
-  const fmt=metric==='cost'?(v=>'¥'+Number(v||0).toFixed(2)):formatTokens;
-  const dims=obsSeg('data-obs-bd-dim',OBS_BREAKDOWN_DIMS.map(([k,l])=>{const n=obsBreakdownRows(k,metric).length;return [k,l,n<2,n<2?'该维度只有一项或没有数据':'']}),dim,true);
-  const metrics=obsSeg('data-obs-bd-metric',[['tokens','Token'],['cost','成本']],metric,true);
-  const legend=rows.map((r,i)=>`<button type="button" class="obs-bd-row" data-obs-bd-row="${i}" title="查看明细"><i style="background:${r.conversation?OBS_CONVERSATION_COLOR:['var(--c1)','var(--c2)','var(--c3)','var(--muted-2)','var(--c4)','var(--panel-3)'][Math.min(i,5)]}"></i><span>${escapeHTML(r.name)}</span><b>${fmt(obsBreakdownValue(r,metric))}</b><em>${total?(obsBreakdownValue(r,metric)*100/total).toFixed(0):0}%</em></button>`).join('');
-  const chart=obsChartSlot('breakdown',{
-    empty:!rows.length,emptyText:'暂无用量',
-    option:(theme,reduced)=>obsBreakdownOption(rows,metric,obsChartFormatters(theme,reduced)),
-    fallback:()=>`<div class="obs-bd-bars">${rows.map(r=>`<div><span>${escapeHTML(r.name)}</span>${obsMeter(total?obsBreakdownValue(r,metric)*100/total:0)}</div>`).join('')}</div>`,
-    on:{click:p=>obsBreakdownJump(p.dataIndex),mouseover:p=>obsBreakdownMark(p.dataIndex),mouseout:()=>obsBreakdownMark(null)}
-  },200);
-  const cumulative=obsTrendGrain()!=='all';
-  const center=rows.length?`<div class="obs-bd-center"><b>${fmt(total)}</b><span>${cumulative?'累计':''}${metric==='cost'?'成本':'Token'}</span></div>`:'';
-  return obsCard('breakdown',metric==='cost'?'成本去向':'Token 去向',cumulative?'累计口径，不随所选时段变化；点一项跳到对应明细':'按维度拆分；点一项跳到对应明细',`${metrics}`,`<div class="obs-bd-dims">${dims}</div><div class="obs-bd"><div class="obs-bd-ring">${chart}${center}</div><div class="obs-bd-legend">${legend}</div></div>`,{expand:true});
-}
 function obsBreakdownMark(i){
   document.querySelectorAll('[data-obs-bd-row]').forEach(r=>r.classList.toggle('is-hover',i!=null&&Number(r.dataset.obsBdRow)===i));
 }
@@ -1326,55 +1248,6 @@ function obsBreakdownJump(i){
   obsJumpDetail(obsBreakdownTarget(dim),row.other?'':(dim==='origin'?(row.key==='external'?'外部':''):row.name));
 }
 
-// ---------- 质量 ----------
-function obsQualityCard(){
-  const view=obsScopedView();
-  const failed=view.failed||0,reworked=view.reworked,cancelled=view.cancelled||0,attempts=(view.succeeded||0)+failed;
-  const groups=obsFailureGroups().slice(0,4);
-  const max=Math.max(1,...groups.map(g=>g.count));
-  const reasons=groups.map(g=>{
-    const latest=obsFailureLatest(g.code,view.traces);
-    return `<button type="button" class="obs-fail-row" data-obs-jump="fails" data-obs-hl="${escapeHTML(g.code.slice(0,60))}"><span title="${escapeHTML(g.code)}">${escapeHTML(g.code.slice(0,80))}</span><b>${g.count}</b><div class="obs-fail-meta">${obsMeter(g.count*100/max)}<em>${g.nodes.size?escapeHTML([...g.nodes].slice(0,2).join('、')):'Run'}${latest?' · '+relativeTime(latest.toISOString()):''}</em></div></button>`;
-  }).join('');
-  const body=`<div class="obs-signal-row"><div><b data-obs-count>${failed}</b><span>失败</span></div><div><b data-obs-count>${reworked==null?'—':reworked}</b><span>返工</span></div><div><b data-obs-count>${cancelled}</b><span>取消</span></div><div><b>${attempts?percent(view.successRate):'—'}</b><span>成功率</span></div></div>${reasons?`<h4 class="obs-sub-title">${view.period?'失败原因（累计）':'失败原因'}<span>${view.period?'不随所选时段变化；':''}点一条查看失败明细</span></h4><div class="obs-fails">${reasons}</div>`:'<div class="obs-ok">没有失败运行</div>'}`;
-  return obsCard('quality','质量信号','失败优先处理',`<a href="#" class="obs-link" data-obs-jump="nodes">节点明细</a>`,body);
-}
-
-// ---------- 时段热力 ----------
-function obsTraceWeekHour(traces){
-  const bag=new Map();
-  for(const t of traces||[]){
-    const at=obsTraceEventAt(t);
-    if(!at)continue;
-    const weekday=(at.getDay()+6)%7,hour=at.getHours();
-    const k=weekday*24+hour;
-    const c=bag.get(k)||{weekday,hour,runs:0,tokens:0,costCny:0};
-    c.runs++;c.tokens+=Number(t.tokens||0);c.costCny+=Number(t.costCny||0);
-    bag.set(k,c);
-  }
-  return [...bag.values()];
-}
-function obsHeatCells(view){
-  if(view.period)return obsTraceWeekHour(view.traces);
-  return state.analytics?.weekHour||null;
-}
-function obsHeatCard(){
-  const view=obsScopedView();
-  const cells=obsHeatCells(view);
-  if(cells==null&&!(view.traces||[]).length)return '';
-  const list=cells||obsTraceWeekHour(view.traces);
-  const metric=state.obsHeatMetric==='runs'?'runs':'tokens';
-  const peak=obsHeatPeak(list,metric);
-  const weekdays=obsWeekdayLabels();
-  const peakText=peak?`${lfT('高峰','Peak')} ${weekdays[peak.weekday]} ${String(peak.hour).padStart(2,'0')}:00 · ${metric==='runs'?peak.value+lfT(' 次',' runs'):formatTokens(peak.value)}`:'';
-  const chart=obsChartSlot('heat',{
-    empty:!list.length,emptyText:'暂无执行时段数据',
-    option:(theme,reduced)=>obsHeatOption(list,metric,obsChartFormatters(theme,reduced)),
-    fallback:()=>{const grid=obsHeatMatrix(list);const max=Math.max(1,...grid.flat().map(c=>metric==='runs'?c.runs:c.tokens));return `<div class="obs-heat-fallback">${grid.map((row,d)=>`<div><span>${weekdays[d]}</span>${row.map((c,h)=>{const v=metric==='runs'?c.runs:c.tokens;return `<i title="${weekdays[d]} ${h}:00 · ${metric==='runs'?v+' 次':formatTokens(v)}" style="opacity:${v?(.15+.85*v/max).toFixed(2):.06}"></i>`}).join('')}</div>`).join('')}</div>`}
-  },220);
-  const tz=obsTimeZone();
-  return obsCard('heat','执行时段',`${lfT(`星期 × 小时（${escapeHTML(tz)}）`,`Day of week × hour (${escapeHTML(tz)})`)}${peakText?' · '+peakText:''}`,obsSeg('data-obs-heat-metric',[['tokens','Token'],['runs','运行']],metric,true),chart,{expand:true});
-}
 function obsTimeZone(){
   try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return ''}
 }

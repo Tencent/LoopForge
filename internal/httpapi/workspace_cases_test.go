@@ -19,6 +19,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/workspaceview"
 
 	"github.com/gin-gonic/gin"
 )
@@ -60,15 +61,15 @@ func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
 		calls++
 		return gitwork.RunWorkspaceCommand(context.Background(), checkout, cmd)
 	})
-	changes, warning := collectWorkspaceChanges(ctx, root, run)
+	changes, warning := workspaceview.Changes(ctx, root, run.RepositoryContexts())
 	if warning != "" || len(changes) != 1 || changes[0].Path != "ledger/README.md" {
 		t.Fatalf("changes = %+v, warning = %q", changes, warning)
 	}
-	diff, _, err := readWorkspaceDiff(ctx, root, run, changes[0].Path)
+	diff, _, err := workspaceview.Diff(ctx, root, run.RepositoryContexts(), changes[0].Path)
 	if err != nil || !strings.Contains(diff, "diff --git a/ledger/README.md b/ledger/README.md") || !strings.Contains(diff, "+new receipt") {
 		t.Fatalf("diff = %q, err = %v", diff, err)
 	}
-	base, _, err := readWorkspaceBaseFile(ctx, root, run, changes[0].Path)
+	base, _, err := workspaceview.BaseFile(ctx, root, run.RepositoryContexts(), changes[0].Path)
 	if err != nil || base != "old\n" || calls < 3 {
 		t.Fatalf("base = %q, err = %v, calls = %d", base, err, calls)
 	}
@@ -82,7 +83,7 @@ func TestWorkspaceMoreFilesystemGitPaths(t *testing.T) {
 		cvBWrite(t, filepath.Join(dir, ".env.example"), []byte("example\n"))
 		cvBWrite(t, filepath.Join(dir, ".env"), []byte("secret\n"))
 		cvBWrite(t, filepath.Join(dir, "binary.dat"), []byte{'a', 0, 'b'})
-		cvBWrite(t, filepath.Join(dir, "large.dat"), bytes.Repeat([]byte("z"), workspaceFileLimit+1))
+		cvBWrite(t, filepath.Join(dir, "large.dat"), bytes.Repeat([]byte("z"), workspaceview.FileLimit+1))
 		cvBWrite(t, filepath.Join(dir, "diffbig.txt"), bytes.Repeat([]byte("old line\n"), 150000))
 		cvBGit(t, dir, "init")
 		cvBGit(t, dir, "config", "user.email", "cvb@example.test")
@@ -95,17 +96,17 @@ func TestWorkspaceMoreFilesystemGitPaths(t *testing.T) {
 		{RepositoryID: "bad", WorkspaceDir: "../outside"},
 		{RepositoryID: "two", WorkspaceDir: "two"},
 	}}
-	roots := workspaceRepositoryRoots(root, run)
-	if len(roots) != 2 || roots[0].label != "one" || roots[1].label != "two" {
+	roots := workspaceview.Roots(root, run.RepositoryContexts())
+	if len(roots) != 2 || roots[0].Label != "one" || roots[1].Label != "two" {
 		t.Fatalf("repository roots: %#v", roots)
 	}
-	if got := collectWorkspaceGitRepositories(root, run); len(got) != 2 {
+	if got := workspaceview.Repositories(root, run.RepositoryContexts()); len(got) != 2 {
 		t.Fatalf("git repositories: %#v", got)
 	}
-	if _, _, ok := findWorkspaceRepository(root, run, "workspace"); ok {
+	if _, _, ok := workspaceview.FindRepository(root, run.RepositoryContexts(), "workspace"); ok {
 		t.Fatal("ambiguous workspace repository resolved")
 	}
-	if path, label, ok := findWorkspaceRepository(root, run, "one"); !ok || path != filepath.Join(root, "one") || label != "one" {
+	if path, label, ok := workspaceview.FindRepository(root, run.RepositoryContexts(), "one"); !ok || path != filepath.Join(root, "one") || label != "one" {
 		t.Fatalf("find one: %q %q %v", path, label, ok)
 	}
 
@@ -114,7 +115,7 @@ func TestWorkspaceMoreFilesystemGitPaths(t *testing.T) {
 	cvBWrite(t, filepath.Join(root, "one", "diffbig.txt"), bytes.Repeat([]byte("new line\n"), 150000))
 	cvBWrite(t, filepath.Join(root, "two", ".env.local"), []byte("hidden\n"))
 	cvBWrite(t, filepath.Join(root, "two", "new.txt"), []byte("new\n"))
-	changes, warning := collectWorkspaceChanges(context.Background(), root, run)
+	changes, warning := workspaceview.Changes(context.Background(), root, run.RepositoryContexts())
 	if warning != "" || len(changes) < 2 {
 		t.Fatalf("changes: %#v warning=%q", changes, warning)
 	}
@@ -123,87 +124,87 @@ func TestWorkspaceMoreFilesystemGitPaths(t *testing.T) {
 			t.Fatalf("sensitive change leaked: %#v", change)
 		}
 	}
-	diff, clipped, err := readWorkspaceDiff(context.Background(), root, run, "one/renamed.txt")
+	diff, clipped, err := workspaceview.Diff(context.Background(), root, run.RepositoryContexts(), "one/renamed.txt")
 	if err != nil || clipped || diff == "" {
 		t.Fatalf("renamed diff: %q %v %v", diff, clipped, err)
 	}
 	cvBWrite(t, filepath.Join(root, "unrelated.txt"), []byte("outside repositories\n"))
-	_, _, _ = readWorkspaceDiff(context.Background(), root, run, "unrelated.txt")
-	if diff, clipped, err = readWorkspaceDiff(context.Background(), root, run, ""); err != nil || !clipped || len(diff) != workspaceFileLimit {
+	_, _, _ = workspaceview.Diff(context.Background(), root, run.RepositoryContexts(), "unrelated.txt")
+	if diff, clipped, err = workspaceview.Diff(context.Background(), root, run.RepositoryContexts(), ""); err != nil || !clipped || len(diff) != workspaceview.FileLimit {
 		t.Fatalf("large diff: %d %v %v", len(diff), clipped, err)
 	}
-	base, clipped, err := readWorkspaceBaseFile(context.Background(), root, run, "two/new.txt")
+	base, clipped, err := workspaceview.BaseFile(context.Background(), root, run.RepositoryContexts(), "two/new.txt")
 	if err != nil || clipped || base != "" {
 		t.Fatalf("untracked base: %q %v %v", base, clipped, err)
 	}
-	if _, _, err = readWorkspaceBaseFile(context.Background(), root, run, "missing.txt"); !os.IsNotExist(err) {
+	if _, _, err = workspaceview.BaseFile(context.Background(), root, run.RepositoryContexts(), "missing.txt"); !os.IsNotExist(err) {
 		t.Fatalf("missing base error = %v", err)
 	}
 
 	head := cvBGit(t, filepath.Join(root, "one"), "rev-parse", "HEAD")
-	if files, err := collectWorkspaceCommitFiles(context.Background(), root, run, "one", head); err != nil || len(files) != 5 {
+	if files, err := workspaceview.CommitFiles(context.Background(), root, run.RepositoryContexts(), "one", head); err != nil || len(files) != 5 {
 		t.Fatalf("commit files: %#v %v", files, err)
 	}
-	if files, err := collectWorkspaceCommitFiles(context.Background(), root, run, "missing", head); err == nil || files != nil {
+	if files, err := workspaceview.CommitFiles(context.Background(), root, run.RepositoryContexts(), "missing", head); err == nil || files != nil {
 		t.Fatalf("missing repository commit: %#v %v", files, err)
 	}
-	if files, err := collectWorkspaceCommitFiles(context.Background(), root, run, "two", "abcdef0"); err == nil || files != nil {
+	if files, err := workspaceview.CommitFiles(context.Background(), root, run.RepositoryContexts(), "two", "abcdef0"); err == nil || files != nil {
 		t.Fatalf("missing commit object: %#v %v", files, err)
 	}
-	if blob, size, err := readWorkspaceGitBlob(context.Background(), root, run, "two/new.txt", head); err != nil || blob != "" || size != 0 {
+	if blob, size, err := workspaceview.GitBlob(context.Background(), root, run.RepositoryContexts(), "two/new.txt", head); err != nil || blob != "" || size != 0 {
 		t.Fatalf("cross-repository blob: %q %d %v", blob, size, err)
 	}
-	if blob, size, err := readWorkspaceGitBlob(context.Background(), root, run, "one", head); err != nil || blob != "" || size != 0 {
+	if blob, size, err := workspaceview.GitBlob(context.Background(), root, run.RepositoryContexts(), "one", head); err != nil || blob != "" || size != 0 {
 		t.Fatalf("directory blob: %q %d %v", blob, size, err)
 	}
-	if _, _, err := readWorkspaceGitBlob(context.Background(), root, run, ".env", head); err == nil {
+	if _, _, err := workspaceview.GitBlob(context.Background(), root, run.RepositoryContexts(), ".env", head); err == nil {
 		t.Fatal("sensitive blob path accepted")
 	}
-	if _, _, err := readWorkspaceGitBlob(context.Background(), root, run, "one/binary.dat", head); err == nil {
+	if _, _, err := workspaceview.GitBlob(context.Background(), root, run.RepositoryContexts(), "one/binary.dat", head); err == nil {
 		t.Fatal("binary git blob accepted")
 	}
-	if blob, size, err := readWorkspaceGitBlob(context.Background(), root, run, "one/large.dat", head); err != nil || len(blob) != workspaceFileLimit || size != workspaceFileLimit {
+	if blob, size, err := workspaceview.GitBlob(context.Background(), root, run.RepositoryContexts(), "one/large.dat", head); err != nil || len(blob) != workspaceview.FileLimit || size != workspaceview.FileLimit {
 		t.Fatalf("large git blob: %d %d %v", len(blob), size, err)
 	}
-	if _, _, err := readWorkspaceBaseFile(context.Background(), root, run, "one/binary.dat"); err == nil {
+	if _, _, err := workspaceview.BaseFile(context.Background(), root, run.RepositoryContexts(), "one/binary.dat"); err == nil {
 		t.Fatal("binary base file accepted")
 	}
-	if base, clipped, err := readWorkspaceBaseFile(context.Background(), root, run, "one/large.dat"); err != nil || !clipped || len(base) != workspaceFileLimit {
+	if base, clipped, err := workspaceview.BaseFile(context.Background(), root, run.RepositoryContexts(), "one/large.dat"); err != nil || !clipped || len(base) != workspaceview.FileLimit {
 		t.Fatalf("large base file: %d %v %v", len(base), clipped, err)
 	}
 
 	plainRoot := t.TempDir()
 	plainRun := domain.Run{}
-	if log, err := collectWorkspaceLog(context.Background(), plainRoot, plainRun, ""); err != nil || log["head"] != "" {
+	if log, err := workspaceview.Log(context.Background(), plainRoot, plainRun.RepositoryContexts(), ""); err != nil || log["head"] != "" {
 		t.Fatalf("plain log: %#v %v", log, err)
 	}
-	if files, err := collectWorkspaceCommitFiles(context.Background(), plainRoot, plainRun, "", head); err != nil || len(files) != 0 {
+	if files, err := workspaceview.CommitFiles(context.Background(), plainRoot, plainRun.RepositoryContexts(), "", head); err != nil || len(files) != 0 {
 		t.Fatalf("plain commit files: %#v %v", files, err)
 	}
-	if _, err := collectWorkspaceLog(context.Background(), root, run, "missing"); err == nil {
+	if _, err := workspaceview.Log(context.Background(), root, run.RepositoryContexts(), "missing"); err == nil {
 		t.Fatal("missing repository log accepted")
 	}
 	brokenRoot := t.TempDir()
 	cvBWrite(t, filepath.Join(brokenRoot, ".git"), []byte("not a repository"))
-	if changes, warning := collectWorkspaceChanges(context.Background(), brokenRoot, domain.Run{}); warning == "" || len(changes) != 0 {
+	if changes, warning := workspaceview.Changes(context.Background(), brokenRoot, nil); warning == "" || len(changes) != 0 {
 		t.Fatalf("broken repository changes: %#v %q", changes, warning)
 	}
 
-	large := bytes.Repeat([]byte("x"), workspaceFileLimit+1)
+	large := bytes.Repeat([]byte("x"), workspaceview.FileLimit+1)
 	cvBWrite(t, filepath.Join(root, "large.txt"), large)
-	if _, size, err := readWorkspaceFile(root, "large.txt"); err == nil || size != int64(len(large)) {
+	if _, size, err := workspaceview.File(root, "large.txt"); err == nil || size != int64(len(large)) {
 		t.Fatalf("large preview: size=%d err=%v", size, err)
 	}
 	for i := 0; i < 101; i++ {
 		cvBWrite(t, filepath.Join(root, "search", string(rune('a'+i%26)), strings.Repeat("x", i/26)+".txt"), []byte("needle\n"))
 	}
-	results, truncated, err := searchWorkspace(context.Background(), root, "needle")
+	results, truncated, err := workspaceview.Search(context.Background(), root, "needle")
 	if err != nil || !truncated || len(results) != 100 {
 		t.Fatalf("search limit: %d %v %v", len(results), truncated, err)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := searchWorkspace(cancelled, root, "needle"); err == nil {
+	if _, _, err := workspaceview.Search(cancelled, root, "needle"); err == nil {
 		t.Fatal("cancelled search succeeded")
 	}
 }
@@ -603,7 +604,7 @@ func TestWorkspaceDeletedFileCancelledSearchAndTimeout(t *testing.T) {
 	for i := 1; i < 83; i++ {
 		cvBWrite(t, filepath.Join(searchRoot, fmt.Sprintf("%03d.txt", i)), bytes.Repeat([]byte("z"), 256*1024))
 	}
-	results, truncated, err := searchWorkspace(context.Background(), searchRoot, "needle")
+	results, truncated, err := workspaceview.Search(context.Background(), searchRoot, "needle")
 	if err != nil || !truncated || len(results) != 1 || len([]rune(results[0].Preview)) > 241 {
 		t.Fatalf("large search = %#v truncated=%v err=%v", results, truncated, err)
 	}
@@ -711,7 +712,7 @@ func TestConversationWorkspaceChangesFindDeepCheckouts(t *testing.T) {
 		}
 	}
 	var info struct {
-		Changes      []workspaceChange
+		Changes      []workspaceview.Change
 		Repositories []string
 		Warning      string
 	}

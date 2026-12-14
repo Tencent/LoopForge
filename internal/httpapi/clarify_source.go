@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"agentflow/internal/workspaceview"
 )
 
 var clarifySourceTools = []agentToolDescriptor{
@@ -86,7 +88,7 @@ func readClarifySource(session *AgentToolSession, tool string, args map[string]a
 }
 
 func clarifySourcePathAllowed(root *os.Root, path string, directory bool) bool {
-	if !fs.ValidPath(path) || workspacePathSensitive(path) {
+	if !fs.ValidPath(path) || workspaceview.Sensitive(path) {
 		return false
 	}
 	component := ""
@@ -120,7 +122,7 @@ func listClarifySource(dir *os.File, offset int) (string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if workspaceTreeSkipped(entry.Name(), entry) || (!entry.IsDir() && !entry.Type().IsRegular()) {
+		if workspaceview.SkipEntry(entry.Name(), entry) || (!entry.IsDir() && !entry.Type().IsRegular()) {
 			continue
 		}
 		name := entry.Name()

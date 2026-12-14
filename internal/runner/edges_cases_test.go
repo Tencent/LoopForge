@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/workspaceview"
 )
 
 func cvRInstallRunnerDocker(t *testing.T) {
@@ -54,7 +55,7 @@ func TestSearchWorkspaceResultsLimitsAndCancellation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "large"), make([]byte, 256*1024+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	results, truncated, err := runnerSearchWorkspace(context.Background(), root, "NEEDLE")
+	results, truncated, err := workspaceview.Search(context.Background(), root, "NEEDLE")
 	if err != nil || truncated || len(results) != 2 || !strings.HasSuffix(results[1].Preview, "…") {
 		t.Fatalf("results=%+v truncated=%v err=%v", results, truncated, err)
 	}
@@ -62,31 +63,31 @@ func TestSearchWorkspaceResultsLimitsAndCancellation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "many.txt"), []byte(many), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	results, truncated, err = runnerSearchWorkspace(context.Background(), root, "needle")
+	results, truncated, err = workspaceview.Search(context.Background(), root, "needle")
 	if err != nil || !truncated || len(results) != 100 {
 		t.Fatalf("limited results=%d truncated=%v err=%v", len(results), truncated, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := runnerSearchWorkspace(ctx, root, "needle"); err == nil {
+	if _, _, err := workspaceview.Search(ctx, root, "needle"); err == nil {
 		t.Fatal("canceled search succeeded")
 	}
 }
 
 func TestWorkspaceLogicalPathsAndRepositoryDefaults(t *testing.T) {
 	for _, raw := range []string{"/absolute", "../escape", ".git/config", "bad\x00path"} {
-		if _, err := runnerWorkspaceLogicalPath(raw); err == nil {
+		if _, err := workspaceview.LogicalPath(raw); err == nil {
 			t.Fatalf("unsafe path accepted: %q", raw)
 		}
 	}
-	if got, err := runnerWorkspaceLogicalPath(" ./dir/file "); err != nil || got != "dir/file" {
+	if got, err := workspaceview.LogicalPath(" ./dir/file "); err != nil || got != "dir/file" {
 		t.Fatalf("logical path=%q err=%v", got, err)
 	}
 	root := t.TempDir()
-	if roots := runnerWorkspaceRepositoryRoots(root, nil); len(roots) != 1 || roots[0].path != root || roots[0].label != "" {
+	if roots := workspaceview.Roots(root, nil); len(roots) != 1 || roots[0].Path != root || roots[0].Label != "" {
 		t.Fatalf("default roots=%+v", roots)
 	}
-	if path, label, ok := runnerFindWorkspaceRepository(root, nil, "workspace"); !ok || path != root || label != "" {
+	if path, label, ok := workspaceview.FindRepository(root, nil, "workspace"); !ok || path != root || label != "" {
 		t.Fatalf("default repository path=%q label=%q ok=%v", path, label, ok)
 	}
 }
@@ -168,7 +169,7 @@ func TestWorkspaceLargeSearchAndGitEdges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, truncated, err := runnerSearchWorkspace(context.Background(), root, "absent"); err != nil || !truncated {
+	if _, truncated, err := workspaceview.Search(context.Background(), root, "absent"); err != nil || !truncated {
 		t.Fatalf("large search truncated=%v err=%v", truncated, err)
 	}
 
@@ -185,7 +186,7 @@ func TestWorkspaceLargeSearchAndGitEdges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "large.txt"), make([]byte, runnerWorkspaceFileLimit+8), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "large.txt"), make([]byte, workspaceview.FileLimit+8), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, "binary.txt"), []byte{0, 1}, 0o600); err != nil {
@@ -202,25 +203,25 @@ func TestWorkspaceLargeSearchAndGitEdges(t *testing.T) {
 	cvRGit(t, repo, "add", ".")
 	cvRGit(t, repo, "commit", "-qm", "second")
 	repositories := []domain.RepositoryContext{{WorkspaceDir: "repo"}, {WorkspaceDir: "repo"}}
-	if names := runnerCollectWorkspaceGitRepositories(root, repositories); len(names) != 1 {
+	if names := workspaceview.Repositories(root, repositories); len(names) != 1 {
 		t.Fatalf("repository names=%v", names)
 	}
-	log, err := runnerCollectWorkspaceLog(context.Background(), root, repositories[:1], "repo")
-	if err != nil || len(log["commits"].([]runnerWorkspaceCommit)) < 2 {
+	log, err := workspaceview.Log(context.Background(), root, repositories[:1], "repo")
+	if err != nil || len(log["commits"].([]workspaceview.Commit)) < 2 {
 		t.Fatalf("log=%v err=%v", log, err)
 	}
 	head := strings.TrimSpace(cvRGit(t, repo, "rev-parse", "HEAD"))
-	files, err := runnerCollectWorkspaceCommitFiles(context.Background(), root, repositories[:1], "repo", head)
+	files, err := workspaceview.CommitFiles(context.Background(), root, repositories[:1], "repo", head)
 	if err != nil || len(files) != 1 || files[0].Path != "repo/base.txt" {
 		t.Fatalf("files=%+v err=%v", files, err)
 	}
-	if _, truncated, err := runnerReadWorkspaceBaseFile(context.Background(), root, repositories[:1], "repo/large.txt"); err != nil || !truncated {
+	if _, truncated, err := workspaceview.BaseFile(context.Background(), root, repositories[:1], "repo/large.txt"); err != nil || !truncated {
 		t.Fatalf("large base truncated=%v err=%v", truncated, err)
 	}
-	if _, _, err := runnerReadWorkspaceBaseFile(context.Background(), root, repositories[:1], "repo/binary.txt"); err == nil {
+	if _, _, err := workspaceview.BaseFile(context.Background(), root, repositories[:1], "repo/binary.txt"); err == nil {
 		t.Fatal("binary base accepted")
 	}
-	if _, _, err := runnerReadWorkspaceDiff(context.Background(), root, repositories[:1], "../bad"); err == nil {
+	if _, _, err := workspaceview.Diff(context.Background(), root, repositories[:1], "../bad"); err == nil {
 		t.Fatal("unsafe diff path accepted")
 	}
 }
@@ -284,27 +285,27 @@ func TestWorkspaceRemainingRepositoryEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	repositories := []domain.RepositoryContext{{WorkspaceDir: "other"}}
-	if roots := runnerWorkspaceRepositoryRoots(root, []domain.RepositoryContext{{WorkspaceDir: "."}}); len(roots) != 1 || roots[0].label != "" {
+	if roots := workspaceview.Roots(root, []domain.RepositoryContext{{WorkspaceDir: "."}}); len(roots) != 1 || roots[0].Label != "" {
 		t.Fatalf("dot roots=%+v", roots)
 	}
-	if path, _, ok := runnerFindWorkspaceRepository(root, repositories, ""); !ok || path != filepath.Join(root, "other") {
+	if path, _, ok := workspaceview.FindRepository(root, repositories, ""); !ok || path != filepath.Join(root, "other") {
 		t.Fatalf("single repository path=%q ok=%v", path, ok)
 	}
-	if body, truncated, err := runnerReadWorkspaceBaseFile(context.Background(), root, repositories, "plain.txt"); err != nil || body != "" || truncated {
+	if body, truncated, err := workspaceview.BaseFile(context.Background(), root, repositories, "plain.txt"); err != nil || body != "" || truncated {
 		t.Fatalf("base body=%q truncated=%v err=%v", body, truncated, err)
 	}
-	if body, size, err := runnerReadWorkspaceGitBlob(context.Background(), root, repositories, "plain.txt", "abcdef0"); err != nil || body != "" || size != 0 {
+	if body, size, err := workspaceview.GitBlob(context.Background(), root, repositories, "plain.txt", "abcdef0"); err != nil || body != "" || size != 0 {
 		t.Fatalf("blob body=%q size=%d err=%v", body, size, err)
 	}
-	if _, err := runnerCollectWorkspaceCommitFiles(context.Background(), root, repositories, "missing", "abcdef0"); err == nil {
+	if _, err := workspaceview.CommitFiles(context.Background(), root, repositories, "missing", "abcdef0"); err == nil {
 		t.Fatal("missing commit repository accepted")
 	}
 	broken := filepath.Join(root, "broken")
 	if err := os.MkdirAll(filepath.Join(broken, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	log, err := runnerCollectWorkspaceLog(context.Background(), root, []domain.RepositoryContext{{WorkspaceDir: "broken"}}, "broken")
-	if err != nil || len(log["commits"].([]runnerWorkspaceCommit)) != 0 {
+	log, err := workspaceview.Log(context.Background(), root, []domain.RepositoryContext{{WorkspaceDir: "broken"}}, "broken")
+	if err != nil || len(log["commits"].([]workspaceview.Commit)) != 0 {
 		t.Fatalf("broken log=%v err=%v", log, err)
 	}
 }

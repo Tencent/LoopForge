@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { validCustomModelID } from "./engines";
 import HarnessIcon from "./HarnessIcon";
 import ModelProviderIcon from "./ModelProviderIcon";
+import { usePickerPosition } from "./usePickerPosition";
 import { usePanelPresence } from "./usePanelPresence";
 import "./model-picker.css";
 
 const unavailable = (model) => !!(model.disabled || model.unavailable);
-const menuWidth = 240;
 
 export default function ModelPicker({ models, value, label, open: requestedOpen, disabled = false, onOpenChange, onSelect, onCustomModel, credentialSource, credentialAction }) {
   const canOpen = !disabled && (models.length > 0 || !!onCustomModel || !!credentialAction);
@@ -20,7 +20,6 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
   const identity = `model-picker-${useId().replaceAll(":", "")}`;
   const presence = usePanelPresence(open, 180);
   const [query, setQuery] = useState("");
-  const [position, setPosition] = useState({ top: 0, left: 0, width: menuWidth, maxHeight: 420, placement: "top" });
   const manual = !!onCustomModel && !models.length;
   const customID = query.trim();
   const searchLabel = manual ? "模型 ID" : "搜索模型";
@@ -30,92 +29,16 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
     return models.filter((model) => [model.name, model.id, model.family].filter(Boolean).join(" ").toLocaleLowerCase().includes(needle));
   }, [models, query]);
 
-  const place = useCallback(() => {
-    if (!trigger.current || !panel.current) return;
-    const viewport = window.visualViewport;
-    const minX = (viewport?.offsetLeft || 0) + 8;
-    const minY = (viewport?.offsetTop || 0) + 8;
-    const maxX = minX + (viewport?.width || innerWidth) - 16;
-    const maxY = minY + (viewport?.height || innerHeight) - 16;
-    const anchor = trigger.current.getBoundingClientRect();
-    const anchorTop = Math.max(minY, Math.min(anchor.top, maxY));
-    const anchorBottom = Math.max(minY, Math.min(anchor.bottom, maxY));
-    const width = Math.min(menuWidth, maxX - minX);
-    const list = panel.current.querySelector(".grasp-model-options");
-    const chrome = panel.current.getBoundingClientRect().height - (list?.getBoundingClientRect().height || 0);
-    const desired = Math.min(420, chrome + (list?.scrollHeight || 0));
-    const above = Math.max(0, anchorTop - minY - 6);
-    const below = Math.max(0, maxY - anchorBottom - 6);
-    const placement = below < Math.min(280, desired) && above > below ? "top" : "bottom";
-    const maxHeight = Math.min(420, placement === "top" ? above : below);
-    const height = Math.min(desired, maxHeight);
-    const next = {
-      width,
-      maxHeight,
-      placement,
-      left: Math.max(minX, Math.min(anchor.left, maxX - width)),
-      top: Math.max(minY, Math.min(maxY - height, placement === "top" ? anchorTop - 6 - height : anchorBottom + 6)),
-    };
-    setPosition((old) => Object.keys(next).every((key) => old[key] === next[key]) ? old : next);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (presence.mounted) place();
-  }, [presence.mounted, filtered.length, place]);
+  const position = usePickerPosition({
+    trigger, panel, callbacks, open, mounted: presence.mounted,
+    kind: "model", count: filtered.length,
+  });
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
     const frame = requestAnimationFrame(() => search.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, [open]);
-
-  useEffect(() => {
-    if (!presence.mounted) return;
-    const observer = new ResizeObserver(place);
-    if (panel.current) observer.observe(panel.current);
-    if (trigger.current) observer.observe(trigger.current);
-    const onScroll = (event) => {
-      if (!panel.current?.contains(event.target)) place();
-    };
-    window.addEventListener("resize", place);
-    document.addEventListener("scroll", onScroll, true);
-    window.visualViewport?.addEventListener("resize", place);
-    window.visualViewport?.addEventListener("scroll", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-      document.removeEventListener("scroll", onScroll, true);
-      window.visualViewport?.removeEventListener("resize", place);
-      window.visualViewport?.removeEventListener("scroll", place);
-    };
-  }, [presence.mounted, place]);
-
-  useEffect(() => {
-    if (!open) return;
-    const inside = (target) => panel.current?.contains(target) || trigger.current?.contains(target);
-    const outside = (event) => {
-      if (!inside(event.target)) callbacks.current.onOpenChange(false);
-    };
-    const parentOutside = (event) => {
-      if (event.target !== window.frameElement) callbacks.current.onOpenChange(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    let parentDocument;
-    try {
-      if (window.parent !== window) {
-        parentDocument = window.parent.document;
-        parentDocument.addEventListener("pointerdown", parentOutside);
-        parentDocument.addEventListener("focusin", parentOutside);
-      }
-    } catch {}
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      parentDocument?.removeEventListener("pointerdown", parentOutside);
-      parentDocument?.removeEventListener("focusin", parentOutside);
-    };
   }, [open]);
 
   function choose(model) {

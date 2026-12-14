@@ -400,75 +400,16 @@ func (c *notionConnector) resolveRootForObject(ctx context.Context, obj notionOb
 }
 
 func (c *notionConnector) CallTool(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-	started := time.Now()
-	res, err := c.callToolInner(ctx, tool, args, scope)
-	if res.LatencyMs == 0 {
-		res.LatencyMs = time.Since(started).Milliseconds()
-	}
-	logKnowledgeDebugCall(c.spec, "upstream_notion", strings.TrimSpace(tool), scope, args, res, err)
-	return res, err
+	return callDocumentTool(ctx, c, c.spec, "Notion ", tool, args, scope)
 }
 
-func (c *notionConnector) callToolInner(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	switch strings.TrimSpace(tool) {
-	case WeKnoraToolListKnowledgeBases:
-		started := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, CallTimeout)
-		defer cancel()
-		snap, err := c.loadHierarchy(cctx, false)
-		if err != nil {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable, LatencyMs: time.Since(started).Milliseconds()}, err
-		}
-		kept := make([]Source, 0, len(snap.sources))
-		var targets []string
-		for _, src := range snap.sources {
-			if !notionScopeAllows(scope, src.ID) {
-				continue
-			}
-			kept = append(kept, src)
-			if len(targets) < maxKnowledgeReadTargets {
-				targets = append(targets, firstNonEmpty(src.Name, src.ID))
-			}
-		}
-		status := domain.KnowledgeStatusHit
-		if len(kept) == 0 {
-			status = domain.KnowledgeStatusEmpty
-		}
-		raw, err := json.Marshal(map[string]any{"knowledge_bases": kept, "status": status})
-		return CallResult{
-			Status:    status,
-			Text:      string(raw),
-			Hits:      len(kept),
-			Targets:   targets,
-			Citeable:  false,
-			LatencyMs: time.Since(started).Milliseconds(),
-		}, err
-	case WeKnoraToolListDocuments:
-		kbID := strings.TrimSpace(argString(args["knowledge_base_id"]))
-		keyword := strings.TrimSpace(argString(args["keyword"]))
-		page := argInt(args["page"], 1)
-		pageSize := argInt(args["page_size"], 20)
-		return c.execListDocs(ctx, kbID, keyword, page, pageSize, scope)
-	case WeKnoraToolSearchKnowledge:
-		query := strings.TrimSpace(argString(args["query"]))
-		if query == "" {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, "query 不能为空")
-		}
-		reqIDs := extractSearchKBIDs(args)
-		limit := argInt(args["limit"], 10)
-		return c.execSearch(ctx, query, reqIDs, limit, scope)
-	case WeKnoraToolReadDocument:
-		docID := extractReadDocID(args)
-		offset := argInt(args["offset"], 0)
-		limit := argInt(args["limit"], 20)
-		query := strings.TrimSpace(argString(args["query"]))
-		return c.execReadDoc(ctx, docID, offset, limit, query, scope)
-	default:
-		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, fmt.Sprintf("Notion 连接器不支持只读工具 %q", tool))
+func (c *notionConnector) toolSources(ctx context.Context, scope SourceScope) ([]Source, func(string) bool, error) {
+	// Tool calls may reuse the cached hierarchy. Scope IDs may contain dashes.
+	snap, err := c.loadHierarchy(ctx, false)
+	if err != nil {
+		return nil, nil, err
 	}
+	return snap.sources, func(id string) bool { return notionScopeAllows(scope, id) }, nil
 }
 
 func (c *notionConnector) execListDocs(ctx context.Context, kbID, keyword string, page, pageSize int, scope SourceScope) (CallResult, error) {
@@ -520,40 +461,11 @@ func (c *notionConnector) execListDocs(ctx context.Context, kbID, keyword string
 			URL:             obj.URL,
 		})
 	}
-	paged, total, page, pageSize := paginateSlice(docs, page, pageSize)
-	status := domain.KnowledgeStatusHit
-	if len(paged) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	var targets []string
-	for _, doc := range paged {
-		if len(targets) >= maxKnowledgeReadTargets {
-			break
-		}
-		if lbl := clipCatalogText(firstNonEmpty(doc.Title, doc.ID), 120); lbl != "" {
-			targets = append(targets, lbl)
-		}
-	}
-	raw, err := json.Marshal(map[string]any{
-		"documents": paged,
-		"total":     total,
-		"page":      page,
-		"pageSize":  pageSize,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(paged),
-		Targets:   targets,
-		Citeable:  false,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentPage(docs, page, pageSize, started, func(doc docItem) string { return firstNonEmpty(doc.Title, doc.ID) })
 }
 
 func (c *notionConnector) execSearch(ctx context.Context, query string, reqIDs []string, limit int, scope SourceScope) (CallResult, error) {
-	if limit <= 0 || limit > 30 {
-		limit = 10
-	}
+
 	scopedIDs, err := notionFilterScopeIDs(scope, reqIDs)
 	if err != nil {
 		return CallResult{Status: domain.KnowledgeStatusUnavailable}, err
@@ -647,8 +559,6 @@ func (c *notionConnector) execSearch(ctx context.Context, query string, reqIDs [
 	}
 	results := make([]hitPayload, 0, len(candidates))
 	evidences := make([]domain.KnowledgeEvidence, 0, len(candidates))
-	var targets []string
-	seenTarget := map[string]bool{}
 
 	for _, item := range candidates {
 		snippet := firstNonEmpty(item.previewTxt, item.title)
@@ -668,31 +578,8 @@ func (c *notionConnector) execSearch(ctx context.Context, query string, reqIDs [
 			Title:        clipCatalogText(item.title, 120),
 		}
 		evidences = append(evidences, ev)
-		if lbl := clipCatalogText(firstNonEmpty(ev.Title, ev.DocumentID), 120); lbl != "" && !seenTarget[lbl] && len(targets) < maxKnowledgeReadTargets {
-			seenTarget[lbl] = true
-			targets = append(targets, lbl)
-		}
 	}
-
-	status := domain.KnowledgeStatusHit
-	if len(results) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	raw, err := json.Marshal(map[string]any{
-		"query":   query,
-		"mode":    "search",
-		"status":  status,
-		"results": results,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(results),
-		Targets:   targets,
-		Evidences: evidences,
-		Citeable:  true,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentMatches(query, "search", results, evidences, started)
 }
 
 func (c *notionConnector) execReadDoc(ctx context.Context, docID string, offset, limit int, query string, scope SourceScope) (CallResult, error) {

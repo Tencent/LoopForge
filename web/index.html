@@ -6,7 +6,7 @@
   <title>LoopForge · AI 协作交付平台</title>
   <script src="/boot-theme.js?v=20261031boot1"></script>
   <meta name="loopforge-chat-assets" content="">
-  <script src="/boot.js"></script>
+  <script src="/boot.js" data-dictionary-src="/i18n-en.js"></script>
   <link rel="preload" as="script" href="/app.js">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="/app/evolution-benchmark.css">
   <link rel="stylesheet" href="/app/evolution-maintenance.css">
   <link rel="stylesheet" href="/app/frame.css">
-  <link rel="stylesheet" href="/chat-codex.css?v=20261031drawer">
+  <link rel="stylesheet" href="/app/chat-frame.css">
   <link rel="stylesheet" href="/app/harness-icons.css">
   <link rel="stylesheet" href="/app/navigation.css">
   <link rel="stylesheet" href="/app/platform-updates.css">
@@ -77,7 +77,6 @@
     @keyframes boot-loader-spin{to{transform:rotate(360deg)}}
     @media (prefers-reduced-motion:reduce){.boot-loader-spin{animation:none}.boot-loader{transition:none}}
   </style>
-  <script src="/i18n-en.js"></script>
   <script src="/i18n.js"></script>
   <script src="/native-validation.js"></script>
 </head>
@@ -1187,7 +1186,15 @@
       <select id="squadProject" class="select" required></select>
       <label class="modal-label" for="squadGoal">任务目标</label>
       <textarea id="squadGoal" class="textarea" rows="3" required placeholder="描述要交付的结果和验收条件"></textarea>
-      <fieldset class="squad-roster"><legend>小队成员</legend><div id="squadMembers"></div></fieldset>
+      <fieldset class="squad-roster">
+        <legend>小队成员</legend>
+        <div class="squad-search">
+          <input id="squadRoleSearch" class="input" type="search" autocomplete="off" aria-controls="squadMembers">
+          <span id="squadRoleCount" role="status"></span>
+        </div>
+        <div id="squadMembers" data-i18n-skip></div>
+        <div id="squadNoResults" role="status" hidden></div>
+      </fieldset>
       <div class="wizard-grid">
         <label>首位成员<select id="squadFirst" class="select" required></select></label>
         <label>最多轮次<input id="squadLimit" type="number" min="1" max="16" value="6" required></label>
@@ -1673,6 +1680,7 @@
   <script src="/app/skillhub.js"></script>
   <script src="/app/runners.js"></script>
   <script src="/app/runner-resources.js"></script>
+  <script src="/app/squad.js"></script>
   <script src="/app/runs.js"></script>
   <script src="/app/run-activation.js"></script>
   <script src="/app/platform-ssh-hosts.js"></script>
@@ -1694,7 +1702,7 @@
   <script src="/app/sidebar-mode-motion.js"></script>
   <script src="/app/sliding-tabs.js?v=20261121lang1"></script>
   <script src="/app/knowledge.js"></script>
-  <script src="/knowledge.js?v=20261113evo1"></script>
+  <script src="/app/evolution-ui.js"></script>
   <script src="/evolution.js?v=20261126rsi17"></script>
   <script src="/app/evolution-simple.js?v=20261125rsi3"></script>
   <script src="/app/evolution-review.js?v=20261125rsi7"></script>

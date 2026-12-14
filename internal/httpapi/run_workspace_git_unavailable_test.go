@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/workspaceview"
 )
 
 func TestRunWorkspaceFilesRemainBrowsableWhenConversationGitIsUnavailable(t *testing.T) {
@@ -64,7 +65,7 @@ func TestRunWorkspaceFilesRemainBrowsableWhenConversationGitIsUnavailable(t *tes
 			}
 			var info struct {
 				Available, GitUnavailable bool
-				Changes                   []workspaceChange
+				Changes                   []workspaceview.Change
 				Repositories              []string
 				Warning                   string
 			}
@@ -72,7 +73,7 @@ func TestRunWorkspaceFilesRemainBrowsableWhenConversationGitIsUnavailable(t *tes
 			if !info.Available || !info.GitUnavailable || info.Warning == "" || len(info.Changes) != 0 || len(info.Repositories) != 1 || info.Repositories[0] != "ledger" {
 				t.Errorf("workspace overview = %+v", info)
 			}
-			var tree struct{ Entries []workspaceEntry }
+			var tree struct{ Entries []workspaceview.Entry }
 			get(t, "/tree?path=ledger", http.StatusOK, &tree)
 			if len(tree.Entries) != 1 || tree.Entries[0].Path != "ledger/README.md" {
 				t.Errorf("tree = %+v", tree)
@@ -82,7 +83,7 @@ func TestRunWorkspaceFilesRemainBrowsableWhenConversationGitIsUnavailable(t *tes
 			if file.Content != "updated balance\n" {
 				t.Errorf("working file = %q", file.Content)
 			}
-			var search struct{ Results []workspaceSearchResult }
+			var search struct{ Results []workspaceview.SearchResult }
 			get(t, "/search?q=updated", http.StatusOK, &search)
 			if len(search.Results) != 1 || search.Results[0].Path != "ledger/README.md" {
 				t.Errorf("search = %+v", search)
@@ -93,8 +94,8 @@ func TestRunWorkspaceFilesRemainBrowsableWhenConversationGitIsUnavailable(t *tes
 					var result struct {
 						GitUnavailable bool
 						Warning, Diff  string
-						Commits        []workspaceCommit
-						Files          []workspaceCommitFile
+						Commits        []workspaceview.Commit
+						Files          []workspaceview.CommitFile
 					}
 					get(t, path, http.StatusOK, &result)
 					if !result.GitUnavailable || result.Warning == "" || result.Diff != "" || len(result.Commits)+len(result.Files) != 0 {

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import HarnessIcon from "./HarnessIcon";
+import { usePickerPosition } from "./usePickerPosition";
 import { usePanelPresence } from "./usePanelPresence";
 import "./permission-picker.css";
 
@@ -24,37 +25,12 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
   callbacks.current = { onSelect, onOpenChange };
   const identity = `permission-picker-${useId().replaceAll(":", "")}`;
   const presence = usePanelPresence(open, 160);
-  const [position, setPosition] = useState({ top: 0, left: 0, width: 260, maxHeight: 360, placement: "top" });
   const current = options.find((mode) => mode.id === value) || (placeholder ? null : options[0]);
 
-  const place = useCallback(() => {
-    if (!trigger.current || !panel.current) return;
-    const viewport = window.visualViewport;
-    const minX = (viewport?.offsetLeft || 0) + 8;
-    const minY = (viewport?.offsetTop || 0) + 8;
-    const maxX = minX + (viewport?.width || window.innerWidth) - 16;
-    const maxY = minY + (viewport?.height || window.innerHeight) - 16;
-    const anchor = trigger.current.getBoundingClientRect();
-    const width = Math.max(0, Math.min(260, maxX - minX));
-    const desiredHeight = panel.current.scrollHeight + 2;
-    const above = Math.max(0, Math.min(anchor.top, maxY) - minY - 6);
-    const below = Math.max(0, maxY - Math.max(anchor.bottom, minY) - 6);
-    const placement = above >= desiredHeight || above >= below ? "top" : "bottom";
-    const maxHeight = Math.max(0, Math.min(maxY - minY, placement === "top" ? above : below));
-    const height = Math.min(desiredHeight, maxHeight);
-    const next = {
-      width,
-      maxHeight,
-      placement,
-      left: Math.max(minX, Math.min(anchor.left, maxX - width)),
-      top: Math.max(minY, Math.min(maxY - height, placement === "top" ? anchor.top - height - 6 : anchor.bottom + 6)),
-    };
-    setPosition((old) => Object.keys(next).every((key) => old[key] === next[key]) ? old : next);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (presence.mounted) place();
-  }, [presence.mounted, options.length, place]);
+  const position = usePickerPosition({
+    trigger, panel, callbacks, open, mounted: presence.mounted,
+    kind: "permission", count: options.length,
+  });
 
   useEffect(() => {
     if (!open || !presence.mounted) return;
@@ -68,56 +44,6 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
     });
     return () => cancelAnimationFrame(frame);
   }, [open, presence.mounted]);
-
-  useEffect(() => {
-    if (!presence.mounted) return;
-    const observer = new ResizeObserver(place);
-    if (trigger.current) observer.observe(trigger.current);
-    if (panel.current) observer.observe(panel.current);
-    const scroll = (event) => {
-      if (!panel.current?.contains(event.target)) place();
-    };
-    window.addEventListener("resize", place);
-    document.addEventListener("scroll", scroll, true);
-    window.visualViewport?.addEventListener("resize", place);
-    window.visualViewport?.addEventListener("scroll", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-      document.removeEventListener("scroll", scroll, true);
-      window.visualViewport?.removeEventListener("resize", place);
-      window.visualViewport?.removeEventListener("scroll", place);
-    };
-  }, [presence.mounted, place]);
-
-  useEffect(() => {
-    if (!open) return;
-    const inside = (target) => trigger.current?.contains(target) || panel.current?.contains(target);
-    const outside = (event) => {
-      if (!inside(event.target)) callbacks.current.onOpenChange(false);
-    };
-    const parentOutside = (event) => {
-      if (event.target !== window.frameElement) callbacks.current.onOpenChange(false);
-    };
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
-    let parentDocument;
-    try {
-      if (window.parent !== window) {
-        parentDocument = window.parent.document;
-        parentDocument.addEventListener("pointerdown", parentOutside, true);
-        parentDocument.addEventListener("focusin", parentOutside, true);
-      }
-    } catch {
-      // A cross-origin host cannot expose its document to the embedded app.
-    }
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside, true);
-      parentDocument?.removeEventListener("pointerdown", parentOutside, true);
-      parentDocument?.removeEventListener("focusin", parentOutside, true);
-    };
-  }, [open]);
 
   function close(returnFocus = false) {
     if (returnFocus) trigger.current?.focus({ preventScroll: true });

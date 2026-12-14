@@ -1,8 +1,3 @@
-function renderAgentsLegacy(){
-  const list=$('#agentList');list.innerHTML=state.data.agents.map(a=>`<div class="agent-card ${state.selectedAgent===a.id?'active':''}" data-id="${a.id}"><div class="agent-card-top"><h3>${escapeHTML(a.name)}</h3><span class="pill">v${a.version}</span></div><p>${escapeHTML(a.description||'暂无说明')}</p><div class="chips"><span class="chip">${a.rules?.length||0} rules</span><span class="chip">${a.skills?.length||0} skills</span><span class="chip">${a.mcpServers?.length||0} MCP</span></div></div>`).join('');
-  list.querySelectorAll('.agent-card').forEach(el=>el.onclick=()=>selectAgent(state.data.agents.find(a=>a.id===el.dataset.id)));
-  if(!state.selectedAgent&&state.data.agents[0])selectAgent(state.data.agents[0],false);
-}
 function agentDisplayName(agent){
   const platformOwned=!agent.projectId||agent.projectId==='platform';
   return platformOwned&&agent.id==='baseline-align-resolver'&&agent.name==='基线对齐执行员'
@@ -161,8 +156,6 @@ function bindAgentModalInputs(){
 }
 function syncAgentTabIndicators(){$$('#agentsView .agent-tabs, #agentModal .agent-tabs').forEach(syncTabIndicator)}
 if(typeof document!=='undefined'&&document.fonts?.ready)document.fonts.ready.then(()=>syncAgentTabIndicators()).catch(()=>{});
-function pickerHTML(items,selected,prefix){return `<input class="input picker-filter" data-picker-filter="${prefix}" placeholder="筛选名称或说明…">${(items||[]).map(x=>`<label class="asset-check"><input type="checkbox" name="${prefix}" value="${x.id}" ${(selected||[]).includes(x.id)?'checked':''}><span>${escapeHTML(x.name)}<small>${escapeHTML(x.description||x.id)}</small></span></label>`).join('')||'<span class="type-label">暂无可用资产，请先到对应的资产管理页面添加</span>'}`}
-function bindPickerFilters(root){(root||document).querySelectorAll('[data-picker-filter]').forEach(input=>input.oninput=()=>{const q=input.value.trim().toLowerCase();input.parentElement.querySelectorAll('.asset-check').forEach(row=>row.hidden=!!q&&!row.textContent.toLowerCase().includes(q))})}
 function executorOptions(selected){
   const executors=state.data.executors||[];
   const items=executors.filter(executor=>executorConfigured(executor.id));
@@ -579,10 +572,6 @@ function setAgentCreateStep(step){
   if(n===3)renderAgentCreateReview();
   syncAgentModalChrome();
   syncTabIndicator($('#agentForm [data-wizard-steps="agent-create"]'));
-}
-function setAgentWizardStep(step){
-  if(state.agentModalMode==='create')return setAgentCreateStep(step);
-  setAgentTab(AGENT_TABS[Math.max(1,Math.min(4,Number(step)||1))-1]);
 }
 function renderAgentCreateReview(){
   const host=$('#agentCreateReview'),f=$('#agentForm');if(!host||!f)return;

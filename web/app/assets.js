@@ -20,7 +20,6 @@ function assetFindVisible(id){if(!id)return null;const owned=assetScopeItems('pr
 // Platform-owned assets (projectId "platform", e.g. generic-docker) have no
 // project entry; they read as 平台 rather than the raw id.
 function assetOwnerProjectName(a){return (state.data.projects||[]).find(p=>p.id===a?.projectId)?.name||(a?.projectId&&a.projectId!=='platform'?a.projectId:'')}
-function assetProjectName(a){return assetOwnerProjectName(a)||'平台'}
 // Names people typed stay as typed in English mode (data-i18n-skip): even a
 // whole-string dictionary hit would rename a project called 「测试」 to Testing.
 // Only the 平台 fallback is product copy and still translates.

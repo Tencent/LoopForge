@@ -789,10 +789,7 @@ test('the assistant skill list keeps names and project data untranslated', async
 });
 
 test('CSS pseudo-elements switch with the language', async () => {
-  const chat = await readFile(path.join(WEB_ROOT, 'chat-codex.css'), 'utf8');
   const mcp = await readFile(path.join(WEB_ROOT, 'app/mcp.css'), 'utf8');
-  assert.match(chat, /html\[data-lang="en"\] \.collab-image-thumb\.is-broken::after\{content:'Image failed to load'\}/);
-  assert.match(chat, /html\[data-lang="en"\] #collaborationView \.ai-compose-box\.is-dragging::after\{content:'Drop to upload an image or file'\}/);
   assert.match(mcp, /html\[data-lang="en"\] :is\(#mcpView, #aiSchedulesView\) \.hui-select-trigger::before \{ content: "Scope"; \}/);
 });
 

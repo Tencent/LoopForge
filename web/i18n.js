@@ -92,7 +92,15 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLangMotion, { once: true });
   else startLangMotion();
 
-  if (lang !== 'en') return;
+})();
+
+(function installEnglish() {
+  if (window.lfLang() !== 'en') return;
+  const dictionary = document.getElementById('lfEnglishDictionary');
+  if (dictionary && !window.LF_I18N_EN) {
+    dictionary.addEventListener('load', installEnglish, { once: true });
+    return;
+  }
 
   const fragmentsDict = window.LF_I18N_EN || {};
   const dict = {...window.LF_I18N_EXACT_EN, ...fragmentsDict};

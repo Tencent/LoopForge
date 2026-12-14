@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/workspaceview"
 )
 
 func TestNestedSOPWorkspaceReviewAndRestore(t *testing.T) {
@@ -105,7 +106,7 @@ func TestNestedSOPWorkspaceReviewAndRestore(t *testing.T) {
 		var info struct {
 			Available, ReadOnly bool
 			Repositories        []string
-			Changes             []workspaceChange
+			Changes             []workspaceview.Change
 		}
 		if err := json.Unmarshal(raw, &info); err != nil || !info.Available || !info.ReadOnly || len(info.Repositories) != 3 {
 			t.Fatalf("expected a readable shared workspace with three repositories: %s (%v)", raw, err)

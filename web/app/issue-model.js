@@ -191,12 +191,6 @@ function inferSOPLane(wf){
 }
 function sopLaneLabel(lane){return ({product:'产品',frontend:'前端',backend:'后端',design:'设计',repair:'修复',other:'其他'})[lane]||'其他'}
 function laneStatusLabel(status){return ({not_started:'未开始',active:'进行中',waiting:'待确认',attention:'需要介入',succeeded:'已完成',closed:'已闭环'})[status]||status||'未开始'}
-function isRequirementWorkItem(issue){
-  const kind=String(issue?.kind||'').toLowerCase();
-  const source=String(issue?.source||'').toLowerCase();
-  if(source==='gongfeng'||kind==='issue')return false;
-  return kind==='requirement'||source==='tapd'||source==='local'||source==='';
-}
 function projectSOPBindings(project){
   const listed=(project?.sopBindings||[]).filter(b=>String(b.workflowId||'').trim());
   if(listed.length)return listed.slice().sort((a,b)=>(Number(a.order)||0)-(Number(b.order)||0));
@@ -238,12 +232,6 @@ function playbookNames(project,id){
     const wf=(state.data.workflows||[]).find(w=>w.id===b.workflowId);
     return wf?.name||b.workflowId;
   }).filter(Boolean);
-}
-function materializePlaybook(draft){
-  const bindings=projectSOPBindings(draft).map((b,i)=>({workflowId:b.workflowId,order:i+1,assigneeUserId:Number(b.assigneeUserId)||0}));
-  draft.sopBindings=bindings;
-  if(bindings.length)draft.workflowId=bindings[0].workflowId;
-  return bindings;
 }
 // 不使用 LOOP 的需求在对话里澄清和改代码；选一个 LOOP 触发后服务端会清掉这个标记。
 function issueWithoutSOP(issue){
@@ -347,12 +335,6 @@ function issueSOPQuickAdds(issue,boundIds){
     if(!workflowId||boundIds.has(workflowId))return null;
     const wf=(state.data.workflows||[]).find(w=>w.id===workflowId);
     return {lane:lane.id,label:lane.label,workflowId,name:wf?.name||lane.label};
-  }).filter(Boolean);
-}
-function playbookStepNames(book){
-  return (book?.bindings||[]).map(b=>{
-    const wf=(state.data.workflows||[]).find(w=>w.id===b.workflowId);
-    return wf?.name||b.workflowId;
   }).filter(Boolean);
 }
 function issueLaneDots(issue){

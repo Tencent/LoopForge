@@ -59,9 +59,8 @@ type SkillSource struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// SkillFileRef describes one binary file of a skill. Path is relative to the
-// skill directory and validated by ValidateRelativeFilePath.
-type SkillFileRef struct {
+// AssetFileRef describes a relative file in a skill or stdio MCP source tree.
+type AssetFileRef struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256,omitempty"`
@@ -70,6 +69,10 @@ type SkillFileRef struct {
 	Mode      uint32    `json:"mode,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
+
+// Preserve the existing names used by API consumers.
+type SkillFileRef = AssetFileRef
+type MCPFileRef = AssetFileRef
 
 type MCPServerDefinition struct {
 	ID               string            `json:"id"`
@@ -111,14 +114,6 @@ func (server MCPServerDefinition) VisibleToRole(projectID string, userID int64) 
 	default:
 		return true
 	}
-}
-
-type MCPFileRef struct {
-	Path      string    `json:"path"`
-	Size      int64     `json:"size"`
-	SHA256    string    `json:"sha256,omitempty"`
-	Mode      uint32    `json:"mode,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
 type AgentAssetBundle struct {

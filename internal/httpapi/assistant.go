@@ -181,15 +181,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		return
 	}
 	defer h.active.Delete(fmt.Sprintf("%d/%s", ownerID, req.SessionID))
-	if err := h.bindSOPDesignerTranscript(ownerID, &req); err != nil {
-		c.JSON(409, gin.H{"error": err.Error()})
+	prepared := h.prepareAssistantTurn(c, &req, ownerID, stored, shared, directTurn)
+	if prepared == nil {
 		return
 	}
-	old, exists := h.repo.AssistantSession(ownerID, req.SessionID)
-	if !restoreAssistantActivities(req.Messages, old.Messages) {
-		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
-		return
-	}
+	old, exists, user := prepared.session, prepared.exists, prepared.user
+	cliModel, runnerLogin := prepared.model, prepared.runner.ID != ""
 	if !exists && !shared && strings.TrimSpace(req.ProjectID) != "" && !req.sopDesigner() {
 		// A brand-new project conversation is shared with its project from
 		// the first turn. Counting that turn as shared claims the generation
@@ -197,81 +194,6 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		// create) in the first turn can wait for the speaker's approval card
 		// instead of failing for a missing approval context.
 		shared = true
-	}
-	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
-		return
-	}
-	req.Model = h.assistantChatRequestModel(req, old, stored)
-	cliEngine, _ := assistantModelEngine(req.Model)
-	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
-	runnerLogin := loginRunner.ID != ""
-	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
-	if refusal != "" {
-		c.JSON(400, gin.H{"error": refusal})
-		return
-	}
-	req.Model = model
-	if err := h.validateAssistantTriggerHistory(ownerID, req); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	if shared {
-		if exists {
-			if !sharedTranscriptPrefix(old.Messages, req.Messages) {
-				c.JSON(409, gin.H{"error": "共享会话已更新，请重新打开后发送"})
-				return
-			}
-			for i := len(old.Messages); i < len(req.Messages); i++ {
-				if req.Messages[i].Role != "user" {
-					c.JSON(400, gin.H{"error": "不能伪造共享回复"})
-					return
-				}
-				if req.Messages[i].CreatedAt.IsZero() {
-					req.Messages[i].CreatedAt = time.Now().UTC()
-				}
-				req.Messages[i].AuthorID = user.ID
-				req.Messages[i].AuthorName = user.LoginName
-				req.Messages[i].SpeakerName = ""
-				req.Messages[i].SpeakerAgentID = ""
-			}
-		}
-	} else {
-		// Generations stamp their question before this point; a direct chat
-		// call stamps it here so personal messages also carry a send time.
-		for i := len(old.Messages); i < len(req.Messages); i++ {
-			if req.Messages[i].Role == "user" && req.Messages[i].CreatedAt.IsZero() {
-				req.Messages[i].CreatedAt = time.Now().UTC()
-			}
-		}
-	}
-	if err := h.authorizeWorkbenchTurn(c, &req, user.ID); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	catalogEngine, _ := assistantModelEngine(req.Model)
-	var catalog assistantModelCatalog
-	if catalogEngine == assistantEngineCodeBuddy {
-		_, modelID := assistantModelEngine(req.Model)
-		catalog = h.turnCatalog(c.Request.Context(), user, modelID)
-	}
-	if !runnerLogin {
-		selected, err := assistantTurnCatalogModel(req.Model, catalog, user, req.RequireExactModel)
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		req.Model = selected
-	}
-	cliEngine, _ = assistantModelEngine(req.Model)
-	req.Executor = cliEngine
-	cliModel, err := h.resolveAssistantTurnModel(c.Request.Context(), user, req.Model, req.Effort, loginRunner)
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	if refusal := assistantEngineSwitchRefusal(assistantConversationEngine(req.Messages, h.forkExecutor(c, old, user.ID)), req.Model); refusal != "" {
-		c.JSON(409, gin.H{"error": refusal})
-		return
 	}
 	sink, _ := c.Request.Context().Value(assistantGenerationSinkKey{}).(func(string, any))
 	if sink == nil {
@@ -562,23 +484,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	var turn string
 	generate := h.generate
 	if generate == nil {
-		resume := false
-		var workspaceRepositoryHash string
 		var initialCheckpoint assistantNativeCheckpoint
-		branch := false
-		rewritten := false
-		if saved, err := loadAssistantConversation(h.repo, assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); err == nil {
-			branch = saved.ParentSessionID != ""
-			rewritten = saved.HistoryRevision > 0
-		}
-		if saved, err := loadAssistantConversation(h.repo, user.ID, req.SessionID); err == nil && saved.ParentSessionID == "" && len(req.Messages) > 1 && !shared && !rewritten {
-			resume = true
-		}
-		cliSessionID := req.SessionID
-		if shared || branch || rewritten || c.Request.Context().Value(assistantFreshCLIKey{}) == true {
-			resume = false
-			cliSessionID = newAssistantSessionID()
-		}
 		if shared {
 			saved, ok := h.repo.AssistantSession(ownerID, req.SessionID)
 			if !ok {
@@ -592,36 +498,21 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				return
 			}
 			defer nativeSession.Close()
-			resume = nativeSession.resume
 			// begin records the submitted messages. Keep the preceding checkpoint
 			// for rebuilding this turn's input if the first phase cannot start.
 			initialCheckpoint = nativeSession.checkpoint
-			cliSessionID = initialCheckpoint.SessionID
-			workspaceRepositoryHash = initialCheckpoint.WorkspaceRepositoryHash
 			if err = nativeSession.begin(); err != nil {
 				failSetup(err)
 				return
 			}
 			cliRoot = nativeSession.root
 		}
-		// A conversation stays on one CLI. A mismatch is a transcript from
-		// before that rule, and it starts a fresh CLI session.
-		turnEngine, _ := assistantModelEngine(req.Model)
-		if nativeSession == nil {
-			if state := readAssistantEngineState(cliRoot); state.Engine != turnEngine || state.HistoryRevision != savedConversation.HistoryRevision {
-				resume = false
-				cliSessionID = newAssistantSessionID()
-			} else if state.SessionID != "" {
-				cliSessionID = state.SessionID
-				resume = !state.Unstarted
-				workspaceRepositoryHash = state.WorkspaceRepositoryHash
-			}
-		}
+		journal := newAssistantCLIJournal(cliRoot, nativeSession, initialCheckpoint, req, savedConversation, c.Request.Context().Value(assistantFreshCLIKey{}) == true)
 		promptForTurn := func() string {
-			if nativeSession != nil && resume {
+			if nativeSession != nil && journal.resume {
 				return assistantIncrementalPrompt(req, initialCheckpoint)
 			}
-			return h.turnPrompt(req, sourceRoot, resume)
+			return h.turnPrompt(req, sourceRoot, journal.resume)
 		}
 		turn = promptForTurn()
 		switchMode := func(mode string) error {
@@ -646,8 +537,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				reportRemovedConversationSkillLinks(ctx, u, paths, toolSession.Notify)
 			}
 			for switches := 0; switches < 8; switches++ {
-				if !resume {
-					workspaceRepositoryHash = ""
+				if !journal.resume {
+					journal.state.WorkspaceRepositoryHash = ""
 				}
 				req.workspaceMode = toolSession.RuntimeMode == domain.AssistantModeWorkspace
 				if err := h.writeConversationAssets(cliRoot, req, reportSkillLinks); err != nil {
@@ -658,9 +549,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					return "", err
 				}
 				system := assistantSystemPromptForRequest(req, approvalMode)
-				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine) + conversationIssueAttachmentNote(cliRoot, h.repo, req, turnEngine)
+				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, journal.state.Engine) + conversationIssueAttachmentNote(cliRoot, h.repo, req, journal.state.Engine)
 				projectCredentialNote := projectCredentialNotes.changes
-				if !resume && projectCredentialNote == "" {
+				if !journal.resume && projectCredentialNote == "" {
 					projectCredentialNote = projectCredentialNotes.initial
 				}
 				var sentRepositoryHash string
@@ -668,13 +559,13 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					system = req.language.Text(assistantWorkspaceSystemPrompt, assistantEnglishWorkspace)
 					prefix := system + req.language.Text("\n审批模式：", "\nApproval mode: ") + approvalMode + ".\n"
 					var repositoryPrompt string
-					repositoryPrompt, sentRepositoryHash, err = h.workspaceRepositoryPrompt(toolSession, cliRoot, workspaceRepositoryHash, len(prefix)+len(phasePrompt))
+					repositoryPrompt, sentRepositoryHash, err = h.workspaceRepositoryPrompt(toolSession, cliRoot, journal.state.WorkspaceRepositoryHash, len(prefix)+len(phasePrompt))
 					if err != nil {
 						return "", err
 					}
 					if sentRepositoryHash != "" {
 						// The journal's catalogue is uncertain until the phase completes.
-						workspaceRepositoryHash = ""
+						journal.state.WorkspaceRepositoryHash = ""
 					}
 					phasePrompt = prefix + repositoryPrompt + projectCredentialNote + phasePrompt
 				} else if !req.sopDesigner() {
@@ -686,47 +577,21 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				if len(toolSession.KnowledgeRefs) > 0 {
 					if kbCtx := knowledgeReferencePromptContext(ctx, h.deps, u.ID, toolSession.KnowledgeRefs); kbCtx != "" {
 						system += "\n" + kbCtx
-						if resume || req.workspaceMode {
+						if journal.resume || req.workspaceMode {
 							phasePrompt = kbCtx + "\n" + phasePrompt
 						}
 					}
 				}
-				cliReq := assistantCLIRequest{Executor: req.Executor, Prompt: phasePrompt, Model: cliModel, Effort: req.Effort, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: mcp, Settings: settings, SystemPrompt: system, SessionRoot: cliRoot, RunnerLogin: runnerLogin, OnUsage: func(usage domain.TokenUsage) {
+				cliReq := assistantCLIRequest{Executor: req.Executor, Prompt: phasePrompt, Model: cliModel, Effort: req.Effort, SessionID: journal.state.SessionID, Resume: journal.resume, UserID: u.ID, Native: true, MCPConfig: mcp, Settings: settings, SystemPrompt: system, SessionRoot: cliRoot, RunnerLogin: runnerLogin, OnUsage: func(usage domain.TokenUsage) {
 					turnUsage.add(domain.PriceScheduleExecutionUsage(replyModel, usage))
 				}, Workspace: req.workspaceMode, RemoteBinary: req.workspaceMode || toolSession.ExecutionRunnerID != "", Execute: h.conversationExecutor(toolSession, cliRoot)}
 				cliReq.ImageInput = conversationHasImageAttachments(req)
 				// Mode handoffs resume a journal which already has the user turn.
-				if switches == 0 || !resume {
+				if switches == 0 || !journal.resume {
 					cliReq.ImagePaths = conversationTurnImagePaths(cliRoot, req)
 				}
-				persistAttempt := func(unstarted bool) error {
-					if nativeSession != nil {
-						nativeSession.checkpoint.Unstarted = unstarted
-						nativeSession.checkpoint.WorkspaceRepositoryHash = workspaceRepositoryHash
-						return nativeSession.writeCheckpoint()
-					}
-					return writeAssistantEngineState(cliRoot, assistantEngineState{
-						Engine: turnEngine, SessionID: cliSessionID, Unstarted: unstarted,
-						HistoryRevision: savedConversation.HistoryRevision, WorkspaceRepositoryHash: workspaceRepositoryHash,
-					})
-				}
-				if err = persistAttempt(!resume); err != nil {
+				if err = journal.prepareDispatch(&cliReq); err != nil {
 					return "", err
-				}
-				execute := cliReq.Execute
-				cliReq.Execute = func(ctx context.Context, workspace string, command runtime.CommandSpec, credentials runtime.RunCredentials, sink runtime.EventSink) (string, error) {
-					// Persist uncertainty before dispatch: losing the response must
-					// not turn a potentially executed request into a fresh session.
-					if err := persistAttempt(false); err != nil {
-						return "", err
-					}
-					out, err := execute(ctx, workspace, command, credentials, sink)
-					if !resume && errors.Is(err, runtime.ErrConversationNotStarted) {
-						if saveErr := persistAttempt(true); saveErr != nil {
-							return "", fmt.Errorf("%w; 保存启动状态失败：%v", err, saveErr)
-						}
-					}
-					return out, err
 				}
 				var modeEvents assistantModeEventFilter
 				var progressed atomic.Bool
@@ -744,8 +609,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				}
 				raw, _, err := runAssistantCLI(ctx, cliReq, u, relay)
 				if err == nil && ctx.Err() == nil && sentRepositoryHash != "" {
-					workspaceRepositoryHash = sentRepositoryHash
-					if saveErr := persistAttempt(false); saveErr != nil {
+					journal.state.WorkspaceRepositoryHash = sentRepositoryHash
+					if saveErr := journal.persist(false); saveErr != nil {
 						log.Printf("assistant save workspace repository context session=%s: %v", req.SessionID, saveErr)
 					}
 				}
@@ -767,7 +632,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					switch {
 					case !nativeContinuationReady:
 						prompt = promptForTurn()
-					case !resume:
+					case !journal.resume:
 						prompt = h.freshPhasePrompt(req, sourceRoot, switches)
 					case switches > 0:
 						prompt = "沿用当前原生会话和已有的工具结果，先核对已执行的操作，避免重复执行。"
@@ -777,7 +642,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					switches--
 					continue
 				}
-				if err != nil && resume && !restarted && !progressed.Load() && assistantResumeRecoverable(ctx, err) {
+				if err != nil && journal.resume && !restarted && !progressed.Load() && assistantResumeRecoverable(ctx, err) {
 					// The native journal is missing, exceeded the context window,
 					// or was rejected by the provider before this phase produced
 					// anything, so no tool ran. Start one fresh native session
@@ -793,20 +658,14 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 						assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "续接原生会话失败（"+err.Error()+"），本阶段未执行任何操作，改用完整上下文新建原生会话重试", u)
 					}
 					restarted = true
-					if nativeSession != nil {
-						if err := nativeSession.restart(); err != nil {
-							return "", err
-						}
-						cliSessionID = nativeSession.checkpoint.SessionID
-					} else {
-						cliSessionID = newAssistantSessionID()
+					if err := journal.restart(); err != nil {
+						return "", err
 					}
-					resume = false
 					prompt = h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, nextLevel)
 					switches--
 					continue
 				}
-				if err != nil && !resume && !progressed.Load() && assistantContextLimitExceeded(ctx, err) {
+				if err != nil && !journal.resume && !progressed.Load() && assistantContextLimitExceeded(ctx, err) {
 					if nextLevel, ok := nextAssistantCompactLevel(req.Messages, compactLevel, false); ok {
 						// A fresh session's transcript exceeded the model's context
 						// window. Step down progressively (full -> 60k -> 16k) so
@@ -815,13 +674,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 						compactLevel = nextLevel
 						assistantDiagnosticsFrom(ctx).platform("cli.context_compact_fallback", "重建会话上下文超出上限（"+err.Error()+"），自动压缩早期历史后重试", u)
 						toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: assistantContextCompactStatus})
-						if nativeSession != nil {
-							if err := nativeSession.restart(); err != nil {
-								return "", err
-							}
-							cliSessionID = nativeSession.checkpoint.SessionID
-						} else {
-							cliSessionID = newAssistantSessionID()
+						if err := journal.restart(); err != nil {
+							return "", err
 						}
 						prompt = h.freshPhasePromptWithCompactLevel(req, sourceRoot, switches, compactLevel)
 						switches--
@@ -835,7 +689,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					return "", err
 				}
 				projectCredentialNotes.changes = ""
-				resume = true
+				journal.resume = true
 				nativeContinuationReady = true
 				toolSession.mu.Lock()
 				action := toolSession.modeAction

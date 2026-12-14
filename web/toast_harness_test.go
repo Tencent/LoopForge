@@ -137,7 +137,7 @@ func TestToastStackStaysOffPageHeaderActions(t *testing.T) {
 		t.Error("app.js must record the chat frame's layout on #collaborationView for the toast lift")
 	}
 	// Each drawer in the lift must be opened with the class the selector names.
-	for drawer, script := range map[string]string{"kbDrawer": "knowledge.js", "kbConnDrawer": "app/knowledge.js", "repoDrawer": "app/repo_drawer.js"} {
+	for drawer, script := range map[string]string{"kbDrawer": "app/evolution-ui.js", "kbConnDrawer": "app/knowledge.js", "repoDrawer": "app/repo_drawer.js"} {
 		if src := read(script); !strings.Contains(src, "classList.add('open')") && !strings.Contains(src, "classList.contains('open')") {
 			t.Errorf("%s no longer opens %s with the .open class the toast lift matches", script, drawer)
 		}

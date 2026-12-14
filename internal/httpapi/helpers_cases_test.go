@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/workspaceview"
 
 	"github.com/gin-gonic/gin"
 )
@@ -41,7 +42,7 @@ func TestWorkspaceFilesystemAndGitBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	path, rel, err := resolveWorkspacePath(root, "src/a.txt", false)
+	path, rel, err := workspaceview.Resolve(root, "src/a.txt", false)
 	if err != nil || rel != "src/a.txt" || path == "" {
 		t.Fatalf("resolve = %q %q %v", path, rel, err)
 	}
@@ -49,44 +50,44 @@ func TestWorkspaceFilesystemAndGitBranches(t *testing.T) {
 		raw string
 		dir bool
 	}{{"../x", false}, {".env", false}, {"link", false}, {"src/a.txt", true}, {"src", false}, {"missing", false}} {
-		if _, _, err := resolveWorkspacePath(root, tc.raw, tc.dir); err == nil {
-			t.Errorf("resolveWorkspacePath(%q,%v) unexpectedly succeeded", tc.raw, tc.dir)
+		if _, _, err := workspaceview.Resolve(root, tc.raw, tc.dir); err == nil {
+			t.Errorf("workspaceview.Resolve(%q,%v) unexpectedly succeeded", tc.raw, tc.dir)
 		}
 	}
-	body, size, err := readWorkspaceFile(root, "src/a.txt")
+	body, size, err := workspaceview.File(root, "src/a.txt")
 	if err != nil || body != "hello" || size != 5 {
 		t.Fatalf("read file: %q %d %v", body, size, err)
 	}
-	if _, _, err := readWorkspaceFile(root, "src/binary"); err == nil {
+	if _, _, err := workspaceview.File(root, "src/binary"); err == nil {
 		t.Fatal("binary preview unexpectedly succeeded")
 	}
-	entries, truncated, err := readWorkspaceTree(root, "")
+	entries, truncated, err := workspaceview.Tree(t.Context(), root, "")
 	if err != nil || truncated || len(entries) != 3 {
 		t.Fatalf("tree: %+v %v %v", entries, truncated, err)
 	}
 	for _, sensitive := range []string{".git/config", ".agentflow/runtime/x", ".ssh/x", ".env.local", "x/id_rsa"} {
-		if !workspacePathSensitive(sensitive) {
+		if !workspaceview.Sensitive(sensitive) {
 			t.Errorf("%q not sensitive", sensitive)
 		}
 	}
-	if workspacePathSensitive(".env.example") || workspacePathSensitive("src/a.txt") {
+	if workspaceview.Sensitive(".env.example") || workspaceview.Sensitive("src/a.txt") {
 		t.Fatal("safe path marked sensitive")
 	}
 	for _, raw := range []string{"", ".", "workspace", " repo "} {
-		_ = workspaceGitRepositoryQuery(raw)
-		_ = workspaceGitRepositoryName(raw)
+		_ = workspaceview.RepositoryQuery(raw)
+		_ = workspaceview.RepositoryName(raw)
 	}
 	for _, raw := range []string{"abcdef0", strings.Repeat("a", 64)} {
-		if _, ok := safeGitObjectID(raw); !ok {
+		if _, ok := workspaceview.ObjectID(raw); !ok {
 			t.Errorf("safe id rejected: %q", raw)
 		}
 	}
 	for _, raw := range []string{"short", "zzzzzzz", strings.Repeat("a", 65)} {
-		if _, ok := safeGitObjectID(raw); ok {
+		if _, ok := workspaceview.ObjectID(raw); ok {
 			t.Errorf("unsafe id accepted: %q", raw)
 		}
 	}
-	if _, err := workspaceLogicalPath("../x"); err == nil {
+	if _, err := workspaceview.LogicalPath("../x"); err == nil {
 		t.Fatal("unsafe logical path accepted")
 	}
 
@@ -103,29 +104,29 @@ func TestWorkspaceFilesystemAndGitBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := domain.Run{}
-	changes, message := collectWorkspaceChanges(context.Background(), root, run)
+	changes, message := workspaceview.Changes(context.Background(), root, run.RepositoryContexts())
 	if message != "" || len(changes) == 0 {
 		t.Fatalf("changes: %+v %q", changes, message)
 	}
-	diff, clipped, err := readWorkspaceDiff(context.Background(), root, run, "src/a.txt")
+	diff, clipped, err := workspaceview.Diff(context.Background(), root, run.RepositoryContexts(), "src/a.txt")
 	if err != nil || clipped || !strings.Contains(diff, "changed") {
 		t.Fatalf("diff: %q %v %v", diff, clipped, err)
 	}
-	base, clipped, err := readWorkspaceBaseFile(context.Background(), root, run, "src/a.txt")
+	base, clipped, err := workspaceview.BaseFile(context.Background(), root, run.RepositoryContexts(), "src/a.txt")
 	if err != nil || clipped || base != "hello" {
 		t.Fatalf("base: %q %v %v", base, clipped, err)
 	}
-	log, err := collectWorkspaceLog(context.Background(), root, run, "")
+	log, err := workspaceview.Log(context.Background(), root, run.RepositoryContexts(), "")
 	if err != nil || log["head"] == "" {
 		t.Fatalf("log: %#v %v", log, err)
 	}
 	headRaw, _ := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	head := strings.TrimSpace(string(headRaw))
-	files, err := collectWorkspaceCommitFiles(context.Background(), root, run, "", head)
+	files, err := workspaceview.CommitFiles(context.Background(), root, run.RepositoryContexts(), "", head)
 	if err != nil || len(files) != 1 {
 		t.Fatalf("commit files: %+v %v", files, err)
 	}
-	blob, _, err := readWorkspaceGitBlob(context.Background(), root, run, "src/a.txt", head)
+	blob, _, err := workspaceview.GitBlob(context.Background(), root, run.RepositoryContexts(), "src/a.txt", head)
 	if err != nil || blob != "hello" {
 		t.Fatalf("blob: %q %v", blob, err)
 	}

@@ -19,6 +19,15 @@
   window.lfLanguageCookie(lang);
   window.lfT = (zh, en) => (lang === 'en' && en !== undefined ? en : zh);
   root.dataset.lang = lang;
+  // Load only the active language. Both the shell and the embedded chat
+  // use the URL stamped by the server, with the same cache key.
+  const dictionary = document.querySelector?.('script[data-dictionary-src]')?.dataset.dictionarySrc;
+  if (lang === 'en' && dictionary && !window.LF_I18N_EN) {
+    const script = document.createElement('script');
+    script.id = 'lfEnglishDictionary';
+    script.src = dictionary;
+    document.head.appendChild(script);
+  }
   root.lang = lang === 'en' ? 'en' : 'zh-CN';
   try {
     if (sessionStorage.getItem('loopforge.lang.motion') === 'in') {

@@ -279,6 +279,17 @@ export async function loadApp({ routes = [], hash = '', dispatchReady = true, or
   const sources = await Promise.all(files.map((filename) => readFile(filename, 'utf8')));
   for (let index = 0; index < files.length; index += 1) {
     new vm.Script(sources[index], { filename: files[index] }).runInContext(context);
+    // jsdom does not fetch same-origin scripts inserted by boot.js.
+    if (path.basename(files[index]) === 'boot.js') {
+      const dictionary = window.document.getElementById('lfEnglishDictionary');
+      if (dictionary) {
+        const url = new URL(dictionary.src);
+        if (url.pathname !== '/i18n-en.js') throw new Error('Unexpected dictionary path');
+        const name = path.join(WEB_ROOT, url.pathname);
+        new vm.Script(await readFile(name, 'utf8'), { filename: name }).runInContext(context);
+        dictionary.dispatchEvent(new window.Event('load'));
+      }
+    }
   }
   // Load the same entry used by the browser only when settings are visited.
   window.loadSettingsModule = () => settingsModule(context);

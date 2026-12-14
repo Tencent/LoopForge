@@ -83,11 +83,6 @@ function updatePreviewContract(patch){
   if(!wf.preview)ensurePreviewContract();
   Object.assign(wf.preview,patch);
 }
-function stripPreviewBuildNode(wf){
-  if(!wf)return;
-  wf.nodes=(wf.nodes||[]).filter(n=>!isPreviewBuildNode(n.id));
-  wf.edges=(wf.edges||[]).filter(e=>!isPreviewBuildNode(e.source)&&!isPreviewBuildNode(e.target));
-}
 function previewBuildPosition(nodes){
   if(!nodes||!nodes.length)return {x:110,y:120};
   let maxX=nodes[0].position?.x||0,maxY=nodes[0].position?.y||0;
@@ -401,7 +396,6 @@ function removeNode(id){
   flowToast(`已删除「${n.name}」`,{undo:true});
   return true;
 }
-function deleteSelected(){if(state.selectedNode)removeNode(state.selectedNode)}
 function duplicateNode(id){
   const wf=state.workflow,n=wf?.nodes.find(x=>x.id===id);
   if(!n||isPreviewBuildNode(id))return null;
@@ -1040,17 +1034,6 @@ function listEditorHTML(items, placeholder){
   const rows=(items&&items.length?items:['']).map((v,i)=>`<div class="list-edit-row" data-i="${i}"><textarea rows="2" placeholder="${escapeHTML(placeholder)}">${escapeHTML(v||'')}</textarea><button type="button" data-list-del="${i}" title="删除">×</button></div>`).join('');
   return `<div class="list-edit">${rows}</div>`;
 }
-function bindListEditor(host, selector, getItems, setItems, placeholder){
-  const root=host.querySelector(selector);if(!root)return;
-  const box=root.querySelector('.list-edit');if(!box)return;
-  const read=()=>[...box.querySelectorAll('textarea')].map(el=>el.value);
-  const persist=()=>{setItems(read().map(v=>v.trim()).filter(Boolean));dirty()};
-  const remount=items=>{root.querySelector('.list-edit').outerHTML=listEditorHTML(items,placeholder);bindListEditor(host,selector,getItems,setItems,placeholder)};
-  box.querySelectorAll('textarea').forEach(el=>el.oninput=persist);
-  box.querySelectorAll('[data-list-del]').forEach(btn=>btn.onclick=()=>{const next=read();next.splice(Number(btn.dataset.listDel),1);setItems(next.map(v=>v.trim()).filter(Boolean));dirty();remount(next.length?next:[''])});
-  const add=root.querySelector('[data-list-add]');
-  if(add)add.onclick=()=>remount(read().concat(['']));
-}
 function ensureAgentDraft(a){
   if(!state.agentDraft||state.agentDraft.id!==a.id)state.agentDraft=JSON.parse(JSON.stringify(a||{}));
   state.agentDraft.prompt=state.agentDraft.prompt||'';
@@ -1060,21 +1043,6 @@ function ensureAgentDraft(a){
   state.agentDraft.interventions=state.agentDraft.interventions||[];
   state.agentDraft.hooks=state.agentDraft.hooks||[];
   return state.agentDraft;
-}
-function agentListEditorHTML(items,placeholder){
-  const rows=(items&&items.length?items:['']).map((v,i)=>`<div class="as-list-row" data-i="${i}"><span class="as-list-idx">${i+1}</span><textarea rows="2" placeholder="${escapeHTML(placeholder)}">${escapeHTML(v||'')}</textarea><button type="button" data-list-del="${i}" title="删除">×</button></div>`).join('');
-  return `<div class="as-list">${rows}</div>`;
-}
-function bindAgentListEditor(host, selector, getItems, setItems, placeholder, onChange){
-  const root=host.querySelector(selector);if(!root)return;
-  const box=root.querySelector('.as-list');if(!box)return;
-  const read=()=>[...box.querySelectorAll('textarea')].map(el=>el.value);
-  const persist=()=>{setItems(read().map(v=>v.trim()).filter(Boolean));onChange?.();dirty()};
-  const remount=items=>{root.querySelector('.as-list').outerHTML=agentListEditorHTML(items,placeholder);bindAgentListEditor(host,selector,getItems,setItems,placeholder,onChange)};
-  box.querySelectorAll('textarea').forEach(el=>el.oninput=persist);
-  box.querySelectorAll('[data-list-del]').forEach(btn=>btn.onclick=()=>{const next=read();next.splice(Number(btn.dataset.listDel),1);setItems(next.map(v=>v.trim()).filter(Boolean));dirty();remount(next.length?next:['']);onChange?.()});
-  const add=root.querySelector('[data-list-add]');
-  if(add)add.onclick=()=>remount(read().concat(['']));
 }
 function renderAgentPresets(){
   const host=$('#agentPresetHost');if(!host)return;
@@ -1352,10 +1320,6 @@ function renderAgentPreview(a){
 function readAgentDraft(f){
   const d=state.agentDraft||{};
   return {prompt:String(d.prompt||'').trim()?d.prompt:'',artifactOutputs:d.artifactOutputs||[],verification:d.verification||[],hooks:d.hooks||[]};
-}
-function sectionHead(title,hint,count,unit){
-  const label=count==null?'':`${count} ${unit||'条'}`;
-  return `<div class="prop-section-head"><div><b>${title}</b>${hint?`<small>${hint}</small>`:''}</div>${count!=null?`<em>${label}</em>`:''}</div>`;
 }
 // Mirrors usesSOPExecutorDefault: roles copied from a generic template keep
 // following the responsible user's default even when they name CodeBuddy.

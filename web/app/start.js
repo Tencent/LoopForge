@@ -1,5 +1,3 @@
-const renderSOPCatalogBase=renderSOPCatalog;
-renderSOPCatalog=function(){renderSOPCatalogBase();const success=document.querySelector('.overview-metric.success span');if(success)success.textContent='成功完成的运行';const successSmall=document.querySelector('.overview-metric.success small');if(successSmall)successSmall.textContent='累计成功次数'};
 function bootFailureHTML(e){
   // Only a 503 from the server (DB outage) or a request that never reached it
   // (fetch TypeError) is "temporarily unavailable"; any other bootstrap

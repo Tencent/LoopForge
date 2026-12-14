@@ -280,10 +280,17 @@ input::placeholder,textarea::placeholder{color:var(--placeholder,var(--muted-2))
 .validation-notice[hidden]{display:none}
 .validation-notice::before{content:'!';display:inline-grid;place-items:center;width:16px;height:16px;margin-right:8px;border-radius:50%;background:var(--red);color:#fff;font-size:11px;font-weight:700;vertical-align:-2px}
 
-.squad-roster{margin:var(--sp-3) 0;padding:var(--sp-2);border:1px solid var(--line);border-radius:8px}
-.squad-roster legend{font-size:var(--fs-sm);font-weight:700}
-#squadMembers{display:flex;flex-wrap:wrap;gap:8px 16px;max-height:140px;overflow:auto}
-#squadMembers label{display:inline-flex;align-items:center;gap:6px}
+.squad-roster{min-width:0;margin:var(--sp-3) 0;padding:0;border:0}
+.squad-roster legend{font-size:var(--fs-sm);font-weight:600;padding:0}
+.squad-search{display:flex;align-items:center;gap:12px;margin:8px 0;color:var(--muted);font-size:var(--fs-sm);white-space:nowrap}
+#squadRoleSearch{flex:1;min-width:0}
+#squadMembers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:6px;max-height:148px;overflow:auto}
+#squadMembers label{margin:0;display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:8px;font-size:var(--fs-sm)}
+#squadMembers input{margin:0;flex:none;width:15px;height:15px;accent-color:var(--blue)}
+#squadMembers label:has(:checked){background:color-mix(in srgb,var(--blue) 7%,var(--panel));border-color:var(--blue)}
+#squadMembers label:has(:disabled){opacity:.6;cursor:default}
+#squadMembers label[hidden]{display:none}
+#squadNoResults{padding:12px;text-align:center;color:var(--muted);font-size:var(--fs-sm)}
 #squadHint{min-height:1.4em;color:var(--muted);font-size:var(--fs-sm)}
 .squad-history{padding:var(--sp-3) var(--sp-4);background:var(--panel);border:1px solid var(--line);border-radius:12px}
 .squad-history h3,.squad-history p{margin:0}

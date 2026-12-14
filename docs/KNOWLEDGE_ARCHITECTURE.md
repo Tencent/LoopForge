@@ -56,5 +56,5 @@ LoopForge 采用**用户级知识库连接器（Knowledge Connector）**架构�
 - **下线清理 TODO 清单**：
   - [ ] 将 `e2e/lib/api.mjs` 的 `tokenOwner()` 与 `e2e/api/64-auth-permissions.test.mjs` 的 token 探针迁移到专门的认证/连接器接口，不再借用 `POST /api/knowledge/submissions`。
   - [ ] 确认无线上调用方与历史沉淀审核队列依赖，并将 `internal/httpapi/assistant_personal_workspace_test.go` 与 `e2e/api/{00-smoke,50-platform,90-route-sweep}.test.mjs` 中的旧路由断言迁移/退场。
-  - [ ] 移除 `web/index.html` 中遗留的 `/knowledge.js` 引入与旧 `web/knowledge.js`。
+  - [x] `web/app/knowledge.js` 是唯一知识管理入口，RSI 抽屉由 `web/app/evolution-ui.js` 管理。
   - [ ] 整体删除上述 `*_legacy*.go` / `run_knowledge.go` 兼容代码与对应路由注册，并按需规划历史表归档。

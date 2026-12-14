@@ -55,7 +55,7 @@ type KnowledgeRef struct {
   - `GET /api/knowledge/usage` 已统一由新版个人连接器用量接口承接，不再维护旧版按角色统计的兼容实现。
 - **退场 TODO**：
   - [ ] 为 API Token 提供独立的身份探针或将上游 `e2e/lib/api.mjs` 迁移离 `POST /api/knowledge/submissions`。
-  - [ ] 确认无存量调用后移除全部 `TODO(knowledge-legacy-compat)` 标记文件、路由与 `web/knowledge.js` 死代码。
+  - [ ] 确认无存量调用后移除全部 `TODO(knowledge-legacy-compat)` 标记文件与路由。
 
 ---
 

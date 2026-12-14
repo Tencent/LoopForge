@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
+	"agentflow/internal/workspaceview"
 
 	"github.com/gin-gonic/gin"
 )
@@ -218,34 +219,34 @@ func TestWorkspacePathEdgeCases(t *testing.T) {
 		{"/absolute", false}, {"bad\x00path", false}, {"../outside", false}, {".env", false},
 		{"link", false}, {"file.txt", true}, {"dir", false},
 	} {
-		if _, _, err := resolveWorkspacePath(root, tc.path, tc.wantDir); err == nil {
+		if _, _, err := workspaceview.Resolve(root, tc.path, tc.wantDir); err == nil {
 			t.Errorf("path %q unexpectedly accepted", tc.path)
 		}
 	}
 	for _, path := range []string{".agentflow/private-home/x", ".agentflow/runtime/x", ".env.local", ".ssh/key", "id_rsa"} {
-		if !workspacePathSensitive(path) {
+		if !workspaceview.Sensitive(path) {
 			t.Errorf("sensitive path accepted: %s", path)
 		}
 	}
-	if workspacePathSensitive(".env.example") {
+	if workspaceview.Sensitive(".env.example") {
 		t.Fatal("environment example treated as secret")
 	}
-	if _, ok := safeGitObjectID("abcdef0"); !ok {
+	if _, ok := workspaceview.ObjectID("abcdef0"); !ok {
 		t.Fatal("safe object rejected")
 	}
 	for _, id := range []string{"short", "abcdefg", strings.Repeat("a", 65)} {
-		if _, ok := safeGitObjectID(id); ok {
+		if _, ok := workspaceview.ObjectID(id); ok {
 			t.Errorf("unsafe object accepted: %s", id)
 		}
 	}
 	for _, path := range []string{"/absolute", "../outside", ".git/config", "bad\x00path"} {
-		if _, err := workspaceLogicalPath(path); err == nil {
+		if _, err := workspaceview.LogicalPath(path); err == nil {
 			t.Errorf("unsafe logical path accepted: %q", path)
 		}
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := searchWorkspace(cancelled, root, "text"); err == nil {
+	if _, _, err := workspaceview.Search(cancelled, root, "text"); err == nil {
 		t.Fatal("cancelled workspace search succeeded")
 	}
 }

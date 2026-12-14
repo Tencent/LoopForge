@@ -74,87 +74,16 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.bindSOPDesignerTranscript(ownerID, &req); err != nil {
-		c.JSON(409, gin.H{"error": err.Error()})
+	turn := h.prepareAssistantTurn(c, &req, ownerID, stored, shared, backgroundTurn)
+	if turn == nil {
 		return
 	}
-	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
-	if !restoreAssistantActivities(req.Messages, old.Messages) {
-		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
-		return
-	}
-	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
-		return
-	}
-	req.Model = h.assistantChatRequestModel(req, old, stored)
-	cliEngine, _ := assistantModelEngine(req.Model)
-	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
-	runnerLogin := loginRunner.ID != ""
-	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
-	if refusal != "" {
-		c.JSON(400, gin.H{"error": refusal})
-		return
-	}
-	req.Model = model
-	if err := h.validateAssistantTriggerHistory(ownerID, req); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	if shared {
-		if old.ID != "" {
-			if !sharedTranscriptPrefix(old.Messages, req.Messages) {
-				c.JSON(409, gin.H{"error": "共享会话已更新，请重新打开后发送"})
-				return
-			}
-			for i := len(old.Messages); i < len(req.Messages); i++ {
-				if req.Messages[i].Role != "user" {
-					c.JSON(400, gin.H{"error": "不能伪造共享回复"})
-					return
-				}
-				req.Messages[i].AuthorID = user.ID
-				req.Messages[i].AuthorName = user.LoginName
-				req.Messages[i].SpeakerName = ""
-				req.Messages[i].SpeakerAgentID = ""
-				req.Messages[i].Model = ""
-				req.Messages[i].Usage = nil
-			}
-		}
-	}
-	if err := h.authorizeWorkbenchTurn(c, &req, user.ID); err != nil {
-		c.JSON(403, gin.H{"error": err.Error()})
-		return
-	}
-	catalogEngine, _ := assistantModelEngine(req.Model)
-	var catalog assistantModelCatalog
-	if catalogEngine == assistantEngineCodeBuddy {
-		_, modelID := assistantModelEngine(req.Model)
-		catalog = h.turnCatalog(c.Request.Context(), user, modelID)
-	}
-	if !runnerLogin {
-		selected, err := assistantTurnCatalogModel(req.Model, catalog, user, req.RequireExactModel)
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		req.Model = selected
-	}
-	cliEngine, _ = assistantModelEngine(req.Model)
-	req.Executor = cliEngine
-	cliModel, err := h.resolveAssistantTurnModel(c.Request.Context(), user, req.Model, req.Effort, loginRunner)
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	executor := h.forkExecutor(c, old, user.ID)
-	if refusal := assistantEngineSwitchRefusal(assistantConversationEngine(req.Messages, executor), req.Model); refusal != "" {
-		c.JSON(409, gin.H{"error": refusal})
-		return
-	}
+	old, user := turn.session, turn.user
 	if err := h.buildWorkbenchContext(c, &req, user); err != nil {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	freshCLI := old.ID != "" && assistantConversationEngine(old.Messages, executor) != cliEngine
+	freshCLI := old.ID != "" && assistantConversationEngine(old.Messages, turn.previousExecutor) != req.Executor
 	if old.ID != "" {
 		if len(req.Messages) < len(old.Messages) {
 			c.JSON(409, gin.H{"error": "会话已更新，请重新打开后发送"})
@@ -224,9 +153,9 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	// Keep the authenticated identity, but disconnect model execution from the
 	// lifetime of the browser request. Only explicit cancellation stops a turn.
 	parent := context.WithValue(context.WithoutCancel(c.Request.Context()), assistantFreshCLIKey{}, freshCLI)
-	if runnerLogin && cliEngine == runtime.AgentCLIAntigravity {
+	if turn.runner.ID != "" && req.Executor == runtime.AgentCLIAntigravity {
 		parent = context.WithValue(parent, assistantRunnerTurnModelKey{}, assistantRunnerTurnModel{
-			runnerID: loginRunner.ID, model: req.Model, effort: req.Effort, resolved: cliModel,
+			runnerID: turn.runner.ID, model: req.Model, effort: req.Effort, resolved: turn.model,
 		})
 	}
 	// Keep the prompt title while the primary CLI starts. The optional

@@ -669,11 +669,11 @@ func buildReadDocumentResult(p nativeReadDocParams) (CallResult, error) {
 	}, err
 }
 
-func buildListKBsResult(sources []Source, scope SourceScope, started time.Time) (CallResult, error) {
+func buildListKBsResult(sources []Source, allows func(string) bool, started time.Time) (CallResult, error) {
 	kept := make([]Source, 0, len(sources))
 	var targets []string
 	for _, src := range sources {
-		if !scope.Allows(src.ID) {
+		if !allows(src.ID) {
 			continue
 		}
 		kept = append(kept, src)
