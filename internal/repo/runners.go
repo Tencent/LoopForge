@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -675,6 +676,13 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	if len(allowed) == 0 {
 		return domain.RunnerTask{}, false, nil
 	}
+	// Under MySQL REPEATABLE READ, another poller's waiting next-key lock
+	// on the queued dispatch entry can block our insert of the leased entry.
+	// Keep the row lock and status guard, but avoid locking the preceding gap.
+	var opts *sql.TxOptions
+	if r.isMySQL() {
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
 	var claimed domain.RunnerTask
 	var found bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
@@ -710,7 +718,7 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		claimed = runnerTaskFromRow(row)
 		found = true
 		return nil
-	})
+	}, opts)
 	if err != nil {
 		return domain.RunnerTask{}, false, err
 	}
