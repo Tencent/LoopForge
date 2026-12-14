@@ -30,6 +30,7 @@ import (
 // only makes outbound connections: HTTPS for durable task data and one WSS
 // control channel for low-latency server push (cli-connect.md).
 type Daemon struct {
+	inventoryMu           sync.Mutex
 	conversationProcesses runtime.ConversationProcessPool
 	conversationMu        sync.Mutex
 	conversationForward   runtime.ConversationToolForward

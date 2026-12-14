@@ -41,7 +41,7 @@ func schemaGroups() []schemaGroup {
 		{"storage", []any{pendingObjectRow{}, runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{}}},
 		{"integrations", []any{mrDeliveryStateRow{}}},
 		{"catalog", []any{definitionRevisionRow{}}},
-		{"runners", []any{runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{}}},
+		{"runners", []any{RunnerResourceEvent{}, runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{}}},
 		{"assistant", []any{assistantMemoryRow{}, assistantSessionRow{}, assistantMessageRow{}, assistantActivityChunkRow{}, assistantTaskRow{}, assistantGenerationRow{}, assistantSessionReadRow{}, assistantPreferenceRow{}, assistantDiagnosticsRow{}}},
 		{"platform", []any{pluginVersionRow{}, projectPluginRow{}, pluginChangeRow{}}},
 		{"collaboration", []any{squadRow{}, squadTaskRow{}, squadMessageRow{}, chatRoomRow{}, chatMessageRow{}, requirementSpaceRow{}, spaceMemberRow{}, spaceArtifactRow{}, spaceArtifactRevisionRow{}, spaceThreadRow{}}},

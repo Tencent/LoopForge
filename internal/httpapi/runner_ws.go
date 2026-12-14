@@ -307,6 +307,9 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 		}
 		request.SSHHostKeyOwnerID = 0
 	}
+	if request.Operation == domain.RunnerWorkspaceOperationResources && request.WorkspaceRootOwnerID != conn.ownerUserID {
+		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: "执行机器绑定已变更，请刷新后重试"}, false, nil
+	}
 	if request.Operation == domain.RunnerWorkspaceOperationRootSettings {
 		if request.WorkspaceRootOwnerID <= 0 || request.WorkspaceRootOwnerID != conn.ownerUserID {
 			return domain.RunnerWorkspaceResponse{

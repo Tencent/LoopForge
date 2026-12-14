@@ -4,179 +4,293 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/opensandbox"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 	"github.com/gin-gonic/gin"
 )
 
-func (h *runnersHandlers) resourceProject(c *gin.Context, id string, actor int64, admin bool) bool {
-	p, found := h.repo.Project(id)
-	if id == "" || !found || p.ArchivedAt != nil || (!admin && !p.HasMember(actor)) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "项目不可用或无权查看执行资源"})
-		return false
+const localResources = "platform-local"
+
+func (h *runnersHandlers) resourceMachines(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if !h.isPlatformAdmin(c.Request) {
+		c.AbortWithStatus(403)
+		return
 	}
-	return true
+	out := []gin.H{}
+	for _, r := range h.repo.Runners() {
+		if r.OwnerUserID == 0 {
+			out = append(out, gin.H{"id": r.ID, "name": r.Name, "status": r.Status})
+		}
+	}
+	if h.engine != nil && len(h.engine.LocalResourceRoots().Roots) > 0 {
+		out = append(out, gin.H{"id": localResources, "name": "Local worker", "status": "online"})
+	}
+	c.JSON(200, out)
 }
 
-// Short-lived operator tickets are not transferable by scoped API tokens.
-func (h *runnersHandlers) canAttach(c *gin.Context) bool {
-	if _, bearer := bearerToken(c.Request); bearer {
-		return false
-	}
-	// Local preview authentication can identify a user without a cookie.
-	// Enrollment still requires a live, signed administrator session.
-	cookie, err := c.Request.Cookie(authCookieName)
-	if err != nil || cookie.Value == "" {
-		return false
-	}
-	signed, err := h.getAuthClient().ParseSignedUser(cookie.Value)
-	if err != nil || signed == nil || signed.IsGuest || authSessionExpired(signed) {
-		return false
-	}
-	actor, ok := h.requestUser(c.Request, false)
-	return ok && actor.ID > 0 && actor.LoginName == signed.LoginName && h.isPlatformAdmin(c.Request)
+type resourceState struct {
+	Status   string     `json:"status"`
+	Revision int        `json:"revision"`
+	Project  string     `json:"project,omitempty"`
+	User     int64      `json:"user,omitempty"`
+	Issue    int        `json:"issue,omitempty"`
+	Task     string     `json:"task,omitempty"`
+	LastUsed time.Time  `json:"lastUsed"`
+	Saved    *time.Time `json:"saved,omitempty"`
+	Failure  string     `json:"failure,omitempty"`
+	Release  bool       `json:"release"`
+	Archive  bool       `json:"archive"`
+	Discard  bool       `json:"discard"`
 }
 
-func (h *runnersHandlers) executionResources(c *gin.Context) {
+type resourceAction struct {
+	RunID    string   `json:"runId"`
+	Revision int      `json:"revision"`
+	Action   string   `json:"action"`
+	Confirm  string   `json:"confirm"`
+	IDs      []string `json:"ids"`
+}
+
+func (h *runnersHandlers) runnerResources(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	user, ok := h.requestUser(c.Request, true)
-	if !ok || user.ID <= 0 {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+	if !ok || user == nil {
+		c.AbortWithStatus(401)
 		return
 	}
-	project := strings.TrimSpace(c.Query("projectId"))
-	if !h.resourceProject(c, project, user.ID, h.isPlatformAdmin(c.Request)) {
-		return
-	}
-	cfg, err := opensandbox.FromEnv()
-	pool := h.engine.ProjectPool(project)
-	configured := err == nil && cfg.CanAttach(project) && pool.Required && pool.Label == cfg.Label()
-	c.JSON(http.StatusOK, gin.H{"projectId": project, "canAttach": h.canAttach(c), "attachmentConfigured": configured, "resources": h.engine.ExecutionResources(project, user.ID)})
-}
-
-func (h *runnersHandlers) openSandboxAttachment(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	user, ok := h.requestUser(c.Request, false)
-	if !ok || user.ID <= 0 || !h.canAttach(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "请使用平台管理员账号登录后接入外部沙箱"})
-		return
-	}
-	var req struct {
-		ProjectID   string `json:"projectId"`
-		SandboxID   string `json:"sandboxId"`
-		IssueTicket bool   `json:"issueTicket"`
-	}
-	if !decode(c, &req) {
-		return
-	}
-	req.ProjectID = strings.TrimSpace(req.ProjectID)
-	req.SandboxID = strings.TrimSpace(req.SandboxID)
-	if !h.resourceProject(c, req.ProjectID, user.ID, true) {
-		return
-	}
-	cfg, err := opensandbox.FromEnv()
-	pool := h.engine.ProjectPool(req.ProjectID)
-	if err != nil || !cfg.CanAttach(req.ProjectID) || !pool.Required || pool.Label != cfg.Label() {
-		c.JSON(http.StatusConflict, gin.H{"error": "本项目未配置外部 OpenSandbox 执行池，或云端执行策略未生效"})
-		return
-	}
-	res, err := opensandbox.New(cfg, nil).Inspect(c.Request.Context(), req.ProjectID, req.SandboxID, req.IssueTicket)
-	if err != nil {
-		code := http.StatusConflict
-		if errors.Is(err, opensandbox.ErrAttachmentDenied) {
-			code = http.StatusForbidden
+	id := c.Param("id")
+	admin := h.isPlatformAdmin(c.Request)
+	var r domain.Runner
+	if id == localResources {
+		if !admin || h.engine == nil || len(h.engine.LocalResourceRoots().Roots) == 0 {
+			c.AbortWithStatus(403)
+			return
 		}
-		if errors.Is(err, opensandbox.ErrAttachmentProvider) {
-			code = http.StatusBadGateway
-		}
-		c.JSON(code, gin.H{"error": err.Error()})
-		return
-	}
-	if _, exists := h.repo.Runner(res.RunnerID); exists {
-		c.JSON(http.StatusConflict, gin.H{"error": "此沙箱的接入凭证已被使用。请恢复执行机状态文件，或在停止旧执行机后更新接入代号。"})
-		return
-	}
-	log.Printf("opensandbox attachment admin=%d project=%q runner=%q ticketIssued=%t", user.ID, req.ProjectID, res.RunnerID, req.IssueTicket)
-	c.JSON(http.StatusOK, res)
-}
-
-func checkExternalLease(ctx context.Context, id string) error {
-	cfg, err := opensandbox.FromEnv()
-	if err != nil || !cfg.AttachmentAllowed(id) {
-		return opensandbox.ErrAttachmentDenied
-	}
-	return opensandbox.New(cfg, nil).CheckAttachment(ctx, id)
-}
-
-func (h *runnersHandlers) checkExternalTask(ctx context.Context, runner domain.Runner, task domain.RunnerTask) error {
-	if !runner.SupportsNativeSandbox(domain.SandboxDriverNative) || task.RunnerID != runner.ID {
-		return opensandbox.ErrAttachmentDenied
-	}
-	var project string
-	if task.RunID != "" {
-		run, err := h.repo.RunHeader(task.RunID)
-		if err != nil || run.ExecutionContext.ExecutionRunnerID != runner.ID {
-			return opensandbox.ErrAttachmentDenied
-		}
-		project = run.ExecutionContext.ProjectID
-		if task.Sandbox == nil && task.Action == "" {
-			return opensandbox.ErrAttachmentDenied
-		}
-	} else if task.Action == domain.RunnerTaskActionAlignBaseline && task.Invocation != nil && len(task.Invocation.Repositories) == 1 {
-		assignment := task.Invocation.Repositories[0]
-		repository, found := h.repo.Repository(assignment.RepositoryID)
-		if !found || repository.CloneURL != assignment.CloneURL {
-			return opensandbox.ErrAttachmentDenied
-		}
-		project = repository.ProjectID
 	} else {
-		return opensandbox.ErrAttachmentDenied
+		r, ok = h.repo.Runner(id)
+		if !ok {
+			c.AbortWithStatus(404)
+			return
+		}
+		if r.OwnerUserID == 0 && !admin || r.OwnerUserID != 0 && r.OwnerUserID != user.ID {
+			c.AbortWithStatus(403)
+			return
+		}
 	}
-	pool := h.engine.ProjectPool(project)
-	if !pool.Required || !hasRunnerLabel(runner, pool.Label) {
-		return opensandbox.ErrAttachmentDenied
+	if c.Request.Method == http.MethodPost {
+		var a resourceAction
+		if !decode(c, &a) {
+			return
+		}
+		h.resourceAction(c, r, user.ID, admin, a)
+		return
 	}
-	if p, found := h.repo.Project(project); !found || p.ArchivedAt != nil {
-		return opensandbox.ErrAttachmentDenied
+	events, err := h.repo.ResourceEvents(id, r.OwnerUserID)
+	if err != nil {
+		respond(c, err)
+		return
 	}
-	return checkExternalLease(ctx, runner.ID)
+	if c.Query("history") == "1" {
+		c.JSON(200, events)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 65*time.Second)
+	defer cancel()
+	q := domain.ResourceQuery{Sizes: c.Query("sizes") == "1"}
+	var sample domain.MachineUsage
+	if id == localResources {
+		sample = h.engine.LocalResourceRoots().Inventory(ctx, q.Sizes)
+	} else if err = h.resourceRPC(ctx, r, q, &sample); err != nil || sample.At.IsZero() {
+		c.JSON(503, gin.H{"error": "无法采集资源，请检查 Runner 是否在线并已升级"})
+		return
+	}
+	ids := make([]string, 0, len(sample.Workspaces))
+	for _, w := range sample.Workspaces {
+		ids = append(ids, w.RunID)
+	}
+	states, tasks, err := h.resourceStates(r, ids, admin)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	for _, w := range sample.Workspaces {
+		s := states[w.RunID]
+		if w.LastUsed != nil && w.LastUsed.After(s.LastUsed) {
+			s.LastUsed = *w.LastUsed
+		}
+		if w.Busy {
+			s.Release = false
+			s.Archive = false
+			s.Discard = false
+		}
+		states[w.RunID] = s
+	}
+	c.JSON(200, gin.H{"machine": sample, "runs": states, "tasks": tasks, "limit": r.MaxConcurrency, "events": events})
 }
 
-func hasRunnerLabel(r domain.Runner, label string) bool {
-	return label != "" && len(r.Labels) == 1 && r.Labels[0] == label
+func (h *runnersHandlers) resourceRPC(ctx context.Context, r domain.Runner, q domain.ResourceQuery, out any) error {
+	if h.runnerControls == nil || r.Status != domain.RunnerStatusOnline {
+		return errRunnerWorkspaceUnavailable
+	}
+	res, err := h.runnerControls.requestWorkspace(ctx, r.ID, domain.RunnerWorkspaceRequest{
+		Operation: domain.RunnerWorkspaceOperationResources, Resources: &q, WorkspaceRootOwnerID: r.OwnerUserID,
+	})
+	if err != nil || res.Status != 200 || res.Error != "" {
+		return errRunnerWorkspaceUnavailable
+	}
+	return json.Unmarshal(res.Payload, out)
 }
 
-// Conversations, workspace setup and interactive terminals bypass the task
-// queue. Check at the point of dispatch, never per frame, poll or keystroke.
-func checkExternalWorkspace(ctx context.Context, runnerID string, req domain.RunnerWorkspaceRequest) error {
-	if req.Sandbox != nil {
-		p := req.Sandbox.Profile
-		if p.Privileged || (p.Driver != domain.SandboxDriverNative && p.Driver != domain.SandboxDriverBwrap) {
-			return opensandbox.ErrAttachmentDenied
+func (h *runnersHandlers) resourceStates(r domain.Runner, ids []string, admin bool) (map[string]resourceState, map[string]int, error) {
+	runs, meta, err := h.repo.ResourceRuns(ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	tasks := map[string]int{}
+	activity := map[string]string{}
+	if r.ID != "" {
+		active, err := h.repo.ResourceTasks(r.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, t := range active {
+			status := t.Status
+			if t.Action == domain.RunnerTaskActionCleanupRun {
+				status = "cleanup"
+			}
+			tasks[status]++
+			if activity[t.RunID] == "" || activity[t.RunID] == "queued" {
+				activity[t.RunID] = status
+			}
 		}
 	}
-	switch req.Operation {
-	case domain.RunnerWorkspaceOperationPrepare:
-	case domain.RunnerWorkspaceOperationTerminal:
-		if req.Terminal == nil || req.Terminal.Operation != "open" {
-			return nil
+	now := time.Now().UTC()
+	out := map[string]resourceState{}
+	projects := map[string]string{}
+	for id, run := range runs {
+		ec := run.ExecutionContext
+		// The machine may report arbitrary IDs. Never disclose another machine's
+		// run metadata, even for a member who owns a shared Runner.
+		if ec.ExecutionRunnerID != r.ID || r.ID != "" && ec.ExecutionMode != domain.ExecutionModeRunner {
+			continue
 		}
-	case domain.RunnerWorkspaceOperationConversationCLI:
-		var input struct {
-			Operation string `json:"operation"`
+		m := meta[id]
+		s := resourceState{Status: run.Status, Revision: run.Revision, Issue: ec.IssueNumber, User: ec.ResponsibleUserID, Task: activity[id], Saved: m.SavedAt, LastUsed: run.UpdatedAt}
+		if _, ok := projects[ec.ProjectID]; !ok {
+			projects[ec.ProjectID] = ec.ProjectID
+			if p, ok := h.repo.Project(ec.ProjectID); ok {
+				projects[ec.ProjectID] = p.Name
+			}
 		}
-		if json.Unmarshal(req.Conversation, &input) != nil {
-			return opensandbox.ErrAttachmentDenied
+		s.Project = projects[ec.ProjectID]
+		if m.LastUsedAt.After(s.LastUsed) {
+			s.LastUsed = m.LastUsedAt
 		}
-		if input.Operation != "start" && input.Operation != "prepare" {
-			return nil
+		if m.Error != "" {
+			s.Failure = archiveFailureKind(m.Error)
 		}
-	default:
-		return nil
+		available := !run.WorkspaceEditUntil.After(now) && !run.WorkspaceCleanupNotBefore.After(now) && (m.LeaseUntil == nil || m.LeaseUntil.Before(now))
+		inactive := run.Status != "running" && run.Status != "queued"
+		s.Release = available && (inactive && s.Task == "" || r.ID != "" && s.Task == "queued")
+		s.Archive = admin && available && inactive && s.Task == "" && run.WorkspaceCleanedAt.IsZero() && ec.ParentRunID == "" && (ec.WorkspaceRunID == "" || ec.WorkspaceRunID == run.ID)
+		s.Discard = s.Archive && m.Error != "" && m.SaveFailures > 0
+		out[id] = s
 	}
-	return checkExternalLease(ctx, runnerID)
+	return out, tasks, nil
+}
+
+func (h *runnersHandlers) resourceAction(c *gin.Context, r domain.Runner, user int64, admin bool, a resourceAction) {
+	if !runtime.ValidResourceRunID(a.RunID) || len(a.IDs) > 256 || a.Action != "release" && a.Action != "archive" && a.Action != "discard" {
+		c.AbortWithStatus(400)
+		return
+	}
+	if r.ID != "" && r.Status != domain.RunnerStatusOnline {
+		c.AbortWithStatus(503)
+		return
+	}
+	if a.Action != "release" && !admin {
+		c.AbortWithStatus(403)
+		return
+	}
+	if a.Action == "discard" && a.Confirm != a.RunID {
+		c.AbortWithStatus(400)
+		return
+	}
+	states, _, err := h.resourceStates(r, []string{a.RunID}, admin)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	s, ok := states[a.RunID]
+	if !ok || s.Revision != a.Revision || a.Action == "release" && (!s.Release || len(a.IDs) == 0) || a.Action == "archive" && !s.Archive || a.Action == "discard" && !s.Discard {
+		c.JSON(409, gin.H{"error": "资源已变化、正在使用或不属于该机器，请刷新"})
+		return
+	}
+	event := repo.RunnerResourceEvent{UserID: user, RunID: a.RunID, RunnerID: c.Param("id"), OwnerID: r.OwnerUserID, Action: a.Action}
+	if err = h.repo.StartResourceAction(&event); err != nil {
+		respond(c, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+	defer cancel()
+	outcome := "completed"
+	if a.Action == "release" {
+		if r.ID == "" {
+			err = h.engine.ReleaseLocalContainers(ctx, a.RunID, a.IDs)
+		} else {
+			var success bool
+			err = h.resourceRPC(ctx, r, domain.ResourceQuery{Release: a.RunID, IDs: a.IDs}, &success)
+			if err == nil && !success {
+				err = errors.New("runner refused")
+			}
+		}
+	} else if h.engine != nil {
+		err = h.engine.ReclaimResourceWorkspace(ctx, r.ID, a.RunID, a.Revision, a.Action == "discard")
+		if r.ID != "" {
+			outcome = "queued"
+		}
+	} else {
+		err = repo.ErrWorkspaceInUse
+	}
+	if err != nil {
+		outcome = "unconfirmed"
+	}
+	if logErr := h.repo.FinishResourceAction(event.ID, outcome); logErr != nil {
+		respond(c, logErr)
+		return
+	}
+	if err != nil {
+		c.JSON(409, gin.H{"error": "未确认回收完成，请刷新检查资源、归档状态及空闲保护期"})
+		return
+	}
+	c.JSON(200, gin.H{"outcome": outcome})
+}
+
+// Keep host paths and provider output out of the browser.
+func archiveFailureKind(message string) string {
+	msg := strings.ToLower(message)
+	for _, kind := range []struct {
+		code    string
+		matches []string
+	}{
+		{"count", []string{"file count limit"}},
+		{"limit", []string{"超限", "超过", "too large", "exceeds", "limit exceeded"}},
+		{"disk", []string{"no space left", "disk quota"}},
+		{"permission", []string{"permission denied", "access denied"}},
+		{"timeout", []string{"deadline exceeded", "timeout", "超时"}},
+		{"offline", []string{"unavailable", "offline", "离线"}},
+	} {
+		for _, word := range kind.matches {
+			if strings.Contains(msg, word) {
+				return kind.code
+			}
+		}
+	}
+	return "checkpoint"
 }

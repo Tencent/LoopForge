@@ -76,3 +76,4 @@ schema 054_assistant_activity_chunks.sql
 schema 055_assistant_skills_memory.sql
 schema 056_issue_attachments.sql
 schema 056_notification_delivery_mentions.sql
+schema 059_runner_resource_events.sql
