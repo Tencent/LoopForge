@@ -26,6 +26,7 @@ var runnerID = regexp.MustCompile(`^runner-osb-[a-f0-9]{32}$`)
 var sandboxID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
 type Config struct {
+	procMode                                               string
 	roots                                                  *x509.CertPool
 	attached                                               map[string]string
 	projects                                               []string
@@ -50,6 +51,13 @@ func FromEnv() (*Config, error) {
 		return nil, nil
 	}
 	c := &Config{endpoint: strings.TrimRight(get("ENDPOINT"), "/"), server: strings.TrimRight(get("RUNNER_SERVER"), "/"), key: get("API_KEY"), pool: get("POOL"), image: get("IMAGE"), cpu: get("CPU"), memory: get("MEMORY"), label: strings.TrimSpace(os.Getenv("AGENTFLOW_CLOUD_RUNNER_LABEL")), ttl: time.Hour}
+	c.procMode = get("BWRAP_PROC")
+	if c.procMode == "" {
+		c.procMode = "private"
+	}
+	if c.procMode != "empty" && c.procMode != "private" {
+		return nil, errors.New("OpenSandbox BWRAP_PROC must be private or empty")
+	}
 	if !validURL(c.endpoint) || !validURL(c.server) {
 		return nil, errors.New("OpenSandbox ENDPOINT and RUNNER_SERVER require HTTPS base URLs without credentials, queries or fragments")
 	}

@@ -23,11 +23,14 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$build_dir/agentflo
 docker build --platform linux/amd64 -f deploy/opensandbox/Dockerfile -t registry.example.com/loopforge/runner:v1 "$build_dir"
 ```
 
-节点探测命令如下。实际注册还会运行 LoopForge 自身的原生隔离探测。
+请在计划使用的 Runner 镜像与同一 Pod 安全策略下执行探测。第一条使用与注册和心跳相同的真实隔离命令，不连接平台。第二条可进一步定位挂载错误。
 
 ```sh
+agentflow-runner -check-sandbox
 bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --ro-bind / / --tmpfs /tmp --proc /proc --dev-bind /dev /dev -- /usr/bin/true
 ```
+
+有些 Kubernetes 节点禁止在容器内挂载新的 procfs，日志可见 `Can’t mount proc`。默认 `AGENTFLOW_BWRAP_PROC=private` 要求独立 procfs。若任务不依赖进程信息，可在平台设置 `AGENTFLOW_OPENSANDBOX_BWRAP_PROC=empty`，由创建请求给新 Runner 传递 `AGENTFLOW_BWRAP_PROC=empty`。已有机器须在 Runner 进程设置后重启。只修改 Pod 模板中的 env 可能被创建请求覆盖，请在实际机器重跑第一条探测。此时保留独立 PID 与用户命名空间，用只读空目录覆盖 `/proc`，不会使用宿主机进程视图。此模式可能影响依赖 `/proc/self/exe`、进程统计或文件描述符路径的 CLI，需逐个验证。未知配置或隔离探测失败会拒绝注册。不要给 Pod 增加特权来解决挂载问题。
 
 ## 配置及切换
 

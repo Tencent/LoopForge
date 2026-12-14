@@ -106,7 +106,7 @@ func (c *Controller) create(ctx context.Context, now time.Time) error {
 		"entrypoint":     []string{"/usr/local/bin/agentflow-runner", "-auto-update=false", "-concurrency=1", "-state", "/tmp/loopforge-private/state.json", "-workspace", "/tmp/loopforge-work", "-name", id, "-labels", cfg.label},
 		"metadata":       map[string]string{ownerKey: cfg.pool, runnerKey: id},
 		"resourceLimits": map[string]string{"cpu": cfg.cpu, "memory": cfg.memory},
-		"env":            map[string]string{"AGENTFLOW_SERVER_URL": cfg.server, "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN": token},
+		"env":            map[string]string{"AGENTFLOW_BWRAP_PROC": cfg.procMode, "AGENTFLOW_SERVER_URL": cfg.server, "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN": token},
 	}
 	var result sandbox
 	if err := c.call(ctx, "", req, &result); err != nil {

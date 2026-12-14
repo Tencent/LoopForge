@@ -17,7 +17,7 @@ import (
 func testConfig(t *testing.T) *Config {
 	t.Helper()
 	for k, v := range map[string]string{
-		"CA_FILE": "", "ENDPOINT": "https://cloud.invalid/v1", "API_KEY": strings.Repeat("x", 32), "SERVER": "", "RUNNER_SERVER": "https://lf.invalid", "POOL": "test-a", "IMAGE": "lf/runner:test", "SIZE": "1", "TTL": "1h", "CPU": "", "MEMORY": "",
+		"BWRAP_PROC": "", "CA_FILE": "", "ENDPOINT": "https://cloud.invalid/v1", "API_KEY": strings.Repeat("x", 32), "SERVER": "", "RUNNER_SERVER": "https://lf.invalid", "POOL": "test-a", "IMAGE": "lf/runner:test", "SIZE": "1", "TTL": "1h", "CPU": "", "MEMORY": "",
 	} {
 		t.Setenv("AGENTFLOW_OPENSANDBOX_"+k, v)
 	}
@@ -48,7 +48,7 @@ func TestOpenSandboxConfig(t *testing.T) {
 	if _, _, ok = c.Verify(token, now); ok {
 		t.Fatal("cross pool")
 	}
-	for k, v := range map[string]string{"API_KEY": "short", "RUNNER_SERVER": "http://invalid", "ENDPOINT": "https://user:foo@cloud.invalid/v1", "POOL": "bad pool", "SIZE": "33", "TTL": "1s", "CPU": "-1", "MEMORY": "1GB", "IMAGE": ""} {
+	for k, v := range map[string]string{"BWRAP_PROC": "host", "API_KEY": "short", "RUNNER_SERVER": "http://invalid", "ENDPOINT": "https://user:foo@cloud.invalid/v1", "POOL": "bad pool", "SIZE": "33", "TTL": "1s", "CPU": "-1", "MEMORY": "1GB", "IMAGE": ""} {
 		t.Run(k, func(t *testing.T) {
 			t.Setenv("AGENTFLOW_OPENSANDBOX_"+k, v)
 			if _, err := FromEnv(); err == nil {
@@ -100,6 +100,14 @@ func start(t *testing.T, cfg *Config, r *registry, h http.HandlerFunc) *Controll
 }
 func TestOpenSandboxTLSLifecycle(t *testing.T) {
 	cfg := testConfig(t)
+	if cfg.procMode != "private" {
+		t.Fatal("unsafe proc default")
+	}
+	t.Setenv("AGENTFLOW_OPENSANDBOX_BWRAP_PROC", "empty")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
 	reg := &registry{}
 	var inventory atomic.Value
 	inventory.Store([]sandbox{})
@@ -127,7 +135,7 @@ func TestOpenSandboxTLSLifecycle(t *testing.T) {
 				t.Error("bad create request")
 			}
 			id, label, ok := cfg.Verify(req.Env["AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN"], time.Now())
-			if !ok || label != cfg.label || id != req.Metadata[runnerKey] || req.Env["AGENTFLOW_SERVER_URL"] != cfg.server {
+			if !ok || label != cfg.label || id != req.Metadata[runnerKey] || req.Env["AGENTFLOW_SERVER_URL"] != cfg.server || req.Env["AGENTFLOW_BWRAP_PROC"] != "empty" {
 				t.Error("enrollment")
 			}
 			s := sandbox{ID: "box-1", Metadata: req.Metadata, ExpiresAt: time.Now().Add(startup)}

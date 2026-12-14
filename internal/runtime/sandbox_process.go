@@ -132,6 +132,7 @@ func createBwrap(id, workspace string, profile domain.SandboxProfile, requiremen
 var nativeSandboxProbe struct {
 	sync.Mutex
 	binary    string
+	procMode  string
 	expires   time.Time
 	available bool
 }
@@ -158,7 +159,9 @@ func NativeSandboxAvailable(driver string) bool {
 	}
 	nativeSandboxProbe.Lock()
 	defer nativeSandboxProbe.Unlock()
-	if nativeSandboxProbe.binary != binary || time.Now().After(nativeSandboxProbe.expires) {
+	mode := os.Getenv("AGENTFLOW_BWRAP_PROC")
+	if nativeSandboxProbe.binary != binary || nativeSandboxProbe.procMode != mode || time.Now().After(nativeSandboxProbe.expires) {
+		nativeSandboxProbe.procMode = mode
 		nativeSandboxProbe.binary = binary
 		nativeSandboxProbe.available = probeNativeSandbox(driver, binary)
 		nativeSandboxProbe.expires = time.Now().Add(30 * time.Second)
@@ -669,9 +672,18 @@ func bwrapArgsCommand(workspace string, requirements SandboxRequirements) ([]str
 		"--tmpfs", "/tmp",
 		"--bind", root, root,
 		"--chdir", root,
-		"--proc", "/proc",
-		"--dev-bind", "/dev", "/dev",
 	}
+	// A masked procfs in Kubernetes can prohibit a nested proc mount.
+	// Never expose the parent PID namespace or drop isolation on failure.
+	switch os.Getenv("AGENTFLOW_BWRAP_PROC") {
+	case "", "private":
+		args = append(args, "--proc", "/proc")
+	case "empty":
+		args = append(args, "--tmpfs", "/proc", "--remount-ro", "/proc")
+	default:
+		return nil, fmt.Errorf("AGENTFLOW_BWRAP_PROC must be private or empty")
+	}
+	args = append(args, "--dev-bind", "/dev", "/dev")
 	if conversation := requirements.ConversationRoot; conversation != "" {
 		// Same layout as the Docker workspace: the native CLI keeps its HOME
 		// and cwd (<root>/ws, here the run workspace) across both modes.
