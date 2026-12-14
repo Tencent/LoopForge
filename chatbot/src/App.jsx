@@ -2129,7 +2129,7 @@ export default function App() {
                   ) : (
                     <div className="empty-session-list">
                       <p className="end-label">
-                        {scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? "还没有定时任务会话" : "正在连接…"}
+                        {chat.user?.isGuest ? uiText("登录后查看历史会话","Sign in to see your conversations") : scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? uiText("还没有定时任务会话","No scheduled conversations yet") : uiText("正在连接…","Connecting…")}
                       </p>
                     </div>
                   )
@@ -2163,7 +2163,7 @@ export default function App() {
                     ) : (
                       <div className="empty-session-list">
                         <p className="end-label">
-                          {scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? "还没有定时任务会话" : "正在连接…"}
+                          {chat.user?.isGuest ? uiText("登录后查看历史会话","Sign in to see your conversations") : scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? uiText("还没有定时任务会话","No scheduled conversations yet") : uiText("正在连接…","Connecting…")}
                         </p>
                       </div>
                     )}
@@ -2268,7 +2268,7 @@ export default function App() {
                       </div>
                     ) : <p className="end-label">
                       {chat.user?.isGuest
-                        ? "登录后查看历史会话"
+                        ? uiText("登录后查看历史会话","Sign in to see your conversations")
                         : chat.ready
                         ? archived
                           ? "还没有归档会话"

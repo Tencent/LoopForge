@@ -32,7 +32,7 @@ ctx.state.data.sandboxes=[
   {id:"private",projectId:"other"},
 ];
 const environments=ctx.projectDefaultSandboxField({...project,defaultSandboxProfileId:"own"});
-assert.match(environments,/value="own" selected>Pay &amp; Web/);
+assert.match(environments,/value="own" selected data-i18n-skip>Pay &amp; Web/);
 assert.match(environments,/value="shared"/);
 assert.ok(!environments.includes("private"));
 assert.equal(ctx.buildProjectPayload({...project,color:"#536dfe",defaultSandboxProfileId:"own"},{defaultSandboxProfileId:""}).defaultSandboxProfileId,"");

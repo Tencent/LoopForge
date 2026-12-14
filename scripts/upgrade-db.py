@@ -18,6 +18,7 @@ INVENTORY = "061_verify_runtime_schema.sql"
 HISTORY = "057_upgrade_history.sql"
 OBS = "001_run_obs_generated_columns.sql"
 SANDBOX = "041_native_sandbox_inline_assets.sql"
+SANDBOX_RECIPE = "069_before_sandbox_inline.sql"
 GIT = "036_git_http_credentials.sql"
 SKILLS = "042_skill_bodies_to_files.sql"
 COLUMNS = (("run_telemetry", "adapter"), ("run_logs", "level"))
@@ -149,6 +150,8 @@ WHERE COALESCE(TRIM(c.git_token), '') <> ''
                 raise UpgradeError("Missing mr_delivery_states required by " + GIT)
             pending.append(GIT)
     if "sandbox" in tags:
+        if "sandboxes" in tags:
+            pending.append(SANDBOX_RECIPE)
         pending.append(SANDBOX)
     if "artifacts" in tags:
         pending.append("042_run_artifacts_content_mediumtext.sql")
@@ -314,12 +317,22 @@ def run(db, release, args):
         print("Upgrade required. Run the deployment upgrade before releasing traffic.")
         return 2 if args.action == "check" else 0
 
-    if args.compose and "existing" in tags:
-        stop_compose()
-        if pending_data(db, inspect(db), args.workers) != data:
-            raise UpgradeError("Pending migrations changed while stopping. Retry with all writers stopped.")
     if "existing" in tags:
-        backup(args.compose, "041" if SANDBOX in data else "upgrade", args.backup_dir)
+        # Resume the previous container only on a pre-write failure. Once
+        # the release marker is invalidated an old writer cannot safely run.
+        resume = False
+        if args.compose:
+            resume = bool(subprocess.check_output(compose(
+                "ps", "--status", "running", "--services", "platform")).strip())
+            stop_compose()
+        try:
+            if args.compose and pending_data(db, inspect(db), args.workers) != data:
+                raise UpgradeError("Pending migrations changed while stopping. Retry with all writers stopped.")
+            backup(args.compose, "041" if SANDBOX in data else "upgrade", args.backup_dir)
+        except Exception:
+            if resume:
+                subprocess.run(compose("start", "platform"), check=True)
+            raise
     db.sql(release.scripts[HISTORY])
     db.sql("DELETE FROM loopforge_upgrade_release WHERE id=1;")
     if HISTORY in todo:
@@ -330,7 +343,7 @@ def run(db, release, args):
             # An interrupted attempt can have committed the DDL already.
             if name in data:
                 db.sql(release.scripts[name])
-            if name in pending_data(db, inspect(db), args.workers):
+            if name != SANDBOX_RECIPE and name in pending_data(db, inspect(db), args.workers):
                 raise UpgradeError("Database still needs migrations/" + name)
         record(db, release, name, apply_data)
 
@@ -420,6 +433,9 @@ def standalone(db, release, args):
     backup(True, "041" if name == SANDBOX else "columns", args.backup_dir)
     db.sql(release.scripts[HISTORY])
     db.sql("DELETE FROM loopforge_upgrade_release WHERE id=1;")
+
+    if name == SANDBOX and "sandboxes" in tags:
+        record(db, release, SANDBOX_RECIPE, lambda: db.sql(release.scripts[SANDBOX_RECIPE]))
 
     def work():
         if name == OBS:

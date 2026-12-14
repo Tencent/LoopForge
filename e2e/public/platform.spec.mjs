@@ -27,14 +27,14 @@ test('password authentication loads the upstream workspace',async({page,request,
 });
 
 for (const failure of ['server error', 'network error']) {
-  test(`login shows administrator contact when setup status is unavailable (${failure})`, async ({page}) => {
+  test(`login reports unavailable service without guessing the signup policy (${failure})`, async ({page}) => {
     await page.route('**/api/auth/setup', route =>
       failure === 'server error' ? route.fulfill({status: 500}) : route.abort()
     );
     await page.goto('/login.html#register');
     const contact = page.locator('#loginContact');
-    await expect(contact).toBeVisible();
-    await expect(contact).toHaveText('请联系部署管理员创建账号。');
+    await expect(contact).toBeHidden();
+    await expect(page.locator('#loginError')).toHaveText('服务暂时不可用，请稍后重试。');
     await expect(page.locator('#loginSwitch')).toBeHidden();
     await expect(page.locator('#setupNotice')).toBeHidden();
     await expect(page.locator('#loginSubmit')).toHaveText('登录');
@@ -96,6 +96,7 @@ test('real script artifacts survive UI approval and execution continues',async({
   const content=await page.request.get(`/api/runs/${run.id}/artifacts/${encodeURIComponent(artifact.id)}`);
   expect(await content.text()).toContain('LoopForge');
   await page.goto(`/#/runs/${encodeURIComponent(run.id)}`);
+  await expect(page.locator('[data-run-tab="overview"]')).toHaveAttribute('aria-selected','true');
   await page.locator('[data-run-node="approve"]').click();
   const decision=page.locator('#runDetail .approval-callout.human');
   await expect(decision).toBeVisible();

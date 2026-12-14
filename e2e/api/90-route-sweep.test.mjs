@@ -92,6 +92,12 @@ test('MCP market install and import validate their payloads', async () => {
   assert.ok(res.data.error);
 });
 
+test('asset bundle export, preview and import validate their payloads', async () => {
+  await status('POST', `/api/projects/${cfg.projectId}/asset-bundles/export`, {}, [400]);
+  await status('POST', `/api/projects/${cfg.projectId}/asset-bundles/preview`, {}, [400]);
+  await status('POST', `/api/projects/${cfg.projectId}/asset-bundles/import`, {}, [400]);
+});
+
 test('unknown bots, rooms and spaces answer 404', async () => {
   await status('GET', `/api/notification-bots/${MISSING}/sessions`, undefined, [404]);
   await status('PATCH', `/api/rooms/${MISSING}`, {}, [404]);
@@ -116,6 +122,19 @@ test('read-only status endpoints answer for a signed-in user', async () => {
 
 test('OTLP ingest accepts an empty export', async () => {
   await status('POST', '/api/otel/v1/traces', {}, [200, 202]);
+});
+
+test('platform update rejects an empty target before scheduling an upgrade', async () => {
+  const viewer = await get('/api/platform/updates');
+  assert.ok(viewer.current?.version, 'missing the current platform version');
+  const response = await status('POST', '/api/platform/updates', { target: '' }, [400, 403], {
+    headers: { Origin: new URL(cfg.base).origin },
+  });
+  if (response.status === 400) {
+    assert.equal(response.data.error, '无效的平台版本号');
+  } else {
+    assert.equal(response.data.error, '只有平台管理员可以执行该操作');
+  }
 });
 
 test('platform admins and repository registration validate required fields', async () => {

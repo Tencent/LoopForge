@@ -69,7 +69,11 @@ mysql "${client[@]}" -e 'CREATE DATABASE fresh;'
   wait "$second"
   up check
   grep -q 'No pending migrations' first second
-  mysql "${client[@]}" -NB fresh -e "SELECT COUNT(*),SUM(attempts) FROM loopforge_upgrade_history WHERE state='applied'" | grep -q $'^9\t9$'
+  # A fresh install applies exactly the catalogued install phases, once per script.
+  awk '$1 ~ /^(metadata|columns|catalog|backfill)$/ {print $2}' migrations/upgrade.list | LC_ALL=C sort > expected
+  mysql "${client[@]}" -NB fresh -e "SELECT script FROM loopforge_upgrade_history WHERE state='applied' AND attempts=1" | LC_ALL=C sort > applied
+  diff -u expected applied
+  mysql "${client[@]}" -NB fresh -e "SELECT COUNT(*) FROM loopforge_upgrade_history WHERE attempts<>1 OR state<>'applied'" | grep -qx 0
   echo 'PASS: empty database, concurrent apply, exactly one catalog installation'
   mysql "${client[@]}" fresh -e "ALTER TABLE runner_tasks DROP INDEX idx_runner_tasks_run_state, DROP COLUMN run_id, DROP COLUMN action; ALTER TABLE issues DROP INDEX idx_issues_page"
   if up check >status; then exit 1; else [[ "$?" == 2 ]]; fi

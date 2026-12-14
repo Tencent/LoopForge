@@ -2,7 +2,7 @@
 .chat-shell {
   --sidebar-width: 304px;
   --navigation-header-height: 78px;
-  --navigation-rail: #f2f3f7;
+  --navigation-rail: #fff;
   --navigation-border: #e2e4ea;
   --navigation-secondary: #52525b;
   --surface: #fff;
@@ -17,7 +17,7 @@
 }
 
 [data-theme="dark"] .chat-shell {
-  --navigation-rail: #0b0b0e;
+  --navigation-rail: #0a0a0b;
   --navigation-border: #2c2c34;
   --navigation-secondary: #a1a1aa;
   --surface: #141417;

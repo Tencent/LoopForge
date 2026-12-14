@@ -3638,7 +3638,10 @@ function renderRunDetail(r){
   const allowedTabs=['overview','trace','logs','workspace','eval'];
   if(reviewEnabled)allowedTabs.unshift('review');
   if(previewEnabled)allowedTabs.splice(4,0,'preview');
-  const runDetailTab=allowedTabs.includes(state.runDetailTab)?state.runDetailTab:allowedTabs[0];
+  // A direct link to a blocked run should open on the actionable node.
+  // Keep an explicit tab selection while the user is inspecting the run.
+  const defaultTab=reviewTarget?'overview':allowedTabs[0];
+  const runDetailTab=allowedTabs.includes(state.runDetailTab)?state.runDetailTab:defaultTab;
   state.runDetailTab=runDetailTab;
   const runTabs=['overview:概览','trace:实时轨迹','logs:Worker日志','workspace:工作区'];
   if(reviewEnabled)runTabs.unshift('review:会话审阅');
