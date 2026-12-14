@@ -87,7 +87,11 @@ func TestRunnerCloneFallsBackWhenDepthIsUnsupported(t *testing.T) {
 }
 
 func TestRunnerRepositoryCacheDoesNotRetryAStoppedTransfer(t *testing.T) {
-	t.Setenv(gitwork.CloneTimeoutEnv, "500ms")
+	// The cache may invoke other git commands before reaching clone. Exercise a
+	// stalled transfer, independent of the scheduling latency of those commands.
+	// TestRunnerCloneKeepsItsTotalLimitConfigurable covers the absolute timeout.
+	t.Setenv(gitwork.CloneTimeoutEnv, "15s")
+	t.Setenv(gitwork.CloneStallEnv, "2s")
 	calls := filepath.Join(t.TempDir(), "clone-calls")
 	t.Setenv("LOOPFORGE_TEST_CLONE_CALLS", calls)
 	installFakeRunnerClone(t, `    echo clone >>"$LOOPFORGE_TEST_CLONE_CALLS"
