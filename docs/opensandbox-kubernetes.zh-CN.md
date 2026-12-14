@@ -4,6 +4,10 @@ LoopForge 的 API 实例负责通过 [OpenSandbox Lifecycle API](https://github.
 
 这是固定容量的执行池，一个沙箱可连续服务多个任务，单机并发固定为 1。只让同一信任域的项目共享池。对于需要每个任务独立 Pod、持久工作盘或自动扩容的场景，暂不采用本配置。
 
+## 私有证书
+
+控制面使用内部 CA 时，可在平台进程设置 `AGENTFLOW_OPENSANDBOX_CA_FILE`，指向只读挂载的 PEM 证书包，最大 1 MiB。配置后仅此连接使用该信任库，仍校验主机名。未配置时使用系统信任库。证书文件无效时启动失败。Runner 到平台是独立的 HTTPS 连接，需在 Runner 镜像或挂载中提供相应的信任链。更新证书后按部署流程滚动重启。
+
 ## 部署前准备
 
 1. 依照 [OpenSandbox 部署说明](https://open-sandbox.ai/deployment/) 在专用命名空间部署控制器与 Server，启用 Kubernetes runtime。先验证 API 支持按 metadata 查询、创建、续期和到期自动回收。通过可信 HTTPS 网关暴露带版本号的 API 根路径，使用独立、高熵且至少 32 字节的 API Key。服务器须允许 600 秒的初始超时。

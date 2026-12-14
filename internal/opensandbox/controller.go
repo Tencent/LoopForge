@@ -3,6 +3,7 @@ package opensandbox
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"log"
 	"net/http"
@@ -24,7 +25,16 @@ type Controller struct {
 }
 
 func New(cfg *Config, db Registry) *Controller {
-	return &Controller{cfg: cfg, db: db, http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if cfg != nil && cfg.roots != nil {
+		tr := &http.Transport{Proxy: http.ProxyFromEnvironment, IdleConnTimeout: 60 * time.Second}
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr = base.Clone()
+		}
+		tr.TLSClientConfig = &tls.Config{RootCAs: cfg.roots, MinVersion: tls.VersionTLS12}
+		client.Transport = tr
+	}
+	return &Controller{cfg: cfg, db: db, http: client}
 }
 
 func (c *Controller) Run(ctx context.Context) {

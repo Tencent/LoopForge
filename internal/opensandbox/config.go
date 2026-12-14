@@ -6,8 +6,10 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"regexp"
@@ -24,6 +26,7 @@ var runnerID = regexp.MustCompile(`^runner-osb-[a-f0-9]{32}$`)
 var sandboxID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
 type Config struct {
+	roots                                                  *x509.CertPool
 	attached                                               map[string]string
 	projects                                               []string
 	attachOnly                                             bool
@@ -49,6 +52,20 @@ func FromEnv() (*Config, error) {
 	c := &Config{endpoint: strings.TrimRight(get("ENDPOINT"), "/"), server: strings.TrimRight(get("RUNNER_SERVER"), "/"), key: get("API_KEY"), pool: get("POOL"), image: get("IMAGE"), cpu: get("CPU"), memory: get("MEMORY"), label: strings.TrimSpace(os.Getenv("AGENTFLOW_CLOUD_RUNNER_LABEL")), ttl: time.Hour}
 	if !validURL(c.endpoint) || !validURL(c.server) {
 		return nil, errors.New("OpenSandbox ENDPOINT and RUNNER_SERVER require HTTPS base URLs without credentials, queries or fragments")
+	}
+	// Private endpoints may use their own trust root. Scope it to this
+	// transport; do not change process-wide roots or disable host checks.
+	if file := get("CA_FILE"); file != "" {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, errors.New("OpenSandbox cannot read CA_FILE")
+		}
+		defer f.Close()
+		pem, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
+		c.roots = x509.NewCertPool()
+		if err != nil || len(pem) > 1<<20 || !c.roots.AppendCertsFromPEM(pem) {
+			return nil, errors.New("OpenSandbox CA_FILE must be a PEM certificate bundle up to 1 MiB")
+		}
 	}
 	if !poolName.MatchString(c.pool) || len(c.key) < 32 || strings.ContainsAny(c.key, "\r\n") || (c.image == "" && get("ATTACHED_IDS") == "") || strings.ContainsAny(c.image, "\t\r\n ") {
 		return nil, errors.New("OpenSandbox requires POOL (2-40 lowercase DNS characters), API_KEY (at least 32 bytes) and IMAGE or ATTACHED_IDS")
