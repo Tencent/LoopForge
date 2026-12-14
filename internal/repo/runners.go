@@ -797,6 +797,22 @@ func (r *RunnersRepo) CompleteRunnerTask(id, runnerID, status string, exitCode *
 		task.LeaseOwner = ""
 		task.LeaseUntil = nil
 		task.UpdatedAt = now
+		if task.Action == domain.RunnerTaskActionCleanupRun {
+			// Keep the dispatch decision and the actual Runner result separate.
+			// This also covers automatic checkpoint and idle reclamation.
+			var machine runnerRow
+			if err := tx.Select("owner_user_id").Where("id = ?", runnerID).Take(&machine).Error; err != nil {
+				return err
+			}
+			var owner int64
+			if machine.OwnerUserID != nil {
+				owner = *machine.OwnerUserID
+			}
+			event := RunnerResourceEvent{RunnerID: runnerID, OwnerID: owner, RunID: task.RunID, Action: "cleanup", Outcome: status, CreatedAt: now}
+			if err := tx.Create(&event).Error; err != nil {
+				return err
+			}
+		}
 		return tx.Model(&runnerTaskRow{}).Where("id = ?", id).Updates(runnerTaskRowValues(task)).Error
 	})
 }

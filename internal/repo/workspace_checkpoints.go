@@ -123,6 +123,15 @@ func (r *RunsRepo) BeginWorkspaceCheckpointSave(runID string, now time.Time) (st
 	return r.beginWorkspaceLease(runID, now, false, false, false)
 }
 func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, restoring, sopPreparation bool, preempted ...*string) (string, error) {
+	return r.acquireWorkspaceLease(runID, now, touch, restoring, sopPreparation, false, preempted...)
+}
+
+// BeginManualCheckpointSave skips only the automatic retry delay. All
+// checkout ownership, session and lease checks remain in force.
+func (r *RunsRepo) BeginManualCheckpointSave(runID string, now time.Time) (string, error) {
+	return r.acquireWorkspaceLease(runID, now, false, false, false, true)
+}
+func (r *RunsRepo) acquireWorkspaceLease(runID string, now time.Time, touch, restoring, sopPreparation, manual bool, preempted ...*string) (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -152,7 +161,7 @@ func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, resto
 			token = ""
 			return nil
 		}
-		if !touch && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
+		if !manual && !touch && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
 			return ErrWorkspaceCheckpointBackoff
 		}
 		until := now.Add(workspaceUseTerm)
@@ -286,6 +295,15 @@ func (r *RunsRepo) ClearVerifiedWorkspaceCheckpointError(runID, token, sha strin
 }
 
 func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
+	return r.claimWorkspaceCleanup(runID, token, revision, now, false)
+}
+
+// ClaimFailedArchiveCleanup is reserved for an explicitly confirmed admin
+// request. It never bypasses revision, lease, idle or active-tree checks.
+func (r *RunsRepo) ClaimFailedArchiveCleanup(runID, token string, revision int, now time.Time) (bool, error) {
+	return r.claimWorkspaceCleanup(runID, token, revision, now, true)
+}
+func (r *RunsRepo) claimWorkspaceCleanup(runID, token string, revision int, now time.Time, discard bool) (bool, error) {
 	claimed := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -305,7 +323,11 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 		if err = tx.Omit("archive").Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, now).Take(&checkpoint).Error; err != nil {
 			return err
 		}
-		if checkpoint.SavedAt == nil || checkpoint.SHA256 == "" || checkpoint.Error != "" {
+		if discard {
+			if checkpoint.Error == "" || checkpoint.SaveFailures < 1 || row.WorkspaceEditUntil != nil && row.WorkspaceEditUntil.After(now) {
+				return ErrWorkspaceInUse
+			}
+		} else if checkpoint.SavedAt == nil || checkpoint.SHA256 == "" || checkpoint.Error != "" {
 			return fmt.Errorf("工作区未成功保存，暂缓回收")
 		}
 		if row.Kind != domain.RunKindWorkspace && (row.Status == "failed" || row.Status == "waiting") {

@@ -3379,3 +3379,35 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 @media(prefers-reduced-motion:reduce){
   .run-kb-item,.run-kb-cite{transition:none}
 }
+
+/* Runner inventory stays open across the machine cards' periodic refresh. */
+#runnerResources{background:var(--rv-surface);color:var(--rv-text);border:1px solid var(--rv-line);border-radius:16px;padding:18px;min-width:0;max-width:100%;margin:16px 0;font-size:13px;font-variant-numeric:tabular-nums}
+#runnerResources[hidden]{display:none}
+#runnerResources :is(.rc-head,.rc-filters,.rc-tabs,.rc-bulk){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#runnerResources h2{margin:0 8px 0 0;font-size:16px}
+#runnerResources :is(small,[role=status]){color:var(--rv-muted);font-size:12px;overflow-wrap:anywhere}
+#runnerResources [role=status]{flex:1 1 160px}
+#runnerResources :is(input:not([type=checkbox]),select){background:var(--rv-surface);color:inherit;border:1px solid var(--rv-line);border-radius:8px;padding:5px 9px;font-size:13px;height:32px;max-width:100%}
+#runnerResources input[type=search]{flex:1 1 200px;min-width:0}
+#runnerResources input[type=number]{width:76px}
+#runnerResources .rc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(144px,1fr));gap:14px;background:var(--rv-fill);border-radius:12px;margin:16px 0;padding:16px}
+#runnerResources .rc-stats div{display:grid;gap:4px;min-width:0}
+#runnerResources .rc-stats b{font-size:21px;letter-spacing:-.5px;font-weight:600}
+#runnerResources .rc-tabs{margin-bottom:12px;border-bottom:1px solid var(--rv-line-soft);padding-bottom:10px}
+#runnerResources .rc-tabs [aria-pressed=true],#runnerResources .rc-state{background:var(--rv-hover);color:var(--rv-text);border-radius:8px}
+#runnerResources .rc-state{display:inline-block;padding:3px 7px;font-size:12px;white-space:nowrap}
+#runnerResources .rc-bulk{margin:10px 0}
+#runnerResources .rc-grid{overflow:auto;max-height:56vh;overscroll-behavior:contain}
+#runnerResources table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;text-align:left}
+#runnerResources :is(th,td){padding:10px;border:0;border-bottom:1px solid var(--rv-line-soft);color:inherit;background:var(--rv-surface);vertical-align:middle;text-align:left}
+#runnerResources th{position:sticky;top:0;z-index:1;background:var(--rv-fill);color:var(--rv-muted);white-space:nowrap;font-weight:500}
+#runnerResources td b{display:block;min-width:180px;max-width:320px;font-family:ui-monospace,monospace;font-weight:500;overflow-wrap:anywhere}
+#runnerResources td :is(a,small){display:block;margin-top:3px}
+#runnerResources td a{color:var(--rv-text);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+#runnerResources td button{white-space:nowrap}
+#runnerResources [data-rc=discard]{color:var(--danger,#c24145)}
+@media(max-width:640px){
+  #runnerResources{padding:10px}
+  #runnerResources .rc-stats{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+  #runnerResources .rc-head [role=status]{order:5;flex-basis:100%}
+}

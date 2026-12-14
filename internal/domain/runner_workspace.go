@@ -65,6 +65,7 @@ type GitSSHKnownHosts struct {
 // runner's outbound control socket. Responses are transient and are never
 // persisted in runner_tasks or the run record.
 type RunnerWorkspaceRequest struct {
+	Resources             *ResourceQuery               `json:"resources,omitempty"`
 	WorkspaceRootSettings *RunnerWorkspaceRootSettings `json:"workspaceRootSettings,omitempty"`
 	// WorkspaceRootOwnerID is checked against the control socket before dispatch.
 	WorkspaceRootOwnerID int64                     `json:"workspaceRootOwnerId,omitempty"`
@@ -200,7 +201,7 @@ func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
 		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||
-		op == RunnerWorkspaceOperationRootSettings
+		op == RunnerWorkspaceOperationResources || op == RunnerWorkspaceOperationRootSettings
 }
 
 func IsWorkspaceCheckpointTransferOperation(op string) bool {
