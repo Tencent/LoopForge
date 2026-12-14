@@ -112,14 +112,8 @@ func (r *EvolutionRepo) FlowRollouts(ctx context.Context, project string) ([]dom
 
 // Look at the most recently completed runs. A slow trial must still be
 // considered even when newer starts have filled the monitoring window.
-type FlowTerminal struct {
-	RunID    string
-	Revision int
-	Hash     string
-}
-
-func (r *EvolutionRepo) FlowTerminals(ctx context.Context, f domain.FlowRollout, limit int) ([]FlowTerminal, error) {
-	var out []FlowTerminal
+func (r *EvolutionRepo) FlowTerminals(ctx context.Context, f domain.FlowRollout, limit int) ([]domain.FlowTerminal, error) {
+	var out []domain.FlowTerminal
 	err := r.DB.WithContext(ctx).Table("run_asset_pins AS p").
 		Select("p.run_id,p.hash,r.revision").
 		Joins("JOIN runs AS r ON r.id=p.run_id").

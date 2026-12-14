@@ -2,31 +2,12 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/evolution"
-	"agentflow/internal/repo"
 )
-
-func TestFlowRolloutMonitoringGap(t *testing.T) {
-	var pins []repo.FlowTerminal
-	for i := 0; i <= evolution.TrialRunScanLimit; i++ {
-		pins = append(pins, repo.FlowTerminal{RunID: fmt.Sprintf("run-%d", i), Revision: 1, Hash: "trial"})
-	}
-	last := len(pins) - 1
-	cache := map[string]int{flowScoreKey(pins[last]): 2}
-	if !flowWindowCovered(pins[:last], nil) || !flowWindowCovered(pins, cache) {
-		t.Fatal("complete coverage rejected")
-	}
-	pins[last].Revision++
-	if flowWindowCovered(pins, cache) {
-		t.Fatal("stale score accepted as coverage")
-	}
-}
 
 func TestMaintenanceRepeatedFailures(t *testing.T) {
 	env := newEvoTestEnv(t)

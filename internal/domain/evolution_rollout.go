@@ -86,3 +86,10 @@ func (r FlowRollout) ReplayingBaseline() bool {
 func (r FlowRollout) Serving() bool {
 	return r.Stage == FlowTrial || r.Stage == FlowReady || r.Stage == FlowReleased
 }
+
+// FlowTerminal identifies a monitored run revision and the exact policy arm.
+type FlowTerminal struct {
+	RunID    string
+	Revision int
+	Hash     string
+}
