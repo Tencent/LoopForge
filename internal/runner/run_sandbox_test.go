@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,5 +219,17 @@ func TestIdleSandboxCloseFailureRetried(t *testing.T) {
 	d.reapIdleRunSandboxes(t.Context(), time.Minute)
 	if len(d.runSandboxes) != 0 || sb.attempts != 2 {
 		t.Fatal("did not finish teardown on retry")
+	}
+}
+
+func TestExecutionTaskRequiresDockerBeforeCheckout(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	d := &Daemon{}
+	task := domain.RunnerTask{Sandbox: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{Driver: domain.SandboxDriverDocker}}}
+	if _, _, err := d.acquireExecutionTaskSandbox(t.Context(), task); err == nil || !strings.Contains(err.Error(), "docker CLI") {
+		t.Fatalf("missing CLI diagnostic: %v", err)
+	}
+	if len(d.runSandboxes) != 0 {
+		t.Fatal("allocated a workspace for an unavailable Docker runtime")
 	}
 }
