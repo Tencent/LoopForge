@@ -174,11 +174,22 @@ func (e *Engine) PlatformRunnerOnline(projectID string) bool {
 // CloudPoolStatus reports whether the cloud runner pool is configured and
 // how many of its runners can take work right now.
 func (e *Engine) CloudPoolStatus() (configured bool, online int) {
+	configured, online, _ = e.CloudPoolCapacity()
+	return configured, online
+}
+
+// CloudPoolCapacity reports configured task parallelism, including occupied
+// slots. It is independent of the LOOP admission limit.
+func (e *Engine) CloudPoolCapacity() (configured bool, online, concurrency int) {
 	label := e.cloudPoolLabel()
 	if label == "" {
-		return false, 0
+		return false, 0, 0
 	}
-	return true, len(e.eligiblePoolRunners(label))
+	runners := e.eligiblePoolRunners(label)
+	for _, runner := range runners {
+		concurrency += max(1, runner.MaxConcurrency)
+	}
+	return true, len(runners), concurrency
 }
 
 func (e *Engine) cloudPoolLabel() string {

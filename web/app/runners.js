@@ -178,15 +178,34 @@ async function saveRunnerPrivilegedSandbox(target,allowed){
   }
 }
 function runnerLoadHTML(runner){
-  const parts=[];
-  const limit=Number(runner.runLimit)||0;
-  if(runner.load){
-    parts.push(`${lfT('运行中','Running')} ${Number(runner.load.runningRuns)||0}`);
-    parts.push(limit>0?`${lfT('已占','Occupied')} ${Number(runner.load.occupiedRuns)||0} / ${limit}`:lfT('不限','Unlimited'));
-    if(runner.load.queuedRuns>0)parts.push(`${lfT('排队','Queued')} ${Number(runner.load.queuedRuns)}`);
+  const parts=[],detail=[];
+  const limit=Number(runner.runLimit)||0,load=runner.load;
+  if(load){
+    const a=load.activity;
+    if(a){
+      parts.push(lfT(`进行中 LOOP ${Number(load.runningRuns)||0}`,`Active LOOPs ${Number(load.runningRuns)||0}`));
+      parts.push(lfT(`已占名额 ${Number(load.occupiedRuns)||0}`,`Slots used ${Number(load.occupiedRuns)||0}`)+
+        ' / '+(limit>0?limit:lfT('不限','Unlimited')));
+      if(load.queuedRuns>0)parts.push(lfT(`等待名额 ${Number(load.queuedRuns)}`,`Awaiting admission ${Number(load.queuedRuns)}`));
+      if(load.runningRuns>0){
+        detail.push(lfT(`已领取 ${Number(a.claimedRuns)||0}（含收尾）`,`Claimed ${Number(a.claimedRuns)||0} (incl. finalizing)`));
+        const minutes=Math.floor(Number(a.oldestWaitSeconds)/60);
+        const wait=minutes>0&&a.waitingForRunner>0?lfT(`（最长 ${minutes} 分钟）`,` (oldest ${minutes} min)`):'';
+        detail.push(lfT(`待领取 ${Number(a.waitingForRunner)||0}`,`Awaiting pickup ${Number(a.waitingForRunner)||0}`)+wait);
+        if(a.waitingForChild>0)detail.push(lfT(`等待子流程 ${Number(a.waitingForChild)}`,`Waiting on child workflows ${Number(a.waitingForChild)}`));
+        if(a.otherRuns>0)detail.push(lfT(`其他阶段 ${Number(a.otherRuns)}`,`Other stages ${Number(a.otherRuns)}`));
+      }
+    }else{
+      // Older servers provide admission totals only.
+      parts.push(`${lfT('运行中','Running')} ${Number(load.runningRuns)||0}`);
+      parts.push(limit>0?`${lfT('已占','Occupied')} ${Number(load.occupiedRuns)||0} / ${limit}`:lfT('不限','Unlimited'));
+      if(load.queuedRuns>0)parts.push(`${lfT('排队','Queued')} ${Number(load.queuedRuns)}`);
+    }
   }
   if(runner.cloudPool)parts.push(lfT(`云端池 ${Number(runner.cloudPoolOnline)||0} 台在线`,`Cloud pool: ${Number(runner.cloudPoolOnline)||0} online`));
-  return parts.length?`<small class="runner-load">${parts.join(' · ')}</small>`:'';
+  const capacity=Number(runner.cloudPool?runner.cloudPoolConcurrency:runner.maxConcurrency);
+  if(capacity>0&&load?.activity)parts.push(lfT(`任务并发上限 ${capacity}`,`Task concurrency limit ${capacity}`));
+  return [parts,detail].filter(row=>row.length).map(row=>`<small class="runner-load">${row.join(' · ')}</small>`).join('');
 }
 function runnerStatusLabel(status,lastSeen){
   const label=status==='online'?lfT('在线','Online'):status==='offline'?lfT('离线','Offline'):(status||lfT('未知','Unknown'));

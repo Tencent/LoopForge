@@ -99,9 +99,10 @@ type runnerAdmissionInfo struct {
 // admissionScope caches per-transaction lookups so legacy rows without
 // persisted quota metadata do not issue one runner/issue query each.
 type admissionScope struct {
-	tx      *gorm.DB
-	runners map[string]runnerAdmissionInfo
-	issues  map[string]string
+	runningRoots map[string]string // set only for the machine dashboard
+	tx           *gorm.DB
+	runners      map[string]runnerAdmissionInfo
+	issues       map[string]string
 }
 
 func newAdmissionScope(tx *gorm.DB) *admissionScope {
@@ -207,7 +208,7 @@ func (s *admissionScope) loadSnapshots(keys []string, exclude string) (map[strin
 	}
 	var rows []runRow
 	buckets, args := admissionBuckets(keys)
-	q := s.tx.Select("status", "quota_bucket", "quota_parent_run_id", "quota_exempt",
+	q := s.tx.Select("id", "status", "quota_bucket", "quota_parent_run_id", "quota_exempt",
 		"CASE WHEN quota_bucket IS NULL OR quota_bucket = '' OR quota_parent_run_id IS NULL THEN execution_context END AS execution_context").
 		Where("("+buckets+" OR quota_bucket IS NULL OR quota_bucket = '')", args...).
 		Where("status <> ? AND (status = ? OR admission_state IS NULL OR admission_state NOT IN ?)", "succeeded", "queued", []string{"unstarted", "released"}).
@@ -237,6 +238,9 @@ func (s *admissionScope) loadSnapshots(keys []string, exclude string) (map[strin
 			load.OccupiedRuns++
 			if row.Status == "running" {
 				load.RunningRuns++
+				if s.runningRoots != nil {
+					s.runningRoots[row.ID] = bucket
+				}
 			}
 		}
 		loads[bucket] = load
@@ -265,7 +269,7 @@ func (r *RunsRepo) RunnerLoadSnapshots(ids []string) (map[string]domain.RunnerLo
 	for _, id := range ids {
 		keys = append(keys, runnerAdmissionBucketKey(id))
 	}
-	loads, err := newAdmissionScope(r.DB).loadSnapshots(keys, "")
+	loads, err := r.machineLoadSnapshots(keys)
 	if err != nil {
 		return nil, err
 	}

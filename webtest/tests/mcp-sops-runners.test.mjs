@@ -344,7 +344,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   t.after(app.close);
   const platform = {
     name: '平台执行机器（云端）', status: 'online', runLimit: 10, canEditLimit: true,
-    cloudPool: true, cloudPoolOnline: 3, load: { runningRuns: 2, occupiedRuns: 4, queuedRuns: 1 },
+    cloudPool: true, cloudPoolOnline: 3, cloudPoolConcurrency: 8, load: { runningRuns: 6, occupiedRuns: 8, queuedRuns: 1, activity: { claimedRuns: 1, waitingForRunner: 3, waitingForChild: 1, otherRuns: 1, oldestWaitSeconds: 1842 } },
   };
   const shared = [
     { id: 'team', name: 'Team machine', ownerUserId: 2, status: 'online', runnerVersion: '0.10.2',
@@ -385,7 +385,8 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.equal(card().classList.contains('runner-platform-card'), true);
   assert.equal(card().querySelector('.harness-icon[data-icon="server"]') !== null, true);
   assert.match(card().textContent, /平台执行机器（云端）平台自带/);
-  assert.match(card().textContent, /运行中 2 · 已占 4 \/ 10 · 排队 1 · 云端池 3 台在线/);
+  assert.match(card().textContent, /进行中 LOOP 6 · 已占名额 8 \/ 10 · 等待名额 1 · 云端池 3 台在线 · 任务并发上限 8/);
+  assert.match(card().textContent, /已领取 1（含收尾） · 待领取 3（最长 30 分钟） · 等待子流程 1 · 其他阶段 1/);
   assert.equal(card().querySelector('.runner-status').textContent, '在线');
   assert.equal(card().querySelector('.runner-runtime-list, [data-runner-share], [data-remove-runner], [data-runner-check-update]'), null);
   assert.equal(list.querySelector('.runner-platform-card'), null);
@@ -398,7 +399,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   await settle(8);
   const limitCall = app.router.calls.find(c => c.method === 'PUT' && c.path === '/api/runners/platform/run-limit');
   assert.deepEqual(limitCall.body, { runLimit: 0 });
-  assert.match(card().textContent, /运行中 2 · 不限/);
+  assert.match(card().textContent, /进行中 LOOP 6 · 已占名额 8 \/ 不限/);
 
   const poolStatus = app.document.querySelector('#runnerPoolStatus');
   const dispatchBar = app.document.querySelector('#runnerDispatchBar');

@@ -86,7 +86,7 @@ func TestRunnerProjectModesAndLoadPayload(t *testing.T) {
 				got.MinRunnerVersion != domain.RunnerVersionDefaultSelection || !got.CloudPool.Configured || got.CloudPool.Online != 0 ||
 				got.PlatformRunner.RunLimit != 10 || got.PlatformRunner.Name != domain.PlatformRunnerName || got.PlatformRunner.CanEditLimit ||
 				got.PlatformRunner.AllowPrivilegedSandbox ||
-				got.PlatformRunner.Status != domain.RunnerStatusOffline || got.PlatformRunner.Load == nil || got.PlatformRunner.Load.RunningRuns != 1 {
+				got.PlatformRunner.Status != domain.RunnerStatusOffline || got.PlatformRunner.Load == nil || got.PlatformRunner.Load.RunningRuns != 1 || got.PlatformRunner.Load.Activity == nil || got.PlatformRunner.Load.Activity.OtherRuns != 1 {
 				t.Fatalf("%s after %q: %d %s", url, tc.mode, rec.Code, rec.Body)
 			}
 		}
@@ -96,7 +96,8 @@ func TestRunnerProjectModesAndLoadPayload(t *testing.T) {
 		var got []repo.RunnerProjectView
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != 200 ||
 			len(got) != 1 || got[0].ID != machine.ID || got[0].Load == nil ||
-			*got[0].Load != (domain.RunnerLoad{RunningRuns: 1, OccupiedRuns: 1}) {
+			got[0].Load.RunningRuns != 1 || got[0].Load.OccupiedRuns != 1 || got[0].Load.QueuedRuns != 0 ||
+			got[0].Load.Activity == nil || *got[0].Load.Activity != (domain.RunnerActivity{OtherRuns: 1}) {
 			t.Fatalf("runner load response: %d %s", rec.Code, rec.Body)
 		}
 	}

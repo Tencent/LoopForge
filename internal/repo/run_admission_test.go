@@ -837,3 +837,72 @@ func checkConversationWorkspaces(t *testing.T, s *Store, project, prefix string)
 	}
 	return ids
 }
+
+func TestMachineLoadTracksRootRunsWithoutChangingAdmission(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	platform, personal := PlatformAdmissionBucketKey, "runner:personal"
+	for _, id := range []string{"busy", "pending", "blocked", "expired", "idle", "child", "grandchild", "approval", "other", "queued"} {
+		parent, status, bucket := "", "running", platform
+		switch id {
+		case "other":
+			bucket = personal
+		case "child":
+			parent = "busy"
+		case "grandchild":
+			parent = "child"
+		case "approval":
+			parent, status = "blocked", "waiting"
+		case "queued":
+			status = "queued"
+		}
+		if err := s.DB.Create(&runRow{ID: id, Status: status, QuotaBucket: &bucket, QuotaParentRunID: &parent, AdmissionState: "held"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for parent, child := range map[string]string{"busy": "child", "child": "grandchild", "blocked": "approval"} {
+		if err := s.DB.Create(&runNodeRow{RunID: parent, NodeID: "sop", Status: "running", Payload: []byte(fmt.Sprintf(`{"childRunId":%q}`, child))}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	for i, v := range []struct {
+		id, status, action, desired string
+		age                         int
+	}{
+		{"grandchild", "running", "", "", 6}, {"busy", "queued", "", "", 22}, {"grandchild", "leased", "", "", 1},
+		{"pending", "queued", "", "", 8}, {"pending", "queued", "", "", 3}, {"blocked", "running", "", "cancel", 8},
+		{"expired", "running", "", "", 40}, {"idle", "queued", "cleanup_run", "", 25}, {"other", "leased", "", "", 4},
+		{"missing", "queued", "", "", 35},
+	} {
+		created := now.Add(-time.Duration(v.age) * time.Minute)
+		until := now.Add(time.Minute)
+		if v.id == "expired" {
+			until = now.Add(-time.Second)
+		}
+		row := runnerTaskRow{ID: fmt.Sprintf("t%d", i), Status: v.status, DesiredState: v.desired, Created: &created, LeaseUntil: &until, Payload: []byte(fmt.Sprintf(`{"runId":%q,"action":%q}`, v.id, v.action))}
+		if err := s.DB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	load, err := s.PlatformRunnerLoad()
+	if err != nil || load.RunningRuns != 5 || load.QueuedRuns != 1 || load.OccupiedRuns != 5 || load.Activity == nil {
+		t.Fatalf("platform %+v, %v", load, err)
+	}
+	a := load.Activity
+	if a.ClaimedRuns != 1 || a.WaitingForRunner != 1 || a.WaitingForChild != 1 || a.OtherRuns != 2 || a.OldestWaitSeconds < 480 || a.OldestWaitSeconds >= 540 {
+		t.Fatalf("activity %+v", a)
+	}
+	machines, err := s.RunnerLoadSnapshots([]string{"personal", "empty"})
+	if err != nil || machines["personal"].Activity == nil || machines["personal"].Activity.ClaimedRuns != 1 || machines["empty"].Activity == nil || *machines["empty"].Activity != (domain.RunnerActivity{}) {
+		t.Fatalf("machines %+v %v", machines, err)
+	}
+	plain, err := s.LoadSnapshots(nil)
+	load.Activity = nil
+	if err != nil || plain[platform] != load {
+		t.Fatalf("admission changed: %v %v", plain, err)
+	}
+}

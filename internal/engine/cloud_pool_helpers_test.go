@@ -33,7 +33,7 @@ func TestEligiblePoolRunnersFiltersRegisteredRunners(t *testing.T) {
 		t.Fatalf("empty registry = %+v", got)
 	}
 	runners := []domain.Runner{
-		{ID: "ok", Name: "ok", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionWorkspaceOwnerPreparation, Labels: []string{" pool "}},
+		{ID: "ok", Name: "ok", MaxConcurrency: 7, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionWorkspaceOwnerPreparation, Labels: []string{" pool "}},
 		{ID: "other-label", Name: "other", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionWorkspaceOwnerPreparation, Labels: []string{"gpu"}},
 		{ID: "owned", Name: "owned", OwnerUserID: 7, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionWorkspaceOwnerPreparation, Labels: []string{"pool"}},
 		{ID: "offline", Name: "offline", Status: domain.RunnerStatusOffline, RunnerVersion: domain.RunnerVersionWorkspaceOwnerPreparation, Labels: []string{"pool"}},
@@ -51,6 +51,9 @@ func TestEligiblePoolRunnersFiltersRegisteredRunners(t *testing.T) {
 	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "pool", Projects: []string{"*"}})
 	if configured, online := e.CloudPoolStatus(); !configured || online != len(got) {
 		t.Fatalf("status = %v %d, want true %d", configured, online, len(got))
+	}
+	if _, online, capacity := e.CloudPoolCapacity(); online != 1 || capacity != 7 {
+		t.Fatalf("online=%d capacity=%d", online, capacity)
 	}
 	if picked, ok := e.pickPoolRunner("pool"); !ok || picked.ID != "ok" {
 		t.Fatalf("picked = %+v %v", picked, ok)

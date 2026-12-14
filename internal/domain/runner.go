@@ -33,20 +33,32 @@ const (
 // DefaultRunnerRunLimit is the initial LOOP run limit for each execution machine.
 const DefaultRunnerRunLimit = 10
 
+// RunnerActivity partitions admitted running LOOPs by their current work.
+// Parallel tasks and nested SOP runs count once under the top-level run.
+type RunnerActivity struct {
+	ClaimedRuns       int   `json:"claimedRuns"`
+	WaitingForRunner  int   `json:"waitingForRunner"`
+	WaitingForChild   int   `json:"waitingForChild"`
+	OtherRuns         int   `json:"otherRuns"`
+	OldestWaitSeconds int64 `json:"oldestWaitSeconds,omitempty"`
+}
+
 type RunnerLoad struct {
-	OccupiedRuns int `json:"occupiedRuns"`
-	RunningRuns  int `json:"runningRuns"`
-	QueuedRuns   int `json:"queuedRuns"`
+	Activity     *RunnerActivity `json:"activity,omitempty"`
+	OccupiedRuns int             `json:"occupiedRuns"`
+	RunningRuns  int             `json:"runningRuns"`
+	QueuedRuns   int             `json:"queuedRuns"`
 }
 
 type PlatformRunnerStatus struct {
-	Name            string      `json:"name"`
-	Status          string      `json:"status"`
-	RunLimit        int         `json:"runLimit"`
-	CanEditLimit    bool        `json:"canEditLimit"`
-	CloudPool       bool        `json:"cloudPool"`
-	CloudPoolOnline int         `json:"cloudPoolOnline"`
-	Load            *RunnerLoad `json:"load"`
+	CloudPoolConcurrency int         `json:"cloudPoolConcurrency,omitempty"`
+	Name                 string      `json:"name"`
+	Status               string      `json:"status"`
+	RunLimit             int         `json:"runLimit"`
+	CanEditLimit         bool        `json:"canEditLimit"`
+	CloudPool            bool        `json:"cloudPool"`
+	CloudPoolOnline      int         `json:"cloudPoolOnline"`
+	Load                 *RunnerLoad `json:"load"`
 
 	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`
 }

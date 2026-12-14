@@ -327,7 +327,7 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 }
 
 func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID string, canEdit bool) (domain.PlatformRunnerStatus, error) {
-	loads, err := h.repo.LoadSnapshots(nil)
+	load, err := h.repo.PlatformRunnerLoad()
 	if err != nil {
 		return domain.PlatformRunnerStatus{}, err
 	}
@@ -335,14 +335,13 @@ func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID st
 	if err != nil {
 		return domain.PlatformRunnerStatus{}, err
 	}
-	load := loads[repo.PlatformAdmissionBucketKey]
 	status := domain.PlatformRunnerStatus{
 		Name: domain.PlatformRunnerName, Status: domain.RunnerStatusOffline,
 		RunLimit: h.repo.PlatformRunnerRunLimit(), CanEditLimit: canEdit, Load: &load,
 		AllowPrivilegedSandbox: allowed,
 	}
 	if h.engine != nil {
-		status.CloudPool, status.CloudPoolOnline = h.engine.CloudPoolStatus()
+		status.CloudPool, status.CloudPoolOnline, status.CloudPoolConcurrency = h.engine.CloudPoolCapacity()
 		if h.engine.PlatformRunnerOnline(projectID) {
 			status.Status = domain.RunnerStatusOnline
 		}
