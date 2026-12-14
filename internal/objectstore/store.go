@@ -37,6 +37,7 @@ var (
 )
 
 type Store struct {
+	dir                    string
 	client                 *minio.Client
 	bucket, prefix, target string
 	threshold              int64
@@ -55,6 +56,12 @@ func Configured() (*Store, error) { return configured(nil) }
 
 func configured(transport http.RoundTripper) (*Store, error) {
 	endpoint := strings.TrimSpace(os.Getenv("AGENTFLOW_S3_ENDPOINT"))
+	if dir := strings.TrimSpace(os.Getenv("AGENTFLOW_OBJECT_DIR")); dir != "" {
+		if endpoint != "" {
+			return nil, ErrConfig
+		}
+		return directoryStore(dir)
+	}
 	if endpoint == "" {
 		return nil, nil
 	}
@@ -169,6 +176,12 @@ func (s *Store) Upload(ctx context.Context, identity, token string, data []byte,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	if s.dir != "" {
+		if err = s.putFile(ctx, key, data); err != nil {
+			return err
+		}
+		return s.VerifyTo(ctx, identity, token, int64(len(data)), digest, io.Discard)
+	}
 	_, err = s.client.PutObject(ctx, s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
 		ContentType: "application/octet-stream", DisableMultipart: true, DisableContentSha256: true, SendContentMd5: true,
 	})
@@ -190,7 +203,15 @@ func (s *Store) VerifyTo(ctx context.Context, identity, token string, size int64
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
+	var obj io.ReadCloser
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if s.dir != "" {
+		obj, err = s.readFile(key)
+	} else {
+		obj, err = s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
+	}
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -221,6 +242,12 @@ func (s *Store) Delete(ctx context.Context, identity, token string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.dir != "" {
+		return s.deleteFile(key)
+	}
 	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
 		return fmt.Errorf("delete: %w", ErrUnavailable)
 	}

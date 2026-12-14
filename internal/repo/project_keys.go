@@ -34,7 +34,11 @@ func serializedMySQLWrite(db *gorm.DB, scope string, save func(*gorm.DB) error) 
 	return db.Connection(func(conn *gorm.DB) error {
 		var got sql.NullInt64
 		const key = "SHA2(CONCAT('lf:', DATABASE(),':', ?),256)"
-		if err := conn.Raw("SELECT GET_LOCK("+key+", 5)", scope).Scan(&got).Error; err != nil {
+		physical, ok := conn.Statement.ConnPool.(*sql.Conn)
+		if !ok {
+			return errors.New("serialization requires a dedicated connection")
+		}
+		if err := physical.QueryRowContext(conn.Statement.Context, "SELECT GET_LOCK("+key+", 5)", scope).Scan(&got); err != nil {
 			return err
 		}
 		if !got.Valid || got.Int64 != 1 {
@@ -44,10 +48,8 @@ func serializedMySQLWrite(db *gorm.DB, scope string, save func(*gorm.DB) error) 
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			// Connection's cleanup must not inherit the cancelled request.
-			if db, ok := conn.Statement.ConnPool.(*sql.Conn); ok {
-				if _, err := db.ExecContext(ctx, "DO RELEASE_LOCK("+key+")", scope); err != nil {
-					_ = db.Raw(func(any) error { return driver.ErrBadConn })
-				}
+			if _, err := physical.ExecContext(ctx, "DO RELEASE_LOCK("+key+")", scope); err != nil {
+				_ = physical.Raw(func(any) error { return driver.ErrBadConn })
 			}
 		}()
 		return conn.Transaction(save)

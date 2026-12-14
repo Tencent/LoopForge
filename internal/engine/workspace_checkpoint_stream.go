@@ -85,7 +85,7 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return e.repo.SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
+	return e.repo.SaveWorkspaceCheckpointStreamContext(ctx, run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
 }
 
 func (e *Engine) reuseWorkspaceCheckpoint(ctx context.Context, runID, token string, previous *repo.WorkspaceCheckpoint) error {

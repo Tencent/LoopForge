@@ -64,7 +64,7 @@ run_previews @idx_run_previews_project=1,created_at,project_id @idx_run_previews
 preview_sessions @idx_preview_sessions_preview=1,preview_id @primary=0,id @uq_preview_sessions_hash=0,token_hash backend_url created_at expires_at id last_accessed_at preview_id revoked_at token_hash
 preview_blobs @primary=0,sha256 content created_at object_token sha256 size
 run_workspace_checkpoints @primary=0,run_id archive archive_bytes archive_chunks archive_id error follow_up last_used_at lease_handoff_id lease_renewed_at lease_token lease_until released_at restore_error restore_started restore_status run_id save_failures save_retry_at saved_at sha256
-run_workspace_checkpoint_chunks @primary=0,run_id,archive_id,sequence archive_id created_at data run_id sequence
+run_workspace_checkpoint_chunks @primary=0,run_id,archive_id,sequence archive_id created_at data digest object_token run_id sequence
 mr_delivery_states @idx_mr_delivery_issue=1,issue_id @idx_mr_delivery_merged_at=1,merged_at @idx_mr_delivery_refresh=1,state @primary=0,mr_project,mr_iid checked_at created_at issue_id merged_at mr_iid mr_project mr_url registered_by state target_branch updated_at
 definition_revisions @idx_rev_entity=1,entity_id,kind @primary=0,id created_at entity_id id kind name payload revision version
 runner_resource_events @idx_resource_history=1,runner_id,created_at @primary=0,id action created_at id outcome owner_id run_id runner_id user_id

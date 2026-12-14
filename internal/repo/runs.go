@@ -1455,6 +1455,9 @@ func (r *RunsRepo) DeleteRun(id string) error {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
 		}
+		if err := retireCheckpoint(tx, id); err != nil {
+			return err
+		}
 		if err := queueRunObjects(tx, id); err != nil {
 			return err
 		}

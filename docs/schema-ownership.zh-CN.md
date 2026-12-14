@@ -70,7 +70,7 @@
 | 64 | storage | preview_sessions | 8 | [id] |
 | 65 | storage | preview_blobs | 5 | [sha256] |
 | 66 | storage | run_workspace_checkpoints | 20 | [run_id] |
-| 67 | storage | run_workspace_checkpoint_chunks | 5 | [run_id archive_id sequence] |
+| 67 | storage | run_workspace_checkpoint_chunks | 7 | [run_id archive_id sequence] |
 | 68 | integrations | mr_delivery_states | 11 | [mr_project mr_iid] |
 | 69 | catalog | definition_revisions | 8 | [id] |
 | 70 | runners | runner_resource_events | 8 | [id] |

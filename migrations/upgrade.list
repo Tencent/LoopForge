@@ -82,3 +82,4 @@ verify 061_verify_runtime_schema.sql
 schema 062_assistant_workspace_guard.sql
 schema 063_notification_delivery_requeued_at.sql
 schema 064_runs_mediumtext.sql
+schema 065_checkpoint_objects.sql
