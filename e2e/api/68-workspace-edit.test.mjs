@@ -14,6 +14,7 @@ import { cfg } from '../lib/env.mjs';
 let runId;
 let dir;
 let remoteBefore;
+let originalReadme;
 before(ensureProject);
 after(cleanup);
 
@@ -28,7 +29,7 @@ test('setup: a repository-bound run waits at the gate with a written file', { sk
     repoScript('w', 'echo one > edit.txt'),
     approval('hold', ''),
     // "three" when user B also edited, "two" otherwise.
-    repoScript('check', 'grep -qx -e two -e three edit.txt && test "$(cat added.txt)" = "new" && grep -q human README.md && echo HUMAN_EDIT_SEEN'),
+    repoScript('check', 'grep -qx -e two -e three edit.txt && test "$(cat added.txt)" = "new" && grep -qx human-workspace-edit README.md && echo HUMAN_EDIT_SEEN'),
   ]);
   runId = await dispatchWithRepository(wf, repositoryId, '人工编辑工作区');
   const run = await waitRun(runId, r => r.nodes?.hold?.status === 'waiting_approval', { label: 'run at the gate' });
@@ -67,7 +68,9 @@ test('editing never pauses the run, edits use compare-and-swap, unsafe paths are
   await write('added.txt', 'new\n', 'missing');
   await write('added.txt', 'again\n', 'missing', { expect: 409 });
   const readme = await file('README.md');
-  await write('README.md', `${readme.content}human\n`, readme.sha256);
+  originalReadme = readme.content;
+  const newline = originalReadme.endsWith('\n') ? '' : '\n';
+  await write('README.md', `${originalReadme}${newline}human-workspace-edit\n`, readme.sha256);
   await write('.env', 'SECRET=1\n', 'missing', { expect: 409 });
   await api('PUT', ws('/file'), { path: '../escape.txt', content: 'x\n', expectedSha256: 'missing' }, { expect: 409 });
   await api('PUT', ws('/file'), { path: `${dir}../../escape.txt`, content: 'x\n', expectedSha256: 'missing' }, { expect: 409 });
@@ -91,14 +94,12 @@ test('another member may edit the workspace; the hash prevents lost updates', { 
 
 test('workspace projections show the human edit', { skip: repoSkip }, async () => {
   const diff = await get(`${ws('/diff')}?path=${encodeURIComponent(`${dir}README.md`)}`);
-  assert.match(diff.diff, /\+human/);
-  // The original is the committed README of whichever repository the suite
-  // uses; it is non-empty and does not carry the edit.
-  assert.ok(String(diff.original).length > 0 && !/human/.test(String(diff.original)), 'original must be the committed README');
-  assert.match(String(diff.modified), /human/);
+  assert.match(diff.diff, /^\+human-workspace-edit$/m);
+  assert.equal(diff.original, originalReadme, 'original must be the committed README');
+  assert.match(diff.modified, /^human-workspace-edit$/m);
   const all = await get(ws('/diff'));
   assert.match(all.diff, /README\.md/);
-  const found = await get(`${ws('/search')}?q=human`);
+  const found = await get(`${ws('/search')}?q=human-workspace-edit`);
   assert.ok(found.results.length > 0, 'search must find the human edit');
   await api('GET', `${ws('/search')}?q=x`, undefined, { expect: 400 });
   const tree = await get(`${ws('/tree')}?path=${encodeURIComponent(dir)}`);

@@ -399,8 +399,16 @@ func TestRefreshRunSOPTakesOverExpiredLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := s.Run(run.ID)
-	if got.WorkflowSnapshot.Version != 2 || got.OwnerInstanceID != "replacement-instance" || got.Generation <= run.Generation || got.Nodes["first"].Status != "waiting_approval" {
+	// Refresh takes over the expired lease, but does not start a scheduler.
+	// A different instance must be able to approve without waiting for TTL.
+	if got.WorkflowSnapshot.Version != 2 || got.Generation <= run.Generation || got.Nodes["first"].Status != "waiting_approval" {
 		t.Fatalf("refreshed run = %+v", got)
+	}
+	if got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+		t.Fatalf("refresh left a lease for %q until %v", got.OwnerInstanceID, got.LeaseUntil)
+	}
+	if err := s.TryAcquireRunLease(run.ID, "approving-instance", got.Generation, time.Minute); err != nil {
+		t.Fatalf("immediate approval handoff: %v", err)
 	}
 }
 
