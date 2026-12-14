@@ -242,6 +242,10 @@ type NotificationDelivery struct {
 	LastError     string     `json:"lastError,omitempty" gorm:"size:255"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	SentAt        *time.Time `json:"sentAt,omitempty"`
+	// RequeuedAt is when a manager last pressed retry. The delivery validity
+	// window restarts there, so a deliberate resend of an old failure is
+	// attempted instead of expiring on the next claim.
+	RequeuedAt *time.Time `json:"requeuedAt,omitempty"`
 
 	// Proactive sends of Feishu and DingTalk (stage G). SendKey is the
 	// persisted idempotency key of the current generation (Feishu uuid);
@@ -263,3 +267,12 @@ type NotificationDelivery struct {
 }
 
 func (NotificationDelivery) TableName() string { return "notification_deliveries" }
+
+// ValidFrom is the start of the delivery validity window: creation, or the
+// latest manual retry.
+func (d NotificationDelivery) ValidFrom() time.Time {
+	if d.RequeuedAt != nil && d.RequeuedAt.After(d.CreatedAt) {
+		return *d.RequeuedAt
+	}
+	return d.CreatedAt
+}

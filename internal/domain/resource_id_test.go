@@ -11,7 +11,7 @@ func TestValidateResourceID(t *testing.T) {
 			t.Errorf("%q rejected: %v", id, err)
 		}
 	}
-	for _, id := range []string{"", "wa bad", "a/b", `a\b`, "a?b", "a#b", "a%2Fb", "tab\tid", "nl\nid", strings.Repeat("a", 65)} {
+	for _, id := range []string{"", "wa bad", "a/b", `a\b`, "a?b", "a#b", "a%2Fb", "tab\tid", "nl\nid", strings.Repeat("a", 65), ".", ".."} {
 		if err := ValidateResourceID(id); err == nil {
 			t.Errorf("%q accepted", id)
 		}

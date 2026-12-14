@@ -113,23 +113,35 @@ func (r *ProjectsRepo) ProjectJoinRequests(projectIDs []string, userID int64, st
 // applicant with role in the same transaction. Membership and reviewer
 // permissions are checked again while the project is locked.
 func (r *ProjectsRepo) ReviewProjectJoinRequest(id, reviewerID int64, admin, approve bool, role string) (domain.ProjectJoinRequest, error) {
+	notFound := func(err error) error {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperr.New(apperr.NotFound, "申请不存在")
+		}
+		return err
+	}
+	// Lock the project before the request. A project save holds the project
+	// row and then settles this request (settleGrantedJoinRequests), so taking
+	// the request lock first would deadlock against it. A request never moves
+	// to another project, so its project is read before the transaction: an
+	// unlocked read inside it would open a snapshot ahead of the locking reads.
+	var target projectJoinRequestRow
+	if err := r.DB.Select("id", "project_id").Where("id = ?", id).Take(&target).Error; err != nil {
+		return domain.ProjectJoinRequest{}, notFound(err)
+	}
 	var out projectJoinRequestRow
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.locking(tx).Where("id = ?", id).Take(&out).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return apperr.New(apperr.NotFound, "申请不存在")
-			}
-			return err
-		}
-		if out.Status != domain.JoinRequestPending {
-			return apperr.New(apperr.Conflict, "申请已处理，请刷新后查看")
-		}
 		var project projectRow
-		if err := r.locking(tx).Where("id = ?", out.ProjectID).Take(&project).Error; err != nil {
+		if err := r.locking(tx).Where("id = ?", target.ProjectID).Take(&project).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.New(apperr.NotFound, "项目不存在或已删除")
 			}
 			return err
+		}
+		if err := r.locking(tx).Where("id = ?", id).Take(&out).Error; err != nil {
+			return notFound(err)
+		}
+		if out.Status != domain.JoinRequestPending {
+			return apperr.New(apperr.Conflict, "申请已处理，请刷新后查看")
 		}
 		var p domain.Project
 		if err := jsonUnmarshal(project.Payload, &p); err != nil {
@@ -182,6 +194,57 @@ func (r *ProjectsRepo) ReviewProjectJoinRequest(id, reviewerID int64, admin, app
 		return domain.ProjectJoinRequest{}, err
 	}
 	return joinRequestFromRow(out), nil
+}
+
+// settleGrantedJoinRequests closes the pending requests of users a project
+// save made owner or member. Access granted outside the review flow (adding
+// the applicant from the members list, transferring ownership) otherwise left
+// the request pending forever: reviewers kept seeing it, approving it failed
+// because the applicant already belongs to the project, and a later removal
+// would let that stale request re-add them. The request is recorded as
+// approved with the role actually granted; the reviewer stays unset because
+// the save does not go through a review.
+func (r *ProjectsRepo) settleGrantedJoinRequests(tx *gorm.DB, p domain.Project, now time.Time) error {
+	granted := map[int64]string{}
+	for _, member := range p.Members {
+		if member.UserID <= 0 {
+			continue
+		}
+		role, valid := domain.NormalizeProjectMemberRole(member.Role)
+		if !valid {
+			role = domain.ProjectRoleMember
+		}
+		granted[member.UserID] = role
+	}
+	if p.OwnerID > 0 {
+		if _, member := granted[p.OwnerID]; !member {
+			granted[p.OwnerID] = ""
+		}
+	}
+	if len(granted) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(granted))
+	for id := range granted {
+		ids = append(ids, id)
+	}
+	// Lock the rows: an applicant may withdraw concurrently, and that
+	// withdrawal must not be overwritten with a stale pending snapshot.
+	var pending []projectJoinRequestRow
+	if err := r.locking(tx).Where("project_id = ? AND status = ? AND user_id IN ?", p.ID, domain.JoinRequestPending, ids).Find(&pending).Error; err != nil {
+		return err
+	}
+	at := timePtr(now)
+	for _, row := range pending {
+		updates := map[string]any{"status": domain.JoinRequestApproved, "reviewed_at": at, "updated_at": at}
+		if role := granted[row.UserID]; role != "" {
+			updates["role"] = role
+		}
+		if err := tx.Model(&projectJoinRequestRow{}).Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WithdrawProjectJoinRequest lets the applicant cancel a pending request.

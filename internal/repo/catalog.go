@@ -98,7 +98,12 @@ func (r *CatalogRepo) Agent(id string) (domain.AgentDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutAgent(v domain.AgentDefinition) error {
-	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.Name) == "" {
+	name, nameErr := domain.DisplayName(v.Name)
+	if nameErr != nil {
+		return nameErr
+	}
+	v.Name = name
+	if strings.TrimSpace(v.ID) == "" {
 		return errors.New("agent id and name are required")
 	}
 	if v.Loop.Enabled {

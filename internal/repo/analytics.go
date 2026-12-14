@@ -810,10 +810,15 @@ func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals
 		Succeeded int    `gorm:"column:succeeded"`
 		Failed    int    `gorm:"column:failed"`
 	}
-	successExpr := "CASE WHEN json_extract(payload, '$.tool.success') IS NOT NULL THEN json_extract(payload, '$.tool.success') ELSE (CASE WHEN lower(coalesce(json_extract(payload, '$.level'), '')) = 'error' THEN 0 ELSE 1 END) END"
+	// The explicit tool.success flag is a JSON boolean. Returning the JSON
+	// value straight out of CASE makes MySQL/MariaDB materialise it as the
+	// string "true"/"false", which SUM() then casts to 0: every successful
+	// tool result with an explicit flag was charged as a failure. Normalise
+	// both dialects to an integer 0/1 before summing.
+	successExpr := "CASE WHEN json_extract(payload, '$.tool.success') IS NOT NULL THEN (CASE WHEN lower(json_extract(payload, '$.tool.success')) IN ('true', '1') THEN 1 ELSE 0 END) ELSE (CASE WHEN lower(coalesce(json_extract(payload, '$.level'), '')) = 'error' THEN 0 ELSE 1 END) END"
 	filter := "json_extract(payload, '$.category') = ? AND json_extract(payload, '$.name') = ? AND json_extract(payload, '$.phase') = ?"
 	if r.isMySQL() {
-		successExpr = "CASE WHEN JSON_EXTRACT(payload, '$.tool.success') IS NOT NULL THEN JSON_EXTRACT(payload, '$.tool.success') ELSE (LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), '')) <> 'error') END"
+		successExpr = "CASE WHEN JSON_EXTRACT(payload, '$.tool.success') IS NOT NULL THEN (CASE WHEN LOWER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.success'))) IN ('true', '1') THEN 1 ELSE 0 END) ELSE (CASE WHEN LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), '')) = 'error' THEN 0 ELSE 1 END) END"
 		filter = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.category')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.name')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.phase')) = ?"
 	}
 	var rows []toolRow

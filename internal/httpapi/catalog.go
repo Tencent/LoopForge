@@ -101,6 +101,15 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	v.CloneURL = strings.TrimSpace(v.CloneURL)
 	v.IntegrateBranch = domain.NormalizeIntegrateBranch(v.IntegrateBranch)
 	existing, exists := h.repo.Repository(v.ID)
+	if !exists {
+		if err := domain.ValidateResourceID(v.ID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "仓库" + err.Error()})
+			return
+		}
+	}
+	if v.Name != "" && !validateNameLength(c, v.Name) {
+		return
+	}
 	if exists && !h.canManageProjectRepositories(c, existing.ProjectID) {
 		return
 	}
@@ -330,6 +339,9 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 }
 
 func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
+	if !validateNameLength(c, v.Name) {
+		return
+	}
 	if _, ok := h.repo.Project(v.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 		return
@@ -360,6 +372,15 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		agents := h.repo.Agents()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			agents = filterAgentsForProject(agents, projectID)
+		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.AgentDefinition, 0, len(agents))
+			for _, agent := range agents {
+				if catalogAssetVisible(agent.ProjectID, agent.Shared, allowedProjects, restricted) {
+					visible = append(visible, agent)
+				}
+			}
+			agents = visible
 		}
 		if lang == locale.English {
 			localized := make([]domain.AgentDefinition, len(agents))
@@ -394,6 +415,9 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				}
 			} else if err := domain.ValidateResourceID(v.ID); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色", "Role ") + err.Error()})
+				return
+			}
+			if !validateNameLength(c, v.Name) {
 				return
 			}
 			if v.ProjectID == "" {
@@ -507,6 +531,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 	if c.Request.Method != http.MethodGet && c.FullPath() != "/api/agents/:id/clone" && !h.requireAgentWriter(c, current) {
 		return
 	}
+	if c.Request.Method == http.MethodGet && !current.Shared && strings.TrimSpace(current.ProjectID) != "" && !h.requireProjectReader(c, current.ProjectID) {
+		return
+	}
 	switch c.FullPath() {
 	case "/api/agents/:id":
 		if c.Request.Method == http.MethodDelete {
@@ -578,6 +605,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 		}
 		if req.ID == "" || req.Name == "" {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
+			return
+		}
+		if !validateNameLength(c, req.Name) {
 			return
 		}
 		if _, exists := h.repo.Agent(req.ID); !exists {
@@ -764,6 +794,15 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.RuleDefinition, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
 		c.JSON(200, items)
 		return
 	}
@@ -782,11 +821,20 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})
 				return
 			}
+			if !validateNameLength(c, v.Name) {
+				return
+			}
 			if _, ok := h.repo.Project(v.ProjectID); !ok {
 				c.JSON(404, map[string]string{"error": "project not found"})
 				return
 			}
 			existing, hadExisting := h.repo.Rule(v.ID)
+			if !hadExisting {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": "规则" + err.Error()})
+					return
+				}
+			}
 			if hadExisting && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
 				c.JSON(409, map[string]string{"error": "rule id is already used by another project"})
 				return
@@ -824,6 +872,15 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
 			}
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.SkillDefinition, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
 		c.JSON(200, items)
 		return
 	}
@@ -842,11 +899,20 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})
 				return
 			}
+			if !validateNameLength(c, v.Name) {
+				return
+			}
 			if _, ok := h.repo.Project(v.ProjectID); !ok {
 				c.JSON(404, map[string]string{"error": "project not found"})
 				return
 			}
 			existing, ok := h.repo.Skill(v.ID)
+			if !ok {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": "技能" + err.Error()})
+					return
+				}
+			}
 			if ok && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
 				c.JSON(409, map[string]string{"error": "skill id is already used by another project"})
 				return
@@ -1022,6 +1088,15 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterProjectCatalog(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.SandboxProfile, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
 		c.JSON(200, items)
 		return
 	}
@@ -1036,6 +1111,15 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		var v domain.SandboxProfile
 		if decode(c, &v) {
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			if !validateNameLength(c, v.Name) {
+				return
+			}
+			if _, exists := h.repo.Sandbox(v.ID); !exists {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "沙箱" + err.Error()})
+					return
+				}
+			}
 			reserved, err := h.repo.IsReservedSandboxID(v.ID)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -1243,7 +1327,16 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	}
 	if c.Request.Method == http.MethodPut {
 		var v domain.WorkflowDefinition
-		if decode(c, &v) && v.ID != "" {
+		if decode(c, &v) && h.validateNewWorkflowID(c, v.ID) {
+			if !validateNameLength(c, v.Name) {
+				return
+			}
+			if _, exists := h.repo.Workflow(v.ID); !exists {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+					return
+				}
+			}
 			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
 			for _, node := range v.Nodes {
@@ -1402,6 +1495,25 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			c.JSON(200, stored)
 		}
 	}
+}
+
+// validateNewWorkflowID applies the project/role identifier rules to a LOOP
+// that does not exist yet. A LOOP id is a segment of its own API path
+// (/api/workflows/:id, /publish, /clone, DELETE), so an id holding "/", "%",
+// spaces or more than 64 characters would be saved (or fail with a raw column
+// error) but could never be opened, published or deleted again. Existing LOOPs are not re-validated, so
+// older ids stay editable. On failure it has already written the 400.
+func (h *catalogHandlers) validateNewWorkflowID(c *gin.Context, id string) bool {
+	if id != "" {
+		if _, exists := h.repo.Workflow(id); exists {
+			return true
+		}
+	}
+	if err := domain.ValidateResourceID(id); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+		return false
+	}
+	return true
 }
 
 // requireWorkflowSandbox 校验固定沙箱：标识必填且档案必须存在。
@@ -1635,6 +1747,15 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
 			return
 		}
+		if !validateNameLength(c, req.Name) {
+			return
+		}
+		if _, exists := h.repo.Workflow(req.ID); !exists {
+			if err := domain.ValidateResourceID(req.ID); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+				return
+			}
+		}
 		// A generic template id is reserved: no clone, whether its source is a
 		// regular LOOP or the template itself, may occupy it, otherwise the
 		// store row would shadow the built-in catalog entry.
@@ -1645,6 +1766,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
 		if req.ProjectID == "" {
 			req.ProjectID = strings.TrimSpace(v.ProjectID)
+		}
+		if !h.validateNewWorkflowID(c, req.ID) {
+			return
 		}
 		taken, _ := h.repo.Workflow(req.ID)
 		if !h.requireProjectWriter(c, req.ProjectID, taken.ProjectID) {

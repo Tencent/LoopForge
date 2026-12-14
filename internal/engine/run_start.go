@@ -103,6 +103,14 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
 // artifacts) after every node is initialized and before it is persisted.
 func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
+	// A definition saved before node-id validation existed can still be
+	// published. Reject it here with a clear message instead of letting the
+	// run_nodes insert fail on the storage width.
+	for _, node := range wf.Nodes {
+		if err := domain.ValidateWorkflowNodeID(node.ID); err != nil {
+			return domain.Run{}, apperr.New(apperr.Invalid, err.Error())
+		}
+	}
 	// The single-repository start API represents "no repository" as one
 	// empty context. Normalize it before applying Git-specific admission.
 	repositories = normalizeRepositories(repositories)

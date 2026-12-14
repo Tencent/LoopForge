@@ -80,3 +80,4 @@ schema 059_runner_resource_events.sql
 schema 060_workspace_query_indexes.sql
 verify 061_verify_runtime_schema.sql
 schema 062_assistant_workspace_guard.sql
+schema 063_notification_delivery_requeued_at.sql

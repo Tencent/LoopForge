@@ -1348,7 +1348,10 @@ func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {
 
 func writeRunArtifact(tx *gorm.DB, runID, id string, art domain.Artifact) error {
 	values := map[string]any{
-		"id": id, "run_id": runID, "node_id": clipUTF8Column(art.NodeID, 64), "attempt": art.Attempt,
+		// node_id is varchar(64): MySQL counts characters, not bytes, so clip
+		// by rune. Byte clipping would shorten a legal 64-character multibyte
+		// id and detach the artifact from its node.
+		"id": id, "run_id": runID, "node_id": clipUTF8Runes(art.NodeID, domain.MaxWorkflowNodeIDLength), "attempt": art.Attempt,
 		"name": clipUTF8Column(art.Name, 128), "path": clipUTF8Column(art.Path, 512), "media_type": clipUTF8Column(art.MediaType, 128),
 		"size_bytes": art.Size, "sha256": clipUTF8Column(art.SHA256, 64), "repository_dir": clipUTF8Column(art.RepositoryDir, 128),
 		"content": "", "blob_id": clipUTF8Column(art.BlobID, 64), "created_at": timePtr(art.CreatedAt),
@@ -1387,6 +1390,15 @@ func normalizeArtifactID(id, runID, nodeID string, attempt int, name string) str
 	}
 	sum := sha256.Sum256([]byte(id))
 	return "art-" + hex.EncodeToString(sum[:20])
+}
+
+// clipUTF8Runes limits s to maxRunes characters, matching the character
+// semantics of a MySQL varchar column.
+func clipUTF8Runes(s string, maxRunes int) string {
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	return string([]rune(s)[:maxRunes])
 }
 
 func clipUTF8Column(s string, maxBytes int) string {

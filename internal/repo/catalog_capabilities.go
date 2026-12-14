@@ -26,6 +26,11 @@ func (r *CatalogRepo) Rule(id string) (domain.RuleDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutRule(v domain.RuleDefinition) error {
+	name, nameErr := domain.DisplayName(v.Name)
+	if nameErr != nil {
+		return nameErr
+	}
+	v.Name = name
 	v.UpdatedAt = time.Now().UTC()
 	return upsert(r.DB, "rules", map[string]any{
 		"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt),
@@ -48,6 +53,11 @@ func (r *CatalogRepo) Skill(id string) (domain.SkillDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutSkill(v domain.SkillDefinition) error {
+	name, nameErr := domain.DisplayName(v.Name)
+	if nameErr != nil {
+		return nameErr
+	}
+	v.Name = name
 	v.UpdatedAt = time.Now().UTC()
 	return upsert(r.DB, "skills", map[string]any{
 		"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt),

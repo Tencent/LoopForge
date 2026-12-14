@@ -133,7 +133,7 @@ func TestCatalogIssueRunAndSpaceValidationHTTP(t *testing.T) {
 		{http.MethodPut, "/api/skills", map[string]any{}, 400},
 		{http.MethodDelete, "/api/skills?id=missing", nil, 404},
 		{http.MethodPut, "/api/sandboxes", map[string]any{}, 400},
-		{http.MethodPut, "/api/workflows", map[string]any{}, 200},
+		{http.MethodPut, "/api/workflows", map[string]any{}, 400},
 		{http.MethodGet, "/api/workflows/missing", nil, 404},
 		{http.MethodGet, "/api/issues?limit=bad&offset=-1", nil, 400},
 		{http.MethodPost, "/api/issues", map[string]any{}, 400},

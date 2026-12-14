@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"errors"
 	"github.com/gin-gonic/gin"
@@ -44,8 +45,12 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		if !decode(c, &body) {
 			return
 		}
-		if body.ID == "" || body.Name == "" {
+		body.Name = strings.TrimSpace(body.Name)
+		if body.ID == "" || !domain.HasVisibleText(body.Name) {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
+			return
+		}
+		if !validateNameLength(c, body.Name) {
 			return
 		}
 		v := body.Project
@@ -74,19 +79,23 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				c.JSON(401, gin.H{"error": "请先登录"})
 				return
 			}
+			// A new project always belongs to someone. Defaulting to the
+			// creator applies to platform administrators too: an ownerless
+			// project would be treated as open to every account (the rule
+			// kept for the public welcome project), so an admin-created
+			// project without an owner leaked its issues, runs and
+			// workspaces to unrelated users.
+			if !exists && v.OwnerID == 0 {
+				v.OwnerID = user.ID
+			}
 			if !h.isPlatformAdmin(r) && (!exists || !body.CreateOnly) {
 				if exists && existing.OwnerID != user.ID {
 					c.JSON(403, gin.H{"error": "只有项目 Owner 或平台管理员可以修改项目设置"})
 					return
 				}
-				if !exists {
-					if v.OwnerID == 0 {
-						v.OwnerID = user.ID
-					}
-					if v.OwnerID != user.ID {
-						c.JSON(403, gin.H{"error": "新项目 Owner 必须为当前用户"})
-						return
-					}
+				if !exists && v.OwnerID != user.ID {
+					c.JSON(403, gin.H{"error": "新项目 Owner 必须为当前用户"})
+					return
 				}
 			}
 		}
@@ -147,8 +156,10 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				return
 			}
 		}
-		if v.Key == "" {
-			v.Key = strings.ToUpper(v.ID)
+		v.Key = domain.NormalizeProjectKey(v.Key, v.ID)
+		if msg := projectKeyError(locale.Request(r), v.Key); msg != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": msg})
+			return
 		}
 		v.TAPDWorkspaceID = strings.TrimSpace(v.TAPDWorkspaceID)
 		v.TAPDIterationID = strings.TrimSpace(v.TAPDIterationID)
@@ -184,6 +195,15 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			writeProject = h.repo.CreateProject
 		}
 		if err := writeProject(v); err != nil {
+			var taken *repo.ProjectKeyConflict
+			if errors.As(err, &taken) {
+				msg := locale.Request(r).Text(taken.Error(), "Project key "+taken.Key+" is in use")
+				if h.isPlatformAdmin(r) {
+					msg += " (" + taken.OwnerName + ")"
+				}
+				c.JSON(http.StatusConflict, gin.H{"error": msg, "code": "project_key_conflict"})
+				return
+			}
 			respond(c, err)
 			return
 		}
