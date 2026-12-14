@@ -294,6 +294,24 @@ func (r *RunsRepo) ClearVerifiedWorkspaceCheckpointError(runID, token, sha strin
 	return nil
 }
 
+// WorkspaceArchiveReady reports whether the automatic idle window would let an
+// admin cleanup claim proceed at now. It mirrors claimWorkspaceCleanup so the
+// resource panel does not offer an action that the claim must refuse; the
+// claim still re-checks revision, lease, checkpoint and the active tree.
+func WorkspaceArchiveReady(run domain.Run, meta WorkspaceCheckpoint, now time.Time) bool {
+	if run.Kind != domain.RunKindWorkspace && (run.Status == "failed" || run.Status == "waiting") {
+		if !isTopLevelSOP(run) || run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID {
+			return false
+		}
+		idleSince := run.UpdatedAt
+		if meta.LastUsedAt.After(idleSince) {
+			idleSince = meta.LastUsedAt
+		}
+		return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
+	}
+	return !(meta.FollowUp && !meta.Released() && now.Before(meta.LastUsedAt.Add(time.Hour)))
+}
+
 func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
 	return r.claimWorkspaceCleanup(runID, token, revision, now, false)
 }

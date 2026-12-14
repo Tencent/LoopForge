@@ -45,8 +45,12 @@
     try{
       const machines=id?[state.runners.find(r=>r.id===id)].filter(Boolean):await api('/api/runners/resource-machines');
       if(ticket!==generation)return;
-      el('machine').innerHTML=options(machines.map(m=>[m.id,(m.name||m.id)+(m.status==='online'?'':' · '+t('离线','Offline'))]));
+      const machineName=m=>m.id==='platform-local'?t('本地工作区','Local worker'):(m.name||m.id);
+      el('machine').innerHTML=options(machines.map(m=>[m.id,machineName(m)+(m.status==='online'?'':' · '+t('离线','Offline'))]));
       if(!machines.length){message(t('没有可查询的执行机器','No machines available'));return}
+      // The platform card opens the shared list: prefer a machine that can
+      // answer rather than an offline Runner's card.
+      if(!id){const pick=machines.find(m=>m.status==='online')||machines.find(m=>m.id==='platform-local')||machines[0];el('machine').value=pick.id}
       await refresh();
     }catch(err){if(ticket===generation)message(err.message)}
   }
@@ -102,7 +106,10 @@
     if(tab!=='events')table();
   }
   function history(){
-    return grid([t('时间','Time'),t('操作人','Operator'),'Run',t('操作','Action'),t('结果','Outcome')],(data.events||[]).map(e=>`<tr><td>${date(e.at)}</td><td>${e.userId?esc(String(e.userId)):'Runner'}</td><td>${esc(e.runId)}</td><td>${label(e.action)}</td><td>${label(e.outcome)}</td></tr>`));
+    return grid([t('时间','Time'),t('操作人','Operator'),'Run',t('操作','Action'),t('结果','Outcome')],(data.events||[]).map(e=>{
+      const user=state.data?.users?.find(u=>u.id===e.userId);
+      return `<tr><td>${date(e.at)}</td><td>${e.userId?esc(user?.loginName||String(e.userId)):t('执行机器','Runner')}</td><td>${esc(e.runId)}</td><td>${label(e.action)}</td><td>${label(e.outcome)}</td></tr>`;
+    }));
   }
   function grid(cols,lines){
     return `<div class="rc-grid"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${lines.join('')||`<tr><td colspan="${cols.length}">${t('暂无记录','No records')}</td></tr>`}</tbody></table></div>`;
