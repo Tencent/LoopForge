@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame} from './helpers.mjs';
+import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame, modelSetup, starterCards, openProjectTools} from './helpers.mjs';
 
 // Default journeys use an account with no model key, joined to the welcome
 // project. New self-registered accounts join it automatically. The real-model
@@ -29,9 +29,9 @@ for(const variant of [
     const frame=chat(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme',variant.theme);
     await expect(frame.locator('html')).toHaveAttribute('data-theme',variant.theme);
-    const notice=frame.locator('.credential-notice');
+    const notice=modelSetup(frame);
     await expect(notice).toBeVisible();
-    await expect(notice.getByRole('button')).toBeVisible();
+    await expect(notice.locator('button').or(frame.locator('button.connect-model'))).toBeVisible();
     const box=frame.locator('.composer-column');
     await box.scrollIntoViewIfNeeded();
     await expect.poll(()=>fitsFrame(box)).toBe(true);
@@ -40,7 +40,7 @@ for(const variant of [
     for(const control of await frame.locator('.composer-toolbar > :not(input):not(.toolbar-spacer)').all())await expect.poll(()=>fitsFrame(control)).toBe(true);
     // A first conversation is personal until a project is picked.
     await expect(frame.locator('.project-picker')).toHaveClass(/is-unset/);
-    const starters=frame.locator('.home-starter');
+    const starters=starterCards(frame);
     // The pinned release that first-run installs still has the one-click demo starter.
     await expect.poll(()=>starters.count()).toBeGreaterThanOrEqual(3);
     for(let i=0;i<await starters.count();i++){await starters.nth(i).scrollIntoViewIfNeeded();await expect(starters.nth(i)).toBeInViewport()}
@@ -62,6 +62,14 @@ test('home starters prepare a question or open quick access without calling a mo
   await signInUnconfigured(page);
   const input=await openHome(page);
   const frame=chat(page);
+  if(await frame.locator('.start-examples').count()){
+    await starterCards(frame).first().click();
+    await expect(frame.locator('.example-dialog')).toBeVisible();
+    await expect(input).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(frame.locator('.example-dialog')).toBeHidden();
+  }
+  await openProjectTools(frame);
   const starter=loopStarter(frame);
   await expect(starter).toBeVisible();
   const requiresProject=await starter.getAttribute('data-starter')==='sop';
@@ -79,7 +87,7 @@ test('home starters prepare a question or open quick access without calling a mo
   await expect(input).toBeFocused();
   await expect(frame.locator('.home-starter-guidance')).toHaveCount(0);
   await input.fill('');
-  await frame.locator('.home-starter').filter({hasText:'快速接入'}).click();
+  await frame.locator('[data-starter=quick-access]').or(frame.locator('.home-starter').filter({hasText:'快速接入'})).click();
   const wizard=frame.getByRole('dialog',{name:'快速接入'});
   await expect(wizard).toBeVisible();
   await page.keyboard.press('Escape');
@@ -96,10 +104,12 @@ test('sending without a model key is refused before any request, with a way to c
   const text='No key yet: this must be refused before any model runs.';
   await input.fill(text);
   const send=frame.locator('.send-button');
-  const notice=frame.locator('.credential-notice');
+  const notice=modelSetup(frame);
   await expect(notice).toBeVisible();
-  const chooser=await notice.getByRole('button',{name:'新增执行器',exact:true}).isVisible();
-  if(chooser)await expect(send).toBeDisabled();
+  const connect=await notice.evaluate(el=>el.matches('button.connect-model'));
+  const chooser=connect || await notice.getByRole('button',{name:'新增执行器',exact:true}).isVisible();
+  if(connect)await expect(send).toHaveCount(0);
+  else if(chooser)await expect(send).toBeDisabled();
   else await send.click();
   await expect(input).toHaveValue(text);
   expect(writes).toBe(0);
@@ -127,6 +137,7 @@ test('the home composer asks a real model with one click',async({page})=>{
   const frame=chat(page);
   const sessionId=()=>new URL(page.frames().find(f=>f.url().includes('/chatbot/'))?.url()||'http://x/').searchParams.get('session')||'';
   try{
+    await openProjectTools(frame);
     await loopStarter(frame).click();
     await input.press('End');await input.pressSequentially('只介绍，不要创建或修改任何数据。');
     await frame.locator('.send-button').click();

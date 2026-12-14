@@ -17,7 +17,7 @@ test('a user without model credentials can draft, configure credentials and retu
     let input=await openHome(page);
     await input.fill(draft);
     const chooser=await openExecutorSetup(page);
-    if(chooser)await page.getByRole('listbox',{name:'新增执行器',exact:true}).getByRole('option',{name:'ZCode',exact:true}).click();
+    if(chooser)await page.getByRole('listbox',{name:/^(新增执行器|查看全部执行器)$/}).getByRole('option',{name:'ZCode',exact:true}).click();
     const wizard=page.locator('#credentialWizard');
     const pane=wizard.locator('.credential-pane:not(.is-leaving)');
     const next=wizard.locator('[data-wizard-next]');

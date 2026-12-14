@@ -65,6 +65,8 @@ fetch('/api/auth/setup', {signal:AbortSignal.timeout(10000)})
   .then(state => {
     $('loginSubmit').disabled = false;
     if (!state) {
+      // Keep registration unavailable and render the administrator contact.
+      render();
       $('loginError').textContent = t('暂时无法读取注册状态。可继续登录，或刷新页面重试。', 'Could not check registration. Sign in or refresh to retry.');
       showDisabledNotice();
       return;
