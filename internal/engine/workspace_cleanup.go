@@ -229,17 +229,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		return
 	}
 	if borrowsConversationWorkspace(run) && sharesWorkspace(run) && idleSOPStatus(run) {
-		if run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
-			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
-			return
-		}
-		released, err := e.repo.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now)
-		if err != nil {
-			log.Printf("release borrowed LOOP admission %s: %v", run.ID, err)
-		} else if released {
-			e.publish(run.ID)
-			e.wakeRunClaimLoop()
-		}
+		e.releaseIdleSOPAdmission(run, now)
 		return
 	}
 	managed, checkpointClaimed, releaseCheckpoint, checkpointErr := e.claimIdleConversationWorkspace(run, now)
@@ -248,6 +238,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	}
 	if checkpointErr != nil {
 		log.Printf("preserve workspace %s: %v", run.ID, checkpointErr)
+		e.releaseIdleSOPAdmission(run, now)
 		return
 	}
 	if managed && !checkpointClaimed {
@@ -401,6 +392,22 @@ func (e *Engine) reclaimLocalRunWorkspace(run domain.Run, retainCache bool) erro
 		return repo.ErrWorkspaceInUse
 	}
 	return nil
+}
+
+func (e *Engine) releaseIdleSOPAdmission(run domain.Run, now time.Time) {
+	if run.IsWorkspace() || run.HistoricalGroup() || run.ExecutionContext.ParentRunID != "" ||
+		run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
+		(!idleSOPStatus(run) && run.Status != "cancelled") || now.Before(run.WorkspaceCleanupNotBefore) ||
+		!e.sopWorkspaceTreeIdle(run) || e.conversationGenerationRunning(run) {
+		return
+	}
+	released, err := e.repo.ReleaseIdleSOPAdmission(run.ID, run.Revision, now, ConversationWorkspaceIdleTimeout())
+	if err != nil {
+		log.Printf("release idle LOOP admission %s: %v", run.ID, err)
+	} else if released {
+		e.publish(run.ID)
+		e.wakeRunClaimLoop()
+	}
 }
 
 func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {

@@ -436,8 +436,15 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if exists && meta.LastUsedAt.After(idleSinceBeforeLease) {
 		idleSinceBeforeLease = meta.LastUsedAt
 	}
-	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) ||
-		meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) {
+		return true, false, nil, nil
+	}
+	if meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+		// Reconcile failures recorded before a restart without waiting for
+		// the next export attempt or shortening the checkpoint backoff.
+		if meta.Error != "" {
+			e.releaseIdleSOPAdmission(run, now)
+		}
 		return true, false, nil, nil
 	}
 	released := exists && meta.Released()

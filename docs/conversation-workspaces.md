@@ -87,6 +87,8 @@ local 沙箱类型已移除。`migrations/041_native_sandbox_inline_assets.sql` 
 
 对话工作区使用独立的 `Run.kind=workspace` 和 `conversation-workspace` 标识，不参与 LOOP 调度或占用 LOOP 配额；继续复用 Runner、沙箱、Git、终端、快照、租约和空闲回收。API 与 Runner 需一起升级，旧 Runner 对新工作区请求会收到明确的版本要求。
 
+顶层 LOOP 取消后，或失败、暂停、待确认达到空闲时限后，若保存快照失败，平台会在确认没有活动节点、子流程或工作区使用者后释放运行名额。原工作区保留，快照按原计划重试。运行记录中的 `run.admission_released` 表示名额已释放，工作区仍待回收。继续、重试或通过审批后，LOOP 需要重新申请名额，名额不足时进入队列。
+
 旧群协作的邀请、角色派发、群 MCP、清单、自动跟进及切回 LOOP 写入口退出，对话只有一种状态。手动 SQL 把会话 workspaceRunId 指向的历史临时工作区转为 workspace；其余未结束的群运行连同节点与 Runner 任务一并置为 cancelled，其群会话成为已结束任务的普通任务会话，历史消息与交接材料保留。已取消的群记录没有可续跑的 LOOP 图，run 控制接口拒绝对它重试或恢复。
 
 部署时先停旧 API/Worker，手动执行 `migrations/020_conversation_workspaces.sql`，然后启动新版 API/Worker/Runner。不删除历史数据，也无需为项目配置对话环境。生产启动不执行数据迁移或 seed。
