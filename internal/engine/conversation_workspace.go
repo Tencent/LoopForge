@@ -81,45 +81,16 @@ func (e *Engine) conversationWorkspaceIdle(run domain.Run) bool {
 }
 
 func (e *Engine) sopWorkspaceTreeIdle(run domain.Run) bool {
-	if e.workspaceTerminals.HasRunScope(run.ID) || e.WorkspaceActive != nil && e.WorkspaceActive(run) {
-		return false
-	}
-	pending := []domain.Run{run}
-	seen := map[string]bool{run.ID: true}
-	for len(pending) > 0 {
-		current := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if current.Status == "running" || current.Status == "queued" || current.HasActiveNode() {
-			return false
+	busy, err := e.repo.WorkspaceTreeBusy(run, func(id string) bool {
+		candidate := run
+		if id != run.ID {
+			candidate = domain.Run{ID: id}
 		}
-		busy, err := e.repo.HasActiveRunnerTasksForRun(current.ID)
-		if err != nil || busy {
-			return false
-		}
-		for _, id := range childRunIDs(current) {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			child, err := e.repo.RunWithNodes(id)
-			if err != nil {
-				return false
-			}
-			if child.ID != "" {
-				pending = append(pending, child)
-			}
-		}
-	}
-	return true
+		return e.workspaceTerminals.HasRunScope(id) || e.WorkspaceActive != nil && e.WorkspaceActive(candidate)
+	})
+	return err == nil && !busy
 }
-func (e *Engine) conversationGenerationRunning(run domain.Run) bool {
-	session, ok := e.repo.SharedAssistantSession(repo.RunAssistantSessionID(run.ID))
-	if !ok {
-		return false
-	}
-	job, ok := e.repo.PeekAssistantGeneration(session.UserID, session.ID)
-	return ok && job.Status == "running"
-}
+
 func (e *Engine) EndConversationWorkspaceUse(ctx context.Context, id, token string) error {
 	now := time.Now().UTC()
 	err := e.saveConversationWorkspaceAfterUse(ctx, id, token)
@@ -453,7 +424,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 			return true, false, nil, err
 		}
 	}
-	if !e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
+	if !e.conversationWorkspaceIdle(run) {
 		return true, false, nil, nil
 	}
 	cleanupHeld := now.Before(run.WorkspaceCleanupNotBefore)

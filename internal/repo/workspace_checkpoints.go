@@ -370,6 +370,16 @@ func (r *RunsRepo) claimWorkspaceCleanup(runID, token string, revision int, now 
 // Recheck the node tree under the top-level row lock. Child activation takes
 // the same lock before it can commit a running status.
 func (r *RunsRepo) hasActiveSOPTree(tx *gorm.DB, root domain.Run) (bool, error) {
+	return r.workspaceTreeBusy(tx, root, nil)
+}
+
+// WorkspaceTreeBusy uses the same projection as the transactional guard.
+// The optional predicate checks process-local terminals, including children.
+func (r *RunsRepo) WorkspaceTreeBusy(root domain.Run, attached func(string) bool) (bool, error) {
+	return r.workspaceTreeBusy(r.DB, root, attached)
+}
+
+func (r *RunsRepo) workspaceTreeBusy(tx *gorm.DB, root domain.Run, attached func(string) bool) (bool, error) {
 	if root.Status == "running" || root.Status == "queued" || root.HasActiveNode() {
 		return true, nil
 	}
@@ -381,6 +391,16 @@ func (r *RunsRepo) hasActiveSOPTree(tx *gorm.DB, root domain.Run) (bool, error) 
 		level := pending
 		pending = nil
 		for ids := range slices.Chunk(level, 250) {
+			if attached != nil {
+				for _, id := range ids {
+					if attached(id) {
+						return true, nil
+					}
+				}
+			}
+			if busy, err := r.hasRunningWorkspaceGeneration(tx, ids); err != nil || busy {
+				return busy, err
+			}
 			if busy, err := r.hasLiveTasks(tx, ids); err != nil || busy {
 				return busy, err
 			}

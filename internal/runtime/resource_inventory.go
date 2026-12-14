@@ -56,7 +56,12 @@ func (roots ResourceRoots) owner(name, source string) string {
 			continue
 		}
 		if roots.RunnerBase != nil {
-			if sub != "" && strings.HasPrefix(name, "agentflow-rt-") {
+			if sub == "workspace" && strings.HasPrefix(name, "agentflow-rt-") {
+				// Only a direct checkout qualifies. Never follow a symlink to
+				// a different run, even if a container is named like ours.
+				if info, err := os.Lstat(filepath.Join(root, id, sub)); err != nil && !os.IsNotExist(err) || err == nil && !info.IsDir() {
+					continue
+				}
 				return id
 			}
 		} else if sub == "" && (name == "agentflow-"+id || name == "agentflow-"+id+"-browser" || name == "agentflow-"+id+"-scripts") {
@@ -259,6 +264,19 @@ func hostUsage(ctx context.Context, m *domain.MachineUsage, path string) {
 	}
 }
 
+// A confirmed removal may only target the exact IDs that were inspected.
+// Docker names can be reused between the snapshot and sandbox.Close. A
+// companion missing from the snapshot must not be removed by guessing its name.
+type selectedContainersKey struct{}
+
+func WithSelectedContainers(ctx context.Context, group []domain.ContainerUsage) context.Context {
+	selected := make(map[string]string, len(group))
+	for _, c := range group {
+		selected[c.Name] = c.ID
+	}
+	return context.WithValue(ctx, selectedContainersKey{}, selected)
+}
+
 // Check the entire set under the Runner's exclusive checkout gate. A stale
 // selection must never remove a newly created sandbox with a recycled name.
 func (roots ResourceRoots) CheckGroup(ctx context.Context, id string, ids []string) ([]domain.ContainerUsage, error) {
@@ -287,7 +305,9 @@ func (roots ResourceRoots) RemoveRemaining(ctx context.Context, id string, ids [
 		if !slices.Contains(ids, c.ID) {
 			return fmt.Errorf("sandbox changed")
 		}
-		if err := exec.CommandContext(ctx, "docker", "rm", "-f", c.ID).Run(); err != nil {
+	}
+	for _, c := range groups[id] {
+		if err := removeDockerContainer(ctx, c.ID); err != nil {
 			return err
 		}
 	}

@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"agentflow/internal/domain"
@@ -37,6 +37,10 @@ func (d *Daemon) resourceRoots() runtime.ResourceRoots {
 	return r
 }
 
+// Match runSandboxKey exactly. An ID can itself contain hyphens. A child
+// sharing run-a's checkout must not pass a prefix check for run-a-child.
+var resourceContainerName = regexp.MustCompile("^agentflow-rt-run-(run-[a-zA-Z0-9_-]+)-[0-9a-f]{12}(-browser|-scripts)?$")
+
 func (d *Daemon) annotateResources(w *domain.WorkspaceUsage) {
 	d.runSandboxMu.Lock()
 	defer d.runSandboxMu.Unlock()
@@ -44,7 +48,7 @@ func (d *Daemon) annotateResources(w *domain.WorkspaceUsage) {
 		if entry.runID != w.RunID {
 			continue
 		}
-		if entry.active > 0 {
+		if entry.active > 0 || entry.closing != nil {
 			w.Busy = true
 		}
 		if !entry.lastUsed.IsZero() && (w.LastUsed == nil || entry.lastUsed.After(*w.LastUsed)) {
@@ -55,7 +59,7 @@ func (d *Daemon) annotateResources(w *domain.WorkspaceUsage) {
 	// Child workflows can have their own handle over a parent's bind. Never
 	// evict an unrelated handle using a guessed workspace owner.
 	for _, c := range w.Containers {
-		if strings.HasPrefix(c.Name, "agentflow-rt-run-") && !strings.HasPrefix(c.Name, "agentflow-rt-run-"+containerSafe(w.RunID)+"-") {
+		if match := resourceContainerName.FindStringSubmatch(c.Name); match == nil || match[1] != w.RunID {
 			w.Busy = true
 		}
 	}
@@ -99,7 +103,7 @@ func (d *Daemon) handleResources(ctx context.Context, q *domain.ResourceQuery) d
 	if w.Busy {
 		return conflict
 	}
-	d.closeRunSandboxes(ctx, q.Release)
+	d.closeRunSandboxes(runtime.WithSelectedContainers(ctx, group), q.Release)
 	if err := roots.RemoveRemaining(ctx, q.Release, q.IDs); err != nil {
 		return domain.RunnerWorkspaceResponse{Status: 502, Error: "容器回收未完成，请刷新后检查"}
 	}

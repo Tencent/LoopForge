@@ -338,12 +338,12 @@ func (e *Engine) rebindWorkspaceHere(run domain.Run, lost bool) error {
 
 func (e *Engine) releaseRunEnvironment(runID string, destroy bool) error {
 	if destroy {
-		return e.closeRunEnvironment(runID, e.sandboxes.DestroyRun)
+		return e.closeRunEnvironment(context.Background(), runID, e.sandboxes.DestroyRun)
 	}
-	return e.closeRunEnvironment(runID, nil)
+	return e.closeRunEnvironment(context.Background(), runID, nil)
 }
 
-func (e *Engine) closeRunEnvironment(runID string, removeWorkspace func(string) error) error {
+func (e *Engine) closeRunEnvironment(ctx context.Context, runID string, removeWorkspace func(string) error) error {
 	e.runEnvMu.Lock()
 	env := e.runEnvs[runID]
 	delete(e.runEnvs, runID)
@@ -354,7 +354,7 @@ func (e *Engine) closeRunEnvironment(runID string, removeWorkspace func(string) 
 
 	var closeErr error
 	if env != nil {
-		closeErr = env.Close(context.Background())
+		closeErr = env.Close(ctx)
 	}
 	if removeWorkspace != nil {
 		if err := removeWorkspace(runID); err != nil {

@@ -1,0 +1,122 @@
+bot_user_bindings @idx_bot_user_bindings_bot_id=1,bot_id @idx_bot_user_bindings_config_id=1,config_id @idx_bot_user_bindings_user_id=1,user_id @primary=0,id bot_id channel config_id created_at guide_count guide_window_start id last_link_at sender_id sender_name target_verified_at updated_at user_id
+bot_binding_challenges @idx_bot_binding_challenges_binding_id=1,binding_id @idx_bot_binding_challenges_config_id=1,config_id @idx_bot_binding_challenges_expires_at=1,expires_at @primary=0,id attempts binding_id channel code_hash config_id created_at expires_at id sender_mask status user_id
+bot_connections @primary=0,bot_id auth_failures bot_id epoch ignored_group_messages last_error last_event_at lease_until lease_until_us owner owner_changes state updated_at
+bot_conversations @idx_bot_conversations_bot_id=1,bot_id @primary=0,id bot_id chat_id chat_type id session_id updated_at
+bot_interactions @idx_bot_interactions_conversation_id=1,conversation_id @idx_bot_interactions_project_id=1,project_id @idx_bot_interactions_session_id=1,session_id @idx_bot_queue=1,bot_id,status,created_at @idx_bot_send_due=1,bot_id,status,next_send_at_us @primary=0,id action body_purged_at bot_id card_task_id config_version confirmed_at confirmed_by content content_length conversation_id created_at delivery_generation delivery_id id last_action_key last_error lease_epoch lease_owner msg_type next_send_at_us platform_event_id platform_message_id project_id quote receipt_source reply reply_route reply_to request_id resent_by route_expires_at_us send_attempts send_key send_lease_until_us send_route send_started_at_us sender_id sender_name session_id status terminal_reason undelivered_retries updated_at
+notification_bots @idx_notification_bots_project_id=1,project_id @primary=0,id @uq_notification_bots_receive_slot=0,receive_slot channel config_version credential_version enabled external_app_id id interaction_enabled payload project_id receive_slot tenant_key
+user_bot_credentials @primary=0,bot_id bot_id ciphertext
+bot_native_sessions @idx_bot_native_sessions_bot_session_id=1,bot_session_id @idx_bot_native_sessions_config_id=1,config_id @idx_bot_native_sessions_created_at=1,created_at @idx_bot_native_sessions_interaction_id=1,interaction_id @idx_bot_native_sessions_native_session_id=1,native_session_id @idx_bot_native_sessions_status=1,status @idx_bot_native_sessions_user_id=1,user_id @primary=0,id bot_session_id cleaned_at cleanup_detail cleanup_status config_id conversation_id created_at engine finished_at id interaction_id log_path native_session_id project_id requested_session_id status storage_scope user_id
+bot_pending_drafts @idx_bot_draft_sender=1,identity_scope,sender_id @idx_bot_pending_drafts_config_id=1,config_id @idx_bot_pending_drafts_status=1,status @idx_bot_pending_drafts_user_id=1,user_id @primary=0,id body_purged_at config_id created_at drafts exec_key executed_at expires_at id identity_scope interaction_id params_hash project_id reason repo_choice result sender_id sop_choice sop_options status summary updated_at user_id
+bot_chat_origins @idx_bot_chat_origin_conv=1,conversation_id,created_at @idx_bot_chat_origins_config_id=1,config_id @idx_bot_chat_origins_issue_id=1,issue_id @idx_bot_chat_origins_run_id=1,run_id @primary=0,id chat_id chat_type config_id conversation_id created_at id issue_id project_id run_id sender_id user_id
+bot_clarify_sessions @idx_bot_clarify_sessions_config_id=1,config_id @idx_bot_clarify_sessions_conversation_id=1,conversation_id @idx_bot_clarify_sessions_issue_id=1,issue_id @idx_bot_clarify_sessions_status=1,status @primary=0,id chat_id chat_type config_id conversation_id created_at id issue_id last_activity_at last_answer_at payload project_id round starter_sender starter_user_id status updated_at version
+notification_deliveries @idx_notification_deliveries_bot_id=1,bot_id @idx_notification_deliveries_project_id=1,project_id @idx_notification_due=1,status,next_attempt_at @idx_notification_source=1,source_type,source_id @primary=0,id attempt attempts bot_id confirmed_at confirmed_by content content_source created_at delivery_generation event_type id last_error lease_token lease_until mentions next_attempt_at node_id origin origin_user_id platform_message_id project_id receipt_source report_error report_model report_request report_state rework_count run_id send_key send_started_at_us sent_at source_id source_name source_type status target_id target_name target_type waiting_policy
+users @primary=0,id @uq_users_login=0,login_name chinese_name created_at dept_id dept_name disabled_at disabled_by id login_name platform_role session_version staff_id updated_at
+local_accounts @primary=0,user_id password_hash user_id
+user_configs @primary=0,user_id agent_cli_credentials assistant_defaults claude_code_api_key claude_code_base_url claude_code_models codebuddy_api_key codebuddy_base_url codebuddy_internet_environment codebuddy_models codex_api_key codex_base_url codex_models created_at git_token gongfeng_refresh_token gongfeng_token_expires_at updated_at user_id
+user_git_ssh_keys @primary=0,user_id,id host id name private_key user_id
+user_git_http_credentials @primary=0,user_id,id created_at host http_host id name platform token updated_at user_id username
+auth_integrations @primary=0,provider client_id provider
+platform_codebuddy_keys @primary=0,id api_key id internet_environment models updated_at updated_by
+api_tokens @idx_api_tokens_user=1,user_id @primary=0,id @uq_api_tokens_hash=0,token_hash created_at expires_at id last_used_at name prefix revoked_at sealed_token token_hash user_id
+generic_templates @primary=0,id id name payload updated_at
+insight_sources @idx_insight_sources_project_id=1,project_id @idx_insight_sources_token_hash=0,token_hash @primary=0,id expires_at id payload project_id revoked_at token_hash
+insight_executions @idx_insight_executions_execution_key=0,execution_key @idx_insight_executions_source_id=1,source_id @idx_insight_executions_user_id=1,user_id @idx_insight_project_finished=1,project_id,finished_at @primary=0,id content_hash execution_key finished_at id payload project_id received_at source_id user_id
+projects @idx_projects_business_domain=1,business_domain_id @idx_projects_key=1,project_key @idx_projects_owner=1,owner_user_id @primary=0,id business_domain_id created_at id name owner_user_id payload project_key updated_at
+project_members @primary=0,project_id,user_id created_at project_id role user_id
+project_join_requests @idx_project_join_requests_project=1,project_id @idx_project_join_requests_user=1,user_id @primary=0,id created_at id project_id reason reviewed_at reviewer_user_id role status updated_at user_id
+project_credentials @idx_project_credential_name=0,project_id,name @primary=0,id ciphertext disabled id kind name project_id updated_at variables
+repositories @idx_repos_project=1,project_id @primary=0,id created_at id name payload project_id updated_at
+business_domains @primary=0,id @uq_business_domains_name=0,name active created_at id name payload updated_at
+business_domain_assignments @idx_business_assignment_project=1,project_id @primary=0,id actor_id created_at from_domain_id id project_id reason to_domain_id
+agents @primary=0,id id name payload updated_at
+rules @primary=0,id id name payload updated_at
+skills @primary=0,id id name payload updated_at
+skill_files @primary=0,skill_id,path content path sha256 size skill_id unix_mode updated_at
+mcp_servers @primary=0,id id name payload updated_at
+mcp_files @primary=0,mcp_id,path content mcp_id path sha256 size unix_mode updated_at
+executors @primary=0,id id kind name payload
+sandboxes @primary=0,id id name payload
+workflows @idx_workflows_status=1,status @primary=0,id created_at id name payload revision status updated_at version
+sync_config @primary=0,id id payload updated_at
+schedule_jobs @primary=0,id enabled id name payload updated_at
+schedule_job_executions @idx_schedule_job_executions_job=1,job_id @idx_schedule_job_executions_project=1,project_id @idx_schedule_job_executions_started=1,started_at @idx_schedule_job_executions_trace=1,trace_id @primary=0,id id job_id payload project_id started_at status trace_id updated_at
+schedule_job_execution_stats @idx_schedule_job_execution_stats_project=1,project_id @primary=0,job_id,bucket_hour bucket_hour cost_usd duration_ms failed finished job_id metered priced project_id success timed tokens_cache_read tokens_cache_write tokens_input tokens_output tokens_total
+shared_schedule_versions @idx_shared_schedule_version=0,shared_task_id,version @primary=0,id created_at id payload shared_task_id version
+issues @idx_issues_assignee_user=1,assignee_user_id @idx_issues_page=1,project_id,updated_at,number,id @idx_issues_project_number=1,project_id,number @idx_issues_project_status=1,status,project_id @idx_issues_recent=1,project_id,updated_at,id @idx_issues_source_ext=1,external_id,source @primary=0,id assignee_user_id created_at external_id id kind number payload project_id source status title updated_at workflow_id
+issue_comments @idx_comments_issue=1,issue_id @primary=0,id created_at id issue_id payload
+issue_images @primary=0,issue_id,id data id issue_id media_type name position
+issue_attachments @primary=0,issue_id,id data id issue_id kind media_type name position size
+tracker_pushes @idx_tracker_push_project=1,project_id @primary=0,issue_id actor_id issue_id project_id provider revision started_us state
+tasks @idx_tasks_issue=1,issue_id @idx_tasks_run=1,run_id @primary=0,id created_at id issue_id payload run_id status updated_at
+run_admission_locks @primary=0,id id
+runs @idx_runs_cleanup_status=1,workspace_cleaned_at,status @idx_runs_quota_bucket=1,quota_bucket,status,queue_entered_at @idx_runs_status=1,status @idx_runs_workflow_updated=1,workflow_id @primary=0,id admission_state cancel_requested created_at execution_context execution_generation human_context id input kind lease_until log_sequence owner_instance_id pause_requested queue_entered_at quota_bucket quota_exempt quota_parent_run_id quota_project_id repositories repository revision sandbox_id snapshot status telemetry_sequence tool_calls updated_at usage_json workflow_id workspace_cleaned_at workspace_cleanup_not_before workspace_edit_until workspace_editor_id workspace_host workspace_root
+run_nodes @idx_run_nodes_status=1,status @primary=0,run_id,node_id attempt node_id payload run_id status
+run_events @primary=0,run_id,seq event_id message node_id payload run_id seq ts type
+run_telemetry @primary=0,run_id,seq payload run_id seq
+run_logs @primary=0,run_id,seq payload run_id seq
+run_artifacts @idx_artifacts_run=1,run_id @primary=0,id attempt blob_id content created_at id media_type name node_id path repository_dir run_id sha256 size_bytes
+run_artifact_blobs @primary=0,run_id,id digest id object_token run_id size
+run_artifact_blob_chunks @primary=0,run_id,blob_id,sequence blob_id data run_id sequence
+run_evals @idx_run_evals_run_created=1,run_id,created_at @primary=0,id created_at created_by finished_at id model passed payload run_id score status
+run_issue_assets @primary=0,run_id,id,legacy_image data id kind legacy_image media_type name position run_id
+object_gc @idx_object_gc_due=1,due @primary=0,token due identity token
+run_previews @idx_run_previews_project=1,created_at,project_id @idx_run_previews_status_expiry=1,expires_at,status @primary=0,id @uq_run_previews_run=0,run_id archive_lease_until backend_url compressed_size content_sha256 created_at entry_file error_text expanded_size expires_at file_count id kind last_accessed_at owner_runner_id project_id run_id screenshot_key site_backends source_path spa_fallback status storage_key updated_at upload_expires_at upload_max_bytes upload_token_hash
+preview_sessions @idx_preview_sessions_preview=1,preview_id @primary=0,id @uq_preview_sessions_hash=0,token_hash backend_url created_at expires_at id last_accessed_at preview_id revoked_at token_hash
+preview_blobs @primary=0,sha256 content created_at object_token sha256 size
+run_workspace_checkpoints @primary=0,run_id archive archive_bytes archive_chunks archive_id error follow_up last_used_at lease_handoff_id lease_renewed_at lease_token lease_until released_at restore_error restore_started restore_status run_id save_failures save_retry_at saved_at sha256
+run_workspace_checkpoint_chunks @primary=0,run_id,archive_id,sequence archive_id created_at data run_id sequence
+mr_delivery_states @idx_mr_delivery_issue=1,issue_id @idx_mr_delivery_merged_at=1,merged_at @idx_mr_delivery_refresh=1,state @primary=0,mr_project,mr_iid checked_at created_at issue_id merged_at mr_iid mr_project mr_url registered_by state target_branch updated_at
+definition_revisions @idx_rev_entity=1,entity_id,kind @primary=0,id created_at entity_id id kind name payload revision version
+runner_resource_events @idx_resource_history=1,runner_id,created_at @primary=0,id action created_at id outcome owner_id run_id runner_id user_id
+runners @idx_runners_owner=1,owner_user_id @idx_runners_session=1,session_token_hash @idx_runners_status=1,status @primary=0,id allow_privileged_sandbox arch created_at display_name id labels last_seen_at login_model_catalogs max_concurrency name native_sandbox_available os owner_user_id run_limit runner_version runtimes session_expires_at session_token_hash shared_project_ids status updated_at
+runner_tasks @idx_runner_tasks_dispatch=1,provider,status @idx_runner_tasks_lease=1,lease_until,status @idx_runner_tasks_owner_status=1,lease_owner,status @idx_runner_tasks_run_state=1,run_id,status @idx_runner_tasks_runner=1,runner_id @primary=0,id action attempt created_at desired_state id lease_owner lease_until max_attempts payload provider run_id runner_id status updated_at
+runner_task_events @primary=0,task_id,seq data seq task_id ts type
+user_runner_prefs @primary=0,user_id default_runner_id updated_at user_id
+user_project_runner_prefs @idx_user_project_runner_prefs_runner=1,default_runner_id @primary=0,user_id,project_id default_runner_id project_id selection_mode user_id
+platform_runner_settings @primary=0,id allow_privileged_sandbox id run_limit updated_at updated_by
+assistant_memories @idx_memory_personal=1,project_id,creator_id,confirmed,updated_at @idx_memory_project=1,project_id,confirmed,updated_at @primary=0,id confirmed content created_at creator_id id kind project_id revision session_id source source_label updated_at updated_by
+assistant_sessions @idx_assistant_sessions_source=1,source @idx_assistant_sessions_user_updated=1,updated_at,user_id @primary=0,id created_at id model payload project_id source task_id title updated_at user_id
+assistant_messages @primary=0,session_id,position digest payload position session_id
+assistant_activity_chunks @primary=0,session_id,trace_ref,chunk_no chunk_no dispatch_ids payload session_id trace_ref
+assistant_tasks @idx_assistant_tasks_due=1,last_run_at,enabled @idx_assistant_tasks_user=1,user_id @primary=0,id created_at enabled id interval_sec last_run_at name payload project_id updated_at user_id
+assistant_generations @idx_assistant_generations_user_id=1,user_id @idx_assistant_workspace_run=1,workspace_run_id @primary=0,session_id cancel_requested finished_at generation_id payload session_id status updated_at user_id workspace_lease workspace_run_id
+assistant_session_reads @idx_assistant_session_reads_session=1,session_id @primary=0,user_id,session_id generation_id session_id updated_at user_id
+assistant_preferences @primary=0,user_id approval_review_api_json approval_review_mode approval_review_model instructions memory memory_enabled proactive_roles proactive_sops skills_json steer_on_send updated_at user_id workspace_driver
+assistant_diagnostics @idx_assistant_diagnostics_session=1,session_id,user_id @primary=0,generation_id generation_id payload session_id updated_at user_id
+plugin_versions @primary=0,plugin_id,version enabled manifest plugin_id updated_at version
+project_plugins @idx_project_plugins_version=1,plugin_id,version @primary=0,project_id,plugin_id plugin_id project_id version
+plugin_changes @idx_plugin_changes=1,plugin_id,sequence @primary=0,sequence action actor_id changed_at enabled plugin_id project_ids sequence version
+issue_squads @idx_squad_issue=1,issue_id @primary=0,project_id,issue_id agent_ids auto_handoff issue_id project_id revision user_ids
+issue_squad_tasks @idx_squad_task_issue=1,issue_id @idx_squad_task_order=0,project_id,issue_id,position @idx_squad_task_run=1,run_id @primary=0,id agent_id artifacts attempt_id context_task_id created_at depends_on description error id issue_id output position project_id question run_id run_status status title updated_at user_id
+issue_squad_messages @idx_squad_message_issue=1,issue_id @idx_squad_message_order=0,project_id,issue_id,revision,position @primary=0,id agent_id created_at id issue_id kind name position project_id revision run_id task_id text user_id
+chat_rooms @idx_chat_rooms_project=1,project_id @primary=0,id created_at created_by id name payload project_id updated_at
+chat_messages @idx_chat_messages_room=1,created_at,room_id @idx_chat_messages_thread=1,thread_id @primary=0,id created_at id issue_id kind payload room_id thread_id user_id
+requirement_spaces @idx_requirement_spaces_issue=1,issue_id @idx_requirement_spaces_project=1,project_id @primary=0,id created_at id issue_id payload project_id updated_at
+space_members @primary=0,space_id,user_id created_at payload space_id user_id
+space_artifacts @idx_space_artifacts_space=1,space_id @primary=0,id created_at id kind payload space_id updated_at version
+space_artifact_revisions @primary=0,artifact_id,version artifact_id created_at payload space_id version
+space_threads @idx_space_threads_space=1,space_id @primary=0,id created_at id payload run_id space_id
+engine_instances @idx_engine_instances_live=1,lease_until @primary=0,instance_id control_url heartbeat_at instance_id lease_until role workspace_host
+knowledge_settings @primary=0,id id payload token updated_at
+knowledge_submissions @idx_knowledge_submissions_artifact=1,artifact_id @idx_knowledge_submissions_project=1,project_id @idx_knowledge_submissions_run=1,run_id @idx_knowledge_submissions_status=1,status @primary=0,id artifact_id created_at id payload project_id run_id status updated_at
+knowledge_connectors @idx_knowledge_connectors_owner=1,owner_user_id @primary=0,id config_json created_at enabled endpoint id name owner_user_id secret_enc type updated_at
+knowledge_connector_usage_counts @primary=0,owner_user_id,connector_id call_count connector_id created_at document_hit_count error_count last_called_at owner_user_id read_count search_count updated_at
+knowledge_document_usage_counts @idx_knowledge_doc_usage_owner_calls=1,owner_user_id,call_count @primary=0,owner_user_id,connector_id,document_key call_count cited_count connector_id created_at document_id document_key file_name last_called_at owner_user_id read_count search_hit_count source_id source_name title updated_at
+knowledge_usage_events @idx_kb_usage_events_owner_caller=1,owner_user_id,caller_kind,called_at @idx_kb_usage_events_owner_doc=1,owner_user_id,connector_id,document_key,called_at @idx_kb_usage_events_owner_read=1,owner_user_id,read_id @idx_kb_usage_events_owner_time=1,owner_user_id,called_at @primary=0,id action agent_id agent_name called_at caller_kind cited connector_id created_at document_id document_key file_name id issue_id issue_title node_id node_name owner_user_id project_id query read_id run_id session_id session_title source_id source_name space_id space_title title tool workflow_id workflow_name
+evo_policies @idx_evo_policies_project=1,project_id @primary=0,asset_kind,asset_id asset_id asset_kind level payload project_id updated_at
+evo_findings @idx_evo_findings_asset=1,asset_kind,asset_id @idx_evo_findings_project_status=1,project_id,status @primary=0,id asset_id asset_kind created_at id payload project_id status updated_at
+evo_proposals @idx_evo_proposals_asset=1,asset_kind,asset_id @idx_evo_proposals_project=1,project_id @idx_evo_proposals_status=1,status @primary=0,id asset_id asset_kind created_at id payload project_id revision status updated_at
+evo_asset_gates @primary=0,asset_kind,asset_id asset_id asset_kind
+evo_queue @idx_evo_queue_asset=1,asset_kind,asset_id @idx_evo_queue_finding=0,finding_id @idx_evo_queue_project_status=1,project_id,status @primary=0,id asset_id asset_kind created_at finding_id id payload project_id status updated_at
+evo_replays @idx_evo_replays_proposal=1,proposal_id @idx_evo_replays_run=1,run_id @primary=0,id created_at id payload proposal_id run_id status updated_at
+asset_versions @primary=0,asset_kind,asset_id,version asset_id asset_kind created_at hash payload proposal_id source version
+run_asset_pins @idx_pin_asset_time=1,asset_kind,asset_id,created_at @primary=0,run_id,asset_kind,asset_id asset_id asset_kind created_at hash run_id version
+evo_signals @idx_evo_signals_project_created=1,project_id,created_at @idx_evo_signals_run=1,run_id @primary=0,id created_at id kind payload project_id run_id
+evo_samples @primary=0,project_id,run_id created_at payload project_id run_id
+evo_sop_policies @idx_evo_sop_policies_project=1,project_id @primary=0,project_id,workflow_id payload project_id updated_at workflow_id
+evo_benchmarks @primary=0,project_id,workflow_id,version created_at name payload project_id samples version workflow_id
+evo_flow_rollouts @idx_rollout_active=0,active_workflow @idx_rollout_project=1,project_id,started @primary=0,id active_workflow id payload project_id revision started
+platform_settings @primary=0,id id payload updated_at
+platform_git_ssh_hosts @primary=0,host host public_keys revision
+platform_git_https_hosts @primary=0,host addresses host platform revision
+platform_git_http_hosts @primary=0,host host revision

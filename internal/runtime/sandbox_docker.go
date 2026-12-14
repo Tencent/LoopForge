@@ -84,7 +84,8 @@ func removeDockerSandbox(ctx context.Context, container, image string) error {
 	if strings.TrimSpace(container) != "" {
 		err = removeDockerWorkspaceContainers(ctx, container)
 	}
-	if ephemeralDockerImage(image) {
+	// A tag may already point to the replacement sandbox's image.
+	if _, selected := ctx.Value(selectedContainersKey{}).(map[string]string); !selected && ephemeralDockerImage(image) {
 		_ = exec.CommandContext(ctx, "docker", "rmi", "-f", image).Run()
 	}
 	return err
@@ -105,6 +106,12 @@ func removeDockerWorkspaceContainers(ctx context.Context, container string) erro
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {
+	if selected, ok := ctx.Value(selectedContainersKey{}).(map[string]string); ok {
+		name = selected[name]
+		if name == "" {
+			return nil
+		}
+	}
 	cmd := exec.CommandContext(ctx, "docker", "rm", "-f", name)
 	// A CLI helper may inherit the output stream and outlive the killed CLI.
 	cmd.WaitDelay = time.Second

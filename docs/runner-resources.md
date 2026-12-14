@@ -23,3 +23,29 @@ History shows the latest 100 records. A queued request only indicates dispatch. 
 Upgrade both the API and Runner to use the control operation. No inbound Runner port is required. The additive table is included in auto-migration. For installations with manually managed DDL, see [migration 059](../migrations/059_runner_resource_events.sql).
 
 For a local integration test with a Docker daemon and a cached `alpine:3.22` image, run `LOOPFORGE_RESOURCE_DOCKER_TEST=1 go test ./internal/runner -run TestResourceInventoryDocker -count=1`. The test uses a temporary checkout and removes its own disposable containers.
+
+## Ownership and teardown
+
+The machine inventory loads on demand. The initial pass reads container state,
+CPU and memory. Disk usage requires a separate request. A partial sample or
+a missing value does not mean zero usage. Changing machines cancels old requests.
+
+A Runner only attributes binds mounted at `/workspace` from the checkout
+`runs/<owner>/workspace` under a configured root. A child LOOP may have
+another container on that bind. The console blocks a shared or unrecognized
+group, including a child whose ID starts with the parent's ID. For manual
+release the server checks the full set again and removes containers by the
+approved Docker IDs. Reused names and newly created companions are excluded.
+The operation keeps tagged images. Image retention belongs to the host cache policy.
+
+The engine checks descendant nodes, terminal sessions, queued or running
+tasks, assistant turns and checkpoint leases. The database repeats the durable
+activity check under a lock before claiming a checkout. A failed teardown
+resets the claim only on its own revision. A queued remote cleanup still
+needs the owner Runner to acknowledge completion.
+
+Set `AGENTFLOW_WORKSPACE_IDLE_TIMEOUT` on the platform for the checkpoint
+idle period. The default is one hour. This period applies to a failed
+checkpoint before an administrator can explicitly discard its files.
+It is independent of the lifetime of an idle Docker container. See
+[the deployment checks](upgrade-runtime.zh-CN.md) for indexes and upgrades.

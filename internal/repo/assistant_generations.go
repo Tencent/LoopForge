@@ -26,8 +26,32 @@ type assistantGenerationRow struct {
 	// WorkspaceRunID and WorkspaceLease name the foreground workspace lease
 	// this turn holds. Only that exact token is released when the turn is
 	// reaped; a lease another turn took in the meantime never matches.
-	WorkspaceRunID string `gorm:"size:64"`
+	WorkspaceRunID string `gorm:"size:64;index:idx_assistant_workspace_run"`
 	WorkspaceLease string `gorm:"size:64"`
+}
+
+// A run owns its shared thread, but a branch or group chat may also
+// hold a workspace lease. Never load message payloads for an idle check.
+// The two lookups use different indexes, even on pre-upgrade databases.
+func (d *deps) hasRunningWorkspaceGeneration(tx *gorm.DB, ids []string) (bool, error) {
+	sessions := make([]string, len(ids))
+	for i, id := range ids {
+		sessions[i] = RunAssistantSessionID(id)
+	}
+	for _, q := range []struct {
+		filter string
+		values []string
+	}{
+		{"session_id IN ?", sessions}, {"workspace_run_id IN ?", ids},
+	} {
+		var hits []string
+		err := tx.Model(&assistantGenerationRow{}).Where("status = ?", "running").
+			Where(q.filter, q.values).Limit(1).Pluck("session_id", &hits).Error
+		if err != nil || len(hits) > 0 {
+			return len(hits) > 0, err
+		}
+	}
+	return false, nil
 }
 
 // Keep private control state alongside the public generation snapshot.

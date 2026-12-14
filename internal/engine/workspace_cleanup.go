@@ -345,7 +345,7 @@ func (e *Engine) reclaimLocalRunWorkspace(run domain.Run, retainCache bool) erro
 	removeWorkspace := func(id string) error {
 		return e.sandboxes.ReclaimRunWorkspace(id, run.WorkflowSnapshot.SandboxSnapshot, retainCache)
 	}
-	if err := e.closeRunEnvironment(runID, removeWorkspace); err != nil {
+	if err := e.closeRunEnvironment(context.Background(), runID, removeWorkspace); err != nil {
 		return err
 	}
 	if e.sandboxes == nil {
@@ -366,7 +366,7 @@ func (e *Engine) releaseIdleSOPAdmission(run domain.Run, now time.Time) {
 	if run.IsWorkspace() || run.HistoricalGroup() || run.ExecutionContext.ParentRunID != "" ||
 		run.AdmissionState == "released" || run.AdmissionState == "unstarted" ||
 		(!idleSOPStatus(run) && run.Status != "cancelled") || now.Before(run.WorkspaceCleanupNotBefore) ||
-		!e.sopWorkspaceTreeIdle(run) || e.conversationGenerationRunning(run) {
+		!e.sopWorkspaceTreeIdle(run) {
 		return
 	}
 	released, err := e.repo.ReleaseIdleSOPAdmission(run.ID, run.Revision, now, ConversationWorkspaceIdleTimeout())
@@ -459,7 +459,7 @@ func (e *Engine) DeleteRun(runID string) error {
 		return err
 	}
 	defer func() { _ = e.repo.FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, "") }()
-	if e.WorkspaceActive != nil && e.WorkspaceActive(run) || e.conversationGenerationRunning(run) {
+	if !e.sopWorkspaceTreeIdle(run) {
 		return fmt.Errorf("工作区仍在使用，请先停止")
 	}
 	run, err = e.claimSettledWorkspaceDeletion(run, token)
@@ -658,7 +658,7 @@ func (e *Engine) reclaimRunContainer(ctx context.Context, runID string, now time
 		(meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || !adminRelease && meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTimeout()))) {
 		return false
 	}
-	if !e.sopWorkspaceTreeIdle(run) || e.conversationGenerationRunning(run) {
+	if !e.sopWorkspaceTreeIdle(run) {
 		return false
 	}
 	e.runEnvMu.Lock()
@@ -670,7 +670,7 @@ func (e *Engine) reclaimRunContainer(ctx context.Context, runID string, now time
 	if env.preparing.Load() || env.activeExecutions.Load() > 0 {
 		return false
 	}
-	if err := e.releaseRunEnvironment(runID, false); err != nil {
+	if err := e.closeRunEnvironment(ctx, runID, nil); err != nil {
 		log.Printf("release idle run sandbox %s: %v", runID, err)
 		return false
 	}

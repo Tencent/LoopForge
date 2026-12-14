@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"slices"
 	"time"
 
 	"agentflow/internal/domain"
@@ -63,14 +64,24 @@ func (r *RunsRepo) machineLoadSnapshots(keys []string) (map[string]domain.Runner
 	parents := make(map[string]string, len(edges))
 	ids := make([]string, 0, len(edges))
 	for _, edge := range edges {
+		if prev, ok := parents[edge.ChildID]; ok {
+			// A corrupt or stale multi-parent link must not attribute work
+			// to a random root based on SQL result order.
+			if prev != edge.RunID {
+				parents[edge.ChildID] = ""
+			}
+			continue
+		}
 		parents[edge.ChildID] = edge.RunID
 		ids = append(ids, edge.ChildID)
 	}
 	var waiting []string
-	if len(ids) > 0 {
-		if err := r.DB.Model(&runRow{}).Where("id IN ? AND status = ?", ids, "waiting").Pluck("id", &waiting).Error; err != nil {
+	for chunk := range slices.Chunk(ids, 250) {
+		var batch []string
+		if err := r.DB.Model(&runRow{}).Where("id IN ? AND status = ?", chunk, "waiting").Pluck("id", &batch).Error; err != nil {
 			return nil, err
 		}
+		waiting = append(waiting, batch...)
 	}
 
 	// A parent can have parallel children. Prefer live work over a queued

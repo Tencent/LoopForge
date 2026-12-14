@@ -28,6 +28,13 @@ def respond(query):
         for tag in sorted(schema):
             print(tag)
         print("checked")
+    elif "SELECT 'inventory-complete';" in query:
+        for line in (Path(__file__).parent / "migrations/runtime-schema.txt").read_text().splitlines():
+            table, *items = line.split()
+            for item in items:
+                if table + "." + item != os.getenv("MOCK_MISSING_OBJECT"):
+                    print(table, item, sep="\t")
+        print("inventory-complete")
     elif query.startswith("SELECT EXISTS ("):
         print(os.getenv("MOCK_LEGACY_ROWS", "1"))
     elif query.startswith("SELECT IF(extra"):

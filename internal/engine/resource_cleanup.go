@@ -18,16 +18,17 @@ func (e *Engine) LocalResourceRoots() runtime.ResourceRoots {
 
 func (e *Engine) ReleaseLocalContainers(ctx context.Context, id string, revision int, ids []string) error {
 	roots := e.LocalResourceRoots()
-	if _, err := roots.CheckGroup(ctx, id, ids); err != nil {
+	group, err := roots.CheckGroup(ctx, id, ids)
+	if err != nil {
 		return repo.ErrWorkspaceInUse
 	}
 	// The resource console only calls this after an administrator picked the
 	// exact run/revision and confirmed the action, so the automatic idle TTL
 	// does not apply; revision, edit-window, lease and active-node guards stay.
-	if !e.reclaimRunContainer(ctx, id, time.Now().UTC(), &revision) {
+	if !e.reclaimRunContainer(runtime.WithSelectedContainers(ctx, group), id, time.Now().UTC(), &revision) {
 		return repo.ErrWorkspaceInUse
 	}
-	return nil
+	return roots.RemoveRemaining(ctx, id, ids)
 }
 
 // ReclaimResourceWorkspace is only called after a machine administrator
@@ -42,7 +43,7 @@ func (e *Engine) ReclaimResourceWorkspace(ctx context.Context, runner, id string
 	if ctx.Err() != nil || run.ID == "" || run.Revision != revision || run.ExecutionContext.ExecutionRunnerID != runner || e.defaultExecutionRunner(run) != runner ||
 		runner == "" && (e.foreignWorkspaceBind(run) || e.sandboxes == nil) ||
 		!run.WorkspaceCleanedAt.IsZero() || run.WorkspaceEditUntil.After(now) || run.WorkspaceCleanupNotBefore.After(now) ||
-		!e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
+		!e.conversationWorkspaceIdle(run) {
 		return repo.ErrWorkspaceInUse
 	}
 	if runner != "" {
@@ -72,7 +73,7 @@ func (e *Engine) ReclaimResourceWorkspace(ctx context.Context, runner, id string
 			return errors.New("工作区归档失败，已保留原文件")
 		}
 	}
-	if ctx.Err() != nil || !e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
+	if ctx.Err() != nil || !e.conversationWorkspaceIdle(run) {
 		return repo.ErrWorkspaceInUse
 	}
 	claim := e.repo.ClaimCheckpointWorkspaceCleanup

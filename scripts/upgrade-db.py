@@ -14,6 +14,7 @@ from upgrade_mysql import Session, UpgradeError, backup, compose, docker
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "migrations"
+INVENTORY = "061_verify_runtime_schema.sql"
 HISTORY = "057_upgrade_history.sql"
 OBS = "001_run_obs_generated_columns.sql"
 SANDBOX = "041_native_sandbox_inline_assets.sql"
@@ -29,6 +30,16 @@ class Release:
     def __init__(self):
         policy = (MIGRATIONS / "upgrade.list").read_bytes()
         digest = hashlib.sha256(policy)
+        contract = (MIGRATIONS / "runtime-schema.txt").read_bytes()
+        digest.update(contract)
+        self.objects = {}
+        for line in contract.decode().splitlines():
+            table, *items = line.split()
+            for item in items:
+                name, _, definition = item.partition("=")
+                self.objects[(table, name)] = definition
+        if not self.objects:
+            raise UpgradeError("Empty runtime schema contract.")
         self.scripts = {}
         self.hashes = {}
         self.phases = {}
@@ -36,19 +47,22 @@ class Release:
             if line.startswith("#") or not line.strip():
                 continue
             phase, _, name = line.partition(" ")
-            if (phase not in MANAGED | {"review", "schema", "superseded"}
+            if (phase not in MANAGED | {"review", "schema", "superseded", "verify"}
+                    or (phase == "verify") != (name == INVENTORY)
                     or not re.fullmatch(r"(?:seed/)?[0-9]{3}_[a-z0-9_]+\.sql", name)
                     or name in self.phases):
                 raise UpgradeError("Invalid or duplicate migration in upgrade.list: " + line)
             self.phases[name] = phase
             data = (MIGRATIONS / name).read_bytes()
             digest.update(data)
-            if phase in MANAGED:
+            if phase in MANAGED or phase == "verify":
                 self.scripts[name] = data.decode()
                 self.hashes[name] = hashlib.sha256(data).hexdigest()
         files = {path.relative_to(MIGRATIONS).as_posix() for path in MIGRATIONS.rglob("*.sql")}
         if files != set(self.phases):
             raise UpgradeError("Unclassified migrations: " + ", ".join(sorted(files ^ set(self.phases))))
+        if INVENTORY not in self.scripts:
+            raise UpgradeError("Missing runtime schema inspection.")
         self.digest = digest.hexdigest()
 
 
@@ -165,6 +179,32 @@ AND s.bucket_hour=r.hour_start WHERE s.job_id IS NULL OR s.finished<r.finished""
             print("REVIEW 039_schedule_execution_legacy_stats.sql requires reconciliation. No usage was estimated.")
 
 
+def schema_gaps(db, release):
+    """Compare model metadata with physical objects, never with migration history alone."""
+    rows = db.sql(release.scripts[INVENTORY])
+    if not rows or rows[-1] != "inventory-complete":
+        raise UpgradeError("Incomplete runtime schema inspection.")
+    found = {}
+    tables = set()
+    for row in rows[:-1]:
+        table, item = row.split("\t")
+        name, _, definition = item.partition("=")
+        tables.add(table)
+        found[(table, name)] = definition
+    missing = set()
+    for key, expected in release.objects.items():
+        table, name = key
+        label = table + "." + name
+        if table not in tables:
+            missing.add(table)
+        elif key not in found and name != "@primary":
+            missing.add(label)
+        elif found.get(key) != expected:
+            raise UpgradeError(f"Incompatible key {label}. Review its columns and uniqueness before retrying. "
+                               "Existing keys are never rewritten automatically.")
+    return sorted(missing)
+
+
 def missing_columns(db):
     missing = []
     for table, column in COLUMNS:
@@ -257,13 +297,17 @@ def run(db, release, args):
     if OBS not in todo and missing_columns(db):
         todo.insert(0, OBS)
     unfinished = [name for name, state in status.items() if state == "running" and release.phases[name] == "pre"]
-    ready = not (data or todo or unfinished) and current(db, release, tags)
+    same_release = current(db, release, tags)
+    gaps = schema_gaps(db, release) if same_release else []
+    ready = not (data or todo or unfinished or gaps) and same_release
     if ready:
         if args.dev_admin:
             provision_dev_admin()
         print("Database verified. No pending migrations.")
         return 0
     print("Pending database migrations:")
+    if gaps:
+        print("  Missing runtime objects: " + ", ".join(gaps[:20]) + (" ..." if len(gaps) > 20 else ""))
     for name in dict.fromkeys(data + unfinished + todo):
         print("  migrations/" + name)
     if args.action != "apply":
@@ -291,6 +335,9 @@ def run(db, release, args):
         record(db, release, name, apply_data)
 
     baseline(args)
+    gaps = schema_gaps(db, release)
+    if gaps:
+        raise UpgradeError("Incomplete runtime schema after additive DDL: " + ", ".join(gaps[:20]))
     if args.dev_admin:
         provision_dev_admin()
     if OBS in todo:

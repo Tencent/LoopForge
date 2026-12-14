@@ -71,6 +71,16 @@ mysql "${client[@]}" -e 'CREATE DATABASE fresh;'
   grep -q 'No pending migrations' first second
   mysql "${client[@]}" -NB fresh -e "SELECT COUNT(*),SUM(attempts) FROM loopforge_upgrade_history WHERE state='applied'" | grep -q $'^9\t9$'
   echo 'PASS: empty database, concurrent apply, exactly one catalog installation'
+  mysql "${client[@]}" fresh -e "ALTER TABLE runner_tasks DROP INDEX idx_runner_tasks_run_state, DROP COLUMN run_id, DROP COLUMN action; ALTER TABLE issues DROP INDEX idx_issues_page"
+  if up check >status; then exit 1; else [[ "$?" == 2 ]]; fi
+  grep -q 'runner_tasks.run_id' status
+  grep -q 'issues.@idx_issues_page' status
+  upgrade_database
+  up check
+  mysql "${client[@]}" fresh -e "ALTER TABLE issues DROP INDEX idx_issues_page, ADD INDEX idx_issues_page (id,project_id)"
+  if up check >status 2>&1; then exit 1; fi
+  grep -q 'Incompatible key issues.@idx_issues_page' status
+  echo 'PASS: detect physical drift, repair missing objects, reject conflicting key'
 )
 # Use the platform to create a real base schema, then reproduce old data.
 "$binary" -credential-action status >/dev/null

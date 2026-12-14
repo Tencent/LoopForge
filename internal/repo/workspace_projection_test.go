@@ -76,6 +76,18 @@ func verifyWorkspaceProjection(t *testing.T, s *Store, prefix string) {
 	if err = s.DB.Where("id = ?", taskID).Delete(&runnerTaskRow{}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// A chat branch may hold the checkout under a different session ID.
+	gen := assistantGenerationRow{SessionID: prefix + "-branch", Status: "running", WorkspaceRunID: runID, Payload: []byte("{}")}
+	if err := s.DB.Create(&gen).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.DB.Delete(&gen) })
+	if got, err := s.ClaimFailedArchiveCleanup(runID, token, 3, now); err != nil || got {
+		t.Fatalf("running branch not protected: %v %v", got, err)
+	}
+	if err := s.DB.Delete(&gen).Error; err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", "5m")
 	if got, err := s.ClaimFailedArchiveCleanup(runID, token, 3, now); err != nil || got {
 		t.Fatal("early cleanup", got, err)
@@ -140,4 +152,31 @@ func verifyIssueSearch(t *testing.T, s *Store, project string) {
 			t.Errorf("query %+v returned %d / %d: %v", tc, len(items), total, err)
 		}
 	}
+}
+
+func TestWorkspaceProjectionProtectsChildren(t *testing.T) {
+	s := newTestRunner(t)
+	parent := domain.Run{ID: "run-parent", Status: "waiting", Nodes: map[string]*domain.NodeRun{
+		"child": {NodeID: "child", Status: "waiting", ChildRunID: "run-sub"},
+	}}
+	if err := s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(domain.Run{ID: "run-sub", Status: "waiting"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(attached string, want bool) {
+		t.Helper()
+		got, err := s.WorkspaceTreeBusy(parent, func(id string) bool { return id == attached })
+		if err != nil || got != want {
+			t.Fatalf("attached=%q busy=%v want=%v err=%v", attached, got, want, err)
+		}
+	}
+	check("run-sub", true)
+	check("run-other", false)
+	gen := assistantGenerationRow{SessionID: RunAssistantSessionID("run-sub"), Status: "running", Payload: []byte("{}")}
+	if err := s.DB.Create(&gen).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
 }

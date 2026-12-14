@@ -45,7 +45,7 @@ func TestResourceInventoryDocker(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	name := "agentflow-rt-run-" + id + "-abc"
+	name := "agentflow-rt-run-" + id + "-abcdef123456"
 	docker := func(args ...string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput()
@@ -97,5 +97,25 @@ func TestResourceInventoryDocker(t *testing.T) {
 	}
 	if b, err := os.ReadFile(marker); err != nil || string(b) != "keep" {
 		t.Fatal("workspace modified")
+	}
+}
+
+func TestResourceSharedCheckoutOwnership(t *testing.T) {
+	d := Daemon{}
+	for _, tc := range []struct {
+		name string
+		busy bool
+	}{
+		{"agentflow-rt-run-run-a-0123456789ab", false},
+		{"agentflow-rt-run-run-a-0123456789ab-browser", false},
+		{"agentflow-rt-run-run-a-child-0123456789ab", true},
+		{"agentflow-rt-run-run-a-wrong", true},
+		{"agentflow-rt-task-123", true},
+	} {
+		w := domain.WorkspaceUsage{RunID: "run-a", Containers: []domain.ContainerUsage{{Name: tc.name}}}
+		d.annotateResources(&w)
+		if w.Busy != tc.busy {
+			t.Errorf("name %q, busy %v", tc.name, w.Busy)
+		}
 	}
 }

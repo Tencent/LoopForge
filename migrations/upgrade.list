@@ -78,3 +78,5 @@ schema 056_issue_attachments.sql
 schema 056_notification_delivery_mentions.sql
 schema 059_runner_resource_events.sql
 schema 060_workspace_query_indexes.sql
+verify 061_verify_runtime_schema.sql
+schema 062_assistant_workspace_guard.sql

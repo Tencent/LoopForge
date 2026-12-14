@@ -792,6 +792,11 @@ esac
                 self.assertNotIn('stop platform', log)
                 self.assertNotIn('up -d --no-build --wait', log)
 
+    def test_runtime_schema_must_pass_readback_before_startup(self):
+        result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_MISSING_OBJECT='runner_tasks.run_id')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Incomplete runtime schema after additive DDL: runner_tasks.run_id', result.stderr)
+
     def test_migrations_must_pass_readback_before_startup(self):
         result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_SCHEMA='skills\nfiles', MOCK_CHECK_FAILURE='1')
         self.assertNotEqual(result.returncode, 0)
