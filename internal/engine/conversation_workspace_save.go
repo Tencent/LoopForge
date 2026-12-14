@@ -12,7 +12,7 @@ import (
 
 func (e *Engine) saveConversationWorkspaceAfterUse(ctx context.Context, id, token string) error {
 	run, ok := e.repo.RunState(id)
-	if !ok || !run.WorkspaceCleanedAt.IsZero() || !e.conversationWorkspaceIdle(run) {
+	if !ok || !run.WorkspaceCleanedAt.IsZero() || !e.leasedCheckpointIdle(run, token) {
 		return nil
 	}
 	ctx = WithConversationWorkspaceToken(ctx, token, id)

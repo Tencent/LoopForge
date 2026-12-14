@@ -370,16 +370,23 @@ func (r *RunsRepo) claimWorkspaceCleanup(runID, token string, revision int, now 
 // Recheck the node tree under the top-level row lock. Child activation takes
 // the same lock before it can commit a running status.
 func (r *RunsRepo) hasActiveSOPTree(tx *gorm.DB, root domain.Run) (bool, error) {
-	return r.workspaceTreeBusy(tx, root, nil)
+	return r.workspaceTreeBusy(tx, root, nil, false)
 }
 
 // WorkspaceTreeBusy uses the same projection as the transactional guard.
 // The optional predicate checks process-local terminals, including children.
 func (r *RunsRepo) WorkspaceTreeBusy(root domain.Run, attached func(string) bool) (bool, error) {
-	return r.workspaceTreeBusy(r.DB, root, attached)
+	return r.workspaceTreeBusy(r.DB, root, attached, false)
 }
 
-func (r *RunsRepo) workspaceTreeBusy(tx *gorm.DB, root domain.Run, attached func(string) bool) (bool, error) {
+// LeasedCheckpointBusy permits the root turn to save or restore its own
+// files before it publishes the final assistant status. This exception never
+// applies to a child, a cleanup claim, or an admission release.
+func (r *RunsRepo) LeasedCheckpointBusy(root domain.Run, attached func(string) bool) (bool, error) {
+	return r.workspaceTreeBusy(r.DB, root, attached, true)
+}
+
+func (r *RunsRepo) workspaceTreeBusy(tx *gorm.DB, root domain.Run, attached func(string) bool, allowRootTurn bool) (bool, error) {
 	if root.Status == "running" || root.Status == "queued" || root.HasActiveNode() {
 		return true, nil
 	}
@@ -398,8 +405,10 @@ func (r *RunsRepo) workspaceTreeBusy(tx *gorm.DB, root domain.Run, attached func
 					}
 				}
 			}
-			if busy, err := r.hasRunningWorkspaceGeneration(tx, ids); err != nil || busy {
-				return busy, err
+			if !allowRootTurn || ids[0] != root.ID {
+				if busy, err := r.hasRunningWorkspaceGeneration(tx, ids); err != nil || busy {
+					return busy, err
+				}
 			}
 			if busy, err := r.hasLiveTasks(tx, ids); err != nil || busy {
 				return busy, err

@@ -179,4 +179,18 @@ func TestWorkspaceProjectionProtectsChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("", true)
+	if busy, err := s.LeasedCheckpointBusy(parent, nil); err != nil || !busy {
+		t.Fatal("save must not ignore an active child turn", busy, err)
+	}
+	if err := s.DB.Delete(&gen).Error; err != nil {
+		t.Fatal(err)
+	}
+	gen.SessionID = RunAssistantSessionID(parent.ID)
+	if err := s.DB.Create(&gen).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
+	if busy, err := s.LeasedCheckpointBusy(parent, nil); err != nil || busy {
+		t.Fatal("lease owner cannot checkpoint its own turn", busy, err)
+	}
 }

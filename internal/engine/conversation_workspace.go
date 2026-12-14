@@ -81,14 +81,30 @@ func (e *Engine) conversationWorkspaceIdle(run domain.Run) bool {
 }
 
 func (e *Engine) sopWorkspaceTreeIdle(run domain.Run) bool {
-	busy, err := e.repo.WorkspaceTreeBusy(run, func(id string) bool {
+	busy, err := e.repo.WorkspaceTreeBusy(run, e.workspaceAttachmentCheck(run))
+	return err == nil && !busy
+}
+
+func (e *Engine) leasedCheckpointIdle(run domain.Run, token string) bool {
+	if token == "" || sharesWorkspace(run) {
+		return false
+	}
+	meta, ok, err := e.repo.ReadWorkspaceCheckpoint(run.ID)
+	if err != nil || !ok || meta.LeaseToken != token || meta.LeaseUntil == nil || !meta.LeaseUntil.After(time.Now()) {
+		return false
+	}
+	busy, err := e.repo.LeasedCheckpointBusy(run, e.workspaceAttachmentCheck(run))
+	return err == nil && !busy
+}
+
+func (e *Engine) workspaceAttachmentCheck(run domain.Run) func(string) bool {
+	return func(id string) bool {
 		candidate := run
 		if id != run.ID {
 			candidate = domain.Run{ID: id}
 		}
 		return e.workspaceTerminals.HasRunScope(id) || e.WorkspaceActive != nil && e.WorkspaceActive(candidate)
-	})
-	return err == nil && !busy
+	}
 }
 
 func (e *Engine) EndConversationWorkspaceUse(ctx context.Context, id, token string) error {
