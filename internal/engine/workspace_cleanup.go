@@ -665,17 +665,26 @@ func (e *Engine) discardLocalSandbox(runID string) {
 }
 
 func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now time.Time) bool {
+	return e.reclaimRunContainer(ctx, runID, now, false)
+}
+
+// reclaimRunContainer tears down an idle local sandbox. adminRelease is set when
+// a machine administrator explicitly releases the run from the resource console:
+// the revision, edit-window, lease and active-node guards still apply, but the
+// automatic terminal/waiting TTL that protects follow-up runs does not.
+func (e *Engine) reclaimRunContainer(ctx context.Context, runID string, now time.Time, adminRelease bool) bool {
 	// Retry and Approve take this lock before resuming a run.
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	run, err := e.repo.RunWithNodes(runID)
-	if err != nil || run.ID == "" || !runContainerIdle(run, now) || e.foreignWorkspaceBind(run) {
+	if err != nil || run.ID == "" || !runContainerReclaimable(run, now, adminRelease) || e.foreignWorkspaceBind(run) {
 		return false
 	}
 	// Checkpoint errors and backoff govern file reclamation. An active lease
-	// or follow-up window also protects the environment from idle teardown.
+	// or follow-up window also protects the environment from idle teardown; an
+	// explicit administrator release skips only the automatic idle windows.
 	if meta, managed := e.repo.WorkspaceCheckpoint(runID); managed &&
-		(meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTimeout()))) {
+		(meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || !adminRelease && meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTimeout()))) {
 		return false
 	}
 	if e.workspaceTerminals.HasRunScope(runID) || e.WorkspaceActive != nil && e.WorkspaceActive(run) {
@@ -697,14 +706,21 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 }
 
 func runContainerIdle(run domain.Run, now time.Time) bool {
+	return runContainerReclaimable(run, now, false)
+}
+
+// runContainerReclaimable reports whether a run's containers may be torn down.
+// adminRelease keeps every protection except the automatic idle TTL, so a
+// machine administrator can reclaim a container right after a run ends.
+func runContainerReclaimable(run domain.Run, now time.Time, adminRelease bool) bool {
 	if !run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) || run.HasActiveNode() {
 		return false
 	}
 	switch run.Status {
 	case "succeeded", "failed", "cancelled":
-		return !run.UpdatedAt.After(now.Add(-idleTerminalRunContainerTTL))
+		return adminRelease || !run.UpdatedAt.After(now.Add(-idleTerminalRunContainerTTL))
 	case "waiting":
-		return !run.UpdatedAt.After(now.Add(-idleWaitingRunContainerTTL))
+		return adminRelease || !run.UpdatedAt.After(now.Add(-idleWaitingRunContainerTTL))
 	default:
 		return false
 	}

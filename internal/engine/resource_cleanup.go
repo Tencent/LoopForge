@@ -21,7 +21,10 @@ func (e *Engine) ReleaseLocalContainers(ctx context.Context, id string, ids []st
 	if _, err := roots.CheckGroup(ctx, id, ids); err != nil {
 		return repo.ErrWorkspaceInUse
 	}
-	if !e.discardIdleRunContainer(ctx, id, time.Now().UTC()) {
+	// The resource console only calls this after an administrator picked the
+	// exact run/revision and confirmed the action, so the automatic idle TTL
+	// does not apply; revision, edit-window, lease and active-node guards stay.
+	if !e.reclaimRunContainer(ctx, id, time.Now().UTC(), true) {
 		return repo.ErrWorkspaceInUse
 	}
 	return nil
