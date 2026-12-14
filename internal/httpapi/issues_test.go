@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/auth"
@@ -2250,4 +2251,17 @@ func TestSlimTelemetryPreservesExecutionAttempt(t *testing.T) {
 	if got.Context.Attempt != 4 || got.Context.NodeID != "develop" || got.Attributes != nil {
 		t.Fatalf("attempt or safe projection lost: %+v", got)
 	}
+}
+
+func TestNewLocalIssueIDWithFrozenClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := make(map[string]bool)
+		for range 128 {
+			id := newLocalIssueID()
+			if !strings.HasPrefix(id, "issue-") || len(id) > 64 || seen[id] {
+				t.Fatalf("invalid or repeated local issue ID %q", id)
+			}
+			seen[id] = true
+		}
+	})
 }

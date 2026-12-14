@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/rand"
 	"fmt"
 	"maps"
 	"net/http"
@@ -400,7 +401,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			}
 		}
 		if v.ID == "" {
-			v.ID = fmt.Sprintf("issue-%d", time.Now().UnixNano())
+			v.ID = newLocalIssueID()
 		}
 		if !found {
 			h.recordIssueOperation(c, &v, "create", "创建需求")
@@ -1183,9 +1184,15 @@ func knownWorkflow(store *repo.Store, id string) bool {
 	return id == repo.DefaultWorkflowID("tapd", "requirement") || id == repo.DefaultWorkflowID("gongfeng", "issue")
 }
 
+// A project number is allocated under the project lock. The opaque primary key
+// must also be unique for simultaneous requests on different platform instances.
+func newLocalIssueID() string {
+	return "issue-" + strings.ToLower(rand.Text())
+}
+
 func (h issuesHandlers) createIssueOnTracker(v domain.Issue, target string) (domain.Issue, error) {
 	if v.ID == "" {
-		v.ID = fmt.Sprintf("issue-%d", time.Now().UnixNano())
+		v.ID = newLocalIssueID()
 	}
 	h.configureSync(h.repo.SyncConfig())
 	switch target {

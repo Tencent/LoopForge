@@ -1,11 +1,9 @@
 package httpapi
 
 import (
-	"fmt"
 	"log"
 	"slices"
 	"strings"
-	"time"
 
 	"agentflow/internal/domain"
 )
@@ -90,7 +88,7 @@ func (h *agentToolGateway) linkConversationRequirement(s *AgentToolSession, run 
 // run's repositories, and the create operation naming the conversation.
 func conversationRequirementIssue(s *AgentToolSession, run domain.Run, conv domain.AssistantSession, req conversationRequirement) domain.Issue {
 	issue := domain.Issue{
-		ID:                    fmt.Sprintf("issue-%d", time.Now().UnixNano()),
+		ID:                    newLocalIssueID(),
 		ProjectID:             s.ProjectID,
 		Title:                 truncateRunes(req.Title, 200),
 		Description:           req.Description,
