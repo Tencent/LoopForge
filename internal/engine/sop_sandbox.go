@@ -41,7 +41,7 @@ type SOPSandboxCandidate struct {
 func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinition, ec *domain.TelemetryContext, repositories []domain.RepositoryContext, input, workspaceSandboxID string, preflight bool) (domain.SandboxProfile, string, error) {
 	runner, _ := e.repo.Runner(ec.ExecutionRunnerID)
 	nativeAvailable := runner.SupportsNativeSandbox
-	dockerAvailable := true
+	dockerAvailable := !domain.IsOpenSandboxRunner(ec.ExecutionRunnerID)
 	var poolLabel string
 	if ec.ExecutionPool == domain.ExecutionModeCloud && !ec.ExecutionPinned && ec.ParentRunID == "" {
 		poolLabel = e.cloudPoolLabel()
@@ -50,6 +50,9 @@ func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinit
 		// A new pool run can start on any compatible online machine.
 		// Existing workspaces are tied to their owning machine.
 		runners := e.eligiblePoolRunners(poolLabel)
+		if len(runners) > 0 {
+			dockerAvailable = slices.ContainsFunc(runners, func(r domain.Runner) bool { return r.SupportsRunnerSandbox(domain.SandboxDriverDocker) })
+		}
 		nativeAvailable = func(driver string) bool {
 			return slices.ContainsFunc(runners, func(runner domain.Runner) bool {
 				return sopNativeRunnerSupports(runner, driver, wf, repositories)
@@ -66,11 +69,14 @@ func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinit
 		return nativeAvailable(profile.Driver)
 	}
 	bind := func(profile domain.SandboxProfile) bool {
-		if poolLabel == "" || profile.Driver == domain.SandboxDriverDocker {
+		if poolLabel == "" || (profile.Driver == domain.SandboxDriverDocker && !domain.IsOpenSandboxRunner(ec.ExecutionRunnerID)) {
 			return true
 		}
 		// The set of online machines may have changed during the model call.
 		compatible := func(runner domain.Runner) bool {
+			if profile.Driver == domain.SandboxDriverDocker {
+				return runner.SupportsRunnerSandbox(profile.Driver)
+			}
 			return sopNativeRunnerSupports(runner, profile.Driver, wf, repositories)
 		}
 		target, ok := e.repo.Runner(ec.ExecutionRunnerID)
@@ -205,7 +211,9 @@ func (e *Engine) sopSandboxSelection(wf domain.WorkflowDefinition, ec domain.Tel
 	for _, repository := range repositories {
 		request.Repositories = append(request.Repositories, cmp.Or(repository.Name, repository.RepositoryID))
 	}
-	if len(repositories) == 0 && project.DefaultRepositoryID != "" {
+	// Issue dispatch has already resolved the scope, including an explicit
+	// empty selection. Keep the legacy hint only for standalone workflows.
+	if ec.IssueID == "" && len(repositories) == 0 && project.DefaultRepositoryID != "" {
 		if repository, ok := e.repo.Repository(project.DefaultRepositoryID); ok && repository.ProjectID == ec.ProjectID {
 			request.Repositories = []string{cmp.Or(repository.Name, repository.ID)}
 		}

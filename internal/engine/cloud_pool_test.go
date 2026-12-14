@@ -183,3 +183,42 @@ func TestBindPoolRunnerWaitCanBeCanceled(t *testing.T) {
 		t.Fatalf("waiting must honor cancellation: %v", err)
 	}
 }
+
+func TestCloudPoolBalancesRunAndConversationByOutstandingWork(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	e := New(s, runtime.NewManager(t.TempDir()))
+	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "shared", Projects: []string{"*"}, Required: true})
+	for id, n := range map[string]int{"small": 1, "large": 2} {
+		if err := s.PutRunner(domain.Runner{ID: id, Status: domain.RunnerStatusOnline, MaxConcurrency: n, Labels: []string{"shared"}, RunnerVersion: domain.RunnerVersionConversationCLI}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue := func(task, runner string) {
+		t.Helper()
+		if err := s.PutRunnerTask(domain.RunnerTask{ID: task, RunnerID: runner, Provider: "mock"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertTarget := func(want string) {
+		t.Helper()
+		for i := 0; i < 5; i++ {
+			if r, ok := e.cloudPoolRunner("p"); !ok || r.ID != want {
+				t.Fatalf("run runner %q want %q", r.ID, want)
+			}
+			if got, err := e.ConversationCloudRunner("p"); err != nil || got != want {
+				t.Fatalf("conversation runner %q want %q, err %v", got, want, err)
+			}
+		}
+	}
+	queue("a", "large")
+	assertTarget("small")
+	queue("b", "small")
+	assertTarget("large")
+	queue("c", "large")
+	queue("d", "large")
+	assertTarget("small")
+}

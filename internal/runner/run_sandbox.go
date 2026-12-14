@@ -30,6 +30,7 @@ type runSandbox struct {
 	sandbox  runtime.Sandbox
 	active   int
 	lastUsed time.Time
+	closing  chan struct{} // protected by runSandboxMu, closed after teardown
 }
 
 func preparesBorrowedCheckout(inv *domain.RunnerInvocation) bool {
@@ -66,9 +67,10 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	}
 	ctx = runtime.WithPrivilegedSandboxSetting(ctx, d.client.privilegedSandboxSetting)
 	requirements, resources := taskSandboxSpec(task)
-	key, id, shared := runSandboxKey(task, requirements, resources)
+	workspace := d.taskWorkspace(task)
+	key, id, shared := runSandboxKey(task, workspace, requirements, resources)
 	if !shared || d.cfg.DisableRunSandboxReuse {
-		sandbox, err := runtime.OpenRemoteSandbox(ctx, task.ID, d.taskWorkspace(task), task.Sandbox.Profile, requirements, resources)
+		sandbox, err := runtime.OpenRemoteSandbox(ctx, task.ID, workspace, task.Sandbox.Profile, requirements, resources)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -79,6 +81,19 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 		d.runSandboxes = map[string]*runSandbox{}
 	}
 	entry := d.runSandboxes[key]
+	// Keep the name reserved until Close returns. Otherwise a resumed task
+	// may attach to a container that the idle reaper is still removing.
+	for entry != nil && entry.closing != nil {
+		done := entry.closing
+		d.runSandboxMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-done:
+		}
+		d.runSandboxMu.Lock()
+		entry = d.runSandboxes[key]
+	}
 	if entry == nil {
 		entry = &runSandbox{runID: task.RunID}
 		d.runSandboxes[key] = entry
@@ -97,7 +112,7 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	if entry.sandbox == nil {
-		sandbox, err := runtime.OpenRemoteSandbox(ctx, id, d.taskWorkspace(task), task.Sandbox.Profile, requirements, resources)
+		sandbox, err := runtime.OpenRemoteSandbox(ctx, id, workspace, task.Sandbox.Profile, requirements, resources)
 		if err != nil {
 			release()
 			return nil, nil, err
@@ -142,21 +157,25 @@ func (d *Daemon) closeAllRunSandboxes(ctx context.Context) {
 // match, which is evaluated under runSandboxMu.
 func (d *Daemon) closeSharedSandboxes(ctx context.Context, match func(*runSandbox) bool) {
 	d.runSandboxMu.Lock()
-	var entries []*runSandbox
+	entries := make(map[string]*runSandbox)
 	for key, entry := range d.runSandboxes {
-		if match(entry) {
-			entries = append(entries, entry)
-			delete(d.runSandboxes, key)
+		if entry.closing == nil && match(entry) {
+			entry.closing = make(chan struct{})
+			entries[key] = entry
 		}
 	}
 	d.runSandboxMu.Unlock()
-	for _, entry := range entries {
+	for key, entry := range entries {
 		entry.mu.Lock()
 		if entry.sandbox != nil {
 			_ = entry.sandbox.Close(ctx)
 			entry.sandbox = nil
 		}
 		entry.mu.Unlock()
+		d.runSandboxMu.Lock()
+		delete(d.runSandboxes, key)
+		close(entry.closing)
+		d.runSandboxMu.Unlock()
 	}
 }
 
@@ -165,16 +184,20 @@ func (d *Daemon) closeSharedSandboxes(ctx context.Context, match func(*runSandbo
 // checkout but keeps a sandbox of its own. The id doubles as the container
 // name suffix, so it keeps the runner-owned "rt-" prefix that cleanup_run
 // enumerates.
-func runSandboxKey(task domain.RunnerTask, requirements runtime.SandboxRequirements, resources runtime.SandboxResources) (string, string, bool) {
+func runSandboxKey(task domain.RunnerTask, workspace string, requirements runtime.SandboxRequirements, resources runtime.SandboxResources) (string, string, bool) {
 	runID := strings.TrimSpace(task.RunID)
 	if runID == "" || task.Sandbox == nil || !sharedRunWorkspace(task.Workspace) {
 		return "", "", false
 	}
+	// Include the resolved bind mount and original run ID. Different roots
+	// and names that sanitize identically must never share a container.
 	spec, err := json.Marshal(struct {
+		RunID        string
+		Workspace    string
 		Profile      domain.SandboxProfile
 		Requirements runtime.SandboxRequirements
 		Resources    runtime.SandboxResources
-	}{task.Sandbox.Profile, requirements, resources})
+	}{runID, workspace, task.Sandbox.Profile, requirements, resources})
 	if err != nil {
 		return "", "", false
 	}
@@ -244,13 +267,13 @@ func (d *Daemon) acquireExistingTaskSandbox(task domain.RunnerTask) (runtime.San
 		return nil, nil
 	}
 	requirements, resources := taskSandboxSpec(task)
-	key, _, shared := runSandboxKey(task, requirements, resources)
+	key, _, shared := runSandboxKey(task, d.taskWorkspace(task), requirements, resources)
 	if !shared {
 		return nil, nil
 	}
 	d.runSandboxMu.Lock()
 	entry := d.runSandboxes[key]
-	if entry == nil {
+	if entry == nil || entry.closing != nil {
 		d.runSandboxMu.Unlock()
 		return nil, nil
 	}

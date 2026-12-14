@@ -155,6 +155,37 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
 
 返回该 Issue 的 run 摘要数组，按时间倒序，`200`；Issue 不存在 `404`。摘要省略 artifacts 内容、遥测、日志、事件和 workflow snapshot，并截断部分文本。
 
+## 需求小队与群聊
+
+`GET /api/issues/{issueId}/squad` 返回本需求的小队成员、可邀请的项目成员、可用角色、任务和最近 100 条消息。项目可读成员可查看。`canWrite` 代表当前账号有项目编辑权限，`userIds` 包含其 `actorId` 后才可发言、执行、接手和确认。没有个人身份的服务令牌不能代替成员发起执行。
+
+- `?since=版本号` 适合轮询。无变化时仅返回 `unchanged: true`、范围、版本和当前用户权限。权限变化时重新获取完整视图。
+- `hasMore` 为真时，使用 `?before=最早消息ID` 读取更早的 `messages` 和 `hasMore`。每页按时间升序排列，游标仅在本需求内有效。
+- `POST /api/issues/{issueId}/squad` 提交 JSON。每次携带上次读取的 `revision` 和一个 `action`。成功返回完整视图。版本冲突返回 409，请刷新并核对后再提交。不会自动重试模型调用。
+- 例子中 `agentIds` 和 `userIds` 要替换为当前项目实际成员。先提交组队，读取新版本后再提问。
+
+```json
+{"revision":0,"action":"team","agentIds":["author","reviewer"],"userIds":[12]}
+```
+
+```json
+{"revision":1,"action":"ask","agentId":"author","text":"把验收标准整理成三项"}
+```
+
+| 操作 | 参数与行为 |
+| --- | --- |
+| `team` | `agentIds` 和 `userIds` 替换当前名单，自动包含提交者。移除有未完成任务的成员前需要先移交。 |
+| `message` | `text`，可选 `taskId`。补充信息，无模型调用。 |
+| `ask` | `text`、`agentId`，可选 `taskId`。使用提问人的可用模型和角色说明，带近期群聊、需求及有权访问的已确认项目记忆。无工具、无历史 CLI 会话、无 Git 检出、无运行编号，结果异步进入 `review`。当前支持 CodeBuddy、Codex 和 Claude Code。 |
+| `task` | `title`、`description`、`dependsOn`，通过 `agentId` 或 `userId` 指定唯一负责人。仅能依赖同一需求下已有的任务。 |
+| `start` | `taskId`。显式 Agent 任务启动单角色 LOOP，使用点击执行者的身份、项目权限、沙箱和需求仓库范围。失败的问题重试仍走无工具问答。 |
+| `assign` | `taskId` 和一个新的 `agentId` 或 `userId`。 |
+| `takeover` | `taskId`，可选 `text`。由本人接手，执行中的任务要先在运行详情停止。 |
+| `submit` | `taskId` 和 `text`。人工负责人提交交付说明。 |
+| `approve`、`reject` | `taskId` 和 `text`。退回时必须填写原因。仅已提交到 `review` 的任务可确认。 |
+
+前置任务确认后，`blocked` 会变成 `ready` 或 `human`。Agent 任务在 `running` 时可通过 `runId` 查看日志及原流程审批。小队确认只负责依赖交接，不会关闭需求、替代原流程审批或自动发起下游执行。`failed` 可重试或接手。`done` 保留交付记录，后续任务接收已确认结果和限量的文本产物摘录。临时服务中断时，小队会从已保存的运行恢复执行状态，超时的问答需要显式重试。
+
 ## AI 多轮澄清
 
 ### `POST /api/chat-clarify`

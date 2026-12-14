@@ -151,3 +151,38 @@ func TestResolveRole(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRuntimeCLIDir(t *testing.T) {
+	const key = "AGENTFLOW_RUNTIME_CLI_DIR"
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(key, "")
+	t.Setenv("AGENTFLOW_MANAGED_CLI_ROOT", "")
+	for _, role := range []string{"api", "worker", "all"} {
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+		if err := configureRuntimeCLIDir(role); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if role == "all" {
+			want = filepath.Join(home, ".agentflow", "runtime-cli")
+		}
+		if got := os.Getenv(key); got != want {
+			t.Fatalf("%s got %q, want %q", role, got, want)
+		}
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("choosing a directory should not install anything: %v %v", entries, err)
+	}
+	if os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT") != "" {
+		t.Fatal("unexpected automatic update configuration")
+	}
+	for _, value := range []string{"", filepath.Join(home, "explicit")} {
+		t.Setenv(key, value)
+		if err := configureRuntimeCLIDir("all"); err != nil || os.Getenv(key) != value {
+			t.Fatalf("explicit value %q changed: %v", value, err)
+		}
+	}
+}

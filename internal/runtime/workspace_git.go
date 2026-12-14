@@ -81,6 +81,9 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 				}
 			}
 		}
+		if email := gitwork.ReflogEmail(git.Args); email != "" {
+			environment["EMAIL"] = email
+		}
 		command = WithCommandEnvironment(command, environment)
 		if len(sshKeys) > 0 {
 			stop, err := BindGitSSH(ctx, execution, workspace, &command, sshKeys)

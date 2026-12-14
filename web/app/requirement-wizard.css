@@ -251,12 +251,20 @@
   left: 0;
   box-sizing: border-box;
   width: 360px;
-  max-width: calc(100vw - 48px);
+  max-width: calc(100vw - 64px);
   border: 1px solid var(--hui-border);
   border-radius: 10px;
   background: var(--hui-surface);
   box-shadow: var(--hui-popover-shadow);
   animation: reqPop .22s var(--hui-ease-flow);
+}
+@media (max-height: 850px) {
+  #requirementModal .req-popover {
+    top: auto;
+    bottom: calc(100% + 6px);
+    max-height: 65vh;
+    overflow-y: auto;
+  }
 }
 @keyframes reqPop { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
 #requirementModal .req-popover .req-repo-fields { display: grid; }
@@ -297,7 +305,20 @@
 #requirementModal .hui-select-trigger { width: 100%; max-width: none; height: 36px; }
 
 /* 仓库标签：已选可移除；有剩余仓库时才出现「＋ 添加仓库」 */
+#requirementModal .repo-scope-actions,
+#issueForm .repo-scope-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--hui-secondary);
+}
+#issueForm .repo-scope-actions[hidden] { display: none; }
+.repo-scope-actions > span { margin-right: auto; }
 #requirementModal .repo-picker-field {
+  max-height: min(160px, 24vh);
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -309,20 +330,29 @@
   border-radius: 8px;
   background: var(--hui-surface);
 }
-#requirementModal .repo-picker-tag {
+:is(#requirementModal, #importTAPDModal) .repo-picker-tag {
+  max-width: 100%;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  width: 100%;
+  min-height: 32px;
   padding: 0 4px 0 8px;
   border: 0;
   border-radius: 6px;
-  background: var(--hui-soft);
+  background: var(--hui-surface);
   color: var(--hui-text);
   font-size: 12px;
 }
-#requirementModal .repo-picker-tag.is-single { padding-right: 8px; }
-#requirementModal .repo-picker-tag button {
+:is(#requirementModal, #importTAPDModal) .repo-picker-tag .repo-picker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  opacity: 1;
+}
+:is(#requirementModal, #importTAPDModal) .repo-picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#requirementModal, #importTAPDModal) .repo-picker-tag.is-single { padding-right: 8px; }
+:is(#requirementModal, #importTAPDModal) .repo-picker-tag > button {
   display: grid;
   place-items: center;
   width: 16px;
@@ -336,9 +366,50 @@
   line-height: 1;
   cursor: pointer;
 }
-#requirementModal .repo-picker-tag button:hover { background: color-mix(in srgb, var(--hui-text) 8%, transparent); color: var(--hui-text); }
-#requirementModal .req-chip-def { color: var(--hui-tertiary); }
+#requirementModal .repo-picker-tag > button:hover { background: color-mix(in srgb, var(--hui-text) 8%, transparent); color: var(--hui-text); }
+#requirementModal .req-chip-def { color: var(--hui-secondary); opacity: 1; font-size: 12px; }
+#issueForm .repo-scope-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-right: 4px;
+}
+#issueForm .repo-scope-row .repo-check { min-width: 0; flex: 1; }
+#issueForm .repo-scope-row:not(:has(input:checked)) .repo-access { display: none; }
+:is(#issueForm, #requirementModal, #importTAPDModal) .repo-access {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--hui-soft);
+  opacity: 1;
+}
+:is(#issueForm, #requirementModal, #importTAPDModal) .repo-access button {
+  width: auto;
+  padding: 0 7px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--hui-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  font: 12px/1.4 var(--hui-sans);
+}
+:is(#issueForm, #requirementModal, #importTAPDModal) .repo-access button:hover { color: var(--hui-text); }
+:is(#issueForm, #requirementModal, #importTAPDModal) .repo-access button[aria-pressed="true"] {
+  background: var(--hui-surface);
+  color: var(--hui-text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  font-weight: 550;
+}
+:is(#issueForm, #requirementModal, #importTAPDModal) .repo-access button:focus-visible {
+  outline: 2px solid var(--hui-accent);
+  outline-offset: 1px;
+}
 #requirementModal .repo-picker-select {
+  max-width: 100%;
   width: auto;
   height: 24px;
   min-height: 24px;

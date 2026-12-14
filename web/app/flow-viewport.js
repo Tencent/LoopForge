@@ -9,6 +9,9 @@ const flowViewport=(()=>{
   const aiDrawerOpen=()=>byId('flowStageWrap')?.classList.contains('ai-open');
   const clamp=z=>Math.min(MAX,Math.max(MIN,z));
 
+  // Keep following the canvas size until the user moves or zooms it.
+  let autoFit=null;
+  function manualView(){autoFit=null;beforeAIDrawer=null}
   function apply(anim){
     const stage=byId('canvasStage'),c=canvas();if(!stage||!c)return;
     stage.classList.toggle('anim',!!anim);
@@ -29,6 +32,7 @@ const flowViewport=(()=>{
   // Visible canvas size, minus the drawer that overlays its right edge.
   function visible(){const c=canvas();return {w:Math.max(0,(c?.clientWidth||0)-drawerWidth()),h:c?.clientHeight||0}}
   function zoomAt(z,clientX,clientY,anim){
+    manualView();
     const r=rect(),v=visible();
     const cx=clientX??r.left+v.w/2,cy=clientY??r.top+v.h/2;
     const w=toWorld(cx,cy);
@@ -50,6 +54,10 @@ const flowViewport=(()=>{
     return {x:x0,y:y0,w:x1-x0,h:y1-y0};
   }
   function fit(opts={}){
+    fitFrame(opts);
+    autoFit={...opts,smooth:false};
+  }
+  function fitFrame(opts={}){
     const smooth=opts.smooth!==false,v=visible();
     if(!v.w||!v.h)return;
     const pad=Math.min(opts.padding??40,v.w*.12,v.h*.12);
@@ -82,7 +90,8 @@ const flowViewport=(()=>{
     const palette=byId('flowPalette');
     const update=()=>{
       drawerFitRaf=0;
-      fit({smooth:false});
+      if(!autoFit)return;
+      fitFrame(autoFit);
       // The palette can change width when the drawer opens or closes.
       if(palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
         drawerFitRaf=requestAnimationFrame(update);
@@ -91,15 +100,19 @@ const flowViewport=(()=>{
     drawerFitRaf=requestAnimationFrame(update);
   }
   function saveBeforeAIDrawer(){
-    beforeAIDrawer={id:state.workflow?.id,viewport:{...vp}};
+    // The overview is temporary. Keep the user's exact framing and resize
+    // policy unless they pan or zoom again while the drawer is open.
+    beforeAIDrawer={id:state.workflow?.id,viewport:{...vp},autoFit};
+    autoFit={smooth:false,readable:false};
   }
   function restoreAfterAIDrawer(){
     cancelAnimationFrame(drawerFitRaf);
     drawerFitRaf=0;
     if(beforeAIDrawer&&beforeAIDrawer.id===state.workflow?.id){
+      autoFit=beforeAIDrawer.autoFit;
       Object.assign(vp,beforeAIDrawer.viewport);
       apply(false);
-    }else fit({smooth:false});
+    }else if(autoFit)fitAfterDrawerChange();
     beforeAIDrawer=null;
   }
   function centerOn(x,y,opts={}){
@@ -143,10 +156,14 @@ const flowViewport=(()=>{
     const body=byId('flowBody'),pal=byId('flowPalette'),wrap=byId('flowStageWrap');if(!body||!pal||!wrap)return;
     const drawer=drawerWidth(),total=body.clientWidth;if(!total)return;
     const manual=localStorage.getItem('agentflow.flowPaletteCollapsed')==='1';
-    const need=drawer>0&&total-(manual?PAL_MINI:PAL_W)-drawer<480;
+    const narrow=total<660;
+    body.classList.toggle('fd-narrow',narrow);
+    if(!narrow&&!drawer)pal.classList.remove('floating');
+    const need=(narrow||drawer>0&&total-(manual?PAL_MINI:PAL_W)-drawer<480)&&!pal.classList.contains('floating');
     if(need&&!pal.classList.contains('collapsed')){pal.classList.add('collapsed');autoCollapsed=true}
     else if(!need&&autoCollapsed){pal.classList.remove('collapsed');autoCollapsed=false}
-    const free=total-(pal.classList.contains('collapsed')?PAL_MINI:PAL_W)-drawer;
+    if(typeof flowPalette!=='undefined')flowPalette.syncCollapse?.();
+    const free=total-(pal.classList.contains('collapsed')||pal.classList.contains('floating')?PAL_MINI:PAL_W)-drawer;
     wrap.classList.toggle('tight',free<700);
   }
   function paletteToggled(){autoCollapsed=false}
@@ -186,14 +203,14 @@ const flowViewport=(()=>{
       e.preventDefault();
       const wheelLike=e.deltaMode===1||(!e.deltaX&&Math.abs(e.deltaY)>=40&&Number.isInteger(e.deltaY));
       if(e.ctrlKey||e.metaKey||wheelLike)zoomAt(vp.zoom*Math.exp(-e.deltaY*(e.deltaMode===1?.05:.0022)),e.clientX,e.clientY);
-      else{vp.x-=e.deltaX;vp.y-=e.deltaY;apply()}
+      else{manualView();vp.x-=e.deltaX;vp.y-=e.deltaY;apply()}
     },{passive:false});
     c.addEventListener('pointerdown',e=>{
       if(e.button!==0&&e.button!==1)return;
       if(e.target.closest('.flow-node,.fd-menu,.fd-e,button,input,textarea,select,a'))return;
       const sx=e.clientX,sy=e.clientY,ox=vp.x,oy=vp.y;let moved=false;
       c.setPointerCapture(e.pointerId);
-      const move=ev=>{if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<3)return;moved=true;c.classList.add('panning');vp.x=ox+ev.clientX-sx;vp.y=oy+ev.clientY-sy;apply()};
+      const move=ev=>{if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<3)return;moved=true;manualView();c.classList.add('panning');vp.x=ox+ev.clientX-sx;vp.y=oy+ev.clientY-sy;apply()};
       const up=()=>{c.removeEventListener('pointermove',move);c.removeEventListener('pointerup',up);c.removeEventListener('pointercancel',up);c.classList.remove('panning');if(!moved&&onBlankClick)onBlankClick(e)};
       c.addEventListener('pointermove',move);c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
     });
@@ -206,7 +223,7 @@ const flowViewport=(()=>{
     const mm=byId('canvasMinimap');
     if(mm){
       let down=false;
-      const go=e=>{const M=mm._map;if(!M)return;const r=mm.getBoundingClientRect();centerOn((e.clientX-r.left-M.ox)/M.s+M.x0,(e.clientY-r.top-M.oy)/M.s+M.y0)};
+      const go=e=>{const M=mm._map;if(!M)return;manualView();const r=mm.getBoundingClientRect();centerOn((e.clientX-r.left-M.ox)/M.s+M.x0,(e.clientY-r.top-M.oy)/M.s+M.y0)};
       mm.onpointerdown=e=>{e.stopPropagation();down=true;mm.setPointerCapture(e.pointerId);go(e)};
       mm.onpointermove=e=>{if(down)go(e)};
       mm.onpointerup=mm.onpointercancel=()=>{down=false};
@@ -214,7 +231,7 @@ const flowViewport=(()=>{
     if(typeof ResizeObserver==='function'){
       new ResizeObserver(()=>{
         layoutTight();
-        if(aiDrawerOpen())fitAfterDrawerChange();
+        if(autoFit)fitFrame(autoFit);
         else renderMinimap();
       }).observe(c);
     }

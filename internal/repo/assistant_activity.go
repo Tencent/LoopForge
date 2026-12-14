@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,10 +28,21 @@ func (assistantActivityChunkRow) TableName() string { return "assistant_activity
 // AssistantActivityMessage resolves the revision and inline preview without
 // reading the rest of the conversation on every page request.
 func (r *AssistantRepo) AssistantActivityMessage(ownerID int64, sessionID string, index int) (domain.AssistantMessage, bool) {
-	var row struct{ Message []byte }
+	if index < 0 {
+		return domain.AssistantMessage{}, false
+	}
+	var row struct{ Message, Body, Digest []byte }
 	path := fmt.Sprintf("$.messages[%d]", index)
-	err := r.DB.Table("assistant_sessions").Select("JSON_EXTRACT(payload, ?) AS message", path).
-		Where("id = ? AND user_id = ?", sessionID, ownerID).Take(&row).Error
+	err := r.DB.Table("assistant_sessions s").Select("JSON_EXTRACT(s.payload, ?) AS message, m.payload AS body, m.digest AS digest", path).
+		Joins("LEFT JOIN assistant_messages m ON m.session_id=s.id AND m.position=? AND JSON_EXTRACT(s.payload,'$._messageRowsV2')>?", index, index).
+		Where("s.id = ? AND s.user_id = ?", sessionID, ownerID).Take(&row).Error
+	if row.Body != nil {
+		digest := sha256.Sum256(row.Body)
+		if !bytes.Equal(digest[:], row.Digest) {
+			return domain.AssistantMessage{}, false
+		}
+		row.Message = row.Body
+	}
 	var message *domain.AssistantMessage
 	if err != nil || json.Unmarshal(row.Message, &message) != nil || message == nil {
 		return domain.AssistantMessage{}, false
@@ -103,11 +115,23 @@ func splitAssistantActivity(events []domain.AssistantActivityEvent) ([]assistant
 
 // Save the archive and its transcript reference in the same session write
 // transaction. Earlier messages already refer to their own immutable pages.
-func (r *AssistantRepo) saveAssistantActivity(next *domain.AssistantSession, old []domain.AssistantMessage) error {
-	if len(next.Messages) > len(old) {
-		next.Messages = slices.Clone(next.Messages)
+func (r *AssistantRepo) saveAssistantActivity(next *domain.AssistantSession, old []domain.AssistantMessage, storedCount *int) error {
+	previousCount := len(old)
+	previous := assistantActivityRefs(old)
+	if storedCount != nil {
+		previousCount = *storedCount
+		var refs []string
+		if err := r.DB.Model(&assistantActivityChunkRow{}).Where("session_id = ?", next.ID).Distinct().Pluck("trace_ref", &refs).Error; err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			previous[ref] = true
+		}
 	}
-	for i := len(old); i < len(next.Messages); i++ {
+	// Most turns have no large activity. Avoid copying every historical
+	// message solely to append a question or short reply.
+	cloned := false
+	for i := previousCount; i < len(next.Messages); i++ {
 		message := &next.Messages[i]
 		if message.Role != "assistant" || message.ActivityRef != "" || len(message.Activity) == 0 {
 			continue
@@ -118,6 +142,11 @@ func (r *AssistantRepo) saveAssistantActivity(next *domain.AssistantSession, old
 		}
 		if len(chunks) == 0 {
 			continue
+		}
+		if !cloned {
+			next.Messages = slices.Clone(next.Messages)
+			message = &next.Messages[i]
+			cloned = true
 		}
 		for _, chunk := range chunks {
 			chunk.SessionID, chunk.TraceRef = next.ID, ref
@@ -132,7 +161,6 @@ func (r *AssistantRepo) saveAssistantActivity(next *domain.AssistantSession, old
 		}
 		message.Activity = domain.CompactAssistantActivity(message.Activity, recentTools)
 	}
-	previous := assistantActivityRefs(old)
 	for ref := range assistantActivityRefs(next.Messages) {
 		delete(previous, ref)
 	}

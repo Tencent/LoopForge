@@ -88,6 +88,24 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 		event.Text = truncateRunes(event.Text, 32000)
 		event.Detail = truncateRunes(event.Detail, 4000)
 	}
+	if event.Kind == "tool" && event.ArgumentBytes > 0 {
+		// Checkpoints only need the latest count. Never append one history
+		// record per progress pulse or replace a verified tool detail.
+		for i := len(l.events) - 1; i >= 0; i-- {
+			step := &l.events[i]
+			if step.ID != event.ID || step.Parent != event.Parent {
+				continue
+			}
+			if step.Kind == "toolDone" {
+				return
+			}
+			if step.Kind == "tool" && step.Tool == event.Tool {
+				step.ArgumentBytes = max(step.ArgumentBytes, event.ArgumentBytes)
+				return
+			}
+		}
+		return
+	}
 	if event.Kind == "tool" && event.Tool == assistantDockerBuildTool && event.ID != "" {
 		for i := len(l.events) - 1; i >= 0; i-- {
 			step := &l.events[i]
@@ -305,6 +323,11 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 			continue
 		}
 		if text := strings.TrimSpace(event.Text); text != "" && !assistantCLINoticeText(text) {
+			// Some CLIs announce the next tool just before the last punctuation delta.
+			if len(parts) > 0 && strings.Trim(text, "。！？；，、：") == "" {
+				parts[len(parts)-1] += text
+				continue
+			}
 			parts = append(parts, strings.Trim(event.Text, "\r\n"))
 		}
 	}

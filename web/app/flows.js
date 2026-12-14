@@ -575,6 +575,7 @@ function flowNodeHTML(n,run,ro){
   return `<div class="${cls}" data-id="${escapeHTML(n.id)}" style="left:${n.position.x}px;top:${n.position.y}px;--tint:${flowNodeTint(n)}"><span class="fd-port in" title="连到这里"></span><div class="fd-nh"><span class="fd-tile">${tile}</span><div class="fd-nt"><div class="node-title">${title}</div><div class="node-subtitle">${escapeHTML(m.subtitle)}</div></div>${status?`<span class="fd-status s-${escapeHTML(status)}">${statusText(status)||escapeHTML(status)}</span>`:''}${ro?'':`<button type="button" class="fd-more" data-node-menu aria-label="更多操作">${flowPalette.icon('more')}</button>`}</div><div class="fd-nbody">${tags}</div><div class="fd-outs">${outs}</div></div>`;
 }
 function renderCanvas(){
+  if(typeof flowPalette!=='undefined')flowPalette.refreshUsage?.();
   const nodes=$('#nodes');if(!nodes)return;
   const wf=state.workflow,empty=$('#canvasEmpty');
   flowNodeMetrics.cache?.clear();
@@ -925,7 +926,7 @@ function syncFlowDrawerLayout(){
   const ai=!$('#aiOrchestrator')?.hidden,props=$('#properties')?.classList.contains('open');
   const had=wrap.classList.contains('has-drawer'),has=!!(ai||props);
   wrap.classList.toggle('has-drawer',has);wrap.classList.toggle('ai-open',ai);
-  if(had!==has){flowViewport.layoutTight();flowViewport.renderMinimap()}
+  if(had!==has){flowViewport.layoutTight();flowViewport.fitAfterDrawerChange();flowViewport.renderMinimap()}
 }
 function setFlowDrawer(open,nodeId){
   const host=$('#properties');if(!host)return;
@@ -939,6 +940,13 @@ function bindFlowDesigner(){
   if(bindFlowDesigner.done)return;bindFlowDesigner.done=true;
   flowViewport.bind({onBlankClick:()=>{closeNodeMenu();if(!cancelFlowConnect())closeNodeDrawer()}});
   flowPalette.bind();
+  const back=$('#flowBack');
+  if(back){
+    back.title=lfT('返回流程模板','Back to workflow templates');
+    back.setAttribute('aria-label',back.title);
+    back.querySelector('.lbl').textContent=lfT('流程模板','Templates');
+    back.onclick=()=>switchView('sops');
+  }
   $('#canvasUndo')?.addEventListener('click',()=>{if(flowHistory.undo())flowToast('已撤销')});
   $('#canvasRedo')?.addEventListener('click',()=>{if(flowHistory.redo())flowToast('已重做')});
   $('#canvasArrange')?.addEventListener('click',arrange);
@@ -1344,17 +1352,25 @@ function agentBindCard(n){
   // Same-named roles from different LOOPs read alike in a <select>; name the owner when names collide.
   const owners=agentOwnerLabels(available);
   const ownerSuffix=x=>owners.has(x.id)?` · ${owners.get(x.id)}`:'';
-  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''} data-i18n-skip>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?`${lfT(' · 来自 ',' · From ')}${escapeHTML(owner)}`:''}</option>`}).join('');
+  const projectNames=new Map(projects.map(p=>[p.id,p.name]));
+  const execs=new Map((state.data.executors||[]).map(e=>[e.id,e]));
+  const refs=agentReferenceNodes();
+  const options=items=>items.map(x=>{
+    const owner=projectNames.get(x.projectId)||x.projectId,exec=execs.get(x.executorId);
+    const search=[x.id,x.description,x.model||exec?.model,x.executorId,exec?.name,...(refs.get(x.id)||[]).map(n=>n.name||n.id)].filter(Boolean).join(' ');
+    const source=!generic&&x.projectId!==projectId?lfT(' · 来自 ',' · From ')+owner:'';
+    return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''} data-i18n-skip data-search="${escapeHTML(search)}">${escapeHTML((x.name||x.id)+ownerSuffix(x)+source)}</option>`;
+  }).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="通用模板角色 · ${available.length} 个">${options(available)}</optgroup>`:'')
     :(owned.length?`<optgroup label="本项目角色 · ${owned.length} 个">${options(owned)}</optgroup>`:'')+(shared.length?`<optgroup label="共享角色 · ${shared.length} 个">${options(shared)}</optgroup>`:'');
   const opts=(invalid+grouped)||(generic?'<option value="">该模板还没有打包角色</option>':'<option value="">当前项目暂无可用角色</option>');
-  const hint=generic?'这些角色打包在通用模板里，和当前项目目录无关。改任务书只影响平台模板，所有项目下次运行生效。':`本项目 ${owned.length} 个 · 共享 ${shared.length} 个；其他项目私有角色已隐藏。`;
-  if(!agent)return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId">${opts}</select><p class="prop-hint">${hint}</p><p class="prop-hint">先选一个已定义的角色。画布只编排顺序和打回，不改编排角色内部的任务。</p></div>`;
+  const hint=generic?'这些角色打包在通用模板里，和当前项目目录无关。改任务书只影响平台模板，所有项目下次运行生效。':(available.length>5?lfT('输入角色名、模型或步骤名查找。','Search by role, model or step name.'):lfT('可选择本项目和共享角色。','Choose a project or shared role.'));
+  if(!agent)return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId" data-reveal-selected>${opts}</select><p class="prop-hint">${hint}</p><p class="prop-hint">先选一个已定义的角色。画布只编排顺序和打回，不改编排角色内部的任务。</p></div>`;
   const arts=effectiveNodeArtifacts(n,agent),gates=roleGates(agent);
   const duty=String(agent.description||'').trim(),taskHint=duty?(duty.length>48?`${duty.slice(0,48)}…`:duty):'还没写职责，可在角色定义里补';
   const model=nodeModelLabel(n,agent)||'未选模型';
-  return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId">${opts}</select><p class="prop-hint">${hint}</p></div>
+  return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId" data-reveal-selected>${opts}</select><p class="prop-hint">${hint}</p></div>
     <div class="fd-role"><div class="fd-role-h"><span class="fd-tile" style="--tint:${flowPalette.roleTint(agent.id)}">${escapeHTML(flowPalette.initial(agent.name))}</span><span class="fd-role-t"><b>${escapeHTML(agent.name)}</b><small>${escapeHTML(taskHint)}</small></span>${boundRoleLink(agent)}</div><div class="fd-stats"><div title="${escapeHTML(model)}"><b class="txt">${escapeHTML(model)}</b><small>模型</small></div><div><b>${arts.length}</b><small>产物</small></div><div><b>${gates.length}</b><small>门禁</small></div><div><b>${agent.loop?.enabled?`${agent.loop.maxIterations||1} 轮`:'单轮'}</b><small>Loop</small></div></div></div>`;
 }
 function flowDrawerHead(n,kind,label){

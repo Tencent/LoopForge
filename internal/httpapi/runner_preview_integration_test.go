@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -31,7 +32,29 @@ func TestRunnerNativePreviewStreamsIndependentlyOfWorkspaceControl(t *testing.T)
 	h, owner, _, _, _ := sharedWorkbenchFixture(t)
 	bg := &Background{}
 	engine := engine.New(h.repo, runtime.NewManager(t.TempDir()))
-	platform := httptest.NewServer(newWithNotifications(h.repo, engine, nil, "", "", notification.New(h.repo), bg, nil))
+	// On macOS the 208 simultaneous TCP dials can overflow the loopback
+	// listen queue before the handler sees them. Admit connections in small
+	// batches there, then release every module to the real router together.
+	// The runner, control requests and upstream server bypass this gate.
+	const modules = 208
+	const batch = 8
+	const stageConnections = goruntime.GOOS == "darwin"
+	entered := make(chan struct{}, modules)
+	release := make(chan struct{})
+	releaseModules := sync.OnceFunc(func() { close(release) })
+	defer releaseModules()
+	router := newWithNotifications(h.repo, engine, nil, "", "", notification.New(h.repo), bg, nil)
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stageConnections && strings.HasPrefix(filepath.Base(r.URL.Path), "module-") {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		router.ServeHTTP(w, r)
+	}))
 	t.Cleanup(platform.Close)
 
 	root := t.TempDir()
@@ -112,7 +135,6 @@ func TestRunnerNativePreviewStreamsIndependentlyOfWorkspaceControl(t *testing.T)
 	}
 	fakeHostBrowser(t, previewRun)
 
-	const modules = 208
 	started := make(chan struct{}, modules)
 	finish := make(chan struct{})
 	var finishOnce sync.Once
@@ -177,7 +199,19 @@ func TestRunnerNativePreviewStreamsIndependentlyOfWorkspaceControl(t *testing.T)
 			}
 			results <- err
 		}()
+		if stageConnections && ((i+1)%batch == 0 || i+1 == modules) {
+			for j := i - i%batch; j <= i; j++ {
+				select {
+				case <-entered:
+				case err := <-results:
+					t.Fatalf("module request finished before release after %d arrivals: %v", j, err)
+				case <-ctx.Done():
+					t.Fatalf("only %d module requests reached the test server: %v", j, ctx.Err())
+				}
+			}
+		}
 	}
+	releaseModules()
 	for range preview.RunnerTunnelConcurrency {
 		select {
 		case <-started:

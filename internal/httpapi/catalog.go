@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/application"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
@@ -47,16 +48,8 @@ func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID
 
 func (h *catalogHandlers) repositories(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		repos := h.repo.Repositories()
-		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-			visible := make([]domain.Repository, 0, len(repos))
-			for _, r := range repos {
-				if r.ProjectID == "" || allowedProjects[r.ProjectID] {
-					visible = append(visible, r)
-				}
-			}
-			repos = visible
-		}
+		allowed, restricted := h.visibleProjectIDSet(c.Request)
+		repos := h.repo.VisibleRepositories(allowed, restricted)
 		c.JSON(200, domain.PublicRepositories(repos))
 		return
 	}
@@ -1475,18 +1468,16 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("通用模板不可删除，平台管理员请直接保存修改", "Built-in templates cannot be deleted. Platform administrators can edit and save them directly.")})
 			return
 		}
-		for _, run := range h.repo.Runs() {
-			if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
-				c.JSON(409, map[string]string{"error": lang.Text("该 LOOP 还有进行中的运行，请先终止后再删除", "This LOOP still has active runs. Stop them before deleting.")})
-				return
-			}
+		refs, err := application.ReadWorkflowReferences(h.repo, id)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": lang.Text("无法检查 LOOP 的关联记录，请稍后重试", "Could not verify LOOP dependencies. Try again.")})
+			return
 		}
-		var boundIssues []string
-		for _, issue := range h.repo.Issues() {
-			if issue.WorkflowID == id && issue.Status != "closed" {
-				boundIssues = append(boundIssues, issue.ID)
-			}
+		if refs.ActiveRuns > 0 {
+			c.JSON(409, map[string]string{"error": lang.Text("该 LOOP 还有进行中的运行，请先终止后再删除", "This LOOP still has active runs. Stop them before deleting.")})
+			return
 		}
+		boundIssues := refs.OpenIssues
 		if len(boundIssues) > 0 {
 			c.JSON(409, map[string]string{"error": fmt.Sprintf(lang.Text("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", "This LOOP is still bound to %d open issues (%s). Reassign them first."), len(boundIssues), strings.Join(boundIssues, ", "))})
 			return

@@ -98,7 +98,8 @@ func (h *authHandlers) authLocal(c *gin.Context) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": accountDisabledMessage, "code": "account_disabled"})
 		return
 	}
-	user := &auth.User{ID: u.ID, StaffID: u.StaffID, LoginName: u.LoginName, ChineseName: u.ChineseName, DeptID: u.DeptID, DeptName: u.DeptName, AuthTime: time.Now().UTC(), AvatarURL: auth.AvatarURL(u.LoginName, 100)}
+	user := domainUserToAuth(u)
+	user.AvatarURL = auth.AvatarURL(u.LoginName, 100)
 	token, err := h.getAuthClient().SignUser(user)
 	if err != nil {
 		respond(c, err)
@@ -213,6 +214,26 @@ func (h *authHandlers) syncAuthUserRecord(user *auth.User, source string) {
 	}
 }
 
+// Only freshly authenticated SSO and trusted gateway identities may adopt
+// the current session version. A cookie refresh must retain its old version.
+func (h *authHandlers) bindFreshSession(c *gin.Context, user *auth.User) bool {
+	if h.repo == nil {
+		return true
+	}
+	stored, _, err := h.repo.SessionIdentity(user.LoginName)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号服务暂不可用"})
+		return false
+	}
+	if stored.Disabled() {
+		h.clearAuthCookie(c.Writer, c.Request)
+		h.disabledGuest(c)
+		return false
+	}
+	user.SessionVersion = stored.SessionVersion
+	return true
+}
+
 func (h *authHandlers) authCurrent(c *gin.Context) {
 	r := c.Request
 
@@ -223,17 +244,15 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 		if staffID == 0 {
 			staffID, _ = strconv.Atoi(strings.TrimSpace(getHeaderCaseInsensitive(r, "x-staff-id")))
 		}
-		if h.loginDisabled(staffName) {
-			h.clearAuthCookie(c.Writer, r)
-			h.disabledGuest(c)
-			return
-		}
 		user := &auth.User{
 			StaffID:     staffID,
 			LoginName:   staffName,
 			ChineseName: staffName,
 			IsGuest:     false,
 			AuthTime:    time.Now().UTC(),
+		}
+		if !h.bindFreshSession(c, user) {
+			return
 		}
 		h.syncAuthUserRecord(user, "gateway")
 		user.AvatarURL = auth.AvatarURL(user.LoginName, 100)
@@ -252,14 +271,18 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			// 会话超过 authSessionTTL：清掉过期 Cookie 并落到下面的访客分支。
 			// 否则这里会用原始 AuthTime 重新签发一个"看起来仍然登录"的 Cookie，
 			// 而受保护接口按同一时长判定 401，用户将永久卡在启动失败页面上。
-			if authSessionExpired(user) {
+			snapshot := *user
+			switch h.resolveSession(&snapshot) {
+			case sessionUnavailable:
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号服务暂不可用"})
+				return
+			case sessionExpired:
 				h.clearAuthCookie(c.Writer, r)
-			} else if h.loginDisabled(user.LoginName) {
-				// 停用 ends the session at once: drop the cookie and say why.
+			case sessionDisabled:
 				h.clearAuthCookie(c.Writer, r)
 				h.disabledGuest(c)
 				return
-			} else {
+			case sessionValid:
 				if user.LoginName != "" {
 					h.syncAuthUserRecord(user, "cookie")
 					user.AvatarURL = auth.AvatarURL(user.LoginName, 100)
@@ -335,8 +358,7 @@ func (h *authHandlers) authExchange(c *gin.Context) {
 			user.ID = saved.ID
 		}
 	}
-	if user != nil && !user.IsGuest && h.loginDisabled(user.LoginName) {
-		h.disabledGuest(c)
+	if user != nil && !user.IsGuest && !h.bindFreshSession(c, user) {
 		return
 	}
 	if user != nil && !user.IsGuest && user.LoginName != "" {

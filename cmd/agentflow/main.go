@@ -22,6 +22,7 @@ import (
 	"agentflow/internal/httpapi"
 	"agentflow/internal/managedcli"
 	"agentflow/internal/notification"
+	"agentflow/internal/opensandbox"
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -168,6 +169,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := configureRuntimeCLIDir(role); err != nil {
+		log.Printf("on-demand CLI directory unavailable: %v", err)
+	}
 	sandboxes := runtime.NewManagerWithLimit(root, *workerConcurrency)
 	sandboxes.ConfigureDockerImageCache(database.Net + "\x00" + database.Addr + "\x00" + database.DBName)
 	e := engine.New(s, sandboxes)
@@ -265,8 +269,15 @@ func main() {
 			log.Printf("taking over listener %s from pid %d; startup recovery waits for it to exit", mainLn.Addr(), os.Getppid())
 			opts.RecoveryGate = predecessorExited()
 		}
+		poolConfig, err := opensandbox.FromEnv()
+		if err != nil {
+			log.Fatal(err)
+		}
 		handler, bg := httpapi.NewWithNotificationsAndBackground(claimCtx, s, e, syncSvc, *basicUser, *basicPass, notifications, opts)
 		background = bg
+		if poolConfig != nil {
+			go opensandbox.New(poolConfig, s.RunnersRepo).Run(claimCtx)
+		}
 		defer background.Stop()
 		notifications.Start(claimCtx)
 		srv = &http.Server{Addr: listenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
@@ -281,8 +292,14 @@ func main() {
 	// Configure control endpoints and wire the API's Runner transport before
 	// claiming work: startup must not execute nodes against an unconfigured engine.
 	e.StartMaintenance(claimCtx)
+	if role != "worker" {
+		startWorkspacePrewarm(claimCtx, s, sandboxes)
+	}
 	if executeRuns {
 		e.StartClaimLoop(claimCtx)
+	}
+	if executeRuns {
+		go runtime.MaintainRepositoryCaches(claimCtx)
 	}
 	stopCLIUpdates := startManagedCLIUpdates(claimCtx, role, executeRuns)
 	defer stopCLIUpdates()

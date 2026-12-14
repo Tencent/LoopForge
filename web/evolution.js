@@ -255,6 +255,8 @@ function evoRenderOverviewHeader(){
     const settingsBtn=head.querySelector('[data-evo-tab="assets"]');
     const diagnoseBtn=head.querySelector('#evoDiagnose');
     if(settingsBtn)settingsBtn.hidden=evo.overview==null;
+    if(typeof evoBenchmarkButton==='function')evoBenchmarkButton(settingsBtn,!!evo.overview);
+    if(typeof evoMaintenanceButton==='function')evoMaintenanceButton(settingsBtn,show&&evo.overview);
     if(diagnoseBtn)diagnoseBtn.hidden=isSopWorkbench||evo.overview==null;
   }
   const host=$('#evoMetrics');if(!host)return;

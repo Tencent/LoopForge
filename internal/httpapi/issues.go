@@ -36,19 +36,21 @@ type issueListPage struct {
 // issuesHandlers 依赖 tasks（列表/详情触发任务状态同步）与 stream（发起 clarify）。
 type issuesHandlers struct {
 	*deps
-	tasks  *tasksHandlers
-	stream *streamHandlers
+	assistant *assistantHandlers
+	tasks     *tasksHandlers
+	stream    *streamHandlers
 }
 
 func (h issuesHandlers) importTAPD(c *gin.Context) {
 	var req struct {
-		ProjectID          string            `json:"projectId"`
-		URL                string            `json:"url"`
-		WorkflowID         string            `json:"workflowId"`
-		RepositoryID       string            `json:"repositoryId"`
-		RepositoryIDs      []string          `json:"repositoryIds"`
-		BaseBranch         *string           `json:"baseBranch"`
-		RepositoryBranches map[string]string `json:"repositoryBranches"`
+		ProjectID              string            `json:"projectId"`
+		URL                    string            `json:"url"`
+		WorkflowID             string            `json:"workflowId"`
+		RepositoryID           string            `json:"repositoryId"`
+		ReferenceRepositoryIDs []string          `json:"referenceRepositoryIds"`
+		RepositoryIDs          []string          `json:"repositoryIds"`
+		BaseBranch             *string           `json:"baseBranch"`
+		RepositoryBranches     map[string]string `json:"repositoryBranches"`
 	}
 	if !decode(c, &req) {
 		return
@@ -70,11 +72,11 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		return
 	}
 	ids := tapdImportRepositoryIDs(req.RepositoryID, req.RepositoryIDs)
-	if len(ids) == 0 {
+	if len(ids) == 0 && len(req.ReferenceRepositoryIDs) == 0 {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请至少选择一个代码仓库"})
 		return
 	}
-	probe := domain.Issue{ProjectID: req.ProjectID, RepositoryIDs: ids, RepositoryID: ids[0], RepositoryBranches: req.RepositoryBranches}
+	probe := domain.Issue{ProjectID: req.ProjectID, RepositoryIDs: ids, ReferenceRepositoryIDs: req.ReferenceRepositoryIDs, RepositoryBranches: req.RepositoryBranches}
 	if req.BaseBranch != nil {
 		probe.BaseBranch = *req.BaseBranch
 	}
@@ -143,6 +145,8 @@ func (h issuesHandlers) applyTAPDImportRepositories(issue *domain.Issue, previou
 	if explicitBranches || issue.RepositoryID != probe.RepositoryID {
 		issue.BaseBranch = probe.BaseBranch
 	}
+	issue.SkipDefaultRepository = probe.SkipDefaultRepository
+	issue.ReferenceRepositoryIDs = probe.ReferenceRepositoryIDs
 	issue.RepositoryIDs = probe.RepositoryIDs
 	issue.RepositoryID = probe.RepositoryID
 	if explicitBranches {
@@ -156,22 +160,41 @@ func (h issuesHandlers) applyTAPDImportRepositories(issue *domain.Issue, previou
 func (h issuesHandlers) issues(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		h.tasks.syncTasks()
-		items := filterIssues(h.repo.Issues(), issueListQuery{
+		q := issueListQuery{
 			ProjectID: strings.TrimSpace(c.Query("projectId")),
 			Status:    strings.TrimSpace(c.Query("status")),
 			Source:    strings.TrimSpace(c.Query("source")),
 			Q:         strings.TrimSpace(c.Query("q")),
 			Assignee:  strings.TrimSpace(c.Query("assignee")),
-		})
-		if allowedProjects, restricted := h.visibleProjectIDSet(r); restricted {
-			visible := make([]domain.Issue, 0, len(items))
-			for _, item := range items {
-				if item.ProjectID == "" || allowedProjects[item.ProjectID] {
-					visible = append(visible, item)
+		}
+		_, paged := c.GetQuery("limit")
+		var limit, offset int
+		if paged {
+			var err error
+			limit, err = parseIssueListInt(c.Query("limit"), issueListDefaultLimit)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "limit 必须是整数"})
+				return
+			}
+			if limit < 1 {
+				limit = issueListDefaultLimit
+			}
+			if limit > issueListMaxLimit {
+				limit = issueListMaxLimit
+			}
+			if raw, exists := c.GetQuery("offset"); exists && strings.TrimSpace(raw) != "" {
+				offset, err = parseIssueListInt(raw, 0)
+				if err != nil || offset < 0 {
+					c.JSON(400, gin.H{"error": "offset 必须是非负整数"})
+					return
 				}
 			}
-			items = visible
+		}
+		h.tasks.syncTasks()
+		items, total, err := h.issuePage(c, q, offset, limit)
+		if err != nil {
+			respond(c, err)
+			return
 		}
 		// The list keeps the compact audit summaries. Full field values are
 		// only needed by the detail drawer.
@@ -182,52 +205,17 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			}
 			items[index].Operations = operations
 		}
-		if _, ok := c.GetQuery("limit"); !ok {
-			views, err := h.issueDeletionViews(items)
-			if err != nil {
-				respond(c, err)
-				return
-			}
-			c.JSON(200, views)
-			return
-		}
-		limit, err := parseIssueListInt(c.Query("limit"), issueListDefaultLimit)
-		if err != nil {
-			c.JSON(400, gin.H{"error": "limit 必须是整数"})
-			return
-		}
-		if limit < 1 {
-			limit = issueListDefaultLimit
-		}
-		if limit > issueListMaxLimit {
-			limit = issueListMaxLimit
-		}
-		offset := 0
-		if raw, exists := c.GetQuery("offset"); exists && strings.TrimSpace(raw) != "" {
-			offset, err = parseIssueListInt(raw, 0)
-			if err != nil || offset < 0 {
-				c.JSON(400, gin.H{"error": "offset 必须是非负整数"})
-				return
-			}
-		}
-		total := len(items)
-		if offset > total {
-			offset = total
-		}
-		end := offset + limit
-		if end > total {
-			end = total
-		}
-		page := items[offset:end]
-		if page == nil {
-			page = []domain.Issue{}
-		}
-		views, err := h.issueDeletionViews(page)
+		views, err := h.issueDeletionViews(items)
 		if err != nil {
 			respond(c, err)
 			return
 		}
-		c.JSON(200, issueListPage{Items: views, Total: total, Offset: offset, Limit: limit, HasMore: end < total})
+		if !paged {
+			c.JSON(200, views)
+			return
+		}
+		offset = min(offset, total)
+		c.JSON(200, issueListPage{Items: views, Total: total, Offset: offset, Limit: limit, HasMore: offset+len(items) < total})
 		return
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
@@ -242,7 +230,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		v := req.Issue
 		v.Operations = nil
 		branchesProvided := v.RepositoryBranches != nil
-		existing, found := h.repo.Issue(v.ID)
+		var existing domain.Issue
+		var found bool
+		if v.ID != "" {
+			existing, found = h.repo.Issue(v.ID)
+		}
 		// Only a conversation workspace records which conversation created a
 		// requirement, and deleting that conversation may delete the
 		// requirement with it, so a client cannot set or move it.
@@ -264,7 +256,23 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 			v = mergeIssueEdit(v, existing)
+			if managedTrackerSource(existing.Source) {
+				if _, ok := h.trackerWriter(c, existing.ProjectID); !ok {
+					return
+				}
+				if v.ProjectID != existing.ProjectID {
+					c.JSON(http.StatusConflict, gin.H{"error": "导入的需求归属已绑定的项目，不能直接转移。"})
+					return
+				}
+				// Only the import path may change remote identity, revision
+				// or the hash used to detect locally edited descriptions.
+				v.Source, v.ExternalRef = existing.Source, existing.ExternalRef
+			}
 		} else if !h.requireProjectWriter(c, v.ProjectID) {
+			return
+		}
+		if !managedTrackerSource(existing.Source) && claimsTrackerIdentity(v, found) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请通过需求列表的外部导入入口来关联单据。"})
 			return
 		}
 		// A client may pick the id of a new requirement; only an existing one
@@ -313,9 +321,19 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		applyIssueRelationEdit(&v, req, existing, found)
-		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
-			c.JSON(400, map[string]string{"error": err.Error()})
-			return
+		// A newly generated ID with no parent or dependencies cannot add a
+		// cycle. User-supplied IDs still take the locked graph validation path.
+		independent := v.ID == "" && v.ParentID == "" && len(v.DependsOn) == 0
+		if !independent {
+			graph, err := h.repo.IssueRelationGraph(r.Context(), v.ProjectID)
+			if err != nil {
+				respond(c, err)
+				return
+			}
+			if err := domain.ValidateIssueRelations(v, graph, locale.Request(c.Request)); err != nil {
+				c.JSON(400, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		h.bindRequirementPlaybook(&v)
 		if v.AssigneeUserID > 0 {
@@ -401,19 +419,23 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 		}
-		var invalid error
-		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
-			stored, found := domain.Issue{}, false
-			for _, other := range projectIssues {
-				if other.ID == v.ID {
-					stored, found = other, true
-					break
+		var err, invalid error
+		if independent {
+			err = h.repo.CreateIndependentIssue(r.Context(), v, images, attachments)
+		} else {
+			err = h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
+				stored, found := domain.Issue{}, false
+				for _, other := range projectIssues {
+					if other.ID == v.ID {
+						stored, found = other, true
+						break
+					}
 				}
-			}
-			applyIssueRelationEdit(v, req, stored, found)
-			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
-			return invalid
-		})
+				applyIssueRelationEdit(v, req, stored, found)
+				invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
+				return invalid
+			})
+		}
 		if invalid != nil {
 			c.JSON(400, map[string]string{"error": invalid.Error()})
 			return
@@ -447,11 +469,18 @@ func mergeIssueEdit(v, existing domain.Issue) domain.Issue {
 	if v.ExternalRef == nil {
 		v.ExternalRef = existing.ExternalRef
 	}
-	if len(v.RepositoryIDs) == 0 && v.RepositoryID == "" {
+	if v.ReferenceRepositoryIDs == nil && !v.SkipDefaultRepository && v.ProjectID == existing.ProjectID {
+		v.ReferenceRepositoryIDs = existing.ReferenceRepositoryIDs
+	}
+	if v.RepositoryIDs != nil && len(v.RepositoryIDs) == 0 && v.RepositoryID == "" && len(v.ReferenceRepositoryIDs) > 0 {
+		v.SkipDefaultRepository = true
+	}
+	if !v.SkipDefaultRepository && len(v.RepositoryIDs) == 0 && v.RepositoryID == "" {
+		v.SkipDefaultRepository = existing.SkipDefaultRepository
 		v.RepositoryIDs = existing.RepositoryIDs
 		v.RepositoryID = existing.RepositoryID
 	}
-	if v.BaseBranch == "" {
+	if !v.SkipDefaultRepository && v.BaseBranch == "" {
 		v.BaseBranch = existing.BaseBranch
 	}
 	if v.Kind == "" {
@@ -527,6 +556,7 @@ var issueRoutes = map[string]issueRoute{
 	"/api/issues/:id/sops":                      {handle: issuesHandlers.issueSOPs, methods: []string{http.MethodGet, http.MethodPut}},
 	"/api/issues/:id/dispatch":                  {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
 	"/api/issues/:id/dispatch-preflight":        {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
+	"/api/issues/:id/loop-plan":                 {handle: issuesHandlers.previewIssueLoop, methods: []string{http.MethodPost}},
 }
 
 func (h issuesHandlers) issue(c *gin.Context) {
@@ -688,7 +718,10 @@ func issueChangeDetail(before, after domain.Issue) (string, []domain.IssueFieldC
 	change("关联 LOOP", before.WorkflowID, after.WorkflowID)
 	change("统计关联 TAPD ID", before.TapdID, after.TapdID)
 	change("继续开发分支", branch(before.BaseBranch), branch(after.BaseBranch))
-	if !slices.Equal(before.RepositoryIDs, after.RepositoryIDs) || before.RepositoryID != after.RepositoryID {
+	if !slices.Equal(before.ReferenceRepositoryIDs, after.ReferenceRepositoryIDs) {
+		change("仅参考仓库", strings.Join(before.ReferenceRepositoryIDs, "、"), strings.Join(after.ReferenceRepositoryIDs, "、"))
+	}
+	if !slices.Equal(before.RepositoryIDs, after.RepositoryIDs) || before.RepositoryID != after.RepositoryID || before.SkipDefaultRepository != after.SkipDefaultRepository {
 		change("代码仓库", strings.Join(issueAuditRepositoryIDs(before), "、"), strings.Join(issueAuditRepositoryIDs(after), "、"))
 	}
 	if !maps.Equal(before.RepositoryBranches, after.RepositoryBranches) {
@@ -757,6 +790,9 @@ func issueChangePrefix(before, after []rune) int {
 }
 
 func issueAuditRepositoryIDs(issue domain.Issue) []string {
+	if issue.SkipDefaultRepository && len(issue.RepositoryIDs) == 0 && issue.RepositoryID == "" {
+		return []string{"不检出仓库"}
+	}
 	if len(issue.RepositoryIDs) == 0 && issue.RepositoryID != "" {
 		return []string{issue.RepositoryID}
 	}
@@ -844,15 +880,27 @@ func clarificationComment(issue domain.Issue, summary string) string {
 }
 
 func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
-	ids := v.EffectiveRepositoryIDs()
-	if len(ids) == 0 {
-		if project, ok := h.repo.Project(v.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-			ids = []string{project.DefaultRepositoryID}
-		}
+	return normalizeIssueRepositoryScope(h.repo, v)
+}
+
+// Both issue writes and ad-hoc clarification must validate the entire scope
+// before any checkout, even if no work branch was specified.
+func normalizeIssueRepositoryScope(store *repo.Store, v *domain.Issue) error {
+	ids := store.IssueRepositoryIDs(*v)
+	refs, err := issueReferenceRepositories(store, *v, ids)
+	if err != nil {
+		return err
+	}
+	v.ReferenceRepositoryIDs = nil
+	for _, ref := range refs {
+		v.ReferenceRepositoryIDs = append(v.ReferenceRepositoryIDs, ref.ID)
+	}
+	if len(ids) == 0 && len(refs) > 0 {
+		v.SkipDefaultRepository = true
 	}
 	repositories := make([]domain.Repository, 0, len(ids))
 	for _, id := range ids {
-		repository, ok := h.repo.Repository(id)
+		repository, ok := store.Repository(id)
 		if !ok || repository.ProjectID != v.ProjectID {
 			return fmt.Errorf("repository must belong to issue project")
 		}
@@ -862,10 +910,34 @@ func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
 		return err
 	}
 	if len(ids) > 0 {
+		v.SkipDefaultRepository = false
 		v.RepositoryIDs = ids
 		v.RepositoryID = ids[0]
 	}
 	return nil
+}
+
+// Revalidate on dispatch too, since a repository can be removed or moved
+// after an issue is saved. Never silently upgrade a reference to writable.
+func issueReferenceRepositories(store *repo.Store, issue domain.Issue, writable []string) ([]domain.Repository, error) {
+	seen := make(map[string]bool, len(issue.ReferenceRepositoryIDs))
+	var refs []domain.Repository
+	for _, raw := range issue.ReferenceRepositoryIDs {
+		id := strings.TrimSpace(raw)
+		if seen[id] {
+			continue
+		}
+		if slices.Contains(writable, id) {
+			return nil, fmt.Errorf("同一仓库不能同时用于开发和仅供参考")
+		}
+		repository, ok := store.Repository(id)
+		if id == "" || !ok || repository.ProjectID != issue.ProjectID {
+			return nil, fmt.Errorf("reference repository must belong to issue project")
+		}
+		seen[id] = true
+		refs = append(refs, repository)
+	}
+	return refs, nil
 }
 
 type issueListQuery struct {
@@ -874,6 +946,46 @@ type issueListQuery struct {
 	Source    string
 	Q         string
 	Assignee  string
+}
+
+// Keep unpaginated arrays and fuzzy matching compatible. For ordinary
+// project pages authorize before loading any payloads or counting results.
+func (h issuesHandlers) issuePage(c *gin.Context, q issueListQuery, offset, limit int) ([]domain.Issue, int, error) {
+	var items []domain.Issue
+	if q.ProjectID != "" {
+		if authRequired() && !h.isPlatformAdmin(c.Request) {
+			if user, ok := h.requestUser(c.Request, true); ok {
+				allowed, err := h.repo.ApprovalProjectAccess(c.Request.Context(), user.ID, []string{q.ProjectID})
+				if err != nil {
+					return nil, 0, err
+				}
+				if !allowed[q.ProjectID] {
+					return []domain.Issue{}, 0, nil
+				}
+			}
+		}
+		if limit > 0 && q.Status == "" && q.Source == "" && q.Q == "" && q.Assignee == "" {
+			return h.repo.ProjectIssuePage(c.Request.Context(), q.ProjectID, offset, limit)
+		}
+		items = filterIssues(h.repo.ProjectIssues(q.ProjectID), q)
+	} else {
+		items = filterIssues(h.repo.Issues(), q)
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := items[:0]
+			for _, item := range items {
+				if item.ProjectID == "" || allowedProjects[item.ProjectID] {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
+	}
+	total := len(items)
+	if limit > 0 {
+		offset = min(offset, total)
+		items = items[offset:min(offset+limit, total)]
+	}
+	return items, total, nil
 }
 
 func filterIssues(items []domain.Issue, q issueListQuery) []domain.Issue {

@@ -1,12 +1,12 @@
 package deploy
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -240,6 +240,10 @@ func TestBindCLIServiceRunsInBackgroundWithoutSystemd(t *testing.T) {
 	if err != nil || !strings.Contains(string(cron), "@reboot") || !strings.Contains(string(cron), "run-service.sh") {
 		t.Fatalf("reboot hook missing: %q %v", cron, err)
 	}
+	if !strings.Contains(string(cron), `test\ home/.agentflow-runner/run-service.sh`) ||
+		!strings.Contains(string(cron), `test\ home/.agentflow-runner/runner.log`) {
+		t.Fatalf("wrapper and log paths must remain one argument each: %q", cron)
+	}
 }
 
 // Installing the reboot hook keeps every existing crontab entry.
@@ -289,16 +293,26 @@ func runBindCLIWithoutSystemd(t *testing.T, crontabScript string) (string, strin
 // example with --uninstall) on the same machine.
 func installBindCLIWithoutSystemd(t *testing.T, crontabScript string) (string, string, []string) {
 	t.Helper()
-	home := t.TempDir()
+	home := filepath.Join(t.TempDir(), "test home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
 	binDir := filepath.Join(home, "bin")
 	marker := filepath.Join(home, "started")
 	runner := filepath.Join(home, "runner-source")
-	if err := os.WriteFile(runner, []byte("#!/bin/sh\necho started >> "+marker+"\nsleep 60\n"), 0o755); err != nil {
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\necho started >> \"$HOME/started\"\nexec sleep 60\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(home, ".agentflow-runner", "run-service.sh")
 	t.Cleanup(func() {
-		_ = exec.Command("pkill", "-f", script).Run()
+		raw, _ := os.ReadFile(filepath.Join(home, ".agentflow-runner", "service.pid"))
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err == nil && pid > 1 && runnerScriptProcess(pid, script, false) {
+			if wrapper, err := os.FindProcess(pid); err == nil {
+				_ = wrapper.Signal(syscall.SIGTERM)
+				waitRunnerProcessGone(t, pid, "fixture wrapper")
+			}
+		}
 	})
 	fakeBin := filepath.Join(home, "fake-bin")
 	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
@@ -321,6 +335,9 @@ esac
 exit 22
 `,
 		"systemctl": "#!/bin/sh\necho 'Failed to connect to bus: Host is down' >&2\nexit 1\n",
+		"docker":    "#!/bin/sh\nexit 0\n",
+		"pkill":     "#!/bin/sh\nexit 1\n",
+		"launchctl": "#!/bin/sh\nexit 1\n",
 		"crontab":   crontabScript,
 	} {
 		if err := os.WriteFile(filepath.Join(fakeBin, name), []byte(body), 0o755); err != nil {
@@ -392,9 +409,8 @@ func TestBindCLIUninstallSignalsOnlyTheBackgroundRunner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("service.pid = %q", raw)
 	}
-	cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", wrapper))
-	if !strings.Contains(string(cmdline), script) {
-		t.Fatalf("service.pid %d is not the wrapper: %q", wrapper, cmdline)
+	if !runnerScriptProcess(wrapper, script, false) {
+		t.Fatalf("service.pid %d is not the wrapper", wrapper)
 	}
 	start := func(name string, args ...string) *exec.Cmd {
 		cmd := exec.Command(name, args...)
@@ -415,22 +431,14 @@ func TestBindCLIUninstallSignalsOnlyTheBackgroundRunner(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("uninstall failed: %v\n%s", err, out)
 	}
-	alive := func(pid int) bool {
-		state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			return false
-		}
-		fields := strings.Fields(string(state))
-		return len(fields) > 2 && fields[2] != "Z"
-	}
-	if !alive(unrelated.Process.Pid) {
+	if !runnerProcessAlive(unrelated.Process.Pid) {
 		t.Fatal("uninstall killed the unrelated process whose PID was left in service.pid")
 	}
-	if !alive(viewer.Process.Pid) {
+	if !runnerProcessAlive(viewer.Process.Pid) {
 		t.Fatal("uninstall killed a process that only had the script path on its command line")
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for alive(wrapper) {
+	for runnerProcessAlive(wrapper) {
 		if time.Now().After(deadline) {
 			t.Fatal("the background runner kept running after uninstall")
 		}

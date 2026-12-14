@@ -30,6 +30,9 @@ type AssistantActivityEvent struct {
 	Failed bool       `json:"failed,omitempty"`
 	Full   bool       `json:"full,omitempty"`
 	At     *time.Time `json:"at,omitempty"`
+	// ArgumentBytes counts streamed file-tool input, never the file contents.
+	// It is not an estimate of the final file size or a completion percentage.
+	ArgumentBytes int `json:"argumentBytes,omitempty"`
 	// Parent is the tool call ID of the Agent dispatch that produced this
 	// event; it is empty for Main Bot's own steps.
 	Parent string `json:"parent,omitempty"`

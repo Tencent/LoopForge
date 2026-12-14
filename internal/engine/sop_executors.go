@@ -11,12 +11,7 @@ import (
 	"agentflow/internal/repo"
 )
 
-type SOPExecutorRequirement struct {
-	Kind             string `json:"kind,omitempty"`
-	Name             string `json:"name"`
-	Configured       bool   `json:"configured"`
-	CredentialSource string `json:"credentialSource,omitempty"`
-}
+type SOPExecutorRequirement = domain.SOPExecutorRequirement
 
 var errSOPExecutorUnconfigured = errors.New("请在个人配置中添加当前执行环境可用的执行器，再重试此节点")
 
@@ -301,7 +296,7 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 		}
 		if preflight {
 			requirement := SOPExecutorRequirement{
-				Kind: ex.Kind, Name: ex.Name, Configured: ex.Kind != "" && access.configured(ex.Kind),
+				Kind: ex.Kind, Name: ex.Name, Configured: ex.Kind == "mock" || (ex.Kind != "" && access.configured(ex.Kind)),
 			}
 			if steps != nil {
 				if requirement.Configured {

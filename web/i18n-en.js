@@ -2104,6 +2104,19 @@ Object.assign(window.LF_I18N_EN, {
   "会话设置": "Conversation settings",
   "需求状态": "Requirement status",
   "全部需求状态": "All requirement statuses",
+  "交付指南": "Delivery guide",
+  "搜索需求": "Search requirements",
+  "执行情况": "Execution status",
+  "返回流程模板": "Back to workflows",
+  "搜索节点、角色或模型": "Search nodes, roles or models",
+  "基础节点": "Basic nodes",
+  "运行 Shell 或 Python 命令": "Run a shell or Python command",
+  "跳转到角色页": "Go to roles",
+  "导入与同步": "Import & sync",
+  "连接与资源": "Connections & resources",
+  "从 GitLab 导入": "Import from GitLab",
+  "从 Jira 导入": "Import from Jira",
+  "搜索标题、编号或描述": "Search by title, ID or description",
   "完成第一次交付": "Complete your first delivery",
   "需求交给 LOOP 后按步骤产出文档、代码或 PR，遇到人工确认会停下，确认后继续。建单不会立即执行；点击需求标题可查看进度、产物和失败原因。": "A LOOP turns a requirement into documents, code or a PR step by step, and pauses for your confirmation where needed. Creating a requirement does not run it; open an existing requirement to see its progress, artifacts and any failure.",
   "首次使用：查看交付步骤与准备条件": "First time? See the delivery steps and what to prepare",
@@ -2661,7 +2674,7 @@ Object.assign(window.LF_I18N_EN, {
   "关联 TAPD ID（可选，仅统计）": "Linked TAPD ID (optional, for counts only)",
   "不填写也会按平台需求统计": "Leave empty and it still counts as a platform requirement",
   "不会自动同步或回写 TAPD；以后可以补填或清空。": "It is not synced or written back to TAPD. You can fill it in or clear it later.",
-  "默认全选；可调整本次需求涉及的仓库。留空时各仓库从配置主分支新建工作分支。": "All are selected by default. Adjust the repositories this requirement touches. If a branch is left empty, each repository gets a new working branch from its configured default branch.",
+  "只检出本次勾选的仓库。清空后不使用项目默认仓库。": "Only selected repositories are checked out. Clearing the selection also skips the project default.",
   "添加代码仓库": "Add a repository",
   "请输入有效的 Git HTTP(S) 地址或 Git SSH 克隆地址。": "Enter a valid Git HTTP(S) URL or Git SSH clone URL.",
   "集成分支用于检查多个 LOOP 执行后工作分支之间是否存在合并冲突；留空则跳过（部分仓库不允许创建 agentflow/ 分支）。": "The integration branch checks whether working branches from several LOOP runs conflict. Leave it empty to skip (some repositories refuse to create agentflow/ branches).",
@@ -6204,3 +6217,44 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+
+Object.assign(window.LF_I18N_EN, {
+  "从一个想法，到一次交付。": "From idea to delivery.",
+  "说说你想做什么。和 AI 一起拆解需求、编写代码，在每个关键步骤确认结果。": "Describe your idea. Plan it with AI, write code together and review each milestone.",
+  "连接模型":"Connect a model", "指定时间":"Set time", "重复日期":"Repeat on", "运行时间":"Run time", "周一至周五":"Weekdays",
+  "每周一":"Mondays","每周二":"Tuesdays","每周三":"Wednesdays","每周四":"Thursdays","每周五":"Fridays","每周六":"Saturdays","每周日":"Sundays",
+  "选择项目管理成员和代码仓库，或直接打开需求和运行记录。": "Choose a project to manage people and repositories, or open its requirements and runs.",
+  "需求只会自动检出所选仓库。修改仓库后立即生效，无需再次保存项目设置。": "Only repositories selected for the requirement are checked out automatically. Repository changes take effect immediately.",
+  "无法更新定时任务列表，显示的内容可能已过期。": "Could not refresh schedules. The list may be out of date."
+});
+
+Object.assign(window.LF_I18N_EN, {
+  "模型与执行器": "Models and executors",
+  "选择执行器并填写 API Key，保存后可选默认模型。": "Choose an executor and enter your API key. After saving, choose a default model.",
+  "展开执行器可测试连接、更新密钥或管理模型目录。": "Expand an executor to test its connection, update its key or manage models.",
+  "返回对话": "Back to chat",
+  "使用 API Key 连接": "Connect with an API key",
+  "新增 Codex": "Add Codex",
+  "新增 Claude Code": "Add Claude Code",
+  "新增 CodeBuddy": "Add CodeBuddy",
+  "新增 DeepSeek Harness": "Add DeepSeek Harness",
+  "查看全部执行器": "All executors",
+  "支持 GitHub 授权、HTTPS 令牌和 SSH 密钥。": "Connect GitHub or add HTTPS tokens and SSH keys."
+});
+
+Object.assign(window.LF_I18N_EN, {
+  "项目空间": "Project space",
+  "插件管理": "Plugins",
+  "手动跟进": "Manual",
+  "可在对话里处理": "Continue in chat",
+  "这条需求不使用 LOOP。可以手动更新需求状态，或在对话里处理。": "No LOOP selected. Update the status manually or work in chat.",
+  "搜索设置": "Search settings",
+  "没有匹配的设置": "No matching settings",
+  "需求详情": "Requirement details",
+  "协作会话": "Chats",
+  "交付": "Delivery",
+  "交付内容": "Delivery details",
+  "执行进度": "Progress",
+  "活动与评论": "Activity and comments",
+  "记录类型": "History type",
+});

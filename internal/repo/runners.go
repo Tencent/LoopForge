@@ -389,8 +389,18 @@ func runnerFromRow(row runnerRow) domain.Runner {
 }
 
 func (r *RunnersRepo) Runners() []domain.Runner {
+	return r.listRunners(r.DB)
+}
+
+// OnlinePlatformRunners limits scheduling reads to eligible ownership and
+// presence. Keep runtimes for compatibility checks, not session secrets.
+func (r *RunnersRepo) OnlinePlatformRunners() []domain.Runner {
+	return r.listRunners(r.DB.Omit("session_token_hash").Where("status = ? AND (owner_user_id IS NULL OR owner_user_id = 0)", domain.RunnerStatusOnline))
+}
+
+func (r *RunnersRepo) listRunners(q *gorm.DB) []domain.Runner {
 	var rows []runnerRow
-	if err := r.DB.Order("created_at").Find(&rows).Error; err != nil {
+	if err := q.Order("created_at").Find(&rows).Error; err != nil {
 		return []domain.Runner{}
 	}
 	out := make([]domain.Runner, 0, len(rows))
@@ -650,8 +660,24 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (
 	if len(allowed) == 0 {
 		return false, nil
 	}
+	if ok, err := r.runnerTaskQueued(runnerID, allowed); !ok || err != nil {
+		return false, err
+	}
+	return r.runnerHasSlot(r.DB, runnerID, false)
+}
+
+// Managed pool sessions are only eligible for specifically routed work.
+// Never claim unbound global work just because its provider is available.
+func runnerTaskTarget(runnerID string) string {
+	if domain.IsOpenSandboxRunner(runnerID) {
+		return "runner_id = ?"
+	}
+	return "(runner_id = '' OR runner_id = ?)"
+}
+
+func (r *RunnersRepo) runnerTaskQueued(runnerID string, allowed []string) (bool, error) {
 	var rows []runnerTaskRow
-	err := r.DB.Select("id").Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).Limit(1).Find(&rows).Error
+	err := r.DB.Select("id").Where("status = ? AND "+runnerTaskTarget(runnerID)+" AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).Limit(1).Find(&rows).Error
 	return len(rows) > 0, err
 }
 
@@ -675,13 +701,20 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	if len(allowed) == 0 {
 		return domain.RunnerTask{}, false, nil
 	}
+	// Keep an idle long poll to one indexed probe, without a write lock.
+	if ok, err := r.runnerTaskQueued(runnerID, allowed); !ok || err != nil {
+		return domain.RunnerTask{}, false, err
+	}
 	var claimed domain.RunnerTask
 	var found bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if ok, err := r.runnerHasSlot(tx, runnerID, true); !ok || err != nil {
+			return err
+		}
 		var rows []runnerTaskRow
 		// Select only what the lease update needs; see RunnerTasks.
 		if err := r.locking(tx).Select("id", "attempt").
-			Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).
+			Where("status = ? AND "+runnerTaskTarget(runnerID)+" AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).
 			Order("created_at").Limit(1).
 			Find(&rows).Error; err != nil {
 			return err
@@ -1035,6 +1068,14 @@ func (r *RunnersRepo) DeregisterRunner(id string, now time.Time) error {
 		}
 		if err := tx.Where("default_runner_id = ?", id).Delete(&userProjectRunnerPrefRow{}).Error; err != nil {
 			return err
+		}
+		// Retain the consumed enrollment ID so a still-valid one-use
+		// ticket cannot recreate a deregistered managed runner.
+		if domain.IsOpenSandboxRunner(id) {
+			return tx.Model(&runnerRow{}).Where("id = ?", id).Updates(map[string]any{
+				"status": domain.RunnerStatusOffline, "session_token_hash": "", "session_expires_at": now,
+				"native_sandbox_available": false, "updated_at": now,
+			}).Error
 		}
 		res := tx.Where("id = ?", id).Delete(&runnerRow{})
 		if res.Error != nil {

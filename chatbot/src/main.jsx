@@ -13,6 +13,7 @@ import "../../web/app/hui-controls.css";
 import "../../web/app/hui-tooltip.js";
 import "./navigation-motion.css";
 import "./composer-context.css";
+import "./workbench.css";
 import "../../web/app/sliding-tabs.css";
 class Boundary extends React.Component {
   state = { error: null };

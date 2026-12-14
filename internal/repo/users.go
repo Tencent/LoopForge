@@ -25,6 +25,7 @@ type userWithConfig struct {
 	DeptID                       int        `gorm:"column:dept_id"`
 	DeptName                     string     `gorm:"column:dept_name"`
 	PlatformRole                 string     `gorm:"column:platform_role"`
+	SessionVersion               int64      `gorm:"column:session_version"`
 	DisabledAt                   *time.Time `gorm:"column:disabled_at"`
 	DisabledBy                   string     `gorm:"column:disabled_by"`
 	GitToken                     *string    `gorm:"column:git_token"`
@@ -50,7 +51,7 @@ type userWithConfig struct {
 }
 
 const userSelectColumns = `u.id, u.staff_id, u.login_name, u.chinese_name, u.dept_id, u.dept_name,
-	COALESCE(u.platform_role, '') AS platform_role, u.disabled_at, COALESCE(u.disabled_by, '') AS disabled_by,
+	COALESCE(u.platform_role, '') AS platform_role, u.session_version, u.disabled_at, COALESCE(u.disabled_by, '') AS disabled_by,
 	c.git_token, EXISTS (SELECT 1 FROM user_git_ssh_keys k WHERE k.user_id = u.id) AS git_ssh_key_configured,
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id) AS git_http_credentials_configured,
 	EXISTS (SELECT 1 FROM user_git_http_credentials h WHERE h.user_id = u.id AND h.host = 'github.com') AS github_credential_configured,
@@ -64,7 +65,7 @@ func (r userWithConfig) toDomain() domain.User {
 	u := domain.User{
 		ID: r.ID, StaffID: r.StaffID, LoginName: r.LoginName, ChineseName: r.ChineseName,
 		DeptID: r.DeptID, DeptName: r.DeptName, PlatformRole: r.PlatformRole,
-		DisabledAt: r.DisabledAt, DisabledBy: r.DisabledBy,
+		DisabledAt: r.DisabledAt, DisabledBy: r.DisabledBy, SessionVersion: r.SessionVersion,
 		CodeBuddyInternetEnvironment: r.CodeBuddyInternetEnvironment,
 		CodeBuddyModels:              decodeCLIModels(r.CodeBuddyModels),
 		GitSSHKeyConfigured:          r.GitSSHKeyConfigured,
@@ -145,6 +146,21 @@ func (r *UsersRepo) User(id int64) (domain.User, bool) {
 		return domain.User{}, false
 	}
 	return r.userQuery("u.id=?", id)
+}
+
+// SessionIdentity checks a signed browser identity without loading credentials
+// or assistant settings. Keep an unavailable store distinct from a new SSO login.
+func (r *UsersRepo) SessionIdentity(login string) (domain.User, bool, error) {
+	condition := "LOWER(login_name) = LOWER(?)"
+	if r.isMySQL() {
+		condition = "login_name = ?"
+	}
+	var v userRow
+	err := r.DB.Select("id", "staff_id", "login_name", "chinese_name", "dept_id", "dept_name", "disabled_at", "session_version").Where(condition, login).Limit(1).Find(&v).Error
+	if err != nil || v.ID == 0 {
+		return domain.User{}, false, err
+	}
+	return domain.User{ID: v.ID, StaffID: v.StaffID, LoginName: v.LoginName, ChineseName: v.ChineseName, DeptID: v.DeptID, DeptName: v.DeptName, DisabledAt: v.DisabledAt, SessionVersion: v.SessionVersion}, true, nil
 }
 
 func (r *UsersRepo) UserByLoginName(loginName string) (domain.User, bool) {

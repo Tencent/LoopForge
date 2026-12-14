@@ -153,21 +153,13 @@ func (h *streamHandlers) clarifyGongfengProjectID(issue domain.Issue) string {
 	if h == nil || h.repo == nil {
 		return ""
 	}
-	for _, id := range issue.EffectiveRepositoryIDs() {
+	for _, id := range h.repo.IssueRepositoryIDs(issue) {
 		repo, ok := h.repo.Repository(id)
-		if ok && strings.TrimSpace(repo.GongfengProjectID) != "" {
+		if ok && repo.ProjectID == issue.ProjectID && strings.TrimSpace(repo.GongfengProjectID) != "" {
 			return strings.TrimSpace(repo.GongfengProjectID)
 		}
 	}
-	project, ok := h.repo.Project(issue.ProjectID)
-	if !ok || strings.TrimSpace(project.DefaultRepositoryID) == "" {
-		return ""
-	}
-	repo, ok := h.repo.Repository(project.DefaultRepositoryID)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(repo.GongfengProjectID)
+	return ""
 }
 
 func extractTAPDRefs(texts ...string) []clarifyTAPDHit {

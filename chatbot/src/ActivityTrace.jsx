@@ -82,6 +82,16 @@ export function matchApprovalSteps(steps = [], approvals = []) {
   }
   return { badges, unmatched };
 }
+function toolTransfer(step) {
+  if (!Number.isSafeInteger(step.argumentBytes) || step.argumentBytes < 1 || step.finishedAt) return "";
+  const size = (step.argumentBytes / 1024).toFixed(1);
+  return uiText(`已接收 ${size} KiB`, `${size} KiB received`);
+}
+
+function generatingFileLabel() {
+  return uiText("正在生成文件内容", "Generating file content");
+}
+
 function Step({ step, live, interrupted, waitingItems = [] }) {
   const [expanded, setExpanded] = useState(false);
   const face = activityFace(step);
@@ -103,7 +113,7 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
   else if (dispatch && dispatch.tone !== "running") label = dispatch.label;
   else if (failed) label = uiText("执行失败", "Action failed");
   else if (stopped) label = uiText("已中断", "Interrupted");
-  else if (pending) label = face.busy;
+  else if (pending) label = toolTransfer(step) ? generatingFileLabel() : face.busy;
   else if (face.kind === "command" && duration >= 1)
     label = uiText(`已在${formatElapsed(duration)}内运行`, `Ran in ${formatElapsed(duration)}`);
   return (
@@ -135,6 +145,11 @@ function Step({ step, live, interrupted, waitingItems = [] }) {
         >
           <summary className="execution-step-title">
             <span>{label}</span>
+            {pending && !waiting && !stopped && !failed && toolTransfer(step) ? (
+              <span className="trace-transfer" title={uiText("已接收的工具参数量，文件仍在生成", "Tool input received so far, not final file size")}>
+                {toolTransfer(step)}
+              </span>
+            ) : null}
             {target ? (
               <span
                 className={`execution-step-target ${["read", "edit"].includes(face.kind) ? "is-file" : ""}`}
@@ -442,7 +457,6 @@ export function ReplyTimeline({
         outcome={outcome}
         approvals={approvals}
         deferredActivity={deferredActivity}
-        narration={traceBlocks(steps, { live })}
         citationProps={{
           knowledgeReads,
           knowledgeSummary,
@@ -454,11 +468,37 @@ export function ReplyTimeline({
     </div>
   );
 }
-// Like Codex: the elapsed time heads the reply with a faint full-width line
-// under it. While a reply runs, the model's progress notes and each round of
-// tool calls are listed below that line as they happen. A finished reply folds
-// the whole process into its elapsed-time line; opening it shows every note,
-// thought and step between the line and the answer.
+// Tick only the clock, not the Markdown, nested tool lists and approval cards.
+function ActivityClock({ startedAt, waiting }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!startedAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  const seconds = elapsedSeconds(startedAt, new Date(now).toISOString());
+  const elapsed = seconds === null ? "" : ` ${formatElapsed(seconds)}`;
+  return <span className="live-elapsed">{waiting
+    ? uiText(`待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`,
+        `Awaiting approval${waiting > 1 ? ` · ${waiting} actions` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`)
+    : uiText(`正在处理${elapsed}`, `Processing${elapsed}`)}</span>;
+}
+
+function ToolSummary({ steps }) {
+  let count = 0;
+  let failed = 0;
+  for (const step of steps) {
+    if (step.kind !== "tool") continue;
+    count++;
+    if (step.failed) failed++;
+  }
+  if (!count) return null;
+  return <span className="trace-tools">
+    {uiText(`${count} 次工具调用`, `${count} tool ${count === 1 ? "call" : "calls"}`)}
+    {failed > 0 && <span>{uiText(`其中 ${failed} 次失败`, `${failed} failed`)}</span>}
+  </span>;
+}
+
 export default function ActivityTrace({
   deferredActivity = null,
   steps = [],
@@ -473,23 +513,16 @@ export default function ActivityTrace({
 }) {
   const english = isEnglishUI();
   const [expanded, setExpanded] = useState(false);
-  const [now, setNow] = useState(Date.now);
-  // Fold the trace once its turn finishes (a LOOP node keeps this instance).
+  const [compact, setCompact] = useState(false);
   useEffect(() => {
     if (!live) setExpanded(false);
-  }, [live]);
-  useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [live, startedAt]);
-  const seconds = elapsedSeconds(
-    startedAt,
-    live ? new Date(now).toISOString() : finishedAt,
-  );
+    if (approvals.length || !live) setCompact(false);
+  }, [approvals.length, live]);
+  const seconds = elapsedSeconds(startedAt, finishedAt);
   const elapsed = seconds !== null ? ` ${formatElapsed(seconds)}` : "";
-  const blocks = narration || traceBlocks(steps, { live });
+  const blocks = React.useMemo(
+    () => narration || traceBlocks(steps, { live }), [steps, live, narration]
+  );
   const processLabel = uiText("执行过程", "Activity");
   const divider = (
     <span className="reply-divider" role="separator" aria-label={uiText("回复正文分隔线", "Reply divider")} />
@@ -500,13 +533,15 @@ export default function ActivityTrace({
     // waited on instead of claiming the model is still working.
     const waiting = approvals.length;
     const { badges, unmatched } = matchApprovalSteps(steps, approvals);
-    const waitingTitle = english
-      ? waiting
-        ? `Awaiting approval${waiting > 1 ? ` · ${waiting} actions` : ""}${elapsed ? ` · Elapsed${elapsed}` : ""}`
-        : `Processing${elapsed}`
-      : waiting
-      ? `待审批${waiting > 1 ? ` · ${waiting} 项` : ""}${elapsed ? ` · 已用${elapsed}` : ""}`
-      : `正在处理${elapsed}`;
+    const folded = compact && !waiting;
+    const latest = steps.at(-1);
+    const stage = latest?.kind === "status" && !latest.finishedAt ? activityFace(latest, english).busy : "";
+    const current = folded && latest?.kind === "tool" && !latest.finishedAt ? latest : null;
+    const transfer = current && toolTransfer(current);
+    const headline = stage || (current && [
+      transfer ? generatingFileLabel() : activityFace(current, english).busy,
+      transfer || (current.tool === "workspace_docker_build" && activityTarget(current)),
+    ].filter(Boolean).join(" · "));
     const approvalSummary = (item) => localizedSummary(item.summary) || uiText("外部写入", "External write");
     const waitingLine = waiting
       ? uiText(
@@ -517,10 +552,23 @@ export default function ActivityTrace({
     return (
       <div className="reply-timing execution-trace is-live">
         <div className="execution-summary-row">
-          <span className="live-elapsed">{waitingTitle}</span>
+          <ActivityClock startedAt={startedAt} waiting={waiting} />
+          <ToolSummary steps={steps} />
+          {blocks.length > 0 && !waiting && (
+            <button type="button" className="trace-toggle" aria-expanded={!folded} onClick={() => setCompact(!compact)}>
+              {folded ? uiText("展开过程", "Show activity") : uiText("收起过程", "Hide activity")}
+              <ChevronRight size={13} />
+            </button>
+          )}
         </div>
         {divider}
-        <div className="execution-body" aria-label={processLabel}>
+        {blocks.length > 0 && headline && !waiting ? (
+          <div className="trace-stage" role="status">
+            <LoaderCircle aria-hidden="true" size={14} strokeWidth={1.8} />
+            <span>{headline}</span>
+          </div>
+        ) : null}
+        {!folded && <div className="execution-body" aria-label={processLabel}>
           {blocks.length ? (
             <>
               <Narration
@@ -563,7 +611,7 @@ export default function ActivityTrace({
               </span>
             </span>
           )}
-        </div>
+        </div>}
       </div>
     );
   }
@@ -581,15 +629,16 @@ export default function ActivityTrace({
       {elapsed ? (english ? `Processed in${elapsed}` : `已处理${elapsed}`) : ""}
     </span>
   );
-  if (!deferredActivity && !blocks.length) return (
-    <div className="reply-timing execution-trace">
-      <span className="execution-summary-row">
-        {total}
-        <span className="execution-empty">{uiText("未保存执行过程", "No saved activity")}</span>
-      </span>
-      {divider}
-    </div>
-  );
+  if (!deferredActivity && !blocks.length) {
+    // A text-only reply has no activity to expand. Do not imply data loss.
+    if (!outcomeLabel && !elapsed) return null;
+    return (
+      <div className="reply-timing execution-trace">
+        <span className="execution-summary-row">{total}</span>
+        {divider}
+      </div>
+    );
+  }
   return (
     <details
       className="reply-timing execution-trace"
@@ -601,6 +650,8 @@ export default function ActivityTrace({
       <summary>
         <span className="execution-summary-row">
           {total}
+          {!deferredActivity && <ToolSummary steps={steps} />}
+          <span className="trace-action">{expanded ? uiText("收起过程", "Hide activity") : uiText("查看过程", "Show activity")}</span>
           <ChevronRight className="execution-chevron" size={14} />
         </span>
         {divider}

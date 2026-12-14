@@ -154,12 +154,28 @@
     searchBar.appendChild(icon('search'));
     searchBar.appendChild(search);
     const list = el('div', 'hui-select-options');
-    const empty = el('div', 'hui-select-empty', '没有匹配的选项');
+    const empty = el('div', 'hui-select-empty', lfT('没有匹配的选项', 'No matching options'));
     empty.hidden = true;
     panel.appendChild(searchBar);
     panel.appendChild(list);
     panel.appendChild(empty);
 
+    // Large lists keep the native select as the source of truth. Only build
+    // the current page of visual rows, but search and navigate the full set.
+    const pageSize = 40;
+    const pager = el('div', 'hui-select-pages');
+    const prev = el('button', '', lfT('上一页', 'Previous'));
+    const next = el('button', '', lfT('下一页', 'Next'));
+    const count = el('span');
+    count.setAttribute('aria-live', 'polite');
+    prev.type = next.type = 'button';
+    prev.tabIndex = next.tabIndex = -1;
+    pager.hidden = true;
+    pager.appendChild(prev);
+    pager.appendChild(count);
+    pager.appendChild(next);
+    panel.appendChild(pager);
+    let rows = [], results = [], paged = false, offset = 0;
     let buttons = [];
     let headers = [];
     let open = false;
@@ -172,26 +188,48 @@
     function visibleButtons() {
       return buttons.filter(button => !button.hidden && !button.disabled);
     }
+    const normalizeSearch = value => String(value || '').normalize('NFKC').toLocaleLowerCase();
     function applyFilter() {
-      const query = String(search.value || '').trim().toLocaleLowerCase();
+      if (paged) { filterRows(); draw(); return; }
+      const terms = normalizeSearch(search.value).split(/\s+/).filter(Boolean);
+      list.scrollTop = 0;
       buttons.forEach(button => {
-        const text = (button.textContent + ' ' + (button.searchText || '')).toLocaleLowerCase();
-        button.hidden = !!query && !text.includes(query);
+        const hidden = !terms.every(term => button.searchText.includes(term));
+        if (button.hidden !== hidden) button.hidden = hidden;
       });
       headers.forEach(header => { header.hidden = header.huiOptions.every(button => button.hidden); });
       empty.hidden = visibleButtons().length > 0;
     }
+    function filterRows(preferIndex) {
+      const terms = normalizeSearch(search.value).split(/\s+/).filter(Boolean);
+      results = terms.length ? rows.filter(row => terms.every(term => row.text.includes(term))) : rows;
+      const at = preferIndex == null ? 0 : results.findIndex(row => row.i === preferIndex);
+      offset = Math.floor(Math.max(0, at) / pageSize) * pageSize;
+    }
     function render() {
-      const focused = buttons.indexOf(doc.activeElement);
+      rows = [];
+      Array.from(select.options).forEach((option, i) => {
+        const group = optionGroup(option);
+        if (option.hidden || group?.hidden) return;
+        const groupLabel = group?.label || group?.getAttribute?.('label') || '';
+        const text = normalizeSearch([groupLabel, option.text, optionMeta(option), optionSearch(option)].join(' '));
+        rows.push({i, option, group, text, disabled: !!(option.disabled || group?.disabled)});
+      });
+      paged = rows.length > 80;
+      if (paged) filterRows(doc.activeElement?.huiIndex ?? selectedIndex());
+      else { results = rows; offset = 0; }
+      draw();
+    }
+    function draw() {
+      const focused = buttons.includes(doc.activeElement) ? doc.activeElement.huiIndex : -1;
       const index = selectedIndex();
       const nodes = [];
       let group = null;
       let header = null;
       buttons = [];
       headers = [];
-      [...select.options].forEach((option, i) => {
-        if (option.hidden) return;
-        const owner = optionGroup(option);
+      const shown = paged ? results.slice(offset, offset + pageSize) : results;
+      shown.forEach(({option, i, group: owner, text, disabled}, pos) => {
         if (owner !== group) {
           group = owner;
           header = null;
@@ -209,9 +247,13 @@
         button.setAttribute('role', 'option');
         button.setAttribute('aria-selected', String(i === index));
         button.classList.toggle('is-selected', i === index);
-        button.disabled = !!(option.disabled || group?.disabled);
+        button.disabled = disabled;
         button.huiIndex = i;
-        button.searchText = optionSearch(option);
+        button.searchText = text;
+        if (paged) {
+          button.setAttribute('aria-posinset', String(offset + pos + 1));
+          button.setAttribute('aria-setsize', String(results.length));
+        }
         const label = el('span', 'hui-select-option-label');
         copyI18nMarks(option, label);
         label.textContent = option.text;
@@ -238,12 +280,23 @@
         nodes.push(button);
       });
       list.replaceChildren(...nodes);
-      searchBar.hidden = buttons.length <= 5;
-      applyFilter();
+      searchBar.hidden = rows.length <= 5;
+      pager.hidden = !paged || results.length <= pageSize;
+      if (paged) {
+        list.scrollTop = 0;
+        prev.disabled = offset === 0;
+        next.disabled = offset + pageSize >= results.length;
+        count.textContent = (offset + 1) + '–' + (offset + shown.length) + ' / ' + results.length;
+        empty.hidden = results.length > 0;
+      } else applyFilter();
       hydrate(panel);
-      if (!open) return;
+      if (!open || panel.inert) return;
       titleClipped();
-      if (focused >= 0) { (buttons[focused] || buttons.find(b => b.huiIndex === index))?.focus(); return; }
+      if (focused >= 0) {
+        const same = buttons.find(b => b.huiIndex === focused && !b.disabled && !b.hidden);
+        if (same) same.focus(); else focusOption();
+        return;
+      }
       // Focus outside the panel (or on a search box that just got hidden)
       // would leave Escape and the arrow keys without a target.
       const current = doc.activeElement;
@@ -251,7 +304,8 @@
     }
     // A label that overflows ends in an ellipsis; its title lets hover show all of it.
     function titleClipped() {
-      buttons.forEach(button => { button.title = button.huiLabel.scrollWidth > button.huiLabel.clientWidth ? button.huiText : ''; });
+      const titles = buttons.map(b => b.huiLabel.scrollWidth > b.huiLabel.clientWidth ? b.huiText : '');
+      buttons.forEach((button, i) => { button.title = titles[i]; });
     }
     function focusOption() {
       (buttons.find(b => b.huiIndex === selectedIndex() && !b.disabled && !b.hidden) || visibleButtons()[0])?.focus();
@@ -292,7 +346,7 @@
       } else {
         search.focus({ preventScroll: true });
         // Keep a saved value visible in a long list while leaving search ready to type.
-        if (select.getAttribute('data-reveal-selected') !== null) {
+        if (paged || select.getAttribute('data-reveal-selected') !== null) {
           const selected = buttons.find(button => button.huiIndex === selectedIndex());
           if (selected) {
             list.scrollTop += selected.getBoundingClientRect().top - list.getBoundingClientRect().top
@@ -327,7 +381,34 @@
       }
       close(true);
     }
+    function turn(step) {
+      const target = offset + step * pageSize;
+      if (target < 0 || target >= results.length) return;
+      offset = target;
+      draw();
+      search.focus({preventScroll: true});
+    }
+    prev.addEventListener('click', () => turn(-1));
+    next.addEventListener('click', () => turn(1));
     function move(step, edge) {
+      if (paged) {
+        const total = results.length;
+        if (!total) return;
+        const at = buttons.indexOf(doc.activeElement);
+        const direction = edge ? (edge === 'start' ? 1 : -1) : step;
+        let pos = edge ? (direction > 0 ? 0 : total - 1) : at >= 0 ? offset + at + direction :
+          offset + (direction > 0 ? 0 : buttons.length - 1);
+        for (let i = 0; i < total; i++, pos += direction) {
+          pos = (pos + total) % total;
+          if (results[pos].disabled) continue;
+          const start = Math.floor(pos / pageSize) * pageSize;
+          if (offset !== start) { offset = start; draw(); }
+          buttons[pos - offset].focus();
+          buttons[pos - offset].scrollIntoView?.({block: 'nearest'});
+          break;
+        }
+        return;
+      }
       const items = visibleButtons();
       if (!items.length) return;
       const at = items.indexOf(doc.activeElement);
@@ -352,6 +433,10 @@
         event.preventDefault();
         const first = visibleButtons()[0];
         if (first) choose(first.huiIndex);
+        else if (paged) {
+          const enabled = results.find(row => !row.disabled);
+          if (enabled) choose(enabled.i);
+        }
       }
     });
 

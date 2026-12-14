@@ -17,7 +17,7 @@ func TestTopbarTitleHiddenWhenViewHasHeading(t *testing.T) {
 	}
 	app, css, html := read("app.js"), read("product-v4.css"), read("index.html")
 
-	toggle := regexp.MustCompile(`\$\('#pageTitle'\)\.textContent=titles\[name\]\|\|name;[\s\S]{0,200}?document\.body\.classList\.toggle\('view-has-heading',!!\$\(` + "`#\\$\\{target\\}View`" + `\)\.querySelector\('\.page-heading,\.page-header,\.kb-head,\.pa-ph'\)\)`)
+	toggle := regexp.MustCompile(`\$\('#pageTitle'\)\.textContent=titles\[name\]\|\|name;[\s\S]{0,200}?document\.body\.classList\.toggle\('view-has-heading',name==='workspace'\|\|name==='plugins'\|\|name==='integrations'\|\|!!\$\(` + "`#\\$\\{target\\}View`" + `\)\.querySelector\('\.page-heading,\.page-header,\.kb-head,\.pa-ph'\)\)`)
 	if !toggle.MatchString(app) {
 		t.Fatal("navigation must keep #pageTitle text and toggle body.view-has-heading from the target view")
 	}
@@ -37,6 +37,14 @@ func TestTopbarTitleHiddenWhenViewHasHeading(t *testing.T) {
 			end = starts[i+1][0]
 		}
 		name, body := html[loc[2]:loc[3]], html[loc[0]:end]
+		// These headings are mounted asynchronously by the typed entry point.
+		// Check the mount and heading contract as well as the shell toggle.
+		if component := map[string]string{"workspace": "workspace/Overview", "plugins": "workspace/Plugins", "integrations": "integrations/Connections"}[name]; component != "" {
+			if !strings.Contains(body, `id="`+name+`Root"`) || !strings.Contains(read("../chatbot/src/"+component+".tsx"), "<h1>") {
+				t.Errorf("%sView: missing React mount point or page heading", name)
+			}
+			continue
+		}
 		if got := heading.MatchString(body); got == withoutHeading[name] {
 			t.Errorf("%sView: has heading = %v; only flow and collaboration rely on the topbar title", name, got)
 		}

@@ -123,6 +123,12 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				}
 			}
 			preparingWorkspace = true
+			// Workspace handoff starts a new CLI process outside mainBotWorkspaceLease.
+			// Restore its build observer on both the local and Runner paths.
+			ctx = withAssistantDockerBuildProgress(ctx, s)
+			if s.Notify != nil {
+				s.Notify("thought", assistantStreamEvent{Kind: "status", Text: "正在准备工作区…"})
+			}
 			runID := s.workspaceRun()
 			run, ok := h.repo.RunState(runID)
 			if !ok {

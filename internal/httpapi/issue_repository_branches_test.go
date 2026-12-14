@@ -183,6 +183,12 @@ func testImportTAPDRepositoryBranches(t *testing.T, st *repo.Store) {
 	if len(reset.RepositoryBranches) != 0 || reset.BaseBranch != "" {
 		t.Fatalf("explicit empty mapping must clear all imported selections: %+v", reset)
 	}
+	payload["repositoryIds"] = []string{}
+	payload["referenceRepositoryIds"] = ids[1:2]
+	reference := requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues/import-tapd", payload, http.StatusOK)
+	if !reference.SkipDefaultRepository || len(reference.EffectiveRepositoryIDs()) != 0 || len(reference.ReferenceRepositoryIDs) != 1 || reference.ReferenceRepositoryIDs[0] != ids[1] {
+		t.Fatalf("reference-only import became writable: %+v", reference)
+	}
 }
 
 func TestDispatchRepositoryBranches(t *testing.T) {

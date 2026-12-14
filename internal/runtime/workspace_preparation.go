@@ -383,14 +383,13 @@ func EnsureWorkspacePreparation(ctx context.Context, sb Sandbox, wf domain.Workf
 			return execErr
 		}
 		if node.ExecutionScope == domain.ExecutionScopeRepositories {
-			if len(repositories) == 0 {
-				err = fmt.Errorf("重建步骤 %s 需要代码仓库", node.Name)
-			} else {
-				for i := range repositories {
-					err = execute(&repositories[i])
-					if err != nil {
-						break
-					}
+			targets := domain.RepositoryTargets(repositories)
+			if len(targets) == 0 {
+				err = fmt.Errorf("重建步骤 %s 需要开发仓库", node.Name)
+			}
+			for i := range targets {
+				if err = execute(&targets[i]); err != nil {
+					break
 				}
 			}
 		} else {

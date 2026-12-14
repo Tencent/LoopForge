@@ -47,7 +47,16 @@ type browserView struct {
 	changed                     chan struct{}
 	follow                      bool
 	// frameWidth is the panel's device pixel width; 0 keeps the default cap.
-	frameWidth int
+	frameWidth    int
+	picture       string
+	lastJPEG      string
+	restartMu     sync.Mutex
+	refine        *time.Timer
+	refineID      uint64
+	lastRefine    time.Time
+	refining      bool
+	refinePending bool
+	castFailed    bool
 	// motion is set while the panel scrolls or drags: frames are captured
 	// lighter until the input settles (see markMotion).
 	motion    bool
@@ -63,8 +72,9 @@ type browserView struct {
 
 var browserViews = struct {
 	sync.Mutex
-	items map[string]*browserView
-}{items: map[string]*browserView{}}
+	items   map[string]*browserView
+	opening map[string]chan struct{}
+}{items: map[string]*browserView{}, opening: map[string]chan struct{}{}}
 
 var browserViewReads = map[string]bool{"": true, "status": true, "frame": true}
 
@@ -104,13 +114,16 @@ func HandleBrowser(ctx context.Context, runID string, req domain.BrowserRequest)
 			return view.state(req.After), err
 		}
 	case "resize":
+		if !browserPicturePreset(req.FrameProfile) {
+			return view.state(req.After), errors.New("未知浏览器画质")
+		}
 		if req.Width > 0 || req.Height > 0 {
 			if err := view.resize(ctx, req.Width, req.Height); err != nil {
 				return view.state(req.After), err
 			}
 		}
-		if req.FrameWidth > 0 {
-			if err := view.setFrameWidth(ctx, req.FrameWidth); err != nil {
+		if req.FrameWidth > 0 || req.FrameProfile != "" {
+			if err := view.setPicture(ctx, req.FrameWidth, req.FrameProfile); err != nil {
 				return view.state(req.After), err
 			}
 		}
@@ -175,11 +188,33 @@ func HandleBrowser(ctx context.Context, runID string, req domain.BrowserRequest)
 }
 
 func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
-	browserViews.Lock()
-	view := browserViews.items[runID]
-	browserViews.Unlock()
-	if view != nil && !view.client.closed() {
-		return view, nil
+	// Concurrent long polls share one attachment. Closing a duplicate CDP
+	// client here used to interrupt the first panel during startup.
+	for {
+		browserViews.Lock()
+		if existing := browserViews.items[runID]; existing != nil && !existing.client.closed() {
+			browserViews.Unlock()
+			return existing, nil
+		}
+		if pending := browserViews.opening[runID]; pending != nil {
+			browserViews.Unlock()
+			select {
+			case <-pending:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		ready := make(chan struct{})
+		browserViews.opening[runID] = ready
+		browserViews.Unlock()
+		defer func() {
+			browserViews.Lock()
+			delete(browserViews.opening, runID)
+			close(ready)
+			browserViews.Unlock()
+		}()
+		break
 	}
 	endpoint, ok := lookupBrowserEndpoint(ctx, runID)
 	if !ok {
@@ -191,7 +226,7 @@ func openBrowserView(ctx context.Context, runID string) (*browserView, error) {
 	if err != nil {
 		return nil, err
 	}
-	view = &browserView{runID: runID, endpoint: endpoint, targets: map[string]*browserTarget{}, changed: make(chan struct{}), lastUsed: time.Now()}
+	view := &browserView{runID: runID, endpoint: endpoint, targets: map[string]*browserTarget{}, changed: make(chan struct{}), lastUsed: time.Now()}
 	view.client = newCDPClient(transport, view.onEvent)
 	if err := view.client.call(dialCtx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil); err != nil {
 		view.client.close()
@@ -347,10 +382,16 @@ func (v *browserView) onEvent(msg cdpMessage) {
 		v.mu.Lock()
 		current := msg.SessionID == v.session
 		refresh := false
-		if current {
+		// Chromium repaints when captureScreenshot is called. Acknowledge
+		// that echo but don't let it replace a still or trigger another capture.
+		duplicate := v.lastJPEG == ev.Data && v.width == ev.Metadata.DeviceWidth &&
+			v.height == ev.Metadata.DeviceHeight && v.scrollX == ev.Metadata.ScrollOffsetX && v.scrollY == ev.Metadata.ScrollOffsetY
+		if current && !duplicate {
+			v.lastJPEG = ev.Data
 			v.frame, v.width, v.height = ev.Data, ev.Metadata.DeviceWidth, ev.Metadata.DeviceHeight
 			v.scrollX, v.scrollY = ev.Metadata.ScrollOffsetX, ev.Metadata.ScrollOffsetY
 			v.seq++
+			v.refineLocked()
 			v.notify()
 			if !v.contentBusy && time.Since(v.contentAt) > browserContentRefresh {
 				v.contentBusy, refresh = true, true
@@ -432,6 +473,8 @@ func (v *browserView) attach(ctx context.Context, targetID string) error {
 		_ = v.client.call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": previous}, nil)
 	}
 	v.mu.Lock()
+	v.cancelRefineLocked()
+	v.lastJPEG = ""
 	v.active, v.session = targetID, attached.SessionID
 	v.notify()
 	v.mu.Unlock()
@@ -462,19 +505,33 @@ func (v *browserView) attach(ctx context.Context, targetID string) error {
 
 func (v *browserView) screencastParams() map[string]any {
 	v.mu.Lock()
-	width, motion := v.frameWidth, v.motion
+	width, motion, mode := v.frameWidth, v.motion, v.picture
 	v.mu.Unlock()
 	if width <= 0 || width > 2560 {
 		width = 2560
 	}
-	// Text needs a cleaner JPEG than photos; 80 keeps edges sharp at about
-	// twice the bytes of 60.
+	// Keep text legible during motion without streaming lossless video.
 	quality := 80
-	if motion {
-		// Moving content is not read: half the pixels at quality 60 cut a
-		// text page frame to about a fifth, so the sandbox renders and the
-		// link carries several times as many while scrolling.
-		width, quality = width/2, browserMotionQuality
+	switch mode {
+	case "auto":
+		quality = 86
+		if motion {
+			width, quality = width*2/3, 70
+		}
+	case "sharp":
+		quality = 92
+		if motion {
+			width, quality = width*4/5, 80
+		}
+	case "fluid":
+		width, quality = min(width, 1280), 74
+		if motion {
+			width, quality = width/2, browserMotionQuality
+		}
+	default:
+		if motion {
+			width, quality = width/2, browserMotionQuality
+		}
 	}
 	width = max(width, 320)
 	return map[string]any{"format": "jpeg", "quality": quality, "maxWidth": width, "maxHeight": min(2*width, 4000), "everyNthFrame": 1}
@@ -496,12 +553,17 @@ func (v *browserView) markMotion(ctx context.Context) {
 	v.motionGen++
 	gen, start, session := v.motionGen, !v.motion, v.session
 	v.motion = true
+	v.cancelRefineLocked()
+	pause := browserMotionSettle
+	if v.picture != "" {
+		pause = 190 * time.Millisecond
+	}
 	v.mu.Unlock()
 	if start && session != "" {
 		v.restartScreencast(ctx, session)
 	}
 	frameWait := browserSettledFrameWait
-	time.AfterFunc(browserMotionSettle, func() {
+	time.AfterFunc(pause, func() {
 		v.mu.Lock()
 		if gen != v.motionGen || !v.motion {
 			v.mu.Unlock()
@@ -531,6 +593,7 @@ var browserSettledFrameWait = 300 * time.Millisecond
 func (v *browserView) ensureSettledFrame(ctx context.Context, session string, wait time.Duration) {
 	v.mu.Lock()
 	seq, sampled := v.seq, v.settledFrameSampled
+	w, h, mode, id := v.width, v.height, v.picture, v.refineID
 	v.mu.Unlock()
 	if sampled != nil {
 		sampled()
@@ -541,18 +604,32 @@ func (v *browserView) ensureSettledFrame(ctx context.Context, session string, wa
 		return
 	}
 	stale := func() bool {
-		return v.session == session && v.seq == seq && !v.motion
+		return v.session == session && v.seq == seq && !v.motion && v.refineID == id
 	}
 	v.mu.Lock()
-	ok := stale()
-	v.mu.Unlock()
-	if !ok {
+	if !stale() || v.refine != nil {
+		v.mu.Unlock()
 		return
 	}
+	if v.refining {
+		v.refinePending = true
+		v.mu.Unlock()
+		return
+	}
+	v.refining = true
+	v.mu.Unlock()
+	defer func() {
+		v.mu.Lock()
+		v.finishRefineLocked()
+		v.mu.Unlock()
+	}()
 	var shot struct {
 		Data string `json:"data"`
 	}
-	if v.client.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80}, &shot) != nil || shot.Data == "" {
+	if mode == "auto" || mode == "sharp" {
+		shot.Data = v.captureStill(ctx, session, mode, w, h)
+	}
+	if shot.Data == "" && (v.client.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80}, &shot) != nil || shot.Data == "") {
 		return
 	}
 	v.mu.Lock()
@@ -564,23 +641,33 @@ func (v *browserView) ensureSettledFrame(ctx context.Context, session string, wa
 	v.mu.Unlock()
 }
 
-func (v *browserView) restartScreencast(ctx context.Context, session string) {
-	_ = v.client.call(ctx, session, "Page.stopScreencast", nil, nil)
-	_ = v.client.call(ctx, session, "Page.startScreencast", v.screencastParams(), nil)
-}
-
-// setFrameWidth restarts the screencast when the panel's pixel width changes.
-func (v *browserView) setFrameWidth(ctx context.Context, width int) error {
+func (v *browserView) restartScreencast(ctx context.Context, session string) error {
+	v.restartMu.Lock()
+	defer v.restartMu.Unlock()
 	v.mu.Lock()
-	changed := v.frameWidth != width
-	v.frameWidth = width
-	session := v.session
-	v.mu.Unlock()
-	if !changed || session == "" {
+	if v.session != session {
+		v.mu.Unlock()
 		return nil
 	}
+	// Keep a failed setting retryable even if the next observer has the
+	// exact same dimensions. A canceled resize may have stopped the stream.
+	v.castFailed = true
+	v.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	_ = v.client.call(ctx, session, "Page.stopScreencast", nil, nil)
-	return v.client.call(ctx, session, "Page.startScreencast", v.screencastParams(), nil)
+	err := v.client.call(ctx, session, "Page.startScreencast", v.screencastParams(), nil)
+	v.mu.Lock()
+	if v.session == session {
+		v.castFailed = err != nil
+	}
+	v.mu.Unlock()
+	return err
+}
+
+func (v *browserView) setFrameWidth(ctx context.Context, width int) error {
+	return v.setPicture(ctx, width, "")
 }
 
 func (v *browserView) cachedHistoryFlags(ctx context.Context, url string) (bool, bool) {
@@ -733,7 +820,7 @@ func (v *browserView) history(ctx context.Context, back bool) error {
 // resize sizes the browser window, not an emulation override, so the agent's
 // Playwright session sees the same viewport the user is looking at.
 func (v *browserView) resize(ctx context.Context, width, height int) error {
-	if width < 800 || height < 400 || width > 2560 || height > 2560 {
+	if width < 320 || height < 240 || width > 2560 || height > 2560 {
 		return errors.New("窗口尺寸超出范围")
 	}
 	target := v.activeID()
@@ -759,10 +846,16 @@ func (v *browserView) resize(ctx context.Context, width, height int) error {
 	}
 	chromeW, chromeH := 0.0, 0.0
 	v.mu.Lock()
-	session := v.session
+	session, lastWidth := v.session, v.width
 	v.mu.Unlock()
 	if session != "" && v.client.call(ctx, session, "Page.getLayoutMetrics", nil, &metrics) == nil && metrics.CSSLayoutViewport.ClientHeight > 0 {
-		chromeW = max(0, window.Bounds.Width-metrics.CSSLayoutViewport.ClientWidth)
+		// Layout metrics omit the vertical scrollbar. A recent frame
+		// includes it: counting it as chrome scales the whole page down.
+		clientWidth := metrics.CSSLayoutViewport.ClientWidth
+		if lastWidth > clientWidth && lastWidth-clientWidth <= 20 && lastWidth <= window.Bounds.Width {
+			clientWidth = lastWidth
+		}
+		chromeW = max(0, window.Bounds.Width-clientWidth)
 		chromeH = max(0, window.Bounds.Height-metrics.CSSLayoutViewport.ClientHeight)
 	}
 	return v.client.call(ctx, "", "Browser.setWindowBounds", map[string]any{"windowId": window.WindowID, "bounds": map[string]any{"width": width + int(chromeW), "height": height + int(chromeH), "windowState": "normal"}}, nil)

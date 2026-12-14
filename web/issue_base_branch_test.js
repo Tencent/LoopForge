@@ -68,6 +68,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 load(ctx, [
+  "initialIssueRepositoryIds", "renderRepositoryScopeActions", "repositoryPickerIds", "setRepositoryPickerScope", "bindRepositoryAccess", "repositoryAccessControl", "repositoryAccessHint", "fillReqRepository",
   "updateIssueBaseBranchInput", "reqProjectRepositories", "selectedReqRepositoryIds", "selectedReqRepositoryId", "selectedReqBaseBranch",
   "renderReqRepositoryPicker", "syncReqBaseBranch", "setReqRepositoryIds", "renderReqWorkflowPreview",
   "reqRepoNames", "renderReqRepoChip", "reqTitle", "reqDescription", "collectRequirementDraft",
@@ -76,7 +77,30 @@ load(ctx, [
   "selectedIssueRepositoryBranches", "renderIssueRepositoryBranchInputs", "renderImportTAPDRepositoryPicker", "setImportTAPDRepositoryIds",
 ]);
 const input = elements["#reqBaseBranch"], hint = elements["#reqBaseBranchHint"];
-ctx.renderReqRepositoryPicker();
+const repos = ctx.reqProjectRepositories();
+const initial = (def, catalog, issue) => [...ctx.initialIssueRepositoryIds({defaultRepositoryId:def}, catalog, issue)];
+assert.deepEqual(initial("", []), []);
+assert.deepEqual(initial("", repos), [], "no default never expands to the entire catalog");
+assert.deepEqual(initial("r2", repos), ["r2"]);
+assert.deepEqual(initial("missing", repos), [], "an invalid default cannot pick a different repository");
+assert.deepEqual(initial("", repos.slice(0,1)), ["r1"], "new requirement with a single repository");
+assert.deepEqual(initial("", repos.slice(0,1), {}), [], "editing an old unbound issue preserves the empty scope");
+assert.deepEqual(initial("r1", repos, {skipDefaultRepository:true}), []);
+assert.deepEqual(initial("r1", repos, {repositoryId:"r2"}), ["r2"]);
+assert.deepEqual(initial("r1", repos, {repositoryIds:["r2","r1"], repositoryId:"r2"}), ["r2","r1"]);
+ctx.state.data.repositories.push({id:"foreign",projectId:"other"});
+const all = {}, clear = {}, toolbar = {querySelector: selector=>selector==="[data-scope-all]"?all:clear};
+elements["#reqRepository"].querySelector = selector=>selector===".repo-scope-actions"?toolbar:null;
+ctx.fillReqRepository();
+assert.deepEqual([...ctx.selectedReqRepositoryIds()], ["r1"]);
+assert.match(toolbar.innerHTML, /已选 1 \/ 2/);
+const event = {stopPropagation(){}};
+all.onclick(event);
+assert.deepEqual([...ctx.selectedReqRepositoryIds()], ["r1","r2"], "select all is limited to the project");
+clear.onclick(event);
+assert.deepEqual([...ctx.selectedReqRepositoryIds()], []);
+assert.match(hint.textContent, /不检出仓库/);
+ctx.fillReqRepository();
 assert.equal(input.disabled, false);
 assert.match(input.placeholder, /release\/2026\.10/);
 assert.equal(hint.hidden, true, "a single repository needs no inline branch hint");
@@ -165,6 +189,32 @@ assert.equal(elements["#chatInput"].value, "继续开发已有分支");
   await ctx.createIssueFromChat("local");
   assert.equal(requests.at(-1).body.baseBranch, "", "blank branch preserves server-side repository defaults");
 
+  ctx.setReqRepositoryIds([]);
+  elements["#chatInput"].value = "无需检出代码";
+  await ctx.createIssueFromChat("local");
+  assert.equal(requests.at(-1).body.skipDefaultRepository, true);
+  assert.deepEqual(requests.at(-1).body.repositoryIds, []);
+  assert.equal(requests.at(-1).body.repositoryId, "");
+  assert.equal(requests.at(-1).body.baseBranch, "");
+  ctx.setReqRepositoryIds(["r2","r1"]);
+  await ctx.createIssueFromChat("local");
+  assert.equal(requests.at(-1).body.skipDefaultRepository, false);
+  assert.deepEqual(requests.at(-1).body.repositoryIds, ["r2","r1"]);
+  assert.equal(requests.at(-1).body.repositoryId, "r2");
+
+  ctx.setReqRepositoryIds(["r1","r2"],["r1"]);
+  input.value = "feature/docs";
+  await ctx.createIssueFromChat("local");
+  assert.deepEqual(requests.at(-1).body.repositoryIds, ["r2"]);
+  assert.deepEqual(requests.at(-1).body.referenceRepositoryIds, ["r1"]);
+  assert.equal(requests.at(-1).body.repositoryId, "r2");
+  assert.equal(requests.at(-1).body.baseBranch, "feature/docs");
+  ctx.setReqRepositoryIds(["r1"],["r1"]);
+  await ctx.createIssueFromChat("local");
+  assert.equal(requests.at(-1).body.skipDefaultRepository, true);
+  assert.equal(requests.at(-1).body.baseBranch, "");
+  assert.deepEqual(requests.at(-1).body.referenceRepositoryIds, ["r1"]);
+
   const share = "【关闭套餐后清理付费队列】\nhttps://tapd.example.com/tapd_fe/10000000/task/detail/1010000000100001554";
   elements["#importTAPDURL"].value = share;
   elements["#importTAPDRepository"].dataset.ids = '["r1"]';
@@ -197,6 +247,14 @@ assert.equal(elements["#chatInput"].value, "继续开发已有分支");
   ctx.setImportTAPDRepositoryIds(["r1", "r2"]);
   assert.match(branchHost.innerHTML, /data-repository-branch="r1"[^>]*value=""/, "readding a repository must not reuse its removed branch");
   assert.match(branchHost.innerHTML, /data-repository-branch="r2"[^>]*value="feature\/web"/);
+  ctx.setImportTAPDRepositoryIds(["r1","r2"],["r2"]);
+  await ctx.importTAPDStory({preventDefault() {}});
+  assert.deepEqual(requests.at(-1).body.repositoryIds, ["r1"]);
+  assert.deepEqual(requests.at(-1).body.referenceRepositoryIds, ["r2"]);
+  ctx.setImportTAPDRepositoryIds(["r1"],["r1"]);
+  await ctx.importTAPDStory({preventDefault() {}});
+  assert.deepEqual(requests.at(-1).body.repositoryIds, []);
+  assert.deepEqual(requests.at(-1).body.referenceRepositoryIds, ["r1"]);
   assert.equal(elements["#confirmImportTAPD"].disabled, false);
   assert.ok(!notices.some(message => /not defined|is not a function/.test(message)), notices.join("\n"));
   console.log("issue base branch composer behavior passed");

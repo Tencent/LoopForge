@@ -82,8 +82,35 @@ function bindPager(root){
 }
 
 let apiInflight=0, toastTimer=null;
+// A read covers the response body too. Some proxies send headers and
+// never finish the JSON stream. Never retry writes or imply a failed write.
+async function readWithDeadline(signal, ms, read) {
+  if(typeof AbortController==='undefined')return read(signal);
+  const ctrl=new AbortController();
+  let timer,onAbort;
+  const stopped=new Promise((_,reject)=>{
+    onAbort=()=>{
+      const reason=signal?.reason;
+      const timeout=!signal?.aborted||reason?.name==='TimeoutError';
+      const err=timeout?new Error(lfT('读取超时，请重试。','Request timed out. Try again.')):reason||new Error('Aborted');
+      if(timeout)err.name='TimeoutError';
+      reject(err);
+      ctrl.abort(err);
+    };
+    if(signal?.aborted)return onAbort();
+    signal?.addEventListener?.('abort',onAbort,{once:true});
+    timer=setTimeout(onAbort,ms);
+  });
+  try{
+    if(ctrl.signal.aborted)return await stopped;
+    return await Promise.race([stopped,read(ctrl.signal)]);
+  }finally{
+    clearTimeout(timer);
+    signal?.removeEventListener?.('abort',onAbort);
+  }
+}
 async function api(path, options={}) {
-  const {silent, ...fetchOpts}=options;
+  const {silent,timeoutMs=25000,...fetchOpts}=options;
   const bar=$('#globalProgress');
   if(!silent){
     apiInflight++;
@@ -95,10 +122,19 @@ async function api(path, options={}) {
     if(typeof path==='string'&&path.startsWith('/api/')&&window.lfLang){
       request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
     }
-    const res = await fetch(path, request);
-    const body = await res.json().catch(()=>({}));
+    const reading=(request.method||'GET').toUpperCase()==='GET';
+    const send=async signal=>{
+      const res=await fetch(path,signal?{...request,signal}:request);
+      const body=await res.json().catch(err=>{
+        if(signal?.aborted)throw err;
+        if(reading&&res.ok&&res.status!==204)throw new Error(lfT('服务器返回的数据格式不正确。','Unexpected response format.'));
+        return {};
+      });
+      return {res,body};
+    };
+    const {res,body}=reading?await readWithDeadline(request.signal,timeoutMs,send):await send(request.signal);
     if (!res.ok) {
-      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';
+      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';err.status=res.status;
       if(body.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
       throw err;
     }
@@ -875,7 +911,11 @@ function agentReferenceNodes(){
   if(draft&&!drafted)workflows.push(draft);
   workflows.forEach(w=>{
     if(catalogGeneric(w))return;
-    (w.nodes||[]).forEach(n=>{if(n.agentId)map.set(n.agentId,[...(map.get(n.agentId)||[]),n])});
+    (w.nodes||[]).forEach(n=>{
+      if(!n.agentId)return;
+      if(!map.has(n.agentId))map.set(n.agentId,[]);
+      map.get(n.agentId).push(n);
+    });
   });
   return map;
 }
@@ -888,11 +928,17 @@ function agentOwnerLabels(agents,referenced){
   roles.forEach(a=>labels.set(a.id,agentOwnerLabel(a,referencedMap,null,true)));
   const repeated=()=>{
     const groups=new Map();
-    roles.forEach(a=>{const key=`${normalizeRoleName(a.name)}\n${labels.get(a.id)}`;groups.set(key,[...(groups.get(key)||[]),a])});
+    roles.forEach(a=>{
+      const key=`${normalizeRoleName(a.name)}\n${labels.get(a.id)}`;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(a);
+    });
     return [...groups.values()].filter(group=>group.length>1).flat();
   };
+  const collisions=repeated();
+  if(!collisions.length)return labels;
   const nodes=agentReferenceNodes();
-  repeated().forEach(a=>{
+  collisions.forEach(a=>{
     const names=(nodes.get(a.id)||[]).map(n=>n.name||n.id);
     if(names.length)labels.set(a.id,`${labels.get(a.id)} / ${names.slice(0,2).join('、')}${names.length>2?` +${names.length-2}`:''}`);
   });
@@ -1002,7 +1048,7 @@ const DEFAULT_PROJECT_ID='welcome';
 function defaultProjectId(projects,userId){const list=projects||[];const mine=userId?list.find(p=>p.ownerId===userId||(p.members||[]).some(m=>m.userId===userId)):null;return (mine||list.find(p=>p.id===DEFAULT_PROJECT_ID)||list[0])?.id||''}
 function currentRepository(project=currentProject()){const id=project?.defaultRepositoryId;return (state.data.repositories||[]).find(r=>r.id===id)}
 function userById(id){return (state.data.users||[]).find(u=>Number(u.id)===Number(id))}
-function userDisplay(user){return user?(user.chineseName&&user.loginName?`${user.loginName}(${user.chineseName})`:user.loginName||user.chineseName||`用户 ${user.id}`):''}
+function userDisplay(user){return user?(user.chineseName&&user.loginName&&user.chineseName!==user.loginName?`${user.loginName}(${user.chineseName})`:user.loginName||user.chineseName||`用户 ${user.id}`):''}
 function projectMembers(projectId){return ((state.data.projects||[]).find(p=>p.id===projectId)||{}).members||[]}
 function issueAssigneeName(issue){
 	if(issue?.assigneeUserId)return userDisplay(userById(issue.assigneeUserId));
@@ -1133,6 +1179,12 @@ async function boot(){
       history.pushState({assetFrom:assetViewHash(state.assetType)},'',assetDetailHash);
       return;
     }
+    if(name==='workspace'&&activeViewName()===name){
+      // In-page routing bypasses switchView. Release the body-level overlay
+      // and invalidate any pending issue request before rendering the target.
+      if(state.drawerOpen)closeIssueDrawer();
+      return workspacePage.show(name);
+    }
     if(name==='settings'&&routePart(1)==='credential'){gotoCredential(routePart(2));return}
     if(name==='settings'&&routePart(1)==='executors'){gotoCredential('executors');return}
     if(activeViewName()!==name){
@@ -1184,7 +1236,7 @@ async function boot(){
   });
   const view=restoredView();
   if(view==='projects')syncProjectAdminRouteState();
-  renderAll();
+  renderAll({initialView:view});
   if(view==='settings'&&routePart(1)==='credential')gotoCredential(routePart(2));
   else if(view==='settings'&&routePart(1)==='executors')gotoCredential('executors');
   else switchView(view);
@@ -1226,6 +1278,7 @@ window.addEventListener('storage',event=>{if(!event.key||event.key===THEME_KEY)a
 
 function bind(){
 	prepareMCPFormHints();
+  bindSettingsSearch();
   $('#returnToQuickAccess')?.addEventListener('click',returnToQuickAccess);
   $$('.nav[data-view]').forEach(btn=>btn.onclick=async()=>{
     if(!(await confirmAssetLeave()))return;
@@ -1263,7 +1316,10 @@ function bind(){
       setSettingsSidebarExpanded(!settingsSidebarExpanded());
     }
   },true);
-  matchMedia('(max-width:1000px)').addEventListener('change',()=>setSettingsSidebarExpanded(settingsSidebarExpanded()));
+  matchMedia('(max-width:1000px)').addEventListener('change',event=>{
+    // Desktop navigation becomes a drawer. Do not cover the user's active page.
+    setSettingsSidebarExpanded(!event.matches&&settingsSidebarExpanded());
+  });
   bindFlowDesigner();
   $('#workflowSelect').onchange=e=>switchFlowWorkflow(e.target.value);
   $('#workflowName').oninput=e=>{if(!state.workflow)return;state.workflow.name=e.target.value;dirty()};
@@ -1543,13 +1599,25 @@ function bind(){
   $('#scheduleJobForm').elements.intervalSec.addEventListener('change',refreshScheduleTimingPreview);
   const scheduleSaveAndRun=$('#scheduleSaveAndRun');
   if(scheduleSaveAndRun)scheduleSaveAndRun.onclick=()=>saveScheduleJob({preventDefault(){},currentTarget:$('#scheduleJobForm')},{runNow:true});
+  for(const input of $('#scheduleJobForm').querySelectorAll('.schedule-clock input,.schedule-clock select')){
+    input.addEventListener('change',()=>{writeScheduleClock($('#scheduleJobForm'));refreshScheduleTimingPreview()});
+  }
   $('#scheduleTimingTabs')?.addEventListener('click',e=>{
     const tab=e.target.closest('[data-schedule-tab]');
     if(!tab)return;
     const f=$('#scheduleJobForm');
-    f.elements.scheduleMode.value=tab.dataset.scheduleTab;
+    const next=tab.dataset.scheduleTab;
+    if(next===f.elements.scheduleMode.value)return;
+    // A step or range cannot be represented by the clock controls.
+    if(next==='clock' && !readScheduleClock(f))f.customCronDraft=f.elements.cron.value;
+    if(next==='cron' && f.customCronDraft){
+      f.elements.cron.value=f.customCronDraft;
+      f.customCronDraft='';
+    }
+    f.elements.scheduleMode.value=next;
     syncScheduleJobTiming();
     if(f.elements.scheduleMode.value==='cron')f.elements.cron.focus();
+    else if(f.elements.scheduleMode.value==='clock')f.elements.clockTime.focus();
     else f.elements.intervalSec.focus();
   });
   bindScheduleModelPicker();
@@ -1631,7 +1699,7 @@ function bind(){
   $('#refreshObs').onclick=refreshObs;
   $('#exportObsReport').onclick=exportObsReport;
   $$('.obs-tab').forEach(btn=>btn.onclick=()=>switchObsTab(btn.dataset.obsTab));
-  $$('.drawer-tab').forEach(btn=>btn.onclick=()=>{state.issueDetailTab=btn.dataset.dtab;$$('.drawer-tab').forEach(x=>x.classList.toggle('active',x===btn));renderIssueDetailTab()});
+  bindIssueDetailNavigation();
   const issueDrawer=$('#issueDetailDrawer');
   if(issueDrawer&&issueDrawer.parentElement!==document.body)document.body.appendChild(issueDrawer);
   $$('[data-close-drawer]').forEach(el=>el.onclick=closeIssueDrawer);
@@ -2005,7 +2073,7 @@ function settingsSidebarExpanded(){
 }
 let settingsSidebarEntryFrame=0;
 let settingsSidebarWasManaged=false;
-const settingsManagementViews=['settings','assistant','projects','bots','projectCredentials','sops','flow','runs','aiSchedules','agents','mcp','rules','skills','knowledge','runners','sandboxes','evolution','guide','platform'];
+const settingsManagementViews=['settings','assistant','projects','integrations','bots','projectCredentials','sops','flow','runs','aiSchedules','agents','mcp','rules','skills','knowledge','runners','sandboxes','evolution','guide','plugins','platform'];
 const settingsRouteMotion=matchMedia('(prefers-reduced-motion: reduce)');
 let settingsRouteTransition=null;
 let settingsRouteApplying=false;
@@ -2188,7 +2256,7 @@ function setSettingsSidebarExpanded(expanded,focusToggle=false){
     });
   }
 }
-function viewTitles(){return {management:'设置',collaboration:'AI 工作台',issues:'需求列表',aiSchedules:'定时任务',bots:'通道管理',assistant:'AI 助手',runs:'运行记录',approvals:'待我确认',sops:'流程模板',flow:'流程设计',agents:'角色定义',mcp:'能力资产',rules:'能力资产',skills:'能力资产',knowledge:'我的知识库',sandboxes:'沙箱管理',observability:'统计',projects:'项目配置',projectCredentials:'凭据管理',platform:'平台管理',runners:'执行机器',settings:'个人配置',access:'访问密钥',guide:'访问密钥',evolution:'RSI工作台'}}
+function viewTitles(){return {management:'设置',workspace:'项目空间',integrations:'连接与资源',plugins:'插件管理',collaboration:'AI 工作台',issues:'需求列表',aiSchedules:'定时任务',bots:'通道管理',assistant:'AI 助手',runs:'运行记录',approvals:'待我确认',sops:'流程模板',flow:'流程设计',agents:'角色定义',mcp:'能力资产',rules:'能力资产',skills:'能力资产',knowledge:'我的知识库',sandboxes:'沙箱管理',observability:'统计',projects:'项目配置',projectCredentials:'凭据管理',platform:'平台管理',runners:'执行机器',settings:'个人配置',access:'访问密钥',guide:'访问密钥',evolution:'RSI工作台'}}
 // 从流程模板打开的流程设计）按 data-nav-match 高亮它们所属的入口。
 function settingsNavMatches(btn,name){return btn.dataset.view===name||String(btn.dataset.navMatch||'').split(/\s+/).includes(name)}
 const assetTypeGroups={capability:['mcp','rules','skills']};
@@ -2356,7 +2424,12 @@ async function selectProject(projectId){
     // that view afterwards.
     if(activeViewName()==='projects'&&parseProjectAdminRoute(location.hash)?.id){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
   }
+  if(state.currentView==='workspace'){
+    if(routePart(1)==='squad'&&routePart(2))history.replaceState(history.state,'','#/workspace/squad');
+    workspacePage.show('workspace');
+  }
   if(state.currentView==='aiSchedules')refreshAISchedules();
+  if(state.currentView==='integrations')workspacePage.show('integrations');
   if(state.currentView==='runners')refreshRunners(true);
   rememberActiveProject(state.projectFilter);
   if($('#botsView')?.classList.contains('active'))loadBots();
@@ -2414,6 +2487,7 @@ function persistView(name,push=false){
     const linked=runRouteId();
     if(linked)next=runViewHash(linked);
   }
+  if(name==='workspace'&&routePart(0)===name&&routePart(1)==='squad')next=location.hash;
   if(name==='flow')next=flowViewHash();
   if(name==='evolution'&&routePart(0)==='evolution')next=location.hash;
   if(name==='agents'&&agentRouteId())next=`#/agents/${encodeURIComponent(agentRouteId())}${routePart(2)==='gov'?'/gov':''}`;
@@ -2441,8 +2515,9 @@ function switchView(name){
   const targetView=assetViews.includes(name)?'assets':name;
   if(!titles[name]||!$(`#${targetView}View`)){name='collaboration'}
   // 手敲 #/platform 或者从别的账号留下的 localStorage 恢复进来，都要挡住。
-  if(name==='platform'&&!isPlatformAdmin())name='collaboration';
+  if((name==='platform'||name==='plugins')&&!isPlatformAdmin())name='collaboration';
   const previous=activeViewName();
+  if(!['collaboration','workspace'].includes(name))flushDeferredPanels();
   if(previous==='projects'&&name!=='projects'&&projectAdminDirty()){
     const detailHash=projectAdminHash(state.projectAdminDetailId,state.projectAdminTab);
     return confirmDiscardProjectDraft().then(discard=>{
@@ -2480,12 +2555,15 @@ function switchView(name){
     if(crossingSettings&&!settingsRouteMotion.matches){startSettingsRouteTransition(name);return}
     cancelSettingsRouteTransition();
   }
+  if(previous==='settings'&&name!=='settings'&&typeof disposePersonalSettings==='function')disposePersonalSettings();
   const target=assetViews.includes(name)?'assets':name;
   const staying=activeViewName()===name;
   const prevView=state.currentView;
   if(previous==='observability'&&name!=='observability'&&typeof obsDisposeCharts==='function'){obsCollapse?.({silent:true});obsDisposeCharts();obsDisposeSelects?.()}
   if(previous==='evolution'&&name!=='evolution'&&typeof evoDispose==='function')evoDispose();
+  if(!staying&&['workspace','plugins','integrations'].includes(previous))workspacePage.dispose();
   state.currentView=name;
+  if(name==='workspace'||name==='plugins'||name==='integrations')workspacePage.show(name);
   if(name!=='runs')stopQueuedRunRefresh();
   $$('.nav[data-view]').forEach(n=>{
     const active=settingsNavMatches(n,name);
@@ -2497,17 +2575,20 @@ function switchView(name){
   $(`#${target}View`).classList.add('active');
   $('#pageTitle').textContent=titles[name]||name;
   // Views that render their own H1 hide the topbar title; #pageTitle keeps its text for tests and assistive tools.
-  document.body.classList.toggle('view-has-heading',!!$(`#${target}View`).querySelector('.page-heading,.page-header,.kb-head,.pa-ph'));
+  document.body.classList.toggle('view-has-heading',name==='workspace'||name==='plugins'||name==='integrations'||!!$(`#${target}View`).querySelector('.page-heading,.page-header,.kb-head,.pa-ph'));
   const isPureManagement = isSettingsManagementView(name);
   document.body.classList.toggle('management-mode', isPureManagement);
   // At ≤1000px the settings navigation is an overlay drawer: it opens when the
   // user comes into settings from another page, and closes once a settings
   // page is picked (or deep-linked) so the page itself is visible.
   const narrowSettings=isPureManagement&&matchMedia('(max-width:1000px)').matches;
-  setSettingsSidebarExpanded(!narrowSettings?isPureManagement:staying?settingsSidebarExpanded():!!prevView&&!isSettingsManagementView(previous));
+  // The designer has its own library. Enter with the outer navigation
+  // closed, retaining a user's explicit reopening while this view is active.
+  if(target==='flow')setSettingsSidebarExpanded(staying&&settingsSidebarExpanded());
+  else setSettingsSidebarExpanded(!narrowSettings?isPureManagement:staying?settingsSidebarExpanded():!!prevView&&!isSettingsManagementView(previous));
   $('#managementEntry')?.classList.toggle('active', isPureManagement);
   $('#railSettingsEntry')?.classList.toggle('active', isPureManagement);
-  const noSidebarViews = ['issues', 'approvals', 'observability'];
+  const noSidebarViews = ['workspace', 'issues', 'approvals', 'observability'];
   document.body.classList.toggle('no-sidebar', noSidebarViews.includes(name));
   document.body.classList.toggle('chat-next-active', name==='collaboration');
   if(name==='collaboration'||isPureManagement)mountNativeChat();
@@ -2586,4 +2667,37 @@ function switchView(name){
   if(name==='guide')renderGuide();
   if(name==='flow'){if(!state.workflow?.nodes?.some(n=>n.id===state.selectedNode))state.selectedNode=null;renderWorkflowMeta();renderCanvas();renderProperties();setFlowView('canvas');refreshGenericWorkflowRoles();reloadMissingWorkflowRoles()}
 }
-function renderAll(){renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();renderIssues();renderSOPCatalog();renderWorkflowMeta();renderCanvas();renderProperties();renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();renderProjectAdmin();renderDashboard();renderGuide();updateApprovalBadge();if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();showDirectRunButton($('#flowView').classList.contains('active'))}
+// The first chat/project paint needs identity, permissions and the project
+// picker. Defer the hidden canvas, catalog and tables until the browser is
+// idle. Entering any of those views early consumes that work exactly once.
+let pendingPanels=null;
+function flushDeferredPanels(){
+  if(!pendingPanels)return;
+  const request=pendingPanels;
+  pendingPanels=null;
+  window.cancelIdleCallback?.(request.id);
+  renderManagementPanels();
+}
+function renderManagementPanels(){
+  renderIssues();renderSOPCatalog();
+  renderWorkflowMeta();renderCanvas();renderProperties();
+  renderAgents();renderAssets();renderMCPManagement();renderRuns();renderSync();
+  renderProjectAdmin();renderDashboard();renderGuide();
+  if($('#knowledgeView')?.classList.contains('active')&&typeof loadKnowledgeView==='function')loadKnowledgeView();
+}
+function renderAll({initialView}={}){
+  if(pendingPanels){window.cancelIdleCallback?.(pendingPanels.id);pendingPanels=null}
+  renderUserBadge();renderPlatformNav();renderObsTabs();renderProjectSwitcher();
+  if(['workspace','plugins','integrations'].includes(state.currentView))workspacePage.show(state.currentView);
+  if(['collaboration','workspace'].includes(initialView)&&typeof window.requestIdleCallback==='function'){
+    const request={};
+    pendingPanels=request;
+    request.id=window.requestIdleCallback(()=>{
+      if(pendingPanels!==request)return;
+      pendingPanels=null;
+      renderManagementPanels();
+    },{timeout:2500});
+  }else renderManagementPanels();
+  updateApprovalBadge();
+  showDirectRunButton($('#flowView').classList.contains('active'));
+}

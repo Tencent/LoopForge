@@ -137,3 +137,47 @@ test('LOOP switcher lists, filters, switches and opens the template wizard', asy
   await settle(2);
   assert.equal(app.evaluate(`flowPalette.isSwitcherOpen()`), false);
 });
+
+test('a thousand roles stay paged and search covers the entire authorized catalog', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  editableFlow(app);
+  app.evaluate(`
+    const projectId=state.projectFilter;
+    state.data.agents=Array.from({length:1000},(_,n)=>({
+      id:'member-'+n, projectId:n%2?projectId:'shared', shared:n%2===0,
+      name:n===999?'工程评审':'角色 '+n, model:'Astra', enabled:true,
+    }));
+    state.data.agents.push({id:'private',projectId:'other',name:'工程评审',model:'Astra'});
+    state.workflow.nodes[0].agentId='member-8';
+    state.workflow.nodes[0].name='初审';
+    flowPalette.render();
+  `);
+  const doc = app.document;
+  const roles = () => [...doc.querySelectorAll('#flowPaletteRoles [data-agent-id]')].map(item => item.dataset.agentId);
+  const search = value => {
+    const input = doc.querySelector('#flowPaletteQ');
+    input.value = value;
+    input.dispatchEvent(new app.window.Event('input', {bubbles:true}));
+  };
+  assert.equal(doc.querySelector('#flowPaletteRoleCount').textContent, '1000');
+  assert.equal(roles().length, 6);
+  assert.equal(roles()[0], 'member-8');
+  const page = doc.querySelector('#flowPalettePage');
+  page.value = '500';
+  page.dispatchEvent(new app.window.Event('change', {bubbles:true}));
+  assert.equal(page.value, '167');
+  assert.equal(roles().length, 4);
+  search('ＡＳＴＲＡ 工程评审');
+  assert.equal(page.value, '1');
+  assert.deepEqual(roles(), ['member-999']);
+  search('初审');
+  assert.deepEqual(roles(), ['member-8']);
+  search('');
+  doc.querySelector('#flowPaletteScopes [data-scope="shared"]').click();
+  assert.equal(doc.querySelector('#flowPaletteRoleCount').textContent, '500');
+  search('工程评审');
+  assert.deepEqual(roles(), []);
+  doc.querySelector('#flowPaletteEmpty [data-pal-reset]').click();
+  assert.equal(doc.querySelector('#flowPaletteRoleCount').textContent, '1000');
+});

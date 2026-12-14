@@ -91,7 +91,8 @@ test('English mode translates the 个人配置 credential panel and the hints th
   t.after(app.close);
   const window = await englishPage('<html><body></body></html>');
   const panel = window.document.createElement('div');
-  panel.innerHTML = app.evaluate('credentialPanelHTML({})');
+  await app.evaluate('state.currentUser={id:1};state.data.users=[state.currentUser];renderPersonalSettings()');
+  panel.innerHTML = app.document.querySelector('#credentialPanel').innerHTML;
   window.document.body.append(panel);
   await new Promise((resolve) => window.setTimeout(resolve, 0));
   assert.deepEqual(leftoverChinese([panel]), []);

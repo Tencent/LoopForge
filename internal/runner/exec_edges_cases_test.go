@@ -220,18 +220,18 @@ func TestRunSandboxKeysAndRequirements(t *testing.T) {
 	if !requirements.PrivateHome || !requirements.BunFS || !requirements.RunnerLoginRelay || len(requirements.CLIStates) != 1 || resources.Dockerfile.ID != "d" {
 		t.Fatalf("requirements=%+v resources=%+v", requirements, resources)
 	}
-	key, id, shared := runSandboxKey(task, requirements, resources)
+	key, id, shared := runSandboxKey(task, task.Workspace, requirements, resources)
 	if !shared || key == "" || !strings.HasPrefix(id, "rt-run-run-id-") {
 		t.Fatalf("key=%q id=%q shared=%v", key, id, shared)
 	}
 	terminal := task
 	terminal.Provider = "terminal"
 	terminalRequirements, terminalResources := taskSandboxSpec(terminal)
-	if terminalKey, _, _ := runSandboxKey(terminal, terminalRequirements, terminalResources); terminalKey != key {
+	if terminalKey, _, _ := runSandboxKey(terminal, terminal.Workspace, terminalRequirements, terminalResources); terminalKey != key {
 		t.Fatal("terminal and Codex did not share the frozen relay network requirement")
 	}
 	task.Workspace = "other"
-	if _, _, shared := runSandboxKey(task, requirements, resources); shared {
+	if _, _, shared := runSandboxKey(task, task.Workspace, requirements, resources); shared {
 		t.Fatal("non-shared workspace shared")
 	}
 	task.Sandbox.Requirements = nil

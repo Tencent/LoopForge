@@ -1,0 +1,79 @@
+/* Uses the same focus trap, keyboard navigation and Harness theme as the
+   existing confirmation dialog. Only the body scrolls on short displays. */
+#confirmModal .confirm-modal-card.ip-card {
+  display: flex;
+  flex-direction: column;
+  width: min(630px, calc(100vw - 28px));
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+.ip-card .confirm-modal-header, .ip-card .confirm-modal-footer { flex: none; }
+.issue-planner {
+  display: grid;
+  gap: 13px;
+  margin: 16px -6px 0;
+  padding: 2px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--hui-text);
+  font: 400 13px/1.55 var(--hui-sans);
+  overflow-wrap: anywhere;
+}
+.issue-planner .ip-result:not([hidden]), .issue-planner .ip-choice { display: grid; gap: 12px; }
+.issue-planner .ip-result { border-top: 1px solid var(--hui-border); padding-top: 14px; }
+.issue-planner label, .issue-planner legend { display: grid; gap: 5px; min-width: 0; font-weight: 500; }
+.issue-planner :is(input[type=text],textarea,select) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--hui-border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--hui-surface);
+  font: 400 13px/1.5 var(--hui-sans);
+  color: var(--hui-text);
+}
+.issue-planner textarea { resize: vertical; min-height: 68px; }
+.issue-planner :is(input,textarea,select,button):focus-visible { outline: 2px solid var(--hui-accent); outline-offset: 1px; }
+.issue-planner .ip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(195px,100%), 1fr)); gap: 12px; }
+.issue-planner .ip-preview, .issue-planner .ip-repos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.issue-planner :is(p,small,[role=status],dt,.ip-repos span) { margin: 0; color: var(--hui-muted); font-size: 12.5px; }
+.issue-planner .ip-repos label, .issue-planner .ip-consent { display: flex; align-items: baseline; gap: 7px; font-weight: 400; }
+.issue-planner fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.issue-planner legend { padding: 0; margin: 0 0 6px; }
+.issue-planner input[type=checkbox] { margin: 0; width: 14px; height: 14px; flex: none; align-self: center; accent-color: var(--hui-accent); }
+.issue-planner .ip-steps { display: grid; margin: 8px 0 0; padding: 10px 13px; list-style: none; background: var(--hui-canvas); border-radius: 10px; counter-reset: step; }
+.issue-planner .ip-steps li { display: grid; grid-template-columns: 24px minmax(0,1fr) fit-content(48%); gap: 7px; align-items: baseline; padding: 5px 0; }
+.issue-planner .ip-steps li::before { counter-increment: step; content: counter(step); font-variant-numeric: tabular-nums; color: var(--hui-accent); }
+.issue-planner dl { display: grid; gap: 7px; margin: 0; }
+.issue-planner dl div { display: grid; grid-template-columns: 95px 1fr; gap: 8px; }
+.issue-planner dd { margin: 0; }
+.issue-planner p.ip-block { color: var(--hui-error); }
+.issue-planner p.ip-warning { color: var(--hui-warning, var(--hui-text)); }
+.issue-planner [data-designer] { justify-self: start; }
+.issue-planner .ip-consent { padding: 12px; background: var(--hui-accent-soft); border-radius: 8px; }
+@media (max-width: 510px) {
+  #confirmModal .confirm-modal-card.ip-card { padding: 14px; }
+  .issue-planner .ip-steps li { grid-template-columns: 18px 1fr; gap: 0 4px; }
+  .issue-planner small { grid-column: 2; }
+}
+.issue-planner .ip-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.issue-planner .ip-modes button {
+  display: grid; gap: 2px; text-align: start; cursor: pointer; padding: 10px 12px;
+  color: var(--hui-text); font: 600 13px/1.5 var(--hui-sans);
+  background: var(--hui-surface); border: 1px solid var(--hui-border); border-radius: 10px;
+}
+.issue-planner .ip-modes button:is(:hover,[aria-pressed=true]) { border-color: var(--hui-accent); }
+.issue-planner .ip-modes [aria-pressed=true] { color: var(--hui-accent); background: var(--hui-accent-soft); }
+.issue-planner .ip-modes small { font-weight: 400; }
+.issue-planner [data-ai] { color: var(--hui-accent); }
+.issue-planner .ip-starter {
+  display:grid; gap:12px; padding:16px;
+  border:1px solid var(--hui-border); border-radius:12px;
+  background:var(--hui-canvas);
+}
+.issue-planner .ip-starter h3 { margin:0; font:600 15px/1.5 var(--hui-sans); color:var(--hui-text); }
+.issue-planner .ip-starter > div { display:flex; align-items:baseline; gap:4px 14px; flex-wrap:wrap; color:var(--hui-secondary); }
+.issue-planner .ip-starter b { color:var(--hui-text); }
+.issue-planner .ip-starter .button { justify-self:start; color:var(--hui-accent); background:var(--hui-surface); }
+.issue-planner .ip-result .ip-block { background:color-mix(in srgb,var(--hui-error) 7%,var(--hui-surface)); border-radius:8px; padding:10px 12px; }

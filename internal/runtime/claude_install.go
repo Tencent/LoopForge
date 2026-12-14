@@ -80,6 +80,7 @@ func ensureClaudeCode(ctx context.Context, report CLIInstallReporter) (string, e
 	}
 	install := exec.CommandContext(ctx, "npm", "install", "--prefix", stage, "--no-audit", "--no-fund", "--omit=dev", "--save-exact", "@anthropic-ai/claude-code@"+ClaudeCodeVersion)
 	install.Dir = stage
+	install.Env = npmInstallEnv()
 	report.phase(CLIInstallInstalling)
 	if out, err := install.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("install Claude Code %s from npm: %w: %s", ClaudeCodeVersion, err, tailOutput(out))

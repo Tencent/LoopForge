@@ -19,7 +19,7 @@ async function refreshSharedScheduleCatalog(){
   const request=++sharedScheduleCatalogRequest;
   sharedScheduleCatalogLoading=true;sharedScheduleCatalogError='';renderAISchedulePanels();
   try{
-    const items=await api('/api/shared-schedule-tasks',{silent:true});
+    const items=await api('/api/shared-schedule-tasks',{silent:true,signal:AbortSignal.timeout(12000)});
     if(request!==sharedScheduleCatalogRequest)return sharedScheduleCatalog;
     sharedScheduleCatalog=Array.isArray(items)?items:[];
     rememberSharedScheduleVersions(sharedScheduleCatalog);

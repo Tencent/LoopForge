@@ -1,18 +1,19 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/objectstore"
 	"github.com/gin-gonic/gin"
 )
 
@@ -204,15 +205,7 @@ func copyForkAttachment(from, to int64, id, project string) (domain.AssistantAtt
 		return domain.AssistantAttachment{}, err
 	}
 	record.ID = hex.EncodeToString(token)
-	dir := workbenchAttachmentDir(to)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	if err = os.WriteFile(filepath.Join(dir, record.ID+".bin"), data, 0600); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	raw, _ := json.Marshal(record)
-	if err = os.WriteFile(filepath.Join(dir, record.ID+".json"), raw, 0600); err != nil {
+	if err := objectstore.SaveAttachment(context.Background(), workbenchAttachmentDir(to), to, record, data); err != nil {
 		return domain.AssistantAttachment{}, err
 	}
 	return record.AssistantAttachment, nil

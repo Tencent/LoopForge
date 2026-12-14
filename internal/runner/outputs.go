@@ -284,7 +284,9 @@ func patchInventoryDirs(inv *domain.RunnerInvocation) []string {
 	}
 	dirs := make([]string, 0, len(repositories))
 	for _, repository := range repositories {
-		dirs = append(dirs, filepath.ToSlash(safeRunnerRepoDir(repository.WorkspaceDir)))
+		if !repository.ReferenceOnly {
+			dirs = append(dirs, filepath.ToSlash(safeRunnerRepoDir(repository.WorkspaceDir)))
+		}
 	}
 	return dirs
 }

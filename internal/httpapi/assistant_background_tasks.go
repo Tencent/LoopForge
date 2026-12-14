@@ -9,6 +9,7 @@ import (
 // A launch receipt acknowledges the tool call. A task outcome settles the
 // dispatch, including when the CLI sends it before the call-to-task mapping.
 type assistantBackgroundTasks struct {
+	fileInput  assistantFileInput
 	dispatches map[string]*assistantBackgroundTask
 	taskCalls  map[string]string
 	unbound    map[string]assistantTaskEvent

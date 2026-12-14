@@ -135,23 +135,18 @@ function reqProjectRepositories(){
 function fillReqRepository(){
   const host=$('#reqRepository');
   if(!host)return;
-  // 默认全选项目下所有仓库
-  host.dataset.ids=JSON.stringify(reqProjectRepositories().map(r=>r.id));
+  host.dataset.referenceIds="[]";
+  host.dataset.ids=JSON.stringify(initialIssueRepositoryIds(currentProject(),reqProjectRepositories()));
   renderReqRepositoryPicker();
 }
-function selectedReqRepositoryIds(){
+function selectedReqRepositoryIds(mode='all'){
   const host=$('#reqRepository');
-  if(host){
-    try{
-      const ids=JSON.parse(host.dataset.ids||'[]');
-      if(Array.isArray(ids))return ids;
-    }catch{}
-  }
+  if(host)return repositoryPickerIds(host,mode);
   const def=currentProject()?.defaultRepositoryId;
-  return def?[def]:[];
+  return mode!=='reference'&&def?[def]:[];
 }
 function selectedReqRepositoryId(){
-  return selectedReqRepositoryIds()[0]||'';
+  return selectedReqRepositoryIds('develop')[0]||'';
 }
 function fillReqWorkflow(preferred){
   const select=$('#reqWorkflow');
@@ -229,11 +224,10 @@ function selectedReqPlaybookId(){
   const hit=books.find(b=>(b.bindings||[]).some(x=>x.workflowId===wf));
   return hit?.id||'';
 }
-function setReqRepositoryIds(ids){
+function setReqRepositoryIds(ids,refs=selectedReqRepositoryIds('reference')){
   const host=$('#reqRepository');
   if(!host)return;
-  const known=new Set(reqProjectRepositories().map(r=>r.id));
-  host.dataset.ids=JSON.stringify([...new Set((ids||[]).filter(id=>known.has(id)))]);
+  setRepositoryPickerScope(host,reqProjectRepositories(),ids,refs);
   renderReqRepositoryPicker();
   renderReqWorkflowPreview();
   persistRequirementComposer();
@@ -247,16 +241,22 @@ function renderReqRepositoryPicker(){
   try{selected=JSON.parse(host.dataset.ids||'[]')}catch{selected=[]}
   const chosen=new Set(selected);
   const leftover=repos.filter(r=>!chosen.has(r.id));
+  const names=new Map(repos.map(r=>[r.id,r.name]));
   const removable=selected.length>1;
+  const refs=selectedReqRepositoryIds('reference');
   const tags=selected.map(id=>{
-    const name=escapeHTML(repos.find(item=>item.id===id)?.name||id);
+    const name=escapeHTML(names.get(id)||id);
+    const label=`<span class="repo-picker-name" data-i18n-skip>${name}</span>`;
     const def=id===project?.defaultRepositoryId?'<span class="req-chip-def">默认</span>':'';
-    if(!removable)return `<span class="repo-picker-tag is-single">${name}${def}</span>`;
-    return `<span class="repo-picker-tag">${name}${def}<button type="button" data-remove-req-repo="${escapeHTML(id)}" aria-label="移除 ${name}">×</button></span>`;
+    const access=repositoryAccessControl(id,names.get(id)||id,refs.includes(id));
+    if(!removable)return `<span class="repo-picker-tag is-single">${label}${def}${access}</span>`;
+    return `<span class="repo-picker-tag">${label}${def}${access}<button type="button" data-remove-req-repo="${escapeHTML(id)}" aria-label="移除 ${name}">×</button></span>`;
   }).join('');
   const empty=!repos.length?'<span class="req-help">未绑定仓库</span>':(!selected.length?'<span class="req-help">未选择仓库</span>':'');
   const add=leftover.length?`<select class="repo-picker-select" aria-label="添加仓库"><option value="">＋ 添加仓库</option>${leftover.map(r=>`<option value="${escapeHTML(r.id)}" data-i18n-skip>${escapeHTML(r.name)}</option>`).join('')}</select>`:'';
-  host.innerHTML=`<div class="repo-picker-field">${tags}${empty}${add}</div>`;
+  host.innerHTML=`<div class="repo-scope-actions"></div><div class="repo-picker-field">${tags}${empty}${add}</div>${selected.length?`<div class="req-help">${escapeHTML(repositoryAccessHint())}</div>`:''}`;
+  bindRepositoryAccess(host,selected,refs,setReqRepositoryIds);
+  renderRepositoryScopeActions(host.querySelector('.repo-scope-actions'),selected,repos,setReqRepositoryIds);
   host.querySelectorAll('[data-remove-req-repo]').forEach(b=>b.onclick=e=>{
     e.stopPropagation?.();
     setReqRepositoryIds(selected.filter(id=>id!==b.dataset.removeReqRepo));
@@ -272,18 +272,24 @@ function renderReqRepositoryPicker(){
 // 分支规则沿用 updateIssueBaseBranchInput；弹窗里把长说明收进悬浮提示，只在多仓时留一行短提示。
 function syncReqBaseBranch(){
   const input=$('#reqBaseBranch'),hint=$('#reqBaseBranchHint');
-  updateIssueBaseBranchInput(input,hint,selectedReqRepositoryIds());
+  const writable=selectedReqRepositoryIds('develop');
+  updateIssueBaseBranchInput(input,hint,writable);
   if(!input||!hint)return;
+  if(!writable.length&&selectedReqRepositoryIds('reference').length){
+    hint.textContent='';
+    input.placeholder=typeof lfT==='function'?lfT('仅参考，无需工作分支','Reference only, no work branch'):'仅参考，无需工作分支';
+  }
   input.title=hint.textContent||'';
-  hint.textContent=input.disabled?'只选一个仓库时可指定分支，否则从各自主分支新建':'';
+  if(writable.length)hint.textContent=input.disabled?'只选一个仓库时可指定分支，否则从各自主分支新建':'';
   hint.hidden=!hint.textContent;
 }
 function selectedReqBaseBranch(){
-  return selectedReqRepositoryIds().length===1?($('#reqBaseBranch')?.value.trim()||''):'';
+  return selectedReqRepositoryIds('develop').length===1?($('#reqBaseBranch')?.value.trim()||''):'';
 }
 function reqRepoNames(ids){
   const repos=reqProjectRepositories();
-  const names=(ids||[]).map(id=>repos.find(r=>r.id===id)?.name||id);
+  const namesById=new Map(repos.map(r=>[r.id,r.name]));
+  const names=(ids||[]).map(id=>namesById.get(id)||id);
   if(!names.length)return '未选择';
   const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
   return names.length===1?names[0]:t(`${names[0]} 等 ${names.length} 个`,`${names[0]} +${names.length-1}`);
@@ -295,7 +301,10 @@ function renderReqRepoChip(){
   const label=$('#reqRepoChipLabel');
   if(!label)return;
   const branch=selectedReqBaseBranch();
-  label.innerHTML=`仓库 <b>${escapeHTML(reqRepoNames(selectedReqRepositoryIds()))}</b>${branch?` · ${escapeHTML(branch)}`:''}`;
+  const refs=selectedReqRepositoryIds('reference').length,dev=selectedReqRepositoryIds('develop').length;
+  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
+  const summary=refs?t(`开发 ${dev} · 参考 ${refs}`,`${dev} develop · ${refs} reference`):reqRepoNames(selectedReqRepositoryIds());
+  label.innerHTML=`${t('仓库','Repositories')} <b>${escapeHTML(summary)}</b>${branch?` · ${escapeHTML(branch)}`:''}`;
 }
 function toggleReqRepoPopover(open){
   const pop=$('#reqRepoPopover');
@@ -406,12 +415,14 @@ function persistRequirementComposer(){
   }
   const draft={
     open:requirementComposerOpen(),
+    userId:state.currentUser?.id||0,
     projectId:currentProject()?.id||'',
     title:$('#reqTitle')?.value||'',
     input:$('#chatInput')?.value||'',
     target:state.reqTarget||'local',
     delivery:reqUsesSOP()?'sop':'none',
     repoIds:selectedReqRepositoryIds(),
+    referenceRepositoryIds:selectedReqRepositoryIds('reference'),
     baseBranch:selectedReqBaseBranch(),
     workflowId:selectedReqWorkflowId(),
     playbookId:selectedReqPlaybookId(),
@@ -443,7 +454,7 @@ function applyRequirementComposerDraft(raw){
   state.reqTarget=raw.target==='tapd'?'tapd':'local';
   state.reqDelivery=raw.delivery==='none'?'none':'sop';
   renderReqContext();
-  if(Array.isArray(raw.repoIds))setReqRepositoryIds(raw.repoIds);
+  if(Array.isArray(raw.repoIds))setReqRepositoryIds(raw.repoIds,Array.isArray(raw.referenceRepositoryIds)?raw.referenceRepositoryIds:[]);
   const baseBranch=$('#reqBaseBranch');if(baseBranch)baseBranch.value=baseBranch.disabled?'':(raw.baseBranch||'');
   renderReqRepoChip();
   fillReqWorkflow(raw.workflowId||raw.playbookId);
@@ -457,6 +468,11 @@ function applyRequirementComposerDraft(raw){
 function restoreRequirementComposer(){
   const raw=readRequirementComposerDraft();
   if(!raw?.open)return false;
+  // Never reopen an untouched modal on top of a deep link. Drafts belong
+  // to the originating user and project even when the URL pins another.
+  if(raw.userId!=null&&raw.userId!==(state.currentUser?.id||0))return false;
+  if(raw.projectId&&raw.projectId!==currentProject()?.id)return false;
+  if(!String(raw.title||'').trim()&&!String(raw.input||'').trim()&&!raw.referenceRepositoryIds?.length&&!raw.repoIds?.length&&!raw.baseBranch&&raw.delivery!=='none'&&raw.target!=='tapd')return false;
   applyRequirementComposerDraft(raw);
   $('#requirementModal').classList.add('open');
   persistRequirementComposer();
@@ -554,7 +570,7 @@ async function createIssueFromChat(target,mode){
   if(useSOP&&!workflowId)return toast('请选择 LOOP，或改为不使用 LOOP');
   state.reqCreating=toChat?'chat':'issue';
   renderReqFooter();
-  const project=currentProject();
+  const project=currentProject(),repositoryIds=selectedReqRepositoryIds('develop'),referenceRepositoryIds=selectedReqRepositoryIds('reference');
   try{
     let body=JSON.stringify({
       projectId:project?.id,
@@ -563,8 +579,10 @@ async function createIssueFromChat(target,mode){
       sopMode:useSOP?'':'none',
       workflowId,
       playbookId:selectedReqPlaybookId(),
-      repositoryId:selectedReqRepositoryId(),
-      repositoryIds:selectedReqRepositoryIds(),
+      repositoryId:repositoryIds[0]||'',
+      repositoryIds,
+      ...(referenceRepositoryIds.length?{referenceRepositoryIds}:{}),
+      skipDefaultRepository:!repositoryIds.length,
       baseBranch:selectedReqBaseBranch(),
       assigneeUserId:Number(state.currentUser?.id)||0,
       title:draft.title||'新工作项',

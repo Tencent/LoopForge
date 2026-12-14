@@ -77,6 +77,25 @@ def url_for(host, port):
     return f'http://[{host}]:{port}' if ':' in host else f'http://{host}:{port}'
 
 
+def hostname_ipv4(timeout=0.5):
+    """Optional interface hints must not hold up a completed installation."""
+    answers = queue.Queue()
+
+    def resolve():
+        try:
+            answers.put(socket.gethostbyname_ex(socket.gethostname())[2])
+        except OSError:
+            answers.put([])
+
+    # The system resolver ignores socket timeouts. Keep the route address
+    # and localhost usable even with an unresolvable DNS or mDNS hostname.
+    threading.Thread(target=resolve, daemon=True).start()
+    try:
+        return answers.get(timeout=timeout)
+    except queue.Empty:
+        return []
+
+
 def access_addresses(port, environ=os.environ, public_ip=''):
     """Return ([(label, url)], note) for the addresses users can open."""
     bind = environ.get('LOOPFORGE_BIND', '0.0.0.0')
@@ -111,10 +130,7 @@ def access_addresses(port, environ=os.environ, public_ip=''):
                 hosts.append(probe.getsockname()[0])
         except OSError:
             pass
-        try:
-            hosts.extend(socket.gethostbyname_ex(socket.gethostname())[2])
-        except OSError:
-            pass
+        hosts.extend(hostname_ipv4())
         hosts = list(dict.fromkeys(host for host in hosts if not ipaddress.ip_address(host).is_loopback and not ipaddress.ip_address(host).is_unspecified and not ipaddress.ip_address(host).is_link_local))
     public_hosts = list(dict.fromkeys(([public_ip] if public_ip else []) + [host for host in hosts if ipaddress.ip_address(host).is_global]))
     entries = [('Public', url_for(host, port)) for host in public_hosts]
@@ -127,9 +143,9 @@ def access_addresses(port, environ=os.environ, public_ip=''):
 
 
 def prepare_address(port, environ=os.environ):
-    access_addresses(port, environ)
     public = environ.get('LOOPFORGE_PUBLIC_URL', '').rstrip('/')
     if public:
+        access_addresses(port, environ)
         config = Path('.env')
         lines = config.read_text().splitlines()
         replacement = 'LOOPFORGE_PUBLIC_URL='+shlex.quote(public)

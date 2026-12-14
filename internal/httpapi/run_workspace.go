@@ -190,8 +190,14 @@ func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) 
 }
 
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
+	// Reads target the current checkout, including one just restored from a
+	// checkpoint. Do not fetch old artifact bodies or the run's event log.
+	run, err := h.repo.RunWithNodes(c.Param("id"))
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if run.ID == "" {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
 		return
 	}

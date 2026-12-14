@@ -743,6 +743,23 @@ func TestCatalogRemainingReachableBranches(t *testing.T) {
 	}
 }
 
+// Keep the identity store available so the request reaches token persistence.
+// A fully closed repository must instead fail the browser session check.
+func TestAuthenticatedTokenSaveFailure(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	tokens := &tokenHandlers{deps: &deps{repo: f.s, engine: f.e}}
+	if err := f.s.DB.Exec(`CREATE TRIGGER deny_token BEFORE INSERT ON api_tokens BEGIN SELECT RAISE(ABORT,'simulated token write failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := cvBDirectHandlerRequest(t, f, http.MethodPost, "/tokens", map[string]any{"name": "unwritable", "expiresInDays": 1}, tokens.authTokens, nil, true)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "保存 Token 失败") {
+		t.Fatalf("token write failure: %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `"token":`) || len(f.s.APITokens(f.user.ID)) != 0 {
+		t.Fatal("failed token write leaked or persisted a token")
+	}
+}
+
 func TestClosedRepositoryErrorResponses(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	f.s.Close()
@@ -769,7 +786,7 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 		{http.MethodPost, "/runner-tasks/id/cancel", nil, runners.runnerTaskCancel,
 			map[string]string{"id": "id"}, http.StatusInternalServerError},
 		{http.MethodPost, "/tokens", map[string]any{"name": "closed", "expiresInDays": 1},
-			tokens.authTokens, nil, http.StatusInternalServerError},
+			tokens.authTokens, nil, http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		rec := cvBDirectHandlerRequest(t, f, tc.method, tc.path, tc.body, tc.handler, tc.params, true)

@@ -14,6 +14,20 @@ import (
 
 // ---------- Issues ----------
 
+// IssueRepositoryIDs resolves the writable scope used by dispatch and scheduling.
+// Explicit references alone never opt the issue into a writable default. Never expand the scope to the project catalog.
+func (r *IssuesRepo) IssueRepositoryIDs(issue domain.Issue) []string {
+	if ids := issue.EffectiveRepositoryIDs(); len(ids) > 0 || issue.SkipDefaultRepository || len(issue.ReferenceRepositoryIDs) > 0 {
+		return ids
+	}
+	if project, ok := r.projects.Project(issue.ProjectID); ok {
+		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
+			return []string{id}
+		}
+	}
+	return nil
+}
+
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
 func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
@@ -245,11 +259,28 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 }
 
 func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
-	now := time.Now().UTC()
 	old, ok := r.Issue(v.ID)
 	if existingOnly && !ok {
 		return v, ErrIssueNotFound
 	}
+	if !ok && v.Number == 0 {
+		number, err := nextIssueNumber(r.DB, v.ProjectID)
+		if err != nil {
+			return v, err
+		}
+		v.Number = number
+	}
+	return r.prepareIssueFields(v, old, ok, fromSync), nil
+}
+
+func nextIssueNumber(db *gorm.DB, projectID string) (int, error) {
+	var maxNumber sql.NullInt64
+	err := db.Raw("SELECT MAX(number) FROM issues WHERE project_id=?", projectID).Scan(&maxNumber).Error
+	return int(maxNumber.Int64) + 1, err
+}
+
+func (r *IssuesRepo) prepareIssueFields(v, old domain.Issue, ok, fromSync bool) domain.Issue {
+	now := time.Now().UTC()
 	preserveStatus := fromSync && ok
 	if ok {
 		if preserveStatus {
@@ -286,16 +317,6 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		preserveIssueDeliveryFields(&v, old)
 	} else {
 		v.CreatedAt = now
-		if v.Number == 0 {
-			v.Number = 1
-			var maxNumber sql.NullInt64
-			if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
-				return v, err
-			}
-			if maxNumber.Valid {
-				v.Number = int(maxNumber.Int64) + 1
-			}
-		}
 	}
 	if !preserveStatus {
 		if v.TrackerClosed() && v.Status != "closed" {
@@ -347,7 +368,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	}
 	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
-	return v, nil
+	return v
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {
@@ -429,7 +450,7 @@ func (r *IssuesRepo) IssueHasTaskForWorkflow(issueID, workflowID string) bool {
 		return false
 	}
 	workflowID = strings.TrimSpace(workflowID)
-	for _, task := range r.tasks.Tasks() {
+	for _, task := range r.tasks.tasksForIssue(issueID) {
 		if task.IssueID != issueID {
 			continue
 		}

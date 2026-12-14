@@ -440,3 +440,41 @@ func TestAllSinksSkippedFinishUsesReasonAndRechecksGraph(t *testing.T) {
 		})
 	}
 }
+
+// Discovery returns no workflow nodes. A waiting run is only eligible for
+// automatic alignment after the current node and graph are both rechecked.
+func TestResumeInterruptedRunsRechecksAlignmentGate(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	e.ConfigureExecution("worker", "host", time.Minute, true)
+	for _, id := range []string{"align", "ordinary", "operator", "owned"} {
+		run := domain.Run{
+			ID: id, WorkflowID: "test", Status: "waiting",
+			Repositories: []domain.RepositoryContext{
+				{RepositoryID: "app"}, {RepositoryID: "lib", AlignOnly: id != "ordinary"},
+			},
+			WorkflowSnapshot: domain.WorkflowDefinition{ID: "test", Nodes: []domain.WorkflowNode{{ID: "gate", Type: "approval"}}},
+			Nodes:            map[string]*domain.NodeRun{"gate": {NodeID: "gate", Status: "waiting_approval"}},
+		}
+		switch id {
+		case "operator":
+			run.Nodes["gate"].Status = "pending"
+		case "owned":
+			run.OwnerInstanceID, run.LeaseUntil = "other", time.Now().Add(time.Minute)
+		}
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resumed := e.ResumeInterruptedRuns(); len(resumed) != 1 || resumed[0] != "align" {
+		t.Fatalf("expected only alignment to resume, got %v", resumed)
+	}
+	if run, ok := s.RunProgress("align"); !ok || run.Nodes["gate"].Status != "succeeded" {
+		t.Fatal("alignment gate was not completed")
+	}
+	for _, id := range []string{"ordinary", "operator", "owned"} {
+		if run, ok := s.RunProgress(id); !ok || run.Status != "waiting" || run.Nodes["gate"].Status == "succeeded" {
+			t.Fatalf("recovery changed %s without a resumable alignment gate", id)
+		}
+	}
+}

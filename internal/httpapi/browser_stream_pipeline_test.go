@@ -62,7 +62,7 @@ type panelFrames struct {
 	shown int
 }
 
-func (p *panelFrames) publish(payload json.RawMessage) (bool, error) {
+func (p *panelFrames) publish(payload json.RawMessage, _ int64) (bool, error) {
 	var state struct {
 		Available bool   `json:"available"`
 		Seq       int64  `json:"seq"`
@@ -119,7 +119,7 @@ func TestPipelinedFramePollsRetryWhileTheBrowserIsDown(t *testing.T) {
 	f.down.Store(true)
 	retries := 0
 	published := 0
-	err := pipelineFrames(context.Background(), 3, f.pull, func(json.RawMessage) (bool, error) {
+	err := pipelineFrames(context.Background(), 3, f.pull, func(json.RawMessage, int64) (bool, error) {
 		published++
 		return false, nil
 	}, func() int64 { return 0 }, func() bool {

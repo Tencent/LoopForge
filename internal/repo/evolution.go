@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // EvolutionRepo owns asset evolution state: autonomy policies, findings,
@@ -20,7 +22,38 @@ import (
 // so release and rollback commit together with evolution state.
 type EvolutionRepo struct {
 	*deps
-	catalog *CatalogRepo
+	catalog     *CatalogRepo
+	monitorStop chan struct{}
+	monitorOnce sync.Once
+	monitors    sync.RWMutex
+}
+
+// WithReplayMonitor registers the monitor for the lifetime of the database.
+// Close signals all readers before waiting for their last query, including
+// monitors that have not yet passed a rolling-upgrade recovery gate.
+func (r *EvolutionRepo) WithReplayMonitor(run func(stop <-chan struct{})) {
+	if r == nil || r.monitorStop == nil {
+		return
+	}
+	r.monitors.RLock()
+	defer r.monitors.RUnlock()
+	select {
+	case <-r.monitorStop:
+		return
+	default:
+		run(r.monitorStop)
+	}
+}
+
+func (r *EvolutionRepo) stopReplayMonitors() {
+	if r == nil || r.monitorStop == nil {
+		return
+	}
+	r.monitorOnce.Do(func() {
+		close(r.monitorStop)
+		r.monitors.Lock()
+		r.monitors.Unlock()
+	})
 }
 
 var (
@@ -56,7 +89,11 @@ func (r *EvolutionRepo) assetTx(kind, id string, fn func(*EvolutionRepo) error) 
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row := evoAssetGateRow{AssetKind: kind, AssetID: id}
-		if _, err := insertIgnore(tx, "evo_asset_gates", map[string]any{"asset_kind": kind, "asset_id": id}); err != nil {
+		// Match run admission's gate protocol. On MySQL this emits a no-op
+		// ON DUPLICATE KEY UPDATE and obtains an exclusive key lock. INSERT
+		// IGNORE holds a shared lock on a duplicate, so two submitters can
+		// deadlock upgrading their locks in the subsequent FOR UPDATE.
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 			return err
 		}
 		if err := r.locking(tx.Where("asset_kind = ? AND asset_id = ?", kind, id)).Take(&row).Error; err != nil {
@@ -166,24 +203,30 @@ func (r *EvolutionRepo) SubmitEvoProposal(p domain.EvoProposal, queueID, startID
 		if err != nil {
 			return err
 		}
-		if busy && current.ProjectID == p.ProjectID && current.FindingID == p.FindingID && p.FindingID != "" {
+		if startID == "" && busy && current.ProjectID == p.ProjectID && current.FindingID == p.FindingID && p.FindingID != "" {
 			p = current
 			return nil
 		}
 		var existing evoQueueRow
+		var pending domain.EvoQueueItem
 		qerr := tr.DB.Where("finding_id = ?", p.FindingID).Take(&existing).Error
 		if qerr != nil && !errors.Is(qerr, gorm.ErrRecordNotFound) {
 			return qerr
 		}
 		if qerr == nil {
-			item, ok := tr.EvoQueueItem(existing.ID)
-			if !ok || item.ProjectID != p.ProjectID || item.AssetKind != p.AssetKind || item.AssetID != p.AssetID {
+			var item domain.EvoQueueItem
+			if json.Unmarshal(existing.Payload, &item) != nil || item.ID != existing.ID || item.FindingID != p.FindingID || item.ProjectID != p.ProjectID || item.AssetKind != p.AssetKind || item.AssetID != p.AssetID {
+				return ErrEvoStale
+			}
+			item.Status = existing.Status
+			if existing.AssetID != p.AssetID || existing.AssetKind != p.AssetKind || existing.ProjectID != p.ProjectID {
 				return ErrEvoStale
 			}
 			if startID != "" {
 				if item.ID != startID || item.Status != "queued" {
 					return ErrEvoStale
 				}
+				pending = item
 			} else if item.Status == "queued" {
 				queued = &item
 				return nil
@@ -207,7 +250,7 @@ func (r *EvolutionRepo) SubmitEvoProposal(p domain.EvoProposal, queueID, startID
 				return ErrEvoBusy
 			}
 			f, ok := tr.EvoFinding(p.FindingID)
-			if !ok || f.ProjectID != p.ProjectID {
+			if !ok || f.ProjectID != p.ProjectID || f.AssetKind != p.AssetKind || f.AssetID != p.AssetID {
 				return ErrEvoStale
 			}
 			item := domain.EvoQueueItem{ID: queueID, ProjectID: p.ProjectID, FindingID: p.FindingID, AssetKind: p.AssetKind, AssetID: p.AssetID,
@@ -235,9 +278,8 @@ func (r *EvolutionRepo) SubmitEvoProposal(p domain.EvoProposal, queueID, startID
 			return err
 		}
 		if startID != "" {
-			item, _ := tr.EvoQueueItem(startID)
-			item.Status, item.ProposalID = "started", p.ID
-			if err := tr.saveQueue(item, false); err != nil {
+			pending.Status, pending.ProposalID = "started", p.ID
+			if err := tr.saveQueue(pending, false); err != nil {
 				return err
 			}
 		}
@@ -313,11 +355,11 @@ func (assetVersionRow) TableName() string { return "asset_versions" }
 
 type runAssetPinRow struct {
 	RunID     string     `gorm:"column:run_id;primaryKey;size:64"`
-	AssetKind string     `gorm:"column:asset_kind;primaryKey;size:16"`
-	AssetID   string     `gorm:"column:asset_id;primaryKey;size:128"`
+	AssetKind string     `gorm:"column:asset_kind;primaryKey;size:16;index:idx_pin_asset_time,priority:1"`
+	AssetID   string     `gorm:"column:asset_id;primaryKey;size:128;index:idx_pin_asset_time,priority:2"`
 	Version   int        `gorm:"column:version"`
 	Hash      string     `gorm:"column:hash;size:32"`
-	Created   *time.Time `gorm:"column:created_at"`
+	Created   *time.Time `gorm:"column:created_at;index:idx_pin_asset_time,priority:3"`
 }
 
 func (runAssetPinRow) TableName() string { return "run_asset_pins" }
@@ -586,6 +628,9 @@ func (r *EvolutionRepo) writeProposal(p domain.EvoProposal) error {
 	}
 	if p.FindingID != "" {
 		if f, ok := r.EvoFinding(p.FindingID); ok {
+			if f.ProjectID != p.ProjectID || f.AssetKind != p.AssetKind || f.AssetID != p.AssetID {
+				return ErrEvoStale
+			}
 			if p.OccupiesAsset() && p.Status != domain.EvoProposalReleased {
 				f.Status, f.ProposalID = domain.EvoFindingProposed, p.ID
 			} else if f.ProposalID == p.ID {

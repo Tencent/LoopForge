@@ -88,13 +88,17 @@ func (d deps) visibleProjectIDSet(r *http.Request) (map[string]bool, bool) {
 	if !ok {
 		return nil, false
 	}
+	return memberProjectIDs(user.ID, d.repo.Projects()), true
+}
+
+func memberProjectIDs(userID int64, projects []domain.Project) map[string]bool {
 	allowed := map[string]bool{}
-	for _, p := range d.repo.Projects() {
-		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+	for _, p := range projects {
+		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(userID) {
 			allowed[p.ID] = true
 		}
 	}
-	return allowed, true
+	return allowed
 }
 
 func (d deps) filterVisibleProjects(r *http.Request, projects []domain.Project) []domain.Project {
@@ -173,6 +177,12 @@ var guardedRunWrites = map[string]bool{
 func (d deps) runWriteGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, path := c.Param("id"), c.FullPath()
+		// Diff responses depend on both current access and the live workspace
+		// generation. Never reuse a previous approval's patch or a cached 410
+		// after a restore, including when proxying to a runner.
+		if path == "/api/runs/:id/workspace/diff" {
+			c.Header("Cache-Control", "private, no-store")
+		}
 		if id == "" || !strings.HasPrefix(path, "/api/runs/:id") {
 			c.Next()
 			return

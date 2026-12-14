@@ -187,13 +187,95 @@ func testEvolutionConcurrentAdmission(t *testing.T, stores [2]*Store, ps []domai
 	if err := st.PutRule(rule); err != nil {
 		t.Fatal(err)
 	}
-	started, queue, created, err := st.SubmitEvoProposal(p, "unused", queues[0].ID)
-	if err != nil || queue != nil || !created || started.BaseContent != rule.Content || started.BaseVersion != 2 {
-		t.Fatalf("manual start must use latest baseline: %+v queue=%+v created=%v err=%v", started, queue, created, err)
+	started := raceEvolutionQueueDecision(t, stores, p, queues[0].ID, false)
+	if started.BaseContent != rule.Content || started.BaseVersion != 2 || countProposals() != 2 {
+		t.Fatalf("manual start must create exactly one proposal with the latest baseline: %+v", started)
 	}
-	if item, _ := st.EvoQueueItem(queues[0].ID); item.Status != "started" || item.ProposalID != started.ID {
-		t.Fatalf("queue claim not persisted: %+v", item)
+	if _, _, _, err := stores[1].SubmitEvoProposal(p, "unused", queues[0].ID); !errors.Is(err, ErrEvoStale) {
+		t.Fatalf("obsolete manual queue confirmation reused an active proposal: %v", err)
 	}
+	// A genuine repeat submission (without a stale manual confirmation)
+	// must still be idempotent and return the current proposal.
+	if same, q, created, err := st.SubmitEvoProposal(p, "unused", ""); err != nil || q != nil || created || same.ID != started.ID {
+		t.Fatalf("repeat submit: %+v %v %v", same, created, err)
+	}
+	next := ps[0]
+	if next.ProjectID == p.ProjectID {
+		next = ps[1]
+	}
+	next.ID = next.AssetID + "-followup"
+	_, queued, _, err := st.SubmitEvoProposal(next, next.AssetID+"-waiting", "")
+	if err != nil || queued == nil {
+		t.Fatalf("follow-up intent not queued: %v", err)
+	}
+	started.Status = domain.EvoProposalRejected
+	if err := st.PutEvoProposal(started); err != nil {
+		t.Fatal(err)
+	}
+	raceEvolutionQueueDecision(t, stores, next, queued.ID, true)
+}
+
+// A queue confirmation names one specific outstanding intent. Concurrent
+// starts and cancellations must agree on one durable outcome across stores.
+func raceEvolutionQueueDecision(t *testing.T, stores [2]*Store, p domain.EvoProposal, queueID string, allowReject bool) domain.EvoProposal {
+	t.Helper()
+	type result struct {
+		proposal          domain.EvoProposal
+		rejected, created bool
+		err               error
+	}
+	const workers = 16
+	ready := make(chan struct{})
+	done := make(chan result, workers)
+	for i := 0; i < workers; i++ {
+		go func(i int) {
+			<-ready
+			st := stores[i%2]
+			if allowReject && i%4 < 2 {
+				_, err := st.RejectEvoQueue(queueID)
+				done <- result{rejected: true, err: err}
+				return
+			}
+			attempt := p
+			attempt.ID = fmt.Sprintf("%s-claim-%d", p.ID, i)
+			proposal, _, created, err := st.SubmitEvoProposal(attempt, "unused", queueID)
+			done <- result{proposal: proposal, created: created, err: err}
+		}(i)
+	}
+	close(ready)
+	var winner result
+	accepted := 0
+	for i := 0; i < workers; i++ {
+		r := <-done
+		if errors.Is(r.err, ErrEvoStale) {
+			continue
+		}
+		if r.err != nil {
+			t.Errorf("queue decision: %v", r.err)
+			continue
+		}
+		if !r.created && !r.rejected {
+			t.Error("stale start was reported as current")
+		}
+		winner = r
+		accepted++
+	}
+	if accepted != 1 {
+		t.Fatalf("one queue decision required, got %d", accepted)
+	}
+	item, exists := stores[0].EvoQueueItem(queueID)
+	current, busy, err := stores[1].CurrentEvoProposalForAsset(p.AssetKind, p.AssetID)
+	if err != nil || !exists {
+		t.Fatalf("cannot read committed decision: %v", err)
+	}
+	if winner.rejected {
+		if item.Status != "rejected" || item.ProposalID != "" || busy {
+			t.Fatal("rejected item spawned an improvement")
+		}
+	} else if item.Status != "started" || !busy || item.ProposalID != winner.proposal.ID || current.ID != item.ProposalID {
+		t.Fatal("started item does not match the active proposal")
+	}
+	return winner.proposal
 }
 
 func TestEvolutionQueueMySQLConcurrentAdmission(t *testing.T) {

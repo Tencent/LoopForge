@@ -1,0 +1,17 @@
+# Optional overlay. Set the six deployment values outside the repository.
+services:
+  platform:
+    environment:
+      AGENTFLOW_S3_ENDPOINT: ${AGENTFLOW_S3_ENDPOINT:?Set the HTTPS object endpoint}
+      AGENTFLOW_S3_REGION: ${AGENTFLOW_S3_REGION:?Set the signing region}
+      AGENTFLOW_S3_BUCKET: ${AGENTFLOW_S3_BUCKET:?Set a private bucket}
+      AGENTFLOW_S3_PREFIX: ${AGENTFLOW_S3_PREFIX:-loopforge}
+      AGENTFLOW_S3_STYLE: ${AGENTFLOW_S3_STYLE:-path}
+      AGENTFLOW_S3_MIN_BYTES: ${AGENTFLOW_S3_MIN_BYTES:-1048576}
+      AGENTFLOW_S3_MODE: ${AGENTFLOW_S3_MODE:-write}
+      AGENTFLOW_S3_CREDENTIALS_FILE: /run/secrets/loopforge_objects
+    secrets:
+      - loopforge_objects
+secrets:
+  loopforge_objects:
+    file: ${LOOPFORGE_S3_SECRET_FILE:?Set the absolute credential file path}

@@ -1,4 +1,4 @@
-// AI 助手设置：生成中消息的发送方式、主动派发、对话工作区倾向、绑定技能、记忆、帮我批准审查模型（跟随当前对话 / 自定义 CLI / 自定义 API），以及每轮自定义规则。只对当前用户生效。
+// AI 助手设置：生成中消息的发送方式、主动派发、对话工作区倾向、绑定技能、记忆、帮我批准审查模型（跟随当前对话 / 自定义 CLI / 自定义 API），以及每轮自定义规则。团队记忆按项目成员权限管理。
 const ASSISTANT_RULES_MAX=4000;
 const ASSISTANT_MEMORY_MAX=4000;
 const ASSISTANT_SKILLS_MAX=20;
@@ -161,7 +161,7 @@ function assistantPrefsDraft(form){
   approvalReviewModel:String(form.approvalReviewModel?.value||'').trim(),
   instructions:form.instructions.value.trim(),
  };
- // 记忆：Main Bot 可能已经在别的对话里更新过；只提交用户在本页改过的字段，
+ // 个人偏好可能已在其他设备更新；只提交用户在本页改过的字段，
  // 省略的字段服务端保留当前值，避免旧内容把较新的记忆覆盖回去。
  if(form.memoryEnabled&&assistantPrefsUI.saved){
   const enabled=form.memoryEnabled.checked;
@@ -239,12 +239,60 @@ function assistantSkillsPanelHTML(p){
 }
 function assistantMemoryPanelHTML(p){
  const memory=p.memory||'';
- return `<section class="asst-panel"><header class="asst-panel-head"><h2>记忆</h2><p>打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。</p></header>
-  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled','跨会话记忆','关闭后 AI 助手不再读取或更新记忆，已有内容会保留。',p.memoryEnabled)}</div>
-  <label class="asst-rules-label" for="assistantPrefsMemory">记忆内容</label>
-  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。">${escapeHTML(memory)}</textarea>
-  <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div></section>`;
+ return `<section class="asst-panel"><header class="asst-panel-head"><h2>记忆</h2><p>保存常用偏好和项目约定。每条记忆单独确认，随时可以暂停或删除。</p></header>
+  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled','在个人对话中使用记忆','关闭后保留已存内容，不影响项目团队。切换后请保存页面设置。',p.memoryEnabled)}</div>
+  <details class="lf-mem-legacy" ${memory?'open':''}>
+   <summary>个人偏好 · 仅自己可见</summary>
+   <label class="asst-rules-label" for="assistantPrefsMemory">长期偏好，随页面设置一起保存</label>
+   <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="3" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="例如，提交信息用英文，在 PR 描述中附上测试命令。">${escapeHTML(memory)}</textarea>
+   <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div>
+  </details>
+  <div id="assistantMemoryLibrary"></div></section>`;
 }
+
+// The memory library saves independently of the preference form. Dispose
+// before replacing its host and on navigation, including delayed imports.
+async function mountAssistantMemoryLibrary(){
+ const box=document.querySelector('#assistantMemoryLibrary');
+ if(!box||!box.isConnected||assistantPrefsUI.memoryCleanup||!assistantPrefsSignedIn())return;
+ const user=Number(state.currentUser.id);
+ const view=document.querySelector('#assistantView');
+ let disposed=false,unmount;
+ const cleanup=()=>{
+  disposed=true;
+  observer.disconnect();
+  unmount?.();
+  if(assistantPrefsUI.memoryCleanup===cleanup)assistantPrefsUI.memoryCleanup=null;
+ };
+ const observer=new MutationObserver(()=>{
+  if(!box.isConnected||state.currentView!=='assistant'||Number(state.currentUser?.id)!==user)cleanup();
+ });
+ observer.observe(view,{attributes:true,attributeFilter:['class']});
+ observer.observe(document.querySelector('#assistantContent'),{childList:true});
+ assistantPrefsUI.memoryCleanup=cleanup;
+ try{
+  const {mountMemories}=await import('/chatbot/workspace.js');
+  if(disposed||!box.isConnected||Number(state.currentUser?.id)!==user)return;
+  const projects=(state.data.projects||[]).filter(p=>!p.restricted&&projectPeopleIds(p).includes(user));
+  unmount=mountMemories(box,{
+   request:api,t:lfT,enabled:!!assistantPrefsUI.saved?.memoryEnabled,active:state.projectFilter,
+   author:id=>userDisplay(userById(id))||lfT('项目成员','Project member'),
+   projects:projects.map(p=>({id:p.id,name:projectDisplayName(p)}))
+  });
+ }catch{
+  if(disposed||!box.isConnected)return;
+  cleanup();
+  const retry=document.createElement('button');
+  retry.type='button';retry.className='button';
+  retry.textContent=typeof lfT==='function'?lfT('重新加载记忆','Reload memory'):'重新加载记忆';
+  retry.onclick=()=>{box.replaceChildren();mountAssistantMemoryLibrary()};
+  box.replaceChildren(retry);
+ }
+}
+function editingAssistantMemory(){
+ return !!document.querySelector('#assistantMemoryLibrary [data-editing="true"]');
+}
+
 function assistantPrefsSwitchRow(name,title,help,on){
  return `<label class="asst-switch-row"><span><b>${title}</b><small>${help}</small></span><input type="checkbox" role="switch" name="${name}" ${on?'checked':''}></label>`;
 }
@@ -419,7 +467,8 @@ function assistantPrefsFormHTML(p){
   <div class="asst-actions"><button type="submit" class="button primary" id="assistantPrefsSave" disabled>${assistantPrefsUI.saving?'保存中…':'保存'}</button></div>
  </fieldset></form>`;
 }
-function destroyAssistantSelects(){
+function destroyAssistantSelects(keepMemory=false){
+ if(!keepMemory)assistantPrefsUI.memoryCleanup?.();
  for(const api of assistantPrefsUI.selectApis||[]){try{api?.destroy?.()}catch{}}
  assistantPrefsUI.selectApis=[];
  if(typeof assistantPrefsUI.docCleanup==='function'){
@@ -495,14 +544,21 @@ function captureAssistantPrefsRenderModel(form){
   skills:typeof form.querySelectorAll==='function'&&form.querySelector?.('#assistantPrefsSkills')?[...form.querySelectorAll('input[name="boundSkill"]:checked')].map(input=>input.value):(saved.skills||[]),
  };
 }
-function renderAssistantSettings(draftOverride){
+function renderAssistantSettings(draftOverride,refreshCatalogs=false){
  const host=document.querySelector('#assistantContent');if(!host)return;
- destroyAssistantSelects();
+ // A late catalog response changes the form controls only. Keep the live
+ // React root and its in-flight request for this user and this view.
+ const memory=refreshCatalogs&&assistantPrefsSignedIn()&&state.currentView==='assistant'&&assistantPrefsUI.memoryCleanup
+   ?host.querySelector('#assistantMemoryLibrary'):null;
+ destroyAssistantSelects(!!memory);
  if(!assistantPrefsSignedIn()){host.innerHTML='<section class="asst-panel asst-empty"><p>登录后可以设置 AI 助手。</p></section>';return}
  if(assistantPrefsUI.error&&!assistantPrefsUI.saved){host.innerHTML=`<section class="asst-panel asst-empty"><p>${escapeHTML(assistantPrefsUI.error)}</p><button type="button" class="button" data-assistant-prefs-retry>重试</button></section>`;host.querySelector('[data-assistant-prefs-retry]').onclick=loadAssistantSettings;return}
  if(!assistantPrefsUI.saved){host.innerHTML='<section class="asst-panel asst-empty"><p>正在读取设置…</p></section>';return}
  const viewModel=draftOverride||assistantPrefsUI.saved;
  host.innerHTML=assistantPrefsFormHTML(viewModel);
+ const slot=host.querySelector('#assistantMemoryLibrary');
+ if(memory&&slot)slot.replaceWith(memory);
+ else mountAssistantMemoryLibrary();
  const form=assistantPrefsForm(),save=form.querySelector('#assistantPrefsSave'),count=form.querySelector('#assistantPrefsCount');
  const catalogData=assistantReviewCatalogData();
  const modeSel=form.querySelector('#assistantPrefsReviewMode');
@@ -860,6 +916,7 @@ function renderAssistantSettings(draftOverride){
  form.addEventListener('change',refresh);
  refresh();
  form.onsubmit=async event=>{
+  if(editingAssistantMemory()){event.preventDefault();toast(lfT("请先完成或取消正在编辑的记忆","Finish or cancel your memory edit first."));return}
   event.preventDefault();
   if(assistantPrefsUI.saving||!assistantPrefsDirty(form))return;
   const draft=assistantPrefsDraft(form);
@@ -885,21 +942,42 @@ function renderAssistantSettings(draftOverride){
   }
  };
 }
+let assistantPrefsRevision=0;
 async function loadAssistantSettings(){
- if(!assistantPrefsSignedIn()){renderAssistantSettings();return}
- if(assistantPrefsUI.loading)return;
- const form=assistantPrefsForm();
- if(form&&assistantPrefsDirty(form))return;
+ if(!assistantPrefsSignedIn()){assistantPrefsRevision++;renderAssistantSettings();return}
+ if(assistantPrefsDirty(assistantPrefsForm())){mountAssistantMemoryLibrary();return}
+ if(assistantPrefsUI.loading||assistantPrefsUI.saving||editingAssistantMemory())return;
+ const revision=++assistantPrefsRevision,userId=state.currentUser.id;
+ const current=()=>assistantPrefsRevision===revision&&state.currentUser?.id===userId;
+ const editable=()=>current()&&!assistantPrefsUI.saving&&!assistantPrefsDirty(assistantPrefsForm())&&!editingAssistantMemory();
  assistantPrefsUI.loading=true;assistantPrefsUI.error='';
  if(!assistantPrefsUI.saved)renderAssistantSettings();
+ // Preferences are independently editable even when a model gateway is down.
+ // Late catalog responses must never reset a draft, a focused field or a save.
+ const catalogs=Promise.all([
+   typeof AgentFlowAssistantModels!=='undefined'&&AgentFlowAssistantModels?.load?AgentFlowAssistantModels.load().catch(()=>null):null,
+   api('/api/assistant/preferences/skills',{silent:true,timeoutMs:12000}).catch(()=>null)
+ ]);
+ const merge=skills=>{
+   assistantPrefsUI.skillsLoaded=Array.isArray(skills);
+   assistantPrefsUI.skills=Array.isArray(skills)?skills:[];
+ };
+ let ready=false;
+ void catalogs.then(([,skills])=>{
+   if(!editable())return;
+   if(!ready){merge(skills);return}
+   const form=assistantPrefsForm();
+   if(form&&form.contains(document.activeElement))return;
+   merge(skills);
+   if(assistantPrefsUI.saved)renderAssistantSettings(undefined,true);
+ });
  try{
-  const loadModels=typeof AgentFlowAssistantModels!=='undefined'&&AgentFlowAssistantModels?.load?AgentFlowAssistantModels.load().catch(()=>null):Promise.resolve(null);
-  const loadSkills=api('/api/assistant/preferences/skills',{silent:true}).catch(()=>null);
-  const [saved,,skills]=await Promise.all([api('/api/assistant/preferences',{silent:true}),loadModels,loadSkills]);
-  assistantPrefsUI.skillsLoaded=Array.isArray(skills);
-  if(assistantPrefsUI.skillsLoaded)assistantPrefsUI.skills=skills;
-  assistantPrefsUI.saved=saved;
+  const saved=await api('/api/assistant/preferences',{silent:true,timeoutMs:12000});
+  if(editable())assistantPrefsUI.saved=saved;
+ }catch(err){if(current())assistantPrefsUI.error=err.message||'读取设置失败'}
+ finally{
+   ready=true;
+   assistantPrefsUI.loading=false;
+   if(editable())renderAssistantSettings();
  }
- catch(err){assistantPrefsUI.error=err.message||'读取设置失败'}
- finally{assistantPrefsUI.loading=false;renderAssistantSettings()}
 }

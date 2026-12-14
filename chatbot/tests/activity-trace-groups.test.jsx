@@ -21,6 +21,18 @@ const tool = (id, detail, extra = {}) => ({
 describe("Codex-style activity trace", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  test("a plain reply reports its outcome without a missing trace warning", () => {
+    const view = render(<ActivityTrace outcome="completed" startedAt={start} finishedAt={finish} />);
+    expect(screen.getByText("回复已完成")).toBeInTheDocument();
+    expect(screen.getByText(/已处理 /)).toBeInTheDocument();
+    expect(screen.queryByText("未保存执行过程")).toBeNull();
+    expect(view.container.querySelector("details")).toBeNull();
+    view.rerender(<ActivityTrace outcome="failed" />);
+    expect(screen.getByText("回复失败")).toBeInTheDocument();
+    view.rerender(<ActivityTrace />);
+    expect(view.container).toBeEmptyDOMElement();
+  });
+
   test("loads deferred steps on open and as the reader approaches the end of a page", async () => {
     const user = userEvent.setup();
     const observe = vi.fn();
@@ -79,6 +91,43 @@ describe("Codex-style activity trace", () => {
     act(() => nextPage([{ isIntersecting: true }]));
     expect(await screen.findByText("Full archived report")).toBeInTheDocument();
     expect(loadActivity.mock.calls).toEqual([["s", 0, "r", 0, "agent"], ["s", 0, "r", 5, "agent"]]);
+  });
+
+  test("workspace startup stays visible after a completed step", () => {
+    const previous = [tool("a", "ls")];
+    const steps = mergeActivity(previous, [{ data: {kind: "status", text: "正在准备工作区…"} }]);
+    const view = render(<ReplyTimeline steps={steps} startedAt={start} live />);
+    expect(screen.getByText("正在准备工作区…")).toBeVisible();
+    const waiting = { data: { kind: "status", text: "执行器已就绪，正在等待模型响应…" } };
+    const ready = mergeActivity(steps, [waiting, waiting]);
+    view.rerender(<ReplyTimeline steps={ready} startedAt={start} live />);
+    expect(screen.getByText(waiting.data.text)).toBeVisible();
+    expect(screen.queryByText("正在准备工作区…")).toBeNull();
+    const working = mergeActivity(ready, [{data: {kind: "tool", id: "b", tool: "Write"}}]);
+    view.rerender(<ReplyTimeline steps={working} startedAt={start} live />);
+    expect(screen.queryByText("正在准备工作区…")).toBeNull();
+  });
+
+  test("an incoming editor call updates one row and remains visible when folded", async () => {
+    const event = { kind: "tool", id: "b", tool: "Write", at: start };
+    const original = mergeActivity([], [
+      {data: {kind: "text", text: "准备生成网页"}}, {data: event},
+    ]);
+    const steps = mergeActivity(original, [
+      {data: {kind: "text", text: "。"}},
+      ...[1900, 3600, 2500].map(argumentBytes => ({data: {...event, argumentBytes}})),
+    ]);
+    expect(original[0].text).toBe("准备生成网页");
+    expect(steps).toHaveLength(2);
+    expect(steps[0].text).toBe("准备生成网页。");
+    const view = render(<ReplyTimeline steps={steps} startedAt={start} live />);
+    expect(screen.getByText("正在生成文件内容")).toBeVisible();
+    expect(screen.getByText("已接收 3.5 KiB")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "收起过程"}));
+    expect(screen.getByText("正在生成文件内容 · 已接收 3.5 KiB")).toBeVisible();
+    const done = mergeActivity(steps, [{data: {kind: "toolDone", id: "b", at: finish}}]);
+    view.rerender(<ReplyTimeline steps={done} startedAt={start} live />);
+    expect(screen.queryByText(/已接收/)).toBeNull();
   });
 
   test("Docker build progress updates one visible row and settles on completion", () => {
@@ -226,4 +275,19 @@ describe("Codex-style activity trace", () => {
     await userEvent.setup().click(screen.getByText("已思考"));
     expect(screen.getByText("The user picked option A")).toBeInTheDocument();
   });
+});
+
+test("batch activity replay matches incremental updates across resets and subagents", () => {
+  const events = [];
+  for (let i = 0; i < 40; i++) {
+    const id = String(i);
+    events.push({ kind:"tool", id, tool:"Agent" }, { kind:"text", text:id });
+    if (i === 9) events.push({kind:"answerReset"});
+    events.push({kind:"tool", parent:id, id:"child", tool:"Read"}, {kind:"toolDone", id, failed:i===7});
+  }
+  const entries = events.map((data, sequence) => ({data,sequence}));
+  const batch = mergeActivity([], entries);
+  const individual = entries.reduce((a,entry) => mergeActivity(a,[entry]), []);
+  expect(batch).toEqual(individual);
+  expect(batch.filter(step => step.kind === "tool")).toHaveLength(40);
 });

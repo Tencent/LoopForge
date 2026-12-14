@@ -384,3 +384,18 @@ test('token metrics use server windows and execution rows expose per-run usage',
   assert.match(app.evaluate(`scheduleExecTokenCellHTML({jobKind:'assistant',status:'running'})`), /待统计/);
   assert.match(app.evaluate(`scheduleExecMetricsHTML({current:{total:10}})`), /Token 总消耗.*—/s);
 });
+
+test('batch details show successful runs beside escaped individual failures and deferred counts', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const html = app.evaluate(`scheduleExecDetailHTML({id:'test',status:'failed',jobKind:'dispatch',error:'one failed',skipped:1,deferred:4,
+    runs:[{runId:'ok1',issueTitle:'Started'}],
+    dispatchProblems:[{issueId:'abc',issueTitle:'<img src=x>',status:'failed',code:'timeout',reason:'bad <script>'},
+    {issueId:'def',issueTitle:'Missing repo',status:'blocked',reason:'unavailable'}]},'detail')`);
+  assert.match(html,/data-open-exec-run="ok1"/);
+  assert.match(html,/abc · &lt;img/);
+  assert.match(html,/def · Missing repo/);
+  assert.match(html,/请核对运行/);
+  assert.match(html,/本次未处理 4/);
+  assert.doesNotMatch(html,/<script>|<img/);
+});

@@ -41,6 +41,11 @@
 .hui-select-search input:focus { box-shadow: none; }
 .hui-select-search input::placeholder { color: var(--hui-tertiary); }
 .hui-select-search input::-webkit-search-cancel-button { display: none; }
+.hui-select-pages { display:flex; align-items:center; justify-content:space-between; flex:none; padding:4px 2px 0; margin-top:4px; border-top:1px solid var(--hui-border); color:var(--hui-tertiary); font:500 12px/1.3 var(--hui-sans); font-variant-numeric:tabular-nums; }
+.hui-select-pages[hidden] { display:none; }
+.hui-select-pages button { padding:6px; border:none; border-radius:6px; background:transparent; cursor:pointer; font:inherit; color:var(--hui-text); }
+.hui-select-pages button:hover:not(:disabled) { background:var(--hui-canvas); }
+.hui-select-pages button:disabled { opacity:.45; cursor:default; }
 .hui-select-options { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
 .hui-select-option {
   box-sizing: border-box;

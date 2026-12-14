@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/domain"
@@ -88,10 +89,14 @@ func extraSearchPaths() []string {
 // lookupCLI resolves a binary name against PATH first, then the common
 // user-local installation directories.
 func lookupCLI(binary string) (string, bool) {
+	return findCLI(binary, extraSearchPaths)
+}
+
+func findCLI(binary string, fallback func() []string) (string, bool) {
 	if path, err := exec.LookPath(binary); err == nil && strings.TrimSpace(path) != "" {
 		return path, true
 	}
-	for _, dir := range extraSearchPaths() {
+	for _, dir := range fallback() {
 		candidate := filepath.Join(dir, binary)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
 			return candidate, true
@@ -117,9 +122,13 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			log.Printf("managed CLI updates disabled: %v", err)
 		}
 	}
-	out := make([]domain.RunnerRuntime, 0, len(specs)+2)
-	out = append(out, builtinRuntimes()...)
-	for _, spec := range specs {
+	// Probe the actual installed versions even for managed entries. A scan
+	// holds its managed lease until all probes finish, with no cache shared
+	// across refreshes, explicit overrides, or activations.
+	fallback := sync.OnceValue(extraSearchPaths)
+	found := make([]domain.RunnerRuntime, len(specs))
+	scanProviders(ctx, len(specs), func(i int) {
+		spec := specs[i]
 		binary, managed := inventory.BinaryFor(spec.Kind)
 		if !managed {
 			binary = spec.Binary
@@ -127,9 +136,9 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 		if explicit := strings.TrimSpace(extraBinaries[spec.Kind]); explicit != "" {
 			binary, managed = explicit, false
 		}
-		path, ok := lookupCLI(binary)
+		path, ok := findCLI(binary, fallback)
 		if !ok {
-			continue
+			return
 		}
 		var env map[string]string
 		if managed {
@@ -137,7 +146,7 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 		}
 		version := probeVersion(ctx, path, spec.VersionFlags, env)
 		if version == "" && len(spec.VersionFlags) > 0 {
-			continue
+			return
 		}
 		capabilities := []string{"non_interactive"}
 		if managed && slices.Contains(enabledProviders, spec.Kind) {
@@ -146,15 +155,44 @@ func detectRuntimes(ctx context.Context, extraBinaries map[string]string, invent
 			// Inspect the installed CLI's subcommands only when asked to update.
 			capabilities = append(capabilities, domain.RuntimeCapabilityNativeUpdate)
 		}
-		out = append(out, domain.RunnerRuntime{
+		found[i] = domain.RunnerRuntime{
 			Provider:     spec.Kind,
 			BinaryPath:   path,
 			Version:      version,
 			Capabilities: capabilities,
 			Status:       domain.RuntimeStatusOnline,
-		})
+		}
+	})
+	out := builtinRuntimes()
+	for _, rt := range found {
+		if rt.Provider != "" {
+			out = append(out, rt)
+		}
 	}
 	return out
+}
+
+// Limit concurrent CLI startups (Node-based CLIs can each be expensive).
+// The caller publishes the complete snapshot in provider order.
+const runtimeProbeConcurrency = 4
+
+func scanProviders(ctx context.Context, count int, probe func(int)) {
+	slots := make(chan struct{}, runtimeProbeConcurrency)
+	var probes sync.WaitGroup
+	defer probes.Wait()
+	for i := range count {
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		probes.Go(func() {
+			defer func() { <-slots }()
+			if ctx.Err() == nil {
+				probe(i)
+			}
+		})
+	}
 }
 
 // runtimeProviderSpecs returns the CLIs to probe: every default provider in
@@ -213,6 +251,9 @@ func probeVersion(ctx context.Context, path string, flags []string, environments
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
+	// A launcher may leave an inherited stdout pipe open after exiting.
+	// Bound that wait as well as the process itself.
+	cmd.WaitDelay = 250 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
 		return ""

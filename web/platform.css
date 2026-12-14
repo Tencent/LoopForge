@@ -2543,6 +2543,45 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
 .credential-default-actions[hidden]{display:none}
 .credential-default-error{margin:8px 0 0;color:var(--hui-error);font-size:12px}
 
+/* Personal model connections. Keep provider names and the key form usable on phones. */
+#credentialPanel .credential-group-title{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+#credentialPanel .credential-group-note{grid-column:1/-1}
+#credentialPanel .credential-default-feedback,#credentialPanel [data-credential-chat]{grid-area:1/2;justify-self:end}
+#credentialPanel [data-credential-chat]{min-height:26px;color:var(--hui-accent)}
+#credentialPanel [data-credential-chat]:hover{background:var(--hui-accent-soft)}
+#returnToQuickAccess:not([hidden])~#personalSettingsContent [data-credential-chat]{display:none}
+#credentialPanel .credential-group-body{border-radius:14px;background:var(--hui-surface);box-shadow:var(--hui-ind-shadow)}
+#credentialPanel .credential-starters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding-top:14px}
+#credentialPanel .credential-starter{
+  display:flex;align-items:center;gap:10px;min-height:54px;padding:9px 12px;
+  border:1px solid var(--hui-border);border-radius:10px;background:var(--hui-surface);
+  color:var(--hui-text);font:inherit;font-size:13px;font-weight:500;text-align:start;
+  cursor:pointer;transition:background-color .16s,border-color .16s;
+}
+#credentialPanel .credential-starter>.credential-logo{width:30px;height:30px;border:0;background:var(--hui-soft)}
+#credentialPanel .credential-starter>svg{margin-inline-start:auto;flex:none;color:var(--hui-muted)}
+#credentialPanel .credential-starter:is(:hover,:focus-visible){border-color:var(--hui-border-strong);background:var(--hui-soft)}
+#credentialPanel .credential-starter:focus-visible{outline:2px solid var(--hui-focus-ring);outline-offset:2px}
+#credentialPanel .credential-starter:is(:hover,:focus-visible)>svg{color:var(--hui-accent)}
+#credentialPanel .credential-task-preparation{padding-top:14px;border-top:1px solid var(--hui-border);color:var(--hui-secondary)}
+#credentialPanel .credential-default-status,#credentialPanel [data-credential-availability]:not([hidden]){
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:9px 12px;border-radius:9px;background:var(--hui-soft);
+  color:var(--hui-secondary);font-size:12.5px;overflow-wrap:anywhere;
+}
+#credentialPanel [data-credential-availability]{margin-top:14px}
+#credentialPanel [data-credential-retry]{min-height:30px}
+#credentialPanel :is(.credential-editor-form,.credential-field,.credential-input,.credential-catalog-head>div){min-width:0}
+#credentialPanel :is(.credential-catalog-head,.credential-catalog-probe-foot,.credential-catalog-probe-fail)>div{flex-wrap:wrap}
+@container personal-settings (max-width:480px){
+  #credentialPanel .credential-starters{gap:7px}
+  #credentialPanel .credential-starter{flex-direction:column;justify-content:center;align-items:center;gap:6px;padding:10px 4px;text-align:center;font-size:12px}
+  #credentialPanel .credential-starter>svg{display:none}
+  #credentialPanel .credential-editor-form.has-catalog{padding-left:0;border:0}
+  #credentialPanel .credential-row-end{gap:2px}
+  #credentialPanel .credential-row-action [data-credential-fold-label]{display:none}
+}
+
 @container personal-settings (max-width:380px){
   .credential-list{gap:22px}
   .credential-group-title:has(.credential-group-note:not([hidden])){display:grid}
@@ -2566,7 +2605,7 @@ html[data-theme="dark"] .credential-add-panel img.hui-select-option-brand.is-mon
 .credential-logo.is-dim{filter:grayscale(1);opacity:.55}
 .credential-row-who .credential-runtime-status{color:var(--hui-warn)}
 .credential-row.is-configured .credential-logo.monochrome{position:relative}
-.credential-row.is-configured .credential-logo.monochrome::after{
+.credential-row.is-configured:has([data-status="ok"]) .credential-logo.monochrome::after{
   position:absolute;right:-3px;bottom:-3px;width:8px;height:8px;
   border:2px solid var(--hui-surface);border-radius:50%;background:var(--hui-success);
   content:"";
@@ -2860,6 +2899,18 @@ html[data-theme="dark"] .credential-scrim::before{background:rgb(0 0 0 / .55)}
 .credential-direct-help{margin-top:13px;color:var(--cr-muted);font-size:12px}
 .credential-direct-help summary{width:fit-content;padding:3px 0;cursor:pointer}
 .credential-direct-help .credential-guide{margin:6px 0 0}
+#credentialWizard .credential-connection{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#credentialWizard .credential-connection [hidden]{display:none}
+#credentialWizard .credential-connection [data-wizard-test-result]{flex:1 1 180px;line-height:1.5;overflow-wrap:anywhere}
+#credentialWizard .credential-connection [data-wizard-test]:disabled{opacity:.55}
+#credentialWizard [data-credential-hint="secret"].is-ok{color:var(--hui-muted)}
+#credentialWizard .credential-runtime-note.is-warn{color:var(--hui-secondary)}
+#credentialWizard .credential-gateway summary{width:fit-content;color:var(--hui-secondary);font-size:12.5px;cursor:pointer}
+#credentialWizard .credential-gateway[open] summary{margin-bottom:10px}
+#credentialWizard :is(.credential-field,.credential-fields,.credential-input,.credential-input select,.credential-input input){min-width:0}
+#credentialWizard .credential-dialog{max-height:calc(100dvh - 32px)}
+#credentialWizard .credential-direct-heading{flex-wrap:wrap}
+#credentialWizard .credential-vline{overflow-wrap:anywhere}
 .credential-summary{width:fit-content;max-width:92%;margin:4px 0 6px auto;padding:12px 16px;border-radius:18px 18px 7px 18px;background:color-mix(in srgb,var(--cr-elevated) 80%,transparent)}
 .credential-summary>div{display:flex;align-items:center;gap:7px;margin-bottom:8px;color:var(--cr-muted);font-size:12px;font-weight:500}
 .credential-summary dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;margin:0;font-size:13px}
@@ -3022,4 +3073,71 @@ textarea.pw-input{height:auto;min-height:64px;padding:9px 12px;line-height:1.55;
   .pw-body{padding:20px}
   .pw-footer{padding:12px 16px}
   .pw-row2,.pw-actions,.pw-status-list{grid-template-columns:1fr}
+}
+
+/* On narrow work areas the search and create actions need their own row. */
+#projectListView { container-type:inline-size }
+#projectListView .pa-ph { align-items:center; flex-wrap:wrap; margin-bottom:26px; gap:16px }
+#projectListView .pa-ph-act { min-width:0; flex-wrap:wrap; margin-left:auto; gap:10px }
+#projectListView .pa-ph p { font-size:14px; line-height:1.65; color:var(--muted) }
+#projectListView .pa-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr)); gap:16px }
+#projectListView .pa-card { padding:20px; gap:14px; min-height:0; cursor:pointer }
+#projectListView .pa-card.is-restricted { cursor:default }
+#projectListView .pa-card:hover { transform:none }
+#projectListView .pa-card h3 { font-size:17px; line-height:1.45 }
+#projectListView .pa-card-desc { min-height:0; font-size:14px }
+#projectListView .pa-card-foot { flex-wrap:wrap; padding-top:14px; gap:10px 16px }
+#projectListView .pa-stats { margin-left:0; gap:10px; font-size:13px; justify-content:flex-start }
+#projectListView .pa-stats a { text-underline-offset:4px; color:var(--muted); text-decoration:none }
+#projectListView .pa-stats a:hover { color:var(--hui-accent); text-decoration:underline }
+#projectListView .pa-settings-button {
+  padding:7px 12px; border:1px solid var(--line); font-size:13px; font-weight:500;
+  border-radius:9px; background:var(--pa-surface); color:var(--text); cursor:pointer; margin-left:auto
+}
+#projectListView .pa-settings-button:hover { background:var(--pa-elevated) }
+#projectListView .pa-avs:empty { display:none }
+#projectListView .pa-fact { font-size:12px; border-radius:6px; height:25px }
+#projectListView .pa-go { display:none }
+#projectListView .pa-mark { width:44px; height:44px; border-radius:12px }
+@container (max-width:1120px) {
+  #projectListView .pa-ph-act { width:100%; margin:0 }
+  #projectListView .pa-search { flex:1 1 195px; min-width:0 }
+  #projectListView .pa-search input { width:100%; min-width:0; height:36px }
+}
+@container (max-width:620px) {
+  #projectListView .pa-ph-act { display:grid; grid-template-columns:minmax(0,1fr) auto }
+  #currentProjectSettings { grid-column:1/-1; max-width:100%; overflow:hidden; text-overflow:ellipsis }
+  #projectListView .pa-card { padding:15px }
+  #projectListView .pa-toolbar { flex-wrap:wrap }
+}
+
+/* Only the current issue section exposes its secondary choices. */
+#issueDetailDrawer .drawer-head{background:var(--panel);border:0;padding:20px 52px 14px 22px;overflow-wrap:anywhere}
+#issueDetailDrawer .drawer-head h2{font-size:19px;margin:4px 0 6px}
+#issueDetailDrawer .drawer-head .muted{font-size:12px}
+#issueDetailTabs{margin:0 22px;padding:0;gap:4px;overflow-x:visible;flex-shrink:0}
+#issueDetailTabs button{flex:1 1 0;min-width:0;padding:10px 6px;font-size:14px}
+#issueDetailTabs .active{color:var(--text);border-color:var(--blue)}
+.issue-detail-sections:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line)}
+.issue-detail-sections button{cursor:pointer;background:none;border:0;padding:6px 11px;color:var(--muted);font-size:13px;border-radius:7px}
+.issue-detail-sections button:hover{background:var(--bg-soft);color:var(--text)}
+.issue-detail-sections button.active{color:var(--blue);background:color-mix(in srgb,var(--blue) 10%,transparent);font-weight:600}
+#issueDetailBody .detail-grid{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:4px 20px}
+#issueDetailBody .detail-fact{min-width:0}
+#issueDetailBody .detail-fact span{font-size:12px;letter-spacing:normal;color:var(--muted)}
+#issueDetailBody .detail-fact b{font-size:13px;font-weight:550;word-break:normal;overflow-wrap:anywhere}
+.issue-manage summary{color:var(--muted);cursor:pointer;font-size:13px;width:fit-content}
+.issue-manage[open] summary{margin-bottom:10px}
+.issue-chat-intro{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding-bottom:16px}
+.issue-chat-intro h3{font-size:15px;margin:0 0 4px}
+.issue-chat-intro p{font-size:13px;margin:0}
+@media(max-width:560px){
+ #issueDetailDrawer .drawer-panel{width:100vw}
+ #issueDetailDrawer .drawer-head{padding-left:14px}
+ #issueDetailTabs{gap:2px;margin:0 12px}
+ #issueDetailTabs button{flex:1;padding-inline:4px;font-size:13px}
+ #issueDetailSections .issue-detail-sections{padding:8px;gap:2px}
+ .issue-detail-sections button{padding:8px 6px;font-size:12px}
+ #issueDetailBody{padding:14px}
+ #issueDetailBody .detail-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px}
 }

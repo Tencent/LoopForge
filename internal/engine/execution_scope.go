@@ -43,17 +43,17 @@ func normalizeExecutionScope(scope string) string {
 
 func executionTargets(run domain.Run, scope string) ([]executionTarget, error) {
 	scope = normalizeExecutionScope(scope)
-	repositories := run.RepositoryContexts()
+	repositories := run.TargetRepositoryContexts()
 	if scope == domain.ExecutionScopeRun {
 		return []executionTarget{{Scope: scope, Repositories: repositories}}, nil
-	}
-	if len(repositories) == 0 {
-		return nil, errors.New("逐仓库执行需要 Run 至少绑定一个代码仓库")
 	}
 	targets := make([]executionTarget, 0, len(repositories))
 	for i := range repositories {
 		rc := repositories[i]
 		targets = append(targets, executionTarget{Scope: scope, Repository: &rc})
+	}
+	if len(targets) == 0 {
+		return nil, errors.New("逐仓库执行需要 Run 至少绑定一个代码仓库用于开发")
 	}
 	return targets, nil
 }

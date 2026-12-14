@@ -164,3 +164,76 @@ func TestCannotDisableTheLastActiveAdmin(t *testing.T) {
 		t.Fatal("the last active admin was disabled")
 	}
 }
+
+func TestOldBrowserSessionsCannotResumeAfterReactivationOrPasswordReset(t *testing.T) {
+	store, client, owner, member := platformSettingsFixture(t)
+	u, _ := store.UserByLoginName("member")
+	path := "/api/platform/accounts/" + itoa(u.ID) + "/disabled"
+	const origin = "http://localhost"
+	for _, disabled := range []string{`{"disabled":true}`, `{"disabled":false}`} {
+		if w := client.call(owner, "PUT", path, origin, disabled); w.Code != 200 {
+			t.Fatalf("change account state: %d", w.Code)
+		}
+	}
+	checkRevoked := func(cookie *http.Cookie) {
+		t.Helper()
+		if res := client.call(cookie, "GET", "/api/bootstrap", "", ""); res.Code != 401 {
+			t.Fatalf("old browser session still accepted: %d", res.Code)
+		}
+		current := client.call(cookie, "GET", "/api/auth/current", "", "")
+		if !strings.Contains(current.Body.String(), `"isGuest":true`) {
+			t.Fatal("stale browser session refreshed")
+		}
+		for _, c := range current.Result().Cookies() {
+			if c.Name == authCookieName && c.Value != "" {
+				t.Fatal("cookie refreshed after revocation")
+			}
+		}
+	}
+	checkRevoked(member)
+	fresh := client.signIn("member", "member-password")
+	if res := client.call(fresh, "GET", "/api/bootstrap", "", ""); res.Code != 200 {
+		t.Fatalf("new browser session rejected: %d", res.Code)
+	}
+	if err := store.SetLocalPassword(u.ID, "updated-local-password"); err != nil {
+		t.Fatal(err)
+	}
+	checkRevoked(fresh)
+	after := client.signIn("member", "updated-local-password")
+	if res := client.call(after, "GET", "/api/bootstrap", "", ""); res.Code != 200 {
+		t.Fatalf("new password session rejected: %d", res.Code)
+	}
+	if res := client.call(owner, "GET", "/api/bootstrap", "", ""); res.Code != 200 {
+		t.Fatal("unrelated account affected")
+	}
+}
+
+func TestPasswordWriteFailurePreservesBrowserSession(t *testing.T) {
+	store, client, _, member := platformSettingsFixture(t)
+	u, _ := store.UserByLoginName("member")
+	if err := store.DB.Exec(`CREATE TRIGGER fail_password BEFORE UPDATE ON local_accounts BEGIN SELECT RAISE(ABORT,'simulated password write failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetLocalPassword(u.ID, "changed-password"); err == nil {
+		t.Fatal("expected simulated write failure")
+	}
+	if !store.CheckLocalPassword(u.ID, "member-password") {
+		t.Fatal("password changed after rollback")
+	}
+	if res := client.call(member, "GET", "/api/bootstrap", "", ""); res.Code != 200 {
+		t.Fatal("session revoked despite rollback")
+	}
+}
+
+func TestBrowserSessionRequiresAvailableIdentityStore(t *testing.T) {
+	store, client, _, member := platformSettingsFixture(t)
+	if err := store.DB.Exec("ALTER TABLE users RENAME TO unavailable_users").Error; err != nil {
+		t.Fatal(err)
+	}
+	if res := client.call(member, "GET", "/api/bootstrap", "", ""); res.Code != 401 {
+		t.Fatalf("session accepted without identity store: %d", res.Code)
+	}
+	if res := client.call(member, "GET", "/api/auth/current", "", ""); res.Code != 503 {
+		t.Fatalf("unexpected identity lookup status: %d", res.Code)
+	}
+}

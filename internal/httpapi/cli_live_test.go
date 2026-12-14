@@ -163,6 +163,7 @@ func liveCLIUser(kind string, item liveCLIConfig) (domain.User, string) {
 	switch kind {
 	case "codebuddy":
 		user.CodeBuddyAPIKey = item.Key
+		user.CodeBuddyBaseURL = item.BaseURL
 		user.CodeBuddyInternetEnvironment = item.Environment
 	case "codex":
 		user.CodexAPIKey = item.Key

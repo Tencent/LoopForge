@@ -23,7 +23,10 @@ import (
 // earlier workspace of this conversation on the same execution machine). Empty
 // workspaces start empty so the agent clones, branches, commits and pushes with
 // its own git using the requester's Git credentials.
-const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置、AI 助手设置里倾向的环境或 generic-docker）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
+const managedWorkspaceUnavailable = "OpenSandbox 没有可用的原生沙箱。请在沙箱管理中为项目配置非特权 Linux 原生沙箱，并检查执行机器的 bubblewrap 支持。"
+
+const workspaceDefaultGuide = "、AI 助手设置里倾向的环境或 generic-docker"
+const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置` + workspaceDefaultGuide + `）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
 
 func workspaceOpenDescriptor() agentToolDescriptor {
 	return agentToolDescriptor{
@@ -38,13 +41,24 @@ func workspaceOpenDescriptor() agentToolDescriptor {
 // choose from, so the model can pick without extra lookups.
 func (h *agentToolGateway) workspaceOpenDescriptorFor(s *AgentToolSession) agentToolDescriptor {
 	d := workspaceOpenDescriptor()
+	managed := domain.IsOpenSandboxRunner(s.ExecutionRunnerID)
+	if managed {
+		d.InputSchema = json.RawMessage(strings.Replace(workspaceOpenSchema, workspaceDefaultGuide, "或执行机器支持的 Linux 原生沙箱", 1))
+	}
 	var b strings.Builder
 	b.WriteString(d.Description)
 	if fixed := strings.TrimSpace(s.SandboxProfileID); fixed != "" {
 		fmt.Fprintf(&b, "\n\n用户已在高级设置中指定运行环境 %s，不要填 sandboxProfileId。", fixed)
 	} else {
 		choices, preferred := h.conversationSandboxChoices(s)
-		fmt.Fprintf(&b, "\n\n可选运行环境（sandboxProfileId，%s）：", workspaceSandboxGuide(choices, preferred))
+		switch {
+		case managed && preferred == "":
+			b.WriteString("\n\n" + managedWorkspaceUnavailable)
+		case managed:
+			fmt.Fprintf(&b, "\n\nOpenSandbox 仅支持非特权 Linux 原生沙箱，默认使用 %s。可选运行环境（sandboxProfileId）：", preferred)
+		default:
+			fmt.Fprintf(&b, "\n\n可选运行环境（sandboxProfileId，%s）：", workspaceSandboxGuide(choices, preferred))
+		}
 		for _, profile := range choices {
 			name := profile.Name
 			if profile.Driver != "" && profile.Driver != domain.SandboxDriverDocker {
@@ -82,8 +96,8 @@ func conversationSandboxKind(profile domain.SandboxProfile) string {
 
 // conversationSandboxChoices lists the environments the agent may open for
 // this conversation, sandboxes of the speaker's preferred kind first, and the
-// one it should use by default: empty without a preference or a sandbox of
-// that kind.
+// one it should use by default. Managed runners require a native default
+// even when the speaker normally uses Docker.
 func (h *agentToolGateway) conversationSandboxChoices(s *AgentToolSession) ([]domain.SandboxProfile, string) {
 	choices := h.repo.ConversationSandboxes(s.ProjectID)
 	nativeAvailable := runtime.NativeSandboxAvailable
@@ -91,9 +105,32 @@ func (h *agentToolGateway) conversationSandboxChoices(s *AgentToolSession) ([]do
 		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
 		nativeAvailable = runner.SupportsNativeSandbox
 	}
+	managed := domain.IsOpenSandboxRunner(s.ExecutionRunnerID)
 	choices = slices.DeleteFunc(choices, func(profile domain.SandboxProfile) bool {
+		if managed && (profile.Privileged || conversationSandboxKind(profile) != domain.SandboxDriverNative) {
+			return true
+		}
 		return conversationSandboxKind(profile) == domain.SandboxDriverNative && !nativeAvailable(profile.Driver)
 	})
+	if managed {
+		// Never fall back to generic-docker on managed runners. Prefer the
+		// project's own profiles, then shared ones, with a stable ID tie-break.
+		slices.SortFunc(choices, func(a, b domain.SandboxProfile) int {
+			if a.ProjectID != b.ProjectID {
+				if a.ProjectID == s.ProjectID {
+					return -1
+				}
+				if b.ProjectID == s.ProjectID {
+					return 1
+				}
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
+		if len(choices) == 0 {
+			return choices, ""
+		}
+		return choices, choices[0].ID
+	}
 	prefer := h.repo.AssistantPreferences(s.UserID).WorkspaceDriver
 	if prefer == "" {
 		return choices, ""
@@ -490,6 +527,9 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		}
 		if !reuse && wanted == "" {
 			_, wanted = h.conversationSandboxChoices(s)
+			if wanted == "" && domain.IsOpenSandboxRunner(s.ExecutionRunnerID) {
+				return binding, errors.New(managedWorkspaceUnavailable)
+			}
 		}
 		if !reuse && wanted != "" {
 			// Coming back to an environment this conversation used before resumes

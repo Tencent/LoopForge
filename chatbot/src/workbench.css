@@ -1,0 +1,229 @@
+.chat-shell .history-empty {
+  margin:18px 7px;
+  display:flex;
+  align-items:center;
+  gap:9px;
+  color:var(--muted);
+  font-size:13px;
+  line-height:20px;
+  text-wrap:balance;
+}
+.history-empty > svg { flex:none; opacity:.8 }
+.chat-shell.home-shell .home-welcome-lead { font-size:14px; line-height:1.65; max-width:95%; text-wrap:balance }
+.chat-shell.home-shell .empty-conversation .composer {
+  border-radius:19px;
+  border-color:color-mix(in srgb,var(--text) 15%,transparent);
+  box-shadow:0 6px 24px #1525570b,0 2px 4px #17205705;
+}
+.chat-shell.home-shell .empty-conversation .composer:focus-within {
+  border-color:var(--home-blue);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--home-blue) 10%,transparent),0 6px 24px #1525570b;
+}
+.chat-shell.home-shell .composer textarea { font-size:16px; line-height:1.65 }
+.chat-shell.home-shell .composer-context { background:transparent; margin-inline:0; padding:0 0 9px }
+.chat-shell .composer-context .project-picker.is-unset { background:none; border:0; padding-inline:6px }
+.chat-shell .project-picker.is-unset :is(svg,span) { color:var(--muted) }
+.chat-shell .connect-model, .example-dialog footer button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+  gap:6px;
+  padding:0 14px;
+  min-height:36px;
+  background:#3659d8;
+  color:white;
+  font-size:13px;
+  font-weight:560;
+  border:0;
+  border-radius:11px;
+  cursor:pointer;
+}
+.chat-shell .connect-model:hover, .example-dialog footer button:hover { background:#2647bd }
+.home-shell .home-starters { margin:28px auto 0; display:grid; gap:17px }
+.example-caption, .sample-title, .example-dialog header, .example-dialog footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.example-caption { font-size:12px; color:var(--muted); margin:0 1px 12px }
+.sample-title { font-size:14px; color:var(--text); font-weight:560 }
+.example-row { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px }
+.example-row button {
+  display:grid;
+  min-width:0;
+  padding:0;
+  background:var(--surface);
+  text-align:left;
+  border:1px solid var(--home-border);
+  border-radius:15px;
+  overflow:hidden;
+}
+.example-row button:hover, .example-row button:focus-visible {
+  border-color:color-mix(in srgb,var(--home-blue) 65%,var(--home-border));
+  box-shadow:0 4px 14px #1525570c;
+}
+.sample-title { padding:13px 15px }
+.sample-title svg { color:var(--muted) }
+.sample-canvas { overflow:hidden; container-type:inline-size; color:#192546; font-size:14px }
+.sample-canvas > div { height:100%; text-align:left }
+.example-row .sample-canvas { height:104px }
+.sample-page { background-position:center 56%; background-size:cover; padding:7cqw }
+.sample-page > * { display:block }
+.sample-page b { font-size:6.5cqw; letter-spacing:-.055em }
+.sample-page span { font-size:3.7cqw; margin-top:1.6cqw }
+.sample-page p { font-size:2.9cqw; margin:2cqw 0 }
+.sample-report { display:flex; align-items:center; gap:6cqw; background:linear-gradient(125deg,#e5f8f5,#c8ece5); padding:6cqw 8cqw; color:#134b46 }
+.sample-report b, .sample-report span { display:block; font-variant-numeric:tabular-nums }
+.sample-report small { font-size:4cqw }
+.sample-report b { font-size:9cqw; letter-spacing:-.06em }
+.sample-report span { font-size:4.3cqw; color:#04765c }
+.visit-chart { display:flex; gap:4%; align-items:flex-end; height:26cqw; flex:1 }
+.visit-chart i { flex:1; background:linear-gradient(#4bb4a5,#87d2c8); border-radius:1.25cqw 1.25cqw .4cqw .4cqw; position:relative }
+.visit-chart i:last-child { background:#147a72 }
+.visit-chart small { position:absolute; bottom:104%; font-size:2.4cqw; font-style:normal; left:50%; transform:translateX(-50%) }
+.sample-plan { background:linear-gradient(120deg,#fff3e5,#ffdfce); padding:7cqw 17cqw 0; color:#4d342a }
+.sample-plan > div { border-radius:4cqw; background:#fffcf9; box-shadow:0 3px 18px #914a3216; padding:5cqw 7cqw }
+.example-row .sample-plan > div { transform:rotate(-5deg); box-shadow:0 2px 7px #ad683d14, 4cqw 2cqw #ffbda1, 7cqw 4cqw #ed8b62 }
+.sample-plan span { display:flex; align-items:center; margin-top:3cqw; gap:3cqw; font-size:3cqw }
+.sample-plan b { font-size:5cqw }
+.sample-plan i { width:4cqw; height:4cqw; border:1px solid #e78661; border-radius:1cqw; flex:none }
+.sample-plan em { border-radius:1cqw; width:74%; height:2cqw; background:#edc6b4 }
+.sample-plan span:nth-child(3) em { width:54% }
+.start-examples [role=tabpanel][hidden] { display:none }
+.start-tabs { display:inline-flex; gap:20px; align-items:center }
+.start-tabs button {
+  position:relative; padding:6px 0 10px; font-size:14px; line-height:20px;
+  font-weight:500; color:var(--muted); background:transparent; border:0;
+}
+.start-tabs button[aria-selected=true], .start-tabs button:hover { color:var(--text) }
+.start-tabs button[aria-selected=true] { font-weight:620 }
+.start-tabs button[aria-selected=true]::after {
+  content:""; position:absolute; inset:auto 0 1px; height:2px; background:var(--home-blue); border-radius:3px
+}
+.start-examples button:focus-visible { outline:2px solid var(--home-blue); outline-offset:3px }
+.workspace-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px }
+.workspace-actions button {
+  display:grid; grid-template-columns:1fr auto; align-content:center; align-items:center; gap:14px 5px;
+  min-height:152px; padding:17px 18px; border-radius:15px; color:var(--text);
+  text-align:left; border:1px solid var(--home-border); background:var(--surface);
+}
+.tool-glyph {
+  display:grid; place-items:center; height:34px; width:34px; border-radius:10px; color:var(--home-blue);
+  background:color-mix(in srgb,currentColor 10%,transparent);
+}
+[data-starter=environment] .tool-glyph { color:light-dark(#127565,#5ad6be) }
+[data-starter=sop] .tool-glyph { color:light-dark(#905026,#ffad82) }
+.tool-caption { display:grid; gap:4px; grid-column:1; font-size:13px; line-height:1.55; color:var(--muted) }
+.tool-caption strong { font-weight:560; font-size:15px; color:var(--text) }
+.workspace-actions button > svg { color:var(--muted); grid-column:2; grid-row:2 }
+.workspace-actions button:hover { background:var(--hover); border-color:color-mix(in srgb,var(--home-blue) 45%,var(--home-border)) }
+.example-dialog header button:hover { color:var(--text); background:var(--hover, #8881) }
+.example-dialog {
+  margin:auto;
+  width:min(550px,calc(100% - 24px));
+  max-height:calc(100dvh - 32px);
+  border-radius:20px;
+  background:var(--surface);
+  color:var(--text);
+  border:1px solid var(--home-border);
+  padding:0;
+  box-shadow:0 20px 75px #121b3029;
+  overscroll-behavior:contain;
+}
+.example-dialog::backdrop { background:#10152752; backdrop-filter:blur(3px) }
+.example-dialog > div { padding:20px 24px 24px; font-size:14px; line-height:1.7 }
+.example-dialog header { font-size:17px }
+.example-dialog header button { display:grid; place-items:center; width:32px; height:32px; background:none; color:inherit; border:0; border-radius:8px }
+.example-dialog .sample-canvas { border-radius:13px; margin:16px 0 20px }
+.example-dialog .sample-page { height:auto; aspect-ratio:1.6; background-position:50% 40% }
+.example-dialog .sample-page p { margin-top:25cqw; color:white; text-shadow:0 1px 3px #001d74 }
+.example-dialog .sample-plan { padding:6cqw 10cqw }
+.example-dialog .sample-plan p { font-size:2.8cqw; margin:3cqw 0 0; color:#8a462e }
+.example-dialog .sample-report { gap:4cqw; padding:7cqw 6cqw; flex-wrap:wrap }
+.example-dialog .sample-report p { margin:0; font-size:max(12px,3cqw); line-height:1.6 }
+.example-dialog > div > p { color:var(--muted); margin:6px 0 18px; font-size:14px; text-wrap:pretty }
+.example-dialog footer { color:var(--muted); font-size:12px; flex-wrap:wrap }
+@container home-main (max-width:580px) {
+  .example-row { grid-template-columns:1fr; gap:8px }
+  .example-row button { grid-template-columns:94px minmax(0,1fr); align-items:center; border-radius:12px }
+  .example-row .sample-canvas { height:57px }
+  .sample-title { font-size:13px; padding:0 12px }
+  .example-caption { font-size:11px }
+  .start-tabs { gap:16px }
+  .example-caption > span { display:none }
+  .workspace-actions { grid-template-columns:1fr; gap:8px }
+  .workspace-actions button { min-height:64px; grid-template-columns:auto 1fr auto; gap:10px; padding:10px 12px }
+  .workspace-actions button > svg, .tool-caption { grid-column:auto; grid-row:auto }
+  .tool-caption { gap:1px; font-size:12px }
+  .tool-caption strong { font-size:14px }
+  .home-shell .home-starters { gap:12px; margin-top:18px }
+  .chat-shell.home-shell .home-welcome-lead { font-size:13px }
+  .chat-shell .connect-model { font-size:12px; padding:0 10px; gap:4px }
+}
+@container home-main (max-width:310px) {
+  .connect-model svg, .example-caption span { display:none }
+}
+@media(max-height:720px) and (min-width:830px) {
+  .example-row .sample-canvas { height:80px }
+  .chat-shell.home-shell .welcome.home-welcome { margin-bottom:14px }
+  .home-shell .home-starters { margin-top:18px; gap:10px }
+}
+.schedule-retry { display:flex; justify-content:space-between; gap:8px; align-items:center; color:var(--text); font-size:13px; padding:10px }
+.schedule-retry button { background:none; border:0; color:var(--home-blue,var(--text)); padding:6px 8px; border-radius:8px }
+.schedule-retry button:hover { background:var(--hover,#8881) }
+@container home-main (max-width:310px) {
+  .chat-shell.home-shell .composer-context .context-pill span { max-width:68px; overflow:hidden; text-overflow:ellipsis }
+  .chat-shell.home-shell .composer-context .project-picker span { flex-shrink:0 }
+}
+
+/* Render the same chronology in saved replies, live chat and LOOP node history. */
+.execution-trace { --activity-text:color-mix(in srgb,var(--text) 70%,var(--surface)); --activity-target:var(--activity-text) }
+.execution-trace .execution-summary-row { flex-wrap:wrap; row-gap:5px; font-size:13px }
+.execution-trace > summary { cursor:pointer }
+.execution-trace .execution-body {
+  margin:0 0 14px 4px;
+  padding:3px 0 4px 15px;
+  border-left:2px solid color-mix(in srgb,var(--text) 13%,transparent);
+  gap:7px;
+}
+.execution-trace.is-live .execution-body { border-left-color:color-mix(in srgb,#5176e8 45%,transparent) }
+.trace-tools { display:inline-flex; gap:7px; font-variant-numeric:tabular-nums; align-items:baseline; flex-wrap:wrap }
+.trace-tools span { color:var(--danger,#b95937) }
+.trace-stage,.trace-transfer { font-size:13px; line-height:1.55; color:var(--activity-text); font-variant-numeric:tabular-nums }
+.trace-stage { display:flex; align-items:center; gap:7px; padding:5px 0 7px; overflow-wrap:anywhere }
+.trace-stage svg { color:var(--accent,#4164ce); flex-shrink:0 }
+.trace-transfer { white-space:nowrap; font-size:12px }
+.execution-step-title:has(.trace-transfer) { flex-wrap:wrap; row-gap:3px }
+.trace-action,.trace-toggle { color:var(--text); font-weight:500; padding:3px 0 3px 4px }
+.trace-toggle { display:inline-flex; gap:4px; align-items:center; font:inherit; background:none; border:0; cursor:pointer }
+.trace-toggle[aria-expanded=true] svg { transform:rotate(90deg) }
+.trace-toggle:hover,.execution-trace > summary:hover .trace-action { text-decoration:underline; text-underline-offset:3px }
+@container home-main (max-width:310px) {
+  .home-welcome-sweep { display:none }
+}
+
+/* Keep the editor visible while an executor is installed. */
+.chat-shell .runtime-cli-notice {
+  border:1px solid var(--home-border,var(--line));
+  background:color-mix(in srgb,var(--home-blue,#4264d9) 5%,var(--surface));
+  color:var(--text);
+  padding:11px 14px;
+  border-radius:13px;
+  margin:0 0 12px;
+}
+.chat-shell .runtime-cli-notice > svg { color:var(--home-blue,#4264d9) }
+.chat-shell .runtime-cli-notice > span { min-width:165px; text-wrap:pretty }
+.chat-shell .runtime-cli-notice > .cli-install-action { gap:8px; justify-content:space-between }
+.chat-shell .runtime-cli-notice > .cli-install-action:is([data-install-status=missing],[data-install-status=checking]) {
+  flex:0 0 auto;
+  margin-left:auto;
+}
+.chat-shell .runtime-cli-notice .cli-install-action button {
+  padding:0 12px; height:33px; background:#3659d8; color:white; border:0; border-radius:9px;
+}
+.chat-shell .runtime-cli-notice .cli-install-action button:hover { background:#2647bd }
+.chat-shell .runtime-cli-notice .cli-install-error { flex:1 1 200px; font-size:13px; line-height:1.65 }
+.chat-shell .runtime-cli-notice .cli-install-progress { background:none; padding:5px 0; border:0 }
+.chat-shell .runtime-cli-notice .cli-install-stages { display:none }

@@ -89,6 +89,7 @@ import { useLocalConversations } from "./useLocalConversations.js";
 import SessionContextMenu from "./SessionContextMenu";
 import { usePanelPresence } from "./usePanelPresence";
 import HomeWelcome from "./HomeWelcome";
+import StartExamples from "./StartExamples";
 import ModelPicker from "./ModelPicker";
 import ModelProviderIcon, { hasProviderLogo } from "./ModelProviderIcon";
 import PermissionPicker, { normalizeApprovalMode } from "./PermissionPicker";
@@ -101,6 +102,7 @@ import "../../web/app/knowledge-refs.js";
 import "../../web/app/knowledge-refs.css";
 import SandboxPicker from "./SandboxPicker";
 import ExecutionMachinePicker from "./ExecutionMachinePicker";
+import { executionLocked } from "./execution-target.js";
 import { shouldRevealTitle, titleRevealTiming } from "./title-reveal.js";
 import {
   THEME_KEY,
@@ -522,6 +524,7 @@ export default function App() {
     try { localStorage.setItem(environmentVisibilityKey, JSON.stringify(next)); } catch {}
   }
   function startNewChat() {
+    if (!sidebarViewport().matchMedia("(min-width:1001px)").matches) setSidebar(false);
     setSidebarTab("personal");
     setIssueDraft(null);
     setIssueMention(null);
@@ -553,6 +556,8 @@ export default function App() {
   const newDraftSlot = issueDraft && issueDraft.projectId === chat.projectId ? "issue:" + issueDraft.issueId : "new:" + chat.projectId;
   const draftKeyPrefix = `agentflow.native-chat.draft.${chat.user?.id || "guest"}.`;
   const draftKey = draftKeyPrefix + (chat.activeId || newDraftSlot);
+  const [restoredDraftKey, setRestoredDraftKey] = useState(null);
+  const draftPending = !chat.user || restoredDraftKey !== draftKey;
   const visibleDraft = useRef(null);
   visibleDraft.current = { key: draftKey, text, attachments, references };
   const approvalOwner = realChat.user?.isGuest ? "guest" : realChat.user?.id;
@@ -711,6 +716,8 @@ export default function App() {
     : "个人对话和已发送的附件仅自己可见。";
   const sessionLoading = !!chat.activeId && chat.session?.id !== chat.activeId;
   const composerLoading = sessionLoading || chat.replyStatePending;
+  const machinePending = !chat.local && !chat.user?.isGuest && !executionLocked(chat.session)
+    && chat.machinesReady === false;
   const hasComposerExecutor = !!chat.executor || chat.local;
   const cliInstalled = isCLIInstallNotice(chat.error);
   const needsExecutor = chat.ready && chat.user && !chat.user.isGuest && !chat.readOnly &&
@@ -846,6 +853,10 @@ export default function App() {
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
+    const onBreakpoint = () => {
+      apply();
+      setSidebar(wide.matches);
+    };
     const onStorage = (event) => {
       if (
         !event.key ||
@@ -854,10 +865,10 @@ export default function App() {
       ) apply();
     };
     apply();
-    wide.addEventListener("change", apply);
+    wide.addEventListener("change", onBreakpoint);
     window.addEventListener("storage", onStorage);
     return () => {
-      wide.removeEventListener("change", apply);
+      wide.removeEventListener("change", onBreakpoint);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -883,22 +894,25 @@ export default function App() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
-  useEffect(() => {
-    if (!chat.user) return;
-    const value = readJSON(draftKey, {});
+  // Restore before paint. A ref alone changes immediately, while the composer
+  // still holds the previous account/project until the next React commit.
+  useLayoutEffect(() => {
+    const key = chat.user ? draftKey : null;
+    const value = key ? (readJSON(key, {}) || {}) : {};
     setText(value.text || "");
     setAttachments(value.attachments || []);
     setReferences(value.references || []);
     draftOrigin.current = value.copiedFrom || null;
-    draftReady.current = draftKey;
-  }, [draftKey, chat.user?.id]);
+    draftReady.current = key;
+    setRestoredDraftKey(key);
+  }, [draftKey, chat.user?.id, !!chat.user]);
   useEffect(() => {
-    if (!chat.user || draftReady.current !== draftKey) return;
+    if (draftPending || draftReady.current !== draftKey) return;
     persistDraft(draftKey, {
       text, attachments, references,
       ...(draftOrigin.current && { copiedFrom: draftOrigin.current }),
     });
-  }, [text, attachments, references, draftKey, chat.user?.id]);
+  }, [text, attachments, references, draftKey, draftPending]);
   // A requirement handed over by the workbench ("创建并去对话澄清") opens a
   // new conversation with the requirement already @-mentioned. It waits for
   // the new conversation's draft to load so the draft does not overwrite it.
@@ -1112,7 +1126,7 @@ export default function App() {
     closeMenu();
   }
   async function submit() {
-    if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftReady.current !== draftKey ||
+    if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftPending || machinePending || draftReady.current !== draftKey ||
         (!chat.activeId && savingDraftApproval.current)) return;
     follow.current = true;
     const snapshot = draftSnapshot({ text, attachments, references });
@@ -1306,6 +1320,8 @@ export default function App() {
   const [collapsedTasks, setCollapsedTasks] = useState({});
   const [expandedTasks, setExpandedTasks] = useState({});
   const [scheduleJobs, setScheduleJobs] = useState([]);
+  const [scheduleLoad, setScheduleLoad] = useState("idle");
+  const [scheduleAttempt, setScheduleAttempt] = useState(0);
   const enabledPromptJobs = scheduleJobs.filter((job) => job.skipDispatch && job.enabled).length;
   const [runningScheduleId, setRunningScheduleId] = useState("");
 
@@ -1337,14 +1353,23 @@ export default function App() {
 
   const loadScheduleJobs = useCallback(() => {
     if (!chat.ready || chat.local) return;
+    const request = new AbortController();
     let alive = true;
-    api("/api/schedule-jobs")
+    const timeout = setTimeout(() => request.abort(), 12000);
+    setScheduleLoad("loading");
+    api("/api/schedule-jobs", { signal: request.signal })
       .then((list) => {
-        if (alive && Array.isArray(list)) setScheduleJobs(list);
+        if (!alive) return;
+        if (!Array.isArray(list)) throw new Error("Invalid schedule response");
+        setScheduleJobs(list);
+        setScheduleLoad("ready");
       })
-      .catch(() => {});
+      .catch(() => { if (alive) setScheduleLoad("error"); })
+      .finally(() => clearTimeout(timeout));
     return () => {
       alive = false;
+      clearTimeout(timeout);
+      request.abort();
     };
   }, [chat.ready, chat.local]);
 
@@ -1352,7 +1377,7 @@ export default function App() {
     if (!chat.ready || chat.local) return;
     if (sidebarTab !== "scheduled" && !isViewingScheduled) return;
     return loadScheduleJobs();
-  }, [chat.ready, chat.local, sidebarTab, isViewingScheduled, loadScheduleJobs]);
+  }, [chat.ready, chat.local, sidebarTab, isViewingScheduled, loadScheduleJobs, scheduleAttempt]);
 
   async function runScheduledJobNow(jobId) {
     if (!jobId || runningScheduleId) return;
@@ -1613,7 +1638,7 @@ export default function App() {
           }
           setSessionContext(null);
           chat.open(s.id);
-          if (innerWidth < 850) setSidebar(false);
+          if (!sidebarViewport().matchMedia("(min-width:1001px)").matches) setSidebar(false);
         }}
       >
         <span
@@ -2110,6 +2135,14 @@ export default function App() {
                     + 新建
                   </button>
                 </div>
+                {scheduleLoad === "error" ? (
+                  <div role="alert" className="schedule-retry">
+                    {uiText("无法更新任务列表", "Could not refresh tasks")}
+                    <button type="button" onClick={() => setScheduleAttempt(value => value + 1)}>
+                      {uiText("重试", "Retry")}
+                    </button>
+                  </div>
+                ) : null}
                 {scheduledGroupMode === "task" ? (
                   scheduledTaskGroups.length ? (
                     scheduledTaskGroups.map((group) => {
@@ -2247,7 +2280,7 @@ export default function App() {
                   ) : (
                     <div className="empty-session-list">
                       <p className="end-label">
-                        {chat.ready ? "还没有定时任务会话" : "正在连接…"}
+                        {scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? "还没有定时任务会话" : "正在连接…"}
                       </p>
                     </div>
                   )
@@ -2281,7 +2314,7 @@ export default function App() {
                     ) : (
                       <div className="empty-session-list">
                         <p className="end-label">
-                          {chat.ready ? "还没有定时任务会话" : "正在连接…"}
+                          {scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? "还没有定时任务会话" : "正在连接…"}
                         </p>
                       </div>
                     )}
@@ -2379,7 +2412,12 @@ export default function App() {
                 {!sidebarSections.pinnedSessions.length &&
                 !sidebarSections.groups.length ? (
                   <div className="empty-session-list">
-                    <p className="end-label">
+                    {chat.ready && !archived && !mineOnly ? (
+                      <div className="history-empty">
+                        <HarnessIcon name="chat" size={16} aria-hidden="true" />
+                        <span>{uiText("新对话会保存在这里", "New chats will appear here")}</span>
+                      </div>
+                    ) : <p className="end-label">
                       {chat.ready
                         ? archived
                           ? "还没有归档会话"
@@ -2387,7 +2425,7 @@ export default function App() {
                             ? "还没有你参与的会话"
                             : "还没有会话"
                         : "正在连接…"}
-                    </p>
+                    </p>}
                   </div>
                 ) : null}
               </>
@@ -2395,7 +2433,7 @@ export default function App() {
           </div>
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
-              <span>{uiText(
+              <span>{scheduleLoad === "ready" && uiText(
                 `${enabledPromptJobs} 个任务启用中`,
                 `${enabledPromptJobs} ${enabledPromptJobs === 1 ? "task" : "tasks"} enabled`,
               )}</span>
@@ -2709,13 +2747,13 @@ export default function App() {
               />
           </MessageHistory>
         ) : (
-          <HomeWelcome />
+          <HomeWelcome needsModel={needsExecutor} />
         )}
         <div className="composer-region">
           <div className="composer-column">
             {chat.error && !(chat.generation?.failure && chat.error === chat.generation.error) ? (
               <div className={cliInstalled ? "chat-error cli-install-success" : "chat-error"}>
-                <span role={cliInstalled ? "status" : "alert"}>{displayCLIInstallNotice(chat.error)}</span>
+                <span role={cliInstalled ? "status" : "alert"}>{displayCLIInstallNotice(chat.error, { firstUse: !chat.activeId })}</span>
                 <CredentialAction text={chat.error} />
                 <CLIInstallAction text={chat.error} onResult={chat.adoptCLIInstall} />
                 <IconButton label="关闭提示" onClick={() => chat.setError("")}>
@@ -2727,10 +2765,9 @@ export default function App() {
               <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
                 <span role="status" data-i18n-skip="">
-                  {uiText(
-                    `${chat.missingServerCLI.name} 未安装在平台服务器上。${chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}`,
-                    `${chat.missingServerCLI.name} is not installed on the platform server.${chat.missingServerCLI.serverInstallable ? "" : " Ask an administrator to install it."}`,
-                  )}
+                  {chat.missingServerCLI.serverInstallable
+                    ? uiText(`首次使用需要安装 ${chat.missingServerCLI.name}。草稿会为你保留。`, `Install ${chat.missingServerCLI.name} to get started. Your draft will be kept.`)
+                    : uiText(`请联系管理员在服务器上安装 ${chat.missingServerCLI.name}。`, `Ask your administrator to install ${chat.missingServerCLI.name} on the server.`)}
                 </span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
@@ -2741,7 +2778,7 @@ export default function App() {
                 ) : null}
               </div>
             ) : null}
-            {needsExecutor ? (
+            {needsExecutor && chat.activeId ? (
               <div className="credential-notice" role="status">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
                 <span>添加一个执行器即可开始对话</span>
@@ -2835,7 +2872,7 @@ export default function App() {
                             ? projectName
                             : chat.activeId
                               ? "绑定项目"
-                              : "选择项目"}
+                              : uiText("个人对话", "Personal chat")}
                         </span>
                         <HarnessIcon name="chevron-down" size={12} />
                       </button>
@@ -2868,7 +2905,7 @@ export default function App() {
                   onResume={chat.resumeQueue}
                   onSendNow={chat.sendNow}
                 />
-                <div className="composer">
+                <div className="composer" aria-busy={draftPending} inert={draftPending}>
                   {attachments.length || pendingAttachments.length ? (
                     <div className="composer-attachments">
                       {pendingAttachments.map((a) => (
@@ -2952,7 +2989,8 @@ export default function App() {
                     textareaProps={{
                       "aria-label": "消息",
                       rows: 2,
-                      placeholder: chat.activeId ? "告诉我接下来想做点什么" : "聊聊你的想法，或交给我一件事",
+                      disabled: draftPending,
+                      placeholder: draftPending ? uiText("正在恢复草稿…", "Restoring draft…") : chat.activeId ? "告诉我接下来想做点什么" : uiText("描述你想完成的任务，或从下方选一个示例…", "Describe a task, or try an example below…"),
                       onInput: (e) => {
                         e.target.style.height = "auto";
                         e.target.style.height = Math.min(e.target.scrollHeight, 220) + "px";
@@ -3058,6 +3096,7 @@ export default function App() {
                         onOpenChange={(open) => setMenu(open ? { type: "executor" } : null)}
                       />
                     ) : null}
+                    {!needsExecutor || chat.activeId ? <>
                     <ModelPicker
                       models={hasComposerExecutor ? chat.models : []}
                       disabled={composerLoading || !hasComposerExecutor}
@@ -3082,6 +3121,7 @@ export default function App() {
                       open={menu?.type === "effort"}
                       onOpenChange={(open) => setMenu(open ? { type: "effort" } : null)}
                     />
+                    </> : null}
                     <PermissionPicker
                       disabled={sessionLoading || isWorkflowDraftRequest}
                       value={isWorkflowDraftRequest ? "confirm" : approval}
@@ -3106,13 +3146,27 @@ export default function App() {
                         <HarnessIcon name="chat-stop" size={14} />
                       </button>
                     ) : null}
-                    {!chat.busy || text.trim() || attachments.length ? (
+                    {machinePending && chat.machineError ? (
+                      <button type="button" className="connect-model" title={chat.machineError}
+                        onClick={() => void chat.refreshMachines()}>
+                        <HarnessIcon name="refresh" size={16} />
+                        {uiText("重连执行环境", "Reconnect")}
+                      </button>
+                    ) : needsExecutor && !chat.activeId ? (
+                      <button type="button" className="connect-model" onClick={() => openCredentialSettings("executors")}>
+                        <HarnessIcon name="sparkles" size={16} />
+                        {uiText("连接模型", "Connect a model")}
+                      </button>
+                    ) : !chat.busy || text.trim() || attachments.length ? (
                       <button
                         className="send-button"
                         aria-label={chat.busy ? "排队发送" : "发送消息"}
-                        title={chat.busy ? "当前回复结束后自动发送" : undefined}
+                        title={machinePending ? uiText("正在连接执行环境…", "Connecting to the execution environment…") :
+                          chat.busy ? "当前回复结束后自动发送" : undefined}
+                        aria-busy={machinePending}
                         disabled={
                           !chat.ready ||
+                          machinePending ||
                           !!chat.session?.messagesPartial ||
                           !hasComposerExecutor ||
                           !!chat.missingServerCLI ||
@@ -3135,47 +3189,29 @@ export default function App() {
           </div>
         </div>
         {!chat.activeId && !chat.readOnly ? (
-          <section className="home-starters" aria-label="可以这样开始">
-            <div className="home-starter-grid">
-              {homeStarters.map((starter, index) => (
-                <button
-                  type="button"
-                  className={`home-starter home-starter-${starter.tone}`}
-                  data-starter={starter.id}
-                  key={starter.id || starter.title}
-                  style={{ "--card-index": index }}
-                  onClick={() => handleStarter(starter)}
-                >
-                  <span className="home-starter-top">
-                    <span className="home-starter-icon">
-                      <HarnessIcon name={starter.icon} size={21} />
+          <div className="home-starters">
+            <StartExamples onUse={useStarter} draftPending={draftPending}>
+              {homeStarters.map((starter) => {
+                const connected = starter.id === "quick-access" && chat.projectId &&
+                  (completedSetupProject === chat.projectId || (currentProject?.workflowId && currentProject?.defaultRepositoryId));
+                return (
+                  <button type="button" data-starter={starter.id} key={starter.id} disabled={draftPending}
+                    title={displayCopy(starter.description)} onClick={() => handleStarter(starter)}>
+                    <span className="tool-glyph"><HarnessIcon name={starter.icon} size={19} /></span>
+                    <span className="tool-caption">
+                      <strong>{connected ? uiText("查看项目配置", "Project setup") : displayCopy(starter.title)}</strong>
+                      <span>{starter.id === "quick-access"
+                        ? uiText("管理仓库、模型和默认流程", "Repositories, models and defaults")
+                        : starter.id === "environment"
+                          ? uiText("起草一条环境检查请求", "Draft an environment check")
+                          : uiText("起草一条流程推荐请求", "Draft a workflow request")}</span>
                     </span>
-                    <HarnessIcon
-                      name="chevron-right"
-                      className="home-starter-arrow"
-                      size={16}
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <strong>{starter.title}</strong>
-                  <span className="home-starter-description">
-                    {starter.description}
-                  </span>
-                  <span className="home-starter-action">
-                    {starter.id === "quick-access" && completedSetupProject && completedSetupProject === chat.projectId
-                      ? "本项目已完成接入 · 查看配置"
-                      : starter.id === "quick-access" && currentProject?.workflowId && currentProject?.defaultRepositoryId
-                        ? "已绑定仓库和流程 · 查看配置"
-                      : currentStarter?.id === starter.id
-                        ? "已填入 · 补充后发送"
-                        : !chat.projectId && starter.id !== "quick-access"
-                          ? "先选择项目"
-                          : starter.action}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
+                    <HarnessIcon name="chevron-right" size={14} />
+                  </button>
+                );
+              })}
+            </StartExamples>
+          </div>
         ) : null}
       </main>
       {artifactPresence.mounted ? (

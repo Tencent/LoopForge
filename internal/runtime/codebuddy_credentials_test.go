@@ -18,7 +18,7 @@ func TestBindCodeBuddyEnterpriseCredentialPreservesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const original = `{"hooks":{"PreToolUse":[{"matcher":"Bash"}]},"endpoint":"https://old.example","env":{"CODEBUDDY_INTERNET_ENVIRONMENT":"internal","EXISTING_SETTING":"keep"}}`
+	const original = `{"hooks":{"PreToolUse":[{"matcher":"Bash"}]},"endpoint":"https://old.example","env":{"CODEBUDDY_API_KEY":"old-key","CODEBUDDY_AUTH_TOKEN":"old-token","CODEBUDDY_BASE_URL":"https://old.example","CODEBUDDY_INTERNET_ENVIRONMENT":"internal","EXISTING_SETTING":"keep"}}`
 	settings := filepath.Join(dir, "settings.json")
 	if err := os.WriteFile(settings, []byte(original), 0600); err != nil {
 		t.Fatal(err)

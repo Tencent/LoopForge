@@ -10,6 +10,7 @@ import (
 	"io"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/objectstore"
 
 	"gorm.io/gorm"
 )
@@ -17,10 +18,11 @@ import (
 const artifactBlobChunkBytes = 4 << 20
 
 type runArtifactBlobRow struct {
-	RunID  string `gorm:"primaryKey;size:64"`
-	ID     string `gorm:"primaryKey;size:64"`
-	Size   int64
-	Digest string `gorm:"size:64"`
+	ObjectToken string `gorm:"size:64;not null;default:''"`
+	RunID       string `gorm:"primaryKey;size:64"`
+	ID          string `gorm:"primaryKey;size:64"`
+	Size        int64
+	Digest      string `gorm:"size:64"`
 }
 
 func (runArtifactBlobRow) TableName() string { return "run_artifact_blobs" }
@@ -35,6 +37,17 @@ type runArtifactBlobChunk struct {
 func (runArtifactBlobChunk) TableName() string { return "run_artifact_blob_chunks" }
 
 func (r *RunsRepo) SaveArtifactBlob(ctx context.Context, runID, id string, source io.Reader) (domain.ArtifactBlob, error) {
+	s, err := objectstore.Configured()
+	if err != nil {
+		return domain.ArtifactBlob{}, err
+	}
+	if s.Writable() {
+		return r.saveRemoteArtifact(ctx, s, runID, id, source)
+	}
+	return r.saveLocalArtifact(ctx, runID, id, source)
+}
+
+func (r *RunsRepo) saveLocalArtifact(ctx context.Context, runID, id string, source io.Reader) (domain.ArtifactBlob, error) {
 	var blob domain.ArtifactBlob
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -103,9 +116,24 @@ func (r *RunsRepo) ArtifactBlob(ctx context.Context, runID, id string) (domain.A
 }
 
 func (r *RunsRepo) OpenArtifactBlob(ctx context.Context, runID, id string) (domain.ArtifactBlob, io.ReadCloser, error) {
-	blob, err := r.ArtifactBlob(ctx, runID, id)
-	if err != nil {
-		return blob, nil, err
+	var row runArtifactBlobRow
+	if err := r.DB.WithContext(ctx).Where("run_id = ? AND id = ?", runID, id).Take(&row).Error; err != nil {
+		return domain.ArtifactBlob{}, nil, err
+	}
+	blob := row.blob()
+	if row.ObjectToken != "" {
+		if row.Size > domain.MaxSOPArtifactBytes {
+			return blob, nil, domain.ErrArtifactTooLarge
+		}
+		s, err := objectstore.Required()
+		if err != nil {
+			return blob, nil, err
+		}
+		data, err := s.Bytes(ctx, artifactObjectID(row.RunID, row.ID), row.ObjectToken, row.Size, row.Digest)
+		if err != nil {
+			return blob, nil, err
+		}
+		return blob, io.NopCloser(bytes.NewReader(data)), nil
 	}
 	rows, err := r.DB.WithContext(ctx).Model(&runArtifactBlobChunk{}).Select("data").
 		Where("run_id = ? AND blob_id = ?", runID, id).Order("sequence").Rows()

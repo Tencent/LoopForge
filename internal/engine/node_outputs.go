@@ -346,7 +346,7 @@ func artifactRelPath(repositoryDir, contractPath string) (string, bool) {
 func artifactOutputFiles(run domain.Run, node domain.WorkflowNode) []string {
 	targets := []domain.RepositoryContext{{}}
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
-		targets = run.RepositoryContexts()
+		targets = run.TargetRepositoryContexts()
 	}
 	var out []string
 	for _, rc := range targets {

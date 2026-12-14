@@ -28,7 +28,7 @@ test('approval gate: reject reworks upstream in the same workspace, approve comp
       artifactOutputs: [{ name: 'result', path: 'out/result.md', mediaType: 'text/markdown', required: true }],
     }),
     approval('gate', 'prep'),
-    script('finish', 'test -f notes.txt && echo "LINES=$(wc -l < notes.txt)" && echo FINISH_DONE'),
+    script('finish', 'test -f notes.txt && echo "LINES=$(( $(wc -l < notes.txt) ))" && echo FINISH_DONE'),
   ]);
   const { id } = await startRun(wf, 'e2e 审批流');
   let run = await waitRun(id, r => nodeStatus(r, 'gate') === 'waiting_approval', { label: 'gate waiting' });

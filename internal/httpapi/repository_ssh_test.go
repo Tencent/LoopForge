@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -349,10 +350,23 @@ func TestGitSSHRunnerClaimUsesTaskActorCredential(t *testing.T) {
 	if err := f.s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	legacy := requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/tasks/claim", map[string]any{
-		"availableRuntimes": []string{"mock"},
-		"noWait":            true,
-	}, auth)
+	claimLegacy := func() *httptest.ResponseRecorder {
+		return requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/tasks/claim", map[string]any{
+			"availableRuntimes": []string{"mock"},
+			"noWait":            true,
+		}, auth)
+	}
+	// Even an older client cannot bypass the one-slot runner lease.
+	if busy := claimLegacy(); busy.Code != http.StatusNoContent {
+		t.Fatalf("second claim while first lease is active = HTTP %d", busy.Code)
+	}
+	if err := f.s.StartRunnerTask(stored.ID, runnerID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.CompleteRunnerTask(stored.ID, runnerID, domain.RunnerTaskSuccess, nil, "", "", nil, nil, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	legacy := claimLegacy()
 	var legacyResult struct{ Task domain.RunnerTask }
 	if err := json.Unmarshal(legacy.Body.Bytes(), &legacyResult); err != nil || legacy.Code != http.StatusOK || legacyResult.Task.ID != task.ID ||
 		legacyResult.Task.GitSSHKnownHosts != nil || legacyResult.Task.Invocation == nil || legacyResult.Task.Invocation.GitSSHKeys[gitlabRepo] != gitlabKey {

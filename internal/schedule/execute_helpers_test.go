@@ -62,6 +62,7 @@ func TestIssueBlocked(t *testing.T) {
 		{domain.Issue{ID: "single-free", RepositoryID: "a"}, false},
 		{domain.Issue{ID: "multi-one-blocked", RepositoryIDs: []string{"a", "b"}}, true},
 		{domain.Issue{ID: "project-default", ProjectID: "p"}, true},
+		{domain.Issue{ID: "explicit-empty", ProjectID: "p", SkipDefaultRepository: true}, false},
 		{domain.Issue{ID: "no-repo", ProjectID: "missing"}, false},
 	}
 	for _, tc := range tests {

@@ -2,7 +2,7 @@
 
 ## Native development
 
-`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies `migrations/seed/*.sql`, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
+`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, runs the [database upgrade](upgrade-runtime.zh-CN.md), and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
 
 For a native installation, use Node.js 22+ on the API host and install the CLI you plan to use. Example with Codex:
 
@@ -10,6 +10,8 @@ For a native installation, use Node.js 22+ on the API host and install the CLI y
 npm install --global @openai/codex@0.162.1
 codex --version
 ```
+
+For a single native process (role `all`), an unset `AGENTFLOW_RUNTIME_CLI_DIR` defaults to `~/.agentflow/runtime-cli` under the service user's home. The directory is created on demand. Choose a persistent writable location outside user workspaces to override it. An explicit empty value disables this fallback. With separate API and worker roles, set the same shared installation path on both. Keep npm available on the service PATH. Configuring this directory leaves the daily updater disabled unless separately enabled.
 
 Configure the CLI's credential in personal settings. If you select CodeBuddy, use its network environment and put its binary on PATH or set `AGENTFLOW_CODEBUDDY_BIN`. The production image bundles Codex, DeepSeek Harness and, by default, CodeBuddy. If an on-demand CLI is missing, the conversation shows the installation action. LOOP sandboxes that use the published image share the first-use installation for Claude Code, OpenCode, Kimi Code and Pi. Connected runners manage their own CLI installations.
 
@@ -31,7 +33,7 @@ A conversation workspace on a custom Dockerfile without Node.js, npm or Python 3
 
 Stop the foreground service with Ctrl-C. Start it again with the same command. MySQL data stays in its Compose volume. `docker compose stop mysql` stops the database without deleting it.
 
-Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. A fresh account command or server connection creates missing schema objects. Apply existing-installation data migrations individually after reviewing their prerequisites; do not blindly replay all historical migrations against a new database.
+Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. A fresh account command or server connection creates missing schema objects. Use the [deployment upgrade and startup checks](upgrade-runtime.zh-CN.md) before each release.
 
 ## Choosing an executor
 
@@ -63,15 +65,15 @@ MIRROR=ghcr.nju.edu.cn ./start.sh # force that host instead of the speed test
 ./start.sh release                # switch a source build back to the published image
 ```
 
-The installer checks Docker, Compose, Python 3 and curl. It offers to install missing Python/curl packages using apt, dnf or yum on Linux (Homebrew on macOS), Docker using its official installer, and the missing Linux x86_64/arm64 Compose plugin using the pinned official release with SHA-256 verification. A plugin is installed for the active Docker user, or system-wide when Docker requires sudo. macOS Compose comes from Docker Desktop. Set `LOOPFORGE_YES=1` to accept installation prompts; internet access and package-manager/administrator permissions are still required. The installer generates `.env` with unique secrets, pulls and starts the containers, installs the observability columns and applies `migrations/seed/*.sql`. It is safe to re-run. Set `AGENTFLOW_HTTP_PORT` or `LOOPFORGE_MYSQL_PORT` in the environment before the first run (or edit `.env` later) when the default ports are taken.
+The installer checks Docker, Compose, Python 3 and curl. It offers to install missing Python/curl packages using apt, dnf or yum on Linux (Homebrew on macOS), Docker using its official installer, and the missing Linux x86_64/arm64 Compose plugin using the pinned official release with SHA-256 verification. A plugin is installed for the active Docker user, or system-wide when Docker requires sudo. macOS Compose comes from Docker Desktop. Set `LOOPFORGE_YES=1` to accept installation prompts; internet access and package-manager/administrator permissions are still required. The installer generates `.env` with unique secrets, pulls the images, prepares the database, verifies the released catalog and starts the platform. It is safe to re-run. Set `AGENTFLOW_HTTP_PORT` or `LOOPFORGE_MYSQL_PORT` in the environment before the first run (or edit `.env` later) when the default ports are taken.
 
 New installations save generated secrets, data paths and explicit overrides in `.env`. Compose supplies default ports, the bind address and the pinned image. Manage the external address and privileged execution settings in **Platform administration**.
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 
-`compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.5`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
+`compose.yaml` is the published-image stack and never builds: `./start.sh` and `scripts/install.sh` both pull the GHCR release pinned there (currently `ghcr.io/tencent/loopforge:0.4.5`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
-To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 041 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
+Before upgrading, save a matching snapshot of MySQL, `.env`, the data directories and the old release. Stop any other API or worker processes sharing this database. Update the checkout and use the wrapper so it can [check the database and apply the required migrations](#which-migrations-an-upgrade-needs).
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z
@@ -109,7 +111,7 @@ Transfer the archive and the release source checkout, including Compose, install
 LOOPFORGE_OFFLINE=1 ./start.sh
 ```
 
-The target creates its own credentials and database. To upgrade, repeat the export and load for the desired release, update the target checkout and any image overrides, apply the release's required manual SQL migrations, and run `./start.sh pull`. Setting `LOOPFORGE_OFFLINE=1` is saved in `.env`. Both installation and upgrade verify the required images before starting the stack and skip registry pulls in this mode. Set it to `0` to resume online operation.
+The target creates its own credentials and database. To upgrade, repeat the export and load for the desired release, update the target checkout and any image overrides, review the release's manual migration exceptions, and run `./start.sh pull`. Setting `LOOPFORGE_OFFLINE=1` is saved in `.env`. Both installation and upgrade verify the required images before starting the stack and skip registry pulls in this mode. Set it to `0` to resume online operation.
 
 For a private registry, mirror the matching platform, MySQL and browser images and set their tagged references in `.env` using `LOOPFORGE_IMAGE`, `LOOPFORGE_MYSQL_IMAGE`, and `AGENTFLOW_BROWSER_IMAGE`. Older platform releases without a published browser image need a separately built sidecar, or `AGENTFLOW_BROWSER=off`. Prepare images and packages for optional CLIs, custom Dockerfiles and stdio MCPs in advance. In private deployments, use models, repositories and MCP services that the selected execution machine can reach.
 
@@ -154,7 +156,7 @@ Use a project-specific name for any credential that would otherwise share a vari
 
 The platform exposes a built-in default sandbox (`generic-docker`, built from its own Dockerfile) even when the catalog SQL has not been installed. It is an in-memory fallback and does not insert database rows. An existing saved `generic-docker` profile takes priority, including its configured driver and environment. The default cannot be deleted; edit its configuration or create another profile to change how tasks run. LOOPs that do not choose a sandbox run in it. The full installer still imports starter LOOPs and the welcome project; the seeded `generic-docker` Dockerfile matches the platform image, so Compose sandboxes reuse `AGENTFLOW_ISOLATED_IMAGE` instead of building. Without the catalog SQL, the first run builds the built-in Dockerfile once.
 
-`native` sandboxes use the execution machine's toolchains and the configured environment variables. For native LOOP checkouts, the host refreshes a private per-repository cache using the checkout's Git credentials and copies objects into each working tree. Docker sandboxes clone directly from the remote. The Compose platform image has no bwrap, so run native work on Runners or a natively installed platform. See [conversation workspaces](conversation-workspaces.md#仓库缓存). Migration `041_native_sandbox_inline_assets.sql` converts local profiles to native, preserves ordinary environment variables, and moves LOOPs relying on the old default to `generic-docker`.
+`native` sandboxes use the execution machine's toolchains and the configured environment variables. Host-side LOOP preparation for native and Docker sandboxes refreshes a private per-repository cache using the current checkout's credentials. A new cache for a depth-one checkout fetches only the requested branch tip and its reachable objects. A later full-history request replaces the shallow cache, and existing full caches keep their history. Each working tree has its own objects. Git commands executed inside a sandbox use that sandbox's transport directly. The Compose platform image has no bwrap, so run native work on Runners or a natively installed platform. See [conversation workspaces](conversation-workspaces.md#仓库缓存). Migration `041_native_sandbox_inline_assets.sql` converts local profiles to native, preserves ordinary environment variables, and moves LOOPs relying on the old default to `generic-docker`.
 
 For native services running as an ordinary host user, default/root Docker images run with that service user's UID/GID so private workspaces remain accessible without relaxing their permissions or adding capabilities. On macOS, LoopForge adds a read-only passwd entry when the image lacks an account for the mapped UID. Images that explicitly select a non-root user retain that identity. Operators must arrange compatible bind-mount ownership for those images.
 
@@ -339,20 +341,32 @@ After upgrading, the machine owner can resume a conversation already bound to th
 
 ## Observability schema
 
-After the base tables have been created, run `bash scripts/install-schema-extensions.sh` for the Compose database. It installs absent `run_telemetry.adapter` and `run_logs.level` columns and their indexes from upstream migration `001_run_obs_generated_columns.sql`, then replays the `INSERT IGNORE` starter catalog and the built-in catalog updates in `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql`, `043_loop_terminology.sql` and `044_product_delivery_review_rework.sql`, in that order. The rewrites are repeatable and apply only to matching defaults. The installer runs it before printing the address, and `./start.sh pull` runs it again after recreating containers, so an older data volume upgraded to a newer image picks up the columns the new code reads and the built-in LOOP graphs the new code ships. Application startup does not run data migrations.
-
-For an external MySQL deployment, review that migration and check column existence before applying its corresponding statements. Stored generated columns can rebuild large existing tables; schedule the operation accordingly.
+The deployment upgrade reads back the generated columns and indexes from `001_run_obs_generated_columns.sql`. Stored generated columns can rebuild large existing tables. Schedule a suitable maintenance window.
 
 ### Which migrations an upgrade needs
 
-`migrations/` holds three kinds of script. Check the release notes for the files a given version adds, then read the script's own header before running it.
+See [升级与启动检查](upgrade-runtime.zh-CN.md) for the complete procedure. The Compose installer, `./start.sh dev`, `./start.sh release`, `./start.sh pull`, offline installs and native development share `scripts/upgrade-db.py`. Inspect an installed system with `./start.sh upgrade-plan`. The target image needs the `io.loopforge.sandbox-catalog=inline` label and the credential status command. A missing label blocks the upgrade. The separate Compose service `schema-check` blocks direct startup against an unprepared release.
 
-| Kind | Example | What an operator does |
-| --- | --- | --- |
-| Already applied by the installer and `./start.sh pull` | `001_run_obs_generated_columns.sql`, `migrations/seed/*.sql`, `033_generic_sop_mr_node.sql`, `038_generic_sop_host_credentials.sql` | Nothing; the script above covers it |
-| Applied before startup by `./start.sh pull` for an existing Compose database | `041_native_sandbox_inline_assets.sql` | See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets) |
-| Required manual upgrade migrations | `009_bot_interactions_utf8mb4.sql`, `036_git_http_credentials.sql` | Follow each migration's timing and prerequisites. [Migrating existing GitHub credentials](#migrating-existing-github-credentials) |
-| Optional backfills and rewrites of existing rows | `016_public_optional_repositories.sql`, `021_assistant_session_sources.sql` | Run them if the installation needs the converted rows |
+For a native or external MySQL deployment, inject the platform's `AGENTFLOW_MYSQL_DSN` into the deployment job. Run `python3 scripts/upgrade-db.py plan`. Stop all writers and run `python3 scripts/upgrade-db.py apply --binary ./bin/agentflow --writers-stopped`. Require `python3 scripts/upgrade-db.py check` to pass on each API and Worker instance before starting it.
+
+Each process takes the same per-database MySQL lock. A pending upgrade on an existing database stops the local Compose platform, checks the plan again and saves one private dump. The target's credential status command opens the store to prepare additive DDL before generated columns and the starter catalog are applied. The deployment job verifies changes and records complete file names and checksums before starting services. The following data checks run before the target's additive DDL.
+
+| Existing data | Automatic step before startup |
+| --- | --- |
+| All text columns of `bot_interactions` use utf8mb3 | `009_bot_interactions_utf8mb4.sql` enables four-byte characters. Allow time for a table rebuild. Mixed legacy and other character sets require manual review. |
+| Old seatbelt or bwrap sandbox profiles | `024_native_sandbox_driver.sql` changes legacy driver names to native. |
+| Eligible old GitHub tokens and no host credential table | [`036_git_http_credentials.sql`](#migrating-existing-github-credentials) copies eligible tokens and preserves managed grants. |
+| Legacy Dockerfile or environment tables | [`041_native_sandbox_inline_assets.sql`](#migrating-existing-sandboxes-to-inline-assets) converts the sandbox catalog and drops the old tables. |
+| `run_artifacts.content` still uses TEXT | `042_run_artifacts_content_mediumtext.sql` widens the column. |
+| Nonempty inline Skill bodies | `042_skill_bodies_to_files.sql` creates missing `SKILL.md` files and rebuilds manifests. Existing uploads take precedence. |
+
+A failed preflight exits before replacing the platform. After the platform has stopped, a failed backup, SQL error or failed verification leaves it stopped. Resolve the reported issue and rerun the same command. Earlier files may already have committed. Keep the **first** dump under `.local/loopforge-before-041.*/loopforge.sql` (when 041 ran) or `.local/loopforge-before-upgrade.*/loopforge.sql` alongside the matching secrets and deployment snapshot. Treat dumps as sensitive. To roll back, stop writers, restore into an empty database, restore the matching files and configuration, then start the old version. Test the restore before releasing traffic.
+
+- **Skill files.** Resolve a case collision such as `Skill.md` by reviewing the existing file and choosing the canonical `SKILL.md`. For `body_exceeds_10_mib`, archive the original and provide a valid file within the 10 MiB limit. The SQL guard rejects the whole Skill batch. For a database missing `skill_files`, first complete the older release's Git migration if needed. With all writers stopped and a backup, run `docker compose --profile platform run --rm --no-deps --pull never platform -credential-action status` to let the target binary create missing tables without starting workers. Retry the upgrade.
+- **Enterprise IM.** Existing Bot configurations without a version require [the maintenance window](im-channels.md#2-升级维护窗口). Set `AGENTFLOW_BOT_WORKERS_ENABLED=false` in `.env` and retry. Resolve receiver conflicts, run `036_enterprise_im_channels.sql` and `037_bot_binding_ownership.sql`, verify key rotation and review retention before enabling workers. Ownership and secrets require operator review.
+- **Other backfills.** Review `021_assistant_session_sources.sql` and `039_schedule_execution_legacy_stats.sql` separately. Conversation classification by historical titles affects retention. Partial statistics require reconciliation. Never run every numbered SQL file against a database.
+
+To exercise the upgrade path locally, run `python3 scripts/test-install.py` for the simulated Docker commands. With local MySQL server and client binaries, run `bash scripts/test-compose-upgrade-mysql.sh` as an unprivileged user. It uses an isolated Unix socket and a temporary data directory, tests the SQL and restores the dump into a second empty schema.
 
 Compose runs `migrations/042_run_artifacts_content_mediumtext.sql` before the
 platform starts, including during `./start.sh pull`. The native development
@@ -360,10 +374,6 @@ script runs the same migration against its Compose database. It widens an existi
 `run_artifacts.content` column from `TEXT` to `MEDIUMTEXT` for inline artifacts
 and preserves existing data, character set, collation and nullability. Larger
 files use separate chunk tables added at platform startup.
-For a deployment using an external MySQL server and no Compose startup, run this
-SQL file in the deployment's database upgrade step before starting the new binary.
-If the Compose migration fails, review `docker compose --profile platform logs
-artifact-migration`, resolve the database error and rerun the upgrade.
 
 ### Migrating existing sandboxes to inline assets
 
@@ -371,39 +381,21 @@ For a published Compose release, check out the target release and run `./start.s
 
 If the backup or migration fails, the platform stays stopped. Fix the error and rerun `./start.sh pull`. Keep the original backup if you plan to roll back to a release that uses the old sandbox format, and restore it before starting that release.
 
-For a Compose source upgrade, stop the old platform and any other processes using the database, and back up the database while MySQL remains running. Run these commands before starting the new platform with `./start.sh dev`.
+A Compose source upgrade with `./start.sh dev` uses the same automatic check. For a separately managed migration, stop every writer, back up MySQL and use `./start.sh migrate-sandboxes` to run just 041. The standalone command also saves its own backup. Run `./start.sh` to finish the upgrade.
 
-```bash
-./start.sh stop platform
-./start.sh migrate-sandboxes
-```
-
-For external MySQL deployments, stop the platform processes, back up the database and apply `migrations/041_native_sandbox_inline_assets.sql` directly before starting the upgraded platform.
+The native upgrade command applies the same sandbox migration when required.
 
 The migration copies Dockerfiles into sandboxes, converts local sandboxes to native, drops the legacy Dockerfile and environment tables and includes the built-in Dockerfile fix from `031_generic_backend_openssh.sql`. Fresh installations seed the new sandbox format directly.
 
 ## Updating existing public LOOPs
 
-Repository binding is optional for all built-in generic LOOPs. To update the original catalog instructions on an existing installation, explicitly apply:
-
-```bash
-docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/016_public_optional_repositories.sql
-```
-
-This repeatable SQL changes only instruction fields that still match the original public seed. It preserves operator edits and project copies. New installations already receive these instructions from the public catalog seed; application startup does not migrate data.
-
-On Compose installs, the installer and `./start.sh pull` add the 「发起 MR」 node to the built-in backend, frontend, and defect-fix LOOPs. They apply `033_generic_sop_mr_node.sql` to add the step, then `038_generic_sop_host_credentials.sql` to update the original MR role instructions. To apply the SQL manually, run both migrations in the same order.
-
-```bash
-cat migrations/033_generic_sop_mr_node.sql migrations/038_generic_sop_host_credentials.sql \
-  | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge'
-```
+Repository binding is optional for all built-in generic LOOPs. The upgrade applies `016_public_optional_repositories.sql` to unchanged public instructions, then `033_generic_sop_mr_node.sql` and `038_generic_sop_host_credentials.sql` in order.
 
 Migration 033 checks that the node graph and 交付汇总 position still match the shipped template. It updates the 交付汇总 prompt only when it is unedited. Migration 038 replaces the original Git authentication instruction with guidance to use a hosting CLI, a configured MCP, or `git credential fill` for API access. Both migrations preserve project copies and can be repeated. The Git credentials of the run's responsible user need push access for the new step to complete.
 
-The installer and `./start.sh pull` apply `043_loop_terminology.sql` to update the four built-in template names, their default MR guidance and the stock demo project description. On an existing non-Compose deployment, apply that SQL file directly to the LoopForge database after the catalog updates above. It is repeatable and preserves custom template names, project copies and run history.
+The deployment upgrade applies `043_loop_terminology.sql` to update the four built-in template names, their default MR guidance and the stock demo project description. It is repeatable and preserves custom template names, project copies and run history.
 
-They also apply `044_product_delivery_review_rework.sql`, so a REJECT from 独立评审 in the built-in product LOOP sends `design.md` back to 方案设计 (up to two reworks) instead of failing the run. It changes the template only while its review node is unedited, has no rework target, has a rework budget that is absent or 0 (the value written when the application re-saves the template), and still follows 方案设计 directly. Existing project copies of the LOOP keep their own graph. On a non-Compose deployment, apply the file directly after `043_loop_terminology.sql`. The file is safe to apply again, so a deployment that applied an earlier version of it should apply it once more to pick up a template the application has re-saved.
+It also applies `044_product_delivery_review_rework.sql`, so a REJECT from 独立评审 in the built-in product LOOP sends `design.md` back to 方案设计 (up to two reworks) instead of failing the run. It changes the template only while its review node is unedited, has no rework target, has a rework budget that is absent or 0 (the value written when the application re-saves the template), and still follows 方案设计 directly. Existing project copies of the LOOP keep their own graph.
 
 ## GitHub credentials
 
@@ -421,13 +413,25 @@ Git commits created by the platform use the responsible local account name and a
 
 ### Migrating existing GitHub credentials
 
-When upgrading from v0.4.0 to a version that reads HTTPS credentials by host, stop the old API and workers and keep MySQL running. Apply the target release's `036_git_http_credentials.sql` manually before starting the upgraded platform or running `./start.sh pull`. For Compose, use:
+The Compose wrapper migrates eligible v0.4.0 tokens when the host table does not yet exist. It leaves existing GitHub entries, OAuth and private managed grants, and refresh-token credentials alone. If a token has no matching GitHub entry in an **existing** host table, the wrapper stops. A previous upgrade may have missed the backfill or a user may have deliberately deleted the credential.
+
+With all writers stopped and a verified backup, review affected account IDs without printing tokens. Run this query only when the host table exists.
+
+```sql
+SELECT c.user_id FROM user_configs c
+WHERE COALESCE(TRIM(c.git_token), '') <> ''
+  AND COALESCE(TRIM(c.gongfeng_refresh_token), '') = ''
+  AND LOWER(TRIM(c.git_token)) NOT LIKE 'oauth2:%'
+  AND LOWER(TRIM(c.git_token)) NOT LIKE 'private:%'
+  AND NOT EXISTS (SELECT 1 FROM user_git_http_credentials h
+                  WHERE h.user_id = c.user_id AND h.id = SHA2('github.com', 256));
+```
+
+For confirmed deletions, retire only those specific legacy values under your credential policy. If all remaining missing entries should be restored, run the backfill and retry the upgrade. The native upgrade uses the same condition for external databases. The equivalent manual Compose command is
 
 ```bash
 docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < migrations/036_git_http_credentials.sql
 ```
-
-The backfill copies existing GitHub personal access tokens and device-flow grants into `github.com` entries. If an installation already upgraded and a user's token is still in the legacy column, applying the backfill restores the missing entry. An existing `github.com` entry takes precedence.
 
 Verify the credentials after upgrading. After the rollback window, run `037_retire_plain_git_token.sql` manually using the same command with the cleanup filename. It clears a legacy token only when the corresponding `github.com` entry holds the same value. If the values differ, both are kept.
 

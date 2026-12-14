@@ -35,6 +35,10 @@ func GitPreparationFallbackPrompt(lang locale.Language, repositories []domain.Re
 		}
 		fmt.Fprintf(&b, lang.Text("- clone URL: %q; 目录: %q; 基线: %q; 工作分支: %q; 必须继续已有远端分支: %t\n",
 			"- Clone URL: %q, directory: %q, base: %q, work branch: %q, existing remote branch required: %t\n"), r.CloneURL, workspaceDir, base, r.WorkBranch, r.RequireExistingWorkBranch)
+		if r.ReferenceOnly {
+			b.WriteString(lang.Text("  仅供参考。新检出使用浅克隆和分离 HEAD，禁止修改源码、建分支、推送或更改已有检出。\n",
+				"  Reference only. Use a shallow clone and detached HEAD for a new checkout. Do not edit, branch, push or change an existing checkout.\n"))
+		}
 		if r.CreateNewWorkBranch {
 			b.WriteString(lang.Text("  新建工作分支前须确认远端没有同名分支。若远端已存在同名分支或无法确认，以 fail 结束并报告原因。\n",
 				"  Before creating a work branch, verify that the name is available on the remote. If it already exists or cannot be verified, submit fail with the reason.\n"))
@@ -89,8 +93,10 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		if branch == "" {
 			branch = r.DefaultBranch
 		}
-		if err := gitwork.RequireOnWorkBranch(ctx, dir, branch); err != nil {
-			return fmt.Errorf("repository %s: %w", r.Name, err)
+		if !r.ReferenceOnly {
+			if err := gitwork.RequireOnWorkBranch(ctx, dir, branch); err != nil {
+				return fmt.Errorf("repository %s: %w", r.Name, err)
+			}
 		}
 		base := r.BaseBranch
 		if base == "" {
@@ -100,7 +106,12 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		if err != nil {
 			return fmt.Errorf("repository %s: frozen remote base branch is missing: %w", r.Name, err)
 		}
-		if r.RequireExistingWorkBranch {
+		if r.ReferenceOnly {
+			head, ok := gitwork.RevParse(ctx, dir, "HEAD")
+			if !ok || head != strings.TrimSpace(baseTip) {
+				return fmt.Errorf("repository %s: reference must match origin/%s", r.Name, base)
+			}
+		} else if r.RequireExistingWorkBranch {
 			remoteTip, err := gitwork.C(ctx, dir, "-c", "safe.directory=*", "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}")
 			if err != nil {
 				return fmt.Errorf("repository %s: required existing remote work branch is missing: %w", r.Name, err)

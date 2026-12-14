@@ -4028,6 +4028,66 @@ function openArtifactPreview({title,icon,details,url,action,download=false,loadi
   }else modal.querySelector('.artifact-close').focus();
   return artifactPreviewRequest.signal;
 }
+// Keep the raw patch intact. Only the selected file is rendered, even
+// when the patch contains many thousands of lines.
+function reviewDiffFiles(patch){
+  if(!patch)return [];
+  return String(patch).split(/(?=^diff --(?:git|cc|combined) )/m).filter(Boolean).map((part,i)=>{
+    const header=part.split(/^@@/m,1)[0];
+    const destination=header.match(/^\+\+\+ (.+)$/m)?.[1]?.trim();
+    const source=header.match(/^--- (.+)$/m)?.[1]?.trim();
+    const fallback=header.match(/^diff --git .*? ("?b\/.*)$/m)?.[1];
+    const raw=(destination&&destination!=='/dev/null'?destination:source)||fallback||header.match(/^rename to (.+)$/m)?.[1]||'';
+    const path=raw.replace(/^"|"$/g,'').replace(/^[ab]\//,'')||lfT(`变更 ${i+1}`,`Change ${i+1}`);
+    const body=part.slice(header.length);
+    const added=body.match(/^\+/gm)?.length||0;
+    const removed=body.match(/^-/gm)?.length||0;
+    return {path,part,added,removed};
+  });
+}
+function renderReviewDiff(host,sections,problemText){
+  const groups=sections.map(s=>reviewDiffFiles(s.diff));
+  host.innerHTML=`<div class="artifact-body review-patches">${sections.map((section,i)=>{
+    const files=groups[i];
+    const notice=section.truncated?lfT('变更超过预览大小上限，仅展示已返回的内容。','Changes exceed the preview size limit. Showing partial results.'):
+      section.problem?problemText[section.problem]||problemText.diff_unavailable:
+      !files.length?lfT('没有已提交的代码变更。','There are no committed code changes.'):'';
+    return `<section class="artifact-review-diff" data-i18n-data>
+      <h3>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>
+      ${notice?`<p>${escapeHTML(notice)}</p>`:''}
+      ${files.length?`<div class="review-file-nav">
+        <select aria-label="${lfT('选择变更文件','Choose changed file')}">${files.map((f,n)=>`<option value="${n}">${escapeHTML(f.path)}${f.added||f.removed?`   +${f.added} −${f.removed}`:''}</option>`).join('')}</select>
+        <button type="button" class="button ghost small" aria-label="${lfT('上一个文件','Previous file')}">‹</button><output aria-live="polite"></output><button type="button" class="button ghost small" aria-label="${lfT('下一个文件','Next file')}">›</button>
+      </div><pre class="artifact-content" tabindex="0"></pre>`:''}
+    </section>`;
+  }).join('')||`<p class="artifact-loading" data-i18n-data>${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`}</div>`;
+  host.querySelectorAll('.artifact-review-diff').forEach((section,i)=>{
+    const files=groups[i];
+    if(!files.length)return;
+    const select=section.querySelector('select'),pre=section.querySelector('pre');
+    const [prev,next]=section.querySelectorAll('button');
+    const show=n=>{
+      if(!files[n])return;
+      select.selectedIndex=n;
+      select.title=files[n].path;
+      prev.disabled=n===0;
+      next.disabled=n===files.length-1;
+      section.querySelector('output').textContent=`${n+1} / ${files.length}`;
+      const patch=files[n].part;
+      if(patch.length>250000)pre.textContent=patch;
+      else pre.innerHTML=patch.split('\n').map(line=>{
+        const type=line.startsWith('@@')?'hunk':line.startsWith('+')?'added':line.startsWith('-')?'removed':'';
+        return type?`<span class="patch-${type}">${escapeHTML(line)}</span>`:escapeHTML(line);
+      }).join('\n');
+      pre.scrollTop=0;
+      pre.scrollLeft=0;
+    };
+    select.onchange=()=>show(select.selectedIndex);
+    prev.onclick=()=>show(select.selectedIndex-1);
+    next.onclick=()=>show(select.selectedIndex+1);
+    show(0);
+  });
+}
 async function previewReviewDiff(runId,opener){
   const host=$('#artifactPreview');
   const signal=openArtifactPreview({
@@ -4044,11 +4104,7 @@ async function previewReviewDiff(runId,opener){
       baseline_unavailable:lfT('本次运行没有可读取的仓库基准。','No recorded Git baseline is available.'),
       diff_unavailable:lfT('无法读取 Git 差异。','Git could not read the diff.'),
     };
-    host.innerHTML=`<div class="artifact-body">${sections.map(section=>`<section class="artifact-review-diff">
-      <h3 data-i18n-data>${escapeHTML(section.repository||lfT('仓库','Repository'))}</h3>
-      ${section.diff?`<pre class="artifact-content" data-i18n-data>${escapeHTML(section.diff)}</pre>`:''}
-      ${section.problem||section.truncated||!section.diff?`<p data-i18n-data>${escapeHTML(section.truncated?lfT('变更超过预览大小上限。','Changes exceed the preview size limit.'):Object.hasOwn(problemText,section.problem)?problemText[section.problem]:lfT('没有已提交的代码变更。','There are no committed code changes.'))}</p>`:''}
-    </section>`).join('')||`<p class="artifact-loading" data-i18n-data>${lfT('这次运行未绑定仓库。','This run has no linked repository.')}</p>`}</div>`;
+    renderReviewDiff(host,sections,problemText);
   }catch(error){
     if(!signal.aborted)host.innerHTML=`<p class="artifact-loading" role="alert" data-i18n-data>${escapeHTML(error.message)}</p>`;
   }

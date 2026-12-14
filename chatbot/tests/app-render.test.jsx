@@ -619,6 +619,80 @@ describe("App", () => {
     history.replaceState({}, "", "/");
   });
 
+  test("keeps the draft and offers recovery until the execution target is known", () => {
+    const previous = { ...chat };
+    const refreshMachines = vi.fn();
+    Object.assign(chat, { machinesReady: false, machineError: "", refreshMachines, session: null, activeId: null });
+    const key = "agentflow.native-chat.draft.u1.new:";
+    try {
+      const { rerender } = render(<App />);
+      const box = screen.getByRole("textbox", { name: "消息" });
+      fireEvent.change(box, { target: { value: "不要漏发" } });
+      expect(screen.getByRole("button", { name: "发送消息" })).toBeDisabled();
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(chat.send).not.toHaveBeenCalled();
+      chat.machineError = "连接超时";
+      rerender(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "重连执行环境" }));
+      expect(refreshMachines).toHaveBeenCalledOnce();
+      Object.assign(chat, { machinesReady: true, machineError: "" });
+      rerender(<App />);
+      expect(box).toHaveValue("不要漏发");
+      expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled();
+      expect(chat.send).not.toHaveBeenCalled();
+    } finally {
+      for (const name of ["machinesReady", "machineError", "refreshMachines"]) delete chat[name];
+      Object.assign(chat, previous);
+      localStorage.removeItem(key);
+    }
+  });
+
+  test("never persists another project’s draft during a switch, even transiently", () => {
+    const previous = { ...chat };
+    const key = "agentflow.native-chat.draft.u1.new:p1";
+    localStorage.setItem(key, JSON.stringify({ text: "项目专用", attachments: [], references: [] }));
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      Object.assign(chat, { projectId: "", activeId: null });
+      const { rerender } = render(<App />);
+      const box = screen.getByRole("textbox", { name: "消息" });
+      fireEvent.change(box, { target: { value: "个人专用" } });
+      chat.projectId = "p1";
+      rerender(<App />);
+      expect(box).toHaveValue("项目专用");
+      const values = writes.mock.calls.filter(([slot]) => slot === key).map(([, value]) => JSON.parse(value).text);
+      expect(values).not.toContain("个人专用");
+      chat.projectId = "";
+      rerender(<App />);
+      expect(box).toHaveValue("个人专用");
+    } finally {
+      writes.mockRestore();
+      Object.assign(chat, previous);
+      localStorage.removeItem(key);
+      localStorage.removeItem("agentflow.native-chat.draft.u1.new:");
+    }
+  });
+
+  test("waits for the draft owner and restores under React strict mode before editing", () => {
+    const previous = { ...chat };
+    const key = "agentflow.native-chat.draft.u1.new:p1";
+    localStorage.setItem(key, JSON.stringify({ text: "刷新保留", attachments: [], references: [] }));
+    try {
+      Object.assign(chat, { user: null, ready: false, activeId: null, projectId: "p1" });
+      const { rerender } = render(<React.StrictMode><App /></React.StrictMode>);
+      const box = screen.getByRole("textbox", { name: "消息" });
+      expect(box).toBeDisabled();
+      chat.user = previous.user;
+      rerender(<React.StrictMode><App /></React.StrictMode>);
+      expect(box).toBeEnabled();
+      expect(box).toHaveValue("刷新保留");
+      expect(JSON.parse(localStorage.getItem(key)).text).toBe("刷新保留");
+    } finally {
+      Object.assign(chat, previous);
+      localStorage.removeItem(key);
+    }
+  });
+
   test("a requirement handed over by the workbench opens @-mentioned in a new conversation", async () => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
@@ -834,9 +908,18 @@ describe("App", () => {
     const user = userEvent.setup();
     const view = render(<App />);
 
-    expect(screen.getByText("项目快速接入")).toBeInTheDocument();
-    // The home delivery example entry point is gone, so the starter grid is the only hint row.
-    expect(screen.queryByRole("button", { name: "查看交付示例" })).not.toBeInTheDocument();
+    expect(screen.getByText("项目快速接入")).not.toBeVisible();
+    const tools = screen.getByRole("tab", { name: "项目工具" });
+    const samples = screen.getByRole("tab", { name: "从示例开始" });
+    samples.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tools).toHaveFocus();
+    expect(screen.getByText("项目快速接入")).toBeVisible();
+    await user.keyboard("{Home}");
+    expect(samples).toHaveFocus();
+    expect(screen.getByRole("button", { name: "制作活动网页" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "分析业务数据" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "拆解产品需求" })).toBeInTheDocument();
     const settings = screen.queryByLabelText("设置");
     if (settings) await user.click(settings);
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -848,6 +931,7 @@ describe("App", () => {
     // With no project the picker is highlighted so newcomers notice it.
     expect(screen.getByLabelText("选择项目")).toHaveClass("is-unset");
     expect(screen.queryByText(/要检查代码仓库与交付流程，先选择项目/)).not.toBeInTheDocument();
+    await user.click(tools);
     await user.click(screen.getByText("检查运行环境"));
     expect(screen.getByRole("listbox", { name: "项目" })).toBeInTheDocument();
     expect(screen.getByRole("textbox").value).toBe("");
@@ -1268,13 +1352,13 @@ describe("App", () => {
       error: "",
     });
     const view = render(<App />);
-    expect(screen.getByRole("button", { name: "新增执行器" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "连接模型" })).toBeInTheDocument();
     expect(screen.queryByText(/CodeBuddy API Key/)).toBeNull();
-    expect(screen.getByRole("button", { name: "选择模型" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "选择模型" })).toBeNull();
     chat.executor = "codex";
     chat.executors = previous.executors.filter(item => item.id === "codex");
     view.rerender(<App />);
-    expect(screen.queryByRole("button", { name: "新增执行器" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "连接模型" })).toBeNull();
     expect(screen.getByRole("button", { name: "CLI" })).toHaveTextContent("Codex");
     chat.executor = "codebuddy";
     chat.local = true;

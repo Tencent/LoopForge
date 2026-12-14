@@ -103,15 +103,17 @@ type chatClarifyRequest struct {
 	// RepositoryIDs lists every repository the requirement touches
 	// (multi-repository aware); the legacy single repositoryId stays as
 	// fallback and mirrors the first entry.
-	RepositoryIDs      []string          `json:"repositoryIds,omitempty"`
-	BaseBranch         string            `json:"baseBranch,omitempty"`
-	RepositoryBranches map[string]string `json:"repositoryBranches,omitempty"`
-	Title              string            `json:"title"`
-	Description        string            `json:"description"`
-	Message            string            `json:"message"`
-	Model              string            `json:"model,omitempty"`
-	SessionID          string            `json:"sessionId,omitempty"`
-	JobID              string            `json:"jobId,omitempty"`
+	ReferenceRepositoryIDs []string          `json:"referenceRepositoryIds,omitempty"`
+	RepositoryIDs          []string          `json:"repositoryIds,omitempty"`
+	SkipDefaultRepository  bool              `json:"skipDefaultRepository,omitempty"`
+	BaseBranch             string            `json:"baseBranch,omitempty"`
+	RepositoryBranches     map[string]string `json:"repositoryBranches,omitempty"`
+	Title                  string            `json:"title"`
+	Description            string            `json:"description"`
+	Message                string            `json:"message"`
+	Model                  string            `json:"model,omitempty"`
+	SessionID              string            `json:"sessionId,omitempty"`
+	JobID                  string            `json:"jobId,omitempty"`
 	// ActorUserID runs the analysis as this account (model, Git and MCP
 	// access) instead of the requirement's responsible person. Set only by
 	// the server, for chat clarification.
@@ -136,48 +138,20 @@ func (h *streamHandlers) chatClarify(c *gin.Context) {
 		c.JSON(400, map[string]string{"error": "project not found"})
 		return
 	}
-	seenRepos := map[string]bool{}
-	var repoIDs []string
-	for _, id := range append(append([]string(nil), request.RepositoryIDs...), request.RepositoryID) {
-		id = strings.TrimSpace(id)
-		if id == "" || seenRepos[id] {
-			continue
-		}
-		seenRepos[id] = true
-		repoIDs = append(repoIDs, id)
-	}
 	issue := domain.Issue{
-		ProjectID:          request.ProjectID,
-		RepositoryIDs:      repoIDs,
-		BaseBranch:         request.BaseBranch,
-		RepositoryBranches: request.RepositoryBranches,
-		Title:              request.Title,
-		Description:        request.Description,
+		ProjectID:              request.ProjectID,
+		RepositoryIDs:          request.RepositoryIDs,
+		ReferenceRepositoryIDs: request.ReferenceRepositoryIDs,
+		RepositoryID:           request.RepositoryID,
+		SkipDefaultRepository:  request.SkipDefaultRepository,
+		BaseBranch:             request.BaseBranch,
+		RepositoryBranches:     request.RepositoryBranches,
+		Title:                  request.Title,
+		Description:            request.Description,
 	}
-	if len(repoIDs) > 0 {
-		// Keep the legacy primary alias while analyzing every selected repository.
-		issue.RepositoryID = repoIDs[0]
-	}
-	if issue.BaseBranch != "" || issue.RepositoryBranches != nil {
-		ids := issue.EffectiveRepositoryIDs()
-		if len(ids) == 0 {
-			if project, ok := h.repo.Project(issue.ProjectID); ok && project.DefaultRepositoryID != "" {
-				ids = []string{project.DefaultRepositoryID}
-			}
-		}
-		var repositories []domain.Repository
-		for _, id := range ids {
-			repository, ok := h.repo.Repository(id)
-			if !ok || repository.ProjectID != issue.ProjectID {
-				c.JSON(400, map[string]string{"error": "repository must belong to issue project"})
-				return
-			}
-			repositories = append(repositories, repository)
-		}
-		if err := normalizeIssueRepositoryBranches(&issue, repositories); err != nil {
-			c.JSON(400, map[string]string{"error": err.Error()})
-			return
-		}
+	if err := normalizeIssueRepositoryScope(h.repo, &issue); err != nil {
+		c.JSON(400, map[string]string{"error": err.Error()})
+		return
 	}
 	if issue.Title == "" {
 		issue.Title = request.Message
@@ -537,17 +511,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		"\nContinue from the conversation. Focus on the work item above and call submit_clarification when done."))
 	workDir := ""
 	repoInfo := map[string]any{"analyzed": false, "reason": lang.Text("该 Issue 未绑定代码仓库", "No repository is linked to this work item.")}
-	// Resolve the analysis repository list: repositoryIds (multi-repository
-	// aware) with the legacy single repositoryId / project default fallback.
-	repoIDs := issue.RepositoryIDs
-	if len(repoIDs) == 0 && issue.RepositoryID != "" {
-		repoIDs = []string{issue.RepositoryID}
-	}
-	if len(repoIDs) == 0 {
-		if project, ok := h.repo.Project(issue.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-			repoIDs = []string{project.DefaultRepositoryID}
-		}
-	}
+	repoIDs := append(h.repo.IssueRepositoryIDs(issue), issue.ReferenceRepositoryIDs...)
 	if len(repoIDs) > 0 {
 		emitStatus("正在检出代码仓库…", "Checking out repositories…")
 	}
@@ -559,7 +523,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	var codeBaselines []string
 	for _, id := range repoIDs {
 		repo, ok := h.repo.Repository(id)
-		if !ok {
+		if !ok || repo.ProjectID != issue.ProjectID {
 			analyses = append(analyses, repoAnalysis{id: id, reason: lang.Text("仓库不存在", "Repository not found.")})
 			continue
 		}
@@ -569,7 +533,9 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		if resolvedBranch == "" {
 			resolvedBranch = strings.TrimSpace(repo.DefaultBranch)
 		}
-		if resolvedBranch != "" && !useLocalSnapshot {
+		if slices.Contains(issue.ReferenceRepositoryIDs, id) {
+			fmt.Fprintf(&prompt, lang.Text("\n\n仓库 %s 仅供参考，禁止修改或交付。", "\n\nRepository %s is reference-only. Do not edit or deliver it."), repo.Name)
+		} else if resolvedBranch != "" && !useLocalSnapshot {
 			codeBaselines = append(codeBaselines, repo.Name+": "+resolvedBranch)
 			fmt.Fprintf(&prompt, lang.Text("\n\n## 代码基准\n本次需求基于仓库 %s 的 %s 分支继续开发，请依据该分支代码分析。",
 				"\n\n## Code baseline\nAnalyze repository %s at branch %s for this work item."), repo.Name, resolvedBranch)

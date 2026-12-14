@@ -151,6 +151,12 @@ func runnerRepositoryCapabilityError(runner domain.Runner, repositories []domain
 }
 
 func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.SandboxProfile) error {
+	if domain.IsOpenSandboxRunner(runnerID) {
+		runner, ok := e.repo.Runner(runnerID)
+		if !ok || profile.Privileged || !runner.SupportsRunnerSandbox(profile.Driver) {
+			return errors.New("OpenSandbox 仅支持 Linux 原生隔离，请选择原生沙箱，或改用支持 Docker 的执行机器")
+		}
+	}
 	if runnerID == "" || !profile.Privileged && !profile.HasCPUMemoryLimits() {
 		return nil
 	}
@@ -433,6 +439,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			RequireExistingWorkBranch: run.Repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       run.Repository.CreateNewWorkBranch,
 			ShallowClone:              shouldShallowClone(run.Repository),
+			ReferenceOnly:             run.Repository.ReferenceOnly,
 			PreserveCheckout:          run.UsesConversationWorkspace(),
 			UseSSH:                    run.Repository.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(run.Repository.CloneURL),
 		}
@@ -450,6 +457,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 			RequireExistingWorkBranch: rc.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       rc.CreateNewWorkBranch,
 			ShallowClone:              shouldShallowClone(rc),
+			ReferenceOnly:             rc.ReferenceOnly,
 			PreserveCheckout:          run.UsesConversationWorkspace(),
 			UseSSH:                    rc.Provider == domain.RepositoryProviderSSH || gitwork.IsSSHReference(rc.CloneURL),
 			Dir:                       rc.WorkspaceDir,

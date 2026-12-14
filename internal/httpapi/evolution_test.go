@@ -72,6 +72,11 @@ func newEvoTestEnv(t *testing.T) *evoTestEnv {
 				}
 			}
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Error(err)
+		}
 	})
 	return &evoTestEnv{store: s, engine: e, h: h, router: g, user: user, agent: agent, wf: stored}
 }

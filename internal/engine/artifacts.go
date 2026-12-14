@@ -248,7 +248,7 @@ func validateArtifactOutputs(outputs nodeOutputs, run domain.Run, node domain.Wo
 	contracts := node.ArtifactOutputs
 	contractTargets := []domain.RepositoryContext{{}}
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
-		contractTargets = run.RepositoryContexts()
+		contractTargets = run.TargetRepositoryContexts()
 		if len(contractTargets) == 0 && len(contracts) > 0 {
 			return errors.New("逐仓库产物需要 Run 至少绑定一个代码仓库")
 		}
@@ -295,7 +295,7 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 	}
 	contractTargets := []domain.RepositoryContext{{}}
 	if normalizeExecutionScope(node.ExecutionScope) == domain.ExecutionScopeRepositories {
-		contractTargets = run.RepositoryContexts()
+		contractTargets = run.TargetRepositoryContexts()
 		if len(contractTargets) == 0 && len(contracts) > 0 && !bestEffort {
 			return nil, errors.New("逐仓库产物需要 Run 至少绑定一个代码仓库")
 		}
@@ -333,8 +333,8 @@ func collectArtifactsMode(outputs nodeOutputs, run domain.Run, node domain.Workf
 			out = append(out, artifact)
 		}
 	}
-	patchTargets := run.RepositoryContexts()
-	if len(patchTargets) == 0 {
+	patchTargets := run.TargetRepositoryContexts()
+	if len(run.RepositoryContexts()) == 0 {
 		// Runs without any repository context still collect a workspace-root
 		// patch so handoff between nodes keeps working.
 		patchTargets = []domain.RepositoryContext{{}}

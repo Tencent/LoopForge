@@ -974,3 +974,13 @@ body.obs-expand-open{overflow:hidden}
 @media (prefers-reduced-motion:reduce){
   .obs-chart-skeleton{animation:none}
 }
+
+.approval-review-links .review-checks{flex:1 0 100%;min-width:0;display:grid;gap:6px;border-top:1px solid var(--hui-border);padding-top:10px}
+.review-checks small{color:var(--hui-muted);font-size:13px;line-height:1.5}
+.review-checks details,.review-checks div{min-width:0;overflow-wrap:anywhere}
+.review-checks summary{cursor:pointer}
+.review-checks pre{white-space:pre-wrap;max-height:190px;overflow:auto;font-size:12px;padding:8px;background:var(--hui-surface);border-radius:8px}
+.review-checks .review-check-status{margin-right:8px;font-size:12px}
+.review-checks .passed{color:var(--hui-success,#178855)}
+.review-checks .failed{color:var(--hui-danger,#c63b42)}
+.review-checks button{justify-self:start}

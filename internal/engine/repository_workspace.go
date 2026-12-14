@@ -26,6 +26,11 @@ func normalizeRepositories(repositories []domain.RepositoryContext) []domain.Rep
 			continue
 		}
 		seen[rc.RepositoryID] = true
+		if rc.ReferenceOnly {
+			rc.ReadOnly = true
+			rc.WorkBranch, rc.IntegrateBranch = "", ""
+			rc.CreateNewWorkBranch, rc.RequireExistingWorkBranch = false, false
+		}
 		out = append(out, rc)
 	}
 	return out
@@ -94,6 +99,10 @@ func prepareSharedRepository(ctx context.Context, dir string, repository domain.
 			return err
 		}
 	}
+	// Never detach or rewrite push settings on a user's borrowed checkout.
+	if existing && repository.ReferenceOnly {
+		return nil
+	}
 	if !existing || repository.RequireExistingWorkBranch {
 		return prepareRepository(ctx, dir, repository)
 	}
@@ -141,7 +150,7 @@ func existingDevelopmentBranch(repository domain.RepositoryContext) bool {
 }
 
 func shouldShallowClone(repository domain.RepositoryContext) bool {
-	return !repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository)
+	return repository.ReferenceOnly || (!repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository))
 }
 
 func prepareRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
@@ -149,6 +158,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return nil
 	}
 	ctx = withRepositoryGit(ctx, repository)
+	if repository.ReferenceOnly && (repository.WorkBranch != "" || repository.RequireExistingWorkBranch || repository.CreateNewWorkBranch) {
+		return fmt.Errorf("a reference repository cannot have a work branch")
+	}
 	if repository.RequireExistingWorkBranch && !existingDevelopmentBranch(repository) {
 		return fmt.Errorf("continuing an existing branch requires a development branch distinct from the main and integration branches")
 	}
@@ -164,6 +176,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return fmt.Errorf("create repository directory: %w", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, ".git")); err == nil {
+		if repository.ReferenceOnly {
+			return gitwork.PrepareReferenceCheckout(ctx, workspace)
+		}
 		return resumeRepository(ctx, workspace, repository)
 	}
 	localPath := strings.TrimSpace(repository.LocalPath)
@@ -249,8 +264,8 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return clearErr
 		}
 		if retryErr := clone(baseBranch, false); retryErr != nil {
-			if gitwork.UsesSSH(ctx) {
-				return retryErr // An SSH checkout never initializes a remote branch.
+			if repository.ReadOnly || repository.ReferenceOnly || gitwork.UsesSSH(ctx) {
+				return retryErr // Read-only and SSH checkouts must not seed empty remotes.
 			}
 			if seeded, seedErr := seedEmptyRepository(ctx, workspace, cloneRemoteForGit(ctx, remote), repository.DefaultBranch, baseBranch, reset); seeded {
 				if seedErr != nil {
@@ -290,6 +305,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		if _, err := gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin); err != nil {
 			return fmt.Errorf("set origin url: %w", err)
 		}
+	}
+	if repository.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(ctx, workspace)
 	}
 	if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
 		return err
@@ -350,6 +368,9 @@ func prepareLocalSnapshotRepository(ctx context.Context, workspace, localPath st
 	}
 	if err := applyWorkspaceGitIdentity(ctx, workspace); err != nil {
 		return err
+	}
+	if repository.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(ctx, workspace)
 	}
 	return gitwork.RecordBaselineContext(ctx, workspace, "")
 }

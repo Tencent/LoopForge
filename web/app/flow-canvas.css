@@ -48,8 +48,7 @@ html[data-theme="dark"] #flowView{
 #flowView [data-tip]{position:relative}
 #flowView [data-tip]:hover::after{content:attr(data-tip);position:absolute;z-index:90;left:50%;top:calc(100% + 7px);transform:translateX(-50%);padding:5px 8px;border-radius:6px;background:#111827;color:#f9fafb;font:500 11.5px/1.2 inherit;white-space:nowrap;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.2);animation:fdTip .12s .35s both}
 #flowView .fd-bl [data-tip]:hover::after{top:auto;bottom:calc(100% + 8px)}
-#flowView .fd-pal-item[data-tip]:hover::after,#flowView .fd-switch-name[data-tip]:hover::after{display:none}
-#flowView .fd-palette.collapsed .fd-pal-item[data-tip]:hover::after{display:block;left:calc(100% + 8px);top:50%;transform:translateY(-50%)}
+#flowView .fd-switch-name[data-tip]:hover::after{display:none}
 @keyframes fdTip{from{opacity:0}to{opacity:1}}
 
 /* ---------- header ---------- */
@@ -80,6 +79,16 @@ html[data-theme="dark"] #flowView{
 #flowView .fd-sbx{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:20px;padding:0 6px;margin-left:-2px;border:0;border-radius:5px;background:none;color:var(--fd-ink-3);font:inherit;cursor:pointer}
 #flowView .fd-sbx:hover{background:var(--fd-hover);color:var(--fd-ink)}
 #flowView .fd-sbx .lbl{overflow:hidden;text-overflow:ellipsis}
+#settingsSidebarExpand .fd-settings-label{display:none}
+@media(min-width:1001px){
+  body:has(#flowView.active) #settingsSidebarExpand{width:auto;gap:6px;padding:0 8px}
+  body:has(#flowView.active) .fd-settings-label{display:inline;font-size:12px}
+}
+#flowView #flowBack{color:var(--fd-ink-3);padding:0 6px;gap:3px}
+#flowView #flowBack svg{transform:rotate(180deg)}
+@container fdhead (max-width:900px){
+  #flowView #flowBack .lbl{display:none}
+}
 #flowView .fd-head-sp{flex:1 1 0;min-width:8px}
 #flowView .fd-tools{display:flex;align-items:center;gap:2px;flex:none}
 #flowView .fd-vsep{width:1px;height:20px;background:var(--fd-line-2);margin:0 4px;flex:none}
@@ -146,34 +155,74 @@ html[data-theme="dark"] #flowView{
 /* ---------- body ---------- */
 #flowView .fd-body{position:relative;flex:1;display:flex;min-height:0;min-width:0}
 
-/* palette */
-#flowView .fd-palette{position:relative;z-index:12;width:min(256px,38%);flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--fd-line);background:var(--fd-surface);transition:width .2s var(--fd-ease)}
-#flowView .fd-pal-head{display:flex;align-items:center;gap:6px;padding:12px 12px 6px}
-#flowView .fd-pal-body{flex:1;overflow:auto;padding:2px 8px 12px}
-#flowView .fd-pal-group+.fd-pal-group{margin-top:6px}
-#flowView .fd-pal-gh{display:flex;align-items:center;gap:6px;padding:10px 6px 5px;font-size:11px;font-weight:600;color:var(--fd-ink-4);letter-spacing:.02em;white-space:nowrap}
-#flowView .fd-pal-gh em{font-style:normal;font-weight:500;padding:0 5px;border-radius:6px;background:var(--fd-soft)}
-#flowView .fd-pal-gh em:empty{display:none}
-#flowView .fd-pal-item{display:flex;align-items:center;gap:10px;padding:7px 6px;border:1px solid transparent;border-radius:9px;cursor:grab;user-select:none;transition:background .12s,border-color .12s}
-#flowView .fd-pal-item:hover{background:var(--fd-hover);border-color:var(--fd-line)}
-#flowView .fd-pal-item:focus-visible{outline:2px solid rgb(var(--fd-accent) / .6);outline-offset:1px}
+/* Keep the basic nodes within reach regardless of how many roles are shared. */
+#flowView .fd-palette{position:relative;z-index:12;width:256px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--fd-line);background:var(--fd-surface);transition:width .2s var(--fd-ease)}
+#flowView .fd-pal-head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 6px 16px;font-size:14px}
+#flowView .fd-palette>.fd-search{flex:none;margin:0 12px;height:34px}
+#flowView #flowPaletteQ::-webkit-search-cancel-button{display:block;cursor:pointer}
+#flowView .fd-pal-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;padding:0 12px 8px}
+#flowView [data-pal-group=control]{flex:none;padding:15px 0 14px;border-bottom:1px solid var(--fd-line)}
+#flowView .fd-pal-gh{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--fd-ink-3);white-space:nowrap}
+#flowView .fd-pal-gh em{font-style:normal;font-weight:500;font-size:11px;padding:1px 6px;border-radius:6px;background:var(--fd-soft);font-variant-numeric:tabular-nums}
+#flowView .fd-pal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+#flowView .fd-pal-item{display:flex;align-items:center;gap:9px;padding:7px 5px;border:1px solid transparent;border-radius:9px;cursor:grab;user-select:none;transition:background .12s,border-color .12s}
+#flowView .fd-pal-grid .fd-pal-item{padding:8px 6px;gap:6px;border-color:var(--fd-line)}
+#flowView .fd-pal-grid .fd-tile{width:24px;height:24px;border-radius:7px}
+#flowView .fd-pal-grid .fd-pal-text b{font-size:12px}
+#flowView .fd-pal-item:hover{background:var(--fd-hover);border-color:var(--fd-line-2)}
+#flowView .fd-pal-item:focus-visible,#flowView #flowPaletteScopes button:focus-visible{outline:2px solid rgb(var(--fd-accent) / .75);outline-offset:-2px}
 #flowView .fd-pal-item:active{cursor:grabbing}
 #flowView .fd-pal-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 #flowView .fd-pal-text b{font-size:13px;font-weight:500;color:var(--fd-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#flowView .fd-pal-text small{font-size:11.5px;color:var(--fd-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#flowView .fd-grip{color:var(--fd-ink-4);opacity:0;transition:opacity .12s}
-#flowView .fd-pal-item:hover .fd-grip{opacity:1}
-#flowView .fd-pal-none,#flowView .fd-pal-empty{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 8px 10px;font-size:12px;color:var(--fd-ink-3)}
-#flowView .fd-pal-foot{display:flex;align-items:center;gap:6px;padding:10px 14px;border-top:1px solid var(--fd-line);font-size:11.5px;color:var(--fd-ink-4);white-space:nowrap;overflow:hidden}
-#flowView .fd-palette.readonly .fd-pal-item{cursor:not-allowed;opacity:.55}
+#flowView .fd-pal-text small,#flowView .fd-source{font-size:11.5px;color:var(--fd-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#flowView .fd-source{max-width:57px;border-radius:5px;background:var(--fd-soft);padding:2px 5px}
+/* A shared role's original single line often clipped the differentiating
+   node. Allow a second line and use the native tooltip in this scrollport. */
+#flowView #flowPaletteRoles .fd-pal-disambiguation{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+#flowView #flowPaletteRoles [data-tip]:hover::after{display:none}
+#flowView #flowPaletteEmpty>span{overflow-wrap:anywhere;max-width:100%}
+#flowView .fd-in-use{color:rgb(var(--fd-accent))}
+#flowView .fd-grip{color:var(--fd-ink-4);display:none}
+#flowView .fd-pal-item:hover .fd-pal-text+.fd-grip{display:block}
+#flowView [data-pal-group=role]{display:flex;flex-direction:column;min-height:160px;padding-top:10px}
+#flowView [data-pal-group=role] .fd-pal-gh{min-height:30px}
+#flowView #flowPaletteNew{margin-left:auto}
+#flowView #flowPaletteScopes{flex:none;display:flex;gap:2px;background:var(--fd-soft);padding:3px;border-radius:9px;margin:4px 0 8px}
+#flowView #flowPaletteScopes button{flex:auto;border:0;cursor:pointer;white-space:nowrap;background:none;border-radius:6px;padding:5px 4px;font:inherit;font-size:12px;color:var(--fd-ink-3)}
+#flowView #flowPaletteScopes button:hover{color:var(--fd-ink)}
+#flowView #flowPaletteScopes button[aria-pressed=true]{background:var(--fd-surface);color:var(--fd-ink);font-weight:600;box-shadow:var(--fd-shadow-sm)}
+#flowView #flowPaletteRoles{overflow:auto;min-height:0;scrollbar-width:thin}
+#flowView .fd-pal-pages{display:flex;align-items:center;justify-content:space-between;flex:none;border-top:1px solid var(--fd-line);padding-top:4px;margin-top:5px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--fd-ink-3)}
+#flowView #flowPalettePage{appearance:textfield;width:44px;padding:4px;font:inherit;color:var(--fd-ink-2);background:var(--fd-surface);border:1px solid var(--fd-line);border-radius:6px;text-align:center}
+#flowView #flowPalettePage::-webkit-inner-spin-button,#flowView #flowPalettePage::-webkit-outer-spin-button{appearance:none}
+#flowView [data-page="-1"] svg{transform:rotate(180deg)}
+#flowView .fd-pal-none,#flowView .fd-pal-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:22px 15px;font-size:12px;line-height:1.6;color:var(--fd-ink-3)}
+#flowView .fd-pal-none{background:var(--fd-soft);border-radius:12px;margin-top:6px}
+#flowView [data-pal-group=role].no-match{min-height:0;flex:none}
+#flowView .fd-pal-none b{font-size:13px;color:var(--fd-ink-2)}
+#flowView .fd-pal-none p{margin:0 0 4px}
+#flowView .fd-pal-foot{display:flex;align-items:center;gap:6px;flex:none;padding:10px 14px;border-top:1px solid var(--fd-line);font-size:11.5px;color:var(--fd-ink-3);white-space:nowrap;overflow:hidden}
+#flowView .fd-palette.readonly .fd-pal-item{cursor:not-allowed}
+#flowView .fd-palette.readonly .fd-grip,#flowView .fd-palette:not(.collapsed) #flowPaletteFind{display:none}
 #flowView .fd-palette.collapsed{width:48px}
-#flowView .fd-palette.collapsed .fd-pal-head{flex-direction:column;padding:10px 8px 4px}
-#flowView .fd-palette.collapsed .fd-search,#flowView .fd-palette.collapsed .fd-pal-text,#flowView .fd-palette.collapsed .fd-grip,#flowView .fd-palette.collapsed .fd-pal-foot,#flowView .fd-palette.collapsed .fd-pal-none,#flowView .fd-palette.collapsed .fd-pal-empty{display:none}
+#flowView .fd-palette.collapsed .fd-pal-head{justify-content:center;padding:10px 8px 4px}
+#flowView .fd-palette.collapsed :is(strong,.fd-search,.fd-pal-text,.fd-pal-foot,.fd-pal-gh,#flowPaletteScopes,#flowPaletteRoles,.fd-pal-pages,.fd-pal-empty){display:none}
 #flowView .fd-palette.collapsed .fd-pal-body{padding:2px 6px 10px;overflow-x:hidden}
-#flowView .fd-palette.collapsed .fd-pal-gh{height:1px;padding:0;margin:8px 4px;background:var(--fd-line);font-size:0;overflow:hidden}
-#flowView .fd-palette.collapsed .fd-pal-group:first-child .fd-pal-gh{margin-top:2px}
+#flowView .fd-palette.collapsed [data-pal-group=control]{padding-top:0}
+/* A resize can collapse a filtered library. Keep quick actions reachable. */
+#flowView .fd-palette.collapsed [data-pal-group][hidden]{display:block!important}
+#flowView .fd-palette.collapsed .fd-pal-grid [hidden]{display:flex!important}
+#flowView .fd-palette.collapsed [data-pal-group=role]{min-height:0;text-align:center}
+#flowView .fd-palette.collapsed .fd-pal-grid{display:flex;flex-direction:column}
 #flowView .fd-palette.collapsed .fd-pal-item{justify-content:center;padding:4px}
+#flowView .fd-palette.collapsed #flowPaletteFind{align-self:center}
 #flowView .fd-palette.collapsed #flowPaletteCollapse{transform:scaleX(-1)}
+#flowView .fd-palette.floating{position:absolute;inset:0 auto 0 0;max-width:100%;z-index:25;box-shadow:var(--fd-shadow-lg)}
+#flowView .fd-palette.floating+.fd-stagewrap{margin-left:48px}
+#flowView .fd-narrow .fd-tr{right:6px;max-width:calc(100% - 12px);overflow:auto}
+#flowView .fd-narrow .fd-seg button{padding:0 6px}
+#flowView .fd-narrow #canvasArrange{padding:0 6px}
+#flowView .fd-narrow #canvasArrange span:last-child{display:none}
 
 /* tiles (palette, node, drawer) */
 #flowView .fd-tile{--tint:var(--fd-accent);display:grid;place-items:center;width:30px;height:30px;border-radius:8px;flex:none;background:rgb(var(--tint) / .12);color:rgb(var(--tint));font:700 13px/1 inherit}

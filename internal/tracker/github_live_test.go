@@ -20,7 +20,7 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	}
 	path := os.Getenv("AGENTFLOW_GITHUB_LIVE_REPO")
 	info, ok := domain.ParseRepositoryURL("https://github.com/" + path)
-	if !ok || path == "Tencent/LoopForge" || info.Project != "github:"+path {
+	if !ok || strings.EqualFold(path, "Tencent/LoopForge") || info.Project != "github:"+path {
 		t.Fatal("an explicitly authorized test repository is required")
 	}
 	raw, err := os.ReadFile(os.Getenv("AGENTFLOW_GITHUB_LIVE_TOKEN_FILE"))
@@ -32,10 +32,16 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.PutUser(domain.User{LoginName: "live-owner", GitToken: strings.TrimSpace(string(raw))}); err != nil {
+	if err := st.PutUser(domain.User{LoginName: "live-owner"}); err != nil {
 		t.Fatal(err)
 	}
 	u, _ := st.UserByLoginName("live-owner")
+	if err := st.SaveGitHTTPCredential(u.ID, "", domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub},
+		Token:             strings.TrimSpace(string(raw)),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.PutProject(domain.Project{ID: "live-github", Name: "GitHub live test", OwnerID: u.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +55,9 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if g.token == "" {
+		t.Fatal("GitHub credential did not resolve for repository owner")
+	}
 	call := func(method, suffix string, in, out any) {
 		t.Helper()
 		if err := g.request(method, suffix, in, out); err != nil {
@@ -57,15 +66,23 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	}
 	var remote struct {
 		DefaultBranch string `json:"default_branch"`
+		Private       bool   `json:"private"`
+		FullName      string `json:"full_name"`
 	}
 	call("GET", "", nil, &remote)
+	if !remote.Private || !strings.EqualFold(remote.FullName, path) || remote.DefaultBranch == "" {
+		t.Fatal("live delivery requires a private test repository matching the configured name")
+	}
 	var ref struct {
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
 	call("GET", "/git/ref/heads/"+url.PathEscape(remote.DefaultBranch), nil, &ref)
-	stamp := fmt.Sprintf("loopforge-e2e/%d", time.Now().UnixNano())
+	if ref.Object.SHA == "" {
+		t.Fatal("missing default branch revision")
+	}
+	stamp := fmt.Sprintf("codex/loopforge-e2e-%d", time.Now().UnixNano())
 	base, head := stamp+"-base", stamp+"-change"
 	for _, branch := range []string{base, head} {
 		call("POST", "/git/refs", map[string]any{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil)
@@ -102,6 +119,7 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 		return domain.Issue{}
 	}
 	local := awaitIssue("todo")
+	t.Logf("Imported private test issue #%d", issue.Number)
 	local.Description = "Locally clarified brief"
 	if err := st.PutIssue(local); err != nil {
 		t.Fatal(err)
@@ -113,30 +131,51 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	if local.Description != "Locally clarified brief" {
 		t.Fatal("sync overwrote local clarification")
 	}
-	filename := "loopforge-e2e-" + strings.TrimPrefix(stamp, "loopforge-e2e/") + ".txt"
+	filename := "loopforge-e2e-" + strings.TrimPrefix(stamp, "codex/loopforge-e2e-") + ".txt"
 	call("PUT", "/contents/"+filename, map[string]string{"message": "test: isolated LoopForge delivery", "branch": head, "content": base64.StdEncoding.EncodeToString([]byte("live-delivery-ok\n"))}, nil)
-	pr, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "LoopForge isolated delivery acceptance", "Only merges disposable test branches. Default branch remains unchanged.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	delivery, found, err := s.FindBranchMR(info.Project, head)
-	if err != nil || !found || delivery.State != "merged" {
-		t.Fatalf("delivery state: %+v found=%v err=%v", delivery, found, err)
-	}
-	t.Log("Created acceptance PR:", delivery.URL)
-	if again, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "", ""); err != nil || again != pr {
-		t.Fatalf("idempotent merge: %s %v", again, err)
+	verifyBranch := base
+	if os.Getenv("AGENTFLOW_GITHUB_LIVE_DRAFT") == "1" {
+		verifyBranch = head
+		var draft struct {
+			Number int  `json:"number"`
+			Draft  bool `json:"draft"`
+		}
+		call("POST", "/pulls", map[string]any{"title": "LoopForge private test " + stamp, "head": head, "base": base, "draft": true}, &draft)
+		defer func() {
+			if err := g.request("PATCH", fmt.Sprintf("/pulls/%d", draft.Number), map[string]string{"state": "closed"}, nil); err != nil {
+				t.Errorf("cleanup test draft: %v", err)
+			}
+		}()
+		d, found, err := s.FindBranchMR(info.Project, head)
+		if err != nil || !draft.Draft || !found || d.State != "opened" || d.TargetBranch != base || d.IID != draft.Number {
+			t.Fatalf("draft not found or mismatched, found=%v err=%v", found, err)
+		}
+		t.Logf("Verified test draft #%d on isolated branches", draft.Number)
+	} else {
+		pr, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "LoopForge isolated delivery acceptance", "Only merges disposable test branches. Default branch remains unchanged.")
+		if err != nil {
+			t.Fatal(err)
+		}
+		delivery, found, err := s.FindBranchMR(info.Project, head)
+		if err != nil || !found || delivery.State != "merged" {
+			t.Fatalf("delivery state: %+v found=%v err=%v", delivery, found, err)
+		}
+		t.Log("Created acceptance PR:", delivery.URL)
+		if again, err := s.EnsureAndMergeBranchMR(info.Project, head, base, "", ""); err != nil || again != pr {
+			t.Fatalf("idempotent merge: %s %v", again, err)
+		}
 	}
 	var content struct {
 		Content string `json:"content"`
 	}
-	call("GET", "/contents/"+filename+"?ref="+url.QueryEscape(base), nil, &content)
+	call("GET", "/contents/"+filename+"?ref="+url.QueryEscape(verifyBranch), nil, &content)
 	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(content.Content, "\n", ""))
 	if err != nil || string(decoded) != "live-delivery-ok\n" {
-		t.Fatal("merged content mismatch")
+		t.Fatal("delivery content mismatch")
 	}
 	call("PATCH", fmt.Sprintf("/issues/%d", issue.Number), map[string]string{"state": "closed"}, nil)
 	awaitIssue("closed")
+	t.Log("Verified local description preservation and closed issue sync")
 	var unchanged struct {
 		Object struct {
 			SHA string `json:"sha"`

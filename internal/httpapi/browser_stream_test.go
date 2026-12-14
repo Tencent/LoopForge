@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/jpeg"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -141,6 +142,25 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 		}
 	}
 
+	// Switching to a high-DPI panel on the same connection should emit
+	// a lossless still after the last JPEG, even without navigation.
+	if err := ws.WriteJSON(domain.BrowserRequest{Operation: "resize", Width: 657, Height: 710, FrameWidth: 1314, FrameProfile: "sharp"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	for {
+		kind, raw, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatalf("no lossless still: %v", err)
+		}
+		if kind != websocket.BinaryMessage {
+			continue
+		}
+		if image, err := png.DecodeConfig(bytes.NewReader(raw)); err == nil && image.Width >= 657 && image.Height >= 710 {
+			break
+		}
+	}
+
 	watcher := dial(outsider)
 	defer watcher.Close()
 	if err := watcher.WriteJSON(domain.BrowserRequest{Operation: "navigate", URL: page.URL + "/outsider"}); err != nil {
@@ -188,5 +208,30 @@ func TestBrowserStreamClosesWhenAccountDisabled(t *testing.T) {
 	}
 	if !sawReason {
 		t.Fatal("a disabled account's stream must say why it closed")
+	}
+}
+
+func TestBrowserStreamIgnoresLateImage(t *testing.T) {
+	s := &browserStream{seq: 7}
+	ok, err := s.publish(json.RawMessage(`{"available":true,"seq":6,"frame":"b2xk"}`), 5)
+	if !ok || err != nil || s.seq != 7 || s.meta != nil {
+		t.Fatal("late frame overwrote a newer one")
+	}
+}
+
+func TestBrowserStreamLateInputCannotResetNewerStill(t *testing.T) {
+	s := &browserStream{seq: 12}
+	for _, body := range []string{`{"available":true,"seq":10}`, `{"available":true,"seq":11,"frame":"b2xk"}`, `{"available":false}`} {
+		ok, err := s.publish(json.RawMessage(body), 10)
+		if !ok || err != nil || s.seq != 12 || s.meta != nil {
+			t.Fatal("late reply reset the current image")
+		}
+	}
+	// A new runtime with a lower sequence cannot return pixels until
+	// the old threshold is cleared. Keep unchanged metadata off the socket.
+	s.meta, _ = json.Marshal(browserStreamMessage{Type: "state", State: &domain.BrowserState{Available: true}})
+	ok, err := s.publish(json.RawMessage(`{"available":true,"seq":1}`), 12)
+	if !ok || err != nil || s.seq != 0 {
+		t.Fatal("lost restart")
 	}
 }

@@ -171,3 +171,13 @@ test("a folded dispatch round follows each subagent's own outcome", async () => 
   await user.click(container.querySelector(".execution-trace > summary"));
   expect(screen.getByText("「Alpha」已中断、「Bravo」已完成")).toBeVisible();
 });
+
+test("the compact live trace reopens when approval is needed", async () => {
+  const steps = [tool("step1","run checks")];
+  const view = render(<ReplyTimeline steps={steps} startedAt={start} live />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "收起过程" }));
+  expect(view.container.querySelector(".execution-body")).toBeNull();
+  view.rerender(<ReplyTimeline steps={steps} startedAt={start} live approvals={[{ tool:"Bash",summary:"run checks" }]} />);
+  expect(view.container.querySelector(".execution-body")).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "收起过程" })).toBeNull();
+});

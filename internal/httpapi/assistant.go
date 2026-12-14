@@ -81,6 +81,7 @@ type assistantRequest struct {
 	workspaceToken       string
 	contextText          string
 	issueUnavailable     bool
+	usesProjectMemory    bool
 	// linkedIssueID is the issue this turn itself linked to the conversation
 	// while preparing its context (an @-mentioned issue), so starting the
 	// turn does not mistake that link for a concurrent rebinding.
@@ -288,6 +289,13 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			c.JSON(409, gin.H{"error": err.Error()})
 			return
 		}
+	}
+	if req.usesProjectMemory && !savedConversation.KnowledgeRestricted {
+		if err := h.repo.RestrictMemoryTranscript(ownerID, req.SessionID, req.ProjectID); err != nil {
+			c.JSON(409, gin.H{"error": "无法保护项目记忆，请重新打开会话"})
+			return
+		}
+		savedConversation.KnowledgeRestricted = true
 	}
 	req.workspaceMode = savedConversation.Mode() == domain.AssistantModeWorkspace
 	var projectCredentialNotes assistantProjectCredentialNotes

@@ -1,0 +1,101 @@
+import { createContext, useContext } from "react";
+
+export type Brand = { logo?: string; monochrome?: boolean; icon?: string };
+export type Choice = Brand & { id: string; name: string };
+export type Model = Choice & { efforts?: string[] };
+export type Engine = Choice & {
+  credential?: string;
+  serverMissing?: boolean;
+  serverInstallable?: boolean;
+};
+export type Executor = Engine & { models: Model[] };
+export type Defaults = { executor: string; model: string; effort: string; approval: string };
+export type Catalog = {
+  engines: Engine[];
+  preferences?: Partial<Defaults>;
+  sponsoredModel?: string;
+  sponsoredModels?: string[];
+};
+export type GitHost = { id: string; host: string; name: string; managed?: boolean; platform?: string };
+export type Fields = { extra: string; protocol: string; authMode: string; baseUrl: string };
+export type SavedModel = { id: string; name?: string; reasoningEfforts?: string[] };
+export type Edits = Partial<Fields> & { secret: string; models?: SavedModel[] };
+export type Provider = Brand & {
+  key: string;
+  name: string;
+  short: string;
+  impact: string;
+  secretLabel?: string;
+  group: "platform" | "model";
+  configured: boolean;
+  engine?: string;
+  status: "ok" | "err" | "busy" | "saved";
+  initial: Fields;
+  legacy: boolean;
+  environments?: Choice[];
+  protocols?: Choice[];
+  hasURL: boolean;
+  description: string;
+  use: string;
+  count: number;
+  site?: string;
+  rawSite?: string;
+  authLabel?: string;
+};
+type Menu = { trigger: HTMLButtonElement; panel: HTMLElement; destroy(): void; refresh(): void };
+type CatalogControl = {
+  sync(): void;
+  read(): SavedModel[] | undefined | false;
+  dispose(): void;
+};
+export type Verification = {
+  busy?: boolean;
+  result?: { valid?: boolean; error?: string; scopes?: string[]; missing?: string[] };
+  ago?: string;
+};
+export type Group = "model" | "platform";
+export type Host = {
+  userId?: number | string;
+  configuredSSH: boolean;
+  configuredHTTP: boolean;
+  oauth: boolean;
+  verification?: Verification;
+  providers: Provider[];
+  gitOptions: Choice[];
+  authOptions: Choice[];
+  request<T>(path: string, options?: RequestInit & { silent?: boolean }): Promise<T>;
+  t(zh: string, en: string): string;
+  translate(label: string): string;
+  current(): boolean;
+  login(): void;
+  localLogin(): Promise<void>;
+  add(key: string): void;
+  editGit(kind: "ssh" | "http", id: string): void;
+  verify(): void;
+  go(target: "chat" | "sops"): void;
+  hydrate(element: Element): void;
+  enhance(element: HTMLSelectElement): Menu | undefined;
+  executors(catalog: Catalog): Executor[];
+  preferred(catalog: Catalog, executor: Executor): string;
+  publish(catalog: Catalog | null, saved?: boolean): void;
+  mountCatalog(element: HTMLElement, key: string, onChange: (dirty: boolean) => void): CatalogControl;
+  mountOAuth(element: HTMLElement): void;
+  enterprise(site: string): boolean;
+  siteLink(site: string): { url: string; label: string };
+  address(site: string): { note: string; required: boolean; placeholder: string };
+  extraField(key: string, protocol: string): { placeholder: string; note: string };
+  extraError(key: string, value: string, protocol: string): string;
+  baseError(value: string, site: string): string;
+  secretError(key: string, value: string, mode: string): string;
+  warning(key: string, value: string, url: string): string;
+  update(key: string, values: Edits): Promise<void>;
+  remove(key: string): Promise<void>;
+  saved(key: string, message: string): void;
+};
+export const SettingsContext = createContext<Host | null>(null);
+export function useHost() {
+  const host = useContext(SettingsContext);
+  if (!host) throw new Error("Missing settings host");
+  return host;
+}
+export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

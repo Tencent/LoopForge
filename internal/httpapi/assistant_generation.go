@@ -229,12 +229,20 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 			runnerID: loginRunner.ID, model: req.Model, effort: req.Effort, resolved: cliModel,
 		})
 	}
-	_, sharedModels, _ := h.assistantChatUser(stored)
-	h.scheduleAssistantTitle(h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget), ownerID, user, old, req.SessionID, req.Messages, req.Model, sharedModels)
+	// Keep the prompt title while the primary CLI starts. The optional
+	// summary must not compete with a cold start or run on setup failure.
+	var titleOnOutput func(string, any)
+	if prompt, ok := assistantTitlePrompt(old, req.Messages); ok {
+		_, sharedModels, _ := h.assistantChatUser(stored)
+		titleCtx := h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget)
+		titleOnOutput = afterAssistantOutput(func() {
+			h.scheduleAssistantTitle(titleCtx, ownerID, user, req.SessionID, prompt, req.Model, sharedModels)
+		})
+	}
 	done := inflightTasks.Add()
 	go func() {
 		defer done()
-		h.executeGeneration(parent, req, g, current)
+		h.executeGenerationWithTitle(parent, req, g, current, titleOnOutput)
 	}()
 	c.JSON(http.StatusAccepted, gin.H{
 		"id": g.ID, "sessionId": g.SessionID, "status": g.Status,
@@ -343,6 +351,10 @@ func assistantGenerationInEnglish(g domain.AssistantGeneration) domain.Assistant
 }
 
 func (h *assistantHandlers) executeGeneration(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User) {
+	h.executeGenerationWithTitle(parent, req, g, actor, nil)
+}
+
+func (h *assistantHandlers) executeGenerationWithTitle(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User, titleOnOutput func(string, any)) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	rec := newAssistantGenerationRecorder(g, cancel)
@@ -361,6 +373,9 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			value = publicAssistantEvent(event, diagUser)
 		}
 		rec.sink(kind, value)
+		if titleOnOutput != nil {
+			titleOnOutput(kind, value)
+		}
 	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})

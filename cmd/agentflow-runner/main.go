@@ -58,6 +58,10 @@ func main() {
 		ManagedCLIRoot:         strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")),
 		DisableRunSandboxReuse: !*reuseSandbox,
 	}
+	// Keep enrollment credentials out of inherited CLI process environments.
+	if err := os.Unsetenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN"); err != nil {
+		log.Fatal(err)
+	}
 	cfg.MaxConcurrency = concurrencyFromEnv(cfg.MaxConcurrency)
 	cfg.Labels = parseLabels(*labels)
 

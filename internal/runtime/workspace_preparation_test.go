@@ -437,3 +437,24 @@ func TestPreparationReplayBindsDeclaredCredentialEnv(t *testing.T) {
 		t.Fatalf("missing credential error = %v, want failure naming gateway", err)
 	}
 }
+
+func TestPreparationReplaySkipsReferenceRepositories(t *testing.T) {
+	sb, _ := preparationFixture(t)
+	node := domain.WorkflowNode{ID: "scope", Name: "Scope", Type: "script", ExecutionScope: domain.ExecutionScopeRepositories, RunOnWorkspaceRebuild: true, Script: "test \"$AGENTFLOW_REPOSITORY_ID\" = api && touch prepared"}
+	wf := domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{node}}
+	rcs := []domain.RepositoryContext{{RepositoryID: "api", WorkspaceDir: "api"}, {RepositoryID: "docs", WorkspaceDir: "docs", ReadOnly: true, ReferenceOnly: true}}
+	for _, rc := range rcs {
+		if err := os.Mkdir(filepath.Join(sb.Workspace(), rc.WorkspaceDir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := EnsureWorkspacePreparation(t.Context(), sb, wf, rcs, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sb.Workspace(), "api", "prepared")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sb.Workspace(), "docs", "prepared")); !os.IsNotExist(err) {
+		t.Fatal("reference became a script target")
+	}
+}

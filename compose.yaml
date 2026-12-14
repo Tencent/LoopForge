@@ -14,26 +14,20 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h 127.0.0.1 -u loopforge --silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u loopforge loopforge -NBe 'SELECT 1' >/dev/null"]
       interval: 2s
       timeout: 3s
       retries: 60
-  artifact-migration:
+  schema-check:
     profiles: [platform]
-    # Upgrade existing volumes before the platform starts. Fresh schemas are created by the platform.
+    # Block direct starts against an unapplied or incomplete release.
     image: ${LOOPFORGE_MYSQL_IMAGE:-mysql:8.4}
-    entrypoint: ["sh", "-ec"]
-    command:
-      - exec mysql -h mysql -u loopforge loopforge < /migrations/042_run_artifacts_content_mediumtext.sql
+    entrypoint: ["sh", "/check-upgrade.sh"]
     environment:
       MYSQL_PWD: ${LOOPFORGE_DB_PASSWORD:?Run scripts/configure.sh first}
     volumes:
-      - type: bind
-        source: ./migrations/042_run_artifacts_content_mediumtext.sql
-        target: /migrations/042_run_artifacts_content_mediumtext.sql
-        read_only: true
-        bind:
-          create_host_path: false
+      - ./migrations:/migrations:ro
+      - ./scripts/check-upgrade.sh:/check-upgrade.sh:ro
     depends_on:
       mysql:
         condition: service_healthy
@@ -70,6 +64,7 @@ services:
       AGENTFLOW_BOT_BODY_RETENTION_DAYS: ${AGENTFLOW_BOT_BODY_RETENTION_DAYS:-90}
       AGENTFLOW_BOT_RECORD_RETENTION_DAYS: ${AGENTFLOW_BOT_RECORD_RETENTION_DAYS:-180}
       AGENTFLOW_ASSISTANT_SESSION_DIR: /data/assistant
+      AGENTFLOW_ASSISTANT_STORAGE: ${AGENTFLOW_ASSISTANT_STORAGE:-dual}
       AGENTFLOW_CONVERSATION_DIR: ${LOOPFORGE_DATA_DIR}/conversations
       # On the Compose network, workspaces reach the callback relay by service name.
       AGENTFLOW_CONVERSATION_RELAY_HOST: ${AGENTFLOW_CONVERSATION_RELAY_HOST:-platform}
@@ -88,6 +83,7 @@ services:
       AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB: ${AGENTFLOW_DOCKER_SANDBOX_MEMORY_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB: ${AGENTFLOW_DOCKER_SANDBOX_STORAGE_MIB:-}
       AGENTFLOW_DOCKER_SANDBOX_PIDS: ${AGENTFLOW_DOCKER_SANDBOX_PIDS:-}
+      AGENTFLOW_PREWARM_WORKSPACE: ${AGENTFLOW_PREWARM_WORKSPACE:-0}
       AGENTFLOW_ISOLATED_IMAGE: ${LOOPFORGE_IMAGE:-ghcr.io/tencent/loopforge:0.4.5}
       LOOPFORGE_OFFLINE: ${LOOPFORGE_OFFLINE:-0}
       LOOPFORGE_RELEASE_CHECK: ${LOOPFORGE_RELEASE_CHECK:-1}
@@ -109,7 +105,7 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      artifact-migration:
+      schema-check:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health?ready=1', timeout=2).close()"]

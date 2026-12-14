@@ -103,8 +103,14 @@ func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.Workflow
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
 // artifacts) after every node is initialized and before it is persisted.
 func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
+	// The single-repository start API represents "no repository" as one
+	// empty context. Normalize it before applying Git-specific admission.
+	repositories = normalizeRepositories(repositories)
 	if executionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
+		if len(repositories) > 0 && ctx.Value(trustedReplayKey{}) != true {
+			return domain.Run{}, fmt.Errorf("代码仓库回放只能从原始运行发起")
+		}
+		if err := e.validateEvolutionReplayDefinition(wf, repositories, executionContext); err != nil {
 			return domain.Run{}, err
 		}
 	}
@@ -115,7 +121,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		wf = wf.LocalizedTemplate(locale.Language(executionContext.Language))
 	}
 	workflowID := wf.ID
-	repositories = normalizeRepositories(repositories)
+	if !executionContext.IsEvolutionReplay() {
+		for i := range repositories {
+			repositories[i].CheckoutCommit = ""
+		}
+	}
 	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
 		domain.AssignRepositoryDirs(repositories)
 	}
@@ -261,11 +271,19 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		firstRepository = repositories[0]
 	}
 	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
+	if executionContext.IsEvolutionReplay() && len(repositories) > 0 {
+		// Never share package caches or environment variables from a business
+		// sandbox with an evaluation. The image may still need its model API.
+		sandbox.Profile.DependencyCache = false
+		sandbox.Profile.Environment = nil
+	}
 	wf.SandboxSnapshot = sandbox
 	wf.RoutingRoleFingerprints = captureRoutingRoleFingerprints(e.repo, wf)
+	var flowPin *domain.RunAssetPin
 	var canaryNames []string
 	if !workspace {
 		executionContext.EvolutionCanaryIDs, canaryNames = e.assignEvolutionCanaries(id, wf, executionContext)
+		flowPin = e.applyFlowRollout(ctx, &wf, executionContext, id, now)
 	}
 	r := domain.Run{
 		ID: id, WorkflowID: workflowID, WorkflowSnapshot: wf, Status: "running", Input: input,
@@ -298,6 +316,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 			e.event(&r, "", "workspace.shared", "复用对话工作区 "+workspaceRunID(r))
 		}
 	}
+	if flowPin != nil {
+		e.event(&r, "", "evolution.flow", "流程策略 "+flowPin.AssetID+" · 固定执行版本 "+flowPin.Hash)
+	}
 	if len(canaryNames) > 0 {
 		e.event(&r, "", "evolution.canary", "本次运行参与进化试用，使用「"+strings.Join(canaryNames, "、")+"」的候选正文")
 	}
@@ -327,6 +348,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	}
 	if !workspace {
 		e.recordRunAssetPins(r)
+		if flowPin != nil {
+			if err := e.repo.PutRunAssetPins([]domain.RunAssetPin{*flowPin}); err != nil {
+				e.closeUntrackedFlow(r, *flowPin)
+			}
+		}
 	}
 	e.publish(r.ID)
 	if r.Status == "queued" {

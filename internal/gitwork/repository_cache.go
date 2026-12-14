@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/procwatch"
 )
 
@@ -68,7 +69,16 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 			return err
 		}
 		defer unlock()
-		if err := refreshLockedCache(ctx, dir, remote, watch); err != nil {
+		// A depth-one clone implies single-branch even on older Runners.
+		// Only interpolate literal branch names into an explicit refspec.
+		shallowBranch := ""
+		if options.Shallow && domain.ValidGitBranchName(branch) {
+			shallowBranch = branch
+		}
+		if err := refreshLockedCache(ctx, dir, remote, shallowBranch, watch); err != nil {
+			return err
+		}
+		if err := touchCacheLease(dir); err != nil {
 			return err
 		}
 		if err := requireEmptyCloneDirectory(workspace); err != nil {
@@ -96,18 +106,63 @@ func CloneFromRepositoryCache(ctx context.Context, root, repositoryID, remote, b
 	})
 }
 
-func refreshLockedCache(ctx context.Context, dir, remote string, watch procwatch.Options) error {
+func refreshLockedCache(ctx context.Context, dir, remote, shallowBranch string, watch procwatch.Options) error {
 	configured, err := localGitOutput(ctx, "--git-dir", dir, "config", "--local", "--get", "remote.origin.url")
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err != nil || configured != remote {
-		return replaceLockedCache(ctx, dir, remote, watch)
+		return replaceLockedCache(ctx, dir, remote, shallowBranch, watch)
+	}
+	// Do not downgrade an existing full cache. Replacing it on every switch
+	// between development and integration jobs would re-download all history.
+	args := []string{"-C", dir, "fetch", "--progress", "--prune", "--force"}
+	shallow, statErr := os.Stat(filepath.Join(dir, "shallow"))
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	if shallow != nil {
+		// Never use a truncated source for a full-history checkout. Keep only
+		// one baseline per shallow cache. A depth fetch accumulates previous
+		// boundaries (40 or 64 hex digits per line); periodically replace that
+		// disposable cache rather than retaining stale objects indefinitely.
+		ref := "refs/heads/" + shallowBranch
+		const maxBoundaryBytes = 1024 // at most 25 SHA-1 or 15 SHA-256 entries
+		if shallowBranch == "" || shallow.Size() > maxBoundaryBytes || localGit(ctx, "--git-dir", dir, "show-ref", "--verify", "--quiet", ref) != nil {
+			return replaceLockedCache(ctx, dir, remote, shallowBranch, watch)
+		}
+		if err := resetShallowCacheTags(ctx, dir); err != nil {
+			return err
+		}
+		args = append(args, "--depth=1", "--", remote, "+"+ref+":"+ref)
+	} else {
+		args = append(args, "--", remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	}
 	watch.Label = strings.Replace(watch.Label, "克隆", "更新", 1)
-	if _, err := Watch(ctx, dir, watch, "-C", dir, "fetch", "--progress", "--prune", "--force", "--", remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+	if _, err := Watch(ctx, dir, watch, args...); err != nil {
 		return fmt.Errorf("git fetch: %w", err)
 	}
+	return refreshCacheHEAD(ctx, dir, remote, shallow != nil, watch)
+}
+
+// resetShallowCacheTags only operates on the locked, private bare cache.
+// Let fetch auto-follow the currently visible tags at depth one. An explicit
+// tags refspec with --prune would pull objects from unrelated branches too.
+// Failed fetches never serve this cache. No user checkout points here.
+func resetShallowCacheTags(ctx context.Context, dir string) error {
+	refs, err := localGitOutput(ctx, "--git-dir", dir, "for-each-ref", "--format=delete %(refname)", "refs/tags")
+	if err != nil || refs == "" {
+		return err
+	}
+	cmd := localGitCommand(ctx, "--git-dir", dir, "update-ref", "--no-deref", "--stdin")
+	cmd.Stdin = strings.NewReader(refs + "\n")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("refresh cached tags: %w", err)
+	}
+	return nil
+}
+
+func refreshCacheHEAD(ctx context.Context, dir, remote string, shallow bool, watch procwatch.Options) error {
 	// Fetch updates refs but leaves the bare repository's symbolic HEAD intact.
 	// The subsequent clone uses it to construct origin/HEAD.
 	advertised, err := Watch(ctx, dir, watch, "-C", dir, "ls-remote", "--symref", "--", remote, "HEAD")
@@ -120,22 +175,38 @@ func refreshLockedCache(ctx context.Context, dir, remote string, watch procwatch
 			continue
 		}
 		ref := strings.TrimPrefix(head, "ref: ")
-		if err := localGit(ctx, "--git-dir", dir, "show-ref", "--verify", "--quiet", ref); err != nil {
-			return err
+		// A single-branch cache may legitimately lack the remote default.
+		// Keep HEAD pointing at it so the checkout never invents origin/HEAD.
+		if !shallow {
+			if err := localGit(ctx, "--git-dir", dir, "show-ref", "--verify", "--quiet", ref); err != nil {
+				return err
+			}
 		}
 		return localGit(ctx, "--git-dir", dir, "symbolic-ref", "HEAD", ref)
 	}
 	return fmt.Errorf("remote does not advertise a symbolic HEAD")
 }
 
-func replaceLockedCache(ctx context.Context, dir, remote string, watch procwatch.Options) error {
+func replaceLockedCache(ctx context.Context, dir, remote, shallowBranch string, watch procwatch.Options) error {
 	staging, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+".tmp-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	if _, err := Watch(ctx, filepath.Dir(dir), watch, "clone", "--bare", "--no-local", "--progress", "--", remote, staging); err != nil {
+	args := []string{"clone", "--bare", "--no-local", "--progress"}
+	if shallowBranch != "" {
+		args = append(args, "--single-branch", "--depth=1", "--branch", shallowBranch)
+	}
+	if tail, err := Watch(ctx, filepath.Dir(dir), watch, append(args, "--", remote, staging)...); err != nil {
+		if shallowBranch != "" && ctx.Err() == nil && !procwatch.Stopped(err) && shallowUnsupported(tail+"\n"+err.Error()) {
+			return replaceLockedCache(ctx, dir, remote, "", watch)
+		}
 		return fmt.Errorf("git clone --bare: %w", err)
+	}
+	if shallowBranch != "" {
+		if err := refreshCacheHEAD(ctx, staging, remote, true, watch); err != nil {
+			return err
+		}
 	}
 	// Use an explicit Git directory for hosts with safe.bareRepository=explicit.
 	if err := localGit(ctx, "--git-dir", staging, "config", "gc.auto", "0"); err != nil {
@@ -145,6 +216,11 @@ func replaceLockedCache(ctx context.Context, dir, remote string, watch procwatch
 		return err
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Only a freshly built, independent bare mirror is marked disposable.
+	// Never adopt pre-existing unmarked directories.
+	if err := os.WriteFile(filepath.Join(staging, cacheLeaseName), cacheLease(dir), 0600); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {
@@ -187,6 +263,9 @@ func localGit(ctx context.Context, dirOption, dir string, args ...string) error 
 func localGitCommand(ctx context.Context, dirOption, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{dirOption, dir}, args...)...)
 	cmd.Env = WithEnvValue(Env(""), "GIT_CONFIG_NOSYSTEM", "1")
+	if email := ReflogEmail(args); email != "" {
+		cmd.Env = WithEnvValue(cmd.Env, "EMAIL", email)
+	}
 	cmd.Env = WithEnvValue(cmd.Env, "GIT_CONFIG_GLOBAL", os.DevNull)
 	cmd.Env = WithEnvValue(cmd.Env, "GIT_CONFIG_PARAMETERS", "")
 	return cmd

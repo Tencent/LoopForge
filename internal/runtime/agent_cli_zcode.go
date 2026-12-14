@@ -80,7 +80,7 @@ func applyZCodeCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol, mo
 		}
 		model = zcodeDefaultModel
 	}
-	apiType := map[string]string{AgentCLIProtocolChat: "openai-chat-completions", AgentCLIProtocolResponses: "openai-responses", AgentCLIProtocolMessages: "anthropic-messages"}[protocol]
+	apiType := gatewayWires[protocol].zcode
 	if baseURL == "" {
 		baseURL, apiType = zcodeDefaultBaseURL, "anthropic-messages"
 	}

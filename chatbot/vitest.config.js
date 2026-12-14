@@ -6,6 +6,11 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: "jsdom",
+      // On Node 25 native Web Storage shadows jsdom's per-window storage.
+      // Preserve jsdom isolation on runtimes with that experimental switch.
+      ...(process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
+        ? { execArgv: ["--no-experimental-webstorage"] }
+        : {}),
       include: ["tests/**/*.test.{mjs,js,jsx}"],
       setupFiles: ["tests/setup.js"],
       maxWorkers: 2,

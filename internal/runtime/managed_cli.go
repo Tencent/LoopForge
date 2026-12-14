@@ -33,7 +33,7 @@ func pinNativeExecutorCLI(ctx context.Context, driver, runID string, executor do
 	}
 	root := strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT"))
 	kind := strings.TrimSpace(executor.Kind)
-	if root == "" || !managedcli.Supports(kind) {
+	if !managedcli.Supports(kind) {
 		return "", nil, nil
 	}
 	if binary := strings.TrimSpace(executor.Binary); binary != "" && binary != conversationBinary(kind) {
@@ -41,6 +41,17 @@ func pinNativeExecutorCLI(ctx context.Context, driver, runID string, executor do
 	}
 	if path := explicitNativeCLIPath(kind); path != "" {
 		return path, nil, nil
+	}
+	fallback := func() (string, *managedcli.ClaimLease, error) {
+		// Preserve the sandbox PATH for custom toolchains and older runner images.
+		path, err := installedNativeCLI(kind)
+		if err != nil || !filepath.IsAbs(path) {
+			return "", nil, nil
+		}
+		return path, nil, nil
+	}
+	if root == "" {
+		return fallback()
 	}
 	lease, err := managedcli.BeginClaim(ctx, root)
 	if err != nil {
@@ -59,7 +70,10 @@ func pinNativeExecutorCLI(ctx context.Context, driver, runID string, executor do
 	if binary, ok := inventory.BinaryFor(kind); ok {
 		return binary, lease, nil
 	}
-	return "", nil, lease.Close()
+	if err := lease.Close(); err != nil {
+		return "", nil, err
+	}
+	return fallback()
 }
 
 // bwrap overlays a private /tmp. Restore only the selected installation, as a

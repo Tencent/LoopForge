@@ -1,0 +1,34 @@
+dialog.jira-import {
+  width: min(640px, calc(100vw - 28px));
+  max-height: 86dvh;
+  margin: auto;
+  padding: clamp(16px, 3vw, 26px);
+  color: var(--hui-text);
+  background: var(--hui-surface);
+  border: 1px solid var(--hui-border);
+  border-radius: 16px;
+  box-shadow: 0 20px 72px #15183829;
+  font: 14px/1.55 var(--hui-sans);
+}
+.jira-import::backdrop { background: rgb(15 23 42 / 32%); }
+.jira-import h2 { font: 630 20px/1.3 var(--hui-sans); margin: 0; }
+.jira-import p { color: var(--hui-secondary); line-height: 1.6; margin: 8px 0 18px; overflow-wrap: anywhere; }
+.jira-import form, .jira-import footer { display: flex; align-items: center; gap: 8px; }
+.jira-import form input { flex: 1; min-width: 0; }
+.jira-import .jira-feedback { margin: 14px 0; font-size: 13px; color: var(--hui-text); }
+.jira-import .jira-rows { max-height: min(42dvh, 400px); overflow: auto; overscroll-behavior: contain; }
+.jira-import label { display: grid; grid-template-columns: 18px minmax(64px, auto) 1fr auto; padding: 12px 6px; gap: 10px; align-items: center; cursor: pointer; border-top: 1px solid var(--hui-border); overflow-wrap: anywhere; }
+.jira-import label:hover { background: var(--hui-canvas); }
+.jira-import label:has(:checked) { background: var(--hui-accent-soft); }
+.jira-import label input { margin: 0; width: 16px; height: 16px; accent-color: var(--hui-accent); }
+.jira-import label b { color: var(--hui-accent); font-size: 13px; max-width: 110px; }
+.jira-import small { color: var(--hui-secondary); max-width: 92px; }
+.jira-import footer { padding-top: 16px; border-top: 1px solid var(--hui-border); flex-wrap: wrap; }
+.jira-import footer button:nth-child(3) { margin-inline-start: auto; }
+.jira-import button[hidden] { display: none; }
+@media(max-width: 520px) {
+  .jira-import label { grid-template-columns: 18px auto 1fr; gap: 4px 8px; }
+  .jira-import label span { grid-area: 2/2/3/-1; }
+  .jira-import small { justify-self: end; }
+  .jira-import footer .button { padding-inline: 8px; }
+}

@@ -205,62 +205,56 @@ func (r *AssistantRepo) generationClock() any {
 func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, pending ...domain.AssistantSession) error {
 	return r.retryAssistantDeadlock(func() error {
 		return r.DB.Transaction(func(tx *gorm.DB) error {
+			// Lock in the same order as a completion, interruption or deletion.
+			// Competing sends must not read and rewrite a multi-MiB transcript
+			// only to discover a live generation and roll the writes back.
 			var session assistantSessionRow
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", g.SessionID).Take(&session).Error; err == nil && session.UserID != g.UserID {
+			lock := tx.Clauses(clause.Locking{Strength: "UPDATE"})
+			if err := lock.Select("id", "user_id").Where("id = ?", g.SessionID).Take(&session).Error; err == nil && session.UserID != g.UserID {
 				return fmt.Errorf("无权访问会话")
 			} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			if len(pending) > 0 {
-				next := pending[0]
-				next.ExecutionTargetLocked = true
-				// A pending turn can carry a title read before the user renamed it.
-				next.TitleEdited = false
-				old := decodeAssistantSession(session)
-				if next.IssueID != old.IssueID {
-					return fmt.Errorf("关联需求已更新，请重新发送")
-				}
-				if len(next.Messages) < len(old.Messages) {
-					return fmt.Errorf("会话已更新，请重新打开后发送")
-				}
-				for i, m := range old.Messages {
-					a, _ := json.Marshal(m)
-					b, _ := json.Marshal(next.Messages[i])
-					if !bytes.Equal(a, b) {
-						return fmt.Errorf("会话已更新，请重新打开后发送")
-					}
-				}
-				scoped := *r
-				base := *r.deps
-				base.DB = tx
-				scoped.deps = &base
-				if err := scoped.putAssistantSession(g.UserID, next, g.ClientRequestID); err != nil {
-					return err
-				}
-			} else if session.ID != "" {
-				item := decodeAssistantSession(session)
-				item.ExecutionTargetLocked = true
-				if err := tx.Model(&assistantSessionRow{}).Where("id = ?", session.ID).UpdateColumn("payload", encodeAssistantSession(item)).Error; err != nil {
-					return err
-				}
-			}
-
 			var old assistantGenerationRow
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("session_id = ?", g.SessionID).Take(&old).Error
-			if err == nil {
+			oldErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("session_id", "user_id", "status").Where("session_id = ?", g.SessionID).Take(&old).Error
+			if oldErr != nil && !errors.Is(oldErr, gorm.ErrRecordNotFound) {
+				return oldErr
+			}
+			if oldErr == nil {
 				if old.UserID != g.UserID {
 					return fmt.Errorf("无权访问会话")
 				}
 				if old.Status == "running" {
 					return fmt.Errorf("此会话正在生成，请等待完成或停止")
 				}
+			}
+			if len(pending) > 0 {
+				next := pending[0]
+				if assistantRecordID(next.ID) != g.SessionID {
+					return fmt.Errorf("会话已更新，请重新打开后发送")
+				}
+				next.ExecutionTargetLocked = true
+				// A pending turn can carry a title read before the user renamed it.
+				next.TitleEdited = false
+				scoped := *r
+				base := *r.deps
+				base.DB = tx
+				scoped.deps = &base
+				if err := scoped.saveAssistantSession(g.UserID, next, true, &g); err != nil {
+					return err
+				}
+			} else if session.ID != "" {
+				locked := assistantJSONArgument(tx.Dialector.Name(), "'true'")
+				if err := tx.Model(&session).UpdateColumn("payload", gorm.Expr("JSON_SET(payload, '$.executionTargetLocked', "+locked+")")).Error; err != nil {
+					return err
+				}
+			}
+
+			if oldErr == nil {
 				if err := tx.Model(&old).Updates(map[string]any{"generation_id": g.ID, "status": "running", "cancel_requested": false, "payload": mustJSON(g), "updated_at": r.generationClock(), "finished_at": nil, "workspace_run_id": "", "workspace_lease": ""}).Error; err != nil {
 					return err
 				}
 				return checkpointAssistantDiagnostics(tx, g, nil)
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
 			}
 			if err := tx.Create(&assistantGenerationRow{SessionID: g.SessionID, UserID: g.UserID, GenerationID: g.ID, Status: "running", Payload: mustJSON(g), UpdatedAt: time.Now().UTC()}).Error; err != nil {
 				return err

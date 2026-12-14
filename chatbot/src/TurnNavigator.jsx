@@ -231,7 +231,7 @@ export default function TurnNavigator({
     [turns, clearTimers, onJump],
   );
 
-  if (!count) return null;
+  if (count < 2) return null;
 
   const handleRailPointerEnter = (event) => {
     lastPointerTypeRef.current = event.pointerType || "mouse";

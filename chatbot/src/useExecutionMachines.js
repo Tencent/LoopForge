@@ -21,17 +21,23 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
   const [machineSaving, setMachineSaving] = useState(false);
   const machineSavingRef = useRef(false);
   const revision = useRef(0);
+  const pending = useRef(null);
   const resetMachine = useCallback(() => setChosen(null), []);
 
   const refreshMachines = useCallback(async (force) => {
     if (!userId || (machineSavingRef.current && force !== true)) return;
+    pending.current?.abort();
     const request = ++revision.current;
+    const controller = new AbortController();
+    pending.current = controller;
+    setMachineError("");
+    const timer = setTimeout(() => controller.abort(), 15000);
     const projectQuery = projectId ? `projectId=${encodeURIComponent(projectId)}` : "";
     const defaultQuery = projectQuery ? `${projectQuery}&conversation=1` : "conversation=1";
     try {
       const [rows, selected] = await Promise.all([
-        api(`/api/runners?${projectQuery || "mine=1"}`),
-        api(`/api/runners/default?${defaultQuery}`),
+        api(`/api/runners?${projectQuery || "mine=1"}`, { signal: controller.signal }),
+        api(`/api/runners/default?${defaultQuery}`, { signal: controller.signal }),
       ]);
       if (request !== revision.current) return;
       const machines = Array.isArray(rows) ? rows : [];
@@ -49,7 +55,11 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
       });
       setMachineError("");
     } catch (e) {
-      if (request === revision.current) setMachineError(e.message);
+      if (request === revision.current)
+        setMachineError(controller.signal.aborted ? "执行环境连接超时，请重试。" : e.message || "执行环境连接失败，请重试。");
+    } finally {
+      clearTimeout(timer);
+      if (pending.current === controller) pending.current = null;
     }
   }, [projectId, scope, userId]);
 
@@ -58,7 +68,9 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
     resetMachine();
     setMachineError("");
     void refreshMachines(true);
-    window.addEventListener("focus", refreshMachines);
+    // Focusing the frame while typing must not restart a slow initial request.
+    const onFocus = () => { if (!pending.current) void refreshMachines(); };
+    window.addEventListener("focus", onFocus);
     const returnedToChat = (event) => {
       if (
         event.source === window.parent &&
@@ -70,7 +82,8 @@ export function useExecutionMachines(userId, busy, readOnly, onError, bindMachin
     window.addEventListener("message", returnedToChat);
     return () => {
       ++revision.current;
-      window.removeEventListener("focus", refreshMachines);
+      pending.current?.abort();
+      window.removeEventListener("focus", onFocus);
       window.removeEventListener("message", returnedToChat);
     };
   }, [refreshMachines, resetMachine]);

@@ -24,6 +24,24 @@ test("offers install only for a missing CLI failure", () => {
   ).toEqual({ label: "Claude Code", engine: "claude-code" });
 });
 
+test("a missing installation directory points to server setup and rechecks without submitting", async ({ onTestFinished }) => {
+  const previous = document.documentElement.dataset.lang;
+  document.documentElement.dataset.lang = "zh";
+  onTestFinished(() => { document.documentElement.dataset.lang = previous || ""; });
+  expect(displayCLIInstallNotice("CodeBuddy 已安装，请重新发送。", { firstUse: true })).toBe("CodeBuddy 已就绪，可以发送消息了。");
+  const request = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ engine: "codebuddy", status: "failed", phase: "preparing", error: "安装 CodeBuddy 失败：没有配置 CLI 安装目录" }))
+    .mockResolvedValueOnce(jsonResponse({ engine: "codebuddy", status: "installed" }));
+  vi.stubGlobal("fetch", request);
+  const done = vi.fn();
+  render(<CLIInstallAction executor={{ engine: "codebuddy", label: "CodeBuddy" }} onResult={done} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("AGENTFLOW_RUNTIME_CLI_DIR");
+  expect(screen.queryByRole("button", { name: "重试安装" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "重新检查" }));
+  await waitFor(() => expect(done).toHaveBeenCalledWith("CodeBuddy 已安装，请重新发送。", "codebuddy"));
+  expect(request.mock.calls.every(([, options]) => options?.method !== "POST")).toBe(true);
+});
+
 test("shows English installation progress, retry, and completion notices", async () => {
   const previous = document.documentElement.dataset.lang;
   document.documentElement.dataset.lang = "en";

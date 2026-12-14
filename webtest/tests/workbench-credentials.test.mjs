@@ -179,7 +179,7 @@ test('English executor setup localizes each provider form and key guide', async 
     assert.equal(dialog.getAttribute('aria-label'), `Add ${name}`);
     assert.equal(dialog.querySelector('h3').textContent, `Add ${name}`);
     assert.equal(dialog.querySelector('[data-wizard-next]').textContent, 'Save executor');
-    assert.equal(dialog.querySelector('summary').textContent, 'How to get an API Key');
+    assert.equal(dialog.querySelector('.credential-direct-help summary').textContent, 'How to get an API Key');
     const copy = [dialog.textContent, ...Array.from(dialog.querySelectorAll('[placeholder]'), el => el.placeholder)];
     assert.doesNotMatch(copy.join('\n'), /\p{Script=Han}/u, name);
     if (key === 'codeBuddyApiKey') {
@@ -220,8 +220,10 @@ test('Antigravity shows the Base URL guidance for the selected protocol in setup
   const editProtocol = row.querySelector('select[name="protocol"]');
   baseURL(row, gateway, /OpenAI 兼容网关必填/);
   enter(editProtocol, 'gemini');
+  await settle(1);
   assert.equal(baseURL(row, gemini, /留空直连官方服务/).value, 'https://proxy.example.test/v1');
   row.querySelector('[data-credential-act="cancel"]').click();
+  await settle(1);
   assert.equal(editProtocol.value, 'chat');
   baseURL(row, gateway, /OpenAI 兼容网关必填/);
 });
@@ -271,15 +273,18 @@ test('Claude Code credentials show and save the chosen auth method on setup and 
   assert.equal(editorMode.value, 'bearer');
   assert.equal(editSave.disabled, true);
   enter(editorMode, 'api-key');
+  await settle(1);
   assert.equal(editSave.disabled, false);
   row().querySelector('[data-catalog-act="connection"]').click();
   await settle(4);
   assert.equal(app.router.calls.find((call) => call.path === probe)?.body.claudeCodeAuthMode, 'api-key');
   row().querySelector('[data-credential-act="cancel"]').click();
+  await settle(1);
   assert.equal(editorMode.value, 'bearer');
   assert.equal(editSave.disabled, true);
   row().querySelector('.credential-row-main').click();
   enter(editorMode, 'api-key');
+  await settle(1);
   editSave.click();
   await settle(6);
   assert.deepEqual(saves()[1]?.body, { claudeCodeApiKey: '', claudeCodeAuthMode: 'api-key', claudeCodeBaseUrl: url });
@@ -424,6 +429,7 @@ test('CodeBuddy inline editor changes only the network environment and keeps the
   assert.equal(save.disabled, true);
   select.value = '';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle(1);
   assert.equal(save.disabled, false);
   assert.equal(row.querySelector('[data-credential-key-link]').getAttribute('href'), 'https://www.codebuddy.ai/profile/keys');
   save.click();
@@ -458,6 +464,7 @@ test('CodeBuddy catalog identifies the enterprise source and switching to an off
   assert.match(row.querySelector('[data-catalog-probe]').textContent, /来自企业服务/);
   select.value = 'ioa';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle(1);
   assert.equal(endpoint.value, '');
   row.querySelector('[data-catalog-act="connection"]').click();
   await settle(6);
@@ -532,7 +539,9 @@ test('English CodeBuddy setup translates server-side credential errors', async (
     field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   };
   setInput('extra', 'ioa');
+  await settle(1);
   setInput('baseUrl', 'https://gateway.example.test/v1');
+  await settle(1);
   for (const status of [401, 403]) {
     await expectProbeError('probe', 'credential_rejected',
       `自定义网关拒绝了 CodeBuddy API Key（HTTP ${status}）。请核对网关的 Base URL、密钥和模型权限，再测试连接。`,
@@ -542,12 +551,14 @@ test('English CodeBuddy setup translates server-side credential errors', async (
     'The service returned no models. You can add models manually.');
 
   setInput('baseUrl', '');
+  await settle(1);
   await expectProbeError('probe', '', 'CodeBuddy CLI 没有返回模型，请检查 CLI 和个人凭据',
     'The CodeBuddy CLI returned no models. Check the CLI and your personal credentials.');
   await expectProbeError('probe', '', 'CodeBuddy（codebuddy）没有安装在当前服务器上。安装后即可在对话里使用。',
     'CodeBuddy (codebuddy) is not installed on this server');
   for (const [value, site, label] of [['', '国际站', 'International'], ['internal', '国内站', 'Mainland China'], ['ioa', 'iOA', 'iOA']]) {
     setInput('extra', value);
+    await settle(1);
     for (const status of [401, 403]) {
       const detail = status === 403 ? '拒绝访问，请同时确认 Key 的模型权限' : '鉴权失败';
       const reason = status === 403 ? 'denied access' : 'could not authenticate the API key';
@@ -593,6 +604,7 @@ test('switching CodeBuddy from iOA to enterprise requires re-entering the servic
   assert.equal(endpoint.value, baseUrl);
   select.value = 'selfhosted';
   select.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle(1);
   assert.equal(endpoint.value, '');
   assert.equal(endpoint.required, true);
   assert.match(row.querySelector('[data-credential-hint="baseUrl"]').textContent, /请填写 CodeBuddy 企业服务地址/);
@@ -603,6 +615,7 @@ test('switching CodeBuddy from iOA to enterprise requires re-entering the servic
 
   endpoint.value = baseUrl;
   endpoint.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle(1);
   connection.click();
   await settle(6);
   assert.deepEqual(app.router.calls.find((call) => call.path === probe)?.body, {
@@ -684,4 +697,121 @@ test('Git token verification rejects invalid tokens before save and accepts vali
   const valid = await app.evaluate(`verifyAndSaveGitToken('valid-token')`);
   assert.equal(invalid.saved, false);
   assert.equal(valid.saved, true);
+});
+
+test('first-use model choices keep all executors and recognize shared access without claiming a saved key', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.router.get('/api/assistant/models', {
+    engines: [{ id: 'codebuddy', configured: true, personal: false }],
+    sponsoredModels: ['shared-example'], models: [{ id: 'shared-example' }],
+  });
+  await app.evaluate('state.currentUser={id:1};state.data.users=[state.currentUser];renderPersonalSettings()');
+  await settle();
+  const panel = app.document.querySelector('#credentialPanel');
+  assert.equal(panel.querySelector('[data-credential-group]').dataset.credentialGroup, 'model');
+  assert.equal(panel.querySelector('[data-credential-add-menu="model"]').options.length - 1,
+    app.evaluate("CREDENTIAL_KINDS.filter(k=>k.group==='model').length"));
+  assert.match(panel.querySelector('[data-credential-availability]').textContent, /共享 CodeBuddy/);
+  assert.equal(panel.querySelector('[data-credential-chat]').hidden, false);
+  assert.equal(panel.querySelector('[data-credential-configured-count]').textContent, '尚未保存个人凭据');
+  assert.equal(panel.querySelector('[data-credential-defaults]'), null);
+  panel.querySelector('[data-credential-start="codexApiKey"]').click();
+  const wizard = app.document.querySelector('#credentialWizard');
+  assert.equal(wizard.querySelector('h3').textContent, '新增 Codex');
+  assert.equal(wizard.querySelector('.credential-gateway').open, false);
+  assert.equal(wizard.querySelector('[data-wizard-test]').disabled, true);
+  assert.equal(wizard.querySelector('[data-wizard-next]').disabled, true);
+});
+
+test('unsaved credentials test the selected endpoint and auth method, invalidate late replies and retry without saving', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const probes = [];
+  let resolveFirst;
+  app.router.post('/api/users/1/cli-models/probe', ({ body }) => {
+    probes.push(body);
+    if (probes.length === 1) return new Promise(resolve => { resolveFirst = resolve });
+    if (probes.length === 2) return { error: 'HTTP 403' };
+    if (body.engine === 'cursor') return { source: 'builtin', models: [{ id: 'example' }] };
+    return { connected: true, models: [{ id: 'example' }] };
+  });
+  await app.evaluate('state.currentUser={id:1};state.data.users=[state.currentUser];renderPersonalSettings();openCredentialWizard("claudeCodeApiKey")');
+  const field = selector => app.document.querySelector('#credentialWizard ' + selector);
+  const edit = (name, value) => {
+    const input = field('[name="' + name + '"]');
+    input.value = value;
+    input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  };
+  const testConnection = () => field('[data-wizard-test]').click();
+  const status = () => field('[data-wizard-test-result]');
+  field('.credential-gateway summary').click();
+  edit('extra', 'https://gateway.example.test');
+  edit('authMode', 'bearer');
+  edit('secret', 'token-one');
+  testConnection();
+  assert.equal(field('[data-wizard-test]').disabled, true);
+  assert.deepEqual(probes[0], { engine: 'claude-code', apiKey: 'token-one', baseUrl: 'https://gateway.example.test',
+    claudeCodeAuthMode: 'bearer', connectOnly: true });
+  edit('secret', 'token-two');
+  resolveFirst({ connected: true });
+  await settle();
+  assert.equal(status().hidden, true);
+  testConnection();
+  await settle();
+  assert.match(status().textContent, /403/);
+  assert.match(field('[data-wizard-test]').textContent, /重试/);
+  testConnection();
+  await settle();
+  assert.match(status().textContent, /连接成功.*1 个模型/);
+  assert.equal(probes[2].apiKey, 'token-two');
+  app.evaluate('openCredentialWizard("agentCli.opencode")');
+  edit('secret', 'token-three');
+  assert.equal(field('[data-wizard-test]').disabled, true);
+  edit('protocol', 'messages');
+  edit('extra', 'https://gateway.example.test/messages');
+  testConnection();
+  await settle();
+  assert.deepEqual(probes[3], { engine: 'opencode', apiKey: 'token-three', baseUrl: 'https://gateway.example.test/messages',
+    protocol: 'messages', connectOnly: true });
+  app.evaluate('openCredentialWizard("agentCli.cursor")');
+  edit('secret', 'token-four');
+  testConnection();
+  await settle();
+  assert.match(status().textContent, /内置模型/);
+  assert.doesNotMatch(status().textContent, /连接成功/);
+  assert.equal(app.router.calls.filter(call => call.method === 'PUT').length, 0);
+});
+
+test('a timed-out catalog can be retried without losing an open edit, and a stale response cannot replace defaults', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const endpoint = '/api/assistant/models';
+  const catalog = {
+    engines: [{ id: 'codex', name: 'Codex', credential: 'codexApiKey', personal: true }],
+    models: [{ id: 'codex:example', name: 'Example', engine: 'codex' }],
+    preferences: { executor: 'codex', model: 'example' },
+  };
+  let releaseOld;
+  app.router.get(endpoint, () => new Promise(resolve => { releaseOld = resolve }));
+  await app.evaluate('state.currentUser={id:1,codexApiKeyConfigured:true};state.data.users=[state.currentUser];renderPersonalSettings()');
+  app.router.get(endpoint, ({ options }) => new Promise((resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  app.evaluate('const realTimer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>realTimer(fn,ms===15000?1:ms,...args);renderCredentialPanel()');
+  await settle(6);
+  const find = selector => app.document.querySelector('#credentialPanel ' + selector);
+  assert.match(find('.credential-default-status').textContent, /超时/);
+  find('[data-credential-row="codexApiKey"] .credential-row-main').click();
+  find('input[name="secret"]').value = 'draft';
+  app.router.get(endpoint, catalog);
+  find('[data-credential-retry]').click();
+  await settle();
+  assert.equal(find('input[name="secret"]').value, 'draft');
+  assert.equal(find('[name="model"]').value, 'codex:example');
+  releaseOld({ ...catalog, preferences: { executor: 'codex', model: 'stale' } });
+  await settle();
+  assert.equal(app.evaluate('state.data.assistantDefaults.model'), 'example');
+  assert.equal(find('[data-credential-retry]'), null);
+  assert.ok(app.router.calls.some(call => call.path === endpoint && call.search === '?refresh=1'));
 });

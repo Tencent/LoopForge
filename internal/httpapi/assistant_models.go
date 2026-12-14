@@ -60,11 +60,11 @@ func prefetchAssistantModels() {}
 // CodeBuddy publishes the models available in each network environment in its
 // --help output; the list differs between international, internal and iOA.
 var (
-	cliModelPattern    = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
-	cliModelMu         sync.Mutex
-	cliModelCache      = map[string]cliModelEntry{}
-	cliModelGeneration uint64
-	discoverCLIModels  = discoverCodeBuddyModels
+	cliModelPattern   = regexp.MustCompile(`Currently supported: \(([^)]*)\)`)
+	cliModelMu        sync.Mutex
+	cliModelCache     = map[string]cliModelEntry{}
+	cliModelPending   = map[string]chan struct{}{}
+	discoverCLIModels = discoverCodeBuddyModels
 )
 
 const (
@@ -153,31 +153,49 @@ func parseCodeBuddyModels(help string) []string {
 func refreshCLIModels(ctx context.Context, environment, apiKey string) {
 	environment = strings.TrimSpace(environment)
 	cacheKey := cliModelCacheKey(environment, apiKey)
-	cliModelMu.Lock()
-	entry, ok := cliModelCache[cacheKey]
-	generation := cliModelGeneration
-	cliModelMu.Unlock()
-	if ok && time.Now().Before(entry.expires) {
+	// A catalog read and the first message can both miss the same cold
+	// cache. Only one of them should start a CLI. Waiters keep their own
+	// cancellation, and retry if the owner was canceled or invalidated.
+	for ctx.Err() == nil {
+		cliModelMu.Lock()
+		entry := cliModelCache[cacheKey]
+		if time.Now().Before(entry.expires) {
+			cliModelMu.Unlock()
+			return
+		}
+		if done := cliModelPending[cacheKey]; done != nil {
+			cliModelMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				continue
+			}
+		}
+		done := make(chan struct{})
+		cliModelPending[cacheKey] = done
+		cliModelMu.Unlock()
+
+		models := discoverCLIModels(ctx, environment, apiKey)
+		cliModelMu.Lock()
+		defer cliModelMu.Unlock()
+		if cliModelPending[cacheKey] != done {
+			return // installation already released these waiters
+		}
+		delete(cliModelPending, cacheKey)
+		close(done)
+		if ctx.Err() != nil {
+			return
+		}
+		entry.environment = environment
+		entry.expires = time.Now().Add(cliModelRetryTTL)
+		if models != nil {
+			entry.models = models
+			entry.expires = time.Now().Add(cliModelTTL)
+		}
+		cliModelCache[cacheKey] = entry
 		return
 	}
-	models := discoverCLIModels(ctx, environment, apiKey)
-	cliModelMu.Lock()
-	defer cliModelMu.Unlock()
-	if generation != cliModelGeneration {
-		return
-	}
-	entry = cliModelCache[cacheKey]
-	now := time.Now()
-	entry.environment = environment
-	if models != nil {
-		entry.models = models
-		entry.expires = now.Add(cliModelTTL)
-	} else if now.Before(entry.expires) {
-		return
-	} else {
-		entry.expires = now.Add(cliModelRetryTTL)
-	}
-	cliModelCache[cacheKey] = entry
 }
 
 // forgetCLIModels drops every discovered CodeBuddy catalog so the next read
@@ -185,7 +203,10 @@ func refreshCLIModels(ctx context.Context, environment, apiKey string) {
 func forgetCLIModels() {
 	cliModelMu.Lock()
 	// An in-flight discovery from before installation must not refill the cache.
-	cliModelGeneration++
+	for _, done := range cliModelPending {
+		close(done)
+	}
+	clear(cliModelPending)
 	clear(cliModelCache)
 	cliModelMu.Unlock()
 }
@@ -276,6 +297,45 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	if designer && key.SponsorID == user.ID {
 		usingSharedKey = false
 	}
+	// Access checks and runner login selection stay on the request goroutine.
+	// Independent providers can load while CodeBuddy starts its --help process.
+	var engines []assistantEngineOption
+	var extra []assistantModel
+	var cursorPending bool
+	var probes sync.WaitGroup
+	if signedIn {
+		if strings.TrimSpace(c.Query("refresh")) == "1" {
+			invalidateAssistantEngineDiscoveryCache(user)
+		}
+		engines = assistantEngineOptions(user, usingSharedKey)
+		cloudPool := false
+		if h.engine != nil {
+			cloudPool, _ = h.engine.CloudPoolStatus()
+		}
+		if !cloudPool {
+			for i := range engines {
+				option := &engines[i]
+				if _, err := resolveAssistantEngineBin(option.ID); errors.Is(err, errAssistantCLIMissing) {
+					option.ServerMissing = true
+					option.ServerInstallable = runtime.OnDemandInstallable(option.ID)
+				}
+			}
+		}
+		var runnerLogin map[string]bool
+		if !designer && c.Query("schedule") == "1" {
+			projectID := strings.TrimSpace(c.Query("projectId"))
+			runnerLogin = make(map[string]bool)
+			for i := range engines {
+				engine := engines[i].ID
+				if scheduleLoginRunner(h.repo, user.ID, projectID, engine).ID != "" {
+					runnerLogin[engine] = true
+					engines[i].Configured = true
+				}
+			}
+		}
+		ctx := c.Request.Context()
+		probes.Go(func() { extra, cursorPending = assistantEngineModels(ctx, user, runnerLogin) })
+	}
 	switch {
 	case usingSharedKey:
 		// Chat runs on the shared key, so list what that key's environment offers.
@@ -307,38 +367,10 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if user.AssistantDefaults != (domain.AssistantDefaults{}) {
 			catalog.Preferences = &user.AssistantDefaults
 		}
-		if strings.TrimSpace(c.Query("refresh")) == "1" {
-			invalidateAssistantEngineDiscoveryCache(user)
-		}
-		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
-		cloudPool := false
-		if h.engine != nil {
-			cloudPool, _ = h.engine.CloudPoolStatus()
-		}
-		if !cloudPool {
-			for i := range catalog.Engines {
-				option := &catalog.Engines[i]
-				if _, err := resolveAssistantEngineBin(option.ID); errors.Is(err, errAssistantCLIMissing) {
-					option.ServerMissing = true
-					option.ServerInstallable = runtime.OnDemandInstallable(option.ID)
-				}
-			}
-		}
-		var runnerLogin map[string]bool
-		if !designer && c.Query("schedule") == "1" {
-			projectID := strings.TrimSpace(c.Query("projectId"))
-			runnerLogin = make(map[string]bool)
-			for i := range catalog.Engines {
-				engine := catalog.Engines[i].ID
-				if scheduleLoginRunner(h.repo, user.ID, projectID, engine).ID != "" {
-					runnerLogin[engine] = true
-					catalog.Engines[i].Configured = true
-				}
-			}
-		}
-		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
-		catalog.Models = append(catalog.Models, models...)
-		catalog.CursorModelsPending = pending
+		probes.Wait()
+		catalog.Engines = engines
+		catalog.Models = append(catalog.Models, extra...)
+		catalog.CursorModelsPending = cursorPending
 		if designer {
 			h.addSOPDesignerRunnerModels(c.Request.Context(), user, projectID, &catalog)
 		}

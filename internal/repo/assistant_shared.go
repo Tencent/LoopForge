@@ -27,8 +27,8 @@ func (r *AssistantRepo) SharedAssistantSession(id string) (domain.AssistantSessi
 	if r.DB.Where("id = ?", id).Take(&row).Error != nil {
 		return domain.AssistantSession{}, false
 	}
-	item := decodeAssistantSession(row)
-	return item, validSharedAssistantSession(item)
+	item, ok := r.readStoredAssistantSession(row)
+	return item, ok && validSharedAssistantSession(item)
 }
 func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string, userID int64, execution ...domain.AssistantExecutionTarget) (domain.AssistantSession, error) {
 	id := RunAssistantSessionID(runID)
@@ -43,7 +43,10 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 		return item, err
 	}
 	for _, row := range rows {
-		old := decodeAssistantSession(row)
+		old, ok := r.readStoredAssistantSession(row)
+		if !ok {
+			return item, errAssistantTranscript
+		}
 		if old.RunID != runID || old.Shared {
 			continue
 		}
@@ -65,8 +68,37 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 		item.ExecutionTarget = &target
 	}
 	deriveAssistantParticipants(&item, item.Messages)
-	row := assistantSessionRow{ID: id, UserID: userID, ProjectID: projectID, Title: title, Source: item.Source, TaskID: item.TaskID, Payload: encodeAssistantSession(item), Created: &now, Updated: &now}
-	if err := r.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+	payload, err := encodeAssistantSession(item)
+	if err != nil {
+		return item, err
+	}
+	row := assistantSessionRow{ID: id, UserID: userID, ProjectID: projectID, Title: title, Source: item.Source, TaskID: item.TaskID, Payload: payload, Created: &now, Updated: &now}
+	if err := r.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		// MySQL with clientFoundRows can also report one affected row for
+		// a duplicate. Use the winner's transcript, never the losing insert.
+		var persisted assistantSessionRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&persisted).Error; err != nil {
+			return err
+		}
+		if count, err := persisted.rowsOnlyCount(); err != nil || count != nil {
+			return err
+		}
+		saved := decodeAssistantSession(persisted)
+		if newAssistantRowsOnly() {
+			header, err := encodeAssistantHeader(saved, len(saved.Messages))
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&persisted).UpdateColumn("payload", header).Error; err != nil {
+				return err
+			}
+		}
+		return syncAssistantMessages(tx, id, saved.Messages, nil)
+	}); err != nil {
 		return item, err
 	}
 	saved, ok := r.SharedAssistantSession(id)
@@ -122,7 +154,10 @@ func (r *AssistantRepo) PutSharedAssistantReceipt(userID int64, next domain.Assi
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", next.ID, userID).Take(&row).Error; err != nil {
 			return err
 		}
-		old := decodeAssistantSession(row)
+		old, err := decodeLockedAssistantTranscript(tx, row)
+		if err != nil {
+			return err
+		}
 		a, _ := json.Marshal(old.Messages)
 		b, _ := json.Marshal(expected.Messages)
 		if !(old.Shared || ProjectSharedAssistantSession(old)) || !old.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(a, b) {
@@ -189,7 +224,10 @@ func (r *AssistantRepo) CreateAssistantSessionBranch(source domain.AssistantSess
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", source.ID, source.UserID).Take(&row).Error; err != nil {
 			return err
 		}
-		old := decodeAssistantSession(row)
+		old, err := decodeLockedAssistantTranscript(tx, row)
+		if err != nil {
+			return err
+		}
 		if !old.UpdatedAt.Equal(source.UpdatedAt) {
 			return fmt.Errorf("原会话已更新，请重新打开后编辑")
 		}
@@ -221,7 +259,10 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", source.ID, source.UserID).Take(&row).Error; err != nil {
 			return err
 		}
-		old := decodeAssistantSession(row)
+		old, err := decodeLockedAssistantTranscript(tx, row)
+		if err != nil {
+			return err
+		}
 		if !old.UpdatedAt.Equal(source.UpdatedAt) {
 			return fmt.Errorf("会话已更新，请重新打开后编辑")
 		}
@@ -247,7 +288,10 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", target[0].ID, target[0].UserID).Take(&main).Error; err != nil {
 				return err
 			}
-			old = decodeAssistantSession(main)
+			old, err = decodeLockedAssistantTranscript(tx, main)
+			if err != nil {
+				return err
+			}
 			if !old.UpdatedAt.Equal(target[0].UpdatedAt) {
 				return fmt.Errorf("主会话已更新，请重新打开")
 			}
@@ -270,11 +314,25 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		if err := scoped.putAssistantSession(old.UserID, old); err != nil {
 			return err
 		}
-		saved, ok := scoped.AssistantSession(old.UserID, old.ID)
-		if !ok {
-			return fmt.Errorf("无法读取更新后的会话")
+		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", old.ID, old.UserID).
+			UpdateColumn("payload", gorm.Expr("JSON_SET(payload, '$.historyRevision', ?)", old.HistoryRevision+1)).Error
+	})
+}
+
+// RestrictMemoryTranscript reuses the sticky knowledge restriction. Even if
+// memories are later deleted, a response may have quoted one. Persist this
+// before the first model call so a read-only link cannot open that transcript.
+func (r *AssistantRepo) RestrictMemoryTranscript(userID int64, id, projectID string) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row assistantSessionRow
+		if err := r.locking(tx).Where("id = ? AND user_id = ? AND project_id = ?", assistantRecordID(id), userID, projectID).Take(&row).Error; err != nil {
+			return err
 		}
-		saved.HistoryRevision++
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", saved.ID, saved.UserID).Update("payload", encodeAssistantSession(saved)).Error
+		item := decodeAssistantSession(row)
+		if item.KnowledgeRestricted {
+			return nil
+		}
+		item.KnowledgeRestricted = true
+		return updateAssistantPayload(tx, row, item, false)
 	})
 }

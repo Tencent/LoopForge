@@ -33,22 +33,11 @@ class InstallerTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
-        (self.root / 'migrations/seed').mkdir(parents=True)
-        for name in ('install.sh', 'configure.sh', 'docker-access.sh', 'ghcr-mirror.sh', 'offline-images.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
+        shutil.copytree(ROOT / 'migrations', self.root / 'migrations')
+        shutil.copyfile(ROOT / 'scripts/testdata/upgrade-mysql.py', self.root / 'mock-mysql.py')
+        for name in ('install.sh', 'configure.sh', 'compose-upgrade.sh', 'check-upgrade.sh', 'upgrade-db.py', 'upgrade_mysql.py', 'docker-access.sh', 'ghcr-mirror.sh', 'offline-images.sh', 'install-address.py', 'install-compose.py', 'install-observability-schema.sh', 'install-schema-extensions.sh'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'start.sh', self.root / 'start.sh')
-        for name in (
-            '001_run_obs_generated_columns.sql',
-            '033_generic_sop_mr_node.sql',
-            '038_generic_sop_host_credentials.sql',
-            '041_native_sandbox_inline_assets.sql',
-            '043_loop_terminology.sql',
-            '044_product_delivery_review_rework.sql',
-        ):
-            (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
-        artifact_migration = '042_run_artifacts_content_mediumtext.sql'
-        shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
-        (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
         (self.root / 'mock').mkdir()
         # The Docker group, sudo and Compose plugin cases exercise Linux. The
         # Docker Desktop case supplies its own Darwin response below.
@@ -68,7 +57,7 @@ if [[ "$1" == inspect && "${@: -1}" == container-to-upgrade ]]; then
   exit 0
 fi
 if [[ "$*" == 'compose --profile platform config --format json platform' ]]; then
-  printf '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next","environment":{"AGENTFLOW_BROWSER":"%s","AGENTFLOW_BROWSER_IMAGE":"%s"}}}}\\n' "${MOCK_BROWSER_ENABLED:-}" "${MOCK_BROWSER_OVERRIDE:-}"
+  printf '{"services":{"mysql":{"image":"mysql:8.4"},"platform":{"image":"ghcr.io/example/target:next","environment":{"AGENTFLOW_MYSQL_DSN":"loopforge:fixture@tcp(mysql:3306)/loopforge","AGENTFLOW_BROWSER":"%s","AGENTFLOW_BROWSER_IMAGE":"%s"}}}}\\n' "${MOCK_BROWSER_ENABLED:-}" "${MOCK_BROWSER_OVERRIDE:-}"
   exit 0
 fi
 if [[ "$*" == 'compose --profile platform config --images' ]]; then
@@ -80,7 +69,7 @@ if [[ "$1" == image && "$2" == inspect && "$3" == --format ]]; then
   if [[ "$4" == *io.loopforge.browser-image* ]]; then
     printf '%s\\n' "${MOCK_BROWSER_IMAGE:-}"
   else
-    printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+    printf '%s\\n' "${MOCK_SANDBOX_CATALOG-inline}"
   fi
   exit 0
 fi
@@ -107,15 +96,7 @@ if [[ "$*" == *'exec -T mysql'* ]]; then
     [[ "${MOCK_BACKUP_FAILURE:-0}" != 1 ]]
     exit
   fi
-  query=$(cat)
-  printf '%s\n' "$query" >> "$MOCK_SQL_LOG"
-  if [[ "$query" == *'information_schema.columns'* ]]; then printf '%s\n' "${MOCK_COLUMN_COUNT:-1}"; fi
-  if [[ "$query" == 'SELECT COUNT(*) FROM information_schema.tables'* ]]; then
-    printf '%s\\n' "${MOCK_LEGACY_SANDBOX_TABLES:-0}"
-  fi
-  if [[ "$query" == *'DROP TABLE IF EXISTS dockerfiles, environments;'* && "${MOCK_SANDBOX_MIGRATION_FAILURE:-0}" == 1 ]]; then
-    exit 1
-  fi
+  exec python3 mock-mysql.py
 fi
 ''')
         self.executable('id', '#!/usr/bin/env bash\nif [[ "$1" == -u ]]; then echo "${MOCK_USER:-0}"; else /usr/bin/id "$@"; fi\n')
@@ -690,7 +671,7 @@ esac
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(env.read_text(), configured)
 
-    def test_start_pull_reapplies_schema_extensions_after_containers_are_up(self):
+    def test_start_pull_verifies_schema_extensions_before_containers_are_up(self):
         self.assert_success(self.install())
         (self.root / 'docker.log').unlink()
         result = subprocess.run([self.shell(), 'start.sh', 'pull'], cwd=self.root, env=dict(self.environ, MOCK_COLUMN_COUNT='0'), text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
@@ -712,21 +693,45 @@ esac
         # An upgraded catalog also gets the product review's rework target;
         # the INSERT IGNORE seed cannot change the existing template row.
         self.assertLess(sql.index('-- Align shipped template names'), sql.index("'$.Workflow.nodes[2].rejectTo', 'design'"))
-        # Recreated containers come first; the old volume then gets the columns.
-        self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
+        # Only the additive DDL command may run before the catalog is ready.
+        self.assertLess(log.index('exec -T mysql'), log.index('-credential-action status'))
+        self.assertLess(log.index('-credential-action status'), log.index('up -d --no-build --wait'))
 
     def test_live_install_fixture_copies_every_replayed_migration(self):
-        # test-install-live.sh runs install.sh from a trimmed copy of the repo,
-        # so each migration the installer replays has to be in its copy list.
-        replayed = set()
-        for name in ('install-schema-extensions.sh', 'install-observability-schema.sh'):
-            replayed.update(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', (ROOT / 'scripts' / name).read_text()))
-        self.assertIn('043_loop_terminology.sql', replayed)
         live = (ROOT / 'scripts/test-install-live.sh').read_text()
-        copy = re.search(r'^\s*cp (migrations/\d{3}_.*?)"\$fixture/migrations/"', live, re.M | re.S)
-        self.assertIsNotNone(copy, 'test-install-live.sh no longer copies migrations into the fixture')
-        copied = set(re.findall(r'migrations/(\d{3}_[\w-]+\.sql)', copy.group(1)))
-        self.assertEqual(replayed - copied, set())
+        self.assertIn('cp -R migrations/. "$fixture/migrations/"', live)
+        for name in ('upgrade-db.py', 'upgrade_mysql.py', 'check-upgrade.sh'):
+            self.assertIn(name, live)
+        listed = {line.split()[1] for line in (ROOT / 'migrations/upgrade.list').read_text().splitlines()
+                  if line and not line.startswith('#')}
+        self.assertEqual(listed, {path.relative_to(ROOT / 'migrations').as_posix()
+                                  for path in (ROOT / 'migrations').rglob('*.sql')})
+
+    def test_restart_upgrades_before_platform_without_pulling(self):
+        (self.root / '.env').touch()
+        result = subprocess.run([self.shell(), 'start.sh', 'restart'], cwd=self.root,
+            env=dict(self.environ, MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2'),
+            text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = (self.root / 'docker.log').read_text()
+        self.assertNotIn('compose --profile platform pull', log)
+        start = log.index('up -d --no-build --wait --wait-timeout 180 --pull never --no-deps platform')
+        self.assertLess(log.index('stop platform'), log.index('mysqldump'))
+        self.assertLess(log.index('mysqldump'), log.index('-credential-action status'))
+        self.assertLess(log.index('-credential-action status'), start)
+        self.assertNotIn('restart platform', log)
+
+    def test_restart_never_starts_writers_after_failed_migration(self):
+        (self.root / '.env').touch()
+        result = subprocess.run([self.shell(), 'start.sh', 'restart'], cwd=self.root,
+            env=dict(self.environ, MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='1',
+                     MOCK_SANDBOX_MIGRATION_FAILURE='1'),
+            text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        log = (self.root / 'docker.log').read_text()
+        self.assertIn('mysqldump', log)
+        self.assertNotIn('--no-deps platform', log)
+        self.assertNotIn('restart platform', log)
 
     def test_start_pull_migrates_legacy_sandboxes_before_startup(self):
         result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
@@ -734,16 +739,16 @@ esac
         log = (self.root / 'docker.log').read_text()
         steps = (
             'pull --ignore-buildable',
-            'image inspect --format',
             'up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql',
+            'io.loopforge.sandbox-catalog',
             'stop platform',
-            'mysqldump',
             'ps --all --status running',
+            'mysqldump',
             'up -d --no-build --wait --wait-timeout 180 --pull never',
         )
         offsets = [log.index(step) for step in steps]
         self.assertEqual(offsets, sorted(offsets))
-        migration_start = log.index('exec -T mysql', offsets[-2])
+        migration_start = log.index('-credential-action status', offsets[-2])
         self.assertLess(migration_start, offsets[-1])
         sql = (self.root / 'mysql.log').read_text()
         self.assertLess(sql.index('FROM information_schema.tables'), sql.index('DROP TABLE IF EXISTS dockerfiles'))
@@ -752,18 +757,64 @@ esac
         self.assertEqual(backup.read_text(), 'database backup\n')
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
 
-    def test_start_pull_skips_migration_for_legacy_images_and_current_schemas(self):
+    def test_install_paths_share_upgrade_and_backup(self):
+        for options in ({}, {'LOOPFORGE_BUILD_FROM_SOURCE': '1'},
+                        {'LOOPFORGE_OFFLINE': '1', 'MOCK_IMAGE_PRESENT': '1'}):
+            with self.subTest(options=options):
+                for name in ('docker.log', 'mysql.log', 'mysql.log.migrated', '.env'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.assert_success(self.install(MOCK_SANDBOX_CATALOG='inline',
+                    MOCK_SCHEMA='tokens\ndelivery\nskills\nfiles\nutf8mb3\nartifacts', **options))
+                log = (self.root / 'docker.log').read_text()
+                self.assertEqual(log.count('mysqldump'), 1)
+                self.assertLess(log.index('stop platform'), log.index('mysqldump'))
+                self.assertLess(log.index('mysqldump'), log.index('up -d --no-build --wait'))
+                sql = (self.root / 'mysql.log').read_text()
+                for step in ('ALTER TABLE bot_interactions', 'INSERT INTO user_git_http_credentials',
+                             'SET @loopforge_artifact_ddl', 'remaining_inline_skill_bodies'):
+                    self.assertLess(sql.index(step), sql.index('INSERT IGNORE'))
+                self.assertNotIn('SET c.git_token = NULL', sql)
+
+    def test_preflight_stops_on_ambiguous_or_unreadable_data(self):
+        for schema, rows, message in (
+            ('tokens\nhosts', '1', 'intentional deletions'),
+            ('tokens', '1', 'Missing mr_delivery_states'),
+            ('bots\nversioned', '1', 'AGENTFLOW_BOT_WORKERS_ENABLED=false'),
+            ('skills', '1', 'Missing skill_files'),
+            ('skills\nfiles', '?', '042_skill_bodies_to_files.sql'),
+            ('utf8mb3\nother-charset', '1', 'Mixed bot_interactions'),
+        ):
+            with self.subTest(schema=schema):
+                result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_SCHEMA=schema, MOCK_LEGACY_ROWS=rows)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                log = (self.root / 'docker.log').read_text()
+                self.assertNotIn('stop platform', log)
+                self.assertNotIn('up -d --no-build --wait', log)
+
+    def test_migrations_must_pass_readback_before_startup(self):
+        result = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_SCHEMA='skills\nfiles', MOCK_CHECK_FAILURE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('still needs migrations/042_skill_bodies_to_files.sql', result.stderr)
+        self.assertNotIn('up -d --no-build --wait', (self.root / 'docker.log').read_text())
+
+    def test_start_pull_blocks_unverified_images_and_skips_backup_on_empty_database(self):
         for target, legacy_tables in (('', '2'), ('inline', '0')):
             with self.subTest(target=target, legacy_tables=legacy_tables):
                 (self.root / 'docker.log').unlink(missing_ok=True)
                 (self.root / 'mysql.log').unlink(missing_ok=True)
                 result = self.pull(MOCK_SANDBOX_CATALOG=target, MOCK_LEGACY_SANDBOX_TABLES=legacy_tables)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 log = (self.root / 'docker.log').read_text()
                 self.assertNotIn('stop platform', log)
                 self.assertNotIn('mysqldump', log)
+                if not target:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Image lacks inline catalog support', result.stderr)
+                    self.assertNotIn('up -d --no-build --wait', log)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 sql = (self.root / 'mysql.log').read_text()
-                self.assertEqual('FROM information_schema.tables' in sql, target == 'inline')
+                self.assertIn('FROM information_schema.tables', sql)
                 self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', sql)
                 self.assertIn('INSERT IGNORE', sql)
 
@@ -793,9 +844,10 @@ esac
         with (self.root / '.local/compose-upgrade.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             pull = self.pull(MOCK_SANDBOX_CATALOG='inline', MOCK_LEGACY_SANDBOX_TABLES='2')
+            install = self.install()
             migrate = subprocess.run([self.shell(), 'start.sh', 'migrate-sandboxes'], cwd=self.root,
                 env=self.environ, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
-        for result in (pull, migrate):
+        for result in (pull, migrate, install):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Could not lock the installation', result.stderr)
         self.assertFalse((self.root / 'mysql.log').exists())
@@ -823,7 +875,11 @@ esac
             text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         migration = self.root / 'migrations/041_native_sandbox_inline_assets.sql'
-        self.assertEqual((self.root / 'mysql.log').read_text(), migration.read_text())
+        self.assertNotIn('DROP TABLE IF EXISTS dockerfiles', (self.root / 'mysql.log').read_text())
+        result = subprocess.run(command, cwd=self.root, env=dict(self.environ, MOCK_LEGACY_SANDBOX_TABLES='1'),
+                                text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(migration.read_text().strip(), (self.root / 'mysql.log').read_text())
 
     def test_start_pull_names_the_migration_when_columns_cannot_be_checked(self):
         self.assert_success(self.install())
@@ -1116,6 +1172,27 @@ class AddressTests(unittest.TestCase):
         self.assertEqual(address.global_ipv4(' 43.160.231.118\n'), '43.160.231.118')
         for answer in ('10.0.0.126', '<html>404</html>', '', '2001:4860::1'):
             self.assertEqual(address.global_ipv4(answer), '')
+
+    def test_install_preparation_does_not_discover_addresses(self):
+        with patch.object(address, 'access_addresses') as discover:
+            address.prepare_address('8090', {})
+            discover.assert_not_called()
+
+    def test_stalled_hostname_lookup_keeps_local_access(self):
+        release = threading.Event()
+
+        def hang(name):
+            release.wait(5)
+            return name, [], ['10.0.0.1']
+
+        try:
+            with patch.object(address, 'container_host', return_value=False), patch.object(address.socket, 'socket', side_effect=OSError), patch.object(address.socket, 'gethostbyname_ex', side_effect=hang):
+                started = time.monotonic()
+                urls, _ = address.access_addresses('8090', {})
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertEqual(urls, [('This machine', 'http://localhost:8090')])
+        finally:
+            release.set()
 
     def test_public_ip_detection_is_bounded(self):
         def hang(url, headers):

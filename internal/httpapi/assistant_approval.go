@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"agentflow/internal/application"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 
@@ -355,21 +356,15 @@ func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 	if workflow.Generic {
 		out = append(out, "通用模板不可删除，如需修改请直接保存新版本")
 	}
-	running := 0
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
-			running++
-		}
+	refs, err := application.ReadWorkflowReferences(h.repo, id)
+	if err != nil {
+		return append(out, "无法检查 LOOP 的关联记录，请稍后重试")
 	}
+	running := refs.ActiveRuns
 	if running > 0 {
 		out = append(out, fmt.Sprintf("该 LOOP 还有 %d 个进行中的运行，请先终止后再删除", running))
 	}
-	var boundIssues []string
-	for _, issue := range h.repo.Issues() {
-		if issue.WorkflowID == id && issue.Status != "closed" {
-			boundIssues = append(boundIssues, issue.ID)
-		}
-	}
+	boundIssues := refs.OpenIssues
 	if len(boundIssues) > 0 {
 		out = append(out, fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, "、")))
 	}

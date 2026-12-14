@@ -310,3 +310,62 @@ test('a late attachment upload updates its own requirement', async t => {
   const edit = structuredClone(app.evaluate('issueEditAttachmentsState.items'));
   assert.deepEqual(edit.map(a => a.id), ['existing-b']);
 });
+
+test('requirement navigation groups delivery and records, and opens chat for new questions', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const d = app.document;
+  const issue = { id: 'guided', projectId: 'project-1', title: 'Queue report', status: 'backlog' };
+  app.router.get('/api/issues/guided', () => ({issue, comments: []}));
+  app.router.get('/api/issues/guided/conversations', () => [{id:'chat1',title:'Reporting rules'}]);
+  await app.evaluate("openIssueDetail('guided','overview')");
+  assert.deepEqual([...d.querySelectorAll('#issueDetailTabs button')].map(b=>b.dataset.dtab), ['overview','conversations','sop','activity']);
+  assert.equal(d.querySelector('[data-dtab="clarify"],#issueDetailBody [data-start-clarify]'),null);
+  assert.equal(d.querySelector('#issueDetailSections [data-section]:not([hidden])'),null);
+  for(const [section,leaves] of [['sop',['artifacts','delivery','acceptance']],['activity',['operations']]]){
+    const tab=d.querySelector('#issueDetailTabs [data-dtab="'+section+'"]');
+    tab.click();
+    assert.equal(d.querySelector('#issueDetailSections [data-section]:not([hidden])').dataset.section,section);
+    for(const leaf of leaves){
+      const btn=d.querySelector('#issueDetailSections [data-dtab="'+leaf+'"]');
+      btn.click();
+      assert.equal(app.evaluate('state.issueDetailTab'),leaf);
+      assert.equal(tab.getAttribute('aria-selected'),'true');
+      assert.equal(btn.getAttribute('aria-pressed'),'true');
+    }
+  }
+  d.querySelector('[data-dtab="conversations"]').click();
+  await settle();
+  assert.ok(d.querySelector('#issueDetailBody a[href*="chatIssue=guided"]'));
+  assert.ok(d.querySelector('#issueDetailBody a[href*="chatSession=chat1"]'));
+  assert.equal(d.querySelector('#issueDetailSections [data-section]:not([hidden])'),null);
+});
+
+test('rendering overview avoids unrelated pane work and preserves pending history', async t => {
+  const app=await loadApp(); t.after(app.close);
+  app.evaluate(`{
+    const issue={...state.data.issues[0],clarification:{status:'in_progress',history:[{role:'user',content:'CSV report'}]}};
+    state.issueDetailData={issue,comments:[]};state.drawerOpen=true;state.issueDetailTab='overview';
+    artifactsPane=()=>{throw new Error('unexpected artifacts render')};
+    renderIssueDetailTab();
+  }`);
+  assert.ok(app.document.querySelector('#issueDetailBody [data-start-clarify]'));
+  app.evaluate("setIssueClarifyTab();renderIssueDetailTab()");
+  assert.equal(app.document.querySelector('#issueDetailTabs .active').dataset.dtab,'conversations');
+});
+
+test('a successful run opens its artifacts directly without retriggering', async t => {
+  const app=await loadApp(); t.after(app.close);
+  app.evaluate(`{
+    const issue={...state.data.issues[0],status:'done',sopMode:'sop',workflowId:'flow-1'};
+    const run={id:'result-run',status:'succeeded',workflowId:'flow-1',artifacts:[{id:'a1',nodeId:'demo',name:'Proof',path:'proof.csv',size:25}]};
+    state.issueDetailData={issue,run,comments:[]};state.drawerOpen=true;state.issueDetailTab='overview';
+    renderIssueDetailTab();
+  }`);
+  const btn=app.document.querySelector('#issueDetailBody [data-review-results]');
+  assert.ok(btn);
+  assert.equal(btn.dataset.reviewResults,'artifacts');
+  btn.click();
+  assert.equal(app.evaluate('state.issueDetailTab'),'artifacts');
+  assert.equal(app.document.activeElement.dataset.dtab,'artifacts');
+});

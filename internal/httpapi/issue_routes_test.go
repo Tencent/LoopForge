@@ -96,7 +96,10 @@ func TestIssueRoutesCoverRegisteredPaths(t *testing.T) {
 			t.Fatalf("%s: incomplete route", path)
 		}
 	}
-	if len(issueRoutes) != 17 {
-		t.Fatalf("expected 17 issue sub-routes, got %d", len(issueRoutes))
+	if methods := issueRoutes["/api/issues/:id/loop-plan"].methods; len(methods) != 1 || methods[0] != http.MethodPost {
+		t.Fatalf("planner must require a writer: %v", methods)
+	}
+	if len(issueRoutes) != 18 {
+		t.Fatalf("expected 18 issue sub-routes, got %d", len(issueRoutes))
 	}
 }

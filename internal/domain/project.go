@@ -204,6 +204,9 @@ func PublicRepositories(items []Repository) []Repository {
 }
 
 type RepositoryContext struct {
+	// CheckoutCommit is captured by the engine before a fresh checkout is
+	// handed to the first node. API requests never choose the starting SHA.
+	CheckoutCommit    string `json:"checkoutCommit,omitempty"`
 	RepositoryID      string `json:"repositoryId"`
 	Provider          string `json:"provider"`
 	Name              string `json:"name"`
@@ -231,6 +234,9 @@ type RepositoryContext struct {
 	// be read, built and tested, but is never committed or pushed. It is the
 	// only way to sit on a shared branch such as preview.
 	ReadOnly bool `json:"readOnly,omitempty"`
+	// ReferenceOnly marks the detached, shallow issue checkout. A read-only
+	// conversation can still request a full branch checkout.
+	ReferenceOnly bool `json:"referenceOnly,omitempty"`
 	// WorkspaceDir is the workspace-relative checkout path. New checkouts
 	// default to a first-level directory. An existing checkout can be at the
 	// workspace root (empty) or in a nested directory.

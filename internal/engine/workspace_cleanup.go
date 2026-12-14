@@ -710,11 +710,11 @@ func runContainerIdle(run domain.Run, now time.Time) bool {
 }
 
 // settleOrphan marks an unowned run and its in-flight nodes as failed.
-// updateRun already serialises on stateMu and publishes the new snapshot.
-func (e *Engine) settleOrphan(runID, reason string) {
+// Only release or rebind its workspace after the status is durable.
+func (e *Engine) settleOrphan(runID, reason string) bool {
 	e.stopRunScheduler(runID)
 	status := orphanSettleStatus(reason)
-	e.updateRun(runID, func(r *domain.Run) {
+	stored := e.updateRunAt(runID, false, func(r *domain.Run) {
 		now := time.Now().UTC()
 		for _, nr := range r.Nodes {
 			if nr.Status == "running" || nr.Status == "pending_input" || (status == "cancelled" && nr.Status == "waiting_approval") {
@@ -729,9 +729,10 @@ func (e *Engine) settleOrphan(runID, reason string) {
 		r.Status = status
 		e.event(r, "", "run."+status, reason)
 	})
-	if status == "cancelled" {
+	if stored && status == "cancelled" {
 		e.cleanupRunWorkspace(runID)
 	}
+	return stored
 }
 
 func isLiveStatus(status string) bool {

@@ -400,6 +400,9 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 	matched := s.matchingIssues(job)
 	job.LastPulled = len(matched)
 	eligible := s.eligibleIssues(job, matched)
+	if exec != nil {
+		exec.Skipped = len(matched) - len(eligible)
+	}
 	blocked := map[string]domain.ScheduleJobBlocker{}
 	if s.guard != nil && len(eligible) > 0 {
 		var guardErr error
@@ -412,32 +415,12 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 			return finish(job, guardErr)
 		}
 	}
-	dispatched := 0
-	limit := job.DispatchLimit()
-	for _, issue := range eligible {
-		if dispatched >= limit {
-			break
-		}
-		if issueBlocked(s.repo, issue, blocked) {
-			continue
-		}
-		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
-		if err != nil {
-			if strings.Contains(err.Error(), "已经跑过") || strings.Contains(err.Error(), "澄清未达标") {
-				continue
-			}
-			job.LastStatus = "failed"
-			job.LastError = err.Error()
-			job.LastDispatched = dispatched
-			job.Blockers = nil
-			return finish(job, err)
-		}
-		if exec != nil {
-			exec.Runs = append(exec.Runs, domain.ScheduleJobExecutionRun{IssueID: issue.ID, IssueTitle: issue.Title, RunID: runID})
-		}
-		dispatched++
+	if err := s.dispatchBatch(&job, eligible, blocked, exec, triggerOrigin); err != nil {
+		job.LastStatus = "failed"
+		job.LastError = err.Error()
+		job.Blockers = mergeBlockers(job.Blockers, blocked, time.Now().UTC())
+		return finish(job, err)
 	}
-	job.LastDispatched = dispatched
 	if len(blocked) > 0 {
 		job.LastStatus = "waiting"
 		job.LastError = joinBlockReasons(blocked)
@@ -576,15 +559,7 @@ func issueBlocked(st *repo.Store, issue domain.Issue, blocked map[string]domain.
 // issueRepositoryIDs lists every repository a scheduled issue touches:
 // the bound repositories first, then the project default as fallback.
 func issueRepositoryIDs(st *repo.Store, issue domain.Issue) []string {
-	if ids := issue.EffectiveRepositoryIDs(); len(ids) > 0 {
-		return ids
-	}
-	if p, ok := st.Project(issue.ProjectID); ok {
-		if id := strings.TrimSpace(p.DefaultRepositoryID); id != "" {
-			return []string{id}
-		}
-	}
-	return nil
+	return st.IssueRepositoryIDs(issue)
 }
 
 func joinBlockReasons(blocked map[string]domain.ScheduleJobBlocker) string {

@@ -65,8 +65,8 @@ type ApprovalReviewAPIConfig struct {
 // queues it until the reply finishes. WorkspaceDriver is the sandbox driver
 // Main Bot prefers for conversation workspaces it opens. An empty value leaves
 // the choice to the agent. Skills are bound to Main Bot in every conversation
-// they are visible in. With MemoryEnabled, Memory joins every turn and Main
-// Bot may rewrite it.
+// they are visible in. With MemoryEnabled, Memory joins private
+// chats. Assistant suggestions are separate until the owner confirms them.
 type AssistantPreferences struct {
 	ProactiveRoles      bool                     `json:"proactiveRoles"`
 	ProactiveSOPs       bool                     `json:"proactiveSops"`

@@ -32,10 +32,17 @@ type Issue struct {
 	// never claim it. Empty on writes keeps the stored mode; "sop" clears it.
 	SOPMode      string `json:"sopMode,omitempty"`
 	RepositoryID string `json:"repositoryId,omitempty"`
-	// RepositoryIDs lists every repository the issue touches. RepositoryID
+	// RepositoryIDs lists the repositories open for development. RepositoryID
 	// stays the legacy single-repository field (kept in sync with the first
 	// entry for display and external sync).
 	RepositoryIDs []string `json:"repositoryIds,omitempty"`
+	// ReferenceRepositoryIDs adds source context without making it a target
+	// of branch naming, delivery or scheduled baseline alignment. Keep this
+	// separate so clients using RepositoryIDs never promote a reference.
+	ReferenceRepositoryIDs []string `json:"referenceRepositoryIds,omitempty"`
+	// SkipDefaultRepository distinguishes a deliberately empty workspace
+	// from legacy issues that inherit their project's default repository.
+	SkipDefaultRepository bool `json:"skipDefaultRepository,omitempty"`
 	// BaseBranch is the legacy API key for an existing work branch to continue.
 	// Empty creates a new work branch from the repository configured main branch.
 	BaseBranch string `json:"baseBranch,omitempty"`
@@ -215,8 +222,12 @@ type ClarificationQuestion struct {
 	FreeText    bool     `json:"freeText,omitempty"`
 }
 
-// ExternalRef links a local Issue to an external issue/story in Gongfeng or TAPD.
+// ExternalRef links a local Issue to an external tracker issue or story.
 type ExternalRef struct {
+	// ProviderUpdatedAt is the external edit watermark for generic connectors.
+	ProviderUpdatedAt time.Time `json:"providerUpdatedAt,omitzero"`
+	// JiraUpdatedAt prevents an older search replica from overwriting a later import.
+	JiraUpdatedAt time.Time `json:"jiraUpdatedAt,omitzero"`
 	// SourceContentHash records the last imported body so provider adapters can
 	// distinguish a remote edit from a locally clarified requirement.
 	SourceContentHash string    `json:"sourceContentHash,omitempty"`
@@ -230,6 +241,14 @@ type ExternalRef struct {
 	// Imported is set for 导入 TAPD / 新建 TAPD. Iteration sync must not
 	// delete these just because they are outside the current TAPD pool.
 	Imported bool `json:"imported,omitempty"`
+}
+
+// ExternalRevisionTime keeps existing Jira rows readable across upgrades.
+func (r ExternalRef) ExternalRevisionTime() time.Time {
+	if r.Source == "jira" {
+		return r.JiraUpdatedAt
+	}
+	return r.ProviderUpdatedAt
 }
 
 // GongfengClosed reports whether this item is a Gongfeng issue already closed on Gongfeng.

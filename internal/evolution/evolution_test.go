@@ -257,9 +257,9 @@ func TestPlanSamplesGroupsAndDedup(t *testing.T) {
 	}
 }
 
-func TestReplayRepositoriesIsolatesBranches(t *testing.T) {
+func TestReplayRepositoriesStripBranches(t *testing.T) {
 	source := domain.Run{Repositories: []domain.RepositoryContext{
-		{RepositoryID: "app", WorkBranch: "feature/x", BaseBranch: "", DefaultBranch: "main", WorkspaceDir: "/tmp/ws", IntegrateBranch: "release", RequireExistingWorkBranch: true, CreateNewWorkBranch: true},
+		{RepositoryID: "app", CheckoutCommit: strings.Repeat("a", 40), CloneURL: "https://example.invalid/project", PipelineProjectID: 8, WorkBranch: "feature/x", BaseBranch: "", DefaultBranch: "main", WorkspaceDir: "/tmp/ws", IntegrateBranch: "release", RequireExistingWorkBranch: true, CreateNewWorkBranch: true},
 		{RepositoryID: "docs", ReadOnly: true, WorkBranch: "main", BaseBranch: "main"},
 		{},
 	}}
@@ -268,11 +268,11 @@ func TestReplayRepositoriesIsolatesBranches(t *testing.T) {
 		t.Fatalf("empty repository context must be dropped: %+v", out)
 	}
 	app := out[0]
-	if app.WorkBranch != "evo/evr-1" || app.BaseBranch != "main" || app.WorkspaceDir != "" || app.IntegrateBranch != "" || app.RequireExistingWorkBranch || app.CreateNewWorkBranch {
+	if !app.ReadOnly || !app.ReferenceOnly || app.CheckoutCommit != strings.Repeat("a", 40) || app.CloneURL != "" || app.PipelineProjectID != 0 || app.WorkBranch != "" || app.BaseBranch != "" || app.WorkspaceDir != "" || app.IntegrateBranch != "" || app.RequireExistingWorkBranch || app.CreateNewWorkBranch {
 		t.Fatalf("writable repo not isolated: %+v", app)
 	}
-	if out[1].WorkBranch != "" || out[1].BaseBranch != "main" {
-		t.Fatalf("read-only repo should keep base and drop work branch: %+v", out[1])
+	if out[1].WorkBranch != "" || out[1].BaseBranch != "" {
+		t.Fatalf("read-only repo must not follow a moving branch: %+v", out[1])
 	}
 	if source.Repositories[0].WorkBranch != "feature/x" {
 		t.Fatal("source run must not be mutated")

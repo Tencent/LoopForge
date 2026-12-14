@@ -24,25 +24,48 @@ func SetRepositoryCacheRoot(workspaceRoot string) error {
 	if strings.TrimSpace(workspaceRoot) == "" {
 		return nil
 	}
+	root, err := repositoryCachePath(workspaceRoot, true)
+	if err != nil {
+		return err
+	}
+	repositoryCacheRoot.Store(root)
+	return nil
+}
+
+// ExistingRepositoryCacheRoot resolves a deployment's private cache for
+// offline inspection without changing global state or creating directories.
+func ExistingRepositoryCacheRoot(workspaceRoot string) (string, error) {
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return "", fmt.Errorf("workspace root required")
+	}
+	return repositoryCachePath(workspaceRoot, false)
+}
+
+func repositoryCachePath(workspaceRoot string, create bool) (string, error) {
 	workspace, err := filepath.Abs(workspaceRoot)
 	if err != nil {
-		return err
+		return "", err
 	}
 	parent := fmt.Sprintf("/tmp/.loopforge-repository-cache-%d", os.Geteuid())
-	if err := os.Mkdir(parent, 0o700); err != nil && !os.IsExist(err) {
-		return err
+	if create {
+		if err := os.Mkdir(parent, 0o700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
 	}
+	scope := sha256.Sum256([]byte(workspace))
+	root := filepath.Join(parent, fmt.Sprintf("%x", scope[:16]))
 	info, err := os.Lstat(parent)
+	if !create && os.IsNotExist(err) {
+		return root, nil
+	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(stat.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("repository cache directory must be private and owned by the running user")
+		return "", fmt.Errorf("repository cache directory must be private and owned by the running user")
 	}
-	scope := sha256.Sum256([]byte(workspace))
-	repositoryCacheRoot.Store(filepath.Join(parent, fmt.Sprintf("%x", scope[:16])))
-	return nil
+	return root, nil
 }
 
 // RepositoryCacheRoot is the host path selected by SetRepositoryCacheRoot.

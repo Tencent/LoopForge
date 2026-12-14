@@ -63,8 +63,8 @@ function approvalWaitReason(run,nodeId){
   if(instructions)en+=` Approval requirements: ${instructions}`;
   return lfT(zh,en);
 }
-function approvalArtifactLinksHTML(run,node) {
-  if (!node?.id || !run?.artifacts?.length) return '';
+function approvalUpstream(run,node) {
+  if(!run||!node?.id)return new Set();
   const snapshot = run.workflowSnapshot || {};
   const incoming = new Map();
   for (const edge of snapshot.edges || []) {
@@ -82,6 +82,11 @@ function approvalArtifactLinksHTML(run,node) {
     const index = steps.findIndex(step => step.id === node.id);
     if (index > 0) upstream.add(steps[index-1].id);
   }
+  return upstream;
+}
+function approvalArtifactLinksHTML(run,node) {
+  if (!node?.id || !run?.artifacts?.length) return '';
+  const upstream=approvalUpstream(run,node);
   const links = run.artifacts.filter(artifact => {
     if (!upstream.has(artifact.nodeId)||artifact.stale||isRunRetrospectiveArtifact(artifact)) return false;
     const step = run.nodes?.[artifact.nodeId];
@@ -106,11 +111,51 @@ function approvalArtifactLinksHTML(run,node) {
     ${links.map(artifact => `<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||artifact.name)}">${huiIcon(isHtml(artifact)?'globe':'doc')}<span data-i18n-data>${escapeHTML(artifactDeliveryName(artifact))}</span>${isHtml(artifact)?'<span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>':''}</button>`).join('')}
   </div>${inlineProtos}</div>`;
 }
+// A passing Agent decision is not evidence that a test was executed.
+function approvalTestEvidenceHTML(run,node){
+  if(!run||!node?.id)return '';
+  const upstream=approvalUpstream(run,node);
+  const rows=[];
+  const namedTest=/(?:测试|验证|验收|回归|单测|(?:^|[^a-z])(?:tests?|test[-_: ]?suite|e2e|pytest|jest|vitest|check|verify|verification|lint|ci)(?:$|[^a-z]))/i;
+  for(const step of run.workflowSnapshot?.nodes||[]){
+    if(!upstream.has(step.id))continue;
+    const nr=run.nodes?.[step.id];
+    if(!nr)continue;
+    if(['script','command'].includes(step.type)&&namedTest.test([step.name,step.id,step.script,step.command].join(' '))&&['succeeded','failed'].includes(nr.status)){
+      rows.push({label:step.name||step.id,passed:nr.status==='succeeded',detail:nr.error||nr.outputTail||nr.output});
+    }
+  }
+  // Verification telemetry is optional on the compact approval listing.
+  // Never reuse a previous retry as evidence for the current attempt.
+  for(const event of run.telemetry||[]){
+    if(!upstream.has(event.nodeId)||event.category!=='verification'||event.name!=='process.finished')continue;
+    const a=event.attributes||{},nr=run.nodes?.[event.nodeId];
+    const attempt=Number(event.attempt||a.attempt||0);
+    if(!nr||!a.gateName||(nr.attempt>1&&!attempt)||(attempt&&nr.attempt&&attempt!==nr.attempt))continue;
+    if(a.exitCode==null&&!['info','error'].includes(event.level))continue;
+    const passed=event.level!=='error'&&Number(a.exitCode??0)===0;
+    rows.push({label:a.gateName,passed,detail:event.message});
+  }
+  const reports=(run.artifacts||[]).filter(a=>{
+    const nr=run.nodes?.[a.nodeId];
+    return upstream.has(a.nodeId)&&nr&&!a.stale&&(!nr.attempt||(!a.attempt&&nr.attempt===1)||nr.attempt===a.attempt)&&/(?:测试报告|验收报告|junit|test[-_. ]?(?:report|results?|summary)|coverage\.)/i.test([a.name,a.path].join(' '));
+  });
+  const reportLinks=reports.map(a=>`<button type="button" class="button ghost small" data-review-run="${escapeHTML(run.id)}" data-review-artifact="${escapeHTML(a.id)}">${escapeHTML(a.name||a.path)}</button>`).join('');
+  const checks=rows.map(row=>{
+    const result=row.passed?lfT('通过','Passed'):lfT('未通过','Failed');
+    const label=`<b class="review-check-status ${row.passed?'passed':'failed'}">${result}</b><span>${escapeHTML(row.label)}</span>`;
+    const note=String(row.detail||'').trim();
+    return note?`<details><summary>${label}</summary><pre>${escapeHTML(note.length>1800?'…'+note.slice(-1800):note)}</pre></details>`:`<div>${label}</div>`;
+  }).join('');
+  const empty=rows.length||reports.length?'':`<small>${lfT('暂无本轮测试记录，请核对运行详情或补充测试报告。','No test evidence for this attempt. Check run details or request a report.')}</small>`;
+  return `<section class="review-checks" data-i18n-data><strong class="callout-label">${lfT('测试与验证','Tests and checks')}</strong>${checks}${reportLinks}${empty}</section>`;
+}
 function approvalReviewLinksHTML(run,node){
+  const tests=approvalTestEvidenceHTML(run,node);
   const artifacts=approvalArtifactLinksHTML(run,node);
   const hasRepositories=(run?.repositories||[]).length||run?.repository?.repositoryId||run?.repository?.name;
   const diff=hasRepositories?`<button type="button" class="button ghost small" data-review-diff="${escapeHTML(run.id)}" data-i18n-data>${huiIcon('doc')}${lfT('查看已提交的代码变更','Review committed code changes')}</button>`:'';
-  return artifacts||diff?`<div class="approval-review-links">${artifacts}${diff}</div>`:'';
+  return tests||artifacts||diff?`<div class="approval-review-links">${tests}${artifacts}${diff}</div>`:'';
 }
 function bindReviewArtifactActions(root,run) {
   root.querySelectorAll('[data-review-diff]').forEach(button=>{
@@ -754,7 +799,13 @@ function bindWaitingActions(root){
   root.querySelectorAll('[data-refresh-run-sop]').forEach(b=>b.onclick=()=>refreshRunSOP(b.dataset.refreshRunSop));
 }
 function approvalItems(){
-  const waiting=scopedRuns((state.data.runs||[]).filter(r=>{
+  // A delayed preload cannot replace a real list or feed partial rows to
+  // the action cards. Re-evaluate the badge when the project filter changes.
+  const badge=state.data.approvalPreload;
+  const source=badge && state.currentView!=='approvals' &&
+    badge.base===state.data.runs && badge.user===state.currentUser?.id && !state.data.runs?.length
+    ? badge.rows : state.data.runs;
+  const waiting=scopedRuns((source||[]).filter(r=>{
     if(r.status!=='waiting')return false;
     // Workspaces and retired groups never request LOOP approval.
     if(r.kind==='workspace'||r.workflowSnapshot?.collaborationMode==='group')return false;
@@ -772,8 +823,18 @@ function approvalItems(){
     const rid=Number(r.executionContext?.responsibleUserId||0);return rid===0||rid===uid;
   });
 }
-// /api/bootstrap 不带 runs，首屏单独拉一次，否则徽标要等进了「待我确认」才出现。
-async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});if(Array.isArray(runs)){state.data.runs=runs;updateApprovalBadge()}}catch{}}
+// Bootstrap deliberately excludes run history. Keep badge data separate
+// from the complete run list used by the task, workflow and approval views.
+async function preloadApprovalBadge(){
+  const data=state.data,base=data.runs,user=state.currentUser?.id;
+  if(base?.length)return;
+  try{
+    const rows=await api('/api/approvals/badge',{silent:true});
+    if(!Array.isArray(rows)||data!==state.data||base!==data.runs||user!==state.currentUser?.id||base?.length)return;
+    data.approvalPreload={base,user,rows};
+    updateApprovalBadge();
+  }catch{}
+}
 async function cancelRunFlow(runId){
   if(!await afConfirm({title:'取消流程确认',message:'确定取消该流程？取消后将不再出现在待我确认列表，对应需求可重新派发。',confirmText:'确认取消',isDanger:true}))return;
   try{await api(`/api/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});toast('流程已取消','ok');await renderApprovals()}catch(e){toast(e.message,'err')}

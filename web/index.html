@@ -30,6 +30,8 @@
   <link rel="stylesheet" href="/app/evolution-story.css?v=20261125rsi7">
   <link rel="stylesheet" href="/app/evolution-home.css?v=20261125rsi5">
   <link rel="stylesheet" href="/app/evolution-sop.css?v=20261125rsi13">
+  <link rel="stylesheet" href="/app/evolution-benchmark.css">
+  <link rel="stylesheet" href="/app/evolution-maintenance.css">
   <link rel="stylesheet" href="/app/frame.css">
   <link rel="stylesheet" href="/chat-codex.css?v=20261031drawer">
   <link rel="stylesheet" href="/app/harness-icons.css">
@@ -40,9 +42,15 @@
   <link rel="stylesheet" href="/app/mcp.css">
   <link rel="stylesheet" href="/app/knowledge-refs.css">
   <link rel="stylesheet" href="/app/knowledge.css">
-  <link rel="stylesheet" href="/app/flow-canvas.css?v=20261207approver-roles">
+  <link rel="stylesheet" href="/app/flow-canvas.css?v=20261212library">
   <link rel="stylesheet" href="/app/assistant-settings.css">
+  <link rel="stylesheet" href="/app/workspace.css">
+  <link rel="stylesheet" href="/app/squad.css">
+  <link rel="stylesheet" href="/app/assistant-memories.css">
   <link rel="stylesheet" href="/preferences.css">
+  <link rel="stylesheet" href="/app/issue-planner.css">
+  <link rel="stylesheet" href="/app/jira-import.css">
+  <link rel="stylesheet" href="/app/integrations.css">
   <link rel="stylesheet" href="/app/issues-list.css">
   <link rel="stylesheet" href="/app/requirement-wizard.css?v=20261116nosop">
   <link rel="stylesheet" href="/app/assets-harness.css">
@@ -86,25 +94,29 @@
       <!-- 1. AI 工作台 (Codex 风格 Home 房子图标) -->
       <button class="rail-btn nav" data-view="collaboration" data-tooltip="打开 AI 工作台" aria-label="AI 工作台">
         <svg class="agent-icon harness-icon" data-icon="home-start" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3.5 10 7.3-6a1.9 1.9 0 0 1 2.4 0l7.3 6"/><path d="M5.5 8.4v10.1A1.5 1.5 0 0 0 7 20h3v-5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5h3a1.5 1.5 0 0 0 1.5-1.5V8.4"/></svg>
-        <span class="rail-label">AI 工作台</span>
+        <span class="rail-label" data-compact-en="Home">AI 工作台</span>
       </button>
 
+      <button class="rail-btn nav" data-view="workspace" data-tooltip="项目空间" aria-label="项目空间">
+        <svg class="agent-icon harness-icon" data-icon="folder" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>
+        <span class="rail-label" data-compact-en="Projects">项目空间</span>
+      </button>
       <!-- 2. 统计 -->
       <button class="rail-btn nav" data-view="observability" data-tooltip="统计" aria-label="统计">
         <svg class="agent-icon harness-icon" data-icon="chart" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 17V9"/><path d="M12 17V7"/><path d="M16 17v-5"/></svg>
-        <span class="rail-label">统计</span>
+        <span class="rail-label" data-compact-en="Insights">统计</span>
       </button>
 
       <!-- 3. 需求列表 -->
       <button class="rail-btn nav" data-view="issues" data-tooltip="需求列表" aria-label="需求列表">
         <svg class="agent-icon harness-icon" data-icon="form" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8h8"/><path class="form-fields" d="M8 12h8M8 16h5"/></svg>
-        <span class="rail-label">需求列表</span>
+        <span class="rail-label" data-compact-en="Issues">需求列表</span>
       </button>
 
       <!-- 4. 待我确认 (带审批徽标) -->
       <button class="rail-btn nav" data-view="approvals" data-tooltip="待我确认" aria-label="待我确认">
         <svg class="agent-icon harness-icon" data-icon="gate" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path class="gate-shield" d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path class="gate-check agent-check-draw" pathLength="1" d="m9 12 2 2 4-4"/></svg>
-        <span class="rail-label">待我确认</span>
+        <span class="rail-label" data-compact-en="Review">待我确认</span>
         <span id="approvalNavBadge" class="nav-badge" hidden></span>
       </button>
     </nav>
@@ -115,7 +127,7 @@
       <!-- 设置 -->
       <button class="rail-btn nav" id="railSettingsEntry" data-view="settings" data-tooltip="设置" aria-label="设置" aria-controls="settingsSidebar" aria-expanded="false">
         <svg class="agent-icon harness-icon" data-icon="settings" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path class="gear" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span class="rail-label">设置</span>
+        <span class="rail-label" data-compact-en="Settings">设置</span>
       </button>
 
       <!-- 底部用户头像（承接原本右上角的全部功能） -->
@@ -135,6 +147,10 @@
       <h2 class="settings-navigation-title">设置</h2>
       <button type="button" id="settingsSidebarToggle" class="settings-navigation-toggle" aria-label="收起设置导航" title="收起设置导航" aria-controls="settingsSidebar" aria-expanded="false"><svg class="agent-icon harness-icon" data-icon="panel-left" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg></button>
     </header>
+    <label class="settings-search">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="settingsSearch" type="search" aria-label="搜索设置" placeholder="搜索设置" autocomplete="off">
+    </label>
     <nav>
       <div id="workNavigation">
       <div class="sidebar-conversations">
@@ -142,11 +158,13 @@
           </div>
       </div>
       <div id="configurationNav" class="management-navigation">
+      <div id="settingsNoMatches" role="status" hidden>没有匹配的设置</div>
       <button class="nav management-back" data-jump="collaboration"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="chevron-left" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg></span><span class="nav-label">返回工作台</span></button>
       <button class="nav" data-view="settings"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="user" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle class="head" cx="12" cy="8" r="4"/><path class="body" d="M4 21a8 8 0 0 1 16 0"/></svg></span><span class="nav-label">个人配置</span></button>
       <button class="nav" data-view="assistant" aria-label="AI 助手" title="AI 助手"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="sparkles" data-icon-motion="idle" width="15" height="15" aria-hidden="true" focusable="false"></svg></span><span class="nav-label">AI 助手</span></button>
       <p>项目</p>
       <button class="nav" data-view="projects"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="users" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><g class="team-front"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/></g><g class="team-back"><path d="M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v1"/></g></svg></span><span class="nav-label">项目配置</span></button>
+      <button class="nav" data-view="integrations" title="连接与资源"><span class="nav-icon"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3A5 5 0 1 0 13 3l-2 2m3 6a5 5 0 0 0-7.5-.5l-3 3A5 5 0 1 0 11 21l2-2"/></svg></span><span class="nav-label">连接与资源</span></button>
       <button class="nav" data-view="bots" aria-label="通道管理" title="通道管理"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="robot" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="8" width="16" height="11" rx="2"/><path class="antenna" d="M12 3v5"/><path class="eyes" d="M8 13h.01M16 13h.01"/><path class="mouth" d="M9 17h6"/></svg></span><span class="nav-label">通道管理</span></button>
       <button class="nav" data-view="projectCredentials"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="key" data-icon-motion="idle" width="15" height="15" aria-hidden="true"></svg></span><span class="nav-label">凭据管理</span></button>
       <p>流程与任务</p>
@@ -163,7 +181,7 @@
       <button class="nav" data-view="sandboxes" data-nav-icon="layers"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="layers" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></span><span class="nav-label">沙箱管理</span></button>
       <p>开放与平台</p>
       <button class="nav" data-view="guide"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="key" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3"/><path d="M16 7l3 3"/><path d="M18 5l2 2"/></svg></span><span class="nav-label">访问密钥</span></button>
-      <div id="platformNavGroup" hidden><button class="nav" data-view="platform"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="gate" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path class="gate-shield" d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path class="gate-check agent-check-draw" pathLength="1" d="m9 12 2 2 4-4"/></svg></span><span class="nav-label">平台管理</span></button></div>
+      <div id="platformNavGroup" hidden><button class="nav" data-view="plugins"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="layers" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg></span><span class="nav-label">插件管理</span></button><button class="nav" data-view="platform"><span class="nav-icon"><svg class="agent-icon harness-icon" data-icon="gate" data-icon-motion="idle" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path class="gate-shield" d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path class="gate-check agent-check-draw" pathLength="1" d="m9 12 2 2 4-4"/></svg></span><span class="nav-label">平台管理</span></button></div>
       </div>
     </nav>
 
@@ -173,7 +191,7 @@
   <div class="shell-main">
   <!-- 顶栏：页面上下文 + 全局项目切换 + 关键操作 -->
   <header class="topbar">
-    <button type="button" id="settingsSidebarExpand" class="settings-navigation-toggle settings-navigation-reopen" aria-label="展开设置导航" title="展开设置导航" aria-controls="settingsSidebar" aria-expanded="false" hidden><svg class="agent-icon harness-icon" data-icon="panel-left" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m13 9 3 3-3 3"/></svg></button>
+    <button type="button" id="settingsSidebarExpand" class="settings-navigation-toggle settings-navigation-reopen" aria-label="展开设置导航" title="展开设置导航" aria-controls="settingsSidebar" aria-expanded="false" hidden><svg class="agent-icon harness-icon" data-icon="panel-left" data-icon-motion="idle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m13 9 3 3-3 3"/></svg><span class="fd-settings-label">设置</span></button>
     <div class="page-context"><b id="pageTitle">AI 工作台</b><span>／ Agent 原生研发协作平台</span></div>
     <button id="commandPaletteTrigger" class="command-trigger" type="button"><span><svg class="agent-icon harness-icon" data-icon="search" data-icon-motion="idle" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span><b>搜索需求、运行、LOOP 或 Agent</b><kbd>⌘K</kbd></button>
     <div class="topbar-spacer"></div>
@@ -193,6 +211,9 @@
   </header>
 
   <main>
+    <section id="workspaceView" class="view page-view"><div id="workspaceRoot"></div></section>
+    <section id="integrationsView" class="view page-view"><div id="integrationsRoot"></div></section>
+    <section id="pluginsView" class="view page-view"><div id="pluginsRoot"></div></section>
     <section id="collaborationView" class="view page-view">
       <div class="chat-next-host" id="chatNextHost">
         <iframe id="chatNextFrame" class="chat-next-frame" aria-label="LoopForge 工作台" src="about:blank"></iframe>
@@ -266,6 +287,7 @@
         </div>
         <label id="sharedScheduleSearchField" class="mcp-search" hidden><svg class="agent-icon harness-icon" data-icon="search" width="14" height="14" aria-hidden="true" focusable="false"></svg><input id="sharedScheduleSearch" type="search" aria-label="搜索共享任务" placeholder="搜索名称、用途或来源项目"></label>
       </div>
+      <div id="scheduleLoadError" role="alert" class="schedule-load-error" hidden><span>无法更新定时任务列表，显示的内容可能已过期。</span><button type="button" class="button ghost small">重试</button></div>
       <div id="aiScheduleProjectPanel" class="ai-schedule-panel" role="tabpanel" aria-labelledby="aiScheduleProjectTab">
         <div class="ai-schedule-panel-head"><b id="aiScheduleProjectName">当前项目</b><span id="aiScheduleCount" class="muted"></span></div>
         <p id="aiScheduleRuntimeHint" class="schedule-field-hint" role="status"></p>
@@ -307,14 +329,17 @@
     <!-- 需求与 Issue -->
     <section id="issuesView" class="view page-view">
       <div class="page-heading issue-heading">
-        <div><p class="eyebrow">需求与缺陷</p><h1>需求列表</h1><p>需求交给 LOOP 后按步骤产出文档、代码或 PR，遇到人工确认会停下，确认后继续。建单不会立即执行；点击需求标题可查看进度、产物和失败原因。</p></div>
+        <div><h1>需求列表</h1></div>
         <div class="heading-actions issue-heading-actions">
+          <button id="firstDeliveryEntry" class="button ghost" type="button" aria-controls="issueFirstDelivery" aria-expanded="false"><svg class="agent-icon harness-icon" data-icon="book" width="16" height="16" aria-hidden="true" focusable="false"></svg>交付指南</button>
           <button id="refreshIssues" class="button ghost hui-icon-button" type="button" aria-label="刷新" title="刷新"><svg class="agent-icon harness-icon" data-icon="refresh" width="16" height="16" aria-hidden="true" focusable="false"></svg></button>
           <div class="hui-menu-anchor">
-            <button id="issueHeadingMore" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="issueHeadingMenu">更多<svg class="agent-icon harness-icon hui-menu-chevron" data-icon="chevron-down" width="14" height="14" aria-hidden="true" focusable="false"></svg><i class="hui-alert-dot" aria-hidden="true"></i></button>
+            <button id="issueHeadingMore" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="issueHeadingMenu">导入与同步<svg class="agent-icon harness-icon hui-menu-chevron" data-icon="chevron-down" width="14" height="14" aria-hidden="true" focusable="false"></svg><i class="hui-alert-dot" aria-hidden="true"></i></button>
             <div id="issueHeadingMenu" class="hui-menu" role="menu" aria-labelledby="issueHeadingMore" inert>
               <button id="openSyncModal" class="hui-menu-item" type="button" role="menuitem" tabindex="-1"><svg class="agent-icon harness-icon" data-icon="swap" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="hui-menu-label">外部同步</span><span class="hui-menu-meta"><span id="syncBadge" class="sync-badge live">未配置</span></span></button>
               <span class="hui-menu-sep" role="separator"></span>
+              <button id="jiraImportBtn" class="hui-menu-item" type="button" role="menuitem" tabindex="-1"><svg class="agent-icon harness-icon" data-icon="download" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="hui-menu-label">从 Jira 导入</span></button>
+              <button id="gitlabImportBtn" class="hui-menu-item" type="button" role="menuitem" tabindex="-1"><svg class="agent-icon harness-icon" data-icon="download" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="hui-menu-label">从 GitLab 导入</span></button>
               <button id="importGitHubIssues" class="hui-menu-item" type="button" role="menuitem" tabindex="-1"><svg class="agent-icon harness-icon" data-icon="download" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="hui-menu-label">同步 GitHub</span></button>
               <button id="importTAPDIssue" class="hui-menu-item" type="button" role="menuitem" tabindex="-1" data-legacy-tracker hidden><svg class="agent-icon harness-icon" data-icon="download" width="16" height="16" aria-hidden="true" focusable="false"></svg><span class="hui-menu-label">导入 TAPD</span></button>
             </div>
@@ -324,7 +349,7 @@
       </div>
 
       <div class="project-context-bar">
-        <div class="project-context-main"><span id="projectContextMark" class="project-context-mark">P</span><div><small>当前项目</small><b id="projectContextName">选择项目</b><p id="projectContextDescription">在顶栏切换项目：需求、模板、角色、运行和用量会按项目切换</p><button id="firstDeliveryEntry" class="project-first-delivery-entry" type="button" aria-controls="issueFirstDelivery" aria-expanded="false"><svg class="agent-icon harness-icon" data-icon="workflow" width="13" height="13" aria-hidden="true" focusable="false"></svg>首次使用：查看交付步骤与准备条件</button></div></div>
+        <div class="project-context-main" hidden><span id="projectContextMark" class="project-context-mark">P</span><div><small>当前项目</small><b id="projectContextName">选择项目</b><p id="projectContextDescription">在顶栏切换项目：需求、模板、角色、运行和用量会按项目切换</p></div></div>
         <div id="projectContextMetrics" class="project-context-metrics"></div>
       </div>
       <div class="issue-first-delivery">
@@ -346,16 +371,16 @@
               <ul id="firstDeliveryPrep" class="issue-first-delivery-prep"></ul>
             </section>
           </div>
+          <div class="issue-first-delivery-links"><button type="button" class="button ghost small" data-jump="sops">查看流程模板</button><button type="button" class="button ghost small" data-jump="settings">准备个人配置</button><button type="button" class="button ghost small" data-jump="approvals">待我确认</button></div>
         </details>
-        <div class="issue-first-delivery-links"><button type="button" class="button ghost small" data-jump="sops">查看流程模板</button><button type="button" class="button ghost small" data-jump="settings">准备个人配置</button><button type="button" class="button ghost small" data-jump="approvals">待我确认</button></div>
       </div>
 
       <div class="issue-toolbar">
-        <div class="issue-search"><svg class="agent-icon harness-icon" data-icon="search" width="14" height="14" aria-hidden="true" focusable="false"></svg><input id="issueSearch" type="search" placeholder="模糊搜索标题，也可搜索编号、描述或外部 ID"></div>
+        <div class="issue-search"><svg class="agent-icon harness-icon" data-icon="search" width="14" height="14" aria-hidden="true" focusable="false"></svg><input id="issueSearch" type="search" aria-label="搜索需求" placeholder="搜索标题、编号或描述" title="模糊搜索标题，也可搜索编号、描述或外部 ID"></div>
         <select id="issueStatusFilter" class="select" aria-label="需求状态"><option value="">全部需求状态</option><option value="backlog">待规划</option><option value="todo">待处理 / 待执行</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="closed">已关闭</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select>
-        <select id="issueAssigneeFilter" class="select"><option value="">全部责任人</option><option value="unassigned">未指定责任人</option></select>
-        <select id="issueRunFilter" class="select"><option value="">全部执行情况</option><option value="not_started">尚未执行</option><option value="active">正在推进</option><option value="attention">需要介入</option><option value="mr">待处理 PR</option><option value="closed">已闭环</option></select>
-        <select id="sourceFilter" class="select"><option value="">全部来源</option><option value="github">GitHub</option><option value="local">平台新建</option></select>
+        <select id="issueAssigneeFilter" class="select" aria-label="责任人"><option value="">全部责任人</option><option value="unassigned">未指定责任人</option></select>
+        <select id="issueRunFilter" class="select" aria-label="执行情况"><option value="">全部执行情况</option><option value="not_started">尚未执行</option><option value="active">执行中</option><option value="attention">需要介入</option><option value="mr">待处理 PR</option><option value="closed">已闭环</option></select>
+        <select id="sourceFilter" class="select" aria-label="来源"><option value="">全部来源</option><option value="jira">Jira</option><option value="gitlab">GitLab</option><option value="github">GitHub</option><option value="local">平台新建</option></select>
         <button id="startIssueSelection" class="button ghost small" type="button"><svg class="agent-icon harness-icon" data-icon="check" width="14" height="14" aria-hidden="true" focusable="false"></svg>批量操作</button>
         <div class="issue-view-toggle" role="group" aria-label="视图切换">
           <button type="button" data-issue-view="table" class="active"><svg class="agent-icon harness-icon" data-icon="menu" width="14" height="14" aria-hidden="true" focusable="false"></svg>列表</button>
@@ -453,6 +478,7 @@
       <div class="fd-frame">
       <div class="fd-head" id="flowHead">
         <select id="workflowSelect" class="fd-data-select" hidden aria-hidden="true" tabindex="-1"></select>
+        <button type="button" class="fd-btn ghost sm" id="flowBack" aria-label="返回流程模板"><span data-fd-ic="chevr" data-s="15"></span><span class="lbl">流程模板</span></button>
         <div class="fd-ident" id="flowIdent">
           <span class="fd-ident-tile" data-fd-ic="workflow" data-s="16"></span>
           <div class="fd-ident-text">
@@ -609,19 +635,31 @@
       <div class="fd-body" id="flowBody">
         <aside class="fd-palette" id="flowPalette" aria-label="节点库">
           <div class="fd-pal-head">
-            <label class="fd-search"><span data-fd-ic="search" data-s="14"></span><input id="flowPaletteQ" type="search" placeholder="搜索角色或节点" autocomplete="off"></label>
-            <button type="button" class="fd-icon-btn bordered" id="flowPaletteCollapse" data-tip="收起节点库"><span data-fd-ic="panel"></span></button>
+            <strong id="flowPaletteTitle">节点库</strong>
+            <button type="button" class="fd-icon-btn" id="flowPaletteCollapse" aria-controls="flowPaletteBody" aria-expanded="true" aria-label="收起节点库" data-tip="收起节点库"><span data-fd-ic="panel"></span></button>
           </div>
+          <label class="fd-search"><span data-fd-ic="search" data-s="15"></span><input id="flowPaletteQ" type="search" placeholder="搜索节点、角色或模型" autocomplete="off" aria-label="搜索节点、角色或模型" aria-controls="flowPaletteBody"></label>
           <div class="fd-pal-body" id="flowPaletteBody">
-            <div class="fd-pal-group" data-pal-group="role"><div class="fd-pal-gh">角色<em id="flowPaletteRoleCount"></em></div><div id="flowPaletteRoles"></div></div>
-            <div class="fd-pal-group" data-pal-group="control"><div class="fd-pal-gh">控制</div>
-              <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="script" data-tip="脚本"><span class="fd-tile t-script" data-fd-ic="terminal"></span><div class="fd-pal-text"><b>脚本</b><small>Shell / Python 命令</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
-              <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="sop" data-tip="子 LOOP"><span class="fd-tile t-sop" data-fd-ic="layers"></span><div class="fd-pal-text"><b>子 LOOP</b><small>跑完另一条流程再继续</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
-              <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="preview" data-tip="预览构建"><span class="fd-tile t-preview" data-fd-ic="eye"></span><div class="fd-pal-text"><b>预览构建</b><small>构建静态站点并归档</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
-            </div>
-            <div class="fd-pal-group" data-pal-group="collab"><div class="fd-pal-gh">协作</div>
-              <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="approval" data-tip="人工门禁"><span class="fd-tile t-approval" data-fd-ic="shield"></span><div class="fd-pal-text"><b>人工门禁</b><small>停下等待人工确认</small></div><span class="fd-grip" data-fd-ic="grip" data-s="14"></span></div>
-            </div>
+            <section class="fd-pal-group" data-pal-group="control">
+              <div class="fd-pal-gh" id="flowPaletteBase">基础节点</div>
+              <div class="fd-pal-grid">
+                <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="script" title="运行 Shell 或 Python 命令"><span class="fd-tile t-script" data-fd-ic="terminal"></span><span class="fd-pal-text"><b>脚本</b></span></div>
+                <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="sop" title="跑完另一条流程再继续"><span class="fd-tile t-sop" data-fd-ic="layers"></span><span class="fd-pal-text"><b>子 LOOP</b></span></div>
+                <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="preview" title="构建静态站点并归档"><span class="fd-tile t-preview" data-fd-ic="eye"></span><span class="fd-pal-text"><b>预览构建</b></span></div>
+                <div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="approval" title="停下等待人工确认"><span class="fd-tile t-approval" data-fd-ic="shield"></span><span class="fd-pal-text"><b>人工门禁</b></span></div>
+              </div>
+            </section>
+            <section class="fd-pal-group" data-pal-group="role">
+              <div class="fd-pal-gh"><span id="flowPaletteRoleLabel">AI 角色</span><em id="flowPaletteRoleCount" aria-live="polite"></em><button type="button" id="flowPaletteNew" class="fd-icon-btn" data-pal-new hidden><span data-fd-ic="plus" data-s="15"></span></button></div>
+              <div id="flowPaletteScopes" role="group" hidden></div>
+              <div id="flowPaletteRoles"></div>
+              <div class="fd-pal-pages" id="flowPalettePages" hidden>
+                <button type="button" class="fd-icon-btn" data-page="-1"><span data-fd-ic="chevr" data-s="14"></span></button>
+                <span><input id="flowPalettePage" type="number" min="1" inputmode="numeric" aria-label="跳转到角色页"> <output for="flowPalettePage"></output></span>
+                <button type="button" class="fd-icon-btn" data-page="1"><span data-fd-ic="chevr" data-s="14"></span></button>
+              </div>
+              <button type="button" id="flowPaletteFind" class="fd-icon-btn"><span data-fd-ic="bot"></span></button>
+            </section>
             <div class="fd-pal-empty" id="flowPaletteEmpty" data-i18n-data hidden></div>
           </div>
           <div class="fd-pal-foot"><span data-fd-ic="hand" data-s="13"></span><span>拖到画布放置，或点击添加</span></div>
@@ -646,7 +684,7 @@
             <button type="button" class="fd-zoomv" id="canvasZoomValue" aria-label="重置缩放" data-tip="重置为 100%">100%</button>
             <button type="button" class="fd-icon-btn" id="canvasZoomIn" aria-label="放大" data-tip="放大"><span data-fd-ic="plus"></span></button>
             <button type="button" class="fd-icon-btn" id="canvasFit" aria-label="适应视图" data-tip="适应视图"><span data-fd-ic="fit"></span></button>
-            <button type="button" class="fd-btn ghost sm" id="canvasArrange" disabled><span data-fd-ic="layout"></span><span>自动整理</span></button>
+            <button type="button" class="fd-btn ghost sm" id="canvasArrange" aria-label="自动整理" disabled><span data-fd-ic="layout"></span><span>自动整理</span></button>
             <button type="button" class="fd-icon-btn on" id="canvasMinimapToggle" aria-label="小地图" data-tip="小地图"><span data-fd-ic="map"></span></button>
             <span class="fd-sep fd-lg-sep"></span>
             <div class="fd-legend"><span><i></i>成功</span><span><i class="rj"></i>失败打回</span></div>
@@ -709,7 +747,7 @@
     <section id="projectsView" class="view page-view">
       <div id="projectListView" class="pa-level">
         <header class="pa-ph">
-          <div><h1>项目配置</h1><p>项目是需求、仓库、团队和默认 LOOP 的统一边界。点击项目进入详情配置。</p></div>
+          <div><h1>项目配置</h1><p>选择项目管理成员和代码仓库，或直接打开需求和运行记录。</p></div>
           <div class="pa-ph-act">
             <button id="currentProjectSettings" class="button ghost" type="button" data-i18n-skip hidden></button>
             <label class="pa-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="projectAdminSearch" type="search" placeholder="搜索项目名称、标识、Key 或仓库" autocomplete="off" aria-label="搜索项目"></label>
@@ -916,16 +954,23 @@
         </div>
         <button class="modal-close drawer-close" data-close-drawer title="关闭">×</button>
       </header>
-      <div class="drawer-tabs" id="issueDetailTabs">
-        <button class="drawer-tab active" data-dtab="overview">概览</button>
-        <button class="drawer-tab" data-dtab="sop">执行进展</button>
-        <button class="drawer-tab" data-dtab="artifacts">产物</button>
-        <button class="drawer-tab" data-dtab="conversations">会话</button>
-        <button class="drawer-tab" data-dtab="clarify">澄清</button>
-        <button class="drawer-tab" data-dtab="delivery">代码交付</button>
-        <button class="drawer-tab" data-dtab="acceptance">验收</button>
-        <button class="drawer-tab" data-dtab="activity">活动</button>
-        <button class="drawer-tab" data-dtab="operations">操作日志</button>
+      <div class="drawer-tabs" id="issueDetailTabs" role="tablist" aria-label="需求详情">
+        <button type="button" role="tab" class="drawer-tab active" data-dtab="overview">概览</button>
+        <button type="button" role="tab" class="drawer-tab" data-dtab="conversations">协作会话</button>
+        <button type="button" role="tab" class="drawer-tab" data-dtab="sop">交付</button>
+        <button type="button" role="tab" class="drawer-tab" data-dtab="activity">记录</button>
+      </div>
+      <div id="issueDetailSections">
+        <div class="issue-detail-sections" role="group" aria-label="交付内容" data-section="sop" hidden>
+          <button type="button" data-dtab="sop">执行进度</button>
+          <button type="button" data-dtab="artifacts">产物</button>
+          <button type="button" data-dtab="delivery">代码交付</button>
+          <button type="button" data-dtab="acceptance">验收</button>
+        </div>
+        <div class="issue-detail-sections" role="group" aria-label="记录类型" data-section="activity" hidden>
+          <button type="button" data-dtab="activity">活动与评论</button>
+          <button type="button" data-dtab="operations">操作日志</button>
+        </div>
       </div>
       <div id="issueDetailBody" class="drawer-body"></div>
     </aside>
@@ -1119,7 +1164,7 @@
 
   <div id="genericTemplateModal" class="modal"><div class="modal-card generic-template-card"><button class="modal-close generic-template-close">×</button><p class="eyebrow">内置 LOOP</p><h2 id="genericTemplateTitle">使用通用模板</h2><p id="genericTemplateIntro" class="modal-hint"></p><div id="genericTemplateStructure" class="generic-structure"></div><p id="genericTemplateActionHint" class="modal-hint">复制会创建可独立编辑的项目草稿。直接运行使用平台当前版本。</p><div id="genericTemplateRequirements" data-workflow-readiness aria-live="polite"></div><div class="modal-actions"><button type="button" class="button ghost generic-template-close">取消</button><button id="runGenericTemplateDirect" type="button" class="button ghost">核对后运行</button><button id="confirmGenericTemplate" type="button" class="button primary">复制到本项目</button></div></div></div>
 
-  <div id="issueModal" class="modal"><form id="issueForm" class="modal-card issue-modal-card"><button type="button" class="modal-close issue-close">×</button><p class="eyebrow">需求</p><h2 id="issueModalTitle">新建 Issue</h2><input type="hidden" name="id"><div class="form-grid"><div><label>项目</label><select name="projectId" class="select"></select></div><div><label>优先级</label><select name="priority" class="select"><option value="urgent">Urgent</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div><div><label>责任人</label><div id="issueAssigneePicker"></div></div></div><label>标题</label><input name="title" required><div class="issue-edit-desc-head"><label>说明（Markdown）</label><div class="issue-edit-desc-tools"><button type="button" id="issueEditPreviewToggle" class="button ghost small" aria-pressed="false">预览 Markdown</button></div></div><textarea name="description" rows="7" placeholder="支持 Markdown、粘贴图片或拖拽附件"></textarea><div id="issueEditMarkdownPreview" class="issue-edit-markdown-preview markdown-body" hidden></div><div id="issueEditAttachmentsWrap" class="issue-edit-attachments-wrap"><div class="issue-edit-att-head"><span>附件、图片与 HTML 原型</span><div class="issue-edit-att-btns"><input id="issueEditFileInput" type="file" multiple hidden><button type="button" id="issueEditAttachBtn" class="button ghost small">上传附件 / 图片</button><button type="button" id="issueEditHtmlBtn" class="button ghost small">添加 HTML 原型</button></div></div><ul id="issueEditAttachments" class="req-attachments" aria-label="需求附件" hidden></ul></div><div id="issueSyncTargetBox" class="sync-target-box"><span>创建方式</span><label><input type="radio" name="syncTarget" value="local"> 平台需求</label><p>平台需求不需要同步外部系统，也可以进入效能统计。</p></div><div id="issueBoundNote" class="sync-target-box" hidden><span>外部单据</span><p id="issueBoundNoteText">保存只改本平台记录，不会回写外部系统。</p></div><div id="issueManualTapdBinding" hidden><label>关联 TAPD ID（可选，仅统计）</label><input name="tapdId" inputmode="numeric" pattern="[0-9]*" placeholder="不填写也会按平台需求统计"><small>不会自动同步或回写 TAPD；以后可以补填或清空。</small></div><div class="form-grid"><div><label>代码仓库（可多选）</label><div id="issueRepoChecks" class="repo-checks"></div><small>默认全选；可调整本次需求涉及的仓库。留空时各仓库从配置主分支新建工作分支。</small></div><div><label for="issueBaseBranch">继续开发分支（可选）</label><input id="issueBaseBranch" name="baseBranch" placeholder="留空从配置主分支新建工作分支" aria-describedby="issueBaseBranchHint" autocomplete="off"><div id="issueRepositoryBranches" class="repository-branches" hidden></div><small id="issueBaseBranchHint"></small></div></div><div class="form-grid"><div><label>状态</label><select name="status" class="select"><option value="backlog">待规划</option><option value="todo">待处理</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select></div><div><label>工作流</label><select name="workflowId" class="select"></select></div></div><div class="form-grid"><div><label for="issueExecutionRunner">执行机器（可选）</label><select id="issueExecutionRunner" name="executionRunnerId" class="select" aria-describedby="issueExecutionRunnerHint"></select></div><small id="issueExecutionRunnerHint" class="issue-runner-hint"></small></div><div id="issueRelationFields"></div><label class="toggle-row"><input name="automationIgnored" type="checkbox"> 不参与定时 LOOP（适合已经人工处理的单据）</label><div id="issueTaskState" class="issue-task-state"></div><div class="modal-actions"><button type="button" class="button ghost issue-close">取消</button><button id="reopenDeliveredIssue" type="button" class="button ghost" hidden>重新打开</button><button id="dispatchIssue" type="button" class="button ghost">启动 LOOP</button><button type="submit" class="button primary">保存</button></div></form></div>
+  <div id="issueModal" class="modal"><form id="issueForm" class="modal-card issue-modal-card"><button type="button" class="modal-close issue-close">×</button><p class="eyebrow">需求</p><h2 id="issueModalTitle">新建 Issue</h2><input type="hidden" name="id"><div class="form-grid"><div><label>项目</label><select name="projectId" class="select"></select></div><div><label>优先级</label><select name="priority" class="select"><option value="urgent">Urgent</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div><div><label>责任人</label><div id="issueAssigneePicker"></div></div></div><label>标题</label><input name="title" required><div class="issue-edit-desc-head"><label>说明（Markdown）</label><div class="issue-edit-desc-tools"><button type="button" id="issueEditPreviewToggle" class="button ghost small" aria-pressed="false">预览 Markdown</button></div></div><textarea name="description" rows="7" placeholder="支持 Markdown、粘贴图片或拖拽附件"></textarea><div id="issueEditMarkdownPreview" class="issue-edit-markdown-preview markdown-body" hidden></div><div id="issueEditAttachmentsWrap" class="issue-edit-attachments-wrap"><div class="issue-edit-att-head"><span>附件、图片与 HTML 原型</span><div class="issue-edit-att-btns"><input id="issueEditFileInput" type="file" multiple hidden><button type="button" id="issueEditAttachBtn" class="button ghost small">上传附件 / 图片</button><button type="button" id="issueEditHtmlBtn" class="button ghost small">添加 HTML 原型</button></div></div><ul id="issueEditAttachments" class="req-attachments" aria-label="需求附件" hidden></ul></div><div id="issueSyncTargetBox" class="sync-target-box"><span>创建方式</span><label><input type="radio" name="syncTarget" value="local"> 平台需求</label><p>平台需求不需要同步外部系统，也可以进入效能统计。</p></div><div id="issueBoundNote" class="sync-target-box" hidden><span>外部单据</span><p id="issueBoundNoteText">保存只改本平台记录，不会回写外部系统。</p></div><div id="issueManualTapdBinding" hidden><label>关联 TAPD ID（可选，仅统计）</label><input name="tapdId" inputmode="numeric" pattern="[0-9]*" placeholder="不填写也会按平台需求统计"><small>不会自动同步或回写 TAPD；以后可以补填或清空。</small></div><div class="form-grid"><div><label>代码仓库（可多选）</label><div id="issueRepoScope" class="repo-scope-actions"></div><div id="issueRepoChecks" class="repo-checks"></div><small>只检出本次勾选的仓库。清空后不使用项目默认仓库。</small></div><div><label for="issueBaseBranch">继续开发分支（可选）</label><input id="issueBaseBranch" name="baseBranch" placeholder="留空从配置主分支新建工作分支" aria-describedby="issueBaseBranchHint" autocomplete="off"><div id="issueRepositoryBranches" class="repository-branches" hidden></div><small id="issueBaseBranchHint"></small></div></div><div class="form-grid"><div><label>状态</label><select name="status" class="select"><option value="backlog">待规划</option><option value="todo">待处理</option><option value="in_progress">进行中</option><option value="in_review">评审中</option><option value="done">已完成</option><option value="blocked">已阻塞</option><option value="cancelled">已取消</option></select></div><div><label>工作流</label><select name="workflowId" class="select"></select></div></div><div class="form-grid"><div><label for="issueExecutionRunner">执行机器（可选）</label><select id="issueExecutionRunner" name="executionRunnerId" class="select" aria-describedby="issueExecutionRunnerHint"></select></div><small id="issueExecutionRunnerHint" class="issue-runner-hint"></small></div><div id="issueRelationFields"></div><label class="toggle-row"><input name="automationIgnored" type="checkbox"> 不参与定时 LOOP（适合已经人工处理的单据）</label><div id="issueTaskState" class="issue-task-state"></div><div class="modal-actions"><button type="button" class="button ghost issue-close">取消</button><button id="reopenDeliveredIssue" type="button" class="button ghost" hidden>重新打开</button><button id="dispatchIssue" type="button" class="button ghost">启动 LOOP</button><button type="submit" class="button primary">保存</button></div></form></div>
 
   <div id="repositoryModal" class="modal"><form id="repositoryForm" class="modal-card issue-modal-card"><button type="button" class="modal-close repository-close">×</button><p class="eyebrow">代码仓库</p><h2>管理 Git 仓库</h2><p id="repositoryProjectHint" class="modal-hint"></p><input type="hidden" name="id"><input type="hidden" name="gongfengProjectId"><input type="hidden" name="webUrl"><input type="hidden" name="cloneUrl"><label>仓库地址</label><input name="repoUrl" placeholder="https://github.com/owner/repo 或 git@github.com:owner/repo.git" required><p class="modal-hint">粘贴 GitHub Web、SSH 或 clone URL 任一即可，会自动识别仓库路径并补全其余地址。</p><div id="repositoryNameField"><label>仓库名称</label><input name="name" placeholder="留空则自动取项目路径末段"></div><div class="form-grid"><div><label>主分支</label><input name="defaultBranch" value="main" required placeholder="main / master / release"></div><div><label>集成分支（可选）</label><input name="integrateBranch" placeholder="例如 agentflow/integration"></div></div><p class="modal-hint">集成分支用于检查多个 LOOP 执行后工作分支之间是否存在合并冲突。不填则跳过冲突对齐；部分仓库不允许创建 agentflow/ 分支。</p><input type="hidden" name="localPath"><label class="toggle-row"><input id="repositoryMakeDefault" name="makeDefault" type="checkbox" checked><span>设为当前项目默认仓库</span></label><div id="repositoryCredentialHint" class="repository-credential-hint" role="status"></div><div id="repositoryList" class="repository-list"></div><div class="modal-actions"><button type="button" class="button ghost repository-close">取消</button><button type="submit" class="button primary">保存仓库</button></div></form></div>
   <div id="repoDrawerScrim" class="pa-scrim"></div>
@@ -1294,6 +1339,7 @@
               <div class="schedule-timing-row">
                 <div id="scheduleTimingTabs" class="schedule-tabs" role="tablist" aria-label="调度方式">
                   <button type="button" class="is-active" data-schedule-tab="interval" role="tab" aria-selected="true">常用间隔</button>
+                  <button type="button" data-schedule-tab="clock" role="tab" aria-selected="false">指定时间</button>
                   <button type="button" data-schedule-tab="cron" role="tab" aria-selected="false">Cron</button>
                 </div>
                 <div class="schedule-timing-value">
@@ -1303,6 +1349,17 @@
                     <option value="3600" selected>每小时</option>
                     <option value="86400">每天</option>
                   </select>
+                  <div class="schedule-clock" hidden>
+                    <select class="select" name="clockDays" aria-label="重复日期">
+                      <option value="*">每天</option>
+                      <option value="1-5">周一至周五</option>
+                      <option value="1">每周一</option><option value="2">每周二</option>
+                      <option value="3">每周三</option><option value="4">每周四</option>
+                      <option value="5">每周五</option><option value="6">每周六</option>
+                      <option value="0">每周日</option>
+                    </select>
+                    <input class="input" name="clockTime" type="time" step="60" value="09:00" aria-label="运行时间" aria-describedby="scheduleTimingPreview">
+                  </div>
                   <input class="input" name="cron" hidden placeholder="0 * * * *" autocomplete="off" spellcheck="false" aria-label="Cron 表达式" aria-describedby="scheduleCronMeaning scheduleTimingPreview">
                 </div>
               </div>
@@ -1355,6 +1412,11 @@
                   <div class="ai-model-menu" hidden role="listbox" aria-label="模型"></div>
                 </div>
               </div>
+              <div class="schedule-field-hint" id="scheduleModelNotice" role="status" hidden>
+                <span></span>
+                <a href="#/settings" target="_blank" rel="noopener">连接模型</a>
+                <button type="button" class="button ghost small">刷新</button>
+              </div>
             </div>
             <div data-schedule-kind="assistant" hidden>
               <label for="scheduleTimeoutMinutes">执行超时（分钟）</label>
@@ -1382,7 +1444,7 @@
             </details>
           </div>
           <div data-schedule-kind="assistant" class="schedule-notifications" hidden><h3>Bot 通知</h3><p class="schedule-field-hint">可把执行结果、AI 摘要或自定义消息发送到项目 Bot。</p><div id="scheduleNotificationEditor"></div></div>
-          <div class="schedule-form-actions"><label class="schedule-check"><input name="enabled" type="checkbox" checked> 启用</label><label class="schedule-check schedule-open-after-run" data-schedule-kind="assistant" hidden><input name="openAfterRun" type="checkbox"> 立即执行后直接打开会话</label><div class="schedule-form-action-buttons"><button type="submit" class="button dark small">保存触发配置</button><button type="button" id="scheduleSaveAndRun" class="button primary small" data-schedule-kind="assistant" hidden>保存并立即执行</button></div></div>
+          <div class="schedule-form-actions"><label class="schedule-check"><input name="enabled" type="checkbox" checked> 启用</label><label class="schedule-check schedule-open-after-run" data-schedule-kind="assistant" hidden><input name="openAfterRun" type="checkbox"> 立即执行后直接打开会话</label><div class="schedule-form-action-buttons"><button type="submit" class="button primary small">保存触发配置</button><button type="button" id="scheduleSaveAndRun" class="button ghost small" data-schedule-kind="assistant" hidden>保存并立即执行</button></div></div>
         </form>
       </section>
     </div>
@@ -1505,6 +1567,7 @@
   <div id="revisionModal" class="modal"><div class="modal-card revision-card"><button type="button" class="modal-close" id="revisionClose">×</button><div class="wizard-head"><div><p class="eyebrow">版本历史</p><h2 id="revisionTitle">版本历史</h2><p>对比上一版并回退。回退会生成新版本，不会改已经跑完的记录。</p></div></div><div id="revisionList" class="revision-list"></div><pre id="revisionDiff" class="revision-diff">选择一个历史版本查看差异。</pre><div class="wizard-actions"><button type="button" class="button ghost" id="revisionClose2">关闭</button><button type="button" class="button primary" id="revisionRestore" disabled>回退到此版本</button></div></div></div>
   <script src="/app.js"></script>
   <script src="/app/assistant-models.js"></script>
+  <script src="/app/workspace.js"></script>
   <script src="/app/access.js"></script>
   <script src="/app/dashboards.js"></script>
   <script src="/app/sops.js?v=20261204readonly"></script>
@@ -1522,6 +1585,7 @@
   <script src="/app/hui-tooltip.js"></script>
   <script src="/app/git-ssh.js"></script>
   <script src="/app/issues.js"></script>
+  <script src="/app/jira-import.js"></script>
   <script src="/app/issue-bulk-delete.js"></script>
   <script src="/app/sync-schedule.js"></script>
   <script src="/app/shared-schedules.js"></script>
@@ -1530,10 +1594,10 @@
   <script src="/app/bots.js"></script>
   <script src="/app/assistant-settings.js"></script>
   <script src="/app/flow-history.js?v=20261030fd2"></script>
-  <script src="/app/flow-viewport.js?v=20261125arrange"></script>
-  <script src="/app/flow-palette.js?v=20261129i18n"></script>
+  <script src="/app/flow-viewport.js?v=20261212library"></script>
+  <script src="/app/flow-palette.js?v=20261212library"></script>
   <script src="/app/knowledge-refs.js"></script>
-  <script src="/app/flows.js?v=20261207approver-roles"></script>
+  <script src="/app/flows.js?v=20261212library"></script>
   <script src="/app/agents.js"></script>
   <script src="/app/mcp.js"></script>
   <script src="/app/assets.js"></script>
@@ -1551,6 +1615,7 @@
   <script src="/app/obs-charts.js"></script>
   <script src="/app/observability.js"></script>
   <script src="/app/observability-dashboard.js"></script>
+  <script src="/app/issue-planner.js"></script>
   <script src="/app/issue-drawer.js"></script>
   <script src="/app/revisions.js?v=20261126publish"></script>
   <script src="/app/harness-motion.js"></script>
@@ -1565,6 +1630,8 @@
   <script src="/app/evolution-story.js?v=20261125rsi7"></script>
   <script src="/app/evolution-home.js?v=20261125rsi8"></script>
   <script src="/app/evolution-sop.js?v=20261127rsi22"></script>
+  <script src="/app/evolution-benchmark.js"></script>
+  <script src="/app/evolution-maintenance.js"></script>
   <script src="/app/start.js"></script>
   </div>
   </div>

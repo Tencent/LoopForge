@@ -60,13 +60,24 @@ function gotoCredential(name,sshRemote){
     }
     if(performance.now()<focusAfter){requestAnimationFrame(focusCredential);return}
     const panel=document.querySelector('#personalSettingsContent #credentialPanel'),row=panel?.querySelector(`[data-credential-row="${name}"]`);
+    if(!panel&&typeof personalSettingsPending!=='undefined'&&personalSettingsPending){
+      personalSettingsPending.then(()=>requestAnimationFrame(focusCredential),()=>{});
+      return;
+    }
     if(!panel?.getClientRects().length)return;
+    if(typeof matchMedia==='function'&&matchMedia('(max-width:1000px)').matches)setSettingsSidebarExpanded(false);
     if(name==='executors'){
       const group=panel.querySelector('[data-credential-group="model"]');
-      if(matchMedia('(max-width:1000px)').matches)setSettingsSidebarExpanded(false);
       group?.scrollIntoView({block:'nearest',behavior:'instant'});
+      // The first-use choices are already visible. An open menu would cover
+      // the runner option and repeat every provider above it.
+      const starter=group?.querySelector('[data-credential-start]');
+      if(starter){starter.focus({preventScroll:true});return}
       const select=group?.querySelector('[data-credential-add-menu]');
-      if(select)window.HuiSelect?.enhance(select)?.open();
+      if(select){
+        const menu=window.HuiSelect?.enhance(select);
+        if(menu)menu.open();else select.focus();
+      }else group?.querySelector('.credential-row-main[role="button"]')?.focus();
       return;
     }
     // Missing credentials open the wizard on its fill-in step; configured ones expand in place.

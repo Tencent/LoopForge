@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +208,83 @@ printf sop > result.txt`, MaxAttempts: 1}},
 	if restored.Status != "succeeded" || en.RunWorkspace(restored.ID) != root {
 		childRun, _ := st.RunState(restored.Nodes["child"].ChildRunID)
 		t.Fatalf("LOOP did not continue from the restored checkout: %s, verification: %+v", restored.Nodes["child"].Error, childRun.Nodes["verify"])
+	}
+}
+
+// Borrowing an older conversation must restore its files without materializing
+// repositories that were configured on the owner but never checked out there.
+func TestBorrowedConversationRepositoryScope(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	e, st := newRecoveryEngine(t)
+	wf := domain.WorkflowDefinition{ID: "borrow-scope", Name: "Inspect", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "script", ScriptLanguage: "shell",
+			Script: "test -f handoff.txt && test ! -e tools", MaxAttempts: 1}}}
+	if err := st.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := e.StartConversationWorkspace("Legacy conversation", domain.TelemetryContext{
+		ProjectID: "platform", ExecutionPinned: true,
+	}, repo.TestNativeSandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remotes := t.TempDir()
+	for _, id := range []string{"tools", "api"} {
+		owner.Repositories = append(owner.Repositories, domain.RepositoryContext{
+			RepositoryID: id, Name: id, WorkspaceDir: id, CloneURL: setupMultiRepoRemote(t, remotes, id),
+			BaseBranch: "master", WorkBranch: "feature/conversation",
+		})
+	}
+	owner.Repository = owner.Repositories[0]
+	if err := st.PutRun(owner); err != nil {
+		t.Fatal(err)
+	}
+	root := e.RunWorkspace(owner.ID)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "handoff.txt"), []byte("conversation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	borrow := func(selected ...domain.RepositoryContext) domain.Run {
+		t.Helper()
+		run, err := e.StartWithRepositoriesContext(wf.ID, "Inspect handoff", selected,
+			domain.TelemetryContext{ProjectID: "platform", WorkspaceRunID: owner.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := waitRun(t, st, run.ID, 10*time.Second, func(r domain.Run) bool { return domain.TerminalRunStatus(r.Status) })
+		if done.Status != "succeeded" || len(done.RepositoryContexts()) != len(selected) {
+			t.Fatalf("borrowed run = %s, repositories = %+v, node = %+v", done.Status, done.RepositoryContexts(), done.Nodes["check"])
+		}
+		if _, err := os.Stat(filepath.Join(root, "tools")); !os.IsNotExist(err) {
+			t.Fatalf("unselected owner repository was prepared: %v", err)
+		}
+		return done
+	}
+	borrow()
+	api := filepath.Join(root, "api")
+	if _, err := os.Stat(api); !os.IsNotExist(err) {
+		t.Fatalf("empty scope prepared api: %v", err)
+	}
+	selected := owner.Repositories[1]
+	selected.WorkBranch = ""
+	done := borrow(selected)
+	if got := testGit(t, api, "branch", "--show-current"); got != done.Repository.WorkBranch || got == "" || got == owner.Repository.WorkBranch {
+		t.Fatalf("borrowed checkout on %q, want run branch %q", got, done.Repository.WorkBranch)
+	}
+	if err := e.ReleaseConversationWorkspace(owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.cleanupRunWorkspace(owner.ID)
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("conversation was not reclaimed: %v", err)
+	}
+	borrow()
+	if got := testGit(t, api, "branch", "--show-current"); got != done.Repository.WorkBranch {
+		t.Fatalf("restored checkout branch changed to %q", got)
+	}
+	if restored, ok := st.RunState(owner.ID); !ok || !slices.Equal(restored.RepositoryContexts(), owner.Repositories) {
+		t.Fatal("borrowing changed the owner's frozen repositories")
 	}
 }

@@ -392,32 +392,24 @@ func openAgentCLIHome(home AgentCLIHome) (*os.Root, error) {
 // ApplyAgentCLICredential writes the credential-dependent model configuration of an
 // agent CLI into home (host path; homeEnv is the same directory as the
 // process sees it) and returns argv and the environment to run it with. The
-// key itself stays in the environment; configuration files only name the
-// variable.
+// key stays in the environment except for ZCode, whose private per-call
+// provider file is removed by its launcher on exit.
 func ApplyAgentCLICredential(kind string, cred ProviderCredential, options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string) ([]string, map[string]string, error) {
 	key := strings.TrimSpace(cred.APIKey)
 	if key == "" {
 		return nil, nil, fmt.Errorf("需求责任人未配置 %s API Key，请在个人配置中配置", AgentCLILabel(kind))
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
-	protocol := AgentCLIProtocol(kind, cred.Protocol)
+	baseURL, protocol, err := agentCLIEndpoint(kind, cred)
+	if err != nil {
+		return nil, nil, err
+	}
 	if kind == AgentCLIAntigravity {
-		if protocol == AgentCLIProtocolGemini {
-			var err error
-			baseURL, err = domain.NormalizeAntigravityGeminiBaseURL(cred.BaseURL)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
 		// A crashed account-login invocation may leave a credential copy.
 		// API-key execution must not retain or inherit that account.
 		login, _ := runnerLoginSpec(kind)
 		if _, _, err := prepareRunnerLogin(home, login, false); err != nil {
 			return nil, nil, err
 		}
-	}
-	if baseURL == "" && AgentCLINeedsBaseURL(kind, protocol) {
-		return nil, nil, fmt.Errorf("%s 需要在个人配置中填写 Base URL", AgentCLILabel(kind))
 	}
 	model := strings.TrimSpace(options.Model)
 	if kind == AgentCLIDeepSeek && (model == "default" || model == AgentCLIDeepSeek+":default") {
@@ -433,7 +425,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 	}
 	switch kind {
 	case AgentCLIOpenCode:
-		npm := map[string]string{AgentCLIProtocolChat: "@ai-sdk/openai-compatible", AgentCLIProtocolResponses: "@ai-sdk/openai", AgentCLIProtocolMessages: "@ai-sdk/anthropic"}[protocol]
+		npm := gatewayWires[protocol].openCode
 		endpoint := baseURL
 		if protocol == AgentCLIProtocolMessages && !strings.HasSuffix(endpoint, "/v1") {
 			// Base URLs follow the Claude Code convention; the AI SDK wants /v1.
@@ -499,7 +491,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 			argv = insertBeforeFlag(argv, "-p", "--settings", string(inline))
 		}
 	case AgentCLIKimi:
-		providerType := map[string]string{AgentCLIProtocolChat: "openai", AgentCLIProtocolResponses: "openai_responses", AgentCLIProtocolMessages: "anthropic"}[protocol]
+		providerType := gatewayWires[protocol].kimi
 		lines := []string{`default_model = "agentflow"`, "", "[providers.agentflow]"}
 		if baseURL == "" {
 			lines = append(lines, `type = "kimi"`)
@@ -578,7 +570,7 @@ func ApplyAgentCLICredential(kind string, cred ProviderCredential, options Agent
 // agentCLIPiAPI maps a wire protocol to the pi-ai api name shared by Pi and
 // DeepSeek Harness provider configs.
 func agentCLIPiAPI(protocol string) string {
-	return map[string]string{AgentCLIProtocolChat: "openai-completions", AgentCLIProtocolResponses: "openai-responses", AgentCLIProtocolMessages: "anthropic-messages"}[protocol]
+	return gatewayWires[protocol].pi
 }
 
 //go:embed dsh_reasoning.mjs
@@ -681,11 +673,10 @@ func applyDeepSeekCredential(home AgentCLIHome, homeEnv, key, baseURL, protocol,
 		}
 		selection["reasoningEffort"] = effort
 	}
-	if baseURL == "" || (deepSeekModel && protocol == AgentCLIProtocolMessages && effort != "") {
+	// An effort override must not switch an explicit Messages gateway to
+	// the bundled DeepSeek provider, even for a native DeepSeek model ID.
+	if baseURL == "" {
 		env["DEEPSEEK_API_KEY"] = key
-		if baseURL != "" {
-			patch = append(patch, map[string]any{"id": "llm-deepseek", "config": map[string]any{"baseURL": baseURL}})
-		}
 		if model != "" {
 			selection["provider"] = "deepseek-official"
 			selection["model"] = model

@@ -121,7 +121,6 @@ func conversationGuardPaths(root string) (parents, files []string, err error) {
 // conversations, so provision the selected official CLI into this container on
 // first use. The native HOME remains separate from installer state.
 func resolveNativeConversationBinary(provider string) (string, error) {
-	binary := conversationBinary(provider)
 	if path := explicitNativeCLIPath(provider); path != "" {
 		return path, nil
 	}
@@ -132,6 +131,13 @@ func resolveNativeConversationBinary(provider string) (string, error) {
 			}
 		}
 	}
+	return installedNativeCLI(provider)
+}
+
+// Shared by conversations and local workflow nodes after override and managed
+// inventory resolution. Never fetch software or choose a host path for Docker.
+func installedNativeCLI(provider string) (string, error) {
+	binary := conversationBinary(provider)
 	path, err := exec.LookPath(binary)
 	if err == nil {
 		return path, nil

@@ -18,6 +18,7 @@ tags:
   - name: System
   - name: Assistant
   - name: Projects
+  - name: Plugins
   - name: BusinessDomains
   - name: Repositories
   - name: Issues
@@ -784,6 +785,77 @@ paths:
                         credits: {type: string, example: x0.79}
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/assistant/memories:
+    get:
+      tags: [Assistant]
+      operationId: listAssistantMemories
+      summary: List private entries or the selected project's team memory
+      description: Omit projectId for the caller's private library. Project members see confirmed entries. Owners and maintainers can also manage unpublished entries. Only the eight most recently updated confirmed entries are supplied to a turn.
+      parameters:
+        - {name: projectId, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Visible entries, including source information
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MemoryLibrary"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      tags: [Assistant]
+      operationId: createAssistantMemory
+      summary: Confirm one new personal or project entry
+      description: Send confirmed=true and revision=0. Publication to a project requires the owner or maintainer role. The project cannot change on later edits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemoryInput"}
+      responses:
+        "200":
+          description: Confirmed entry
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AssistantMemory"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /api/assistant/memories/{memoryId}:
+    parameters:
+      - {name: memoryId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Assistant]
+      operationId: updateAssistantMemory
+      summary: Confirm an AI suggestion, edit an entry, or pause its use
+      description: Send the current revision and the original scope. Setting confirmed=false excludes the entry from future prompts and removes it from ordinary project member listings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemoryInput"}
+      responses:
+        "200":
+          description: Updated entry with a new revision
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AssistantMemory"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+    delete:
+      tags: [Assistant]
+      operationId: deleteAssistantMemory
+      summary: Remove an entry without rewriting chat history
+      parameters:
+        - {name: projectId, in: query, schema: {type: string}}
+        - {name: revision, in: query, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200": {description: Entry removed}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
   /api/assistant/sessions:
     get:
       tags: [Assistant]
@@ -1958,6 +2030,138 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {description: Project owner or platform admin access required}
         "404": {$ref: "#/components/responses/NotFound"}
+  /api/projects/{id}/overview:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Projects]
+      operationId: getProjectOverview
+      summary: Read status counts and up to six recently updated issues
+      description: Requires project read access. Issue bodies, attachments and run contents are excluded.
+      responses:
+        "200":
+          description: Counts and issue headers from a single database snapshot
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectOverview"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {description: Project activity is temporarily unavailable}
+  /api/projects/{id}/plugins:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Projects, Plugins]
+      operationId: listProjectPlugins
+      summary: List enabled, authorized plugin entries for one project
+      description: Requires a signed-in member, owner or platform administrator. Archived projects and unknown projects return 403. MCP references are checked against their current project scope. No MCP configuration or other project grants are returned.
+      responses:
+        "200":
+          description: Authorized entries, without contacting the external services
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/PluginEntry"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {description: Plugin catalog is temporarily unavailable}
+  /api/plugins:
+    get:
+      tags: [Plugins]
+      operationId: listPluginVersions
+      summary: List installed versions and project grants as a platform administrator
+      responses:
+        "200":
+          description: Includes disabled versions and versions without grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/PluginVersion"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {description: Plugin catalog is temporarily unavailable}
+    post:
+      tags: [Plugins]
+      operationId: installPluginVersion
+      summary: Register an immutable manifest and initial project grants
+      description: Requires a platform administrator and a same-origin browser request or user API token. The body is limited to 256 KiB. The host stores metadata only. No service is contacted and no plugin code is run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PluginInstall"}
+            example:
+              api: loopforge/v1
+              id: release-review
+              version: 1.0.0
+              name: Release review
+              ui: https://example.com/review
+              enabled: true
+              projectIds: [demo]
+      responses:
+        "201":
+          description: Installed version and its active grants
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PluginVersion"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "500": {description: Registration failed and changes were rolled back}
+  /api/plugins/{pluginId}/versions/{version}:
+    parameters:
+      - {name: pluginId, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Plugins]
+      operationId: replacePluginGrants
+      summary: Replace a version's complete project grants and availability
+      description: Platform administrators only. Granting a project moves it from any previous version of the same plugin. Disable with an empty list to revoke all grants. Enabling alone never restores revoked grants. Changes and audit snapshots commit atomically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PluginGrants"}
+      responses:
+        "200":
+          description: Updated version with all remaining grants
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PluginVersion"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {description: Update failed and changes were rolled back}
+  /api/plugins/{pluginId}/history:
+    parameters:
+      - {name: pluginId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Plugins]
+      operationId: listPluginHistory
+      summary: Read the latest 100 plugin changes as a platform administrator
+      responses:
+        "200":
+          description: Grant snapshots ordered by descending change sequence
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, maxItems: 100, items: {$ref: "#/components/schemas/PluginChange"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {description: Plugin history is temporarily unavailable}
   /api/projects:
     get:
       tags: [Projects]
@@ -3541,6 +3745,48 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "409": {description: Runner upgrade required}
         "503": {description: Runner offline}
+  /api/approvals/badge:
+    get:
+      tags: [Runs]
+      operationId: listApprovalBadgeCandidates
+      summary: Read lightweight waiting runs for the navigation badge
+      description: Uses run-list visibility. Workspaces, retired groups, evolution replays and automatic baseline alignment are excluded. Paused and legacy waiting runs without gates remain eligible. Clients apply the current project and designated approver or responsible user filter, counting once per run.
+      responses:
+        "200":
+          description: Visible badge candidates without inputs, graph, outputs, events or artifact bodies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, status, pauseRequested, executionContext]
+                  properties:
+                    id: {type: string}
+                    status: {type: string, const: waiting}
+                    pauseRequested: {type: boolean}
+                    executionContext:
+                      type: object
+                      properties:
+                        projectId: {type: string}
+                        issueId: {type: string}
+                        responsibleUserId: {type: integer, format: int64}
+                    repository:
+                      type: object
+                      properties:
+                        repositoryId: {type: string}
+                    nodes:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          status: {type: string, const: waiting_approval}
+                          approvers:
+                            type: [object, "null"]
+                            properties:
+                              userIds: {type: array, items: {type: integer, format: int64}}
+                              roles: {type: array, items: {type: string}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/runs:
     get:
       tags: [Runs]
@@ -5513,6 +5759,136 @@ components:
             items:
               $ref: "#/components/schemas/ScheduleJob"
   schemas:
+    ProjectOverview:
+      type: object
+      required: [projectId, canWrite, counts, recent]
+      properties:
+        projectId: {type: string}
+        canWrite: {type: boolean}
+        counts:
+          type: object
+          description: Issue counts keyed by status. Absent statuses have zero issues.
+          additionalProperties: {type: integer, format: int64, minimum: 0}
+        recent:
+          type: array
+          maxItems: 6
+          description: Ordered by updatedAt then ID, both descending
+          items:
+            type: object
+            required: [id, number, title, status, updatedAt]
+            properties:
+              id: {type: string}
+              number: {type: integer}
+              title: {type: string}
+              status: {type: string}
+              updatedAt: {type: [string, "null"], format: date-time}
+    MemoryInput:
+      type: object
+      required: [kind, content, confirmed, revision]
+      properties:
+        projectId: {type: string, maxLength: 64, description: Empty for private entries}
+        kind: {type: string, enum: [preference, convention, decision]}
+        content: {type: string, minLength: 1, maxLength: 500}
+        confirmed: {type: boolean}
+        revision: {type: integer, minimum: 0}
+    AssistantMemory:
+      allOf:
+        - {$ref: "#/components/schemas/MemoryInput"}
+        - type: object
+          required: [id, creatorId, updatedBy, source, createdAt, updatedAt]
+          properties:
+            id: {type: string}
+            creatorId: {type: integer, format: int64}
+            updatedBy: {type: integer, format: int64}
+            source: {type: string, enum: [manual, assistant]}
+            sessionId: {type: string}
+            sourceLabel: {type: string}
+            createdAt: {type: string, format: date-time}
+            updatedAt: {type: string, format: date-time}
+    MemoryLibrary:
+      type: object
+      required: [items, canManage, contextLimit]
+      properties:
+        items: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/AssistantMemory"}}
+        canManage: {type: boolean}
+        contextLimit: {type: integer}
+    PluginManifest:
+      type: object
+      required: [api, id, version, name]
+      properties:
+        api: {type: string, const: loopforge/v1}
+        id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        version:
+          type: string
+          maxLength: 64
+          pattern: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z0-9-]+(\.[a-z0-9-]+)*)?$'
+        name: {type: string, minLength: 1, maxLength: 128}
+        description: {type: string, maxLength: 2048}
+        ui:
+          type: string
+          maxLength: 2048
+          description: User-opened HTTPS page without credentials, query or fragment. May be empty for an MCP-only plugin.
+        mcpServerId:
+          type: string
+          maxLength: 64
+          description: Existing shared MCP, or project MCP within its owning project. Personal servers cannot be granted.
+      anyOf:
+        - required: [ui]
+          properties:
+            ui: {minLength: 1}
+        - required: [mcpServerId]
+          properties:
+            mcpServerId: {minLength: 1}
+    PluginProjectIds:
+      type: array
+      uniqueItems: true
+      items: {type: string, minLength: 1, maxLength: 64}
+    PluginInstall:
+      allOf:
+        - {$ref: "#/components/schemas/PluginManifest"}
+        - type: object
+          properties:
+            enabled: {type: boolean, default: true}
+            projectIds: {$ref: "#/components/schemas/PluginProjectIds", default: []}
+          if:
+            required: [enabled]
+            properties: {enabled: {const: false}}
+          then:
+            properties: {projectIds: {maxItems: 0}}
+      unevaluatedProperties: false
+    PluginGrants:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        projectIds: {$ref: "#/components/schemas/PluginProjectIds"}
+      if: {properties: {enabled: {const: true}}}
+      then: {required: [projectIds]}
+      else: {properties: {projectIds: {maxItems: 0}}}
+    PluginEntry:
+      allOf:
+        - {$ref: "#/components/schemas/PluginManifest"}
+        - type: object
+          required: [enabled, updatedAt]
+          properties:
+            enabled: {type: boolean}
+            updatedAt: {type: string, format: date-time}
+    PluginVersion:
+      allOf:
+        - {$ref: "#/components/schemas/PluginEntry"}
+        - type: object
+          required: [projectIds]
+          properties:
+            projectIds: {$ref: "#/components/schemas/PluginProjectIds"}
+    PluginChange:
+      allOf:
+        - {$ref: "#/components/schemas/PluginVersion"}
+        - type: object
+          required: [actorId, action]
+          properties:
+            actorId: {type: integer, format: int64}
+            action: {type: string, enum: [install, grant, disable, enable, switch]}
     NotificationBotInput:
       type: object
       required: [name, botId]

@@ -952,6 +952,11 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 	if previousVersion == latest.Version && previousRevision == latest.Revision {
 		return nil
 	}
+	if locked, err := frozenEvolutionSnapshot(e.repo, &r); err != nil {
+		return fmt.Errorf("cannot verify the pinned LOOP version: %w", err)
+	} else if locked {
+		return fmt.Errorf("%s", locale.Language(r.ExecutionContext.Language).Text("本次流程版本用于回放或发布评测，不能中途替换。请用新版发起新运行。", "This LOOP version is pinned for evaluation. Start a new run to use the latest version."))
+	}
 	// A route decision refers to edges in the frozen snapshot. Replacing that
 	// graph while preserving completed nodes could activate the wrong branch.
 	for _, nr := range r.Nodes {
@@ -1202,6 +1207,11 @@ func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation)
 
 func overlayLatestNodeBindings(st *repo.Store, r *domain.Run, nodeIDs map[string]bool) {
 	if st == nil || r == nil || len(nodeIDs) == 0 {
+		return
+	}
+	// Automatic refresh is optional. On a pin lookup failure prefer the
+	// known snapshot to introducing unreviewed changes during rework.
+	if locked, err := frozenEvolutionSnapshot(st, r); err != nil || locked {
 		return
 	}
 	// A frozen artifact condition resolves a contract by name, so pair this node

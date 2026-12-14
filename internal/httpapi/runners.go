@@ -21,6 +21,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/opensandbox"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -196,7 +197,14 @@ func (h *runnersHandlers) runnerFromSession(r *http.Request) (domain.Runner, boo
 		return domain.Runner{}, false
 	}
 	sum := sha256.Sum256([]byte(raw))
-	return h.repo.RunnerSessionByHash(hex.EncodeToString(sum[:]))
+	runner, valid := h.repo.RunnerSessionByHash(hex.EncodeToString(sum[:]))
+	if valid && opensandbox.IsAttached(runner.ID) {
+		cfg, err := opensandbox.FromEnv()
+		if err != nil || !cfg.AttachmentAllowed(runner.ID) || !hasRunnerLabel(runner, cfg.Label()) {
+			return domain.Runner{}, false
+		}
+	}
+	return runner, valid
 }
 
 // runnerSessionAuth resolves the runner session for task-plane handlers and
@@ -815,13 +823,22 @@ func (h *runnersHandlers) runnerDeregister(c *gin.Context) {
 //
 //	g.POST("/runners/register", h.runnerRegister)
 func (h *runnersHandlers) runnerRegister(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	provided := strings.TrimSpace(c.GetHeader("X-Bootstrap-Token"))
 	if provided == "" {
 		if raw, bearerOK := bearerToken(c.Request); bearerOK {
 			provided = raw
 		}
 	}
-	owner, authorized := h.resolveRunnerRegistrant(c.Request)
+	var owner int64
+	var managedID, managedLabel string
+	var authorized bool
+	if strings.HasPrefix(provided, opensandbox.TicketPrefix) {
+		cfg, _ := opensandbox.FromEnv()
+		managedID, managedLabel, authorized = cfg.Verify(provided, time.Now())
+	} else {
+		owner, authorized = h.resolveRunnerRegistrant(c.Request)
+	}
 	if !authorized {
 		// No credential at all and no shared bootstrap token configured:
 		// registration is closed. A presented-but-invalid credential (for
@@ -853,6 +870,15 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	if !decode(c, &input) {
 		return
 	}
+	if managedID != "" {
+		// The ticket can only enroll its own new, non-privileged runner.
+		input.Name, input.RunnerID = managedID, managedID
+		input.Labels, input.MaxConcurrency = []string{managedLabel}, 1
+		if input.OS != "linux" || !input.NativeSandboxAvailable {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "OpenSandbox requires Linux with working bubblewrap isolation"})
+			return
+		}
+	}
 	if input.MaxConcurrency < 1 {
 		input.MaxConcurrency = 1
 	}
@@ -876,8 +902,24 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		LastSeenAt:             &now,
 	}
 	existing, found := h.repo.Runner(strings.TrimSpace(input.RunnerID))
+	if managedID == "" && (domain.IsOpenSandboxRunner(existing.ID) || domain.IsOpenSandboxRunner(strings.TrimSpace(input.RunnerID))) {
+		c.JSON(http.StatusConflict, gin.H{"error": "managed runners require dedicated enrollment"})
+		return
+	}
 	renew := found && existing.OwnerUserID == owner
-	if renew {
+	if managedID != "" {
+		if found {
+			c.JSON(http.StatusConflict, gin.H{"error": "OpenSandbox ticket already used"})
+			return
+		}
+		if opensandbox.IsAttached(managedID) {
+			if err := checkExternalLease(c.Request.Context(), managedID); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+				return
+			}
+		}
+		runner.ID = managedID
+	} else if renew {
 		runner.ID = existing.ID
 		runner.CreatedAt = existing.CreatedAt
 		runner.Runtimes = normalizeRunnerRuntimes(input.Runtimes, existing.Runtimes)
@@ -890,9 +932,16 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		return
 	}
 	expires := now.Add(runnerSessionTTL)
+	if domain.IsOpenSandboxRunner(runner.ID) {
+		expires = now.Add(5 * time.Minute)
+	}
 	runner.SessionTokenHash = hash
 	runner.SessionExpiresAt = &expires
 	if err := h.repo.RegisterRunner(runner, renew); err != nil {
+		if managedID != "" {
+			c.JSON(http.StatusConflict, gin.H{"error": "OpenSandbox registration failed or ticket already used"})
+			return
+		}
 		if errors.Is(err, repo.ErrRunnerNotFound) {
 			c.JSON(http.StatusConflict, gin.H{"error": "runner registration changed; retry"})
 			return
@@ -955,6 +1004,15 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
+	if domain.IsOpenSandboxRunner(runner.ID) {
+		expires = now.Add(5 * time.Minute)
+	}
+	if opensandbox.IsAttached(runner.ID) {
+		if err := checkExternalLease(c.Request.Context(), runner.ID); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+			return
+		}
+	}
 	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -991,6 +1049,10 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 			MaxAttempts int      `json:"maxAttempts"`
 		}
 		if !decode(c, &input) {
+			return
+		}
+		if opensandbox.IsAttached(strings.TrimSpace(input.RunnerID)) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "外部 OpenSandbox 仅接受经过项目授权的工作流"})
 			return
 		}
 		input.Provider = strings.TrimSpace(input.Provider)
@@ -1086,19 +1148,31 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		}
 		for {
 			task, claimed, err := h.repo.ClaimRunnerTask(runner.ID, input.AvailableRuntimes, time.Now().UTC(), runnerTaskLeaseTTL)
-			if err != nil || !claimed || task.Sandbox == nil {
+			if err != nil || !claimed {
 				return task, claimed, err
 			}
-			profile := task.Sandbox.Profile
-			switch {
-			case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
-				err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
-			case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
-				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
-			case task.RunID != "" && task.Action == "":
-				err = domain.ValidateFrozenSandbox(profile)
-				if err == nil {
-					task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)
+			if opensandbox.IsAttached(runner.ID) {
+				// Recheck after a potentially long poll, before granting workspace
+				// access or materializing any project or user credentials.
+				err = h.checkExternalTask(c.Request.Context(), runner, task)
+			}
+			if err == nil && task.Sandbox == nil {
+				return task, true, nil
+			}
+			if err == nil {
+				profile := task.Sandbox.Profile
+				switch {
+				case domain.IsOpenSandboxRunner(runner.ID) && (profile.Privileged || !runner.SupportsRunnerSandbox(profile.Driver)):
+					err = errors.New("OpenSandbox 仅支持 Linux 原生隔离，请改用原生沙箱")
+				case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
+					err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
+				case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
+					err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
+				case task.RunID != "" && task.Action == "":
+					err = domain.ValidateFrozenSandbox(profile)
+					if err == nil {
+						task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)
+					}
 				}
 			}
 			if err != nil {
@@ -1241,6 +1315,9 @@ func resolveRunnerTaskSandbox(task domain.RunnerTask, runnerOS string) domain.Ru
 // leased by. An untargeted, unleased task is visible to every runner because
 // any of them may claim it.
 func runnerMaySeeTask(runner domain.Runner, task domain.RunnerTask) bool {
+	if domain.IsOpenSandboxRunner(runner.ID) && task.LeaseOwner != runner.ID {
+		return false
+	}
 	if task.LeaseOwner != "" {
 		return task.LeaseOwner == runner.ID
 	}

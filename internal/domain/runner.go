@@ -813,6 +813,8 @@ type RunnerRepository struct {
 	// CreateNewWorkBranch creates WorkBranch from the base ref and fails when a
 	// same-named remote head already exists.
 	CreateNewWorkBranch bool `json:"createNewWorkBranch,omitempty"`
+	// ReferenceOnly cannot be combined with any branch or delivery action.
+	ReferenceOnly bool `json:"referenceOnly,omitempty"`
 	// ShallowClone carries the platform's decision for a fresh checkout.
 	// Older invocations without this field use full history.
 	ShallowClone bool `json:"shallowClone,omitempty"`

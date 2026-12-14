@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // Local accounts are an optional identity adapter. User IDs, permissions and
@@ -27,6 +28,10 @@ const (
 var errPasswordLength = fmt.Errorf("password must contain %d–%d bytes", MinPasswordLength, MaxPasswordLength)
 
 func (r *UsersRepo) SetLocalPassword(userID int64, password string) error {
+	return r.writeLocalPassword(userID, password, true)
+}
+
+func (r *UsersRepo) writeLocalPassword(userID int64, password string, reset bool) error {
 	if _, ok := r.User(userID); !ok {
 		return errors.New("user not found")
 	}
@@ -37,7 +42,19 @@ func (r *UsersRepo) SetLocalPassword(userID int64, password string) error {
 	if err != nil {
 		return err
 	}
-	return upsert(r.DB, "local_accounts", map[string]any{"user_id": userID, "password_hash": string(hash)})
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if reset {
+			// Invalidate signed browser sessions in the same commit as the new hash.
+			result := tx.Model(&userRow{}).Where("id = ?", userID).UpdateColumn("session_version", gorm.Expr("session_version + 1"))
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return gorm.ErrRecordNotFound
+			}
+		}
+		return upsert(tx, "local_accounts", map[string]any{"user_id": userID, "password_hash": string(hash)})
+	})
 }
 
 var ErrLoginTaken = errors.New("login already exists")
@@ -65,7 +82,7 @@ type PlatformAccount struct {
 }
 
 // SetUserDisabled 停用 (disabled=true) or 启用 an account. Only the status
-// columns change: the user's projects, credentials, password and history are
+// and session version change. Projects, API tokens, password and history are
 // kept, so 启用 restores access as it was. Re-disabling keeps the first time.
 func (r *UsersRepo) SetUserDisabled(id int64, disabled bool, by string) (domain.User, error) {
 	user, ok := r.User(id)
@@ -76,7 +93,9 @@ func (r *UsersRepo) SetUserDisabled(id int64, disabled bool, by string) (domain.
 		return user, nil
 	}
 	now := time.Now().UTC()
-	values := map[string]any{"disabled_at": nil, "disabled_by": "", "updated_at": now}
+	// Rotate in both directions so accounts disabled before an upgrade also
+	// require a fresh browser login upon reactivation.
+	values := map[string]any{"session_version": gorm.Expr("session_version + 1"), "disabled_at": nil, "disabled_by": "", "updated_at": now}
 	if disabled {
 		values["disabled_at"], values["disabled_by"] = now, by
 	}
@@ -139,7 +158,7 @@ func (r *UsersRepo) CreateLocalAccount(login, password string, admin bool) (doma
 	if !ok {
 		return domain.User{}, errors.New("could not read account")
 	}
-	if err := r.SetLocalPassword(u.ID, password); err != nil {
+	if err := r.writeLocalPassword(u.ID, password, false); err != nil {
 		return domain.User{}, err
 	}
 	if admin {

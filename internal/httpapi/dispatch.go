@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/application/delivery"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -26,7 +27,9 @@ type dispatchRequest struct {
 	ChatOrigin *domain.BotChatOrigin
 	// Clarification is what the user and the assistant settled in a
 	// conversation before dispatching.
-	Clarification string
+	Clarification       string
+	plannedRepositories *[]string
+	approval            *delivery.Approval
 }
 
 type botStartOriginKey struct{}
@@ -134,15 +137,37 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if req.Rerun && !hasSameSOP {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
-	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-		repositoryIDs = []string{project.DefaultRepositoryID}
+	if req.plannedRepositories != nil {
+		scoped, err := delivery.ScopeRepositories(issue, d.repo.IssueRepositoryIDs(issue), *req.plannedRepositories)
+		if err != nil {
+			return issueDispatchPlan{}, err
+		}
+		issue = scoped
 	}
+	repositories, err := issueRunRepositories(d, issue, scheduled)
+	if err != nil {
+		return issueDispatchPlan{}, err
+	}
+	execution := domain.TelemetryContext{
+		Language:  req.Language,
+		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
+		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
+	}
+	return issueDispatchPlan{
+		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
+	}, nil
+}
+
+// issueRunRepositories is shared by dispatched LOOPs and explicit squad assignments.
+// Chat-only questions never call it or create a branch.
+func issueRunRepositories(d *deps, issue domain.Issue, scheduled bool) ([]domain.RepositoryContext, error) {
+	repositoryIDs := d.repo.IssueRepositoryIDs(issue)
 	var boundRepositories []domain.Repository
 	for _, id := range repositoryIDs {
 		repository, found := d.repo.Repository(id)
 		if !found || repository.ProjectID != issue.ProjectID {
-			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
+			return nil, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
 		}
 		boundRepositories = append(boundRepositories, repository)
 	}
@@ -151,7 +176,7 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		branchSelection.BaseBranch = ""
 	}
 	if err := normalizeIssueRepositoryBranches(&branchSelection, boundRepositories); err != nil {
-		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
+		return nil, HTTPError{http.StatusBadRequest, err.Error()}
 	}
 	var repositories []domain.RepositoryContext
 	for _, repo := range boundRepositories {
@@ -168,15 +193,17 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		}
 		repositories = append(repositories, rc)
 	}
-	execution := domain.TelemetryContext{
-		Language:  req.Language,
-		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
-		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
-		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
+	references, err := issueReferenceRepositories(d.repo, issue, repositoryIDs)
+	if err != nil {
+		return nil, HTTPError{http.StatusBadRequest, err.Error()}
 	}
-	return issueDispatchPlan{
-		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
-	}, nil
+	for _, ref := range references {
+		rc := repositoryRunContext(ref)
+		rc.ReadOnly, rc.ReferenceOnly = true, true
+		rc.PipelineProjectID, rc.PipelineDefID, rc.PipelineURLPattern = 0, 0, ""
+		repositories = append(repositories, rc)
+	}
+	return repositories, nil
 }
 
 // maxDispatchClarificationBytes bounds the conversation clarification a
@@ -232,6 +259,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, err
 	}
+	if req.approval != nil && !req.approval.MatchesIssue(issue) {
+		return domain.Task{}, HTTPError{http.StatusConflict, "需求已变化，请重新规划"}
+	}
 	if issue.AssigneeUserID == 0 {
 		issue, err = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
 			if current.AssigneeUserID == 0 {
@@ -250,6 +280,12 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, err
 	}
+	if req.approval != nil {
+		wf, ok := d.repo.Workflow(plan.workflowID)
+		if !ok || !req.approval.MatchesExecution(wf, plan.repositories, plan.execution) {
+			return domain.Task{}, HTTPError{http.StatusConflict, "流程或执行范围已变化，请重新规划"}
+		}
+	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
 	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
@@ -261,9 +297,13 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		if len(repositories) == 1 {
 			input += "\n\nRepository context (frozen): the repository is checked out in a first-level subdirectory; LOOP deliverables stay at the workspace root"
 		} else {
-			input += "\n\nRepository context (frozen, multi-repository): every repository below is checked out side by side; treat them as equals"
+			input += "\n\nRepository context (frozen, multi-repository): every repository below is checked out side by side; follow each repository’s access mode"
 		}
 		for _, rc := range repositories {
+			if rc.ReferenceOnly {
+				input += fmt.Sprintf("\n- reference only: %s at ./%s (branch %s). Read for context only. Do not modify, commit, push or open a merge request.", rc.Name, rc.WorkspaceDir, rc.BaseBranch)
+				continue
+			}
 			input += fmt.Sprintf("\n- repository: %s (%s)\n  - provider: %s\n  - base branch: %s\n  - clone URL: %s\n  - local directory: ./%s (code changes for this repository MUST be written inside this directory)", rc.Name, rc.GongfengProjectID, rc.Provider, rc.BaseBranch, domain.StripURLCredentials(rc.CloneURL), rc.WorkspaceDir)
 			input += fmt.Sprintf("\n  - merge request target branch: %s", rc.BaseBranch)
 			if rc.RequireExistingWorkBranch {

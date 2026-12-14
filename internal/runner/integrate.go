@@ -47,7 +47,7 @@ func integrateTaskRepositories(ctx context.Context, workspace string, inv *domai
 	}
 	for _, repo := range inv.Repositories {
 		work, integrate := strings.TrimSpace(repo.WorkBranch), strings.TrimSpace(repo.IntegrateBranch)
-		if work == "" || integrate == "" {
+		if repo.ReferenceOnly || work == "" || integrate == "" {
 			continue
 		}
 		dir := workspace

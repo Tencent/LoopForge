@@ -3,6 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { settingsModule } from './load-settings.mjs';
 
 export const WEB_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -279,6 +280,15 @@ export async function loadApp({ routes = [], hash = '', dispatchReady = true, or
   for (let index = 0; index < files.length; index += 1) {
     new vm.Script(sources[index], { filename: files[index] }).runInContext(context);
   }
+  // Load the same entry used by the browser only when settings are visited.
+  window.loadSettingsModule = () => settingsModule(context);
+  new vm.Script(`
+    const showPersonalSettings = renderPersonalSettings;
+    renderPersonalSettings = function(){
+      if(!personalSettingsModule)window.loadSettingsModule();
+      return showPersonalSettings();
+    }
+  `).runInContext(context);
   if (dispatchReady) {
     window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
     window.dispatchEvent(new window.Event('load'));

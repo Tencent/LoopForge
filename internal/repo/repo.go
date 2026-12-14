@@ -177,6 +177,8 @@ type AnalyticsRepo struct {
 type Store struct {
 	*deps
 	*CatalogRepo
+	*PluginsRepo
+	*SquadsRepo
 	*ProjectsRepo
 	*ProjectCredentialsRepo
 	*BusinessDomainsRepo
@@ -185,6 +187,7 @@ type Store struct {
 	*UsersRepo
 	*TokensRepo
 	*AssistantRepo
+	*MemoriesRepo
 	*RunsRepo
 	*RunnersRepo
 	*DeliveryRepo
@@ -217,10 +220,13 @@ func newStore(db *gorm.DB) *Store {
 	s.BotInteractionsRepo = &BotInteractionsRepo{deps: d}
 	s.TokensRepo = &TokensRepo{deps: d, users: s.UsersRepo}
 	s.AssistantRepo = &AssistantRepo{deps: d, users: s.UsersRepo}
+	s.MemoriesRepo = &MemoriesRepo{deps: d, projects: s.ProjectsRepo}
 	s.TasksRepo = &TasksRepo{deps: d}
 	s.NotificationsRepo = &NotificationsRepo{deps: d, users: s.UsersRepo, projects: s.ProjectsRepo, interactions: s.BotInteractionsRepo}
 	s.AssistantRepo.notifications = s.NotificationsRepo
 	s.CatalogRepo = &CatalogRepo{deps: d, projects: s.ProjectsRepo, notifications: s.NotificationsRepo}
+	s.PluginsRepo = &PluginsRepo{deps: d, projects: s.ProjectsRepo, catalog: s.CatalogRepo}
+	s.SquadsRepo = &SquadsRepo{deps: d}
 	s.IssuesRepo = &IssuesRepo{deps: d, projects: s.ProjectsRepo, users: s.UsersRepo, tasks: s.TasksRepo}
 	s.NotificationsRepo.issues = s.IssuesRepo
 	s.RunnersRepo = &RunnersRepo{deps: d, projects: s.ProjectsRepo}
@@ -233,7 +239,7 @@ func newStore(db *gorm.DB) *Store {
 	s.RoomsRepo = &RoomsRepo{deps: d}
 	s.SpacesRepo = &SpacesRepo{deps: d}
 	s.KnowledgeRepo = &KnowledgeRepo{deps: d}
-	s.EvolutionRepo = &EvolutionRepo{deps: d, catalog: s.CatalogRepo}
+	s.EvolutionRepo = &EvolutionRepo{deps: d, catalog: s.CatalogRepo, monitorStop: make(chan struct{})}
 	s.PlatformSettingsRepo = &PlatformSettingsRepo{deps: d}
 	s.SSHHostTrustRepo = &SSHHostTrustRepo{deps: d}
 	s.HTTPSHostTrustRepo = &HTTPSHostTrustRepo{deps: d}
@@ -243,6 +249,24 @@ func newStore(db *gorm.DB) *Store {
 // Open connects the store to MySQL, which is where all state lives. An empty
 // DSN is a configuration error, not a reason to invent state somewhere else.
 func Open(dsn string) (*Store, error) {
+	s, err := OpenExisting(dsn)
+	if err != nil {
+		return nil, err
+	}
+	// Incremental DDL only (missing columns/tables/indexes) via gorm's
+	// migrator. Schema baselines, data migrations and seed data are NOT run
+	// from code: they are plain SQL scripts under migrations/, applied
+	// during deployment by the upgrade entry point.
+	if err := autoMigrateIncremental(s.DB); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("auto migrate: %w", err)
+	}
+	return s, nil
+}
+
+// OpenExisting connects to an already upgraded database without performing
+// any DDL. Operator commands use it for read-only inspection and migration.
+func OpenExisting(dsn string) (*Store, error) {
 	dsn = strings.TrimSpace(dsn)
 	if dsn == "" {
 		dsn = strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN"))
@@ -272,22 +296,17 @@ func Open(dsn string) (*Store, error) {
 			return nil, fmt.Errorf("mysql ping: %w", err)
 		}
 	}
-	s := newStore(db)
-	// Incremental DDL only (missing columns/tables/indexes) via gorm's
-	// migrator. Schema baselines, data migrations and seed data are NOT run
-	// from code: they are plain SQL scripts under migrations/, applied
-	// manually by the operator.
-	if err := autoMigrateIncremental(s.DB); err != nil {
-		s.Close()
-		return nil, fmt.Errorf("auto migrate: %w", err)
-	}
-	return s, nil
+	return newStore(db), nil
 }
 
 // Close releases the underlying connection pool. The gorm handle is kept so
 // in-flight background goroutines fail gracefully ("sql: database is closed")
 // instead of panicking on a nil handle.
 func (s *Store) Close() {
+	if s == nil || s.deps == nil {
+		return
+	}
+	s.EvolutionRepo.stopReplayMonitors()
 	if s.DB == nil {
 		return
 	}

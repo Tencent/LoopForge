@@ -124,6 +124,23 @@ func (r Run) RepositoryContexts() []RepositoryContext {
 	return nil
 }
 
+// TargetRepositoryContexts omits source-only checkouts when a workflow
+// fans out scripts, validates outputs or collects patches by repository.
+func (r Run) TargetRepositoryContexts() []RepositoryContext {
+	return RepositoryTargets(r.RepositoryContexts())
+}
+
+// RepositoryTargets also applies to Runner preparation replay without a Run.
+func RepositoryTargets(repositories []RepositoryContext) []RepositoryContext {
+	var targets []RepositoryContext
+	for _, rc := range repositories {
+		if !rc.ReferenceOnly {
+			targets = append(targets, rc)
+		}
+	}
+	return targets
+}
+
 // UsesConversationWorkspace includes a dispatched LOOP and its child runs.
 func (r Run) UsesConversationWorkspace() bool {
 	return r.ExecutionContext.ExecutionPinned && r.ExecutionContext.WorkspaceRunID != "" && !r.IsWorkspace()

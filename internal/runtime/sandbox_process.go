@@ -55,7 +55,7 @@ func appendEnvironment(base []string, overlays ...map[string]string) []string {
 
 func controlledBaseEnvironment(base []string) []string {
 	blocked := []string{
-		"CODEBUDDY_API_KEY=", "CODEBUDDY_BASE_URL=",
+		"CODEBUDDY_API_KEY=", "CODEBUDDY_AUTH_TOKEN=", "CODEBUDDY_BASE_URL=", "CODEBUDDY_CONFIG_DIR=",
 		"OPENAI_API_KEY=", "CODEX_API_KEY=", "OPENAI_BASE_URL=",
 		"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_BASE_URL=",
 		"CLAUDE_CODE_OAUTH_TOKEN=", "CODEX_HOME=", "CLAUDE_CONFIG_DIR=",
@@ -83,6 +83,11 @@ func controlledBaseEnvironment(base []string) []string {
 		"GIT_AUTHOR_EMAIL=",
 		"GIT_COMMITTER_NAME=",
 		"GIT_COMMITTER_EMAIL=",
+	}
+	// Apply this even to non-agent subprocesses. Otherwise a different
+	// provider or an unbound shell can inherit the host's gateway credentials.
+	for _, name := range agentCLIHostEnv {
+		blocked = append(blocked, name+"=")
 	}
 	filtered := make([]string, 0, len(base))
 	for _, entry := range base {

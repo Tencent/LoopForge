@@ -547,16 +547,11 @@ func (h *scheduleHandlers) blockerFromConflict(job domain.ScheduleJob, repo doma
 }
 
 func (h *scheduleHandlers) issueRepository(issue domain.Issue) (domain.Repository, bool) {
-	id := strings.TrimSpace(issue.RepositoryID)
-	if id == "" {
-		if p, ok := h.repo.Project(issue.ProjectID); ok {
-			id = strings.TrimSpace(p.DefaultRepositoryID)
-		}
-	}
-	if id == "" {
+	ids := h.repo.IssueRepositoryIDs(issue)
+	if len(ids) == 0 {
 		return domain.Repository{}, false
 	}
-	repo, ok := h.repo.Repository(id)
+	repo, ok := h.repo.Repository(ids[0])
 	if !ok || repo.ProjectID != issue.ProjectID {
 		return domain.Repository{}, false
 	}
@@ -588,11 +583,12 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 	if h.engine == nil {
 		return "", fmt.Errorf("engine is not configured")
 	}
-	if h.alignRunActive(repo.ID) {
-		if id, ok := h.activeAlignRunID(repo.ID); ok {
-			return id, nil
-		}
-		return "", fmt.Errorf("align run already active")
+	active, err := h.repo.ActiveRepositoryRunIDs(engine.BaselineAlignWorkflowID, repo.ID, 1)
+	if err != nil {
+		return "", fmt.Errorf("check active baseline runs: %w", err)
+	}
+	if len(active) > 0 {
+		return active[0], nil
 	}
 	if !h.ensureBaselineAlignWorkflow(job) {
 		return "", fmt.Errorf("ensure align workflow failed")
@@ -746,13 +742,12 @@ func (h *scheduleHandlers) activeAlignRunID(repoID string) (string, bool) {
 	if repoID == "" {
 		return "", false
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
-			continue
-		}
-		if run.Status == "running" || run.Status == "waiting" {
-			return run.ID, true
-		}
+	ids, err := h.repo.ActiveRepositoryRunIDs(engine.BaselineAlignWorkflowID, repoID, 1)
+	if err != nil {
+		log.Printf("check active baseline runs: %v", err)
+	}
+	if len(ids) > 0 {
+		return ids[0], true
 	}
 	return "", false
 }
@@ -762,13 +757,13 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 	if repoID == "" || h.engine == nil {
 		return
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
-			continue
-		}
-		if run.Status == "running" || run.Status == "waiting" {
-			_ = h.engine.Cancel(run.ID)
-		}
+	ids, err := h.repo.ActiveRepositoryRunIDs(engine.BaselineAlignWorkflowID, repoID, 0)
+	if err != nil {
+		log.Printf("list stale baseline runs: %v", err)
+		return
+	}
+	for _, id := range ids {
+		_ = h.engine.Cancel(id)
 	}
 }
 

@@ -286,9 +286,43 @@ html[data-theme="dark"] .platform-rail [data-tooltip]::before {
   flex-shrink: 0;
 }
 
-/* 图标栏固定为图标，不提供展开成文字行的开关。 */
+/* 短窗口保留窄图标栏，其他窗口提供常驻的导航文字。 */
 .platform-rail .rail-label {
   display: none;
+}
+#platformRail .rail-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+@media (min-height: 561px) {
+  #platformRail .rail-btn {
+    width: 52px !important;
+    height: 56px !important;
+    flex-direction: column;
+    gap: 5px;
+  }
+  #platformRail .rail-btn .rail-label {
+    display: block;
+    line-height: 14px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  html[data-lang="en"] #platformRail .rail-btn .rail-label { font-size: 0; line-height: 0 }
+  html[data-lang="en"] #platformRail .rail-btn .rail-label::after {
+    content: attr(data-compact-en);
+    font-size: 11px;
+    line-height: 14px;
+  }
+  #platformRail .rail-btn.active {
+    color: #314fc0 !important;
+    background: #edf1ff !important;
+  }
+  html[data-theme="dark"] #platformRail .rail-btn.active {
+    color: #aec0ff !important;
+    background: #222c4b !important;
+  }
+  #platformRail .rail-btn.active .rail-label { font-weight: 650 }
 }
 @media (prefers-reduced-motion: reduce) {
   .app-shell,

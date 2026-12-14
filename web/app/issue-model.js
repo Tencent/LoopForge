@@ -336,7 +336,7 @@ function issueActor(i){
   if(task&&['queued','dispatched','running'].includes(task.status))return{kind:'active',title:'正在启动',sub:task.status==='queued'?'排队中':'调度中'};
   if(issueRunHealth(i)==='attention')return{kind:'attention',title:'需要介入',sub:issueCurrentStage(i).hint||'运行失败或已中断'};
   if(bound)return{kind:'bound',title:bound.name,sub:'已绑定 Agent'};
-  if(issueWithoutSOP(i))return{kind:'idle',title:'尚未开始',sub:'在对话里澄清和改代码'};
+  if(issueWithoutSOP(i))return{kind:'idle',title:issueCurrentStage(i).label,sub:lfT('可在对话里处理','Continue in chat')};
   return{kind:'idle',title:'尚未执行',sub:'触发后由 LOOP 节点 Agent 接手'};
 }
 function issueOutcome(i){
@@ -354,6 +354,7 @@ function issueOutcome(i){
   if(stage.key==='waiting')return{key:'waiting',short:'待确认',title:'等待确认',body:`「${stage.label}」需要批准后才会继续。`};
   if(health==='active')return{key:'active',short:'进行中',title:'进行中',body:`当前在「${stage.label}」。`};
   if(health==='closed')return{key:'closed',short:'已完成',title:'已完成',body:'全部节点已通过。结果不对可以重新触发整条，或点某个节点从那里重跑。'};
+  if(stage.key==='manual')return{key:'idle',short:stage.label,title:stage.label,body:stage.hint};
   if(issueWithoutSOP(i))return{key:'idle',short:'未开始',title:'尚未开始',body:'这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。'};
   return{key:'idle',short:'未开始',title:'尚未执行',body:'触发后会按 LOOP 执行。未绑定仓库时会先确认绑定。'};
 }
@@ -537,6 +538,9 @@ function issueActionButtons(i){
   }
   if(health==='active'||health==='attention')return `<button type="button" class="issue-act" data-view-run="${escapeHTML(run?.id||'')}">查看</button>${more}`;
   if(health==='closed')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
+  if(['jira','gitlab'].includes(i.source)&&issueWithoutSOP(i)&&!run&&!task&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(i,{run,task})){
+    return `<button type="button" class="issue-act primary" data-plan-row="${escapeHTML(i.id)}" title="${lfT('预览 LOOP 或组建小队','Preview a LOOP or assemble a squad')}">${lfT('规划交付','Plan')}</button>${more}`;
+  }
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
   const waitingFor=!run&&issuePrerequisiteBlockReason(i);
   if(waitingFor)return `<button type="button" class="issue-act" data-open-issue="${escapeHTML(i.id)}" data-dtab="overview" title="${escapeHTML(waitingFor)}">${lfT('查看前置','View prerequisites')}</button>${more}`;
@@ -603,12 +607,21 @@ function showIssueActionMenu(e,issueId){
   issueMenuTrigger.setAttribute('aria-controls','issueActionPopover');
   const menu=ensureIssueMenuPopover();
   const isClosed=issue.status==='done'||issueManuallyClosed(issue)||deliveryLocked(issue);
+  const mayPlan=!isClosed&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(issue,issueExecution(issue));
   menu.innerHTML=`
+    ${mayPlan?`<button type="button" class="issue-popover-item" data-action="plan">${huiIcon('sparkles','popover-icon')}${lfT('规划交付与组队','Plan & assemble')}</button>`:''}
+    ${mayPlan&&['jira','gitlab'].includes(issue.source)&&issueWithoutSOP(issue)?`<button type="button" class="issue-popover-item" data-action="discuss">${huiIcon('message-square','popover-icon')}${lfT('去对话','Discuss')}</button>`:''}
     ${issueManuallyClosed(issue)?'':`<button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>`}
     ${issueTrackerClosed(issue)||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
     ${issueDeleteControlHTML(issue,{menu:true})}
   `;
   window.AgentFlowHarnessIcons?.hydrate?.(menu);
+  menu.querySelector('[data-action="plan"]')?.addEventListener('click',ev=>{
+    ev.stopPropagation();hideIssueActionMenu();openIssuePlanner(issue);
+  });
+  menu.querySelector('[data-action="discuss"]')?.addEventListener('click',ev=>{
+    ev.stopPropagation();hideIssueActionMenu();openIssueInChatById(issue.id);
+  });
   const edit=menu.querySelector('[data-action="edit"]');
   if(edit)edit.onclick=ev=>{
     ev.stopPropagation();
@@ -656,6 +669,11 @@ function showIssueActionMenu(e,issueId){
 }
 function bindIssueRowActions(root=document){
   bindIssueTriggers(root);
+  root.querySelectorAll('[data-plan-row]').forEach(button=>button.onclick=e=>{
+    e.stopPropagation();
+    const issue=state.data.issues.find(i=>i.id===button.dataset.planRow);
+    if(issue)openIssuePlanner(issue);
+  });
   root.querySelectorAll('[data-issue-menu]').forEach(button=>button.onclick=e=>showIssueActionMenu(e,button.dataset.issueMenu));
   root.querySelectorAll('[data-edit-issue]').forEach(button=>button.onclick=e=>{e.stopPropagation();const id=button.dataset.editIssue;openIssue((state.data.issues||[]).find(i=>i.id===id)||(id?{id}:null))});
   root.querySelectorAll('[data-open-issue]').forEach(button=>button.onclick=e=>{e.stopPropagation();openIssueDetail(button.dataset.openIssue,button.dataset.dtab||'sop')});
@@ -735,6 +753,10 @@ function issueCurrentStage(i){
     // counts as 需要介入 nor blocks triggering the LOOP.
     if(i.clarification?.status==='in_progress'&&(i.clarification.questions||[]).length){
       return{key:'clarifying',label:'待澄清',hint:'澄清问题等待回答，不影响直接触发 LOOP'};
+    }
+    // A manual status change does not start a task, conversation or LOOP.
+    if(!task&&!i.latestTaskId&&issueWithoutSOP(i)&&i.clarification?.status!=='ready'){
+      return{key:'manual',label:lfT('手动跟进','Manual'),hint:lfT('这条需求不使用 LOOP。可以手动更新需求状态，或在对话里处理。','No LOOP selected. Update the status manually or work in chat.')};
     }
     if(i.kind==='requirement'){
       const ready=i.clarification?.status==='ready';

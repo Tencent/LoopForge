@@ -115,3 +115,13 @@
 .md-code-copy:hover{background:rgba(255,255,255,.1);color:#fff}
 .md-code-block pre{margin:0;padding:14px;overflow-x:auto;font:12px/1.65 var(--mono);color:#e6edf3;background:transparent;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .md-code-block code{color:inherit;background:transparent}
+
+.review-patches .artifact-review-diff{margin:0 0 20px;min-width:0}
+.review-file-nav{display:flex;align-items:center;gap:6px;margin:10px 0}
+.review-file-nav select{flex:1 1 0;min-width:0;font:12px var(--mono,monospace);border:1px solid var(--hui-border);border-radius:8px;background:var(--hui-surface);color:var(--text);height:34px;padding:0 8px}
+.review-file-nav button{font-size:20px;min-width:32px}
+.review-file-nav output{font-size:12px;color:var(--hui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.review-patches .artifact-content{max-height:55vh;overflow:auto;white-space:pre;word-break:normal}
+.review-patches .patch-added{background:color-mix(in srgb,var(--hui-success,#178855) 15%,transparent)}
+.review-patches .patch-removed{background:color-mix(in srgb,var(--hui-danger,#c63b42) 15%,transparent)}
+.review-patches .patch-hunk{color:var(--hui-primary,#567bdb)}

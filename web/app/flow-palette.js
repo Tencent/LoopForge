@@ -52,54 +52,175 @@ const flowPalette=(()=>{
   // Stable per-role tint so the same role keeps its colour across nodes.
   const ROLE_TINTS=['79 107 255','236 72 153','16 163 127','217 119 6','139 92 246','14 165 233','220 38 38','101 163 13'];
   function roleTint(id){let h=0;for(const ch of String(id||''))h=(h*31+ch.charCodeAt(0))>>>0;return ROLE_TINTS[h%ROLE_TINTS.length]}
-  const initial=name=>(String(name||'?').trim()[0]||'?').toUpperCase();
-  function roleDesc(a,owners){
-    const exec=(state.data?.executors||[]).find(x=>x.id===a.executorId);
-    const model=a.model||exec?.model||exec?.name||'未选模型';
-    if(catalogGeneric(state.workflow))return `${model} · 通用模板`;
-    const projectId=state.workflow?.projectId||state.projectFilter||'';
-    // Same-named roles, owned here or shared in, lead with what tells them apart
-    // so the narrow palette does not cut it off.
-    const lead=owners?.has(a.id)?`${owners.get(a.id)} · `:'';
-    if(a.projectId===projectId)return lead?`${lead}${model}`:`${model} · 本项目`;
-    const owner=(state.data?.projects||[]).find(p=>p.id===a.projectId)?.name||a.projectId;
-    return lead+lfT(`${model} · 共享自 ${owner}`,`${model} · Shared from ${owner}`);
-  }
+  const initial=name=>(Array.from(String(name||'?').trim())[0]||'?').toUpperCase();
   const matches=(q,...texts)=>!q||texts.join(' ').toLowerCase().includes(q);
 
-  function render(){
-    const host=document.getElementById('flowPaletteRoles');if(!host)return;
-    const input=document.getElementById('flowPaletteQ'),raw=(input?.value||'').trim(),q=raw.toLowerCase();
-    const available=workflowAgents();
+  const PAGE_SIZE=6;
+  const byId=id=>document.getElementById(id);
+  const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().trim();
+  const words=value=>normalize(value).split(/\s+/).filter(Boolean);
+  const containsWords=(value,terms)=>terms.every(term=>value.includes(term));
+  const baseNodes={
+    script:['脚本','Script','运行 Shell 或 Python 命令','Run a Shell or Python command'],
+    sop:['子 LOOP','Sub-LOOP','跑完另一条流程再继续','Run another workflow before continuing'],
+    preview:['预览构建','Preview','构建静态站点并归档','Build and archive a static site'],
+    approval:['人工门禁','Approval','停下等待人工确认','Pause for human approval'],
+  };
+  let activeWorkflow='',scope='all',page=0,usage='';
+  function usageKey(){return JSON.stringify((state.workflow?.nodes||[]).filter(n=>n.agentId).map(n=>[n.agentId,n.name]))}
+  function refreshUsage(){if(usage!==usageKey())render()}
+  function labelled(button,text){
+    button.setAttribute('aria-label',text);
+    button.title=text;
+  }
+  function syncCollapse(){
+    const collapsed=byId('flowPalette').classList.contains('collapsed'),btn=byId('flowPaletteCollapse');
+    btn.dataset.tip=collapsed?lfT('展开节点库','Open node library'):lfT('收起节点库','Collapse node library');
+    btn.setAttribute('aria-expanded',String(!collapsed));
+    btn.setAttribute('aria-label',btn.dataset.tip);
+  }
+  function roleResults(available,terms){
+    const generic=catalogGeneric(state.workflow),projectId=state.workflow?.projectId||state.projectFilter||'';
+    const used=new Set((state.workflow?.nodes||[]).map(n=>n.agentId).filter(Boolean));
     const owners=agentOwnerLabels(available);
-    // The owner label lists at most the first nodes using a role; search covers all of them.
-    const nodes=q?agentReferenceNodes():new Map();
-    const nodeNames=id=>(nodes.get(id)||[]).map(n=>n.name||n.id).join(' ');
-    const roles=available.map(a=>({id:a.id,name:a.name||a.id,desc:roleDesc(a,owners)})).filter(r=>matches(q,r.name,r.desc,nodeNames(r.id)));
-    const all=available.length;
-    host.innerHTML=roles.map(r=>`<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(r.id)}" data-tip="${escapeHTML(owners.has(r.id)?`${r.name} · ${r.desc}`:r.name)}"><span class="fd-tile" style="--tint:${roleTint(r.id)}">${escapeHTML(initial(r.name))}</span><div class="fd-pal-text"><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.desc)}</small></div><span class="fd-grip">${icon('grip',14)}</span></div>`).join('')
-      ||(!q&&!all?`<div class="fd-pal-none">${state.workflow?(globalThis.lfT?.('这个项目还没有角色','This project has no roles yet')||'这个项目还没有角色'):'先选择一条 LOOP'}${state.workflow&&!catalogGeneric(state.workflow)?'<button type="button" class="fd-link" data-pal-agents>去角色定义</button>':''}</div>`:'');
-    const count=document.getElementById('flowPaletteRoleCount');if(count)count.textContent=all?String(roles.length):'';
-    let shown=roles.length;
-    document.querySelectorAll('#flowPaletteBody .fd-pal-group').forEach(group=>{
-      if(group.dataset.palGroup==='role'){group.hidden=!!q&&!roles.length;return}
-      let visibleItems=0;
-      group.querySelectorAll('.fd-pal-item').forEach(item=>{const ok=matches(q,item.textContent);item.hidden=!ok;if(ok)visibleItems++});
-      group.hidden=!visibleItems;shown+=visibleItems;
+    const executors=new Map((state.data?.executors||[]).map(x=>[x.id,x]));
+    const projects=new Map((state.data?.projects||[]).map(p=>[p.id,p.name]));
+    const nodes=terms.length?agentReferenceNodes():new Map();
+    const choices=available.map(a=>{
+      const id=a.id,name=a.name||id,exec=executors.get(a.executorId);
+      const model=a.model||exec?.model||exec?.name||lfT('未选模型','No model');
+      const local=generic||a.projectId===projectId;
+      const origin=generic?lfT('通用模板','Template'):local?lfT('本项目','Project'):projects.get(a.projectId)||a.projectId;
+      const owner=owners.get(id);
+      const shared=local?'':lfT('共享自 ','Shared by ')+origin;
+      const detail=owner?[owner,model,shared].filter(Boolean).join(' · '):a.description?.trim()||model;
+      const info=[name,owner,a.description,model,origin,id].filter(Boolean);
+      const searchable=terms.length?normalize([...info,a.executorId,exec?.name,...(nodes.get(id)||[]).map(n=>n.name||n.id)].join(' ')):'';
+      return {id,name,local,origin,detail,owner,used:used.has(id),searchable,
+        tip:owner?name+' · '+detail:name,
+        tooltip:[...new Set([name,owner,model,shared,a.description,id].filter(Boolean))].join(' · ')};
     });
-    const empty=document.getElementById('flowPaletteEmpty');
-    if(empty){empty.hidden=!!shown||!q;empty.textContent=window.lfT(`没有匹配「${raw}」的节点`,`No nodes match “${raw}”`)}
-    const pal=document.getElementById('flowPalette');
-    pal?.classList.toggle('readonly',typeof flowReadOnly==='function'&&flowReadOnly());
+    const filters=[['all',lfT('全部','All')]];
+    if(choices.some(role=>role.used))filters.push(['used',lfT('已用','In use')]);
+    if(choices.some(role=>!role.local)){
+      if(choices.some(role=>role.local))filters.push(['local',lfT('本项目','Project')]);
+      filters.push(['shared',lfT('共享','Shared')]);
+    }
+    if(!filters.some(([key])=>scope===key))scope='all';
+    const roles=choices.filter(role=>containsWords(role.searchable,terms)&&
+      (scope==='all'||(scope==='used'?role.used:scope==='shared'?!role.local:role.local)));
+    // Prefer an exact name or ID, then the roles already in this draft.
+    const query=terms.join(' ');
+    function rank(role){
+      if(query&&(normalize(role.name)===query||normalize(role.id)===query))return 0;
+      if(query&&normalize(role.name).startsWith(query))return 1;
+      return role.used?2:role.local?3:4;
+    }
+    for(const role of roles)role.rank=rank(role);
+    roles.sort((a,b)=>a.rank-b.rank);
+    return {filters,roles};
+  }
+  function roleCard(role){
+    const {id,name,detail,owner,used,local,origin,tip,tooltip}=role;
+    const source=local||owner?'':`<span class="fd-source" data-i18n-skip>${escapeHTML(origin)}</span>`;
+    const marker=used?`<span class="fd-in-use" aria-label="${lfT('当前流程已使用','Used in this workflow')}">${icon('workflow',13)}</span>`:'';
+    return `<div class="fd-pal-item" role="button" tabindex="0" draggable="true" data-add="agent" data-agent-id="${escapeHTML(id)}" data-tip="${escapeHTML(tip)}" title="${escapeHTML(tooltip)}" aria-label="${escapeHTML(tooltip)}">
+      <span class="fd-tile" data-i18n-skip style="--tint:${roleTint(id)}">${escapeHTML(initial(name))}</span>
+      <div class="fd-pal-text"><b data-i18n-skip>${escapeHTML(name)}</b><small data-i18n-skip${owner?' class="fd-pal-disambiguation"':''}>${escapeHTML(detail)}</small></div>
+      ${source}${marker}<span class="fd-grip">${icon('grip',14)}</span></div>`;
+  }
+  function canCreateRole(){
+    return !!state.workflow&&!flowReadOnly()&&!catalogGeneric(state.workflow)&&state.projectFilter===state.workflow.projectId;
+  }
+  function emptyRoles(canCreate){
+    const loading=workflowRolesLoading(),generic=catalogGeneric(state.workflow);
+    const title=loading?lfT('正在读取角色…','Loading roles…'):!state.workflow?lfT('先选择一条 LOOP','Select a LOOP first'):generic?
+      lfT('模板中没有角色','No roles in this template'):lfT('还没有可用角色','No roles available');
+    const create=canCreate&&!loading?`<p>${lfT('创建角色后，点击或拖入画布。','Create a developer, tester or reviewer to add to your workflow.')}</p>
+      <button type="button" class="fd-btn sm" data-pal-new>${icon('plus',14)}${lfT('创建角色','Create role')}</button>`:'';
+    return `<div class="fd-pal-none"><span class="fd-tile t-agent">${icon('bot',18)}</span><b>${title}</b>${create}</div>`;
+  }
+  function render(){
+    const host=byId('flowPaletteRoles');if(!host)return;
+    const input=byId('flowPaletteQ'),key=JSON.stringify([state.projectFilter,state.workflow?.id]);
+    if(activeWorkflow!==key){scope='all';page=0;input.value='';activeWorkflow=key}
+    usage=usageKey();
+    const terms=words(input.value),available=workflowAgents(),{filters,roles}=roleResults(available,terms);
+    const pal=byId('flowPalette'),readonly=flowReadOnly(),canCreate=canCreateRole();
+    pal.classList.toggle('readonly',readonly);
+    pal.setAttribute('aria-label',lfT('节点库','Node library'));
+    syncCollapse();
+    byId('flowPaletteTitle').textContent=lfT('节点库','Node library');
+    byId('flowPaletteBase').textContent=lfT('基础节点','Basic nodes');
+    byId('flowPaletteRoleLabel').textContent=lfT('AI 角色','AI roles');
+    input.placeholder=lfT('搜索节点、角色或模型','Find nodes, roles, models');
+    input.setAttribute('aria-label',input.placeholder);
+    const scopes=byId('flowPaletteScopes'),prevScope=scopes.contains(document.activeElement)?document.activeElement.dataset.scope:null;
+    scopes.hidden=filters.length<2;
+    scopes.setAttribute('aria-label',lfT('筛选角色','Filter roles'));
+    const scopeHTML=filters.map(([key,title])=>`<button type="button" data-scope="${key}" aria-pressed="${scope===key}">${title}</button>`).join('');
+    if(scopes.innerHTML!==scopeHTML)scopes.innerHTML=scopeHTML;
+    if(filters.some(([key])=>key===prevScope)&&!scopes.hidden)scopes.querySelector(`[data-scope="${prevScope}"]`)?.focus({preventScroll:true});
+    const add=byId('flowPaletteNew');add.hidden=!canCreate||!available.length;
+    labelled(add,lfT('创建角色','Create role'));
+    labelled(byId('flowPaletteFind'),lfT('查找 AI 角色','Find AI roles'));
+    const pages=Math.ceil(roles.length/PAGE_SIZE);
+    page=Math.max(0,Math.min(page,pages-1));
+    byId('flowPaletteRoleCount').textContent=String(roles.length);
+    host.innerHTML=available.length?roles.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(roleCard).join(''):terms.length?'':emptyRoles(canCreate);
+    const pager=byId('flowPalettePages');
+    pager.hidden=pages<=1;
+    const jump=byId('flowPalettePage');
+    jump.value=String(page+1);
+    jump.max=String(Math.max(1,pages));
+    labelled(jump,lfT('跳转到角色页','Go to role page'));
+    pager.querySelector('output').textContent='/ '+pages;
+    pager.querySelectorAll('button').forEach((button,index)=>{
+      button.disabled=index===0?page===0:page+1>=pages;
+      labelled(button,index===0?lfT('上一页角色','Previous roles'):lfT('下一页角色','Next roles'));
+    });
+    let controls=0;
+    pal.querySelectorAll('.fd-pal-grid .fd-pal-item').forEach(item=>{
+      const copy=baseNodes[item.dataset.add];
+      const name=lfT(copy[0],copy[1]);
+      item.querySelector('b').textContent=name;
+      labelled(item,name+' · '+lfT(copy[2],copy[3]));
+      item.hidden=!containsWords(normalize(copy.join(' ')),terms);
+      if(!item.hidden)controls++;
+    });
+    pal.querySelector('[data-pal-group="control"]').hidden=!controls;
+    pal.querySelector('[data-pal-group="role"]').hidden=!!terms.length&&!roles.length&&scope==='all'&&!!controls;
+    const empty=byId('flowPaletteEmpty');
+    empty.hidden=!!roles.length||(!terms.length&&scope==='all')||!!controls&&scope==='all';
+    pal.querySelector('[data-pal-group="role"]').classList.toggle('no-match',!empty.hidden);
+    const label=scope==='all'?lfT(`没有匹配“${input.value}”的节点或角色`,`No nodes match “${input.value}”`):lfT('当前分类没有匹配的角色','No matching roles in this filter');
+    empty.innerHTML=empty.hidden?'':`<span data-i18n-skip>${escapeHTML(label)}</span><button type="button" data-pal-reset class="fd-link">${lfT('清除筛选','Clear filters')}</button>`;
+    pal.querySelectorAll('.fd-pal-item').forEach(item=>{
+      item.setAttribute('aria-disabled',String(readonly));item.draggable=!readonly;
+    });
+    pal.querySelector('.fd-pal-foot span:last-child').textContent=readonly?lfT('当前流程只读','Read-only workflow'):lfT('点击添加，或拖到画布','Click to add or drag to canvas');
   }
   function payload(el){return el.dataset.agentId?{type:'agent',agentId:el.dataset.agentId}:{type:el.dataset.add}}
   function setCollapsed(on){
-    const pal=document.getElementById('flowPalette');if(!pal)return;
+    const pal=byId('flowPalette'),tight=byId('flowBody').classList.contains('fd-narrow')||byId('flowStageWrap').classList.contains('has-drawer');
+    pal.classList.toggle('floating',!on&&tight);
     pal.classList.toggle('collapsed',on);
-    localStorage.setItem(COLLAPSE_KEY,on?'1':'0');
-    const btn=document.getElementById('flowPaletteCollapse');if(btn)btn.dataset.tip=on?'展开节点库':'收起节点库';
-    flowViewport.paletteToggled();
+    if(!tight)localStorage.setItem(COLLAPSE_KEY,on?'1':'0');
+    if(on&&byId('flowPaletteQ').value){byId('flowPaletteQ').value='';page=0;render()}
+    syncCollapse();
+    if(!tight)flowViewport.paletteToggled();
     setTimeout(()=>flowViewport.layoutTight(),220);
+  }
+  function dismissOverlay(){
+    if(byId('flowPalette').classList.contains('floating'))setCollapsed(true);
+  }
+  function insert(item,at){
+    if(flowReadOnly()){toast(flowReadOnlyReason());return}
+    if(item?.type==='agent'){
+      if(!workflowAgents().some(a=>a.id===item.agentId))return;
+    }else if(!Object.hasOwn(baseNodes,item?.type))return;
+    dismissOverlay();
+    addNode(item.type,{agentId:item.type==='agent'?item.agentId:undefined,at});
   }
   function bindDrop(){
     const c=document.getElementById('canvas');if(!c)return;
@@ -112,7 +233,7 @@ const flowPalette=(()=>{
       e.preventDefault();
       let item;try{item=JSON.parse(raw)}catch{return}
       const w=flowViewport.toWorld(e.clientX,e.clientY);
-      addNode(item.type,{agentId:item.agentId,at:{x:w.x-122,y:w.y-28}});
+      insert(item,{x:w.x-122,y:w.y-28});
     });
   }
   function bind(){
@@ -120,17 +241,62 @@ const flowPalette=(()=>{
     body.dataset.bound='1';
     const pal=document.getElementById('flowPalette');
     if(localStorage.getItem(COLLAPSE_KEY)==='1')pal?.classList.add('collapsed');
-    document.getElementById('flowPaletteQ')?.addEventListener('input',render);
-    document.getElementById('flowPaletteCollapse')?.addEventListener('click',()=>setCollapsed(!pal.classList.contains('collapsed')));
-    body.addEventListener('click',e=>{
-      if(e.target.closest('[data-pal-agents]')){switchView('agents');return}
-      const item=e.target.closest('.fd-pal-item');if(!item)return;
-      const p=payload(item);addNode(p.type,{agentId:p.agentId});
+    const input=byId('flowPaletteQ');
+    function refresh(){render();byId('flowPaletteRoles').scrollTop=0;body.scrollTop=0}
+    function reset(){input.value='';scope='all';page=0;refresh();input.focus()}
+    input.addEventListener('input',()=>{page=0;refresh()});
+    const jump=byId('flowPalettePage');
+    function goToPage(){
+      const previous=page;
+      if(Number.isInteger(jump.valueAsNumber))page=Math.max(0,Math.min(Number(jump.max),jump.valueAsNumber)-1);
+      jump.value=String(page+1);
+      if(previous!==page)refresh();
+    }
+    jump.addEventListener('change',goToPage);
+    jump.addEventListener('keydown',e=>{
+      if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();goToPage();jump.select()}
     });
-    body.addEventListener('keydown',e=>{
-      if(e.key!=='Enter'&&e.key!==' ')return;
-      const item=e.target.closest('.fd-pal-item');if(!item)return;
-      e.preventDefault();item.click();
+    byId('flowPaletteCollapse').addEventListener('click',()=>setCollapsed(!pal.classList.contains('collapsed')));
+    byId('flowPaletteFind').addEventListener('click',()=>{setCollapsed(false);input.focus()});
+    document.addEventListener('pointerdown',e=>{if(!pal.contains(e.target))dismissOverlay()});
+    body.addEventListener('click',e=>{
+      if(e.target.closest('[data-pal-new]')){
+        if(canCreateRole()){dismissOverlay();openAgentWizard()}
+        return;
+      }
+      if(e.target.closest('[data-pal-reset]'))return reset();
+      const filter=e.target.closest('[data-scope]');
+      if(filter){scope=filter.dataset.scope;page=0;refresh();return}
+      const turn=e.target.closest('[data-page]');
+      if(turn){
+        page+=Number(turn.dataset.page);refresh();
+        if(turn.disabled)byId('flowPaletteRoles').querySelector('.fd-pal-item')?.focus();
+        return;
+      }
+      const item=e.target.closest('.fd-pal-item');if(item)insert(payload(item));
+    });
+    pal.addEventListener('keydown',e=>{
+      if(e.isComposing||e.keyCode===229||e.altKey||e.metaKey||e.ctrlKey)return;
+      if(e.key==='Escape'){
+        if(pal.classList.contains('collapsed'))return;
+        if(input.value||scope!=='all')reset();
+        else if(pal.classList.contains('floating')){dismissOverlay();byId('flowPaletteFind').focus()}
+        else return;
+        e.preventDefault();e.stopPropagation();return;
+      }
+      const item=e.target.closest('.fd-pal-item');
+      if(item&&(e.key==='Enter'||e.key===' ')){e.preventDefault();item.click();return}
+      if(!item&&e.target!==input)return;
+      if(!['ArrowUp','ArrowDown','Home','End','Enter'].includes(e.key))return;
+      if(!item&&(e.key==='Home'||e.key==='End'))return;
+      const items=[...body.querySelectorAll('.fd-pal-item')].filter(el=>el.getClientRects().length);
+      if(!items.length)return;
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='Enter'&&input.value.trim()){items[0].click();return}
+      const i=items.indexOf(item),last=items.length-1;
+      if(e.key==='ArrowUp'&&i===0&&!pal.classList.contains('collapsed')){input.focus();return}
+      const index=e.key==='Home'?0:e.key==='End'?last:e.key==='ArrowUp'?(i<=0?last:i-1):Math.min(last,i+1);
+      items[index].focus();
     });
     body.addEventListener('dragstart',e=>{
       const item=e.target.closest('.fd-pal-item');if(!item)return;
@@ -219,5 +385,5 @@ const flowPalette=(()=>{
     document.getElementById('flowFromTemplate')?.addEventListener('click',()=>{setSwitcher(false);openSOPWizard()});
     document.addEventListener('pointerdown',e=>{if(isSwitcherOpen()&&!e.target.closest('#flowSwitchPop,#flowIdent'))setSwitcher(false)});
   }
-  return {icon,paint,render,bind,roleTint,initial,renderSwitcher,closeSwitcher,isSwitcherOpen,setSwitcher,switcherGroups,MIME};
+  return {icon,paint,render,bind,refreshUsage,syncCollapse,roleTint,initial,renderSwitcher,closeSwitcher,isSwitcherOpen,setSwitcher,switcherGroups,MIME};
 })();

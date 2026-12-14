@@ -175,12 +175,34 @@ func installNPMCLI(ctx context.Context, spec onDemandCLI, report CLIInstallRepor
 	}
 	cmd := exec.CommandContext(ctx, "npm", npmCLIInstallArgs(stage, spec)...)
 	cmd.Dir = stage
+	cmd.Env = npmInstallEnv()
 	report.phase(CLIInstallInstalling)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", errors.New(installCommandError(ctx, err, out))
 	}
 	report.phase(CLIInstallVerifying)
 	return activateNPMStage(parent, stage, spec.Binary)
+}
+
+// npm lifecycle scripts need the package registry, network settings and
+// toolchain, not the platform's database, signing keys or model credentials.
+func npmInstallEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
+		switch key {
+		case "HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "USER", "SHELL",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
+			"NODE_EXTRA_CA_CERTS", "XDG_CACHE_HOME", "CI":
+			env = append(env, entry)
+		default:
+			if strings.HasPrefix(key, "NPM_") {
+				env = append(env, entry)
+			}
+		}
+	}
+	return env
 }
 
 // npmCLIInstallArgs builds the npm install argv for installing spec into stage.

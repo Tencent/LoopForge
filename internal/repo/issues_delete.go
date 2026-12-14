@@ -46,6 +46,11 @@ func (r *IssuesRepo) issueDeletionRuns(tx *gorm.DB, id string, mode IssueDeletio
 	if err := jsonUnmarshal(row.Payload, &issue); err != nil {
 		return nil, err
 	}
+	if issue.Source == "jira" || issue.Source == "gitlab" {
+		if err := r.checkTrackerIdle(tx, id); err != nil {
+			return nil, err
+		}
+	}
 	states, err := r.issueDeletionStates(tx, []domain.Issue{issue})
 	if err != nil {
 		return nil, err
@@ -73,7 +78,7 @@ func (r *IssuesRepo) DeleteIssue(id string) error {
 func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMode) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	cleanup := func(tx *gorm.DB) error {
 		ids, err := r.issueDeletionRuns(tx, id, mode)
 		if err != nil {
 			return err
@@ -82,6 +87,9 @@ func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMod
 			return fmt.Errorf("请先清理需求的历史运行记录")
 		}
 		if err := r.tasks.deleteIssueTasks(tx, id); err != nil {
+			return err
+		}
+		if err := deleteIssueSquad(tx, id); err != nil {
 			return err
 		}
 		if err := tx.Where("issue_id = ?", id).Delete(&issueCommentRow{}).Error; err != nil {
@@ -93,8 +101,12 @@ func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMod
 		if err := tx.Where("issue_id = ?", id).Delete(&issueAttachmentRow{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("issue_id = ?", id).Delete(&trackerPushRow{}).Error; err != nil {
+			return err
+		}
 		return tx.Where("id = ?", id).Delete(&issueRow{}).Error
-	})
+	}
+	return RetryDeadlock(func() error { return r.DB.Transaction(cleanup) })
 }
 
 // IssueDeletionBlock explains active work that prevents deleting a requirement.
@@ -117,7 +129,7 @@ func (s *IssueDeletionState) RequiresForce() bool {
 	return s.Block == nil && (s.hasHistory || s.successful)
 }
 
-// IssueDeletionStates checks complete execution history in two bulk queries.
+// IssueDeletionStates checks complete execution history in bulk.
 func (r *IssuesRepo) IssueDeletionStates(issues []domain.Issue) (map[string]*IssueDeletionState, error) {
 	return r.issueDeletionStates(r.DB, issues)
 }
@@ -158,6 +170,9 @@ func (r *IssuesRepo) issueDeletionStates(db *gorm.DB, issues []domain.Issue) (ma
 		}
 	}
 
+	if err := linkSquadRuns(db, ids, states, runIssues, &runIDs); err != nil {
+		return nil, err
+	}
 	expr := r.sqlExecutionContextJSONText("issueId")
 	q := db.Table("runs").Select("id, status, "+expr+" AS issue_id, "+
 		"EXISTS (SELECT 1 FROM run_nodes WHERE run_id = runs.id AND status IN ('running', 'pending_input')) AS active_nodes").

@@ -83,58 +83,7 @@ func (e *Engine) RoleAssets(agent domain.AgentDefinition, projectID string, user
 }
 
 func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflowID string, userID int64) domain.AgentAssetBundle {
-	bundle := domain.AgentAssetBundle{}
-	for _, id := range agent.Rules {
-		if v, ok := e.repo.Rule(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
-				if tmpl, found := e.repo.GenericRuleByID(id); found {
-					bundle.Rules = append(bundle.Rules, tmpl)
-				}
-				continue
-			}
-			bundle.Rules = append(bundle.Rules, v)
-			continue
-		}
-		if v, ok := e.repo.GenericRuleByID(id); ok {
-			bundle.Rules = append(bundle.Rules, v)
-		}
-	}
-	for _, id := range agent.Skills {
-		if v, ok := e.repo.Skill(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
-				if tmpl, found := e.repo.GenericSkillByID(id); found {
-					bundle.Skills = append(bundle.Skills, tmpl)
-				}
-				continue
-			}
-			if len(v.FileRefs) > 0 {
-				if contents := e.repo.SkillFileContents(v.ID); len(contents) > 0 {
-					if bundle.SkillFiles == nil {
-						bundle.SkillFiles = map[string]map[string][]byte{}
-					}
-					bundle.SkillFiles[v.ID] = contents
-				}
-			}
-			bundle.Skills = append(bundle.Skills, v)
-			continue
-		}
-		if v, ok := e.repo.GenericSkillByID(id); ok {
-			bundle.Skills = append(bundle.Skills, v)
-		}
-	}
-	for _, id := range agent.MCPServers {
-		if v, ok := e.repo.MCPServer(id); ok {
-			if !roleMCPServerVisible(v, projectID, userID) {
-				continue
-			}
-			bundle.MCPServers = append(bundle.MCPServers, v)
-			e.loadMCPFiles(&bundle, v)
-			continue
-		}
-		if v, ok := e.projectMarketMCP(id, projectID); ok {
-			bundle.MCPServers = append(bundle.MCPServers, v)
-		}
-	}
+	bundle := e.catalogRoleAssets(agent, projectID, userID, true)
 	// 平台 MCP 是角色级独立开关（不进 mcpServers 列表）：开启即注入
 	// agentflow-platform，让本次调用拿到平台侧操作工具。
 	if agent.PlatformMCP {
@@ -160,6 +109,66 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 		}
 	}
 	e.appendWorkflowGlobalRules(&bundle, projectID, workflowID)
+	return bundle
+}
+
+// Planning uses the same project and template resolution as execution, but
+// does not fetch binary files, materialize credentials or issue MCP tokens.
+func (e *Engine) catalogRoleAssets(agent domain.AgentDefinition, projectID string, userID int64, files bool) domain.AgentAssetBundle {
+	bundle := domain.AgentAssetBundle{}
+	for _, id := range agent.Rules {
+		if v, ok := e.repo.Rule(id); ok {
+			if v.ProjectID != projectID && !v.Shared {
+				if tmpl, found := e.repo.GenericRuleByID(id); found {
+					bundle.Rules = append(bundle.Rules, tmpl)
+				}
+				continue
+			}
+			bundle.Rules = append(bundle.Rules, v)
+			continue
+		}
+		if v, ok := e.repo.GenericRuleByID(id); ok {
+			bundle.Rules = append(bundle.Rules, v)
+		}
+	}
+	for _, id := range agent.Skills {
+		if v, ok := e.repo.Skill(id); ok {
+			if v.ProjectID != projectID && !v.Shared {
+				if tmpl, found := e.repo.GenericSkillByID(id); found {
+					bundle.Skills = append(bundle.Skills, tmpl)
+				}
+				continue
+			}
+			if files && len(v.FileRefs) > 0 {
+				if contents := e.repo.SkillFileContents(v.ID); len(contents) > 0 {
+					if bundle.SkillFiles == nil {
+						bundle.SkillFiles = map[string]map[string][]byte{}
+					}
+					bundle.SkillFiles[v.ID] = contents
+				}
+			}
+			bundle.Skills = append(bundle.Skills, v)
+			continue
+		}
+		if v, ok := e.repo.GenericSkillByID(id); ok {
+			bundle.Skills = append(bundle.Skills, v)
+		}
+	}
+	for _, id := range agent.MCPServers {
+		if v, ok := e.repo.MCPServer(id); ok {
+			if !roleMCPServerVisible(v, projectID, userID) {
+				continue
+			}
+			bundle.MCPServers = append(bundle.MCPServers, v)
+			if files {
+				e.loadMCPFiles(&bundle, v)
+			}
+			continue
+		}
+		if v, ok := e.projectMarketMCP(id, projectID); ok {
+			bundle.MCPServers = append(bundle.MCPServers, v)
+		}
+	}
 	return bundle
 }
 

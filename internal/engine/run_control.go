@@ -187,7 +187,13 @@ func (e *Engine) StartInstanceHeartbeat(ctx context.Context) {
 }
 
 func (e *Engine) heartbeatInstance() {
+	// A tick already in flight must finish before Drain withdraws the URL.
+	defer e.execLocks.lock("instance-heartbeat")()
 	e.mu.Lock()
+	if e.draining {
+		e.mu.Unlock()
+		return
+	}
 	id, role, controlURL, host, ttl := e.instanceID, e.controlRole, e.controlURL, e.workspaceHost, e.leaseTTL
 	e.mu.Unlock()
 	if controlURL == "" || id == "" {

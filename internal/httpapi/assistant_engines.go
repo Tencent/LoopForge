@@ -433,15 +433,29 @@ func assistantModelsForEngine(ctx context.Context, user domain.User, engine stri
 }
 
 func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool) (models []assistantModel, cursorModelsPending bool) {
-	for _, engine := range assistantCLIEngines() {
+	// Bound gateway fan-out per request. Merge by CLI order, never by
+	// response time: callers can use the first model as their default.
+	engines := assistantCLIEngines()
+	lists := make([][]assistantModel, len(engines))
+	pending := make([]bool, len(engines))
+	slots := make(chan struct{}, 4)
+	var probes sync.WaitGroup
+	for i, engine := range engines {
 		key, _ := assistantEngineCredential(user, engine)
 		if key == "" && !runnerLogin[engine] && len(assistantSavedModels(user, engine)) == 0 {
 			continue
 		}
-		listed, pending := assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
-		cursorModelsPending = cursorModelsPending || pending
+		slots <- struct{}{}
+		probes.Go(func() {
+			defer func() { <-slots }()
+			lists[i], pending[i] = assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
+		})
+	}
+	probes.Wait()
+	for i, listed := range lists {
+		cursorModelsPending = cursorModelsPending || pending[i]
 		for _, model := range listed {
-			model.ID = engine + ":" + model.ID
+			model.ID = engines[i] + ":" + model.ID
 			models = append(models, model)
 		}
 	}
@@ -484,7 +498,7 @@ const (
 )
 
 var (
-	assistantDiscoveryCache sync.Map // sha256(engine, baseURL, key) -> assistantDiscoveryEntry
+	assistantDiscoveryCache sync.Map // sha256(engine, protocol, baseURL, key) -> *assistantDiscoveryCall
 	// assistantEngineDiscover is a variable so tests can stub the network.
 	assistantEngineDiscover = discoverAssistantEngineModels
 )
@@ -508,14 +522,46 @@ func invalidateAssistantEngineDiscoveryCache(user domain.User) {
 	}
 }
 
+// A refresh deletes the call itself. The old owner's result can therefore
+// never overwrite a newer catalog, even if the older network request wins last.
+type assistantDiscoveryCall struct {
+	done chan struct{}
+	assistantDiscoveryEntry
+}
+
 func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) ([]assistantDiscoveredModel, bool) {
 	cacheKey := assistantDiscoveryKey(engine, protocol, apiKey, baseURL)
-	now := time.Now()
-	if cached, ok := assistantDiscoveryCache.Load(cacheKey); ok {
-		if entry := cached.(assistantDiscoveryEntry); now.Before(entry.expires) {
-			return entry.models, entry.enterpriseUnavailable
+	for ctx.Err() == nil {
+		call := &assistantDiscoveryCall{done: make(chan struct{})}
+		existing, loaded := assistantDiscoveryCache.LoadOrStore(cacheKey, call)
+		if loaded {
+			current := existing.(*assistantDiscoveryCall)
+			select {
+			case <-ctx.Done():
+				return nil, false
+			case <-current.done:
+			}
+			if time.Now().Before(current.expires) {
+				return current.models, current.enterpriseUnavailable
+			}
+			assistantDiscoveryCache.CompareAndDelete(cacheKey, current)
+			continue
 		}
+		defer close(call.done)
+		entry := probeAssistantEngineDiscovery(ctx, engine, protocol, apiKey, baseURL)
+		if ctx.Err() == nil {
+			call.assistantDiscoveryEntry = entry
+		} else {
+			// A canceled owner must not leave a shared outage entry.
+			assistantDiscoveryCache.CompareAndDelete(cacheKey, call)
+		}
+		return entry.models, entry.enterpriseUnavailable
 	}
+	return nil, false
+}
+
+func probeAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) assistantDiscoveryEntry {
+	now := time.Now()
 	probeCtx, cancel := context.WithTimeout(ctx, assistantDiscoveryTimeout)
 	defer cancel()
 	var models []assistantDiscoveredModel
@@ -533,11 +579,7 @@ func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKe
 	}
 	var unavailable codeBuddyEnterpriseCatalogUnavailable
 	enterpriseUnavailable := errors.As(err, &unavailable)
-	// A canceled request must not leave a shared outage entry for other turns.
-	if ctx.Err() == nil {
-		assistantDiscoveryCache.Store(cacheKey, assistantDiscoveryEntry{models: models, expires: now.Add(ttl), enterpriseUnavailable: enterpriseUnavailable})
-	}
-	return models, enterpriseUnavailable
+	return assistantDiscoveryEntry{models: models, expires: now.Add(ttl), enterpriseUnavailable: enterpriseUnavailable}
 }
 
 var (

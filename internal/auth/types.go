@@ -24,6 +24,7 @@ type User struct {
 	DeptName        string    `json:"deptName"`
 	IsGuest         bool      `json:"isGuest"`
 	IsPlatformAdmin bool      `json:"isPlatformAdmin,omitempty"`
+	SessionVersion  int64     `json:"sessionVersion,omitempty"`
 	AuthTime        time.Time `json:"authTime"`
 	AvatarURL       string    `json:"avatarUrl,omitempty"`
 }

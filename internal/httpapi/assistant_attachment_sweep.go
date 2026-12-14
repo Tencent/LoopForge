@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/objectstore"
+	"agentflow/internal/repo"
 )
 
 // Files a deleted conversation listed are removed in the background, not in
@@ -131,8 +133,15 @@ func (h *assistantHandlers) sweepQueuedAttachments() int {
 			return removed
 		}
 		for _, q := range batch {
-			if !inUse[q.id] && removeWorkbenchAttachment(q.owner, q.id) {
-				removed++
+			if !inUse[q.id] {
+				deleted, err := objectstore.DeleteAttachment(context.Background(), workbenchAttachmentDir(q.owner), q.owner, q.id)
+				if err != nil {
+					log.Printf("attachment sweep: retained deletion marker: %v", err)
+					continue
+				}
+				if deleted {
+					removed++
+				}
 			}
 			_ = root.Remove(q.marker)
 		}
@@ -151,6 +160,11 @@ func (h *assistantHandlers) startAttachmentSweeper(ctx context.Context) {
 		ticker := time.NewTicker(attachmentSweepEvery)
 		defer ticker.Stop()
 		sweep := func() {
+			if store, err := objectstore.Configured(); store != nil && err == nil {
+				if _, err := repo.CollectObjects(ctx, h.repo.DB, true); err != nil {
+					log.Printf("object cleanup deferred: %v", err)
+				}
+			}
 			if n := h.sweepQueuedAttachments(); n > 0 {
 				log.Printf("attachment sweep: removed %d files of deleted conversations", n)
 			}

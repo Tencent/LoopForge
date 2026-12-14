@@ -173,7 +173,6 @@ function openGitHTTPCredentials(options = {}) {
       creds = await api(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
         method, silent:true, ...(body ? {body:JSON.stringify(body)} : {}),
       });
-      rememberCredentialGitHosts(creds);
       storeCredentialUser({...credentialUser(), id:user.id, gitHttpCredentialsConfigured:creds.length > 0, gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com')});
       renderCredentialGitGroup();
       notifyCredentialsChanged();

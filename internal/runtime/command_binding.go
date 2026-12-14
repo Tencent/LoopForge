@@ -44,6 +44,7 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 	// Known host credentials are cleared for every child by default. A provider
 	// receives them only by explicitly requesting a controlled binding.
 	bound.environment["CODEBUDDY_API_KEY"] = ""
+	bound.environment["CODEBUDDY_AUTH_TOKEN"] = ""
 	bound.environment["CODEBUDDY_BASE_URL"] = ""
 	bound.environment["CODEBUDDY_INTERNET_ENVIRONMENT"] = ""
 	bound.environment["AGENTFLOW_GIT_TOKEN"] = ""
@@ -146,6 +147,9 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = BindMCPCallArgv(sandbox, bound.Argv)
 		case BindCodex:
+			if protocol := strings.TrimSpace(credentials.Codex.Protocol); protocol != "" && protocol != AgentCLIProtocolResponses {
+				return CommandSpec{}, fmt.Errorf("Codex 需要使用 OpenAI Responses 协议")
+			}
 			bound.environment["CODEX_API_KEY"] = strings.TrimSpace(credentials.Codex.APIKey)
 			if bound.environment["CODEX_API_KEY"] == "" {
 				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Codex API Key，请在个人配置中配置")
@@ -156,8 +160,11 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = argv
 		case BindClaudeCode:
-			if !BindClaudeCodeCredential(bound.environment, credentials.ClaudeCode.APIKey, credentials.ClaudeCode.BaseURL) {
-				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+			if protocol := strings.TrimSpace(credentials.ClaudeCode.Protocol); protocol != "" && protocol != AgentCLIProtocolMessages {
+				return CommandSpec{}, fmt.Errorf("Claude Code 需要使用 Anthropic Messages 协议")
+			}
+			if err := bindClaudeCodeCredential(bound.environment, credentials.ClaudeCode.APIKey, credentials.ClaudeCode.BaseURL); err != nil {
+				return CommandSpec{}, err
 			}
 		case BindAgentCLI:
 			var home AgentCLIHome
@@ -231,7 +238,10 @@ func CodexUserProviderArgv(argv []string, baseURL string) ([]string, error) {
 	if len(argv) < 2 {
 		return nil, fmt.Errorf("invalid Codex invocation")
 	}
-	baseURL = strings.TrimSpace(baseURL)
+	baseURL, err := providerBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}

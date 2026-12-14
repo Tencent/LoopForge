@@ -137,34 +137,40 @@ func (h *tasksHandlers) syncTasks() {
 	}
 	h.syncTasksAt = time.Now()
 
-	statuses := h.repo.RunStatuses()
-	activeRuns := h.repo.RunsWithActiveNodes()
-	tasks := h.repo.Tasks()
-	for i, task := range tasks {
-		runStatus, ok := statuses[task.RunID]
-		if !ok {
-			// A settled run may be deleted after cancellation while its task is
-			// still marked running.  Leaving that dangling relation untouched
-			// makes the issue look permanently active and the LOOP pane wait for a
-			// run that can never appear.  A non-empty missing RunID is terminal;
-			// converge active task states so the issue can be dispatched again.
+	states, err := h.repo.TaskSyncStates()
+	if err != nil {
+		return
+	}
+	tasks := make([]domain.Task, 0, len(states))
+	conflicts := make(map[string]bool)
+	for _, state := range states {
+		task := state.TaskHeader()
+		status := taskStatusFromRun(state.RunStatus)
+		if !state.RunFound {
+			// A deleted run must not leave its task permanently running. A
+			// reservation without a run ID, on the other hand, is still valid.
 			if strings.TrimSpace(task.RunID) != "" && (task.Status == "queued" || task.Status == "dispatched" || task.Status == "running") {
-				_ = h.repo.UpdateTaskStatus(task, "cancelled")
-				tasks[i].Status = "cancelled"
+				status = "cancelled"
 			}
-			continue
-		}
-		status := taskStatusFromRun(runStatus)
-		if activeRuns[task.RunID] && (status == "failed" || status == "cancelled") {
+		} else if state.Active && (status == "failed" || status == "cancelled") {
 			status = "running"
 		}
-		if status == "" || status == task.Status {
-			continue
+		if status != "" && status != task.Status {
+			if saved, err := h.repo.ApplyTaskSyncStatus(state, status); err != nil || !saved {
+				// Do not publish an older task as latest if the newest changed
+				// underneath us. Re-evaluate this issue on the next sync.
+				conflicts[task.IssueID] = true
+				continue
+			}
+			task.Status = status
 		}
-		_ = h.repo.UpdateTaskStatus(task, status)
-		tasks[i].Status = status
+		tasks = append(tasks, task)
 	}
-	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
+	latest := latestTaskByIssue(tasks)
+	for issue := range conflicts {
+		delete(latest, issue)
+	}
+	h.syncIssuesToLatestTask(latest)
 }
 
 // latestTaskByIssue picks each issue's newest task: the later CreatedAt wins,
@@ -186,7 +192,15 @@ func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 // syncIssuesToLatestTask points every issue at its latest task and derives the
 // issue status from it, patching only issues whose linkage or status changed.
 func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
-	for _, issue := range h.repo.Issues() {
+	ids := make([]string, 0, len(latest))
+	for id := range latest {
+		ids = append(ids, id)
+	}
+	issues, err := h.repo.IssueTaskStates(ids)
+	if err != nil {
+		return
+	}
+	for _, issue := range issues {
 		task, ok := latest[issue.ID]
 		if !ok {
 			continue

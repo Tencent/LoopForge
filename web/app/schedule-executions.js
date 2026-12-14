@@ -172,6 +172,21 @@ function scheduleExecRowMenuHTML(e){
   if(!items)return '';
   return `<span class="schedule-row-more"><button type="button" class="button ghost small schedule-row-more-btn" data-schedule-menu="${id}" aria-label="${escapeHTML(lfT(`更多操作：${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`,`More actions: ${e.jobName||e.jobId} ${scheduleExecTimeLabel(e.startedAt)}`))}" data-i18n-data aria-haspopup="menu" aria-expanded="false">${scheduleExecIcon('more-horizontal',16)}</button><span class="schedule-row-menu" role="menu" hidden>${items}</span></span>`;
 }
+function scheduleExecDispatchDetails(e){
+  if(e.jobKind==='assistant') return '';
+  const problems=e.dispatchProblems||[];
+  const rows=problems.map(item=>{
+    const status=item.code==='timeout'?lfT('超时，重试前请核对运行','Timed out, check runs before retrying'):
+      item.status==='blocked'?lfT('受阻','Blocked'):item.status==='skipped'?lfT('跳过','Skipped'):lfT('失败','Failed');
+    const issue=[item.issueId,item.issueTitle].filter(Boolean).join(' · ');
+    return `<li><strong>${status}</strong> <span data-i18n-skip>${escapeHTML(issue)}</span><pre data-i18n-skip>${escapeHTML(item.reason||'')}</pre></li>`;
+  });
+  const skipped=Number(e.skipped)||0, deferred=Number(e.deferred)||0;
+  if(!rows.length&&!skipped&&!deferred) return '';
+  return `<div class="sched-exec-detail-text"><b>${lfT('未启动的需求','Issues not started')}</b>
+    <p>${lfT(`跳过 ${skipped} · 本次未处理 ${deferred}`,`Skipped ${skipped} · Deferred ${deferred}`)}</p>
+    ${rows.length?`<ul>${rows.join('')}</ul>`:''}</div>`;
+}
 function scheduleExecDetailHTML(e,detailId){
   const assistant=e.jobKind==='assistant';
   const field=(label,value)=>value?`<div><dt>${label}</dt><dd>${value}</dd></div>`:'';
@@ -179,7 +194,7 @@ function scheduleExecDetailHTML(e,detailId){
   const runs=(e.runs||[]).filter(r=>r.runId);
   const runLinks=runs.length?`<div class="sched-exec-runs">${runs.map(r=>`<button type="button" class="sched-exec-run" data-open-exec-run="${escapeHTML(r.runId)}" title="${escapeHTML(lfT(`打开运行 ${r.runId}`,`Open run ${r.runId}`))}">${scheduleExecIcon('workflow',12)}<span data-i18n-skip>${escapeHTML(r.issueTitle||r.issueId||r.runId)}</span></button>`).join('')}</div>`:'';
   const finished=knownTime(e.finishedAt);
-  return `<tr class="sched-exec-detail" id="${detailId}" ${scheduleExecExpanded.has(e.id)?'':'hidden'}><td colspan="8"><div class="sched-exec-detail-body"><dl class="sched-exec-fields">${field('触发方式',escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin)))}${field('开始时间',escapeHTML(scheduleExecTimeLabel(e.startedAt)))}${field('结束时间',finished?escapeHTML(scheduleExecTimeLabel(e.finishedAt)):'')}${field('耗时',e.status==='running'?'进行中':escapeHTML(scheduleExecDurationLabel(e.durationMs)))}${field('Trace ID',e.traceId?`<code>${escapeHTML(e.traceId)}</code>`:'')}${assistant?'':field('候选 / 启动',`${Number(e.pulled)||0} / ${Number(e.dispatched)||0}`)}${scheduleExecUsageDetailHTML(e)}</dl>${error?`<div class="sched-exec-detail-text is-error"><b>错误</b><pre>${escapeHTML(error)}</pre></div>`:''}${!error&&assistant&&e.assistantMessage?`<div class="sched-exec-detail-text"><b>AI 回复</b><pre>${escapeHTML(e.assistantMessage)}</pre></div>`:''}${runLinks?`<div class="sched-exec-detail-text"><b>派发运行</b>${runLinks}</div>`:''}</div></td></tr>`;
+  return `<tr class="sched-exec-detail" id="${detailId}" ${scheduleExecExpanded.has(e.id)?'':'hidden'}><td colspan="8"><div class="sched-exec-detail-body"><dl class="sched-exec-fields">${field('触发方式',escapeHTML(scheduleExecTriggerLabel(e.triggerOrigin)))}${field('开始时间',escapeHTML(scheduleExecTimeLabel(e.startedAt)))}${field('结束时间',finished?escapeHTML(scheduleExecTimeLabel(e.finishedAt)):'')}${field('耗时',e.status==='running'?'进行中':escapeHTML(scheduleExecDurationLabel(e.durationMs)))}${field('Trace ID',e.traceId?`<code>${escapeHTML(e.traceId)}</code>`:'')}${assistant?'':field('候选 / 启动',`${Number(e.pulled)||0} / ${Number(e.dispatched)||0}`)}${scheduleExecUsageDetailHTML(e)}</dl>${scheduleExecDispatchDetails(e)}${error?`<div class="sched-exec-detail-text is-error"><b>错误</b><pre>${escapeHTML(error)}</pre></div>`:''}${!error&&assistant&&e.assistantMessage?`<div class="sched-exec-detail-text"><b>AI 回复</b><pre>${escapeHTML(e.assistantMessage)}</pre></div>`:''}${runLinks?`<div class="sched-exec-detail-text"><b>派发运行</b>${runLinks}</div>`:''}</div></td></tr>`;
 }
 // Every row has the same two action slots, so ⋯ lines up down the column:
 // the primary slot says why there is nothing to open instead of vanishing.

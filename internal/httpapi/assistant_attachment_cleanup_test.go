@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,8 +139,14 @@ func TestAttachmentSweepBatchesDeletionsAndRetriesOnError(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(attachmentSweepQueueDir(), "1-..%2f..%2fetc"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	queries := 0
-	countQueries := func(*gorm.DB) { queries++ }
+	// Sessions in rows mode store references outside the session header.
+	// Verify each source independently so duplicate scans cannot mask an
+	// omitted table, which would allow deleting an attachment still in use.
+	scans := map[string]int{}
+	countQueries := func(db *gorm.DB) {
+		_, table, _ := strings.Cut(db.Statement.SQL.String(), " FROM ")
+		scans[table]++
+	}
 	if err := h.repo.DB.Callback().Row().After("gorm:row").Register("count_sweep_queries", countQueries); err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +154,9 @@ func TestAttachmentSweepBatchesDeletionsAndRetriesOnError(t *testing.T) {
 	if removed := h.sweepQueuedAttachments(); removed != len(ids) {
 		t.Fatalf("sweep removed %d of %d files", removed, len(ids))
 	}
-	if queries != 3 {
-		t.Errorf("sweep ran %d reference scans for 30 deletions, want 3 (one per table)", queries)
+	want := map[string]int{"assistant_sessions": 1, "assistant_messages": 1, "assistant_generations": 1, "chat_messages": 1}
+	if !maps.Equal(scans, want) {
+		t.Errorf("sweep reference scans for 30 deletions: %v, want %v", scans, want)
 	}
 	if left, _ := os.ReadDir(attachmentSweepQueueDir()); len(left) != 0 {
 		t.Errorf("sweep left %d markers", len(left))

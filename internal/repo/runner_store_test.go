@@ -79,8 +79,19 @@ func putQueuedTask(t *testing.T, s *Store, id, provider, runnerID string, create
 	return task
 }
 
-func TestRunnerTaskClaimIsExclusive(t *testing.T) {
+func newClaimStore(t *testing.T) *Store {
+	t.Helper()
 	s := newTestRunner(t)
+	for _, id := range []string{"runner-a", "runner-b", "runner-c", "runner-d"} {
+		if err := s.PutRunner(domain.Runner{ID: id, Status: domain.RunnerStatusOnline}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+func TestRunnerTaskClaimIsExclusive(t *testing.T) {
+	s := newClaimStore(t)
 	putQueuedTask(t, s, "rt-1", "codex", "", 0)
 
 	now := time.Now().UTC()
@@ -174,7 +185,7 @@ func TestAntigravityHeartbeatPreservesSelectedAuthentication(t *testing.T) {
 }
 
 func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
-	s := newTestRunner(t)
+	s := newClaimStore(t)
 	putQueuedTask(t, s, "rt-codex", "codex", "", 0)
 	putQueuedTask(t, s, "rt-claude", "claude-code", "", 0)
 	putQueuedTask(t, s, "rt-pinned", "codex", "runner-c", 0)
@@ -217,7 +228,7 @@ func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
 }
 
 func TestRunnerTaskLeaseLifecycle(t *testing.T) {
-	s := newTestRunner(t)
+	s := newClaimStore(t)
 	seed := putQueuedTask(t, s, "rt-1", "codex", "", 0)
 	seed.Invocation = &domain.RunnerInvocation{
 		CredentialSource: domain.RuntimeAuthPersonal,
@@ -289,7 +300,7 @@ func TestCanceledQueuedRunnerTaskScrubsCredentials(t *testing.T) {
 }
 
 func TestRunnerTaskExpireRequeuesOrFails(t *testing.T) {
-	s := newTestRunner(t)
+	s := newClaimStore(t)
 	retryable := putQueuedTask(t, s, "rt-retry", "codex", "", 0)
 	retryable.MaxAttempts = 2
 	if err := s.PutRunnerTask(retryable); err != nil {

@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/objectstore"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -363,6 +365,13 @@ func (r *PreviewsRepo) PutPreviewBlob(sha256Hex string, content []byte) error {
 		return fmt.Errorf("invalid preview blob sha256")
 	}
 	now := time.Now().UTC()
+	s, err := objectstore.Configured()
+	if err != nil {
+		return err
+	}
+	if s.Eligible(int64(len(content))) {
+		return r.saveRemotePreview(s, sha256Hex, content)
+	}
 	row := previewBlobRow{SHA256: sha256Hex, Content: content, Size: int64(len(content)), Created: &now}
 	return r.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
 }
@@ -372,11 +381,34 @@ func (r *PreviewsRepo) PreviewBlob(sha256Hex string) ([]byte, int64, bool) {
 	if err := r.DB.Where("sha256 = ?", strings.ToLower(strings.TrimSpace(sha256Hex))).Take(&row).Error; err != nil {
 		return nil, 0, false
 	}
+	if row.ObjectToken != "" {
+		s, err := objectstore.Required()
+		if err != nil {
+			return nil, 0, false
+		}
+		data, err := s.Bytes(context.Background(), previewObjectID(row.SHA256), row.ObjectToken, row.Size, row.SHA256)
+		if err != nil {
+			return nil, 0, false
+		}
+		return data, row.Size, true
+	}
 	return row.Content, row.Size, true
 }
 
 func (r *PreviewsRepo) DeletePreviewBlob(sha256Hex string) error {
-	return r.DB.Where("sha256 = ?", strings.ToLower(strings.TrimSpace(sha256Hex))).Delete(&previewBlobRow{}).Error
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row previewBlobRow
+		if err := r.locking(tx).Select("sha256, object_token").Where("sha256 = ?", strings.ToLower(strings.TrimSpace(sha256Hex))).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		if err := queueObject(tx, previewObjectID(row.SHA256), row.ObjectToken); err != nil {
+			return err
+		}
+		return tx.Delete(&row).Error
+	})
 }
 
 func PreviewNotFound(runID string) error {

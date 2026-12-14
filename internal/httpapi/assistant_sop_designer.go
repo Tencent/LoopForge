@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentflow/internal/application/delivery"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 
@@ -510,6 +511,5 @@ func sopDesignerWorkflowsContext(workflows []domain.WorkflowDefinition, projectI
 // enforces: a role of this project, or one another project shares. A role
 // that belongs to no project cannot be saved into a LOOP.
 func workflowCanUseRole(role domain.AgentDefinition, projectID string) bool {
-	owner := strings.TrimSpace(role.ProjectID)
-	return owner != "" && (owner == strings.TrimSpace(projectID) || role.Shared)
+	return delivery.WorkflowCanUseRole(role, projectID)
 }

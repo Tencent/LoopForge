@@ -1,0 +1,40 @@
+# Strategic merge patch. Replace the namespace, API container name, endpoints,
+# image, pool and project ID for your deployment. The Secret must already exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loopforge-api
+  namespace: loopforge
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - name: AGENTFLOW_CLOUD_RUNNER_LABEL
+              value: pool=engineering
+            - name: AGENTFLOW_CLOUD_RUNNER_PROJECTS
+              value: engineering
+            - name: AGENTFLOW_LOCAL_EXECUTION
+              value: "false"
+            - name: AGENTFLOW_OPENSANDBOX_ENDPOINT
+              value: https://sandbox-api.example.com/v1
+            - name: AGENTFLOW_OPENSANDBOX_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: loopforge-opensandbox
+                  key: api-key
+            - name: AGENTFLOW_OPENSANDBOX_RUNNER_SERVER
+              value: https://loopforge.example.com
+            - name: AGENTFLOW_OPENSANDBOX_POOL
+              value: engineering-prod
+            - name: AGENTFLOW_OPENSANDBOX_IMAGE
+              value: registry.example.com/loopforge/runner:v1
+            - name: AGENTFLOW_OPENSANDBOX_SIZE
+              value: "1"
+            - name: AGENTFLOW_OPENSANDBOX_CPU
+              value: "1"
+            - name: AGENTFLOW_OPENSANDBOX_MEMORY
+              value: 2Gi
+            - name: AGENTFLOW_OPENSANDBOX_TTL
+              value: 1h

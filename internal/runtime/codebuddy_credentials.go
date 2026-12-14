@@ -17,24 +17,26 @@ import (
 // configuration, model discovery and completions all use the same service.
 func BindCodeBuddyCredential(argv []string, env map[string]string, credential CodeBuddyCredential, workspace, configRoot string, docker bool) ([]string, error) {
 	environment := strings.TrimSpace(credential.InternetEnvironment)
-	baseURL := strings.TrimSpace(credential.BaseURL)
+	baseURL, err := providerBaseURL(credential.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
+		if baseURL == "" {
+			return nil, domain.ErrCodeBuddyEnterpriseEndpointRequired
+		}
+		environment = strings.ToLower(environment)
+		argv, err = codeBuddyEndpointArgv(argv, strings.TrimRight(baseURL, "/"), environment, workspace, configRoot, docker)
+		if err != nil {
+			return nil, err
+		}
+		baseURL = ""
+	}
+	env["CODEBUDDY_AUTH_TOKEN"] = ""
 	env["CODEBUDDY_API_KEY"] = strings.TrimSpace(credential.APIKey)
 	env["CODEBUDDY_INTERNET_ENVIRONMENT"] = environment
 	env["CODEBUDDY_BASE_URL"] = baseURL
-	if !domain.CodeBuddyUsesEnterpriseEndpoint(environment) {
-		return argv, nil
-	}
-	if baseURL == "" {
-		return nil, domain.ErrCodeBuddyEnterpriseEndpointRequired
-	}
-	if !domain.ValidCLIBaseURL(baseURL) {
-		return nil, fmt.Errorf("CodeBuddy 企业服务地址必须是有效的 HTTP(S) 地址")
-	}
-	env["CODEBUDDY_BASE_URL"] = ""
-	env["CODEBUDDY_AUTH_TOKEN"] = ""
-	environment = strings.ToLower(environment)
-	env["CODEBUDDY_INTERNET_ENVIRONMENT"] = environment
-	return codeBuddyEndpointArgv(argv, strings.TrimRight(baseURL, "/"), environment, workspace, configRoot, docker)
+	return argv, nil
 }
 
 func codeBuddyEndpointArgv(argv []string, endpoint, environment, workspace, configRoot string, docker bool) ([]string, error) {
@@ -79,6 +81,10 @@ func codeBuddyEndpointArgv(argv []string, endpoint, environment, workspace, conf
 	if settingsEnv == nil {
 		settingsEnv = make(map[string]json.RawMessage)
 	}
+	// Do not let old settings override the selected key or enterprise endpoint.
+	delete(settingsEnv, "CODEBUDDY_API_KEY")
+	delete(settingsEnv, "CODEBUDDY_AUTH_TOKEN")
+	delete(settingsEnv, "CODEBUDDY_BASE_URL")
 	settingsEnv["CODEBUDDY_INTERNET_ENVIRONMENT"], _ = json.Marshal(environment)
 	settings["env"], _ = json.Marshal(settingsEnv)
 	settings["endpoint"], _ = json.Marshal(endpoint)

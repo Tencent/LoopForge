@@ -519,3 +519,63 @@ func TestOpeningSOPWorkspaceOnlyHandsOffWhenStopped(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenSandboxConversationDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, preference, explicit string
+		noNative                   bool
+	}{
+		{name: "first-open"},
+		{name: "docker-preference", preference: domain.SandboxDriverDocker},
+		{name: "native-preference", preference: domain.SandboxDriverNative},
+		{name: "explicit-docker", explicit: "business"},
+		{name: "unavailable", noNative: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, user, s := chatSandboxFixture(t)
+			gateway := agentToolGateway{deps: h.deps}
+			s.ExecutionRunnerID = "runner-osb-sandbox-test"
+			runner := domain.Runner{ID: s.ExecutionRunnerID, OS: "linux", RunnerVersion: domain.RunnerVersionCodeBuddyEnterprise, NativeSandboxAvailable: !tc.noNative, Status: domain.RunnerStatusOnline}
+			if err := h.repo.PutRunner(runner); err != nil {
+				t.Fatal(err)
+			}
+			if tc.preference != "" {
+				if _, err := h.repo.PutAssistantPreferences(user.ID, domain.AssistantPreferences{WorkspaceDriver: tc.preference}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, profile := range []domain.SandboxProfile{
+				{ID: "z-local", Name: "Project", ProjectID: s.ProjectID, Driver: domain.SandboxDriverNative},
+				{ID: "a-privileged", Name: "Privileged", ProjectID: s.ProjectID, Driver: domain.SandboxDriverDocker, Dockerfile: repo.GenericDockerSandbox().Dockerfile, Privileged: true},
+				{ID: "a-private", Name: "Private", ProjectID: "other", Driver: domain.SandboxDriverNative},
+			} {
+				if err := h.repo.PutSandbox(profile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: runner.ID}
+			if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{ID: s.ChatSessionID, ProjectID: s.ProjectID, ExecutionTarget: target}); err != nil {
+				t.Fatal(err)
+			}
+			desc := gateway.workspaceOpenDescriptorFor(s)
+			if !json.Valid(desc.InputSchema) || strings.Contains(string(desc.InputSchema)+desc.Description, "generic-docker") || strings.Contains(desc.Description, "a-privileged") || strings.Contains(desc.Description, "a-private") {
+				t.Fatalf("invalid managed environment guide: %s", desc.Description)
+			}
+			bound, err := gateway.bindConversationWorkspace(t.Context(), s, workspaceOpenChoice{SandboxID: tc.explicit})
+			switch {
+			case tc.noNative:
+				if err == nil || !strings.Contains(err.Error(), "bubblewrap") || !strings.Contains(desc.Description, "bubblewrap") || len(h.repo.Runs()) != 0 {
+					t.Fatalf("no native profile: %v", err)
+				}
+			case tc.explicit != "":
+				if err == nil || !strings.Contains(err.Error(), "OpenSandbox") || len(h.repo.Runs()) != 0 {
+					t.Fatalf("explicit Docker was substituted: %v", err)
+				}
+			default:
+				if err != nil || bound.Run.WorkflowSnapshot.SandboxProfileID != "z-local" || !strings.Contains(desc.Description, "默认使用 z-local") {
+					t.Fatalf("default = %q, %v", bound.Run.WorkflowSnapshot.SandboxProfileID, err)
+				}
+			}
+		})
+	}
+}

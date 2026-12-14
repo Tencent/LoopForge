@@ -49,6 +49,47 @@ func waitGroupWithGrace(wg *sync.WaitGroup, grace time.Duration) bool {
 	}
 }
 
+// A cancelled node can take longer to leave its workspace than a lease lasts.
+// Keep the generation fenced until the scheduler has drained the nodes and
+// stored their checkpoint. Never reconcile new work during that interval.
+// The scheduler must stop and join this goroutine before releasing the lease.
+func (e *Engine) startRunHeartbeat(ctx context.Context, cancel context.CancelFunc, runID string, generation int) func() {
+	stop := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		interval := e.leaseTTL / 3
+		if interval <= 0 {
+			interval = time.Second
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if err := e.renewRunLease(runID, generation); err != nil {
+					cancel()
+					return
+				}
+				if ctx.Err() != nil {
+					continue
+				}
+				if e.runControlRequested(runID) {
+					cancel()
+					continue
+				}
+				e.reconcileNodeExecutions(runID)
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-heartbeatDone
+	}
+}
+
 func (e *Engine) execute(ctx context.Context, runID string) {
 	r, ok := e.repo.RunProgress(runID)
 	if !ok || r.IsWorkspace() || r.HistoricalGroup() || r.Status == "queued" || r.AdmissionState == "unstarted" {
@@ -64,7 +105,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		return
 	}
 	if r.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
 			e.finishAt(runID, r.Generation, "failed", err.Error())
 			e.clearRunning(runID)
 			return
@@ -73,32 +114,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	generation := r.Generation
 	lang := locale.Language(r.ExecutionContext.Language)
 	ctx, cancel := context.WithCancel(ctx)
-	heartbeatDone := make(chan struct{})
-	go func() {
-		defer close(heartbeatDone)
-		interval := e.leaseTTL / 3
-		if interval <= 0 {
-			interval = time.Second
-		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := e.renewRunLease(runID, generation); err != nil {
-					cancel()
-					return
-				}
-				if e.runControlRequested(runID) {
-					cancel()
-					return
-				}
-				e.reconcileNodeExecutions(runID)
-			}
-		}
-	}()
+	stopHeartbeat := e.startRunHeartbeat(ctx, cancel, runID, generation)
 	// Branches run as soon as their dependencies succeed; no wave waits for
 	// its slowest member. inflight is shared with the node goroutines, which
 	// remove themselves and wake the loop when they finish.
@@ -125,7 +141,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	defer func() {
 		cancel()
 		waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
-		<-heartbeatDone
+		stopHeartbeat()
 		_ = e.repo.ReleaseRunLease(runID, e.instanceID, generation)
 		e.mu.Lock()
 		delete(e.running, runID)
@@ -585,7 +601,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 	}
 	if currentLease.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts(), currentLease.ExecutionContext); err != nil {
 			failNode(err, false)
 			return
 		}
@@ -778,15 +794,21 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if !stagingCheckout {
 			return nil
 		}
+		if current.ExecutionContext.IsEvolutionReplay() && len(current.RepositoryContexts()) > 0 {
+			return e.materializeGitReplay(checkoutCtx, current, sb.Workspace())
+		}
 		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
 			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
+		}
+		if len(current.RepositoryContexts()) > 0 {
+			e.captureCheckoutPins(checkoutCtx, current, sb.Workspace())
 		}
 		for _, rc := range current.RepositoryContexts() {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + rc.WorkBranch, Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "workBranch": rc.WorkBranch}})
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
+		if current.ExecutionContext.IsEvolutionReplay() || ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}

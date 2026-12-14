@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/opensandbox"
 	"agentflow/internal/preview"
 	"agentflow/internal/runtime"
 
@@ -277,6 +278,11 @@ func runnerWorkspaceSSHKnownHosts(ctx context.Context, request domain.RunnerWork
 // send delivers one request; sent reports whether it reached the socket's
 // queue, after which it must not be retried elsewhere.
 func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, bool, error) {
+	if opensandbox.IsAttached(conn.runnerID) {
+		if err := checkExternalWorkspace(ctx, conn.runnerID, request); err != nil {
+			return domain.RunnerWorkspaceResponse{Status: http.StatusServiceUnavailable, Code: domain.WorkspaceErrorConversationSetup, Error: err.Error()}, false, nil
+		}
+	}
 	if request.Sandbox != nil && request.Sandbox.Profile.Privileged && !conn.supportsPrivilegedSandbox {
 		return domain.RunnerWorkspaceResponse{
 			Status: http.StatusConflict, Code: domain.WorkspaceErrorConversationSetup, Error: domain.RunnerPrivilegedSandboxUpgradeMessage,
@@ -699,6 +705,12 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 	runner, ok := h.runnerSessionAuth(c)
 	if !ok {
 		return
+	}
+	if opensandbox.IsAttached(runner.ID) {
+		if err := checkExternalLease(c.Request.Context(), runner.ID); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	ws, err := runnerWSUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {

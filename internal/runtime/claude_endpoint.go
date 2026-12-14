@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 
@@ -10,9 +11,17 @@ import (
 // BindClaudeCodeCredential selects exactly one authentication variable for a
 // personal key or gateway token. A runner's local login stays independent.
 func BindClaudeCodeCredential(env map[string]string, credential, baseURL string) bool {
+	return bindClaudeCodeCredential(env, credential, baseURL) == nil
+}
+
+func bindClaudeCodeCredential(env map[string]string, credential, baseURL string) error {
 	secret, mode := domain.SplitClaudeCodeCredential(credential)
 	if secret == "" {
-		return false
+		return errors.New("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+	}
+	baseURL, err := providerBaseURL(baseURL)
+	if err != nil {
+		return err
 	}
 	env["ANTHROPIC_API_KEY"] = ""
 	env["ANTHROPIC_AUTH_TOKEN"] = ""
@@ -23,7 +32,7 @@ func BindClaudeCodeCredential(env map[string]string, credential, baseURL string)
 		env["ANTHROPIC_API_KEY"] = secret
 	}
 	BindClaudeCodeEndpoint(env, baseURL)
-	return true
+	return nil
 }
 
 // BindClaudeCodeEndpoint configures the Anthropic Messages endpoint and its

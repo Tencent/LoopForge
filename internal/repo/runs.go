@@ -1438,6 +1438,9 @@ func (r *RunsRepo) DeleteRun(id string) error {
 				return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", ErrWorkspaceInUse)
 			}
 		}
+		if err := queueRunObjects(tx, id); err != nil {
+			return err
+		}
 		for _, table := range []string{"run_nodes", "run_events", "run_telemetry", "run_logs", "run_artifacts", "run_artifact_blob_chunks", "run_artifact_blobs", "run_evals", "run_workspace_checkpoint_chunks", "run_workspace_checkpoints", "run_issue_assets"} {
 			if err := tx.Table(table).Where("run_id = ?", id).Delete(nil).Error; err != nil {
 				return fmt.Errorf("runs delete %s: %w", id, err)
@@ -1997,6 +2000,18 @@ func (r *RunsRepo) DumpRunLogs(runID, nodeID string) ([]domain.LogRecord, error)
 
 // ---------- Telemetry pages ----------
 
+// Keep these expressions aligned with migrations/001_run_obs_generated_columns.sql.
+// A fresh Open() adds the event tables before that deployment migration runs.
+const (
+	coverageAdapterJSON = "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.source.adapter')), ''), 'unknown')"
+	coverageLevelJSON   = "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), ''), 'info')"
+)
+
+func missingObservationColumn(err error) bool {
+	var server *mysql.MySQLError
+	return errors.As(err, &server) && server.Number == 1054
+}
+
 func (r *RunsRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, before int64, afterSet, beforeSet bool, limit int) (TelemetryPage, error) {
 	limit = clampPageLimit(limit)
 	var row runRow
@@ -2006,7 +2021,14 @@ func (r *RunsRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, befor
 	if r.isMySQL() {
 		nodeWhere, nodeArgs := r.nodeIDFilter("$.nodeId", nodeID)
 		adapterFilter := adapterSQLFilter(adapter)
-		raws, hasMore, err := r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, adapterFilter, after, before, afterSet, beforeSet, limit)
+		query := func(filter sqlFilter) ([][]byte, bool, error) {
+			return r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, filter, after, before, afterSet, beforeSet, limit)
+		}
+		raws, hasMore, err := query(adapterFilter)
+		if adapterFilter.clause != "" && missingObservationColumn(err) {
+			// Before migration 001, retain filtering and pagination in SQL.
+			raws, hasMore, err = query(adapterSQLFilterFor(adapter, coverageAdapterJSON))
+		}
 		if err != nil {
 			return TelemetryPage{}, err
 		}
@@ -2041,17 +2063,23 @@ type sqlFilter struct {
 
 // adapterSQLFilter filters on the MySQL generated `adapter` column.
 func adapterSQLFilter(adapter string) sqlFilter {
+	return adapterSQLFilterFor(adapter, "adapter")
+}
+
+// expr is either the generated column or its constant SQL expression. The
+// requested adapter remains a bound parameter.
+func adapterSQLFilterFor(adapter, expr string) sqlFilter {
 	switch strings.TrimSpace(adapter) {
 	case "", "all":
 		return sqlFilter{}
 	case "hooks":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
+		return sqlFilter{clause: " AND " + expr + " IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
 	case "otel":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + expr + " IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	case "live":
-		return sqlFilter{clause: " AND adapter NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + expr + " NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	default:
-		return sqlFilter{clause: " AND adapter=?", args: []any{strings.TrimSpace(adapter)}}
+		return sqlFilter{clause: " AND " + expr + "=?", args: []any{strings.TrimSpace(adapter)}}
 	}
 }
 

@@ -41,9 +41,9 @@ func TestQueuedTaskWithLegacyRequirementsKeepsCodexLoginRelay(t *testing.T) {
 				t.Fatal("loading a task changed its saved requirements")
 			}
 			if tc.wantRelay {
-				_, withRelay, _ := runSandboxKey(task, requirements, resources)
+				_, withRelay, _ := runSandboxKey(task, task.Workspace, requirements, resources)
 				requirements.RunnerLoginRelay = false
-				_, withoutRelay, _ := runSandboxKey(task, requirements, resources)
+				_, withoutRelay, _ := runSandboxKey(task, task.Workspace, requirements, resources)
 				if withRelay == withoutRelay {
 					t.Fatal("Codex login would reuse the container without the relay network")
 				}

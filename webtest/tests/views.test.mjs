@@ -55,3 +55,34 @@ test('run status filter buttons switch the active filter', async (t) => {
     assert.ok(app.document.querySelector(`#runFilters [data-run-filter="${filter}"]`).classList.contains('active'), filter);
   }
 });
+
+test('workspace navigation releases the issue drawer and ignores a late detail response', async t => {
+  const app = await loadApp({ hash: '#/workspace' });
+  t.after(app.close);
+  const drawer = app.document.querySelector('#issueDetailDrawer');
+  const issue = { id: 'new-issue', projectId: 'project-1', title: 'New issue', status: 'backlog' };
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  app.router.get('/api/issues/new-issue', () => response);
+  app.router.get('/api/issues/new-issue/requirement', {});
+  assert.equal(app.evaluate('state.currentView'), 'workspace');
+  const opening = app.evaluate("openIssueDetail('new-issue')");
+  assert.ok(drawer.classList.contains('open'));
+  app.window.location.hash = '#/workspace/squad/new-issue';
+  await settle(3);
+  finish({ issue });
+  await opening;
+  assert.equal(app.evaluate('state.drawerOpen'), false);
+  assert.equal(drawer.classList.contains('open'), false);
+  assert.equal(drawer.getAttribute('aria-hidden'), 'true');
+  assert.equal(app.evaluate('state.issueDetailData'), null);
+  assert.equal(app.window.location.hash, '#/workspace/squad/new-issue');
+
+  await app.evaluate("openIssueDetail('new-issue')");
+  assert.equal(app.evaluate('state.issueDetailData.issue.id'), issue.id);
+  assert.ok(drawer.classList.contains('open'));
+  app.window.location.hash = '#/workspace';
+  await settle(3);
+  assert.equal(drawer.classList.contains('open'), false);
+  assert.equal(drawer.getAttribute('aria-hidden'), 'true');
+});

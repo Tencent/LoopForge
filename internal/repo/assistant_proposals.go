@@ -21,7 +21,10 @@ func (r *AssistantRepo) PutAssistantSessionIfUnchanged(userID int64, next, expec
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", assistantRecordID(next.ID), userID).Take(&row).Error; err != nil {
 			return err
 		}
-		old := decodeAssistantSession(row)
+		old, err := decodeLockedAssistantTranscript(tx, row)
+		if err != nil {
+			return err
+		}
 		a, _ := json.Marshal(old.Messages)
 		b, _ := json.Marshal(expected.Messages)
 		if !old.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(a, b) {

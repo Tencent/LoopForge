@@ -264,8 +264,10 @@ type BrowserRequest struct {
 	Height    int    `json:"height,omitempty"`
 	// FrameWidth caps panel frames at the device pixels the panel shows, so
 	// a wide viewport is not shipped at full size to a narrow dock.
-	FrameWidth int                 `json:"frameWidth,omitempty"`
-	Events     []BrowserInputEvent `json:"events,omitempty"`
+	FrameWidth int `json:"frameWidth,omitempty"`
+	// Optional display preference for resize. Omission keeps legacy clients on JPEG.
+	FrameProfile string              `json:"frameProfile,omitempty"`
+	Events       []BrowserInputEvent `json:"events,omitempty"`
 	// Agent-driven operations (snapshot/click/type/press) address elements by
 	// the refs returned in the latest snapshot.
 	Ref    string `json:"ref,omitempty"`

@@ -60,43 +60,22 @@
 
 
 /* ---------- Project bar ---------- */
-#issuesView .project-context-bar {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  gap: 0;
-  min-height: 0;
-  margin: 0 0 16px;
-  padding: 0;
-  border: 1px solid var(--hui-border);
-  border-radius: 13px;
-  background: var(--hui-surface);
-  box-shadow: none;
-  overflow: hidden;
-}
-#issuesView .project-context-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
-#issuesView .project-context-main > div { flex: 1; min-width: 0; }
-#issuesView .project-context-mark { flex: none; width: 38px; height: 38px; border-radius: 10px; box-shadow: none; color: #fff; font: 600 12px/1 var(--hui-sans); letter-spacing: .02em; }
-#issuesView .project-context-main small,
-#issuesView .project-context-main b,
-#issuesView .project-context-main p { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#issuesView .project-context-main small { color: var(--hui-tertiary); font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; }
-#issuesView .project-context-main b { margin: 0; color: var(--hui-text); font-size: 14px; font-weight: 600; }
-#issuesView .project-context-main p { margin: 1px 0 0; color: var(--hui-muted); font-size: 12.5px; }
-#issuesView .project-context-metrics { flex: none; display: flex; align-self: stretch; gap: 2px; padding: 6px; border-left: 1px solid var(--hui-border); width: auto; height: auto; flex-wrap: nowrap; }
+#issuesView .project-context-bar { display:block; margin:0 0 16px; padding:0 0 12px; border:0; border-bottom:1px solid var(--hui-border-soft); border-radius:0; background:transparent; box-shadow:none; }
+#issuesView .project-context-main[hidden] { display:none; }
+#issuesView .project-context-metrics { display:flex; gap:4px; padding:0; width:100%; border:0; align-items:center; }
 #issuesView .project-context-metrics > :is(button, div) {
-  flex: none;
-  min-width: 92px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  transition: background .18s var(--hui-ease-flow);
+  flex:none;
+  display:flex;
+  flex-direction:row;
+  gap:8px;
+  align-items:center;
+  min-width:0;
+  padding:7px 12px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  color:inherit;
+  transition:background .18s var(--hui-ease-flow);
 }
 #issuesView .project-context-metrics > button { cursor: pointer; }
 #issuesView .project-context-metrics > button:hover { background: var(--hui-canvas); }
@@ -105,10 +84,10 @@
 #issuesView .project-context-metrics > button.on { background: var(--hui-accent-soft); }
 #issuesView .project-context-metrics > button.on :is(span, b) { color: var(--hui-accent); }
 #issuesView .project-context-metrics span { color: var(--hui-muted); font-size: 12px; white-space: nowrap; }
-#issuesView .project-context-metrics b { max-width: none; margin-top: 2px; color: var(--hui-text); font-size: 18px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+#issuesView .project-context-metrics b { max-width: none; margin: 0; color: var(--hui-text); font-size: 13px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 #issuesView .project-context-metrics .danger b { color: var(--hui-error); }
-#issuesView .project-context-metrics .project-default-sop { min-width: 200px; cursor: default; }
-#issuesView .project-context-metrics .project-default-sop b { max-width: 190px; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+#issuesView .project-context-metrics .project-default-sop { margin-inline-start: auto; cursor: default; }
+#issuesView .project-context-metrics .project-default-sop b { max-width: 190px; margin-top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
 
 /* ---------- Toolbar ---------- */
 #issuesView .issue-toolbar {
@@ -328,9 +307,9 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-relation-tags > .is
 #issuesView .issue-stage-cell { overflow: hidden; }
 #issuesView .issue-status-cell { color:var(--hui-muted); font-size:12px; }
 #issuesView .issue-load-status:not([hidden]) { display:flex; align-items:center; gap:8px; padding:8px 12px; color:var(--hui-muted); font-size:13px; }
-#issuesView .issue-first-delivery { position:relative; margin:0 0 12px; padding:8px 12px; color:var(--hui-muted); }
+#issuesView .issue-first-delivery { position:relative; margin:0 0 18px; padding:16px 20px; background:var(--hui-canvas); border-radius:12px; color:var(--hui-muted); }
 /* The links sit on the summary row so the opened guide can use the full width. */
-#issuesView .issue-first-delivery-links { position:absolute; top:6px; right:12px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
+#issuesView .issue-first-delivery-links { position:absolute; top:14px; right:20px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
 #issuesView .issue-first-delivery summary { width:fit-content; cursor:pointer; font-size:13px; line-height:28px; }
 #issuesView .issue-first-delivery details[open] summary { color:var(--hui-text); font-weight:500; }
 #issuesView .issue-first-delivery-body { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:12px 28px; margin-top:10px; }
@@ -348,9 +327,6 @@ html[data-theme="dark"] #issuesView .issue-title-cell .issue-relation-tags > .is
 #issuesView .issue-first-delivery-prep p b { color:var(--hui-text); font-weight:500; }
 #issuesView .issue-first-delivery-tag { padding:0 6px; border-radius:4px; background:var(--hui-soft); color:var(--hui-tertiary); font-size:11px; font-weight:400; line-height:18px; }
 #issuesView .issue-first-delivery-prep li.is-todo .issue-first-delivery-tag { color:var(--hui-warn); }
-#issuesView .project-context-main .project-first-delivery-entry { display:inline-flex; align-items:center; gap:5px; margin:4px 0 0; padding:0; border:0; background:none; color:var(--hui-accent); font:inherit; font-size:12.5px; cursor:pointer; }
-#issuesView .project-context-main .project-first-delivery-entry:hover { text-decoration:underline; text-underline-offset:3px; }
-#issuesView .project-context-main .project-first-delivery-entry:focus-visible { outline:2px solid var(--hui-accent); outline-offset:2px; border-radius:3px; }
 #issuesView .issue-table-empty .button { margin-top:6px; }
 #issuesView .issue-table-empty .button .harness-icon { width:14px; height:14px; }
 @media (max-width: 900px) {
@@ -450,6 +426,30 @@ html[data-theme="dark"] #issuesView .issue-progress-cell:is(.warn, .confirm) b {
 #issuesView .kanban-empty { display: grid; justify-items: center; gap: 6px; margin: 0; padding: 26px 8px; border: 1px dashed var(--hui-border-strong); border-radius: 10px; background: transparent; color: var(--hui-tertiary); font-size: 12.5px; }
 #issuesView .kanban-empty .harness-icon { width: 16px; height: 16px; }
 
+/* The header and the empty canvas share one creation action. */
+#issuesView.is-issue-start :is(.issue-toolbar,.project-context-bar,.issue-heading-actions #newIssue),
+#issuesView .issue-first-delivery:has(details:not([open])) { display:none !important; }
+#issuesView .issue-start {
+  flex:1;
+  display:grid;
+  justify-items:center;
+  align-content:center;
+  text-align:center;
+  padding:24px 16px clamp(40px,13vh,128px);
+  min-height:min(52vh,420px);
+}
+#issuesView .issue-start-paper { width:164px; height:auto; color:var(--hui-accent); }
+#issuesView .issue-start h2 { margin:16px 0 8px; font:600 21px/1.35 var(--hui-sans); color:var(--hui-text); }
+#issuesView .issue-start p { max-width:40em; margin:0; font:400 14px/1.65 var(--hui-sans); text-wrap:balance; color:var(--hui-muted); }
+#issuesView .issue-start .button { margin-top:24px; padding-inline:20px; min-height:38px; }
+#issuesView .issue-table-card > .issue-table-empty { flex:1; align-content:center; border:0; }
+#issuesView .issue-table-head > span { padding-inline:10px; }
+#issuesView .issue-title-cell > b[role=button]:focus-visible { outline:2px solid var(--hui-accent); outline-offset:2px; }
+#issuesView .issue-source-cell:has(.issue-jira-key) { flex-direction:column; align-items:flex-start; }
+#issuesView .issue-source-chip.tone-jira { color:var(--hui-info); background:color-mix(in srgb, var(--hui-info) 8%, transparent); border:0; }
+#issuesView .issue-source-cell .issue-jira-key { max-width:100%; }
+#issuesView .issue-source-cell .issue-jira-key { display:block; margin-top:2px; color:var(--hui-muted); font:11px/1.3 var(--hui-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
 /* ---------- Responsive ---------- */
 /* product-v4.css wraps every page heading/toolbar below 1140px with !important;
    this page keeps a single row until 960px. */
@@ -475,16 +475,73 @@ html[data-theme="dark"] #issuesView .issue-progress-cell:is(.warn, .confirm) b {
   #issuesView .issue-heading { flex-direction: column; align-items: flex-start !important; gap: 14px !important; }
   #issuesView .issue-heading-actions { width: auto !important; flex-wrap: wrap !important; }
   #issuesView .project-context-bar { flex-direction: column; align-items: stretch !important; }
-  #issuesView .project-context-main { box-sizing: border-box; width: 100%; align-self: stretch; }
-  #issuesView .project-context-metrics { width: auto !important; border-left: 0; border-top: 1px solid var(--hui-border); overflow-x: auto; flex-wrap: nowrap !important; }
+
+  #issuesView .project-context-metrics { width: auto !important; overflow-x: auto; flex-wrap: nowrap !important; }
   #issuesView .issue-toolbar { flex-wrap: wrap !important; }
   #issuesView .issue-search { flex: 1 1 100% !important; min-width: 0 !important; }
   #issuesView .issue-view-toggle,
   #issuesView .issue-view-toggle.sliding-tabs[data-sliding-tabs] { margin-left: 0 !important; }
 }
 
+@media (max-width:760px) {
+  #issuesView .issue-table-scroll > .issue-table { min-width:0; }
+  #issuesView .issue-table-head:not(:has(.issue-select-cell)),
+  #issuesView .issue-table-head > span { display:none; }
+  #issuesView .issue-table-body > .issue-table-row {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(98px,1fr);
+    grid-template-areas:"key source priority" "title title title" "owner status stage" "progress actions actions";
+    gap:10px 6px;
+    padding:15px 12px;
+  }
+  #issuesView .issue-table-selectable .issue-table-body > .issue-table-row {
+    grid-template-areas:"select key source" "title title title" "owner priority stage" "progress actions actions";
+  }
+  #issuesView .issue-table-body > .issue-table-row > div { min-width:0; padding:0; }
+  #issuesView .issue-table-row :is(.issue-repository-cell,.issue-workflow-cell),
+  #issuesView .issue-table-selectable .issue-status-cell { display:none; }
+  #issuesView .issue-table-body .issue-select-cell { grid-area:select; justify-self:start; }
+  #issuesView .issue-key-cell { grid-area:key; }
+  #issuesView .issue-title-cell { grid-area:title; }
+  #issuesView .issue-title-cell > b { white-space:normal; overflow-wrap:anywhere; text-align:start; }
+  #issuesView .issue-source-cell { grid-area:source; }
+  #issuesView .issue-priority-cell { grid-area:priority; }
+  #issuesView .issue-status-cell { grid-area:status; }
+  #issuesView .issue-assignee-cell { grid-area:owner; }
+  #issuesView .issue-stage-cell { grid-area:stage; }
+  #issuesView .issue-progress-cell { grid-area:progress; }
+  #issuesView .issue-actions-cell { grid-area:actions; justify-self:end; }
+}
+@media (max-width:640px) {
+  #issuesView .issue-heading h1 { font-size:22px; }
+  #issuesView .issue-heading-actions { gap:6px !important; }
+  #issuesView .issue-heading-actions > .button:not(.hui-icon-button), #issuesView #issueHeadingMore { padding-inline:10px; }
+  #issuesView .issue-heading-actions #newIssue { order:-1; }
+  #issuesView .issue-start { padding:16px 0 44px; }
+  #issuesView .issue-start p { max-width:21em; }
+  #issuesView .issue-start-paper { width:134px; }
+  #issuesView .issue-toolbar > select, #issuesView .issue-toolbar > .hui-select-trigger { flex:1 1 42%; max-width:none; }
+  #issuesView .project-context-metrics { max-width:100%; }
+}
 @media (prefers-reduced-motion: reduce) {
   #issuesView *,
   #issuesView *::after,
   .issue-action-popover { transition: none !important; animation: none !important; }
+}
+
+/* Unplanned requirements have no execution metadata yet. */
+@media (min-width: 761px) {
+  #issuesView .issue-table-scroll > .issue-table.issue-planning-queue {
+    --planning-cols: var(--issue-col-key,76px) minmax(174px,2fr) minmax(88px,.6fr) minmax(104px,.8fr) 84px minmax(84px,.6fr) 136px;
+    --issue-cols: var(--planning-cols);
+    min-width: max(100%,calc(var(--issue-col-key,76px) + 670px));
+  }
+  #issuesView .issue-table-scroll > .issue-table.issue-planning-queue.issue-table-selectable {
+    --issue-cols: 44px var(--planning-cols);
+    min-width: max(100%,calc(var(--issue-col-key,76px) + 714px));
+  }
+  #issuesView .issue-planning-queue .issue-table-head > span:is(:nth-of-type(5),:nth-of-type(7),:nth-of-type(9),:nth-of-type(10)),
+  #issuesView .issue-planning-queue .issue-table-row > :is(.issue-repository-cell,.issue-workflow-cell,.issue-stage-cell,.issue-progress-cell) { display:none; }
+  #issuesView .issue-planning-queue .issue-source-cell:has(.issue-jira-key) { flex-direction:row; align-items:center; gap:6px; }
+  #issuesView .issue-planning-queue .issue-source-cell .issue-jira-key { margin-top:0; }
 }

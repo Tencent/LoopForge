@@ -98,6 +98,11 @@ type daemonState struct {
 }
 
 func (st daemonState) usable() bool {
+	if domain.IsOpenSandboxRunner(st.RunnerID) {
+		// Managed tokens live for only five minutes. A restart must resume
+		// the unexpired, server-bound session, not replay the single-use ticket.
+		return st.ServerURL != "" && st.SessionToken != "" && st.ExpiresAt.After(time.Now())
+	}
 	return st.RunnerID != "" && st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute)))
 }
 
@@ -177,16 +182,23 @@ func trimTrailingSlash(s string) string {
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	started := time.Now()
 	if err := d.ensureRegistered(ctx); err != nil {
 		return err
 	}
-	d.refreshRuntimes(ctx)
+	// A successful scan always includes the built-in runtimes. Preserve
+	// the startup retry when discovery could not acquire a managed lease.
+	if len(d.currentRuntimes()) == 0 && ctx.Err() == nil {
+		d.refreshRuntimes(ctx)
+	}
+	log.Printf("runner ready to claim tasks in %s", time.Since(started).Round(time.Millisecond))
 	claimCtx, cancelClaim := context.WithCancel(ctx)
 	defer cancelClaim()
 	d.cancelClaimLoop = cancelClaim
 	if goruntime.GOOS == "darwin" && !d.cfg.DisableAutoUpdate {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
+	go runtime.MaintainRepositoryCaches(ctx)
 	go d.rescanLoop(ctx, 5*time.Minute)
 	heartbeatDone := make(chan struct{})
 	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
@@ -320,6 +332,7 @@ func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()
 	defer d.registerMu.Unlock()
 	if d.client.sessionToken() != "" {
+		d.refreshRuntimes(ctx)
 		return nil
 	}
 	st, err := d.loadState()
@@ -336,6 +349,8 @@ func (d *Daemon) ensureRegistered(ctx context.Context) error {
 		st = daemonState{RunnerID: st.RunnerID}
 	}
 	if st.usable() {
+		// A resumed session bypasses registerLocked and needs a fresh scan.
+		d.refreshRuntimes(ctx)
 		d.client.SetSession(st.SessionToken)
 		if st.ServerURL == "" {
 			st.ServerURL = d.cfg.ServerURL
@@ -404,6 +419,7 @@ func (d *Daemon) reregister(ctx context.Context) error {
 // ---------- runtime discovery ----------
 
 func (d *Daemon) refreshRuntimes(ctx context.Context) {
+	started := time.Now()
 	var runtimes []domain.RunnerRuntime
 	if d.cfg.ManagedCLIRoot == "" {
 		runtimes = DetectRuntimes(ctx, d.cfg.ExtraBinaries)
@@ -415,9 +431,13 @@ func (d *Daemon) refreshRuntimes(ctx context.Context) {
 			return
 		}
 	}
+	if ctx.Err() != nil {
+		return // never publish a partially canceled scan
+	}
 	d.mu.Lock()
 	d.runtimes = runtimes
 	d.mu.Unlock()
+	log.Printf("runner runtime discovery: %d runtimes in %s", len(runtimes), time.Since(started).Round(time.Millisecond))
 }
 
 func (d *Daemon) currentRuntimes() []domain.RunnerRuntime {
@@ -436,7 +456,16 @@ func (d *Daemon) availableProviders() []string {
 	return providers
 }
 
+func runnerSandboxIdleTimeout() time.Duration {
+	ttl := procwatch.DurationEnv("AGENTFLOW_RUNNER_SANDBOX_IDLE_TIMEOUT", runSandboxIdleTTL)
+	if ttl < time.Minute {
+		return runSandboxIdleTTL
+	}
+	return ttl
+}
+
 func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
+	idleTimeout := runnerSandboxIdleTimeout()
 	helperSynced := false
 	if d.dockerHelperSyncDone != nil {
 		helperSynced = d.refreshDockerRunnerHelper(ctx, false)
@@ -453,7 +482,7 @@ func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
 			if d.dockerHelperSyncDone != nil {
 				helperSynced = d.refreshDockerRunnerHelper(ctx, helperSynced)
 			}
-			d.reapIdleRunSandboxes(ctx, runSandboxIdleTTL)
+			d.reapIdleRunSandboxes(ctx, idleTimeout)
 		}
 	}
 }
@@ -1237,6 +1266,8 @@ func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.Reposit
 			WorkspaceDir:              repository.Dir,
 			CloneURL:                  repository.CloneURL,
 			BaseBranch:                repository.Ref,
+			ReferenceOnly:             repository.ReferenceOnly,
+			ReadOnly:                  repository.ReferenceOnly,
 			WorkBranch:                repository.WorkBranch,
 			RequireExistingWorkBranch: repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       repository.CreateNewWorkBranch,
@@ -1423,7 +1454,7 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	// The clone's credential helper is scoped to the command. Origin keeps
 	// the clean URL and the token never lands in .git/config.
 	ref, workBranch := strings.TrimSpace(repo.Ref), strings.TrimSpace(repo.WorkBranch)
-	options := gitwork.CloneOptions{Shallow: repo.ShallowClone}
+	options := gitwork.CloneOptions{Shallow: repo.ShallowClone || repo.ReferenceOnly}
 	var args []string
 	if ref != "" {
 		args = append(args, "--branch", ref)
@@ -1449,6 +1480,9 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 		var cancel context.CancelFunc
 		cloneCtx, cancel = context.WithTimeout(cloneCtx, watch.Timeout)
 		defer cancel()
+	}
+	if repo.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(cloneCtx, workspace)
 	}
 	if repo.RequireExistingWorkBranch {
 		return checkoutExistingRepositoryBranch(cloneCtx, workspace, repo)
