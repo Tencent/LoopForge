@@ -53,6 +53,9 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     normalizeRoleName: name => String(name || "").trim().toLowerCase(),
     agentOwnerLabels: () => new Map(),
     agentReferenceWorkflows: () => new Map(),
+    // flow-palette.js labels roles by the nodes that use them; app.js derives
+    // the map from the open draft. No node references a role here.
+    agentReferenceNodes: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
