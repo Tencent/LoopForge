@@ -131,7 +131,7 @@ func catalogName(name string) (string, error) {
 
 func (r *CatalogRepo) PutAgent(v domain.AgentDefinition) error {
 	if strings.TrimSpace(v.ID) == "" {
-		return errors.New("agent id and name are required")
+		return errors.New("agent id is required")
 	}
 	name, err := catalogName(v.Name)
 	if err != nil {
