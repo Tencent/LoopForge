@@ -19,7 +19,7 @@ func TestSOPNodeRunsChildAndHandsOffArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	run := startSOPArtifactHandoff(t, s)
 	waitFor(t, s, run.ID, "succeeded")
 	finished, _ := s.Run(run.ID)
@@ -46,7 +46,7 @@ func TestSOPNodeArtifactWriteFailureKeepsSuccessfulChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	if err := s.DB.Exec("CREATE TRIGGER reject_import BEFORE INSERT ON run_artifacts " +
 		"WHEN NEW.node_id = 'prd-sop' BEGIN SELECT RAISE(ABORT, 'artifact write rejected'); END").Error; err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func startSOPArtifactHandoff(t *testing.T, s *repo.Store) domain.Run {
 	if err := s.PutWorkflow(parent); err != nil {
 		t.Fatal(err)
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.Start(parent.ID, "做徽章")
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestSOPChildSuccessDoesNotDeliverParentIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	issue := domain.Issue{ID: "issue-sop-child", ProjectID: "p", Title: "t", Status: "todo", Kind: "requirement"}
 	if err := s.PutIssue(issue); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestSOPChildSuccessDoesNotDeliverParentIssue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.StartWithRepositoriesContext(parent.ID, "x", nil, domain.TelemetryContext{IssueID: issue.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestSOPNodeReattachesChildAfterDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	marker := filepath.Join(t.TempDir(), "go")
 	child := domain.WorkflowDefinition{
 		ID: "slow-child", Name: "Slow child", SandboxProfileID: "test-native",
@@ -203,7 +203,7 @@ func TestSOPNodeReattachesChildAfterDrain(t *testing.T) {
 		t.Fatalf("drain cancelled the child LOOP: %s", c.Status)
 	}
 
-	b := New(s, runtime.NewManagerWithLimit(root, 2))
+	b := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(root, 2))
 	b.ConfigureExecution("worker-b", "shared-host", 2*time.Second, true)
 	if claimed := b.ResumeInterruptedRuns(); len(claimed) != 2 {
 		t.Fatalf("claimed %v", claimed)
@@ -254,7 +254,7 @@ func TestSOPNodePauseCascadesAndReusesFinishedChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	marker := filepath.Join(t.TempDir(), "go")
 	child := domain.WorkflowDefinition{
 		ID: "pause-child", Name: "Child", SandboxProfileID: "test-native",
@@ -269,7 +269,7 @@ func TestSOPNodePauseCascadesAndReusesFinishedChild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +316,7 @@ func TestSOPNodeRepointedWhilePausedStartsNewChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	marker := filepath.Join(t.TempDir(), "go")
 	oldChild := domain.WorkflowDefinition{
 		ID: "old-child", Name: "Old", SandboxProfileID: "test-native",
@@ -335,7 +335,7 @@ func TestSOPNodeRepointedWhilePausedStartsNewChild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func pauseParentThen(t *testing.T, cancelInstead bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	marker := filepath.Join(t.TempDir(), "go")
 	child := domain.WorkflowDefinition{
 		ID: "resume-child", Name: "Child", SandboxProfileID: "test-native",
@@ -416,7 +416,7 @@ func pauseParentThen(t *testing.T, cancelInstead bool) {
 			t.Fatal(err)
 		}
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +462,7 @@ func TestSOPChildRetryResumesFailedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	marker := filepath.Join(t.TempDir(), "ok")
 	child := domain.WorkflowDefinition{
 		ID: "flaky-child", Name: "Child", SandboxProfileID: "test-native",
@@ -481,7 +481,7 @@ func TestSOPChildRetryResumesFailedParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -555,8 +555,8 @@ func TestSOPNodeFollowsCancelledChildOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	t.Cleanup(s.Close)
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	parentID, childID, _ := startPausedParentWithChild(t, s, e, "cancelled", false)
 	if err := e.Cancel(childID); err != nil {
 		t.Fatal(err)
@@ -578,8 +578,8 @@ func TestSOPRetryEarlierNodeCancelsLiveChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	t.Cleanup(s.Close)
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	parentID, oldChild, marker := startPausedParentWithChild(t, s, e, "orphan", true)
 	if err := e.Retry(parentID, "first", "", ""); err != nil {
 		t.Fatal(err)
@@ -601,7 +601,7 @@ func TestSOPChildPassResumesFailedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	child := domain.WorkflowDefinition{
 		ID: "pass-child", Name: "Child", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "command", Command: "false", MaxAttempts: 1}},
@@ -619,7 +619,7 @@ func TestSOPChildPassResumesFailedParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 2))
 	run, err := e.Start(parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -642,7 +642,7 @@ func TestSOPNodeRejectsSelfReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	wf := domain.WorkflowDefinition{
 		ID: "loop", Name: "Loop", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{{ID: "self", Name: "Self", Type: "sop", SOPWorkflowID: "loop", MaxAttempts: 1}},
@@ -650,7 +650,7 @@ func TestSOPNodeRejectsSelfReference(t *testing.T) {
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
-	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 1))
+	e := newWorkflowTestEngine(t, s, runtime.NewManagerWithLimit(t.TempDir(), 1))
 	if _, err := e.Start(wf.ID, ""); err == nil || !strings.Contains(err.Error(), "own workflow") {
 		t.Fatalf("want self-reference error, got %v", err)
 	}

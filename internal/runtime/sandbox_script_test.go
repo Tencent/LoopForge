@@ -117,23 +117,30 @@ func TestDockerWorkspaceScriptsAndAgentsShareEnvironment(t *testing.T) {
 		t.Fatalf("conversation approval configuration is writable: %q %v", out, err)
 	}
 
+	// Probe the container layer outside /workspace. The default Alpine image
+	// runs under the host UID on non-root installations, so writing into
+	// /usr/local would require privileges unavailable to the real script.
+	marker := "/usr/local/script-marker"
+	if os.Geteuid() != 0 {
+		marker = "/tmp/script-marker"
+	}
 	script := `test "$(cat repo/dependency/AGENTS.md)" = 'repository instructions'
 rm -r repo/dependency
 mkdir repo/dependency
 printf replacement > repo/dependency/AGENTS.md
-printf prepared > /usr/local/script-marker
+printf prepared > "$1"
 sleep 120 </dev/null >/dev/null 2>&1 &
 echo $! > script-service-pid`
-	if out, err := sb.Exec(ctx, CommandSpec{Provider: "script", Argv: []string{"sh", "-ec", script}}, nil); err != nil {
+	if out, err := sb.Exec(ctx, CommandSpec{Provider: "script", Argv: []string{"sh", "-ec", script, "prepare", marker}}, nil); err != nil {
 		t.Fatalf("workspace script: %q %v", out, err)
 	}
 	check := `test "$(cat repo/dependency/AGENTS.md)" = replacement
-test "$(cat /usr/local/script-marker)" = prepared
+test "$(cat "$1")" = prepared
 kill -0 "$(cat script-service-pid)"
 grep -q '^CapEff:[[:space:]]*0000000000000000$' /proc/self/status
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
 grep -q '^Seccomp:[[:space:]]*2$' /proc/self/status`
-	if out, err := sb.Exec(ctx, CommandSpec{Provider: "codex", Argv: []string{"sh", "-ec", check}}, nil); err != nil {
+	if out, err := sb.Exec(ctx, CommandSpec{Provider: "codex", Argv: []string{"sh", "-ec", check, "verify", marker}}, nil); err != nil {
 		t.Fatalf("script state unavailable to agent: %q %v", out, err)
 	}
 	if after, err := ReadSandboxEnvironmentIdentity(ctx, sb); err != nil || after != identity {

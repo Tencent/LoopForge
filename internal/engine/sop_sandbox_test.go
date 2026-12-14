@@ -11,20 +11,27 @@ import (
 	"agentflow/internal/runtime"
 )
 
+// A terminal run can still have a scheduler releasing its lease or a preview
+// publisher writing files. Register after the store and workspace cleanups so
+// both remain available until all engine work has stopped, even on Fatal.
+func newWorkflowTestEngine(t *testing.T, store *repo.Store, manager *runtime.Manager) *Engine {
+	t.Helper()
+	e := New(store, manager)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Errorf("drain workflow engine before removing workspace: %v", err)
+		}
+	})
+	return e
+}
+
 func TestAutomaticSOPSandboxRunsSelectedToolchain(t *testing.T) {
 	if !runtime.NativeSandboxAvailable(domain.SandboxDriverNative) {
 		t.Skip("native sandbox unavailable")
 	}
 	e, store := retryEngine(t)
-	// Observing a terminal status does not imply that the scheduler has
-	// finished releasing its lease and the workspace can be deleted.
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := e.Drain(ctx); err != nil {
-			t.Fatal(err)
-		}
-	})
 	profile := domain.SandboxProfile{
 		ID: "project-toolchain", Name: "Project toolchain", ProjectID: "platform", Driver: domain.SandboxDriverNative,
 		Environment: map[string]string{"SOP_TOOLCHAIN_TEST": "selected"},

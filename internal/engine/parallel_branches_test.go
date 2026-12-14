@@ -22,7 +22,7 @@ func parallelTestEngine(t *testing.T, wf domain.WorkflowDefinition) (*Engine, *r
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
-	return New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), s
+	return newWorkflowTestEngine(t, s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), s
 }
 
 func scriptNode(id, script string) domain.WorkflowNode {
