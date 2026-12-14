@@ -104,9 +104,7 @@ test('evaluation waits for the run to finish and leaves no partial history', asy
   await waitRun(id, run => run.status === 'succeeded');
 });
 
-test('failed script: retry from the node succeeds on the second attempt', {
-  todo: 'POST /api/runs/:id/retry tears the failed attempt\'s sandbox down inside the request (docker rm -f of the agentflow-run-*-scripts sidecar, up to dockerTeardownTimeout=60s); under nested Docker that rm hangs, so the call outlives the 60s client timeout',
-}, async () => {
+test('failed script: retry from the node succeeds on the second attempt', async () => {
   const wf = await createWorkflow('retry', [
     script('flaky', 'if [ -f .e2e-retry-ok ]; then echo RETRY_OK; else touch .e2e-retry-ok; echo FIRST_FAIL >&2; exit 3; fi'),
     script('after', 'echo AFTER_OK'),

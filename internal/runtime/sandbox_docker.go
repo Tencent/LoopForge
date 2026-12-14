@@ -89,7 +89,7 @@ func removeDockerSandbox(ctx context.Context, container, image string) {
 }
 
 const (
-	dockerTeardownTimeout    = 60 * time.Second
+	dockerTeardownTimeout    = 8 * time.Second
 	legacyDockerScriptSuffix = "-scripts"
 )
 
@@ -103,7 +103,10 @@ func removeDockerWorkspaceContainers(ctx context.Context, container string) erro
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {
-	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "docker", "rm", "-f", name)
+	// A CLI helper may inherit the output stream and outlive the killed CLI.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
 	if err != nil && !dockerObjectGone(string(out), err) {
 		return fmt.Errorf("remove Docker container %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}

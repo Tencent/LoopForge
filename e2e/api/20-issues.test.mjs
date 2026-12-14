@@ -228,9 +228,7 @@ async function waitingIssue(label) {
   return { id: created.id, runId };
 }
 
-test('delete: execution history requires force; a waiting run blocks deletion', {
-  todo: 'POST /api/runs/:id/cancel tears the sandbox down inside the request (docker rm -f of the agentflow-run-*-scripts sidecar, up to dockerTeardownTimeout=60s); under nested Docker that rm hangs, so the call outlives the 60s client timeout',
-}, async () => {
+test('delete: execution history requires force; a waiting run blocks deletion', async () => {
   // Listing settles task status before the detail affordance is shown.
   await get(`/api/issues?projectId=${P}`);
   const deliveredDetail = await detailOf(issue.id);

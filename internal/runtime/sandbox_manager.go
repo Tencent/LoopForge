@@ -117,16 +117,31 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 // git checkout and any per-node directories. Artifacts must already be in the
 // store before calling this.
 func (m *Manager) DestroyRun(runID string) error {
-	return m.removeRunWorkspace(runID, false)
+	return m.ReclaimRunWorkspace(runID, nil, false)
 }
 
 // RecycleRun removes a checkpointed workspace while keeping its local
 // package downloads available for a later restore on this host.
 func (m *Manager) RecycleRun(runID string) error {
-	return m.removeRunWorkspace(runID, true)
+	return m.ReclaimRunWorkspace(runID, nil, true)
 }
 
-func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) error {
+// MayHaveRunContainer uses the frozen profile only. An edited project
+// default says nothing about the driver used to create an existing workspace.
+// Keep probing for old records and unrecognized drivers.
+func MayHaveRunContainer(snapshot *domain.RunnerSandboxSpec) bool {
+	if snapshot != nil {
+		switch snapshot.Profile.Driver {
+		case domain.SandboxDriverNative, domain.SandboxDriverBwrap, domain.SandboxDriverSeatbelt, domain.SandboxDriverLocal:
+			return false
+		}
+	}
+	return true
+}
+
+// ReclaimRunWorkspace removes the files of a claimed workspace. A local
+// checkout must not have to wait on a Docker daemon it never used.
+func (m *Manager) ReclaimRunWorkspace(runID string, snapshot *domain.RunnerSandboxSpec, retainDependencyCache bool) error {
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return nil
 	}
@@ -137,7 +152,9 @@ func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) e
 	// Removing the directory alone leaves the container running against a bind
 	// that no longer exists. Docker reports such a container as active, so no
 	// prune can reclaim its writable layer afterwards.
-	removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+	if MayHaveRunContainer(snapshot) {
+		removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+	}
 	_, err := m.removeMatching(func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})

@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 	"context"
 	"errors"
 	"fmt"
@@ -288,7 +289,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		}
 	} else {
 		retainCache := checkpointClaimed && run.Status != "succeeded" && run.Status != "cancelled"
-		if err := e.reclaimLocalRunWorkspace(run.ID, retainCache); err != nil {
+		if err := e.reclaimLocalRunWorkspace(run, retainCache); err != nil {
 			reset(err)
 			return
 		}
@@ -380,10 +381,10 @@ func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repo
 	return ctx
 }
 
-func (e *Engine) reclaimLocalRunWorkspace(runID string, retainCache bool) error {
-	removeWorkspace := e.sandboxes.DestroyRun
-	if retainCache {
-		removeWorkspace = e.sandboxes.RecycleRun
+func (e *Engine) reclaimLocalRunWorkspace(run domain.Run, retainCache bool) error {
+	runID := run.ID
+	removeWorkspace := func(id string) error {
+		return e.sandboxes.ReclaimRunWorkspace(id, run.WorkflowSnapshot.SandboxSnapshot, retainCache)
 	}
 	if err := e.closeRunEnvironment(runID, removeWorkspace); err != nil {
 		return err
@@ -442,7 +443,9 @@ func (e *Engine) SupersedeIssueRuns(issueID, keepRunID string) {
 		if err := e.releaseRunEnvironment(runID, false); err != nil {
 			log.Printf("supersede run sandbox %s: %v", runID, err)
 		}
-		e.sandboxes.DiscardRunContainer(context.Background(), runID)
+		if runtime.MayHaveRunContainer(run.WorkflowSnapshot.SandboxSnapshot) {
+			e.sandboxes.DiscardRunContainer(context.Background(), runID)
+		}
 	}
 }
 

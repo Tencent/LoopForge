@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 	"context"
 	"fmt"
 	"log"
@@ -630,7 +631,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			if err := e.releaseRunEnvironment(runID, false); err != nil {
 				log.Printf("discard run sandbox %s: %v", runID, err)
 			}
-			e.sandboxes.DiscardRunContainer(context.Background(), runID)
+			if runtime.MayHaveRunContainer(r.WorkflowSnapshot.SandboxSnapshot) {
+				e.sandboxes.DiscardRunContainer(context.Background(), runID)
+			}
 		}
 	}
 	for i := range r.WorkflowSnapshot.Nodes {
@@ -651,7 +654,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			reason = "从中断处继续"
 		}
 	}
-	if e.executes() && !deferRestore && wholeWorkflow {
+	if e.executes() && !cleaned && !deferRestore && wholeWorkflow {
 		// Replaying the whole LOOP against the previous attempt's container
 		// inherits whatever that attempt broke or filled up, and the container
 		// would otherwise survive until the run finally succeeds. Dropping the
@@ -660,7 +663,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		if err := e.releaseRunEnvironment(runID, false); err != nil {
 			log.Printf("discard run sandbox %s: %v", runID, err)
 		}
-		e.sandboxes.DiscardRunContainer(context.Background(), runID)
+		if runtime.MayHaveRunContainer(r.WorkflowSnapshot.SandboxSnapshot) {
+			e.sandboxes.DiscardRunContainer(context.Background(), runID)
+		}
 	}
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
