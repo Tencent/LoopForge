@@ -3881,6 +3881,41 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {description: Workspace is unavailable because its owner instance or remote Runner cannot currently be reached}
         "410": {description: Workspace is no longer available}
+  /api/runs/{runId}/review-diff:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [Runs]
+      operationId: reviewCommittedRunChanges
+      summary: Compare committed repository changes with the recorded LOOP baseline
+      parameters:
+        - {name: repositoryId, in: query, schema: {type: string}, description: Optional repository ID from the run}
+        - {name: maxBytes, in: query, schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}, description: Total UTF-8 diff byte budget across the selected repositories}
+      responses:
+        "200":
+          description: Per-repository results. An empty diff with a problem or truncation does not prove there were no changes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId: {type: string}
+                  truncated: {type: boolean}
+                  repositories:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        repositoryId: {type: string}
+                        repository: {type: string}
+                        diff: {type: string}
+                        truncated: {type: boolean}
+                        problem: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {description: Workspace or runner is unavailable}
+        "410": {description: Workspace reclaimed or removed}
   /api/runs/{runId}/workspace/diff:
     parameters:
       - $ref: "#/components/parameters/RunId"
