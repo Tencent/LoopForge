@@ -3222,7 +3222,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	}
 }
 
-func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
+func TestCollectRepositoryPatchKeepsFrozenCheckoutAfterMerge(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	source, remote, work := filepath.Join(root, "source"), filepath.Join(root, "remote.git"), filepath.Join(root, "work")
@@ -3302,11 +3302,11 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
 	text := string(patch)
-	if !strings.Contains(text, "fix.go") {
-		t.Fatalf("patch missing issue change:\n%s", text)
+	if !strings.Contains(text, "fix.go") || !strings.Contains(text, "upstream.go") {
+		t.Fatalf("inventory must include both files changed since checkout:\n%s", text)
 	}
 	if strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
-		t.Fatalf("patch included already-merged integrate history:\n%s", text)
+		t.Fatalf("inventory leaked file contents:\n%s", text)
 	}
 }
 
