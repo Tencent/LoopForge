@@ -829,6 +829,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		d.schedule.SetAssistantSessionPrep(asst.runScheduleJobPromptResult)
 	}
 	static, _ := fs.Sub(webassets.Files, ".")
+	studio := studioFileServer(static)
 	g.NoRoute(func(c *gin.Context) {
 		// master(net/http ServeMux 前缀挂载) 时代每个实体同时注册了
 		// "/api/<entity>" 与 "/api/<entity>/" 两个模式，子树 handler 对
@@ -842,7 +843,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		// body 不显式 WriteHeader，会继承该 404。先显式置 200，静态文件
 		// 缺失时 FileServer 仍会以显式 WriteHeader(404) 覆盖。
 		c.Status(http.StatusOK)
-		studioFileServer(static).ServeHTTP(c.Writer, c.Request)
+		studio.ServeHTTP(c.Writer, c.Request)
 	})
 	if startBackground != nil {
 		startBackground(asst, api.runs)

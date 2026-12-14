@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -135,12 +136,12 @@ func TestIssueClarifySSEReplayAfterAttach(t *testing.T) {
 	go h.ServeHTTP(attachRec, attach)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(attachRec.Body.String(), "replay-me") {
+		if strings.Contains(attachRec.Stream(), "replay-me") {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("SSE attach did not replay thought: %s", attachRec.Body.String())
+	t.Fatalf("SSE attach did not replay thought: %s", attachRec.Stream())
 }
 
 func TestIssueClarifySanitizesJSONDumpOptions(t *testing.T) {
@@ -225,10 +226,30 @@ func clarifyTestServer(t *testing.T) (*repo.Store, http.Handler) {
 	return s, h
 }
 
-type flushRecorder struct{ *httptest.ResponseRecorder }
+// flushRecorder is an SSE-friendly recorder: the handler runs in its own
+// goroutine, so raw writes and the test's reads are serialized by a mutex
+// instead of sharing httptest.ResponseRecorder's inner bytes.Buffer.
+type flushRecorder struct {
+	*httptest.ResponseRecorder
+	mu     sync.Mutex
+	stream bytes.Buffer
+}
 
 func newFlushRecorder() *flushRecorder {
 	return &flushRecorder{ResponseRecorder: httptest.NewRecorder()}
+}
+
+func (f *flushRecorder) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stream.Write(p)
+}
+
+// Stream returns a copy of what the handler has written so far.
+func (f *flushRecorder) Stream() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stream.String()
 }
 
 func (f *flushRecorder) Flush() {}
@@ -496,13 +517,13 @@ func TestComposerClarifyContinuesAfterClientDisconnect(t *testing.T) {
 	go h.ServeHTTP(attachRec, attach)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		body := attachRec.Body.String()
+		body := attachRec.Stream()
 		if strings.Contains(body, "请补充验收标准") && strings.Contains(body, `"jobId":"composer-test-1"`) && strings.Contains(body, `"startedAt":"`) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("composer attach did not replay done: %s", attachRec.Body.String())
+	t.Fatalf("composer attach did not replay done: %s", attachRec.Stream())
 }
 
 func TestComposerClarifySSEReplayAfterAttach(t *testing.T) {
@@ -543,10 +564,10 @@ func TestComposerClarifySSEReplayAfterAttach(t *testing.T) {
 	go h.ServeHTTP(attachRec, attach)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(attachRec.Body.String(), "composer-replay-me") {
+		if strings.Contains(attachRec.Stream(), "composer-replay-me") {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("composer SSE attach did not replay thought: %s", attachRec.Body.String())
+	t.Fatalf("composer SSE attach did not replay thought: %s", attachRec.Stream())
 }

@@ -11,7 +11,7 @@ import {
   restoreStream,
   confirmationCaption,
 } from "./api";
-import { reviewedOperation, operationError } from "./operations.js";
+import { reviewedOperation, operationError, sessionWithDraftReceipt } from "./operations.js";
 import { displayProjectName, uiText } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
@@ -213,6 +213,18 @@ export function useChat() {
       ? withSessionTitle(stored, renamed)
       : stored;
   }, []);
+  // On a deep link, give the initial transcript and its image elements a
+  // chance to reach the DOM before the catalogs start using the same sockets.
+  const [initialPreview] = useState(() => {
+    if (!activeId) return null;
+    let finish;
+    const settled = new Promise(resolve => { finish = resolve; });
+    return { id: activeId, settled, finish };
+  });
+  useEffect(() => {
+    if (initialPreview && (activeId !== initialPreview.id || session?.id === initialPreview.id))
+      initialPreview.finish();
+  }, [activeId, session?.id, initialPreview]);
   const readSession = useCallback(async (id, { recent = false, view = "" } = {}) => {
     const titlesAtRequest = renamedTitles.current;
     const mode = recent ? "recent" : view;
@@ -375,10 +387,26 @@ export function useChat() {
       connectionError = "";
     async function load() {
       try {
+        const identityRead = api("/api/auth/current").then((auth) => {
+          if (current) setIdentity(auth.user);
+          if (!auth.user) initialPreview?.finish();
+        });
+        if (initialPreview) {
+          await identityRead;
+          if (!current) return;
+          // Let history and its images get the first network slots. A stalled
+          // transcript must not disable navigation or the model picker.
+          let deadline;
+          try {
+            await Promise.race([
+              initialPreview.settled,
+              new Promise(resolve => { deadline = setTimeout(resolve, 1200); }),
+            ]);
+          } finally { clearTimeout(deadline); }
+          if (!current) return;
+        }
         const [, projectRows, catalog, users, sandboxRows] = await Promise.all([
-          api("/api/auth/current").then((auth) => {
-            if (current) setIdentity(auth.user);
-          }),
+          identityRead,
           api("/api/projects"),
           api("/api/assistant/models"),
           api("/api/users"),
@@ -394,9 +422,6 @@ export function useChat() {
         const recovered = connectionError;
         setError((old) => (old === recovered ? "" : old));
         setReady(true);
-        // The history list fills the sidebar. It must not sit in front of the
-        // open conversation or the signal that the workbench can be shown.
-        void refreshSessions().catch(() => {});
       } catch (e) {
         if (!current) return;
         const retry = !e.status || e.status >= 500;
@@ -410,7 +435,7 @@ export function useChat() {
       current = false;
       clearTimeout(timer);
     };
-  }, [applyModelCatalog, refreshSessions]);
+  }, [applyModelCatalog, initialPreview]);
   const identityKnown = !!identity;
   useEffect(() => {
     if (!identityKnown || !activeId) return;
@@ -444,6 +469,7 @@ export function useChat() {
         setError((old) => (old === recovered ? "" : old));
       } catch (e) {
         if (!current || currentId.current !== activeId) return;
+        if (initialPreview?.id === activeId) initialPreview.finish();
         // The tail is already on screen. A failed full read still has to retry,
         // otherwise the composer stays blocked on messagesPartial.
         if (sessionRef.current?.id === activeId && !sessionRef.current.messagesPartial) return;
@@ -465,15 +491,15 @@ export function useChat() {
       current = false;
       clearTimeout(timer);
     };
-  }, [activeId, identityKnown, readSession, syncProject]);
+  }, [activeId, identityKnown, readSession, syncProject, initialPreview]);
   useEffect(() => {
-    if (!ready) return;
-    const timer = setInterval(
-      () => void refreshSessions().catch(() => {}),
-      10000,
-    );
+    if (!identityKnown) return;
+    // Listing this user's conversations does not need the model or sandbox catalog.
+    const refresh = () => void refreshSessions().catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 10000);
     return () => clearInterval(timer);
-  }, [ready, refreshSessions]);
+  }, [identityKnown, refreshSessions]);
   const titlePrompt = (session?.messages || []).find((message) => message.role === "user")?.content || "";
   useEffect(() => {
     if (!ready || !session?.id || session.titleEdited || session.titleGenerated) return;
@@ -1572,7 +1598,7 @@ export function useChat() {
         throw Error("这条建议已经处理过，不能执行。");
       }
       try {
-        Object.assign(draft, reviewedOperation(draft, review));
+        draft = reviewedOperation(draft, review);
       } catch (error) {
         if (error.draftChanged && currentId.current === id) setSession(stored);
         throw error;
@@ -1605,8 +1631,7 @@ export function useChat() {
           ),
         );
       executed = true;
-      draft.saved = true;
-      draft.savedResult = result.result.structuredContent?.data || null;
+      draft = { ...draft, saved: true, savedResult: result.result.structuredContent?.data || null };
       if (PROJECT_LIST_TOOLS.has(draft.tool)) {
         // A project created or removed here must show up in both project
         // pickers right away, not after a hard refresh of the page.
@@ -1619,10 +1644,18 @@ export function useChat() {
             location.origin,
           );
       }
-      stored.messages[messageIndex].content = JSON.stringify(reply);
-      const saved = await write(sessionPath(id), {
-        ...stored, title: undefined, titleEdited: undefined, titleGenerated: undefined,
-      }, "PUT");
+      let saved = stored;
+      for (let attempt = 0; ; attempt++) {
+        const update = sessionWithDraftReceipt(stored, saved, messageIndex, draftIndex, draft);
+        if (!update) break; // The receipt was committed before its response was lost.
+        try {
+          saved = await write(sessionPath(id), update, "PUT");
+          break;
+        } catch (error) {
+          if (attempt >= 2 || (error.status && error.status !== 409 && error.status < 500)) throw error;
+          saved = await readSession(id);
+        }
+      }
       if (currentId.current === id) {
         setSession(saved);
         // Confirmation resumes the original goal, while subsequent writes still

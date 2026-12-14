@@ -1111,7 +1111,9 @@ async function boot(){
   if (!state.currentUser) {
     try {
       const returnUrl = encodeURIComponent(window.location.href);
-      const curRes = await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
+      const early = window.lfChatEntryAuth;
+      const current = early?.href === window.location.href ? await early.response : null;
+      const curRes = current || await api('/api/auth/current?return_url=' + returnUrl, {silent: true});
       state.currentUser = curRes.user || null;
       state.accountDisabled = !!curRes.accountDisabled;
       state.loginUrl = curRes.loginUrl || '';
@@ -1157,6 +1159,28 @@ async function boot(){
     mountNativeChat();
   }
 
+  if(state.currentView==='collaboration' && window.lfChatEntryAuth && !nativeChatReady){
+    // Leave the first connection slots for the chat iframe. Navigation,
+    // an unavailable frame or an older client must not block the console.
+    await new Promise(resolve=>{
+      const frame=$('#chatNextFrame');
+      function finish(){
+        clearTimeout(deadline);
+        window.removeEventListener('message',message);
+        window.removeEventListener('hashchange',finish);
+        document.removeEventListener('pointerdown',finish,true);
+        resolve();
+      }
+      function message(event){
+        if(event.origin===location.origin&&event.source===frame?.contentWindow &&
+           ['agentflow-chat-ready','agentflow-chat-visible','agentflow-chat-open-view'].includes(event.data?.type))finish();
+      }
+      const deadline=setTimeout(finish,1200);
+      window.addEventListener('message',message);
+      window.addEventListener('hashchange',finish);
+      document.addEventListener('pointerdown',finish,true);
+    });
+  }
   const shell = await api('/api/bootstrap', {silent: restoredView()==='runs'});
   state.data = Object.assign(state.data, shell);
   if(Array.isArray(shell.issues))state.issueSnapshotReady=true;

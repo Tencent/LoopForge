@@ -10,6 +10,7 @@ import (
 // MySQL and surface a raw "Data too long for column 'name'" error; both the
 // create and the update path must reject it with a localized message first.
 func TestConnectorNameRejectsOverlongNames(t *testing.T) {
+	allowConnectorTestOrigins(t, "http://127.0.0.1:1")
 	svc := NewService(newMemoryConnectorStore(), func() string { return "conn_name" })
 	ctx := context.Background()
 	long := strings.Repeat("名", 129)

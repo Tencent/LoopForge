@@ -139,6 +139,7 @@ func TestSiYuanConnectorAuthScopeAndEvidence(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	allowConnectorTestOrigins(t, srv.URL)
 
 	svc := NewService(newMemoryConnectorStore(), nil)
 	ctx := context.Background()
@@ -279,6 +280,7 @@ func TestObsidianConnectorSelfSignedTLSAuthAndScope(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	allowConnectorTestOrigins(t, srv.URL)
 
 	svc := NewService(newMemoryConnectorStore(), nil)
 	ctx := context.Background()
@@ -588,6 +590,7 @@ func TestFeishuConnectorTATCacheRefreshPermErrorAndCitation(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	allowConnectorTestOrigins(t, srv.URL)
 
 	svc := NewService(newMemoryConnectorStore(), nil)
 	ctx := context.Background()

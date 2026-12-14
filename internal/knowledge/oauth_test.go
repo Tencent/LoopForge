@@ -246,6 +246,7 @@ func TestMCPOAuthAutoFlowUsesDiscoveryDCRAndSession(t *testing.T) {
 	provider := &fakeOAuthProvider{}
 	srv := httptest.NewServer(provider)
 	t.Cleanup(srv.Close)
+	allowConnectorTestOrigins(t, srv.URL)
 	provider.setBaseURL(srv.URL)
 
 	store := newMemoryConnectorStore()
@@ -1170,6 +1171,7 @@ func TestOAuthDCRRegistrationSurvivesAbandonedCallback(t *testing.T) {
 	provider := &fakeOAuthProvider{}
 	srv := httptest.NewServer(provider)
 	t.Cleanup(srv.Close)
+	allowConnectorTestOrigins(t, srv.URL)
 	provider.setBaseURL(srv.URL)
 
 	store := newMemoryConnectorStore()
@@ -1886,6 +1888,7 @@ func TestOAuthStartDoesNotRebaseRegistrationOntoChangedEndpoint(t *testing.T) {
 	provider := newGatedRegisterProvider()
 	srv := httptest.NewServer(provider)
 	t.Cleanup(srv.Close)
+	allowConnectorTestOrigins(t, srv.URL)
 	provider.setBaseURL(srv.URL)
 
 	store := newMemoryConnectorStore()
@@ -1949,6 +1952,7 @@ func TestOAuthStartAllowsConcurrentRenameDuringDCR(t *testing.T) {
 	provider := newGatedRegisterProvider()
 	srv := httptest.NewServer(provider)
 	t.Cleanup(srv.Close)
+	allowConnectorTestOrigins(t, srv.URL)
 	provider.setBaseURL(srv.URL)
 
 	store := newMemoryConnectorStore()

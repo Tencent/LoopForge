@@ -437,6 +437,10 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			return
 		}
 		conv := body.assistantConversation
+		if conv.Messages != nil && !conv.UpdatedAt.IsZero() && !conv.UpdatedAt.Equal(existing.UpdatedAt) {
+			c.JSON(409, gin.H{"error": repo.ErrAssistantTranscriptChanged.Error()})
+			return
+		}
 		if !restoreAssistantActivities(conv.Messages, existing.Messages) {
 			c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后保存"})
 			return
@@ -570,6 +574,12 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				conv.Messages[i].AuthorName = current.LoginName
 			}
 		}
+		// Older clients may omit a version when appending. Only accept the
+		// append if every stored message is still present and unchanged.
+		if !shared && existing.ID != "" && body.Messages != nil && body.UpdatedAt.IsZero() && !sharedTranscriptPrefix(existing.Messages, conv.Messages) {
+			c.JSON(409, gin.H{"error": repo.ErrAssistantTranscriptChanged.Error()})
+			return
+		}
 		if conv.Model == "" {
 			conv.Model = existing.Model
 		}
@@ -592,10 +602,11 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		if shared {
 			saveErr = h.repo.PutSharedAssistantReceipt(ownerID, conv, existing)
 		} else {
-			saveErr = saveAssistantConversation(h.repo, ownerID, conv)
+			saveErr = h.repo.PutAssistantSessionIfUnchanged(ownerID, prepareAssistantConversation(conv), existing)
 		}
 		if saveErr != nil {
-			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) {
+			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) ||
+				errors.Is(saveErr, repo.ErrAssistantTranscriptChanged) || errors.Is(saveErr, repo.ErrAssistantTranscriptBusy) {
 				c.JSON(409, gin.H{"error": saveErr.Error()})
 				return
 			}
@@ -696,6 +707,10 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if st == nil {
 		return os.ErrInvalid
 	}
+	return st.PutAssistantSession(userID, prepareAssistantConversation(conv))
+}
+
+func prepareAssistantConversation(conv assistantConversation) assistantConversation {
 	if conv.ID == "" {
 		conv.ID = newAssistantSessionID()
 	}
@@ -713,7 +728,7 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	if runes := []rune(conv.Title); len(runes) > 36 {
 		conv.Title = string(runes[:36]) + "…"
 	}
-	return st.PutAssistantSession(userID, conv)
+	return conv
 }
 
 func loadAssistantConversation(st *repo.Store, userID int64, id string) (assistantConversation, error) {

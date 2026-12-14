@@ -84,11 +84,11 @@ func TestWorkbenchImagesDecksAttachments(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(deckRoot, "ws", "deck.pptx"), deckData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	deck := workspaceDecksIn(deckRoot, owner, now.Add(-time.Minute), now.Add(time.Minute))
+	deck := workspaceDecksIn(deckRoot, owner, now.Add(-time.Minute), now.Add(time.Minute), false)
 	if len(deck.Files) != 1 || deck.Slides != "Deck title" {
 		t.Fatalf("deck=%+v", deck)
 	}
-	if got := workspaceDecksIn(filepath.Join(root, "missing"), owner, now, now); len(got.Files) != 0 {
+	if got := workspaceDecksIn(filepath.Join(root, "missing"), owner, now, now, false); len(got.Files) != 0 {
 		t.Fatalf("missing deck=%+v", got)
 	}
 

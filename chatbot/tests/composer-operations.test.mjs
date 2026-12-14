@@ -6,6 +6,7 @@ import { mentionAt, insertMention } from "../src/mentions.js";
 import {
   operationValidation,
   reviewedOperation,
+  sessionWithDraftReceipt,
   operationSummary,
   operationError,
   repositoryIds,
@@ -80,6 +81,22 @@ test("confirmation applies only the reviewed repository change, leaving the orig
       ),
     /已更新/,
   );
+});
+test("a receipt preserves a sibling card's result and recognizes a replaced message", () => {
+  const first = { tool: "issues_save", body: { title: "需求一" } };
+  const second = { tool: "issues_save", body: { title: "需求二" } };
+  const receipt = { ...first, saved: true, savedResult: { id: "i1" } };
+  const sibling = { ...second, saved: true, savedResult: { id: "i2" } };
+  const withCards = (drafts) => ({
+    id: "s1",
+    messages: [{ role: "assistant", content: JSON.stringify({ message: "请确认", drafts }) }],
+  });
+  const original = withCards([first, second]);
+  const latest = withCards([first, sibling]);
+  const updated = sessionWithDraftReceipt(original, latest, 0, 0, receipt);
+  assert.deepEqual(JSON.parse(updated.messages[0].content).drafts, [receipt, sibling]);
+  latest.messages[0].content = "这张草稿已移除";
+  assert.throws(() => sessionWithDraftReceipt(original, latest, 0, 0, receipt), /草稿已更改/);
 });
 test("operation summaries identify the action, real project and target instead of a generic platform operation", () => {
   const summary = operationSummary(

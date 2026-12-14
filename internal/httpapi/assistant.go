@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/application/reply"
 	"context"
 	"encoding/json"
 	"errors"
@@ -188,6 +189,14 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	if !restoreAssistantActivities(req.Messages, old.Messages) {
 		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
 		return
+	}
+	if !exists && !shared && strings.TrimSpace(req.ProjectID) != "" && !req.sopDesigner() {
+		// A brand-new project conversation is shared with its project from
+		// the first turn. Counting that turn as shared claims the generation
+		// like every later turn, so a native external write (git push, gh pr
+		// create) in the first turn can wait for the speaker's approval card
+		// instead of failing for a missing approval context.
+		shared = true
 	}
 	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
 		return
@@ -876,6 +885,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			fail(504, "生成已取消或超时，请重试")
 			return
 		}
+		activity.startRound()
 		raw, err := generate(modelCtx, turn, user)
 		if err == nil && modelCtx.Err() != nil {
 			err = modelCtx.Err()
@@ -947,7 +957,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				continue
 			}
 		}
-		if len(reply.Drafts) == 0 && assistantProgressOnly(reply.Message, req.Messages) {
+		if len(reply.Drafts) == 0 && assistantProgressOnly(assistantProgressText(reply.Message, activity.roundEvents()), req.Messages) {
 			if progressRetries >= 2 {
 				fail(502, "模型连续只返回进度说明，尚未完成请求；执行记录已保留，请核对后继续。")
 				return
@@ -977,7 +987,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		}
 		reply.Images = workspaceImagesIn(filepath.Join(mediaRoot, "ws"), mediaOwner, startedAt, time.Time{}, req.ProjectID)
 		reply.Images = append(reply.Images, saveAgentReplyFiles(mediaOwner, toolSession.takeReplyFiles(), req.ProjectID)...)
-		if decks := workspaceDecksIn(mediaRoot, mediaOwner, startedAt, time.Time{}); len(decks.Files) > 0 || decks.Slides != "" {
+		searchTemp := shouldSearchTempDecks(req.Messages[len(req.Messages)-1], reply.Message)
+		if decks := workspaceDecksIn(mediaRoot, mediaOwner, startedAt, time.Time{}, searchTemp); len(decks.Files) > 0 || decks.Slides != "" {
 			reply.Images = append(reply.Images, decks.Files...)
 			reply.Message = previewSlidesMessage(reply.Message, decks.Slides)
 		}
@@ -1201,10 +1212,6 @@ func assistantNativeRetryPrompt() string {
 }
 
 func assistantProgressOnly(message string, messages []assistantMessage) bool {
-	text := strings.TrimSpace(message)
-	if len([]rune(text)) > 600 || strings.Contains(text, "```") {
-		return false
-	}
 	if len(messages) > 0 {
 		last := messages[len(messages)-1].Content
 		for _, literal := range []string{"只回复", "只回答", "原样输出", "repeat exactly"} {
@@ -1213,17 +1220,7 @@ func assistantProgressOnly(message string, messages []assistantMessage) bool {
 			}
 		}
 	}
-	for _, blocker := range []string{"无法", "不能", "失败", "缺少", "不可用", "需要你", "请提供", "请确认", "请选择", "？", "?", "已完成", "已生成", "已创建", "已启动", "已保存", "run-"} {
-		if strings.Contains(text, blocker) {
-			return false
-		}
-	}
-	for _, prefix := range []string{"稍等", "请稍等", "好的，我先", "我先", "让我先", "接下来我会", "接下来我将", "我会先", "I'll first", "Let me first"} {
-		if strings.HasPrefix(text, prefix) {
-			return true
-		}
-	}
-	return false
+	return reply.ProgressOnly(message)
 }
 
 func recoverNativeAssistantReply(raw, projectID string) (assistantReply, bool) {
