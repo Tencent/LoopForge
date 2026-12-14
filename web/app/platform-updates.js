@@ -159,13 +159,20 @@ function refreshPlatformVersions(check = '') {
 async function installPlatformVersion() {
   const data = state.platformVersion;
   if (pendingVersion || versionSubmitting || versionRequest || !data?.canUpgrade || !isPlatformAdmin()) return;
-  if (!window.confirm(lfT('确认升级至 ', 'Upgrade to ') + data.latest +
-    lfT('？升级期间服务将短暂中断，请先确认没有正在执行的任务。', '? Service will be briefly interrupted. Confirm there are no active tasks.'))) return;
+  const target = data.latest, actor = state.currentUser?.id;
   versionSubmitting = true;
-  versionError = '';
-  renderPlatformUpdates();
   try {
-    data.job = await api('/api/platform/updates',{method:'POST',body:JSON.stringify({target:data.latest}),silent:true});
+    const confirmed = await afConfirm({
+      title:lfT('升级平台至 ', 'Upgrade platform to ') + target,
+      message:lfT('升级期间服务将短暂中断。请确认已安排维护时间，没有正在执行的任务。',
+        'Service will be briefly interrupted. Confirm your maintenance window and check there are no active tasks.'),
+      confirmText:lfT('确认升级', 'Start upgrade')
+    });
+    if (!confirmed || state.currentView !== 'updates' || state.platformVersion !== data ||
+        data.latest !== target || !data.canUpgrade || actor !== state.currentUser?.id || !isPlatformAdmin()) return;
+    versionError = '';
+    renderPlatformUpdates();
+    data.job = await api('/api/platform/updates',{method:'POST',body:JSON.stringify({target}),silent:true});
     data.canUpgrade = false;
     rememberPendingVersion(data.job.target);
   } catch (err) {

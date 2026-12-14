@@ -1856,16 +1856,6 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
     .run-status-wrap { max-width: min(210px, 36vw); }
   }
 }
-#runsView .run-approval-options {
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--v3-line);
-}
-#runsView .run-approval-options > summary {
-  cursor: pointer;
-  color: var(--v3-ink-2);
-  font-size: 13px;
-}
-#runsView .run-approval-options .approval-callout { margin-inline: 0; }
 #runsView .run-observation-scope {
   display: inline-flex;
   align-items: center;

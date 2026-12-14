@@ -84,7 +84,13 @@ test('late catalogs keep a live memory editor but changing accounts discards it'
  w.finish(null);await settle();
  assert.equal(w.document.querySelector('#assistantMemoryLibrary'),original);
  assert.equal(w.mounts,1);
- run('state.currentUser={id:2};renderAssistantSettings()');
+ const pending=run(`state.currentUser={id:2};
+  api=async path=>path.endsWith('/skills')?[]:{memory:'second'};
+  renderAssistantSettings()`);
+ assert.equal(w.document.querySelector('#assistantPrefsMemory'),null);
+ assert.equal(original.isConnected,false);
+ await pending;
+ assert.equal(w.document.querySelector('#assistantPrefsMemory').value,'second');
  assert.notEqual(w.document.querySelector('#assistantMemoryLibrary'),original);
  assert.equal(w.mounts,2);
 });

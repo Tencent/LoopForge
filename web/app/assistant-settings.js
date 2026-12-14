@@ -243,11 +243,16 @@ function assistantSkillsPanelHTML(p){
 function assistantMemoryPanelHTML(p){
  const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  const memory=p.memory||'';
- return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('记忆','Memory')}</h2><p>${t('打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。','When on, the AI assistant carries these memories into every turn and updates them itself when you ask it to remember something or when it notices a lasting preference; saving needs no confirmation. They apply only to you, and keys and passwords are never stored.')}</p></header>
-  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled',t('跨会话记忆','Memory across sessions'),t('关闭后 AI 助手不再读取或更新记忆，已有内容会保留。','When off, the assistant no longer reads or updates memories; existing content is kept.'),p.memoryEnabled)}</div>
-  <label class="asst-rules-label" for="assistantPrefsMemory">${t('记忆内容','Memory content')}</label>
-  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="${t('例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。','e.g. I mainly maintain the LoopForge backend; write commit messages in English; include test commands in PR descriptions.')}">${escapeHTML(memory)}</textarea>
-  <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div></section>`;
+ return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('记忆','Memory')}</h2>
+  <p>${t('管理个人偏好和项目约定。可以逐条确认、暂停或删除。','Manage personal preferences and shared conventions. Confirm, pause or remove entries individually.')}</p></header>
+  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled',t('个人对话的跨会话记忆','Memory across sessions in personal chats'),t('关闭后保留已有记忆，不影响团队。修改开关后请保存设置。','Turning this off keeps existing entries and leaves team settings unchanged. Save settings to apply.'),p.memoryEnabled)}</div>
+  <details class="lf-mem-legacy" ${memory?'open':''}>
+   <summary>${t('个人偏好 · 仅自己可见','Private preferences')}</summary>
+   <label class="asst-rules-label" for="assistantPrefsMemory">${t('偏好随页面设置一起保存','Memory content is saved with your settings')}</label>
+   <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="3" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="${t('例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。','e.g. I mainly maintain the LoopForge backend; write commit messages in English; include test commands in PR descriptions.')}">${escapeHTML(memory)}</textarea>
+   <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div>
+  </details>
+  <div id="assistantMemoryLibrary"></div></section>`;
 }
 
 // The memory library saves independently of the preference form. Dispose
@@ -544,7 +549,22 @@ function captureAssistantPrefsRenderModel(form){
   skills:typeof form.querySelectorAll==='function'&&form.querySelector?.('#assistantPrefsSkills')?[...form.querySelectorAll('input[name="boundSkill"]:checked')].map(input=>input.value):(saved.skills||[]),
  };
 }
+// A settings request belongs to the signed-in user, including its optional
+// catalogs. Never reuse a previous user's pending form after a session change.
+function bindAssistantPrefsOwner(){
+ const owner=assistantPrefsSignedIn()?String(state.currentUser.id):'';
+ const prev=assistantPrefsUI.owner;
+ assistantPrefsUI.owner=owner;
+ if(prev===undefined||prev===owner)return false;
+ assistantPrefsRevision++;
+ destroyAssistantSelects();
+ Object.assign(assistantPrefsUI,{saved:null,loading:false,saving:false,error:'',skills:[],
+   skillsLoaded:false,probeModels:null,probeToken:assistantPrefsUI.probeToken+1});
+ document.querySelector('#assistantContent')?.replaceChildren();
+ return true;
+}
 function renderAssistantSettings(draftOverride,refreshCatalogs=false){
+ if(bindAssistantPrefsOwner()&&assistantPrefsSignedIn())return loadAssistantSettings();
  const host=document.querySelector('#assistantContent');if(!host)return;
  // A late catalog response changes the form controls only. Keep the live
  // React root and its in-flight request for this user and this view.
@@ -926,17 +946,22 @@ function renderAssistantSettings(draftOverride,refreshCatalogs=false){
    form.querySelector(invalid.focus)?.focus?.();
    return;
   }
+  const revision=assistantPrefsRevision;
+  const current=()=>assistantPrefsRevision===revision&&assistantPrefsSignedIn()&&String(state.currentUser.id)===assistantPrefsUI.owner;
+  if(!current())return;
   assistantPrefsUI.saving=true;save.disabled=true;save.textContent='保存中…';
   try{
-   assistantPrefsUI.saved=await api('/api/assistant/preferences',{method:'PUT',body:JSON.stringify(draft)});
+   const saved=await api('/api/assistant/preferences',{method:'PUT',body:JSON.stringify(draft)});
+   if(!current())return;
+   assistantPrefsUI.saved=saved;
    document.querySelector('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-assistant-preferences-changed'},location.origin);
    toast('AI 助手设置已保存');
    assistantPrefsUI.saving=false;
    renderAssistantSettings();
    return;
-  }catch(err){toast(err.message||'保存失败，请重试')}
+  }catch(err){if(current())toast(err.message||'保存失败，请重试')}
   finally{
-   if(assistantPrefsUI.saving){
+   if(assistantPrefsRevision===revision&&assistantPrefsUI.saving){
     assistantPrefsUI.saving=false;save.textContent='保存';refresh();
    }
   }
@@ -944,6 +969,7 @@ function renderAssistantSettings(draftOverride,refreshCatalogs=false){
 }
 let assistantPrefsRevision=0;
 async function loadAssistantSettings(){
+ bindAssistantPrefsOwner();
  if(!assistantPrefsSignedIn()){assistantPrefsRevision++;renderAssistantSettings();return}
  if(assistantPrefsDirty(assistantPrefsForm())){mountAssistantMemoryLibrary();return}
  if(assistantPrefsUI.loading||assistantPrefsUI.saving||editingAssistantMemory())return;
@@ -977,7 +1003,7 @@ async function loadAssistantSettings(){
  }catch(err){if(current())assistantPrefsUI.error=err.message||'读取设置失败'}
  finally{
    ready=true;
-   assistantPrefsUI.loading=false;
+   if(assistantPrefsRevision===revision)assistantPrefsUI.loading=false;
    if(editable())renderAssistantSettings();
  }
 }

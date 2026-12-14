@@ -3718,9 +3718,7 @@ function renderRunDetail(r){
     const header=host.querySelector('.run-detail-header');
     const callout=focusNr.status==='waiting_approval'?approvalCalloutHTML(focusNode,focusNr,nodes,r):failedNodeRecoveryCalloutHTML(r.id,focusNode,focusNr,{run:r,advanced:true});
     if(reviewEnabled){
-      const overview=host.querySelector('[data-run-pane="overview"]');
-      const actions=lfT('更多审批操作','More approval actions');
-      overview?.insertAdjacentHTML('afterbegin',reviewApproval?`<details class="run-approval-options"><summary>${actions}</summary>${callout}</details>`:callout);
+      host.querySelector('[data-run-pane="overview"]')?.insertAdjacentHTML('afterbegin',callout);
     }else header?.insertAdjacentHTML('afterend',callout);
     host.querySelector('.node-inspector .approval-callout')?.remove();
     if(focusNode.id===selected?.id&&runRecoveryKind(focusNr))host.querySelector('.node-inspector .run-node-failure')?.remove();
@@ -3765,7 +3763,16 @@ function renderRunDetail(r){
     selectRunNode(nodeId);
   });
   const approvalLink=host.querySelector('[data-run-review-approval]');
-  if(approvalLink)approvalLink.onclick=()=>selectRunReviewNode(approvalLink.dataset.runReviewApproval);
+  if(approvalLink)approvalLink.onclick=()=>{
+    const target=approvalLink.dataset.runReviewApproval;
+    syncRunReviewSelection(target);
+    syncRunHash(r.id);
+    selectRunNode(target,{scrollToDrill:false});
+    host.querySelector('[data-run-tab="overview"]')?.click();
+    const decision=host.querySelector('[data-run-pane="overview"] .approval-callout');
+    decision?.scrollIntoView?.({block:'nearest'});
+    decision?.querySelector('[data-human-context],button:not([disabled])')?.focus({preventScroll:true});
+  };
   if(!window.__runInfoDismissBound&&typeof document!=='undefined'&&document.addEventListener){
     window.__runInfoDismissBound=true;
     document.addEventListener('pointerdown',event=>{
