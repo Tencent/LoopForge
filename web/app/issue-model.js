@@ -53,6 +53,61 @@ function bindIssueDeletionContext(root){
   });
 }
 const issueStatuses=[['backlog','Backlog'],['todo','Todo'],['in_progress','In progress'],['in_review','In review'],['done','Done'],['closed','Closed'],['blocked','Blocked'],['cancelled','Cancelled']];
+// Read a snapshot without touching the drawer, shared caches or live streams.
+// A superseded request may complete even if a transport ignores cancellation.
+async function readIssueSnapshot(id, { signal, read, findLocal, findTask, findRun }) {
+  const path = '/api/issues/' + encodeURIComponent(id);
+  const detail = await read(path, { signal, timeoutMs: 15000 });
+  if (signal?.aborted) return null;
+  if (!detail?.issue || String(detail.issue.id) !== id) {
+    throw new Error(lfT('未找到该需求', 'Requirement not found'));
+  }
+  const server = detail.issue;
+  const local = findLocal(id);
+  const permissions = {
+    deletionAllowed: server.deletionAllowed,
+    deletionRequiresForce: server.deletionRequiresForce,
+    deletionBlock: server.deletionBlock,
+    closureAllowed: server.closureAllowed,
+    operations: server.operations
+  };
+  // Only a newer live update can take precedence over a fresh detail response.
+  const newer = Date.parse(local?.updatedAt) > Date.parse(server.updatedAt);
+  const issue = newer ? { ...server, ...local, ...permissions } : { ...local, ...server, ...permissions };
+  const task = findTask(issue);
+  const runId = task?.runId || findRun(issue, task)?.id;
+  const block = issue.deletionBlock;
+  const failed = [];
+  const related = async (name, url) => {
+    if (!url) return null;
+    try {
+      return await read(url, { signal, silent: true, timeoutMs: 7000 });
+    } catch (error) {
+      // A requirement projection may not exist yet on older installations.
+      if (!signal?.aborted && !(name === 'requirement' && error?.status === 404)) failed.push(name);
+      return null;
+    }
+  };
+  const [requirement, run, deletionTask] = await Promise.all([
+    related('requirement', path + '/requirement'),
+    related('run', runId && '/api/runs/' + encodeURIComponent(runId)),
+    related('task', block?.taskId && !block.runId && '/api/tasks/' + encodeURIComponent(block.taskId))
+  ]);
+  if (signal?.aborted) return null;
+  const linkedIssue = run?.executionContext?.issueId;
+  const validRun = run?.id && String(run.id) === String(runId) && (!linkedIssue || linkedIssue === id);
+  if (runId && !validRun && !failed.includes('run')) failed.push('run');
+  return {
+    permissions, failed,
+    data: {
+      issue, runUnavailable: failed.includes('run'), comments: detail.comments || [], run: validRun ? run : null, task, requirement,
+      deletionTask: deletionTask?.issueId === id && deletionTask.id === block?.taskId ? deletionTask : null,
+      images: detail.images || [], attachments: detail.attachments || []
+    }
+  };
+}
+
+function isConnectedTracker(issue){return ['jira','gitlab','github'].includes(issue.source)}
 function latestIssueTask(i){
   const tasks=(state.data.tasks||[]).filter(t=>t.issueId===i.id);
   if(tasks.length){
@@ -538,7 +593,7 @@ function issueActionButtons(i){
   }
   if(health==='active'||health==='attention')return `<button type="button" class="issue-act" data-view-run="${escapeHTML(run?.id||'')}">查看</button>${more}`;
   if(health==='closed')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
-  if(['jira','gitlab'].includes(i.source)&&issueWithoutSOP(i)&&!run&&!task&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(i,{run,task})){
+  if(isConnectedTracker(i)&&issueWithoutSOP(i)&&!run&&!task&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(i,{run,task})){
     return `<button type="button" class="issue-act primary" data-plan-row="${escapeHTML(i.id)}" title="${lfT('预览 LOOP 或组建小队','Preview a LOOP or assemble a squad')}">${lfT('规划交付','Plan')}</button>${more}`;
   }
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
@@ -610,7 +665,7 @@ function showIssueActionMenu(e,issueId){
   const mayPlan=!isClosed&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(issue,issueExecution(issue));
   menu.innerHTML=`
     ${mayPlan?`<button type="button" class="issue-popover-item" data-action="plan">${huiIcon('sparkles','popover-icon')}${lfT('规划交付与组队','Plan & assemble')}</button>`:''}
-    ${mayPlan&&['jira','gitlab'].includes(issue.source)&&issueWithoutSOP(issue)?`<button type="button" class="issue-popover-item" data-action="discuss">${huiIcon('message-square','popover-icon')}${lfT('去对话','Discuss')}</button>`:''}
+    ${mayPlan&&isConnectedTracker(issue)&&issueWithoutSOP(issue)?`<button type="button" class="issue-popover-item" data-action="discuss">${huiIcon('message-square','popover-icon')}${lfT('去对话','Discuss')}</button>`:''}
     ${issueManuallyClosed(issue)?'':`<button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>`}
     ${issueTrackerClosed(issue)||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
     ${issueDeleteControlHTML(issue,{menu:true})}

@@ -3126,13 +3126,31 @@ textarea.pw-input{height:auto;min-height:64px;padding:9px 12px;line-height:1.55;
 #issueDetailBody .detail-fact{min-width:0}
 #issueDetailBody .detail-fact span{font-size:12px;letter-spacing:normal;color:var(--muted)}
 #issueDetailBody .detail-fact b{font-size:13px;font-weight:550;word-break:normal;overflow-wrap:anywhere}
-.issue-manage summary{color:var(--muted);cursor:pointer;font-size:13px;width:fit-content}
-.issue-manage[open] summary{margin-bottom:10px}
+.issue-manage summary,.issue-diagnostics summary{color:var(--muted);cursor:pointer;font-size:13px;width:fit-content}
+.issue-manage[open] summary,.issue-diagnostics[open] summary{margin-bottom:10px}
+#issueDetailDrawer .drawer-head{max-height:32vh;overflow-y:auto;flex:none}
+#issueDetailDrawer .issue-detail-status[data-incomplete]{color:var(--amber)}
+#issueDetailDrawer .issue-action-groups{display:flex;flex-wrap:wrap;gap:8px 22px}
+#issueDetailDrawer .issue-action-groups>.issue-action-group,
+#issueDetailDrawer .issue-action-groups>details[open]{flex:1 0 100%;min-width:0}
+#issueDetailDrawer .issue-action-groups summary{line-height:24px}
+#issueDetailDrawer .issue-action-groups summary:hover{color:var(--text)}
+#issueDetailDrawer .issue-outcome.closed{background:var(--panel);border-color:var(--line)}
+#issueDetailDrawer .issue-outcome.closed>b{display:flex;align-items:center;gap:8px}
+#issueDetailDrawer .issue-outcome.closed>b::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+#issueDetailBody .issue-description{border:0;background:transparent;padding:0;margin:20px 0 22px;line-height:1.7}
+#issueDetailBody .issue-description .markdown-body{font-size:14px;line-height:1.75}
+#issueDetailBody:focus-visible,#issueDetailTabs button:focus-visible,
+#issueDetailSections button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .issue-chat-intro{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding-bottom:16px}
 .issue-chat-intro h3{font-size:15px;margin:0 0 4px}
 .issue-chat-intro p{font-size:13px;margin:0}
 @media(max-width:560px){
  #issueDetailDrawer .drawer-panel{width:100vw}
+ #issueDetailDrawer .drawer-head h2{font-size:17px}
+ #issueDetailDrawer .issue-outcome{padding:13px}
+ #issueDetailDrawer .issue-outcome-actions>.button{min-height:36px}
+ #issueDetailDrawer .issue-action-groups summary{line-height:30px}
  #issueDetailDrawer .drawer-head{padding-left:14px}
  #issueDetailTabs{gap:2px;margin:0 12px}
  #issueDetailTabs button{flex:1;padding-inline:4px;font-size:13px}

@@ -167,7 +167,7 @@ test('read-only project members can open requirements and logs without mutation 
   assert.equal(result.restored, true);
 });
 
-test('imported Jira requirements offer planning only to project writers before dispatch', async t => {
+test('imported tracker requirements offer planning only to project writers before dispatch', async t => {
   const app=await loadApp();
   t.after(app.close);
   const result=app.evaluate(`(() => {
@@ -175,11 +175,13 @@ test('imported Jira requirements offer planning only to project writers before d
     state.currentUser={id:92,loginName:'member'};
     state.data.projects=[{id:'qa',ownerId:93,members:[{userId:92,role:'member'}]}];
     const issue={id:'jira-test',title:'移交',projectId:'qa',source:'jira',status:'backlog',sopMode:'none',automationState:'ignored'};
-    const writer=issueActionButtons(issue);
+    const writer=['jira','gitlab','github'].map(source=>issueActionButtons({...issue,source}));
     state.data.projects[0].members[0].role='viewer';
     return {writer,viewer:issueActionButtons(issue)};
   })()`);
-  assert.match(result.writer,/data-plan-row="jira-test"/);
-  assert.doesNotMatch(result.writer,/data-trigger-issue/);
+  for(const action of result.writer){
+    assert.match(action,/data-plan-row="jira-test"/);
+    assert.doesNotMatch(action,/data-trigger-issue/);
+  }
   assert.doesNotMatch(result.viewer,/data-plan-row/);
 });
