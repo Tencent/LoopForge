@@ -95,7 +95,10 @@ func TestDeadBoundHostWithRepositoryIsLost(t *testing.T) {
 // 没有代码仓库的 run：绑定 host 已经没有存活 worker 时，从节点重跑由当前 worker 接管并重建工作区。
 func TestRetryOnDeadBoundHostIsTakenOverByLiveWorker(t *testing.T) {
 	t.Parallel()
-	s, _ := repo.OpenTest()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer s.Close()
 	marker := filepath.Join(t.TempDir(), "ready")
 	wf := domain.WorkflowDefinition{ID: "retry-takeover", Name: "retry", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{
@@ -119,9 +122,10 @@ func TestRetryOnDeadBoundHostIsTakenOverByLiveWorker(t *testing.T) {
 	if claimed := workerA.ResumeInterruptedRuns(); len(claimed) != 1 {
 		t.Fatalf("worker-a claimed %v", claimed)
 	}
-	waitRun(t, s, run.ID, 2*time.Second, func(got domain.Run) bool {
-		return got.Status == "failed" && got.WorkspaceHost == "worker-a-host"
-	})
+	failed := waitFor(t, s, run.ID, "failed")
+	if failed.WorkspaceHost != "worker-a-host" || failed.WorkspaceRoot != workerA.sandboxes.Root() {
+		t.Fatalf("initial bind: host=%s root=%s", failed.WorkspaceHost, failed.WorkspaceRoot)
+	}
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +135,7 @@ func TestRetryOnDeadBoundHostIsTakenOverByLiveWorker(t *testing.T) {
 	if claimed := workerB.ResumeInterruptedRuns(); len(claimed) != 1 || claimed[0] != run.ID {
 		t.Fatalf("worker-b did not take over the dead bind: %v", claimed)
 	}
-	got := waitRun(t, s, run.ID, 3*time.Second, func(got domain.Run) bool {
-		return got.Status == "succeeded"
-	})
+	got := waitFor(t, s, run.ID, "succeeded")
 	if got.WorkspaceHost != "worker-b-host" || got.WorkspaceRoot != workerB.sandboxes.Root() {
 		t.Fatalf("bind not moved: host=%s root=%s", got.WorkspaceHost, got.WorkspaceRoot)
 	}

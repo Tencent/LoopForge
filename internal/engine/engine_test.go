@@ -2816,15 +2816,18 @@ func TestParallelProgressTelemetryCoalescesPerNode(t *testing.T) {
 	}
 }
 
-func waitFor(t *testing.T, s *repo.Store, id, want string) {
+func waitFor(t *testing.T, s *repo.Store, id, want string) domain.Run {
 	t.Helper()
 	// Parallel tests share the machine, so a command node can stay running
 	// well past the old five-second bound without being stuck.
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		r, _ := s.Run(id)
-		if r.Status == want {
-			return
+		r, ok := s.Run(id)
+		// execute publishes the outcome before finishing workspace cleanup.
+		// Its deferred lease release is the barrier for retries and TempDir
+		// teardown. Waiting runs can still have an active sibling.
+		if ok && r.Status == want && (!domain.TerminalRunStatus(want) || r.OwnerInstanceID == "") {
+			return r
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -2833,7 +2836,8 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	for nodeID, node := range r.Nodes {
 		details[nodeID] = node.Status + ": " + node.Error
 	}
-	t.Fatalf("run status = %s, want %s; nodes=%+v", r.Status, want, details)
+	t.Fatalf("run %s status = %s, want %s, owner=%q, nodes=%+v", id, r.Status, want, r.OwnerInstanceID, details)
+	return r
 }
 
 func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run {

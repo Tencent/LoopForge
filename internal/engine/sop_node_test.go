@@ -486,7 +486,7 @@ func TestSOPChildRetryResumesFailedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed := waitRun(t, s, run.ID, 5*time.Second, func(got domain.Run) bool { return got.Status == "failed" })
+	failed := waitFor(t, s, run.ID, "failed")
 	childID := failed.Nodes["sub"].ChildRunID
 	if c, _ := s.RunState(childID); c.Status != "failed" {
 		t.Fatalf("child status = %s", c.Status)
@@ -497,7 +497,7 @@ func TestSOPChildRetryResumesFailedParent(t *testing.T) {
 	if err := e.Retry(childID, "check", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	got := waitRun(t, s, run.ID, 5*time.Second, func(got domain.Run) bool { return got.Status == "succeeded" })
+	got := waitFor(t, s, run.ID, "succeeded")
 	if got.Nodes["sub"].ChildRunID != childID || childRunsOf(s, run.ID) != 1 {
 		t.Fatalf("child=%s runs=%d", got.Nodes["sub"].ChildRunID, childRunsOf(s, run.ID))
 	}
