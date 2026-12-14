@@ -96,6 +96,9 @@ func TestGateExecutionScopeIsExplicit(t *testing.T) {
 	if run.Status != "succeeded" {
 		t.Fatalf("run status = %s node=%+v", run.Status, run.Nodes["mark"])
 	}
+	// Terminal status is visible before the workspace is reclaimed.
+	// Let the engine finish before TempDir removes its checkout.
+	waitForWorkspaceCleanup(t, s, run.ID)
 }
 
 func TestRunScopedGitGateDoesNotEnterCheckout(t *testing.T) {
