@@ -159,7 +159,9 @@ const flowViewport=(()=>{
     const narrow=total<660;
     body.classList.toggle('fd-narrow',narrow);
     if(!narrow&&!drawer)pal.classList.remove('floating');
-    const need=(narrow||drawer>0&&total-(manual?PAL_MINI:PAL_W)-drawer<480)&&!pal.classList.contains('floating');
+    // Keep a three-step sequence readable while comparing the canvas with the AI proposal.
+    const minimumCanvas=aiDrawerOpen()?3*NODE_W+4*GRID:480;
+    const need=(narrow||drawer>0&&total-(manual?PAL_MINI:PAL_W)-drawer<minimumCanvas)&&!pal.classList.contains('floating');
     if(need&&!pal.classList.contains('collapsed')){pal.classList.add('collapsed');autoCollapsed=true}
     else if(!need&&autoCollapsed){pal.classList.remove('collapsed');autoCollapsed=false}
     if(typeof flowPalette!=='undefined')flowPalette.syncCollapse?.();

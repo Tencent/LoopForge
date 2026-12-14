@@ -48,8 +48,12 @@ test('requirement composer: create, find and dispatch a requirement from its dra
   await row.locator('.issue-title-cell').click();
   await expect(drawer).toHaveAttribute('aria-hidden', 'false');
   await expect(drawer.locator('#issueDetailTitle')).toHaveText(title);
-  await drawer.locator('[data-dtab="sop"]').click();
-  await expect(drawer.locator('[data-dtab="sop"]')).toHaveClass(/active/);
+  const tabs = drawer.getByRole('tablist', { name: '需求详情' });
+  await expect(tabs.getByRole('tab')).toHaveText(['概览', '协作会话', '交付', '记录']);
+  const delivery = tabs.getByRole('tab', { name: '交付', exact: true });
+  await delivery.click();
+  await expect(delivery).toHaveClass(/active/);
+  await expect(drawer.locator('#issueDetailSections [data-dtab="sop"]')).toBeVisible();
 
   const dispatch = drawer.locator(`[data-dispatch-issue="${issue.id}"][data-workflow="${wf}"]`);
   await expect(dispatch).toBeVisible();
