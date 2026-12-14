@@ -169,6 +169,12 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
   "$AGENTFLOW_URL/api/mcp-servers/import"
 ```
 
+## 通过 MCP 选择执行机器
+
+调用 `runners_list`，传入 `{"query":{"projectId":"example"}}` 查看本项目可用的执行机器。省略项目时仅返回本人绑定的机器。项目默认策略见 `defaultMode` 和 `defaultRunnerId`。按 `os=darwin`、`status=online` 选择在线 Mac，核对 `runtimes` 和 `nativeSandboxAvailable`。
+
+`runLimit` 是 LOOP 并发上限，0 表示无限制。`load` 给出额度占用、运行和排队数量，`maxConcurrency` 是机器任务并发数。给需求指定项目内的机器时，在 `issues_save` 的 `body.executionRunnerId` 传机器 ID，空字符串取消指定。实际可用性以启动预检为准。
+
 ## 执行器
 
 ### `GET /api/executors`

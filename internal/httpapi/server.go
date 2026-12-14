@@ -696,6 +696,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/schedule-job-executions/dashboard", api.schedule.scheduleJobExecutionDashboard)
 
 	// --- runner management plane ---
+	g.GET("/api/runners/discovery", api.runners.runnerDiscovery)
 	g.GET("/api/runners", api.runners.runners)
 	g.POST("/api/runners/register", api.runners.runnerRegister)
 	g.POST("/api/runners/deregister", api.runners.runnerDeregister)
