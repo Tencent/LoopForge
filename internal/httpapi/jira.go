@@ -52,7 +52,7 @@ func trackerStoreError(c *gin.Context, err error) {
 
 // Do not allow ordinary issue creation to claim an ID allocated by
 // the adapter, even if the client only supplies a local source.
-var trackerIssueID = regexp.MustCompile(`(?i)^(jira|gitlab)-[0-9a-f]{32}$`)
+var trackerIssueID = regexp.MustCompile(`(?i)^((jira|gitlab)-[0-9a-f]{32}|gh-.+-[0-9]+)$`)
 
 func managedTrackerSource(source string) bool {
 	return trackerpush.ManagedSource(source)

@@ -5,7 +5,9 @@ package tracker
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -130,6 +132,49 @@ func TestGitHubLiveImportAndDelivery(t *testing.T) {
 	local, _ = st.Issue(id)
 	if local.Description != "Locally clarified brief" {
 		t.Fatal("sync overwrote local clarification")
+	}
+	if os.Getenv("AGENTFLOW_GITHUB_LIVE_FIELDS") == "1" {
+		ctx := context.Background()
+		writer := githubFields{base: g.base, project: r.ProjectID, Token: g.token, Repositories: map[string]string{r.ID: path}, WriteBack: true}
+		plan, err := PreviewFields(ctx, writer, local, u.ID)
+		if err != nil || len(plan.Changes) != 1 {
+			t.Fatalf("field preview failed: %v", err)
+		}
+		var lease int64
+		updated, err := ApplyFields(ctx, writer, local, u.ID, plan.Revision, func() error {
+			var e error
+			lease, e = st.BeginTrackerPush(ctx, local, u, plan.Revision)
+			return e
+		})
+		if err != nil || lease == 0 || updated.Description != local.Description {
+			t.Fatalf("field read-back failed: %v", err)
+		}
+		if err := st.FinishTrackerPush(ctx, local, u, lease, updated, false); err != nil {
+			t.Fatal(err)
+		}
+		local, _ = st.Issue(id)
+		if preview, err := PreviewFields(ctx, writer, local, u.ID); err != nil || !preview.Unchanged {
+			t.Fatalf("field update not idempotent: %v", err)
+		}
+		local.Title = "Local title " + stamp
+		if err := st.PutIssue(local); err != nil {
+			t.Fatal(err)
+		}
+		stale, err := PreviewFields(ctx, writer, local, u.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call("PATCH", fmt.Sprintf("/issues/%d", issue.Number), map[string]string{"title": "Independent edit " + stamp}, nil)
+		if _, err := ApplyFields(ctx, writer, local, u.ID, stale.Revision, func() error { t.Fatal("stale update reached reservation"); return nil }); !errors.Is(err, ErrPushConflict) {
+			t.Fatalf("conflict not detected: %v", err)
+		}
+		if _, err := s.pullGitHubIssues(st, r); err != nil {
+			t.Fatal(err)
+		}
+		if saved, _ := st.Issue(id); saved.Title != local.Title {
+			t.Fatal("sync overwrote local title")
+		}
+		t.Log("Verified confirmed body update, idempotence, concurrent edit rejection and local title preservation")
 	}
 	filename := "loopforge-e2e-" + strings.TrimPrefix(stamp, "codex/loopforge-e2e-") + ".txt"
 	call("PUT", "/contents/"+filename, map[string]string{"message": "test: isolated LoopForge delivery", "branch": head, "content": base64.StdEncoding.EncodeToString([]byte("live-delivery-ok\n"))}, nil)

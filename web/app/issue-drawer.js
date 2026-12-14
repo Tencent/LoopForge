@@ -628,7 +628,7 @@ function issueProgressActionsHTML(issue,run,{includeIssueActions=false}={}){
     logActions.push(`<button class="button ghost small" data-export-logs="${runId}">导出全部 Worker 日志</button>`);
   }
   if(includeIssueActions&&writable){
-    if(['jira','gitlab'].includes(issue.source)&&issue.externalRef)issueActions.push(`<button class="button ghost small" data-tracker-push>${lfT('预览回写','Preview update to')} ${issue.source==='jira'?'Jira':'GitLab'}</button>`);
+    if(['jira','gitlab','github'].includes(issue.source)&&issue.externalRef)issueActions.push(`<button class="button ghost small" data-tracker-push>${lfT('预览回写','Preview update to')} ${issue.source==='jira'?'Jira':'GitLab'}</button>`);
     if(!issueManuallyClosed(issue))issueActions.push('<button class="button ghost small" data-edit-issue>编辑需求</button>');
     if(issueCanPushTAPD(issue))issueActions.push(`<button class="button ghost small" data-push-tapd="${escapeHTML(issue.id)}">同步到 TAPD</button>`);
     if(issueCanClose(issue)&&issue.status!=='done'&&!issueManuallyClosed(issue)&&!issueTrackerClosed(issue)&&!deliveryLocked(issue))issueActions.push(`<button class="button ghost small" data-close-issue="${escapeHTML(issue.id)}">关闭需求</button>`);

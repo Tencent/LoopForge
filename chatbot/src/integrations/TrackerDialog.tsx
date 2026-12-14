@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { Host } from "../workspace/client";
 
 type Config = Pick<Host, "request" | "t"> & {
-  provider: "jira" | "gitlab";
+  provider: "jira" | "gitlab" | "github";
   projectId: string;
   issueId?: string;
   current: () => boolean;
@@ -64,7 +64,7 @@ export function TrackerDialog({
   close,
   lock,
 }: Config & { close: () => void; lock: (busy: boolean) => void }) {
-  const target = provider === "jira" ? "Jira" : "GitLab";
+  const target = { jira: "Jira", gitlab: "GitLab", github: "GitHub" }[provider];
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<Page>({ items: [] });
   const [path, setPath] = useState([""]);

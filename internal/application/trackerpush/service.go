@@ -77,7 +77,7 @@ type Receipt struct {
 // ManagedSource identifies providers whose imported issue identity is reserved.
 func ManagedSource(source string) bool {
 	source = strings.ToLower(strings.TrimSpace(source))
-	return source == "jira" || source == "gitlab"
+	return source == "jira" || source == "gitlab" || source == "github"
 }
 
 func (s Service) access(ctx context.Context, projectID string, actor domain.User) error {

@@ -207,6 +207,9 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 func (r *IssuesRepo) PutSyncedIssue(v domain.Issue) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if v.Source == "github" {
+		return r.saveGitHubIssue(v)
+	}
 	return r.saveIssueLocked(v, true, false)
 }
 

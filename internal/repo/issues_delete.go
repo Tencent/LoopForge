@@ -46,7 +46,7 @@ func (r *IssuesRepo) issueDeletionRuns(tx *gorm.DB, id string, mode IssueDeletio
 	if err := jsonUnmarshal(row.Payload, &issue); err != nil {
 		return nil, err
 	}
-	if issue.Source == "jira" || issue.Source == "gitlab" {
+	if issue.ExternalRef != nil {
 		if err := r.checkTrackerIdle(tx, id); err != nil {
 			return nil, err
 		}

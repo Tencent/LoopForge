@@ -19,7 +19,7 @@ func TestIssueConnectorCapabilities(t *testing.T) {
 		providers[spec.Provider] = spec
 	}
 	for provider, want := range map[string]IssueConnectorSpec{
-		"github":   {"github", true, true, false, false},
+		"github":   {"github", true, true, false, true},
 		"gongfeng": {"gongfeng", true, true, true, false},
 		"tapd":     {"tapd", true, true, true, false},
 		"jira":     {"jira", true, false, false, true},

@@ -217,3 +217,24 @@ test("global repository polling is only offered to platform administrators", asy
   fireEvent.click(await screen.findByText("全局同步设置"));
   expect(h.go).toHaveBeenCalledWith("trackerSync");
 });
+
+test("GitHub previews the linked issue and requires explicit confirmation", async () => {
+  const request = vi.fn(async (url) =>
+    url.endsWith("preview")
+      ? { ...preview, provider: "github", key: "example/repo#7" }
+      : { provider: "github", synced: true },
+  );
+  const ui = modal(request, { provider: "github", issueId: "gh-repo-7" });
+  const confirm = await screen.findByText("确认回写 GitHub");
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/api/issues/gh-repo-7/tracker-preview",
+  ]);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(ui.onSaved).toHaveBeenCalledOnce());
+  expect(request.mock.calls[1][0]).toBe("/api/issues/gh-repo-7/tracker-push");
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
+    projectId: "P",
+    revision: "abc",
+    confirmed: true,
+  });
+});

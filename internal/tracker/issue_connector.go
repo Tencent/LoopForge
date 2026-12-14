@@ -50,11 +50,12 @@ type issueDriver struct {
 	pool          func(*Service, IssueStoreAdapter) (int, error)
 	scheduledPool func(*Service, IssueStoreAdapter, domain.ScheduleJob) (int, []string, error)
 	comment       func(*Service, IssueStoreAdapter, domain.Issue, string) error
+	writer        func(string) (FieldConnector, error)
 	bind          func(string) (ImportConnector, FieldConnector, error)
 }
 
 var issueDrivers = [...]issueDriver{
-	{provider: "github", name: "GitHub", repository: (*Service).pullGitHubIssues},
+	{provider: "github", name: "GitHub", repository: (*Service).pullGitHubIssues, writer: githubWriter},
 	{provider: "gongfeng", name: "工蜂", repository: (*Service).pullGongfengRepository, comment: (*Service).commentGongfeng},
 	{provider: "tapd", name: "TAPD", pool: (*Service).pullTAPDStories, scheduledPool: (*Service).scheduledTAPD, comment: (*Service).commentTAPD},
 	{provider: "gitlab", name: "GitLab", bind: func(id string) (ImportConnector, FieldConnector, error) {
@@ -101,6 +102,10 @@ func (spec IssueConnectorSpec) Binding(p domain.Project, repositories int) Proje
 		b.WriteBack = b.Configured && writer != nil
 	case d.repository != nil:
 		b.Configured = repositories > 0
+		if b.Configured && d.writer != nil {
+			writer, err := d.writer(p.ID)
+			b.WriteBack = err == nil && writer != nil
+		}
 	case d.provider == "tapd":
 		b.Configured = strings.TrimSpace(p.TAPDWorkspaceID) != ""
 	}
@@ -121,7 +126,7 @@ func IssueConnectors() []IssueConnectorSpec {
 	for _, d := range issueDrivers {
 		out = append(out, IssueConnectorSpec{
 			Provider: d.provider, Pull: d.repository != nil || d.pool != nil || d.bind != nil,
-			Scheduled: d.repository != nil || d.scheduledPool != nil, Clarification: d.comment != nil, WriteBack: d.bind != nil,
+			Scheduled: d.repository != nil || d.scheduledPool != nil, Clarification: d.comment != nil, WriteBack: d.bind != nil || d.writer != nil,
 		})
 	}
 	return out
@@ -129,6 +134,9 @@ func IssueConnectors() []IssueConnectorSpec {
 
 func FieldConnectorFor(source, projectID string) (FieldConnector, error) {
 	d := issueConnector(source)
+	if d.writer != nil {
+		return d.writer(projectID)
+	}
 	if d.bind == nil {
 		return nil, ErrPushDisabled
 	}

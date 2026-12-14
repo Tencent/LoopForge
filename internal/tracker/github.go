@@ -3,7 +3,6 @@ package tracker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -264,16 +263,7 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 	}
 	count := 0
 	for page := 1; page <= 100; page++ {
-		var list []struct {
-			ID          int64           `json:"id"`
-			Number      int             `json:"number"`
-			Title       string          `json:"title"`
-			Body        string          `json:"body"`
-			State       string          `json:"state"`
-			URL         string          `json:"html_url"`
-			CreatedAt   time.Time       `json:"created_at"`
-			PullRequest json.RawMessage `json:"pull_request"`
-		}
+		var list []githubIssue
 		if err := g.request("GET", "/issues?state=all&per_page=100&page="+strconv.Itoa(page), nil, &list); err != nil {
 			return count, err
 		}
@@ -281,22 +271,11 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 			if len(item.PullRequest) > 0 {
 				continue
 			}
-			id := fmt.Sprintf("gh-%s-%d", repo.ID, item.Number)
-			issue := domain.Issue{ID: id, Number: item.Number, ProjectID: repo.ProjectID, RepositoryID: repo.ID, BaseBranch: repo.DefaultBranch, Kind: "issue", Title: item.Title, Description: item.Body, Priority: "medium", Source: "github", Status: gongfengStateToStatus(item.State), CreatedAt: item.CreatedAt, UpdatedAt: time.Now().UTC(), ExternalRef: &domain.ExternalRef{Source: "github", ExternalID: strconv.FormatInt(item.ID, 10), ExternalIID: item.Number, ExternalURL: item.URL, ExternalState: item.State, ExternalType: "issue", SyncedAt: time.Now().UTC()}}
-			issue.ExternalRef.SourceContentHash = githubBodyHash(item.Body)
-			if item.State == "open" {
-				issue.Status = "todo"
+			if item.ID <= 0 || item.Number <= 0 || item.Title == "" {
+				return count, ErrTrackerChanged
 			}
-			if item.State == "closed" {
-				issue.CloseSource = "external"
-			}
-			if old, ok := store.Issue(id); ok {
-				applyExistingIssue(&issue, old)
-				if old.Clarification.Status != "" || (old.ExternalRef != nil && githubBodyHash(old.Description) != old.ExternalRef.SourceContentHash) {
-					issue.Description = old.Description
-				}
-			}
-			if err := store.PutIssue(issue); err != nil {
+			issue := item.issue(repo)
+			if err := store.PutSyncedIssue(issue); err != nil {
 				return count, err
 			}
 			count++
@@ -307,8 +286,6 @@ func (s *Service) pullGitHubIssues(store IssueStoreAdapter, repo domain.Reposito
 	}
 	return count, fmt.Errorf("GitHub import exceeded 100 pages; narrow the repository scope")
 }
-
-func githubBodyHash(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
 
 func (s *Service) refreshGitHubDelivery(store MRDeliveryStore, project string, number int) error {
 	g, err := s.githubClient(project)
