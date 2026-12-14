@@ -53,6 +53,8 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     normalizeRoleName: name => String(name || "").trim().toLowerCase(),
     agentOwnerLabels: () => new Map(),
     agentReferenceWorkflows: () => new Map(),
+    // flow-palette.js reads app.js's cross-LOOP node reference map.
+    agentReferenceNodes: () => new Map(),
     workflowAgent: id => agents.find(a => a.id === id) || null,
     workflowStages: wf => [wf.nodes],
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
