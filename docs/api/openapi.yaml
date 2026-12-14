@@ -4641,6 +4641,51 @@ paths:
           description: "`push_target_unavailable`"
         "502":
           description: "`push_trial_failed`"
+  /api/notification-deliveries/summary:
+    get:
+      operationId: listNotificationDeliverySummaries
+      summary: Filter project notification records before pagination
+      parameters:
+        - {name: projectId, in: query, required: true, schema: {type: string}}
+        - {name: runId, in: query, schema: {type: string}}
+        - {name: botId, in: query, schema: {type: string}, description: Bot configuration ID from notification_bots_list}
+        - {name: status, in: query, schema: {type: string}, description: "One of pending, sending, sent, failed, send_unknown, awaiting_authorization, target_unavailable, expired, cancelled"}
+        - {name: since, in: query, schema: {type: string, format: date-time}, description: Inclusive creation time in RFC3339}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        "200":
+          description: Newest first. The reason is a safe category. Private recipient identities and message bodies are omitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hasMore: {type: boolean}
+                  limit: {type: integer}
+                  offset: {type: integer}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        projectId: {type: string}
+                        botId: {type: string}
+                        runId: {type: string}
+                        nodeId: {type: string}
+                        eventType: {type: string}
+                        sourceType: {type: string}
+                        targetType: {type: string}
+                        targetName: {type: string}
+                        status: {type: string}
+                        reason: {type: string}
+                        attempts: {type: integer}
+                        createdAt: {type: string, format: date-time}
+                        sentAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /api/notification-deliveries:
     get:
       summary: List notification deliveries of a project
