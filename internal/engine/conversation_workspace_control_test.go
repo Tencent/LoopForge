@@ -211,10 +211,10 @@ func TestMainBotRetryExecutesAfterWorkspaceOwnerReleasesLease(t *testing.T) {
 			if err := e.EndConversationWorkspaceUse(context.Background(), run.ID, token); err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(8 * time.Second)
+			deadline := time.Now().Add(30 * time.Second)
 			for time.Now().Before(deadline) {
 				current, _ := e.repo.RunState(run.ID)
-				if current.Status == "succeeded" {
+				if current.Status == "succeeded" && e.ActiveRunCount() == 0 {
 					if current.Nodes["step"].Attempt != 2 {
 						t.Fatal("workspace wait consumed an extra script attempt")
 					}
