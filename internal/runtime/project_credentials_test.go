@@ -102,18 +102,14 @@ func TestCodexGitShellEnvironment(t *testing.T) {
 			GitHostsEnv:                  "http://git.example.invalid=other",
 			workspaceGitBinsEnv:          dockerGitToolsMount + "/" + workspaceGitHTTPBin + ":" + dockerGitToolsMount + "/bin",
 			workspaceGitHTTPSystemGitEnv: "",
-			"GIT_CONFIG_COUNT":           "2",
-			"GIT_CONFIG_KEY_0":           "credential.helper",
-			"GIT_CONFIG_VALUE_0":         "",
-			"GIT_CONFIG_KEY_1":           "credential.helper",
-			"GIT_CONFIG_VALUE_1":         helper,
 			"GIT_TERMINAL_PROMPT":        "0",
 			"GIT_CONFIG_KEY_9":           "unbound-config",
 			"CODEX_API_KEY":              "fixture-model-credential",
 			"AGENTFLOW_GIT_TOKEN":        "fixture-raw-git-token",
 		},
 	}
-	const gitNames = `"AGENTFLOW_GIT_HOSTS","AGENTFLOW_GIT_HTTP_SYSTEM_GIT","AGENTFLOW_SESSION_GATEWAY","AGENTFLOW_WORKSPACE_GIT_BINS","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_KEY_1","GIT_CONFIG_VALUE_0","GIT_CONFIG_VALUE_1","GIT_EXEC_PATH","GIT_TERMINAL_PROMPT"`
+	setGitCredentialHelper(command.environment, helper)
+	const gitNames = `"AGENTFLOW_GIT_HOSTS","AGENTFLOW_GIT_HTTP_SYSTEM_GIT","AGENTFLOW_SESSION_GATEWAY","AGENTFLOW_WORKSPACE_GIT_BINS","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_KEY_1","GIT_CONFIG_PARAMETERS","GIT_CONFIG_VALUE_0","GIT_CONFIG_VALUE_1","GIT_EXEC_PATH","GIT_TERMINAL_PROMPT"`
 	const coreBeforePath = `"HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH"`
 	const coreAfterPath = `"SHELL","TEMP","TMP","TMPDIR","USER"`
 	for _, tc := range []struct {

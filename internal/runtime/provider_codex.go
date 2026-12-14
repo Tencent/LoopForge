@@ -179,7 +179,7 @@ func codexGitShellNames(env map[string]string) []string {
 	var names []string
 	for _, name := range []string{
 		GitHostsEnv, SessionGatewayEnv,
-		"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1",
+		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1",
 		"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH", "GIT_TERMINAL_PROMPT",
 		"GIT_ALLOW_PROTOCOL", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR",
 		workspaceGitBinsEnv, workspaceGitHTTPSystemGitEnv,
