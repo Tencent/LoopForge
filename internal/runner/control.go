@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -249,12 +250,22 @@ func waitContext(ctx context.Context, duration time.Duration) bool {
 	}
 }
 
-func (d *Daemon) registerTaskControl(taskID string) chan string {
+// A command reads signals while it is running. Cancellation must also reach
+// the context used by preparation and output collection outside that loop.
+type taskControlState struct {
+	signals chan string
+	cancel  context.CancelFunc
+}
+
+func (d *Daemon) registerTaskControl(taskID string, cancel context.CancelFunc) chan string {
 	d.controlMu.Lock()
 	defer d.controlMu.Unlock()
 	ch := make(chan string, 1)
-	d.controls[taskID] = ch
+	d.controls[taskID] = taskControlState{signals: ch, cancel: cancel}
 	if desiredState := d.pendingControls[taskID]; desiredState != "" {
+		if cancel != nil && strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) {
+			cancel()
+		}
 		ch <- desiredState
 		delete(d.pendingControls, taskID)
 	}
@@ -271,20 +282,23 @@ func (d *Daemon) unregisterTaskControl(taskID string) {
 func (d *Daemon) taskControl(taskID string) <-chan string {
 	d.controlMu.RLock()
 	defer d.controlMu.RUnlock()
-	return d.controls[taskID]
+	return d.controls[taskID].signals
 }
 
 func (d *Daemon) signalTaskControl(taskID, desiredState string) {
 	d.controlMu.Lock()
-	ch := d.controls[taskID]
-	if ch == nil {
+	control, ok := d.controls[taskID]
+	if !ok {
 		d.pendingControls[taskID] = desiredState
 		d.controlMu.Unlock()
 		return
 	}
 	d.controlMu.Unlock()
+	if control.cancel != nil && strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) {
+		control.cancel()
+	}
 	select {
-	case ch <- desiredState:
+	case control.signals <- desiredState:
 	default:
 	}
 }

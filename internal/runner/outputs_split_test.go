@@ -1,12 +1,14 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -56,11 +58,11 @@ func TestCollectPatchInventoriesReportsOnlyChangedCheckouts(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(workspace, "plain"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	patches := collectPatchInventories(workspace, []string{"changed", "clean", "plain"})
+	patches := collectPatchInventories(t.Context(), workspace, []string{"changed", "clean", "plain"})
 	if len(patches) != 1 || !strings.Contains(patches["changed"], "new.txt") {
 		t.Fatalf("patches = %v", patches)
 	}
-	if got := collectPatchInventories(workspace, []string{"clean", "plain"}); got != nil {
+	if got := collectPatchInventories(t.Context(), workspace, []string{"clean", "plain"}); got != nil {
 		t.Fatalf("unchanged patches = %v", got)
 	}
 }
@@ -86,5 +88,67 @@ func initBaselineRepo(t *testing.T, dir string) {
 	}
 	if err := gitwork.RecordBaseline(dir, ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCancelDuringOutputCollectionStopsGit(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("requires POSIX shell")
+	}
+	dir := t.TempDir()
+	initBaselineRepo(t, dir)
+	bin := t.TempDir()
+	const wrapper = `#!/bin/sh
+for arg do
+  if [ "$arg" = ls-files ]; then
+    : > "${0%/*}/started"
+    exec sleep 15
+  fi
+done
+PATH="${PATH#*:}"
+exec git "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	d := &Daemon{controls: map[string]taskControlState{}, pendingControls: map[string]string{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.registerTaskControl("collect", cancel)
+	defer d.unregisterTaskControl("collect")
+	done := make(chan *domain.RunnerTaskOutputs, 1)
+	go func() { done <- collectTaskOutputs(ctx, dir, &domain.RunnerInvocation{ReportOutputs: true}) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(bin, "started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("git inventory did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	d.signalTaskControl("collect", domain.RunnerTaskDesiredCancel)
+	select {
+	case got := <-done:
+		if got != nil {
+			t.Fatalf("published canceled outputs: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancel did not interrupt Git after executor exit")
+	}
+}
+
+func TestPendingCancelSkipsArtifactRecovery(t *testing.T) {
+	d := &Daemon{controls: map[string]taskControlState{}, pendingControls: map[string]string{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.signalTaskControl("pending", domain.RunnerTaskDesiredCancel)
+	d.registerTaskControl("pending", cancel)
+	defer d.unregisterTaskControl("pending")
+	inv := &domain.RunnerInvocation{ReportOutputs: true, RecoverOutputs: true, OutputFiles: []string{"result.md"}}
+	if got := collectTaskOutputs(ctx, t.TempDir(), inv); got != nil {
+		t.Fatalf("published canceled outputs: %+v", got)
 	}
 }

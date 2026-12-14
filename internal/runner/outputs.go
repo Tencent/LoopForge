@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -100,8 +102,8 @@ func lockInvocationWorkspace(workspace string) func() {
 // collectTaskOutputs reports the requested output files, the
 // repository-patch inventory of every checkout, and workspace facts. It runs
 // after success and failure alike so a failed node keeps its diagnostics.
-func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baselines ...runtime.ArtifactOutputBaseline) *domain.RunnerTaskOutputs {
-	if inv == nil || !inv.ReportOutputs {
+func collectTaskOutputs(ctx context.Context, workspace string, inv *domain.RunnerInvocation, baselines ...runtime.ArtifactOutputBaseline) *domain.RunnerTaskOutputs {
+	if ctx.Err() != nil || inv == nil || !inv.ReportOutputs {
 		return nil
 	}
 	out := &domain.RunnerTaskOutputs{}
@@ -110,7 +112,10 @@ func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baseline
 		if inv.ArtifactTransfer {
 			limit = domain.MaxSOPArtifactBytes
 		}
-		out.Recovered = recoverOutputFiles(workspace, inv.OutputFiles, limit, inv.FreshOutputFiles)
+		out.Recovered = recoverOutputFiles(ctx, workspace, inv.OutputFiles, limit, inv.FreshOutputFiles)
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	paths := inv.OutputFiles
 	if inv.ArtifactTransfer {
@@ -124,7 +129,10 @@ func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation, baseline
 	if len(baselines) != 0 && len(baselines[0]) != 0 {
 		markFreshTaskOutputs(workspace, out, baselines[0], inv.RetainedOutputSHA256)
 	}
-	out.Patches = collectPatchInventories(workspace, patchInventoryDirs(inv))
+	out.Patches = collectPatchInventories(ctx, workspace, patchInventoryDirs(inv))
+	if ctx.Err() != nil {
+		return nil
+	}
 	frontend, evidence := domain.DetectFrontendProject(workspace)
 	out.Facts = &domain.RunnerWorkspaceFacts{Frontend: frontend, FrontendEvidence: evidence}
 	return out
@@ -191,6 +199,9 @@ func (d *Daemon) uploadTaskOutputs(ctx context.Context, task domain.RunnerTask, 
 		defer root.Close()
 	}
 	for _, rel := range inv.OutputFiles {
+		if ctx.Err() != nil {
+			return
+		}
 		if rel == inv.GateResultPath || !domain.SafeWorkspaceRelPath(rel) || out.FileErrors[rel] != "" {
 			continue
 		}
@@ -293,10 +304,21 @@ func patchInventoryDirs(inv *domain.RunnerInvocation) []string {
 
 // collectPatchInventories maps each directory with a non-empty patch
 // inventory to it; the map stays nil when no directory has changes.
-func collectPatchInventories(workspace string, dirs []string) map[string]string {
+func collectPatchInventories(ctx context.Context, workspace string, dirs []string) map[string]string {
 	var patches map[string]string
-	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
+	// Bound the optional inventory across all repositories, including time
+	// waiting for the shared index. Keep the declared outputs on timeout.
+	ctx, cancel := context.WithTimeout(gitwork.WithWorkspaceCheckoutRoot(ctx, workspace), 2*time.Minute)
+	defer cancel()
+	seen := make(map[string]bool, len(dirs))
 	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			break
+		}
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
 		patch, err := gitwork.PatchInventoryContext(ctx, filepath.Join(workspace, filepath.FromSlash(dir)))
 		if err != nil || len(patch) == 0 {
 			continue
@@ -306,14 +328,20 @@ func collectPatchInventories(workspace string, dirs []string) map[string]string 
 		}
 		patches[dir] = string(patch)
 	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		log.Printf("repository-patch inventory timed out after %d of %d checkout paths were attempted", len(seen), len(dirs))
+	}
 	return patches
 }
 
 // recoverOutputFiles moves a missing root-level output into place when the
 // Agent wrote a file with the same name elsewhere in the workspace.
-func recoverOutputFiles(workspace string, outputs []string, limit int64, replayOutputs []string) []string {
+func recoverOutputFiles(ctx context.Context, workspace string, outputs []string, limit int64, replayOutputs []string) []string {
 	var recovered []string
 	for _, rel := range outputs {
+		if ctx.Err() != nil {
+			break
+		}
 		if !domain.SafeWorkspaceRelPath(rel) || slices.Contains(replayOutputs, rel) {
 			continue
 		}
@@ -321,7 +349,7 @@ func recoverOutputFiles(workspace string, outputs []string, limit int64, replayO
 		if _, err := os.Lstat(dest); err == nil {
 			continue
 		}
-		src := findNamedFile(workspace, path.Base(rel), 4)
+		src := findNamedFile(ctx, workspace, path.Base(rel), 4)
 		if src == "" || src == dest {
 			continue
 		}
@@ -333,6 +361,9 @@ func recoverOutputFiles(workspace string, outputs []string, limit int64, replayO
 		if err != nil {
 			continue
 		}
+		if ctx.Err() != nil {
+			break
+		}
 		if os.MkdirAll(filepath.Dir(dest), 0o755) != nil || os.WriteFile(dest, data, 0o644) != nil {
 			continue
 		}
@@ -342,9 +373,12 @@ func recoverOutputFiles(workspace string, outputs []string, limit int64, replayO
 	return recovered
 }
 
-func findNamedFile(root, name string, maxDepth int) string {
+func findNamedFile(ctx context.Context, root, name string, maxDepth int) string {
 	var found string
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil || found != "" {
 			return err
 		}

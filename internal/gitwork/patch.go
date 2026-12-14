@@ -134,7 +134,10 @@ func PatchInventory(workspace string) ([]byte, error) {
 func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error) {
 	// Parallel branches finishing together inventory the same checkout;
 	// StageUntracked's git add -N would race on .git/index.lock.
-	unlock := lockPatchWorkspace(workspace)
+	unlock, err := lockPatchWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	inspection, err := openWorkspaceInspection(ctx, workspace)
 	if err != nil {
@@ -329,17 +332,33 @@ func parseNumstatLine(line string) (path string, added, deleted int, binary, ok 
 	return path, added, deleted, false, true
 }
 
-var patchWorkspaceLocks sync.Map // cleaned absolute path -> *sync.Mutex
+var patchWorkspaceLocks sync.Map // absolute checkout path -> closed on release
 
-func lockPatchWorkspace(workspace string) func() {
+// Parallel nodes share the index. A canceled waiter must not acquire it later
+// and write intent-to-add entries after its task lease has ended.
+func lockPatchWorkspace(ctx context.Context, workspace string) (func(), error) {
 	key := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
-	value, _ := patchWorkspaceLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		current, busy := patchWorkspaceLocks.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				patchWorkspaceLocks.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-current.(chan struct{}):
+		}
+	}
 }
 
 func isObjectID(s string) bool {

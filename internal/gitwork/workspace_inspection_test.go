@@ -1,10 +1,12 @@
 package gitwork
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOfflineWorkspaceGitOverridesFSMonitor(t *testing.T) {
@@ -110,4 +112,31 @@ exec git "$@"
 		t.Fatal(err)
 	}
 	check("first.txt", "README.md")
+}
+
+func TestPatchInventoryTimeoutWhileWaitingForIndex(t *testing.T) {
+	dir := t.TempDir()
+	unlock, err := lockPatchWorkspace(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := PatchInventoryContext(ctx, dir)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("got %v, want deadline exceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("inventory ignored cancellation while waiting for the index")
+	}
+	if _, err := DetectUndeliveredWorkContext(ctx, dir); err != context.DeadlineExceeded {
+		t.Fatalf("canceled checkout: %v", err)
+	}
 }

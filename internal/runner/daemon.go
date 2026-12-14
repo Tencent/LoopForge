@@ -45,7 +45,7 @@ type Daemon struct {
 	running              int32
 	registerMu           sync.Mutex
 	controlMu            sync.RWMutex
-	controls             map[string]chan string
+	controls             map[string]taskControlState
 	pendingControls      map[string]string
 	wsOnline             atomic.Bool
 	updateMu             sync.RWMutex
@@ -156,7 +156,7 @@ func New(cfg Config) (*Daemon, error) {
 		log.Printf("repository cache disabled: %v", err)
 	}
 	d := &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
-		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1),
+		controls: map[string]taskControlState{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1),
 		workspaceRoots: roots}
 	if cfg.BootstrapToken == "" {
 		state, err := d.loadState()
@@ -627,6 +627,10 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	// locks, cloning repositories, creating sandboxes and collecting outputs too.
 	ctx, stopLease := d.keepTaskLease(ctx, task, leaseRenewInterval)
 	defer stopLease()
+	ctx, cancelTask := context.WithCancel(ctx)
+	defer cancelTask()
+	d.registerTaskControl(task.ID, cancelTask)
+	defer d.unregisterTaskControl(task.ID)
 	ctx = runtime.WithProjectCredentialEnv(ctx, task.ProjectCredentialEnv)
 	ctx = d.withDockerRunnerHelperWait(ctx)
 	ctx = gitwork.WithSSHKnownHosts(ctx, task.GitSSHKnownHosts)
@@ -640,8 +644,6 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		releaseGate = onceRelease(gate.RUnlock)
 	}
 	defer releaseGate()
-	d.registerTaskControl(task.ID)
-	defer d.unregisterTaskControl(task.ID)
 	log.Printf("task %s claimed (provider=%s attempt=%d)", task.ID, task.Provider, task.Attempt)
 
 	var result execResult
@@ -652,6 +654,8 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		workspaceErr = d.bindWorkspace(relativeWorkspaceOwner(task.Workspace), true)
 	}
 	switch {
+	case ctx.Err() != nil:
+		result = execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:
@@ -675,7 +679,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	case task.Command != "":
 		// Terminal task (verification gate / sandbox-side command).
 		result = d.executeTerminal(ctx, task)
-		if result.status == domain.RunnerTaskSuccess {
+		if ctx.Err() == nil && result.status == domain.RunnerTaskSuccess {
 			artifacts = collectRunnerInvocationArtifacts(d.taskWorkspace(task), task.Invocation)
 		}
 	case task.Invocation != nil:
@@ -699,7 +703,13 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		}
 	}
 
-	d.uploadTaskOutputs(ctx, task, result.outputs)
+	if ctx.Err() == nil && result.status != domain.RunnerTaskCanceled {
+		d.uploadTaskOutputs(ctx, task, result.outputs)
+	}
+	if ctx.Err() != nil || result.status == domain.RunnerTaskCanceled {
+		result = execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}
+		artifacts = nil
+	}
 	if task.Invocation != nil && result.status == domain.RunnerTaskFailed {
 		if result.outputs == nil {
 			result.outputs = &domain.RunnerTaskOutputs{}
@@ -939,7 +949,9 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 	} else {
 		result = d.executeProcess(ctx, task, command.Argv, runtime.CommandEnvironment(command))
 	}
-	result.outputs = collectTaskOutputs(workspace, task.Invocation, baseline)
+	if result.status != domain.RunnerTaskCanceled {
+		result.outputs = collectTaskOutputs(ctx, workspace, task.Invocation, baseline)
+	}
 	return result
 }
 
@@ -1004,6 +1016,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}, nil
 	}
 	finish := func(result execResult) (execResult, map[string]string) {
+		if ctx.Err() != nil || result.status == domain.RunnerTaskCanceled {
+			return execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}, nil
+		}
 		// The engine can accept a gate and its artifacts after a provider stream
 		// drops its final event. Publish the index in that case too.
 		missingTerminal := !repositoryFallback && strings.Contains(result.errMsg, "without a terminal result")
@@ -1022,7 +1037,10 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 				return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), exitCode: 1}, nil
 			}
 		}
-		result.outputs = collectTaskOutputs(workspace, inv, baseline)
+		result.outputs = collectTaskOutputs(ctx, workspace, inv, baseline)
+		if ctx.Err() != nil {
+			return execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}, nil
+		}
 		if result.status != domain.RunnerTaskSuccess {
 			return result, nil
 		}
