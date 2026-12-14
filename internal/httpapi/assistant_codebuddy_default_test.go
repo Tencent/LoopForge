@@ -270,14 +270,9 @@ func TestCodeBuddyEndpointTypeChangesDropInheritedURLs(t *testing.T) {
 	}
 	enterprise := map[string]any{"codeBuddyApiKey": "ck_edition_fixture", "codeBuddyInternetEnvironment": "cloudhosted", "codeBuddyBaseUrl": enterpriseURL}
 	save(enterprise)
-	oldDiscover := discoverCLIModels
-	discoverCLIModels = func(_ context.Context, environment, apiKey string) []string {
-		if environment != "ioa" || apiKey != "ck_edition_fixture" {
-			t.Error("the new issuing site should use the official CLI path")
-		}
-		return []string{"official-model"}
-	}
-	t.Cleanup(func() { discoverCLIModels = oldDiscover })
+	installCodeBuddyProbeFixture(t, `if [ "$1" != "--help" ]; then exit 91; fi
+if [ "$CODEBUDDY_INTERNET_ENVIRONMENT" != "ioa" ] || [ "$CODEBUDDY_API_KEY" != "ck_edition_fixture" ]; then exit 3; fi
+printf 'Currently supported: (official-model)\n'`)
 	probe := cvBRequest(t, f, http.MethodPost, path+"/cli-models/probe", map[string]any{"engine": "codebuddy", "environment": "ioa"}, true)
 	if probe.Code != http.StatusOK || !strings.Contains(probe.Body.String(), `"id":"official-model"`) {
 		t.Fatalf("probe inherited the enterprise endpoint: %s", probe.Body)
@@ -361,20 +356,16 @@ set -eu
 test -z "${CODEBUDDY_INTERNET_ENVIRONMENT:-}"
 test -z "${CODEBUDDY_BASE_URL:-}"
 test "$CODEBUDDY_API_KEY" = "ck_international_fixture"
+if [ "${1:-}" = "--help" ]; then
+  printf 'Currently supported: (international-fixture)\n'
+  exit 0
+fi
 printf '%s\n' '{"type":"result","result":"OK"}'
 `
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
-	oldDiscover := discoverCLIModels
-	discoverCLIModels = func(_ context.Context, environment, apiKey string) []string {
-		if environment != "" || apiKey != "ck_international_fixture" {
-			t.Error("model discovery did not use the international site")
-		}
-		return []string{"international-fixture"}
-	}
-	t.Cleanup(func() { discoverCLIModels = oldDiscover })
 
 	for _, tc := range []struct {
 		name, environment string

@@ -1,7 +1,7 @@
 .PHONY: run test test-mysql clean-mysql build build-chatbot build-gate-mcp coverage coverage-go coverage-chatbot coverage-web coverage-e2e
 
 GOCACHE ?= /tmp/agentflow-gocache
-# Use the local toolchain; go.mod requires go >= 1.26.11.
+# Use the local toolchain; go.mod requires go >= 1.26.12.
 
 run:
 	GOCACHE=$(GOCACHE) go run ./cmd/agentflow
@@ -38,6 +38,7 @@ MYSQL_CONTAINER ?= agentflow-test-mysql
 MYSQL_PORT ?= 33306
 MYSQL_TEST_DB ?= agentflow_it
 MYSQL_IMAGE ?= mysql:8.0
+MYSQL_TEST_DSN := root:root@tcp(127.0.0.1:$(MYSQL_PORT))/$(MYSQL_TEST_DB)?parseTime=true&charset=utf8mb4
 
 test-mysql:
 	@docker rm -f $(MYSQL_CONTAINER) >/dev/null 2>&1 || true
@@ -47,7 +48,10 @@ test-mysql:
 	@until docker exec $(MYSQL_CONTAINER) mysqladmin ping -uroot -proot --silent >/dev/null 2>&1; do sleep 1; done
 	@until docker exec $(MYSQL_CONTAINER) mysql -uroot -proot -e "SELECT 1" >/dev/null 2>&1; do sleep 1; done
 	@sleep 3
-	AGENTFLOW_TEST_MYSQL_DSN="root:root@tcp(127.0.0.1:$(MYSQL_PORT))/$(MYSQL_TEST_DB)" \
+	@echo "creating the schema (AutoMigrate) and applying migrations/001"
+	@AGENTFLOW_MYSQL_DSN="$(MYSQL_TEST_DSN)" GOCACHE=$(GOCACHE) go run ./cmd/agentflow -credential-action status >/dev/null
+	@docker exec -i $(MYSQL_CONTAINER) mysql -uroot -proot $(MYSQL_TEST_DB) < migrations/001_run_obs_generated_columns.sql
+	AGENTFLOW_TEST_MYSQL_DSN="$(MYSQL_TEST_DSN)" \
 		GOCACHE=$(GOCACHE) go test -p=1 ./internal/repo/ -count=1 -timeout=180s
 	$(MAKE) clean-mysql
 

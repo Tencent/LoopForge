@@ -234,3 +234,16 @@ func TestInstallOnDemandClaudeCodeUsesPinnedRelease(t *testing.T) {
 		t.Fatalf("npm calls: %s", calls)
 	}
 }
+
+func TestOnDemandNPMChildEnvironment(t *testing.T) {
+	t.Setenv("AGENTFLOW_MYSQL_DSN", "only-for-service")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "only-for-service")
+	t.Setenv("CODEBUDDY_API_KEY", "only-for-service")
+	t.Setenv("NODE_OPTIONS", "only-for-service")
+	t.Setenv("npm_config_registry", "https://registry.example.invalid/")
+	t.Setenv("https_proxy", "http://proxy.example.invalid/")
+	got := strings.Join(npmInstallEnv(), "\n")
+	if strings.Contains(got, "only-for-service") || !strings.Contains(got, "npm_config_registry=https://registry.example.invalid/") || !strings.Contains(got, "https_proxy=http://proxy.example.invalid/") {
+		t.Fatal("npm install must isolate platform credentials and keep registry and network settings")
+	}
+}

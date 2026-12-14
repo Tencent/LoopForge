@@ -88,13 +88,17 @@ func (d deps) visibleProjectIDSet(r *http.Request) (map[string]bool, bool) {
 	if !ok {
 		return nil, false
 	}
+	return memberProjectIDs(user.ID, d.repo.Projects()), true
+}
+
+func memberProjectIDs(userID int64, projects []domain.Project) map[string]bool {
 	allowed := map[string]bool{}
-	for _, p := range d.repo.Projects() {
-		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(user.ID) {
+	for _, p := range projects {
+		if (p.OwnerID == 0 && len(p.Members) == 0) || p.HasMember(userID) {
 			allowed[p.ID] = true
 		}
 	}
-	return allowed, true
+	return allowed
 }
 
 func (d deps) filterVisibleProjects(r *http.Request, projects []domain.Project) []domain.Project {
@@ -144,6 +148,17 @@ func (d deps) workflowVisible(wf domain.WorkflowDefinition, allowedProjects map[
 	return allowedProjects[wf.ProjectID]
 }
 
+// catalogAssetVisible applies the same read rule as workflowVisible to the
+// other project-scoped catalog assets (roles, rules, skills and sandboxes):
+// platform-wide and shared assets stay readable, while an ordinary project's
+// assets are only listed for its members.
+func catalogAssetVisible(projectID string, shared bool, allowedProjects map[string]bool, restricted bool) bool {
+	if !restricted || shared || strings.TrimSpace(projectID) == "" {
+		return true
+	}
+	return allowedProjects[projectID]
+}
+
 var guardedRunWrites = map[string]bool{
 	"/api/runs/:id":                    true,
 	"/api/runs/:id/approve":            true,
@@ -173,6 +188,12 @@ var guardedRunWrites = map[string]bool{
 func (d deps) runWriteGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, path := c.Param("id"), c.FullPath()
+		// Diff responses depend on both current access and the live workspace
+		// generation. Never reuse a previous approval's patch or a cached 410
+		// after a restore, including when proxying to a runner.
+		if path == "/api/runs/:id/workspace/diff" {
+			c.Header("Cache-Control", "private, no-store")
+		}
 		if id == "" || !strings.HasPrefix(path, "/api/runs/:id") {
 			c.Next()
 			return

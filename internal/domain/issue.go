@@ -32,10 +32,17 @@ type Issue struct {
 	// never claim it. Empty on writes keeps the stored mode; "sop" clears it.
 	SOPMode      string `json:"sopMode,omitempty"`
 	RepositoryID string `json:"repositoryId,omitempty"`
-	// RepositoryIDs lists every repository the issue touches. RepositoryID
+	// RepositoryIDs lists the repositories open for development. RepositoryID
 	// stays the legacy single-repository field (kept in sync with the first
 	// entry for display and external sync).
 	RepositoryIDs []string `json:"repositoryIds,omitempty"`
+	// ReferenceRepositoryIDs adds source context without making it a target
+	// of branch naming, delivery or scheduled baseline alignment. Keep this
+	// separate so clients using RepositoryIDs never promote a reference.
+	ReferenceRepositoryIDs []string `json:"referenceRepositoryIds,omitempty"`
+	// SkipDefaultRepository distinguishes a deliberately empty workspace
+	// from legacy issues that inherit their project's default repository.
+	SkipDefaultRepository bool `json:"skipDefaultRepository,omitempty"`
 	// BaseBranch is the legacy API key for an existing work branch to continue.
 	// Empty creates a new work branch from the repository configured main branch.
 	BaseBranch string `json:"baseBranch,omitempty"`
@@ -215,8 +222,12 @@ type ClarificationQuestion struct {
 	FreeText    bool     `json:"freeText,omitempty"`
 }
 
-// ExternalRef links a local Issue to an external issue/story in Gongfeng or TAPD.
+// ExternalRef links a local Issue to an external tracker issue or story.
 type ExternalRef struct {
+	// ProviderUpdatedAt is the external edit watermark for generic connectors.
+	ProviderUpdatedAt time.Time `json:"providerUpdatedAt,omitzero"`
+	// JiraUpdatedAt prevents an older search replica from overwriting a later import.
+	JiraUpdatedAt time.Time `json:"jiraUpdatedAt,omitzero"`
 	// SourceContentHash records the last imported body so provider adapters can
 	// distinguish a remote edit from a locally clarified requirement.
 	SourceContentHash string    `json:"sourceContentHash,omitempty"`
@@ -230,6 +241,22 @@ type ExternalRef struct {
 	// Imported is set for 导入 TAPD / 新建 TAPD. Iteration sync must not
 	// delete these just because they are outside the current TAPD pool.
 	Imported bool `json:"imported,omitempty"`
+}
+
+// ExternalRevisionTime keeps existing Jira rows readable across upgrades.
+func (r ExternalRef) ExternalRevisionTime() time.Time {
+	if r.Source == "jira" {
+		return r.JiraUpdatedAt
+	}
+	return r.ProviderUpdatedAt
+}
+
+// TrackerNumbered reports whether Number holds the tracker's own iid (工蜂 /
+// GitHub issues, shown as #iid) instead of the project's platform sequence
+// (shown as <project key>-<number>).
+func (i Issue) TrackerNumbered() bool {
+	source := strings.ToLower(strings.TrimSpace(i.Source))
+	return (source == "gongfeng" || source == "github") && i.ExternalRef != nil && i.ExternalRef.ExternalIID > 0
 }
 
 // GongfengClosed reports whether this item is a Gongfeng issue already closed on Gongfeng.
@@ -324,6 +351,8 @@ func (i Issue) IdentityBlockFor(lang locale.Language) string {
 		b.WriteString("TAPD")
 	case "gongfeng":
 		b.WriteString(lang.Text("工蜂", "Gongfeng"))
+	case "github":
+		b.WriteString("GitHub")
 	default:
 		b.WriteString(lang.Text("本地", "Local"))
 	}
@@ -380,6 +409,12 @@ func (i Issue) ExecutionBlockedReason() string {
 	if i.ManuallyClosed() {
 		return "工作项已关闭，请先重新打开后再触发 LOOP"
 	}
+	// The tracker may reopen an item into any of its own non-closed states
+	// (TAPD uses progressing/new/status_N), so ask TrackerClosed instead of
+	// listing the state names the way the reopen endpoint already does.
+	if i.CloseSource == "external" && i.ExternalRef != nil && !i.TrackerClosed() {
+		return "外部状态已变化，工作项在平台仍为关闭状态。请确认后在平台重新打开，再触发 LOOP"
+	}
 	if i.TrackerClosed() || (i.Status == "closed" && i.CloseSource == "external") {
 		return "外部工作项已关闭，请先在外部系统重新打开"
 	}
@@ -432,3 +467,25 @@ type NodeDecisionExpectation struct {
 	Attempt     int    `json:"attempt"`
 	ReworkCount int    `json:"reworkCount"`
 }
+
+// IssuePriorityMedium is the priority of a requirement saved without one.
+const IssuePriorityMedium = "medium"
+
+// NormalizeIssuePriority returns the stored form of a requirement priority and
+// whether the platform understands it. The list, sorting, filters, the edit
+// form and tracker write-back only know urgent, high, medium and low, so
+// anything else (for example "P1" written by an API client or an AI draft)
+// must be rejected rather than stored.
+func NormalizeIssuePriority(raw string) (string, bool) {
+	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
+	case "urgent", "high", IssuePriorityMedium, "low":
+		return p, true
+	default:
+		return strings.TrimSpace(raw), false
+	}
+}
+
+// IssuePriorityError is the message returned for a priority outside
+// NormalizeIssuePriority. It names the accepted values so an API client or an
+// AI assistant can correct the request.
+const IssuePriorityError = "优先级只能是 urgent（紧急）、high（高）、medium（中）或 low（低）"

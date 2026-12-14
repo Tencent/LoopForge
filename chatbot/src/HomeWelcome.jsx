@@ -1,10 +1,9 @@
 import React, { useId } from "react";
+import { uiText } from "./display-copy";
 import HomeLogo from "./HomeLogo";
 import "./home-welcome.css";
 
 const subtitle = "从需求到分步交付。";
-const lead = "描述需求，得到拆解步骤、配置草稿或 LOOP 与角色建议；绑定仓库后可改代码并发起 PR。";
-
 function TitleSweep() {
   const identity = useId().replaceAll(":", "");
   return (
@@ -44,7 +43,10 @@ function TitleSweep() {
   );
 }
 
-export default function HomeWelcome() {
+export default function HomeWelcome({ needsModel }) {
+  const lead = needsModel
+    ? uiText("可以先写下想法。连接模型后即可发送，草稿会为你保留。", "Start a draft now. Connect a model to send it when you’re ready.")
+    : uiText("说说你的目标，和 AI 一起制定计划、生成文件或修改代码。", "Plan, create files or work on code with AI.");
   return (
     <div className="welcome home-welcome">
       <div className="home-welcome-lockup">

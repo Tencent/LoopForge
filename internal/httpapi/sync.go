@@ -87,7 +87,7 @@ func (h *syncHandlers) syncCreate(c *gin.Context) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "该平台需求已手动关联 TAPD ID；如需新建外部单据，请先清空统计关联 ID"})
 		return
 	}
-	if req.Target == "gongfeng" && issue.RepositoryID == "" {
+	if req.Target == "gongfeng" && issue.RepositoryID == "" && !issue.SkipDefaultRepository {
 		if project, found := h.repo.Project(issue.ProjectID); found {
 			issue.RepositoryID = project.DefaultRepositoryID
 		}

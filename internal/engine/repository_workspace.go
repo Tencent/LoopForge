@@ -26,6 +26,11 @@ func normalizeRepositories(repositories []domain.RepositoryContext) []domain.Rep
 			continue
 		}
 		seen[rc.RepositoryID] = true
+		if rc.ReferenceOnly {
+			rc.ReadOnly = true
+			rc.WorkBranch, rc.IntegrateBranch = "", ""
+			rc.CreateNewWorkBranch, rc.RequireExistingWorkBranch = false, false
+		}
 		out = append(out, rc)
 	}
 	return out
@@ -94,6 +99,10 @@ func prepareSharedRepository(ctx context.Context, dir string, repository domain.
 			return err
 		}
 	}
+	// Never detach or rewrite push settings on a user's borrowed checkout.
+	if existing && repository.ReferenceOnly {
+		return nil
+	}
 	if !existing || repository.RequireExistingWorkBranch {
 		return prepareRepository(ctx, dir, repository)
 	}
@@ -141,7 +150,7 @@ func existingDevelopmentBranch(repository domain.RepositoryContext) bool {
 }
 
 func shouldShallowClone(repository domain.RepositoryContext) bool {
-	return !repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository)
+	return repository.ReferenceOnly || (!repository.ReadOnly && !repository.RequireExistingWorkBranch && existingDevelopmentBranch(repository))
 }
 
 func prepareRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
@@ -149,6 +158,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return nil
 	}
 	ctx = withRepositoryGit(ctx, repository)
+	if repository.ReferenceOnly && (repository.WorkBranch != "" || repository.RequireExistingWorkBranch || repository.CreateNewWorkBranch) {
+		return fmt.Errorf("a reference repository cannot have a work branch")
+	}
 	if repository.RequireExistingWorkBranch && !existingDevelopmentBranch(repository) {
 		return fmt.Errorf("continuing an existing branch requires a development branch distinct from the main and integration branches")
 	}
@@ -164,6 +176,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		return fmt.Errorf("create repository directory: %w", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, ".git")); err == nil {
+		if repository.ReferenceOnly {
+			return gitwork.PrepareReferenceCheckout(ctx, workspace)
+		}
 		return resumeRepository(ctx, workspace, repository)
 	}
 	localPath := strings.TrimSpace(repository.LocalPath)
@@ -249,8 +264,8 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return clearErr
 		}
 		if retryErr := clone(baseBranch, false); retryErr != nil {
-			if gitwork.UsesSSH(ctx) {
-				return retryErr // An SSH checkout never initializes a remote branch.
+			if repository.ReadOnly || repository.ReferenceOnly || gitwork.UsesSSH(ctx) {
+				return retryErr // Read-only and SSH checkouts must not seed empty remotes.
 			}
 			if seeded, seedErr := seedEmptyRepository(ctx, workspace, cloneRemoteForGit(ctx, remote), repository.DefaultBranch, baseBranch, reset); seeded {
 				if seedErr != nil {
@@ -290,6 +305,9 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 		if _, err := gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin); err != nil {
 			return fmt.Errorf("set origin url: %w", err)
 		}
+	}
+	if repository.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(ctx, workspace)
 	}
 	if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
 		return err
@@ -350,6 +368,9 @@ func prepareLocalSnapshotRepository(ctx context.Context, workspace, localPath st
 	}
 	if err := applyWorkspaceGitIdentity(ctx, workspace); err != nil {
 		return err
+	}
+	if repository.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(ctx, workspace)
 	}
 	return gitwork.RecordBaselineContext(ctx, workspace, "")
 }
@@ -454,6 +475,19 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 		_, _ = gitC(ctx, workspace, "remote", "set-url", "--", "origin", origin)
 	}
 	baseBranch := repositoryBaseBranch(repository)
+	baseReset := false
+	if !repository.RequireExistingWorkBranch && !repository.CreateNewWorkBranch {
+		// A new work branch starts from the current base branch. A resumed
+		// workspace fetched the base branch only during an earlier run, so its
+		// origin/<baseBranch> may still point at that earlier tip, which already
+		// contains the previous requirement's delivered work. Refresh it when
+		// the remote moved on and move agentflow-base up with it.
+		refreshed, err := refreshStaleBaseBranch(ctx, workspace, baseBranch)
+		if err != nil {
+			return err
+		}
+		baseReset = refreshed
+	}
 	if repository.IntegrateBranch != "" && repository.WorkBranch != "" {
 		branch, _ := gitC(ctx, workspace, "branch", "--show-current")
 		if strings.TrimSpace(branch) == repository.WorkBranch {
@@ -508,7 +542,39 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 			return err
 		}
 	}
+	if baseReset {
+		if err := moveBaseRef(ctx, workspace, baseBranch); err != nil {
+			return err
+		}
+	}
 	return gitwork.RecordBaselineContext(ctx, workspace, baseBranch)
+}
+
+// moveBaseRef points agentflow-base at the refreshed origin/<baseBranch>.
+// Moving only the ref keeps a resumed work branch checked out and its
+// uncommitted files. When the checkout is still on agentflow-base itself (a
+// read-only repository, or one without a work branch, has no other branch to
+// be on), git refuses `branch -f` on the checked-out branch; there the ref is
+// moved with a hard `reset`. The reset has to be hard: without it the tree
+// stays on the previous base (files the moved base adds are missing, changed
+// files keep the old content) and status reports them as deleted or modified.
+// A read-only repository never commits, and a repository without a work branch
+// has no work of its own on the base, so there are no base changes to keep;
+// untracked files survive the reset, exactly as they survive the
+// `checkout --force -B` this replaces.
+func moveBaseRef(ctx context.Context, workspace, baseBranch string) error {
+	target := "origin/" + baseBranch
+	current, _ := gitC(ctx, workspace, "branch", "--show-current")
+	if strings.TrimSpace(current) == "agentflow-base" {
+		if _, err := gitC(ctx, workspace, "reset", "--quiet", "--hard", target); err != nil {
+			return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
+		}
+		return nil
+	}
+	if _, err := gitC(ctx, workspace, "branch", "-f", "agentflow-base", target); err != nil {
+		return fmt.Errorf("reset base branch %s: %w", baseBranch, err)
+	}
+	return nil
 }
 
 // A continued branch is user-selected work. Never apply the legacy namesake
@@ -576,6 +642,58 @@ func fetchRepositoryWorkBranch(ctx context.Context, workspace string, repository
 		_ = gitwork.FetchBranch(ctx, workspace, branch)
 	}
 	return nil
+}
+
+// refreshStaleBaseBranch fetches origin/<baseBranch> when the remote advertises
+// a different tip than the tracking ref, and reports whether it did. A missing
+// tracking ref is fetched by the caller's existing fetch; an unreachable
+// remote keeps the local ref.
+func refreshStaleBaseBranch(ctx context.Context, workspace, baseBranch string) (bool, error) {
+	baseRef := "refs/remotes/origin/" + baseBranch
+	sha, ok := gitRevParse(ctx, workspace, baseRef)
+	if !ok {
+		return false, nil
+	}
+	url, err := gitC(ctx, workspace, "remote", "get-url", "origin")
+	if err != nil {
+		return false, nil
+	}
+	expected, remoteOK := lsRemoteBranch(ctx, strings.TrimSpace(url), baseBranch)
+	if !remoteOK || expected == sha {
+		return false, nil
+	}
+	if err := fetchRemoteWorkBranch(ctx, workspace, baseBranch); err != nil {
+		return false, fmt.Errorf("refresh base branch %s: %w", baseBranch, err)
+	}
+	return true, nil
+}
+
+// fetchRemoteWorkBranch writes refs/remotes/origin/<workBranch>. A plain
+// `git fetch origin <branch>` only updates FETCH_HEAD, so --single-branch
+// clones never grow origin/<workBranch> and checkout falls back to master.
+func fetchRemoteWorkBranch(ctx context.Context, workspace, workBranch string) error {
+	workBranch = strings.TrimSpace(workBranch)
+	if workBranch == "" {
+		return nil
+	}
+	refspec := "+refs/heads/" + workBranch + ":refs/remotes/origin/" + workBranch
+	_, err := gitC(ctx, workspace, "fetch", "origin", refspec)
+	return err
+}
+
+// lsRemoteBranch reads one branch tip straight from the remote, bypassing the
+// locally cached tracking ref.
+func lsRemoteBranch(ctx context.Context, remote, branch string) (string, bool) {
+	branch = strings.TrimSpace(branch)
+	if remote == "" || branch == "" {
+		return "", false
+	}
+	out, err := gitwork.C(ctx, "/", "ls-remote", "--heads", "--", remote, "refs/heads/"+branch)
+	fields := strings.Fields(out)
+	if err != nil || len(fields) < 2 || fields[1] != "refs/heads/"+branch {
+		return "", false
+	}
+	return fields[0], true
 }
 
 func gitRevParse(ctx context.Context, workspace, ref string) (string, bool) {

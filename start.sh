@@ -9,9 +9,11 @@
 #   ./start.sh stop [service]
 #                         stop containers and keep their data
 #   ./start.sh down       remove containers, keep data volumes
-#   ./start.sh restart    restart the platform container
+#   ./start.sh restart    apply pending migrations and restart with the configured local image
 #   ./start.sh pull       refresh images and recreate changed containers
-#                         migrate a legacy sandbox catalog before startup
+#                         check and migrate legacy Compose data before startup
+#   ./start.sh upgrade-plan   inspect pending SQL without changing data
+#   ./start.sh upgrade-check  require the current release before starting workers
 #   ./start.sh migrate-sandboxes
 #                         apply migration 041 while the platform is stopped
 #   ./start.sh dev        build this checkout (compose.dev.yaml) and start it
@@ -31,89 +33,14 @@ source scripts/docker-access.sh
 source scripts/ghcr-mirror.sh
 source scripts/offline-images.sh
 
-compose() {
-  [[ -f .env ]] || docker_access_fail 'Not installed yet. Run ./start.sh first.'
-  select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
-  docker_access compose --profile platform "$@"
-}
-
-lock_compose_upgrade() {
-  (umask 077 && mkdir -p .local)
-  # Keep the lock on the shell's file descriptor until the command exits.
-  exec 9>>.local/compose-upgrade.lock
-  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
-    docker_access_fail 'Could not lock the installation. Wait for any running upgrade to finish and retry.'
-}
-
-sandbox_mysql() {
-  compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --batch --skip-column-names -u loopforge loopforge'
-}
-
-apply_sandbox_migration() {
-  local active_platform
-  active_platform="$(compose ps --all --status running --status restarting --status paused --services platform)"
-  if [[ -n "$active_platform" ]]; then
-    docker_access_fail 'Stop the platform with ./start.sh stop platform. Keep MySQL running.'
-  fi
-  if ! sandbox_mysql < migrations/041_native_sandbox_inline_assets.sql; then
-    docker_access_fail 'Sandbox migration 041 failed. Fix the migration error and retry with the platform stopped.'
-  fi
-  printf 'Applied sandbox migration 041.\n'
-}
-
-upgrade_sandbox_catalog() {
-  local image sandbox_catalog legacy_tables backup_dir backup
-  image="$(compose config --format json platform | python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["platform"]["image"])')"
-  sandbox_catalog="$(docker_access image inspect --format '{{index .Config.Labels "io.loopforge.sandbox-catalog"}}' "$image")"
-  [[ "$sandbox_catalog" == inline ]] || return 0
-
-  # Start MySQL by itself if the installation is stopped. Keep a running
-  # database in place while the old platform is still using it.
-  compose up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql
-  legacy_tables="$(sandbox_mysql <<'SQL'
-SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
-  AND table_name IN ('dockerfiles', 'environments');
-SQL
-)"
-  case "$legacy_tables" in
-    0) return 0 ;;
-    1|2) ;;
-    *) docker_access_fail 'Could not determine whether the database needs sandbox migration 041.' ;;
-  esac
-
-  compose stop platform
-  backup_dir="$(mktemp -d .local/loopforge-before-041.XXXXXX)"
-  backup="$backup_dir/loopforge.sql"
-  if ! (
-    umask 077
-    compose exec -T mysql sh -c '
-      MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump --single-transaction --quick \
-        --no-tablespaces --set-gtid-purged=OFF --hex-blob -u loopforge loopforge
-    ' > "$backup.partial"
-  ); then
-    rm -f -- "$backup.partial"
-    rmdir "$backup_dir"
-    docker_access_fail 'Database backup failed. Fix the backup error and rerun ./start.sh pull.'
-  fi
-  mv "$backup.partial" "$backup"
-  printf 'Saved the database backup at %s.\n' "$PWD/$backup"
-  apply_sandbox_migration
-}
+source scripts/compose-upgrade.sh
 
 cmd="${1:--d}"
 shift || true
 case "$cmd" in
   up|-d|detach) bash scripts/install.sh ;;
   dev) LOOPFORGE_BUILD_FROM_SOURCE=1 bash scripts/install.sh ;;
-  release)
-    [[ -f .env ]] && python3 - <<'PY'
-import pathlib,re
-p=pathlib.Path('.env')
-p.write_text(re.sub(r'(?m)^COMPOSE_FILE=.*\n?','',p.read_text()))
-PY
-    COMPOSE_FILE=compose.yaml bash scripts/install.sh
-    ;;
+  release) COMPOSE_FILE=compose.yaml bash scripts/install.sh --release ;;
   pull)
     # Docker is selected before the speed test: a faster Nanjing mirror pulls
     # immediately, and the direct ghcr.io path needs it too.
@@ -134,11 +61,9 @@ PY
       fi
       pull_release_browser_image always
     fi
-    upgrade_sandbox_catalog
+    upgrade_compose_database
     # Use the images just pulled and inspected, including for mutable tags.
     compose up -d --no-build --wait --wait-timeout 180 --pull never
-    # A newer image may read generated columns the old volume never got.
-    bash scripts/install-schema-extensions.sh
     ;;
   export-images)
     [[ $# == 1 && -n "$1" ]] || docker_access_fail 'Usage: ./start.sh export-images <archive.tar>'
@@ -163,7 +88,19 @@ PY
     preserve_workspace_hostname
     compose down --remove-orphans
     ;;
-  restart) compose restart platform ;;
+  upgrade-plan) check_compose_database plan ;;
+  upgrade-check) check_compose_database check ;;
+  restart)
+    [[ -f .env ]] || docker_access_fail 'Not installed yet. Run ./start.sh first.'
+    select_docker_access || docker_access_fail 'Docker is not running, or this user cannot access it.'
+    lock_compose_upgrade
+    preserve_workspace_hostname
+    upgrade_compose_database
+    # restart would reuse the previous container even after a local image
+    # update. Only roll the platform. The upgrade already verified MySQL.
+    compose stop platform
+    compose up -d --no-build --wait --wait-timeout 180 --pull never --no-deps platform
+    ;;
   build)
     echo 'The default start uses the published GHCR image (no local build).' >&2
     echo 'For a source build: ./start.sh dev' >&2
@@ -171,7 +108,7 @@ PY
     ;;
   *)
     echo "unknown: $cmd" >&2
-    echo 'usage: ./start.sh [-d|logs|stop|down|restart|pull|migrate-sandboxes|dev|release|export-images|load-images]' >&2
+    echo 'usage: ./start.sh [-d|logs|stop|down|restart|pull|upgrade-plan|upgrade-check|migrate-sandboxes|dev|release|export-images|load-images]' >&2
     exit 1
     ;;
 esac

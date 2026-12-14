@@ -74,6 +74,14 @@ func (r *AssistantRepo) replaceSessionCLIFailure(engine, missing, generic, next 
 	if err := query.Find(&rows).Error; err != nil {
 		return err
 	}
+	var split []string
+	matches := wherePayloadHas(r.DB.Table("assistant_messages").Select("session_id"), r.DB, missing, generic)
+	if err := r.DB.Table("assistant_sessions").Where("JSON_EXTRACT(payload, '$._messageRowsV2') IS NOT NULL AND id IN (?)", matches).Pluck("id", &split).Error; err != nil {
+		return err
+	}
+	for _, id := range split {
+		rows = append(rows, assistantSessionRow{ID: id})
+	}
 	for _, candidate := range rows {
 		err := r.DB.Transaction(func(tx *gorm.DB) error {
 			var row assistantSessionRow
@@ -84,11 +92,22 @@ func (r *AssistantRepo) replaceSessionCLIFailure(engine, missing, generic, next 
 			if err != nil {
 				return err
 			}
-			item := decodeAssistantSession(row)
+			item, err := decodeLockedAssistantTranscript(tx, row)
+			if err != nil {
+				return err
+			}
 			if !rewriteCLIFailureMessages(&item, missing, generic, next, sessionUsesEngine(item, engine)) {
 				return nil
 			}
-			return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, row.UserID).Update("payload", encodeAssistantSession(item)).Error
+			if err := updateAssistantPayload(tx, row, item, false); err != nil {
+				return err
+			}
+			if count, err := row.rowsOnlyCount(); err != nil {
+				return err
+			} else if count != nil {
+				return syncAssistantMessages(tx, row.ID, item.Messages, count)
+			}
+			return nil
 		})
 		if err != nil {
 			return err

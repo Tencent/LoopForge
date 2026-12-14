@@ -183,3 +183,29 @@ func TestOpenRemoteSandboxResolvesNative(t *testing.T) {
 		t.Fatalf("native leaked to the driver switch: %v", err)
 	}
 }
+
+func TestBwrapProcIsolation(t *testing.T) {
+	for _, mode := range []string{"", "private", "empty", "host"} {
+		t.Run("proc-"+mode, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_BWRAP_PROC", mode)
+			args, err := bwrapArgsCommand(t.TempDir(), SandboxRequirements{})
+			if mode == "host" {
+				if err == nil || args != nil {
+					t.Fatal("unsupported proc mode accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := strings.Join(args, " ")
+			proc := "--proc /proc"
+			if mode == "empty" {
+				proc = "--tmpfs /proc --remount-ro /proc"
+			}
+			if !strings.Contains(line, "--unshare-user --unshare-pid") || !strings.Contains(line, proc+" --dev-bind /dev /dev") || strings.Contains(line, "--bind /proc") || strings.Contains(line, "--ro-bind /proc") {
+				t.Fatalf("unexpected isolation flags %s", line)
+			}
+		})
+	}
+}

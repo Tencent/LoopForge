@@ -117,16 +117,31 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 // git checkout and any per-node directories. Artifacts must already be in the
 // store before calling this.
 func (m *Manager) DestroyRun(runID string) error {
-	return m.removeRunWorkspace(runID, false)
+	return m.ReclaimRunWorkspace(runID, nil, false)
 }
 
 // RecycleRun removes a checkpointed workspace while keeping its local
 // package downloads available for a later restore on this host.
 func (m *Manager) RecycleRun(runID string) error {
-	return m.removeRunWorkspace(runID, true)
+	return m.ReclaimRunWorkspace(runID, nil, true)
 }
 
-func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) error {
+// MayHaveRunContainer uses the frozen profile only. An edited project
+// default says nothing about the driver used to create an existing workspace.
+// Keep probing for old records and unrecognized drivers.
+func MayHaveRunContainer(snapshot *domain.RunnerSandboxSpec) bool {
+	if snapshot != nil {
+		switch snapshot.Profile.Driver {
+		case domain.SandboxDriverNative, domain.SandboxDriverBwrap, domain.SandboxDriverSeatbelt, domain.SandboxDriverLocal:
+			return false
+		}
+	}
+	return true
+}
+
+// ReclaimRunWorkspace removes the files of a claimed workspace. A local
+// checkout must not have to wait on a Docker daemon it never used.
+func (m *Manager) ReclaimRunWorkspace(runID string, snapshot *domain.RunnerSandboxSpec, retainDependencyCache bool) error {
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return nil
 	}
@@ -137,7 +152,9 @@ func (m *Manager) removeRunWorkspace(runID string, retainDependencyCache bool) e
 	// Removing the directory alone leaves the container running against a bind
 	// that no longer exists. Docker reports such a container as active, so no
 	// prune can reclaim its writable layer afterwards.
-	removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+	if MayHaveRunContainer(snapshot) {
+		removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
+	}
 	_, err := m.removeMatching(func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})
@@ -178,7 +195,10 @@ func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) boo
 		return false
 	}
 	defer unlockFile(lock)
-	m.DiscardRunContainer(ctx, runID)
+	if err := removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id)); err != nil {
+		log.Printf("discard idle Docker sandbox %s: %v", id, err)
+		return false
+	}
 	return true
 }
 
@@ -234,6 +254,7 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 		return 0, err
 	}
 	var removed int
+	var firstErr error
 	for container, workspace := range staleSandboxContainers(found, liveRunIDs) {
 		// The flock is held for as long as a sandbox is open, including by
 		// another process on this host. Reclaiming then would docker rm a
@@ -241,10 +262,15 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 		if m.workspaceInUse(workspace) {
 			continue
 		}
-		removeDockerSandbox(ctx, container, tempDockerImageName(workspace))
+		if err := removeDockerSandbox(ctx, container, tempDockerImageName(workspace)); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		removed++
 	}
-	return removed, nil
+	return removed, firstErr
 }
 
 // DockerImageCached reports whether the manager can start from a local tag.
@@ -302,13 +328,25 @@ func (m *Manager) ReclaimExcept(liveRunIDs []string) (int, error) {
 		keep["persist-"+id] = struct{}{}
 	}
 	return m.removeMatching(func(name string) bool {
-		for prefix := range keep {
-			if name == prefix || strings.HasPrefix(name, prefix+"-") {
-				return false
+		return !protectedWorkspace(keep, name)
+	})
+}
+
+// Workspaces may append a hyphen and a generated suffix. Only the exact
+// name and prefixes ending at a separator can be live. Check those against
+// the set instead of visiting every live run for every directory.
+func protectedWorkspace(keep map[string]struct{}, name string) bool {
+	if _, ok := keep[name]; ok {
+		return true
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] == '-' {
+			if _, ok := keep[name[:i]]; ok {
+				return true
 			}
 		}
-		return true
-	})
+	}
+	return false
 }
 
 func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
@@ -512,12 +550,17 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 	if err != nil {
 		return "", err
 	}
-	cleanup, err := bindCommandGitSSH(ctx, s.Sandbox, s.workspace, &bound, credentials)
+	cleanup, err := bindCommandGitTransport(ctx, s.Sandbox, s.workspace, &bound, credentials)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
 	defer scrubRunGitCredentials(ctx, s.Sandbox, s.workspace, bound, credentials)
+	if bound.Provider == "script" {
+		var cleanupTemp func()
+		bound, cleanupTemp = WithScriptTemporaryDirectory(s.workspace, s.Sandbox, bound)
+		defer cleanupTemp()
+	}
 	out, err := s.Sandbox.Exec(ctx, bound, runGitEventSink(sink, credentials))
 	return redactRunGitSecrets(out, credentials), err
 }
@@ -525,7 +568,16 @@ func (s *managedSandbox) Exec(ctx context.Context, command CommandSpec, sink Eve
 // createDriverSandbox builds the sandbox for profile.Driver. kind only names
 // the caller in the unsupported-driver error.
 func createDriverSandbox(ctx context.Context, kind, id, workspace string, profile domain.SandboxProfile, requirements SandboxRequirements, dockerfile domain.DockerfileDefinition) (Sandbox, error) {
-	switch strings.TrimSpace(profile.Driver) {
+	switch driver := strings.TrimSpace(profile.Driver); driver {
+	case domain.SandboxDriverNative:
+		// The catalog stores host isolation as "native"; resolve it to this
+		// host's mechanism here, as Manager.open does for its other callers.
+		resolved, err := domain.ResolveSandboxDriver(driver, goruntime.GOOS)
+		if err != nil {
+			return nil, err
+		}
+		profile.Driver = resolved
+		return createDriverSandbox(ctx, kind, id, workspace, profile, requirements, dockerfile)
 	case "", "local":
 		return &localSandbox{id: id, workspace: workspace, environment: profile.Environment}, nil
 	case "seatbelt":

@@ -14,6 +14,9 @@ import (
 )
 
 func checkoutRepositoryForPreparation(ctx context.Context, workspace string, repository *domain.RunnerRepository, refresh bool) error {
+	if repository.ReferenceOnly && (repository.WorkBranch != "" || repository.RequireExistingWorkBranch || repository.CreateNewWorkBranch || repository.SyncWorkBranch || repository.IntegrateBranch != "" || repository.PushIntegrate || repository.SharedPushTarget != "") {
+		return fmt.Errorf("reference-only checkout does not allow branch operations")
+	}
 	if repository.RequireExistingWorkBranch && strings.TrimSpace(repository.WorkBranch) == "" {
 		return fmt.Errorf("继续已有分支时必须指定工作分支")
 	}
@@ -27,6 +30,9 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 		existing, err := gitwork.ExistingSOPCheckout(ctx, workspace, repository.CloneURL)
 		if err != nil {
 			return err
+		}
+		if existing && repository.ReferenceOnly {
+			return nil // Do not change a borrowed checkout or its Git configuration.
 		}
 		if existing && !repository.RequireExistingWorkBranch {
 			if err := runtime.RestoreLegacyProjectAgentConfig(ctx, workspace); err != nil {
@@ -64,6 +70,9 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 			return err
 		}
 		return cloneRepository(ctx, workspace, repository)
+	}
+	if repository.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(ctx, workspace)
 	}
 	if repository.RequireExistingWorkBranch {
 		return checkoutExistingRepositoryBranch(ctx, workspace, repository)

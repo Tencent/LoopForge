@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,6 +24,9 @@ var studioAssetRef = regexp.MustCompile(`((?:href|src)=")(/[^"]+\.(?:js|css))(\?
 // Vite emits content-hashed files in assets/ using eight-character URL-safe hashes.
 var studioHashedChatAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 
+// Only preload the entry points listed by Vite for the native chat document.
+var studioChatEntryAsset = regexp.MustCompile(`(?:src|href)="(/chatbot/assets/[a-zA-Z0-9_-]+\.(?:js|css))"`)
+
 func stampStudioIndex(static fs.FS, raw []byte) []byte {
 	html := string(raw)
 	html = studioAssetRef.ReplaceAllStringFunc(html, func(m string) string {
@@ -37,6 +42,16 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 		sum := sha256.Sum256(body)
 		return sub[1] + sub[2] + "?v=" + hex.EncodeToString(sum[:8]) + sub[4]
 	})
+	const entryAssets = `<meta name="loopforge-chat-assets" content="`
+	if strings.Contains(html, entryAssets+`">`) {
+		if entry, err := fs.ReadFile(static, "native-chat/index.html"); err == nil {
+			var urls []string
+			for _, match := range studioChatEntryAsset.FindAllSubmatch(entry, -1) {
+				urls = append(urls, string(match[1]))
+			}
+			html = strings.Replace(html, entryAssets+`">`, entryAssets+strings.Join(urls, " ")+`">`, 1)
+		}
+	}
 	domain := strings.TrimSpace(os.Getenv("AGENTFLOW_APP_DOMAIN"))
 	if domain == "" {
 		domain = strings.TrimSpace(os.Getenv("APP_DOMAIN"))
@@ -133,8 +148,33 @@ func injectBuildCommit(html string) string {
 	return strings.Replace(html, "</body>", label, 1)
 }
 
+type studioEntry struct {
+	html []byte
+	tag  string
+}
+
+func readStudioEntry(static fs.FS, name string) (studioEntry, error) {
+	raw, err := fs.ReadFile(static, name)
+	if err != nil {
+		return studioEntry{}, err
+	}
+	html := stampStudioIndex(static, raw)
+	digest := sha256.Sum256(html)
+	return studioEntry{html: html, tag: fmt.Sprintf("W/\"%x\"", digest[:16])}, nil
+}
+
 func studioFileServer(static fs.FS) http.Handler {
 	const chatPath = "/chatbot/"
+	// Embedded JS and CSS cannot change during this process. Fingerprint
+	// them once per router. Development filesystems must still hot reload.
+	entries := make(map[string]studioEntry, 2)
+	if _, immutable := static.(embed.FS); immutable {
+		for _, name := range []string{"index.html", "vscode.html"} {
+			if entry, err := readStudioEntry(static, name); err == nil {
+				entries[name] = entry
+			}
+		}
+	}
 	files := http.FileServer(http.FS(static))
 	native, _ := fs.Sub(static, "native-chat")
 	nativeFiles := http.StripPrefix(chatPath, http.FileServer(http.FS(native)))
@@ -168,22 +208,23 @@ func studioFileServer(static fs.FS) http.Handler {
 			return
 		}
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" || r.URL.Path == "/vscode.html" {
-			// 每次请求实时读取并重新计算版本哈希，
-			// 保证前端文件修改后无需重启服务即可生效。
 			name := "index.html"
 			if r.URL.Path == "/vscode.html" {
 				name = "vscode.html"
 			}
-			raw, err := fs.ReadFile(static, name)
-			if err != nil {
-				files.ServeHTTP(w, r)
-				return
+			entry, ok := entries[name]
+			if !ok {
+				var err error
+				entry, err = readStudioEntry(static, name)
+				if err != nil {
+					files.ServeHTTP(w, r)
+					return
+				}
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
-			// 显式写状态码：gin 的 NoRoute 预设 404，隐式 WriteHeader 会沿用。
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(stampStudioIndex(static, raw))
+			w.Header().Set("ETag", entry.tag)
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(entry.html))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/extensions/agentflow-workspace/") ||

@@ -22,8 +22,10 @@ type Checkout struct {
 }
 
 const (
-	checkoutScanDepth = 2
-	checkoutScanLimit = 50
+	checkoutScanDepth          = 2
+	workspaceBrowseScanDepth   = 8
+	checkoutScanLimit          = 50
+	checkoutScanDirectoryLimit = 5000
 )
 
 // Checkouts lists the git checkouts at most two directory levels below root
@@ -42,7 +44,7 @@ func CheckoutsIncludingNested(ctx context.Context, root string) []Checkout {
 }
 
 func checkouts(ctx context.Context, root string, includeNested bool) []Checkout {
-	dirs := checkoutDirectories(root, includeNested)
+	dirs := checkoutDirectories(ctx, root, checkoutScanDepth, includeNested)
 	out := []Checkout{}
 	for _, dir := range dirs {
 		remotes, _ := checkoutGit(ctx, dir, "config", "--local", "--no-includes", "--get-regexp", `^remote\..*\.url$`)
@@ -69,11 +71,11 @@ func checkouts(ctx context.Context, root string, includeNested bool) []Checkout 
 // UnboundWorkspaceRepositories returns relative paths for clones created by a chat
 // inside an initially empty workspace. A checkout at the root already has
 // the standard workspace label.
-func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
+func UnboundWorkspaceRepositories(ctx context.Context, root string) []domain.RepositoryContext {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
 		return nil
 	}
-	dirs := checkoutDirectories(root, false)
+	dirs := checkoutDirectories(ctx, root, workspaceBrowseScanDepth, false)
 	repositories := make([]domain.RepositoryContext, 0, len(dirs))
 	for _, dir := range dirs {
 		rel, _ := filepath.Rel(root, dir)
@@ -82,37 +84,68 @@ func UnboundWorkspaceRepositories(root string) []domain.RepositoryContext {
 	return repositories
 }
 
-func checkoutDirectories(root string, includeNested bool) []string {
+func checkoutDirectories(ctx context.Context, root string, maxDepth int, includeNested bool) []string {
 	dirs := []string{}
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
-		if len(dirs) >= checkoutScanLimit {
-			return
+	visited := 0
+	// Breadth first: a clone at a shallow depth must be found before a deep
+	// non-repository tree (venv/site-packages, build output) can spend the
+	// directory budget, or a sibling clone would silently disappear.
+	type pending struct {
+		dir   string
+		depth int
+	}
+	queue := []pending{{root, 0}}
+	for len(queue) > 0 {
+		if len(dirs) >= checkoutScanLimit || ctx.Err() != nil {
+			break
 		}
+		// The directory budget bounds deep walks only. A checkout scan stops
+		// at checkoutScanDepth and every directory up to that depth is visited
+		// regardless: skipping a clone there would leave its credentials in
+		// .git/config and hide it from the changes panel.
+		if visited >= checkoutScanDirectoryLimit && queue[0].depth > checkoutScanDepth {
+			break
+		}
+		dir, depth := queue[0].dir, queue[0].depth
+		queue = queue[1:]
+		visited++
 		// Only a real .git directory: a .git file or symlink could point
 		// the scan at a repository outside the workspace.
 		if info, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && info.IsDir() {
 			dirs = append(dirs, dir)
 			if !includeNested {
-				return
+				continue
 			}
 		}
-		if depth == checkoutScanDepth {
-			return
+		if depth == maxDepth {
+			continue
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return
+			continue
 		}
 		for _, entry := range entries {
 			name := entry.Name()
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
 				continue
 			}
-			walk(filepath.Join(dir, name), depth+1)
+			child := pending{filepath.Join(dir, name), depth + 1}
+			// Shallow directories are always queued (see the budget note
+			// above); deeper ones stop growing the queue once the budget is
+			// spent so a million-directory tree cannot balloon it.
+			if child.depth > checkoutScanDepth && len(queue)+visited >= checkoutScanDirectoryLimit {
+				continue
+			}
+			queue = append(queue, child)
 		}
 	}
-	walk(root, 0)
+	// The scan order decides which clones fit the budget, but callers keep
+	// listing them in byte order of the relative path. That is not always the
+	// order the previous depth-first walk discovered: a directory named "a-b"
+	// or "a.c" sorts before "a/x" here, while the walk visited a/x first. Only
+	// names containing '-' or '.' are affected, and the changes panel's default
+	// selection follows this list, so keep it stable and documented.
+	sort.Strings(dirs)
 	return dirs
 }
 

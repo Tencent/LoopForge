@@ -73,7 +73,10 @@ func (r *AssistantRepo) SetAssistantSessionIssue(userID int64, id, issueID strin
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", assistantRecordID(id), userID).Take(&row).Error; err != nil {
 			return fmt.Errorf("会话不存在")
 		}
-		s := decodeAssistantSession(row)
+		s, err := decodeLockedAssistantTranscript(tx, row)
+		if err != nil {
+			return err
+		}
 		if s.Shared {
 			return fmt.Errorf("共享运行会话的需求由运行决定")
 		}
@@ -94,7 +97,7 @@ func (r *AssistantRepo) SetAssistantSessionIssue(userID int64, id, issueID strin
 			s.UpdatedAt = row.Updated.Add(time.Millisecond)
 		}
 		deriveAssistantParticipants(&s, s.Messages)
-		if err := tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", s.ID, userID).Updates(map[string]any{"payload": encodeAssistantSession(s), "updated_at": s.UpdatedAt}).Error; err != nil {
+		if err := updateAssistantPayload(tx, row, s, true); err != nil {
 			return err
 		}
 		saved = s
@@ -120,7 +123,7 @@ func (r *AssistantRepo) LinkAssistantSessionIssue(userID int64, id, issueID stri
 		}
 		s.IssueID = strings.TrimSpace(issueID)
 		linked = true
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(s)).Error
+		return updateAssistantPayload(tx, row, s, false)
 	})
 	return linked, err
 }

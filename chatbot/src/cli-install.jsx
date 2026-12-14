@@ -33,9 +33,10 @@ export function isCLIInstallNotice(text) {
   return value.endsWith(installNoticeSuffix) || value.endsWith(installNoticeSuffixEn);
 }
 
-export function displayCLIInstallNotice(text) {
+export function displayCLIInstallNotice(text, { firstUse = false } = {}) {
   if (!String(text || "").endsWith(installNoticeSuffix)) return text;
   const label = text.slice(0, -installNoticeSuffix.length);
+  if (firstUse) return uiText(`${label} 已就绪，可以发送消息了。`, `${label} is ready. You can send your message now.`);
   return uiText(text, `${label} is installed. Send your message again.`);
 }
 
@@ -196,9 +197,17 @@ function CLIInstallControl({ engine, label, onResult }) {
   const { status } = view;
   const failed = status === "failed";
   const unavailable = status === "unavailable";
+  const needsDirectory = failed && /没有配置 CLI 安装目录|No CLI installation directory is configured/i.test(view.error || "");
+  const needsNpm = failed && /服务器上没有 npm|server needs npm/i.test(view.error || "");
+  const setupIssue = needsDirectory || needsNpm;
+  const failureMessage = needsDirectory
+    ? uiText("请管理员配置安装目录 AGENTFLOW_RUNTIME_CLI_DIR 并重启服务，再点重新检查。", "Ask your administrator to set AGENTFLOW_RUNTIME_CLI_DIR and restart the server, then check again.")
+    : needsNpm
+      ? uiText("服务器缺少 npm。请管理员安装 Node.js 和 npm，再点重新检查。", "Ask your administrator to install Node.js and npm on the server, then check again.")
+      : view.error;
   return (
-    <div className="credential-action cli-install-action">
-      {status === "installing" || (failed && view.phase) ? (
+    <div className="credential-action cli-install-action" data-install-status={status}>
+      {status === "installing" || (failed && view.phase && !setupIssue) ? (
         <CLIInstallProgress label={label} view={view} />
       ) : null}
       {statusMessages[status] ? (
@@ -212,13 +221,13 @@ function CLIInstallControl({ engine, label, onResult }) {
       ) : null}
       {failed || unavailable ? (
         <small className="cli-install-error" role="alert">
-          {view.error || uiText("安装失败。", "Installation failed.")}
+          {failureMessage || uiText("安装失败。", "Installation failed.")}
         </small>
       ) : null}
       {status === "missing" || failed || unavailable ? (
-        <button type="button" onClick={() => follow(!unavailable)}>
-          <HarnessIcon name={unavailable ? "refresh" : "download"} size={13} />
-          {unavailable
+        <button type="button" onClick={() => follow(!unavailable && !setupIssue)}>
+          <HarnessIcon name={unavailable || setupIssue ? "refresh" : "download"} size={13} />
+          {unavailable || setupIssue
             ? uiText("重新检查", "Check again")
             : failed ? uiText("重试安装", "Retry installation") : uiText(`安装 ${label}`, `Install ${label}`)}
         </button>

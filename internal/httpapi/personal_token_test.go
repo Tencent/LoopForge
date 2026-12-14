@@ -70,6 +70,19 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	if !strings.HasPrefix(created.Token, "afp_") || created.Metadata.ID == "" || created.Metadata.UserID != stored.ID {
 		t.Fatalf("created token = %+v", created)
 	}
+	current := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/current", nil)
+		req.Header.Set("Authorization", "Bearer "+created.Token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	me := current()
+	var identity struct{ User auth.User }
+	if me.Code != http.StatusOK || json.Unmarshal(me.Body.Bytes(), &identity) != nil ||
+		identity.User.IsGuest || identity.User.ID != stored.ID || identity.User.LoginName != stored.LoginName || me.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("unexpected bearer identity: status=%d user=%+v", me.Code, identity.User)
+	}
 	if strings.Contains(createRec.Body.String(), "tokenHash") {
 		t.Fatal("token hash must never be serialized")
 	}
@@ -189,6 +202,9 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	h.ServeHTTP(revokeRec, revoke)
 	if revokeRec.Code != http.StatusOK {
 		t.Fatalf("revoke status=%d body=%s", revokeRec.Code, revokeRec.Body.String())
+	}
+	if denied := current(); denied.Code != http.StatusUnauthorized || denied.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("identity after revocation: status=%d", denied.Code)
 	}
 	revokedReveal := httptest.NewRequest(http.MethodPost, "/api/auth/tokens/"+created.Metadata.ID+"/reveal", nil)
 	revokedReveal.AddCookie(session)

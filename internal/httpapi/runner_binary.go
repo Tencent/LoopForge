@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 
+	"agentflow/internal/domain"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -44,6 +46,10 @@ func serveRunnerBinary(c *gin.Context) {
 			c.JSON(http.StatusNotFound, map[string]string{"error": fmt.Sprintf("runner binary %s/%s is not deployed", targetOS, targetArch)})
 			return
 		}
+		serveRunnerArtifact(c, path)
+		return
+	}
+	if path := sidecarBinary(targetOS, targetArch, "agentflow-runner"); path != "" {
 		serveRunnerArtifact(c, path)
 		return
 	}
@@ -131,6 +137,30 @@ func sanitizePlatformParam(v string) string {
 	return v
 }
 
+// sidecarBinary resolves a distribution binary shipped next to the server
+// executable, the same convention the runtime uses to materialize the gate
+// helper. Bundles place a per-platform copy beside the server; a plain name is
+// only valid for the host's own platform.
+func sidecarBinary(targetOS, targetArch, name string) string {
+	executable, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return sidecarBinaryIn(filepath.Dir(executable), targetOS, targetArch, name)
+}
+
+func sidecarBinaryIn(dir, targetOS, targetArch, name string) string {
+	if path := filepath.Join(dir, name+"-"+targetOS+"-"+targetArch); fileExecutable(path) {
+		return path
+	}
+	if targetOS == runtime.GOOS && targetArch == runtime.GOARCH {
+		if path := filepath.Join(dir, name); fileExecutable(path) {
+			return path
+		}
+	}
+	return ""
+}
+
 func runnerSourceRoot() string {
 	if root := strings.TrimSpace(os.Getenv("AGENTFLOW_SOURCE_ROOT")); root != "" {
 		if dir := filepath.Join(root, "cmd", "agentflow-runner"); dirExists(dir) {
@@ -202,7 +232,7 @@ func runnerSourceDigest(root string) (string, error) {
 func clipBuildOutput(out []byte) string {
 	s := strings.TrimSpace(string(out))
 	if len(s) > 400 {
-		s = s[len(s)-400:]
+		s = domain.TailUTF8(s, 400)
 	}
 	return s
 }

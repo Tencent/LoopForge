@@ -391,6 +391,7 @@ func TestNodeFailureWriteErrorKeepsAutoReject(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, s, run.ID, "succeeded")
+			waitForSchedulerExit(t, e, run.ID)
 			if failures.Load() < limit {
 				t.Fatalf("failed-node write hit %d injected errors, want %d", failures.Load(), limit)
 			}

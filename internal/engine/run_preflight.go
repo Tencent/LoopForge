@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	goruntime "runtime"
 	"strings"
 
 	"agentflow/internal/apperr"
@@ -15,40 +16,13 @@ import (
 	"agentflow/internal/runtime"
 )
 
-type SOPRunPreflight struct {
-	WorkflowID        string                   `json:"workflowId"`
-	ResponsibleUser   string                   `json:"responsibleUser,omitempty"`
-	Steps             []SOPPreflightStep       `json:"steps,omitempty"`
-	Edges             []SOPPreflightEdge       `json:"edges,omitempty"`
-	Target            string                   `json:"target,omitempty"`
-	Machine           string                   `json:"machine,omitempty"`
-	Sandbox           string                   `json:"sandbox,omitempty"`
-	AutoSandbox       bool                     `json:"autoSandbox,omitempty"`
-	Executors         []SOPExecutorRequirement `json:"executors,omitempty"`
-	Repositories      []string                 `json:"repositories"`
-	RequirementChecks []SOPRequirementCheck    `json:"requirementChecks,omitempty"`
-	Warnings          []string                 `json:"warnings,omitempty"`
-	Blocker           string                   `json:"blocker,omitempty"`
-}
+type SOPRunPreflight = domain.SOPRunPreflight
 
-type SOPPreflightStep struct {
-	ID       string                  `json:"id"`
-	Name     string                  `json:"name"`
-	Type     string                  `json:"type"`
-	Role     string                  `json:"role,omitempty"`
-	Executor *SOPExecutorRequirement `json:"executor,omitempty"`
-}
+type SOPPreflightStep = domain.SOPPreflightStep
 
-type SOPPreflightEdge struct {
-	Source string `json:"source"`
-	Target string `json:"target"`
-}
+type SOPPreflightEdge = domain.SOPPreflightEdge
 
-type SOPRequirementCheck struct {
-	Key    string `json:"key"`
-	NodeID string `json:"nodeId,omitempty"`
-	Status string `json:"status"` // configured, missing, pending
-}
+type SOPRequirementCheck = domain.SOPRequirementCheck
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
 	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
@@ -225,8 +199,8 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		if e.executes() && profile.Driver == domain.SandboxDriverDocker && !runtime.DockerReady() {
 			return out, errors.New(lang.Text("平台当前无法连接 Docker，请修复执行环境或选择其他沙箱", "The platform cannot connect to Docker. Repair the execution environment or select another sandbox."))
 		}
-		if e.executes() && profile.Driver != domain.SandboxDriverDocker && !runtime.NativeSandboxAvailable(profile.Driver) {
-			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」", "The platform does not support sandbox %q."), out.Sandbox)
+		if e.executes() && profile.Driver != domain.SandboxDriverDocker && !hostSupportsNativeSandbox(profile.Driver) {
+			return out, fmt.Errorf(lang.Text("平台当前不支持沙箱「%s」：轻量隔离需要 macOS 的 sandbox-exec 或 Linux 上可用的 bubblewrap（docker 等容器内需开启用户命名空间）", "The platform does not support sandbox %q: native isolation needs macOS sandbox-exec or a working bubblewrap on Linux (containers must allow user namespaces)."), out.Sandbox)
 		}
 	}
 	if err := e.requireRunnerSandboxVersion(ec.ExecutionRunnerID, profile); err != nil {
@@ -299,7 +273,7 @@ func (e *Engine) preflightSOPRequirements(wf domain.WorkflowDefinition, ec domai
 				for _, id := range agent.MCPServers {
 					server, found := e.repo.MCPServer(id)
 					if found {
-						found = roleMCPServerVisible(server, ec.ProjectID, ec.ResponsibleUserID)
+						found = server.VisibleToRole(ec.ProjectID, ec.ResponsibleUserID)
 					} else {
 						server, found = e.projectMarketMCP(id, ec.ProjectID)
 					}
@@ -346,4 +320,19 @@ func unconditionalSOPSteps(wf domain.WorkflowDefinition) map[string]bool {
 		reaches(node.ID)
 	}
 	return cache
+}
+
+// hostSupportsNativeSandbox reports whether a profile driver can run on this
+// host. The catalog stores host isolation as "native"; the probe needs the
+// resolved mechanism (seatbelt on macOS, bwrap on Linux).
+func hostSupportsNativeSandbox(driver string) bool {
+	resolved, err := domain.ResolveSandboxDriver(driver, goruntime.GOOS)
+	if err != nil {
+		return false
+	}
+	switch resolved {
+	case domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
+		return runtime.NativeSandboxAvailable(resolved)
+	}
+	return false
 }

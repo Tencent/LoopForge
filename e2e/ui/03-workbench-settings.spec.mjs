@@ -125,12 +125,12 @@ test('ZCode reports platform CLI availability before credentials are saved', asy
   const me = await userById(identity.user.id);
   test.skip(!!me?.agentCliCredentials?.zcode?.apiKeyConfigured, 'ZCode is already configured for this user');
   await openView(page, 'settings');
-  await page.locator('#credentialPanel').getByRole('button', { name: '新增执行器', exact: true }).click();
+  await page.locator('#credentialPanel').getByRole('button', { name: /^(查看全部执行器|新增执行器)$/ }).click();
   const probe = page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.pathname === '/api/assistant/cli-install' && url.searchParams.get('engine') === 'zcode';
   });
-  await page.getByRole('listbox', { name: '新增执行器', exact: true }).getByRole('option', { name: 'ZCode', exact: true }).click();
+  await page.getByRole('listbox', { name: /^(查看全部执行器|新增执行器)$/ }).getByRole('option', { name: 'ZCode', exact: true }).click();
   const response = await probe;
   expect(response.ok()).toBe(true);
   const { status } = await response.json();
@@ -221,8 +221,8 @@ test('personal credentials: the add wizard validates, saves write-only, and the 
 
   const errors = watchErrors(page);
   await openView(page, 'settings');
-  await page.locator('#credentialPanel').getByRole('button', { name: '新增执行器', exact: true }).click();
-  await page.getByRole('listbox', { name: '新增执行器', exact: true }).getByRole('option', { name: 'Codex', exact: true }).click();
+  await page.locator('#credentialPanel').getByRole('button', { name: /^(查看全部执行器|新增执行器)$/ }).click();
+  await page.getByRole('listbox', { name: /^(查看全部执行器|新增执行器)$/ }).getByRole('option', { name: 'Codex', exact: true }).click();
   const wizard = page.locator('#credentialWizard');
   const pane = wizard.locator('.credential-pane:not(.is-leaving)');
   const next = wizard.locator('[data-wizard-next]');
@@ -231,6 +231,8 @@ test('personal credentials: the add wizard validates, saves write-only, and the 
   const key = `sk-e2e-${cfg.runTag}`;
   await pane.locator('input[name="secret"]').fill(key);
   const baseURL = pane.locator('input[name="extra"]');
+  await expect(baseURL).toBeHidden();
+  await pane.locator('.credential-gateway summary').click();
   await baseURL.fill('not-a-url');
   await expect(pane.locator('[data-credential-hint="extra"]')).toContainText('http://');
   await expect(next).toBeDisabled();

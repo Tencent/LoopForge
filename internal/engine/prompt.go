@@ -52,16 +52,26 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 	}
 	replacements := []string{"{{input}}", run.Input, "{{repository}}", promptRepositoryLine(run)}
 	repositories := run.RepositoryContexts()
+	for _, rc := range repositories {
+		if run.ExecutionContext.IsEvolutionReplay() && rc.CheckoutCommit != "" {
+			prompt += fmt.Sprintf(lang.Text("\n\n%s 位于 %q，是提交 %s 的隔离快照。仅在临时目录中验证，不得拉取、推送、创建合并请求或调用发布系统。", "\n\n%s in %q is an isolated snapshot at %s. Work only in the temporary copy. Do not fetch, push, create a merge request or call deployment systems."), rc.Name, rc.WorkspaceDir, rc.CheckoutCommit)
+		} else if rc.ReferenceOnly {
+			prompt += fmt.Sprintf(lang.Text("\n\n%s 在 %q，仅供参考。请勿修改、提交、推送或创建 PR/MR。", "\n\n%s in %q is for reference only. Do not modify, commit, push or open a PR/MR."), rc.Name, rc.WorkspaceDir)
+		}
+	}
 	if run.UsesConversationWorkspace() {
 		prompt += lang.Text("\n\n## 对话工作区\n\n在交接的工作区内继续，保留已有文件和本地改动。", "\n\n## Conversation workspace\n\nContinue in the handed-off workspace. Preserve existing files and local changes.")
 		for _, repository := range repositories {
+			if repository.ReferenceOnly {
+				continue
+			}
 			dir := repository.WorkspaceDir
 			if dir == "" {
 				dir = "."
 			}
 			prompt += fmt.Sprintf(lang.Text("\n- %s 在 `%s`，工作分支 `%s`，PR/MR 目标分支 `%s`。", "\n- %s is in `%s`, using work branch `%s` and PR/MR target `%s`."), repository.Name, dir, repository.WorkBranch, repositoryBaseBranch(repository))
 		}
-	} else if len(repositories) > 1 || run.Repository.CreateNewWorkBranch {
+	} else if !run.Repository.ReferenceOnly && (len(repositories) > 1 || run.Repository.CreateNewWorkBranch) {
 		prompt += lang.Text("\n\n## 仓库工作分支\n\n使用各仓库已分配的工作分支作为 PR/MR 的源分支。", "\n\n## Repository work branches\n\nUse the assigned work branch of each repository as the PR/MR source.")
 		for _, repository := range repositories {
 			if !repository.ReadOnly && repository.WorkBranch != "" {
@@ -70,7 +80,7 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 		}
 	}
 	for _, repository := range repositories {
-		if repository.CloneURL != "" && shouldShallowClone(repository) {
+		if !repository.ReferenceOnly && repository.CloneURL != "" && shouldShallowClone(repository) {
 			prompt += lang.Text("\n\n如需查看旧提交或在本地跨分支合并，先在对应仓库运行 `git rev-parse --is-shallow-repository`。结果为 `true` 时，运行 `git fetch --unshallow origin` 补齐历史。",
 				"\n\nWhen you need older commits or a local cross-branch merge, run `git rev-parse --is-shallow-repository` in that repository. If it returns `true`, run `git fetch --unshallow origin` to retrieve the history.")
 			break
@@ -104,8 +114,9 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 	if current := run.Nodes[node.ID]; current != nil {
 		feedback = current.Feedback
 	}
-	replacements = append(replacements, "{{feedback}}", feedback)
 	humanNote := strings.TrimSpace(run.HumanContext)
+	feedback = feedbackWithoutHumanContext(feedback, humanNote)
+	replacements = append(replacements, "{{feedback}}", feedback)
 	replacements = append(replacements, "{{humanContext}}", humanNote)
 	if humanNote != "" {
 		prompt += lang.Text("\n\n## 人工补充上下文\n\n操作员在审核或重试时补充了以下信息，请优先采信并据此行动：\n\n{{humanContext}}\n", "\n\n## Human context\n\nThe operator added the following context during review or retry. Prioritize it when taking action:\n\n{{humanContext}}\n")
@@ -161,6 +172,9 @@ func promptRepositoryLine(run domain.Run) string {
 	if run.Repository.RepositoryID == "" {
 		return lang.Text("未绑定代码仓库", "No repository is bound")
 	}
+	if run.Repository.ReferenceOnly {
+		return lang.Text("仅参考，不涉及代码交付", "Reference only, no code delivery")
+	}
 	identity := run.Repository.GongfengProjectID
 	if run.Repository.Provider == domain.RepositoryProviderSSH {
 		identity = "Git SSH"
@@ -193,7 +207,7 @@ func sshDeliveryHint(run domain.Run) string {
 	lang := locale.Language(run.ExecutionContext.Language)
 	var sshRepos []string
 	for _, repository := range run.RepositoryContexts() {
-		if domain.GitOnlyRepositoryProvider(repository.Provider) {
+		if !repository.ReferenceOnly && domain.GitOnlyRepositoryProvider(repository.Provider) {
 			sshRepos = append(sshRepos, repository.Name)
 		}
 	}
@@ -207,12 +221,15 @@ func sshDeliveryHint(run domain.Run) string {
 }
 
 func existingMRBlurb(st *repo.Store, run domain.Run) string {
+	if run.Repository.ReferenceOnly {
+		return locale.Language(run.ExecutionContext.Language).Text("仅参考，不创建 PR/MR。", "Reference only. Do not create a PR/MR.")
+	}
 	hint := sshDeliveryHint(run)
 	if hint == "" {
 		return hostedMRBlurb(st, run)
 	}
 	for _, repository := range run.RepositoryContexts() {
-		if !domain.GitOnlyRepositoryProvider(repository.Provider) {
+		if !repository.ReferenceOnly && !domain.GitOnlyRepositoryProvider(repository.Provider) {
 			return hint + locale.Language(run.ExecutionContext.Language).Text("\n其它仓库：", "\nOther repositories: ") + hostedMRBlurb(st, run)
 		}
 	}
@@ -242,7 +259,7 @@ func hostedMRBlurb(st *repo.Store, run domain.Run) string {
 	clip := func(content string) string {
 		content = strings.TrimSpace(content)
 		if len(content) > 2500 {
-			return content[:2500] + "…"
+			return domain.ClipUTF8(content, 2500) + "…"
 		}
 		return content
 	}
@@ -329,7 +346,7 @@ func appendArtifactContract(prompt string, node domain.WorkflowNode, repositorie
 	b.WriteString(prompt)
 	var checkouts []domain.RepositoryContext
 	for _, rc := range repositories {
-		if strings.TrimSpace(rc.WorkspaceDir) != "" {
+		if !rc.ReferenceOnly && strings.TrimSpace(rc.WorkspaceDir) != "" {
 			checkouts = append(checkouts, rc)
 		}
 	}

@@ -4,7 +4,11 @@ function renderProjectSwitcher(){
   if(!projects.some(p=>p.id===state.projectFilter))state.projectFilter=defaultProjectId(projects,state.currentUser?.id);
   const current=projects.find(p=>p.id===state.projectFilter);
   const ordered=current?[current,...projects.filter(p=>p!==current)]:projects;
-  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===state.projectFilter?'selected':''} data-i18n-skip>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
+  // Project names are user data. The built-in demo project's name is product
+  // copy only while it is still the built-in name — once renamed it is user
+  // data again, so the i18n-data guard must come back (projectDisplayName
+  // uses the same check when deciding whether to translate it at render time).
+  switcher.innerHTML=ordered.map(p=>`<option value="${escapeHTML(p.id)}"${p.id==='welcome'&&(p.name||p.id)==='LoopForge 体验项目'?'':' data-i18n-data'} ${p.id===state.projectFilter?'selected':''}>${escapeHTML(p.key||'PROJECT')} · ${escapeHTML(projectDisplayName(p))}</option>`).join('')||'<option value="">暂无项目</option>';
   window.enhanceSelect?.(switcher);
 }
 function renderProjectContext(projectIssues,ready=true){
@@ -14,7 +18,7 @@ function renderProjectContext(projectIssues,ready=true){
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active')).length,attention=projectIssues.filter(issueNeedsMe).length,pendingMRs=projectIssues.reduce((n,i)=>n+pendingDeliveryMRCount(i),0),repo=(state.data.repositories||[]).find(r=>r.id===project?.defaultRepositoryId);
   const repoCount=(state.data.repositories||[]).filter(r=>r.projectId===project?.id).length;
   const count=value=>ready?value:'—';
-  $('#projectContextMetrics').innerHTML=`<button type="button" data-issue-filter="" class="${!state.issueRunFilter?'on':''}"><span>工作项</span><b>${count(projectIssues.length)}</b></button><button type="button" data-issue-filter="active" class="${state.issueRunFilter==='active'?'on':''}"><span>正在推进</span><b>${count(active)}</b></button><button type="button" data-issue-filter="attention" class="${attention?'danger':''} ${state.issueRunFilter==='attention'?'on':''}" title="点此只看待你审批、待确认澄清结论、运行失败或已中断的工作项"><span>需要介入</span><b>${count(attention)}</b></button><button type="button" data-issue-filter="mr" class="${state.issueRunFilter==='mr'?'on':''}" title="已提 MR 但还没合入的 MR 数（按 MR 计，点击只看涉及的需求）"><span>待处理 MR</span><b>${count(pendingMRs)}</b></button><div class="project-default-sop"><span>代码仓库（${repoCount}）</span><b title="${escapeHTML(repo?.gongfengProjectId||'未绑定')}">默认：${escapeHTML(repo?.name||'未绑定')}</b></div>`;
+  $('#projectContextMetrics').innerHTML=`<button type="button" data-issue-filter="" class="${!state.issueRunFilter?'on':''}"><span>工作项</span><b>${count(projectIssues.length)}</b></button><button type="button" data-issue-filter="active" class="${state.issueRunFilter==='active'?'on':''}" title="${escapeHTML(lfT('含排队、执行、澄清和对话处理中的需求，需介入的单独统计。手动改状态不会启动任务。','Includes queued work, runs, clarification and chat. Items needing attention are counted separately. Editing status does not start work.'))}"><span>执行中</span><b>${count(active)}</b></button><button type="button" data-issue-filter="attention" class="${attention?'danger':''} ${state.issueRunFilter==='attention'?'on':''}" title="点此只看待你审批、待确认澄清结论、运行失败或已中断的工作项"><span>需要介入</span><b>${count(attention)}</b></button><button type="button" data-issue-filter="mr" class="${state.issueRunFilter==='mr'?'on':''}" title="已提 MR 但还没合入的 MR 数（按 MR 计，点击只看涉及的需求）"><span>待处理 MR</span><b>${count(pendingMRs)}</b></button><div class="project-default-sop"><span>代码仓库（${repoCount}）</span><b title="${escapeHTML(repo?.gongfengProjectId||'未绑定')}">默认：${escapeHTML(repo?.name||'未绑定')}</b></div>`;
   $('#projectContextMetrics').querySelectorAll('[data-issue-filter]').forEach(btn=>btn.onclick=()=>setIssueRunFilter(btn.dataset.issueFilter));
 }
 function clarificationNeedsConfirm(i){
@@ -115,7 +119,7 @@ function projectMemberRole(role){const r=String(role||'').trim().toLowerCase();r
 function projectDraftFrom(project){const d=clone(project)||{};d.members=(d.members||[]).filter(m=>Number(m.userId)!==Number(d.ownerId)).map(m=>({userId:Number(m.userId)||0,role:projectMemberRole(m.role)}));d.tapdClear=false;return d}
 function projectDraftSignature(d){
   d=d||{};
-  return JSON.stringify({id:String(d.id||''),key:String(d.key||'').trim().toUpperCase(),name:String(d.name||'').trim(),description:String(d.description||''),color:String(d.color||'').toLowerCase(),ownerId:Number(d.ownerId)||0,workflowId:String(d.workflowId||''),defaultRepositoryId:String(d.defaultRepositoryId||''),businessDomainId:String(d.businessDomainId||''),tapdWorkspaceId:String(d.tapdWorkspaceId||'').trim(),tapdIterationId:String(d.tapdIterationId||'').trim(),tapdClear:!!d.tapdClear,members:(d.members||[]).map(m=>[Number(m.userId)||0,projectMemberRole(m.role)])});
+  return JSON.stringify({id:String(d.id||''),key:String(d.key||'').trim().toUpperCase(),name:String(d.name||'').trim(),description:String(d.description||''),color:String(d.color||'').toLowerCase(),ownerId:Number(d.ownerId)||0,workflowId:String(d.workflowId||''),defaultSandboxProfileId:String(d.defaultSandboxProfileId||''),defaultRepositoryId:String(d.defaultRepositoryId||''),businessDomainId:String(d.businessDomainId||''),tapdWorkspaceId:String(d.tapdWorkspaceId||'').trim(),tapdIterationId:String(d.tapdIterationId||'').trim(),tapdClear:!!d.tapdClear,members:(d.members||[]).map(m=>[Number(m.userId)||0,projectMemberRole(m.role)])});
 }
 function projectDraftDirty(draft,base){return !!draft&&!!base&&projectDraftSignature(draft)!==projectDraftSignature(base)}
 function projectAdminDirty(){return !!state.projectAdminDetailId&&state.projectDraftFor===state.projectAdminDetailId&&projectDraftDirty(state.projectDraft,state.projectDraftBase)}
@@ -168,11 +172,12 @@ function projectCardHTML(p,ctx={}){
     :`<span class="pa-fact warn">${paIcon('alert',12)}<span>未绑定代码仓库</span></span>`;
   const sop=ctx.workflowName?ctx.workflowName(p.workflowId):'';
   const avatars=people.slice(0,3).map(id=>{const u=userById(id);return `<span class="pa-av" title="${escapeHTML(u?userDisplay(u):String(id))}">${userAvatarHTML(u||id,48)}</span>`}).join('')+(people.length>3?`<span class="pa-av more">+${people.length-3}</span>`:'');
-  return `<article class="pa-card" tabindex="0" role="link" data-project-open="${escapeHTML(p.id)}" data-i18n-skip-attrs="aria-label" aria-label="${escapeHTML(lfT('打开项目 ','Open project ')+name)}">
+  return `<article class="pa-card" tabindex="0" role="group" data-project-open="${escapeHTML(p.id)}" data-i18n-skip-attrs="aria-label" aria-label="${escapeHTML(lfT('打开项目 ','Open project ')+name)}">
     <div class="pa-card-top"><span class="pa-mark" style="background:${safeColor(p.color)}">${escapeHTML(key.slice(0,2).toUpperCase())}</span><div class="pa-card-m"><h3><span data-i18n-skip title="${escapeHTML(name)}">${escapeHTML(name)}</span>${p.id===ctx.currentId?'<span class="pa-chip cur">当前</span>':''}</h3><div class="pa-card-sub" title="${escapeHTML(p.id)} · ${escapeHTML(p.key||'')}">${escapeHTML(p.id)} · ${escapeHTML(p.key||'—')}</div></div><span class="pa-go">${paIcon('arrow',16)}</span></div>
-    <p class="pa-card-desc${p.description?'':' none'}">${escapeHTML(p.description||'暂无项目说明')}</p>
+    <p class="pa-card-desc${p.description?'':' none'}"${p.description?' data-i18n-data':''}>${escapeHTML(p.description||'暂无项目说明')}</p>
     <div class="pa-facts">${repoFact}${sop?`<span class="pa-fact" title="默认 LOOP">${paIcon('flow',12)}<span>${escapeHTML(sop)}</span></span>`:''}${p.tapdWorkspaceId?`<span class="pa-fact" title="TAPD Workspace ${escapeHTML(p.tapdWorkspaceId)}">${paIcon('tapd',12)}<span>TAPD</span></span>`:''}${join.fact}</div>
-    <div class="pa-card-foot"><div class="pa-avs">${avatars}</div><div class="pa-stats">${projectCountsHTML(counts)}</div>${join.action}</div>
+    <div class="pa-card-foot"><div class="pa-avs">${avatars}</div><div class="pa-stats">${projectCountsHTML(counts,p.id)}</div>${join.action}
+      <button type="button" class="pa-settings-button" data-pa-config>${lfT('项目设置','Settings')}</button></div>
   </article>`;
 }
 function projectAdminEmptyHTML(icon,title,text,action){return `<div class="pa-empty"><div class="pa-empty-ic">${paIcon(icon,22)}</div><b>${title}</b><p>${text}</p>${action||''}</div>`}
@@ -183,14 +188,19 @@ function defaultProjectAdminFilter(){
 let projectDirectoryRefresh=null;
 async function loadProjectDirectory(force){
   if(!state.authRequired||isPlatformAdmin()||!state.currentUser||state.currentUser.isGuest)return;
-  if(!force&&state.projectDirectoryLoadedAt&&Date.now()-state.projectDirectoryLoadedAt<30000)return;
-  state.projectDirectoryLoadedAt=Date.now();
+  if(!force&&(projectDirectoryRefresh||state.projectDirectoryError||state.projectDirectoryLoadedAt&&Date.now()-state.projectDirectoryLoadedAt<30000))return;
   const refresh={};projectDirectoryRefresh=refresh;
+  state.projectDirectoryError='';
   try{
-    const list=await api('/api/projects?scope=all',{silent:true})||[];
+    const list=await api('/api/projects?scope=all',{silent:true,timeoutMs:12000});
     if(projectDirectoryRefresh!==refresh)return;
-    state.projectDirectory=Array.isArray(list)?list:[];
-  }catch{return}finally{if(projectDirectoryRefresh===refresh)projectDirectoryRefresh=null}
+    if(list!=null&&!Array.isArray(list))throw new Error(lfT('项目目录格式错误','Invalid directory'));
+    state.projectDirectory=list||[];
+    state.projectDirectoryLoadedAt=Date.now();
+  }catch(err){
+    if(projectDirectoryRefresh!==refresh)return;
+    state.projectDirectoryError=err.message||lfT('无法读取项目目录','Cannot load project directory');
+  }finally{if(projectDirectoryRefresh===refresh)projectDirectoryRefresh=null}
   if(activeViewName()==='projects'&&!state.projectAdminDetailId)renderProjectList();
 }
 function renderProjectList(){
@@ -216,7 +226,25 @@ function renderProjectList(){
   else if(!list.length&&filter==='mine'&&!query)host.innerHTML=projectAdminEmptyHTML('repo','还没有加入任何项目','你可以新建一个项目，或切换到「全部」申请加入已有项目。','<div style="display:flex;gap:8px;justify-content:center"><button type="button" class="button primary" data-project-new>＋ 新建项目</button><button type="button" class="button ghost" data-project-browse-all>浏览全部项目</button></div>');
   else if(!list.length)host.innerHTML=projectAdminEmptyHTML('search','没有匹配的项目','换个关键词试试，或者新建一个项目。','<button type="button" class="button ghost" data-project-clear>清除筛选</button>');
   else host.innerHTML=`<div class="pa-grid">${list.map(p=>projectCardHTML(p,{repos,issues:state.issueSnapshotReady?state.data.issues:undefined,runs:state.issueSnapshotReady?state.data.runs:undefined,currentId:state.projectFilter,workflowName:projectWorkflowName})).join('')}</div>`;
+  if(filter==='all'&&state.projectDirectoryError){
+    const notice=document.createElement('div');
+    notice.className='directory-alert';
+    notice.setAttribute('role','alert');
+    notice.textContent=lfT('目录未更新，当前列表可能不完整。','The directory may be incomplete. ')+state.projectDirectoryError;
+    const retry=document.createElement('button');
+    retry.className='button ghost small';
+    retry.textContent=lfT('重新加载','Retry');
+    retry.onclick=()=>{retry.disabled=true;void loadProjectDirectory(true)};
+    notice.append(retry);
+    host.prepend(notice);
+  }
   host.querySelectorAll('[data-project-open]').forEach(card=>{card.onclick=()=>openProjectAdminDetail(card.dataset.projectOpen);card.onkeydown=e=>{if(e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openProjectAdminDetail(card.dataset.projectOpen)}}});
+  host.querySelectorAll('[data-project-metric]').forEach(link=>link.onclick=event=>{
+    event.stopPropagation();
+    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    void openProjectMetric(link.closest('[data-project-open]').dataset.projectOpen,link.dataset.projectMetric);
+  });
   host.querySelectorAll('[data-project-join]').forEach(b=>b.onclick=e=>{e.stopPropagation();applyProjectJoin(b.dataset.projectJoin)});
   host.querySelectorAll('[data-project-join-withdraw]').forEach(b=>b.onclick=e=>{e.stopPropagation();withdrawProjectJoin(Number(b.dataset.projectJoinWithdraw))});
   loadProjectJoinRequests();
@@ -269,6 +297,7 @@ function projectAdminFormHTML(d,ctx){
     </div>`)+paSection('默认设置','新建需求时自动带上的流程与仓库。',`<div class="pa-rows">
       ${creating&&!Number(state.currentUser?.id)?paRow('项目 Owner','项目的默认责任人，创建后可在「项目成员」中调整。',userCombobox('ownerId',d.ownerId,'请选择项目 Owner'),{required:true}):''}
       ${paRow('默认 LOOP','用于新需求的默认流程；已关联 LOOP 的需求保留原绑定。',projectDefaultSOPField(d),{required:true})}
+      ${paRow('默认对话沙箱','仅用于普通对话首次打开工作区。手动选择的环境优先，已有工作区和 LOOP 保持原样。',projectDefaultSandboxField(d))}
       ${paRow('默认代码仓库',repoDesc,`<select name="defaultRepositoryId" class="select" ${repos.length?'':'disabled'}><option value="">暂未绑定</option>${repoOptions}</select>`)}
     </div>`);
   const configured=!!(saved?.tapdWorkspaceId||saved?.tapdIterationId);
@@ -276,7 +305,7 @@ function projectAdminFormHTML(d,ctx){
       ${paRow('Workspace ID','TAPD 项目 URL 中 /tapd_fe/ 后的数字。',`<input class="pa-input mono" name="tapdWorkspaceId" value="${escapeHTML(d.tapdWorkspaceId||'')}" placeholder="例如 20375341" spellcheck="false">`)}
       ${paRow('Iteration ID','可选，只导入该迭代内的需求。',`<input class="pa-input mono" name="tapdIterationId" value="${escapeHTML(d.tapdIterationId||'')}" placeholder="留空导入全部" spellcheck="false">`)}
     </div>`):'')+paSection('危险操作','',`<div class="pa-rows">${projectDeleteRow(saved)}${configured?paRow(`清除已保存的 TAPD 配置${configured?' <span class="pa-chip">当前已配置</span>':''}`,'保存项目设置时同时清空 Workspace 与 Iteration，已导入的需求不受影响。',`<label class="pa-switch-wrap"><input type="checkbox" name="tapdClear" role="switch" ${d.tapdClear?'checked':''} aria-label="清除已保存的 TAPD 配置"><span class="pa-switch danger"></span></label>`,{attrs:' data-pa-row-inline'}):''}</div>`);
-  const panels={basic,repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
+  const panels={basic,repos:paSection('代码仓库','需求只会自动检出所选仓库。修改仓库后立即生效，无需再次保存项目设置。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
   const tab=state.projectAdminTab||'basic';
   return PROJECT_ADMIN_TABS.map(t=>`<section class="pa-panel" data-pa-panel="${t.id}" id="paPanel-${t.id}" role="tabpanel" aria-labelledby="paTab-${t.id}"${t.id===tab?'':' hidden'}>${creating&&t.id!=='basic'?'':panels[t.id]}</section>`).join('')
     +`<div class="pa-savebar-dock"><div class="pa-savebar" data-pa-savebar inert><span class="pa-savebar-tx"><i></i><span data-pa-savebar-text>有未保存的修改</span></span><button type="button" class="button ghost" data-pa-discard>放弃修改</button><button type="submit" class="button primary" data-pa-submit>保存项目设置</button></div></div>`;
@@ -303,6 +332,7 @@ async function openProjectMetric(id,view){
   if(view==='runs')return openScopedRunList();
   clearIssueListFilters();
   switchView('issues');
+
 }
 function syncProjectAdminTabs(){
   const bar=$('#projectAdminTabs');if(!bar)return;
@@ -363,7 +393,7 @@ function captureProjectAdminForm(){
   const form=$('#projectAdminForm'),d=state.projectDraft;if(!form||!d||form.dataset.projectFor!==state.projectDraftFor)return;
   if(form.classList.contains('is-read-only'))return;
   const el=form.elements;
-  ['name','description','color','workflowId','defaultRepositoryId','tapdWorkspaceId','tapdIterationId','key'].forEach(n=>{if(el[n])d[n]=el[n].value});
+  ['name','description','color','workflowId','defaultSandboxProfileId','defaultRepositoryId','tapdWorkspaceId','tapdIterationId','key'].forEach(n=>{if(el[n])d[n]=el[n].value});
   if(state.projectAdminDetailId==='new'&&el.id)d.id=el.id.value.trim();
   if(el.tapdClear)d.tapdClear=!!el.tapdClear.checked;
   if(el.ownerId){
@@ -483,6 +513,15 @@ function renderProjectAdmin(opt={}){
   listView.hidden=detail;detailView.hidden=!detail;
   if(detail)renderProjectDetail(opt);else renderProjectList();
 }
+// Card and header counts read the requirement list, which only the requirement
+// views load. Fetch it here as well, so opening 项目配置 directly does not show
+// 0 requirements until the user has visited 需求列表.
+function refreshProjectAdminStats(){
+  return refreshIssues().then(()=>{
+    if(activeViewName()!=='projects')return;
+    if(state.projectAdminDetailId)renderProjectAdminHead();else renderProjectList();
+  });
+}
 function resetProjectAdminDetail(){
   state.projectAdminDetailId=null;state.projectAdminTab='basic';state.projectDraft=null;state.projectDraftFor='';state.projectDraftBase=null;state.projectIdentCustom=false;state.projectAdminErrors={};
   if(typeof closeRepoDrawer==='function')closeRepoDrawer();
@@ -497,7 +536,7 @@ function syncProjectAdminRouteState(){
 async function confirmDiscardProjectDraft(){
   if(!projectAdminDirty())return true;
   const name=String(state.projectDraft?.name||'').trim()||lfT('新项目','New project');
-  return afConfirm({title:lfT('放弃未保存的修改？','Discard unsaved changes?'),message:lfT(`「${name}」有未保存的修改，离开后这些修改会丢失。`,`“${name}” has unsaved changes that will be lost if you leave.`),danger:true,confirmText:lfT('放弃修改','Discard'),cancelText:lfT('继续编辑','Keep editing')});
+  return afConfirm({title:lfT('放弃未保存的修改？','Discard unsaved changes?'),message:lfT(`「${name}」有未保存的修改，离开后这些修改会丢失。`,`“${name}” has unsaved changes that will be lost if you leave.`),messageData:true,danger:true,confirmText:lfT('放弃修改','Discard'),cancelText:lfT('继续编辑','Keep editing')});
 }
 let projectAdminListScroll=0;
 function openProjectAdminDetail(id,tab='basic'){
@@ -720,7 +759,7 @@ function projectDeleteRow(project){
 }
 async function deleteProjectAdmin(projectId){
   const project=(state.data.projects||[]).find(p=>p.id===projectId);if(!project)return;
-  const ok=await afConfirm({title:lfT('删除项目','Delete project'),message:lfT(`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,`Delete project “${project.name||project.id}”?\n\nIt will be hidden from the list while requirements, runs, and settings are kept and can be restored; ID ${project.id} remains reserved.`),danger:true,confirmText:lfT('确定删除','Delete')});
+  const ok=await afConfirm({title:lfT('删除项目','Delete project'),message:lfT(`确定删除项目「${project.name||project.id}」吗？\n\n项目会从列表中移除，需求、运行记录和设置保留，可以恢复；标识 ${project.id} 仍被占用。`,`Delete project “${project.name||project.id}”?\n\nIt will be hidden from the list while requirements, runs, and settings are kept and can be restored; ID ${project.id} remains reserved.`),messageData:true,danger:true,confirmText:lfT('确定删除','Delete')});
   if(!ok)return;
   try{
     await api('/api/projects/'+encodeURIComponent(project.id),{method:'DELETE'});
@@ -739,7 +778,7 @@ async function deleteProjectAdmin(projectId){
 async function deleteProjectRepository(repoId){
   const repo=(state.data.repositories||[]).find(r=>r.id===repoId);if(!repo)return;
   const project=(state.data.projects||[]).find(p=>p.id===repo.projectId),isDefault=project?.defaultRepositoryId===repo.id;
-  const ok=await afConfirm({title:lfT('删除关联仓库','Delete linked repository'),message:lfT(`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,`Delete repository “${repo.name||repo.gongfengProjectId||repo.id}”? Running LOOPs are unaffected, and this cannot be undone.${isDefault?'\n\nThis is the default repository; removing it resets the default to Unbound.':''}`),danger:true,confirmText:lfT('确定删除','Delete')});
+  const ok=await afConfirm({title:lfT('删除关联仓库','Delete linked repository'),message:lfT(`确定删除仓库「${repo.name||repo.gongfengProjectId||repo.id}」吗？已在执行中的 LOOP 不受影响，该操作不可恢复。${isDefault?'\n\n这是当前的默认仓库，删除后默认仓库将变为「暂未绑定」。':''}`,`Delete repository “${repo.name||repo.gongfengProjectId||repo.id}”? Running LOOPs are unaffected, and this cannot be undone.${isDefault?'\n\nThis is the default repository; removing it resets the default to Unbound.':''}`),messageData:true,danger:true,confirmText:lfT('确定删除','Delete')});
   if(!ok)return;
   try{
     captureProjectAdminForm();
@@ -768,6 +807,12 @@ function workflowDisplayName(workflow){
   const name=workflow.name||workflow.id;
   return workflow.id==='welcome-workflow'&&name==='平台验收 · 脚本与审批'?lfT(name,'Platform check · script & approval'):name;
 }
+// Platform-provided names (the welcome LOOP and the generic templates) are UI
+// copy and still follow the interface language; only names people typed are
+// shown exactly as entered in English mode.
+function workflowNameIsBuiltin(workflow){
+  return Boolean(workflow)&&(workflow.id==='welcome-workflow'||workflow.generic===true||(workflow.projectId||'')==='platform');
+}
 function workflowStepDisplayName(workflow,node){
   const name=node?.name||node?.id||'';
   if(workflow?.id!=='welcome-workflow')return name;
@@ -777,6 +822,13 @@ function workflowStepDisplayName(workflow,node){
     finish:['完成验收','Finish acceptance'],
   })[node?.id]||[];
   return name===builtinName?lfT(name,englishName):name;
+}
+function projectDefaultSandboxField(project){
+  const current=project.defaultSandboxProfileId||'';
+  const choices=(state.data.sandboxes||[]).filter(s=>s.shared||(project.id&&s.projectId===project.id));
+  const missing=current&&!choices.some(s=>s.id===current);
+  const options=choices.map(s=>`<option value="${escapeHTML(s.id)}"${s.id===current?' selected':''} data-i18n-skip>${escapeHTML(s.name||s.id)}</option>`).join('');
+  return `<select name="defaultSandboxProfileId" class="select" aria-label="默认对话沙箱"><option value="">由 Agent 选择</option>${missing?`<option value="${escapeHTML(current)}" selected disabled>已失效：${escapeHTML(current)}</option>`:''}${options}</select>`;
 }
 function projectDefaultSOPField(project){
   const current=String(project.workflowId||(!project.id?'generic-backend-delivery':'')).trim();
@@ -807,6 +859,7 @@ function buildProjectPayload(base,fields={}){
   base=base||{};
   const ownerId=Number(fields.ownerId??base.ownerId)||0,id=String(fields.id??base.id??'').trim(),rawDefault=String(fields.defaultRepositoryId??base.defaultRepositoryId??'');
   const value={...base,id,key:String(fields.key??base.key??'').trim().toUpperCase(),name:String(fields.name??base.name??'').trim(),description:fields.description??base.description??'',color:fields.color||base.color||PROJECT_SWATCHES[0],ownerId,workflowId:fields.workflowId??base.workflowId??'',defaultRepositoryId:rawDefault&&(state.data.repositories||[]).some(r=>r.id===rawDefault&&r.projectId===id)?rawDefault:'',members:(fields.members??base.members??[]).map(m=>({userId:Number(m.userId)||0,role:projectMemberRole(m.role)})).filter(m=>m.userId!==ownerId),membersVersion:fields.members===undefined?base.membersVersion:fields.membersVersion,runEval:base.runEval,tapdWorkspaceId:String(fields.tapdWorkspaceId??base.tapdWorkspaceId??'').trim(),tapdIterationId:String(fields.tapdIterationId??base.tapdIterationId??'').trim()};
+  value.defaultSandboxProfileId=fields.defaultSandboxProfileId??base.defaultSandboxProfileId??'';
   applyProjectDefaultSOP(value,value.workflowId);
   for(const k of ['businessDomainId','tapdClear','repoRows','repoDrafts','gitToken','codeBuddyApiKey','codeBuddyInternetEnvironment'])delete value[k];
   if(fields.tapdClear)value.tapdClear=true;
@@ -854,7 +907,7 @@ async function saveProjectAdmin(e){
   const projectId=String(el.id?.value||'').trim(),saved=projects.find(p=>p.id===projectId);
   if(!creating&&!canManageProjectSettings(saved))return toast(lfT('项目配置只读','Project settings are read-only'),'warn');
   const base=clone(state.projectDraft||saved||{});
-  const value=buildProjectPayload(base,{id:projectId,key:el.key?.value||'',name:el.name?.value||'',description:el.description?.value,color:el.color?.value,ownerId:el.ownerId?el.ownerId.value:undefined,workflowId:el.workflowId?.value,defaultRepositoryId:el.defaultRepositoryId?.value||'',tapdWorkspaceId:el.tapdWorkspaceId?.value,tapdIterationId:el.tapdIterationId?.value,tapdClear:!!el.tapdClear?.checked});
+  const value=buildProjectPayload(base,{id:projectId,key:el.key?.value||'',name:el.name?.value||'',description:el.description?.value,color:el.color?.value,ownerId:el.ownerId?el.ownerId.value:undefined,workflowId:el.workflowId?.value,defaultSandboxProfileId:el.defaultSandboxProfileId?.value,defaultRepositoryId:el.defaultRepositoryId?.value||'',tapdWorkspaceId:el.tapdWorkspaceId?.value,tapdIterationId:el.tapdIterationId?.value,tapdClear:!!el.tapdClear?.checked});
   const invalid=validateProjectPayload(value,{creating,projects,workflows:state.data.workflows||[],saved});
   if(invalid)return invalid.field?projectAdminFail(f,invalid.field,invalid.message):toast(invalid.message,'err');
   const submit=f.querySelector?.('[data-pa-submit]');if(submit)submit.disabled=true;

@@ -1,0 +1,44 @@
+#evoBenchmarkOpen[hidden] { display:none; }
+#evoBenchmarkPanel { color:var(--hui-text); font-size:14px; line-height:1.55; overflow-wrap:anywhere; padding-top:14px; }
+#evoBenchmarkPanel :is(.eb-content,.eb-report,form,.eb-runs,label) { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+#evoBenchmarkPanel :is(.eb-scope,.eb-filters) { display:grid; align-items:end; grid-template-columns:minmax(0,1fr) auto; gap:12px; }
+#evoBenchmarkPanel .eb-scope { margin-bottom:14px; }
+#evoBenchmarkPanel .eb-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#evoBenchmarkPanel label { gap:6px; font-weight:500; }
+#evoBenchmarkPanel :is(select,input:not([type=checkbox])) { box-sizing:border-box; min-width:0; width:100%; border:1px solid var(--hui-border-strong,var(--hui-border)); border-radius:8px; padding:7px 10px; height:36px; background:var(--hui-surface); color:var(--hui-text); font:inherit; text-overflow:ellipsis; }
+#evoBenchmarkPanel :is(select,input,summary,button):focus-visible { outline:2px solid var(--hui-accent); outline-offset:2px; }
+#evoBenchmarkPanel .eb-scope button { height:36px; }
+#evoBenchmarkPanel :is(h3,p) { margin:0; }
+#evoBenchmarkPanel h3 { font-size:15px; margin-top:6px; }
+#evoBenchmarkPanel :is(p,small,.eb-report-head span,output,.eb-run) { color:var(--hui-secondary); font-size:13px; font-weight:400; }
+#evoBenchmarkPanel :is(.eb-note,.eb-builder) { border-radius:10px; border:1px solid var(--hui-border); background:var(--hui-soft); padding:12px 14px; color:var(--hui-text); }
+#evoBenchmarkPanel .eb-note { border:none; background:var(--hui-accent-soft,var(--hui-soft)); }
+#evoBenchmarkPanel .eb-runs { max-height:min(38vh,340px); overflow:auto; padding:4px; gap:2px; }
+#evoBenchmarkPanel .eb-runs label { grid-template-columns:auto minmax(0,1fr) auto; align-items:center; cursor:pointer; padding:9px; gap:10px; border-radius:8px; background:var(--hui-surface); }
+#evoBenchmarkPanel .eb-runs label:is(:hover,:has(input:checked)) { background:var(--hui-accent-soft); }
+#evoBenchmarkPanel .eb-runs small { display:block; }
+#evoBenchmarkPanel .eb-runs input { accent-color:var(--hui-accent); margin:0; width:16px; height:16px; }
+#evoBenchmarkPanel :is(.eb-save,.eb-report-head) { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 12px; }
+#evoBenchmarkPanel .eb-report-head { padding-top:4px; }
+#evoBenchmarkPanel [role=alert] { color:var(--hui-error); }
+#evoBenchmarkPanel [role=alert]:empty { display:none; }
+#evoBenchmarkPanel table { width:100%; font-size:13px; border-spacing:0; font-variant-numeric:tabular-nums; table-layout:fixed; }
+#evoBenchmarkPanel :is(th,td) { color:var(--hui-text); border-bottom:1px solid var(--hui-border); text-align:right; padding:8px 10px; white-space:normal; }
+#evoBenchmarkPanel thead { background:var(--hui-soft); }
+#evoBenchmarkPanel th:first-child { text-align:left; width:36%; font-weight:500; }
+#evoBenchmarkPanel details:not(.eb-builder) { border-bottom:1px solid var(--hui-border); padding-bottom:9px; }
+#evoBenchmarkPanel summary { cursor:pointer; font-weight:500; padding:3px 0; }
+#evoBenchmarkPanel details[open] summary { margin-bottom:8px; }
+#evoBenchmarkPanel details p+p { margin-top:6px; }
+#evoBenchmarkPanel .eb-ref { border-left:2px solid var(--hui-accent); padding-left:10px; margin-top:8px; }
+@media (max-width:560px) {
+  #evoBenchmarkPanel .eb-filters { grid-template-columns:minmax(0,1fr); }
+  #evoBenchmarkPanel :is(th,td) { padding:8px 4px; }
+  #evoBenchmarkPanel .eb-builder { padding:10px; }
+  #evoPageHead .evo-head-actions { flex-wrap:wrap; }
+}
+#evoBenchmarkPanel .eb-entry details { margin:0 8px 8px; padding:8px 10px; font-size:13px; }
+#evoBenchmarkPanel .eb-entry [hidden] { display:none; }
+#evoBenchmarkPanel .eb-effort { display:grid; grid-template-columns:repeat(auto-fit,minmax(94px,1fr)); gap:8px; margin-top:6px; }
+#evoBenchmarkPanel .eb-effort label { grid-template-columns:minmax(0,1fr); gap:4px; padding:0; cursor:text; }
+#evoBenchmarkPanel .eb-effort input { width:100%; height:32px; box-sizing:border-box; min-width:0; }

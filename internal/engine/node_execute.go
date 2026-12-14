@@ -49,6 +49,47 @@ func waitGroupWithGrace(wg *sync.WaitGroup, grace time.Duration) bool {
 	}
 }
 
+// A cancelled node can take longer to leave its workspace than a lease lasts.
+// Keep the generation fenced until the scheduler has drained the nodes and
+// stored their checkpoint. Never reconcile new work during that interval.
+// The scheduler must stop and join this goroutine before releasing the lease.
+func (e *Engine) startRunHeartbeat(ctx context.Context, cancel context.CancelFunc, runID string, generation int) func() {
+	stop := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		interval := e.leaseTTL / 3
+		if interval <= 0 {
+			interval = time.Second
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if err := e.renewRunLease(runID, generation); err != nil {
+					cancel()
+					return
+				}
+				if ctx.Err() != nil {
+					continue
+				}
+				if e.runControlRequested(runID) {
+					cancel()
+					continue
+				}
+				e.reconcileNodeExecutions(runID)
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-heartbeatDone
+	}
+}
+
 func (e *Engine) execute(ctx context.Context, runID string) {
 	r, ok := e.repo.RunProgress(runID)
 	if !ok || r.IsWorkspace() || r.HistoricalGroup() || r.Status == "queued" || r.AdmissionState == "unstarted" {
@@ -64,7 +105,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		return
 	}
 	if r.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
 			e.finishAt(runID, r.Generation, "failed", err.Error())
 			e.clearRunning(runID)
 			return
@@ -73,32 +114,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	generation := r.Generation
 	lang := locale.Language(r.ExecutionContext.Language)
 	ctx, cancel := context.WithCancel(ctx)
-	heartbeatDone := make(chan struct{})
-	go func() {
-		defer close(heartbeatDone)
-		interval := e.leaseTTL / 3
-		if interval <= 0 {
-			interval = time.Second
-		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := e.renewRunLease(runID, generation); err != nil {
-					cancel()
-					return
-				}
-				if e.runControlRequested(runID) {
-					cancel()
-					return
-				}
-				e.reconcileNodeExecutions(runID)
-			}
-		}
-	}()
+	stopHeartbeat := e.startRunHeartbeat(ctx, cancel, runID, generation)
 	// Branches run as soon as their dependencies succeed; no wave waits for
 	// its slowest member. inflight is shared with the node goroutines, which
 	// remove themselves and wake the loop when they finish.
@@ -124,8 +140,11 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	}
 	defer func() {
 		cancel()
-		waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
-		<-heartbeatDone
+		drained := waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
+		if drained {
+			e.handoffEnvironment(runID)
+		}
+		stopHeartbeat()
 		_ = e.repo.ReleaseRunLease(runID, e.instanceID, generation)
 		e.mu.Lock()
 		delete(e.running, runID)
@@ -382,7 +401,7 @@ func resolveNodeExecutor(st *repo.Store, node domain.WorkflowNode, agent domain.
 
 func workflowSandboxRequirements(st *repo.Store, wf domain.WorkflowDefinition) (runtime.SandboxRequirements, error) {
 	var requirements []runtime.SandboxRequirements
-	for _, node := range wf.Nodes {
+	for _, node := range wf.ExecutionRoles() {
 		if node.Type == "script" || node.Type == "command" || node.Type == "approval" || node.Type == "sop" {
 			continue
 		}
@@ -585,7 +604,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 	}
 	if currentLease.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts(), currentLease.ExecutionContext); err != nil {
 			failNode(err, false)
 			return
 		}
@@ -778,15 +797,21 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if !stagingCheckout {
 			return nil
 		}
+		if current.ExecutionContext.IsEvolutionReplay() && len(current.RepositoryContexts()) > 0 {
+			return e.materializeGitReplay(checkoutCtx, current, sb.Workspace())
+		}
 		if err := prepareRepositories(checkoutCtx, sb.Workspace(), current.RepositoryContexts(), current.UsesConversationWorkspace()); err != nil {
 			return explainGitAuthFailure(fmt.Errorf("repository checkout: %w", err), strings.TrimSpace(gitTok) != "" || len(gitCredentials.GitHTTPCredentials) > 0)
+		}
+		if len(current.RepositoryContexts()) > 0 {
+			e.captureCheckoutPins(checkoutCtx, current, sb.Workspace())
 		}
 		for _, rc := range current.RepositoryContexts() {
 			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "sandbox", Name: "repository.checked_out", Phase: "finish", Message: rc.Name + " @ " + rc.WorkBranch, Attributes: map[string]any{"repositoryId": rc.RepositoryID, "repositoryDir": rc.WorkspaceDir, "baseBranch": rc.BaseBranch, "workBranch": rc.WorkBranch}})
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
+		if current.ExecutionContext.IsEvolutionReplay() || ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}
@@ -1053,6 +1078,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			err = errResolve
 			break
 		}
+		if _, planned := wf.ExecutorDefaults[node.ID]; planned && strings.TrimSpace(ex.Model) == "" {
+			ex.Model = e.defaultExecutorModel(current.ExecutionContext, ex.Kind)
+		}
 		effectiveNode.ArtifactOutputs = mergeArtifactContracts(agent.ArtifactOutputs, node.ArtifactOutputs)
 		if repositoryPreview != nil {
 			agent.Prompt = preview.RepositoryBuildPrompt(lang, repositoryPreview)
@@ -1134,6 +1162,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				prompt = runtime.GitPreparationFallbackPrompt(lang, current.RepositoryContexts(), repositoryFallback) + prompt
 			}
 			prompt += projectCredentialNote
+			prompt += squadTurnPrompt(current, node)
 			if current.ExecutionContext.SharedScheduleID != "" {
 				version, assetErr := e.repo.SharedScheduleVersion(current.ExecutionContext.SharedScheduleID, current.ExecutionContext.SharedScheduleVersion)
 				if assetErr != nil {
@@ -1151,6 +1180,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			effectiveRefs := effectiveNode.KnowledgeRefs
 			if current.ExecutionContext.KnowledgeRefs != nil {
 				effectiveRefs = *current.ExecutionContext.KnowledgeRefs
+			}
+			knowledgeAllowed := current.ExecutionContext.AllowsPersonalKnowledge()
+			if !knowledgeAllowed {
+				if len(effectiveRefs) > 0 || (current.ExecutionContext.KnowledgeRefs == nil && agent.KnowledgeBase) {
+					warnMCPSkipped("本次运行未获执行人的个人知识库授权")
+				}
+				effectiveRefs = nil
 			}
 			hasMountedKB := false
 			for _, server := range assets.MCPServers {
@@ -1176,7 +1212,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					warnMCPSkipped(msg)
 				}
 			}
-			if current.ExecutionContext.KnowledgeRefs == nil {
+			if knowledgeAllowed && current.ExecutionContext.KnowledgeRefs == nil {
 				if warning := knowledgeSkippedWarning(agent, assets); warning != "" {
 					warnMCPSkipped(warning)
 				}
@@ -1190,10 +1226,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				options.GateResultPath = gateResultPath(nodeControlKey(current, node.ID), attempt)
 			}
 			ex := ex
-			if cb := sb.credentialSnapshot().CodeBuddy; ex.Kind == "codebuddy" && cb.Sponsored {
-				ex = e.sponsoredExecutor(runID, ex, cb.SponsoredModels, sink)
+			execMachine := e.defaultExecutionRunner(current)
+			// A node that runs on an execution machine with that machine's own
+			// CLI login uses no shared key, so its model is not pinned to the
+			// shared key's allowed list.
+			if !e.runnerUsesLocalLogin(current, execMachine, ex.Kind) {
+				ex = e.applySponsoredExecutor(runID, ex, sb.credentialSnapshot(), sink)
 			}
-			if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
+			if execMachine != "" {
 				// 执行机器 mode (bind-cli): the responsible user selected a default
 				// execution machine, so the compiled task book, asset bundle, and
 				// repository checkout are dispatched there; Codex / Claude Code use
@@ -1441,7 +1481,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				if verifyErr != nil {
 					detail := strings.TrimSpace(verifyOutput)
 					if len(detail) > 2_000 {
-						detail = detail[len(detail)-2_000:]
+						detail = domain.TailUTF8(detail, 2_000)
 					}
 					if detail == "" {
 						detail = "no command output"
@@ -1538,7 +1578,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				nr.Output, nr.Error, nr.Status, nr.FinishedAt = output, err.Error(), "waiting_approval", time.Now().UTC()
 				nr.RecoveryState = domain.RunRecoveryForError(err)
 				markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, frozen)
-				e.event(r, node.ID, "agent.loop.exhausted", agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error())
+				e.event(r, node.ID, "agent.loop.exhausted", clipEventDetail(agentLoopHumanMessage(lang, lastIteration, maxIterations, failedAction)+err.Error()))
 			}) {
 				return
 			}
@@ -1603,13 +1643,21 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, true) {
 			return
 		}
+		// A superseded speaker must not select the next member for a replay.
+		if r.WorkflowSnapshot.Squad != nil && nr.Attempt != executionAttempt {
+			return
+		}
 		outcomeNode = nr
 		r.Artifacts = append(r.Artifacts, artifacts...)
 		nr.RouteDecision = decision
 		nr.Output = output
 		nr.Error = ""
 		markKnowledgeReadsCited(nr.KnowledgeReads, executionAttempt, output, artifacts)
-		if manualGateName != "" {
+		if routeErr := e.commitSquadDecision(r, node, output); routeErr != nil {
+			nr.Status, nr.Error = "failed", routeErr.Error()
+			nr.FinishedAt = time.Now().UTC()
+			e.event(r, node.ID, "node.failed", nr.Error)
+		} else if manualGateName != "" {
 			nr.Status = "waiting_approval"
 			nr.RecoveryState = domain.RunRecoveryNone
 			nr.FinishedAt = time.Now().UTC()
@@ -1823,7 +1871,7 @@ func clipHumanGateDetail(detail string) string {
 	if len(detail) <= limit {
 		return detail
 	}
-	return detail[:limit] + "…"
+	return domain.ClipUTF8(detail, limit) + "…"
 }
 
 // joinGateCommands binds each configured gate command against the node's

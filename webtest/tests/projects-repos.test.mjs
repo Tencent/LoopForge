@@ -478,3 +478,17 @@ test('switching the top-bar project moves an open project detail page to that pr
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), null, 'clearing the project returns to the list');
 });
+
+test('project counters lead to requirements and runs without opening the editor', async t=>{
+  const app=await loadApp();t.after(app.close);
+  app.evaluate(`state.currentView='projects';state.projectAdminFilter='all';renderProjectList()`);
+  const card=app.document.querySelector('[data-project-open="project-1"]');
+  assert.ok(card);
+  const link=card.querySelector('[data-project-metric="issues"]');
+  assert.equal(link.getAttribute('href'),'?projectId=project-1#/issues');
+  assert.equal(card.querySelector('[data-project-metric="runs"]').getAttribute('href'),'?projectId=project-1#/runs');
+  link.click();
+  await settle(4);
+  assert.equal(app.evaluate('state.currentView'),'issues');
+  assert.ok(!app.evaluate('state.projectAdminDetailId'));
+});

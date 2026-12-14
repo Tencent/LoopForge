@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
@@ -18,6 +19,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// scheduleJobNameMaxRunes matches the width of schedule_jobs.name.
+const scheduleJobNameMaxRunes = 255
 
 type scheduleHandlers struct {
 	*deps
@@ -60,6 +64,12 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			return
 		}
 		existingJob, _ := h.repo.ScheduleJob(job.ID)
+		if existingJob.ID == "" && strings.TrimSpace(job.ID) != "" {
+			if err := domain.ValidateResourceID(job.ID); err != nil {
+				c.JSON(http.StatusBadRequest, map[string]string{"error": "定时任务" + err.Error()})
+				return
+			}
+		}
 		job.Language = string(locale.Request(c.Request))
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
@@ -76,6 +86,9 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		} else if !h.requireScheduleProject(c, job.ProjectID, true) {
 			return
 		}
+		if job.Enabled && h.rejectDeletedProjectSchedule(c, job.ProjectID) {
+			return
+		}
 		if !h.bindSharedSchedule(c, &job, existingJob) {
 			return
 		}
@@ -84,6 +97,15 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		}
 		if strings.TrimSpace(job.Name) == "" {
 			c.JSON(400, map[string]string{"error": "name is required"})
+			return
+		}
+		// schedule_jobs.name is VARCHAR(255); reject longer names here so the
+		// localized message reaches the caller instead of the driver's raw
+		// "Data too long for column 'name'" error.
+		if utf8.RuneCountInString(job.Name) > scheduleJobNameMaxRunes {
+			c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text(
+				"定时任务名称最多 255 个字符",
+				"Schedule job name must be at most 255 characters")})
 			return
 		}
 		job.Cron = strings.TrimSpace(job.Cron)
@@ -435,12 +457,26 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 	if !h.requireScheduleJob(c, job, true) {
 		return
 	}
+	if *body.Enabled && h.rejectDeletedProjectSchedule(c, job.ProjectID) {
+		return
+	}
 	saved, err := h.repo.SetScheduleJobEnabled(job.ID, *body.Enabled)
 	if err != nil {
 		respond(c, err)
 		return
 	}
 	c.JSON(200, withScheduleNextRun(saved))
+}
+
+// rejectDeletedProjectSchedule refuses to turn on a job of a deleted
+// (archived) project. Deleting requires its jobs to be off and the scheduler
+// skips them until the project is restored; disabling stays allowed.
+func (h *scheduleHandlers) rejectDeletedProjectSchedule(c *gin.Context, projectID string) bool {
+	if p, ok := h.repo.Project(projectID); ok && p.ArchivedAt != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "所属项目已删除，恢复项目后才能启用该定时任务"})
+		return true
+	}
+	return false
 }
 
 // scheduleJobRun starts a scheduled job on the server and returns 202 with
@@ -460,7 +496,7 @@ func (h *scheduleHandlers) scheduleJobRun(c *gin.Context) {
 		return
 	}
 	job, err := h.schedule.StartNow(c.Param("id"))
-	if errors.Is(err, schedule.ErrAlreadyRunning) {
+	if errors.Is(err, schedule.ErrAlreadyRunning) || errors.Is(err, schedule.ErrProjectDeleted) {
 		c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
@@ -547,16 +583,11 @@ func (h *scheduleHandlers) blockerFromConflict(job domain.ScheduleJob, repo doma
 }
 
 func (h *scheduleHandlers) issueRepository(issue domain.Issue) (domain.Repository, bool) {
-	id := strings.TrimSpace(issue.RepositoryID)
-	if id == "" {
-		if p, ok := h.repo.Project(issue.ProjectID); ok {
-			id = strings.TrimSpace(p.DefaultRepositoryID)
-		}
-	}
-	if id == "" {
+	ids := h.repo.IssueRepositoryIDs(issue)
+	if len(ids) == 0 {
 		return domain.Repository{}, false
 	}
-	repo, ok := h.repo.Repository(id)
+	repo, ok := h.repo.Repository(ids[0])
 	if !ok || repo.ProjectID != issue.ProjectID {
 		return domain.Repository{}, false
 	}
@@ -588,11 +619,12 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 	if h.engine == nil {
 		return "", fmt.Errorf("engine is not configured")
 	}
-	if h.alignRunActive(repo.ID) {
-		if id, ok := h.activeAlignRunID(repo.ID); ok {
-			return id, nil
-		}
-		return "", fmt.Errorf("align run already active")
+	active, err := h.repo.ActiveRepositoryRunIDs(engine.BaselineAlignWorkflowID, repo.ID, 1)
+	if err != nil {
+		return "", fmt.Errorf("check active baseline runs: %w", err)
+	}
+	if len(active) > 0 {
+		return active[0], nil
 	}
 	if !h.ensureBaselineAlignWorkflow(job) {
 		return "", fmt.Errorf("ensure align workflow failed")
@@ -746,13 +778,12 @@ func (h *scheduleHandlers) activeAlignRunID(repoID string) (string, bool) {
 	if repoID == "" {
 		return "", false
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
-			continue
-		}
-		if run.Status == "running" || run.Status == "waiting" {
-			return run.ID, true
-		}
+	ids, err := h.repo.ActiveRepositoryRunIDs(engine.BaselineAlignWorkflowID, repoID, 1)
+	if err != nil {
+		log.Printf("check active baseline runs: %v", err)
+	}
+	if len(ids) > 0 {
+		return ids[0], true
 	}
 	return "", false
 }
@@ -762,13 +793,13 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 	if repoID == "" || h.engine == nil {
 		return
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
-			continue
-		}
-		if run.Status == "running" || run.Status == "waiting" {
-			_ = h.engine.Cancel(run.ID)
-		}
+	ids, err := h.repo.ActiveRepositoryRunIDs(engine.BaselineAlignWorkflowID, repoID, 0)
+	if err != nil {
+		log.Printf("list stale baseline runs: %v", err)
+		return
+	}
+	for _, id := range ids {
+		_ = h.engine.Cancel(id)
 	}
 }
 

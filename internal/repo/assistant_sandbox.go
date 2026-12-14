@@ -76,6 +76,6 @@ func (r *AssistantRepo) updateAssistantWorkspaceSettings(userID int64, id string
 		if err := update(&s); err != nil {
 			return err
 		}
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(s)).Error
+		return updateAssistantPayload(tx, row, s, false)
 	})
 }

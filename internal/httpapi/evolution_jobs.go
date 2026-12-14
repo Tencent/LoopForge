@@ -174,7 +174,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 	}
 	plans := h.planReplays(p, finding, asset)
 	for _, plan := range plans {
-		if err := h.engine.ValidateEvolutionReplay(plan.Run); err != nil {
+		if err := h.preflightReplaySample(ctx, plan.Run); err != nil {
 			h.failProposal(p, "样本 "+plan.Run.ID+" 不可回放："+err.Error())
 			return
 		}
@@ -182,8 +182,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 	evidence := []evolution.Evidence{}
 	for _, plan := range plans {
 		if plan.Group == domain.EvoGroupDiagnosis {
-			tools, _ := h.repo.SOPDetectionTools(plan.Run.ID, 120)
-			evidence = append(evidence, evolution.BuildEvidenceWithTools(plan.Run, finding, tools))
+			evidence = append(evidence, h.diagnosticEvidence(plan.Run, finding, user))
 		}
 	}
 	if len(evidence) == 0 {
@@ -478,9 +477,11 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	for _, r := range prevReplays {
 		src, loaded := h.repo.RunState(r.SourceRunID)
 		if loaded {
-			if err := h.engine.ValidateEvolutionReplay(src); err == nil {
-				plans = append(plans, evolution.SamplePlan{Group: r.Group, Run: src})
+			if err := h.preflightReplaySample(ctx, src); err != nil {
+				h.failProposal(p, "样本 "+src.ID+" 不可回放："+err.Error())
+				return
 			}
+			plans = append(plans, evolution.SamplePlan{Group: r.Group, Run: src})
 		}
 		if r.Group != domain.EvoGroupDiagnosis {
 			if r.Outcome != domain.EvoOutcomeBlocked {
@@ -548,7 +549,11 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 					}
 				}
 			}
-			c.ToolTrace = evolution.BuildToolTraceSummary(tools, nodeID)
+			if loaded && len(src.RepositoryContexts()) > 0 {
+				c.Error = evolution.SanitizeReplayInput(redactSecretValues(redactAgentToolResult(c.Error, user)))
+			} else {
+				c.ToolTrace = evolution.BuildToolTraceSummary(tools, nodeID)
+			}
 		}
 		critiques = append(critiques, c)
 	}
@@ -653,6 +658,11 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 		Purpose:           domain.RunPurposeEvolutionReplay,
 		EvolutionReplayID: replay.ID,
 	}
+	if len(source.RepositoryContexts()) > 0 {
+		// Never forward the original user's keys or credential-bearing prompts.
+		owner, _ := h.repo.User(source.ExecutionContext.ResponsibleUserID)
+		source.Input = redactSecretValues(redactAgentToolResult(redactAgentToolResult(source.Input, owner), user))
+	}
 	run, reused, err := h.engine.StartEvolutionReplay(source, evolution.ReplayRepositories(source, replay.ID), exec, h.assetNodeIDs(source, asset))
 	if err != nil {
 		replay.Status = "error"
@@ -677,18 +687,43 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 
 // ---------- replay monitor ----------
 
-func (h *evolutionHandlers) startReplayMonitor() {
-	go func() {
+// The standalone router has no Background. Its monitor still runs until
+// the store closes. Managed servers also stop on cancellation, even while
+// waiting for recovery ownership from the previous process.
+func (h *evolutionHandlers) monitorReplays(ctx context.Context, recovery <-chan struct{}) {
+	h.repo.WithReplayMonitor(func(stop <-chan struct{}) {
+		if recovery != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			case <-recovery:
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		h.maybeSweepSOPBatches(time.Now().UTC())
 		ticker := time.NewTicker(evoReplaySweepInterval)
 		defer ticker.Stop()
-		for range ticker.C {
-			now := time.Now().UTC()
-			h.sweepReplays(now)
-			h.maybeSweepTrials(now)
-			h.maybeSweepSOPBatches(now)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			case <-ticker.C:
+				if ctx.Err() != nil {
+					return
+				}
+				now := time.Now().UTC()
+				h.sweepReplays(now)
+				h.maybeSweepTrials(now)
+				h.maybeSweepSOPBatches(now)
+			}
 		}
-	}()
+	})
 }
 
 func (h *evolutionHandlers) sweepReplays(now time.Time) {
@@ -697,6 +732,7 @@ func (h *evolutionHandlers) sweepReplays(now time.Time) {
 			log.Printf("evolution replay sweep panic: %v", r)
 		}
 	}()
+	h.sweepFlowRollouts(now)
 	for _, p := range h.repo.EvoProposals("", 100, domain.EvoProposalDrafting) {
 		if now.Sub(p.UpdatedAt) > evoProposalJobTimeout+time.Minute {
 			h.failProposal(p, "提案生成已超时或执行进程已中断，请手动重试")

@@ -529,3 +529,25 @@ func (t *cvRScriptedCDPTransport) close() error {
 	t.once.Do(func() { close(t.done) })
 	return nil
 }
+
+func TestBwrapSandboxKeepsWorkspaceTempDir(t *testing.T) {
+	workspace := t.TempDir()
+	sb := &processSandbox{id: "id", workspace: workspace, driver: "bwrap", binary: "/bin/echo"}
+	privateTemp := filepath.Join(workspace, ".agentflow", "tmp", "dsh-agent")
+	cmd, err := sb.command(context.Background(), CommandSpec{Argv: []string{"true"}}, []string{"PATH=/bin", "TMPDIR=" + privateTemp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		if got := lookupEnvSlice(cmd.Env, key); got != privateTemp {
+			t.Fatalf("%s = %q, want the workspace private temp %q", key, got, privateTemp)
+		}
+	}
+	cmd, err = sb.command(context.Background(), CommandSpec{Argv: []string{"true"}}, []string{"PATH=/bin", "TMPDIR=/var/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lookupEnvSlice(cmd.Env, "TMPDIR"); got != "/tmp" {
+		t.Fatalf("host TMPDIR must fall back to the private /tmp, got %q", got)
+	}
+}

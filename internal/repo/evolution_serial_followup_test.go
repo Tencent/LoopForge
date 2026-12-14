@@ -142,3 +142,34 @@ func TestEvolutionTrafficCASPreservesEvidenceAndBaseline(t *testing.T) {
 		t.Fatal("rejected adjustment mutated traffic")
 	}
 }
+
+func TestEvolutionQueueFindingMustMatchLockedAsset(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	a := evolutionQueueFixture(t, st, "locked")
+	b := evolutionQueueFixture(t, st, "other")
+	for _, busy := range []bool{false, true} {
+		if busy {
+			if _, _, created, err := st.SubmitEvoProposal(a[0], "unused", ""); err != nil || !created {
+				t.Fatalf("start current: %v", err)
+			}
+		}
+		foreign := a[1]
+		foreign.FindingID = b[1].FindingID
+		if _, _, _, err := st.SubmitEvoProposal(foreign, "wrong-queue", ""); !errors.Is(err, ErrEvoStale) {
+			t.Fatalf("accepted finding from a different asset (busy=%t): %v", busy, err)
+		}
+		if _, ok := st.EvoProposal(foreign.ID); ok {
+			t.Fatal("cross-asset proposal persisted")
+		}
+		if _, ok := st.EvoQueueItem("wrong-queue"); ok {
+			t.Fatal("cross-asset intent persisted")
+		}
+		if f, ok := st.EvoFinding(foreign.FindingID); !ok || f.ProposalID != "" || f.Status != domain.EvoFindingOpen {
+			t.Fatal("unrelated finding changed")
+		}
+	}
+}

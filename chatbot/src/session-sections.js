@@ -5,7 +5,7 @@ import {
   sessionProjectName,
   sessionSearchText,
 } from "./session-history.js";
-import { executionLocked } from "./execution-target.js";
+import { executionLocked } from "./execution-target";
 import { sessionReplyStatus, sidebarReplyStatus } from "./session-status.js";
 import { unreadReply } from "./session-unread.js";
 

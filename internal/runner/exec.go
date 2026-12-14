@@ -87,9 +87,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	controlCh := d.taskControl(task.ID)
 	flushTicker := time.NewTicker(eventFlushInterval)
 	defer flushTicker.Stop()
-	canceled := false
-	stoppedAfterDrain := false
-	stalledOut := false
+	var stop executionStop
 	stallTimeout := flowruntime.SOPNodeStallTimeout()
 	batcher.touchActivity()
 	ctxDone := ctx.Done()
@@ -97,40 +95,22 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 		select {
 		case <-ctxDone:
 			ctxDone = nil
-			canceled = true
+			stop.canceled = true
 			cancel()
 		case <-drainDeadline:
 			drainDeadline = nil
-			stoppedAfterDrain = true
+			stop.drained = true
 			cancel()
 		case completed := <-done:
-			err := batcher.protocolProcessError(completed.err, stoppedAfterDrain)
-			batcher.finalizeProtocol(err == nil)
+			result := stop.resolve(ctx, batcher.protocolProcessError(completed.err, stop.drained))
+			batcher.finalizeProtocol(result.status == domain.RunnerTaskSuccess)
 			batcher.flush(context.Background())
-			result := execResult{result: batcher.taskResult(completed.output)}
-			if stalledOut {
-				result.status = domain.RunnerTaskFailed
-				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
-				return result
-			}
-			if canceled || (stoppedAfterDrain && ctx.Err() != nil) {
-				result.status = domain.RunnerTaskCanceled
-				result.errMsg = "runner stopped"
-				return result
-			}
-			result.exitCode = exitCode(err)
-			if err != nil {
-				result.status = domain.RunnerTaskFailed
-				result.errMsg = err.Error()
-				result.recoveryState = runnerErrorRecoveryState(err)
-			} else {
-				result.status = domain.RunnerTaskSuccess
-			}
+			result.result = batcher.taskResult(completed.output)
 			return result
 		case <-flushTicker.C:
 			batcher.flush(ctx)
-			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
-				stalledOut = true
+			if stallTimeout > 0 && !stop.canceled && stop.stall == 0 && batcher.idleFor() >= stallTimeout {
+				stop.stall = stallTimeout
 				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
 				cancel()
 			}
@@ -141,8 +121,8 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			renewCtx, renewCancel := context.WithTimeout(ctx, 20*time.Second)
 			resp, renewErr := d.client.RenewLease(renewCtx, task.ID)
 			renewCancel()
-			if renewErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
-				canceled = true
+			if renewErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !stop.canceled {
+				stop.canceled = true
 				batcher.addLine("system", "cancel requested by platform")
 				cancel()
 			}
@@ -150,14 +130,14 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			controlCtx, controlCancel := context.WithTimeout(ctx, 5*time.Second)
 			resp, controlErr := d.client.TaskControl(controlCtx, task.ID)
 			controlCancel()
-			if controlErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
-				canceled = true
+			if controlErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !stop.canceled {
+				stop.canceled = true
 				batcher.addLine("system", "cancel requested by platform")
 				cancel()
 			}
 		case desiredState := <-controlCh:
-			if strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) && !canceled {
-				canceled = true
+			if strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) && !stop.canceled {
+				stop.canceled = true
 				batcher.addLine("system", "cancel requested by platform")
 				cancel()
 			}
@@ -169,7 +149,7 @@ func tailString(value string, limit int) string {
 	if len(value) <= limit {
 		return value
 	}
-	return value[len(value)-limit:]
+	return domain.TailUTF8(value, limit)
 }
 
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
@@ -280,7 +260,7 @@ func (b *eventBatcher) result() string {
 	defer b.mu.Unlock()
 	joined := strings.Join(b.tail, "\n")
 	if len(joined) > resultTailBytes {
-		joined = joined[len(joined)-resultTailBytes:]
+		joined = domain.TailUTF8(joined, resultTailBytes)
 	}
 	return joined
 }
@@ -300,7 +280,7 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 		if len(text) <= resultTailBytes {
 			return text
 		}
-		return text[:resultTailBytes] + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
+		return domain.ClipUTF8(text, resultTailBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(text))
 	}
 	return tailString(rawFallback, resultTailBytes)
 }
@@ -313,6 +293,30 @@ type execResult struct {
 	errMsg        string
 	recoveryState string
 	outputs       *domain.RunnerTaskOutputs
+}
+
+// executionStop records why the runner interrupted a host or sandbox command.
+// A protocol drain stops the child only and must preserve the protocol result.
+type executionStop struct {
+	canceled bool
+	drained  bool
+	stall    time.Duration
+}
+
+// Resolve against the task context before flushing events. The child can return
+// from Exec before the select loop consumes the parent cancellation signal.
+// A provider's own cancellation error with a live task is still a failure.
+func (stop executionStop) resolve(task context.Context, err error) execResult {
+	switch {
+	case stop.stall > 0:
+		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("executor produced no output for %s (stall timeout)", stop.stall)}
+	case stop.canceled || task.Err() != nil:
+		return execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}
+	case err != nil:
+		return execResult{status: domain.RunnerTaskFailed, exitCode: exitCode(err), errMsg: err.Error(), recoveryState: runnerErrorRecoveryState(err)}
+	default:
+		return execResult{status: domain.RunnerTaskSuccess}
+	}
 }
 
 func runnerErrorRecoveryState(err error) string {
@@ -412,9 +416,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	drainCtx, stopDrain := context.WithCancel(ctx)
 	defer stopDrain()
 	drainDeadline := batcher.observer.SOPDrainDeadline(drainCtx)
-	canceled := false
-	stoppedAfterDrain := false
-	stalledOut := false
+	var stop executionStop
 	stallTimeout := flowruntime.SOPNodeStallTimeout()
 	batcher.touchActivity()
 	ctxDone := ctx.Done()
@@ -422,54 +424,31 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 		select {
 		case <-ctxDone:
 			ctxDone = nil
-			if !canceled {
-				canceled = true
+			if !stop.canceled {
+				stop.canceled = true
 				terminateProcessGroup(cmd, processDone)
 			}
 		case <-drainDeadline:
 			drainDeadline = nil
-			if !canceled {
-				stoppedAfterDrain = true
+			if !stop.canceled {
+				stop.drained = true
 				terminateProcessGroup(cmd, processDone)
 			}
 		case <-processDone:
-			err := batcher.protocolProcessError(processErr, stoppedAfterDrain)
-			canceled = canceled || (stoppedAfterDrain && ctx.Err() != nil)
-			if canceled {
-				err = nil
-			}
-			code := exitCode(err)
+			result := stop.resolve(ctx, batcher.protocolProcessError(processErr, stop.drained))
 			level := "info"
-			if err != nil || stalledOut {
+			if result.status == domain.RunnerTaskFailed {
 				level = "error"
 			}
-			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", code), Attributes: map[string]any{"exitCode": code}})
-			batcher.finalizeProtocol(err == nil && !stalledOut)
+			batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.finished", Phase: "finish", Level: level, Message: fmt.Sprintf("executor exited %d", result.exitCode), Attributes: map[string]any{"exitCode": result.exitCode, "status": result.status}})
+			batcher.finalizeProtocol(result.status == domain.RunnerTaskSuccess)
 			batcher.flush(context.Background())
-			result := execResult{result: batcher.taskResult(batcher.result())}
-			if stalledOut {
-				result.status = domain.RunnerTaskFailed
-				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
-				return result
-			}
-			if canceled {
-				result.status = domain.RunnerTaskCanceled
-				result.errMsg = "runner stopped"
-				return result
-			}
-			result.exitCode = code
-			if err != nil {
-				result.status = domain.RunnerTaskFailed
-				result.errMsg = err.Error()
-				result.recoveryState = runnerErrorRecoveryState(err)
-			} else {
-				result.status = domain.RunnerTaskSuccess
-			}
+			result.result = batcher.taskResult(batcher.result())
 			return result
 		case <-flushTicker.C:
 			batcher.flush(ctx)
-			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
-				stalledOut = true
+			if stallTimeout > 0 && !stop.canceled && stop.stall == 0 && batcher.idleFor() >= stallTimeout {
+				stop.stall = stallTimeout
 				batcher.addLine("system", fmt.Sprintf("executor produced no output for %s; stopping stalled process", stallTimeout))
 				terminateProcessGroup(cmd, processDone)
 			}
@@ -486,8 +465,8 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 				}
 				continue
 			}
-			if resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
-				canceled = true
+			if resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !stop.canceled {
+				stop.canceled = true
 				batcher.addLine("system", "cancel requested by platform")
 				terminateProcessGroup(cmd, processDone)
 			}
@@ -498,14 +477,14 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			if controlErr == ErrUnauthorized {
 				return execResult{status: domain.RunnerTaskFailed, errMsg: "runner session rejected"}
 			}
-			if controlErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
-				canceled = true
+			if controlErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !stop.canceled {
+				stop.canceled = true
 				batcher.addLine("system", "cancel requested by platform")
 				terminateProcessGroup(cmd, processDone)
 			}
 		case desiredState := <-controlCh:
-			if strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) && !canceled {
-				canceled = true
+			if strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) && !stop.canceled {
+				stop.canceled = true
 				batcher.addLine("system", "cancel requested by platform")
 				terminateProcessGroup(cmd, processDone)
 			}

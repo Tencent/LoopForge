@@ -83,11 +83,6 @@ function updatePreviewContract(patch){
   if(!wf.preview)ensurePreviewContract();
   Object.assign(wf.preview,patch);
 }
-function stripPreviewBuildNode(wf){
-  if(!wf)return;
-  wf.nodes=(wf.nodes||[]).filter(n=>!isPreviewBuildNode(n.id));
-  wf.edges=(wf.edges||[]).filter(e=>!isPreviewBuildNode(e.source)&&!isPreviewBuildNode(e.target));
-}
 function previewBuildPosition(nodes){
   if(!nodes||!nodes.length)return {x:110,y:120};
   let maxX=nodes[0].position?.x||0,maxY=nodes[0].position?.y||0;
@@ -201,7 +196,7 @@ function workflowNeedsPublish(wf=state.workflow){
 function renderFlowHeader(){
   const wf=state.workflow;
   const title=$('#flowCommandTitle');
-  if(title){title.textContent=wf?(wf.name||'未命名流程'):'选择或新建 LOOP';title.title=wf?.name||''}
+  if(title){title.textContent=wf?workflowDisplayName(wf):'选择或新建 LOOP';title.title=wf?.name||'';title.toggleAttribute('data-i18n-skip',!!wf&&!workflowNameIsBuiltin(wf))}
   const copyName=$('#copyWorkflowName');if(copyName)copyName.hidden=!wf
   const meta=$('#workflowMeta');
   if(meta){
@@ -285,7 +280,7 @@ function renderWorkflowMeta(){
   normalizeWorkflowNotifications(wf);
  const notificationHost=$('#workflowNotificationEditor');if(notificationHost)mountNotificationEditor(notificationHost,wf.notifications,{sourceType:'run',kind:'sop',projectId:wf.projectId||state.projectFilter},()=>dirty());
  $('#workflowName').value=wf.name;$('#workflowDescription').value=wf.description||'';
-  $('#workflowOwner').value=wf.owner||'';$('#workflowStatus').value=wf.status||'draft';$('#workflowTags').value=(wf.tags||[]).join(', ');$('#workflowMetricCategory').value=wf.metricCategory||'';$('#workflowSOPLane').value=wf.sopLane||'';
+  $('#workflowOwner').value=wf.owner||'';$('#workflowStatus').value=wf.status||'draft';$('#workflowTags').value=workflowUserTags(wf.tags).join(', ');$('#workflowMetricCategory').value=wf.metricCategory||'';$('#workflowSOPLane').value=wf.sopLane||'';
   const previewOn=!!wf.preview?.enabled, hasPreviewNode=(wf.nodes||[]).some(n=>isPreviewBuildNode(n.id));
   if(previewOn!==hasPreviewNode)syncPreviewBuildGraph();
   const sandboxSelect=$('#workflowSandbox');
@@ -317,10 +312,24 @@ async function switchFlowWorkflow(id){
   if(!id||id===state.workflow?.id)return false;
   const next=(state.data?.workflows||[]).find(w=>w.id===id);
   if(!next){toast('LOOP 不存在或已删除');return false}
-  if(state.workflowDirty&&!(await afConfirm({title:'放弃修改并切换流程？',message:'当前流程有未保存修改。切换后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'}))){renderWorkflowMeta();return false}
+  if(state.workflowDirty&&!(await afConfirm({title:lfT('放弃修改并切换流程？','Discard changes and switch LOOP?'),message:lfT('当前流程有未保存修改。切换后将丢弃这些修改。','The current LOOP has unsaved changes that will be discarded when you switch.'),danger:true,confirmText:lfT('放弃修改并切换','Discard and switch'),cancelText:lfT('继续编辑','Keep editing')}))){renderWorkflowMeta();return false}
   state.workflow=clone(next);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;
   markWorkflowClean();flowHistory.clear();rememberOpenWorkflow();renderAll();refreshGenericWorkflowRoles();reloadMissingWorkflowRoles();
   void syncWorkflowFromServer(id);
+  return true;
+}
+// Every path that opens a LOOP in the designer (catalog card, command
+// palette, write-back link) goes through here so unsaved edits are confirmed
+// and dirty/saved state belongs to the LOOP that is actually shown.
+async function openWorkflowInDesigner(id,missing='LOOP 不存在或已删除'){
+  const next=(state.data?.workflows||[]).find(w=>w.id===id);
+  if(!next){toast(missing);return false}
+  if(id===state.workflow?.id){
+    // Same LOOP: keep unsaved edits; otherwise pick up the stored version.
+    if(!state.workflowDirty){state.workflow=clone(next);state.selectedNode=null;markWorkflowClean();flowHistory.clear()}
+    void syncWorkflowFromServer(id);
+  }else if(!(await switchFlowWorkflow(id)))return false;
+  switchView('flow');renderAll();
   return true;
 }
 function sopWorkflowChoices(exceptId){
@@ -387,7 +396,6 @@ function removeNode(id){
   flowToast(`已删除「${n.name}」`,{undo:true});
   return true;
 }
-function deleteSelected(){if(state.selectedNode)removeNode(state.selectedNode)}
 function duplicateNode(id){
   const wf=state.workflow,n=wf?.nodes.find(x=>x.id===id);
   if(!n||isPreviewBuildNode(id))return null;
@@ -485,7 +493,7 @@ function nodeFollowsOwnerExecutor(n,agent){
   if(!agent.executorId)return true;
   if(agent.executorId!=='codebuddy'||(agent.projectId||'')!==(state.workflow?.projectId||''))return false;
   if(catalogGeneric(state.workflow))return true;
-  const projectId=state.workflow?.projectId||'',source=workflowTemplateSource(state.workflow);
+  const projectId=state.workflow?.projectId||'',source=workflowGenericSource(state.workflow);
   if(!source)return false;
   const roleIds=state.templateSourceRoles?.source===source?state.templateSourceRoles.ids
     :((state.data.workflows||[]).find(w=>w.id===source&&catalogGeneric(w))?.nodes||[]).map(node=>node.agentId).filter(Boolean);
@@ -575,6 +583,7 @@ function flowNodeHTML(n,run,ro){
   return `<div class="${cls}" data-id="${escapeHTML(n.id)}" style="left:${n.position.x}px;top:${n.position.y}px;--tint:${flowNodeTint(n)}"><span class="fd-port in" title="连到这里"></span><div class="fd-nh"><span class="fd-tile">${tile}</span><div class="fd-nt"><div class="node-title">${title}</div><div class="node-subtitle">${escapeHTML(m.subtitle)}</div></div>${status?`<span class="fd-status s-${escapeHTML(status)}">${statusText(status)||escapeHTML(status)}</span>`:''}${ro?'':`<button type="button" class="fd-more" data-node-menu aria-label="更多操作">${flowPalette.icon('more')}</button>`}</div><div class="fd-nbody">${tags}</div><div class="fd-outs">${outs}</div></div>`;
 }
 function renderCanvas(){
+  if(typeof flowPalette!=='undefined')flowPalette.refreshUsage?.();
   const nodes=$('#nodes');if(!nodes)return;
   const wf=state.workflow,empty=$('#canvasEmpty');
   flowNodeMetrics.cache?.clear();
@@ -925,7 +934,7 @@ function syncFlowDrawerLayout(){
   const ai=!$('#aiOrchestrator')?.hidden,props=$('#properties')?.classList.contains('open');
   const had=wrap.classList.contains('has-drawer'),has=!!(ai||props);
   wrap.classList.toggle('has-drawer',has);wrap.classList.toggle('ai-open',ai);
-  if(had!==has){flowViewport.layoutTight();flowViewport.renderMinimap()}
+  if(had!==has){flowViewport.layoutTight();flowViewport.fitAfterDrawerChange();flowViewport.renderMinimap()}
 }
 function setFlowDrawer(open,nodeId){
   const host=$('#properties');if(!host)return;
@@ -939,6 +948,13 @@ function bindFlowDesigner(){
   if(bindFlowDesigner.done)return;bindFlowDesigner.done=true;
   flowViewport.bind({onBlankClick:()=>{closeNodeMenu();if(!cancelFlowConnect())closeNodeDrawer()}});
   flowPalette.bind();
+  const back=$('#flowBack');
+  if(back){
+    back.title=lfT('返回流程模板','Back to workflow templates');
+    back.setAttribute('aria-label',back.title);
+    back.querySelector('.lbl').textContent=lfT('流程模板','Templates');
+    back.onclick=()=>switchView('sops');
+  }
   $('#canvasUndo')?.addEventListener('click',()=>{if(flowHistory.undo())flowToast('已撤销')});
   $('#canvasRedo')?.addEventListener('click',()=>{if(flowHistory.redo())flowToast('已重做')});
   $('#canvasArrange')?.addEventListener('click',arrange);
@@ -1018,17 +1034,6 @@ function listEditorHTML(items, placeholder){
   const rows=(items&&items.length?items:['']).map((v,i)=>`<div class="list-edit-row" data-i="${i}"><textarea rows="2" placeholder="${escapeHTML(placeholder)}">${escapeHTML(v||'')}</textarea><button type="button" data-list-del="${i}" title="删除">×</button></div>`).join('');
   return `<div class="list-edit">${rows}</div>`;
 }
-function bindListEditor(host, selector, getItems, setItems, placeholder){
-  const root=host.querySelector(selector);if(!root)return;
-  const box=root.querySelector('.list-edit');if(!box)return;
-  const read=()=>[...box.querySelectorAll('textarea')].map(el=>el.value);
-  const persist=()=>{setItems(read().map(v=>v.trim()).filter(Boolean));dirty()};
-  const remount=items=>{root.querySelector('.list-edit').outerHTML=listEditorHTML(items,placeholder);bindListEditor(host,selector,getItems,setItems,placeholder)};
-  box.querySelectorAll('textarea').forEach(el=>el.oninput=persist);
-  box.querySelectorAll('[data-list-del]').forEach(btn=>btn.onclick=()=>{const next=read();next.splice(Number(btn.dataset.listDel),1);setItems(next.map(v=>v.trim()).filter(Boolean));dirty();remount(next.length?next:[''])});
-  const add=root.querySelector('[data-list-add]');
-  if(add)add.onclick=()=>remount(read().concat(['']));
-}
 function ensureAgentDraft(a){
   if(!state.agentDraft||state.agentDraft.id!==a.id)state.agentDraft=JSON.parse(JSON.stringify(a||{}));
   state.agentDraft.prompt=state.agentDraft.prompt||'';
@@ -1038,21 +1043,6 @@ function ensureAgentDraft(a){
   state.agentDraft.interventions=state.agentDraft.interventions||[];
   state.agentDraft.hooks=state.agentDraft.hooks||[];
   return state.agentDraft;
-}
-function agentListEditorHTML(items,placeholder){
-  const rows=(items&&items.length?items:['']).map((v,i)=>`<div class="as-list-row" data-i="${i}"><span class="as-list-idx">${i+1}</span><textarea rows="2" placeholder="${escapeHTML(placeholder)}">${escapeHTML(v||'')}</textarea><button type="button" data-list-del="${i}" title="删除">×</button></div>`).join('');
-  return `<div class="as-list">${rows}</div>`;
-}
-function bindAgentListEditor(host, selector, getItems, setItems, placeholder, onChange){
-  const root=host.querySelector(selector);if(!root)return;
-  const box=root.querySelector('.as-list');if(!box)return;
-  const read=()=>[...box.querySelectorAll('textarea')].map(el=>el.value);
-  const persist=()=>{setItems(read().map(v=>v.trim()).filter(Boolean));onChange?.();dirty()};
-  const remount=items=>{root.querySelector('.as-list').outerHTML=agentListEditorHTML(items,placeholder);bindAgentListEditor(host,selector,getItems,setItems,placeholder,onChange)};
-  box.querySelectorAll('textarea').forEach(el=>el.oninput=persist);
-  box.querySelectorAll('[data-list-del]').forEach(btn=>btn.onclick=()=>{const next=read();next.splice(Number(btn.dataset.listDel),1);setItems(next.map(v=>v.trim()).filter(Boolean));dirty();remount(next.length?next:['']);onChange?.()});
-  const add=root.querySelector('[data-list-add]');
-  if(add)add.onclick=()=>remount(read().concat(['']));
 }
 function renderAgentPresets(){
   const host=$('#agentPresetHost');if(!host)return;
@@ -1247,7 +1237,7 @@ function renderAgentAssetsPanel(a){
   const host=$('#agentAssetsPanel');if(!host)return;
   const d=ensureAgentDraft(a);
   const generic=catalogGeneric(state.workflow);
-  const col=(title,sub,name,items,selected)=>{const vis=name==='mcpServers'?(generic?(items||[]):visibleMCPAssets(items)):(name==='rules'||name==='skills'?(items||[]).filter(item=>catalogVisible(item.projectId,item.shared)):visibleAssets(items));const picked=vis.filter(item=>name==='mcpServers'&&generic?genericMCPChecked(item.id,selected):(selected||[]).includes(item.id)).length;const empty=name==='mcpServers'?(generic?'通用模板绑定市场别名（如 github），运行时落到当前项目已安装的 MCP':'这个项目或你的个人范围还没有 MCP，先到「MCP 管理」里添加'):name==='rules'?'这个项目还没有可用规则，先到「规则管理」里添加或共享':name==='skills'?'这个项目还没有可用技能，先到「技能管理」里添加或共享':'这个项目还没有此类配置，先到「沙箱管理」里添加';return `<div class="as-asset-col"><div class="as-asset-col-head"><b>${title}</b><span>${sub}${picked?` · 已选 ${picked}`:''}</span></div><div class="as-asset-search"><span>⌕</span><input type="search" data-asset-filter="${name}" placeholder="搜索名称…"></div><div class="as-asset-list" data-asset-list="${name}">${vis.map(x=>`<label class="as-asset-item"><input type="checkbox" name="${name}" value="${escapeHTML(x.id)}" ${(name==='mcpServers'&&generic?genericMCPChecked(x.id,selected):(selected||[]).includes(x.id))?'checked':''}><div><b>${escapeHTML(x.name)}</b><small>${escapeHTML(x.description||x.id)}${x.shared&&x.projectId!==state.projectFilter?' · 共享':''}</small></div></label>`).join('')||`<div class="as-empty">${empty}</div>`}</div></div>`};
+  const col=(title,sub,name,items,selected)=>{const vis=name==='mcpServers'?(generic?(items||[]):visibleMCPAssets(items)):(name==='rules'||name==='skills'?(items||[]).filter(item=>catalogVisible(item.projectId,item.shared)):visibleAssets(items));const picked=vis.filter(item=>name==='mcpServers'&&generic?genericMCPChecked(item.id,selected):(selected||[]).includes(item.id)).length;const empty=name==='mcpServers'?(generic?'通用模板绑定市场别名（如 github），运行时落到当前项目已安装的 MCP':'这个项目或你的个人范围还没有 MCP，先到「MCP 管理」里添加'):name==='rules'?'这个项目还没有可用规则，先到「规则管理」里添加或共享':name==='skills'?'这个项目还没有可用技能，先到「技能管理」里添加或共享':'这个项目还没有此类配置，先到「沙箱管理」里添加';return `<div class="as-asset-col"><div class="as-asset-col-head"><b>${title}</b><span>${sub}${picked?` · 已选 ${picked}`:''}</span></div><div class="as-asset-search"><span>⌕</span><input type="search" data-asset-filter="${name}" placeholder="搜索名称…"></div><div class="as-asset-list" data-asset-list="${name}">${vis.map(x=>`<label class="as-asset-item"><input type="checkbox" name="${name}" value="${escapeHTML(x.id)}" ${(name==='mcpServers'&&generic?genericMCPChecked(x.id,selected):(selected||[]).includes(x.id))?'checked':''}><div><b>${escapeHTML(name==='rules'?catalogRuleDisplayName(x.name,x.id):x.name)}</b><small>${escapeHTML(x.description||x.id)}${x.shared&&x.projectId!==state.projectFilter?' · 共享':''}</small></div></label>`).join('')||`<div class="as-empty">${empty}</div>`}</div></div>`};
   host.innerHTML=`<section class="as-section-block as-platform-mcp-section"><div class="as-section-head"><b>平台能力</b><small>独立开关，不占用 MCP 列表</small></div><label class="as-switch-row"><span><b>接入平台 MCP（LoopForge）</b><small>${lfT('开启后，这个角色运行时通过平台 MCP（agentflow-platform）直接调用平台侧功能：需求、任务、运行、项目等平台操作。','Lets this role work with requirements, tasks, runs, and projects through platform MCP (agentflow-platform).')}</small></span><input type="checkbox" name="platformMcp" ${d.platformMcp?'checked':''} role="switch"></label><label class="as-switch-row"><span><b>接入我的知识库</b><small>开启后，在 SOP 节点运行或对话 @角色 时自动挂载当前执行人已启用的个人知识库连接器作为默认保底（只读检索并标注引用来源），若节点同时关联了知识库则自动取并集。</small></span><input type="checkbox" name="knowledgeBase" ${d.knowledgeBase?'checked':''} role="switch"></label></section><div class="as-assets">${col('必须遵守','规则','rules',state.data.rules,d.rules)}${col('怎么干活','技能','skills',state.data.skills,d.skills)}${col('外部工具','MCP','mcpServers',generic?genericTemplateMCPOptions(d.mcpServers):state.data.mcpServers,d.mcpServers)}</div><section class="as-section-block as-hook-section"><div class="as-section-head"><b>运行时 Hook</b><small>在工具调用前后插一段脚本，比如拦危险命令。一般可以先不配。</small></div><div id="agentHookPanel"></div></section>`;
   host.querySelectorAll('[data-asset-filter]').forEach(input=>input.oninput=()=>{const q=input.value.trim().toLowerCase();input.closest('.as-asset-col').querySelectorAll('.as-asset-item').forEach(row=>row.hidden=!!q&&!row.textContent.toLowerCase().includes(q))});
   const mcpHead=host.querySelector('[data-asset-list="mcpServers"]')?.closest('.as-asset-col')?.querySelector('.as-asset-col-head');
@@ -1331,10 +1321,9 @@ function readAgentDraft(f){
   const d=state.agentDraft||{};
   return {prompt:String(d.prompt||'').trim()?d.prompt:'',artifactOutputs:d.artifactOutputs||[],verification:d.verification||[],hooks:d.hooks||[]};
 }
-function sectionHead(title,hint,count,unit){
-  const label=count==null?'':`${count} ${unit||'条'}`;
-  return `<div class="prop-section-head"><div><b>${title}</b>${hint?`<small>${hint}</small>`:''}</div>${count!=null?`<em>${label}</em>`:''}</div>`;
-}
+// Mirrors usesSOPExecutorDefault: roles copied from a generic template keep
+// following the responsible user's default even when they name CodeBuddy.
+function flowNodeInheritsExecutor(n,agent){return nodeFollowsOwnerExecutor(n,agent)}
 function agentBindCard(n){
   const agent=workflowAgent(n.agentId);
   const generic=catalogGeneric(state.workflow);
@@ -1344,17 +1333,26 @@ function agentBindCard(n){
   // Same-named roles from different LOOPs read alike in a <select>; name the owner when names collide.
   const owners=agentOwnerLabels(available);
   const ownerSuffix=x=>owners.has(x.id)?` · ${owners.get(x.id)}`:'';
-  const options=items=>items.map(x=>{const owner=projects.find(p=>p.id===x.projectId)?.name||x.projectId;return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''} data-i18n-skip>${escapeHTML(x.name)}${escapeHTML(ownerSuffix(x))}${!generic&&x.projectId!==projectId?`${lfT(' · 来自 ',' · From ')}${escapeHTML(owner)}`:''}</option>`}).join('');
+  const projectNames=new Map(projects.map(p=>[p.id,p.name]));
+  const execs=new Map((state.data.executors||[]).map(e=>[e.id,e]));
+  const refs=agentReferenceNodes();
+  const options=items=>items.map(x=>{
+    const owner=projectNames.get(x.projectId)||x.projectId,exec=execs.get(x.executorId);
+    const search=[x.id,x.description,x.model||exec?.model,x.executorId,exec?.name,...(refs.get(x.id)||[]).map(n=>n.name||n.id)].filter(Boolean).join(' ');
+    const source=!generic&&x.projectId!==projectId?lfT(' · 来自 ',' · From ')+owner:'';
+    return `<option value="${escapeHTML(x.id)}" ${x.id===n.agentId?'selected':''} data-i18n-skip data-search="${escapeHTML(search)}">${escapeHTML((x.name||x.id)+ownerSuffix(x)+source)}</option>`;
+  }).join('');
   const grouped=generic
     ?(available.length?`<optgroup label="通用模板角色 · ${available.length} 个">${options(available)}</optgroup>`:'')
     :(owned.length?`<optgroup label="本项目角色 · ${owned.length} 个">${options(owned)}</optgroup>`:'')+(shared.length?`<optgroup label="共享角色 · ${shared.length} 个">${options(shared)}</optgroup>`:'');
   const opts=(invalid+grouped)||(generic?'<option value="">该模板还没有打包角色</option>':'<option value="">当前项目暂无可用角色</option>');
-  const hint=generic?'这些角色打包在通用模板里，和当前项目目录无关。改任务书只影响平台模板，所有项目下次运行生效。':`本项目 ${owned.length} 个 · 共享 ${shared.length} 个；其他项目私有角色已隐藏。`;
-  if(!agent)return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId">${opts}</select><p class="prop-hint">${hint}</p><p class="prop-hint">先选一个已定义的角色。画布只编排顺序和打回，不改编排角色内部的任务。</p></div>`;
+  const hint=generic?'这些角色打包在通用模板里，和当前项目目录无关。改任务书只影响平台模板，所有项目下次运行生效。':(available.length>5?lfT('输入角色名、模型或步骤名查找。','Search by role, model or step name.'):lfT('可选择本项目和共享角色。','Choose a project or shared role.'));
+  if(!agent)return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId" data-reveal-selected>${opts}</select><p class="prop-hint">${hint}</p><p class="prop-hint">先选一个已定义的角色。画布只编排顺序和打回，不改编排角色内部的任务。</p></div>`;
   const arts=effectiveNodeArtifacts(n,agent),gates=roleGates(agent);
   const duty=String(agent.description||'').trim(),taskHint=duty?(duty.length>48?`${duty.slice(0,48)}…`:duty):'还没写职责，可在角色定义里补';
-  const model=nodeModelLabel(n,agent)||'未选模型';
-  return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId">${opts}</select><p class="prop-hint">${hint}</p></div>
+  const inheritsExecutor=flowNodeInheritsExecutor(n,agent);
+  const model=inheritsExecutor?'跟随责任人':nodeModelLabel(n,agent)||'未选模型';
+  return `<div class="fd-field"><label>这个步骤用哪个角色</label><select class="select" data-p="agentId" data-reveal-selected>${opts}</select><p class="prop-hint">${hint}</p></div>
     <div class="fd-role"><div class="fd-role-h"><span class="fd-tile" style="--tint:${flowPalette.roleTint(agent.id)}">${escapeHTML(flowPalette.initial(agent.name))}</span><span class="fd-role-t"><b>${escapeHTML(agent.name)}</b><small>${escapeHTML(taskHint)}</small></span>${boundRoleLink(agent)}</div><div class="fd-stats"><div title="${escapeHTML(model)}"><b class="txt">${escapeHTML(model)}</b><small>模型</small></div><div><b>${arts.length}</b><small>产物</small></div><div><b>${gates.length}</b><small>门禁</small></div><div><b>${agent.loop?.enabled?`${agent.loop.maxIterations||1} 轮`:'单轮'}</b><small>Loop</small></div></div></div>`;
 }
 function flowDrawerHead(n,kind,label){
@@ -1813,10 +1811,7 @@ async function createSOPFromWizard(e){
       const request={id:uid('sop'),name,owner,projectId:state.projectFilter};
       setSOPSandboxChoice(request,sandboxId);
       saved=await api(`/api/workflows/${encodeURIComponent(template.id)}/clone`,{method:'POST',body:JSON.stringify(request)});
-      if(description||owner||tags.length){
-        const inherited=(saved.tags||[]).filter(tag=>tag.startsWith('generic-source:'));
-        saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify({...saved,name,description:description||saved.description,owner:owner||saved.owner,tags:tags.length?[...tags,...inherited]:saved.tags})});
-      }
+      if(description||owner||tags.length)saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify({...saved,name,description:description||saved.description,owner:owner||saved.owner,tags:tags.length?withGenericSourceTags(tags,saved.tags):saved.tags})});
     }else{
       const workflow=template?clone(template):{nodes:[],edges:[]};
       Object.assign(workflow,{id:uid('sop'),name,description,owner,tags,status:'draft',version:1,revision:0,projectId:state.projectFilter||'',shared:false});
@@ -1865,7 +1860,7 @@ async function cloneWorkflow(id){
 async function deleteWorkflow(id){
   const w=(state.data.workflows||[]).find(x=>x.id===id);
   if(!w)return toast('LOOP 不存在或已删除');
-  if(!await afConfirm({title:'删除 LOOP 确认',message:`确认删除 LOOP「${w.name}」？此操作不可恢复，关联的运行记录会保留但流程定义将移除。`,confirmText:'确认删除',isDanger:true}))return;
+  if(!await afConfirm({title:lfT('删除 LOOP 确认','Delete LOOP'),message:lfT(`确认删除 LOOP「${w.name}」？此操作不可恢复，关联的运行记录会保留但流程定义将移除。`,`Delete LOOP "${w.name}"? This can't be undone. Run records are kept, but the flow definition is removed.`),messageData:true,confirmText:'确认删除',isDanger:true}))return;
   try{
     await api(`/api/workflows/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.workflows=state.data.workflows.filter(x=>x.id!==id);

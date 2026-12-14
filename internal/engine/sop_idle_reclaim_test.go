@@ -163,6 +163,146 @@ func TestSOPIdleReclaimReleasesSlotsAtOneHour(t *testing.T) {
 	}
 }
 
+func TestStoppedSOPCheckpointFailureReleasesAdmissionOnly(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"failed", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			if err := s.SetPlatformRunnerRunLimit(1, 1); err != nil {
+				t.Fatal(err)
+			}
+			ec := domain.TelemetryContext{ProjectID: "archive-backoff"}
+			run := stoppedSOPForReclaim(t, s, ec, status, false)
+			if err := s.PutRun(domain.Run{ID: "next", Status: "running", ExecutionContext: ec}); err != nil {
+				t.Fatal(err)
+			}
+			root := e.RunWorkspace(run.ID)
+			writeSOPIdleFile(t, root)
+			now := time.Now().UTC()
+			idle := now.Add(-2 * ConversationWorkspaceIdleTTL)
+			// A failed maintenance save leaves the original checkout and a
+			// durable backoff. The next sweep may run on a restarted platform.
+			token, err := s.BeginWorkspaceCheckpointSave(run.ID, idle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.FinishWorkspaceCheckpointSave(run.ID, token, idle, now, "archive unavailable"); err != nil {
+				t.Fatal(err)
+			}
+			if status == "failed" {
+				e.cleanupWorkspace(run, now)
+				if got, _ := s.RunState(run.ID); got.AdmissionState != "held" {
+					t.Fatal("fresh failure lost its retry window")
+				}
+				run = setSOPIdleTime(t, s, run, idle)
+				if err := s.DB.Model(&repo.WorkspaceCheckpoint{}).Where("run_id = ?", run.ID).Update("last_used_at", idle).Error; err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				token, err := s.BeginWorkspaceUse(run.ID, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.cleanupWorkspace(run, now)
+				if got, _ := s.RunState(run.ID); got.AdmissionState != "held" {
+					t.Fatal("released while the checkout was in use")
+				}
+				if err := s.FinishWorkspaceUse(run.ID, token, now, nil, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.reconcileTerminalWorkspaceCleanup()
+			e.reconcileTerminalWorkspaceCleanup()
+			got, _ := s.RunState(run.ID)
+			if got.Status != status || got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() ||
+				len(got.Events) != 1 || got.Events[0].Type != domain.RunEventAdmissionReleased {
+				t.Fatalf("after checkpoint failure: status=%s admission=%s cleaned=%v events=%v", got.Status, got.AdmissionState, got.WorkspaceCleanedAt, got.Events)
+			}
+			if view, ok := s.RunView(run.ID); !ok || !slices.Equal(view.Events, got.Events) {
+				t.Fatalf("run details lost the release notice: %+v", view.Events)
+			}
+			meta, _ := s.WorkspaceCheckpoint(run.ID)
+			if meta.Error != "archive unavailable" || meta.SaveRetryAt == nil || meta.SavedAt != nil {
+				t.Fatalf("lost checkpoint failure or retry: %+v", meta)
+			}
+			if content, err := os.ReadFile(filepath.Join(root, "kept.txt")); err != nil || string(content) != sopIdleFile {
+				t.Fatalf("lost checkout during backoff: %q, %v", content, err)
+			}
+			if promoted, err := s.PromoteQueuedRuns(); err != nil || !slices.Equal(promoted, []string{"next"}) {
+				t.Fatalf("waiting run was not promoted: %v, %v", promoted, err)
+			}
+			// The original save still retries and archives the user's file.
+			e.cleanupWorkspace(got, meta.SaveRetryAt.Add(time.Second))
+			after, _ := s.RunState(run.ID)
+			if after.WorkspaceCleanedAt.IsZero() || after.AdmissionState != "released" {
+				t.Fatalf("workspace cleanup did not recover: %+v", after)
+			}
+			archive, err := s.WorkspaceCheckpointArchive(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored := filepath.Join(t.TempDir(), "restored")
+			if err := runtime.RestoreWorkspaceCheckpoint(restored, archive); err != nil {
+				t.Fatal(err)
+			}
+			if content, err := os.ReadFile(filepath.Join(restored, "kept.txt")); err != nil || string(content) != sopIdleFile {
+				t.Fatalf("restored retry checkpoint: %q, %v", content, err)
+			}
+			// Restoring the archived checkout clears the cleanup marker. The
+			// original release event stays in history, but its warning is over.
+			if err := s.ResetRunWorkspaceCleanup(run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if view, ok := s.RunView(run.ID); !ok || slices.ContainsFunc(view.Events, func(ev domain.RunEvent) bool { return ev.Type == domain.RunEventAdmissionReleased }) {
+				t.Fatalf("restored checkout still has a release warning: %+v", view.Events)
+			}
+			if history, ok := s.RunState(run.ID); !ok || len(history.Events) == 0 || history.Events[0].Type != domain.RunEventAdmissionReleased {
+				t.Fatal("the original slot release is missing from run history")
+			}
+
+		})
+	}
+}
+
+func TestSOPReclaimsAtConfiguredIdleTimeout(t *testing.T) {
+	t.Setenv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", "5m")
+	for _, status := range []string{"failed", "succeeded"} {
+		t.Run(status, func(t *testing.T) {
+			e, store := newRecoveryEngine(t)
+			run := stoppedSOPForReclaim(t, store, domain.TelemetryContext{ProjectID: "short-idle"}, "failed", false)
+			if status == "succeeded" {
+				run.Status = status
+				for _, node := range run.Nodes {
+					node.Status = status
+				}
+				if err := store.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := e.RunWorkspace(run.ID)
+			writeSOPIdleFile(t, root)
+			now := time.Now().UTC()
+			run = setSOPIdleTime(t, store, run, now.Add(-5*time.Minute))
+			if err := store.TouchWorkspaceUse(run.ID, run.UpdatedAt); err != nil {
+				t.Fatal(err)
+			}
+			e.cleanupWorkspace(run, now.Add(-time.Second))
+			if _, err := os.Stat(root); err != nil {
+				t.Fatalf("not yet idle: %v", err)
+			}
+			e.cleanupWorkspace(run, now)
+			got, _ := store.RunState(run.ID)
+			meta, _ := store.WorkspaceCheckpoint(run.ID)
+			if got.Status != status || got.WorkspaceCleanedAt.IsZero() || meta.SavedAt == nil || meta.Error != "" {
+				t.Fatalf("configured idle deadline did not reclaim the workspace: status=%s cleaned=%s checkpoint=%+v", got.Status, got.WorkspaceCleanedAt, meta)
+			}
+			if _, err := os.Stat(root); !os.IsNotExist(err) {
+				t.Fatalf("physical workspace was not reclaimed: %v", err)
+			}
+		})
+	}
+}
+
 func TestSOPIdleReclaimTouchAndDescendantActivity(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)
@@ -334,8 +474,13 @@ func TestSOPIdleReclaimOnRunnerSavesBeforeSchedulingCleanup(t *testing.T) {
 				return
 			}
 			got, _ := s.RunState(run.ID)
-			if exists || got.AdmissionState != "held" || !got.WorkspaceCleanedAt.IsZero() {
-				t.Fatalf("failed cleanup freed the slot: admission=%q, cleaned=%v, task=%+v", got.AdmissionState, got.WorkspaceCleanedAt, task)
+			wantAdmission := "released"
+			if scenario == "queue failure" {
+				// The archive succeeded and physical cleanup is still pending.
+				wantAdmission = "held"
+			}
+			if exists || got.AdmissionState != wantAdmission || !got.WorkspaceCleanedAt.IsZero() {
+				t.Fatalf("unexpected cleanup state: admission=%q, cleaned=%v, task=%+v", got.AdmissionState, got.WorkspaceCleanedAt, task)
 			}
 			if contents, err := os.ReadFile(filepath.Join(root, "kept.txt")); err != nil || string(contents) != sopIdleFile {
 				t.Fatalf("failed cleanup lost files: %q, %v", contents, err)
@@ -355,6 +500,126 @@ func TestSOPIdleReclaimOnRunnerSavesBeforeSchedulingCleanup(t *testing.T) {
 				t.Fatalf("checkpoint exported %d times during backoff", exports)
 			}
 		})
+	}
+}
+
+func TestSOPCheckpointFailureReleasesAdmissionAndPreservesCheckout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, status string
+		paused       bool
+	}{
+		{"failure", "failed", false},
+		{"approval", "waiting", false},
+		{"pause", "waiting", true},
+		{"cancel", "cancelled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, s := newRecoveryEngine(t)
+			ec := domain.TelemetryContext{ProjectID: "idle", ExecutionMode: domain.ExecutionModeCloud}
+			run := stoppedSOPForReclaim(t, s, ec, tc.status, tc.paused)
+			if tc.status != "cancelled" {
+				run = setSOPIdleTime(t, s, run, time.Now().UTC().Add(-2*time.Hour))
+			}
+			root := e.RunWorkspace(run.ID)
+			writeSOPIdleFile(t, root)
+			// A real export failure without building a large archive.
+			if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: /outside\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			freeSlot := putSOPSlotHolders(t, s, ec, repo.ProjectRunLimit-1)
+			if err := s.PutRun(domain.Run{ID: "next", Status: "running", ExecutionContext: ec}); err != nil {
+				t.Fatal(err)
+			}
+			e.reconcileTerminalWorkspaceCleanup()
+			got, _ := s.RunState(run.ID)
+			meta, _ := s.WorkspaceCheckpoint(run.ID)
+			if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() || got.Status != tc.status ||
+				got.PauseRequested != tc.paused || meta.Error == "" || meta.SaveRetryAt == nil || meta.SavedAt != nil {
+				t.Fatalf("admission=%s status=%s cleaned=%v checkpoint=%+v", got.AdmissionState, got.Status, got.WorkspaceCleanedAt, meta)
+			}
+			if slices.ContainsFunc(got.Events, func(ev domain.RunEvent) bool { return ev.Type == "workspace.reclaimed" }) {
+				t.Fatal("reported a workspace deletion after failed export")
+			}
+			if promoted, err := s.PromoteQueuedRuns(); err != nil || !slices.Equal(promoted, []string{"next"}) {
+				t.Fatalf("expected next waiter to start: %v, %v", promoted, err)
+			}
+			e.reconcileTerminalWorkspaceCleanup()
+			again, _ := s.RunState(run.ID)
+			if again.Revision != got.Revision {
+				t.Fatal("repeated sweep changed the released run")
+			}
+			if contents, err := os.ReadFile(filepath.Join(root, "kept.txt")); err != nil || string(contents) != sopIdleFile {
+				t.Fatalf("lost live checkout: %q, %v", contents, err)
+			}
+			if tc.status == "failed" {
+				if err := e.Retry(run.ID, "", "", ""); err != nil {
+					t.Fatal(err)
+				}
+				if queued, _ := s.RunState(run.ID); queued.Status != "queued" {
+					t.Fatalf("retry bypassed admission: %s", queued.Status)
+				}
+				freeSlot()
+				e.ResumeInterruptedRuns()
+				assertSOPRestoredAndSucceeded(t, s, run.ID)
+			}
+		})
+	}
+}
+
+func TestSOPCheckpointBackoffReleasesLegacySlotAndRetriesCleanup(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	now := time.Now().UTC()
+	run := stoppedSOPForReclaim(t, s, domain.TelemetryContext{ProjectID: "idle"}, "waiting", true)
+	run = setSOPIdleTime(t, s, run, now.Add(-2*time.Hour))
+	root := e.RunWorkspace(run.ID)
+	writeSOPIdleFile(t, root)
+	// A previous worker recorded an export failure and left the old project
+	// slot held. Reconcile it before the next export is due.
+	if err := s.DB.Table("runs").Where("id = ?", run.ID).Update("quota_bucket", "project:idle").Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := s.BeginWorkspaceCheckpointSave(run.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishWorkspaceCheckpointSave(run.ID, token, run.UpdatedAt, now, "archive too large"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.WorkspaceCheckpoint(run.ID)
+	if before.SaveRetryAt == nil {
+		t.Fatal("missing export retry")
+	}
+	if released, err := s.ReleaseIdleSOPAdmission(run.ID, run.Revision-1, now, time.Hour); err != nil || released {
+		t.Fatalf("stale sweep released a slot: %v, %v", released, err)
+	}
+	task := domain.RunnerTask{ID: "active", RunID: run.ID, Provider: "terminal", Status: domain.RunnerTaskQueued}
+	if err := s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcileTerminalWorkspaceCleanup()
+	if got, _ := s.RunState(run.ID); got.AdmissionState != "held" {
+		t.Fatal("released a slot while a Runner task was active")
+	}
+	if err := s.CancelRunnerTask(task.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcileTerminalWorkspaceCleanup()
+	got, _ := s.RunState(run.ID)
+	after, _ := s.WorkspaceCheckpoint(run.ID)
+	if got.AdmissionState != "released" || !got.WorkspaceCleanedAt.IsZero() ||
+		after.SaveRetryAt == nil || !before.SaveRetryAt.Equal(*after.SaveRetryAt) || after.Error != before.Error || after.SaveFailures != before.SaveFailures {
+		t.Fatalf("unexpected release during backoff: admission=%s, checkpoint=%+v", got.AdmissionState, after)
+	}
+	if !slices.ContainsFunc(got.Events, func(ev domain.RunEvent) bool { return ev.Type == "run.admission_released" }) {
+		t.Fatal("missing admission release event")
+	}
+	e.cleanupWorkspace(got, after.SaveRetryAt.Add(time.Second))
+	recovered, _ := s.RunState(run.ID)
+	saved, _ := s.WorkspaceCheckpoint(run.ID)
+	if recovered.WorkspaceCleanedAt.IsZero() || saved.SavedAt == nil || saved.Error != "" || saved.SaveRetryAt != nil {
+		t.Fatalf("checkpoint retry did not reclaim the checkout: %+v", saved)
 	}
 }
 

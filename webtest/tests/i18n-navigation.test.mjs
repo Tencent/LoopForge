@@ -91,7 +91,8 @@ test('English mode translates the 个人配置 credential panel and the hints th
   t.after(app.close);
   const window = await englishPage('<html><body></body></html>');
   const panel = window.document.createElement('div');
-  panel.innerHTML = app.evaluate('credentialPanelHTML({})');
+  await app.evaluate('state.currentUser={id:1};state.data.users=[state.currentUser];renderPersonalSettings()');
+  panel.innerHTML = app.document.querySelector('#credentialPanel').innerHTML;
   window.document.body.append(panel);
   await new Promise((resolve) => window.setTimeout(resolve, 0));
   assert.deepEqual(leftoverChinese([panel]), []);
@@ -105,6 +106,10 @@ test('English mode translates the 个人配置 credential panel and the hints th
   }
   assert.equal(window.lfTranslate('平台共享 CodeBuddy 支持以下模型（glm-5.1、kimi-k2.6）。使用其他模型时，请选择已配置个人凭据的执行器'),
     'Platform-shared CodeBuddy supports these models (glm-5.1, kimi-k2.6). For other models, select an executor with your own credentials');
+  // Shared Codex and Claude Code keys refuse other models in the same words.
+  for (const cli of ['Codex', 'Claude Code'])
+    assert.equal(window.lfTranslate(`平台共享 ${cli} 支持以下模型（deepseek-flash）。使用其他模型时，请选择已配置个人凭据的执行器`),
+      `Platform-shared ${cli} supports these models (deepseek-flash). For other models, select an executor with your own credentials`);
   window.close();
 });
 

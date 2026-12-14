@@ -68,11 +68,6 @@ function evoReviewReplayTable(m,wide=false){
     return `<tr class="${m.evidence?.type==='replay'&&m.evidence.id===replay.id?'is-selected':''}"><td><button type="button" data-evo-evidence-replay="${escapeHTML(replay.id)}" aria-pressed="${m.evidence?.type==='replay'&&m.evidence.id===replay.id}" data-tooltip="${escapeHTML(label)} · ${escapeHTML(replay.sourceRunId||label)}">${evoReviewIcon('doc')}<span>${escapeHTML(label)}</span></button></td><td>${evoReviewScoreHTML(replay.sourceScore)}</td><td>${evoReviewScoreHTML(replay.score,ready)}</td>${wide?`<td>${replay.outcome?evoStatusBadge(EVO_OUTCOMES,replay.outcome):'<span class="evo-muted">待判定</span>'}</td>`:''}</tr>`;
   }).join('')||`<tr><td colspan="${wide?4:3}" class="evo-muted">无此类结果</td></tr>`}</tbody></table>`;
 }
-function evoReviewValidationHTML(p){
-  const s=p?.summary||{},records=p?.replays||[];
-  const counts=[['all','全部',records.length],['fixed','修复',s.fixed],['regressed','退化',s.regressed],['unchanged','保持',s.unchanged],['changed','结论改变',s.changed],['blocked','阻塞',s.blocked]].filter(([key,,n])=>key==='all'||n);
-  return `<header class="evo-review-filebar"><span>${evoReviewIcon('flask')}${lfT('历史验证','Replay validation')}</span><span class="${s.passed?'evo-good':'evo-muted'}">${s.passed?evoReviewIcon('check'):evoReviewIcon('clock')}${s.finished||0} / ${s.total||records.length}</span></header><div class="evo-sample-filters" role="group" aria-label="验证样本筛选">${counts.map(([key,label,n])=>`<button type="button" data-evo-sample-filter="${key}" aria-pressed="${(evo.modal?.compareFilter||'all')===key}">${label}<span>${n||0}</span></button>`).join('')}</div><div id="evoValidationList"></div><details class="evo-review-reason"><summary>验证口径</summary><p>评分为创建验证时的整次运行结果。评分改善表示本样本改善；“保持”不表示输出完全相同。</p><p>下方节点输出为当前可读取的记录，原运行重试后可能变化。</p>${s.verdict?`<p>${escapeHTML(evoResultText(s.verdict))}</p>`:''}${p?.error?`<p class="evo-bad">${escapeHTML(p.error)}</p>`:''}</details>`;
-}
 function evoReviewTrafficHTML(p){
   const c=p.canary,activeTrial=p.status==='canary'&&!!c,percent=activeTrial?Number(c.percent)||0:100;
   const options=EVO_CANARY_PERCENTS.map(value=>`<option value="${value}"${value===percent?' selected':''}>${value}%</option>`).join('');

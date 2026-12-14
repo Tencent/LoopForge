@@ -67,7 +67,7 @@ func TestCollectTaskOutputsReportsOnlyRegularFilesInsideWorkspace(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(workspace, "nested", "deep", "misplaced.md"), []byte("found"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := collectTaskOutputs(workspace, &domain.RunnerInvocation{
+	out := collectTaskOutputs(t.Context(), workspace, &domain.RunnerInvocation{
 		ReportOutputs:  true,
 		RecoverOutputs: true,
 		OutputFiles:    []string{"report.md", "link.md", "big.md", "missing.md", "misplaced.md", "../outside.md"},
@@ -87,7 +87,7 @@ func TestCollectTaskOutputsReportsOnlyRegularFilesInsideWorkspace(t *testing.T) 
 	if out.Facts == nil {
 		t.Fatal("workspace facts missing")
 	}
-	if collectTaskOutputs(workspace, &domain.RunnerInvocation{}) != nil {
+	if collectTaskOutputs(t.Context(), workspace, &domain.RunnerInvocation{}) != nil {
 		t.Fatal("outputs reported without ReportOutputs")
 	}
 }
@@ -121,7 +121,7 @@ func TestRunnerReplayOutputsReportOnlyFreshFiles(t *testing.T) {
 	if err := os.Rename(replacement, filepath.Join(workspace, "rewritten.md")); err != nil {
 		t.Fatal(err)
 	}
-	out := collectTaskOutputs(workspace, inv, baseline)
+	out := collectTaskOutputs(t.Context(), workspace, inv, baseline)
 	if out.FileErrors["old.md"] == "" || out.Files["old.md"] != "" ||
 		out.Files["rewritten.md"] != "report" || len(out.FreshOutputFiles) != 1 ||
 		out.FreshOutputFiles[0] != "rewritten.md" || len(out.Recovered) != 0 || out.Files["missing.md"] != "" {
@@ -132,7 +132,7 @@ func TestRunnerReplayOutputsReportOnlyFreshFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv.RetainedOutputSHA256 = map[string]string{"rewritten.md": runtime.WorkspaceContentSHA("report")}
-	out = collectTaskOutputs(workspace, inv, nextBaseline)
+	out = collectTaskOutputs(t.Context(), workspace, inv, nextBaseline)
 	if out.Files["rewritten.md"] != "report" || out.FileErrors["rewritten.md"] != "" || len(out.FreshOutputFiles) != 0 {
 		t.Fatalf("same verified body was lost between invocations: %+v", out)
 	}

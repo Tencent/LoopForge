@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+	"agentflow/internal/workspaceview"
 )
 
 func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
@@ -53,10 +54,10 @@ func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
 	handler := New(store, engine.New(store, runtime.NewManager(root)), tracker.NewService(), "", "")
 
 	info := requestEmptyJSON[struct {
-		Available    bool              `json:"available"`
-		ReadOnly     bool              `json:"readOnly"`
-		Changes      []workspaceChange `json:"changes"`
-		Repositories []string          `json:"repositories"`
+		Available    bool                   `json:"available"`
+		ReadOnly     bool                   `json:"readOnly"`
+		Changes      []workspaceview.Change `json:"changes"`
+		Repositories []string               `json:"repositories"`
 	}](t, handler, http.MethodGet, "/api/runs/run-workspace/workspace", http.StatusOK)
 	if !info.Available || !info.ReadOnly {
 		t.Fatalf("unexpected workspace info: %+v", info)
@@ -77,7 +78,7 @@ func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
 	}
 
 	tree := requestEmptyJSON[struct {
-		Entries []workspaceEntry `json:"entries"`
+		Entries []workspaceview.Entry `json:"entries"`
 	}](t, handler, http.MethodGet, "/api/runs/run-workspace/workspace/tree", http.StatusOK)
 	paths := map[string]bool{}
 	for _, entry := range tree.Entries {
@@ -119,13 +120,13 @@ func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
 	}
 
 	search := requestEmptyJSON[struct {
-		Results []workspaceSearchResult `json:"results"`
+		Results []workspaceview.SearchResult `json:"results"`
 	}](t, handler, http.MethodGet, "/api/runs/run-workspace/workspace/search?q=worker", http.StatusOK)
 	if len(search.Results) != 1 || search.Results[0].Path != "notes.txt" || search.Results[0].Line != 1 {
 		t.Fatalf("search results = %+v", search.Results)
 	}
 	hiddenSearch := requestEmptyJSON[struct {
-		Results []workspaceSearchResult `json:"results"`
+		Results []workspaceview.SearchResult `json:"results"`
 	}](t, handler, http.MethodGet, "/api/runs/run-workspace/workspace/search?q=secret", http.StatusOK)
 	if len(hiddenSearch.Results) != 0 {
 		t.Fatalf("sensitive search results leaked: %+v", hiddenSearch.Results)
@@ -143,7 +144,7 @@ func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
 		t.Fatalf("workspace log = %+v", log)
 	}
 	commit := requestEmptyJSON[struct {
-		Files []workspaceCommitFile `json:"files"`
+		Files []workspaceview.CommitFile `json:"files"`
 	}](t, handler, http.MethodGet, "/api/runs/run-workspace/workspace/commit?id="+log.Commits[0].ID, http.StatusOK)
 	if !workspaceCommitFileExists(commit.Files, "main.go") {
 		t.Fatalf("commit files = %+v", commit.Files)
@@ -235,7 +236,7 @@ func mustRunWorkspaceGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func workspaceChangeExists(changes []workspaceChange, path string) bool {
+func workspaceChangeExists(changes []workspaceview.Change, path string) bool {
 	for _, change := range changes {
 		if change.Path == path {
 			return true
@@ -244,7 +245,7 @@ func workspaceChangeExists(changes []workspaceChange, path string) bool {
 	return false
 }
 
-func workspaceCommitFileExists(files []workspaceCommitFile, path string) bool {
+func workspaceCommitFileExists(files []workspaceview.CommitFile, path string) bool {
 	for _, file := range files {
 		if file.Path == path {
 			return true
@@ -268,7 +269,7 @@ func TestReadWorkspaceBaseFileForNewAndTrackedFiles(t *testing.T) {
 	mustRunWorkspaceGit(t, root, "add", "-N", "node.txt")
 	mustWriteWorkspaceFile(t, filepath.Join(root, "untracked.txt"), "new\n")
 	for path, want := range map[string]string{"README.md": "baseline\n", "node.txt": "", "untracked.txt": ""} {
-		got, truncated, err := readWorkspaceBaseFile(context.Background(), root, domain.Run{}, path)
+		got, truncated, err := workspaceview.BaseFile(context.Background(), root, nil, path)
 		if err != nil || truncated || got != want {
 			t.Fatalf("%s: base=%q truncated=%v err=%v", path, got, truncated, err)
 		}

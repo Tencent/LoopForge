@@ -6,6 +6,7 @@ import { mentionAt, insertMention } from "../src/mentions.js";
 import {
   operationValidation,
   reviewedOperation,
+  sessionWithDraftReceipt,
   operationSummary,
   operationError,
   repositoryIds,
@@ -80,6 +81,22 @@ test("confirmation applies only the reviewed repository change, leaving the orig
       ),
     /已更新/,
   );
+});
+test("a receipt preserves a sibling card's result and recognizes a replaced message", () => {
+  const first = { tool: "issues_save", body: { title: "需求一" } };
+  const second = { tool: "issues_save", body: { title: "需求二" } };
+  const receipt = { ...first, saved: true, savedResult: { id: "i1" } };
+  const sibling = { ...second, saved: true, savedResult: { id: "i2" } };
+  const withCards = (drafts) => ({
+    id: "s1",
+    messages: [{ role: "assistant", content: JSON.stringify({ message: "请确认", drafts }) }],
+  });
+  const original = withCards([first, second]);
+  const latest = withCards([first, sibling]);
+  const updated = sessionWithDraftReceipt(original, latest, 0, 0, receipt);
+  assert.deepEqual(JSON.parse(updated.messages[0].content).drafts, [receipt, sibling]);
+  latest.messages[0].content = "这张草稿已移除";
+  assert.throws(() => sessionWithDraftReceipt(original, latest, 0, 0, receipt), /草稿已更改/);
 });
 test("operation summaries identify the action, real project and target instead of a generic platform operation", () => {
   const summary = operationSummary(
@@ -192,7 +209,13 @@ test("a requirement saved without a LOOP says so instead of naming the LOOP it d
     ).fields.find(([label]) => label === "LOOP")?.[1];
   assert.equal(sopOf({ sopMode: "none", workflowId: "wf" }), "不使用 LOOP");
   assert.equal(sopOf({ workflowId: "wf" }), "后端交付 LOOP");
-  assert.equal(sopOf({}), undefined);
+  assert.equal(sopOf({}), "不使用 LOOP");
+  assert.equal(sopOf({ workflowId: " " }), "不使用 LOOP");
+  for (const body of [
+    { id: "existing" }, { kind: "issue" }, { source: "gongfeng" },
+    { sopMode: "sop" }, { playbookId: "chosen" },
+    { sopBindings: [{ workflowId: "wf" }] },
+  ]) assert.equal(sopOf(body), undefined);
 });
 
 test("a requirement card shows the title it saves, not a name the model added", () => {
@@ -328,5 +351,54 @@ test("a run card names the LOOP and the node from the conversation's loaded run"
   assert.deepEqual(
     fields({ tool: "runs_reject", path: { id: "run-other" }, body: { nodeId: "accept" } }),
     { 项目: "unitkit", 目标: "run-other", 节点: "accept" },
+  );
+});
+
+test("a requirement draft is shown by the title it will be saved with", () => {
+  // issues_save persists `title`; models sometimes add an ignored `name`
+  // (often the requirement ID), which the card must not present as its name.
+  const summary = operationSummary(
+    {
+      tool: "issues_save",
+      body: {
+        id: "ledger-summary",
+        name: "ledger-summary",
+        title: "按分类汇总支出并校验 CSV 导入",
+        projectId: "ledger",
+      },
+    },
+    { projects: [{ id: "ledger", name: "家庭账本" }] },
+  );
+  assert.deepEqual(summary.fields.slice(0, 3), [
+    ["项目", "家庭账本"],
+    ["名称", "按分类汇总支出并校验 CSV 导入"],
+    ["目标", "ledger-summary"],
+  ]);
+  // Other resources keep their name.
+  assert.deepEqual(
+    operationSummary({
+      tool: "agents_save",
+      body: { id: "rev", name: "独立评审", title: "x" },
+    }).fields[0],
+    ["名称", "独立评审"],
+  );
+});
+test("a requirement save card shows the priority it will store", () => {
+  const priorityOf = (priority) =>
+    operationSummary(
+      { tool: "issues_save", body: { id: "i1", title: "登录", priority } },
+      { projectId: "p" },
+    ).fields.find(([label]) => label === "优先级")?.[1];
+  assert.equal(priorityOf("high"), "高");
+  assert.equal(priorityOf("URGENT"), "紧急");
+  // A value the platform does not know is shown as written, not hidden.
+  assert.equal(priorityOf("P1"), "P1");
+  assert.equal(priorityOf(undefined), undefined);
+  assert.equal(
+    operationSummary(
+      { tool: "projects_save", body: { id: "p", name: "P", priority: "high" } },
+      { projectId: "p" },
+    ).fields.find(([label]) => label === "优先级"),
+    undefined,
   );
 });

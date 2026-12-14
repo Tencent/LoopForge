@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -22,8 +23,10 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/application/delivery"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
+	"agentflow/internal/objectstore"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -34,10 +37,7 @@ const workbenchAttachmentCount = 8
 
 var errWorkbenchReferenceUnavailable = errors.New("引用对象不存在或不属于当前项目")
 
-type workbenchAttachmentRecord struct {
-	domain.AssistantAttachment
-	ProjectID string `json:"projectId"`
-}
+type workbenchAttachmentRecord = objectstore.Attachment
 
 // Open legacy projects retain the room membership policy. Private projects
 // require an explicit member or owner; a reference never grants access.
@@ -255,7 +255,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	// Existing personal attachments remain usable when an unassigned conversation
 	// is explicitly bound to an authorized project. Never infer another user's files.
 	historicalAttachments := map[string]bool{}
-	if old, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && !old.Shared && old.ProjectID == req.ProjectID {
+	old, foundOld := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID)
+	if foundOld && !old.Shared && old.ProjectID == req.ProjectID {
 		for _, message := range old.Messages {
 			for _, attachment := range message.Attachments {
 				historicalAttachments[attachment.ID] = true
@@ -285,9 +286,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString(req.language.Text("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n", "Use runId to identify the current task. Ordinary conversation references only provide context. A role mention means the user wants that role to work on the request as a subagent.\n"))
 	}
 	context.WriteString(req.language.Text("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n", "Share only verified, accessible delivery links. Example hosts such as git.example.com are for illustrations. Publish files from the execution machine with workbench_publish_artifact before linking to them. For a page in an authorized workspace, use its verified browser URL.\n"))
-	context.WriteString(req.language.Text("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n", "Unassigned personal conversations are private to their owner. Project members can see project conversations and their sent attachments. For project conversations without private knowledge references, other signed-in users with the link have read-only access. A LOOP run conversation requires access to the run's project. Distinguish who can view a conversation from the context you received. Do not claim to have read other conversations.\n"))
+	context.WriteString(req.language.Text("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；未使用个人知识库或团队记忆的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n", "Unassigned personal conversations are private to their owner. Project members can see project conversations and their sent attachments. For project conversations without private knowledge references or team memory, other signed-in users with the link have read-only access. A LOOP run conversation requires access to the run's project. Distinguish who can view a conversation from the context you received. Do not claim to have read other conversations.\n"))
 	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
-		context.WriteString(req.language.Text("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n", "The edited message created a conversation branch. Later changes from the original conversation may still exist. Read the actual state before writing to avoid duplicate imports, creation, or dispatch. Inherited drafts are historical references and did not run again in this branch.\n"))
+		if branch.RunNodeReview != nil {
+			context.WriteString(req.language.Text("这是根据指定 LOOP 节点尝试的历史输入与输出发起的讨论。历史内容仅供参考；回答时区分历史尝试和当前运行状态。未经用户明确要求，不要触发或推进 LOOP。\n", "This discussion starts from the recorded input and output of one LOOP node attempt. The history is for reference only; tell the recorded attempts apart from the current run state when answering. Do not trigger or advance the LOOP unless the user explicitly asks.\n"))
+		} else {
+			context.WriteString(req.language.Text("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n", "The edited message created a conversation branch. Later changes from the original conversation may still exist. Read the actual state before writing to avoid duplicate imports, creation, or dispatch. Inherited drafts are historical references and did not run again in this branch.\n"))
+		}
 	}
 	if req.RunID != "" {
 		_, text, err := h.workbenchReference(domain.AssistantReference{Type: "run", ID: req.RunID}, req.ProjectID, req.language)
@@ -453,7 +458,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	context.WriteString(assistantBoundSkillsContext(boundSkills, req.language))
-	context.WriteString(assistantMemoryContext(prefs, req.language))
+	context.WriteString(h.memoryForTurn(c, req, user.ID, prefs, old))
 	if len(req.roles) > 0 && !directRoleTurn {
 		if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok {
 			ids := roleAgentIDs(stored.Messages)
@@ -890,23 +895,12 @@ func saveWorkbenchImage(userID int64, name, mime string, data []byte, projectIDs
 		return domain.AssistantAttachment{}, err
 	}
 	id := hex.EncodeToString(token)
-	if len(name) > 240 {
-		name = name[:240]
-	}
+	name = domain.ClipUTF8(name, 240)
 	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: mime, Size: int64(len(data))}}
 	if len(projectIDs) > 0 {
 		record.ProjectID = projectIDs[0]
 	}
-	dir := workbenchAttachmentDir(userID)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	if err := os.WriteFile(filepath.Join(dir, id+".bin"), data, 0600); err != nil {
-		return domain.AssistantAttachment{}, err
-	}
-	raw, _ := json.Marshal(record)
-	if err := os.WriteFile(filepath.Join(dir, id+".json"), raw, 0600); err != nil {
-		os.Remove(filepath.Join(dir, id+".bin"))
+	if err := objectstore.SaveAttachment(context.Background(), workbenchAttachmentDir(userID), userID, record, data); err != nil {
 		return domain.AssistantAttachment{}, err
 	}
 	return record.AssistantAttachment, nil
@@ -982,26 +976,52 @@ type workspaceDeck struct {
 	Slides string
 }
 
+const pptxMIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
 var (
+	deckMention   = regexp.MustCompile(`(?i)幻[灯燈]|投影片|演示文稿|演示稿|\b(?:pptx?|powerpoint|slides?|decks?|presentations?|workbuddy\.cn)\b`)
 	workbuddyLink = regexp.MustCompile(`\[[^\]\n]*\]\(https?://[^)\s]*workbuddy\.cn[^)\s]*\)|https?://[^\s)]*workbuddy\.cn[^\s)]*`)
 	pptxTextRun   = regexp.MustCompile(`<a:t[^>]*>([^<]*)</a:t>`)
 	pptxParagraph = regexp.MustCompile(`(?s)<a:p(?:\s[^>]*)?>.*?</a:p>`)
 	slideXMLName  = regexp.MustCompile(`(?:^|/)slide(\d+)\.xml$`)
 )
 
-func workspaceDecks(userID int64, since, until time.Time) workspaceDeck {
-	return workspaceDecksIn(assistantSessionRoot(userID), userID, since, until)
+// Some older tools leave presentations in the system temp directory. Only
+// search it for turns that mention a deck or supply one for editing.
+func shouldSearchTempDecks(request assistantMessage, answer string) bool {
+	if deckMention.MatchString(request.Content) || deckMention.MatchString(answer) {
+		return true
+	}
+	return slices.ContainsFunc(request.Attachments, func(a domain.AssistantAttachment) bool {
+		return strings.EqualFold(filepath.Ext(a.Name), ".pptx") || a.MimeType == pptxMIME
+	})
 }
 
-// workspaceDecksIn imports fresh decks produced under a CLI session root
-// (its ws and home/tmp) into the attachment store of owner.
-func workspaceDecksIn(root string, owner int64, since, until time.Time) workspaceDeck {
-	userID := owner
-	var deck workspaceDeck
-	paths := recentDeckPathsIn(root, since, until)
-	if len(paths) == 0 {
-		return deck
+func workspaceDecks(userID int64, since, until time.Time) workspaceDeck {
+	return workspaceDecksIn(assistantSessionRoot(userID), userID, since, until, true)
+}
+
+// workspaceDecksIn imports fresh decks into the attachment store of owner.
+// Decks come from the CLI session (ws and home/tmp) and from the system temp
+// dir, where older presentation tools write even when they only reply
+// "done". Both sources are ranked together by mtime and the newest two win.
+// searchTemp only sets how far the temp dir is searched: a turn about a deck
+// walks every deck-named temp directory, other turns enter only directories
+// modified within the window, because the full walk made plain replies slow.
+func workspaceDecksIn(root string, owner int64, since, until time.Time, searchTemp bool) workspaceDeck {
+	paths := deckFilesUnder(filepath.Join(root, "ws"), 0)
+	paths = append(paths, deckFilesUnder(filepath.Join(root, "home", "tmp"), 0)...)
+	tempSince := since
+	if searchTemp {
+		tempSince = time.Time{}
 	}
+	tempPaths, _ := tempDirDeckFiles(tempSince)
+	return importRecentDecks(owner, append(paths, tempPaths...), since, until)
+}
+
+func importRecentDecks(owner int64, paths []string, since, until time.Time) workspaceDeck {
+	var deck workspaceDeck
+	paths = filterRecentRegularFiles(uniquePaths(paths), since, until)
 	sort.Slice(paths, func(i, j int) bool {
 		ai, _ := os.Stat(paths[i])
 		aj, _ := os.Stat(paths[j])
@@ -1023,7 +1043,7 @@ func workspaceDecksIn(root string, owner int64, since, until time.Time) workspac
 			continue
 		}
 		name := filepath.Base(path)
-		item, err := saveWorkbenchImage(userID, name, "application/vnd.openxmlformats-officedocument.presentationml.presentation", data)
+		item, err := saveWorkbenchImage(owner, name, pptxMIME, data)
 		if err != nil {
 			continue
 		}
@@ -1035,21 +1055,10 @@ func workspaceDecksIn(root string, owner int64, since, until time.Time) workspac
 	return deck
 }
 
-func recentDeckPathsIn(root string, since, until time.Time) []string {
-	var out []string
-	out = append(out, deckFilesUnder(filepath.Join(root, "ws"), 0)...)
-	out = append(out, deckFilesUnder(filepath.Join(root, "home", "tmp"), 0)...)
-	tmp, err := tempDirDeckFiles()
-	if err != nil {
-		return uniquePaths(out)
-	}
-	out = append(out, tmp...)
-	return filterRecentRegularFiles(uniquePaths(out), since, until)
-}
-
 // tempDirDeckFiles collects pptx files directly under the system temp dir and
-// inside temp subdirectories whose names look deck-related.
-func tempDirDeckFiles() ([]string, error) {
+// inside temp subdirectories whose names look deck-related. A non-zero since
+// skips directories not modified since then (see deckFilesModifiedSince).
+func tempDirDeckFiles(since time.Time) ([]string, error) {
 	entries, err := os.ReadDir(os.TempDir())
 	if err != nil {
 		return nil, err
@@ -1068,10 +1077,13 @@ func tempDirDeckFiles() ([]string, error) {
 		if !strings.Contains(lower, "ppt") && !strings.Contains(lower, "slide") && !strings.Contains(lower, "loopforge") {
 			continue
 		}
-		out = append(out, deckFilesUnder(path, 0)...)
+		out = append(out, deckFilesModifiedSince(path, since, 0)...)
 	}
 	return out, nil
 }
+
+// recentDeckGrace lets a deck written just before the turn started count.
+const recentDeckGrace = 30 * time.Second
 
 // filterRecentRegularFiles keeps regular files modified within
 // [since-30s, until]; a zero since/until leaves that side unbounded.
@@ -1082,7 +1094,7 @@ func filterRecentRegularFiles(paths []string, since, until time.Time) []string {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if !since.IsZero() && info.ModTime().Before(since.Add(-30*time.Second)) {
+		if !since.IsZero() && info.ModTime().Before(since.Add(-recentDeckGrace)) {
 			continue
 		}
 		if !until.IsZero() && info.ModTime().After(until) {
@@ -1094,8 +1106,24 @@ func filterRecentRegularFiles(paths []string, since, until time.Time) []string {
 }
 
 func deckFilesUnder(root string, depth int) []string {
+	return deckFilesModifiedSince(root, time.Time{}, depth)
+}
+
+// deckFilesModifiedSince walks root like deckFilesUnder, but with a non-zero
+// since it does not enter a directory last modified before since-30s. Adding
+// an entry updates a directory's mtime, so a deck written into a new
+// directory, or directly into an existing one, is still found without walking
+// old build trees. A deck overwritten in place, or added below an unchanged
+// directory, is only found by the full walk of a turn about a deck.
+func deckFilesModifiedSince(root string, since time.Time, depth int) []string {
 	if depth > 4 {
 		return nil
+	}
+	if !since.IsZero() {
+		info, err := os.Lstat(root)
+		if err != nil || !info.IsDir() || info.ModTime().Before(since.Add(-recentDeckGrace)) {
+			return nil
+		}
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -1107,16 +1135,12 @@ func deckFilesUnder(root string, depth int) []string {
 			break
 		}
 		name := entry.Name()
-		if name == "" || strings.HasPrefix(name, ".") {
+		if name == "" || strings.HasPrefix(name, ".") || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		path := filepath.Join(root, name)
-		info, err := entry.Info()
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
 		if entry.IsDir() {
-			out = append(out, deckFilesUnder(path, depth+1)...)
+			out = append(out, deckFilesModifiedSince(path, since, depth+1)...)
 			continue
 		}
 		if strings.EqualFold(filepath.Ext(name), ".pptx") {
@@ -1369,67 +1393,30 @@ func stripMediaPathsInContent(content string) string {
 	}
 	return string(out)
 }
-func validWorkbenchAttachmentID(id string) bool {
-	if len(id) != 32 {
-		return false
-	}
-	_, err := hex.DecodeString(id)
-	return err == nil
-}
+func validWorkbenchAttachmentID(id string) bool { return objectstore.ValidID(id) }
 func loadWorkbenchAttachment(userID int64, id string) (workbenchAttachmentRecord, string, error) {
-	var record workbenchAttachmentRecord
 	if !validWorkbenchAttachmentID(id) {
-		return record, "", os.ErrNotExist
+		return workbenchAttachmentRecord{}, "", os.ErrNotExist
 	}
 	dir := workbenchAttachmentDir(userID)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return record, "", err
+		return workbenchAttachmentRecord{}, "", err
 	}
 	defer root.Close()
-	// Keep metadata reads inside the owner's attachment directory, including
-	// when a stored file has been replaced by a symbolic link.
-	raw, err := root.ReadFile(id + ".json")
+	record, err := objectstore.ReadMetadata(root, id)
 	if err != nil {
-		return record, "", err
-	}
-	if err = json.Unmarshal(raw, &record); err != nil {
 		return record, "", err
 	}
 	return record, filepath.Join(dir, id+".bin"), nil
 }
-
 func openWorkbenchAttachment(userID int64, id string) (workbenchAttachmentRecord, *os.File, error) {
-	record, path, err := loadWorkbenchAttachment(userID, id)
+	record, _, err := loadWorkbenchAttachment(userID, id)
 	if err != nil {
 		return record, nil, err
 	}
-	file, err := os.OpenInRoot(workbenchAttachmentDir(userID), filepath.Base(path))
+	file, err := objectstore.OpenAttachment(context.Background(), workbenchAttachmentDir(userID), userID, record)
 	return record, file, err
-}
-
-// removeWorkbenchAttachment deletes the file and metadata of one attachment
-// from the owner's attachment directory and reports whether anything was
-// removed. Only well-formed ids are accepted and removal goes through
-// os.Root, so nothing outside that directory is touched.
-func removeWorkbenchAttachment(userID int64, id string) bool {
-	if userID <= 0 || !validWorkbenchAttachmentID(id) {
-		return false
-	}
-	root, err := os.OpenRoot(workbenchAttachmentDir(userID))
-	if err != nil {
-		return false
-	}
-	defer root.Close()
-	removed := false
-	for _, name := range []string{id + ".bin", id + ".json"} {
-		if err := root.Remove(name); err == nil {
-			removed = true
-		} else if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("remove attachment %s of user %d: %v", name, userID, err)
-		}
-	}
-	return removed
 }
 
 func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
@@ -1476,20 +1463,9 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	id := hex.EncodeToString(token)
-	if len(name) > 240 {
-		name = name[:240]
-	}
+	name = domain.ClipUTF8(name, 240)
 	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: http.DetectContentType(data), Size: int64(len(data))}, ProjectID: project}
-	dir := workbenchAttachmentDir(u.ID)
-	if err = os.MkdirAll(dir, 0700); err == nil {
-		err = os.WriteFile(filepath.Join(dir, id+".bin"), data, 0600)
-	}
-	raw, _ := json.Marshal(record)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, id+".json"), raw, 0600)
-	}
-	if err != nil {
-		os.Remove(filepath.Join(dir, id+".bin"))
+	if err = objectstore.SaveAttachment(c.Request.Context(), workbenchAttachmentDir(u.ID), u.ID, record, data); err != nil {
 		c.JSON(500, gin.H{"error": "保存附件失败"})
 		return
 	}
@@ -1552,17 +1528,26 @@ func (h *assistantHandlers) downloadAttachment(c *gin.Context) {
 			}
 		}
 	}
-	record, file, err := openWorkbenchAttachment(ownerID, c.Param("id"))
+	record, _, err := loadWorkbenchAttachment(ownerID, c.Param("id"))
 	if err != nil {
 		c.JSON(404, gin.H{"error": "附件不存在"})
 		return
 	}
-	defer file.Close()
 	// A viewer may only fetch files that are part of the transcript itself.
 	if readOnly && record.ProjectID != "" && record.ProjectID != sessionProject || !readOnly && !h.workbenchProjectAllowed(c, record.ProjectID, u.ID) {
 		c.JSON(403, gin.H{"error": "无权访问该项目"})
 		return
 	}
+	file, err := objectstore.OpenAttachment(c.Request.Context(), workbenchAttachmentDir(ownerID), ownerID, record)
+	if err != nil {
+		if record.Token != "" {
+			c.JSON(503, gin.H{"error": "附件暂时无法读取，请稍后重试"})
+			return
+		}
+		c.JSON(404, gin.H{"error": "附件不存在"})
+		return
+	}
+	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		c.JSON(404, gin.H{"error": "附件不存在"})
@@ -1653,8 +1638,7 @@ func runNodeAgentID(r domain.Run, id string) string {
 }
 
 func workflowVisibleToProject(wf domain.WorkflowDefinition, project string) bool {
-	project = strings.TrimSpace(project)
-	return project != "" && (wf.Generic || wf.ProjectID == project || wf.Shared)
+	return delivery.WorkflowVisibleToProject(wf, project)
 }
 
 func (h *assistantHandlers) issueBoundSOPs(issue domain.Issue, languages ...locale.Language) []gin.H {

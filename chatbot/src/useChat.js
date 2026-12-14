@@ -11,12 +11,12 @@ import {
   restoreStream,
   confirmationCaption,
 } from "./api";
-import { reviewedOperation, operationError } from "./operations.js";
+import { reviewedOperation, operationError, sessionWithDraftReceipt } from "./operations.js";
 import { displayProjectName, uiText } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
-import { useExecutionMachines } from "./useExecutionMachines.js";
-import { executionLocked } from "./execution-target.js";
+import { useExecutionMachines } from "./useExecutionMachines";
+import { executionLocked, nativeOnlyCloud } from "./execution-target";
 import { knownEffort, modelEffort } from "./effort.js";
 import { EXECUTORS, concreteModel, conversationEngine, engineModels, engineOfModel, personalEngineConfigured, validCustomModelID } from "./engines.js";
 import { readComposerPreference, useComposerOptions, writeComposerPreference } from "./composer-preferences.js";
@@ -119,7 +119,8 @@ function withSessionTitle(session, source) {
   return { ...session, title, displayTitle, titleEdited, titleGenerated };
 }
 
-export function useChat() {
+export function useChat(embedded = null) {
+  const scoped = !!embedded;
   const stopRequestRef = useRef(null);
   const accountDefaultsRef = useRef(null);
   const draftExecutorPicked = useRef(false);
@@ -133,7 +134,7 @@ export function useChat() {
     [loadedWorkspace, setLoadedWorkspace] = useState(null),
     [users, setUsers] = useState([]),
     [draftIssueId, setDraftIssueId] = useState(
-      new URLSearchParams(location.search).get("issueId") || "",
+      !scoped ? new URLSearchParams(location.search).get("issueId") || "" : "",
     ),
     [models, setModels] = useState([]),
     [catalogEngines, setCatalogEngines] = useState([]),
@@ -142,15 +143,16 @@ export function useChat() {
     [sessions, setSessions] = useState([]),
     [session, setSession] = useState(null),
     [activeId, setActiveId] = useState(
-      new URLSearchParams(location.search).get("session") || null,
+      scoped ? embedded.sessionId : new URLSearchParams(location.search).get("session") || null,
     ),
     // The last conversation reached by opening it rather than by creating it;
     // the header reveals that conversation's title once it has loaded.
     [revealId, setRevealId] = useState(activeId),
-    [projectId, setProjectId] = useState(initialProject),
+    [projectId, setProjectId] = useState(embedded?.projectId ?? initialProject),
     [selection, setSelection] = useState(() => ({ executor: storedExecutor(), model: null, effort: null })),
     [codeBuddyDefault, setCodeBuddyDefault] = useState({ id: "default", name: "默认" }),
     [sponsoredModels, setSponsoredModels] = useState([]),
+    [sharedEngines, setSharedEngines] = useState({}),
     [providerCatalogs, setProviderCatalogs] = useState({}),
     [generation, setGeneration] = useState(null),
     [stopRequest, setStopRequest] = useState(null),
@@ -212,6 +214,18 @@ export function useChat() {
       ? withSessionTitle(stored, renamed)
       : stored;
   }, []);
+  // On a deep link, give the initial transcript and its image elements a
+  // chance to reach the DOM before the catalogs start using the same sockets.
+  const [initialPreview] = useState(() => {
+    if (!activeId) return null;
+    let finish;
+    const settled = new Promise(resolve => { finish = resolve; });
+    return { id: activeId, settled, finish };
+  });
+  useEffect(() => {
+    if (initialPreview && (activeId !== initialPreview.id || session?.id === initialPreview.id))
+      initialPreview.finish();
+  }, [activeId, session?.id, initialPreview]);
   const readSession = useCallback(async (id, { recent = false, view = "" } = {}) => {
     const titlesAtRequest = renamedTitles.current;
     const mode = recent ? "recent" : view;
@@ -231,6 +245,7 @@ export function useChat() {
     return request;
   }, []);
   const refreshSessions = useCallback(async () => {
+    if (scoped) return;
     const titlesAtRequest = renamedTitles.current;
     const rows = (await api("/api/assistant/sessions") || [])
       .map((row) => mergeRenamedTitle(row, titlesAtRequest));
@@ -243,8 +258,9 @@ export function useChat() {
           : prev,
       );
     }
-  }, [mergeRenamedTitle]);
+  }, [mergeRenamedTitle, scoped]);
   const changeURL = useCallback((id) => {
+    if (scoped) return;
     const url = new URL(location.href);
     url.searchParams.delete("issueId");
     if (id) url.searchParams.set("session", id);
@@ -255,15 +271,16 @@ export function useChat() {
         { type: "agentflow-chat-session", sessionId: id || "" },
         location.origin,
       );
-  }, []);
+  }, [scoped]);
   const syncProject = useCallback((id) => {
     globalProject.current = id;
+    if (scoped) return;
     window.parent !== window &&
       window.parent.postMessage(
         { type: "agentflow-chat-project", projectId: id },
         location.origin,
       );
-  }, []);
+  }, [scoped]);
   const open = useCallback(
     (id) => {
       if (id === currentId.current && sessionRef.current?.id === id) return;
@@ -335,9 +352,10 @@ export function useChat() {
     setCatalogEngines(catalog.engines || []);
     setCodeBuddyDefault({ id: catalog.default || "default", name: "默认", efforts: catalog.defaultEfforts });
     setSponsoredModels(sponsoredModelList(catalog));
+    setSharedEngines(catalog.sharedEngines || {});
   }, []);
   useEffect(() => {
-    if (!user?.id || user.isGuest) {
+    if (scoped || !user?.id || user.isGuest) {
       setSteerOnSend(false);
       return;
     }
@@ -366,17 +384,33 @@ export function useChat() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("message", onMessage);
     };
-  }, [user?.id, user?.isGuest]);
+  }, [scoped, user?.id, user?.isGuest]);
   useEffect(() => {
     let current = true,
       timer,
       connectionError = "";
     async function load() {
       try {
+        const identityRead = api("/api/auth/current").then((auth) => {
+          if (current) setIdentity(auth.user);
+          if (!auth.user) initialPreview?.finish();
+        });
+        if (initialPreview) {
+          await identityRead;
+          if (!current) return;
+          // Let history and its images get the first network slots. A stalled
+          // transcript must not disable navigation or the model picker.
+          let deadline;
+          try {
+            await Promise.race([
+              initialPreview.settled,
+              new Promise(resolve => { deadline = setTimeout(resolve, 1200); }),
+            ]);
+          } finally { clearTimeout(deadline); }
+          if (!current) return;
+        }
         const [, projectRows, catalog, users, sandboxRows] = await Promise.all([
-          api("/api/auth/current").then((auth) => {
-            if (current) setIdentity(auth.user);
-          }),
+          identityRead,
           api("/api/projects"),
           api("/api/assistant/models"),
           api("/api/users"),
@@ -392,9 +426,6 @@ export function useChat() {
         const recovered = connectionError;
         setError((old) => (old === recovered ? "" : old));
         setReady(true);
-        // The history list fills the sidebar. It must not sit in front of the
-        // open conversation or the signal that the workbench can be shown.
-        void refreshSessions().catch(() => {});
       } catch (e) {
         if (!current) return;
         const retry = !e.status || e.status >= 500;
@@ -408,7 +439,7 @@ export function useChat() {
       current = false;
       clearTimeout(timer);
     };
-  }, [applyModelCatalog, refreshSessions]);
+  }, [applyModelCatalog, initialPreview]);
   const identityKnown = !!identity;
   useEffect(() => {
     if (!identityKnown || !activeId) return;
@@ -442,6 +473,7 @@ export function useChat() {
         setError((old) => (old === recovered ? "" : old));
       } catch (e) {
         if (!current || currentId.current !== activeId) return;
+        if (initialPreview?.id === activeId) initialPreview.finish();
         // The tail is already on screen. A failed full read still has to retry,
         // otherwise the composer stays blocked on messagesPartial.
         if (sessionRef.current?.id === activeId && !sessionRef.current.messagesPartial) return;
@@ -463,15 +495,15 @@ export function useChat() {
       current = false;
       clearTimeout(timer);
     };
-  }, [activeId, identityKnown, readSession, syncProject]);
+  }, [activeId, identityKnown, readSession, syncProject, initialPreview]);
   useEffect(() => {
-    if (!ready) return;
-    const timer = setInterval(
-      () => void refreshSessions().catch(() => {}),
-      10000,
-    );
+    if (scoped || !identityKnown) return;
+    // Listing this user's conversations does not need the model or sandbox catalog.
+    const refresh = () => void refreshSessions().catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 10000);
     return () => clearInterval(timer);
-  }, [ready, refreshSessions]);
+  }, [identityKnown, refreshSessions, scoped]);
   const titlePrompt = (session?.messages || []).find((message) => message.role === "user")?.content || "";
   useEffect(() => {
     if (!ready || !session?.id || session.titleEdited || session.titleGenerated) return;
@@ -735,6 +767,7 @@ export function useChat() {
     if (project && !canChatInProject(project, user)) setProjectId("");
   }, [ready, activeId, projectId, projects, user]);
   useEffect(() => {
+    if (scoped) return;
     const listener = (e) => {
       if (
         e.source !== window.parent ||
@@ -779,13 +812,13 @@ export function useChat() {
           location.origin,
         );
     return () => window.removeEventListener("message", listener);
-  }, [ready]);
+  }, [ready, scoped]);
   // The composer can restore this user's draft once their identity is known.
   // The chat already renders its own loading state for a pending transcript.
   useEffect(() => {
-    if (identityKnown && window.parent !== window)
+    if (!scoped && identityKnown && window.parent !== window)
       window.parent.postMessage({ type: "agentflow-chat-visible" }, location.origin);
-  }, [identityKnown]);
+  }, [identityKnown, scoped]);
   const missingKey = !!user && !user.codeBuddyApiKeyConfigured;
   // Without their own key users chat on the platform's shared key, limited to
   // the models the administrator allowed (the first is the default).
@@ -796,9 +829,9 @@ export function useChat() {
   }
   const runnerId = composerRunnerId(session);
   const runner = executionMachines.machines.find(machine => machine.id === runnerId && machine.ownerUserId === user?.id);
-  const checkServerCLI = executionMachines.machinesReady && !runnerId &&
+  const checkServerCLI = executionMachines.machinesReady && !runnerId && !executionMachines.cloudPool?.configured &&
     !(session?.executionTarget?.pool === "cloud" && session.executionTarget.runnerId) &&
-    !session?.runId && session?.runtimeMode !== "workspace";
+    !session?.runId && !embedded?.runId && session?.runtimeMode !== "workspace";
   const availableExecutors = EXECUTORS.flatMap(item => {
     if (usesRunnerLogin(runner, item.id)) return [{ ...item, detail: "使用执行机器上的本机登录态。" }];
     const option = catalogEngines.find(engine => engine.id === item.id);
@@ -845,7 +878,9 @@ export function useChat() {
       ? (providerCatalog?.models || []).filter((model) => concreteModel(model, executor))
       : listed;
     const canEnterCustomModel = usesProviderCatalog && !useLogin && !!providerCatalog?.customModel && !executorModels.length;
-    const sponsored = codeBuddy && missingKey && !user.isGuest && !!sponsoredModel;
+    const allowed = !useLogin && !user?.isGuest && !personalEngineConfigured(user, executor)
+      ? (codeBuddy && missingKey ? sponsoredModels : sharedEngines[executor]) ?? [] : [];
+    const sponsored = allowed.length > 0;
     const listedModel = findExecutorModel(executorModels, executor, model);
     const concrete = concreteModel({ id: model }, executor);
     const changedDraftRunner = conversation?.executionTarget?.pool === "runner" &&
@@ -863,7 +898,8 @@ export function useChat() {
       inheritsDefault ? (codeBuddy ? codeBuddyDefault.id : providerCatalog?.default) : null,
       draft && (!saved || canEnterCustomModel) ? readComposerPreference(`model.${executor}`) : null,
     );
-    const availableModel = sponsored && !sponsoredModels.includes(selectedModel) ? sponsoredModel : selectedModel;
+    const availableModel = sponsored && !allowed.includes(unprefixedModel(executor,selectedModel)) ?
+      (codeBuddy ? allowed[0] : executor + ":" + allowed[0]) : selectedModel;
     const catalogEntry = findExecutorModel(executorModels, executor, availableModel);
     const activeModel = catalogEntry?.id ?? availableModel;
     const requestedModelId = unprefixedModel(executor, availableModel);
@@ -886,7 +922,7 @@ export function useChat() {
     const activeEffort = modelEffort(activeModelEntry, preferredEffort || legacyEffort);
     return {
       personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
-      sponsored, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
+      sponsored, allowed, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
     };
   }
   const composerModel = resolveComposerModel({ executor, model, effort }, session, !activeId);
@@ -1011,8 +1047,8 @@ export function useChat() {
 
   function chooseModel(id) {
     if (sessionLoading() || replyStatePending()) return false;
-    if (sponsored && !sponsoredModels.includes(id)) {
-      setError(sponsoredModelMessage(sponsoredModels));
+    if (sponsored && !composerModel.allowed.includes(unprefixedModel(executor,id))) {
+      setError(sponsoredModelMessage(composerModel.allowed));
       return false;
     }
     const entry = executorModels.find((item) => item.id === id);
@@ -1267,9 +1303,17 @@ export function useChat() {
     }
     if (sandboxBusyRef.current) { setError("运行环境仍在保存，请稍后发送。"); return false; }
     if (executionMachines.machineSavingRef.current) { setError("执行机器仍在保存，请稍后发送。"); return false; }
-    if (!executionLocked(sessionRef.current) && !executionMachines.machinesReady) {
+    if (!scoped && !executionLocked(sessionRef.current) && !executionMachines.machinesReady) {
       setError(executionMachines.machineError || "执行机器仍在加载，请稍后发送。");
       return false;
+    }
+    if (!executionLocked(sessionRef.current) && nativeOnlyCloud(executionMachines)) {
+      const selected = sessionRef.current?.sandboxProfileId || (!currentId.current && sandboxProfileId);
+      const profile = selected && sandboxes.find(row => row.id === selected);
+      if (profile && !["native", "bwrap"].includes(profile.driver)) {
+        setError("当前云端仅支持 Linux 轻量隔离。请切换运行环境，或选择支持该沙箱的执行机器。");
+        return false;
+      }
     }
     // Claim the send and its target before a credential check can yield.
     let s = sessionRef.current?.id === currentId.current ? sessionRef.current : null;
@@ -1307,7 +1351,7 @@ export function useChat() {
       const chosen = await modelForRequest({ executor, model, effort }, s, composerModel);
       if (!s) {
         const id = newId();
-        s = await write(
+        s = scoped ? await embedded.createSession() : await write(
           sessionPath(id),
           {
             id,
@@ -1318,7 +1362,8 @@ export function useChat() {
             executionTarget: {pool: executionMachines.defaultRunnerId ? "runner" : "cloud", runnerId: executionMachines.defaultRunnerId || ""},
             ...chosen,
             executor,
-            title: text.trim().slice(0, 36) || "图片与文件",
+            // Characters, not UTF-16 units: half an emoji is stored as "�".
+            title: Array.from(text.trim()).slice(0, 36).join("") || "图片与文件",
             approvalUserId: approval.approvalUserId,
             messages: [],
           },
@@ -1558,7 +1603,7 @@ export function useChat() {
         throw Error("这条建议已经处理过，不能执行。");
       }
       try {
-        Object.assign(draft, reviewedOperation(draft, review));
+        draft = reviewedOperation(draft, review);
       } catch (error) {
         if (error.draftChanged && currentId.current === id) setSession(stored);
         throw error;
@@ -1591,8 +1636,7 @@ export function useChat() {
           ),
         );
       executed = true;
-      draft.saved = true;
-      draft.savedResult = result.result.structuredContent?.data || null;
+      draft = { ...draft, saved: true, savedResult: result.result.structuredContent?.data || null };
       if (PROJECT_LIST_TOOLS.has(draft.tool)) {
         // A project created or removed here must show up in both project
         // pickers right away, not after a hard refresh of the page.
@@ -1605,10 +1649,18 @@ export function useChat() {
             location.origin,
           );
       }
-      stored.messages[messageIndex].content = JSON.stringify(reply);
-      const saved = await write(sessionPath(id), {
-        ...stored, title: undefined, titleEdited: undefined, titleGenerated: undefined,
-      }, "PUT");
+      let saved = stored;
+      for (let attempt = 0; ; attempt++) {
+        const update = sessionWithDraftReceipt(stored, saved, messageIndex, draftIndex, draft);
+        if (!update) break; // The receipt was committed before its response was lost.
+        try {
+          saved = await write(sessionPath(id), update, "PUT");
+          break;
+        } catch (error) {
+          if (attempt >= 2 || (error.status && error.status !== 409 && error.status < 500)) throw error;
+          saved = await readSession(id);
+        }
+      }
       if (currentId.current === id) {
         setSession(saved);
         // Confirmation resumes the original goal, while subsequent writes still
@@ -1838,6 +1890,7 @@ export function useChat() {
     sponsored,
     sponsoredModel,
     sponsoredModels,
+    sharedEngines,
     generation,
     live,
     error,

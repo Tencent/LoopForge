@@ -4,6 +4,18 @@ import { displayCopy, isEnglishUI, uiText } from "./display-copy.js";
 // retain their original position; completion events never create duplicate rows.
 export function mergeActivity(previous = [], events = []) {
   const steps = previous.map((step) => ({ ...step }));
+  // History pages contain a start and finish record for each tool. Build the
+  // index only on batch replay, retaining first-match semantics and short streams.
+  const byId = events.length > 16 ? new Map() : null;
+  let indexed = 0;
+  function findStep(id) {
+    if (!byId) return steps.find((step) => step.id === id);
+    while (indexed < steps.length) {
+      const entry = steps[indexed++];
+      if (!byId.has(entry.id)) byId.set(entry.id, entry);
+    }
+    return byId.get(id);
+  }
   const closeThinking = (at) => {
     const last = steps.at(-1);
     if (last && last.kind !== "tool" && !last.finishedAt)
@@ -14,7 +26,7 @@ export function mergeActivity(previous = [], events = []) {
     // A subagent's own steps and report nest under the Agent call that
     // dispatched it, so Main Bot's process stays its own.
     if (event.parent) {
-      let host = steps.find((step) => step.id === event.parent);
+      let host = findStep(event.parent);
       if (!host) {
         host = { id: event.parent, kind: "tool", tool: "Agent", detail: "", text: "", startedAt: at };
         steps.push(host);
@@ -31,6 +43,8 @@ export function mergeActivity(previous = [], events = []) {
       continue;
     }
     if (event.kind === "answerReset") {
+      byId?.clear();
+      indexed = 0;
       for (let i = steps.length - 1; i >= 0; i--) {
         if (steps[i].kind === "text") steps.splice(i, 1);
       }
@@ -38,6 +52,14 @@ export function mergeActivity(previous = [], events = []) {
     if ((event.kind === "answer" || event.kind === "text") && event.text) {
       const incoming = event.text;
       const trimmed = incoming.trim();
+      // Some CLIs open a tool block just before the final punctuation delta.
+      if (steps.at(-1)?.kind === "tool" && /^[。！？；，、：]+$/u.test(trimmed)) {
+        const previousText = steps.findLast((item) => item.kind === "text");
+        if (previousText) {
+          previousText.text += trimmed;
+          continue;
+        }
+      }
       // A finished assistant block repeats a paragraph that already streamed
       // before the tool. Keep the original position.
       if (
@@ -105,8 +127,10 @@ export function mergeActivity(previous = [], events = []) {
     if (event.kind === "tool") {
       closeThinking(at);
       const id = event.id || `tool-${sequence ?? steps.length}`;
-      const existing = steps.find((step) => step.id === id);
+      const existing = findStep(id);
       if (existing) {
+        if (event.argumentBytes > 0 && !existing.finishedAt)
+          existing.argumentBytes = Math.max(existing.argumentBytes || 0, event.argumentBytes);
         if (event.detail) existing.detail = event.detail;
         if (event.tool) existing.tool = event.tool;
         if (event.subagent) existing.subagent = event.subagent;
@@ -123,6 +147,7 @@ export function mergeActivity(previous = [], events = []) {
           tool: event.tool,
           detail: event.detail || "",
           text: event.text || "",
+          ...(event.argumentBytes > 0 ? { argumentBytes: event.argumentBytes } : {}),
           startedAt: at,
           ...(event.subagent ? { subagent: event.subagent } : {}),
           ...(event.role ? { role: event.role } : {}),
@@ -132,7 +157,7 @@ export function mergeActivity(previous = [], events = []) {
         });
     }
     if (event.kind === "toolDone") {
-      const step = steps.find((step) => step.id === event.id);
+      const step = findStep(event.id);
       if (step) {
         step.finishedAt ||= at || "done";
         step.failed = !!event.failed;
@@ -150,14 +175,15 @@ export function mergeActivity(previous = [], events = []) {
         });
     }
     if (event.kind === "status" && event.text) {
+      const latest = steps.at(-1);
+      if (latest?.kind === "status" && latest.text === event.text && !latest.finishedAt) continue;
       closeThinking(at);
-      if (steps.at(-1)?.kind !== "status" || steps.at(-1)?.text !== event.text)
-        steps.push({
-          id: `status-${sequence ?? steps.length}`,
-          kind: "status",
-          text: event.text,
-          startedAt: at,
-        });
+      steps.push({
+        id: `status-${sequence ?? steps.length}`,
+        kind: "status",
+        text: event.text,
+        startedAt: at,
+      });
     }
   }
   return steps;
@@ -504,6 +530,9 @@ export function activityForReply(message, generation, liveSteps = []) {
 // Status events retain their original text when saved. Translate them here so
 // the same text in a user-authored title stays outside the status translations.
 const englishActivityStatuses = new Map([
+  ["正在准备工作区…", "Preparing the workspace…"],
+  ["镜像已就绪，正在启动工作区…", "Image ready. Starting the workspace…"],
+  ["执行器已就绪，正在等待模型响应…", "Executor ready. Waiting for the model…"],
   ["已连接模型，开始思考…", "Connected to the model. Thinking…"],
   ["正在提交回答…", "Submitting the reply…"],
   ["继续执行尚未完成的步骤…", "Continuing the remaining steps…"],

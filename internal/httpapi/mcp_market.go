@@ -333,6 +333,7 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 		return
 	}
 	server := input.Server
+
 	baseID := strings.TrimSpace(server.ID)
 	server.MarketID = ""
 	server.Scope = strings.TrimSpace(input.Scope)
@@ -362,11 +363,18 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择项目级或个人级"})
 		return
 	}
+	if !validateNameLength(c, server.Name) {
+		return
+	}
 	if baseID == "" {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "自定义 MCP 需要标识"})
 		return
 	}
 	server.ID = destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "custom-"+baseID, server.Scope, ownerKey)
+	if err := domain.ValidateResourceID(server.ID); err != nil {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "MCP " + err.Error()})
+		return
+	}
 	saved, err := h.repo.SaveMCPServers(repo.MCPServerChange{Definition: server})
 	if errors.Is(err, repo.ErrMCPServerChanged) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "当前范围已经存在相同标识的自定义 MCP"})

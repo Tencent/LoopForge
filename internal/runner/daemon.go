@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -30,6 +31,7 @@ import (
 // only makes outbound connections: HTTPS for durable task data and one WSS
 // control channel for low-latency server push (cli-connect.md).
 type Daemon struct {
+	inventoryMu           sync.Mutex
 	conversationProcesses runtime.ConversationProcessPool
 	conversationMu        sync.Mutex
 	conversationForward   runtime.ConversationToolForward
@@ -45,7 +47,7 @@ type Daemon struct {
 	running              int32
 	registerMu           sync.Mutex
 	controlMu            sync.RWMutex
-	controls             map[string]chan string
+	controls             map[string]taskControlState
 	pendingControls      map[string]string
 	wsOnline             atomic.Bool
 	updateMu             sync.RWMutex
@@ -98,6 +100,11 @@ type daemonState struct {
 }
 
 func (st daemonState) usable() bool {
+	if domain.IsOpenSandboxRunner(st.RunnerID) {
+		// Managed tokens live for only five minutes. A restart must resume
+		// the unexpired, server-bound session, not replay the single-use ticket.
+		return st.ServerURL != "" && st.SessionToken != "" && st.ExpiresAt.After(time.Now())
+	}
 	return st.RunnerID != "" && st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute)))
 }
 
@@ -151,7 +158,7 @@ func New(cfg Config) (*Daemon, error) {
 		log.Printf("repository cache disabled: %v", err)
 	}
 	d := &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
-		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1),
+		controls: map[string]taskControlState{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1),
 		workspaceRoots: roots}
 	if cfg.BootstrapToken == "" {
 		state, err := d.loadState()
@@ -177,17 +184,26 @@ func trimTrailingSlash(s string) string {
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	started := time.Now()
 	if err := d.ensureRegistered(ctx); err != nil {
 		return err
 	}
-	d.refreshRuntimes(ctx)
+	// A successful scan always includes the built-in runtimes. Preserve
+	// the startup retry when discovery could not acquire a managed lease.
+	if len(d.currentRuntimes()) == 0 && ctx.Err() == nil {
+		d.refreshRuntimes(ctx)
+	}
+	log.Printf("runner ready to claim tasks in %s", time.Since(started).Round(time.Millisecond))
 	claimCtx, cancelClaim := context.WithCancel(ctx)
 	defer cancelClaim()
 	d.cancelClaimLoop = cancelClaim
 	if goruntime.GOOS == "darwin" && !d.cfg.DisableAutoUpdate {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
+	go runtime.MaintainRepositoryCaches(ctx)
 	go d.rescanLoop(ctx, 5*time.Minute)
+	sweepDone := make(chan struct{})
+	go func() { defer close(sweepDone); d.sweepRunSandboxes(ctx) }()
 	heartbeatDone := make(chan struct{})
 	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
 	controlDone := make(chan struct{})
@@ -202,6 +218,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	<-controlDone
 	d.maintenance.jobs.Wait()
 	<-heartbeatDone
+	<-sweepDone
 	if d.dockerHelperSyncDone != nil {
 		<-d.dockerHelperSyncDone
 	}
@@ -320,6 +337,7 @@ func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()
 	defer d.registerMu.Unlock()
 	if d.client.sessionToken() != "" {
+		d.refreshRuntimes(ctx)
 		return nil
 	}
 	st, err := d.loadState()
@@ -336,6 +354,8 @@ func (d *Daemon) ensureRegistered(ctx context.Context) error {
 		st = daemonState{RunnerID: st.RunnerID}
 	}
 	if st.usable() {
+		// A resumed session bypasses registerLocked and needs a fresh scan.
+		d.refreshRuntimes(ctx)
 		d.client.SetSession(st.SessionToken)
 		if st.ServerURL == "" {
 			st.ServerURL = d.cfg.ServerURL
@@ -404,6 +424,7 @@ func (d *Daemon) reregister(ctx context.Context) error {
 // ---------- runtime discovery ----------
 
 func (d *Daemon) refreshRuntimes(ctx context.Context) {
+	started := time.Now()
 	var runtimes []domain.RunnerRuntime
 	if d.cfg.ManagedCLIRoot == "" {
 		runtimes = DetectRuntimes(ctx, d.cfg.ExtraBinaries)
@@ -415,9 +436,13 @@ func (d *Daemon) refreshRuntimes(ctx context.Context) {
 			return
 		}
 	}
+	if ctx.Err() != nil {
+		return // never publish a partially canceled scan
+	}
 	d.mu.Lock()
 	d.runtimes = runtimes
 	d.mu.Unlock()
+	log.Printf("runner runtime discovery: %d runtimes in %s", len(runtimes), time.Since(started).Round(time.Millisecond))
 }
 
 func (d *Daemon) currentRuntimes() []domain.RunnerRuntime {
@@ -453,7 +478,6 @@ func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
 			if d.dockerHelperSyncDone != nil {
 				helperSynced = d.refreshDockerRunnerHelper(ctx, helperSynced)
 			}
-			d.reapIdleRunSandboxes(ctx, runSandboxIdleTTL)
 		}
 	}
 }
@@ -605,6 +629,10 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	// locks, cloning repositories, creating sandboxes and collecting outputs too.
 	ctx, stopLease := d.keepTaskLease(ctx, task, leaseRenewInterval)
 	defer stopLease()
+	ctx, cancelTask := context.WithCancel(ctx)
+	defer cancelTask()
+	d.registerTaskControl(task.ID, cancelTask)
+	defer d.unregisterTaskControl(task.ID)
 	ctx = runtime.WithProjectCredentialEnv(ctx, task.ProjectCredentialEnv)
 	ctx = d.withDockerRunnerHelperWait(ctx)
 	ctx = gitwork.WithSSHKnownHosts(ctx, task.GitSSHKnownHosts)
@@ -618,8 +646,6 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		releaseGate = onceRelease(gate.RUnlock)
 	}
 	defer releaseGate()
-	d.registerTaskControl(task.ID)
-	defer d.unregisterTaskControl(task.ID)
 	log.Printf("task %s claimed (provider=%s attempt=%d)", task.ID, task.Provider, task.Attempt)
 
 	var result execResult
@@ -630,6 +656,8 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		workspaceErr = d.bindWorkspace(relativeWorkspaceOwner(task.Workspace), true)
 	}
 	switch {
+	case ctx.Err() != nil:
+		result = execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:
@@ -653,7 +681,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	case task.Command != "":
 		// Terminal task (verification gate / sandbox-side command).
 		result = d.executeTerminal(ctx, task)
-		if result.status == domain.RunnerTaskSuccess {
+		if ctx.Err() == nil && result.status == domain.RunnerTaskSuccess {
 			artifacts = collectRunnerInvocationArtifacts(d.taskWorkspace(task), task.Invocation)
 		}
 	case task.Invocation != nil:
@@ -677,7 +705,13 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		}
 	}
 
-	d.uploadTaskOutputs(ctx, task, result.outputs)
+	if ctx.Err() == nil && result.status != domain.RunnerTaskCanceled {
+		d.uploadTaskOutputs(ctx, task, result.outputs)
+	}
+	if ctx.Err() != nil || result.status == domain.RunnerTaskCanceled {
+		result = execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}
+		artifacts = nil
+	}
 	if task.Invocation != nil && result.status == domain.RunnerTaskFailed {
 		if result.outputs == nil {
 			result.outputs = &domain.RunnerTaskOutputs{}
@@ -898,7 +932,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 		defer closeGit()
 		command = runtime.WithCommandEnvironment(command, gitEnv)
-		cleanup, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, task.Invocation.GitSSHKeys)
+		cleanup, err := runtime.BindRunGitTransport(ctx, sandbox, workspace, &command, task.Invocation.GitSSHKeys)
 		if err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}
 		}
@@ -912,12 +946,16 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		}
 	}
 	var result execResult
+	command, cleanupTemp := runtime.WithScriptTemporaryDirectory(workspace, sandbox, command)
+	defer cleanupTemp()
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
 		result = d.executeProcess(ctx, task, command.Argv, runtime.CommandEnvironment(command))
 	}
-	result.outputs = collectTaskOutputs(workspace, task.Invocation, baseline)
+	if result.status != domain.RunnerTaskCanceled {
+		result.outputs = collectTaskOutputs(ctx, workspace, task.Invocation, baseline)
+	}
 	return result
 }
 
@@ -982,6 +1020,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("check prior outputs: %v", err)}, nil
 	}
 	finish := func(result execResult) (execResult, map[string]string) {
+		if ctx.Err() != nil || result.status == domain.RunnerTaskCanceled {
+			return execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}, nil
+		}
 		// The engine can accept a gate and its artifacts after a provider stream
 		// drops its final event. Publish the index in that case too.
 		missingTerminal := !repositoryFallback && strings.Contains(result.errMsg, "without a terminal result")
@@ -1000,7 +1041,10 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 				return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), exitCode: 1}, nil
 			}
 		}
-		result.outputs = collectTaskOutputs(workspace, inv, baseline)
+		result.outputs = collectTaskOutputs(ctx, workspace, inv, baseline)
+		if ctx.Err() != nil {
+			return execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped"}, nil
+		}
 		if result.status != domain.RunnerTaskSuccess {
 			return result, nil
 		}
@@ -1042,8 +1086,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			Language:       inv.Language,
 			GateResultPath: inv.GateResultPath, Repositories: invocationRepositoryContexts(inv),
 			BrowserMCP: browserMCP, RunnerLogin: inv.CredentialSource == domain.RuntimeAuthLocal,
-			DisableBrowser:     inv.DisableBrowser,
-			CodexContextWindow: inv.CodexContextWindow,
+			DisableBrowser:         inv.DisableBrowser,
+			CodexContextWindow:     inv.CodexContextWindow,
+			ProjectCredentialNames: slices.Sorted(maps.Keys(task.ProjectCredentialEnv)),
 		},
 		Driver: driver,
 	})
@@ -1155,7 +1200,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	command := prepared.Command
 	command.Argv = argv
 	command = runtime.WithCommandEnvironment(command, commandEnv)
-	stopSSH, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, gitSSHKeys)
+	stopSSH, err := runtime.BindRunGitTransport(ctx, sandbox, workspace, &command, gitSSHKeys)
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}, nil
 	}
@@ -1237,6 +1282,8 @@ func invocationRepositoryContexts(inv *domain.RunnerInvocation) []domain.Reposit
 			WorkspaceDir:              repository.Dir,
 			CloneURL:                  repository.CloneURL,
 			BaseBranch:                repository.Ref,
+			ReferenceOnly:             repository.ReferenceOnly,
+			ReadOnly:                  repository.ReferenceOnly,
 			WorkBranch:                repository.WorkBranch,
 			RequireExistingWorkBranch: repository.RequireExistingWorkBranch,
 			CreateNewWorkBranch:       repository.CreateNewWorkBranch,
@@ -1423,7 +1470,7 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 	// The clone's credential helper is scoped to the command. Origin keeps
 	// the clean URL and the token never lands in .git/config.
 	ref, workBranch := strings.TrimSpace(repo.Ref), strings.TrimSpace(repo.WorkBranch)
-	options := gitwork.CloneOptions{Shallow: repo.ShallowClone}
+	options := gitwork.CloneOptions{Shallow: repo.ShallowClone || repo.ReferenceOnly}
 	var args []string
 	if ref != "" {
 		args = append(args, "--branch", ref)
@@ -1449,6 +1496,9 @@ func cloneRepository(ctx context.Context, workspace string, repo *domain.RunnerR
 		var cancel context.CancelFunc
 		cloneCtx, cancel = context.WithTimeout(cloneCtx, watch.Timeout)
 		defer cancel()
+	}
+	if repo.ReferenceOnly {
+		return gitwork.PrepareReferenceCheckout(cloneCtx, workspace)
 	}
 	if repo.RequireExistingWorkBranch {
 		return checkoutExistingRepositoryBranch(cloneCtx, workspace, repo)
@@ -1601,7 +1651,7 @@ func runnerCloneWatch(repo *domain.RunnerRepository) procwatch.Options {
 func cloneOutput(out []byte, token string) string {
 	detail := gitwork.Redact(strings.TrimSpace(string(out)), token)
 	if len(detail) > 300 {
-		detail = detail[len(detail)-300:]
+		detail = domain.TailUTF8(detail, 300)
 	}
 	return detail
 }

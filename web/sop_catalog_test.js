@@ -21,6 +21,10 @@ const ctx = {
   percent: n => `${Math.round(n || 0)}%`,
   formatTimestamp: v => (v ? 'T' : ''),
   catalogGeneric: item => !!item?.generic,
+  // The real helpers live in app/projects.js, which this harness does not
+  // load; both are pure naming helpers with no dependencies of their own.
+  workflowDisplayName: wf => wf?.name || wf?.id || '',
+  workflowNameIsBuiltin: wf => Boolean(wf) && (wf.id === 'welcome-workflow' || wf.generic === true || (wf.projectId || '') === 'platform'),
   isPreviewBuildNode: id => id === "af-preview-build",
   workflowPreviewExecutor: wf => wf?.preview?.executorId || 'codebuddy',
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
@@ -29,9 +33,11 @@ const ctx = {
   lfT: zh => zh,
   userById: () => ({}),
   runMatchesFilter: (run, filter) => filter === 'active' ? run.status === 'running' : run.status === filter,
-  runLiveState: run => run.status === 'waiting' ? 'waiting' : run.failing ? 'failing' : run.status === 'running' ? 'active' : '',
+  runLiveState: run => ['running','waiting'].includes(run.status) ? (run.nodes?.a?.status === 'failed' ? 'failedstep' : run.status === 'running' ? 'active' : 'waiting') : '',
+  sopSettledStepFailures: run => ['failed','cancelled'].includes(run.status) && Object.values(run.nodes || {}).some(n => n?.status === 'failed'),
   requestAnimationFrame: fn => frames.push(fn),
   setTimeout: () => 0,
+  Date,
   clock: 1000,
   performance: { now: () => ctx.clock },
 };
@@ -140,16 +146,47 @@ const withLive = ctx.sopCatalogCard(wf('own'), new Map(), [
 assert.match(withLive, /<span><b>1<\/b>执行中<\/span>/);
 assert.match(withLive, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
 assert.ok(!withLive.includes('data-sop-failing'), 'no failed-step entry without such runs');
-const withFailing = ctx.sopCatalogCard(wf('own'), new Map(), [
-  {workflowId:'own',status:'running',failing:true},
+// Card counters follow runLiveState (the app passes liveRuns(), i.e. waiting
+// and running runs only): only an actively running run is counted as 执行中;
+// a run still finishing after a failed node is filed under 有节点失败 and gets
+// the error health badge instead of a plain running one.
+const withFailedStep = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'running',nodes:{a:{status:'failed'}}},
   {workflowId:'own',status:'running'}
 ]);
-assert.match(withFailing, /<span><b>1<\/b>执行中<\/span>/);
-assert.match(withFailing, /data-sop-failing="own"[^>]*><b>1<\/b>有节点失败/);
-assert.match(withFailing, /sop-badge tone-error[^"]*"[^>]*>.*有节点失败/);
+assert.ok(!withFailedStep.includes('>[1-9]</b>执行中'), 'a run finishing after a failed step is not running');
+assert.match(withFailedStep, /data-sop-failing="own"[^>]*><b>1<\/b>有节点失败/);
+assert.match(withFailedStep, /sop-badge tone-error[^"]*"[^>]*>.*有节点失败/);
+assert.match(withFailedStep, /<span><b>1<\/b>执行中<\/span>/, 'the sibling run that is still running keeps its counter');
+const waitingBesideFailure = ctx.sopCatalogCard(wf('own'), new Map(), [
+  {workflowId:'own',status:'waiting'},
+  {workflowId:'own',status:'waiting',nodes:{a:{status:'failed'}}}
+]);
+assert.match(waitingBesideFailure, /data-sop-waiting="own"[^>]*><b>1<\/b>待确认/);
+assert.match(waitingBesideFailure, /data-sop-failing="own"[^>]*><b>1<\/b>有节点失败/);
+assert.deepStrictEqual({...ctx.sopRunCounts([
+  {workflowId:'own',status:'running',nodes:{a:{status:'failed'}}},
+  {workflowId:'own',status:'running'},
+  {workflowId:'own',status:'waiting'},
+  {workflowId:'own',status:'waiting',nodes:{a:{status:'failed'}}}
+])}, {active:1,waiting:1,failing:2});
 assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 0, 1).key, 'failing');
 assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 1, 1, 1).key, 'failing', 'a failure is not hidden by a sibling wait');
 assert.strictEqual(ctx.metricHealth({ totalRuns: 2 }, 0, 1, 0).key, 'waiting');
+assert.strictEqual(ctx.sopHealthTone({ label: 'A step failed' }).tone, 'error', 'English health labels keep their tone');
+assert.strictEqual(ctx.sopHealthTone({ label: '有节点失败' }).tone, 'error');
+assert.strictEqual(ctx.sopHealthTone({ label: 'Failed' }).tone, 'error', 'the shared English Failed label stays red');
+
+assert.strictEqual(ctx.sopHealthTone({ label: 'Running' }).tone, 'info');
+assert.strictEqual(ctx.sopHealthTone({ label: '从未运行' }).tone, ctx.sopHealthTone({ label: 'Never run' }).tone);
+// A settled run whose steps failed counts in the card and in the shared failing count.
+const settledOnly=[{workflowId:'own',status:'failed',nodes:{a:{status:'failed'}}}];
+assert.strictEqual(ctx.sopSettledFailureCount(settledOnly), 1);
+assert.strictEqual(ctx.sopSettledFailureCount([{workflowId:'own',status:'succeeded',nodes:{a:{status:'succeeded'}}}]), 0);
+assert.strictEqual(ctx.sopSettledFailureCount([{workflowId:'own',status:'running',nodes:{a:{status:'failed'},b:{status:'running'}}}]), 0, 'open failures are counted once, by sopRunCounts');
+const mixed=ctx.sopFailingSummary([...settledOnly,{workflowId:'own',status:'running',nodes:{a:{status:'failed'},b:{status:'running'}}}]);
+assert.strictEqual(mixed.open, 1); assert.strictEqual(mixed.settled, 1); assert.strictEqual(mixed.failing, 2);
+assert.match(ctx.sopRunKpis(wf('own'),{totalRuns:2,succeededRuns:0,failedRuns:1},{active:0,waiting:0,failing:mixed.failing,summary:mixed}), /data-sop-failing="own"[^>]*title="[^"]*1[^"]*"[^>]*><b>2<\/b>有节点失败/);
 assert.ok(adopted.includes('平台版 v2') && adopted.includes('项目副本草稿'));
 assert.strictEqual(tone({ totalRuns: 3, succeededRuns: 3 }), 'success');
 assert.strictEqual(tone({ totalRuns: 3, failedRuns: 1, succeededRuns: 2, lastRunStatus: 'failed' }), 'error');
@@ -265,6 +302,7 @@ class FakeEl {
 }
 const docListeners = {};
 const switched = [];
+const opened = [];
 Object.assign(ctx, {
   document: {
     body: { appendChild() {} },
@@ -274,6 +312,9 @@ Object.assign(ctx, {
   clone: v => JSON.parse(JSON.stringify(v)),
   renderWorkflowMeta() {}, renderCanvas() {}, renderProperties() {},
   switchView: name => switched.push(name),
+  // openSOPDesigner delegates to the guarded opener in app/flows.js, which
+  // this isolated harness does not load.
+  openWorkflowInDesigner: id => { opened.push(id); switched.push('flow'); return Promise.resolve(true); },
   toast() {},
 });
 Object.assign(ctx.window, { innerWidth: 1280, innerHeight: 800, addEventListener() {} });
@@ -298,6 +339,7 @@ click(openB);
 assert.ok(!menuOpen(), 'opening another card closes the menu');
 assert.strictEqual(moreA.attrs['aria-expanded'], 'false');
 assert.deepStrictEqual(switched, ['flow']);
+assert.deepStrictEqual(opened, ['own-shared']);
 
 click(moreA);
 click(cardB);

@@ -1,10 +1,12 @@
 package gitwork
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOfflineWorkspaceGitOverridesFSMonitor(t *testing.T) {
@@ -55,5 +57,86 @@ func TestWorkspaceInspectionRejectsMetadataOutsideRun(t *testing.T) {
 	}
 	if _, err := RunOfflineWorkspaceGit(t.Context(), root, "status", "--porcelain"); err == nil {
 		t.Fatal("workspace inspection accepted Git metadata outside its root")
+	}
+}
+
+func TestPatchInventoryDoesNotScanRemoteRefs(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("requires a POSIX executable wrapper")
+	}
+	_, dir := workBranchFixture(t)
+	if err := RecordBaseline(dir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// Observe the commands even if a failed lookup would silently fall back
+	// to the recorded SHA and produce the same inventory.
+	const wrapper = `#!/bin/sh
+for arg do
+  case "$arg" in
+    for-each-ref|merge-base|rev-list) echo "$arg" >> "${0%/*}/scan" ;;
+  esac
+done
+PATH="${PATH#*:}"
+exec git "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	check := func(names ...string) {
+		t.Helper()
+		inventory, err := PatchInventory(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if !strings.Contains(string(inventory), name) {
+				t.Fatalf("missing %s in %q", name, inventory)
+			}
+		}
+		if scan, err := os.ReadFile(filepath.Join(bin, "scan")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected history queries: %s (err=%v)", scan, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "first.txt"), []byte("first\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("first.txt")
+	workBranchGit(t, dir, "add", "first.txt")
+	workBranchGit(t, dir, "commit", "-qm", "first")
+	// A remote tracking ref pointing at our first commit must not hide it.
+	workBranchGit(t, dir, "update-ref", "refs/remotes/origin/other", "HEAD")
+	workBranchGit(t, dir, "commit", "--allow-empty", "-qm", "second")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("draft\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("first.txt", "README.md")
+}
+
+func TestPatchInventoryTimeoutWhileWaitingForIndex(t *testing.T) {
+	dir := t.TempDir()
+	unlock, err := lockPatchWorkspace(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := PatchInventoryContext(ctx, dir)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("got %v, want deadline exceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("inventory ignored cancellation while waiting for the index")
+	}
+	if _, err := DetectUndeliveredWorkContext(ctx, dir); err != context.DeadlineExceeded {
+		t.Fatalf("canceled checkout: %v", err)
 	}
 }

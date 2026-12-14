@@ -28,6 +28,7 @@ import (
 	"agentflow/internal/mcpserver"
 	"agentflow/internal/notification"
 	"agentflow/internal/observability"
+	"agentflow/internal/platformupdate"
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -79,15 +80,21 @@ type Server struct {
 	sshHostTrust    *sshHostTrustHandlers
 	httpsHostTrust  *httpsHostTrustHandlers
 	platformSetting *platformSettingsHandlers
+	platformUpdates *platformUpdateHandlers
 	httpHostTrust   *gitHTTPHostTrustHandlers
 	projects        *projectsHandlers
+	plugins         *pluginHandlers
+	memories        *memoryHandlers
+	squads          *squadHandlers
 	credentials     *projectCredentialsHandlers
 	insights        *insightsHandlers
 	businessDomains *businessDomainsHandlers
-	catalog         *catalogHandlers  // catalog.go
+	catalog         *catalogHandlers // catalog.go
+	assetBundles    *assetBundleHandlers
 	mcp             *mcpHandlers      // mcp.go
 	market          *marketHandlers   // mcp_market.go
 	skillhub        *skillhubHandlers // skillhub_market.go
+	integrations    *integrationHandlers
 	issues          *issuesHandlers   // issues.go（依赖 tasks/stream）
 	tasks           *tasksHandlers    // tasks.go
 	runs            *runsHandlers     // runs.go
@@ -163,6 +170,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 			return runnerControls.requestWorkspace(ctx, e.RunExecutionRunner(run), request)
 		}
 		e.ConfigureKnowledge(knowledgeExec)
+		e.PersonalCLIModel = personalCLIModel
 	}
 	api := &Server{
 		deps:            d,
@@ -173,15 +181,21 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		sshHostTrust:    &sshHostTrustHandlers{deps: d, hosts: s.SSHHostTrustRepo, runnerControls: runnerControls},
 		httpsHostTrust:  &httpsHostTrustHandlers{deps: d, hosts: s.HTTPSHostTrustRepo, lookupIP: net.DefaultResolver.LookupNetIP},
 		platformSetting: &platformSettingsHandlers{deps: d, envPublicURL: func() string { return notifications.PublicURL }},
+		platformUpdates: &platformUpdateHandlers{deps: d, catalog: platformupdate.NewCatalog()},
 		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.GitHTTPHostTrustRepo},
 		catalog:         &catalogHandlers{deps: d},
+		assetBundles:    &assetBundleHandlers{deps: d},
 		businessDomains: &businessDomainsHandlers{deps: d},
 		insights:        &insightsHandlers{deps: d},
 		projects:        &projectsHandlers{deps: d},
+		plugins:         &pluginHandlers{deps: d},
+		memories:        &memoryHandlers{deps: d},
+		squads:          &squadHandlers{deps: d},
 		credentials:     &projectCredentialsHandlers{deps: d},
 		mcp:             &mcpHandlers{deps: d},
 		market:          &marketHandlers{deps: d},
 		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv()},
+		integrations:    &integrationHandlers{deps: *d},
 		issues:          &issuesHandlers{deps: d, tasks: tasks, stream: stream},
 		tasks:           tasks,
 		runs:            &runsHandlers{deps: d, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
@@ -204,6 +218,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	if syncSvc != nil {
 		e.MergeIntoBranch = syncSvc.EnsureAndMergeBranchMR
 		e.FindBranchMR = syncSvc.FindBranchMR
+		e.FindRunBranchMR = syncSvc.FindRunBranchMR
+		e.FindBranchMRAsRun = syncSvc.FindBranchMRAsRun
 		e.FindBranchMRsInto = syncSvc.FindBranchMRsInto
 	}
 	// Wake long-polling CLI runners the moment the engine queues a task.
@@ -216,7 +232,11 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// deps 由所有领域共享，schedule 服务就绪后回填一次即全局可见。
 	d.schedule = sched
 	api.runners.startRunnerSweeper()
-	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
+	replayContext := context.Background()
+	if bg != nil && bg.sopDetectionContext != nil {
+		replayContext = bg.sopDetectionContext
+	}
+	go api.evolution.monitorReplays(replayContext, bg.gate())
 	if bg != nil && bg.sopDetectionContext != nil {
 		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
 		runAfterGate(bg.gate(), func() { api.issues.startDependencyDispatcher(bg.sopDetectionContext) })
@@ -292,6 +312,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/platform/accounts", api.users.platformAccounts)
 	g.PUT("/api/platform/accounts/:id/password", api.users.resetPlatformAccountPassword)
 	g.PUT("/api/platform/accounts/:id/disabled", api.users.setPlatformAccountDisabled)
+	g.GET("/api/platform/model-keys", api.users.platformModelKeyList)
+	g.GET("/api/platform/model-keys/:provider", api.users.platformModelKeys)
+	g.PUT("/api/platform/model-keys/:provider", api.users.platformModelKeys)
+	g.DELETE("/api/platform/model-keys/:provider", api.users.platformModelKeys)
+	g.POST("/api/platform/model-keys/:provider/probe", api.users.probePlatformModelKey)
+	// The single shared CodeBuddy key endpoint stays for older cached
+	// frontends; the page now calls /api/platform/model-keys/:provider.
 	g.GET("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.PUT("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
 	g.DELETE("/api/platform/codebuddy-key", api.users.platformCodeBuddyKey)
@@ -308,6 +335,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/platform/git-https-hosts/:host", api.httpsHostTrust.remove)
 	g.GET("/api/git-https-hosts", api.httpsHostTrust.choices)
 	g.GET("/api/platform/public-url", api.platformSetting.publicURL)
+	g.GET("/api/platform/updates", api.platformUpdates.versions)
+	g.POST("/api/platform/updates", api.platformUpdates.upgrade)
 	g.PUT("/api/platform/public-url", api.platformSetting.publicURL)
 	g.DELETE("/api/platform/public-url", api.platformSetting.publicURL)
 	g.GET("/api/platform/git-http-hosts", api.httpHostTrust.list)
@@ -340,6 +369,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	api.botIdentities = &botIdentityHandlers{deps: d, publicURL: api.notifications.service.PublicAddress}
 	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream}
+	api.squads.assistant = asst
+	api.issues.assistant = asst
 	e.SelectSOPSandbox = asst.selectSOPSandbox
 	e.GenerateSOPWorkBranch = asst.generateSOPWorkBranch
 	if schedulerEnabled() {
@@ -394,6 +425,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/assistant/attachments/:id", asst.downloadAttachment)
 	g.GET("/api/assistant/references", asst.workbenchReferences)
 	g.GET("/api/runs/:id/conversation", asst.runConversation)
+	g.GET("/api/runs/:id/nodes/:nodeId/conversation", asst.runNodeConversation)
+	g.POST("/api/runs/:id/nodes/:nodeId/conversation", asst.runNodeConversation)
 	g.GET("/api/runs/:id/control", api.runs.runControl)
 	g.POST("/api/assistant/sessions/:id/edit", asst.editSession)
 	g.GET("/api/issues/:id/conversations", asst.issueConversations)
@@ -428,10 +461,23 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/business-domain-report", api.businessDomains.report)
 	g.PUT("/api/projects/:id/business-domain", api.projects.businessDomainAssignment)
 	g.GET("/api/projects/:id/business-domain/history", api.projects.businessDomainAssignment)
+	g.GET("/api/assistant/memories", api.memories.library)
+	g.POST("/api/assistant/memories", api.memories.library)
+	g.PUT("/api/assistant/memories/:memoryId", api.memories.library)
+	g.DELETE("/api/assistant/memories/:memoryId", api.memories.library)
+	g.GET("/api/plugins", api.plugins.versions)
+	g.POST("/api/plugins", api.plugins.install)
+	g.PUT("/api/plugins/:pluginId/versions/:version", api.plugins.grants)
+	g.GET("/api/plugins/:pluginId/history", api.plugins.history)
+	g.GET("/api/projects/:id/plugins", api.plugins.project)
 	g.GET("/api/projects", api.projects.projects)
 	g.PUT("/api/projects", api.projects.projects)
 	g.POST("/api/projects", api.projects.projects)
 	g.GET("/api/projects/:id", api.projects.project)
+	g.POST("/api/projects/:id/asset-bundles/export", api.assetBundles.export)
+	g.POST("/api/projects/:id/asset-bundles/preview", api.assetBundles.preview)
+	g.POST("/api/projects/:id/asset-bundles/import", api.assetBundles.importAssets)
+	g.GET("/api/projects/:id/overview", api.projects.overview)
 	g.GET("/api/projects/:id/credentials", api.credentials.list)
 	g.POST("/api/projects/:id/credentials", api.credentials.save)
 	g.PUT("/api/projects/:id/credentials/:credentialId", api.credentials.save)
@@ -452,6 +498,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/issues", api.issues.issues)
 	g.POST("/api/issues", api.issues.issues)
 	g.POST("/api/issues/import-tapd", api.issues.importTAPD)
+	g.GET("/api/integrations", api.integrations.catalog)
+	g.POST("/api/issues/jira/preview", api.issues.previewJira)
+	g.POST("/api/issues/jira/import", api.issues.importJira)
+	g.POST("/api/issues/gitlab/preview", api.issues.previewGitLab)
+	g.POST("/api/issues/gitlab/import", api.issues.importGitLab)
+	g.POST("/api/issues/:id/tracker-preview", api.issues.previewTrackerPush)
+	g.POST("/api/issues/:id/tracker-push", api.issues.applyTrackerPush)
 	// master(net/http) 的 /api/issues/<id> 子树对任意方法先做存在性检查
 	//（404 JSON），再按 (子路径, method) 分派，不匹配的组合兜底 404 text。
 	// gin 用 Any 注册 + handler 内方法分派复刻该语义。
@@ -460,6 +513,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/attachments", api.issues.issue)
 	g.Any("/api/issues/:id/attachments/:attachmentId", api.issues.issue)
 	g.Any("/api/issues/:id/comments", api.issues.issue)
+	g.GET("/api/issues/:id/squad", api.squads.squad)
+	g.POST("/api/issues/:id/squad", api.squads.squad)
+	g.POST("/api/issues/:id/starter-roles", api.issues.createStarterRoles)
 	g.Any("/api/issues/:id/runs", api.issues.issue)
 	g.Any("/api/issues/:id/clarification", api.issues.issue)
 	g.Any("/api/issues/:id/chat-clarify", api.issues.issue)
@@ -472,6 +528,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/sops", api.issues.issue)
 	g.Any("/api/issues/:id/dispatch", api.issues.issue)
 	g.POST("/api/issues/:id/dispatch-preflight", api.issues.issue)
+	g.POST("/api/issues/:id/loop-plan", api.issues.issue)
 	rooms := &roomsHandlers{deps: d}
 	g.GET("/api/rooms", rooms.rooms)
 	g.POST("/api/rooms", rooms.rooms)
@@ -619,6 +676,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/knowledge/submissions/:id/reject", api.know.legacyReject)
 
 	// --- runs ---
+	g.GET("/api/approvals/badge", api.runs.approvalBadge)
 	g.GET("/api/runs", api.runs.runs)
 	g.POST("/api/runs", api.runs.runs)
 	g.POST("/api/runs/preflight", api.runs.runs)
@@ -697,6 +755,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	// --- runner management plane ---
 	g.GET("/api/runners", api.runners.runners)
+	g.GET("/api/runners/resources", api.runners.executionResources)
+	g.POST("/api/runners/opensandbox/attachment", api.runners.openSandboxAttachment)
 	g.POST("/api/runners/register", api.runners.runnerRegister)
 	g.POST("/api/runners/deregister", api.runners.runnerDeregister)
 	g.POST("/api/runners/disconnect", api.runners.runnerDisconnect)
@@ -712,6 +772,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/runners/:id/shared-projects", api.runners.runnerSharedProjectsSet)
 	g.GET("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
 	g.POST("/api/runners/:id/maintenance", api.runners.runnerMaintenance)
+	g.GET("/api/runners/resource-machines", api.runners.resourceMachines)
+	g.GET("/api/runners/:id/resources", api.runners.runnerResources)
+	g.POST("/api/runners/:id/resources", api.runners.runnerResources)
 	g.GET("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
 	g.PUT("/api/runners/:id/workspace-root", api.runners.runnerWorkspaceRoot)
 	g.POST("/api/runners/:id/models/probe", api.runners.probeRunnerModels)
@@ -762,7 +825,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/deploy/bind-cli.sh", serveBindCLIScript)
 	g.GET("/deploy/agentflow-runner", serveRunnerBinary)
 	g.GET("/deploy/agentflow-gate-mcp", serveGateMCPBinary)
-	mcpHandler := mcpserver.New(mcpserver.LocalInvoker{Handler: g}).HTTPHandler()
+	mcpHandler := mcpserver.New(assistantDraftInvoker{next: mcpserver.LocalInvoker{Handler: g}, asst: asst}).HTTPHandler()
 	g.Any("/mcp", func(c *gin.Context) {
 		ctx := withConversationSession(c.Request.Context(), c.GetHeader(chatSessionHeader))
 		mcpHandler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
@@ -778,6 +841,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		d.schedule.SetAssistantSessionPrep(asst.runScheduleJobPromptResult)
 	}
 	static, _ := fs.Sub(webassets.Files, ".")
+	studio := studioFileServer(static)
 	g.NoRoute(func(c *gin.Context) {
 		// master(net/http ServeMux 前缀挂载) 时代每个实体同时注册了
 		// "/api/<entity>" 与 "/api/<entity>/" 两个模式，子树 handler 对
@@ -791,7 +855,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		// body 不显式 WriteHeader，会继承该 404。先显式置 200，静态文件
 		// 缺失时 FileServer 仍会以显式 WriteHeader(404) 覆盖。
 		c.Status(http.StatusOK)
-		studioFileServer(static).ServeHTTP(c.Writer, c.Request)
+		studio.ServeHTTP(c.Writer, c.Request)
 	})
 	if startBackground != nil {
 		startBackground(asst, api.runs)
@@ -875,10 +939,21 @@ func (s *Server) bootstrap(c *gin.Context) {
 	var syncConfig domain.SyncConfig
 	var scheduleJobs []domain.ScheduleJob
 	var users []domain.User
+	var allowedProjects map[string]bool
+	var restricted bool
 	var load stdsync.WaitGroup
-	load.Add(12)
-	go func() { defer load.Done(); projects = s.repo.Projects() }()
-	go func() { defer load.Done(); repositories = s.repo.Repositories() }()
+	load.Add(11)
+	go func() {
+		defer load.Done()
+		projects = s.repo.Projects()
+		if authRequired() && !s.isPlatformAdmin(c.Request) {
+			if user, ok := s.requestUser(c.Request, true); ok && user != nil {
+				restricted = true
+				allowedProjects = memberProjectIDs(user.ID, projects)
+			}
+		}
+		repositories = s.repo.VisibleRepositories(allowedProjects, restricted)
+	}()
 	go func() { defer load.Done(); agents = s.repo.Agents() }()
 	go func() { defer load.Done(); rules = s.repo.Rules() }()
 	go func() { defer load.Done(); skills = s.repo.Skills() }()
@@ -895,7 +970,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	load.Wait()
 	businessDomains, err := s.repo.BusinessDomains()
 	if err != nil {
-		respond(c, err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error": locale.Request(c.Request).Text(
+				"服务暂时不可用，无法连接数据库，请稍后重试",
+				"Service temporarily unavailable: database unreachable. Please try again later.",
+			),
+		})
 		return
 	}
 	var currentUserID int64
@@ -910,16 +990,13 @@ func (s *Server) bootstrap(c *gin.Context) {
 		}
 	}
 	catalogProjects := projects
-	projects = s.filterVisibleProjects(c.Request, projects)
-	allowedProjects, restricted := s.visibleProjectIDSet(c.Request)
 	if restricted {
-		visibleRepos := make([]domain.Repository, 0, len(repositories))
-		for _, r := range repositories {
-			if r.ProjectID == "" || allowedProjects[r.ProjectID] {
-				visibleRepos = append(visibleRepos, r)
+		projects = make([]domain.Project, 0, len(catalogProjects))
+		for _, p := range catalogProjects {
+			if allowedProjects[p.ID] {
+				projects = append(projects, p)
 			}
 		}
-		repositories = visibleRepos
 		visibleWorkflows := make([]domain.WorkflowDefinition, 0, len(workflows))
 		for _, wf := range workflows {
 			if s.workflowVisible(wf, allowedProjects, true) {

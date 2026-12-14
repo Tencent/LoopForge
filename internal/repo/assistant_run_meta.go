@@ -131,10 +131,7 @@ func (r *AssistantRepo) AssistantSessionMessageCounts(ids []string) map[string]i
 	if len(ids) == 0 {
 		return out
 	}
-	expr := "COALESCE(json_array_length(payload, '$.messages'), 0)"
-	if r.isMySQL() {
-		expr = "COALESCE(JSON_LENGTH(JSON_EXTRACT(payload, '$.messages')), 0)"
-	}
+	expr := r.assistantExecutionMessageCountSQL()
 	for start := 0; start < len(ids); start += 500 {
 		var rows []struct {
 			ID    string

@@ -61,18 +61,20 @@ func TestGitHubImportPreservesLocalWorkAndMergeChecksConfirmation(t *testing.T) 
 		t.Fatalf("import: %d %v", n, err)
 	}
 	issue, ok := st.Issue("gh-github-repo-2")
-	if !ok || issue.Source != "github" {
+	if !ok || issue.Source != "github" || issue.Priority != "medium" {
 		t.Fatalf("issue: %+v", issue)
 	}
 	issue.Description = "Locally clarified requirement"
 	issue.Status = "in_progress"
+	// GitHub has no priority: the one set on the platform must survive pulls.
+	issue.Priority = "urgent"
 	if err := st.PutIssue(issue); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.pullGitHubIssues(st, r); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.Issue(issue.ID); got.Description != issue.Description || got.Status != "in_progress" {
+	if got, _ := st.Issue(issue.ID); got.Description != issue.Description || got.Status != "in_progress" || got.Priority != "urgent" {
 		t.Fatalf("local work overwritten: %+v", got)
 	}
 	if _, err := s.EnsureAndMergeBranchMR(r.GongfengProjectID, "feature/work", "main", "Title", ""); err == nil {
@@ -256,5 +258,65 @@ func TestGitHubImportUsesTheImportingProjectOwnersToken(t *testing.T) {
 		if c.imported != (err == nil && n == 1 && stored) {
 			t.Fatalf("%s: imported=%d stored=%v err=%v, want imported=%v", c.project, n, stored, err, c.imported)
 		}
+	}
+}
+
+// A LOOP that pushed a branch and opened a PR still delivers when its project
+// binding has no credential of its own: the run's requester credential finds
+// the PR, authenticated like the run was.
+func TestFindBranchMRAsRunFindsDeliveryPRWithRequesterCredential(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutUser(domain.User{LoginName: "token-owner", GitToken: "owner-token"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := st.UserByLoginName("token-owner")
+	if err := st.SaveGitHTTPCredential(user.ID, "", domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub}, Token: "owner-token"}); err != nil {
+		t.Fatal(err)
+	}
+	project := domain.Project{ID: "no-credential", Name: "No credential", OwnerID: 0}
+	if err := st.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Repository{ID: "github-repo", ProjectID: "no-credential", Provider: "github", Name: "repo", GongfengProjectID: "github:example/repo", DefaultBranch: "main", WebURL: "https://github.com/example/repo"}
+	if err := st.PutRepository(r); err != nil {
+		// The store shares the e2e repository id; replace its binding instead.
+		r.ID = "github-repo-no-credential"
+		if err := st.PutRepository(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A tokenless request (what the project-only lookup sends when no owner
+	// credential resolves) must not find the PR.
+	auth := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		if auth != "Bearer owner-token" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/example/repo/pulls" && r.URL.Query().Get("head") == "example:feature/x" {
+			_, _ = w.Write([]byte(`[{"number":7,"state":"open","head":{"ref":"feature/x","sha":"abc"},"base":{"ref":"main"}}]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.ConfigureWithStore(domain.SyncConfig{}, st)
+	s.githubAPIBase = srv.URL
+	mr, ok, err := s.FindBranchMRAsRun(r, "feature/x", user.ID)
+	if auth != "Bearer owner-token" {
+		t.Fatalf("delivery lookup used credential %q", auth)
+	}
+	if err != nil {
+		t.Fatalf("FindBranchMRAsRun: %v", err)
+	}
+	if !ok || mr.IID != 7 || mr.URL == "" {
+		t.Fatalf("delivery MR = %+v found=%t", mr, ok)
 	}
 }

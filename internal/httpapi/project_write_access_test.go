@@ -129,7 +129,23 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 		if _, err := s.UpdateUserCredentials(ownerUser.ID, repo.UserCredentialUpdate{CodexAPIKey: key, CodexModels: &models}); err != nil {
 			t.Fatal(err)
 		}
+		// Clarification runs on the owner's own credentials, so the platform's
+		// shared keys must not add models it would then refuse.
+		for provider, model := range map[string]string{domain.SharedModelProviderClaude: "shared-claude", domain.SharedModelProviderCodex: "shared-codex"} {
+			if err := s.SetPlatformModelKey(repo.PlatformModelKeyUpdate{Provider: provider, APIKey: "shared-" + provider, Models: []string{model}}, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for _, cookie := range []*http.Cookie{other, viewer} {
+			if code := call(cookie, "POST", "/api/evolution/maintenance/draft?projectId=p1", "{}"); code != 403 {
+				t.Fatalf("maintenance requires a project manager: %d", code)
+			}
+			if code := call(cookie, "POST", "/api/evolution/benchmarks?projectId=p1&workflowId=any", "{}"); code != 403 {
+				t.Fatalf("benchmark requires project write access: %d", code)
+			}
+			if code := call(cookie, "POST", "/api/issues/i1/loop-plan", `{"goal":"review","acceptance":"verified"}`); code != 403 {
+				t.Fatalf("planning requires project write access: %d", code)
+			}
 			if code := call(cookie, "GET", path, ""); code != 403 {
 				t.Fatalf("clarification catalog requires project write access: %d", code)
 			}
@@ -144,6 +160,11 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 		}
 		if len(catalog.Models) != 1 || catalog.Models[0].ID != "codex:owner-model" {
 			t.Fatalf("want the project owner's model: %+v", catalog.Models)
+		}
+		for _, engine := range catalog.Engines {
+			if engine.Shared {
+				t.Fatalf("clarification must not offer shared-key engines: %+v", catalog.Engines)
+			}
 		}
 	})
 	if code := call(other, "PUT", "/api/issues", `{"id":"i1","projectId":"p1","title":"Hijacked"}`); code != 403 {
@@ -353,6 +374,20 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutIssue(domain.Issue{ID: "i2", ProjectID: "shared", Title: "Shared issue"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("overview restricts reads and distinguishes viewers", func(t *testing.T) {
+		for name, cookie := range map[string]*http.Cookie{"viewer": viewer, "owner": owner, "admin": admin, "other": other} {
+			w := request(cookie, "GET", "/api/projects/p1/overview")
+			if name == "other" {
+				if w.Code != 403 || bytes.Contains(w.Body.Bytes(), []byte("Private issue")) {
+					t.Errorf("outsider %d", w.Code)
+				}
+				continue
+			}
+			if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte("Private issue")) || bytes.Contains(w.Body.Bytes(), []byte("Shared issue")) || bytes.Contains(w.Body.Bytes(), []byte(`"canWrite":true`)) != (name != "viewer") {
+				t.Errorf("%s %d %s", name, w.Code, w.Body.String())
+			}
+		}
+	})
 	if err := s.PutRun(domain.Run{ID: "r1", WorkflowID: "wf-priv", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "p1", IssueID: "i1"}, Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
 	}

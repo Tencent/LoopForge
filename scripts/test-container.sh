@@ -38,6 +38,16 @@ trap cleanup EXIT
 if [[ "${LOOPFORGE_CONTAINER_SKIP_BUILD:-0}" != '1' ]]; then
   "${COMPOSE[@]}" --profile platform build platform
 fi
+"${COMPOSE[@]}" up --no-build -d --wait mysql
+(
+  set -a
+  source "$TASK_DIR/install.env"
+  COMPOSE_FILE="$ROOT_DIR/compose.yaml"
+  if [[ "${LOOPFORGE_CONTAINER_SKIP_BUILD:-0}" != '1' ]]; then COMPOSE_FILE+=":$ROOT_DIR/compose.dev.yaml"; fi
+  if [[ -f "$TASK_DIR/image.json" ]]; then COMPOSE_FILE+=":$TASK_DIR/image.json"; fi
+  set +a
+  python3 scripts/upgrade-db.py apply --compose --backup-dir "$TASK_DIR"
+)
 "${COMPOSE[@]}" --profile platform up --no-build -d --wait
 TASK_READY=0
 for attempt in $(seq 1 60); do
@@ -45,10 +55,6 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 if [[ "$TASK_READY" != '1' ]]; then echo 'Container did not become ready' >&2; exit 1; fi
-# Fresh schema only; keep migrations explicit and outside application startup.
-for sql in migrations/001_run_obs_generated_columns.sql migrations/seed/001_public_catalog.sql migrations/seed/002_welcome_project.sql; do
-  "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < "$sql"
-done
 export LOOPFORGE_TEST_URL="http://127.0.0.1:$TASK_PORT"
 export LOOPFORGE_TEST_PASSWORD
 LOOPFORGE_TEST_PASSWORD="$(cat "$TASK_DIR/admin-password")"

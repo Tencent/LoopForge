@@ -96,6 +96,7 @@ func TestStaleOwnerCannotFailAfterGenerationTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.nodeFailed(r.ID, domain.WorkflowNode{ID: "node", MaxAttempts: 1}, context.Canceled, false)
+	a.parkForResumeAt(r.ID, owned.Generation, "stale")
 	a.finish(r.ID, "failed", "stale")
 	got, _ := s.RunState(r.ID)
 	if got.OwnerInstanceID != "b" || got.Generation != 2 || got.Nodes["node"].Status != "running" || got.Status != "running" {
@@ -798,10 +799,52 @@ func TestRenewRunLeaseStopsOnLost(t *testing.T) {
 	}
 }
 
+func TestCancelledRunRetainsLeaseUntilParkIsStored(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a, b := leaseEngine(t, s, "a"), leaseEngine(t, s, "b")
+	a.leaseTTL = 300 * time.Millisecond
+	r := leaseRun(t, s, "run-draining", "running", "running")
+	owned, err := a.acquireLease(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := a.startRunHeartbeat(ctx, cancel, r.ID, owned.Generation)
+	cancel()
+	// Hold the scheduler in the drain phase past the initial lease.
+	func() {
+		defer stop()
+		time.Sleep(time.Until(owned.LeaseUntil) + a.leaseTTL/2)
+		if _, err := b.acquireLease(owned); !errors.Is(err, repo.ErrRunLeaseHeld) {
+			t.Fatalf("another worker could enter before the checkpoint: %v", err)
+		}
+		a.parkForResumeAt(r.ID, owned.Generation, "drained")
+		got, ok := s.RunState(r.ID)
+		if !ok || got.Nodes["node"].Status != "pending" || !a.ownsRun(got) {
+			t.Fatal("lost lease or checkpoint during drain")
+		}
+	}()
+	if err := s.ReleaseRunLease(r.ID, "a", owned.Generation); err != nil {
+		t.Fatal(err)
+	}
+	next, err := b.acquireLease(owned)
+	if err != nil || next.Generation != owned.Generation+1 || next.Nodes["node"].Status != "pending" {
+		t.Fatalf("bad takeover after drain: generation=%d err=%v", next.Generation, err)
+	}
+}
+
 func TestDrainParksRunningRunForResume(t *testing.T) {
 	t.Parallel()
-	s, _ := repo.OpenTest()
-	defer s.Close()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run worker cleanup before closing the store.
+	t.Cleanup(s.Close)
 	wf := domain.WorkflowDefinition{ID: "drain-park", Name: "drain park", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{
 		ID: "wait", Name: "wait", Type: "command", Command: "sleep 30", MaxAttempts: 3,
 	}}}
@@ -867,4 +910,38 @@ func TestDrainParksRunningRunForResume(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("worker-b did not resume node: %+v", got.Nodes["wait"])
+}
+
+func TestRejectedRetryReleasesOnlyNewLease(t *testing.T) {
+	t.Parallel()
+	e, s := newRecoveryEngine(t)
+	e.ConfigureExecution("worker", "host", time.Minute, true)
+	for _, status := range []string{"succeeded", "failed", "cancelled", "waiting", "running"} {
+		t.Run(status, func(t *testing.T) {
+			run := leaseRun(t, s, "reject-"+status, status, status)
+			if status == "running" {
+				var err error
+				run, err = e.acquireLease(run)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.Retry(run.ID, "missing", "", ""); err == nil || err.Error() != "找不到要重试的节点" {
+				t.Fatalf("expected retry validation failure, got %v", err)
+			}
+			got, ok := s.RunState(run.ID)
+			if !ok || got.Status != status {
+				t.Fatalf("retry changed the run: %s", got.Status)
+			}
+			if status == "running" {
+				if !e.ownsRun(got) || got.Generation != run.Generation {
+					t.Fatal("rejected retry released the executing worker's lease")
+				}
+				return
+			}
+			if got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+				t.Fatalf("rejected retry left a lease with %q until %v", got.OwnerInstanceID, got.LeaseUntil)
+			}
+		})
+	}
 }

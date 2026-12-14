@@ -97,3 +97,21 @@ func TestResyncTAPDIssueRejectsNonTAPDSource(t *testing.T) {
 		t.Fatal("expected error for tapd issue without external ref")
 	}
 }
+
+func TestApplyExistingIssuePreservesEmptyRepositoryScope(t *testing.T) {
+	existing := domain.Issue{ID: "issue", ProjectID: "p", SkipDefaultRepository: true}
+	refreshed := domain.Issue{RepositoryID: "default", BaseBranch: "main"}
+	applyExistingIssue(&refreshed, existing)
+	if !refreshed.SkipDefaultRepository || len(refreshed.EffectiveRepositoryIDs()) != 0 || refreshed.BaseBranch != "" {
+		t.Fatalf("tracker refresh changed empty checkout scope: %+v", refreshed)
+	}
+}
+
+func TestApplyExistingIssuePreservesReferenceRepositoryScope(t *testing.T) {
+	existing := domain.Issue{ID: "issue", ProjectID: "p", SkipDefaultRepository: true, ReferenceRepositoryIDs: []string{"docs"}}
+	current := domain.Issue{RepositoryID: "default", BaseBranch: "main"}
+	applyExistingIssue(&current, existing)
+	if !current.SkipDefaultRepository || len(current.EffectiveRepositoryIDs()) > 0 || len(current.ReferenceRepositoryIDs) != 1 || current.ReferenceRepositoryIDs[0] != "docs" {
+		t.Fatalf("reference-only scope lost on tracker refresh: %+v", current)
+	}
+}

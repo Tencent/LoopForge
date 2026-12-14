@@ -16,8 +16,8 @@ import (
 const alignTaskTimeout = 15 * time.Minute
 
 // AlignBaseline merges the repository's default branch into its integration
-// branch. With a cloud runner pool it runs on a pool runner; otherwise, and
-// for repositories only reachable through a local path, on this host.
+// branch. Use the repository's project routing policy. A required remote
+// pool is never bypassed, even for a local-only repository.
 func (e *Engine) AlignBaselineForUser(repository domain.RepositoryContext, userID int64) error {
 	return e.alignBaseline(repository, userID)
 }
@@ -26,7 +26,10 @@ func (e *Engine) alignBaseline(repository domain.RepositoryContext, userID int64
 	if !ShouldAlignIntegrate(repository) {
 		return nil
 	}
-	runner, ok := e.alignRunner(repository)
+	runner, ok, err := e.alignRunner(repository)
+	if err != nil {
+		return err
+	}
 	ssh := repository.Provider == domain.RepositoryProviderSSH
 	if !ok {
 		ctx := withRunGitCredentials(context.Background(), runtime.RunCredentials{GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(context.Background(), userID)})
@@ -99,14 +102,27 @@ func runnerAlignOutcome(final domain.RunnerTask, integrate, defaultBranch string
 	return nil
 }
 
-func (e *Engine) alignRunner(repository domain.RepositoryContext) (domain.Runner, bool) {
-	label := e.cloudPoolLabel()
-	if label == "" || strings.TrimSpace(repository.CloneURL) == "" {
-		return domain.Runner{}, false
+func (e *Engine) alignRunner(repository domain.RepositoryContext) (domain.Runner, bool, error) {
+	if e.cloudPoolLabel() == "" {
+		return domain.Runner{}, false, nil
 	}
-	runner, ok := e.pickPoolRunner(label)
-	if !ok || !runner.SupportsAlignBaseline() {
-		return domain.Runner{}, false
+	catalog, found := e.repo.Repository(repository.RepositoryID)
+	// A wildcard pool can also serve a transient repository. A scoped pool
+	// must derive project identity from the catalog, never from a clone URL.
+	pool := e.ProjectPool(catalog.ProjectID)
+	if !found && pool.Label == "" {
+		return domain.Runner{}, false, errors.New("无法确认仓库的项目归属，请检查仓库配置")
 	}
-	return runner, true
+	if pool.Label == "" {
+		return domain.Runner{}, false, nil
+	}
+	if strings.TrimSpace(repository.CloneURL) != "" {
+		if r, ok := e.pickPoolRunner(pool.Label, func(r domain.Runner) bool { return r.SupportsAlignBaseline() }); ok {
+			return r, true, nil
+		}
+	}
+	if pool.Required {
+		return domain.Runner{}, false, errors.New("此项目要求云端执行基线对齐，请确认仓库可远程访问且执行池中有可用的机器")
+	}
+	return domain.Runner{}, false, nil
 }

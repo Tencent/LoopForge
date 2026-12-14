@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/application"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
@@ -47,16 +48,8 @@ func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID
 
 func (h *catalogHandlers) repositories(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
-		repos := h.repo.Repositories()
-		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
-			visible := make([]domain.Repository, 0, len(repos))
-			for _, r := range repos {
-				if r.ProjectID == "" || allowedProjects[r.ProjectID] {
-					visible = append(visible, r)
-				}
-			}
-			repos = visible
-		}
+		allowed, restricted := h.visibleProjectIDSet(c.Request)
+		repos := h.repo.VisibleRepositories(allowed, restricted)
 		c.JSON(200, domain.PublicRepositories(repos))
 		return
 	}
@@ -108,6 +101,15 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	v.CloneURL = strings.TrimSpace(v.CloneURL)
 	v.IntegrateBranch = domain.NormalizeIntegrateBranch(v.IntegrateBranch)
 	existing, exists := h.repo.Repository(v.ID)
+	if !exists {
+		if err := domain.ValidateResourceID(v.ID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "仓库" + err.Error()})
+			return
+		}
+	}
+	if v.Name != "" && !validateNameLength(c, v.Name) {
+		return
+	}
 	if exists && !h.canManageProjectRepositories(c, existing.ProjectID) {
 		return
 	}
@@ -337,6 +339,9 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 }
 
 func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
+	if !validateNameLength(c, v.Name) {
+		return
+	}
 	if _, ok := h.repo.Project(v.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 		return
@@ -368,6 +373,15 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			agents = filterAgentsForProject(agents, projectID)
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.AgentDefinition, 0, len(agents))
+			for _, agent := range agents {
+				if catalogAssetVisible(agent.ProjectID, agent.Shared, allowedProjects, restricted) {
+					visible = append(visible, agent)
+				}
+			}
+			agents = visible
+		}
 		if lang == locale.English {
 			localized := make([]domain.AgentDefinition, len(agents))
 			for i, agent := range agents {
@@ -382,15 +396,34 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodPut {
-		var v domain.AgentDefinition
-		if decode(c, &v) && v.ID != "" {
+		var req struct {
+			domain.AgentDefinition
+			UpdatedAt *time.Time      `json:"updatedAt"`
+			Changes   json.RawMessage `json:"changes"`
+		}
+		if decode(c, &req) && req.ID != "" {
+			v := req.AgentDefinition
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			if len(req.Changes) > 0 && string(req.Changes) != "null" {
+				h.editAgentContent(c, v.ID, v.ProjectID, req.UpdatedAt, req.Changes)
+				return
+			}
+			platformRole := false
 			if existing, ok := h.repo.Agent(v.ID); ok {
 				// A role without a project is platform-wide: every project can
 				// use it, so only administrators may change it, as for rules
-				// and skills (assetWriteGuard).
-				if strings.TrimSpace(existing.ProjectID) == "" && !h.requirePlatformAdmin(c) {
-					return
+				// and skills (assetWriteGuard). It stays platform-wide: moving
+				// it into one project would silently take it away from every
+				// other project that references it.
+				if strings.TrimSpace(existing.ProjectID) == "" {
+					if !h.requirePlatformAdmin(c) {
+						return
+					}
+					if v.ProjectID != "" {
+						c.JSON(http.StatusConflict, map[string]string{"error": "平台角色不能移入单个项目，请复制到项目后再修改"})
+						return
+					}
+					platformRole = true
 				}
 				if v.ProjectID == "" {
 					v.ProjectID = strings.TrimSpace(existing.ProjectID)
@@ -403,15 +436,21 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色", "Role ") + err.Error()})
 				return
 			}
-			if v.ProjectID == "" {
-				c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色需要 projectId", "Role requires projectId.")})
-				return
+
+			if !platformRole {
+				if v.ProjectID == "" {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色需要 projectId", "Role requires projectId.")})
+					return
+				}
+				if _, ok := h.repo.Project(v.ProjectID); !ok {
+					c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
+					return
+				}
+				if !h.requireProjectWriter(c, v.ProjectID) {
+					return
+				}
 			}
-			if _, ok := h.repo.Project(v.ProjectID); !ok {
-				c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
-				return
-			}
-			if !h.requireProjectWriter(c, v.ProjectID) {
+			if !validateNameLength(c, v.Name) {
 				return
 			}
 			if err := validateCatalogAgentExecutor(&v); err != nil {
@@ -419,7 +458,7 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
-			if !h.validateRoleRunnerBinding(c, v) {
+			if !h.validateRoleRunnerBinding(c, v, true) {
 				return
 			}
 			if err := domain.ValidateVerificationGates(v.Verification); err != nil {
@@ -443,13 +482,8 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				respond(c, err)
 				return
 			}
-			if hadExisting && existing.Prompt != v.Prompt {
-				source, note := catalogEditSource(c.Request.Context())
-				var uid int64
-				if user, ok := h.requestUser(c.Request, true); ok {
-					uid = user.ID
-				}
-				_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetAgent, v.ID, existing.Prompt, v.Prompt, source, note, uid)
+			if hadExisting {
+				h.recordAgentPromptEdit(c, existing, v)
 			}
 			stored, _ := h.repo.Agent(v.ID)
 			c.JSON(200, stored)
@@ -514,6 +548,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 	if c.Request.Method != http.MethodGet && c.FullPath() != "/api/agents/:id/clone" && !h.requireAgentWriter(c, current) {
 		return
 	}
+	if c.Request.Method == http.MethodGet && !current.Shared && strings.TrimSpace(current.ProjectID) != "" && !h.requireProjectReader(c, current.ProjectID) {
+		return
+	}
 	switch c.FullPath() {
 	case "/api/agents/:id":
 		if c.Request.Method == http.MethodDelete {
@@ -556,7 +593,7 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		restored.ID, restored.ProjectID = current.ID, current.ProjectID
-		if !h.validateRoleRunnerBinding(c, restored) {
+		if !h.validateRoleRunnerBinding(c, restored, true) {
 			return
 		}
 		if current.Shared && !restored.Shared {
@@ -585,6 +622,9 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 		}
 		if req.ID == "" || req.Name == "" {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
+			return
+		}
+		if !validateNameLength(c, req.Name) {
 			return
 		}
 		if _, exists := h.repo.Agent(req.ID); !exists {
@@ -769,7 +809,20 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Rules()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
+			if c.Query("includeShared") == "true" {
+				items = filterProjectCatalog(items, projectID, func(item domain.RuleDefinition) (string, bool) { return item.ProjectID, item.Shared })
+			} else {
+				items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
+			}
+		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.RuleDefinition, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
 		}
 		c.JSON(200, items)
 		return
@@ -789,11 +842,20 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})
 				return
 			}
+			if !validateNameLength(c, v.Name) {
+				return
+			}
 			if _, ok := h.repo.Project(v.ProjectID); !ok {
 				c.JSON(404, map[string]string{"error": "project not found"})
 				return
 			}
 			existing, hadExisting := h.repo.Rule(v.ID)
+			if !hadExisting {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": "规则" + err.Error()})
+					return
+				}
+			}
 			if hadExisting && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
 				c.JSON(409, map[string]string{"error": "rule id is already used by another project"})
 				return
@@ -831,6 +893,15 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				items = filterOwnedByProject(items, projectID, func(item domain.SkillDefinition) string { return item.ProjectID })
 			}
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.SkillDefinition, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
 		c.JSON(200, items)
 		return
 	}
@@ -849,11 +920,20 @@ func (h *catalogHandlers) skills(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "id, name and projectId are required"})
 				return
 			}
+			if !validateNameLength(c, v.Name) {
+				return
+			}
 			if _, ok := h.repo.Project(v.ProjectID); !ok {
 				c.JSON(404, map[string]string{"error": "project not found"})
 				return
 			}
 			existing, ok := h.repo.Skill(v.ID)
+			if !ok {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, map[string]string{"error": "技能" + err.Error()})
+					return
+				}
+			}
 			if ok && existing.ProjectID != "" && existing.ProjectID != v.ProjectID {
 				c.JSON(409, map[string]string{"error": "skill id is already used by another project"})
 				return
@@ -1029,10 +1109,26 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
 			items = filterProjectCatalog(items, projectID, func(item domain.SandboxProfile) (string, bool) { return item.ProjectID, item.Shared })
 		}
+		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			visible := make([]domain.SandboxProfile, 0, len(items))
+			for _, item := range items {
+				if catalogAssetVisible(item.ProjectID, item.Shared, allowedProjects, restricted) {
+					visible = append(visible, item)
+				}
+			}
+			items = visible
+		}
 		c.JSON(200, items)
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
+		id := strings.TrimSpace(c.Query("id"))
+		if profile, ok := h.repo.Sandbox(id); id != "" && ok && profile.ProjectID != "" {
+			if project, found := h.repo.Project(profile.ProjectID); found && project.DefaultSandboxProfileID == profile.ID {
+				c.JSON(http.StatusConflict, gin.H{"error": "请先在项目配置中更换或清空默认对话沙箱"})
+				return
+			}
+		}
 		h.deleteCatalogAsset(c, "沙箱", "sandbox not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Sandbox(id)
 			return item.Shared, ok
@@ -1043,6 +1139,15 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		var v domain.SandboxProfile
 		if decode(c, &v) {
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			if !validateNameLength(c, v.Name) {
+				return
+			}
+			if _, exists := h.repo.Sandbox(v.ID); !exists {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "沙箱" + err.Error()})
+					return
+				}
+			}
 			reserved, err := h.repo.IsReservedSandboxID(v.ID)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -1250,7 +1355,16 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	}
 	if c.Request.Method == http.MethodPut {
 		var v domain.WorkflowDefinition
-		if decode(c, &v) && v.ID != "" {
+		if decode(c, &v) && h.validateNewWorkflowID(c, v.ID) {
+			if !validateNameLength(c, v.Name) {
+				return
+			}
+			if _, exists := h.repo.Workflow(v.ID); !exists {
+				if err := domain.ValidateResourceID(v.ID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+					return
+				}
+			}
 			v.Sharing = nil
 			needsNotificationAccess := len(v.Notifications) > 0
 			for _, node := range v.Nodes {
@@ -1262,6 +1376,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			previousProjectID := ""
 			if previous, exists := h.repo.Workflow(v.ID); exists {
 				previousProjectID = previous.ProjectID
+				v.KeepGenericSource(previous)
 				if (needsNotificationAccess || len(previous.Notifications) > 0) && !h.notifications.access(c, previous.ProjectID, true) {
 					return
 				}
@@ -1338,7 +1453,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					return
 				}
 			}
-			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) {
+			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v, true) {
 				return
 			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
@@ -1411,6 +1526,25 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 	}
 }
 
+// validateNewWorkflowID applies the project/role identifier rules to a LOOP
+// that does not exist yet. A LOOP id is a segment of its own API path
+// (/api/workflows/:id, /publish, /clone, DELETE), so an id holding "/", "%",
+// spaces or more than 64 characters would be saved (or fail with a raw column
+// error) but could never be opened, published or deleted again. Existing LOOPs are not re-validated, so
+// older ids stay editable. On failure it has already written the 400.
+func (h *catalogHandlers) validateNewWorkflowID(c *gin.Context, id string) bool {
+	if id != "" {
+		if _, exists := h.repo.Workflow(id); exists {
+			return true
+		}
+	}
+	if err := domain.ValidateResourceID(id); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+		return false
+	}
+	return true
+}
+
 // requireWorkflowSandbox 校验固定沙箱：标识必填且档案必须存在。
 // 校验失败时已写好 400 响应，调用方直接返回即可。
 func (h *catalogHandlers) requireWorkflowSandbox(c *gin.Context, wf domain.WorkflowDefinition) (domain.SandboxProfile, bool) {
@@ -1475,18 +1609,16 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": lang.Text("通用模板不可删除，平台管理员请直接保存修改", "Built-in templates cannot be deleted. Platform administrators can edit and save them directly.")})
 			return
 		}
-		for _, run := range h.repo.Runs() {
-			if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
-				c.JSON(409, map[string]string{"error": lang.Text("该 LOOP 还有进行中的运行，请先终止后再删除", "This LOOP still has active runs. Stop them before deleting.")})
-				return
-			}
+		refs, err := application.ReadWorkflowReferences(h.repo, id)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": lang.Text("无法检查 LOOP 的关联记录，请稍后重试", "Could not verify LOOP dependencies. Try again.")})
+			return
 		}
-		var boundIssues []string
-		for _, issue := range h.repo.Issues() {
-			if issue.WorkflowID == id && issue.Status != "closed" {
-				boundIssues = append(boundIssues, issue.ID)
-			}
+		if refs.ActiveRuns > 0 {
+			c.JSON(409, map[string]string{"error": lang.Text("该 LOOP 还有进行中的运行，请先终止后再删除", "This LOOP still has active runs. Stop them before deleting.")})
+			return
 		}
+		boundIssues := refs.OpenIssues
 		if len(boundIssues) > 0 {
 			c.JSON(409, map[string]string{"error": fmt.Sprintf(lang.Text("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", "This LOOP is still bound to %d open issues (%s). Reassign them first."), len(boundIssues), strings.Join(boundIssues, ", "))})
 			return
@@ -1516,10 +1648,21 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(400, gin.H{"error": "invalid workflow revision"})
 			return
 		}
+		// Restoring a generic template rewrites it, like PUT /api/workflows.
+		if v.Generic && !h.isPlatformAdmin(c.Request) {
+			c.JSON(http.StatusConflict, map[string]string{"error": "通用模板为只读，请先复制到本项目再修改"})
+			return
+		}
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored, true) {
+			return
+		}
+		// Older revisions predate the save-time check; restoring one must not
+		// bring back a graph whose every run fails at preparation.
+		if err := domain.ValidateWorkflowDAG(restored); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if v.Shared && !restored.Shared && h.blockSharedScheduleUnshare(c, "sop", id, locale.Request(c.Request).Text("该 LOOP 仍被共享任务引用，不能取消共享", "This LOOP is still referenced by a shared task and cannot be unshared.")) {
@@ -1644,6 +1787,15 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "id and name are required"})
 			return
 		}
+		if !validateNameLength(c, req.Name) {
+			return
+		}
+		if _, exists := h.repo.Workflow(req.ID); !exists {
+			if err := domain.ValidateResourceID(req.ID); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP " + err.Error()})
+				return
+			}
+		}
 		// A generic template id is reserved: no clone, whether its source is a
 		// regular LOOP or the template itself, may occupy it, otherwise the
 		// store row would shadow the built-in catalog entry.
@@ -1654,6 +1806,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
 		if req.ProjectID == "" {
 			req.ProjectID = strings.TrimSpace(v.ProjectID)
+		}
+		if !h.validateNewWorkflowID(c, req.ID) {
+			return
 		}
 		taken, _ := h.repo.Workflow(req.ID)
 		if !h.requireProjectWriter(c, req.ProjectID, taken.ProjectID) {
@@ -1670,6 +1825,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			v.AutoSelectSandbox, v.SandboxProfileID = false, profile.ID
 		} else if v.Generic && !v.AutoSelectSandbox {
 			v.SandboxProfileID = h.genericTemplateSandbox(v.SandboxProfileID, req.ProjectID)
+		}
+		// Copying an unrunnable graph would hand the author a LOOP whose every
+		// run fails at preparation; refuse it like save and publish do.
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
 		}
 		if v.Generic {
 			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID, locale.Request(c.Request))
@@ -1710,9 +1871,14 @@ func (h *catalogHandlers) validateWorkflowProjectCredentials(c *gin.Context, wf 
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请复制通用模板到当前项目后绑定项目凭据"})
 		return false
 	}
+	// requestUser returns (nil, false) without a usable identity; check it
+	// before reading user.ID so the request gets a 403 instead of a panic.
 	user, ok := h.requestUser(c.Request, true)
-	use, _ := h.projectCredentialAccess(c.Request, wf.ProjectID, user.ID)
-	if !ok || !use {
+	if !ok || user == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权在该 LOOP 中绑定项目凭据"})
+		return false
+	}
+	if use, _ := h.projectCredentialAccess(c.Request, wf.ProjectID, user.ID); !use {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权在该 LOOP 中绑定项目凭据"})
 		return false
 	}

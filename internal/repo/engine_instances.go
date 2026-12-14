@@ -49,8 +49,18 @@ func (r *EngineInstancesRepo) DeleteEngineInstance(instanceID string) error {
 	return r.DB.Where("instance_id = ?", id).Delete(&engineInstanceRow{}).Error
 }
 
-// WorkspaceHostAlive reports whether a live worker still advertises host, i.e.
-// whether a workspace bound there may still be served by its owner.
+// ProtectDrainingHost withdraws the process from routing while preserving
+// its local checkouts for a same-host restart. An expired marker is ignored
+// even if no subsequent process starts to collect it.
+func (r *EngineInstancesRepo) ProtectDrainingHost(id, host string, ttl time.Duration) error {
+	if err := r.HeartbeatEngineInstance(EngineInstance{InstanceID: id, WorkspaceHost: host, Role: "draining"}, ttl); err != nil {
+		return err
+	}
+	return r.DB.Where("role = ? AND lease_until <= ?", "draining", time.Now().UTC()).Delete(&engineInstanceRow{}).Error
+}
+
+// WorkspaceHostAlive includes a short restart grace for bound workspaces.
+// Draining instances are neither routable nor available for new work.
 func (r *EngineInstancesRepo) WorkspaceHostAlive(host string) bool {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -58,7 +68,7 @@ func (r *EngineInstancesRepo) WorkspaceHostAlive(host string) bool {
 	}
 	var count int64
 	err := r.DB.Model(&engineInstanceRow{}).
-		Where("workspace_host = ? AND lease_until > ? AND role IN ?", host, time.Now().UTC(), []string{"worker", "all"}).
+		Where("workspace_host = ? AND lease_until > ? AND role IN ?", host, time.Now().UTC(), []string{"worker", "all", "draining"}).
 		Count(&count).Error
 	if err != nil {
 		// Unknown liveness keeps the bind: rebuilding a workspace that is

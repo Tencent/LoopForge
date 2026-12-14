@@ -1,15 +1,19 @@
 package repo
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
+	"agentflow/internal/application/workspace"
+	"agentflow/internal/config"
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
@@ -61,10 +65,30 @@ const workspaceBackgroundSavePrefix = "save:"
 const workspaceUseTerm = 15 * time.Minute
 
 func (r *RunsRepo) WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool) {
+	item, ok, _ := r.ReadWorkspaceCheckpoint(runID)
+	return item, ok
+}
+
+// ReadWorkspaceCheckpoint distinguishes an absent checkpoint from storage
+// failure. Cleanup callers must never infer that a lease is absent on error.
+func (r *RunsRepo) ReadWorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool, error) {
 	var item WorkspaceCheckpoint
 	err := r.DB.Omit("archive").Where("run_id = ?", runID).Take(&item).Error
-	return item, err == nil
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return WorkspaceCheckpoint{}, false, nil
+	}
+	return item, err == nil, err
 }
+
+func (r *RunsRepo) OwnsWorkspaceLease(ctx context.Context, runID, token string) (bool, error) {
+	var item WorkspaceCheckpoint
+	err := r.DB.WithContext(ctx).Select("run_id").Where("run_id = ? AND lease_token = ?", runID, token).Take(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (r *RunsRepo) WorkspaceCheckpointArchive(runID string) ([]byte, error) {
 	source, err := r.OpenWorkspaceCheckpointArchive(runID)
 	if err != nil {
@@ -123,6 +147,15 @@ func (r *RunsRepo) BeginWorkspaceCheckpointSave(runID string, now time.Time) (st
 	return r.beginWorkspaceLease(runID, now, false, false, false)
 }
 func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, restoring, sopPreparation bool, preempted ...*string) (string, error) {
+	return r.acquireWorkspaceLease(runID, now, touch, restoring, sopPreparation, false, preempted...)
+}
+
+// BeginManualCheckpointSave skips only the automatic retry delay. All
+// checkout ownership, session and lease checks remain in force.
+func (r *RunsRepo) BeginManualCheckpointSave(runID string, now time.Time) (string, error) {
+	return r.acquireWorkspaceLease(runID, now, false, false, false, true)
+}
+func (r *RunsRepo) acquireWorkspaceLease(runID string, now time.Time, touch, restoring, sopPreparation, manual bool, preempted ...*string) (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -152,7 +185,7 @@ func (r *RunsRepo) beginWorkspaceLease(runID string, now time.Time, touch, resto
 			token = ""
 			return nil
 		}
-		if !touch && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
+		if !manual && !touch && checkpoint.SaveRetryAt != nil && now.Before(*checkpoint.SaveRetryAt) {
 			return ErrWorkspaceCheckpointBackoff
 		}
 		until := now.Add(workspaceUseTerm)
@@ -246,6 +279,9 @@ func (r *RunsRepo) finishWorkspaceUse(runID, token string, now, attemptedAt time
 		}
 		values := map[string]any{"lease_token": "", "lease_until": nil, "lease_handoff_id": "", "last_used_at": now}
 		if archive != nil {
+			if err := retireCheckpoint(tx, runID); err != nil {
+				return err
+			}
 			sum := sha256.Sum256(archive)
 			values["archive"], values["archive_id"], values["archive_bytes"], values["archive_chunks"] = archive, "", len(archive), 0
 			values["sha256"], values["saved_at"] = hex.EncodeToString(sum[:]), now
@@ -262,9 +298,6 @@ func (r *RunsRepo) finishWorkspaceUse(runID, token string, now, attemptedAt time
 		}
 		if result.RowsAffected != 1 {
 			return ErrWorkspaceInUse
-		}
-		if archive != nil {
-			return tx.Where("run_id = ?", runID).Delete(&workspaceCheckpointChunk{}).Error
 		}
 		return nil
 	})
@@ -285,7 +318,24 @@ func (r *RunsRepo) ClearVerifiedWorkspaceCheckpointError(runID, token, sha strin
 	return nil
 }
 
+func (m WorkspaceCheckpoint) Window() workspace.Window {
+	return workspace.Window{LastUsed: m.LastUsedAt, FollowUp: m.FollowUp, Released: m.Released(), Failed: m.Error != "" && m.SaveFailures > 0}
+}
+
+func WorkspaceArchiveReady(run domain.Run, meta WorkspaceCheckpoint, now time.Time) bool {
+	return meta.Window().CanArchive(run, now, config.WorkspaceIdleTimeout())
+}
+
 func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
+	return r.claimWorkspaceCleanup(runID, token, revision, now, false)
+}
+
+// ClaimFailedArchiveCleanup is reserved for an explicitly confirmed admin
+// request. It never bypasses revision, lease, idle or active-tree checks.
+func (r *RunsRepo) ClaimFailedArchiveCleanup(runID, token string, revision int, now time.Time) (bool, error) {
+	return r.claimWorkspaceCleanup(runID, token, revision, now, true)
+}
+func (r *RunsRepo) claimWorkspaceCleanup(runID, token string, revision int, now time.Time, discard bool) (bool, error) {
 	claimed := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -305,26 +355,21 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 		if err = tx.Omit("archive").Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, now).Take(&checkpoint).Error; err != nil {
 			return err
 		}
-		if checkpoint.SavedAt == nil || checkpoint.SHA256 == "" || checkpoint.Error != "" {
+		run := runFromRow(row)
+		if !WorkspaceArchiveReady(run, checkpoint, now) {
+			return nil
+		}
+		if discard {
+			window := checkpoint.Window()
+			if !window.Failed || !window.Idle(run, now, config.WorkspaceIdleTimeout()) {
+				return ErrWorkspaceInUse
+			}
+		} else if checkpoint.SavedAt == nil || checkpoint.SHA256 == "" || checkpoint.Error != "" {
 			return fmt.Errorf("工作区未成功保存，暂缓回收")
 		}
-		if row.Kind != domain.RunKindWorkspace && (row.Status == "failed" || row.Status == "waiting") {
-			run := runFromRow(row)
-			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now) {
-				return nil
-			}
-			active, err := r.hasActiveSOPTree(tx, run)
-			if err != nil || active {
-				return err
-			}
-		} else {
-			if checkpoint.FollowUp && !checkpoint.Released() && now.Before(checkpoint.LastUsedAt.Add(time.Hour)) {
-				return nil
-			}
-			var count int64
-			if err = tx.Model(&runNodeRow{}).Where("run_id = ? AND status IN ?", runID, []string{"running", "pending_input"}).Count(&count).Error; err != nil || count != 0 {
-				return err
-			}
+		active, err := r.hasActiveSOPTree(tx, run)
+		if err != nil || active {
+			return err
 		}
 		result := tx.Model(&runRow{}).Where("id = ? AND revision = ?", runID, revision).Updates(map[string]any{"workspace_cleaned_at": now, "sandbox_id": ""})
 		claimed = result.RowsAffected == 1
@@ -333,42 +378,74 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 	return claimed, err
 }
 
-func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time) bool {
-	idleSince := run.UpdatedAt
-	if checkpoint.LastUsedAt.After(idleSince) {
-		idleSince = checkpoint.LastUsedAt
-	}
-	return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
-}
-
 // Recheck the node tree under the top-level row lock. Child activation takes
 // the same lock before it can commit a running status.
 func (r *RunsRepo) hasActiveSOPTree(tx *gorm.DB, root domain.Run) (bool, error) {
-	pending := []domain.Run{root}
+	return r.workspaceTreeBusy(tx, root, nil, false)
+}
+
+// WorkspaceTreeBusy uses the same projection as the transactional guard.
+// The optional predicate checks process-local terminals, including children.
+func (r *RunsRepo) WorkspaceTreeBusy(root domain.Run, attached func(string) bool) (bool, error) {
+	return r.workspaceTreeBusy(r.DB, root, attached, false)
+}
+
+// LeasedCheckpointBusy permits the root turn to save or restore its own
+// files before it publishes the final assistant status. This exception never
+// applies to a child, a cleanup claim, or an admission release.
+func (r *RunsRepo) LeasedCheckpointBusy(root domain.Run, attached func(string) bool) (bool, error) {
+	return r.workspaceTreeBusy(r.DB, root, attached, true)
+}
+
+func (r *RunsRepo) workspaceTreeBusy(tx *gorm.DB, root domain.Run, attached func(string) bool, allowRootTurn bool) (bool, error) {
+	if root.Status == "running" || root.Status == "queued" || root.HasActiveNode() {
+		return true, nil
+	}
+	// Walk a level at a time. Select only activity and links, never full node
+	// transcripts or invocation data. The visited set bounds stale cyclic links.
+	pending := []string{root.ID}
 	seen := map[string]bool{root.ID: true}
 	for len(pending) > 0 {
-		run := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if err := r.loadRunNodesFrom(tx, &run); err != nil {
-			return false, err
-		}
-		if run.Status == "running" || run.Status == "queued" || run.HasActiveNode() {
-			return true, nil
-		}
-		for _, node := range run.Nodes {
-			if node == nil || node.ChildRunID == "" || seen[node.ChildRunID] {
-				continue
+		level := pending
+		pending = nil
+		for ids := range slices.Chunk(level, 250) {
+			if attached != nil {
+				for _, id := range ids {
+					if attached(id) {
+						return true, nil
+					}
+				}
 			}
-			seen[node.ChildRunID] = true
-			var row runRow
-			err := tx.Select("id", "status").Where("id = ?", node.ChildRunID).Take(&row).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
+			if !allowRootTurn || ids[0] != root.ID {
+				if busy, err := r.hasRunningWorkspaceGeneration(tx, ids); err != nil || busy {
+					return busy, err
+				}
 			}
-			if err != nil {
+			if busy, err := r.hasLiveTasks(tx, ids); err != nil || busy {
+				return busy, err
+			}
+			if ids[0] != root.ID {
+				var active []string
+				if err := tx.Model(&runRow{}).Where("id IN ? AND status IN ?", ids, []string{"running", "queued"}).Limit(1).Pluck("id", &active).Error; err != nil {
+					return false, err
+				}
+				if len(active) > 0 {
+					return true, nil
+				}
+			}
+			var nodes []struct{ Status, ChildID string }
+			if err := tx.Model(&runNodeRow{}).Select("status, "+r.sqlPayloadJSONText("childRunId")+" AS child_id").Where("run_id IN ?", ids).Find(&nodes).Error; err != nil {
 				return false, err
 			}
-			pending = append(pending, domain.Run{ID: row.ID, Status: row.Status})
+			for _, node := range nodes {
+				if node.Status == "running" || node.Status == "pending_input" {
+					return true, nil
+				}
+				if node.ChildID != "" && !seen[node.ChildID] {
+					seen[node.ChildID] = true
+					pending = append(pending, node.ChildID)
+				}
+			}
 		}
 	}
 	return false, nil
@@ -400,11 +477,6 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 		}).Error
 	})
 }
-func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
-	var ids []string
-	r.DB.Model(&WorkspaceCheckpoint{}).Pluck("run_id", &ids)
-	return ids
-}
 
 func (r *RunsRepo) SaveWorkspaceCheckpoint(runID, token string, now time.Time, archive []byte) error {
 	if len(archive) == 0 || len(archive) > workspaceCheckpointInlineBytes {
@@ -415,6 +487,9 @@ func (r *RunsRepo) SaveWorkspaceCheckpoint(runID, token string, now time.Time, a
 		if _, err := r.takeRunForUpdate(tx, runID); err != nil {
 			return err
 		}
+		if err := retireCheckpoint(tx, runID); err != nil {
+			return err
+		}
 		result := tx.Model(&WorkspaceCheckpoint{}).Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, time.Now().UTC()).Updates(map[string]any{"archive": archive, "archive_id": "", "archive_bytes": len(archive), "archive_chunks": 0, "sha256": hex.EncodeToString(sum[:]), "saved_at": now, "error": "", "save_failures": 0, "save_retry_at": nil})
 		if result.Error != nil {
 			return result.Error
@@ -422,7 +497,7 @@ func (r *RunsRepo) SaveWorkspaceCheckpoint(runID, token string, now time.Time, a
 		if result.RowsAffected != 1 {
 			return ErrWorkspaceInUse
 		}
-		return tx.Where("run_id = ?", runID).Delete(&workspaceCheckpointChunk{}).Error
+		return nil
 	})
 }
 
@@ -564,4 +639,10 @@ func (r *RunsRepo) ClaimWorkspaceDeletion(runID, token string, revision, generat
 		}
 		return tx.Model(&runRow{}).Where("id = ?", runID).Update("workspace_cleaned_at", now).Error
 	})
+}
+
+// ResetWorkspaceClaim cannot clear a later owner's cleanup marker if an old
+// Runner reports an error after the run has been resumed or re-assigned.
+func (r *RunsRepo) ResetWorkspaceClaim(id string, revision int) error {
+	return r.DB.Model(&runRow{}).Where("id = ? AND revision = ? AND status NOT IN ? AND workspace_cleaned_at IS NOT NULL", id, revision, []string{"running", "queued"}).Update("workspace_cleaned_at", nil).Error
 }

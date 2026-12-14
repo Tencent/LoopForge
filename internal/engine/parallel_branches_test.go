@@ -22,7 +22,7 @@ func parallelTestEngine(t *testing.T, wf domain.WorkflowDefinition) (*Engine, *r
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
-	return New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), s
+	return newWorkflowTestEngine(t, s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), s
 }
 
 func scriptNode(id, script string) domain.WorkflowNode {
@@ -47,17 +47,24 @@ func overlaps(a, b *domain.NodeRun) bool {
 	return a.StartedAt.Before(b.FinishedAt) && b.StartedAt.Before(a.FinishedAt)
 }
 
-// Two sleeping branches run at the same time, and a fast branch's successor
-// starts without waiting for its slow sibling (no wave barrier).
+// Hold both siblings until the fast branch's successor runs. The marker
+// makes the ordering independent of process startup speed under load.
 func TestParallelBranchesExecuteConcurrently(t *testing.T) {
 	t.Parallel()
+	const waitForPeers = `
+i=0
+until [ -f left.ready ] && [ -f right.ready ] && [ -f after-fast.ready ]; do
+  i=$((i+1))
+  [ "$i" -lt 300 ] || exit 1
+  sleep 0.05
+done`
 	wf := domain.WorkflowDefinition{ID: "parallel-overlap", Name: "parallel overlap", SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			scriptNode("start", "true"),
-			scriptNode("left", "sleep 1.5"),
-			scriptNode("right", "sleep 1.5"),
+			scriptNode("left", "touch left.ready"+waitForPeers),
+			scriptNode("right", "touch right.ready"+waitForPeers),
 			scriptNode("fast", "true"),
-			scriptNode("after-fast", "true"),
+			scriptNode("after-fast", "touch after-fast.ready"),
 			scriptNode("join", "true"),
 		},
 		Edges: []domain.WorkflowEdge{

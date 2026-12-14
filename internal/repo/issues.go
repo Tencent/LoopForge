@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"sort"
@@ -13,6 +14,20 @@ import (
 )
 
 // ---------- Issues ----------
+
+// IssueRepositoryIDs resolves the writable scope used by dispatch and scheduling.
+// Explicit references alone never opt the issue into a writable default. Never expand the scope to the project catalog.
+func (r *IssuesRepo) IssueRepositoryIDs(issue domain.Issue) []string {
+	if ids := issue.EffectiveRepositoryIDs(); len(ids) > 0 || issue.SkipDefaultRepository || len(issue.ReferenceRepositoryIDs) > 0 {
+		return ids
+	}
+	if project, ok := r.projects.Project(issue.ProjectID); ok {
+		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
+			return []string{id}
+		}
+	}
+	return nil
+}
 
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
@@ -193,6 +208,9 @@ func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, 
 func (r *IssuesRepo) PutSyncedIssue(v domain.Issue) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if v.Source == "github" {
+		return r.saveGitHubIssue(v)
+	}
 	return r.saveIssueLocked(v, true, false)
 }
 
@@ -230,26 +248,17 @@ func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
 }
 
 func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
-	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
-	if err != nil {
-		return err
-	}
-	if existingOnly {
-		result := r.DB.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v))
-		if result.Error == nil && result.RowsAffected == 0 {
-			return ErrIssueNotFound
-		}
-		return result.Error
-	}
-	return r.writeIssue(v)
+	return r.mutateIssue(context.Background(), v, issueMutation{sync: fromSync, existingOnly: existingOnly})
 }
 
-func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
+func nextIssueNumber(db *gorm.DB, projectID string) (int, error) {
+	var maxNumber sql.NullInt64
+	err := db.Raw("SELECT MAX(number) FROM issues WHERE project_id=?", projectID).Scan(&maxNumber).Error
+	return int(maxNumber.Int64) + 1, err
+}
+
+func (r *IssuesRepo) prepareIssueFields(v, old domain.Issue, ok, fromSync bool) domain.Issue {
 	now := time.Now().UTC()
-	old, ok := r.Issue(v.ID)
-	if existingOnly && !ok {
-		return v, ErrIssueNotFound
-	}
 	preserveStatus := fromSync && ok
 	if ok {
 		if preserveStatus {
@@ -286,16 +295,6 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 		preserveIssueDeliveryFields(&v, old)
 	} else {
 		v.CreatedAt = now
-		if v.Number == 0 {
-			v.Number = 1
-			var maxNumber sql.NullInt64
-			if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
-				return v, err
-			}
-			if maxNumber.Valid {
-				v.Number = int(maxNumber.Int64) + 1
-			}
-		}
 	}
 	if !preserveStatus {
 		if v.TrackerClosed() && v.Status != "closed" {
@@ -347,7 +346,7 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 	}
 	domain.NormalizeIssueRelations(&v)
 	v.UpdatedAt = now
-	return v, nil
+	return v
 }
 
 func (r *IssuesRepo) writeIssue(v domain.Issue) error {
@@ -429,7 +428,7 @@ func (r *IssuesRepo) IssueHasTaskForWorkflow(issueID, workflowID string) bool {
 		return false
 	}
 	workflowID = strings.TrimSpace(workflowID)
-	for _, task := range r.tasks.Tasks() {
+	for _, task := range r.tasks.tasksForIssue(issueID) {
 		if task.IssueID != issueID {
 			continue
 		}

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -23,7 +24,10 @@ import (
 // earlier workspace of this conversation on the same execution machine). Empty
 // workspaces start empty so the agent clones, branches, commits and pushes with
 // its own git using the requester's Git credentials.
-const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置、AI 助手设置里倾向的环境或 generic-docker）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
+const managedWorkspaceUnavailable = "OpenSandbox 没有可用的原生沙箱。请在沙箱管理中为项目配置非特权 Linux 原生沙箱，并检查执行机器的 bubblewrap 支持。"
+
+const workspaceDefaultGuide = "、项目默认沙箱、AI 助手设置里倾向的环境或 generic-docker"
+const workspaceOpenSchema = `{"type":"object","properties":{"sandboxProfileId":{"type":"string","maxLength":128,"description":"运行环境（沙箱配置）id；用于新开或切回本对话在该环境自己的工作区，不填沿用当前工作区的环境（没有工作区时用会话设置` + workspaceDefaultGuide + `）。传入 workspaceRunId 接入已有工作区/LOOP 时沿用原运行冻结的沙箱环境，不要传不同的 sandboxProfileId"},"workspaceRunId":{"type":"string","maxLength":128,"description":"可选：要直接接入的同项目 LOOP 运行 id（或本对话之前开过的工作区 id）。要求与当前对话在同一执行机器上：会直接绑定并操作该原工作区现场（包括未推送改动与中间产物，改完后也可回 LOOP 从后续节点重跑或继续；已回收工作区会自动恢复快照；传子 LOOP 时自动定位到父工作区）。日常继续当前工作区或只切换对话自身环境时不要传"}},"additionalProperties":false}`
 
 func workspaceOpenDescriptor() agentToolDescriptor {
 	return agentToolDescriptor{
@@ -34,17 +38,40 @@ func workspaceOpenDescriptor() agentToolDescriptor {
 	}
 }
 
+// The project default only guides the first workspace. A pinned session,
+// a task or a previously opened workspace keeps its own environment.
+func (h *agentToolGateway) initialProjectSandbox(s *AgentToolSession) string {
+	if s.ProjectID == "" || s.RunID != "" || s.conversationWorkspace() != "" {
+		return ""
+	}
+	project, _ := h.repo.Project(s.ProjectID)
+	return project.DefaultSandboxProfileID
+}
+
 // workspaceOpenDescriptorFor lists the environments this conversation may
 // choose from, so the model can pick without extra lookups.
 func (h *agentToolGateway) workspaceOpenDescriptorFor(s *AgentToolSession) agentToolDescriptor {
 	d := workspaceOpenDescriptor()
+	managed := domain.IsOpenSandboxRunner(s.ExecutionRunnerID)
+	if managed {
+		d.InputSchema = json.RawMessage(strings.Replace(workspaceOpenSchema, workspaceDefaultGuide, "或执行机器支持的 Linux 原生沙箱", 1))
+	}
 	var b strings.Builder
 	b.WriteString(d.Description)
 	if fixed := strings.TrimSpace(s.SandboxProfileID); fixed != "" {
 		fmt.Fprintf(&b, "\n\n用户已在高级设置中指定运行环境 %s，不要填 sandboxProfileId。", fixed)
+	} else if id := h.initialProjectSandbox(s); id != "" {
+		fmt.Fprintf(&b, "\n\n首次打开工作区使用项目默认沙箱 %s，无需传 sandboxProfileId。用户可在会话中手动选择其他运行环境。", id)
 	} else {
 		choices, preferred := h.conversationSandboxChoices(s)
-		fmt.Fprintf(&b, "\n\n可选运行环境（sandboxProfileId，%s）：", workspaceSandboxGuide(choices, preferred))
+		switch {
+		case managed && preferred == "":
+			b.WriteString("\n\n" + managedWorkspaceUnavailable)
+		case managed:
+			fmt.Fprintf(&b, "\n\nOpenSandbox 仅支持非特权 Linux 原生沙箱，默认使用 %s。可选运行环境（sandboxProfileId）：", preferred)
+		default:
+			fmt.Fprintf(&b, "\n\n可选运行环境（sandboxProfileId，%s）：", workspaceSandboxGuide(choices, preferred))
+		}
 		for _, profile := range choices {
 			name := profile.Name
 			if profile.Driver != "" && profile.Driver != domain.SandboxDriverDocker {
@@ -82,8 +109,8 @@ func conversationSandboxKind(profile domain.SandboxProfile) string {
 
 // conversationSandboxChoices lists the environments the agent may open for
 // this conversation, sandboxes of the speaker's preferred kind first, and the
-// one it should use by default: empty without a preference or a sandbox of
-// that kind.
+// one it should use by default. Managed runners require a native default
+// even when the speaker normally uses Docker.
 func (h *agentToolGateway) conversationSandboxChoices(s *AgentToolSession) ([]domain.SandboxProfile, string) {
 	choices := h.repo.ConversationSandboxes(s.ProjectID)
 	nativeAvailable := runtime.NativeSandboxAvailable
@@ -91,9 +118,32 @@ func (h *agentToolGateway) conversationSandboxChoices(s *AgentToolSession) ([]do
 		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
 		nativeAvailable = runner.SupportsNativeSandbox
 	}
+	managed := domain.IsOpenSandboxRunner(s.ExecutionRunnerID)
 	choices = slices.DeleteFunc(choices, func(profile domain.SandboxProfile) bool {
+		if managed && (profile.Privileged || conversationSandboxKind(profile) != domain.SandboxDriverNative) {
+			return true
+		}
 		return conversationSandboxKind(profile) == domain.SandboxDriverNative && !nativeAvailable(profile.Driver)
 	})
+	if managed {
+		// Never fall back to generic-docker on managed runners. Prefer the
+		// project's own profiles, then shared ones, with a stable ID tie-break.
+		slices.SortFunc(choices, func(a, b domain.SandboxProfile) int {
+			if a.ProjectID != b.ProjectID {
+				if a.ProjectID == s.ProjectID {
+					return -1
+				}
+				if b.ProjectID == s.ProjectID {
+					return 1
+				}
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
+		if len(choices) == 0 {
+			return choices, ""
+		}
+		return choices, choices[0].ID
+	}
 	prefer := h.repo.AssistantPreferences(s.UserID).WorkspaceDriver
 	if prefer == "" {
 		return choices, ""
@@ -187,6 +237,8 @@ func workspaceRepositoryURL(raw string) string {
 type workspaceOpenChoice struct {
 	SandboxID      string
 	WorkspaceRunID string
+	// After waiting for a restore, don't override a newer workspace choice.
+	expectedBindingVersion *uint64
 }
 
 func parseWorkspaceOpenChoice(args map[string]any) (workspaceOpenChoice, error) {
@@ -303,6 +355,10 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 		}
 	}
 	out["files"] = json.RawMessage(truncateJSONForTool(tree, 6000))
+	if bound.Restored {
+		out["workspaceRestored"] = true
+		notice.WriteString(lang.Text("工作区文件已从快照恢复。", "Workspace files were restored from the snapshot. "))
+	}
 	if run.IsWorkspace() || sopStopped(run) {
 		s.requestMode(domain.AssistantModeWorkspace)
 		out["handoff"] = true
@@ -415,7 +471,10 @@ func (h *agentToolGateway) rollbackConversationWorkspaceBinding(ctx context.Cont
 			log.Printf("release failed workspace lease session=%s run=%s: %v", s.ChatSessionID, bound.Run.ID, err)
 		}
 	}
-	s.workspaceRunID = active
+	if s.workspaceRunID != active {
+		s.workspaceRunID = active
+		s.workspaceBindingVersion++
+	}
 	return active, nil
 }
 
@@ -434,8 +493,12 @@ type conversationWorkspaceBinding struct {
 	Run domain.Run
 	// Reused is set when Run was already bound; Created when this call opened
 	// it.
-	Reused  bool
-	Created bool
+	Reused    bool
+	Created   bool
+	Restoring bool
+	Restored  bool
+	// BindingVersion records the chat binding when restoration starts or is joined.
+	BindingVersion uint64
 	// Previous is the workspace this call switched away from.
 	Previous string
 	// CheckpointError is why saving Previous before the switch failed.
@@ -448,6 +511,49 @@ type conversationWorkspaceBinding struct {
 // creates the conversation's own workspace in wanted. Switching saves the
 // previous workspace via checkpoint before releasing it.
 func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *AgentToolSession, choice workspaceOpenChoice) (conversationWorkspaceBinding, error) {
+	restored := false
+	for {
+		binding, err := h.tryBindConversationWorkspace(ctx, s, choice)
+		if err != nil || !binding.Restoring {
+			binding.Restored = binding.Restored || restored
+			return binding, err
+		}
+		// Waiting is cancellable. The restore retains its own lease and keeps
+		// running if the CLI times out. Keep the previous binding until ready.
+		if err := h.waitForConversationWorkspaceRestore(ctx, binding.Run.ID); err != nil {
+			return binding, err
+		}
+		restored = true
+		choice = workspaceOpenChoice{WorkspaceRunID: binding.Run.ID, expectedBindingVersion: &binding.BindingVersion}
+	}
+}
+
+func (h *agentToolGateway) waitForConversationWorkspaceRestore(ctx context.Context, runID string) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		state, err := h.engine.WorkspaceRestoreStatus(runID)
+		if err != nil {
+			return err
+		}
+		switch state.Status {
+		case "ready":
+			return nil
+		case "failed":
+			return errors.New(state.Error)
+		case "restoring":
+		default:
+			return errors.New("工作区恢复状态已变化，请重新打开工作区")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (h *agentToolGateway) tryBindConversationWorkspace(ctx context.Context, s *AgentToolSession, choice workspaceOpenChoice) (conversationWorkspaceBinding, error) {
 	if s.workspaceTurn != nil {
 		s.workspaceTurn.operations.Lock()
 		defer s.workspaceTurn.operations.Unlock()
@@ -458,13 +564,27 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 	}
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return conversationWorkspaceBinding{}, err
+	}
+	if choice.expectedBindingVersion != nil && s.workspaceBindingVersion != *choice.expectedBindingVersion && s.workspaceRunID != choice.WorkspaceRunID {
+		return conversationWorkspaceBinding{}, errors.New("工作区已切换，请重新调用工具")
+	}
 	conv, exists := h.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID)
 	if s.ProjectID == "" {
 		if !s.canOpenConversationWorkspace() || s.User.ID != s.UserID || !exists || conv.ProjectID != "" || conv.Shared || conv.RunID != "" {
 			return conversationWorkspaceBinding{}, errAgentToolForbidden
 		}
-	} else if _, ok := h.repo.Project(s.ProjectID); !ok {
-		return conversationWorkspaceBinding{}, fmt.Errorf("项目不存在")
+	} else {
+		project, ok := h.repo.Project(s.ProjectID)
+		if !ok {
+			return conversationWorkspaceBinding{}, fmt.Errorf("项目不存在")
+		}
+		// An agent can supply a sandbox even when the user left the picker
+		// untouched. Enforce the project default before the first allocation.
+		if choice.WorkspaceRunID == "" && s.RunID == "" && s.workspaceRunID == "" && s.SandboxProfileID == "" && project.DefaultSandboxProfileID != "" {
+			choice.SandboxID = project.DefaultSandboxProfileID
+		}
 	}
 	binding := conversationWorkspaceBinding{}
 	if choice.WorkspaceRunID != "" {
@@ -490,6 +610,9 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		}
 		if !reuse && wanted == "" {
 			_, wanted = h.conversationSandboxChoices(s)
+			if wanted == "" && domain.IsOpenSandboxRunner(s.ExecutionRunnerID) {
+				return binding, errors.New(managedWorkspaceUnavailable)
+			}
 		}
 		if !reuse && wanted != "" {
 			// Coming back to an environment this conversation used before resumes
@@ -521,6 +644,37 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 	if snapshot := binding.Run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && !domain.ConversationSandboxDriver(snapshot.Profile.Driver) {
 		return binding, fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱（工作区 %s 使用的是 %s）", binding.Run.ID, snapshot.Profile.Driver)
 	}
+	workspaceCtx := s.workspaceTurn.withLease(ctx, binding.Run.ID)
+	// A turn already using this workspace must keep its own lease, even if
+	// an older restore still has a failed outcome recorded.
+	if h.engine != nil && !binding.Created && engine.ConversationWorkspaceToken(workspaceCtx, binding.Run.ID) == "" {
+		state, err := h.engine.StartWorkspaceRestore(binding.Run.ID)
+		if err != nil {
+			// The files are still here and a background save owns the lease, so
+			// the restore record left by an interrupted attempt cannot retry
+			// right now. Use the workspace as before: the tree call preempts the
+			// save instead of failing the conversation with "in use".
+			if !errors.Is(err, repo.ErrWorkspaceInUse) || !binding.Run.WorkspaceCleanedAt.IsZero() {
+				return binding, err
+			}
+		} else {
+			switch state.Status {
+			case "restoring":
+				binding.Restoring = true
+				binding.BindingVersion = s.workspaceBindingVersion
+				return binding, nil
+			case "failed":
+				return binding, errors.New(state.Error)
+			case "ready":
+				if !binding.Run.WorkspaceCleanedAt.IsZero() {
+					// A fast restore can finish before StartWorkspaceRestore returns.
+					if run, ok := h.repo.RunState(binding.Run.ID); ok && run.WorkspaceCleanedAt.IsZero() {
+						binding.Run, binding.Restored = run, true
+					}
+				}
+			}
+		}
+	}
 	if binding.Run.ID == s.workspaceRunID {
 		binding.Reused = true
 		return binding, nil
@@ -547,6 +701,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		return conversationWorkspaceBinding{}, fmt.Errorf("保存对话工作区绑定失败：%w", err)
 	}
 	s.workspaceRunID = binding.Run.ID
+	s.workspaceBindingVersion++
 	if binding.Previous != "" && h.engine != nil {
 		if err := h.engine.ReleaseConversationWorkspace(binding.Previous); err != nil {
 			log.Printf("release conversation workspace session=%s run=%s: %v", s.ChatSessionID, binding.Previous, err)

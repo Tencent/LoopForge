@@ -285,3 +285,17 @@ test.each(["conversation", "generation"])("a late decision from the previous %s 
   await act(async () => { finishCurrent({}); });
   expect(cardCount()).toBe(0);
 });
+
+test("a slow request cannot overlap another poll and is cancelled when leaving", async () => {
+  apiMock.mockImplementation((_, {signal}) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(new Error("aborted")));
+  }));
+  const view = render(<Probe chat={chat} />);
+  await advance(9000);
+  expect(apiMock).toHaveBeenCalledTimes(1);
+  await advance(2200);
+  expect(apiMock.mock.calls[0][1].signal.aborted).toBe(true);
+  expect(apiMock).toHaveBeenCalledTimes(2);
+  view.unmount();
+  expect(apiMock.mock.calls[1][1].signal.aborted).toBe(true);
+});

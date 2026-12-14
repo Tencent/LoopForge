@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import fs from 'node:fs';
-import {password, appReady, chat, composer, openHome, openExecutorSetup} from './helpers.mjs';
+import {password, appReady, chat, composer, modelSetup, starterCards, openHome, openExecutorSetup} from './helpers.mjs';
 
 // A brand-new installation, seen by someone who has never used LoopForge:
 // first visit creates the administrator, the home page explains what to do
@@ -56,7 +56,7 @@ test('the home page guides a new account and explains the missing model key',asy
   await expect(page.locator('#projectSwitcher option[value="welcome"]')).toHaveCount(1);
   const input=await openHome(page);
   const frame=chat(page);
-  await expect(frame.locator('.home-starter')).toHaveCount(3);
+  await expect(starterCards(frame)).toHaveCount(3);
   await input.fill('First question after installing');
   await openExecutorSetup(page);
   await page.keyboard.press('Escape');
@@ -77,7 +77,7 @@ test('a teammate signs up without administrator rights',async({page,request})=>{
   const welcome=await page.request.get('/api/projects/welcome').then(r=>r.json());
   expect(welcome.members.some(m=>m.userId===current.user.id)).toBe(true);
   await openHome(page);
-  await expect(chat(page).locator('.credential-notice')).toBeVisible();
+  await expect(modelSetup(chat(page))).toBeVisible();
   const again=await request.post('/api/auth/register',{headers:{Origin:new URL(page.url()).origin},data:{login:member,password:memberPassword()}});
   expect(again.status()).toBe(409);
 });

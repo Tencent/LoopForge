@@ -457,52 +457,9 @@ func SummarizeSOPRunsWithScorer(runs []domain.Run, baseline *domain.EvoSOPScoreB
 // BuildSOPVersionsWithScorer groups runs by workflow version and summarizes each
 // version using the deterministic Layer 1 scorer and frozen SOP baseline.
 func BuildSOPVersionsWithScorer(wf domain.WorkflowDefinition, runs []domain.Run, baseline *domain.EvoSOPScoreBaseline, assertions []domain.EvoSOPAssertion, batchSize int) []domain.EvoSOPVersionPoint {
-	batchSize = NormalizeSOPBatchSize(batchSize)
-	currentVer := wf.Version
-	if currentVer <= 0 {
-		currentVer = 1
-	}
-
-	byVer := map[int][]domain.Run{}
-	for _, run := range runs {
-		if RunScore(run) < 0 {
-			continue
-		}
-		ver := run.WorkflowSnapshot.Version
-		if ver <= 0 {
-			ver = 1
-		}
-		byVer[ver] = append(byVer[ver], run)
-	}
-	if _, ok := byVer[currentVer]; !ok {
-		byVer[currentVer] = nil
-	}
-
-	vers := make([]int, 0, len(byVer))
-	for v := range byVer {
-		vers = append(vers, v)
-	}
-	sort.Ints(vers)
-	if len(vers) > 12 {
-		vers = vers[len(vers)-12:]
-	}
-
-	points := make([]domain.EvoSOPVersionPoint, 0, len(vers))
-	for _, v := range vers {
-		group := append([]domain.Run(nil), byVer[v]...)
-		sort.SliceStable(group, func(i, j int) bool {
-			return group[i].CreatedAt.After(group[j].CreatedAt)
-		})
-		if len(group) > batchSize {
-			group = group[:batchSize]
-		}
-		points = append(points, domain.EvoSOPVersionPoint{
-			Version: FormatSOPVersion(v),
-			Current: v == currentVer,
-			Metrics: SummarizeSOPRunsWithScorer(group, baseline, assertions),
-		})
-	}
-	return points
+	return buildSOPVersions(wf, runs, batchSize, func(group []domain.Run) domain.EvoSOPMetrics {
+		return SummarizeSOPRunsWithScorer(group, baseline, assertions)
+	})
 }
 
 // relativeDimScore maps a lower-is-better metric (duration/tools/tokens) relative

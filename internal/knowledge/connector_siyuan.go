@@ -52,8 +52,8 @@ func (siyuanFactory) Meta() domain.ConnectorTypeMeta {
 	}
 }
 
-func (siyuanFactory) ValidateAndNormalize(endpoint string, cfg domain.KnowledgeConnectorConfig, secret domain.KnowledgeConnectorSecret, hasExistingSecret bool) (string, domain.KnowledgeConnectorConfig, domain.KnowledgeConnectorSecret, error) {
-	normalized, err := validateNativeBaseURL(endpoint, "", "思源笔记")
+func (siyuanFactory) ValidateAndNormalize(endpoint string, cfg domain.KnowledgeConnectorConfig, secret domain.KnowledgeConnectorSecret, hasExistingSecret, storedEndpoint bool) (string, domain.KnowledgeConnectorConfig, domain.KnowledgeConnectorSecret, error) {
+	normalized, err := validateNativeBaseURLWithPolicy(endpoint, "", "思源笔记", storedEndpoint)
 	if err != nil {
 		return "", cfg, secret, err
 	}
@@ -194,52 +194,12 @@ func (c *siyuanConnector) cachedNotebookNames(ctx context.Context) map[string]st
 }
 
 func (c *siyuanConnector) CallTool(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-	started := time.Now()
-	res, err := c.callToolInner(ctx, tool, args, scope)
-	if res.LatencyMs == 0 {
-		res.LatencyMs = time.Since(started).Milliseconds()
-	}
-	logKnowledgeDebugCall(c.spec, "upstream_siyuan", strings.TrimSpace(tool), scope, args, res, err)
-	return res, err
+	return callDocumentTool(ctx, c, c.spec, "思源笔记", tool, args, scope)
 }
 
-func (c *siyuanConnector) callToolInner(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	switch strings.TrimSpace(tool) {
-	case WeKnoraToolListKnowledgeBases:
-		started := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, CallTimeout)
-		defer cancel()
-		sources, err := c.ListSources(cctx)
-		if err != nil {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable, LatencyMs: time.Since(started).Milliseconds()}, err
-		}
-		return buildListKBsResult(sources, scope, started)
-	case WeKnoraToolListDocuments:
-		kbID := strings.TrimSpace(argString(args["knowledge_base_id"]))
-		keyword := strings.TrimSpace(argString(args["keyword"]))
-		page := argInt(args["page"], 1)
-		pageSize := argInt(args["page_size"], 20)
-		return c.execListDocs(ctx, kbID, keyword, page, pageSize, scope)
-	case WeKnoraToolSearchKnowledge:
-		query := strings.TrimSpace(argString(args["query"]))
-		if query == "" {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, "query 不能为空")
-		}
-		reqIDs := extractSearchKBIDs(args)
-		limit := argInt(args["limit"], 10)
-		return c.execSearch(ctx, query, reqIDs, limit, scope)
-	case WeKnoraToolReadDocument:
-		docID := extractReadDocID(args)
-		offset := argInt(args["offset"], 0)
-		limit := argInt(args["limit"], 20)
-		query := strings.TrimSpace(argString(args["query"]))
-		return c.execReadDoc(ctx, docID, offset, limit, query, scope)
-	default:
-		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, fmt.Sprintf("思源笔记连接器不支持只读工具 %q", tool))
-	}
+func (c *siyuanConnector) toolSources(ctx context.Context, scope SourceScope) ([]Source, func(string) bool, error) {
+	sources, err := c.ListSources(ctx)
+	return sources, scope.Allows, err
 }
 
 func (c *siyuanConnector) execListDocs(ctx context.Context, kbID, keyword string, page, pageSize int, scope SourceScope) (CallResult, error) {
@@ -295,40 +255,11 @@ func (c *siyuanConnector) execListDocs(ctx context.Context, kbID, keyword string
 			Path:            f.Path,
 		})
 	}
-	paged, total, page, pageSize := paginateSlice(filtered, page, pageSize)
-	status := domain.KnowledgeStatusHit
-	if len(paged) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	var targets []string
-	for _, doc := range paged {
-		if len(targets) >= maxKnowledgeReadTargets {
-			break
-		}
-		if lbl := clipCatalogText(firstNonEmpty(doc.Title, doc.ID), 120); lbl != "" {
-			targets = append(targets, lbl)
-		}
-	}
-	raw, err := json.Marshal(map[string]any{
-		"documents": paged,
-		"total":     total,
-		"page":      page,
-		"pageSize":  pageSize,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(paged),
-		Targets:   targets,
-		Citeable:  false,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentPage(filtered, page, pageSize, started, func(doc docItem) string { return firstNonEmpty(doc.Title, doc.ID) })
 }
 
 func (c *siyuanConnector) execSearch(ctx context.Context, query string, reqIDs []string, limit int, scope SourceScope) (CallResult, error) {
-	if limit <= 0 || limit > 30 {
-		limit = 10
-	}
+
 	scopedIDs, err := scope.FilterIDs(reqIDs)
 	if err != nil {
 		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Forbidden, err.Error())
@@ -383,8 +314,6 @@ func (c *siyuanConnector) execSearch(ctx context.Context, query string, reqIDs [
 	}
 	results := make([]hitPayload, 0, min(len(data.Blocks), limit))
 	evidences := make([]domain.KnowledgeEvidence, 0, min(len(data.Blocks), limit))
-	var targets []string
-	seenTarget := map[string]bool{}
 
 	for _, blk := range data.Blocks {
 		if len(results) >= limit {
@@ -427,31 +356,8 @@ func (c *siyuanConnector) execSearch(ctx context.Context, query string, reqIDs [
 			Locator:      locator,
 		}
 		evidences = append(evidences, ev)
-		if lbl := clipCatalogText(firstNonEmpty(ev.Title, ev.DocumentID), 120); lbl != "" && !seenTarget[lbl] && len(targets) < maxKnowledgeReadTargets {
-			seenTarget[lbl] = true
-			targets = append(targets, lbl)
-		}
 	}
-
-	status := domain.KnowledgeStatusHit
-	if len(results) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	raw, err := json.Marshal(map[string]any{
-		"query":   query,
-		"mode":    "fulltext",
-		"status":  status,
-		"results": results,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(results),
-		Targets:   targets,
-		Evidences: evidences,
-		Citeable:  true,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentMatches(query, "fulltext", results, evidences, started)
 }
 
 func (c *siyuanConnector) execReadDoc(ctx context.Context, docID string, offset, limit int, query string, scope SourceScope) (CallResult, error) {

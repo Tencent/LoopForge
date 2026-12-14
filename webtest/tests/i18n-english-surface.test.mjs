@@ -71,6 +71,29 @@ test('English shared sandbox detail translates the display name and built-in LOO
   assert.equal(app.evaluate('state.data.sandboxes[0].name'), 'Docker 隔离沙箱');
 });
 
+test('English shared rule list translates the platform rule and keeps project copies', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    state.data.rules=[
+      {id:'public-engineering',name:'工程与验证约束',shared:true,description:'',content:'先阅读仓库约束',priority:100},
+      {id:'public-engineering-e2e-auto',name:'工程与验证约束',projectId:'e2e-auto',shared:true,description:'',content:'先阅读仓库约束',priority:100}
+    ];
+    state.ruleScope='shared';
+    switchView('rules');
+    renderAssets();
+  `);
+  const platformCard = app.document.querySelector('[data-asset-id="public-engineering"]');
+  assert.ok(platformCard);
+  assert.equal(platformCard.querySelector('h3').textContent, 'Engineering and verification rules');
+  // An adopted copy is project data: the saved name stays as typed.
+  const copyCard = app.document.querySelector('[data-asset-id="public-engineering-e2e-auto"]');
+  assert.ok(copyCard);
+  assert.equal(copyCard.querySelector('h3').textContent, '工程与验证约束');
+  assert.equal(app.evaluate("catalogRuleDisplayName('工程与验证约束','public-engineering')"), 'Engineering and verification rules');
+  assert.equal(app.evaluate("catalogRuleDisplayName('工程与验证约束','public-engineering-e2e-auto')"), '工程与验证约束');
+});
+
 async function englishWindow() {
   const dom = new JSDOM('<!doctype html><html data-lang="en"><body></body></html>', {
     runScripts: 'outside-only', url: 'http://127.0.0.1/',
@@ -728,11 +751,45 @@ test('English mode translates the copy that used to survive as mixed Chinese', a
   window.close();
 });
 
+test('the assistant personal settings panels render in English', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const skills = app.evaluate('assistantSkillsPanelHTML({skills:[]})');
+  const memory = app.evaluate('assistantMemoryPanelHTML({memoryEnabled:true})');
+  for (const html of [skills, memory]) assert.doesNotMatch(html, HAN);
+  assert.match(skills, /Skills and MCP/);
+  assert.match(skills, /No bindable skills yet/);
+  assert.match(skills, /Manage MCP/);
+  assert.match(memory, /Memory across sessions/);
+  assert.match(memory, /Memory content/);
+  assert.match(memory, /e\.g\. I mainly maintain the LoopForge backend/);
+});
+
+test('the assistant skill list keeps names and project data untranslated', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  app.evaluate(`
+    assistantPrefsUI.skills=[
+      {id:'s1',name:'代码审查',description:'检查改动',shared:true},
+      {id:'s2',name:'部署助手',description:'发布流程',shared:false,projectName:'代码审查项目',projectId:'p1'}
+    ];
+    const host=document.createElement('div');
+    host.id='tmpAssistantSkillsHost';
+    host.innerHTML=assistantSkillsPanelHTML({skills:['s1']});
+    document.body.appendChild(host);
+    lfTranslateRoot(host);
+  `);
+  const text = app.document.querySelector('#tmpAssistantSkillsHost').textContent;
+  assert.match(text, /Skills and MCP/);
+  assert.match(text, /Shared skill/);
+  assert.doesNotMatch(text, /共享技能/);
+  // Names, descriptions and project names are typed by people and must survive.
+  for (const typed of ['代码审查', '检查改动', '部署助手', '发布流程', '代码审查项目']) assert.match(text, new RegExp(typed));
+  assert.doesNotMatch(text, /Code review/);
+});
+
 test('CSS pseudo-elements switch with the language', async () => {
-  const chat = await readFile(path.join(WEB_ROOT, 'chat-codex.css'), 'utf8');
   const mcp = await readFile(path.join(WEB_ROOT, 'app/mcp.css'), 'utf8');
-  assert.match(chat, /html\[data-lang="en"\] \.collab-image-thumb\.is-broken::after\{content:'Image failed to load'\}/);
-  assert.match(chat, /html\[data-lang="en"\] #collaborationView \.ai-compose-box\.is-dragging::after\{content:'Drop to upload an image or file'\}/);
   assert.match(mcp, /html\[data-lang="en"\] :is\(#mcpView, #aiSchedulesView\) \.hui-select-trigger::before \{ content: "Scope"; \}/);
 });
 
@@ -765,4 +822,40 @@ test('rendered English views leave no Chinese product copy', async (t) => {
     return [...new Set(left)];
   })()`);
   assert.deepEqual([...left], []);
+});
+
+test('English scheduled-task failure reasons translate the model and keep the name', async (t) => {
+  // The AI schedule execution list shows the stored failure text verbatim. An
+  // English reader must not get the Chinese-only reason for a model the owner
+  // cannot use, and the model name itself stays as stored.
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const translate = app.window.lfTranslate;
+  const unavailable = translate('定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型');
+  assert.equal(unavailable, "The scheduled task's model gone-model isn't available to the owner's account, so the run was skipped. Choose an available model for this task.");
+  const shared = translate('定时任务使用平台共享 Key 执行，只能用平台管理员允许的模型（deepseek-v4.1-flash、glm-5.3-flash），任务指定的 gone-model 不在其中，本次没有运行；请在定时任务里改选允许的模型，或在个人配置中填写自己的 Key');
+  assert.match(shared, /shared key/);
+  assert.match(shared, /gone-model/);
+  assert.ok(!HAN.test(shared), shared);
+  // A caller prefix ("失败：") stays translatable and the stored model name stays as typed.
+  const prefixed = translate('失败：定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型');
+  assert.equal(prefixed, "Failed: The scheduled task's model gone-model isn't available to the owner's account, so the run was skipped. Choose an available model for this task.");
+  // The execution list marks stored errors with data-i18n-message so the
+  // explicit rules above apply without enabling general fragment rewrites.
+  app.evaluate(`
+    const host = document.createElement('span');
+    host.setAttribute('data-i18n-message', '');
+    host.textContent = '定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型';
+    document.body.appendChild(host);
+  `);
+  await settle();
+  app.evaluate('lfTranslateRoot(document.body)');
+  const rendered = app.document.querySelector('[data-i18n-message]').textContent;
+  assert.ok(!HAN.test(rendered), rendered);
+  assert.match(rendered, /gone-model/);
+  // The execution-detail <pre> is skipped by the DOM pass and is translated at render time.
+  assert.equal(app.window.lfTranslateError('定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型'), unavailable);
+  const detail = app.evaluate(`scheduleExecDetailHTML({id:'exec-1',status:'failed',error:${JSON.stringify('定时任务指定的模型 gone-model 在负责人的账号下不可用，本次没有运行；请在定时任务里改选可用的模型')},startedAt:'2026-12-10T00:00:00Z',runs:[]},'detail-1')`);
+  assert.ok(!detail.includes('定时任务指定的模型'), detail);
+  assert.match(detail, /isn&#39;t available to the owner&#39;s account/);
 });

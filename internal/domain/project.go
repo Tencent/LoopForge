@@ -8,6 +8,22 @@ import (
 	"agentflow/internal/config"
 )
 
+// NormalizeProjectKey canonicalizes the requirement prefix. An empty or
+// all-whitespace key falls back to the project id, matching the historical
+// default, so requirement references never render as "-12".
+func NormalizeProjectKey(key, id string) string {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if key == "" {
+		return strings.ToUpper(strings.TrimSpace(id))
+	}
+	return key
+}
+
+// MaxProjectKeyLength matches the width of projects.project_key
+// (varchar(64)). The key is the display prefix of a project's requirements,
+// not part of an API path, so only its storage width constrains it.
+const MaxProjectKeyLength = 64
+
 type Project struct {
 	BusinessDomainID string `json:"businessDomainId,omitempty"`
 	ID               string `json:"id"`
@@ -21,10 +37,11 @@ type Project struct {
 	SOPPlaybooks []SOPPlaybook `json:"sopPlaybooks,omitempty"`
 	// SOPBindings is the legacy single playbook. Empty SOPPlaybooks still
 	// expose it as the default combo so old projects keep working.
-	SOPBindings         []IssueSOPBinding `json:"sopBindings,omitempty"`
-	DefaultRepositoryID string            `json:"defaultRepositoryId,omitempty"`
-	OwnerID             int64             `json:"ownerId,omitempty"`
-	Members             []ProjectMember   `json:"members,omitempty"`
+	SOPBindings             []IssueSOPBinding `json:"sopBindings,omitempty"`
+	DefaultRepositoryID     string            `json:"defaultRepositoryId,omitempty"`
+	DefaultSandboxProfileID string            `json:"defaultSandboxProfileId,omitempty"`
+	OwnerID                 int64             `json:"ownerId,omitempty"`
+	Members                 []ProjectMember   `json:"members,omitempty"`
 	// MembersVersion is an opaque snapshot token for replacing the member list.
 	MembersVersion  string              `json:"membersVersion,omitempty"`
 	RunEval         RunEvalPolicy       `json:"runEval,omitempty"`
@@ -204,6 +221,9 @@ func PublicRepositories(items []Repository) []Repository {
 }
 
 type RepositoryContext struct {
+	// CheckoutCommit is captured by the engine before a fresh checkout is
+	// handed to the first node. API requests never choose the starting SHA.
+	CheckoutCommit    string `json:"checkoutCommit,omitempty"`
 	RepositoryID      string `json:"repositoryId"`
 	Provider          string `json:"provider"`
 	Name              string `json:"name"`
@@ -231,6 +251,9 @@ type RepositoryContext struct {
 	// be read, built and tested, but is never committed or pushed. It is the
 	// only way to sit on a shared branch such as preview.
 	ReadOnly bool `json:"readOnly,omitempty"`
+	// ReferenceOnly marks the detached, shallow issue checkout. A read-only
+	// conversation can still request a full branch checkout.
+	ReferenceOnly bool `json:"referenceOnly,omitempty"`
 	// WorkspaceDir is the workspace-relative checkout path. New checkouts
 	// default to a first-level directory. An existing checkout can be at the
 	// workspace root (empty) or in a nested directory.

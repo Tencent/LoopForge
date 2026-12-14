@@ -810,10 +810,15 @@ func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals
 		Succeeded int    `gorm:"column:succeeded"`
 		Failed    int    `gorm:"column:failed"`
 	}
-	successExpr := "CASE WHEN json_extract(payload, '$.tool.success') IS NOT NULL THEN json_extract(payload, '$.tool.success') ELSE (CASE WHEN lower(coalesce(json_extract(payload, '$.level'), '')) = 'error' THEN 0 ELSE 1 END) END"
+	// The explicit tool.success flag is a JSON boolean. Returning the JSON
+	// value straight out of CASE makes MySQL/MariaDB materialise it as the
+	// string "true"/"false", which SUM() then casts to 0: every successful
+	// tool result with an explicit flag was charged as a failure. Normalise
+	// both dialects to an integer 0/1 before summing.
+	successExpr := "CASE WHEN json_extract(payload, '$.tool.success') IS NOT NULL THEN (CASE WHEN lower(json_extract(payload, '$.tool.success')) IN ('true', '1') THEN 1 ELSE 0 END) ELSE (CASE WHEN lower(coalesce(json_extract(payload, '$.level'), '')) = 'error' THEN 0 ELSE 1 END) END"
 	filter := "json_extract(payload, '$.category') = ? AND json_extract(payload, '$.name') = ? AND json_extract(payload, '$.phase') = ?"
 	if r.isMySQL() {
-		successExpr = "CASE WHEN JSON_EXTRACT(payload, '$.tool.success') IS NOT NULL THEN JSON_EXTRACT(payload, '$.tool.success') ELSE (LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), '')) <> 'error') END"
+		successExpr = "CASE WHEN JSON_EXTRACT(payload, '$.tool.success') IS NOT NULL THEN (CASE WHEN LOWER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.success'))) IN ('true', '1') THEN 1 ELSE 0 END) ELSE (CASE WHEN LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), '')) = 'error' THEN 0 ELSE 1 END) END"
 		filter = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.category')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.name')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.phase')) = ?"
 	}
 	var rows []toolRow
@@ -876,37 +881,42 @@ func (r *AnalyticsRepo) computeAnalyticsCoverage(runIDs []string, coverage *doma
 	}
 }
 
-// queryAnalyticsCoverage groups telemetry adapters and log levels using the
-// MySQL generated columns.
+// queryAnalyticsCoverage prefers indexed generated columns. During a rolling
+// upgrade a missing column falls back to grouped JSON extraction in MySQL,
+// without transferring event payloads or making two queries per run.
 func queryAnalyticsCoverage(db *gorm.DB, runIDs []string) (map[string]int, map[string]int, error) {
-	adapters := map[string]int{}
-	levels := map[string]int{}
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(runIDs)), ",")
-	args := make([]any, len(runIDs))
-	for i, id := range runIDs {
-		args[i] = id
-	}
-	coverageArgs := append(append(make([]any, 0, len(args)*2), args...), args...)
+	adapters, levels := map[string]int{}, map[string]int{}
 	type coverageRow struct {
-		Kind  string `gorm:"column:kind"`
-		Value string `gorm:"column:value"`
-		Count int    `gorm:"column:count"`
+		Kind, Value string
+		Count       int
 	}
-	var rows []coverageRow
-	err := db.Raw(`
-		SELECT 'adapter' AS kind, adapter AS value, COUNT(*) AS count
-		FROM run_telemetry WHERE run_id IN (`+placeholders+`) GROUP BY value
-		UNION ALL
-		SELECT 'level' AS kind, level AS value, COUNT(*) AS count
-		FROM run_logs WHERE run_id IN (`+placeholders+`) GROUP BY value`, coverageArgs...).Scan(&rows).Error
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, row := range rows {
-		if row.Kind == "adapter" {
-			adapters[row.Value] = row.Count
-		} else {
-			levels[row.Value] = row.Count
+	adapter, level := "adapter", "level"
+	// Each ID is bound twice. Bound the statement size even for large histories.
+	for start := 0; start < len(runIDs); start += 2000 {
+		ids := runIDs[start:min(start+2000, len(runIDs))]
+		var rows []coverageRow
+		query := func() error {
+			return db.Raw(`
+                SELECT 'adapter' AS kind, `+adapter+` AS value, COUNT(*) AS count
+                FROM run_telemetry WHERE run_id IN ? GROUP BY value
+                UNION ALL
+                SELECT 'level' AS kind, `+level+` AS value, COUNT(*) AS count
+                FROM run_logs WHERE run_id IN ? GROUP BY value`, ids, ids).Scan(&rows).Error
+		}
+		err := query()
+		if adapter == "adapter" && missingObservationColumn(err) {
+			adapter, level = coverageAdapterJSON, coverageLevelJSON
+			err = query()
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			if row.Kind == "adapter" {
+				adapters[row.Value] += row.Count
+			} else {
+				levels[row.Value] += row.Count
+			}
 		}
 	}
 	return adapters, levels, nil
@@ -1529,9 +1539,7 @@ func percentile(values []int64, pct int) int64 {
 func normalizeFailure(message string) string {
 	firstLine, _, _ := strings.Cut(message, "\n")
 	message = gitwork.Redact(strings.TrimSpace(firstLine))
-	if len(message) > 160 {
-		message = message[:160]
-	}
+	message = domain.ClipUTF8(message, 160)
 	if message == "" {
 		return "unknown failure"
 	}

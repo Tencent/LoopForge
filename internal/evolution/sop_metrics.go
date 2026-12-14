@@ -484,6 +484,12 @@ func SummarizeSOPRuns(runs []domain.Run, evals map[string]domain.RunEvalRecord) 
 // BuildSOPVersions groups runs by WorkflowSnapshot.Version (ascending) and summarizes
 // up to batchSize latest runs per version for the SOP version trend chart & table.
 func BuildSOPVersions(wf domain.WorkflowDefinition, runs []domain.Run, evals map[string]domain.RunEvalRecord, batchSize int) []domain.EvoSOPVersionPoint {
+	return buildSOPVersions(wf, runs, batchSize, func(group []domain.Run) domain.EvoSOPMetrics {
+		return SummarizeSOPRuns(group, evals)
+	})
+}
+
+func buildSOPVersions(wf domain.WorkflowDefinition, runs []domain.Run, batchSize int, summarize func([]domain.Run) domain.EvoSOPMetrics) []domain.EvoSOPVersionPoint {
 	batchSize = NormalizeSOPBatchSize(batchSize)
 	currentVer := wf.Version
 	if currentVer <= 0 {
@@ -526,7 +532,7 @@ func BuildSOPVersions(wf domain.WorkflowDefinition, runs []domain.Run, evals map
 		points = append(points, domain.EvoSOPVersionPoint{
 			Version: FormatSOPVersion(v),
 			Current: v == currentVer,
-			Metrics: SummarizeSOPRuns(group, evals),
+			Metrics: summarize(group),
 		})
 	}
 	return points

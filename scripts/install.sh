@@ -12,6 +12,7 @@ step() { printf '\n▸ %s\n' "$1"; }
 source scripts/docker-access.sh
 source scripts/ghcr-mirror.sh
 source scripts/offline-images.sh
+source scripts/compose-upgrade.sh
 
 confirm() {
   [[ "${LOOPFORGE_YES:-}" == 1 ]] && return 0
@@ -122,6 +123,14 @@ fi
 docker_access compose version >/dev/null 2>&1 || install_compose
 docker_access compose version >/dev/null 2>&1 || fail 'Docker Compose is still unavailable. Check the Docker CLI plugin configuration and rerun.'
 
+lock_compose_upgrade
+if [[ "${1:-}" == --release && -f .env ]]; then
+  python3 - <<'PYTHON'
+import pathlib,re
+p=pathlib.Path('.env')
+p.write_text(re.sub(r'(?m)^COMPOSE_FILE=.*\n?','',p.read_text()))
+PYTHON
+fi
 requested_public_url="${LOOPFORGE_PUBLIC_URL:-}"
 [[ ! -e .env || -r .env ]] || fail 'The existing .env is not readable by this user. Use the installation owner or ask an administrator to correct its ownership.'
 bash scripts/configure.sh
@@ -145,10 +154,14 @@ with pathlib.Path('.env').open('a') as config:
     config.write('\nLOOPFORGE_DOCKER_SOCKET='+shlex.quote(os.environ['LOOPFORGE_DOCKER_SOCKET'])+'\n')
 PY
 fi
-python3 - <<'PY'
+# Validate a persisted override. Automatic address discovery belongs only
+# in the final summary, after the stack is ready.
+if [[ -n "${LOOPFORGE_PUBLIC_URL:-}" ]]; then
+  python3 - <<'PY'
 import runpy
 runpy.run_path('scripts/install-address.py')['access_addresses']('8090')
 PY
+fi
 mkdir -p "$LOOPFORGE_DATA_DIR/home" "$LOOPFORGE_DATA_DIR/workspaces" || fail 'The data directory is not writable. Set LOOPFORGE_DATA_DIR in .env to a directory owned by this user.'
 port="${AGENTFLOW_HTTP_PORT:-8090}"
 if ! docker_access compose ps --status running --services 2>/dev/null | grep -qx platform; then
@@ -175,7 +188,6 @@ fi
 if [[ "${LOOPFORGE_OFFLINE:-}" == 1 ]]; then
   require_offline_images
   step 'Starting LoopForge with the loaded images'
-  docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180 --pull never
 elif [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
   pull_policy="${LOOPFORGE_PULL_POLICY:-missing}"
   if mirror_published_ghcr "$pull_policy"; then
@@ -192,7 +204,6 @@ elif [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
     docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
   fi
   pull_release_browser_image "$pull_policy"
-  docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 else
   step 'Building LoopForge from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'
   if [[ -z "${LOOPFORGE_COMMIT:-}" ]]; then
@@ -203,12 +214,13 @@ else
   docker_access compose pull --quiet --policy missing mysql >/dev/null 2>&1 &
   mysql_pull=$!
   docker_access compose --profile platform build platform
-  wait "$mysql_pull" || true
+  wait "$mysql_pull" || docker_access compose pull --policy missing mysql
   step 'Starting LoopForge'
-  docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 fi
-step 'Installing the schema extensions and the starter catalog'
-bash scripts/install-schema-extensions.sh
+step 'Checking the database, applying pending upgrades and verifying the starter catalog'
+upgrade_compose_database
+# Reuse the exact images inspected above, including for mutable tags.
+compose up -d --no-build --wait --wait-timeout 180 --pull never
 
 python3 scripts/install-address.py "$port"
 users=$(docker_access compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u loopforge loopforge -e "select count(*) from users"' 2>/dev/null || echo 0)

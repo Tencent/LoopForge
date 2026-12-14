@@ -285,7 +285,7 @@ func (e *Engine) finishInterruptedAt(runID string, generation int) {
 func (e *Engine) parkForResumeAt(runID string, generation int, message string) {
 	e.stopRunScheduler(runID)
 	parked := false
-	e.updateRun(runID, func(r *domain.Run) {
+	updated, err := e.updateRunAtErr(runID, false, func(r *domain.Run) {
 		if r.Generation != generation || ((r.OwnerInstanceID != "" || r.Generation > 0) && !e.ownsRun(*r)) {
 			return
 		}
@@ -297,7 +297,11 @@ func (e *Engine) parkForResumeAt(runID string, generation int, message string) {
 		e.event(r, "", "run.parked", message)
 		parked = true
 	})
-	if parked {
+	if err != nil {
+		log.Printf("park run %s generation %d: %v", runID, generation, err)
+		return
+	}
+	if updated && parked {
 		e.detachRunEnvironment(runID)
 		e.observe(runID, "", domain.TelemetryEvent{Category: "orchestration", Name: "run.parked", Phase: "finish", Message: message})
 	}

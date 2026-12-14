@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type assistantStreamEvent = domain.AssistantActivityEvent
@@ -85,6 +86,10 @@ func (f *assistantStreamFilter) acceptTool(ev assistantStreamEvent) bool {
 		return false
 	}
 	if ev.ID != "" {
+		if ev.ArgumentBytes > 0 {
+			_, visible := f.seenTools[ev.ID]
+			return visible
+		}
 		if f.seenTools == nil {
 			f.seenTools = map[string]string{}
 		}
@@ -188,6 +193,7 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 		} `json:"message"`
 		Event struct {
 			Type         string `json:"type"`
+			Index        int    `json:"index"`
 			BlockID      string `json:"block_id"`
 			ContentBlock struct {
 				Type  string          `json:"type"`
@@ -245,6 +251,16 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 		}
 		return out
 	case "stream_event":
+		if tasks != nil && !subAgent {
+			switch evt.Event.Type {
+			case "message_start", "message_stop", "content_block_start":
+				tasks.fileInput = assistantFileInput{}
+			case "content_block_stop":
+				if tasks.fileInput.index == evt.Event.Index {
+					tasks.fileInput = assistantFileInput{}
+				}
+			}
+		}
 		if evt.Event.Type == "content_block_start" {
 			switch evt.Event.ContentBlock.Type {
 			case "tool_use":
@@ -258,6 +274,9 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 				}
 				if ev, ok := assistantToolStreamEvent(evt.Event.ContentBlock.ID, evt.Event.ContentBlock.Name, evt.Event.ContentBlock.Input); ok {
 					tasks.start(ev, evt.ParentToolUseID)
+					if tasks != nil && !subAgent {
+						tasks.fileInput.start(ev, evt.Event.Index)
+					}
 					return []assistantStreamEvent{ev}
 				}
 			case "thinking":
@@ -272,6 +291,9 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 			}
 		case "input_json_delta":
 			if evt.Event.Delta.PartialJSON != "" && !subAgent {
+				if tasks != nil && tasks.fileInput.id != "" {
+					return tasks.fileInput.receive(evt.Event.Index, len(evt.Event.Delta.PartialJSON), time.Now())
+				}
 				return []assistantStreamEvent{{Kind: "draftDelta", Detail: evt.Event.Delta.PartialJSON}}
 			}
 		case "text_delta":
@@ -316,7 +338,9 @@ func assistantLineEventsWithTasks(line string, tasks *assistantBackgroundTasks) 
 			}
 			return nil
 		}
-		return []assistantStreamEvent{{Kind: "status", Text: "已连接模型，开始思考…"}}
+		// CLI initialization can succeed even if its upstream endpoint is
+		// unreachable. Do not report a model response before any output.
+		return []assistantStreamEvent{{Kind: "status", Text: "执行器已就绪，正在等待模型响应…"}}
 	}
 	return nil
 }

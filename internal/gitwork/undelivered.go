@@ -37,7 +37,10 @@ func DetectUndeliveredWork(workspace string) (UndeliveredWork, error) {
 }
 
 func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (UndeliveredWork, error) {
-	unlock := lockPatchWorkspace(workspace)
+	unlock, err := lockPatchWorkspace(ctx, workspace)
+	if err != nil {
+		return UndeliveredWork{}, err
+	}
 	defer unlock()
 	inspection, err := openWorkspaceInspection(ctx, workspace)
 	if err != nil {

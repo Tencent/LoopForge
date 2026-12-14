@@ -52,7 +52,7 @@ func (r *AssistantRepo) AssistantSession(userID int64, id string) (domain.Assist
 	if err := r.DB.Table("assistant_sessions").Where("id = ? AND user_id = ?", id, userID).Take(&row).Error; err != nil {
 		return domain.AssistantSession{}, false
 	}
-	return decodeAssistantSession(row), true
+	return r.readStoredAssistantSession(row)
 }
 
 func (r *AssistantRepo) ListAssistantSessions(userID int64) []domain.AssistantSession {
@@ -85,9 +85,9 @@ func (r *AssistantRepo) assistantSessionSummaries() *gorm.DB {
 
 func (r *AssistantRepo) assistantExecutionMessageCountSQL() string {
 	if r.DB.Dialector.Name() == "sqlite" {
-		return "COALESCE(JSON_ARRAY_LENGTH(payload, '$.messages'), 0)"
+		return "COALESCE(JSON_EXTRACT(payload, '$._messageRowsV2'), JSON_ARRAY_LENGTH(payload, '$.messages'), 0)"
 	}
-	return "COALESCE(JSON_LENGTH(JSON_EXTRACT(payload, '$.messages')), 0)"
+	return "COALESCE(CAST(JSON_EXTRACT(payload, '$._messageRowsV2') AS UNSIGNED), JSON_LENGTH(payload, '$.messages'), 0)"
 }
 
 // noSummaryProjection is process-wide: production has a single datasource.
@@ -165,28 +165,82 @@ func (r *AssistantRepo) backfillAssistantTitles(rows []assistantSessionRow) {
 		}
 	}
 	for start := 0; start < len(ids); start += 50 {
-		end := min(start+50, len(ids))
-		var full []assistantSessionRow
-		if err := r.DB.Table("assistant_sessions").Where("id IN ?", ids[start:end]).Find(&full).Error; err != nil {
+		chunk := ids[start:min(start+50, len(ids))]
+		titles, err := r.assistantMissingTitles(chunk)
+		if err != nil {
 			log.Printf("assistant title backfill read failed: %v", err)
 			return
 		}
-		for _, row := range full {
-			item := decodeAssistantSession(row)
-			title := strings.TrimSpace(item.Title)
-			if title == "" {
-				title = AssistantTitleFromMessages(item.Messages)
+		var cases []string
+		var args []any
+		var matched []string
+		for _, id := range chunk {
+			title, ok := titles[id]
+			if !ok {
+				continue
 			}
 			if title == "" {
 				title = "新对话"
 			}
-			if err := r.DB.Exec("UPDATE assistant_sessions SET title = ? WHERE id = ? AND (title = '' OR title IS NULL)", title, row.ID).Error; err != nil {
-				log.Printf("assistant title backfill write failed id=%s: %v", row.ID, err)
-				continue
-			}
-			rows[index[row.ID]].Title = title
+			rows[index[id]].Title = title
+			cases = append(cases, "WHEN ? THEN ?")
+			args = append(args, id, title)
+			matched = append(matched, id)
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		// Do not overwrite a simultaneous rename or issue an UPDATE for
+		// every conversation on the first list of an old account.
+		query := "UPDATE assistant_sessions SET title = CASE id " + strings.Join(cases, " ") + " ELSE title END WHERE id IN ? AND (title = '' OR title IS NULL)"
+		if err := r.DB.Exec(query, append(args, matched)...).Error; err != nil {
+			log.Printf("assistant title backfill write failed: %v", err)
 		}
 	}
+}
+
+// Most legacy conversations start with a user's prompt. Transfer only its
+// leading characters. Unusual transcripts (system preambles, empty turns or
+// long leading whitespace) keep the complete first-nonempty-prompt semantics.
+func (r *AssistantRepo) assistantMissingTitles(ids []string) (map[string]string, error) {
+	var rows []struct {
+		ID, Title, Role, Content string
+		Total                    int
+	}
+	columns := "id, " + r.sqlPayloadJSONText("title") + " AS title, " +
+		r.sqlPayloadJSONText("messages[0].role") + " AS role, " +
+		"SUBSTR(" + r.sqlPayloadJSONText("messages[0].content") + ", 1, 128) AS content, " +
+		r.assistantExecutionMessageCountSQL() + " AS total"
+	if err := r.DB.Table("assistant_sessions").Select(columns).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	titles := make(map[string]string, len(rows))
+	var other []string
+	for _, row := range rows {
+		title := strings.TrimSpace(row.Title)
+		if title == "" && row.Total > 0 {
+			title = AssistantTitleFromMessages([]domain.AssistantMessage{{Role: row.Role, Content: row.Content}})
+			if title == "" || (len([]rune(row.Content)) == 128 && len([]rune(title)) <= 36) {
+				other = append(other, row.ID)
+				continue
+			}
+		}
+		titles[row.ID] = title
+	}
+	if len(other) > 0 {
+		var full []assistantSessionRow
+		if err := r.DB.Table("assistant_sessions").Where("id IN ?", other).Find(&full).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range full {
+			item, ok := r.readStoredAssistantSession(row)
+			if !ok {
+				return nil, errAssistantTranscript
+			}
+			titles[row.ID] = AssistantTitleFromMessages(item.Messages)
+		}
+	}
+	return titles, nil
 }
 
 func sortAssistantSessionRows(rows []assistantSessionRow) {
@@ -221,7 +275,10 @@ func (r *AssistantRepo) backfillAssistantParticipants(rows []assistantSessionRow
 			return updated
 		}
 		for _, row := range full {
-			item := decodeAssistantSession(row)
+			item, ok := r.readStoredAssistantSession(row)
+			if !ok {
+				continue
+			}
 			unknown := "false"
 			if item.UnknownParticipants {
 				unknown = "true"
@@ -246,21 +303,50 @@ func (r *AssistantRepo) SetAssistantSessionMedia(userID int64, id string, expect
 		updated = expected.Add(time.Millisecond)
 	}
 	arg := assistantJSONArgument(r.DB.Dialector.Name(), "?")
-	result := r.DB.Model(&assistantSessionRow{}).
-		Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, expected).
-		Where("NOT EXISTS (SELECT 1 FROM assistant_generations WHERE session_id = ? AND status = 'running')", id).
-		UpdateColumns(map[string]any{"payload": gorm.Expr("JSON_SET(payload, '$.messages', "+arg+")", string(mustJSON(messages))), "updated_at": updated})
-	return result.RowsAffected == 1, result.Error
+	if messages == nil {
+		messages = []domain.AssistantMessage{}
+	}
+	var changed bool
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row assistantSessionRow
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(assistantSessionMetadataColumns).Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, expected).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		count, err := row.rowsOnlyCount()
+		if err != nil {
+			return err
+		}
+		payload := gorm.Expr("JSON_SET(payload, '$._messageRowsV2', ?, '$.updatedAt', ?)", len(messages), updated.Format(time.RFC3339Nano))
+		if count == nil {
+			body, err := json.Marshal(messages)
+			if err != nil {
+				return err
+			}
+			payload = gorm.Expr("JSON_SET(payload, '$.messages', "+arg+", '$._messageRowsV1', ?, '$.updatedAt', ?)", string(body), len(messages), updated.Format(time.RFC3339Nano))
+		}
+		result := tx.Model(&assistantSessionRow{}).
+			Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, expected).
+			Where("NOT EXISTS (SELECT 1 FROM assistant_generations WHERE session_id = ? AND status = 'running')", id).
+			UpdateColumns(map[string]any{
+				"payload":    payload,
+				"updated_at": updated,
+			})
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		changed = true
+		return syncAssistantMessages(tx, id, messages, count)
+	})
+	return changed && err == nil, err
 }
 
 func (r *AssistantRepo) PutAssistantSession(userID int64, v domain.AssistantSession) error {
 	return r.retryAssistantDeadlock(func() error {
 		return r.DB.Transaction(func(tx *gorm.DB) error {
-			var row assistantSessionRow
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", assistantRecordID(v.ID)).Take(&row).Error
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
 			scoped := *r
 			base := *r.deps
 			base.DB = tx
@@ -304,7 +390,7 @@ func (r *AssistantRepo) SetAssistantSessionGeneratedTitle(userID int64, id, titl
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var row assistantSessionRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&row).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(assistantSessionMetadataColumns).Where("id = ?", id).Take(&row).Error; err != nil {
 			return err
 		}
 		if row.UserID != userID {
@@ -314,14 +400,17 @@ func (r *AssistantRepo) SetAssistantSessionGeneratedTitle(userID int64, id, titl
 		if item.TitleEdited || item.TitleGenerated || item.ParentSessionID != "" {
 			return nil
 		}
-		item.Title = title
-		item.TitleGenerated = true
-		item.UpdatedAt = time.Time{}
-		scoped := *r
-		base := *r.deps
-		base.DB = tx
-		scoped.deps = &base
-		return scoped.putAssistantSession(userID, item)
+		// A title change never changes the transcript revision or message rows.
+		source := item.Source
+		if source == "" {
+			source = inferredAssistantSessionSource(item)
+		}
+		generated := assistantJSONArgument(tx.Dialector.Name(), "'true'")
+		return tx.Model(&row).UpdateColumns(map[string]any{
+			"title":   title,
+			"source":  source,
+			"payload": gorm.Expr("JSON_SET(payload, '$.title', ?, '$.source', ?, '$.titleGenerated', "+generated+")", title, source),
+		}).Error
 	})
 }
 
@@ -361,7 +450,13 @@ func (r *AssistantRepo) SetAssistantSessionTitle(userID int64, id, projectID, ti
 	})
 }
 
-func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSession, acceptedRequest ...string) error {
+func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSession) error {
+	return r.saveAssistantSession(userID, v, false, nil)
+}
+
+// Generation writes must prove that the incoming history starts with the
+// exact stored transcript before appending. Keep that check under the lock.
+func (r *AssistantRepo) saveAssistantSession(userID int64, v domain.AssistantSession, appendOnly bool, admission *domain.AssistantGeneration) error {
 	if userID <= 0 {
 		return errors.New("assistant session user is required")
 	}
@@ -369,11 +464,18 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	if v.ID == "" {
 		return errors.New("assistant session id is required")
 	}
-	if existing, ok := r.sessionByID(v.ID); ok && existing.UserID != userID {
+	var prior assistantSessionRow
+	err := r.DB.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", v.ID).Take(&prior).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	exists := err == nil
+	var old domain.AssistantSession
+	if exists && prior.UserID != userID {
 		return errors.New("assistant session belongs to another user")
 	}
-	old, exists := r.AssistantSession(userID, v.ID)
 	if exists {
+		old = decodeAssistantSession(prior)
 		if old.ProjectID == "" && strings.TrimSpace(v.ProjectID) != "" && (old.WorkspaceRunID != "" || len(old.OwnWorkspaceRunIDs) != 0) {
 			return ErrAssistantPersonalWorkspaceProject
 		}
@@ -393,8 +495,11 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		v.RuntimeMode = domain.AssistantModePlatform
 	}
 
+	if admission != nil && v.IssueID != old.IssueID {
+		return fmt.Errorf("关联需求已更新，请重新发送")
+	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	if old, ok := r.AssistantSession(userID, v.ID); ok && !old.CreatedAt.IsZero() {
+	if exists && !old.CreatedAt.IsZero() {
 		v.CreatedAt = old.CreatedAt
 		if !now.After(old.UpdatedAt) {
 			now = old.UpdatedAt.Add(time.Millisecond)
@@ -419,6 +524,7 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		v.ParentSessionID = old.ParentSessionID
 		v.RootSessionID = old.RootSessionID
 		v.ForkMessageIndex = old.ForkMessageIndex
+		v.RunNodeReview = old.RunNodeReview
 		if old.ParentSessionID != "" && !v.TitleEdited {
 			v.Title = old.Title
 		}
@@ -458,6 +564,7 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		}
 	} else {
 		v.OwnWorkspaceRunIDs = nil
+		v.RunNodeReview = nil
 		if v.CreatedAt.IsZero() {
 			v.CreatedAt = now
 		}
@@ -474,13 +581,13 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	}
 	// Admission receipts are server-owned and survive later transcript writes.
 	v.RecentClientRequestIDs = old.RecentClientRequestIDs
-	if len(acceptedRequest) > 0 && acceptedRequest[0] != "" {
+	if admission != nil && admission.ClientRequestID != "" {
 		const maxReceipts = 32
 		receipts := v.RecentClientRequestIDs
 		if len(receipts) >= maxReceipts {
 			receipts = receipts[len(receipts)-maxReceipts+1:]
 		}
-		v.RecentClientRequestIDs = append(receipts, acceptedRequest[0])
+		v.RecentClientRequestIDs = append(receipts, admission.ClientRequestID)
 	}
 	v.UserID = userID
 	// The latest reply and its read state are projections for the history
@@ -488,10 +595,32 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 	v.GenerationID, v.Unread = "", false
 	v.ExecutionTargetLocked = v.ExecutionLocked()
 	deriveAssistantParticipants(&v, v.Messages)
-	if err := r.saveAssistantActivity(&v, old.Messages); err != nil {
+	count, err := prior.rowsOnlyCount()
+	if err != nil {
 		return err
 	}
-	return upsert(r.DB, "assistant_sessions", map[string]any{
+	if appendOnly {
+		ok, err := assistantPrefixEqual(r.DB, prior.ID, count, old.Messages, v.Messages)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("会话已更新，请重新打开后发送")
+		}
+	}
+	if err := r.saveAssistantActivity(&v, old.Messages, count); err != nil {
+		return err
+	}
+	var payload []byte
+	if count != nil || !exists && newAssistantRowsOnly() {
+		payload, err = encodeAssistantHeader(v, len(v.Messages))
+	} else {
+		payload, err = encodeAssistantSession(v)
+	}
+	if err != nil {
+		return err
+	}
+	if err := upsert(r.DB, "assistant_sessions", map[string]any{
 		"id":         v.ID,
 		"user_id":    userID,
 		"project_id": strings.TrimSpace(v.ProjectID),
@@ -499,10 +628,16 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		"model":      strings.TrimSpace(v.Model),
 		"source":     strings.TrimSpace(v.Source),
 		"task_id":    strings.TrimSpace(v.TaskID),
-		"payload":    encodeAssistantSession(v),
+		"payload":    payload,
 		"created_at": timePtr(v.CreatedAt),
 		"updated_at": timePtr(v.UpdatedAt),
-	})
+	}); err != nil {
+		return err
+	}
+	if appendOnly && count != nil {
+		return writeAssistantMessages(r.DB, v.ID, v.Messages, *count, nil)
+	}
+	return syncAssistantMessages(r.DB, v.ID, v.Messages, count)
 }
 
 func (r *AssistantRepo) SetAssistantSessionArchived(userID int64, id string, archived bool) error {
@@ -513,7 +648,7 @@ func (r *AssistantRepo) SetAssistantSessionArchived(userID int64, id string, arc
 		}
 		item := decodeAssistantSession(row)
 		item.Archived = archived
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(item)).Error
+		return updateAssistantPayload(tx, row, item, false)
 	})
 }
 
@@ -564,7 +699,7 @@ func (r *AssistantRepo) updateAssistantSessionWorkspace(userID int64, id, projec
 			return fmt.Errorf("任务会话直接使用任务工作区")
 		}
 		update(&item)
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(item)).Error
+		return updateAssistantPayload(tx, row, item, false)
 	})
 }
 
@@ -588,6 +723,9 @@ func (r *AssistantRepo) DeleteAssistantSession(userID int64, id string) error {
 		}
 		if res.RowsAffected == 0 {
 			return fmt.Errorf("assistant session not found")
+		}
+		if err := tx.Where("session_id = ?", id).Delete(&assistantMessageRow{}).Error; err != nil {
+			return err
 		}
 		if err := tx.Where("session_id = ?", id).Delete(&assistantSessionReadRow{}).Error; err != nil {
 			return err
@@ -746,14 +884,6 @@ func (r *AssistantRepo) DeleteAssistantTask(userID int64, id string) error {
 	return nil
 }
 
-func (r *AssistantRepo) sessionByID(id string) (domain.AssistantSession, bool) {
-	var row assistantSessionRow
-	if err := r.DB.Table("assistant_sessions").Where("id = ?", id).Take(&row).Error; err != nil {
-		return domain.AssistantSession{}, false
-	}
-	return decodeAssistantSession(row), true
-}
-
 func (r *AssistantRepo) taskByID(id string) (domain.AssistantTask, bool) {
 	var row assistantTaskRow
 	if err := r.DB.Table("assistant_tasks").Where("id = ?", id).Take(&row).Error; err != nil {
@@ -764,11 +894,17 @@ func (r *AssistantRepo) taskByID(id string) (domain.AssistantTask, bool) {
 
 type assistantSessionPayload struct {
 	domain.AssistantSession
+	// Private to persistence. Older binaries drop this marker when they
+	// replace a transcript, so stale split rows cannot mask a legacy write.
+	MessageRows            *int                                                    `json:"_messageRowsV1,omitempty"`
+	RowCount               *int                                                    `json:"_messageRowsV2,omitempty"`
+	ExecutionMessageCount  int                                                     `json:"executionMessageCount,omitempty"`
 	CredentialObservations map[string]domain.AssistantProjectCredentialObservation `json:"projectCredentialObservations,omitempty"`
 }
 
-func encodeAssistantSession(item domain.AssistantSession) []byte {
-	return mustJSON(assistantSessionPayload{AssistantSession: item, CredentialObservations: item.ProjectCredentialObservations})
+func encodeAssistantSession(item domain.AssistantSession) ([]byte, error) {
+	count := len(item.Messages)
+	return json.Marshal(assistantSessionPayload{AssistantSession: item, MessageRows: &count, CredentialObservations: item.ProjectCredentialObservations})
 }
 
 func decodeAssistantSession(row assistantSessionRow) domain.AssistantSession {
@@ -776,11 +912,10 @@ func decodeAssistantSession(row assistantSessionRow) domain.AssistantSession {
 	_ = json.Unmarshal(row.Payload, &payload)
 	item := payload.AssistantSession
 	item.ProjectCredentialObservations = payload.CredentialObservations
-	var summary struct {
-		MessageCount int `json:"executionMessageCount"`
+	if payload.RowCount != nil {
+		payload.ExecutionMessageCount = *payload.RowCount
 	}
-	_ = json.Unmarshal(row.Payload, &summary)
-	return applySessionRow(item, row, summary.MessageCount, true)
+	return applySessionRow(item, row, payload.ExecutionMessageCount, true)
 }
 
 // AssistantSessionRecent returns the conversation with only its last limit
@@ -791,12 +926,16 @@ func (r *AssistantRepo) AssistantSessionRecent(userID int64, id string, limit in
 	if userID <= 0 || id == "" {
 		return domain.AssistantSession{}, 0, false
 	}
+	limit = max(0, limit)
+	if item, total, ok := r.readAssistantMessageTail(userID, id, limit); ok {
+		return item, total, true
+	}
 	var row assistantSessionRow
 	if err := r.DB.Table("assistant_sessions").Where("id = ? AND user_id = ?", id, userID).Take(&row).Error; err != nil {
 		return domain.AssistantSession{}, 0, false
 	}
-	if limit < 0 {
-		limit = 0
+	if count, err := row.rowsOnlyCount(); err != nil || count != nil {
+		return domain.AssistantSession{}, 0, false
 	}
 	item, total, err := decodeAssistantSessionTail(row, limit)
 	if err != nil {
@@ -959,6 +1098,6 @@ func (r *AssistantRepo) SetAssistantSessionKnowledge(userID int64, id string, re
 		item := decodeAssistantSession(row)
 		item.KnowledgeRestricted = item.KnowledgeRestricted || len(item.KnowledgeRefs) > 0 || len(refs) > 0
 		item.KnowledgeRefs = refs
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", mustJSON(item)).Error
+		return updateAssistantPayload(tx, row, item, false)
 	})
 }

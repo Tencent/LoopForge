@@ -83,58 +83,7 @@ func (e *Engine) RoleAssets(agent domain.AgentDefinition, projectID string, user
 }
 
 func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflowID string, userID int64) domain.AgentAssetBundle {
-	bundle := domain.AgentAssetBundle{}
-	for _, id := range agent.Rules {
-		if v, ok := e.repo.Rule(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
-				if tmpl, found := e.repo.GenericRuleByID(id); found {
-					bundle.Rules = append(bundle.Rules, tmpl)
-				}
-				continue
-			}
-			bundle.Rules = append(bundle.Rules, v)
-			continue
-		}
-		if v, ok := e.repo.GenericRuleByID(id); ok {
-			bundle.Rules = append(bundle.Rules, v)
-		}
-	}
-	for _, id := range agent.Skills {
-		if v, ok := e.repo.Skill(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
-				if tmpl, found := e.repo.GenericSkillByID(id); found {
-					bundle.Skills = append(bundle.Skills, tmpl)
-				}
-				continue
-			}
-			if len(v.FileRefs) > 0 {
-				if contents := e.repo.SkillFileContents(v.ID); len(contents) > 0 {
-					if bundle.SkillFiles == nil {
-						bundle.SkillFiles = map[string]map[string][]byte{}
-					}
-					bundle.SkillFiles[v.ID] = contents
-				}
-			}
-			bundle.Skills = append(bundle.Skills, v)
-			continue
-		}
-		if v, ok := e.repo.GenericSkillByID(id); ok {
-			bundle.Skills = append(bundle.Skills, v)
-		}
-	}
-	for _, id := range agent.MCPServers {
-		if v, ok := e.repo.MCPServer(id); ok {
-			if !roleMCPServerVisible(v, projectID, userID) {
-				continue
-			}
-			bundle.MCPServers = append(bundle.MCPServers, v)
-			e.loadMCPFiles(&bundle, v)
-			continue
-		}
-		if v, ok := e.projectMarketMCP(id, projectID); ok {
-			bundle.MCPServers = append(bundle.MCPServers, v)
-		}
-	}
+	bundle := e.catalogRoleAssets(agent, projectID, userID, true)
 	// 平台 MCP 是角色级独立开关（不进 mcpServers 列表）：开启即注入
 	// agentflow-platform，让本次调用拿到平台侧操作工具。
 	if agent.PlatformMCP {
@@ -163,9 +112,77 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 	return bundle
 }
 
+// Planning uses the same project and template resolution as execution, but
+// does not fetch binary files, materialize credentials or issue MCP tokens.
+func (e *Engine) catalogRoleAssets(agent domain.AgentDefinition, projectID string, userID int64, files bool) domain.AgentAssetBundle {
+	bundle := domain.AgentAssetBundle{}
+	for _, id := range agent.Rules {
+		if v, ok := e.repo.Rule(id); ok {
+			if v.ProjectID != projectID && !v.Shared {
+				if tmpl, found := e.repo.GenericRuleByID(id); found {
+					bundle.Rules = append(bundle.Rules, tmpl)
+				}
+				continue
+			}
+			bundle.Rules = append(bundle.Rules, v)
+			continue
+		}
+		if v, ok := e.repo.GenericRuleByID(id); ok {
+			bundle.Rules = append(bundle.Rules, v)
+		}
+	}
+	for _, id := range agent.Skills {
+		if v, ok := e.repo.Skill(id); ok {
+			if v.ProjectID != projectID && !v.Shared {
+				if tmpl, found := e.repo.GenericSkillByID(id); found {
+					bundle.Skills = append(bundle.Skills, tmpl)
+				}
+				continue
+			}
+			if files && len(v.FileRefs) > 0 {
+				if contents := e.repo.SkillFileContents(v.ID); len(contents) > 0 {
+					if bundle.SkillFiles == nil {
+						bundle.SkillFiles = map[string]map[string][]byte{}
+					}
+					bundle.SkillFiles[v.ID] = contents
+				}
+			}
+			bundle.Skills = append(bundle.Skills, v)
+			continue
+		}
+		if v, ok := e.repo.GenericSkillByID(id); ok {
+			bundle.Skills = append(bundle.Skills, v)
+		}
+	}
+	for _, id := range agent.MCPServers {
+		if v, ok := e.repo.MCPServer(id); ok {
+			if !v.VisibleToRole(projectID, userID) {
+				continue
+			}
+			bundle.MCPServers = append(bundle.MCPServers, v)
+			if files {
+				e.loadMCPFiles(&bundle, v)
+			}
+			continue
+		}
+		if v, ok := e.projectMarketMCP(id, projectID); ok {
+			bundle.MCPServers = append(bundle.MCPServers, v)
+		}
+	}
+	return bundle
+}
+
 func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefinition, run domain.Run, wfID string, node domain.WorkflowNode) domain.AgentAssetBundle {
 	project := run.ExecutionContext.ProjectID
 	uid := run.ExecutionContext.ResponsibleUserID
+	roleKnowledge := agent.KnowledgeBase
+	// An issue assignment selects the executor. Only their authenticated
+	// action can authorize that run to mount their personal connectors.
+	agent.KnowledgeBase = false
+	bundle := e.resolveAssets(agent, project, wfID, uid)
+	if !run.ExecutionContext.AllowsPersonalKnowledge() {
+		return bundle
+	}
 	exec := e.knowledgeExecutor()
 
 	// Priority (A-Union):
@@ -173,19 +190,16 @@ func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefini
 	// 2) Otherwise, union of node-level KnowledgeRefs (taking precedence per ConnectorID)
 	//    and role-level KnowledgeBase toggle (appending remaining enabled connectors owned by uid with mode="all").
 	var userConnectors []domain.KnowledgeConnector
-	if agent.KnowledgeBase && exec != nil && exec.Service() != nil {
+	if roleKnowledge && exec != nil && exec.Service() != nil {
 		userConnectors = exec.Service().ListConnectors(uid)
 	}
 	effectiveRefs := mergeNodeAndRoleKnowledgeRefs(
 		run.ExecutionContext.KnowledgeRefs,
 		node.KnowledgeRefs,
-		agent.KnowledgeBase,
+		roleKnowledge,
 		userConnectors,
 	)
 
-	// Suppress role-level generic tokens so we mint node/run/attempt-bound tokens below.
-	agent.KnowledgeBase = false
-	bundle := e.resolveAssets(agent, project, wfID, uid)
 	attempt := 0
 	if nr := run.Nodes[node.ID]; nr != nil {
 		attempt = nr.Attempt
@@ -290,23 +304,6 @@ func fallbackSOPKnowledgeCatalog(servers []domain.MCPServerDefinition) string {
 	return b.String()
 }
 
-// roleMCPServerVisible reports whether a catalog MCP server listed on a role
-// may be injected for this run: servers without a scope are skipped, project
-// servers must belong to the run's project, and personal servers must be the
-// caller's own and not installed from the market.
-func roleMCPServerVisible(server domain.MCPServerDefinition, projectID string, userID int64) bool {
-	switch server.Scope {
-	case "":
-		return false
-	case "project":
-		return server.ProjectID == projectID
-	case "personal":
-		return server.OwnerUserID == userID && server.MarketID == ""
-	default:
-		return true
-	}
-}
-
 // appendWorkflowGlobalRules injects project rules that were marked global and
 // bound to this LOOP. Every agent node of the workflow receives them, even when
 // the node's role does not list the rule. Script and approval nodes do not
@@ -347,7 +344,24 @@ func ruleTargetsWorkflow(rule domain.RuleDefinition, workflowID string) bool {
 	return false
 }
 
+// WorkflowAgent resolves the role a node binds in this LOOP, by the same
+// lookup node execution uses (covered template roles, project shadows,
+// baseline-alignment executor override).
+func WorkflowAgent(st *repo.Store, wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+	return workflowAgent(st, wf, id)
+}
+
+// WorkflowForRun returns the LOOP the engine executes for a run: its frozen
+// snapshot, else the latest stored definition.
+func WorkflowForRun(st *repo.Store, run domain.Run) domain.WorkflowDefinition {
+	return workflowForRun(st, run)
+}
+
 func workflowAgent(st *repo.Store, wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+	if wf.Squad != nil {
+		role, ok := st.Agent(id)
+		return role, ok && squadRoleAvailable(role, wf.ProjectID)
+	}
 	if domain.IsPreviewBuildAgent(id) {
 		return domain.PreviewBuildAgent(wf.Preview), true
 	}

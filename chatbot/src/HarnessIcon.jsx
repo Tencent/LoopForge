@@ -15,7 +15,7 @@ export default function HarnessIcon({
   name = "sparkles",
   size = 20,
   motion = "idle",
-  motionKey,
+  motionKey = undefined,
   interactive = true,
   disabled = false,
   className = "",

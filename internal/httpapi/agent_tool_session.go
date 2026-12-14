@@ -87,9 +87,10 @@ type AgentToolSession struct {
 	SandboxProfileID string
 	// workspaceRunID is the one workspace an ordinary conversation is bound
 	// to: one it opened itself, or the LOOP run of an issue.
-	workspaceRunID string
-	workspaceMu    sync.Mutex
-	workspaceTurn  *assistantWorkspaceTurn
+	workspaceRunID          string
+	workspaceBindingVersion uint64 // guarded by workspaceMu
+	workspaceMu             sync.Mutex
+	workspaceTurn           *assistantWorkspaceTurn
 	// The rest of this turn stays in platform mode after a startup failure.
 	workspaceStartFailed atomic.Bool
 

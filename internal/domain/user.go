@@ -46,6 +46,8 @@ type User struct {
 	CodeBuddyBaseURL             string     `json:"codeBuddyBaseUrl,omitempty"`
 	CodeBuddyInternetEnvironment string     `json:"codeBuddyInternetEnvironment,omitempty"`
 	CodeBuddyModels              []CLIModel `json:"codeBuddyModels,omitempty"`
+	// SessionVersion is only updated by credential and account lifecycle operations.
+	SessionVersion int64 `json:"-"`
 	// DisabledAt is set while a platform administrator has 停用 the account:
 	// it cannot sign in and its sessions and API tokens stop working. Its
 	// data is kept, and 启用 restores access.

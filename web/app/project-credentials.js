@@ -187,6 +187,17 @@ async function loadProjectCredentialsPage() {
     }
   } catch (error) {
     if (stamp !== projectCredentialsRequest) return;
+    const forbidden = error?.status === 403 || /权限|无权|forbidden/i.test(String(error?.message || ''));
+    if (forbidden) {
+      host.innerHTML = pcNoticeHTML({
+        icon: 'lock',
+        title: lfT('无权限访问', 'Access restricted'),
+        body: error?.message || lfT('当前账号无权查看或管理该项目的凭据，如需协助请联系项目 Owner。', 'Your account does not have permission to view or manage credentials for this project. Contact a project Owner if needed.'),
+        isError: false,
+      });
+      pcHydrate(host);
+      return;
+    }
     host.innerHTML = pcNoticeHTML({
       icon: 'alert',
       title: '加载失败',
@@ -463,7 +474,7 @@ function editProjectCredential(host, projectID, item, onClose) {
       `已绑定「${item.name}」的执行在重新选择凭据后才能启动。`,
       `Runs that use “${item.name}” need a replacement credential before they can start.`,
     );
-    const confirmed = await afConfirm({ title: '删除凭据？', message, danger: true, confirmText: '删除' });
+    const confirmed = await afConfirm({ title: '删除凭据？', message, messageData: true, danger: true, confirmText: '删除' });
     if (!confirmed || !form.isConnected) return;
     try {
       await api(endpoint, { method: 'DELETE', silent: true });
@@ -520,7 +531,10 @@ async function renderWorkflowProjectCredentials(workflow) {
     const missing = [...selected].filter(id => !available.some(item => item.id === id));
     list.innerHTML = [...available, ...missing.map(id => ({ id, disabled: true }))].map(item => `
       <label class="project-credential-choice"><input type="checkbox" value="${escapeHTML(item.id)}" ${selected.has(item.id) ? 'checked' : ''} ${item.disabled && !selected.has(item.id) ? 'disabled' : ''}>
-        <span>${item.name ? `<span data-i18n-skip>${escapeHTML(item.name)}</span>` : '凭据已不可用'}${item.disabled ? ' · 已停用或删除' : ''}</span>
+        <span class="project-credential-choice-detail">
+          <span>${item.name ? `<span data-i18n-skip>${escapeHTML(item.name)}</span>` : '凭据已不可用'}${item.disabled ? ' · 已停用或删除' : ''}</span>
+          ${item.variables?.length ? `<span class="project-credential-variables">${item.variables.map(name => `<code data-i18n-skip>${escapeHTML(name)}</code>`).join('')}</span>` : ''}
+        </span>
       </label>`).join('') || '<p>当前项目没有可用的凭据。</p>';
     list.onchange = event => {
       const input = event.target;

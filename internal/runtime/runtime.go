@@ -85,9 +85,15 @@ type RunCredentials struct {
 }
 
 type ProviderCredential struct {
-	APIKey   string
-	BaseURL  string
-	Protocol string
+	APIKey  string
+	BaseURL string
+	// Sponsored is set when the responsible user has no key of their own and
+	// the platform's shared key for this CLI is used; such runs are limited
+	// to SponsoredModels (the default first). A sponsored credential always
+	// comes from the platform, never from a runner login.
+	Sponsored       bool
+	SponsoredModels []string
+	Protocol        string
 	// Models is the user's saved model catalog, including the metadata used
 	// to resolve Cursor model families and Codex context window overrides.
 	Models []domain.CLIModel
@@ -103,6 +109,10 @@ type InvocationOptions struct {
 	Repositories          []domain.RepositoryContext
 	RunnerLogin           bool
 	CodexContextWindow    int64
+	// ProjectCredentialNames are resolved on the executing host. Only names
+	// belong in provider configuration; values travel via the process environment.
+	ProjectCredentialNames []string `json:"-"`
+	codexIsolationEnv      map[string]string
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -143,6 +153,7 @@ type CommandSpec struct {
 	credentialEnvKeys []string
 	// Project values are set just before launching a sandbox command.
 	projectCredentialEnv map[string]string
+	codexShellNames      []string
 	// Stdin is forwarded by local, Docker and remote conversation execution.
 	Stdin       io.Reader
 	environment map[string]string

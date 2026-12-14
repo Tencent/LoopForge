@@ -55,7 +55,7 @@ func appendEnvironment(base []string, overlays ...map[string]string) []string {
 
 func controlledBaseEnvironment(base []string) []string {
 	blocked := []string{
-		"CODEBUDDY_API_KEY=", "CODEBUDDY_BASE_URL=",
+		"CODEBUDDY_API_KEY=", "CODEBUDDY_AUTH_TOKEN=", "CODEBUDDY_BASE_URL=", "CODEBUDDY_CONFIG_DIR=",
 		"OPENAI_API_KEY=", "CODEX_API_KEY=", "OPENAI_BASE_URL=",
 		"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_BASE_URL=",
 		"CLAUDE_CODE_OAUTH_TOKEN=", "CODEX_HOME=", "CLAUDE_CONFIG_DIR=",
@@ -83,6 +83,11 @@ func controlledBaseEnvironment(base []string) []string {
 		"GIT_AUTHOR_EMAIL=",
 		"GIT_COMMITTER_NAME=",
 		"GIT_COMMITTER_EMAIL=",
+	}
+	// Apply this even to non-agent subprocesses. Otherwise a different
+	// provider or an unbound shell can inherit the host's gateway credentials.
+	for _, name := range agentCLIHostEnv {
+		blocked = append(blocked, name+"=")
 	}
 	filtered := make([]string, 0, len(base))
 	for _, entry := range base {
@@ -127,6 +132,7 @@ func createBwrap(id, workspace string, profile domain.SandboxProfile, requiremen
 var nativeSandboxProbe struct {
 	sync.Mutex
 	binary    string
+	procMode  string
 	expires   time.Time
 	available bool
 }
@@ -153,7 +159,9 @@ func NativeSandboxAvailable(driver string) bool {
 	}
 	nativeSandboxProbe.Lock()
 	defer nativeSandboxProbe.Unlock()
-	if nativeSandboxProbe.binary != binary || time.Now().After(nativeSandboxProbe.expires) {
+	mode := os.Getenv("AGENTFLOW_BWRAP_PROC")
+	if nativeSandboxProbe.binary != binary || nativeSandboxProbe.procMode != mode || time.Now().After(nativeSandboxProbe.expires) {
+		nativeSandboxProbe.procMode = mode
 		nativeSandboxProbe.binary = binary
 		nativeSandboxProbe.available = probeNativeSandbox(driver, binary)
 		nativeSandboxProbe.expires = time.Now().Add(30 * time.Second)
@@ -265,7 +273,7 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 		return nil, fmt.Errorf("unsupported process sandbox %q", s.driver)
 	}
 	cmd.Dir = s.workspace
-	cmd.Env = appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv)
+	cmd.Env = command.codexParentEnvironment(appendEnvironment(base, s.profile.Environment, command.environment, command.projectCredentialEnv))
 	// The process sandbox keeps the run workspace on the host filesystem, so
 	// git started at the workspace root needs the same discovery ceiling the
 	// local driver enforces: without it git walks up to a checkout enclosing
@@ -294,14 +302,35 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	case "seatbelt":
 		cmd.Env = upsertEnv(cmd.Env, "TMPDIR", preferredSeatbeltTemp())
 	case "bwrap":
+		// The private /tmp tmpfs may be mounted noexec, and bwrap only makes the
+		// workspace writable. A command that already points TMPDIR inside the
+		// workspace (agent CLIs get a private temp there) keeps it so native
+		// addons can be materialized and loaded; everything else uses /tmp.
+		temp := sandboxTempDir(cmd.Env, s.workspace)
 		for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-			cmd.Env = upsertEnv(cmd.Env, key, "/tmp")
+			cmd.Env = upsertEnv(cmd.Env, key, temp)
 		}
 	}
 	if host := processDockerHost(cmd.Env); host != "" {
 		cmd.Env = upsertEnv(cmd.Env, "DOCKER_HOST", host)
 	}
 	return cmd, nil
+}
+
+// sandboxTempDir returns the temp directory a bwrap command should use. Only
+// the workspace and the private /tmp tmpfs are writable inside the sandbox, so
+// a TMPDIR inside the workspace is kept (agent CLIs materialize native addons
+// there, while the private /tmp can be noexec); anything else falls back to it.
+func sandboxTempDir(env []string, workspace string) string {
+	temp := strings.TrimSpace(lookupEnvSlice(env, "TMPDIR"))
+	if temp == "" || !filepath.IsAbs(temp) {
+		return "/tmp"
+	}
+	rel, err := filepath.Rel(workspace, filepath.Clean(temp))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "/tmp"
+	}
+	return temp
 }
 
 func lookupEnvSlice(env []string, key string) string {
@@ -664,9 +693,18 @@ func bwrapArgsCommand(workspace string, requirements SandboxRequirements) ([]str
 		"--tmpfs", "/tmp",
 		"--bind", root, root,
 		"--chdir", root,
-		"--proc", "/proc",
-		"--dev-bind", "/dev", "/dev",
 	}
+	// A masked procfs in Kubernetes can prohibit a nested proc mount.
+	// Never expose the parent PID namespace or drop isolation on failure.
+	switch os.Getenv("AGENTFLOW_BWRAP_PROC") {
+	case "", "private":
+		args = append(args, "--proc", "/proc")
+	case "empty":
+		args = append(args, "--tmpfs", "/proc", "--remount-ro", "/proc")
+	default:
+		return nil, fmt.Errorf("AGENTFLOW_BWRAP_PROC must be private or empty")
+	}
+	args = append(args, "--dev-bind", "/dev", "/dev")
 	if conversation := requirements.ConversationRoot; conversation != "" {
 		// Same layout as the Docker workspace: the native CLI keeps its HOME
 		// and cwd (<root>/ws, here the run workspace) across both modes.

@@ -526,29 +526,9 @@ assert.deepEqual(cred.CREDENTIAL_GROUPS.map(g => g.id), ['platform', 'model']);
 assert.deepEqual(cred.CREDENTIAL_KINDS.filter(k => k.group === 'platform').map(k => k.key), ['gitToken', 'gitSshKey', 'gitHttpCredentials']);
 assert.deepEqual(cred.CREDENTIAL_KINDS.filter(k => k.group === 'model').map(k => k.key), ['codeBuddyApiKey', 'codexApiKey', 'claudeCodeApiKey', 'agentCli.opencode', 'agentCli.cursor', 'agentCli.agy', 'agentCli.kimi', 'agentCli.pi', 'agentCli.dsh', 'agentCli.zcode']);
 
-// Existing credentials are rows. The add controls own the available types.
-const html = credentialPanelHTML(user);
-assert.equal(count(html, 'data-credential-row='), 2);
-assert.equal(count(html, 'data-credential-add-menu='), 2);
-assert.match(html, /新增 Git 配置.*<option value="gitToken"[^>]*>GitHub<\/option>/s);
-assert.match(html, /新增执行器.*<option value="claudeCodeApiKey"[^>]*>Claude Code<\/option>/s);
-assert.ok(!html.includes('<option value="codexApiKey"'));
-assert.ok(html.includes('data-credential-row="codexApiKey"'));
-assert.equal(count(html, 'credential-editor-form'), 2);
-assert.equal(count(html, 'data-credential-act="delete"'), 2);
-assert.equal(count(credentialPanelHTML({}), 'data-credential-row='), 0);
-assert.ok(!credentialPanelHTML({}).includes('data-credential-defaults'));
-assert.ok(html.includes('data-credential-defaults'));
-assert.ok(credentialRowHTML(cred.kind('gitToken'), user).includes('git-token-verify'), 'Git row keeps 重新校验');
-
+// React row and menu behavior is exercised in webtest/tests/personal-settings.test.mjs.
 // Each kind saves and deletes only its own fields.
 assert.deepEqual(credentialSavePayload(cred.kind('gitToken'), {secret: ' ghp_1 '}), {gitToken: 'ghp_1'});
-const sshRow = credentialRowHTML(cred.kind('gitSshKey'), {...user, gitSshKeyConfigured: true});
-assert.match(sshRow, /aria-haspopup="dialog">管理密钥/);
-assert.ok(!sshRow.includes('credential-editor-form'));
-const httpsRow = credentialRowHTML(cred.kind('gitHttpCredentials'), {...user, gitHttpCredentialsConfigured: true});
-assert.match(httpsRow, /aria-haspopup="dialog">管理令牌/);
-assert.ok(!httpsRow.includes('credential-editor-form'));
 assert.deepEqual(credentialSavePayload(cred.kind('codeBuddyApiKey'), {secret: '', extra: 'ioa'}), {codeBuddyApiKey: '', codeBuddyInternetEnvironment: 'ioa'});
 assert.deepEqual(credentialSavePayload(cred.kind('codeBuddyApiKey'), {secret: '', extra: ''}), {codeBuddyApiKey: '', codeBuddyInternetEnvironment: ''});
 assert.deepEqual(credentialSavePayload(cred.kind('codexApiKey'), {secret: 'sk-1'}), {codexApiKey: 'sk-1'});
@@ -557,7 +537,7 @@ assert.deepEqual(credentialSavePayload(cred.kind('codexApiKey'), {secret: '', ex
 assert.deepEqual(credentialSavePayload(cred.kind('agentCli.opencode'), {secret: 'k', extra: 'https://gw.example/v1', protocol: 'messages', models: [{id: 'a', name: 'A'}]}), {agentCliCredentials: {opencode: {apiKey: 'k', baseUrl: 'https://gw.example/v1', protocol: 'messages', models: [{id: 'a', name: 'A'}]}}});
 assert.equal(cred.kind('agentCli.cursor').models.engine, 'cursor', 'Cursor keeps a per-account model catalog');
 assert.equal(cred.kind('agentCli.zcode').models.engine, 'zcode');
-assert.ok(credentialSubline(cred.kind('codexApiKey'), {codexApiKeyConfigured: true, codexModels: [{id: 'hy4'}, {id: 'gpt-5.5'}]}).includes('2 个自定义模型'));
+assert.equal(personalProvider(cred.kind("codexApiKey"), {codexApiKeyConfigured:true,codexModels:[{id:"a"},{id:"b"}]}).count,2);
 assert.deepEqual(credentialClearPayload(cred.kind('codexApiKey')), {codexApiKeyClear: true, codexBaseUrl: '', codexModels: []});
 assert.deepEqual(credentialClearPayload(cred.kind('claudeCodeApiKey')), {claudeCodeApiKeyClear: true, claudeCodeBaseUrl: '', claudeCodeModels: []});
 assert.deepEqual(credentialClearPayload(cred.kind('agentCli.opencode')), {agentCliCredentials: {opencode: {apiKeyClear: true, baseUrl: '', protocol: '', models: []}}});
@@ -583,8 +563,6 @@ assert.ok(geminiOfficial.includes('value="gemini-4-neon-high"') && geminiOfficia
 const geminiGateway = credentialCatalogHTML(agyKind, {agentCliCredentials: {agy: {baseUrl: 'https://gw.example/v1', protocol: 'gemini'}}});
 assert.match(geminiGateway, /data-catalog-mode="remote"/);
 assert.ok(geminiGateway.includes('跟随服务发布的模型') && geminiGateway.includes('data-catalog-endpoint>/v1beta/models') && geminiGateway.includes('data-catalog-act="probe"'), 'a Gemini gateway uses its own model listing');
-assert.ok(credentialEditorHTML(cred.kind('codexApiKey'), catalogUser).includes('data-credential-catalog') && credentialEditorHTML(cred.kind('codexApiKey'), catalogUser).includes('has-catalog'));
-assert.ok(credentialEditorHTML(cred.kind('agentCli.cursor'), {agentCliCredentials: {cursor: {apiKeyConfigured: true}}}).includes('data-credential-catalog'), 'Cursor can fetch the models of its account');
 assert.equal(credentialCatalogKey([{id: 'a', name: 'a'}, {id: '', name: ''}]), credentialCatalogKey([{id: 'a'}]));
 assert.equal(credentialCatalogError([{id: 'a'}, {id: 'b', name: 'B'}]), null);
 assert.deepEqual(credentialCatalogError([{id: 'a'}, {id: '', name: 'x'}]), {index: 1, field: 'id', error: '模型 ID 不能为空'});
@@ -612,22 +590,15 @@ const cbKind = cred.kind('codeBuddyApiKey');
 assert.equal(credentialExtraValue(cbKind, 'iOA'), 'ioa');
 assert.equal(credentialExtraValue(cbKind, 'private-net'), '', 'an unknown value shows as 国际站, which is what the CLI uses');
 assert.equal(credentialExtraValue(cred.kind('codexApiKey'), 'https://p.example'), 'https://p.example');
-const cbEditor = credentialEditorHTML(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'internal'});
-assert.ok(cbEditor.includes('<select name="extra">') && !cbEditor.includes('<input name="extra"'));
-assert.ok(cbEditor.includes('data-original="internal"') && cbEditor.includes('<option value="internal" selected>'));
-assert.ok(cbEditor.includes('href="https://copilot.tencent.com/profile/"') && cbEditor.includes('前往国内站获取 API Key'));
-const legacyEditor = credentialEditorHTML(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'private-net'});
-assert.ok(legacyEditor.includes('data-original=""') && legacyEditor.includes('<option value="" selected>') && legacyEditor.includes('「private-net」无法识别'));
-assert.ok(legacyEditor.includes('data-legacy="true"') && !legacyEditor.includes('data-credential-act="save" disabled'), 'a legacy value can be saved as 国际站 without retyping the key');
-assert.ok(!cbEditor.includes('data-legacy') && cbEditor.includes('data-credential-act="save" disabled'));
-// An old alias preselects what it meant and stays savable: the CLI would otherwise keep connecting to 国际站.
-const chinaEditor = credentialEditorHTML(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'china'});
-assert.ok(chinaEditor.includes('data-original="internal"') && chinaEditor.includes('<option value="internal" selected>') && chinaEditor.includes('「china」无法识别'));
-assert.ok(chinaEditor.includes('data-legacy="true"') && !chinaEditor.includes('data-credential-act="save" disabled'));
-assert.ok(credentialSubline(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'china'}).includes('「china」无法识别'));
-assert.ok(credentialSubline(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'ioa'}).includes('>iOA<'));
-assert.ok(credentialSubline(cbKind, {codeBuddyApiKeyConfigured: true}).includes('>国际站<'));
-assert.ok(credentialSubline(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'private-net'}).includes('无法识别'));
+const cbEditor = personalProvider(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'internal'});
+assert.equal(cbEditor.initial.extra,'internal');
+assert.equal(cbEditor.legacy,false);
+const legacyEditor = personalProvider(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'private-net'});
+assert.equal(legacyEditor.initial.extra,'');
+assert.equal(legacyEditor.legacy,true);
+const chinaEditor = personalProvider(cbKind, {codeBuddyApiKeyConfigured: true, codeBuddyInternetEnvironment: 'china'});
+assert.equal(chinaEditor.initial.extra,'internal');
+assert.equal(chinaEditor.legacy,true);
 // Third-party keys are flagged but never blocked.
 assert.equal(credentialSecretWarning(cbKind, 'ck_abc'), '');
 assert.match(credentialSecretWarning(cbKind, 'sk-abc'), /第三方/);
@@ -635,14 +606,6 @@ assert.match(credentialSecretWarning(cbKind, 'abc'), /ck_/);
 assert.equal(credentialSecretWarning(cred.kind('codexApiKey'), 'sk-abc'), '');
 assert.equal(credentialSecretError(cbKind, 'sk-abc'), '');
 
-// Delete swaps the action bar for the confirm bar without sending anything.
-const pane = () => ({classList: {on: new Set(), toggle(name, on) { on ? this.on.add(name) : this.on.delete(name) }}});
-const foot = pane(), confirm = pane();
-const row = {dataset: {credentialRow: 'codexApiKey'}, querySelector: s => s.includes('foot') ? foot : s.includes('confirm') ? confirm : null};
-credentialRowAction('delete', row);
-assert.ok(foot.classList.on.has('is-off') && !confirm.classList.on.has('is-off') && foot.inert === true);
-credentialRowAction('undelete', row);
-assert.ok(!foot.classList.on.has('is-off') && confirm.classList.on.has('is-off'));
 assert.equal(calls.length, 0);
 
 (async () => {
@@ -759,52 +722,6 @@ assert.deepEqual(revealed, ['gitToken']);
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("gotoCredential branches failed: %v\n%s", err, out)
-	}
-}
-
-func TestCredentialRowActivation(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; skipping credential row activation check")
-	}
-	script := `
-const assert = require('node:assert/strict');
-const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8');
-const opened = [], toggled = [], acted = [];
-const openCredentialWizard = key => opened.push(key), toggleCredentialRow = key => toggled.push(key);
-const credentialRowAction = act => acted.push(act), credentialCatalogKeydown = () => {};
-const credentialDialog = () => null;
-eval(code.slice(code.indexOf('function activateCredentialRow('), code.indexOf('// gotoCredential lands here')));
-const panel = {};
-bindCredentialPanel(panel);
-const el = matches => ({closest: s => matches[s] ?? null});
-const rowOf = (key, configured) => ({dataset: {credentialRow: key}, classList: {contains: c => c === 'is-configured' && configured}});
-const main = row => {
-  const node = {closest: s => s === '[data-credential-row]' ? row : s === '.credential-row-main' || s === '.credential-row-main[role="button"]' ? node : null};
-  return node;
-};
-const click = target => panel.onclick({target, stopPropagation() {}});
-const key = (target, k) => { let prevented = false; panel.onkeydown({target, key: k, preventDefault() { prevented = true }}); return prevented; };
-
-const empty = rowOf('codeBuddyApiKey', false), done = rowOf('gitToken', true);
-click(main(empty));
-assert.deepEqual(opened, ['codeBuddyApiKey'], 'clicking an unconfigured row opens the wizard');
-click(main(done));
-assert.deepEqual(toggled, ['gitToken'], 'clicking a configured row toggles its editor');
-const emptyMain = main(empty);
-assert.ok(key(emptyMain, 'Enter') && key(emptyMain, ' '));
-assert.deepEqual(opened, ['codeBuddyApiKey', 'codeBuddyApiKey', 'codeBuddyApiKey'], 'Enter and Space open the wizard too');
-key(main(done), 'Enter');
-assert.deepEqual(toggled, ['gitToken', 'gitToken']);
-// 去配置 runs its own action once and never falls through to the row.
-const setup = {disabled: false, dataset: {credentialAct: 'setup'}};
-click(el({'[data-credential-row]': empty, '[data-credential-act]': setup, '.credential-row-main': {}}));
-assert.deepEqual(acted, ['setup']);
-assert.equal(opened.length, 3);
-`
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("credential row activation failed: %v\n%s", err, out)
 	}
 }
 
@@ -1238,7 +1155,7 @@ func TestTAPDImportUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := string(js)
-	for _, want := range []string{`/api/issues/import-tapd`, `openImportTAPDModal`, `fillImportTAPDWorkflow`, `fillImportTAPDRepository`, `selectedImportTAPDRepositoryIds`, `renderImportTAPDRepositoryPicker`, `repositoryIds`, `请至少选择一个代码仓库`, `importTAPDStory`, `clarificationNeedsConfirm`, `data-dtab="clarify"`, `确认结论`, `issueClarifyJobs`, `attachIssueClarifyStream`, `关闭网页也不会中断`, `clarifyOptionLabel`, `clarifyQuestionOptions`, `createIssueFromChat`, `projectTAPDReady`, `reqCreate`, `setReqTarget`, `pushIssueToTAPDFromDetail`, `dashImportTAPD`, `run-id-copy`, `data-export-logs`, `从这里重跑`, `重新触发`, `data-retrigger-issue`, `data-rerun-from-here`, `canRetriggerIssue`, `openRerunFromNode`, `executionContext?.issueId`, `run?.status==='succeeded'`, `/api/issues/${encodeURIComponent(issueId)}/requirement`, `inferSOPLane`, `req-lane-card`, `issueLaneDots`, `.filter(l=>!l.orphan)`, `lanes.length<2`, `collapseSingleSOPLane`, `issueSOPLabel`, `actionWorkflow`, `data-workflow`, `workflowSOPLane`, `需求开发`, `saveIssueSOPS`, `/sops`, `effectiveIssueSOPBindings`, `projectSOPBindings`, `fillReqWorkflow`, `plannedSOPNodes`, `sopWorkflowId`, `sopWorkflowChoices`} {
+	for _, want := range []string{`/api/issues/import-tapd`, `openImportTAPDModal`, `fillImportTAPDWorkflow`, `fillImportTAPDRepository`, `selectedImportTAPDRepositoryIds`, `renderImportTAPDRepositoryPicker`, `repositoryIds`, `请至少选择一个代码仓库`, `importTAPDStory`, `clarificationNeedsConfirm`, `data-dtab="clarify"`, `确认结论`, `issueClarifyJobs`, `attachIssueClarifyStream`, `关闭网页也不会中断`, `clarifyOptionLabel`, `clarifyQuestionOptions`, `createIssueFromChat`, `projectTAPDReady`, `reqCreate`, `setReqTarget`, `pushIssueToTAPDFromDetail`, `dashImportTAPD`, `run-id-copy`, `data-export-logs`, `从这里重跑`, `重新触发`, `data-retrigger-issue`, `data-rerun-from-here`, `canRetriggerIssue`, `openRerunFromNode`, `executionContext?.issueId`, `run?.status==='succeeded'`, `readIssueSnapshot`, `inferSOPLane`, `req-lane-card`, `issueLaneDots`, `.filter(l=>!l.orphan)`, `lanes.length<2`, `collapseSingleSOPLane`, `issueSOPLabel`, `actionWorkflow`, `data-workflow`, `workflowSOPLane`, `需求开发`, `saveIssueSOPS`, `/sops`, `effectiveIssueSOPBindings`, `projectSOPBindings`, `fillReqWorkflow`, `plannedSOPNodes`, `sopWorkflowId`, `sopWorkflowChoices`} {
 		if !strings.Contains(code, want) {
 			t.Fatalf("app.js is missing %q", want)
 		}
@@ -1737,7 +1654,7 @@ global.$ = () => mockEl();
 global.$$ = () => [];
 global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 global.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-eval(code + '; global.state = state; global.renderIssues = renderIssues; global.issueMatchesStatusFilter = issueMatchesStatusFilter; global.issueFinished = issueFinished; global.issueRunHealth = issueRunHealth; global.issueStatusBucket = issueStatusBucket; global.deliveryLockedLabel = deliveryLockedLabel; global.reopenDeliveredButton = reopenDeliveredButton; global.canRetriggerIssue = canRetriggerIssue; global.issueOutcome = issueOutcome; global.issueCurrentStage = issueCurrentStage; global.issueListProgress = issueListProgress;');
+eval(code + '; global.issueKanbanCard = issueKanbanCard; global.issueRow = issueRow; global.issueMatchesRunFilter = issueMatchesRunFilter; global.state = state; global.renderIssues = renderIssues; global.issueMatchesStatusFilter = issueMatchesStatusFilter; global.issueFinished = issueFinished; global.issueRunHealth = issueRunHealth; global.issueStatusBucket = issueStatusBucket; global.deliveryLockedLabel = deliveryLockedLabel; global.reopenDeliveredButton = reopenDeliveredButton; global.canRetriggerIssue = canRetriggerIssue; global.issueOutcome = issueOutcome; global.issueCurrentStage = issueCurrentStage; global.issueListProgress = issueListProgress;');
 state.data = { issues: [], projects: [], repositories: [], workflows: [], runs: [], tasks: [] };
 state.issueSnapshotReady = true;
 state.listPages = {};
@@ -1758,9 +1675,34 @@ for (const [status, expected] of noRunCases) {
 if (!issueMatchesStatusFilter({ id: 'backlog-case', status: 'backlog' }, 'backlog') || issueMatchesStatusFilter({ id: 'backlog-case', status: 'backlog' }, 'todo')) {
   throw new Error('backlog must follow its persisted status instead of being folded into todo');
 }
+const manual = {id:'manual',kind:'requirement',sopMode:'none',title:'Refund',priority:'high'};
+for (const status of ['backlog','todo','in_progress','in_review','blocked']) {
+  const item = {...manual,status};
+  if (issueCurrentStage(item).key !== 'manual' || issueOutcome(item).title !== '手动跟进' ||
+      issueMatchesRunFilter(item, 'active') || !issueMatchesStatusFilter(item,status) ||
+      /等待执行|kanban-card-progress/.test(issueKanbanCard(item)) || issueRow(item).includes('issue-progress-track')) {
+    throw new Error('manual status incorrectly presented as an execution: ' + status);
+  }
+}
+const pending = {...manual,sopMode:'',workflowId:'wf'};
+if (issueCurrentStage(pending).key !== 'not_started' || issueKanbanCard(pending).includes('kanban-card-progress')) {
+  throw new Error('unstarted LOOP must not display progress');
+}
+const linked = {...manual,conversationSessionId:'chat-1'};
+if (!issueKanbanCard(linked).includes('kanban-card-progress') || issueCurrentStage(linked).key !== 'active') {
+  throw new Error('conversation progress lost');
+}
+state.data.tasks = [{id:'task',issueId:manual.id,status:'queued'}];
+if (issueCurrentStage(manual).label !== '排队中' || !issueMatchesRunFilter(manual,'active')) {
+  throw new Error('queued task hidden by manual status');
+}
+state.data.tasks = [];
 const namedNodeIssue = { id: 'named-node', status: 'in_progress', workflowId: 'wf' };
 state.data.workflows = [{ id: 'wf', nodes: [{ id: 'node', name: '已完成' }] }];
 state.data.runs = [{ id: 'named-node-run', status: 'running', executionContext: { issueId: namedNodeIssue.id }, nodes: { node: { status: 'running' } } }];
+if (!issueKanbanCard(namedNodeIssue).includes('0/1 · 0%') || !issueRow(namedNodeIssue).includes('issue-progress-track')) {
+  throw new Error('real execution progress lost');
+}
 if (issueFinished(namedNodeIssue) || issueMatchesStatusFilter(namedNodeIssue, 'done')) {
   throw new Error('a running node named 已完成 must not mark its issue complete');
 }
@@ -2163,8 +2105,8 @@ func TestPlatformAdminLivesOnItsOwnView(t *testing.T) {
 	if !strings.Contains(source, "group.hidden=!isPlatformAdmin()") {
 		t.Fatal("the platform nav entry is rendered for non-admins")
 	}
-	if !strings.Contains(source, "if(name==='platform'&&!isPlatformAdmin())name='collaboration'") {
-		t.Fatal("a hand-typed #/platform is not blocked for non-admins")
+	if !strings.Contains(source, "if((name==='platform'||name==='plugins')&&!isPlatformAdmin())name='collaboration'") {
+		t.Fatal("a hand-typed #/platform or #/plugins is not blocked for non-admins")
 	}
 	if strings.Contains(source, "state.sopScope==='generic'&&isPlatformAdmin()") {
 		t.Fatal("platform admin visibility is still tied to the generic LOOP tab")
@@ -2430,6 +2372,7 @@ const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8')
 const escapeHTML = value => String(value??'').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const lfT = zh => zh;
+const pausedPanelApplies = () => false;
 const cachedRun = () => null;
 const state = {authRequired:false, currentUser:null, data:{projects:[], issues:[]}};
 eval(code.slice(code.indexOf('function turnsExhausted('), code.indexOf('function failedNodeId(')));
@@ -2769,15 +2712,15 @@ func TestCodexStyleLeftMiniRailLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	appJs := string(appJsBytes)
-	if !strings.Contains(appJs, "const noSidebarViews = ['issues', 'approvals', 'observability'];") {
-		t.Fatal("app.js must hide the sidebar on the rail-only pages: 需求列表, 待我确认, 统计")
+	if !strings.Contains(appJs, "const noSidebarViews = ['workspace', 'issues', 'approvals', 'observability'];") {
+		t.Fatal("app.js must hide the sidebar on the rail-only pages: 项目空间, 需求列表, 待我确认, 统计")
 	}
 	managed := appJs[strings.Index(appJs, "const settingsManagementViews="):]
 	managed = managed[:strings.Index(managed, "\n")]
-	if strings.Contains(managed, "'observability'") {
-		t.Fatal("统计 must not enter settings management mode")
+	if strings.Contains(managed, "'observability'") || strings.Contains(managed, "'workspace'") {
+		t.Fatal("统计 and 项目空间 must not enter settings management mode")
 	}
-	for _, view := range []string{"'sops'", "'runs'", "'aiSchedules'", "'bots'"} {
+	for _, view := range []string{"'sops'", "'runs'", "'aiSchedules'", "'bots'", "'plugins'"} {
 		if !strings.Contains(managed, view) {
 			t.Fatalf("%s moved into the settings sidebar and must enter settings management mode", view)
 		}
@@ -2808,8 +2751,8 @@ func TestApprovalBadgeRefreshesOutsideApprovals(t *testing.T) {
 	if !strings.Contains(read("app.js"), "switchView(view);\n  settleBootLoader();\n  if(!['approvals','issues','runs','sops'].includes(state.currentView))preloadApprovalBadge();") {
 		t.Fatal("boot must preload the approval badge when the first view does not fetch runs")
 	}
-	if !strings.Contains(read("app/approvals.js"), "async function preloadApprovalBadge(){try{const runs=await api('/api/runs',{silent:true});") {
-		t.Fatal("preloadApprovalBadge must fetch /api/runs silently")
+	if !strings.Contains(read("app/approvals.js"), "const rows=await api('/api/approvals/badge',{silent:true});") {
+		t.Fatal("preloadApprovalBadge must fetch the lightweight badge projection silently")
 	}
 	issues := strings.Join(strings.Fields(read("app/issues.js")), "")
 	for _, want := range []string{"if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;updateApprovalBadge();", "refreshIssuesPending=null;renderIssues()"} {

@@ -30,6 +30,9 @@ type AssistantActivityEvent struct {
 	Failed bool       `json:"failed,omitempty"`
 	Full   bool       `json:"full,omitempty"`
 	At     *time.Time `json:"at,omitempty"`
+	// ArgumentBytes counts streamed file-tool input, never the file contents.
+	// It is not an estimate of the final file size or a completion percentage.
+	ArgumentBytes int `json:"argumentBytes,omitempty"`
 	// Parent is the tool call ID of the Agent dispatch that produced this
 	// event; it is empty for Main Bot's own steps.
 	Parent string `json:"parent,omitempty"`
@@ -206,10 +209,11 @@ type AssistantSession struct {
 	ParticipantsVersion int                    `json:"participantsVersion,omitempty"`
 	UnknownParticipants bool                   `json:"unknownParticipants,omitempty"`
 
-	HistoryRevision  int    `json:"historyRevision,omitempty"`
-	ParentSessionID  string `json:"parentSessionId,omitempty"`
-	RootSessionID    string `json:"rootSessionId,omitempty"`
-	ForkMessageIndex int    `json:"forkMessageIndex,omitempty"`
+	HistoryRevision  int                     `json:"historyRevision,omitempty"`
+	ParentSessionID  string                  `json:"parentSessionId,omitempty"`
+	RootSessionID    string                  `json:"rootSessionId,omitempty"`
+	ForkMessageIndex int                     `json:"forkMessageIndex,omitempty"`
+	RunNodeReview    *AssistantRunNodeReview `json:"runNodeReview,omitempty"`
 
 	Shared           bool   `json:"shared,omitempty"`
 	GenerationStatus string `json:"generationStatus,omitempty"`
@@ -263,6 +267,13 @@ type AssistantProjectCredentialObservation struct {
 	UpdatedAt  time.Time                        `json:"updatedAt,omitzero"`
 	Status     AssistantProjectCredentialStatus `json:"status,omitempty"`
 	ObservedAt time.Time                        `json:"observedAt,omitzero"`
+}
+
+// AssistantRunNodeReview identifies the LOOP attempt that seeded a discussion.
+type AssistantRunNodeReview struct {
+	NodeID      string `json:"nodeId"`
+	Attempt     int    `json:"attempt"`
+	ReworkCount int    `json:"reworkCount"`
 }
 
 type AssistantTask struct {

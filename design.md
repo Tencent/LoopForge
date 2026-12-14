@@ -532,7 +532,7 @@ AI 助手页（`#assistantView`，路由 `#/assistant`）在设置导航「管�
 | `web/app/approvals.js`、`web/app/approvals-harness.css` | 待我确认页的卡片外壳（`approvalCardHTML`）、状态标签、⋯ 菜单交互与 Harness 样式 |
 | `web/app/hui-select.js` | Harness Selector（原地与触发器两种模式），以及共用的 `HuiPopover`（浮层互斥与定位）和 `HuiAuto`（自动增强与移除清理） |
 | `web/app/business-domains.js`、`web/app/business-harness.css` | 业务领域报表页的模板（`businessReportHTML`）、图表 option（`businessDeliveryOption` 等）、`biz-` 图表挂载与释放、静态 SVG 导出与 Harness 样式 |
-| `web/knowledge.js`、`web/knowledge.css` | 知识中心的概览指标（`kbMetricsHTML`）、四个标签的面板与行模板（`kbPanel`、`kbRow`、`kbBadge`）、通用右侧抽屉 |
+| `web/app/knowledge.js`、`web/knowledge.css`、`web/app/evolution-ui.js` | 知识库连接管理、面板样式和 RSI 详情抽屉 |
 | `web/evolution.js`、`web/evolution.css`、`web/app/evolution-{review,story,home}.*`、`web/app/evolution-simple.js`、`internal/httpapi/evolution*.go` | RSI工作台按对象聚合列表；详情同页呈现问题 / 指令节选、同输入结果图、整份历史验证。可选 review 元数据从改进器生成并核对原文片段，旧提案回退到真实 diff；小型 JSON 产物受身份、大小、超时和旧响应保护。完整原文与证据按需展开；版本核对后开放试用与发布，版本、回滚和后续队列沿用真实接口。 |
 | `web/app/runs.js`、`web/product-v4.css`（运行记录列表区段） | 运行记录列表的面板、标签计数、状态徽标和行模板 |
 | `web/app.js`（视图切换）、`web/product-v4.css`（`.page-context`） | 按视图是否自带页头切换 `body.view-has-heading`，隐藏重复的顶栏标题 |

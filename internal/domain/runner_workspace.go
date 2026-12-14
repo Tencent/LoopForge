@@ -65,6 +65,7 @@ type GitSSHKnownHosts struct {
 // runner's outbound control socket. Responses are transient and are never
 // persisted in runner_tasks or the run record.
 type RunnerWorkspaceRequest struct {
+	Resources             *ResourceQuery               `json:"resources,omitempty"`
 	WorkspaceRootSettings *RunnerWorkspaceRootSettings `json:"workspaceRootSettings,omitempty"`
 	// WorkspaceRootOwnerID is checked against the control socket before dispatch.
 	WorkspaceRootOwnerID int64                     `json:"workspaceRootOwnerId,omitempty"`
@@ -200,7 +201,7 @@ func (r RunnerWorkspaceRequest) CancelWithCaller() bool {
 func IsCancelableRunnerWorkspaceOperation(op string) bool {
 	return IsWorkspaceCheckpointTransferOperation(op) || op == RunnerWorkspaceOperationCheckpoint ||
 		op == RunnerWorkspaceOperationPrepare || op == RunnerWorkspaceOperationPreviewService ||
-		op == RunnerWorkspaceOperationRootSettings
+		op == RunnerWorkspaceOperationResources || op == RunnerWorkspaceOperationRootSettings
 }
 
 func IsWorkspaceCheckpointTransferOperation(op string) bool {
@@ -264,8 +265,10 @@ type BrowserRequest struct {
 	Height    int    `json:"height,omitempty"`
 	// FrameWidth caps panel frames at the device pixels the panel shows, so
 	// a wide viewport is not shipped at full size to a narrow dock.
-	FrameWidth int                 `json:"frameWidth,omitempty"`
-	Events     []BrowserInputEvent `json:"events,omitempty"`
+	FrameWidth int `json:"frameWidth,omitempty"`
+	// Optional display preference for resize. Omission keeps legacy clients on JPEG.
+	FrameProfile string              `json:"frameProfile,omitempty"`
+	Events       []BrowserInputEvent `json:"events,omitempty"`
 	// Agent-driven operations (snapshot/click/type/press) address elements by
 	// the refs returned in the latest snapshot.
 	Ref    string `json:"ref,omitempty"`

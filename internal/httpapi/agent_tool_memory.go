@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -12,28 +13,35 @@ import (
 
 const assistantMemoryTool = "workbench_memory_save"
 
-// memoryToolOffered reports whether Main Bot may rewrite the speaker's
+// memoryToolOffered reports whether Main Bot may suggest a private
 // memory this turn: only after the user turned memory on. Read-only IM Bots
 // share the Main Bot session type but write nothing, so they never get it.
 func (h *agentToolGateway) memoryToolOffered(session *AgentToolSession) bool {
-	if session == nil || session.Mode != AgentToolAssistant || session.ExecMode.ReadOnly || session.sopDesigner() || session.UserID <= 0 || h.deps == nil || h.repo == nil {
+	if session == nil || session.Mode != AgentToolAssistant || session.ProjectID != "" || session.RunID != "" || session.SpaceID != "" || (session.ChatOwnerID > 0 && session.ChatOwnerID != session.UserID) || session.ExecMode.ReadOnly || session.sopDesigner() || session.UserID <= 0 || h.deps == nil || h.repo == nil {
 		return false
 	}
-	return h.repo.AssistantPreferences(session.UserID).MemoryEnabled
+	if assistantSessionOriginFrom(session.ctx).Source == domain.AssistantSourceScheduled || !h.repo.AssistantPreferences(session.UserID).MemoryEnabled {
+		return false
+	}
+	if session.ChatSessionID != "" {
+		saved, ok := h.repo.AssistantSessionMetadata(session.ChatSessionID)
+		return ok && privateMemoryTurn(session.UserID, saved)
+	}
+	return true
 }
 
 func memoryToolDescriptor() agentToolDescriptor {
 	schema, _ := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"memory": map[string]any{"type": "string", "maxLength": domain.AssistantPreferencesMemoryMax},
+			"memory": map[string]any{"type": "string", "maxLength": domain.MemoryTextMax},
 		},
 		"required":             []string{"memory"},
 		"additionalProperties": false,
 	})
 	return agentToolDescriptor{
 		Name:        assistantMemoryTool,
-		Description: fmt.Sprintf("保存你跨会话记住的关于用户的内容。memory 传整理后的完整记忆（最多 %d 字），整体替换原记忆，传空字符串清空。直接保存到用户的 AI 助手设置，不需要草稿或确认；不要写入密钥、令牌、密码。", domain.AssistantPreferencesMemoryMax),
+		Description: fmt.Sprintf("向当前个人会话的用户建议记住一项长期偏好（最多 %d 字）。用户需在 AI 助手设置确认后才生效。不能覆盖已有内容或保存密码、密钥和令牌。", domain.MemoryTextMax),
 		InputSchema: schema,
 		Kind:        "workbench",
 	}
@@ -47,27 +55,31 @@ func (h *agentToolGateway) saveMemory(session *AgentToolSession, raw json.RawMes
 	var input map[string]json.RawMessage
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && string(trimmed) != "null" {
 		if err := json.Unmarshal(trimmed, &input); err != nil {
-			return mcpToolTextResult(lang.Text(`参数需要是 JSON 对象，例如 {"memory":"整理后的完整记忆"}。`, `Arguments must be a JSON object, for example {"memory":"the complete memory"}.`), true), nil
+			return mcpToolTextResult(lang.Text(`参数需要是 JSON 对象，例如 {"memory":"一项偏好"}。`, `Arguments must be a JSON object, for example {"memory":"one preference"}.`), true), nil
 		}
 	}
 	value, ok := input["memory"]
 	if !ok || string(bytes.TrimSpace(value)) == "null" {
-		return mcpToolTextResult(lang.Text("缺少 memory 字段：传入整理后的完整记忆，传空字符串清空。", "memory is missing. Pass the complete memory, or an empty string to clear it."), true), nil
+		return mcpToolTextResult(lang.Text("缺少 memory 字段：请传入一项偏好。", "memory is missing. Pass one preference."), true), nil
 	}
 	var text string
 	if err := json.Unmarshal(value, &text); err != nil {
 		return mcpToolTextResult(lang.Text("memory 必须是字符串。", "memory must be a string."), true), nil
 	}
 	memory := strings.TrimSpace(text)
-	if utf8.RuneCountInString(memory) > domain.AssistantPreferencesMemoryMax {
-		return mcpToolTextResult(fmt.Sprintf(lang.Text("记忆最多 %d 字，请精简后重新保存。", "Memory cannot exceed %d characters. Shorten it and save again."), domain.AssistantPreferencesMemoryMax), true), nil
+	if utf8.RuneCountInString(memory) > domain.MemoryTextMax {
+		return mcpToolTextResult(fmt.Sprintf(lang.Text("记忆最多 %d 字，请精简后重新保存。", "Memory cannot exceed %d characters. Shorten it and save again."), domain.MemoryTextMax), true), nil
 	}
-	if err := h.repo.PutAssistantMemory(session.UserID, memory); err != nil {
-		return mcpToolTextResult(lang.Text("保存记忆失败：", "Could not save memory: ")+err.Error(), true), nil
+	if memory == "" {
+		return mcpToolTextResult(lang.Text("记忆建议不能为空。", "Suggestions cannot be empty."), true), nil
+	}
+	ctx := session.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := h.repo.SuggestMemory(ctx, session.UserID, session.ChatSessionID, memory); err != nil {
+		return mcpToolTextResult(lang.Text("未能保存建议，请检查个人记忆设置和可用条数。", "Cannot save this suggestion. Check personal memory settings and available space."), true), nil
 	}
 	logAgentToolEvent("call", "mode="+string(session.Mode), "tool="+assistantMemoryTool, "ok=1")
-	if memory == "" {
-		return mcpToolTextResult(lang.Text("记忆已清空。", "Memory cleared."), false), nil
-	}
-	return mcpToolTextResult(lang.Text("记忆已保存。", "Memory saved."), false), nil
+	return mcpToolTextResult(lang.Text("建议已保存。请在设置的 AI 助手页面确认后启用。", "Suggestion saved. Confirm it in AI assistant settings before use."), false), nil
 }

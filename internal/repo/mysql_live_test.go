@@ -57,10 +57,10 @@ func TestMySQLReadsObserveExternalChangesWithoutReload(t *testing.T) {
 		WorkflowID:        runID,
 		Status:            "running",
 		Nodes:             map[string]*domain.NodeRun{"node": {NodeID: "node", Status: "running"}},
-		Telemetry:         []domain.TelemetryEvent{{ID: "telemetry", Sequence: 1, Source: domain.TelemetrySource{Adapter: "live-test"}}},
-		TelemetrySequence: 1,
-		Logs:              []domain.LogRecord{{ID: "log", Sequence: 1, Level: "warn"}},
-		LogSequence:       1,
+		Telemetry:         []domain.TelemetryEvent{{ID: "telemetry", Sequence: 1, Source: domain.TelemetrySource{Adapter: "live-test"}}, {ID: "default-adapter", Sequence: 2}},
+		TelemetrySequence: 2,
+		Logs:              []domain.LogRecord{{ID: "log", Sequence: 1, Level: "warn"}, {ID: "default-level", Sequence: 2}},
+		LogSequence:       2,
 		Artifacts:         []domain.Artifact{{ID: "artifact", RunID: runID, NodeID: "node", Name: "report", Path: "report.md"}},
 	}
 	if err := s.PutRun(run); err != nil {
@@ -102,8 +102,19 @@ func TestMySQLReadsObserveExternalChangesWithoutReload(t *testing.T) {
 		t.Fatalf("RunSummaries did not reduce artifacts to a count: %+v", summary)
 	}
 	analytics := s.Analytics(domain.AnalyticsFilter{WorkflowID: runID})
-	if analytics.Coverage.AdapterEvents["live-test"] != 1 || analytics.Coverage.LogLevels["warn"] != 1 {
+	if analytics.Coverage.AdapterEvents["live-test"] != 1 || analytics.Coverage.LogLevels["warn"] != 1 ||
+		analytics.Coverage.AdapterEvents["unknown"] != 1 || analytics.Coverage.LogLevels["info"] != 1 {
 		t.Fatalf("Analytics did not aggregate MySQL coverage: %+v", analytics.Coverage)
+	}
+	for adapter, seq := range map[string]int64{"live-test": 1, "unknown": 2} {
+		page, err := s.QueryRunTelemetry(run.ID, "", adapter, 0, 0, false, false, 1)
+		if err != nil || len(page.Events) != 1 || page.Events[0].Sequence != seq || page.HasMore {
+			t.Fatalf("adapter %q: filtered events=%d hasMore=%t err=%v", adapter, len(page.Events), page.HasMore, err)
+		}
+	}
+	page, err := s.QueryRunTelemetry(run.ID, "", "live", 0, 0, true, false, 1)
+	if err != nil || len(page.Events) != 1 || page.Events[0].Sequence != 1 || !page.HasMore {
+		t.Fatalf("live filter: events=%d hasMore=%t err=%v", len(page.Events), page.HasMore, err)
 	}
 	var persistedStatus string
 	if err := s.DB.Raw(`SELECT status FROM runs WHERE id=?`, run.ID).Scan(&persistedStatus).Error; err != nil || persistedStatus != "running" {
@@ -150,6 +161,21 @@ func TestMySQLMCPFilesRoundTrip(t *testing.T) {
 	}
 }
 
+// Queue claims check capacity on the registered machine. Use a unique
+// provider to avoid claiming another test's untargeted task.
+func registerLiveTaskRunner(t *testing.T, s *Store, runnerID string) func() {
+	t.Helper()
+	runner := domain.Runner{ID: runnerID, Name: runnerID, MaxConcurrency: 1, Status: domain.RunnerStatusOnline}
+	if err := s.RegisterRunner(runner, false); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := s.DeregisterRunner(runnerID, time.Now().UTC()); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestMySQLRunnerTaskCompletionScrubsCredentials(t *testing.T) {
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -164,9 +190,15 @@ func TestMySQLRunnerTaskCompletionScrubsCredentials(t *testing.T) {
 	suffix := time.Now().UTC().UnixNano()
 	taskID := fmt.Sprintf("credential-task-%d", suffix)
 	runnerID := fmt.Sprintf("credential-runner-%d", suffix)
-	defer func() { _ = s.DB.Exec(`DELETE FROM runner_tasks WHERE id=?`, taskID) }()
+	defer registerLiveTaskRunner(t, s, runnerID)()
+	provider := fmt.Sprintf("live-%d", suffix)
+	defer func() {
+		if err := s.DB.Exec(`DELETE FROM runner_tasks WHERE id=?`, taskID).Error; err != nil {
+			t.Error(err)
+		}
+	}()
 	task := domain.RunnerTask{
-		ID: taskID, RunnerID: runnerID, Provider: "codex", Status: domain.RunnerTaskQueued, MaxAttempts: 1,
+		ID: taskID, RunnerID: runnerID, Provider: provider, Status: domain.RunnerTaskQueued, MaxAttempts: 1,
 		Sandbox: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "runner-docker", Driver: "docker"}},
 		Invocation: &domain.RunnerInvocation{
 			CredentialSource: domain.RuntimeAuthPersonal,
@@ -180,15 +212,21 @@ func TestMySQLRunnerTaskCompletionScrubsCredentials(t *testing.T) {
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{"codex"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{provider}, time.Now().UTC(), time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	if claimed.ID != taskID || claimed.LeaseOwner != runnerID || claimed.Status != domain.RunnerTaskLeased {
+		t.Fatal("wrong task or missing lease")
 	}
 	if claimed.Sandbox == nil || claimed.Sandbox.Profile.Driver != "docker" {
 		t.Fatalf("claimed task lost runner sandbox: %+v", claimed.Sandbox)
 	}
 	if claimed.Invocation == nil || len(claimed.Invocation.GitSSHKeys) != 0 || claimed.Invocation.GitSSHUserID != 42 {
 		t.Fatal("queue must retain the SSH credential reference only")
+	}
+	if claimed.Invocation.CodexAPIKey != "codex-secret" || claimed.Invocation.Repository == nil || claimed.Invocation.Repository.GitToken != "git-secret" {
+		t.Fatal("credentials missing before task completion")
 	}
 	if err := s.CompleteRunnerTask(claimed.ID, runnerID, domain.RunnerTaskSuccess, nil, "done", "", nil, nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -198,7 +236,7 @@ func TestMySQLRunnerTaskCompletionScrubsCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(payload, "codex-secret") || strings.Contains(payload, "git-secret") || strings.Contains(payload, "gateway.example") || strings.Contains(payload, "gitSsh") {
-		t.Fatalf("completed task retained credential material: %s", payload)
+		t.Fatal("completed task retained credential material")
 	}
 }
 
@@ -219,10 +257,16 @@ func TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed(t *testing.T) {
 	suffix := time.Now().UTC().UnixNano()
 	taskID := fmt.Sprintf("large-skill-task-%d", suffix)
 	runnerID := fmt.Sprintf("large-skill-runner-%d", suffix)
-	defer func() { _ = s.DB.Exec(`DELETE FROM runner_tasks WHERE id=?`, taskID) }()
+	defer registerLiveTaskRunner(t, s, runnerID)()
+	provider := fmt.Sprintf("live-%d", suffix)
+	defer func() {
+		if err := s.DB.Exec(`DELETE FROM runner_tasks WHERE id=?`, taskID).Error; err != nil {
+			t.Error(err)
+		}
+	}()
 	content := []byte(strings.Repeat("x", int(domain.SkillFileMaxBytes)))
 	task := domain.RunnerTask{
-		ID: taskID, RunnerID: runnerID, Provider: "codex", Status: domain.RunnerTaskQueued, MaxAttempts: 1,
+		ID: taskID, RunnerID: runnerID, Provider: provider, Status: domain.RunnerTaskQueued, MaxAttempts: 1,
 		Invocation: &domain.RunnerInvocation{Assets: domain.AgentAssetBundle{
 			SkillFiles: map[string]map[string][]byte{"big-skill": {"SKILL.md": content}},
 		}},
@@ -237,7 +281,7 @@ func TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed(t *testing.T) {
 	if !listed {
 		t.Fatal("task list dropped the large runner task")
 	}
-	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{"codex"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{provider}, time.Now().UTC(), time.Minute)
 	if err != nil || !ok || claimed.ID != taskID || claimed.Attempt != 1 {
 		t.Fatalf("claim: ok=%v id=%q attempt=%d err=%v", ok, claimed.ID, claimed.Attempt, err)
 	}
@@ -312,7 +356,11 @@ func TestMySQLGitSSHCredentialLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if user, _ := s.User(user.ID); user.GitSSHKeyConfigured || user.GitToken != "test-only token" {
-		t.Fatal("deleting SSH keys changed the token or left the configured flag set")
+	if stored, ok := s.User(user.ID); !ok || stored.GitSSHKeyConfigured || !stored.GitHTTPCredentialsConfigured || !stored.GitHubCredentialConfigured || stored.GitToken != user.GitToken {
+		t.Fatal("deleting SSH keys changed unrelated credential settings or left the SSH flag set")
+	}
+	// HTTPS credentials are scoped to their endpoint, not the legacy GitToken.
+	if secret, ok := s.GitHTTPCredentialForHost(t.Context(), user.ID, "github.com"); !ok || secret.Token != "test-only-token" || secret.Platform != domain.GitPlatformGitHub {
+		t.Fatal("deleting SSH keys changed the GitHub HTTPS credential")
 	}
 }

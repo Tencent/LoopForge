@@ -344,7 +344,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   t.after(app.close);
   const platform = {
     name: '平台执行机器（云端）', status: 'online', runLimit: 10, canEditLimit: true,
-    cloudPool: true, cloudPoolOnline: 3, load: { runningRuns: 2, occupiedRuns: 4, queuedRuns: 1 },
+    cloudPool: true, cloudPoolOnline: 3, cloudPoolConcurrency: 8, load: { runningRuns: 6, occupiedRuns: 8, queuedRuns: 1, activity: { claimedRuns: 1, waitingForRunner: 3, waitingForChild: 1, otherRuns: 1, oldestWaitSeconds: 1842 } },
   };
   const shared = [
     { id: 'team', name: 'Team machine', ownerUserId: 2, status: 'online', runnerVersion: '0.10.2',
@@ -385,7 +385,8 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.equal(card().classList.contains('runner-platform-card'), true);
   assert.equal(card().querySelector('.harness-icon[data-icon="server"]') !== null, true);
   assert.match(card().textContent, /平台执行机器（云端）平台自带/);
-  assert.match(card().textContent, /运行中 2 · 已占 4 \/ 10 · 排队 1 · 云端池 3 台在线/);
+  assert.match(card().textContent, /进行中 LOOP 6 · 已占名额 8 \/ 10 · 等待名额 1 · 云端池 3 台在线 · 任务并发上限 8/);
+  assert.match(card().textContent, /已领取 1（含收尾） · 待领取 3（最长 30 分钟） · 等待子流程 1 · 其他阶段 1/);
   assert.equal(card().querySelector('.runner-status').textContent, '在线');
   assert.equal(card().querySelector('.runner-runtime-list, [data-runner-share], [data-remove-runner], [data-runner-check-update]'), null);
   assert.equal(list.querySelector('.runner-platform-card'), null);
@@ -398,7 +399,7 @@ test('platform runner card and auto assignment respect project and admin permiss
   await settle(8);
   const limitCall = app.router.calls.find(c => c.method === 'PUT' && c.path === '/api/runners/platform/run-limit');
   assert.deepEqual(limitCall.body, { runLimit: 0 });
-  assert.match(card().textContent, /运行中 2 · 不限/);
+  assert.match(card().textContent, /进行中 LOOP 6 · 已占名额 8 \/ 不限/);
 
   const poolStatus = app.document.querySelector('#runnerPoolStatus');
   const dispatchBar = app.document.querySelector('#runnerDispatchBar');
@@ -443,6 +444,51 @@ test('platform runner card and auto assignment respect project and admin permiss
   assert.equal(card().querySelector('[data-runner-platform-default], [data-platform-run-limit]'), null);
   assert.match(card().textContent, /不限同时运行数/);
   assert.equal(card().querySelector('.runner-status').textContent, '离线');
+});
+
+test('platform-shared credential labels name the CLI that shares its key', async (t) => {
+  const shared = [
+    { kind: 'codebuddy', name: 'CodeBuddy' },
+    { kind: 'codex', name: 'Codex' },
+    { kind: 'claude-code', name: 'Claude Code' },
+  ];
+  for (const lang of ['', 'en']) {
+    const app = await loadApp(lang ? { lang } : {});
+    t.after(app.close);
+    const generic = {
+      id: 'generic-delivery', name: '通用交付', description: 'standard', generic: true, version: 2,
+      nodes: [{ id: 'mr', name: '发起 MR', type: 'agent' }],
+    };
+    for (const executor of shared) {
+      app.router.post('/api/runs/preflight', () => ({
+        workflowId: generic.id, responsibleUser: 'owner', repositories: [],
+        executors: [{ ...executor, configured: true, credentialSource: 'platform_shared' }],
+      }));
+      await app.evaluate(`
+        state.currentUser={id:1,loginName:'owner',isPlatformAdmin:false};
+        state.data.workflows=[${JSON.stringify(generic)}];
+        state.sopScope='generic';
+        openGenericTemplateModal('generic-delivery');
+      `);
+      const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
+      const label = lang === 'en' ? `Platform ${executor.name} key` : `平台共享 ${executor.name} Key`;
+      assert.match(rows, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      for (const other of shared) {
+        if (other.kind !== executor.kind)
+          assert.doesNotMatch(rows, new RegExp((lang === 'en' ? `Platform ${other.name} key` : `平台共享 ${other.name} Key`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${executor.kind} label must not say ${other.name}`);
+      }
+    }
+    // A user-named catalog executor still labels the CLI whose key is shared.
+    app.router.post('/api/runs/preflight', () => ({
+      workflowId: generic.id, responsibleUser: 'owner', repositories: [],
+      executors: [{ kind: 'codex', name: 'My Gateway', configured: true, credentialSource: 'platform_shared' }],
+    }));
+    await app.evaluate(`openGenericTemplateModal('generic-delivery')`);
+    const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
+    assert.match(rows, lang === 'en' ? /Platform Codex key/ : /平台共享 Codex Key/);
+    assert.doesNotMatch(rows, /My Gateway Key|My Gateway key/);
+    app.close();
+  }
 });
 
 test('runner connect and uninstall copy buttons work over plain HTTP, HTTPS, and manual-copy fallback', async (t) => {

@@ -45,7 +45,7 @@ func TestRunOperationsAdditionalValidationAndSettling(t *testing.T) {
 	if err := st.PutRun(terminal); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Cancel(terminal.ID); err == nil || !strings.Contains(err.Error(), "not active") {
+	if err := e.Cancel(terminal.ID); err == nil || !strings.Contains(err.Error(), "运行不在进行中") {
 		t.Fatalf("terminal cancel err=%v", err)
 	}
 	terminal.ID = "ops-stale-terminal"

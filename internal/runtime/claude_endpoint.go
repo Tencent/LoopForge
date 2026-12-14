@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 
@@ -10,9 +11,17 @@ import (
 // BindClaudeCodeCredential selects exactly one authentication variable for a
 // personal key or gateway token. A runner's local login stays independent.
 func BindClaudeCodeCredential(env map[string]string, credential, baseURL string) bool {
+	return bindClaudeCodeCredential(env, credential, baseURL) == nil
+}
+
+func bindClaudeCodeCredential(env map[string]string, credential, baseURL string) error {
 	secret, mode := domain.SplitClaudeCodeCredential(credential)
 	if secret == "" {
-		return false
+		return errors.New("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+	}
+	baseURL, err := providerBaseURL(baseURL)
+	if err != nil {
+		return err
 	}
 	env["ANTHROPIC_API_KEY"] = ""
 	env["ANTHROPIC_AUTH_TOKEN"] = ""
@@ -23,7 +32,7 @@ func BindClaudeCodeCredential(env map[string]string, credential, baseURL string)
 		env["ANTHROPIC_API_KEY"] = secret
 	}
 	BindClaudeCodeEndpoint(env, baseURL)
-	return true
+	return nil
 }
 
 // BindClaudeCodeEndpoint configures the Anthropic Messages endpoint and its
@@ -34,11 +43,16 @@ func BindClaudeCodeEndpoint(env map[string]string, baseURL string) {
 		baseURL = "https://api.anthropic.com"
 	}
 	env["ANTHROPIC_BASE_URL"] = baseURL
-	// DeepSeek's Anthropic endpoint rejects inline beta tool definitions.
-	// Prevent new deferred tool searches and strip beta fields when Claude
-	// Code replays tool-search results already stored in older sessions.
-	if endpoint, err := url.Parse(baseURL); err == nil && strings.EqualFold(endpoint.Hostname(), "api.deepseek.com") {
+	// Third-party Anthropic-compatible gateways (DeepSeek and Zhipu BigModel)
+	// reject inline beta tool definitions or fail to handle deferred
+	// ToolSearch loops. Disable deferred tool searches and experimental betas
+	// for those official endpoints.
+	if endpoint, err := url.Parse(baseURL); err == nil && claudeEndpointDisablesToolSearch(endpoint.Hostname()) {
 		env["ENABLE_TOOL_SEARCH"] = "false"
 		env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1"
 	}
+}
+
+func claudeEndpointDisablesToolSearch(host string) bool {
+	return strings.EqualFold(host, "api.deepseek.com") || strings.EqualFold(host, "open.bigmodel.cn")
 }

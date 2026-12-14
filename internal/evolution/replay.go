@@ -341,31 +341,16 @@ func PlanSamples(failing, succeeded, pinned []domain.Run) []SamplePlan {
 	return out
 }
 
-// ReplayRepositories rebuilds a source run's checkout from its base branch on
-// an isolated evo/ work branch, without integration merges.
-func ReplayRepositories(source domain.Run, replayID string) []domain.RepositoryContext {
+// ReplayRepositories only exposes the frozen revision. No branch, remote,
+// host path, credential or integration target survives into the replay run.
+func ReplayRepositories(source domain.Run, _ string) []domain.RepositoryContext {
 	repos := source.RepositoryContexts()
 	out := make([]domain.RepositoryContext, 0, len(repos))
 	for _, rc := range repos {
-		if strings.TrimSpace(rc.RepositoryID) == "" && strings.TrimSpace(rc.CloneURL) == "" && strings.TrimSpace(rc.LocalPath) == "" {
+		if rc.IsZero() {
 			continue
 		}
-		rc.WorkspaceDir = ""
-		rc.IntegrateBranch = ""
-		rc.RequireExistingWorkBranch = false
-		// The evo/<replay> name is unique, so the normal "create or resume"
-		// checkout starts from the base branch; CreateNewWorkBranch would
-		// additionally require a newer runner.
-		rc.CreateNewWorkBranch = false
-		if rc.ReadOnly {
-			rc.WorkBranch = ""
-		} else {
-			rc.WorkBranch = "evo/" + replayID
-		}
-		if strings.TrimSpace(rc.BaseBranch) == "" {
-			rc.BaseBranch = rc.DefaultBranch
-		}
-		out = append(out, rc)
+		out = append(out, domain.RepositoryContext{RepositoryID: rc.RepositoryID, Name: rc.Name, CheckoutCommit: rc.CheckoutCommit, ReadOnly: true, ReferenceOnly: true})
 	}
 	return out
 }

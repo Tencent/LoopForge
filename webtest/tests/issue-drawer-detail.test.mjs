@@ -27,6 +27,30 @@ test('the English overview localizes missing TAPD and branch defaults and keeps 
   assert.ok(facts().some(text => text.includes('TAPD-123')));
 });
 
+test('the overview joins multiple bound repositories with the language separator', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const facts = () => Array.from(app.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  app.evaluate(`{
+    state.data.repositories.push({id:'repo-2',projectId:state.data.projects[0].id,name:'atlas-api',provider:'gongfeng',defaultBranch:'main'});
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', repositoryIds:['repo-1','repo-2']};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(facts().some(text => text.includes('atlas-web, atlas-api')), facts().join(' | '));
+  assert.ok(facts().every(text => !text.includes('、')), facts().join(' | '));
+  const zh = await loadApp();
+  t.after(zh.close);
+  const zhFacts = () => Array.from(zh.document.querySelectorAll('#issueDetailBody .detail-fact'), fact => fact.textContent);
+  zh.evaluate(`{
+    state.data.repositories.push({id:'repo-2',projectId:state.data.projects[0].id,name:'atlas-api',provider:'gongfeng',defaultBranch:'main'});
+    const issue={...state.data.issues[0], source:'local', workflowId:'flow-1', sopMode:'sop', repositoryIds:['repo-1','repo-2']};
+    state.issueDetailData={issue,comments:[]};
+    state.issueDetailTab='overview';state.drawerOpen=true;renderIssueDetailTab();
+  }`);
+  assert.ok(zhFacts().some(text => text.includes('atlas-web、atlas-api')), zhFacts().join(' | '));
+});
+
 test('discussion posts the draft through the issue API, retains it on refresh, and respects viewers', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -135,6 +159,43 @@ test('issue clarification helpers handle thinking, protocol recovery, and action
   `);
   assert.ok(recovered.length === 4);
   app.evaluate(`finishIssueClarifyJob('issue-1',true);closeIssueDrawer()`);
+});
+
+test('clarification updates one row per block and restores the latest text when reopened', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const issue = {...state.data.issues[0], clarification: {status: 'analyzing'}};
+    state.issueDetailData = {issue, comments: []};
+    state.issueDetailTab = 'clarify';
+    state.drawerOpen = true;
+    issueClarifyJobs.set(issue.id, {thinking: [], attached: true});
+    renderIssueDetailTab();
+  `);
+  const send = event => app.evaluate(`issueClarifyThinking(${JSON.stringify(event)}, 'issue-1')`);
+  const box = app.document.querySelector('#issueClarifyThinking');
+  send({kind: 'thinking', blockId: 1, text: 'Read'});
+  const first = box.firstElementChild;
+  const text = 'Read the <file>\n再确认验收标准。';
+  send({kind: 'thinking', blockId: 1, text});
+  assert.equal(box.firstElementChild, first);
+  assert.equal(first.querySelector('.think-text').textContent, text);
+  assert.equal(first.querySelector('file'), null);
+  send({kind: 'tool', tool: 'read'});
+  send({kind: 'thinking', text: 'An entire unkeyed thought'});
+  send({kind: 'thinking', blockId: 2, text: 'Next'});
+  send({kind: 'thinking', blockId: 2, text: 'Next question'});
+  send({kind: 'thinking', blockId: 3, text: 'Draft'});
+  send({kind: 'thinking', blockId: 3, text: 'Draft {"summary":"done","questions":[]}'});
+  app.evaluate("issueClarifyThinking({kind:'thinking', blockId:1, text:'Another issue'}, 'issue-2')");
+  assert.equal(box.children.length, 4);
+  assert.equal(box.querySelectorAll('.think-tool').length, 1);
+  assert.equal(app.evaluate("issueClarifyJobs.get('issue-1').thinking.length"), 5);
+  const rows = () => [...app.document.querySelectorAll('#issueClarifyThinking .think-text')].map(el => el.textContent);
+  const expected = rows();
+  assert.deepEqual([expected[0], ...expected.slice(2)], [text, 'An entire unkeyed thought', 'Next question']);
+  app.evaluate("state.issueDetailTab='overview';renderIssueDetailTab();state.issueDetailTab='clarify';renderIssueDetailTab()");
+  assert.deepEqual(rows(), expected);
 });
 
 for (const [pane, verify] of [
@@ -309,4 +370,160 @@ test('a late attachment upload updates its own requirement', async t => {
 
   const edit = structuredClone(app.evaluate('issueEditAttachmentsState.items'));
   assert.deepEqual(edit.map(a => a.id), ['existing-b']);
+});
+
+test('requirement navigation groups delivery and records, and opens chat for new questions', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const d = app.document;
+  const issue = { id: 'guided', projectId: 'project-1', title: 'Queue report', status: 'backlog' };
+  app.router.get('/api/issues/guided', () => ({issue, comments: []}));
+  app.router.get('/api/issues/guided/conversations', () => [{id:'chat1',title:'Reporting rules'}]);
+  await app.evaluate("openIssueDetail('guided','overview')");
+  assert.deepEqual([...d.querySelectorAll('#issueDetailTabs button')].map(b=>b.dataset.dtab), ['overview','conversations','sop','activity']);
+  assert.equal(d.querySelector('[data-dtab="clarify"],#issueDetailBody [data-start-clarify]'),null);
+  assert.equal(d.querySelector('#issueDetailSections [data-section]:not([hidden])'),null);
+  for(const [section,leaves] of [['sop',['artifacts','delivery','acceptance']],['activity',['operations']]]){
+    const tab=d.querySelector('#issueDetailTabs [data-dtab="'+section+'"]');
+    tab.click();
+    assert.equal(d.querySelector('#issueDetailSections [data-section]:not([hidden])').dataset.section,section);
+    for(const leaf of leaves){
+      const btn=d.querySelector('#issueDetailSections [data-dtab="'+leaf+'"]');
+      btn.click();
+      assert.equal(app.evaluate('state.issueDetailTab'),leaf);
+      assert.equal(tab.getAttribute('aria-selected'),'true');
+      assert.equal(btn.getAttribute('aria-pressed'),'true');
+    }
+  }
+  d.querySelector('[data-dtab="conversations"]').click();
+  await settle();
+  assert.ok(d.querySelector('#issueDetailBody a[href*="chatIssue=guided"]'));
+  assert.ok(d.querySelector('#issueDetailBody a[href*="chatSession=chat1"]'));
+  assert.equal(d.querySelector('#issueDetailSections [data-section]:not([hidden])'),null);
+});
+
+test('rendering overview avoids unrelated pane work and preserves pending history', async t => {
+  const app=await loadApp(); t.after(app.close);
+  app.evaluate(`{
+    const issue={...state.data.issues[0],clarification:{status:'in_progress',history:[{role:'user',content:'CSV report'}]}};
+    state.issueDetailData={issue,comments:[]};state.drawerOpen=true;state.issueDetailTab='overview';
+    artifactsPane=()=>{throw new Error('unexpected artifacts render')};
+    renderIssueDetailTab();
+  }`);
+  assert.ok(app.document.querySelector('#issueDetailBody [data-start-clarify]'));
+  app.evaluate("setIssueClarifyTab();renderIssueDetailTab()");
+  assert.equal(app.document.querySelector('#issueDetailTabs .active').dataset.dtab,'conversations');
+});
+
+test('a successful run opens its artifacts directly without retriggering', async t => {
+  const app=await loadApp(); t.after(app.close);
+  app.evaluate(`{
+    const issue={...state.data.issues[0],status:'done',sopMode:'sop',workflowId:'flow-1'};
+    const run={id:'result-run',status:'succeeded',workflowId:'flow-1',artifacts:[{id:'a1',nodeId:'demo',name:'Proof',path:'proof.csv',size:25}]};
+    state.issueDetailData={issue,run,comments:[]};state.drawerOpen=true;state.issueDetailTab='overview';
+    renderIssueDetailTab();
+  }`);
+  const btn=app.document.querySelector('#issueDetailBody [data-review-results]');
+  assert.ok(btn);
+  assert.equal(btn.dataset.reviewResults,'artifacts');
+  btn.click();
+  assert.equal(app.evaluate('state.issueDetailTab'),'artifacts');
+  assert.equal(app.document.activeElement.dataset.dtab,'artifacts');
+});
+
+test('the drawer reads independent sections together and discards requests superseded by another issue', async t => {
+  const app=await loadApp(); t.after(app.close);
+  const slow={id:'first',projectId:'project-1',title:'Pending',deletionBlock:{taskId:'other-task'}};
+  const next={id:'second',projectId:'project-1',title:'Ready',source:'github',externalRef:{source:'github',externalId:'21'}};
+  app.evaluate("state.data.tasks=[{id:'task',issueId:'first',runId:'old-run'}];state.data.runs=[]");
+  const releases=[];
+  const pending=()=>new Promise(resolve=>releases.push(resolve));
+  app.router.get('/api/issues/first',{issue:slow});
+  const paths=['/api/issues/first/requirement','/api/runs/old-run','/api/tasks/other-task'];
+  for(const path of paths)app.router.get(path,pending);
+  app.router.get('/api/issues/second',{issue:next});
+  app.router.get('/api/issues/second/requirement',{});
+  const opening=app.evaluate("openIssueDetail('first')");
+  await settle();
+  const reads=app.router.calls.filter(call=>paths.includes(call.path));
+  assert.equal(reads.length,3);
+  assert.ok(reads.every(c=>c.options.signal&&!c.options.signal.aborted));
+  await app.evaluate("openIssueDetail('second','overview')");
+  assert.ok(reads.every(c=>c.options.signal.aborted));
+  await opening;
+  for(const release of releases)release({id:'old-run',status:'running'});
+  await settle();
+  assert.equal(app.evaluate('state.data.runs.length'),0);
+  assert.equal(app.evaluate('state.issueDetailData.issue.id'),'second');
+  assert.equal(app.document.querySelector('#issueDetailTitle').textContent,'Ready');
+  assert.match(app.document.querySelector('[data-tracker-push]').textContent,/GitHub/);
+});
+
+test('detail retry recovers on the requested tab and close cancels pending reads', async t => {
+  const app=await loadApp();t.after(app.close);
+  const path='/api/issues/recover';
+  app.router.get(path,{error:'temporarily unavailable'},503);
+  await app.evaluate("openIssueDetail('recover','activity')");
+  const d=app.document;
+  assert.match(d.querySelector('#issueDetailBody [role=alert]').textContent,/temporarily unavailable/);
+  app.router.get(path,{issue:{id:'recover',projectId:'project-1',title:'Restored'},comments:[]});
+  app.router.get(path+'/requirement',{});
+  d.querySelector('#issueDetailBody [role=alert] button').click();
+  await settle();
+  assert.equal(app.evaluate('state.issueDetailData.issue.title'),'Restored');
+  assert.equal(d.querySelector('#issueDetailTabs [aria-selected=true]').dataset.dtab,'activity');
+  app.router.get(path,()=>new Promise(()=>{}));
+  const opening=app.evaluate("openIssueDetail('recover')");
+  app.evaluate("closeIssueDrawer()");
+  await opening;
+  assert.equal(app.router.calls.filter(c=>c.path===path).at(-1).options.signal.aborted,true);
+  assert.equal(d.querySelector('#issueDetailDrawer').getAttribute('aria-hidden'),'true');
+});
+
+test('unavailable progress does not invite duplicate dispatch and can be reloaded', async t => {
+  const app=await loadApp();t.after(app.close);
+  const d=app.document;
+  app.evaluate("state.data.tasks=[{id:'task',issueId:'recheck',runId:'blocked'}];state.data.runs=[]");
+  const issue={id:'recheck',projectId:'project-1',title:'Check delivery',sopMode:'sop',status:'todo',workflowId:'flow-1'};
+  app.router.get('/api/issues/recheck',{issue});
+  app.router.get('/api/issues/recheck/requirement',{});
+  app.router.get('/api/runs/blocked',{error:'down'},502);
+  await app.evaluate("openIssueDetail('recheck','overview')");
+  assert.equal(app.evaluate('state.issueDetailData.runUnavailable'),true);
+  assert.equal(d.querySelector('#issueDetailBody [data-dispatch-issue]:enabled'),null);
+  app.router.get('/api/runs/blocked',{id:'blocked',status:'succeeded',workflowId:'flow-1'});
+  d.querySelector('#issueDetailStatus button').click();
+  await settle();
+  assert.equal(app.evaluate('state.issueDetailData.run.status'),'succeeded');
+  assert.equal(d.querySelector('#issueDetailStatus button'),null);
+  assert.ok(d.querySelector('[data-review-results]'));
+});
+
+test('top-level tabs support keyboard movement while preserving delivery sub-navigation', async t=>{
+  const app=await loadApp();t.after(app.close);
+  const d=app.document;
+  app.router.get('/api/issues/keys',{issue:{id:'keys',projectId:'project-1',title:'Keyboard'}});
+  app.router.get('/api/issues/keys/requirement',{});
+  await app.evaluate("openIssueDetail('keys','overview')");
+  const keys=[['ArrowLeft','activity'],['ArrowRight','overview'],['End','activity'],['ArrowLeft','sop'],['Home','overview']];
+  for(const [key,target] of keys){
+    const button=d.querySelector('#issueDetailTabs [aria-selected=true]');
+    button.dispatchEvent(new app.window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    assert.equal(d.querySelectorAll('#issueDetailTabs [tabindex="0"]').length,1);
+    assert.equal(d.activeElement.dataset.dtab,target);
+    assert.equal(d.querySelector('#issueDetailBody').getAttribute('aria-labelledby'),d.activeElement.id);
+  }
+});
+
+test('detail and requirement requests encode the entire tracker identifier as a single path segment', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const id = 'release/26 #40?d=1';
+  const path = '/api/issues/release%2F26%20%2340%3Fd%3D1';
+  app.router.get(path, {issue: {id, projectId: 'project-1', title: 'Import'}, comments: []});
+  app.router.get(path + '/requirement', {overall: {status: 'active'}});
+  await app.evaluate("openIssueDetail('release/26 #40?d=1', 'overview')");
+  const calls = app.router.calls.filter(c => c.path.startsWith(path));
+  assert.deepEqual(calls.map(c => c.path + c.search), [path, path + '/requirement']);
+  assert.equal(app.evaluate('state.issueDetailData.requirement.overall.status'), 'active');
 });

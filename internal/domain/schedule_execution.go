@@ -27,11 +27,16 @@ type ScheduleJobExecution struct {
 	Dispatched       int    `json:"dispatched,omitempty"`
 	AssistantMessage string `json:"assistantMessage,omitempty"`
 	// SessionID is the Studio conversation the AI prompt ran in.
-	SessionID  string                    `json:"sessionId,omitempty"`
-	Runs       []ScheduleJobExecutionRun `json:"runs,omitempty"`
-	StartedAt  time.Time                 `json:"startedAt"`
-	FinishedAt *time.Time                `json:"finishedAt,omitempty"`
-	DurationMs int64                     `json:"durationMs,omitempty"`
+	SessionID string                    `json:"sessionId,omitempty"`
+	Runs      []ScheduleJobExecutionRun `json:"runs,omitempty"`
+	// Runs remains the list of started runs. Additional fields are optional
+	// so history recorded before per-issue accounting still decodes.
+	DispatchProblems []ScheduleDispatchProblem `json:"dispatchProblems,omitempty"`
+	Skipped          int                       `json:"skipped,omitempty"`
+	Deferred         int                       `json:"deferred,omitempty"`
+	StartedAt        time.Time                 `json:"startedAt"`
+	FinishedAt       *time.Time                `json:"finishedAt,omitempty"`
+	DurationMs       int64                     `json:"durationMs,omitempty"`
 	// Model and Usage cover this execution's generation, including retries
 	// and usage reported before failure, but not prior turns in a fixed session.
 	// Usage.CostUSD/CostStatus are the analytics estimate; CostCNY is set only
@@ -91,6 +96,16 @@ type ScheduleJobExecutionRun struct {
 	RunID      string `json:"runId,omitempty"`
 }
 
+// ScheduleDispatchProblem identifies an issue that failed or could not
+// start. Never include input, credentials, tool output or a raw stack trace.
+type ScheduleDispatchProblem struct {
+	IssueID    string `json:"issueId"`
+	IssueTitle string `json:"issueTitle,omitempty"`
+	Status     string `json:"status"` // failed, skipped, blocked
+	Code       string `json:"code"`
+	Reason     string `json:"reason"`
+}
+
 // ScheduleJobExecutionID derives the execution primary key from its trace.
 func ScheduleJobExecutionID(traceID string) string {
 	return "sjx-" + traceID
@@ -103,7 +118,7 @@ func (e ScheduleJobExecution) Finished() bool {
 
 // MatchesSearch reports whether a lower-case query occurs in what the
 // execution dashboard lets users search: names, IDs, the error, the AI reply
-// and the runs it started.
+// and the runs it started or issues it could not dispatch.
 func (e ScheduleJobExecution) MatchesSearch(query string) bool {
 	if query == "" {
 		return true
@@ -111,6 +126,9 @@ func (e ScheduleJobExecution) MatchesSearch(query string) bool {
 	fields := []string{e.JobName, e.JobID, e.TraceID, e.Error, e.AssistantMessage}
 	for _, r := range e.Runs {
 		fields = append(fields, r.IssueTitle, r.IssueID, r.RunID)
+	}
+	for _, p := range e.DispatchProblems {
+		fields = append(fields, p.IssueID, p.IssueTitle, p.Status, p.Code, p.Reason)
 	}
 	for _, f := range fields {
 		if strings.Contains(strings.ToLower(f), query) {

@@ -97,10 +97,11 @@ async function refreshRunners(silent){
     state.minRunnerVersion=def?.minRunnerVersion||'';
     state.minPrivilegedSandboxRunnerVersion=def?.minPrivilegedSandboxRunnerVersion||'';
     renderRunnersView();
-  }catch(e){if(!silent)toast(e.message)}
+  }catch(e){if(!silent&&!state.currentUser?.isGuest)toast(e.message)}
 }
 // 接入命令携带一次性绑定码（10 分钟有效）：复制即用，无需先创建访问密钥。
 async function ensureRunnerBindCode(silent){
+  if(state.currentUser?.isGuest)return;
   const cached=state.runnerBindCode;
   if(cached&&new Date(cached.expiresAt).getTime()>Date.now()+60_000)return;
   try{
@@ -178,15 +179,34 @@ async function saveRunnerPrivilegedSandbox(target,allowed){
   }
 }
 function runnerLoadHTML(runner){
-  const parts=[];
-  const limit=Number(runner.runLimit)||0;
-  if(runner.load){
-    parts.push(`${lfT('运行中','Running')} ${Number(runner.load.runningRuns)||0}`);
-    parts.push(limit>0?`${lfT('已占','Occupied')} ${Number(runner.load.occupiedRuns)||0} / ${limit}`:lfT('不限','Unlimited'));
-    if(runner.load.queuedRuns>0)parts.push(`${lfT('排队','Queued')} ${Number(runner.load.queuedRuns)}`);
+  const parts=[],detail=[];
+  const limit=Number(runner.runLimit)||0,load=runner.load;
+  if(load){
+    const a=load.activity;
+    if(a){
+      parts.push(lfT(`进行中 LOOP ${Number(load.runningRuns)||0}`,`Active LOOPs ${Number(load.runningRuns)||0}`));
+      parts.push(lfT(`已占名额 ${Number(load.occupiedRuns)||0}`,`Slots used ${Number(load.occupiedRuns)||0}`)+
+        ' / '+(limit>0?limit:lfT('不限','Unlimited')));
+      if(load.queuedRuns>0)parts.push(lfT(`等待名额 ${Number(load.queuedRuns)}`,`Awaiting admission ${Number(load.queuedRuns)}`));
+      if(load.runningRuns>0){
+        detail.push(lfT(`已领取 ${Number(a.claimedRuns)||0}（含收尾）`,`Claimed ${Number(a.claimedRuns)||0} (incl. finalizing)`));
+        const minutes=Math.floor(Number(a.oldestWaitSeconds)/60);
+        const wait=minutes>0&&a.waitingForRunner>0?lfT(`（最长 ${minutes} 分钟）`,` (oldest ${minutes} min)`):'';
+        detail.push(lfT(`待领取 ${Number(a.waitingForRunner)||0}`,`Awaiting pickup ${Number(a.waitingForRunner)||0}`)+wait);
+        if(a.waitingForChild>0)detail.push(lfT(`等待子流程 ${Number(a.waitingForChild)}`,`Waiting on child workflows ${Number(a.waitingForChild)}`));
+        if(a.otherRuns>0)detail.push(lfT(`其他阶段 ${Number(a.otherRuns)}`,`Other stages ${Number(a.otherRuns)}`));
+      }
+    }else{
+      // Older servers provide admission totals only.
+      parts.push(`${lfT('运行中','Running')} ${Number(load.runningRuns)||0}`);
+      parts.push(limit>0?`${lfT('已占','Occupied')} ${Number(load.occupiedRuns)||0} / ${limit}`:lfT('不限','Unlimited'));
+      if(load.queuedRuns>0)parts.push(`${lfT('排队','Queued')} ${Number(load.queuedRuns)}`);
+    }
   }
   if(runner.cloudPool)parts.push(lfT(`云端池 ${Number(runner.cloudPoolOnline)||0} 台在线`,`Cloud pool: ${Number(runner.cloudPoolOnline)||0} online`));
-  return parts.length?`<small class="runner-load">${parts.join(' · ')}</small>`:'';
+  const capacity=Number(runner.cloudPool?runner.cloudPoolConcurrency:runner.maxConcurrency);
+  if(capacity>0&&load?.activity)parts.push(lfT(`任务并发上限 ${capacity}`,`Task concurrency limit ${capacity}`));
+  return [parts,detail].filter(row=>row.length).map(row=>`<small class="runner-load">${row.join(' · ')}</small>`).join('');
 }
 function runnerStatusLabel(status,lastSeen){
   const label=status==='online'?lfT('在线','Online'):status==='offline'?lfT('离线','Offline'):(status||lfT('未知','Unknown'));
@@ -376,6 +396,7 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
       <span class="runner-platform-sep" aria-hidden="true"></span>
       ${limit}
       ${runnerPrivilegedSandboxHTML(runner,runner.canEditLimit,true)}
+      ${runner.canEditLimit?`<button type="button" class="button ghost small" data-resources="">${huiIcon('server')}${lfT('资源管理','Resources')}</button>`:''}
       ${canSetDefault?`<button type="button" class="button small ${isDefault?'ghost':'hui-btn-soft'}" data-runner-platform-default>${isDefault?'清除项目默认':'设为项目默认'}</button>`:''}
     </div>
   </article>`;
@@ -388,7 +409,7 @@ function renderRunnersView(){
   if(bindInstallURL)bindInstallURL.textContent=installerURL;
   if(bindServerURL)bindServerURL.textContent=origin;
   const tokenSpan=$('#bindToken');
-  if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
+  if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||(state.currentUser?.isGuest?'<登录后自动生成>':lfT('生成中…','Generating…'));
   const copyBtn=$('#copyBindCommand');
   const workspaceInput=$('#bindWorkspaceRoot');
   const workspaceArg=$('#bindWorkspaceArg');
@@ -511,6 +532,7 @@ function renderRunnersView(){
       runnerPrivilegedSandboxHTML(r,!shared)
     ].filter(Boolean).join('');
     const toolButtons=[
+      shared?'':`<button type="button" class="button ghost small" data-resources="${escapeHTML(r.id)}">${huiIcon('server')}${lfT('资源管理','Resources')}</button>`,
       shared?'':`<button class="button ghost small" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${huiIcon('folder')}<span>${lfT('工作区目录','Workspace root')}</span></button>`,
       shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</span></button>`,
       shared||r.status==='online'?'':`<button class="button danger-outline small" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">${huiIcon('trash')}<span>移除</span></button>`
@@ -700,7 +722,7 @@ async function editRunnerSharing(runner){
 }
 async function removeRunner(runnerId){
   const runner=(state.runners||[]).find(r=>r.id===runnerId);
-  if(!await afConfirm({title:lfT('移除执行机器','Remove runner'),message:lfT(`确定移除 ${runner?.name||runnerId}？之后如需再用这台机器，重新复制接入命令执行即可。`,`Remove ${runner?.name||runnerId}? To use this machine again later, copy and run the connect command again.`),confirmText:lfT('移除','Remove'),isDanger:true}))return;
+  if(!await afConfirm({title:lfT('移除执行机器','Remove runner'),message:lfT(`确定移除 ${runner?.name||runnerId}？之后如需再用这台机器，重新复制接入命令执行即可。`,`Remove ${runner?.name||runnerId}? To use this machine again later, copy and run the connect command again.`),messageData:true,confirmText:lfT('移除','Remove'),isDanger:true}))return;
   try{
     await api(`/api/runners/${encodeURIComponent(runnerId)}`,{method:'DELETE'});
     toast('已移除','ok');refreshRunners(true);

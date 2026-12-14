@@ -71,8 +71,8 @@ func (feishuFactory) Meta() domain.ConnectorTypeMeta {
 	}
 }
 
-func (feishuFactory) ValidateAndNormalize(endpoint string, cfg domain.KnowledgeConnectorConfig, secret domain.KnowledgeConnectorSecret, hasExistingSecret bool) (string, domain.KnowledgeConnectorConfig, domain.KnowledgeConnectorSecret, error) {
-	normalized, err := validateNativeBaseURL(endpoint, feishuDefaultBaseURL, "飞书")
+func (feishuFactory) ValidateAndNormalize(endpoint string, cfg domain.KnowledgeConnectorConfig, secret domain.KnowledgeConnectorSecret, hasExistingSecret, storedEndpoint bool) (string, domain.KnowledgeConnectorConfig, domain.KnowledgeConnectorSecret, error) {
+	normalized, err := validateNativeBaseURLWithPolicy(endpoint, feishuDefaultBaseURL, "飞书", storedEndpoint)
 	if err != nil {
 		return "", cfg, secret, err
 	}
@@ -469,52 +469,12 @@ func (c *feishuConnector) lookupCachedNode(id string) (feishuWikiNode, bool) {
 }
 
 func (c *feishuConnector) CallTool(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-	started := time.Now()
-	res, err := c.callToolInner(ctx, tool, args, scope)
-	if res.LatencyMs == 0 {
-		res.LatencyMs = time.Since(started).Milliseconds()
-	}
-	logKnowledgeDebugCall(c.spec, "upstream_feishu", strings.TrimSpace(tool), scope, args, res, err)
-	return res, err
+	return callDocumentTool(ctx, c, c.spec, "飞书", tool, args, scope)
 }
 
-func (c *feishuConnector) callToolInner(ctx context.Context, tool string, args map[string]any, scope SourceScope) (CallResult, error) {
-	switch strings.TrimSpace(tool) {
-	case WeKnoraToolListKnowledgeBases:
-		started := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, CallTimeout)
-		defer cancel()
-		sources, err := c.ListSources(cctx)
-		if err != nil {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable, LatencyMs: time.Since(started).Milliseconds()}, err
-		}
-		return buildListKBsResult(sources, scope, started)
-	case WeKnoraToolListDocuments:
-		kbID := strings.TrimSpace(argString(args["knowledge_base_id"]))
-		keyword := strings.TrimSpace(argString(args["keyword"]))
-		page := argInt(args["page"], 1)
-		pageSize := argInt(args["page_size"], 20)
-		return c.execListDocs(ctx, kbID, keyword, page, pageSize, scope)
-	case WeKnoraToolSearchKnowledge:
-		query := strings.TrimSpace(argString(args["query"]))
-		if query == "" {
-			return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, "query 不能为空")
-		}
-		reqIDs := extractSearchKBIDs(args)
-		limit := argInt(args["limit"], 10)
-		return c.execSearch(ctx, query, reqIDs, limit, scope)
-	case WeKnoraToolReadDocument:
-		docID := extractReadDocID(args)
-		offset := argInt(args["offset"], 0)
-		limit := argInt(args["limit"], 20)
-		query := strings.TrimSpace(argString(args["query"]))
-		return c.execReadDoc(ctx, docID, offset, limit, query, scope)
-	default:
-		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Invalid, fmt.Sprintf("飞书连接器不支持只读工具 %q", tool))
-	}
+func (c *feishuConnector) toolSources(ctx context.Context, scope SourceScope) ([]Source, func(string) bool, error) {
+	sources, err := c.ListSources(ctx)
+	return sources, scope.Allows, err
 }
 
 func (c *feishuConnector) execListDocs(ctx context.Context, kbID, keyword string, page, pageSize int, scope SourceScope) (CallResult, error) {
@@ -558,40 +518,11 @@ func (c *feishuConnector) execListDocs(ctx context.Context, kbID, keyword string
 			PathTitle:       n.PathTitle,
 		})
 	}
-	paged, total, page, pageSize := paginateSlice(filtered, page, pageSize)
-	status := domain.KnowledgeStatusHit
-	if len(paged) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	var targets []string
-	for _, doc := range paged {
-		if len(targets) >= maxKnowledgeReadTargets {
-			break
-		}
-		if lbl := clipCatalogText(firstNonEmpty(doc.Title, doc.ID), 120); lbl != "" {
-			targets = append(targets, lbl)
-		}
-	}
-	raw, err := json.Marshal(map[string]any{
-		"documents": paged,
-		"total":     total,
-		"page":      page,
-		"pageSize":  pageSize,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(paged),
-		Targets:   targets,
-		Citeable:  false,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentPage(filtered, page, pageSize, started, func(doc docItem) string { return firstNonEmpty(doc.Title, doc.ID) })
 }
 
 func (c *feishuConnector) execSearch(ctx context.Context, query string, reqIDs []string, limit int, scope SourceScope) (CallResult, error) {
-	if limit <= 0 || limit > 30 {
-		limit = 10
-	}
+
 	scopedIDs, err := scope.FilterIDs(reqIDs)
 	if err != nil {
 		return CallResult{Status: domain.KnowledgeStatusUnavailable}, apperr.New(apperr.Forbidden, err.Error())
@@ -732,8 +663,6 @@ func (c *feishuConnector) execSearch(ctx context.Context, query string, reqIDs [
 	}
 	results := make([]hitPayload, 0, len(matched))
 	evidences := make([]domain.KnowledgeEvidence, 0, len(matched))
-	var targets []string
-	seenTarget := map[string]bool{}
 
 	for _, m := range matched {
 		title := firstNonEmpty(m.node.PathTitle, m.node.Title, m.node.NodeToken)
@@ -754,31 +683,8 @@ func (c *feishuConnector) execSearch(ctx context.Context, query string, reqIDs [
 			Title:        clipCatalogText(title, 120),
 		}
 		evidences = append(evidences, ev)
-		if lbl := clipCatalogText(firstNonEmpty(ev.Title, ev.DocumentID), 120); lbl != "" && !seenTarget[lbl] && len(targets) < maxKnowledgeReadTargets {
-			seenTarget[lbl] = true
-			targets = append(targets, lbl)
-		}
 	}
-
-	status := domain.KnowledgeStatusHit
-	if len(results) == 0 {
-		status = domain.KnowledgeStatusEmpty
-	}
-	raw, err := json.Marshal(map[string]any{
-		"query":   query,
-		"mode":    "wiki_scan",
-		"status":  status,
-		"results": results,
-	})
-	return CallResult{
-		Status:    status,
-		Text:      string(raw),
-		Hits:      len(results),
-		Targets:   targets,
-		Evidences: evidences,
-		Citeable:  true,
-		LatencyMs: time.Since(started).Milliseconds(),
-	}, err
+	return documentMatches(query, "wiki_scan", results, evidences, started)
 }
 
 func (c *feishuConnector) execReadDoc(ctx context.Context, docID string, offset, limit int, query string, scope SourceScope) (CallResult, error) {

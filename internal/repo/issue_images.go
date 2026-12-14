@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"context"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -37,13 +38,9 @@ func (r *IssuesRepo) IssueImage(issueID, imageID string) (IssueImage, error) {
 func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueImage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
-	if err != nil {
-		return err
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.mutateIssue(context.Background(), issue, issueMutation{write: func(tx *gorm.DB, issue domain.Issue) error {
 		return createIssueWithAssets(tx, issue, images, nil)
-	})
+	}})
 }
 
 // PutIssueWithCopiedImages saves the tracker issue before its local predecessor
@@ -51,11 +48,7 @@ func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueIma
 func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
-	if err != nil {
-		return err
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.mutateIssue(context.Background(), issue, issueMutation{write: func(tx *gorm.DB, issue domain.Issue) error {
 		if err := upsert(tx, "issues", issueValues(issue)); err != nil {
 			return err
 		}
@@ -70,5 +63,5 @@ func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID str
 			}
 		}
 		return copyIssueAttachmentsTx(tx, previousID, issue.ID)
-	})
+	}})
 }

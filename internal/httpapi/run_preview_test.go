@@ -22,6 +22,16 @@ import (
 	"agentflow/internal/tracker"
 )
 
+type previewTestHost struct {
+	preview.Host
+	released chan struct{}
+}
+
+func (h previewTestHost) ReleaseWorkspace(id string) {
+	h.Host.ReleaseWorkspace(id)
+	close(h.released)
+}
+
 func TestPreviewAPIAndPathGateway(t *testing.T) {
 	store, err := repo.OpenTest()
 	if err != nil {
@@ -36,6 +46,8 @@ func TestPreviewAPIAndPathGateway(t *testing.T) {
 		FinalizationTimeout: time.Minute, SessionTTL: time.Hour,
 	})
 	eng.SetPreview(svc)
+	released := make(chan struct{})
+	svc.SetHost(previewTestHost{eng, released})
 	run := domain.Run{
 		ID: "run-preview-api", Status: "succeeded",
 		WorkflowSnapshot: domain.WorkflowDefinition{Preview: &domain.PreviewContract{Enabled: true, Kind: "static", SourcePath: "dist", SPAFallback: true}},
@@ -57,13 +69,15 @@ func TestPreviewAPIAndPathGateway(t *testing.T) {
 	if !svc.BeginFinalization(run) {
 		t.Fatal("finalization did not start")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		p, ok := store.PreviewByRun(run.ID)
-		if ok && p.Status == domain.PreviewReady {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	// The ready row is published before the async worker releases the
+	// checkout. Wait for the actual lifetime boundary before TempDir cleanup.
+	select {
+	case <-released:
+	case <-time.After(10 * time.Second):
+		t.Fatal("preview checkout not released")
+	}
+	if p, ok := store.PreviewByRun(run.ID); !ok || p.Status != domain.PreviewReady {
+		t.Fatalf("unexpected preview state %s", p.Status)
 	}
 
 	h := New(store, eng, tracker.NewService(), "", "")

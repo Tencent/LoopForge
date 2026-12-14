@@ -21,7 +21,7 @@ import (
 	"agentflow/internal/domain"
 )
 
-const gitHelperDockerTestImage = "golang:1.26.11-bookworm"
+const gitHelperDockerTestImage = "golang:1.26.12-bookworm"
 
 func gitHelperDockerTestRoot(t *testing.T) string {
 	t.Helper()

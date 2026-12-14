@@ -180,12 +180,14 @@ func TestWorkspaceCheckpointLeaseCASAndDurableIdleDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	now := time.Now().UTC()
 	r := domain.Run{ID: "checkpoint", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}}
 	if err = s.PutRun(r); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = s.RunState(r.ID)
+	// PutRun stamps UpdatedAt. Start the lease clock after the write so the
+	// exact idle boundary accounts for both the run and the checkpoint.
+	now := r.UpdatedAt
 	token, err := s.BeginWorkspaceUse(r.ID, now)
 	if err != nil {
 		t.Fatal(err)

@@ -590,6 +590,39 @@ function useScreencastPicker(runId, stageRef, screenRef) {
   };
 }
 
+const displayKey = "loopforge.browser.display.v1";
+function loadDisplay() {
+  try {
+    const value = JSON.parse(localStorage.getItem(displayKey));
+    if (["auto", "sharp", "fluid"].includes(value?.profile))
+      return { desktop: value.desktop === true, profile: value.profile };
+  } catch { /* Storage can be disabled. */ }
+  return { desktop: false, profile: "auto" };
+}
+
+function BrowserDisplay({ value, change }) {
+  const profiles = [
+    ["auto", uiText("自动", "Auto"), uiText("滚动时加速，静止后精细显示", "Faster scrolling, crisp text at rest")],
+    ["sharp", uiText("高清", "HD"), uiText("提高移动画质，适合阅读和设计", "More detail during motion. Uses more bandwidth.")],
+    ["fluid", uiText("流畅", "Fast"), uiText("减少传输量，适合较慢的网络", "Use less bandwidth on slow connections")],
+  ];
+  return (
+    <div className="browser-display">
+      <button type="button" className="browser-layout" aria-pressed={value.desktop}
+        title={uiText("切换桌面布局，关闭后网页适应面板宽度", "Toggle desktop layout. Turn off to fit the panel.")}
+        onClick={() => change({ ...value, desktop: !value.desktop })}>
+        <HarnessIcon name="monitor" size={14} />{uiText("桌面布局", "Desktop")}
+      </button>
+      <div role="group" aria-label={uiText("画质", "Picture quality")}>
+        {profiles.map(([profile, name, title]) =>
+          <button type="button" key={profile} title={title} aria-pressed={value.profile === profile}
+            onClick={() => change({ ...value, profile })}>{name}</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ScreencastBrowser shows the Agent browser of the conversation's workspace:
 // the browser Main Bot drives with workbench_browser_*, running on the
 // execution machine next to the workspace. The user watches it live and can
@@ -608,6 +641,14 @@ function ScreencastBrowser({
   const imeRef = useRef(null);
   const addressRef = useRef(null);
   const controller = useRef(null);
+  const [display, setDisplay] = useState(loadDisplay);
+  const preferences = useRef(display);
+  function changeDisplay(next) {
+    preferences.current = next;
+    setDisplay(next);
+    try { localStorage.setItem(displayKey, JSON.stringify(next)); } catch { /* Session only. */ }
+    controller.current?.fit();
+  }
   const [page, setPage] = useState({ available: false, canGoBack: false, canGoForward: false, tabs: [] });
   const [overlay, setOverlay] = useState({ text: "正在连接 Agent 浏览器…", tone: "idle" });
   const [status, setStatus] = useState("连接中");
@@ -626,9 +667,9 @@ function ScreencastBrowser({
     const endpoint = `/api/runs/${encodeURIComponent(runId)}/browser`;
     const call = (body) => api(endpoint, { method: "POST", body: JSON.stringify(body) });
     let alive = true;
-    let seq = 0, state = null, queue = [], sending = false, lastInput = 0;
+    let seq = 0, epoch = 0, state = null, queue = [], sending = false, lastInput = 0;
     let moveTimer = 0, pendingMove = null, ws = null, wsFails = 0, frameURL = "";
-    let starting = 0, ready = false, readOnly = false, polling = false;
+    let legacy = false, loadingURL = "", starting = 0, ready = false, readOnly = false, polling = false;
     let pendingNavigate = "", noticeTimer = 0, reconnectTimer = 0, sizeTimer = 0, sentSize = "";
     // A hidden page stops streaming; the browser keeps running on the executor.
     const live = () => alive && !document.hidden;
@@ -644,14 +685,53 @@ function ScreencastBrowser({
         if (state) paint(state);
         return;
       }
+      if (!legacy && sentSize && message.includes("窗口尺寸超出范围")) {
+        legacy = true;
+        sendSize(true);
+        return;
+      }
       setNotice(message);
       clearTimeout(noticeTimer);
       noticeTimer = setTimeout(() => alive && setNotice(""), 6000);
+    }
+    function clearFrames() {
+      epoch++;
+      seq = 0;
+      ready = false;
+      sentSize = "";
+      nextFrame = null;
+      decoding = false;
+      screen.onload = screen.onerror = null;
+      screen.removeAttribute("src");
+      if (loadingURL) URL.revokeObjectURL(loadingURL);
+      if (frameURL) URL.revokeObjectURL(frameURL);
+      loadingURL = frameURL = "";
+    }
+    // A poll and a command can complete in either order. Only a poll
+    // issued against the current sequence can detect a restarted runner.
+    async function requestState(body, poll = false) {
+      const after = seq, issued = epoch;
+      let next;
+      try {
+        next = await call({ ...body, after });
+      } catch (err) {
+        if (issued !== epoch || !alive) return;
+        throw err;
+      }
+      if (!alive || issued !== epoch || (poll && !live())) return;
+      if (seq !== after && (!next.available || !(next.seq > seq))) return;
+      if (next.available && next.seq < seq) {
+        if (!poll || next.frame) return;
+        clearFrames();
+      }
+      paint(next);
+      return next;
     }
     function paint(next) {
       if (!alive || !next) return;
       state = next;
       if (!next.available) {
+        clearFrames();
         if (starting && Date.now() - starting < 240000) setOverlay({ text: startingLabel(), tone: "idle" });
         else {
           starting = 0;
@@ -667,17 +747,21 @@ function ScreencastBrowser({
         fit();
       }
       if (next.frame) {
-        screen.src = `data:image/jpeg;base64,${next.frame}`;
-        seq = next.seq;
+        const mime = next.frame.startsWith("iVBOR") ? "png" : "jpeg";
+        screen.src = `data:image/${mime};base64,${next.frame}`;
+        seq = next.seq ?? 0;
       }
       setOverlay(screen.getAttribute("src") ? null : { text: "正在等待第一帧画面…", tone: "idle" });
       if (document.activeElement !== addressRef.current)
         setAddress(next.url && next.url !== "about:blank" ? next.url : "");
-      setPage({
-        available: true,
-        canGoBack: !!next.canGoBack,
-        canGoForward: !!next.canGoForward,
-        tabs: next.tabs || [],
+      const tabs = next.tabs || [];
+      setPage((prev) => {
+        if (prev.available && prev.canGoBack === !!next.canGoBack && prev.canGoForward === !!next.canGoForward &&
+          tabs.length === prev.tabs.length && tabs.every(({ id, title, url, active }, i) => {
+            const old = prev.tabs[i];
+            return id === old.id && title === old.title && url === old.url && active === old.active;
+          })) return prev;
+        return { available: true, canGoBack: !!next.canGoBack, canGoForward: !!next.canGoForward, tabs };
       });
       setStatus(
         [
@@ -692,7 +776,7 @@ function ScreencastBrowser({
       }
     }
     function send(body) {
-      if (ws?.readyState !== WebSocket.OPEN) return false;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
       ws.send(JSON.stringify(body));
       return true;
     }
@@ -700,7 +784,7 @@ function ScreencastBrowser({
       if (readOnly) return;
       if (send(body)) return;
       try {
-        paint(await call({ ...body, after: seq }));
+        await requestState(body);
       } catch (err) {
         notify(err.message);
       }
@@ -712,10 +796,9 @@ function ScreencastBrowser({
       setOverlay({ text: startingLabel(), tone: "idle" });
       if (send({ ...body, ensure: true })) return;
       try {
-        const next = await call({ ...body, ensure: true, after: seq });
+        const next = await requestState({ ...body, ensure: true });
         starting = 0;
-        paint(next);
-        if (!next.available) notify(next.reason || "Agent 浏览器未能启动");
+        if (next && !next.available) notify(next.reason || "Agent 浏览器未能启动");
       } catch (err) {
         starting = 0;
         notify(err.message);
@@ -746,7 +829,16 @@ function ScreencastBrowser({
       decoding = !!blob && alive;
       if (!decoding) return;
       const url = URL.createObjectURL(blob);
-      screen.onload = screen.onerror = () => {
+      loadingURL = url;
+      screen.onerror = () => {
+        URL.revokeObjectURL(url);
+        loadingURL = "";
+        screen.onerror = screen.onload = null;
+        if (!nextFrame && frameURL) screen.src = frameURL;
+        drawFrame();
+      };
+      screen.onload = () => {
+        loadingURL = "";
         if (frameURL && frameURL !== url) URL.revokeObjectURL(frameURL);
         frameURL = url;
         if (alive && state?.available) setOverlay(null);
@@ -764,6 +856,7 @@ function ScreencastBrowser({
       ws = socket;
       socket.onopen = () => {
         opened = true;
+        epoch++;
         wsFails = 0;
         sentSize = "";
         fit();
@@ -793,7 +886,13 @@ function ScreencastBrowser({
         }
       };
       socket.onclose = () => {
-        if (ws === socket) ws = null;
+        if (ws !== socket) return;
+        ws = null;
+        if (opened && alive) {
+          clearFrames();
+          state = null;
+          setOverlay({ text: "正在连接 Agent 浏览器…", tone: "idle" });
+        }
         if (!live()) return;
         if (!opened && ++wsFails >= 2) {
           loop();
@@ -811,12 +910,13 @@ function ScreencastBrowser({
           if (delay) await new Promise((r) => setTimeout(r, delay));
           if (!live()) return;
           try {
-            const next = await call({ operation: state ? "frame" : "status", after: seq, waitMs: 3000 });
+            const next = await requestState({ operation: state ? "frame" : "status", waitMs: 3000 }, true);
             if (!live()) return;
-            paint(next);
-            delay = next.available ? 0 : 4000;
+            delay = next && !next.available ? 4000 : 0;
           } catch (err) {
             if (!live()) return;
+            clearFrames();
+            state = null;
             setOverlay({ text: err.message, tone: "error" });
             delay = 4000;
           }
@@ -848,8 +948,8 @@ function ScreencastBrowser({
       const events = queue;
       queue = [];
       sending = true;
-      call({ operation: "input", events, after: seq })
-        .then(paint, (err) => notify(err.message))
+      requestState({ operation: "input", events })
+        .catch((err) => notify(err.message))
         .finally(() => {
           sending = false;
           flush();
@@ -889,16 +989,26 @@ function ScreencastBrowser({
     });
     // While picking, the capture layer owns the pointer: nothing reaches the page.
     const onScreen = (e) => !picking.current && (e.target === screen || e.target === stage);
+    function flushMove() {
+      clearTimeout(moveTimer);
+      moveTimer = 0;
+      if (pendingMove) push(pendingMove);
+      pendingMove = null;
+    }
     const onPointerDown = (e) => {
       if (!state?.available || !onScreen(e)) return;
       e.preventDefault();
       stage.setPointerCapture?.(e.pointerId);
       ime.focus({ preventScroll: true });
       claim();
+      flushMove();
       push(mouse(e, "down"));
     };
     const onPointerUp = (e) => {
-      if (state?.available && onScreen(e)) push(mouse(e, "up"));
+      if (state?.available && onScreen(e)) {
+        flushMove();
+        push(mouse(e, "up"));
+      }
     };
     const onPointerMove = (e) => {
       if (!state?.available || readOnly || !onScreen(e)) return;
@@ -911,13 +1021,7 @@ function ScreencastBrowser({
         modifiers: modifiers(e),
       };
       if (moveTimer) return;
-      moveTimer = setTimeout(() => {
-        moveTimer = 0;
-        if (pendingMove) {
-          push(pendingMove);
-          pendingMove = null;
-        }
-      }, 60);
+      moveTimer = setTimeout(flushMove, 24);
     };
     const onWheel = (e) => {
       if (!state?.available || readOnly) return;
@@ -932,7 +1036,7 @@ function ScreencastBrowser({
         modifiers: modifiers(e),
       };
       claim();
-      if (!wheelTimer) wheelTimer = setTimeout(flushWheel, 40);
+      if (!wheelTimer) wheelTimer = setTimeout(flushWheel, 16);
     };
     const onContextMenu = (e) => e.preventDefault();
     const onStageFocus = () => ime.focus({ preventScroll: true });
@@ -971,25 +1075,27 @@ function ScreencastBrowser({
     function wantedSize() {
       const rect = stage.getBoundingClientRect();
       if (!state?.available || rect.width < 120 || rect.height < 120) return null;
-      const width = Math.round(Math.min(1600, Math.max(1024, rect.width)));
-      const height = Math.round(Math.min(2000, Math.max(500, (width * rect.height) / rect.width)));
-      // Frames carry up to the panel's device pixels: the Agent browser
-      // renders at 2x, so a high-DPI panel is not shown upscaled frames.
-      const frameWidth = Math.round(rect.width * Math.min(window.devicePixelRatio || 1, 2));
-      return { width, height, frameWidth };
+      const { desktop, profile } = preferences.current;
+      // Match text in CSS pixels. Desktop mode intentionally scales a wide
+      // viewport down for pages that don't support responsive layouts.
+      const wide = desktop || legacy;
+      const width = Math.round(Math.min(1920, Math.max(wide ? 1024 : 320, rect.width)));
+      const height = Math.round(Math.min(2000, Math.max(wide ? 500 : 240, width * rect.height / rect.width)));
+      const frameWidth = Math.min(2560, Math.round(rect.width * Math.min(window.devicePixelRatio || 1, 2)));
+      return { width, height, frameWidth, frameProfile: profile };
     }
     function sendSize(force = false) {
       if (!alive || readOnly) return;
       const size = wantedSize();
       if (!size) return;
-      const key = `${size.width}x${size.height}@${size.frameWidth}`;
+      const key = `${size.width}x${size.height}@${size.frameWidth}:${size.frameProfile}`;
       if (key === sentSize && !force) return;
       sentSize = key;
       command({ operation: "resize", ...size });
     }
     function fit() {
       clearTimeout(sizeTimer);
-      sizeTimer = setTimeout(sendSize, 400);
+      sizeTimer = setTimeout(sendSize, sentSize ? 140 : 40);
     }
     // Every panel watching the run shares one Agent browser, and the last one
     // to resize it wins. The panel being used takes the size back when it no
@@ -1019,12 +1125,13 @@ function ScreencastBrowser({
       [ime, "compositionend", onCompositionEnd],
       [ime, "paste", onPaste],
       [ime, "input", onInput],
+      [window, "resize", fit],
       [document, "visibilitychange", resume],
     ];
     for (const [target, type, fn, options] of listeners) target.addEventListener(type, fn, options);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
     observer?.observe(stage);
-    controller.current = { command, navigate, start: () => startBrowser() };
+    controller.current = { command, navigate, fit: () => sendSize(), start: () => startBrowser() };
     if (typeof WebSocket === "function") connect();
     else loop();
     return () => {
@@ -1033,10 +1140,9 @@ function ScreencastBrowser({
       for (const [target, type, fn, options] of listeners) target.removeEventListener(type, fn, options);
       observer?.disconnect();
       for (const timer of [noticeTimer, reconnectTimer, sizeTimer, moveTimer, wheelTimer]) clearTimeout(timer);
-      screen.onload = screen.onerror = null;
+      clearFrames();
       ws?.close();
       ws = null;
-      if (frameURL) URL.revokeObjectURL(frameURL);
     };
   }, [runId]);
 
@@ -1094,12 +1200,13 @@ function ScreencastBrowser({
         {devServerTarget(address) ? (
           <button
             type="button"
-            className="agent-browser-btn"
-            title="在原生预览中打开（你的浏览器直接渲染，操作更流畅）"
-            aria-label="在原生预览中打开"
+            className="agent-browser-btn browser-native-link"
+            title={uiText("用你的浏览器直接渲染页面", "Render the page in your browser")}
+            aria-label={uiText("在原生预览中打开", "Open native preview")}
             onClick={() => onNative(devServerTarget(address))}
           >
             <HarnessIcon name="preview-expand" size={15} />
+            <span>{uiText("原生预览", "Native")}</span>
           </button>
         ) : null}
       </div>
@@ -1189,14 +1296,16 @@ function ScreencastBrowser({
           />
         ) : null}
       </div>
-      <div className="agent-browser-foot">
-        <span>{status}</span>
-        <small role="status" data-tone={notice ? "error" : undefined}>
-          {notice ||
-            (denied
-              ? "你没有该项目的编辑权限，只能查看画面"
-              : "与 Agent 用的是同一个浏览器，点击画面即可接管操作")}
-        </small>
+      <div className="agent-browser-foot browser-remote">
+        {notice || denied ? (
+          <small role="status" data-tone={notice ? "error" : undefined}>
+            {notice || uiText("你没有该项目的编辑权限，只能查看画面", "View only. Project edit access is required.")}
+          </small>
+        ) : (
+          <span role="status" className={page.available ? "browser-live" : ""}
+            title={uiText("与 Agent 共享浏览器，点击画面即可操作", "Click to control the shared browser")}>{status}</span>
+        )}
+        {!denied && page.available && <BrowserDisplay value={display} change={changeDisplay} />}
       </div>
     </div>
   );

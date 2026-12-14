@@ -1,0 +1,28 @@
+#updatesView .updates-page { width: min(100%, 1200px); margin-inline: auto; color: var(--hui-text); }
+#updatesView .page-heading h1 { margin: 0; font-size: 22px; font-weight: 600; }
+#updatesView h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.update-card, .update-history { background: var(--hui-surface); border: 1px solid var(--hui-border); border-radius: 14px; box-shadow: var(--hui-panel-shadow); }
+.update-card { padding: clamp(16px, 3vw, 28px); }
+.update-summary, .update-controls, .update-actions, .update-history-heading, .release-heading { display: flex; align-items: center; gap: 12px; }
+.update-summary { gap: 16px; }
+.update-summary img { object-fit: contain; }
+#updatesView .update-summary h2, .update-meta, .update-history time { font-size: 13px; color: var(--hui-secondary); }
+#installedVersion { display: block; margin: 4px 0; font-size: clamp(20px, 3vw, 28px); overflow-wrap: anywhere; }
+.update-controls { border-top: 1px solid var(--hui-border); margin-top: 20px; padding-top: 16px; justify-content: space-between; flex-wrap: wrap; }
+#versionStatus { margin: 0 0 3px; font-size: 14px; }
+.update-actions { flex-wrap: wrap; gap: 8px; }
+#updatesView [hidden], #railVersionNotice[hidden], #versionNavBadge[hidden] { display: none !important; }
+.update-help { margin-top: 14px; padding: 12px 14px; background: var(--hui-soft); border-radius: 8px; font-size: 13px; color: var(--hui-secondary); overflow-wrap: anywhere; }
+.update-help pre { overflow-x: auto; color: var(--hui-text); padding-block: 4px; }
+.update-history-heading { justify-content: space-between; margin: 28px 0 12px; }
+.updates-page a, .upp-build:hover { color: var(--hui-accent); }
+.update-history-heading a, .release-heading a { font-size: 12px; }
+.update-history { list-style: none; margin: 0 0 12px; padding: 0 clamp(16px, 3vw, 28px); }
+.update-history li { padding: 16px 0; }
+.update-history li + li { border-top: 1px solid var(--hui-border); }
+.release-heading { flex-wrap: wrap; gap: 8px 12px; }
+.release-heading strong { font-size: 15px; }
+.release-heading a { margin-inline-start: auto; }
+.update-history p { margin: 7px 0 0; line-height: 1.6; font-size: 13px; color: var(--hui-secondary); }
+#railVersionNotice { color: var(--hui-accent); }
+.upp-build { text-decoration: none; }

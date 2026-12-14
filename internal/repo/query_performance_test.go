@@ -184,7 +184,10 @@ func TestLiveSandboxRunIDsSkipsChildTables(t *testing.T) {
 	t.Cleanup(func() { _ = s.DeleteRun(keep.ID); _ = s.DeleteRun(drop.ID) })
 	recorder := &queryRecorder{Interface: logger.Default}
 	s.DB.Logger = recorder
-	ids := s.LiveSandboxRunIDs()
+	ids, err := s.LiveSandboxRunIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
 	foundKeep, foundDrop := false, false
 	for _, id := range ids {
 		if id == keep.ID {

@@ -27,7 +27,7 @@ import (
 	"agentflow/internal/locale"
 )
 
-//go:embed browser_assets/Dockerfile browser_assets/entrypoint.sh browser_assets/cdp-relay.mjs
+//go:embed browser_assets/Dockerfile browser_assets/entrypoint.sh browser_assets/cdp-relay.mjs browser_assets/discovery.mjs
 var browserAssets embed.FS
 
 const (
@@ -217,7 +217,7 @@ func EnsureBrowserImage(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	for _, name := range []string{"Dockerfile", "entrypoint.sh", "cdp-relay.mjs"} {
+	for _, name := range []string{"Dockerfile", "entrypoint.sh", "cdp-relay.mjs", "discovery.mjs"} {
 		raw, err := browserAssets.ReadFile("browser_assets/" + name)
 		if err != nil {
 			return "", err
@@ -239,7 +239,7 @@ func EnsureBrowserImage(ctx context.Context) (string, error) {
 func tailOutput(out []byte) string {
 	text := strings.TrimSpace(string(out))
 	if len(text) > 2000 {
-		text = "…" + text[len(text)-2000:]
+		text = "…" + domain.TailUTF8(text, 2000)
 	}
 	return text
 }
@@ -264,14 +264,19 @@ func (s *dockerSandbox) ensureBrowser(ctx context.Context, runID string, sink Ev
 		return domain.MCPServerDefinition{}, err
 	}
 	name := dockerBrowserContainerName(s.name)
-	out, inspectErr := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}|{{.Config.Image}}|{{index .Config.Labels \""+browserRunLabel+"\"}}", name).Output()
-	if inspectErr != nil || strings.TrimSpace(string(out)) != "true|"+image+"|"+runID {
+	// Apply the effective CPU and memory policy per container. The sidecar
+	// has its own writable layer, independent of the checkout's storage quota.
+	limits := dockerSandboxLimits{cpuMillicores: s.limits.cpuMillicores, memoryBytes: s.limits.memoryBytes, pids: s.limits.pids}
+	const format = `{{.State.Running}}|{{.Config.Image}}|{{index .Config.Labels "` + browserRunLabel + `"}}|{{index .Config.Labels "` + dockerSandboxLimitsLabel + `"}}`
+	out, inspectErr := exec.CommandContext(ctx, "docker", "inspect", "-f", format, name).Output()
+	if inspectErr != nil || strings.TrimSpace(string(out)) != "true|"+image+"|"+runID+"|"+limits.labelValue(false) {
 		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
-		args := []string{"run", "-d", "--name", name, "--init",
-			"--label", browserRunLabel + "=" + runID, "--label", browserOwnerLabel + "=" + s.name,
-			"--network", "container:" + s.name, "--cap-drop=ALL", "--security-opt", "no-new-privileges",
-			"--shm-size", "512m", "-v", s.workspace + ":/workspace", "-w", "/workspace",
-			"-e", "AGENTFLOW_BROWSER_OUTPUT=/workspace/.agentflow/browser", "-e", "AGENTFLOW_BROWSER_SCALE=" + BrowserDeviceScale(), image}
+		args := []string{"run", "-d", "--name", name, "--init"}
+		args = append(args, limits.createArgs(false)...)
+		args = append(args, "--label", browserRunLabel+"="+runID, "--label", browserOwnerLabel+"="+s.name,
+			"--network", "container:"+s.name, "--cap-drop=ALL", "--security-opt", "no-new-privileges",
+			"--shm-size", "512m", "-v", s.workspace+":/workspace", "-w", "/workspace",
+			"-e", "AGENTFLOW_BROWSER_OUTPUT=/workspace/.agentflow/browser", "-e", "AGENTFLOW_BROWSER_SCALE="+BrowserDeviceScale(), image)
 		if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 			return domain.MCPServerDefinition{}, fmt.Errorf("启动浏览器容器失败: %w: %s", err, tailOutput(out))
 		}
@@ -299,10 +304,6 @@ func waitDockerBrowserReady(ctx context.Context, name string) error {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-}
-
-func removeDockerBrowser(ctx context.Context, base string) {
-	_ = exec.CommandContext(ctx, "docker", "rm", "-f", dockerBrowserContainerName(base)).Run()
 }
 
 // hostBrowser is a Chromium child of this process for drivers that run the

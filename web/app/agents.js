@@ -1,8 +1,3 @@
-function renderAgentsLegacy(){
-  const list=$('#agentList');list.innerHTML=state.data.agents.map(a=>`<div class="agent-card ${state.selectedAgent===a.id?'active':''}" data-id="${a.id}"><div class="agent-card-top"><h3>${escapeHTML(a.name)}</h3><span class="pill">v${a.version}</span></div><p>${escapeHTML(a.description||'暂无说明')}</p><div class="chips"><span class="chip">${a.rules?.length||0} rules</span><span class="chip">${a.skills?.length||0} skills</span><span class="chip">${a.mcpServers?.length||0} MCP</span></div></div>`).join('');
-  list.querySelectorAll('.agent-card').forEach(el=>el.onclick=()=>selectAgent(state.data.agents.find(a=>a.id===el.dataset.id)));
-  if(!state.selectedAgent&&state.data.agents[0])selectAgent(state.data.agents[0],false);
-}
 function agentDisplayName(agent){
   const platformOwned=!agent.projectId||agent.projectId==='platform';
   return platformOwned&&agent.id==='baseline-align-resolver'&&agent.name==='基线对齐执行员'
@@ -39,11 +34,12 @@ function renderAgents(){
   state.agentUsage=used;
   const rows=agents.map(a=>{const exec=(state.data.executors||[]).find(x=>x.id===a.executorId);const model=a.model||exec?.model||exec?.name||'';const uses=used.get(a.id)||0;return`<div class="agent-row" role="button" tabindex="0" data-agent-id="${escapeHTML(a.id)}" title="${escapeHTML(`${a.id} · v${a.version||1}`)}"><div class="agent-row-who"><div><b data-i18n-skip>${escapeHTML(agentDisplayName(a))}</b>${agentRowTag(a)}${agentOwnerTag(a,ownerLabels,referenced)}${usageUnderName(a,uses)}<small${a.description?' data-i18n-skip':''}>${escapeHTML(a.description||'未填写职责')}</small></div></div><div class="agent-row-model${model?'':' none'}">${escapeHTML(model||'未选模型')}</div><div class="agent-row-config agent-col-config">${agentConfigSummary(a)}</div><div class="agent-row-uses agent-col-uses${uses?'':' zero'}">${uses?`${uses} 个节点${usageLine(a,uses)}`:'未使用'}</div><div class="agent-row-more"><button type="button" class="agent-more-btn" data-agent-more="${escapeHTML(a.id)}" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div></div>`}).join('');
   const head='<div class="agent-row agent-row-head" aria-hidden="true"><div>角色</div><div>模型</div><div class="agent-col-config">配置</div><div class="agent-col-uses">引用</div><div></div></div>';
+  const emptyIcon='<span class="catalog-empty-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="3"/><path d="M12 8V4H9"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg></span>';
   const noMatch=query&&scopedAgents().length;
   const emptyAction=noMatch
     ? ['clear',lfT('清除搜索','Clear search')]
     : sharing?['project',lfT('查看本项目角色','View project roles')]:['shared',lfT('浏览共享角色','Browse shared roles')];
-  list.innerHTML=rows?head+rows:`<div class="catalog-empty"><b data-i18n-data>${noMatch?lfT('没有匹配的角色','No matching roles'):empty}</b>${noMatch?'':`<p data-i18n-data>${firstRole}</p>`}<button type="button" class="button ghost small catalog-empty-action" data-agent-empty-action="${emptyAction[0]}" data-i18n-data>${emptyAction[1]}</button></div>`;
+  list.innerHTML=rows?head+rows:`<div class="catalog-empty">${emptyIcon}<b data-i18n-data>${noMatch?lfT('没有匹配的角色','No matching roles'):empty}</b>${noMatch?'':`<p data-i18n-data>${firstRole}</p>`}<button type="button" class="button ghost small catalog-empty-action" data-agent-empty-action="${emptyAction[0]}" data-i18n-data>${emptyAction[1]}</button></div>`;
   const emptyButton=list.querySelector('[data-agent-empty-action]');
   if(emptyButton)emptyButton.onclick=()=>{
     const search=$('#agentSearch');
@@ -88,8 +84,9 @@ function openAgentRowMenu(btn,a){
   if(wasOpen)return;
   const id=escapeHTML(a.id);
   if(catalogOwned(a.projectId)){
-    const why=agentDeleteBlockReason(a);
-    menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">编辑</button><button type="button" role="menuitem" data-agent-act="clone">复制</button><button type="button" role="menuitem" data-agent-act="share">${a.shared?'取消共享':'共享给其他项目'}</button><hr><button type="button" role="menuitem" class="danger" data-agent-act="delete" ${why?`disabled title="${why}"`:''}>删除</button>${why?`<small>${why}</small>`:''}`;
+    // LOOP names reach this reason text, so escape it before it enters innerHTML.
+    const why=agentDeleteBlockReason(a),whyHTML=why?escapeHTML(why):'';
+    menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">编辑</button><button type="button" role="menuitem" data-agent-act="clone">复制</button><button type="button" role="menuitem" data-agent-act="share">${a.shared?'取消共享':'共享给其他项目'}</button><hr><button type="button" role="menuitem" class="danger" data-agent-act="delete" ${why?`disabled title="${whyHTML}"`:''}>删除</button>${why?`<small>${whyHTML}</small>`:''}`;
   }else{
     menu.innerHTML=`<button type="button" role="menuitem" data-agent-act="edit">查看</button><button type="button" role="menuitem" data-agent-act="clone">复制到本项目</button>`;
   }
@@ -159,8 +156,6 @@ function bindAgentModalInputs(){
 }
 function syncAgentTabIndicators(){$$('#agentsView .agent-tabs, #agentModal .agent-tabs').forEach(syncTabIndicator)}
 if(typeof document!=='undefined'&&document.fonts?.ready)document.fonts.ready.then(()=>syncAgentTabIndicators()).catch(()=>{});
-function pickerHTML(items,selected,prefix){return `<input class="input picker-filter" data-picker-filter="${prefix}" placeholder="筛选名称或说明…">${(items||[]).map(x=>`<label class="asset-check"><input type="checkbox" name="${prefix}" value="${x.id}" ${(selected||[]).includes(x.id)?'checked':''}><span>${escapeHTML(x.name)}<small>${escapeHTML(x.description||x.id)}</small></span></label>`).join('')||'<span class="type-label">暂无可用资产，请先到对应的资产管理页面添加</span>'}`}
-function bindPickerFilters(root){(root||document).querySelectorAll('[data-picker-filter]').forEach(input=>input.oninput=()=>{const q=input.value.trim().toLowerCase();input.parentElement.querySelectorAll('.asset-check').forEach(row=>row.hidden=!!q&&!row.textContent.toLowerCase().includes(q))})}
 function executorOptions(selected){
   const executors=state.data.executors||[];
   const items=executors.filter(executor=>executorConfigured(executor.id));
@@ -578,10 +573,6 @@ function setAgentCreateStep(step){
   syncAgentModalChrome();
   syncTabIndicator($('#agentForm [data-wizard-steps="agent-create"]'));
 }
-function setAgentWizardStep(step){
-  if(state.agentModalMode==='create')return setAgentCreateStep(step);
-  setAgentTab(AGENT_TABS[Math.max(1,Math.min(4,Number(step)||1))-1]);
-}
 function renderAgentCreateReview(){
   const host=$('#agentCreateReview'),f=$('#agentForm');if(!host||!f)return;
   const preset=agentPresetCopy(agentPresets.find(x=>x.id===state.agentCreatePreset));
@@ -657,7 +648,7 @@ async function persistAgentRequest(f,creating){const existing=state.data.agents.
 async function deleteAgent(id){
   const a=(state.data.agents||[]).find(x=>x.id===id);
   if(!a)return toast('角色不存在或已删除');
-  if(!await afConfirm({title:'删除角色确认',message:`确认删除角色「${a.name}」？此操作不可恢复。`,confirmText:'确认删除',isDanger:true}))return;
+  if(!await afConfirm({title:lfT('删除角色确认','Delete role'),message:lfT(`确认删除角色「${a.name}」？此操作不可恢复。`,`Delete role "${a.name}"? This can't be undone.`),messageData:true,confirmText:'确认删除',isDanger:true}))return;
   try{
     await api(`/api/agents/${encodeURIComponent(id)}`,{method:'DELETE'});
     state.data.agents=state.data.agents.filter(x=>x.id!==id);

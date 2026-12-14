@@ -13,6 +13,15 @@ func (r *AssistantRepo) AssistantAttachmentsInUse(ids []string) (map[string]bool
 	if err != nil {
 		return nil, err
 	}
+	// A rows-only session no longer carries attachment IDs in its header.
+	// Keep orphaned rows conservative until offline reconciliation.
+	rows, err := payloadMentions(r.DB, "assistant_messages", ids)
+	if err != nil {
+		return nil, err
+	}
+	for id := range rows {
+		inUse[id] = true
+	}
 	pending, err := payloadMentions(r.DB, "assistant_generations", ids)
 	if err != nil {
 		return nil, err

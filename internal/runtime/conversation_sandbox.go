@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
 	"context"
 	"fmt"
@@ -121,7 +122,6 @@ func conversationGuardPaths(root string) (parents, files []string, err error) {
 // conversations, so provision the selected official CLI into this container on
 // first use. The native HOME remains separate from installer state.
 func resolveNativeConversationBinary(provider string) (string, error) {
-	binary := conversationBinary(provider)
 	if path := explicitNativeCLIPath(provider); path != "" {
 		return path, nil
 	}
@@ -132,6 +132,21 @@ func resolveNativeConversationBinary(provider string) (string, error) {
 			}
 		}
 	}
+	return installedNativeCLI(provider)
+}
+
+// Shared by conversations and local workflow nodes after override and managed
+// inventory resolution. Never fetch software or choose a host path for Docker.
+func installedNativeCLI(provider string) (string, error) {
+	binary := conversationBinary(provider)
+	return hostCLIPath(provider, binary)
+}
+
+// hostCLIPath finds an installed CLI on this execution machine: PATH, the
+// official installer's ~/.local/bin, the system bin directories, then the
+// platform's on-demand install directory. Native conversations and native
+// LOOP nodes share it so both run the same executable.
+func hostCLIPath(provider, binary string) (string, error) {
 	path, err := exec.LookPath(binary)
 	if err == nil {
 		return path, nil
@@ -332,8 +347,5 @@ LOOPFORGE_CLI_IDENTITY
 `
 
 func conversationSetupOutput(output []byte) string {
-	if len(output) > 3000 {
-		output = output[len(output)-3000:]
-	}
-	return strings.TrimSpace(string(output))
+	return strings.TrimSpace(domain.TailUTF8(string(output), 3000))
 }

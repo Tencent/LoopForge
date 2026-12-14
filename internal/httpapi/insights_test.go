@@ -60,7 +60,8 @@ func TestInsightIngressPermissionsAndValidation(t *testing.T) {
 	}
 	input["userMappings"] = map[string]int64{"other": outsider.ID}
 	requestJSONAuthed[map[string]any](t, h, owner, "POST", "/api/insights/v1/sources", input, 400)
-	now := time.Now().UTC().Add(-time.Minute)
+	// Exercise a five-digit Go timestamp in the shipped Python reporter.
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Second).Add(581690 * time.Microsecond)
 	v := domain.InsightExecution{ID: "event", Type: "workflow_execution", ExternalExecutionID: "exec", ExternalUserID: "alice", Workflow: domain.InsightWorkflow{ID: "flow", Name: "CI flow"}, Status: "failed", StartedAt: now.Add(-time.Hour), FinishedAt: now, Usage: []domain.InsightUsage{{Provider: "p", Model: "m", InputTokens: 10, OutputTokens: 5, CostStatus: "unknown"}}}
 	send := func(handler http.Handler, token, path string, body any, want int) string {
 		t.Helper()

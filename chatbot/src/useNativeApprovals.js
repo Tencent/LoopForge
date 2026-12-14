@@ -53,10 +53,14 @@ export function useNativeApprovals(chat) {
     // A poll started before a decision must not bring its card back.
     const turn = { decidedAt: new Map() };
     activeTurn.current = turn;
+    let pending;
     async function refresh() {
+      if (pending) return;
+      pending = new AbortController();
+      const timeout = setTimeout(() => pending.abort(), 10000);
       const startedAt = Date.now();
       try {
-        const result = await api(`${sessionPath(id)}/native-approvals`);
+        const result = await api(`${sessionPath(id)}/native-approvals`, { signal: pending.signal });
         if (activeTurn.current !== turn) return;
         const mine = (Array.isArray(result) ? result : [])
           .filter((item) => item.actorId === userId)
@@ -66,13 +70,18 @@ export function useNativeApprovals(chat) {
         setItems((old) => (isSame(old, mine) ? old : mine));
         setLoadError("");
       } catch (e) {
-        if (activeTurn.current === turn) setLoadError(e.message || "获取待审批操作失败");
+        if (activeTurn.current === turn) setLoadError(pending.signal.aborted
+          ? "审批请求暂时超时，正在重试" : e.message || "获取待审批操作失败");
+      } finally {
+        clearTimeout(timeout);
+        pending = null;
       }
     }
     void refresh();
     const timer = setInterval(refresh, APPROVAL_POLL_MS);
     return () => {
       activeTurn.current = null;
+      pending?.abort();
       clearInterval(timer);
     };
   }, [id, enabled, userId, generationId]);

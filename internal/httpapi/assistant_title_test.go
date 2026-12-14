@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,8 +138,7 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 	if err := st.PutAssistantSession(1, domain.AssistantSession{ID: id, Title: prompt}); err != nil {
 		t.Fatal(err)
 	}
-	old, _ := st.AssistantSession(1, id)
-	h.scheduleAssistantTitle(context.Background(), 1, domain.User{ID: 1}, old, id, []domain.AssistantMessage{{Role: "user", Content: prompt + "，请按模块列出缺口"}}, assistantChatDefaultModel, nil)
+	h.scheduleAssistantTitle(context.Background(), 1, domain.User{ID: 1}, id, prompt+"，请按模块列出缺口", assistantChatDefaultModel, nil)
 	deadline := time.Now().Add(2 * time.Second)
 	var got domain.AssistantSession
 	for time.Now().Before(deadline) {
@@ -149,5 +150,38 @@ func TestScheduleAssistantTitleWritesSummary(t *testing.T) {
 	}
 	if got.Title != "积分商城梳理" || !got.TitleGenerated {
 		t.Fatalf("summary not stored: %+v", got)
+	}
+}
+
+func TestTitleStartsAfterAssistantOutput(t *testing.T) {
+	for _, first := range []string{"answer", "thinking", "tool", "draftDelta", "result"} {
+		t.Run(first, func(t *testing.T) {
+			var starts atomic.Int32
+			notify := afterAssistantOutput(func() { starts.Add(1) })
+			notify("runtime_mode", nil)
+			notify("thought", assistantStreamEvent{Kind: "status", Text: "connecting"})
+			notify("error", nil)
+			if starts.Load() != 0 {
+				t.Fatal("title ran during setup")
+			}
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Go(func() {
+					if first == "result" {
+						notify("result", "ok")
+					} else {
+						notify("thought", assistantStreamEvent{Kind: first, Text: "output"})
+					}
+				})
+			}
+			wg.Wait()
+			if starts.Load() != 1 {
+				t.Fatalf("starts = %d", starts.Load())
+			}
+			notify("result", "ok")
+			if starts.Load() != 1 {
+				t.Fatal("summary repeated on final result")
+			}
+		})
 	}
 }

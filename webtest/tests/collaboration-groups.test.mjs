@@ -1,71 +1,54 @@
-// Collaboration rooms and group-mode run detail, without a model.
-// rooms.js is not on index.html, so this loads that script after a minimal
-// host exists. The copy and the create request come from createRoom.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import vm from 'node:vm';
-import { loadApp, settle, WEB_ROOT } from '../lib/load-app.mjs';
+import { loadApp, settle } from '../lib/load-app.mjs';
 
-async function loadRooms(app) {
+async function openSquad(t, lang) {
+  const app = await loadApp({lang});
+  t.after(app.close);
   app.evaluate(`
-    const host = document.createElement('div');
-    host.innerHTML = [
-      '<button type="button" id="newRoom"></button>',
-      '<button type="button" id="renameRoom" hidden></button>',
-      '<button type="button" id="roomModeChat"></button>',
-      '<button type="button" id="roomModeIssue"></button>',
-      '<form id="roomComposer">',
-      '<input id="roomInput">',
-      '<button type="button" id="roomDispatch"></button>',
-      '<select id="roomSOP"></select>',
-      '</form>',
-      '<div id="roomList"></div>',
-      '<div id="roomLog"></div>',
-      '<div id="roomResources"></div>',
-      '<h2 id="roomTitle"></h2>',
-      '<p id="roomSubtitle"></p>',
-    ].join('');
-    document.body.appendChild(host);
-    state.projectFilter = 'project-1';
-    state.currentView = 'home';
+    state.data.projects=[{id:'alpha'},{id:'beta'}];
+    state.projectFilter='alpha';
+    state.data.agents=Array.from({length:60},(_,i)=>({id:'r'+i,name:'Role '+i,projectId:'alpha'}));
+    state.data.agents.push({id:'shared',name:'UX',projectId:'beta',shared:true});
+    bindSquadForm();
   `);
-  const source = await readFile(path.join(WEB_ROOT, 'rooms.js'), 'utf8');
-  new vm.Script(source, { filename: path.join(WEB_ROOT, 'rooms.js') }).runInContext(app.context);
+  const get=id=>app.document.getElementById(id);
+  get('openAgentSquad').click();
+  return get;
 }
 
-test('creating a collaboration room uses the existing prompt and posts the room', async (t) => {
-  const app = await loadApp();
-  t.after(() => {
-    app.evaluate('clearTimeout(roomsPollTimer)');
-    return app.close();
-  });
-  app.router.post('/api/rooms', (call) => ({
-    id: 'room-1', name: call.body.name, projectId: call.body.projectId, members: [],
-  }));
-  app.router.get(/^\/api\/rooms\?/, [{
-    id: 'room-1', name: '需求值班群', projectId: 'project-1', members: [],
-  }]);
-  app.router.get(/^\/api\/rooms\/room-1\/messages/, []);
-  await loadRooms(app);
+test('searching a large squad roster keeps the selected opener and hidden members', async t=>{
+  const get=await openSquad(t,'en');
+  const members=get('squadMembers'),search=get('squadRoleSearch');
+  assert.equal(search.placeholder,'Search roles');
+  assert.equal(search.getAttribute('aria-label'),search.placeholder);
+  members.querySelector('[value="r0"]').click();
+  search.value=' uX ';
+  search.oninput();
+  assert.equal(members.querySelectorAll('label:not([hidden])').length,1);
+  members.querySelector('[value="shared"]').click();
+  assert.equal(get('squadFirst').value,'r0');
+  assert.equal(get('startAgentSquad').disabled,false);
+  search.value='absent';
+  search.oninput();
+  assert.equal(get('squadNoResults').hidden,false);
+  assert.equal(get('squadFirst').options.length,2);
+});
 
-  app.document.querySelector('#newRoom').click();
-  await settle(4);
-  assert.equal(app.document.querySelector('#confirmTitle').textContent, '新建协作群');
-  assert.equal(app.document.querySelector('#confirmMessage').textContent, '群名称会显示在当前项目的群列表里。');
-  assert.equal(app.document.querySelector('#confirmPromptLabel').textContent, '群名称');
-  assert.equal(app.document.querySelector('#confirmPromptInput').placeholder, '例如：需求值班群');
-  assert.equal(app.document.querySelector('#confirmOkBtn').textContent, '创建');
-
-  app.document.querySelector('#confirmPromptInput').value = '  需求值班群  ';
-  app.document.querySelector('#confirmOkBtn').click();
-  await settle(8);
-
-  const created = app.router.calls.filter((call) => call.method === 'POST' && call.path === '/api/rooms');
-  assert.equal(created.length, 1);
-  assert.deepEqual(created[0].body, { projectId: 'project-1', name: '需求值班群' });
-  assert.match(app.document.body.textContent, /已创建协作群/);
+test('squad membership is bounded and resets when switching project', async t=>{
+  const get=await openSquad(t,'zh');
+  const boxes=[...get('squadMembers').querySelectorAll('input')];
+  boxes.slice(0,12).forEach(box=>box.click());
+  assert.equal(boxes[12].disabled,true);
+  boxes[0].click();
+  assert.equal(boxes[12].disabled,false);
+  get('squadRoleSearch').value='Role';
+  get('squadProject').value='beta';
+  get('squadProject').onchange();
+  assert.equal(get('squadRoleSearch').value,'');
+  assert.equal(get('squadFirst').options.length,0);
+  assert.equal(get('startAgentSquad').disabled,true);
+  assert.deepEqual([...get('squadMembers').querySelectorAll('input')].map(box=>box.value),['shared']);
 });
 
 test('a group-mode run detail shows the existing collaboration copy', async (t) => {
@@ -100,18 +83,4 @@ test('a group-mode run detail shows the existing collaboration copy', async (t) 
   assert.match(detail, /群内任务 1 个/);
   assert.match(detail, /冷冻 LOOP v3/);
   assert.doesNotMatch(app.evaluate(`document.querySelector('#runDetail .run-progress-cell span').textContent`), /执行进度/);
-});
-
-test('room messages from LOOPs, including ones saved as SOP, show the LOOP name', async (t) => {
-  const app = await loadApp();
-  t.after(() => {
-    app.evaluate('clearTimeout(roomsPollTimer)');
-    return app.close();
-  });
-  await loadRooms(app);
-  for (const [author, name] of [['LOOP「后端交付」', '后端交付'], ['SOP「后端交付」', '后端交付'], ['Alice', 'Alice']]) {
-    assert.equal(app.evaluate(`roomAuthorName(${JSON.stringify(author)})`), name, author);
-    assert.equal(app.evaluate(`roomIsSOPAuthor(${JSON.stringify(author)})`), author !== 'Alice', author);
-  }
-  assert.match(app.evaluate(`roomAvatar('SOP「后端交付」')`), /room-avatar sop/);
 });

@@ -1,11 +1,27 @@
+function updateThemeLabel(){
+  const button=document.getElementById('loginTheme');
+  const dark=document.documentElement.dataset.theme==='dark';
+  const label=dark?t('切换到浅色','Use light theme'):t('切换到深色','Use dark theme');
+  button.setAttribute('aria-label',label);
+  button.title=label;
+  button.querySelector('.login-theme-icon').textContent=dark?'☀':'☾';
+  button.lastElementChild.textContent=label;
+}
 document.getElementById('loginTheme').onclick = () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
   document.documentElement.dataset.theme = next;
+  updateThemeLabel();
   localStorage.setItem('agentflow.theme.v3', next);
 };
 
 const $ = id => document.getElementById(id);
 const t = window.lfT || ((zh) => zh);
+updateThemeLabel();
+$('loginStory').textContent = t('从一个想法，到一次交付。', 'From idea to delivery.');
+$('loginIntro').textContent = t('说说你想做什么。和 AI 一起拆解需求、编写代码，在每个关键步骤确认结果。', 'Describe your idea. Plan it with AI, write code together and review each milestone.');
+$('loginForm').elements.login.placeholder = t('输入用户名', 'Username');
+$('loginForm').elements.password.placeholder = t('输入密码', 'Password');
+$('loginForm').elements.confirm.placeholder = t('再次输入密码', 'Re-enter password');
 let mode = 'login', signup = false;
 
 // The password endpoints answer a wrong password and the rate limit in English
@@ -54,12 +70,16 @@ let draft = null;
 try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null'); sessionStorage.removeItem(DRAFT_KEY); } catch { draft = null; }
 if (draft && typeof draft.login === 'string') $('loginForm').elements.login.value = draft.login.slice(0, 64);
 
-fetch('/api/auth/setup')
+fetch('/api/auth/setup', {signal:AbortSignal.timeout(10000)})
   .then(response => response.ok ? response.json() : null)
   .catch(() => null)
   .then(state => {
+    $('loginSubmit').disabled = false;
     if (!state) {
-      $('loginContact').hidden = false;
+      // A failed setup request gives no information about signup policy.
+      render();
+      $('loginContact').hidden = true;
+      $('loginError').textContent = t('服务暂时不可用，请稍后重试。', 'Service temporarily unavailable. Please try again later.');
       showDisabledNotice();
       return;
     }
@@ -82,18 +102,21 @@ $('loginForm').onsubmit = async event => {
   const form = event.currentTarget, button = $('loginSubmit'), error = $('loginError');
   const creating = mode !== 'login';
   if (creating && form.elements.password.value !== form.elements.confirm.value) {
+    form.elements.confirm.setAttribute('aria-invalid','true');
+    form.elements.confirm.focus();
     error.textContent = t('两次输入的密码不一致', 'Passwords do not match');
     return;
   }
+  form.elements.confirm.removeAttribute('aria-invalid');
   button.disabled = true;
   error.textContent = '';
   try {
     const response = await fetch(creating ? '/api/auth/register' : '/api/auth/password', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
+      method: 'POST', signal:AbortSignal.timeout(20000), headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({login: form.elements.login.value.trim(), password: form.elements.password.value}),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(authErrorMessage(response.status, payload, creating));
     location.replace('/');
-  } catch (err) { error.textContent = err.message; button.disabled = false; }
+  } catch (err) { error.textContent = err.name === 'TimeoutError' ? t('请求超时，请刷新页面后重试', 'Request timed out. Refresh and retry.') : err.message; button.disabled = false; }
 };

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 740" fill="none">
+  <defs>
+    <linearGradient id="sky" x1=".36" y1="0" x2=".54" y2=".9">
+      <stop stop-color="#eef3fe"/><stop offset=".42" stop-color="#dde9ff"/><stop offset=".69" stop-color="#fbe5da"/><stop offset="1" stop-color="#b1b9f5"/>
+    </linearGradient>
+    <linearGradient id="ridge" x1=".2" y1=".1" x2=".28" y2="1">
+      <stop stop-color="#7c91ed"/><stop offset="1" stop-color="#e1e1ff"/>
+    </linearGradient>
+    <linearGradient id="land" x1=".05" y1=".3" x2=".9" y2=".75">
+      <stop stop-color="#314ac1"/><stop offset=".51" stop-color="#537af3"/><stop offset="1" stop-color="#a1aeff"/>
+    </linearGradient>
+    <linearGradient id="foot" x1=".42" y1="0" x2=".5" y2="1">
+      <stop stop-color="#3257d9"/><stop offset="1" stop-color="#1f2d75"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="1" x2=".9" y2=".2">
+      <stop stop-color="#edf2ff"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" x2="1" y2=".4">
+      <stop stop-color="#193898"/><stop offset=".55" stop-color="#476eee"/><stop offset="1" stop-color="#94e2ff"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fffbe5"/><stop offset="1" stop-color="#fff0de" stop-opacity="0"/>
+    </radialGradient>
+    <path id="contour" d="M-20 523 C134 429 243 489 369 570 S575 657 768 508"/>
+    <g id="band" stroke-width=".9">
+      <use href="#contour"/><use href="#contour" y="7"/><use href="#contour" y="14"/><use href="#contour" y="21"/><use href="#contour" y="28"/>
+    </g>
+    <g id="lines" stroke="white" opacity=".28"><use href="#band"/><use href="#band" y="35"/><use href="#band" y="70"/><use href="#band" y="105"/><use href="#band" y="140"/><use href="#band" y="175"/></g>
+    <path id="spark" d="M0-10Q1-1 8 0Q1 1 0 10Q-1 1-8 0Q-1-1 0-10" fill="white"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H720V740H0Z"/>
+  <circle cx="520" cy="447" r="222" fill="url(#glow)"/>
+  <circle cx="520" cy="447" r="72" fill="#fffdf3"/>
+  <g stroke="#fff" opacity=".65">
+    <circle cx="520" cy="447" r="115"/><circle cx="520" cy="447" r="167" stroke-dasharray="2 7"/>
+    <circle cx="520" cy="447" r="225" opacity=".5"/>
+  </g>
+  <path d="M0 485Q103 431 163 451C245 479 273 410 374 448S533 510 720 383V740H0" fill="#bcc6fc"/>
+  <path d="M0 559C123 538 251 398 410 464S583 460 720 433V740H0" fill="url(#ridge)"/>
+  <path d="M0 511C123 430 243 489 369 570 S575 657 720 539V740H0" fill="url(#land)"/>
+  <use href="#lines"/>
+  <path d="M0 653C306 702 433 510 720 479V740H0" fill="url(#foot)"/>
+  <use href="#lines" transform="matrix(-1 .27 0 1 720 0)" opacity=".33"/>
+  <path d="M-10 443C95 452 282 354 234 313C191 277 121 429 323 367Q374 351 421 310" stroke="#5272cf" stroke-width="2" stroke-dasharray="5 7" stroke-linecap="round"/>
+  <g transform="translate(419 301) rotate(-7)">
+    <path d="M-26-16L187-91 75 49 35 10Z" fill="#4563ed" opacity=".09" transform="translate(1 16)"/>
+    <path d="M-26-16L187-91 55-1Z" fill="url(#wing)"/>
+    <path d="M35-5L187-91 51 43Z" fill="url(#fold)"/>
+    <path d="M51 43L66 5 93 14Z" fill="#203b99"/>
+    <path d="M54 3L187-91 122 45Z" fill="url(#wing)"/>
+  </g>
+  <use href="#spark" x="314" y="248"/><use href="#spark" x="659" y="273"/><use href="#spark" x="151" y="366"/>
+</svg>

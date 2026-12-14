@@ -79,8 +79,19 @@ func putQueuedTask(t *testing.T, s *Store, id, provider, runnerID string, create
 	return task
 }
 
-func TestRunnerTaskClaimIsExclusive(t *testing.T) {
+func newClaimStore(t *testing.T) *Store {
+	t.Helper()
 	s := newTestRunner(t)
+	for _, id := range []string{"runner-a", "runner-b", "runner-c", "runner-d"} {
+		if err := s.PutRunner(domain.Runner{ID: id, Status: domain.RunnerStatusOnline}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+func TestRunnerTaskClaimIsExclusive(t *testing.T) {
+	s := newClaimStore(t)
 	putQueuedTask(t, s, "rt-1", "codex", "", 0)
 
 	now := time.Now().UTC()
@@ -174,7 +185,7 @@ func TestAntigravityHeartbeatPreservesSelectedAuthentication(t *testing.T) {
 }
 
 func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
-	s := newTestRunner(t)
+	s := newClaimStore(t)
 	putQueuedTask(t, s, "rt-codex", "codex", "", 0)
 	putQueuedTask(t, s, "rt-claude", "claude-code", "", 0)
 	putQueuedTask(t, s, "rt-pinned", "codex", "runner-c", 0)
@@ -217,7 +228,7 @@ func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
 }
 
 func TestRunnerTaskLeaseLifecycle(t *testing.T) {
-	s := newTestRunner(t)
+	s := newClaimStore(t)
 	seed := putQueuedTask(t, s, "rt-1", "codex", "", 0)
 	seed.Invocation = &domain.RunnerInvocation{
 		CredentialSource: domain.RuntimeAuthPersonal,
@@ -289,7 +300,7 @@ func TestCanceledQueuedRunnerTaskScrubsCredentials(t *testing.T) {
 }
 
 func TestRunnerTaskExpireRequeuesOrFails(t *testing.T) {
-	s := newTestRunner(t)
+	s := newClaimStore(t)
 	retryable := putQueuedTask(t, s, "rt-retry", "codex", "", 0)
 	retryable.MaxAttempts = 2
 	if err := s.PutRunnerTask(retryable); err != nil {
@@ -406,5 +417,37 @@ func TestRunnerSessionLookup(t *testing.T) {
 	}
 	if _, ok := s.RunnerSessionByHash("hash-old"); ok {
 		t.Fatal("expired session resolved")
+	}
+}
+
+func TestCanceledRunnerTaskCannotRequeueAfterLeaseExpiry(t *testing.T) {
+	s := newClaimStore(t)
+	now := time.Now().UTC()
+	for _, state := range []string{domain.RunnerTaskLeased, domain.RunnerTaskRunning} {
+		task := putQueuedTask(t, s, "cancel-"+state, "codex", "", 0)
+		task.MaxAttempts = 3
+		task.Invocation = &domain.RunnerInvocation{CodexAPIKey: "test-key"}
+		if err := s.PutRunnerTask(task); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, time.Second); err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		if state == domain.RunnerTaskRunning {
+			if err := s.StartRunnerTask(task.ID, "runner-a", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.CancelRunnerTask(task.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		recovered, err := s.ExpireRunnerTasks(now.Add(2 * time.Second))
+		if err != nil || len(recovered) != 1 || recovered[0].Status != domain.RunnerTaskCanceled {
+			t.Fatalf("recovery: %v %v", len(recovered), err)
+		}
+		got, ok := s.RunnerTask(task.ID)
+		if !ok || got.Status != domain.RunnerTaskCanceled || got.CompletedAt == nil || got.LeaseUntil != nil || got.LeaseOwner != "" || got.Invocation.CodexAPIKey != "" {
+			t.Fatalf("cancellation not finalized for %s", state)
+		}
 	}
 }

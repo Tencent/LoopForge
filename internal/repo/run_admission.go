@@ -2,6 +2,7 @@ package repo
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -99,9 +100,10 @@ type runnerAdmissionInfo struct {
 // admissionScope caches per-transaction lookups so legacy rows without
 // persisted quota metadata do not issue one runner/issue query each.
 type admissionScope struct {
-	tx      *gorm.DB
-	runners map[string]runnerAdmissionInfo
-	issues  map[string]string
+	runningRoots map[string]string // set only for the machine dashboard
+	tx           *gorm.DB
+	runners      map[string]runnerAdmissionInfo
+	issues       map[string]string
 }
 
 func newAdmissionScope(tx *gorm.DB) *admissionScope {
@@ -207,7 +209,7 @@ func (s *admissionScope) loadSnapshots(keys []string, exclude string) (map[strin
 	}
 	var rows []runRow
 	buckets, args := admissionBuckets(keys)
-	q := s.tx.Select("status", "quota_bucket", "quota_parent_run_id", "quota_exempt",
+	q := s.tx.Select("id", "status", "quota_bucket", "quota_parent_run_id", "quota_exempt",
 		"CASE WHEN quota_bucket IS NULL OR quota_bucket = '' OR quota_parent_run_id IS NULL THEN execution_context END AS execution_context").
 		Where("("+buckets+" OR quota_bucket IS NULL OR quota_bucket = '')", args...).
 		Where("status <> ? AND (status = ? OR admission_state IS NULL OR admission_state NOT IN ?)", "succeeded", "queued", []string{"unstarted", "released"}).
@@ -237,6 +239,9 @@ func (s *admissionScope) loadSnapshots(keys []string, exclude string) (map[strin
 			load.OccupiedRuns++
 			if row.Status == "running" {
 				load.RunningRuns++
+				if s.runningRoots != nil {
+					s.runningRoots[row.ID] = bucket
+				}
 			}
 		}
 		loads[bucket] = load
@@ -265,7 +270,7 @@ func (r *RunsRepo) RunnerLoadSnapshots(ids []string) (map[string]domain.RunnerLo
 	for _, id := range ids {
 		keys = append(keys, runnerAdmissionBucketKey(id))
 	}
-	loads, err := newAdmissionScope(r.DB).loadSnapshots(keys, "")
+	loads, err := r.machineLoadSnapshots(keys)
 	if err != nil {
 		return nil, err
 	}
@@ -460,9 +465,10 @@ func (r *RunsRepo) ReleaseCleanedRunAdmission(runID, eventMessage string) (bool,
 	return released && err == nil, err
 }
 
-// ReleaseIdleBorrowedSOPAdmission frees a slot while leaving the conversation
-// checkout under its owner's lifecycle.
-func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, now time.Time) (bool, error) {
+// ReleaseIdleSOPAdmission frees execution capacity without claiming that the
+// workspace was cleaned. A borrowed checkout belongs to the conversation.
+// A failed checkpoint must leave the original files and retry state intact.
+func (r *RunsRepo) ReleaseIdleSOPAdmission(runID string, revision int, now time.Time, idleTimeout time.Duration) (bool, error) {
 	released := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -470,8 +476,9 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 			return err
 		}
 		run := runFromRow(row)
-		if row.Revision != revision || !isTopLevelSOP(run) || !run.UsesConversationWorkspace() ||
-			(row.Status != "failed" && row.Status != "waiting") || row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
+		if row.Revision != revision || !isTopLevelSOP(run) || row.WorkspaceCleaned != nil || run.WorkspaceEditUntil.After(now) ||
+			(row.Status != "failed" && row.Status != "waiting" && row.Status != "cancelled") ||
+			row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
 			row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
 			return nil
 		}
@@ -479,15 +486,28 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 		if err := tx.Omit("archive").Where("run_id = ?", runID).Take(&checkpoint).Error; err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if !sopWorkspaceIdleAt(run, checkpoint, now) {
+		if checkpoint.LeaseUntil != nil && checkpoint.LeaseUntil.After(now) {
+			return nil
+		}
+		borrowed := run.UsesConversationWorkspace() && run.ExecutionContext.WorkspaceRunID != run.ID
+		if !borrowed && (checkpoint.Error == "" || checkpoint.SaveRetryAt == nil) {
+			return nil
+		}
+		if row.Status != "cancelled" && !checkpoint.Window().Idle(run, now, idleTimeout) {
 			return nil
 		}
 		active, err := r.hasActiveSOPTree(tx, run)
 		if err != nil || active {
 			return err
 		}
+		if err := releaseRunAdmission(tx, runID, ""); err != nil {
+			return err
+		}
 		released = true
-		return releaseRunAdmission(tx, runID, "")
+		if borrowed {
+			return nil
+		}
+		return appendAdmissionRunEvent(tx, runID, "run.admission_released", "已释放运行名额，工作区快照保存失败，将继续重试", now)
 	}, r.admissionTxOptions()...)
 	return released && err == nil, err
 }
@@ -538,20 +558,35 @@ func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
 	return nil
 }
 
-// CancelQueuedRun settles a queued run as cancelled-before-start. It takes
-// only the run row: promotion re-checks the status on that same row.
+// CancelQueuedRun settles a queued run as cancelled-before-start. The
+// guarded update races promotion on the same row. The initial read lets
+// cancelling an already running task skip this write and row lock.
 func (r *RunsRepo) CancelQueuedRun(id string) (bool, error) {
-	cancelled := false
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		row, err := r.takeRunForUpdate(tx, id)
+	var cancelled bool
+	err := r.retryCancellationWrite(func(db *gorm.DB) error {
+		// A locking read commits before the write. Reading the status outside
+		// the transaction would instead wait out MySQL's full lock timeout on
+		// the row that the retried write is about to hit.
+		var row runRow
+		err := db.Select("status").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return gorm.ErrRecordNotFound
+		}
 		if err != nil {
 			return err
 		}
 		if row.Status != "queued" {
 			return nil
 		}
-		cancelled = true
-		return tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{"status": "cancelled", "admission_state": "unstarted", "revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC()}).Error
+		res := db.Model(&runRow{}).Where("id = ? AND status = 'queued'", id).Updates(map[string]any{
+			"status": "cancelled", "admission_state": "unstarted",
+			"revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC(),
+		})
+		cancelled = res.Error == nil && res.RowsAffected == 1
+		return res.Error
 	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, gorm.ErrRecordNotFound
+	}
 	return cancelled, err
 }

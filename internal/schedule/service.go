@@ -19,6 +19,11 @@ import (
 // still executing on this instance. Different jobs run concurrently.
 var ErrAlreadyRunning = errors.New("该定时任务正在运行")
 
+// ErrProjectDeleted is returned when a job of a deleted (archived) project is
+// started. Deleting a project stops everything acting on it; restoring the
+// project lets its jobs run again.
+var ErrProjectDeleted = errors.New("所属项目已删除，恢复项目后才能运行该定时任务")
+
 var errNotDue = errors.New("schedule job is not due")
 
 type Dispatcher func(domain.ScheduleJob, domain.Issue, string) error
@@ -177,7 +182,7 @@ func (s *Service) runDueJobs() {
 func (s *Service) runDueJobsAt(now time.Time) {
 	for _, job := range s.repo.ScheduleJobs() {
 		claimed, err := s.claimJob(job.ID, now)
-		if errors.Is(err, ErrAlreadyRunning) || errors.Is(err, errNotDue) {
+		if errors.Is(err, ErrAlreadyRunning) || errors.Is(err, errNotDue) || errors.Is(err, ErrProjectDeleted) {
 			continue
 		}
 		if err != nil {
@@ -326,6 +331,10 @@ func (s *Service) claimJob(id string, dueAt time.Time) (domain.ScheduleJob, erro
 			return job, errNotDue
 		}
 	}
+	// Checked after the due test so idle ticks do not read every project.
+	if p, found := s.repo.Project(job.ProjectID); found && p.ArchivedAt != nil {
+		return job, ErrProjectDeleted
+	}
 	s.running[id] = true
 	job.LastRunAt = time.Now().UTC()
 	job.LastStatus = "running"
@@ -400,6 +409,9 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 	matched := s.matchingIssues(job)
 	job.LastPulled = len(matched)
 	eligible := s.eligibleIssues(job, matched)
+	if exec != nil {
+		exec.Skipped = len(matched) - len(eligible)
+	}
 	blocked := map[string]domain.ScheduleJobBlocker{}
 	if s.guard != nil && len(eligible) > 0 {
 		var guardErr error
@@ -412,32 +424,12 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 			return finish(job, guardErr)
 		}
 	}
-	dispatched := 0
-	limit := job.DispatchLimit()
-	for _, issue := range eligible {
-		if dispatched >= limit {
-			break
-		}
-		if issueBlocked(s.repo, issue, blocked) {
-			continue
-		}
-		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
-		if err != nil {
-			if strings.Contains(err.Error(), "已经跑过") || strings.Contains(err.Error(), "澄清未达标") {
-				continue
-			}
-			job.LastStatus = "failed"
-			job.LastError = err.Error()
-			job.LastDispatched = dispatched
-			job.Blockers = nil
-			return finish(job, err)
-		}
-		if exec != nil {
-			exec.Runs = append(exec.Runs, domain.ScheduleJobExecutionRun{IssueID: issue.ID, IssueTitle: issue.Title, RunID: runID})
-		}
-		dispatched++
+	if err := s.dispatchBatch(&job, eligible, blocked, exec, triggerOrigin); err != nil {
+		job.LastStatus = "failed"
+		job.LastError = err.Error()
+		job.Blockers = mergeBlockers(job.Blockers, blocked, time.Now().UTC())
+		return finish(job, err)
 	}
-	job.LastDispatched = dispatched
 	if len(blocked) > 0 {
 		job.LastStatus = "waiting"
 		job.LastError = joinBlockReasons(blocked)
@@ -551,7 +543,9 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 		if job.ResolveWorkflow(issue) == "" {
 			continue
 		}
-		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
+		// TrackerClosed covers Gongfeng, TAPD and GitHub: a synced pull keeps
+		// the local status, so an externally closed item can still read todo.
+		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.TrackerClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
 			continue
 		}
 		if len(s.repo.UnmetIssuePrerequisites(issue)) > 0 {
@@ -576,15 +570,7 @@ func issueBlocked(st *repo.Store, issue domain.Issue, blocked map[string]domain.
 // issueRepositoryIDs lists every repository a scheduled issue touches:
 // the bound repositories first, then the project default as fallback.
 func issueRepositoryIDs(st *repo.Store, issue domain.Issue) []string {
-	if ids := issue.EffectiveRepositoryIDs(); len(ids) > 0 {
-		return ids
-	}
-	if p, ok := st.Project(issue.ProjectID); ok {
-		if id := strings.TrimSpace(p.DefaultRepositoryID); id != "" {
-			return []string{id}
-		}
-	}
-	return nil
+	return st.IssueRepositoryIDs(issue)
 }
 
 func joinBlockReasons(blocked map[string]domain.ScheduleJobBlocker) string {

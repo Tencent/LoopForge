@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/auth"
@@ -235,6 +236,9 @@ func TestIssueDispatchUsesTriggerUserCredentials(t *testing.T) {
 	if !ok || run.ExecutionContext.ResponsibleUserID != 88 {
 		t.Fatalf("run responsible=%d want trigger user 88", run.ExecutionContext.ResponsibleUserID)
 	}
+	if !run.ExecutionContext.AllowsPersonalKnowledge() {
+		t.Fatal("the user who started their own run should be eligible to use personal knowledge")
+	}
 }
 
 func TestIssueDispatchRejectsMissingOwnerAndResponsibleUser(t *testing.T) {
@@ -390,6 +394,9 @@ func TestIssueSOPBindingsRoundTripAndDispatchOwner(t *testing.T) {
 	run, ok := s.Run(task.RunID)
 	if !ok || run.ExecutionContext.ResponsibleUserID != 7 {
 		t.Fatalf("responsible=%d want step owner 7, run=%+v", run.ExecutionContext.ResponsibleUserID, run.ExecutionContext)
+	}
+	if run.ExecutionContext.AllowsPersonalKnowledge() || run.ExecutionContext.KnowledgeUserID != 0 {
+		t.Fatal("assigning execution must not authorize the assignee's personal knowledge")
 	}
 	if !strings.Contains(run.Input, "design.md") {
 		t.Fatalf("handoff missing from input: %s", run.Input)
@@ -1791,6 +1798,59 @@ func TestImportTAPDIssueSaveKeepsExternalBinding(t *testing.T) {
 	}
 }
 
+// Editors and the AI assistant echo a fetched issue back. The echo of a synced
+// issue's link is empty, partial (the assistant's schema has no import hash or
+// sync time) or carries a wrong source; none of them may replace the stored
+// link, or the next sync treats the body as locally edited and stops refreshing it.
+func TestSaveKeepsSyncedIssueLinkAndSyncBookkeeping(t *testing.T) {
+	root := t.TempDir()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "issue-origin-fixture")
+	admin := domain.User{LoginName: "issue-source-admin", PlatformRole: domain.PlatformRoleAdmin}
+	if err := s.PutUser(admin); err != nil {
+		t.Fatal(err)
+	}
+	admin, _ = s.UserByLoginName(admin.LoginName)
+	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces"))), tracker.NewService(), "", "")
+	synced := time.Date(2026, 11, 28, 20, 6, 47, 0, time.UTC)
+	links := map[string]domain.ExternalRef{
+		"github": {Source: "github", ExternalID: "6670532131", ExternalIID: 3, ExternalURL: "https://github.com/example/repo/issues/3", ExternalState: "open", ExternalType: "issue", SyncedAt: synced, SourceContentHash: "imported-body-hash"},
+		"tapd":   {Source: "tapd", ExternalID: "1010000000100002001", ExternalType: "story", ExternalURL: "https://tapd.example.com/tapd_fe/10000000/story/detail/1010000000100002001", ExternalState: "open", SyncedAt: synced},
+	}
+	for source, link := range links {
+		id := "synced-" + source
+		stored := link
+		if err := s.PutIssue(domain.Issue{ID: id, ProjectID: "platform", Number: 3, Title: "synced " + source, Description: "imported body", Kind: "issue", Source: source, Status: "todo", Priority: "medium", ExternalRef: &stored}); err != nil {
+			t.Fatal(err)
+		}
+		echoes := map[string]map[string]any{
+			"empty link":   {"externalRef": map[string]any{}},
+			"partial link": {"source": source, "externalRef": map[string]any{"source": source, "externalId": link.ExternalID, "externalIid": link.ExternalIID, "externalUrl": link.ExternalURL, "externalState": link.ExternalState, "externalType": link.ExternalType}},
+			"other link":   {"source": source, "externalRef": map[string]any{"source": source, "externalId": "999", "externalUrl": "https://example.com/other"}},
+			"local source": {"source": "local"},
+		}
+		for name, echo := range echoes {
+			body := map[string]any{"id": id, "projectId": "platform", "title": "edited " + name, "description": "imported body", "status": "todo", "priority": "high"}
+			for k, v := range echo {
+				body[k] = v
+			}
+			saved := requestJSONAuthed[domain.Issue](t, h, admin, http.MethodPut, "/api/issues", body, http.StatusOK)
+			if saved.Title != "edited "+name || saved.Priority != "high" {
+				t.Fatalf("%s %s: edit not applied: %+v", source, name, saved)
+			}
+			got, _ := s.Issue(id)
+			if got.Source != source || got.ExternalRef == nil || *got.ExternalRef != link {
+				t.Fatalf("%s %s: link changed by save: source=%q ref=%+v", source, name, got.Source, got.ExternalRef)
+			}
+		}
+	}
+}
+
 func TestSaveAfterClarificationDoesNotRecreateOrDeleteTAPDIssue(t *testing.T) {
 	root := t.TempDir()
 	s, err := repo.OpenTest()
@@ -2250,4 +2310,17 @@ func TestSlimTelemetryPreservesExecutionAttempt(t *testing.T) {
 	if got.Context.Attempt != 4 || got.Context.NodeID != "develop" || got.Attributes != nil {
 		t.Fatalf("attempt or safe projection lost: %+v", got)
 	}
+}
+
+func TestNewLocalIssueIDWithFrozenClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := make(map[string]bool)
+		for range 128 {
+			id := newLocalIssueID()
+			if !strings.HasPrefix(id, "issue-") || len(id) > 64 || seen[id] {
+				t.Fatalf("invalid or repeated local issue ID %q", id)
+			}
+			seen[id] = true
+		}
+	})
 }

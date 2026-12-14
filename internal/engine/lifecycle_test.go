@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -167,7 +168,10 @@ func TestCancelRejectsCompletedFailure(t *testing.T) {
 	t.Parallel()
 	e, store := newRecoveryEngine(t)
 	run := leaseRun(t, store, "cancel-completed-failure", "failed", "failed")
-	if err := e.Cancel(run.ID); err == nil || err.Error() != "run is not active" {
+	// The rejection now follows the run's language (the locale default is
+	// Chinese), so this compares the meaning per language instead of the
+	// English text #1892 pinned.
+	if err := e.Cancel(run.ID); err == nil || err.Error() != locale.Language(run.ExecutionContext.Language).Text("运行不在进行中", "Run is not active") {
 		t.Fatalf("cancel completed run error = %v", err)
 	}
 	got, _ := store.RunState(run.ID)
@@ -339,7 +343,7 @@ func TestPassRejectsPausedAgentNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
-	if err := e.Pass(run.ID, "agent", ""); err == nil || !strings.Contains(err.Error(), "script") {
+	if err := e.Pass(run.ID, "agent", ""); err == nil || !strings.Contains(err.Error(), "脚本节点") {
 		t.Fatalf("Pass error = %v, want script-only", err)
 	}
 }
@@ -399,8 +403,16 @@ func TestRefreshRunSOPTakesOverExpiredLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := s.Run(run.ID)
-	if got.WorkflowSnapshot.Version != 2 || got.OwnerInstanceID != "replacement-instance" || got.Generation <= run.Generation || got.Nodes["first"].Status != "waiting_approval" {
+	// Refresh takes over the expired lease, but does not start a scheduler.
+	// A different instance must be able to approve without waiting for TTL.
+	if got.WorkflowSnapshot.Version != 2 || got.Generation <= run.Generation || got.Nodes["first"].Status != "waiting_approval" {
 		t.Fatalf("refreshed run = %+v", got)
+	}
+	if got.OwnerInstanceID != "" || !got.LeaseUntil.IsZero() {
+		t.Fatalf("refresh left a lease for %q until %v", got.OwnerInstanceID, got.LeaseUntil)
+	}
+	if err := s.TryAcquireRunLease(run.ID, "approving-instance", got.Generation, time.Minute); err != nil {
+		t.Fatalf("immediate approval handoff: %v", err)
 	}
 }
 
@@ -514,7 +526,7 @@ func TestRetryRejectsNodeWithUnfinishedUpstream(t *testing.T) {
 			if err := s.PutRun(run); err != nil {
 				t.Fatal(err)
 			}
-			if err := e.Retry(run.ID, "second", "", ""); err == nil || !strings.Contains(err.Error(), "upstream") {
+			if err := e.Retry(run.ID, "second", "", ""); err == nil || !strings.Contains(err.Error(), "上游节点尚未成功") {
 				t.Fatalf("expected upstream error, got %v", err)
 			}
 			got, _ := s.Run(run.ID)

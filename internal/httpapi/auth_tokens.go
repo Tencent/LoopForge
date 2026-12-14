@@ -26,13 +26,42 @@ type requestUserContextKey struct{}
 // accountDisabledMessage is shown wherever a 停用 account tries to sign in.
 const accountDisabledMessage = "账号已停用，请联系平台管理员"
 
-// loginDisabled reports whether a stored login has been 停用.
-func (d deps) loginDisabled(login string) bool {
-	if d.repo == nil || strings.TrimSpace(login) == "" {
-		return false
+type sessionStatus uint8
+
+const (
+	sessionValid sessionStatus = iota
+	sessionDisabled
+	sessionExpired
+	sessionUnavailable
+)
+
+// resolveSession never upgrades the version of an existing cookie. Legacy
+// cookies have version zero and work until the account is changed.
+func (d deps) resolveSession(user *auth.User) sessionStatus {
+	if user == nil || user.IsGuest || authSessionExpired(user) {
+		return sessionExpired
 	}
-	stored, ok := d.repo.UserByLoginName(login)
-	return ok && stored.Disabled()
+	if d.repo == nil {
+		return sessionValid
+	}
+	stored, found, err := d.repo.SessionIdentity(user.LoginName)
+	if err != nil {
+		return sessionUnavailable
+	}
+	if stored.Disabled() {
+		return sessionDisabled
+	}
+	if stored.SessionVersion != user.SessionVersion {
+		return sessionExpired
+	}
+	if found {
+		user.ID = stored.ID
+		user.StaffID = stored.StaffID
+		user.ChineseName = stored.ChineseName
+		user.DeptID = stored.DeptID
+		user.DeptName = stored.DeptName
+	}
+	return sessionValid
 }
 
 func authRequired() bool {
@@ -133,15 +162,7 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 	}
 	if allowBearer {
 		if raw, ok := bearerToken(r); ok {
-			sum := sha256.Sum256([]byte(raw))
-			token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
-			if valid {
-				// A 停用 account's API tokens stop working with its sessions.
-				if stored, exists := d.repo.User(token.UserID); exists && !stored.Disabled() {
-					return domainUserToAuth(stored), true
-				}
-			}
-			return nil, false
+			return d.userByAPIToken(raw)
 		}
 	}
 	cookie, err := r.Cookie(authCookieName)
@@ -152,22 +173,32 @@ func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) 
 	if err != nil || user == nil || user.IsGuest || strings.TrimSpace(user.LoginName) == "" {
 		return d.previewLocalAuthUser()
 	}
-	if authSessionExpired(user) {
-		return d.previewLocalAuthUser()
-	}
-	if stored, exists := d.repo.UserByLoginName(user.LoginName); exists {
-		// Sessions are signed cookies, so 停用 ends them here: the account is
-		// looked up on every request and a disabled one is no longer signed in.
-		if stored.Disabled() {
-			return nil, false
-		}
-		user.ID = stored.ID
-		user.StaffID = stored.StaffID
-		user.ChineseName = stored.ChineseName
-		user.DeptID = stored.DeptID
-		user.DeptName = stored.DeptName
+	if d.resolveSession(user) != sessionValid {
+		return nil, false
 	}
 	return user, true
+}
+
+// userByAPIToken resolves a raw personal API token (afp_...) to its owner.
+// Callers that carry the token outside the Authorization header, such as a
+// Runner presenting its bootstrap credential, use this instead of
+// requestUser, which only reads Authorization or the browser session.
+func (d deps) userByAPIToken(raw string) (*auth.User, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, false
+	}
+	sum := sha256.Sum256([]byte(raw))
+	token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
+	if !valid {
+		return nil, false
+	}
+	// A 停用 account's API tokens stop working with its sessions.
+	stored, exists := d.repo.User(token.UserID)
+	if !exists || stored.Disabled() {
+		return nil, false
+	}
+	return domainUserToAuth(stored), true
 }
 
 func bearerToken(r *http.Request) (string, bool) {
@@ -208,6 +239,7 @@ func domainUserToAuth(user domain.User) *auth.User {
 		DeptName:        user.DeptName,
 		IsGuest:         false,
 		IsPlatformAdmin: repo.IsAllowlistedPlatformAdmin(user.LoginName) || domain.IsPlatformAdmin(user),
+		SessionVersion:  user.SessionVersion,
 		AuthTime:        time.Now().UTC(),
 	}
 }

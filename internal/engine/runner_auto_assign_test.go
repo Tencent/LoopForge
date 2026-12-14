@@ -688,3 +688,84 @@ func TestAutoAssignOfflineCloudPoolGracePublishesFailureAndRetries(t *testing.T)
 		t.Fatalf("retried auto-assign run did not bind to recovered pool runner: %+v", got)
 	}
 }
+
+// A run queued because every machine is full must still be promoted once a
+// slot frees: queueing keeps the pool the chosen candidate would bind, which is
+// what promotion's compatibility check walks.
+func TestAutoAssignQueuedRunKeepsACandidatePoolAndPromotes(t *testing.T) {
+	f := newAutoAssignFixture(t)
+	f.machine("cloud-pool", 0, false)
+	f.limit("", 1)
+	f.fixed("holder", "")
+	queued := f.start(f.wf.ID, f.ec)
+	if queued.Status != "queued" || queued.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
+		t.Fatalf("queued run = %s pool=%q", queued.Status, queued.ExecutionContext.ExecutionPool)
+	}
+	f.release("holder")
+	f.e.promoteQueuedRuns()
+	bound := f.state(queued.ID, "running")
+	if bound.AdmissionState != "held" || bound.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
+		t.Fatalf("promoted run = %+v", bound.ExecutionContext)
+	}
+}
+
+// A run whose ranked candidates all lose admission (here the runner goes
+// offline after candidates were frozen) must still queue unbound: the queue
+// fallback used to carry the last candidate's bound context, which
+// EnqueueProjectAutoRun rejects, so the run was dropped instead of queued.
+// Promotion re-plans the binding from the unbound queued run.
+func TestAutoAssignQueuedRunAfterLostAdmission(t *testing.T) {
+	f := newAutoAssignFixture(t)
+	ghost := f.machine("ghost", 1, false)
+	candidates, profile, _, err := f.e.prepareAutoAssign(context.Background(), f.wf, f.ec, nil, "input", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(candidates, func(c autoAssignCandidate) bool { return c.runner.ID == ghost.ID }) {
+		t.Fatalf("ghost runner missing from candidates: %+v", candidates)
+	}
+	wf := f.wf
+	sandbox, err := resolveSandbox(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf.SandboxSnapshot = sandbox
+	wf.ExecutorDefaults = nil
+	ec := f.ec
+	ec.ExecutionPool = domain.ExecutionPoolProjectAuto
+	ec.RunID, ec.TraceID, ec.WorkflowID, ec.WorkflowVersion = "run-lost", "run-lost", wf.ID, wf.Version
+	now := time.Now().UTC()
+	r := domain.Run{ID: "run-lost", WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "running", Input: "input",
+		ExecutionContext: ec, Nodes: map[string]*domain.NodeRun{}, CreatedAt: now, UpdatedAt: now}
+	for _, n := range wf.Nodes {
+		r.Nodes[n.ID] = &domain.NodeRun{NodeID: n.ID, Status: "pending"}
+	}
+	f.e.event(&r, "", "run.started", "流水线开始执行")
+	// The ghost runner goes offline between candidate collection and admission.
+	offline := ghost
+	offline.Status = domain.RunnerStatusOffline
+	if err := f.s.PutRunner(offline); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.submitAutoAssignRun(r, candidates); err != nil {
+		t.Fatalf("queue after lost admission: %v", err)
+	}
+	queued := f.state("run-lost", "queued")
+	if queued.ExecutionContext.ExecutionMode != "" || queued.ExecutionContext.ExecutionRunnerID != "" {
+		t.Fatalf("queued run must stay unbound, got mode=%q runner=%q",
+			queued.ExecutionContext.ExecutionMode, queued.ExecutionContext.ExecutionRunnerID)
+	}
+	// Back online: promotion re-plans the binding and binds the ghost runner.
+	if err := f.s.PutRunner(ghost); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerSharedProjects(ghost.ID, ghost.OwnerUserID, []string{f.ec.ProjectID}); err != nil {
+		t.Fatal(err)
+	}
+	f.e.promoteQueuedRuns()
+	bound := f.state("run-lost", "running")
+	if bound.ExecutionContext.ExecutionRunnerID != ghost.ID || bound.AdmissionState != "held" {
+		t.Fatalf("promoted run = runner %q admission %q, want ghost/%q",
+			bound.ExecutionContext.ExecutionRunnerID, bound.AdmissionState, "held")
+	}
+}

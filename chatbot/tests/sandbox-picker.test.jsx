@@ -86,3 +86,11 @@ describe("conversation environment selection", () => {
     expect(select).toHaveBeenCalledWith("business");
   });
 });
+
+test("shows a project default without pinning it as a manual choice", () => {
+  const options = conversationSandboxOptions(sandboxes, { ...project, defaultSandboxProfileId: "business" });
+  expect(options[0]).toMatchObject({value: "", label: "项目默认 · PHP 业务环境"});
+  const stale = conversationSandboxOptions(sandboxes, { ...project, defaultSandboxProfileId: "private" });
+  expect(stale[0].label).toContain("不可用");
+  expect(stale[0].label).not.toContain("其他业务私有环境");
+});

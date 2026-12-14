@@ -94,10 +94,12 @@ func TestRunnerWorkspaceFileSlotsAreIndependent(t *testing.T) {
 
 func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 	d, request, root := runnerPreparationFixture(t)
-	request.Workflow.Nodes[0].Script = "touch preparation-started; sleep 2"
-	d.controls = map[string]chan string{}
+	// Keep the script active until cancellation. Cold native sandbox setup
+	// is not part of the control latency under test.
+	request.Workflow.Nodes[0].Script = "touch preparation-started; exec sleep 20"
+	d.controls = map[string]taskControlState{}
 	d.pendingControls = map[string]string{}
-	control := d.registerTaskControl("active-task")
+	control := d.registerTaskControl("active-task", nil)
 	defer d.unregisterTaskControl("active-task")
 	connections := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +122,7 @@ func TestWorkspacePreparationDoesNotBlockTaskControl(t *testing.T) {
 	if err := peer.WriteJSON(controlMessage{Type: "workspace.request", RequestID: "slow-preparation", WorkspaceRequest: &request}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(filepath.Join(root, "preparation-started")); err == nil {
 			break

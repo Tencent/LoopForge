@@ -70,10 +70,8 @@ func (e *Engine) ConversationCloudRunner(projectID string) (string, error) {
 	if !pool.serves(projectID) {
 		return "", nil
 	}
-	for _, runner := range e.repo.Runners() {
-		if poolRunnerEligible(runner, pool.Label) && runner.SupportsConversationCLI() {
-			return runner.ID, nil
-		}
+	if runner, ok := e.pickPoolRunner(pool.Label, func(r domain.Runner) bool { return r.SupportsConversationCLI() }); ok {
+		return runner.ID, nil
 	}
 	return "", fmt.Errorf("云端暂无支持对话的在线执行机器，请升级 Runner 后重试")
 }
@@ -93,14 +91,35 @@ func (e *Engine) pickPoolRunner(label string, allowed ...func(domain.Runner) boo
 	if len(candidates) == 0 {
 		return domain.Runner{}, false
 	}
-	return candidates[rand.Intn(len(candidates))], true
+	if len(candidates) == 1 {
+		return candidates[0], true
+	}
+	ids := make([]string, len(candidates))
+	for i, r := range candidates {
+		ids[i] = r.ID
+	}
+	// Randomize ties (and use the same eligible set on telemetry failure).
+	// At capacity, queue on the least loaded runner rather than bypassing
+	// pool isolation by falling back to the control plane.
+	rand.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
+	loads, err := e.repo.RunnerTaskLoads(ids)
+	best := candidates[0]
+	if err == nil {
+		capacity := func(r domain.Runner) int64 { return int64(max(1, min(32, r.MaxConcurrency))) }
+		for _, r := range candidates[1:] {
+			if loads[r.ID]*capacity(best) < loads[best.ID]*capacity(r) {
+				best = r
+			}
+		}
+	}
+	return best, true
 }
 
 // eligiblePoolRunners lists the registered runners that can take pool work
 // for label right now.
 func (e *Engine) eligiblePoolRunners(label string) []domain.Runner {
 	var out []domain.Runner
-	for _, runner := range e.repo.Runners() {
+	for _, runner := range e.repo.OnlinePlatformRunners() {
 		if poolRunnerEligible(runner, label) {
 			out = append(out, runner)
 		}
@@ -116,6 +135,9 @@ func poolRunnerCapable(runner domain.Runner, label string) bool {
 	// Pool runners receive every user's credentials, so only runners
 	// registered with the platform bootstrap token (no owner) qualify;
 	// a user's own machine cannot join by labelling itself.
+	if domain.IsOpenSandboxRunner(runner.ID) && !runner.SupportsNativeSandbox(domain.SandboxDriverNative) {
+		return false
+	}
 	if runner.OwnerUserID != 0 || !runner.SupportsReportedOutputs() || !runner.SupportsIntegrate() {
 		return false
 	}
@@ -174,11 +196,22 @@ func (e *Engine) PlatformRunnerOnline(projectID string) bool {
 // CloudPoolStatus reports whether the cloud runner pool is configured and
 // how many of its runners can take work right now.
 func (e *Engine) CloudPoolStatus() (configured bool, online int) {
+	configured, online, _ = e.CloudPoolCapacity()
+	return configured, online
+}
+
+// CloudPoolCapacity reports configured task parallelism, including occupied
+// slots. It is independent of the LOOP admission limit.
+func (e *Engine) CloudPoolCapacity() (configured bool, online, concurrency int) {
 	label := e.cloudPoolLabel()
 	if label == "" {
-		return false, 0
+		return false, 0, 0
 	}
-	return true, len(e.eligiblePoolRunners(label))
+	runners := e.eligiblePoolRunners(label)
+	for _, runner := range runners {
+		concurrency += max(1, runner.MaxConcurrency)
+	}
+	return true, len(runners), concurrency
 }
 
 func (e *Engine) cloudPoolLabel() string {
@@ -199,6 +232,13 @@ func isPoolRun(run domain.Run) bool {
 // machine to return before continuing. Runs on a user's own machine are left
 // alone.
 func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID string) (domain.Run, error) {
+	if ec := run.ExecutionContext; domain.IsOpenSandboxRunner(ec.ExecutionRunnerID) {
+		pool := e.ProjectPool(ec.ProjectID)
+		runner, found := e.repo.Runner(ec.ExecutionRunnerID)
+		if !found || !pool.Required || !poolRunnerCapable(runner, pool.Label) {
+			return run, errors.New("此项目已无法使用原 OpenSandbox 执行池，请核对项目授权和沙箱运行环境")
+		}
+	}
 	if ec := run.ExecutionContext; ec.WorkflowRunnerPinned {
 		if err := e.requireWorkflowRunner(ec.ProjectID, ec.ResponsibleUserID, ec.ExecutionRunnerID); err != nil {
 			return run, fmt.Errorf("绑定的执行机器%w", err)
@@ -250,13 +290,15 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 			return e.waitForBoundPoolRunner(ctx, run, nodeID, name)
 		}
 	}
-	label := e.cloudPoolLabel()
+	label := e.ProjectPool(ec.ProjectID).Label
 	if label == "" {
 		return run, errors.New("云端执行池未配置，无法为该运行分配执行机器")
 	}
 	deadline := time.Now().Add(poolBindWait)
 	var compatible func(domain.Runner) bool
-	if snapshot := run.WorkflowSnapshot.SandboxSnapshot; run.WorkflowSnapshot.AutoSelectSandbox && snapshot != nil && snapshot.Profile.Driver != domain.SandboxDriverDocker {
+	if snapshot := run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && snapshot.Profile.Driver == domain.SandboxDriverDocker {
+		compatible = func(r domain.Runner) bool { return r.SupportsRunnerSandbox(domain.SandboxDriverDocker) }
+	} else if run.WorkflowSnapshot.AutoSelectSandbox && snapshot != nil && snapshot.Profile.Driver != domain.SandboxDriverDocker {
 		repositories := run.RepositoryContexts()
 		compatible = func(runner domain.Runner) bool {
 			return sopNativeRunnerSupports(runner, snapshot.Profile.Driver, run.WorkflowSnapshot, repositories)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/application/delivery"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -182,7 +183,7 @@ func applyClarificationSubmission(issue domain.Issue, request clarificationSubmi
 // issueSyncedFromTracker reports whether clarification can be written back
 // to an external tracker ticket.
 func issueSyncedFromTracker(issue domain.Issue) bool {
-	return issue.ExternalRef != nil && (issue.Source == "gongfeng" || issue.Source == "tapd")
+	return delivery.SyncedForClarification(issue)
 }
 
 func (h issuesHandlers) chatClarifyIssue(c *gin.Context, issue domain.Issue) {
@@ -299,6 +300,7 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 		return
 	}
 	project, _ := h.repo.Project(issue.ProjectID)
+	playbookFilled := ""
 	if id := strings.TrimSpace(request.PlaybookID); id != "" {
 		if _, ok := project.Playbook(id); !ok {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": "未知的需求套餐"})
@@ -310,6 +312,10 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 		}
 		if book, ok := project.Playbook(id); ok && len(book.Bindings) > 0 {
 			issue.WorkflowID = book.Bindings[0].WorkflowID
+			playbookFilled = strings.TrimSpace(book.Name)
+			if playbookFilled == "" {
+				playbookFilled = book.ID
+			}
 		}
 	}
 	if request.Bindings != nil {
@@ -326,6 +332,15 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 			issue.WorkflowID = bindings[0].WorkflowID
 		}
 	}
+	// The playbook's first LOOP is what persists only when no explicit binding
+	// replaced it (no bindings at all, or an empty or fully dropped list); that
+	// pick gets the same scope check a hand-picked LOOP already gets.
+	if playbookFilled != "" && len(issue.SOPBindings) == 0 {
+		if err := requireWorkflowInIssueProject(h.repo, issue.WorkflowID, issue.ProjectID); err != nil {
+			respond(c, playbookScopeError(playbookFilled, err))
+			return
+		}
+	}
 	if issue.WithoutSOP() && strings.TrimSpace(issue.WorkflowID) != "" {
 		issue.SOPMode, issue.AutomationState = domain.IssueSOPUse, "eligible"
 	}
@@ -339,10 +354,11 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
-		Rerun         bool   `json:"rerun"`
-		WorkflowID    string `json:"workflowId"`
-		Reopen        bool   `json:"reopen"`
-		Clarification string `json:"clarification"`
+		Rerun         bool              `json:"rerun"`
+		WorkflowID    string            `json:"workflowId"`
+		Reopen        bool              `json:"reopen"`
+		Clarification string            `json:"clarification"`
+		Plan          *issueLoopRequest `json:"plan,omitempty"`
 	}
 	if !decodeOptional(c, &request) {
 		return
@@ -360,6 +376,12 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
 		Clarification:  request.Clarification,
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+	}
+	if request.Plan != nil {
+		if err := h.confirmIssueLoop(c, issue, *request.Plan, &req); err != nil {
+			respond(c, err)
+			return
+		}
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
 		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))
@@ -390,6 +412,9 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	}
 	linkDispatchingConversation(h.deps, c.Request, triggerUserID, issue)
 	detail := "触发 LOOP"
+	if request.Plan != nil {
+		detail = "确认规划并触发 LOOP · " + req.WorkflowID
+	}
 	if request.Rerun {
 		detail = "重新运行 LOOP"
 	}

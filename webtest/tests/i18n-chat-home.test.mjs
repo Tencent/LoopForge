@@ -50,8 +50,8 @@ const HOME = [
 
 test('the chat frame loads the same English rewrite as the shell', async () => {
   const html = await readFile(path.join(WEB_ROOT, '../chatbot/index.html'), 'utf8');
-  assert.match(html, /<script src="\/boot\.js"><\/script>/);
-  assert.match(html, /<script src="\/i18n-en\.js"><\/script>/);
+  assert.match(html, /<script src="\/boot\.js" data-dictionary-src="\/i18n-en\.js"><\/script>/);
+  assert.doesNotMatch(html, /<script src="\/i18n-en\.js"/);
   assert.match(html, /<script src="\/i18n\.js"><\/script>/);
 });
 

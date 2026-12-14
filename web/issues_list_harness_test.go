@@ -33,13 +33,13 @@ func TestIssueHeadingMenuKeepsLegacyControls(t *testing.T) {
 	}
 	menu := actions[menuStart:]
 	menu = menu[:strings.Index(menu, "</div>")]
-	for _, want := range []string{`role="menu"`, `id="openSyncModal"`, `id="syncBadge"`, `id="importGitHubIssues"`, `id="importTAPDIssue"`} {
+	for _, want := range []string{`role="menu"`, `id="openSyncModal"`, `id="syncBadge"`, `id="jiraImportBtn"`, `id="gitlabImportBtn"`, `id="importGitHubIssues"`, `id="importTAPDIssue"`} {
 		if !strings.Contains(menu, want) {
 			t.Fatalf("#issueHeadingMenu is missing %s", want)
 		}
 	}
-	if got := strings.Count(menu, `role="menuitem"`); got != 3 {
-		t.Fatalf("#issueHeadingMenu should hold 3 menu items, got %d", got)
+	if got := strings.Count(menu, `role="menuitem"`); got != 5 {
+		t.Fatalf("#issueHeadingMenu should hold 5 menu items, got %d", got)
 	}
 	if !regexp.MustCompile(`id="importTAPDIssue"[^>]*data-legacy-tracker hidden`).MatchString(menu) {
 		t.Fatal("the TAPD import item must stay hidden behind the legacy tracker flag")
@@ -74,7 +74,7 @@ func TestIssuesListStylesheetLoadsLast(t *testing.T) {
 	links := regexp.MustCompile(`<link rel="stylesheet" href="([^"?]+)`).FindAllStringSubmatch(string(html), -1)
 	// Page stylesheets that build on the shared --hui-* tokens, and the
 	// .topbar-scoped sheet, may follow it.
-	pageSheets := map[string]bool{"/app/assets-harness.css": true, "/app/sops-harness.css": true, "/app/sop-catalog.css": true, "/app/approvals-harness.css": true, "/app/observability-harness.css": true, "/app/observability-dashboard.css": true, "/app/topbar-harness.css": true, "/app/business-harness.css": true, "/app/requirement-wizard.css": true}
+	pageSheets := map[string]bool{"/app/assets-harness.css": true, "/app/sops-harness.css": true, "/app/asset-bundle.css": true, "/app/sop-catalog.css": true, "/app/approvals-harness.css": true, "/app/observability-harness.css": true, "/app/observability-dashboard.css": true, "/app/topbar-harness.css": true, "/app/business-harness.css": true, "/app/requirement-wizard.css": true}
 	for len(links) > 0 && pageSheets[links[len(links)-1][1]] {
 		links = links[:len(links)-1]
 	}
@@ -129,6 +129,24 @@ func TestIssueTableFitsLaptopWidth(t *testing.T) {
 	}
 }
 
+// The 来源 chip「平台新建 / Platform」needs about 62px plus cell padding; an 88px
+// track shows it whole instead of truncating it to an ellipsis.
+func TestIssueTableSourceColumnFitsChip(t *testing.T) {
+	css, err := os.ReadFile("app/issues-list.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := regexp.MustCompile(`--issue-cols: (?:44px )?var\(--issue-col-key, 76px\) minmax\([^)]*\) (\d+)px `).FindAllStringSubmatch(string(css), -1)
+	if len(rules) != 2 {
+		t.Fatalf("expected .issue-table and .issue-table-selectable column rules, got %d", len(rules))
+	}
+	for _, rule := range rules {
+		if n, _ := strconv.Atoi(rule[1]); n < 88 {
+			t.Fatalf("source column is %dpx; the 平台新建 / Platform chip is cut off below 88px", n)
+		}
+	}
+}
+
 func TestIssueSourceFilterOffersPlatformOption(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {
@@ -141,7 +159,7 @@ func TestIssueSourceFilterOffersPlatformOption(t *testing.T) {
 	}
 	sel := page[start:]
 	sel = sel[:strings.Index(sel, "</select>")]
-	for _, want := range []string{`value=""`, `value="github">GitHub`, `value="local">平台新建`} {
+	for _, want := range []string{`value=""`, `value="github">GitHub`, `value="jira">Jira`, `value="gitlab">GitLab`, `value="local">平台新建`} {
 		if !strings.Contains(sel, want) {
 			t.Fatalf("#sourceFilter is missing %s: %s", want, sel)
 		}

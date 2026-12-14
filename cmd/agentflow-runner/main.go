@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/runner"
 	"agentflow/internal/runtime"
 )
@@ -38,7 +39,15 @@ func main() {
 	autoUpdate := flag.Bool("auto-update", true, "check for platform updates before claiming queued work")
 	labels := flag.String("labels", "", "comma-separated runner labels")
 	reuseSandbox := flag.Bool("reuse-run-sandbox", true, "run all nodes of a run in one sandbox per definition instead of one per task")
+	check := flag.Bool("check-sandbox", false, "test native process isolation and exit without contacting the server")
 	flag.Parse()
+	if *check {
+		if !runtime.NativeSandboxAvailable(domain.SandboxDriverNative) {
+			log.Fatal("native sandbox probe failed; verify runtime, user namespaces and sandbox mount policy")
+		}
+		log.Print("native sandbox probe passed")
+		return
+	}
 	loadDotEnv()
 
 	workspaceRoot := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_WORKSPACE"))
@@ -57,6 +66,10 @@ func main() {
 		DisableAutoUpdate:      !*autoUpdate,
 		ManagedCLIRoot:         strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")),
 		DisableRunSandboxReuse: !*reuseSandbox,
+	}
+	// Keep enrollment credentials out of inherited CLI process environments.
+	if err := os.Unsetenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN"); err != nil {
+		log.Fatal(err)
 	}
 	cfg.MaxConcurrency = concurrencyFromEnv(cfg.MaxConcurrency)
 	cfg.Labels = parseLabels(*labels)

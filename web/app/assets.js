@@ -20,7 +20,6 @@ function assetFindVisible(id){if(!id)return null;const owned=assetScopeItems('pr
 // Platform-owned assets (projectId "platform", e.g. generic-docker) have no
 // project entry; they read as 平台 rather than the raw id.
 function assetOwnerProjectName(a){return (state.data.projects||[]).find(p=>p.id===a?.projectId)?.name||(a?.projectId&&a.projectId!=='platform'?a.projectId:'')}
-function assetProjectName(a){return assetOwnerProjectName(a)||'平台'}
 // Names people typed stay as typed in English mode (data-i18n-skip): even a
 // whole-string dictionary hit would rename a project called 「测试」 to Testing.
 // Only the 平台 fallback is product copy and still translates.
@@ -47,8 +46,17 @@ function assetMetaHTML(a){
   meta.push(item(assetRefIconName(),refs?lfT(`${refs} 个${assetRefKindLabel()}引用`,`Used by ${refs} ${assetRefKindLabelEn(refs)}`):'未被引用'));
   return meta.join('');
 }
+// The platform's own shared rule is product copy, like the generic-docker
+// sandbox name: English mode translates it. Copies adopted by a project keep
+// their saved name (the id gains a project suffix), and user-renamed rules are
+// never matched here.
+function catalogRuleDisplayName(name,id){
+  if(id==='public-engineering'&&name==='工程与验证约束')return typeof lfT==='function'?lfT(name,'Engineering and verification rules'):name;
+  return name;
+}
 function assetDisplayName(a,type=state.assetType){
   const name=a?.name||a?.id||'';
+  if(type==='rules')return catalogRuleDisplayName(name,a?.id);
   if(type==='sandboxes'&&a?.id==='generic-docker'&&(name==='Docker 隔离沙箱'||name==='通用后端容器沙箱')){
     return typeof lfT==='function'?lfT(name,'Docker sandbox'):name;
   }
@@ -232,13 +240,9 @@ async function confirmAssetLeave(){
 }
 async function createConversationSandbox(projectId){
   if(!(state.data.projects||[]).some(project=>project.id===projectId))return;
-  if(!await confirmAssetLeave())return;
   if(state.projectFilter!==projectId){
-    const select=$('#projectSwitcher');
-    select.value=projectId;
-    await select.onchange({target:select});
-    if(state.projectFilter!==projectId)return;
-  }
+    if(!await selectProject(projectId))return;
+  }else if(!await confirmAssetLeave())return;
   switchView('sandboxes');
   openAssetDetail('__new__',{driver:'docker'});
 }
@@ -267,6 +271,7 @@ async function closeAssetDetail({force=false}={}){
 // A shared skill is installed into every conversation and scheduled task on
 // the platform, not only offered for binding, so sharing one asks first.
 const SHARED_SKILL_NOTICE='共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？';
+const SHARED_SKILL_NOTICE_EN='Once shared, this skill is automatically installed into every conversation and scheduled task on the platform (including other projects and project-less chats), and models can call it directly. Continue?';
 function sharedSkillUnshareNotice(){
   return lfT(
     '取消共享后，后续对话和定时任务不再自动加载此技能。技能仍留在原项目；如有共享角色或共享定时任务引用，请先解除引用。',
@@ -527,18 +532,24 @@ function renderAssetForm(a){
   setAssetTab(state.assetTab||tabs[0][0]);
   if(state.assetType==='rules')bindRuleGlobalPicker(a);
   if(state.assetType==='sandboxes'){
-    f.elements.driver.onchange=()=>syncSandboxDriverFields(f.elements.driver);
+    const cache=f.elements.dependencyCache;
+    const security=[f.elements.readOnlyRootFS,f.elements.privileged];
+    // The dependency cache needs network access, so an offline sandbox
+    // (networkDisabled, kept on save below) cannot turn it on. A driver switch
+    // re-enables every field of the panel it shows, so re-apply this rule
+    // after that reset or switching back to Docker offers the cache again.
+    const syncCache=()=>{
+      if(!cache)return;
+      const panel=cache.closest('[data-sandbox-drivers]');
+      cache.disabled=readonly||!!a.networkDisabled||security.some(input=>input.checked)||!!(panel&&panel.hidden);
+      if(cache.disabled&&!readonly)cache.checked=false;
+    };
+    f.elements.driver.onchange=()=>{syncSandboxDriverFields(f.elements.driver);syncCache()};
     syncSandboxDriverFields(f.elements.driver);
     const advanced=f.querySelector('.sandbox-advanced');
     advanced?.addEventListener('invalid',()=>{advanced.open=true},true);
     f.querySelectorAll('.field-help').forEach(button=>button.addEventListener('click',event=>window.HuiTooltip?.show(event.currentTarget)));
-    const cache=f.elements.dependencyCache;
     if(cache){
-      const security=[f.elements.readOnlyRootFS,f.elements.privileged];
-      const syncCache=()=>{
-        cache.disabled=readonly||security.some(input=>input.checked);
-        if(cache.disabled&&!readonly)cache.checked=false;
-      };
       security.forEach(input=>input.addEventListener('change',syncCache));
       syncCache();
     }
@@ -827,7 +838,7 @@ async function uploadSkillMd(input){
 }
 async function deleteSkillFile(path){
   if(!path)return;
-  if(!await afConfirm({title:'删除文件',message:`确定删除 ${path} 吗？此操作不可恢复。`,confirmText:'确认删除',danger:true}))return;
+  if(!await afConfirm({title:lfT('删除文件','Delete file'),message:lfT(`确定删除 ${path} 吗？此操作不可恢复。`,`Delete ${path}? This can't be undone.`),messageData:true,confirmText:'确认删除',danger:true}))return;
   const id=state.selectedAsset;
   try{
     const res=await fetch(`/api/skills/${encodeURIComponent(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'DELETE'});
@@ -869,7 +880,7 @@ async function openSkillFilePreview(skill, path, opener){
     const iconEl=$('#artifactPreviewHeading .artifact-preview-icon');
     if(iconEl&&isHtml){iconEl.textContent='HTML';iconEl.classList.add('is-html')}
     function renderModal(){
-      const vpSwitch=isHtml&&viewMode==='preview'?`<div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="预览视口"><button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">桌面</button><button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">平板</button><button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">手机</button></div>`:'';
+      const vpSwitch=isHtml&&viewMode==='preview'?`<div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="${lfT('预览视口','Preview viewport')}"><button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">${lfT('桌面','Desktop')}</button><button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">${lfT('平板','Tablet')}</button><button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">${lfT('手机','Mobile')}</button></div>`:'';
       const body=isImg
         ? `<div class="artifact-body"><img src="${objectURL}" alt="${escapeHTML(path)}" style="max-width:100%"></div>`
         : isHtml&&viewMode==='preview'
@@ -911,6 +922,9 @@ async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=sta
   if(state.assetType==='sandboxes'){
     const driver=f.elements.driver.value;
     const sandbox={driver,toolchain:f.elements.toolchain.value.trim(),environment:JSON.parse(f.elements.environment.value||'{}')};
+    // PUT replaces the whole profile and the form has no network switch, so
+    // carry an API-set network isolation over instead of silently dropping it.
+    if(existing?.networkDisabled)sandbox.networkDisabled=true;
     if(driver==='docker'){
       sandbox.dockerfile={content:f.elements.dockerfileContent.value,files:sandboxContextFiles(f)};
       sandbox.readOnlyRootFS=f.elements.readOnlyRootFS.checked;

@@ -15,8 +15,7 @@ import (
 	"agentflow/internal/domain"
 )
 
-// Service orchestrates bidirectional sync between the local store and external
-// issue trackers (Gongfeng issues + TAPD stories).
+// Service coordinates registered issue pull, comment and delivery adapters.
 type Service struct {
 	githubAPIBase         string // Tests inject an HTTP server; production uses api.github.com.
 	gitHostAPIBase        string // Tests inject an HTTP server for every Git HTTP credential host.
@@ -291,64 +290,31 @@ func (s *Service) IsSyncing() bool {
 	return s.syncing
 }
 
-// PullAll pulls both Gongfeng issues and TAPD stories into the store.
+// PullAll pulls enabled repository and project pools. Selected-only imports stay manual.
 func (s *Service) PullAll(store IssueStoreAdapter) error {
 	if !s.beginSync() {
 		return fmt.Errorf("sync already in progress")
 	}
 	defer s.endSync()
 
-	cfg := s.cfg.Get()
-	var lastErr error
-	syncCount := 0
-
-	repositories := store.Repositories()
-	for _, repo := range repositories {
-		if repo.Provider == "github" {
-			started := time.Now().UTC()
-			n, err := s.pullGitHubIssues(store, repo)
-			status, message := "success", fmt.Sprintf("GitHub: imported %d work items", n)
-			if err != nil {
-				status = "failed"
-				message = err.Error()
-			}
-			s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "github", Action: "sync_issues", Status: status, Message: message, ProjectID: repo.ProjectID, StartedAt: started, FinishedAt: time.Now().UTC()})
-			syncCount += n
-			if err != nil {
+	_, lastErr := s.pullRepositories(store, "", "")
+	for _, driver := range issueDrivers {
+		if driver.pool == nil {
+			continue
+		}
+		if _, err := driver.pool(s, store); err != nil {
+			if lastErr == nil {
 				lastErr = err
+			} else {
+				lastErr = fmt.Errorf("%v；%v", lastErr, err)
 			}
-			continue
-		}
-		if repo.Provider != "gongfeng" || repo.GongfengProjectID == "" {
-			continue
-		}
-		client, source, err := s.trackerClientForProject("gongfeng", repo.ProjectID)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		n, err := s.pullGongfengIssues(client, store, repo)
-		if err != nil {
-			lastErr = fmt.Errorf("%s", s.authError("工蜂", source, err))
-		}
-		syncCount += n
-	}
-
-	n, err := s.pullTAPDStories(store)
-	if err != nil {
-		if lastErr == nil {
-			lastErr = err
-		} else {
-			lastErr = fmt.Errorf("%v；%v", lastErr, err)
 		}
 	}
-	syncCount += n
-
 	pruneDuplicateExternalIssues(store)
 	// Delivery transitions belong to the independent MR state sync. A tracker
 	// pull must not change local lifecycle via post-pull reconciliation either.
 
-	cfg = s.cfg.Get()
+	cfg := s.cfg.Get()
 	cfg.LastSyncAt = time.Now().UTC()
 	if lastErr != nil {
 		cfg.LastSyncStatus = "failed"
@@ -368,50 +334,15 @@ func (s *Service) PullScheduleJob(store IssueStoreAdapter, job domain.ScheduleJo
 		return 0, nil, fmt.Errorf("sync already in progress")
 	}
 	defer s.endSync()
-	switch strings.ToLower(strings.TrimSpace(job.Source)) {
-	case "github":
-		count := 0
-		var last error
-		for _, repo := range store.Repositories() {
-			if repo.Provider == "github" && (job.ProjectID == "" || repo.ProjectID == job.ProjectID) {
-				n, err := s.pullGitHubIssues(store, repo)
-				count += n
-				if err != nil {
-					last = err
-				}
-			}
-		}
-		return count, nil, last
-	case "gongfeng":
-		count := 0
-		var last error
-		for _, repo := range store.Repositories() {
-			if job.ProjectID != "" && repo.ProjectID != job.ProjectID {
-				continue
-			}
-			if repo.Provider != "gongfeng" || repo.GongfengProjectID == "" {
-				continue
-			}
-			client, _, err := s.trackerClientForProject("gongfeng", repo.ProjectID)
-			if err != nil {
-				last = err
-				continue
-			}
-			n, err := s.pullGongfengIssues(client, store, repo)
-			count += n
-			if err != nil {
-				last = err
-			}
-		}
-		return count, nil, last
-	case "tapd":
-		if strings.TrimSpace(job.TAPDWorkspaceID) == "" || strings.TrimSpace(job.TAPDIterationID) == "" {
-			return 0, nil, fmt.Errorf("schedule job needs TAPD workspace and iteration")
-		}
-		return s.pullScheduledTAPDPool(store, job)
-	default:
-		return 0, nil, fmt.Errorf("unknown schedule source %q", job.Source)
+	driver := issueConnector(strings.ToLower(strings.TrimSpace(job.Source)))
+	if driver.repository != nil {
+		count, err := s.pullRepositories(store, driver.provider, job.ProjectID)
+		return count, nil, err
 	}
+	if driver.scheduledPool != nil {
+		return driver.scheduledPool(s, store, job)
+	}
+	return 0, nil, fmt.Errorf("unknown schedule source %q", job.Source)
 }
 
 // --- Gongfeng Issues ---
@@ -641,59 +572,64 @@ func (s *Service) WriteBackClarification(store IssueStoreAdapter, issue domain.I
 	if issue.ExternalRef == nil {
 		return nil
 	}
-	switch strings.ToLower(strings.TrimSpace(issue.Source)) {
-	case "gongfeng":
-		repo, ok := store.Repository(issue.RepositoryID)
-		if !ok || strings.TrimSpace(repo.GongfengProjectID) == "" {
-			return fmt.Errorf("issue must bind a valid gongfeng repository")
-		}
-		issueID, err := strconv.ParseInt(strings.TrimSpace(issue.ExternalRef.ExternalID), 10, 64)
-		if err != nil || issueID <= 0 {
-			return fmt.Errorf("gongfeng external issue id is invalid")
-		}
-		client, _, err := s.trackerClientForWriteBack("gongfeng", repo.ProjectID, issue)
-		if err != nil {
-			return err
-		}
-		_, err = client.CallTool("create_issue_note", map[string]any{
-			"project_id":   repo.GongfengProjectID,
-			"issue_id":     issueID,
-			"note_message": body,
-		})
-		return err
-	case "tapd":
-		project, ok := store.Project(issue.ProjectID)
-		if !ok {
-			return fmt.Errorf("project %q does not exist", issue.ProjectID)
-		}
-		workspaceID := tapdWorkspaceFromURL(issue.ExternalRef.ExternalURL)
-		if workspaceID == "" {
-			workspaceID = strings.TrimSpace(project.TAPDWorkspaceID)
-		}
-		if workspaceID == "" {
-			return fmt.Errorf("project %q needs tapdWorkspaceId configured", issue.ProjectID)
-		}
-		entryID := strings.TrimSpace(issue.ExternalRef.ExternalID)
-		if entryID == "" {
-			return fmt.Errorf("tapd external work item id is missing")
-		}
-		client, _, err := s.trackerClientForWriteBack("tapd", project.ID, issue)
-		if err != nil {
-			return err
-		}
-		_, err = client.CallTool("proxy_execute_tool", map[string]any{
-			"tool_name": "comments_create",
-			"tool_args": map[string]any{
-				"workspace_id": workspaceID,
-				"entry_type":   tapdExternalType(issue),
-				"entry_id":     entryID,
-				"description":  body,
-			},
-		})
-		return err
-	default:
+	driver := issueConnector(strings.ToLower(strings.TrimSpace(issue.Source)))
+	if driver.comment == nil {
 		return nil
 	}
+	return driver.comment(s, store, issue, body)
+}
+
+func (s *Service) commentGongfeng(store IssueStoreAdapter, issue domain.Issue, body string) error {
+	repo, ok := store.Repository(issue.RepositoryID)
+	if !ok || strings.TrimSpace(repo.GongfengProjectID) == "" {
+		return fmt.Errorf("issue must bind a valid gongfeng repository")
+	}
+	issueID, err := strconv.ParseInt(strings.TrimSpace(issue.ExternalRef.ExternalID), 10, 64)
+	if err != nil || issueID <= 0 {
+		return fmt.Errorf("gongfeng external issue id is invalid")
+	}
+	client, _, err := s.trackerClientForWriteBack("gongfeng", repo.ProjectID, issue)
+	if err != nil {
+		return err
+	}
+	_, err = client.CallTool("create_issue_note", map[string]any{
+		"project_id":   repo.GongfengProjectID,
+		"issue_id":     issueID,
+		"note_message": body,
+	})
+	return err
+}
+
+func (s *Service) commentTAPD(store IssueStoreAdapter, issue domain.Issue, body string) error {
+	project, ok := store.Project(issue.ProjectID)
+	if !ok {
+		return fmt.Errorf("project %q does not exist", issue.ProjectID)
+	}
+	workspaceID := tapdWorkspaceFromURL(issue.ExternalRef.ExternalURL)
+	if workspaceID == "" {
+		workspaceID = strings.TrimSpace(project.TAPDWorkspaceID)
+	}
+	if workspaceID == "" {
+		return fmt.Errorf("project %q needs tapdWorkspaceId configured", issue.ProjectID)
+	}
+	entryID := strings.TrimSpace(issue.ExternalRef.ExternalID)
+	if entryID == "" {
+		return fmt.Errorf("tapd external work item id is missing")
+	}
+	client, _, err := s.trackerClientForWriteBack("tapd", project.ID, issue)
+	if err != nil {
+		return err
+	}
+	_, err = client.CallTool("proxy_execute_tool", map[string]any{
+		"tool_name": "comments_create",
+		"tool_args": map[string]any{
+			"workspace_id": workspaceID,
+			"entry_type":   tapdExternalType(issue),
+			"entry_id":     entryID,
+			"description":  body,
+		},
+	})
+	return err
 }
 
 // --- TAPD Stories ---
@@ -959,6 +895,21 @@ func (s *Service) pullTAPDBugs(client *MCPClient, store IssueStoreAdapter, pool 
 		count++
 	}
 	return count, nil
+}
+
+// FindTAPDRecord returns the locally stored issue a TAPD web URL refers to —
+// the same record ImportTAPDStory would refresh. Importers use it to tell a
+// LOOP binding the story already had from one the import itself picks.
+func (s *Service) FindTAPDRecord(store IssueStoreAdapter, rawURL string) (domain.Issue, bool) {
+	ref, err := ParseTAPDStoryURL(rawURL)
+	if err != nil {
+		return domain.Issue{}, false
+	}
+	externalType := "story"
+	if ref.Kind == "bug" || ref.Kind == "task" {
+		externalType = ref.Kind
+	}
+	return findTAPDRecord(store, ref.StoryID, externalType, ref.WorkspaceID)
 }
 
 // ImportTAPDStory fetches one TAPD story, bug or task by pasted web URL and upserts it into
@@ -1903,6 +1854,11 @@ func applyExistingIssue(dst *domain.Issue, existing domain.Issue) {
 	}
 	if existing.BaseBranch != "" {
 		dst.BaseBranch = existing.BaseBranch
+	}
+	dst.ReferenceRepositoryIDs = append([]string(nil), existing.ReferenceRepositoryIDs...)
+	dst.SkipDefaultRepository = existing.SkipDefaultRepository
+	if existing.SkipDefaultRepository && len(existing.EffectiveRepositoryIDs()) == 0 {
+		dst.RepositoryID, dst.RepositoryIDs, dst.BaseBranch = "", nil, ""
 	}
 	dst.RepositoryBranches = maps.Clone(existing.RepositoryBranches)
 	dst.ExecutionRunnerID = existing.ExecutionRunnerID

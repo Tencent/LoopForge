@@ -170,8 +170,14 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 	interactive := request.Operation == domain.RunnerWorkspaceOperationPreparationRecord || request.Operation == domain.RunnerWorkspaceOperationPrepare || request.Operation == domain.RunnerWorkspaceOperationPreparationStatus || request.Operation == domain.RunnerWorkspaceOperationTerminal
 	transferAux := transfer && request.Operation != domain.RunnerWorkspaceOperationCheckpointExport && request.Operation != domain.RunnerWorkspaceOperationCheckpointCommit
 	restoreDuringExecution := e.ownsExecutionRestoreLease(run, request)
-	idleForCheckpoint := e.conversationWorkspaceIdle(run) &&
-		(run.Status != "waiting" || run.IsWorkspace() || !run.WorkspaceCleanedAt.IsZero() || e.ownsWorkspaceCheckpointLease(run, request))
+	idleForCheckpoint := false
+	if !interactive && !restoreDuringExecution && !transferAux && !artifactsAllowed {
+		if request.CheckpointLease != "" && request.Operation != domain.RunnerWorkspaceOperationReclaim {
+			idleForCheckpoint = e.leasedCheckpointIdle(run, request.CheckpointLease)
+		} else {
+			idleForCheckpoint = (probe || run.Status != "waiting" || run.IsWorkspace() || !run.WorkspaceCleanedAt.IsZero() || e.ownsWorkspaceCheckpointLease(run, request)) && e.conversationWorkspaceIdle(run)
+		}
+	}
 	if !probe && !interactive && (sharesWorkspace(run) || !artifactsAllowed && !transferAux && !restoreDuringExecution && !idleForCheckpoint) {
 		http.Error(w, "workspace in use", 409)
 		return
@@ -263,7 +269,7 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if probe {
-			if !restoreDuringExecution && !e.conversationWorkspaceIdle(run) {
+			if !restoreDuringExecution && !idleForCheckpoint {
 				result = domain.RunnerWorkspaceResponse{Status: 409, Code: domain.WorkspaceErrorBusy, Error: "workspace is still in use"}
 			} else {
 				result = runtime.WorkspaceCheckpointStatus(root)
@@ -283,7 +289,7 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 				http.Error(w, "workspace cleanup not reserved", 409)
 				return
 			}
-			if err := e.reclaimLocalRunWorkspace(run.ID, run.Status != "succeeded" && run.Status != "cancelled"); err != nil {
+			if err := e.reclaimLocalRunWorkspace(run, run.Status != "succeeded" && run.Status != "cancelled"); err != nil {
 				result.Error = err.Error()
 			} else {
 				result.Payload = json.RawMessage(`{"reclaimed":true}`)

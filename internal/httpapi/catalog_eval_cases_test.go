@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
+	"agentflow/internal/workspaceview"
 
 	"github.com/gin-gonic/gin"
 )
@@ -218,34 +219,34 @@ func TestWorkspacePathEdgeCases(t *testing.T) {
 		{"/absolute", false}, {"bad\x00path", false}, {"../outside", false}, {".env", false},
 		{"link", false}, {"file.txt", true}, {"dir", false},
 	} {
-		if _, _, err := resolveWorkspacePath(root, tc.path, tc.wantDir); err == nil {
+		if _, _, err := workspaceview.Resolve(root, tc.path, tc.wantDir); err == nil {
 			t.Errorf("path %q unexpectedly accepted", tc.path)
 		}
 	}
 	for _, path := range []string{".agentflow/private-home/x", ".agentflow/runtime/x", ".env.local", ".ssh/key", "id_rsa"} {
-		if !workspacePathSensitive(path) {
+		if !workspaceview.Sensitive(path) {
 			t.Errorf("sensitive path accepted: %s", path)
 		}
 	}
-	if workspacePathSensitive(".env.example") {
+	if workspaceview.Sensitive(".env.example") {
 		t.Fatal("environment example treated as secret")
 	}
-	if _, ok := safeGitObjectID("abcdef0"); !ok {
+	if _, ok := workspaceview.ObjectID("abcdef0"); !ok {
 		t.Fatal("safe object rejected")
 	}
 	for _, id := range []string{"short", "abcdefg", strings.Repeat("a", 65)} {
-		if _, ok := safeGitObjectID(id); ok {
+		if _, ok := workspaceview.ObjectID(id); ok {
 			t.Errorf("unsafe object accepted: %s", id)
 		}
 	}
 	for _, path := range []string{"/absolute", "../outside", ".git/config", "bad\x00path"} {
-		if _, err := workspaceLogicalPath(path); err == nil {
+		if _, err := workspaceview.LogicalPath(path); err == nil {
 			t.Errorf("unsafe logical path accepted: %q", path)
 		}
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := searchWorkspace(cancelled, root, "text"); err == nil {
+	if _, _, err := workspaceview.Search(cancelled, root, "text"); err == nil {
 		t.Fatal("cancelled workspace search succeeded")
 	}
 }
@@ -743,6 +744,23 @@ func TestCatalogRemainingReachableBranches(t *testing.T) {
 	}
 }
 
+// Keep the identity store available so the request reaches token persistence.
+// A fully closed repository must instead fail the browser session check.
+func TestAuthenticatedTokenSaveFailure(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	tokens := &tokenHandlers{deps: &deps{repo: f.s, engine: f.e}}
+	if err := f.s.DB.Exec(`CREATE TRIGGER deny_token BEFORE INSERT ON api_tokens BEGIN SELECT RAISE(ABORT,'simulated token write failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := cvBDirectHandlerRequest(t, f, http.MethodPost, "/tokens", map[string]any{"name": "unwritable", "expiresInDays": 1}, tokens.authTokens, nil, true)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "保存 Token 失败") {
+		t.Fatalf("token write failure: %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `"token":`) || len(f.s.APITokens(f.user.ID)) != 0 {
+		t.Fatal("failed token write leaked or persisted a token")
+	}
+}
+
 func TestClosedRepositoryErrorResponses(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	f.s.Close()
@@ -769,7 +787,7 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 		{http.MethodPost, "/runner-tasks/id/cancel", nil, runners.runnerTaskCancel,
 			map[string]string{"id": "id"}, http.StatusInternalServerError},
 		{http.MethodPost, "/tokens", map[string]any{"name": "closed", "expiresInDays": 1},
-			tokens.authTokens, nil, http.StatusInternalServerError},
+			tokens.authTokens, nil, http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		rec := cvBDirectHandlerRequest(t, f, tc.method, tc.path, tc.body, tc.handler, tc.params, true)
@@ -779,8 +797,13 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 	}
 	server := &Server{deps: d}
 	rec := cvBDirectHandlerRequest(t, f, http.MethodGet, "/bootstrap", nil, server.bootstrap, nil, true)
-	if rec.Code != http.StatusBadRequest {
+	// The bootstrap handler answers repository failures with a sanitized 503
+	// instead of echoing the underlying storage error.
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("closed bootstrap = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "服务暂时不可用") || strings.Contains(body, "closed") {
+		t.Errorf("closed bootstrap body not sanitized: %s", body)
 	}
 }
 

@@ -29,7 +29,9 @@ func (e *Engine) foreignWorkspaceBind(r domain.Run) bool {
 	if boundRoot == "" {
 		return false
 	}
-	return boundRoot != e.sandboxes.Root() || host != e.workspaceHost
+	// Legacy platform checkouts had a root and an empty host.
+	host = strings.TrimSpace(host)
+	return boundRoot != e.sandboxes.Root() || host != "" && host != e.workspaceHost
 }
 
 // workspaceBlocked reports whether a foreign bind must still be honoured: the
@@ -86,6 +88,9 @@ func (e *Engine) acquireLease(r domain.Run) (domain.Run, error) {
 	if !ok {
 		return domain.Run{}, fmt.Errorf("run not found")
 	}
+	if current.OwnerInstanceID != instanceID {
+		return domain.Run{}, repo.ErrRunLeaseLost
+	}
 	return current, nil
 }
 
@@ -121,15 +126,16 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 	// Promotion is per bucket; a failing bucket still returns the others and
 	// must not stop interrupted-run recovery below.
 	e.promoteQueuedRuns()
-	// This scan repeats every few seconds; artifact bodies are not needed here.
-	for _, listed := range e.repo.Runs() {
-		if listed.IsWorkspace() || listed.HistoricalGroup() {
-			continue
-		}
+	candidates, err := e.repo.RunRecoveryCandidates()
+	if err != nil {
+		log.Printf("list recovery candidates: %v", err)
+		return resumed
+	}
+	for _, listed := range candidates {
 		// Approval and operator-paused Runs normally have no scheduler. A cancel
 		// request that raced with the last worker write must therefore be claimed
 		// and settled by the recovery loop instead of waiting forever.
-		if listed.Status == "waiting" && !listed.CancelRequested && alignRunWaitingApproval(listed) {
+		if listed.Status == "waiting" && !listed.CancelRequested && alignOnlyRun(listed) {
 			r, ok := e.repo.RunProgress(listed.ID)
 			if !ok || r.Status != "waiting" || r.CancelRequested || !alignRunWaitingApproval(r) {
 				continue
@@ -230,15 +236,15 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 		}
 		if e.workspaceLost(acquired) && !borrowsConversationWorkspace(acquired) {
 			message := e.workspaceLostMessage(acquired)
-			// Move the bind here so a rerun starts from a fresh checkout
-			// instead of failing on the dead host again. A child follows its
-			// parent's bind, which the parent's own recovery moves.
-			if !sharesWorkspace(acquired) {
+			// Persist the failure before moving the bind for a future rerun.
+			// Otherwise a rejected write or crash between the two operations
+			// makes an empty checkout look safe for the next recovery pass.
+			// A child keeps using the bind owned by its parent.
+			if e.settleOrphan(r.ID, message) && !sharesWorkspace(acquired) {
 				if err := e.rebindWorkspaceHere(acquired, true); err != nil {
 					log.Printf("rebind lost workspace %s: %v", r.ID, err)
 				}
 			}
-			e.settleOrphan(r.ID, message)
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
@@ -265,13 +271,30 @@ func (e *Engine) ActiveRunCount() int {
 	return len(e.running)
 }
 
+// The guard survives a normal restart but expires if this host never returns.
+// Same-host workers with the original root bypass foreignWorkspaceBind.
+const workspaceRestartGrace = time.Minute
+
+func (e *Engine) guardDrainingHost() {
+	defer e.execLocks.lock("instance-heartbeat")()
+	e.mu.Lock()
+	id, host, enabled := e.instanceID, e.workspaceHost, e.executeRuns
+	e.mu.Unlock()
+	if !enabled || host == "" {
+		_ = e.repo.DeleteEngineInstance(id)
+		return
+	}
+	if err := e.repo.ProtectDrainingHost(id, host, workspaceRestartGrace); err != nil {
+		log.Printf("protect draining workspace host %q: %v", host, err)
+	}
+}
+
 // Drain stops claiming work and parks in-flight runs so a replacement worker
 // can resume them. Waiting for CodeBuddy nodes to finish would outlive
 // systemd TimeoutStopSec and get the process SIGKILL'd mid-exec.
 func (e *Engine) Drain(ctx context.Context) error {
 	e.mu.Lock()
 	e.draining = true
-	instanceID := e.instanceID
 	cancels := make([]context.CancelFunc, 0, len(e.running))
 	for _, cancel := range e.running {
 		if cancel != nil {
@@ -279,14 +302,16 @@ func (e *Engine) Drain(ctx context.Context) error {
 		}
 	}
 	e.mu.Unlock()
-	_ = e.repo.DeleteEngineInstance(instanceID)
+	e.guardDrainingHost()
+	refresh := time.NewTicker(workspaceRestartGrace / 2)
+	defer refresh.Stop()
 	for _, cancel := range cancels {
 		cancel()
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if e.ActiveRunCount() == 0 {
+		if e.ActiveRunCount() == 0 && !e.preview.Finalizing() {
 			e.detachAllRunEnvironments()
 			return nil
 		}
@@ -294,6 +319,8 @@ func (e *Engine) Drain(ctx context.Context) error {
 		case <-ctx.Done():
 			e.detachAllRunEnvironments()
 			return ctx.Err()
+		case <-refresh.C:
+			e.guardDrainingHost()
 		case <-ticker.C:
 		}
 	}

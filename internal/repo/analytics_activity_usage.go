@@ -18,9 +18,21 @@ type analyticsUsageMessage struct {
 type analyticsUsageRow struct {
 	ID       string
 	Messages []byte
+	Compact  bool
 }
 
 var noAnalyticsUsageProjection atomic.Bool
+
+// Project the same compact fields for rows-only sessions. The binary payload
+// is converted to UTF-8 before MySQL's JSON functions inspect it.
+func (r *AnalyticsRepo) assistantUsageProjection(legacy string) string {
+	expr := `(SELECT json_group_array(json_object('index',m.position,'createdAt',json_extract(CAST(m.payload AS TEXT),'$.createdAt'),'startedAt',json_extract(CAST(m.payload AS TEXT),'$.startedAt'),'usage',json_extract(CAST(m.payload AS TEXT),'$.usage'))) FROM assistant_messages m WHERE m.session_id=s.id AND json_extract(CAST(m.payload AS TEXT),'$.role')='assistant')`
+	if r.isMySQL() {
+		expr = `(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('index',m.position,'createdAt',JSON_EXTRACT(CONVERT(m.payload USING utf8mb4),'$.createdAt'),'startedAt',JSON_EXTRACT(CONVERT(m.payload USING utf8mb4),'$.startedAt'),'usage',JSON_EXTRACT(CONVERT(m.payload USING utf8mb4),'$.usage'))),JSON_ARRAY()) FROM assistant_messages m WHERE m.session_id=s.id AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(m.payload USING utf8mb4),'$.role'))='assistant')`
+	}
+	const compact = "JSON_EXTRACT(s.payload,'$._messageRowsV2') IS NOT NULL"
+	return "s.id," + compact + " AS compact,CASE WHEN " + compact + " THEN " + expr + " ELSE " + legacy + " END AS messages"
+}
 
 // Project only reply timestamps and usage, never content or tool output.
 // MySQL 5.7 lacks JSON_TABLE; its read-only fallback reads bounded batches.
@@ -34,7 +46,7 @@ func (r *AnalyticsRepo) analyticsSessionUsage(ids []string, visit func(string, [
 			if r.isMySQL() {
 				expr = `(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('index',m.pos-1,'createdAt',JSON_EXTRACT(s.payload,CONCAT('$.messages[',m.pos-1,'].createdAt')),'startedAt',JSON_EXTRACT(s.payload,CONCAT('$.messages[',m.pos-1,'].startedAt')),'usage',JSON_EXTRACT(s.payload,CONCAT('$.messages[',m.pos-1,'].usage')))),JSON_ARRAY()) FROM JSON_TABLE(s.payload,'$.messages[*]' COLUMNS(pos FOR ORDINALITY,role VARCHAR(32) PATH '$.role')) m WHERE m.role='assistant')`
 			}
-			err := r.DB.Table("assistant_sessions s").Select("s.id, "+expr+" AS messages").Where("s.id IN ?", batch).Scan(&rows).Error
+			err := r.DB.Table("assistant_sessions s").Select(r.assistantUsageProjection(expr)).Where("s.id IN ?", batch).Scan(&rows).Error
 			if err != nil {
 				if !r.isMySQL() || !summaryProjectionUnsupported(err) {
 					return err
@@ -45,14 +57,14 @@ func (r *AnalyticsRepo) analyticsSessionUsage(ids []string, visit func(string, [
 		}
 		if !projected {
 			rows = nil
-			if err := r.DB.Table("assistant_sessions").Select("id, JSON_EXTRACT(payload,'$.messages') AS messages").Where("id IN ?", batch).Scan(&rows).Error; err != nil {
+			if err := r.DB.Table("assistant_sessions s").Select(r.assistantUsageProjection("JSON_EXTRACT(s.payload,'$.messages')")).Where("s.id IN ?", batch).Scan(&rows).Error; err != nil {
 				return err
 			}
 		}
 		for _, row := range rows {
 			var messages []analyticsUsageMessage
 			if len(row.Messages) > 0 {
-				if projected {
+				if projected || row.Compact {
 					if err := json.Unmarshal(row.Messages, &messages); err != nil {
 						return err
 					}

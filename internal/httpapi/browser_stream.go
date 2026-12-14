@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 
 	"github.com/gin-gonic/gin"
@@ -47,9 +48,11 @@ type browserStreamMessage struct {
 }
 
 type browserStream struct {
-	h       *browserHandlers
-	ws      *websocket.Conn
-	writeMu sync.Mutex
+	h         *browserHandlers
+	ws        *websocket.Conn
+	writeMu   sync.Mutex
+	publishMu sync.Mutex
+	wake      chan struct{}
 
 	runID string
 
@@ -60,7 +63,7 @@ type browserStream struct {
 	meta  []byte
 }
 
-// stream serves GET /api/runs/:id/browser/stream. Binary messages are JPEG
+// stream serves GET /api/runs/:id/browser/stream. Binary messages are JPEG or PNG
 // frames; text messages carry the remaining state or an operation error. The
 // panel sends BrowserRequest JSON for input and navigation.
 func (h *browserHandlers) stream(c *gin.Context) {
@@ -82,12 +85,12 @@ func (h *browserHandlers) stream(c *gin.Context) {
 	defer ws.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := &browserStream{h: h, ws: ws, runID: run.ID, run: run, runAt: time.Now()}
+	s := &browserStream{h: h, ws: ws, wake: make(chan struct{}, 1), runID: run.ID, run: run, runAt: time.Now()}
 	commands := make(chan domain.BrowserRequest, 64)
 	go s.read(cancel, commands)
 	go s.execute(ctx, cancel, commands, control)
 	go s.ping(ctx, cancel)
-	go s.watchAccount(ctx, cancel, user.LoginName)
+	go s.watchAccount(ctx, cancel, *user)
 	s.frames(ctx, cancel)
 }
 
@@ -152,15 +155,27 @@ func (s *browserStream) execute(ctx context.Context, cancel context.CancelFunc, 
 			}
 			continue
 		}
+		// The frame pipeline already pulls the screen. Avoid sending the
+		// entire previous image back through the runner on every pointer move.
+		observed := s.latest()
+		if req.Operation == "input" {
+			req.After = observed
+		}
 		s.h.touchWorkspace(s.runID)
 		payload, opErr := s.h.dispatch(ctx, s.currentRun(false), req)
 		if ctx.Err() != nil {
 			return
 		}
-		available, err := s.publish(payload)
+		available, err := s.publish(payload, observed)
 		if err != nil {
 			cancel()
 			return
+		}
+		if req.Ensure && available {
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
 		}
 		if req.Ensure && !available && opErr == "" {
 			// An unchanged state is not re-sent, so a failed start must answer.
@@ -175,19 +190,22 @@ func (s *browserStream) execute(ctx context.Context, cancel context.CancelFunc, 
 	}
 }
 
+func (s *browserStream) latest() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seq
+}
+
 func (s *browserStream) frames(ctx context.Context, cancel context.CancelFunc) {
 	pull := func(ctx context.Context, after int64) json.RawMessage {
 		payload, _ := s.h.dispatch(ctx, s.currentRun(false), domain.BrowserRequest{Operation: "frame", After: after, WaitMs: 3000})
 		return payload
 	}
-	err := pipelineFrames(ctx, browserStreamFramePulls, pull, s.publish, func() int64 {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.seq
-	}, func() bool {
+	err := pipelineFrames(ctx, browserStreamFramePulls, pull, s.publish, s.latest, func() bool {
 		select {
 		case <-ctx.Done():
 			return false
+		case <-s.wake:
 		case <-time.After(browserStreamRetry):
 		}
 		s.currentRun(true)
@@ -216,13 +234,14 @@ func pipelineFrames(
 	ctx context.Context,
 	pulls int,
 	pull func(context.Context, int64) json.RawMessage,
-	publish func(json.RawMessage) (bool, error),
+	publish func(json.RawMessage, int64) (bool, error),
 	latest func() int64,
 	retry func() bool,
 ) error {
 	type answer struct {
-		after   int64
-		payload json.RawMessage
+		observed int64
+		after    int64
+		payload  json.RawMessage
 	}
 	results := make(chan answer, pulls)
 	var issued time.Time
@@ -240,7 +259,8 @@ func pipelineFrames(
 				}
 			}
 			issued = time.Now()
-			after := latest()
+			observed := latest()
+			after := observed
 			for waiting[after] {
 				after++
 			}
@@ -248,7 +268,7 @@ func pipelineFrames(
 			go func() {
 				payload := pull(ctx, after)
 				select {
-				case results <- answer{after, payload}:
+				case results <- answer{observed, after, payload}:
 				case <-ctx.Done():
 				}
 			}()
@@ -267,7 +287,7 @@ func pipelineFrames(
 		case got = <-results:
 		}
 		delete(waiting, got.after)
-		available, err := publish(got.payload)
+		available, err := publish(got.payload, got.observed)
 		if err != nil {
 			return err
 		}
@@ -296,8 +316,8 @@ func (s *browserStream) ping(ctx context.Context, cancel context.CancelFunc) {
 	}
 }
 
-// watchAccount closes the stream once its viewer's account is 停用.
-func (s *browserStream) watchAccount(ctx context.Context, cancel context.CancelFunc, login string) {
+// watchAccount closes the stream after a disabled account or expired session.
+func (s *browserStream) watchAccount(ctx context.Context, cancel context.CancelFunc, viewer auth.User) {
 	ticker := time.NewTicker(browserStreamAccountCheck)
 	defer ticker.Stop()
 	for {
@@ -305,8 +325,12 @@ func (s *browserStream) watchAccount(ctx context.Context, cancel context.CancelF
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if s.h.loginDisabled(login) {
-				_ = s.send(browserStreamMessage{Type: "error", Error: accountDisabledMessage})
+			if status := s.h.resolveSession(&viewer); status != sessionValid {
+				msg := "登录已失效，请重新登录"
+				if status == sessionDisabled {
+					msg = accountDisabledMessage
+				}
+				_ = s.send(browserStreamMessage{Type: "error", Error: msg})
 				cancel()
 				return
 			}
@@ -329,17 +353,28 @@ func (s *browserStream) currentRun(force bool) domain.Run {
 }
 
 // publish sends the state when it changed and a frame newer than the last one.
-func (s *browserStream) publish(payload json.RawMessage) (bool, error) {
+func (s *browserStream) publish(payload json.RawMessage, observed int64) (bool, error) {
 	var state domain.BrowserState
 	if json.Unmarshal(payload, &state) != nil {
 		return false, nil
 	}
+	// A command reply and multiple long polls may race each other.
+	// Keep each metadata/image pair in order, without holding the run lock
+	// across a websocket write.
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
 	frame, seq := state.Frame, state.Seq
 	state.Frame, state.Seq = "", 0
 	meta, _ := json.Marshal(browserStreamMessage{Type: "state", State: &state})
 	s.mu.Lock()
-	if seq < s.seq {
-		// The browser view was reopened and its sequence restarted.
+	// Only a response to a request sent at the current sequence can
+	// signal a restart. A late empty input reply must not reset a newer
+	// still. The poll threshold may be higher than the observed sequence.
+	if observed > s.seq || ((!state.Available || seq < s.seq) && (observed != s.seq || frame != "")) {
+		s.mu.Unlock()
+		return true, nil
+	}
+	if !state.Available || seq < s.seq {
 		s.seq = 0
 	}
 	fresh := frame != "" && seq > s.seq
@@ -357,8 +392,8 @@ func (s *browserStream) publish(payload json.RawMessage) (bool, error) {
 		}
 	}
 	if fresh {
-		if jpeg, err := base64.StdEncoding.DecodeString(frame); err == nil {
-			if err := s.write(websocket.BinaryMessage, jpeg); err != nil {
+		if pixels, err := base64.StdEncoding.DecodeString(frame); err == nil {
+			if err := s.write(websocket.BinaryMessage, pixels); err != nil {
 				return state.Available, err
 			}
 		}

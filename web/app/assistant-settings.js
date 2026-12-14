@@ -1,4 +1,4 @@
-// AI 助手设置：生成中消息的发送方式、主动派发、对话工作区倾向、绑定技能、记忆、帮我批准审查模型（跟随当前对话 / 自定义 CLI / 自定义 API），以及每轮自定义规则。只对当前用户生效。
+// AI 助手设置：生成中消息的发送方式、主动派发、对话工作区倾向、绑定技能、记忆、帮我批准审查模型（跟随当前对话 / 自定义 CLI / 自定义 API），以及每轮自定义规则。团队记忆按项目成员权限管理。
 const ASSISTANT_RULES_MAX=4000;
 const ASSISTANT_MEMORY_MAX=4000;
 const ASSISTANT_SKILLS_MAX=20;
@@ -11,10 +11,10 @@ const ASSISTANT_REVIEW_MODES=[
  {id:'api',label:'自定义 API 和模型'},
 ];
 const ASSISTANT_REVIEW_PROTOCOLS=[
- {id:'chat',label:'OpenAI 兼容（Chat Completions）',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-4.1-mini、deepseek-chat'},
- {id:'responses',label:'OpenAI（Responses）',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-5.4-mini、gpt-4.1-mini'},
- {id:'messages',label:'Anthropic（Messages）',basePlaceholder:'例如 https://gateway.example.com（留空用 Anthropic 官方）',modelPlaceholder:'例如 claude-haiku-4-5'},
- {id:'gemini',label:'Google Gemini',basePlaceholder:'留空用 Gemini 官方地址，或填写代理 Base URL',modelPlaceholder:'例如 gemini-2.5-flash'},
+ {id:'chat',label:'OpenAI 兼容（Chat Completions）',labelEn:'OpenAI-compatible (Chat Completions)',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-4.1-mini、deepseek-chat'},
+ {id:'responses',label:'OpenAI（Responses）',labelEn:'OpenAI (Responses)',basePlaceholder:'例如 https://gateway.example.com/v1（留空用 OpenAI 官方）',modelPlaceholder:'例如 gpt-5.4-mini、gpt-4.1-mini'},
+ {id:'messages',label:'Anthropic（Messages）',labelEn:'Anthropic (Messages)',basePlaceholder:'例如 https://gateway.example.com（留空用 Anthropic 官方）',modelPlaceholder:'例如 claude-haiku-4-5'},
+ {id:'gemini',label:'Google Gemini',labelEn:'Google Gemini',basePlaceholder:'留空用 Gemini 官方地址，或填写代理 Base URL',modelPlaceholder:'例如 gemini-2.5-flash'},
 ];
 const ASSISTANT_ENGINE_ICONS={
  codebuddy:'/images/credentials/codebuddy.svg',
@@ -161,7 +161,7 @@ function assistantPrefsDraft(form){
   approvalReviewModel:String(form.approvalReviewModel?.value||'').trim(),
   instructions:form.instructions.value.trim(),
  };
- // 记忆：Main Bot 可能已经在别的对话里更新过；只提交用户在本页改过的字段，
+ // 个人偏好可能已在其他设备更新；只提交用户在本页改过的字段，
  // 省略的字段服务端保留当前值，避免旧内容把较新的记忆覆盖回去。
  if(form.memoryEnabled&&assistantPrefsUI.saved){
   const enabled=form.memoryEnabled.checked;
@@ -213,9 +213,10 @@ function assistantPrefsDirty(form){
 // Skills the user can bind, as listed by /api/assistant/preferences/skills
 // with the same rule the save endpoint checks.
 function assistantSkillOptions(){
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  return (assistantPrefsUI.skills||[]).filter(s=>s?.id).map(s=>({
   id:s.id,name:s.name||s.id,description:String(s.description||'').trim(),
-  scope:s.shared?'共享技能':(s.projectName||s.projectId),
+  scope:s.shared?t('共享技能','Shared skill'):(s.projectName||s.projectId),
  }));
 }
 function assistantSavedSkillIds(saved){
@@ -227,24 +228,76 @@ function assistantSkillsCountText(n){
  return t(`已选 ${n} / ${ASSISTANT_SKILLS_MAX}`,`${n} / ${ASSISTANT_SKILLS_MAX} selected`);
 }
 function assistantSkillsPanelHTML(p){
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  const options=assistantSkillOptions();
  const bound=new Set(p.skills||[]);
  const checked=options.filter(o=>bound.has(o.id)).length;
- const rows=options.map(o=>`<label class="asst-skill-row"><input type="checkbox" name="boundSkill" value="${escapeHTML(o.id)}" ${bound.has(o.id)?'checked':''}><span><b>${escapeHTML(o.name)}</b><small><em data-i18n-data>${escapeHTML(o.scope)}</em>${o.description?` · <span data-i18n-data>${escapeHTML(o.description)}</span>`:''}</small></span></label>`).join('');
- return `<section class="asst-panel"><header class="asst-panel-head"><h2>绑定技能和 MCP</h2><p>绑定的技能每轮都会交给 AI 助手，任务对得上时它会主动加载，不用每次 @。项目技能只在所属项目的对话里生效。</p></header>
-  <div id="assistantPrefsSkills" class="asst-skill-list">${rows||'<p class="asst-review-note">还没有可以绑定的技能，可以先到「能力资产 · 技能」创建或安装。</p>'}</div>
+ const rows=options.map(o=>`<label class="asst-skill-row"><input type="checkbox" name="boundSkill" value="${escapeHTML(o.id)}" ${bound.has(o.id)?'checked':''}><span><b data-i18n-skip>${escapeHTML(o.name)}</b><small><em data-i18n-skip>${escapeHTML(o.scope)}</em>${o.description?` · <span data-i18n-skip>${escapeHTML(o.description)}</span>`:''}</small></span></label>`).join('');
+ const empty=t('还没有可以绑定的技能，可以先到「能力资产 · 技能」创建或安装。','No bindable skills yet. Create or install one under “Assets · Skills”.');
+ return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('绑定技能和 MCP','Skills and MCP')}</h2><p>${t('绑定的技能每轮都会交给 AI 助手，任务对得上时它会主动加载，不用每次 @。项目技能只在所属项目的对话里生效。','Bound skills go to the AI assistant every turn; it loads them automatically when they fit the task, so you do not have to @ them. Project skills only apply to conversations in their own project.')}</p></header>
+  <div id="assistantPrefsSkills" class="asst-skill-list">${rows||`<p class="asst-review-note">${empty}</p>`}</div>
   ${options.length?`<div class="asst-rules-foot"><span id="assistantPrefsSkillsCount" class="asst-count">${assistantSkillsCountText(checked)}</span></div>`:''}
-  <p class="asst-review-note asst-mcp-note">MCP 无需单独绑定：当前项目接入的 HTTP MCP 和你在「能力资产 · MCP」添加的个人 MCP，会自动挂载到 AI 助手的每轮对话。<button type="button" class="asst-link-btn" id="assistantPrefsManageMcp">管理 MCP</button></p>
+  <p class="asst-review-note asst-mcp-note">${t('MCP 无需单独绑定：当前项目接入的 HTTP MCP 和你在「能力资产 · MCP」添加的个人 MCP，会自动挂载到 AI 助手的每轮对话。','No separate MCP binding: HTTP MCPs connected to this project and personal MCPs you added under “Assets · MCP” are attached to every assistant turn automatically.')}<button type="button" class="asst-link-btn" id="assistantPrefsManageMcp">${t('管理 MCP','Manage MCP')}</button></p>
  </section>`;
 }
 function assistantMemoryPanelHTML(p){
+ const t=(zh,en)=>typeof lfT==='function'?lfT(zh,en):zh;
  const memory=p.memory||'';
- return `<section class="asst-panel"><header class="asst-panel-head"><h2>记忆</h2><p>打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。</p></header>
-  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled','跨会话记忆','关闭后 AI 助手不再读取或更新记忆，已有内容会保留。',p.memoryEnabled)}</div>
-  <label class="asst-rules-label" for="assistantPrefsMemory">记忆内容</label>
-  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。">${escapeHTML(memory)}</textarea>
-  <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div></section>`;
+ return `<section class="asst-panel"><header class="asst-panel-head"><h2>${t('记忆','Memory')}</h2>
+  <p>${t('管理个人偏好和项目约定。可以逐条确认、暂停或删除。','Manage personal preferences and shared conventions. Confirm, pause or remove entries individually.')}</p></header>
+  <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled',t('个人对话的跨会话记忆','Memory across sessions in personal chats'),t('关闭后保留已有记忆，不影响团队。修改开关后请保存设置。','Turning this off keeps existing entries and leaves team settings unchanged. Save settings to apply.'),p.memoryEnabled)}</div>
+  <details class="lf-mem-legacy" ${memory?'open':''}>
+   <summary>${t('个人偏好 · 仅自己可见','Private preferences')}</summary>
+   <label class="asst-rules-label" for="assistantPrefsMemory">${t('偏好随页面设置一起保存','Memory content is saved with your settings')}</label>
+   <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="3" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="${t('例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。','e.g. I mainly maintain the LoopForge backend; write commit messages in English; include test commands in PR descriptions.')}">${escapeHTML(memory)}</textarea>
+   <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div>
+  </details>
+  <div id="assistantMemoryLibrary"></div></section>`;
 }
+
+// The memory library saves independently of the preference form. Dispose
+// before replacing its host and on navigation, including delayed imports.
+async function mountAssistantMemoryLibrary(){
+ const box=document.querySelector('#assistantMemoryLibrary');
+ if(!box||!box.isConnected||assistantPrefsUI.memoryCleanup||!assistantPrefsSignedIn())return;
+ const user=Number(state.currentUser.id);
+ const view=document.querySelector('#assistantView');
+ let disposed=false,unmount;
+ const cleanup=()=>{
+  disposed=true;
+  observer.disconnect();
+  unmount?.();
+  if(assistantPrefsUI.memoryCleanup===cleanup)assistantPrefsUI.memoryCleanup=null;
+ };
+ const observer=new MutationObserver(()=>{
+  if(!box.isConnected||state.currentView!=='assistant'||Number(state.currentUser?.id)!==user)cleanup();
+ });
+ observer.observe(view,{attributes:true,attributeFilter:['class']});
+ observer.observe(document.querySelector('#assistantContent'),{childList:true});
+ assistantPrefsUI.memoryCleanup=cleanup;
+ try{
+  const {mountMemories}=await import('/chatbot/workspace.js');
+  if(disposed||!box.isConnected||Number(state.currentUser?.id)!==user)return;
+  const projects=(state.data.projects||[]).filter(p=>!p.restricted&&projectPeopleIds(p).includes(user));
+  unmount=mountMemories(box,{
+   request:api,t:lfT,enabled:!!assistantPrefsUI.saved?.memoryEnabled,active:state.projectFilter,
+   author:id=>userDisplay(userById(id))||lfT('项目成员','Project member'),
+   projects:projects.map(p=>({id:p.id,name:projectDisplayName(p)}))
+  });
+ }catch{
+  if(disposed||!box.isConnected)return;
+  cleanup();
+  const retry=document.createElement('button');
+  retry.type='button';retry.className='button';
+  retry.textContent=typeof lfT==='function'?lfT('重新加载记忆','Reload memory'):'重新加载记忆';
+  retry.onclick=()=>{box.replaceChildren();mountAssistantMemoryLibrary()};
+  box.replaceChildren(retry);
+ }
+}
+function editingAssistantMemory(){
+ return !!document.querySelector('#assistantMemoryLibrary [data-editing="true"]');
+}
+
 function assistantPrefsSwitchRow(name,title,help,on){
  return `<label class="asst-switch-row"><span><b>${title}</b><small>${help}</small></span><input type="checkbox" role="switch" name="${name}" ${on?'checked':''}></label>`;
 }
@@ -370,7 +423,7 @@ function assistantReviewApiBoxHTML(mode,saved){
  const hidden=mode==='api'?'':' hidden';
  const cfg=assistantReviewSavedApi(saved);
  const meta=assistantReviewProtocolMeta(cfg.protocol);
- const protocolOptions=ASSISTANT_REVIEW_PROTOCOLS.map(p=>`<option value="${escapeHTML(p.id)}" ${cfg.protocol===p.id?'selected':''}>${escapeHTML(p.label)}</option>`).join('');
+ const protocolOptions=ASSISTANT_REVIEW_PROTOCOLS.map(p=>`<option value="${escapeHTML(p.id)}" ${cfg.protocol===p.id?'selected':''}>${escapeHTML(typeof lfT==='function'?lfT(p.label,p.labelEn):p.label)}</option>`).join('');
  const keyAction=cfg.apiKeyConfigured?`<button type="button" class="asst-key-clear" id="assistantPrefsApiKeyClearBtn" data-clear-state="0">清除已存 Key</button>`:'';
  const keyPlaceholder=cfg.apiKeyConfigured?'已配置，留空保持不变':'填写 API Key（仅用于帮我批准审查）';
  return `<div id="assistantPrefsReviewApiBox" class="asst-review-sub"${hidden}>
@@ -419,7 +472,8 @@ function assistantPrefsFormHTML(p){
   <div class="asst-actions"><button type="submit" class="button primary" id="assistantPrefsSave" disabled>${assistantPrefsUI.saving?'保存中…':'保存'}</button></div>
  </fieldset></form>`;
 }
-function destroyAssistantSelects(){
+function destroyAssistantSelects(keepMemory=false){
+ if(!keepMemory)assistantPrefsUI.memoryCleanup?.();
  for(const api of assistantPrefsUI.selectApis||[]){try{api?.destroy?.()}catch{}}
  assistantPrefsUI.selectApis=[];
  if(typeof assistantPrefsUI.docCleanup==='function'){
@@ -495,14 +549,36 @@ function captureAssistantPrefsRenderModel(form){
   skills:typeof form.querySelectorAll==='function'&&form.querySelector?.('#assistantPrefsSkills')?[...form.querySelectorAll('input[name="boundSkill"]:checked')].map(input=>input.value):(saved.skills||[]),
  };
 }
-function renderAssistantSettings(draftOverride){
- const host=document.querySelector('#assistantContent');if(!host)return;
+// A settings request belongs to the signed-in user, including its optional
+// catalogs. Never reuse a previous user's pending form after a session change.
+function bindAssistantPrefsOwner(){
+ const owner=assistantPrefsSignedIn()?String(state.currentUser.id):'';
+ const prev=assistantPrefsUI.owner;
+ assistantPrefsUI.owner=owner;
+ if(prev===undefined||prev===owner)return false;
+ assistantPrefsRevision++;
  destroyAssistantSelects();
+ Object.assign(assistantPrefsUI,{saved:null,loading:false,saving:false,error:'',skills:[],
+   skillsLoaded:false,probeModels:null,probeToken:assistantPrefsUI.probeToken+1});
+ document.querySelector('#assistantContent')?.replaceChildren();
+ return true;
+}
+function renderAssistantSettings(draftOverride,refreshCatalogs=false){
+ if(bindAssistantPrefsOwner()&&assistantPrefsSignedIn())return loadAssistantSettings();
+ const host=document.querySelector('#assistantContent');if(!host)return;
+ // A late catalog response changes the form controls only. Keep the live
+ // React root and its in-flight request for this user and this view.
+ const memory=refreshCatalogs&&assistantPrefsSignedIn()&&state.currentView==='assistant'&&assistantPrefsUI.memoryCleanup
+   ?host.querySelector('#assistantMemoryLibrary'):null;
+ destroyAssistantSelects(!!memory);
  if(!assistantPrefsSignedIn()){host.innerHTML='<section class="asst-panel asst-empty"><p>登录后可以设置 AI 助手。</p></section>';return}
  if(assistantPrefsUI.error&&!assistantPrefsUI.saved){host.innerHTML=`<section class="asst-panel asst-empty"><p>${escapeHTML(assistantPrefsUI.error)}</p><button type="button" class="button" data-assistant-prefs-retry>重试</button></section>`;host.querySelector('[data-assistant-prefs-retry]').onclick=loadAssistantSettings;return}
  if(!assistantPrefsUI.saved){host.innerHTML='<section class="asst-panel asst-empty"><p>正在读取设置…</p></section>';return}
  const viewModel=draftOverride||assistantPrefsUI.saved;
  host.innerHTML=assistantPrefsFormHTML(viewModel);
+ const slot=host.querySelector('#assistantMemoryLibrary');
+ if(memory&&slot)slot.replaceWith(memory);
+ else mountAssistantMemoryLibrary();
  const form=assistantPrefsForm(),save=form.querySelector('#assistantPrefsSave'),count=form.querySelector('#assistantPrefsCount');
  const catalogData=assistantReviewCatalogData();
  const modeSel=form.querySelector('#assistantPrefsReviewMode');
@@ -860,6 +936,7 @@ function renderAssistantSettings(draftOverride){
  form.addEventListener('change',refresh);
  refresh();
  form.onsubmit=async event=>{
+  if(editingAssistantMemory()){event.preventDefault();toast(lfT("请先完成或取消正在编辑的记忆","Finish or cancel your memory edit first."));return}
   event.preventDefault();
   if(assistantPrefsUI.saving||!assistantPrefsDirty(form))return;
   const draft=assistantPrefsDraft(form);
@@ -869,37 +946,64 @@ function renderAssistantSettings(draftOverride){
    form.querySelector(invalid.focus)?.focus?.();
    return;
   }
+  const revision=assistantPrefsRevision;
+  const current=()=>assistantPrefsRevision===revision&&assistantPrefsSignedIn()&&String(state.currentUser.id)===assistantPrefsUI.owner;
+  if(!current())return;
   assistantPrefsUI.saving=true;save.disabled=true;save.textContent='保存中…';
   try{
-   assistantPrefsUI.saved=await api('/api/assistant/preferences',{method:'PUT',body:JSON.stringify(draft)});
+   const saved=await api('/api/assistant/preferences',{method:'PUT',body:JSON.stringify(draft)});
+   if(!current())return;
+   assistantPrefsUI.saved=saved;
    document.querySelector('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-assistant-preferences-changed'},location.origin);
    toast('AI 助手设置已保存');
    assistantPrefsUI.saving=false;
    renderAssistantSettings();
    return;
-  }catch(err){toast(err.message||'保存失败，请重试')}
+  }catch(err){if(current())toast(err.message||'保存失败，请重试')}
   finally{
-   if(assistantPrefsUI.saving){
+   if(assistantPrefsRevision===revision&&assistantPrefsUI.saving){
     assistantPrefsUI.saving=false;save.textContent='保存';refresh();
    }
   }
  };
 }
+let assistantPrefsRevision=0;
 async function loadAssistantSettings(){
- if(!assistantPrefsSignedIn()){renderAssistantSettings();return}
- if(assistantPrefsUI.loading)return;
- const form=assistantPrefsForm();
- if(form&&assistantPrefsDirty(form))return;
+ bindAssistantPrefsOwner();
+ if(!assistantPrefsSignedIn()){assistantPrefsRevision++;renderAssistantSettings();return}
+ if(assistantPrefsDirty(assistantPrefsForm())){mountAssistantMemoryLibrary();return}
+ if(assistantPrefsUI.loading||assistantPrefsUI.saving||editingAssistantMemory())return;
+ const revision=++assistantPrefsRevision,userId=state.currentUser.id;
+ const current=()=>assistantPrefsRevision===revision&&state.currentUser?.id===userId;
+ const editable=()=>current()&&!assistantPrefsUI.saving&&!assistantPrefsDirty(assistantPrefsForm())&&!editingAssistantMemory();
  assistantPrefsUI.loading=true;assistantPrefsUI.error='';
  if(!assistantPrefsUI.saved)renderAssistantSettings();
+ // Preferences are independently editable even when a model gateway is down.
+ // Late catalog responses must never reset a draft, a focused field or a save.
+ const catalogs=Promise.all([
+   typeof AgentFlowAssistantModels!=='undefined'&&AgentFlowAssistantModels?.load?AgentFlowAssistantModels.load().catch(()=>null):null,
+   api('/api/assistant/preferences/skills',{silent:true,timeoutMs:12000}).catch(()=>null)
+ ]);
+ const merge=skills=>{
+   assistantPrefsUI.skillsLoaded=Array.isArray(skills);
+   assistantPrefsUI.skills=Array.isArray(skills)?skills:[];
+ };
+ let ready=false;
+ void catalogs.then(([,skills])=>{
+   if(!editable())return;
+   if(!ready){merge(skills);return}
+   const form=assistantPrefsForm();
+   if(form&&form.contains(document.activeElement))return;
+   merge(skills);
+   if(assistantPrefsUI.saved)renderAssistantSettings(undefined,true);
+ });
  try{
-  const loadModels=typeof AgentFlowAssistantModels!=='undefined'&&AgentFlowAssistantModels?.load?AgentFlowAssistantModels.load().catch(()=>null):Promise.resolve(null);
-  const loadSkills=api('/api/assistant/preferences/skills',{silent:true}).catch(()=>null);
-  const [saved,,skills]=await Promise.all([api('/api/assistant/preferences',{silent:true}),loadModels,loadSkills]);
-  assistantPrefsUI.skillsLoaded=Array.isArray(skills);
-  if(assistantPrefsUI.skillsLoaded)assistantPrefsUI.skills=skills;
-  assistantPrefsUI.saved=saved;
+  const saved=await api('/api/assistant/preferences',{silent:true,timeoutMs:12000});
+  if(editable())assistantPrefsUI.saved=saved;
+ }catch(err){if(current())assistantPrefsUI.error=err.message||'读取设置失败'}
+ finally{
+   ready=true;
+   if(assistantPrefsRevision===revision)assistantPrefsUI.loading=false;
+   if(editable())renderAssistantSettings();
  }
- catch(err){assistantPrefsUI.error=err.message||'读取设置失败'}
- finally{assistantPrefsUI.loading=false;renderAssistantSettings()}
 }

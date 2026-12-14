@@ -59,7 +59,7 @@ func syncTaskWorkBranches(ctx context.Context, workspace string, inv *domain.Run
 		message = "agentflow: " + inv.NodeID + " (" + inv.RunID + ")"
 	}
 	for _, repo := range inv.Repositories {
-		if !repo.SyncWorkBranch || strings.TrimSpace(repo.WorkBranch) == "" {
+		if repo.ReferenceOnly || !repo.SyncWorkBranch || strings.TrimSpace(repo.WorkBranch) == "" {
 			continue
 		}
 		dir := workspace

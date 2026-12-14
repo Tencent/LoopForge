@@ -55,9 +55,12 @@ func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.
 			return nil, fmt.Errorf("工作区已回收，请先恢复快照后再打开环境")
 		}
 	}
-	e.runEnvMu.Lock()
-	defer e.runEnvMu.Unlock()
-	if env := e.runEnvs[run.ID]; env != nil {
+	unlock, err := e.lockEnvironment(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if env := e.environment(run.ID); env != nil {
 		env.setCredentials(e.resolveRunCredentials(run))
 		return env, nil
 	}
@@ -75,8 +78,10 @@ func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.
 	if err != nil {
 		return nil, err
 	}
-	env := &runEnvironment{sandbox: sb, credentials: credentials}
+	env := &runEnvironment{sandbox: sb, credentials: credentials, workflow: !run.IsWorkspace() && !run.HistoricalGroup()}
+	e.runEnvMu.Lock()
 	e.runEnvs[run.ID] = env
+	e.runEnvMu.Unlock()
 	return env, nil
 }
 

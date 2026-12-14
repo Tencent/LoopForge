@@ -133,7 +133,7 @@ func TestCatalogIssueRunAndSpaceValidationHTTP(t *testing.T) {
 		{http.MethodPut, "/api/skills", map[string]any{}, 400},
 		{http.MethodDelete, "/api/skills?id=missing", nil, 404},
 		{http.MethodPut, "/api/sandboxes", map[string]any{}, 400},
-		{http.MethodPut, "/api/workflows", map[string]any{}, 200},
+		{http.MethodPut, "/api/workflows", map[string]any{}, 400},
 		{http.MethodGet, "/api/workflows/missing", nil, 404},
 		{http.MethodGet, "/api/issues?limit=bad&offset=-1", nil, 400},
 		{http.MethodPost, "/api/issues", map[string]any{}, 400},
@@ -227,6 +227,16 @@ func TestAuthRunnerScheduleSyncValidationHTTP(t *testing.T) {
 		rec := cvBRequest(t, f, tc.method, tc.path, tc.body, tc.auth)
 		if rec.Code != tc.want {
 			t.Errorf("case %d %s %s: status %d want %d: %s", i, tc.method, tc.path, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
+
+func TestEmptyRunListsReturnArrays(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	for _, path := range []string{"/api/runs", "/api/runs?limit=5", "/api/runs?projectId=platform"} {
+		rec := cvBRequest(t, f, http.MethodGet, path, nil, true)
+		if rec.Code != http.StatusOK || !bytes.Equal(bytes.TrimSpace(rec.Body.Bytes()), []byte("[]")) {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
 }

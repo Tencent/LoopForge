@@ -22,8 +22,8 @@ func TestRoleMCPServerVisible(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := roleMCPServerVisible(tc.server, "p1", 7); got != tc.want {
-				t.Fatalf("roleMCPServerVisible() = %v, want %v", got, tc.want)
+			if got := tc.server.VisibleToRole("p1", 7); got != tc.want {
+				t.Fatalf("VisibleToRole() = %v, want %v", got, tc.want)
 			}
 		})
 	}

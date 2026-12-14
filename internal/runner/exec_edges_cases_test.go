@@ -54,7 +54,7 @@ func TestExecuteProcessAndSandboxOutcomes(t *testing.T) {
 	d := &Daemon{
 		cfg:             Config{DefaultWorkspaceRoot: t.TempDir()},
 		client:          NewClient(server.URL),
-		controls:        map[string]chan string{},
+		controls:        map[string]taskControlState{},
 		pendingControls: map[string]string{},
 	}
 	success := d.executeProcess(context.Background(), domain.RunnerTask{ID: "success"}, []string{"sh", "-c", "printf 'hello\\n'"})
@@ -87,7 +87,7 @@ func TestExecuteProcessAndSandboxCancellation(t *testing.T) {
 	d := &Daemon{
 		cfg:             Config{DefaultWorkspaceRoot: t.TempDir()},
 		client:          NewClient(server.URL),
-		controls:        map[string]chan string{},
+		controls:        map[string]taskControlState{},
 		pendingControls: map[string]string{},
 	}
 	// Cancel only after the child is running: an earlier cancel races
@@ -220,18 +220,18 @@ func TestRunSandboxKeysAndRequirements(t *testing.T) {
 	if !requirements.PrivateHome || !requirements.BunFS || !requirements.RunnerLoginRelay || len(requirements.CLIStates) != 1 || resources.Dockerfile.ID != "d" {
 		t.Fatalf("requirements=%+v resources=%+v", requirements, resources)
 	}
-	key, id, shared := runSandboxKey(task, requirements, resources)
+	key, id, shared := runSandboxKey(task, task.Workspace, requirements, resources)
 	if !shared || key == "" || !strings.HasPrefix(id, "rt-run-run-id-") {
 		t.Fatalf("key=%q id=%q shared=%v", key, id, shared)
 	}
 	terminal := task
 	terminal.Provider = "terminal"
 	terminalRequirements, terminalResources := taskSandboxSpec(terminal)
-	if terminalKey, _, _ := runSandboxKey(terminal, terminalRequirements, terminalResources); terminalKey != key {
+	if terminalKey, _, _ := runSandboxKey(terminal, terminal.Workspace, terminalRequirements, terminalResources); terminalKey != key {
 		t.Fatal("terminal and Codex did not share the frozen relay network requirement")
 	}
 	task.Workspace = "other"
-	if _, _, shared := runSandboxKey(task, requirements, resources); shared {
+	if _, _, shared := runSandboxKey(task, task.Workspace, requirements, resources); shared {
 		t.Fatal("non-shared workspace shared")
 	}
 	task.Sandbox.Requirements = nil
@@ -295,7 +295,7 @@ func TestManagedRuntimeDetectionAndPendingControls(t *testing.T) {
 	}
 	d := &Daemon{
 		cfg:             Config{ManagedCLIRoot: root},
-		controls:        map[string]chan string{},
+		controls:        map[string]taskControlState{},
 		pendingControls: map[string]string{},
 	}
 	runtimes, err := d.detectManagedRuntimes(context.Background())
@@ -303,7 +303,7 @@ func TestManagedRuntimeDetectionAndPendingControls(t *testing.T) {
 		t.Fatalf("runtimes=%+v err=%v", runtimes, err)
 	}
 	d.signalTaskControl("pending", domain.RunnerTaskDesiredCancel)
-	ch := d.registerTaskControl("pending")
+	ch := d.registerTaskControl("pending", nil)
 	select {
 	case got := <-ch:
 		if got != domain.RunnerTaskDesiredCancel {
@@ -441,7 +441,7 @@ func TestRunnerUpdateMetadataAndDownloadErrors(t *testing.T) {
 }
 
 func TestControlLoopConnectionErrorAndPreparedInvocationErrors(t *testing.T) {
-	d := &Daemon{client: NewClient("file:///tmp"), controls: map[string]chan string{}, pendingControls: map[string]string{}}
+	d := &Daemon{client: NewClient("file:///tmp"), controls: map[string]taskControlState{}, pendingControls: map[string]string{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(10 * time.Millisecond)
@@ -482,7 +482,7 @@ func TestExecuteTaskUnsupportedAndUnavailableProvider(t *testing.T) {
 	d := &Daemon{
 		cfg:             Config{DefaultWorkspaceRoot: t.TempDir()},
 		client:          NewClient(server.URL),
-		controls:        map[string]chan string{},
+		controls:        map[string]taskControlState{},
 		pendingControls: map[string]string{},
 	}
 	atomic.StoreInt32(&d.running, 2)

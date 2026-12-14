@@ -107,7 +107,7 @@
 .markdown-body tr:hover{background:var(--hover)}
 
 /* 行内与代码块 */
-.markdown-body code:not(pre code){padding:2px 6px;border-radius:5px;background:rgba(148,163,184,.14);font:11.5px/1 var(--mono);color:var(--text);border:1px solid var(--line)}
+.markdown-body code:not(pre code){padding:2px 6px;border-radius:5px;background:rgba(148,163,184,.14);font:11.5px/1 var(--mono);color:var(--text);border:1px solid var(--line);white-space:break-spaces;overflow-wrap:anywhere}
 .md-code-block{position:relative;margin:16px 0;border-radius:10px;background:#0d1117;border:1px solid var(--line);overflow:hidden}
 .md-code-header{display:flex;align-items:center;justify-content:space-between;padding:7px 14px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.06);font-size:10.5px;color:#8b949e;user-select:none}
 .md-code-lang{font-weight:700;text-transform:uppercase;letter-spacing:.05em}
@@ -115,3 +115,13 @@
 .md-code-copy:hover{background:rgba(255,255,255,.1);color:#fff}
 .md-code-block pre{margin:0;padding:14px;overflow-x:auto;font:12px/1.65 var(--mono);color:#e6edf3;background:transparent;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .md-code-block code{color:inherit;background:transparent}
+
+.review-patches .artifact-review-diff{margin:0 0 20px;min-width:0}
+.review-file-nav{display:flex;align-items:center;gap:6px;margin:10px 0}
+.review-file-nav select{flex:1 1 0;min-width:0;font:12px var(--mono,monospace);border:1px solid var(--hui-border);border-radius:8px;background:var(--hui-surface);color:var(--text);height:34px;padding:0 8px}
+.review-file-nav button{font-size:20px;min-width:32px}
+.review-file-nav output{font-size:12px;color:var(--hui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.review-patches .artifact-content{max-height:55vh;overflow:auto;white-space:pre;word-break:normal}
+.review-patches .patch-added{background:color-mix(in srgb,var(--hui-success,#178855) 15%,transparent)}
+.review-patches .patch-removed{background:color-mix(in srgb,var(--hui-danger,#c63b42) 15%,transparent)}
+.review-patches .patch-hunk{color:var(--hui-primary,#567bdb)}

@@ -278,10 +278,10 @@ func TestControlLoopReceivesSignalsAndWorkspaceRequests(t *testing.T) {
 	d := &Daemon{
 		cfg:             Config{DefaultWorkspaceRoot: t.TempDir()},
 		client:          NewClient(server.URL),
-		controls:        map[string]chan string{},
+		controls:        map[string]taskControlState{},
 		pendingControls: map[string]string{},
 	}
-	control := d.registerTaskControl("task")
+	control := d.registerTaskControl("task", nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { d.controlLoop(ctx); close(done) }()

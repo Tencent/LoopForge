@@ -2,6 +2,7 @@
 const issueClarifyJobs=new Map();
 const issueCommentDrafts=new Map(),issueCommentSubmissions=new Set();
 let issueDetailRequest=0;
+let issueDetailController=null;
 let renderedIssueClarifyKey='';
 let submittedClarifyDraft=null;
 function issueClarifying(id){
@@ -11,6 +12,8 @@ function issueClarifying(id){
 }
 function closeIssueDrawer(){
   issueDetailRequest++;
+  issueDetailController?.abort();
+  issueDetailController=null;
   const id=state.issueDetailData?.issue?.id;
   const running=issueClarifying(id);
   const url=new URL(location.href);
@@ -20,6 +23,7 @@ function closeIssueDrawer(){
   }
   state.drawerOpen=false;
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
+  $('#issueDetailBody')?.removeAttribute('aria-busy');
   if(running)toast('澄清继续在后台进行');
 }
 async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
@@ -33,53 +37,82 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
     }
   }
   const request=++issueDetailRequest;
+  // A slower earlier response (or its failure) for another requirement — or an
+  // older load of the same one — cannot overwrite the drawer: only the latest
+  // request may write, and only while this issue is still the selected one.
+  const stale=()=>request!==issueDetailRequest||String(state.selectedIssue)!==issueId;
+  issueDetailController?.abort();
+  const controller=typeof AbortController==='undefined'?null:new AbortController();
+  issueDetailController=controller;
   state.drawerOpen=true;state.selectedIssue=issueId;state.issueDetailData=null;state.issueProtoIndex=0;state.issueRunProtoIndex=0;
   state.issueDetailTab=tab||'';
+  syncIssueDetailNavigation();
+  for(const id of ['#issueDetailKey','#issueDetailTitle','#issueDetailSubtitle'])$(id).textContent='';
   const drawer=$('#issueDetailDrawer');
   if(drawer&&drawer.parentElement!==document.body)document.body.appendChild(drawer);
   drawer.classList.add('open');
   drawer.setAttribute('aria-hidden','false');
   const body=$('#issueDetailBody'),feedback=$('#issueDetailStatus');
+  if(feedback)delete feedback.dataset.incomplete;
   if(feedback)feedback.textContent=saved?lfT('需求已保存','Requirement saved'):'';
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
+  body.setAttribute('aria-busy','true');
+  const retry=()=>{
+    if(request===issueDetailRequest)openIssueDetail(issueId,state.issueDetailTab,{scrollTop:body.scrollTop,saved});
+  };
+  function offerRetry(container){
+    const button=document.createElement('button');
+    button.className='button ghost small';
+    button.type='button';
+    button.textContent=lfT('重新加载','Try again');
+    button.addEventListener('click',retry,{once:true});
+    container.append(' ',button);
+  }
   try{
-    const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
+    const snapshot=await readIssueSnapshot(issueId,{
+      signal:controller?.signal,read:api,findLocal:key=>(state.data.issues||[]).find(i=>i.id===key),
+      findTask:latestIssueTask,findRun:latestIssueRun
+    });
+    if(request!==issueDetailRequest||!snapshot)return;
+    const {data,permissions,failed}=snapshot;
+    const {issue,run}=data;
     const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed,operations:issue.operations};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
-    const task=latestIssueTask(issue);
-    const runId=task?.runId||latestIssueRun(issue, task)?.id;
-    let requirement=null;
-    try{requirement=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true})}catch(e){}
-    let run=null;
-    if(runId){
-      try{run=await api(`/api/runs/${runId}`)}catch(e){}
-      if(run?.id){
-        if(!state.data.runs)state.data.runs=[];
-        const rIdx=state.data.runs.findIndex(r=>r.id===run.id);
-        if(rIdx>=0)state.data.runs[rIdx]={...state.data.runs[rIdx],...run};
-        else state.data.runs=sortRunsDescending([run,...state.data.runs]);
-        if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
-      }
+    if(localIssue)Object.assign(localIssue,permissions);
+    if(run){
+      if(!state.data.runs)state.data.runs=[];
+      const rIdx=state.data.runs.findIndex(r=>r.id===run.id);
+      if(rIdx>=0)state.data.runs[rIdx]={...state.data.runs[rIdx],...run};
+      else state.data.runs=sortRunsDescending([run,...state.data.runs]);
+      if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
     }
-    let deletionTask=null;
-    if(issue.deletionBlock?.taskId&&!issue.deletionBlock.runId){
-      try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}
-      if(deletionTask?.issueId!==issueId)deletionTask=null;
+    if(failed.length&&feedback){
+      feedback.dataset.incomplete='true';
+      feedback.append(' ',lfT('部分进度未能加载，请刷新后再操作。','Some progress is unavailable. Reload before taking action.'));
+      offerRetry(feedback);
     }
-    if(request!==issueDetailRequest)return;
-    state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
+    state.issueDetailData=data;
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
-    $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
     renderIssueDetailTab();
     body.scrollTop=scrollTop;
     if(issueClarifying(issueId)){
       restoreIssueClarifyThinking(issueId);
       attachIssueClarifyStream(issueId);
     }
-  }catch(e){if(request===issueDetailRequest)$('#issueDetailBody').innerHTML=`<div class="detail-empty">加载失败：${escapeHTML(e.message)}</div>`}
+  }catch(e){
+    if(stale())return;
+    const message=document.createElement('div');
+    message.className='detail-empty';
+    message.setAttribute('role','alert');
+    message.textContent=lfT('加载失败','Could not load requirement')+' · '+e.message;
+    offerRetry(message);
+    body.replaceChildren(message);
+  }finally{
+    if(request===issueDetailRequest){
+      issueDetailController=null;
+      body.removeAttribute('aria-busy');
+    }
+  }
 }
 function issueClarifyViewKey(issue,project){
   const c=issue?.clarification||{};
@@ -132,6 +165,9 @@ function clarifySubmittedHTML(reply){
 function clarifyQuestionCardsHTML(questions,saved){
   return (questions||[]).map((q,i)=>{
     const picked=saved?.questions?.[i];
+    // AI-written questions and options are data: data-i18n-skip keeps English
+    // mode from rewriting them, so collectIssueClarifyReply sends back exactly
+    // the text the agent offered and the user picked.
     const options=clarifyQuestionOptions(q).map((opt,j)=>`<button type="button" class="issue-clarify-option${picked?.selected?.[j]?' selected':''}" data-multi="${!!q.multiSelect}" data-i18n-skip>${escapeHTML(opt)}</button>`).join('');
     return `<div class="issue-clarify-question"><b data-i18n-skip>${i+1}. ${escapeHTML(q.question)}</b><div class="issue-clarify-options">${options}</div><input class="issue-clarify-other" data-question="${i}" placeholder="其他：自己填写" value="${escapeHTML(picked?.other||'')}"></div>`;
   }).join('');
@@ -181,6 +217,56 @@ function restoreIssueClarifyDraft(host,draft){
     if(input){input.focus?.();restoreIssueClarifySelection(input,draft.focus.sel)}
   }
 }
+// Leaf keys remain stable for approvals, retries and links from the issue list.
+function syncIssueDetailNavigation(){
+  const leaf=state.issueDetailTab||'overview';
+  const group=Array.from($$('#issueDetailSections [data-section]')).find(row=>
+    Array.from(row.querySelectorAll('[data-dtab]')).some(b=>b.dataset.dtab===leaf));
+  const section=group?.dataset.section||(leaf==='clarify'?'conversations':leaf);
+  $$('#issueDetailSections [data-section]').forEach(row=>{row.hidden=row!==group});
+  $$('#issueDetailTabs [data-dtab], #issueDetailSections [data-dtab]').forEach(button=>{
+    const active=button.dataset.dtab===(button.closest('#issueDetailTabs')?section:leaf);
+    button.classList.toggle('active',active);
+    if(button.closest('#issueDetailTabs')){
+      button.id='issueTab-'+button.dataset.dtab;
+      button.setAttribute('aria-selected',String(active));
+      button.tabIndex=active?0:-1;
+      if(active)$('#issueDetailBody').setAttribute('aria-labelledby',button.id);
+    }else button.setAttribute('aria-pressed',String(active));
+    button.setAttribute('aria-controls','issueDetailBody');
+  });
+}
+function bindIssueDetailNavigation(){
+  const tabs=$('#issueDetailTabs');
+  tabs.onkeydown=event=>{
+    if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+    const buttons=Array.from(tabs.querySelectorAll('[role="tab"]'));
+    const index=buttons.indexOf(event.target);
+    if(index<0)return;
+    const n=buttons.length;
+    let next;
+    switch(event.key){
+      case 'ArrowLeft': next=(index+n-1)%n;break;
+      case 'ArrowRight': next=(index+1)%n;break;
+      case 'Home': next=0;break;
+      case 'End': next=n-1;break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next].click();
+    buttons[next].focus();
+  };
+  $$('#issueDetailTabs [data-dtab], #issueDetailSections [data-dtab]').forEach(button=>{
+    button.onclick=()=>{
+      const tab=button.dataset.dtab;
+      if(tab===state.issueDetailTab)return;
+      state.issueDetailTab=tab;
+      $('#issueDetailBody').scrollTop=0;
+      if(state.issueDetailData)renderIssueDetailTab();
+      else syncIssueDetailNavigation();
+    };
+  });
+}
 function renderIssueDetailTab(){
   const data=state.issueDetailData;const host=$('#issueDetailBody');if(!data||!host)return;
   const issue=data.issue;if(!issue){host.innerHTML='<div class="detail-empty">未找到该需求</div>';renderedIssueClarifyKey='';return}
@@ -192,10 +278,31 @@ function renderIssueDetailTab(){
   const clarifyKey=state.issueDetailTab==='clarify'?issueClarifyViewKey(issue,project):'';
   if(clarifyKey&&clarifyKey===renderedIssueClarifyKey&&host.querySelector?.('.clarify-workspace'))return;
   const clarifyDraft=clarifyKey?captureIssueClarifyDraft(host):null;
+  const managing=host.querySelector('.issue-manage[open]')!=null;
+  const inspecting=host.querySelector('.issue-diagnostics[open]')!=null;
   const expandedOperations=new Set(Array.from(host.querySelectorAll('details[data-issue-operation][open]'),el=>el.dataset.issueOperation));
-  const operations=state.issueDetailTab==='operations'?operationsPane(issue):'';
-  const panes={conversations:'<div class="detail-empty">正在加载关联会话…</div>',overview:overviewPane(issue,data),operations,clarify:clarifyPane(issue,project),sop:sopPane(issue,data),artifacts:artifactsPane(data),delivery:deliveryPane(issue,data),acceptance:acceptancePane(issue,data),activity:activityPane(issue,data)};
-  host.innerHTML=panes[state.issueDetailTab]||'<div class="detail-empty">暂无内容</div>';
+  syncIssueDetailNavigation();
+  const panes={
+    __proto__:null,
+    conversations:()=>'<div class="detail-empty">正在加载关联会话…</div>',
+    overview:()=>overviewPane(issue,data),
+    operations:()=>operationsPane(issue),
+    clarify:()=>clarifyPane(issue,project),
+    sop:()=>sopPane(issue,data),
+    artifacts:()=>artifactsPane(data),
+    delivery:()=>deliveryPane(issue,data),
+    acceptance:()=>acceptancePane(issue,data),
+    activity:()=>activityPane(issue,data)
+  };
+  host.innerHTML=panes[state.issueDetailTab]?.()||'<div class="detail-empty">暂无内容</div>';
+  if(managing)host.querySelector('.issue-manage')?.setAttribute('open','');
+  if(inspecting)host.querySelector('.issue-diagnostics')?.setAttribute('open','');
+  if(data.runUnavailable){
+    host.querySelectorAll('[data-dispatch-issue],[data-retrigger-issue],[data-rerun-from-here],[data-no-sop-run],[data-plan-issue]').forEach(button=>{
+      button.disabled=true;
+      button.title=lfT('请先重新加载运行进度','Reload run progress first');
+    });
+  }
   if(!issueProjectWritable(issue.projectId)){
     const writes=['edit-issue','delete-issue','close-issue','reopen-issue','pause-run','resume-run',
       'dispatch-issue','retrigger-issue','rerun-from-here','pass-node','no-sop-bind','no-sop-run',
@@ -231,6 +338,11 @@ function renderIssueDetailTab(){
     openIssue(issue);
     rememberIssueEditReturn(issue.id,scrollTop);
   });
+  host.querySelectorAll('[data-open-squad]').forEach(b=>b.onclick=()=>{
+    if(issue.projectId===state.projectFilter)location.hash='#/workspace/squad/'+encodeURIComponent(issue.id);
+  });
+  host.querySelectorAll('[data-tracker-push]').forEach(b=>b.onclick=()=>openTrackerUI(issue.source,issue));
+  host.querySelectorAll('[data-plan-issue]').forEach(b=>b.onclick=()=>openIssuePlanner(issue));
   host.querySelectorAll('[data-dispatch-issue]').forEach(b=>b.onclick=()=>triggerIssue(b.dataset.dispatchIssue,b.dataset.workflow));
   host.querySelectorAll('[data-breakdown-issue]').forEach(b=>b.onclick=()=>openIssueDetail(b.dataset.breakdownIssue,'overview'));
   host.querySelectorAll('[data-retrigger-issue]').forEach(b=>b.onclick=()=>retriggerIssue(b.dataset.retriggerIssue,b.dataset.workflow));
@@ -260,6 +372,7 @@ function renderIssueDetailTab(){
   host.querySelectorAll('[data-rerun-from-here]').forEach(b=>b.onclick=()=>openRerunFromNode(cachedRun(b.dataset.run),b.dataset.rerunFromHere));
   host.querySelectorAll('[data-export-logs]').forEach(b=>b.onclick=()=>downloadRunLogs(b.dataset.exportLogs));
   host.querySelectorAll('[data-artifact]').forEach(b=>b.onclick=()=>previewArtifact(data.run,b.dataset.artifact,b));
+  host.querySelectorAll('[data-view-clarify]').forEach(b=>b.onclick=()=>{setIssueClarifyTab();renderIssueDetailTab()});
   host.querySelectorAll('[data-start-clarify]').forEach(b=>b.onclick=()=>openIssueClarification(true));
   host.querySelectorAll('[data-continue-clarify]').forEach(b=>b.onclick=()=>{
     const current=state.issueDetailData?.issue;
@@ -280,7 +393,7 @@ function renderIssueDetailTab(){
     }
   });
   host.querySelectorAll('[data-clarify-model]').forEach(picker=>bindClarifyModelPicker(picker,issue));
-  bindWaitingActions(host);
+  bindWaitingActions(host,data.run?[data.run]:[]);
   if(state.issueDetailTab==='clarify'&&issueClarifying(issue.id))restoreIssueClarifyThinking(issue.id);
   if(clarifyDraft)restoreIssueClarifyDraft(host,clarifyDraft);
 }
@@ -300,11 +413,13 @@ function clarificationOverviewCard(issue){
   if(c.status==='in_progress'){
     return `<div class="clarify-overview"><span>…</span><div><b>澄清尚未完成</b><small>继续回答关键问题，进度已经保存；不影响直接触发 LOOP</small></div><button class="button ghost small" data-start-clarify>继续</button></div>`;
   }
-  return `<div class="clarify-overview"><span>?</span><div><b>描述不够清楚？</b><small>结合原单和代码问清关键细节</small></div><button class="button ghost small" data-start-clarify>帮我问清楚</button></div>`;
+  // New questions belong in the associated chat. Preserve pending and historical work.
+  return c.history?.length||c.questions?.length?
+    '<button type="button" class="button ghost small" data-view-clarify>'+lfT('查看历史问答','View earlier questions')+'</button>':'';
 }
 function setIssueClarifyTab(){
   state.issueDetailTab='clarify';
-  $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab==='clarify'));
+  syncIssueDetailNavigation();
 }
 const CLARIFY_AUTO_PROMPTS=[
   ['请先检查这张工作项的描述和相关代码，告诉我还缺哪些关键信息。',"Review the work item's description and relevant code, then identify the key information still missing."],
@@ -355,18 +470,35 @@ function retryIssueClarifyTurn(){
 }
 function issueClarifyThinking(ev,issueId){
   const job=issueId?issueClarifyJobs.get(issueId):null;
-  if(job)job.thinking.push(ev);
+  if(job){
+    const history=job.thinking;
+    if(ev.blockId&&history.at(-1)?.blockId===ev.blockId)history[history.length-1]=ev;
+    else history.push(ev);
+  }
   const box=$('#issueClarifyThinking');if(!box)return;
-  if(job&&state.issueDetailData?.issue?.id!==issueId)return;
+  if(issueId&&state.issueDetailData?.issue?.id!==issueId)return;
+  const viewport=box.parentElement;
+  const follow=viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<=8;
   appendIssueClarifyThought(box,ev);
+  if(follow)viewport.scrollTop=viewport.scrollHeight;
 }
 function appendIssueClarifyThought(box,ev){
-  if(ev.kind!=='tool'&&clarifyThoughtShouldHide(ev&&ev.text))return;
+  const last=box.lastElementChild;
+  const sameBlock=ev.blockId&&last?.dataset.blockId===String(ev.blockId);
+  if(ev.kind!=='tool'&&clarifyThoughtShouldHide(ev.text)){
+    if(sameBlock)last.remove();
+    return;
+  }
+  if(sameBlock){
+    last.querySelector('.think-text').textContent=ev.text;
+    return;
+  }
   box.hidden=false;
   const row=document.createElement('div');
+  if(ev.blockId)row.dataset.blockId=ev.blockId;
   row.className=`think-row ${ev.kind==='tool'?'think-tool':(ev.kind==='status'?'think-status':'think-idea')}`;
   row.innerHTML=`<span class="think-icon">${ev.kind==='tool'?'🔍':(ev.kind==='status'?'⏳':'💭')}</span><span class="think-text">${escapeHTML(ev.kind==='tool'?`${clarifyToolLabel(ev.tool)}${ev.detail?' · '+ev.detail:''}`:(ev.text||''))}</span>`;
-  box.appendChild(row);box.scrollTop=box.scrollHeight;
+  box.appendChild(row);
 }
 function restoreIssueClarifyThinking(issueId){
   const job=issueClarifyJobs.get(issueId),box=$('#issueClarifyThinking');
@@ -374,6 +506,7 @@ function restoreIssueClarifyThinking(issueId){
   if(job){
     box.innerHTML='';
     job.thinking.forEach(ev=>appendIssueClarifyThought(box,ev));
+    box.parentElement.scrollTop=box.parentElement.scrollHeight;
   }
   const button=$('[data-continue-clarify]'),stop=$('[data-stop-clarify]'),hint=$('#issueClarifyHint');
   if(button){button.disabled=true;button.textContent='分析中…'}
@@ -529,6 +662,7 @@ async function closeIssueById(issueId){
   const ok=await afConfirm({
     title:lfT('手动关闭需求','Close requirement'),
     message:lfT(`确定手动关闭需求「${issue.title||issue.id}」？关闭后可在状态里筛「已关闭」。`,`Close requirement “${issue.title||issue.id}”? You can still view it under the Closed status filter.`),
+    messageData:true,
     confirmText:lfT('确认关闭','Close')
   });
   if(!ok)return;
@@ -579,6 +713,7 @@ function issueProgressActionsHTML(issue,run,{includeIssueActions=false}={}){
     logActions.push(`<button class="button ghost small" data-export-logs="${runId}">导出全部 Worker 日志</button>`);
   }
   if(includeIssueActions&&writable){
+    if(isConnectedTracker(issue)&&issue.externalRef)issueActions.push(`<button class="button ghost small" data-tracker-push>${lfT('预览回写','Preview update to')} ${issueSourceLabel(issue)}</button>`);
     if(!issueManuallyClosed(issue))issueActions.push('<button class="button ghost small" data-edit-issue>编辑需求</button>');
     if(issueCanPushTAPD(issue))issueActions.push(`<button class="button ghost small" data-push-tapd="${escapeHTML(issue.id)}">同步到 TAPD</button>`);
     if(issueCanClose(issue)&&issue.status!=='done'&&!issueManuallyClosed(issue)&&!issueTrackerClosed(issue)&&!deliveryLocked(issue))issueActions.push(`<button class="button ghost small" data-close-issue="${escapeHTML(issue.id)}">关闭需求</button>`);
@@ -587,7 +722,10 @@ function issueProgressActionsHTML(issue,run,{includeIssueActions=false}={}){
   }
   if(includeIssueActions&&issue.externalRef?.externalUrl)issueActions.push(`<a class="button ghost small" href="${escapeHTML(safeURL(issue.externalRef.externalUrl))}" target="_blank" rel="noopener noreferrer">打开外部链接 ↗</a>`);
   const group=(title,items)=>items.some(Boolean)?`<div class="issue-action-group"><span>${title}</span><div class="issue-action-group-buttons">${items.filter(Boolean).join('')}</div></div>`:'';
-  const groups=[group('流程处理',workflowActions),group('排查记录',logActions),group('需求管理',issueActions)].filter(Boolean);
+  const manage=issueActions.some(Boolean)?`<details class="issue-manage"><summary>${lfT('需求管理','Manage requirement')}</summary><div class="issue-action-group-buttons">${issueActions.filter(Boolean).join('')}</div></details>`:'';
+  const diagnostics=logActions.length?'<details class="issue-diagnostics"><summary>'+
+    lfT('运行与日志','Run and logs')+'</summary><div class="issue-action-group-buttons">'+logActions.join('')+'</div></details>':'';
+  const groups=[group('流程处理',workflowActions),diagnostics,manage].filter(Boolean);
   return groups.length?`<div class="issue-action-groups">${groups.join('')}</div>`:'';
 }
 // 还没有任务和运行时，不能把它写成「直接运行」（从流程设计器或 API 直接启动的运行）。
@@ -597,6 +735,12 @@ function issueTriggerLabel(issue,data,convo){
   return issueWithoutSOP(issue)?'对话处理':'尚未触发';
 }
 function bindIssueOverviewAssets(issue,data,host){
+  host.querySelector('[data-review-results]')?.addEventListener('click',e=>{
+    const target=e.currentTarget.dataset.reviewResults;
+    const button=$('#issueDetailSections [data-dtab="'+target+'"]');
+    button?.click();
+    button?.focus();
+  });
   if(typeof enhanceMarkdownHtmlBlocks==='function')enhanceMarkdownHtmlBlocks(host);
   const attachments=Array.isArray(data.attachments)?data.attachments:[];
   const allImages=[
@@ -678,7 +822,7 @@ function bindIssueOverviewAssets(issue,data,host){
   });
 }
 function overviewPane(issue,data){
-  const project=(state.data.projects||[]).find(p=>p.id===issue.projectId),workflow=(state.data.workflows||[]).find(w=>w.id===(issue.workflowId||project?.workflowId)),repo=(state.data.repositories||[]).find(r=>r.id===(issue.repositoryId||project?.defaultRepositoryId));
+  const project=(state.data.projects||[]).find(p=>p.id===issue.projectId),workflow=(state.data.workflows||[]).find(w=>w.id===(issue.workflowId||project?.workflowId)),repos=issueBoundRepositories(issue,project);
   // 对话工作区不是 LOOP 运行：不提供运行、日志和 LOOP 操作入口。
   const convo=conversationWorkspaceIssue(issue,data.run);
   const run=convo?null:data.run,out=issueOutcome(issue),stage=issueCurrentStage(issue),task=data.task;
@@ -686,20 +830,30 @@ function overviewPane(issue,data){
   const isRunning=(run&&['queued','running','waiting'].includes(run.status))||(task&&['queued','dispatched','running'].includes(task.status));
   let actions='';
   if(convo)actions=conversationSessionButton(issue,data)+deliveryMRButtons(issue)+reopenDeliveredButton(issue,{cls:'button ghost small'});
-  else if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
-  else if(out.key==='waiting'&&run&&waitingId&&!gongfengIssueClosed(issue))actions=run.pauseRequested?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],run.workflowSnapshot?.nodes?.find(n=>n.id===waitingId),run.workflowSnapshot?.nodes||[]);
+  else if(issueCanReopen(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  else if(out.key==='waiting'&&run&&waitingId&&!gongfengIssueClosed(issue))actions=pausedPanelApplies(run)?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],run.workflowSnapshot?.nodes?.find(n=>n.id===waitingId),run.workflowSnapshot?.nodes||[]);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(normalizeRunStatus(run?.status)==='cancelled')actions=triggerSOPButton(issue);
-  else if(canRetriggerIssue(issue,run))actions=retriggerButton(issue,run);
+  else if(canRetriggerIssue(issue,run))actions=retriggerButton(issue,run,{ghost:run?.status==='succeeded'});
   else if(!isRunning&&out.key!=='active'&&out.key!=='closed')actions=triggerSOPButton(issue);
   if(run?.status==='running')actions+=`<button class="button ghost small" data-pause-run="${escapeHTML(run.id)}">暂停运行</button>`;
+  if(run?.status==='succeeded'){
+    const hasArtifacts=!!run.artifacts?.length;
+    const label=hasArtifacts?lfT('查看交付物','View artifacts'):lfT('查看验收记录','View acceptance');
+    actions=`<button type="button" class="button primary small" data-review-results="${hasArtifacts?'artifacts':'acceptance'}">${label}</button>`+actions;
+  }
+  // Finished work keeps the planner in the delivery pane.
+  if(run?.status!=='succeeded'&&typeof issuePlannerEntry==='function')actions+=issuePlannerEntry(issue,data);
+  if(issue.id&&issue.projectId&&state.projectFilter===issue.projectId)actions+='<button type="button" class="button ghost small" data-open-squad>'+lfT('小队群聊','Squad chat')+'</button>';
   actions+=issueProgressActionsHTML(issue,run,{includeIssueActions:true});
 
   const ch=convo?conversationHeadState(issue):null;
   const actionRegion=`<div class="issue-outcome-actions" role="group" aria-label="${lfT('需求操作','Requirement actions')}">${actions}</div>`;
   const banner=ch?`<div class="issue-outcome conv-outcome ${escapeHTML(ch.tone)}"><span class="conv-outcome-kicker">对话交付</span><b>${escapeHTML(ch.label)}</b><p>${escapeHTML(ch.hint||'')}</p>${actionRegion}</div>`
     :`<div class="issue-outcome ${out.key}"><b>${escapeHTML(out.title)}</b><p>${escapeHTML(out.body)}</p>${actionRegion}</div>`;
-  const facts=`<h3>${lfT('需求信息','Requirement information')}</h3><div class="detail-grid">${drawerFact('责任人',escapeHTML(issueAssigneeName(issue)||'未指定'))}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact(lfT('统计关联 TAPD','TAPD reporting link'),escapeHTML(issue.tapdId||lfT('未绑定（仍参与统计）','Unbound (still counted)'))):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?lfT('无 · 对话里直接改代码','None · edit directly in chat'):(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repo?.name||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||lfT('自动新建','Create a new branch')))}</div>`;
+  const owner=issueAssigneeName(issue)||'未指定';
+  const shortOwner=owner.replace(/^(.+?)\s*[(（]\1[)）]$/,'$1');
+  const facts=`<h3>${lfT('需求信息','Requirement information')}</h3><div class="detail-grid">${drawerFact('责任人',escapeHTML(shortOwner),owner)}${drawerFact('优先级',issuePriorityLabel(issue.priority))}${drawerFact('来源',issueSourceLabel(issue))}${metricsIssueSource(issue)==='local'?drawerFact(lfT('统计关联 TAPD','TAPD reporting link'),escapeHTML(issue.tapdId||lfT('未绑定（仍参与统计）','Unbound (still counted)'))):''}${drawerFact('触发方式',escapeHTML(issueTriggerLabel(issue,data,convo)))}${drawerFact('关联 LOOP',convo?lfT('无 · 对话里直接改代码','None · edit directly in chat'):(issueWithoutSOP(issue)?'不使用 LOOP':escapeHTML(workflow?.name||run?.workflowSnapshot?.name||'未关联')))}${drawerFact('代码仓库',escapeHTML(repos.map(r=>r.name).join(lfT('、',', '))||'未绑定'))}${convo?drawerFact('工作分支',escapeHTML(conversationWorkBranchNames(issue,data)||'—')):drawerFact('继续开发分支',escapeHTML(storedIssueWorkBranch(issue)||lfT('自动新建','Create a new branch')))}</div>`;
   const description=issue.description?`<div class="markdown-body">${renderRequirementMarkdown(issue.description)}</div>`:'';
   const attachments=Array.isArray(data.attachments)?data.attachments:[];
   const legacyImages=(data.images||[]).map(image=>({
@@ -720,8 +874,10 @@ function overviewPane(issue,data){
   const allImages=[...legacyImages,...attachmentImages];
   const imagesHTML=allImages.map((img,idx)=>{
     const name=escapeHTML(img.name);
-    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="删除图片 ${name}">×</button>`:'';
-    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="预览图片 ${name}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
+    // The description container is translated by exact match only, so these
+    // labels carrying a file name have to translate the phrase themselves.
+    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="${lfT(`删除图片 ${name}`,`Delete image ${name}`)}">×</button>`:'';
+    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="${lfT(`预览图片 ${name}`,`Preview image ${name}`)}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
   }).join('');
   const gallery=imagesHTML?`<ul class="issue-description-images" aria-label="需求图片">${imagesHTML}</ul>`:'';
 
@@ -741,7 +897,7 @@ function overviewPane(issue,data){
           <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
         </div>
         <div class="issue-proto-actions">
-          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
           <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
           <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(active.id)}">删除</button>
         </div>
@@ -772,7 +928,7 @@ function overviewPane(issue,data){
   }).join('');
   const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
     <div class="issue-att-sec-head">
-      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <span>${lfT('需求材料','Attachments')}${attachments.length?lfT(`（${attachments.length}）`,` (${attachments.length})`):''}</span>
       <div class="issue-att-sec-btns">
         <input type="file" id="issueDrawerFileInput" multiple hidden>
         <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
@@ -783,7 +939,7 @@ function overviewPane(issue,data){
   </section>`;
 
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${content}${facts}${issueBreakdownSection(issue)}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
 }
 // The parent, children and prerequisites of a requirement, each one click
 // away, with what still blocks it.
@@ -858,7 +1014,10 @@ function clarifyPane(issue,project){
   const composerInput=analyzing?'':`<textarea id="issueClarifyInput" rows="3" placeholder="${questions.length?'点选上面的答案，或补充说明':'补充你认为重要的信息'}">${escapeHTML(saved?.extra||'')}</textarea>`;
   const [issueZh,issueEn]=issue.source==='gongfeng'?[' Issue','issue']:['需求','requirement'];
   const clarifyHeading=analyzing?lfT(`正在分析这张${issueZh}`,`Analyzing this ${issueEn}`):lfT(`继续完善这张${issueZh}`,`Continue refining this ${issueEn}`);
-  return `<div class="clarify-workspace"><div class="clarify-intro"><span>AI</span><div><b>${clarifyHeading}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact markdown-body">${renderRequirementMarkdown(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div><div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div></div>`;
+  const intro=`<div class="clarify-intro"><span>AI</span><div><b>${clarifyHeading}</b><small>${analyzing?'关闭详情不会中断，再打开可继续看过程':'每轮只问最关键的 1–3 个问题，只围绕这张单本身'}</small></div>${clarifyModelPickerHTML(analyzing)}</div>`;
+  const transcript=`${clarifyVisibleSummary(c.summary)?`<div class="clarify-summary compact markdown-body">${renderRequirementMarkdown(clarifyVisibleSummary(c.summary))}</div>`:''}${clarifyHistoryHTML(c)}${submittedHTML}${questionHTML}${lastError}<div id="issueClarifyThinking" class="req-thinking-stream" hidden></div>`;
+  const composer=`<div class="issue-clarify-composer">${composerInput}<div><span id="issueClarifyHint">${nextHint}${roundNote?` <span>${roundNote}</span>`:''}</span><span><button class="button ghost small" data-stop-clarify ${analyzing?'':'hidden'}>停止</button> <button class="button primary small" data-continue-clarify${analyzing?' disabled':''}>${analyzing?'分析中…':(c.lastError?'重新分析':'继续澄清')}</button></span></div></div>`;
+  return `<div class="clarify-workspace${analyzing?' clarify-analyzing':''}">${intro}<div class="clarify-transcript">${transcript}</div>${composer}</div>`;
 }
 function latestClarifyParsed(c){
   const rows=[...(c?.history||[])].reverse();
@@ -971,10 +1130,11 @@ function conversationRepoCards(issue,data){
   const lower=s=>String(s||'').toLowerCase();
   const cards=branches.map(b=>({name:b.repository||'仓库',path:pathOf(b.webUrl),webUrl:b.webUrl,work:b.workBranch,base:b.baseBranch,mrs:[]}));
   mrs.forEach(mr=>{
-    const project=String(mr.project||''),repo=lower(mr.repository||project.split('/').pop());
+    const project=repoPathLabel(mr.project),repo=lower(mr.repository||project.split('/').pop());
     let card=cards.find(c=>(project&&lower(c.path)===lower(project))||lower(c.name)===repo);
     if(!card){card={name:mr.repository||project.split('/').pop()||'仓库',path:project,webUrl:'',work:'',base:'',mrs:[]};cards.push(card)}
-    const mrRoot=String(mr.url||'').match(/^(https?:\/\/.+?)\/(?:(?:-\/)?merge_requests|pull)\//)?.[1];
+    const rootPattern=deliveryMRIsPR(mr)?/^(https?:\/\/.+?)\/pull\/\d+(?:[/?#]|$)/i:/^(https?:\/\/.+?)(?:\/-)?\/merge_requests\/\d+(?:[/?#]|$)/;
+    const mrRoot=String(mr.url||'').match(rootPattern)?.[1];
     if(!card.webUrl&&mrRoot)card.webUrl=mrRoot;
     if(!card.path)card.path=project;
     card.mrs.push(mr);
@@ -998,7 +1158,7 @@ function conversationRepoCards(issue,data){
     const tail=!target?'':target===c.work?'<span class="conv-flow-note">直接提交在这个分支上</span>':`<span class="conv-arrow" aria-hidden="true">→</span><span class="conv-branch is-base" title="目标分支">${escapeHTML(target)}</span>`;
     const flow=`<div class="conv-repo-flow">${work}${tail}</div>`;
     const acts=[
-      ...c.mrs.map(m=>{const pr=/\/pull\/\d+/.test(String(m.url||'')),iid=m.iid||String(m.url).match(/(?:merge_requests|pull)\/(\d+)/)?.[1]||'';return `<a class="button ghost small" href="${escapeHTML(safeURL(m.url))}" ${newTab}>${escapeHTML(iid?(pr?`PR #${iid}`:`MR !${iid}`):(pr?'打开 PR':'打开 MR'))} ↗</a>`}),
+      ...c.mrs.map(m=>{const ref=deliveryMRRef(m),word=deliveryMRWord(m);return `<a class="button ghost small" href="${escapeHTML(safeURL(m.url))}" ${newTab}>${escapeHTML(ref?`${word} ${ref}`:`打开 ${word}`)} ↗</a>`}),
       links.compare?`<a class="button ghost small" href="${escapeHTML(safeURL(links.compare))}" ${newTab} data-i18n-data-attrs="title" title="${escapeHTML(target)}...${escapeHTML(c.work)}">查看改动 ↗</a>`:''
     ].filter(Boolean).join('');
     return `<div class="conv-repo"><div class="conv-repo-head">${name}${badge}</div>${flow}${acts?`<div class="conv-repo-actions">${acts}</div>`:''}</div>`;
@@ -1008,6 +1168,7 @@ function conversationRepoCards(issue,data){
 function conversationHeadState(issue){
   const st=issueCurrentStage(issue);
   if(issueManuallyClosed(issue))return{tone:'',label:'需求已关闭',hint:'需求已在 LoopForge 中手动关闭，需要继续时先重新打开'};
+  if(issueExternalReopened(issue))return{tone:'',label:st.label,hint:issueExecutionBlocked(issue)};
   if(issueTrackerClosed(issue)&&!issueMergedDelivery(issue))return{tone:'',label:st.label,hint:'外部工作项已关闭'};
   if(deliveryLocked(issue)){
     const merged=issueMergedDelivery(issue);
@@ -1029,7 +1190,7 @@ function deliveryPane(issue,data){
   return `<div class="detail-section"><h3>代码仓库与分支<span class="sub">对话工作区检出的仓库</span></h3>${conversationRepoCards(issue,data)}</div><div class="detail-section"><h3>交付方式<span class="sub">在对话工作区里直接改代码，没有 LOOP 运行</span></h3><div class="issue-outcome-actions">${conversationSessionButton(issue,data)||'<span class="muted">没有关联的会话</span>'}</div></div>`;
 }
 function noSOPPaneHTML(issue){
-  const opts=runnableWorkflowOptions();
+  const opts=runnableWorkflowOptions(issue.projectId);
   const blocked=issueExecutionBlocked(issue);
   const picker=opts.length
     ?`<div class="no-sop-switch"><select class="select" data-no-sop-workflow aria-label="选择 LOOP">${opts.map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(w.name)}</option>`).join('')}</select><button class="button ghost small" data-no-sop-bind="${escapeHTML(issue.id)}">只绑定</button>${blocked?'':`<button class="button ghost small" data-no-sop-run="${escapeHTML(issue.id)}">绑定并触发</button>`}</div>`
@@ -1038,7 +1199,8 @@ function noSOPPaneHTML(issue){
 }
 function sopPane(issue,data){
   if(conversationWorkspaceIssue(issue,data.run))return conversationDeliveryHTML(issue,data);
-  if(issueWithoutSOP(issue))return noSOPPaneHTML(issue);
+  const planner=typeof issuePlannerEntry==='function'?issuePlannerEntry(issue,data):'';
+  if(issueWithoutSOP(issue))return planner+noSOPPaneHTML(issue);
   const snap=data.requirement||{};
   const lanes=snap.lanes||clientIssueLanes(issue);
   const overall=snap.overall||{};
@@ -1048,12 +1210,12 @@ function sopPane(issue,data){
   const waitingId=run&&waitingNodeId(run);
   const nodes=run?.workflowSnapshot?.nodes||workflow?.nodes||[];
   let actions='';
-  if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
-  else if(out.key==='waiting'&&waitingId&&!gongfengIssueClosed(issue))actions=run.pauseRequested?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],nodes.find(n=>n.id===waitingId),nodes);
+  if(issueCanReopen(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  else if(out.key==='waiting'&&waitingId&&!gongfengIssueClosed(issue))actions=pausedPanelApplies(run)?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],nodes.find(n=>n.id===waitingId),nodes);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(normalizeRunStatus(run?.status)==='cancelled')actions=triggerSOPButton(issue);
   if(run?.status==='running')actions+=`<button class="button ghost small" data-pause-run="${escapeHTML(run.id)}">暂停运行</button>`;
-  actions+=issueProgressActionsHTML(issue,run);
+  actions+=planner+issueProgressActionsHTML(issue,run);
   const overallFacts=`<div class="req-overall ${out.key}"><b>${escapeHTML(out.title)}</b><p>整体 ${overall.runCount||0} 次执行 · ${formatTokens(overall.tokens||0)} tokens · 周期 ${overall.cycleDurationMs?duration(overall.cycleDurationMs):'—'}</p>${actions?`<div class="issue-outcome-actions">${actions}</div>`:''}</div>`;
   const bound=lanes.filter(l=>!l.orphan);
   const orphans=lanes.filter(l=>l.orphan);
@@ -1084,7 +1246,7 @@ function sopPane(issue,data){
   }).join('');
   const orphanHtml=orphans.length?`<div class="req-orphan">${orphans.map(lane=>`<div class="req-orphan-row"><span>还跑过 ${escapeHTML(lane.label||lane.workflowName||lane.workflowId)} · ${escapeHTML(laneStatusLabel(lane.status))}</span>${lane.latestRunId?`<button class="button ghost small" data-open-run="${escapeHTML(lane.latestRunId)}">查看</button>`:''}</div>`).join('')}</div>`:'';
   if(!bound.length&&!orphans.length&&!workflow){
-    return `<div class="detail-section"><div class="req-sop-empty"><p>这条需求还没有可跑的流程。</p></div></div>`;
+    return `<div class="detail-section"><div class="req-sop-empty"><p>这条需求还没有可跑的流程。</p>${planner}</div></div>`;
   }
   return `<div class="detail-section">${overallFacts}<div class="req-sop-list">${cards||''}</div>${orphanHtml}</div>`;
 }
@@ -1104,7 +1266,7 @@ function issueAttachmentProtoPreviewHTML(issue,attachments){
         <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
       </div>
       <div class="issue-proto-actions">
-        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
         <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
       </div>
     </div>
@@ -1134,18 +1296,18 @@ function artifactsPane(data){
 function deliveryRepositories(issue,run){
   const catalog=state.data.repositories||[],project=(state.data.projects||[]).find(p=>p.id===issue.projectId);
   const frozen=(run?.repositories?.length?run.repositories:(run?.repository?.repositoryId?[run.repository]:[]));
-  const ids=[...new Set([...(issue.repositoryIds||[]),issue.repositoryId,...frozen.map(r=>r.repositoryId)].filter(Boolean))];
-  if(!ids.length&&project?.defaultRepositoryId)ids.push(project.defaultRepositoryId);
-  return ids.map(id=>{const repo=catalog.find(r=>r.id===id)||{},rc=frozen.find(r=>r.repositoryId===id)||{};return{id,name:repo.name||rc.name||id,project:repo.gongfengProjectId||rc.gongfengProjectId||'',defaultBranch:repo.defaultBranch||rc.defaultBranch||'',baseBranch:rc.baseBranch||repo.defaultBranch||rc.defaultBranch||'',workBranch:rc.workBranch||(ids.length===1?storedIssueWorkBranch(issue):'')||'',webUrl:repo.webUrl||rc.webUrl||''}});
+  const ids=[...new Set([...(issue.repositoryIds||[]),issue.repositoryId,...(issue.referenceRepositoryIds||[]),...frozen.map(r=>r.repositoryId)].filter(Boolean))];
+  if(!ids.length&&!issue.skipDefaultRepository&&project?.defaultRepositoryId)ids.push(project.defaultRepositoryId);
+  return ids.map(id=>{const repo=catalog.find(r=>r.id===id)||{},rc=frozen.find(r=>r.repositoryId===id)||{};return{id,referenceOnly:rc.repositoryId?!!rc.referenceOnly:(issue.referenceRepositoryIds||[]).includes(id),name:repo.name||rc.name||id,project:repo.gongfengProjectId||rc.gongfengProjectId||'',defaultBranch:repo.defaultBranch||rc.defaultBranch||'',baseBranch:rc.baseBranch||repo.defaultBranch||rc.defaultBranch||'',workBranch:rc.workBranch||(ids.length===1?storedIssueWorkBranch(issue):'')||'',webUrl:repo.webUrl||rc.webUrl||''}});
 }
 function deliveryRepoFacts(issue,repos){
   if(!repos.length)return `<div class="detail-grid">${drawerFact('仓库','未绑定')}</div>`;
   const mrs=deliveryMRList(issue),multi=repos.length>1;
   return repos.map(r=>{
-    const mr=mrs.find(m=>(m.repositoryId&&m.repositoryId===r.id)||(r.project&&String(m.project||'').toLowerCase()===r.project.toLowerCase()));
-    const iid=mr&&(mr.iid||String(mr.url).match(/merge_requests\/(\d+)/)?.[1]);
-    const link=(label,url)=>`<div class="detail-fact"><span>${label}</span><b><a href="${escapeHTML(safeURL(url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(url===mr?.url&&iid?`!${iid}`:'打开')} ↗</a></b></div>`;
-    const grid=`<div class="detail-grid">${multi?'':drawerFact('仓库',escapeHTML(r.name))}${drawerFact('仓库路径',escapeHTML(r.project||'—'))}${drawerFact(lfT('配置主分支','Configured default branch'),escapeHTML(r.defaultBranch||'—'))}${drawerFact(lfT('目标主分支','Target base branch'),escapeHTML(r.baseBranch||'—'))}${drawerFact('工作分支',escapeHTML(r.workBranch||lfT('待新建','To be created')))}${mr?link('交付 PR',mr.url):''}${r.webUrl?link('仓库链接',r.webUrl):''}</div>`;
+    const mr=!r.referenceOnly&&mrs.find(m=>(m.repositoryId&&m.repositoryId===r.id)||(r.project&&String(m.project||'').toLowerCase()===r.project.toLowerCase()));
+    const ref=mr?deliveryMRRef(mr):'';
+    const link=(label,url)=>`<div class="detail-fact"><span>${label}</span><b><a href="${escapeHTML(safeURL(url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(url===mr?.url&&ref?ref:'打开')} ↗</a></b></div>`;
+    const grid=`<div class="detail-grid">${multi?'':drawerFact('仓库',escapeHTML(r.name))}${drawerFact('仓库路径',escapeHTML(repoPathLabel(r.project)||'—'))}${drawerFact(lfT('配置主分支','Configured default branch'),escapeHTML(r.defaultBranch||'—'))}${drawerFact(lfT('目标主分支','Target base branch'),escapeHTML(r.baseBranch||'—'))}${drawerFact('工作分支',escapeHTML(r.referenceOnly?lfT('仅参考，不建分支','Reference only, no branch'):r.workBranch||lfT('待新建','To be created')))}${mr?link(`交付 ${deliveryMRWord(mr)}`,mr.url):''}${r.webUrl?link('仓库链接',r.webUrl):''}</div>`;
     return multi?`<div class="delivery-repo"><div class="delivery-repo-name">${escapeHTML(r.name)}</div>${grid}</div>`:grid;
   }).join('');
 }
@@ -1188,6 +1350,12 @@ function nodesInExecutionOrder(wf){
   }
   return out;
 }
+// An approval node is itself the human gate and runs no commands; only the
+// parts that apply are joined, so no row ends in or repeats a bare separator.
+function acceptanceGateSummary(g){
+  const n=g.commands;
+  return [g.isApproval?lfT('人工门禁','Human gate'):lfT(`${n} 项命令`,`${n} ${n===1?'command':'commands'}`),g.manual?lfT('需人工','Needs human'):'',g.rejectTo?lfT('可打回','Can send back'):''].filter(Boolean).join(' · ');
+}
 function acceptancePane(issue,data){
   const run=data.run;
   if(conversationWorkspaceIssue(issue,run)){
@@ -1203,9 +1371,9 @@ function acceptancePane(issue,data){
     if(nr.status==='waiting_approval')verdict=turnsExhausted(nr)?'等待确认是否重试':(isApproval?'等待人工判断':'等待人工验收');
     if(nr.status==='failed')verdict='门禁失败';
     if(nr.status==='running')verdict='执行中';
-    return {name:n.name||n.id,status:nr.status||'pending',verdict,commands:commands.length,manual,rejectTo:n.rejectTo,nodeId:n.id,nr,node:n};
+    return {name:n.name||n.id,status:nr.status||'pending',verdict,commands:commands.length,manual,isApproval,rejectTo:n.rejectTo,nodeId:n.id,nr,node:n};
   });
-  const rows=gates.map(g=>`<div class="node-progress-row"><span class="node-name">${escapeHTML(g.name)}</span><span class="pill">${g.commands} 项命令 · ${g.manual?'需人工':''}${g.rejectTo?' · 可打回':''}</span><div style="flex:1"></div><span class="status ${g.status}">${escapeHTML(g.verdict)}</span></div>${g.status==='waiting_approval'?humanDecisionPanelHTML(run.id,g.nodeId,g.nr,g.node,nodes):''}`).join('');
+  const rows=gates.map(g=>`<div class="node-progress-row"><span class="node-name">${escapeHTML(g.name)}</span><span class="pill">${acceptanceGateSummary(g)}</span><div style="flex:1"></div><span class="status ${g.status}">${escapeHTML(g.verdict)}</span></div>${g.status==='waiting_approval'?humanDecisionPanelHTML(run.id,g.nodeId,g.nr,g.node,nodes):''}`).join('');
   return `<div class="detail-section"><h3>验收门禁<span class="sub">节点自动验证与人工门禁，失败可打回指定节点</span></h3>${rows||'<div class="detail-empty">该流程没有配置验证门禁</div>'}</div>`;
 }
 function formatActivityTime(ts){
@@ -1217,6 +1385,7 @@ function formatActivityTime(ts){
 function activityEventLabel(type){
   return ({
     'run.started':'开始执行','run.failed':'执行失败','run.succeeded':'执行完成','run.cancelled':'已取消',
+    'run.admission_released':'释放运行名额',
     'node.started':'节点开始','node.failed':'节点失败','node.retry':'准备重试','node.succeeded':'节点完成','node.skipped':'节点已跳过','node.passed':'人工通过节点',
     'task.created':'创建任务','workspace.undelivered_changes':'代码未推送'
   }[type]||String(type||'').replace(/^node\./,'节点 · ').replace(/^run\./,'运行 · '));
@@ -1352,8 +1521,9 @@ async function deleteIssueById(issueId){
   if(!issueCanDelete(issue))return toast(issueDeletionBlock(issue).reason,'err');
   const force=issue.deletionRequiresForce===true;
   const title=force?'强制删除需求':'删除需求';
+  const titleEn=force?'Force delete requirement':'Delete requirement';
   const external=issue.source==='tapd'||issue.source==='gongfeng';
-  if(!await afConfirm({title,message:`确定${title}「${issue.title||issue.id}」？${issueDeletionWarning(force,external)}`,danger:true,confirmText:force?'确认强制删除':'确认删除'}))return;
+  if(!await afConfirm({title:lfT(title,titleEn),message:lfT(`确定${title}「${issue.title||issue.id}」？${issueDeletionWarning(force,external)}`,`${titleEn} "${issue.title||issue.id}"? ${issueDeletionWarningEn(force,external)}`),messageData:true,danger:true,confirmText:force?'确认强制删除':'确认删除'}))return;
   try{
     await api(issueDeletePath(issueId,force),{method:'DELETE'});
     state.data.issues=(state.data.issues||[]).filter(i=>i.id!==issueId);
@@ -1371,17 +1541,35 @@ async function deleteIssueById(issueId){
 }
 
 // Association does not expose private conversations to other project members.
+let issueConversationRequest=0;
 async function renderIssueConversations(issue,host){
-  const key=issue.id;host.dataset.conversationIssue=key;
+  const key=issue.id;
+  const request=++issueConversationRequest;host.dataset.conversationIssue=key;
+  const current=()=>request===issueConversationRequest&&state.issueDetailData?.issue?.id===key&&state.issueDetailTab==='conversations';
   const link=(session)=>issueConversationURL(issue,session);
   host.innerHTML='<div class="detail-empty">正在加载关联会话…</div>';
   try{
     const rows=await api('/api/issues/'+encodeURIComponent(key)+'/conversations',{silent:true});
-    if(state.issueDetailData?.issue?.id!==key||state.issueDetailTab!=='conversations')return;
+    if(!current())return;
     host.replaceChildren();
-    const intro=document.createElement('p');intro.className='muted';intro.textContent='仅展示你有权限访问的会话。私人会话仍仅自己可见。';host.append(intro);
-    const start=document.createElement('a');start.className='btn btn-primary';start.href=link('');start.target='_blank';start.rel='noopener';start.textContent='围绕此需求新建会话';host.append(start);
-    if(!rows.length){const empty=document.createElement('p');empty.className='detail-empty';empty.textContent='还没有可见的关联会话';host.append(empty)}
+    const header=document.createElement('div');header.className='issue-chat-intro';
+    const intro=document.createElement('div');
+    const title=document.createElement('h3');title.textContent=lfT('关联会话','Linked chats');
+    const note=document.createElement('p');note.className='muted';
+    note.textContent=lfT('在对话里补充需求或确认细节。私人会话仅自己可见。','Discuss details in chat. Private chats are visible only to you.');
+    intro.append(title,note);
+    const start=document.createElement('a');start.className='button primary small';start.href=link('');start.target='_blank';start.rel='noopener';start.textContent=lfT('新建会话','New chat');
+    header.append(intro,start);host.append(header);
+    if(issue.clarification?.status||issue.clarification?.history?.length){
+      const prior=document.createElement('button');prior.type='button';prior.className='button ghost small';
+      prior.textContent=lfT('查看历史问答','View earlier questions');
+      prior.onclick=()=>{setIssueClarifyTab();renderIssueDetailTab()};host.append(prior);
+    }
+    if(!rows.length){const empty=document.createElement('p');empty.className='detail-empty';empty.textContent=lfT('发起对话后，可以在这里继续。','Start a chat to continue it here.');host.append(empty)}
     rows.forEach(s=>{const a=document.createElement('a');a.href=link(s.id);a.target='_blank';a.rel='noopener';a.className='issue-conversation-link';a.style.cssText='display:block;padding:12px 0;border-bottom:1px solid var(--border,#eee)';const name=document.createElement('strong');name.textContent=s.title||'新对话';const meta=document.createElement('small');meta.style.cssText='display:block;color:var(--muted)';meta.textContent=(s.shared?'共享运行会话':'私人会话')+' · '+(s.participants||[]).length+' 人发过言';a.append(name,meta);host.append(a)});
-  }catch(e){if(state.issueDetailData?.issue?.id===key&&state.issueDetailTab==='conversations')host.textContent='加载关联会话失败：'+e.message}
+  }catch(e){if(current()){
+    host.textContent=lfT('加载关联会话失败','Unable to load chats');
+    const retry=document.createElement('button');retry.type='button';retry.className='button ghost small';
+    retry.textContent=lfT('重试','Retry');retry.onclick=()=>void renderIssueConversations(issue,host);host.append(retry);
+  }}
 }

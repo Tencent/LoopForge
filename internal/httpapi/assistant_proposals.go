@@ -264,8 +264,8 @@ func assistantMemoryContext(prefs domain.AssistantPreferences, lang locale.Langu
 	} else {
 		b.WriteString(lang.Text("目前还没有记忆。\n", "Nothing is remembered yet.\n"))
 	}
-	b.WriteString(lang.Text("用户要你记住或忘掉什么，或你发现以后对话都用得上的偏好、习惯和长期事实时，调用 "+assistantMemoryTool+" 传入整理后的完整记忆，它会整体替换原记忆，保存不需要用户确认。只记长期有用的内容，不记密钥、令牌、密码和一次性的任务细节；更新后用一句话告诉用户记了什么。\n",
-		"When the user asks you to remember or forget something, or you learn a preference, habit, or lasting fact useful in later conversations, call "+assistantMemoryTool+" with the complete, tidied memory. It replaces the old memory and saves without confirmation. Keep only lasting information. Never store keys, tokens, passwords, or one-off task details. Tell the user in one sentence what you saved.\n"))
+	b.WriteString(lang.Text("用户明确要你记住偏好时，调用 "+assistantMemoryTool+" 提交一条简短的记忆建议。仅在用户进入设置的 AI 助手页面确认后才生效。不要提交密钥、令牌、密码或一次性任务。无法通过工具删除或覆盖已有记忆，请引导用户自行管理。\n",
+		"When the user asks you to remember a preference, call "+assistantMemoryTool+" with a single suggestion. It takes effect only after the user confirms it in AI assistant settings. Never include secrets, tokens, passwords or one-off tasks. Direct the user to settings to edit or delete memory.\n"))
 	return b.String()
 }
 

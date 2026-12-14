@@ -94,7 +94,15 @@ test('the palette search empty state keeps the query as typed', async (t) => {
   search.value = '代码审查';
   search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   assert.equal(empty.hidden, false);
-  assert.equal(empty.textContent, 'No nodes match “代码审查”');
+  assert.equal(empty.querySelector('span').textContent, 'No nodes match “代码审查”');
+  assert.equal(empty.querySelector('[data-pal-reset]').textContent, 'Clear filters');
+  search.value = '<em>测试</em>';
+  search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(empty.querySelector('em'), null);
+  assert.equal(empty.querySelector('span').textContent, 'No nodes match “<em>测试</em>”');
+  empty.querySelector('[data-pal-reset]').click();
+  assert.equal(search.value, '');
+  assert.equal(empty.hidden, true);
 });
 
 test('a role gate without commands reads "Human approval" in the check order', async (t) => {

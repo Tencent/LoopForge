@@ -156,11 +156,18 @@ func TestDockerBrowserImageAndSidecarWithFakeCLI(t *testing.T) {
 	if err != nil || image != "cvR-browser-image" {
 		t.Fatalf("image=%q err=%v", image, err)
 	}
-	sb := &dockerSandbox{name: "box", workspace: workspace, started: true}
+	logPath := filepath.Join(t.TempDir(), "docker.log")
+	t.Setenv("CVR_DOCKER_IMAGE_LOG", logPath)
+	sb := &dockerSandbox{name: "box", workspace: workspace, started: true,
+		limits: dockerSandboxLimits{cpuMillicores: 1500, memoryBytes: 512 << 20, pids: 256, storageBytes: 1 << 30}}
 	var events []string
 	server, err := sb.ensureBrowser(context.Background(), "run", func(event domain.TelemetryEvent) { events = append(events, event.Name) })
 	if err != nil || server.Transport != "http" || server.URL == "" {
 		t.Fatalf("server=%+v events=%v err=%v", server, events, err)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(log), "run -d --name box-browser --init --cpus 1.500 --memory 536870912 --pids-limit 256 --label agentflow.sandbox-limits=1500/536870912/256 ") || strings.Contains(string(log), "--storage-opt") {
+		t.Fatalf("browser policy: %s (%v)", log, err)
 	}
 	if err := waitDockerBrowserReady(context.Background(), "box-browser"); err != nil {
 		t.Fatal(err)

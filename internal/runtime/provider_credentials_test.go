@@ -113,13 +113,15 @@ func TestClaudeCodeBearerCredentialBinding(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeEndpointOnlyDisablesToolSearchForDeepSeek(t *testing.T) {
+func TestClaudeCodeEndpointDisablesToolSearchForCompatibleGateways(t *testing.T) {
 	for _, tt := range []struct {
 		baseURL, wantURL, wantToolSearch, wantDisableBetas string
 	}{
 		{" https://api.deepseek.com/anthropic ", "https://api.deepseek.com/anthropic", "false", "1"},
+		{" https://open.bigmodel.cn/api/anthropic ", "https://open.bigmodel.cn/api/anthropic", "false", "1"},
 		{"", "https://api.anthropic.com", "auto", ""},
 		{"https://api.deepseek.com.example.org/anthropic", "https://api.deepseek.com.example.org/anthropic", "auto", ""},
+		{"https://open.bigmodel.cn.example.org/api/anthropic", "https://open.bigmodel.cn.example.org/api/anthropic", "auto", ""},
 	} {
 		env := map[string]string{"ENABLE_TOOL_SEARCH": "auto"}
 		BindClaudeCodeEndpoint(env, tt.baseURL)

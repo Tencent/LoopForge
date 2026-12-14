@@ -193,28 +193,62 @@ systemd_exec_arg() {
   printf '"%s"' "$arg"
 }
 
-# 判断 pid 是不是正在执行 run-service.sh 的进程：argv[0] 就是这个脚本，或 argv[0]
-# 是 bash/sh、argv[1] 是这个脚本。PID 文件可能是重启前留下的旧值，那个 PID 已被
-# 别的进程复用；查看或编辑这个脚本的进程（less、vim …）命令行里也带着路径，都不能算。
-is_background_runner_pid() {
-  local pid="$1"
+# A PID file can survive a reboot. Verify ownership and the actual wrapper
+# or the binary's state argument before sending any signal. A command merely
+# viewing run-service.sh, or a runner bound to another HOME, must survive.
+runner_pid_matches() {
+  local pid="$1" mode="$2" arg owner command interpreter i
   local -a args=()
-  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-  if [[ -r "/proc/${pid}/cmdline" ]]; then
-    mapfile -d '' -t args < "/proc/${pid}/cmdline" 2>/dev/null || return 1
-  else
-    read -r -a args <<< "$(ps -o args= -p "$pid" 2>/dev/null || true)" || true
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "$pid" != 1 && "$pid" != "$$" ]] || return 1
+  if [[ -d /proc/self ]]; then
+    [[ -O "/proc/${pid}" && -r "/proc/${pid}/cmdline" ]] || return 1
+    # Bash before 4.4 has no mapfile -d. Preserve argument boundaries.
+    while IFS= read -r -d '' arg; do
+      args+=("$arg")
+    done 2>/dev/null < "/proc/${pid}/cmdline" || return 1
+    [[ "${#args[@]}" -gt 0 ]] || return 1
+    if [[ "$mode" == wrapper ]]; then
+      [[ "${args[0]}" == "$BACKGROUND_SCRIPT" ]] && return 0
+      case "${args[0]##*/}" in
+        bash|sh) [[ "${args[1]:-}" == "$BACKGROUND_SCRIPT" ]] ;;
+        *) return 1 ;;
+      esac
+      return
+    fi
+    [[ "${args[0]}" == "$BINARY" && "${args[1]:-}" == -server ]] || return 1
+    for (( i=2; i+1<${#args[@]}; i++ )); do
+      [[ "${args[i]}" == -state && "${args[i+1]}" == "$STATE_FILE" ]] && return 0
+    done
+    return 1
   fi
-  [[ "${#args[@]}" -gt 0 ]] || return 1
-  [[ "${args[0]}" == "$BACKGROUND_SCRIPT" ]] && return 0
-  case "${args[0]##*/}" in
-    bash|sh) [[ "${args[1]:-}" == "$BACKGROUND_SCRIPT" ]] ;;
-    *) return 1 ;;
-  esac
+
+  # Without procfs, retain the full command, including spaces in HOME.
+  read -r owner command <<< "$(ps -ww -p "$pid" -o uid= -o args= 2>/dev/null)" || return 1
+  [[ "$owner" == "$EUID" ]] || return 1
+  if [[ "$mode" == wrapper ]]; then
+    [[ "$command" == "$BACKGROUND_SCRIPT" || "$command" == "$BACKGROUND_SCRIPT "* ]] && return 0
+    interpreter="${command%% *}"
+    case "${interpreter##*/}" in
+      bash|sh) [[ "$command" == "$interpreter $BACKGROUND_SCRIPT" ]] ;;
+      *) return 1 ;;
+    esac
+  else
+    [[ "$command" == "$BINARY -server "* && "$command " == *" -state $STATE_FILE "* ]]
+  fi
 }
 
-# 只给核对过命令行的 run-service.sh 进程发信号。PID 文件里的旧 PID 不匹配时只删文件；
-# PID 文件丢失或过期时，再按 /proc 里的命令行找仍在运行的 run-service.sh。
+runner_candidates() {
+  local proc
+  if [[ -d /proc/self ]]; then
+    for proc in /proc/[0-9]*; do
+      [[ -O "$proc" ]] && printf '%s\n' "${proc#/proc/}"
+    done
+  elif command -v pgrep >/dev/null 2>&1; then
+    # Candidate names only. runner_pid_matches verifies each exact target.
+    pgrep -u "$EUID" -f 'run-service[.]sh|agentflow-runner' 2>/dev/null || true
+  fi
+}
+
 stop_background_runner() {
   local pid="" proc
   local -a pids=()
@@ -222,24 +256,29 @@ stop_background_runner() {
     pid="$(tr -d '[:space:]' < "$BACKGROUND_PID" 2>/dev/null || true)"
     rm -f "$BACKGROUND_PID"
   fi
-  if [[ -n "$pid" ]] && is_background_runner_pid "$pid"; then
+  if runner_pid_matches "$pid" wrapper; then
     pids+=("$pid")
   fi
-  if [[ -n "$BACKGROUND_SCRIPT" && -d /proc ]]; then
-    for proc in /proc/[0-9]*; do
-      proc="${proc#/proc/}"
-      [[ "$proc" == "$pid" || "$proc" == "$$" ]] && continue
-      is_background_runner_pid "$proc" && pids+=("$proc")
-    done
-  fi
+  while IFS= read -r proc; do
+    [[ "$proc" == "$pid" ]] && continue
+    runner_pid_matches "$proc" wrapper && pids+=("$proc")
+  done < <(runner_candidates)
   [[ "${#pids[@]}" -gt 0 ]] || return 0
   for proc in "${pids[@]}"; do
-    kill -TERM "$proc" >/dev/null 2>&1 || true
+    runner_pid_matches "$proc" wrapper && kill -TERM "$proc" >/dev/null 2>&1 || true
   done
   sleep 0.2
   for proc in "${pids[@]}"; do
-    pkill -P "$proc" >/dev/null 2>&1 || true
+    runner_pid_matches "$proc" wrapper && pkill -P "$proc" >/dev/null 2>&1 || true
   done
+}
+
+stop_bound_runner() {
+  local proc
+  while IFS= read -r proc; do
+    runner_pid_matches "$proc" binary && kill -TERM "$proc" >/dev/null 2>&1 || true
+  done < <(runner_candidates)
+  return 0
 }
 
 # 读当前用户的 crontab 到 CRONTAB_CURRENT。读取成功，或明确是「还没有 crontab」时
@@ -281,13 +320,18 @@ remove_background_reboot_hook() {
 
 install_background_reboot_hook() {
   command -v crontab >/dev/null 2>&1 || return 0
-  [[ "$BACKGROUND_SCRIPT" != *" "* && "$RUNNER_HOME" != *" "* ]] || return 0
+  # cron interprets unescaped percent signs before invoking the shell.
+  # Refuse values which cannot be represented by a single safe entry.
+  if [[ "$BACKGROUND_SCRIPT" == *%* || "$BACKGROUND_SCRIPT" == *[[:cntrl:]]* ]]; then
+    warn "后台启动脚本路径含百分号或控制字符，未修改 crontab"
+    return 0
+  fi
   local entry
   if ! read_user_crontab; then
     warn "读取 crontab 失败（${CRONTAB_ERROR}），为免覆盖已有定时任务，未安装开机自启；runner 本次仍在后台运行"
     return 0
   fi
-  entry="@reboot ${BACKGROUND_SCRIPT} >> ${RUNNER_HOME}/runner.log 2>&1 # agentflow-runner"
+  entry="@reboot $(shell_quote "$BACKGROUND_SCRIPT") >> $(shell_quote "$RUNNER_HOME/runner.log") 2>&1 # agentflow-runner"
   {
     if [[ -n "$CRONTAB_CURRENT" ]]; then
       printf '%s\n' "$CRONTAB_CURRENT" | grep -v '# agentflow-runner' || true
@@ -428,7 +472,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
     ensure_systemd_user_bus quiet || true
     systemctl --user stop agentflow-runner.service >/dev/null 2>&1 || true
   fi
-  pkill -f 'agentflow-runner -server' >/dev/null 2>&1 || true
+  stop_bound_runner
 
   # 先从 state.json 读取 server URL 和 session token，直接调 API 注销机器。
   # 这样不依赖 daemon 二进制版本：即使 daemon 是旧版（没有主动注销逻辑），

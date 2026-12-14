@@ -4,6 +4,8 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,10 +13,11 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/managedcli"
 )
 
-// Opt-in live check. It runs inside a Linux container that already has the
-// CLIs; it does not install anything on the developer machine.
+// Opt-in check for installed CLIs. CLI_LIVE_FILE=1 additionally exercises
+// workspace tools and verifies the created file before closing the sandbox.
 func TestLiveSOPSandboxes(t *testing.T) {
 	if os.Getenv("CLI_LIVE") != "1" {
 		t.Skip("set CLI_LIVE=1 to run CLI sandbox conversations")
@@ -40,19 +43,27 @@ func TestLiveSOPSandboxes(t *testing.T) {
 
 func runLiveSOP(t *testing.T, root, kind, driver string, item liveCLIConfig) {
 	t.Helper()
-	binary := AgentCLIBinary(kind)
-	if kind == "claude-code" {
-		binary = "claude"
-	}
-	bin, err := exec.LookPath(binary)
+	bin, err := exec.LookPath(conversationBinary(kind))
 	if err != nil {
 		t.Fatalf("CLI 不在镜像 PATH 中: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), liveTimeout())
 	defer cancel()
-	id := "live-" + strings.ReplaceAll(kind, "/", "-") + "-" + driver
-	mgr := NewManager(filepath.Join(root, "sop"))
-	_ = mgr.DestroyRun(id)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Each invocation owns its workspace and locks, including concurrent probes.
+	dir, err := os.MkdirTemp(root, "live-"+kind+"-"+driver+"-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := RemoveWorkspaceTree(dir); err != nil {
+			t.Errorf("清理测试目录: %v", err)
+		}
+	}()
+	id := filepath.Base(dir)
+	mgr := NewManager(dir)
 	profile := domain.SandboxProfile{Driver: driver}
 	var resources SandboxResources
 	if driver == "docker" {
@@ -64,44 +75,103 @@ func runLiveSOP(t *testing.T, root, kind, driver string, item liveCLIConfig) {
 		t.Fatalf("打开沙箱: %v", err)
 	}
 	defer func() {
-		_ = sb.Close(context.Background())
-		_ = mgr.DestroyRun(id)
+		if err := sb.Close(context.Background()); err != nil {
+			t.Errorf("关闭沙箱: %v", err)
+		}
+		if driver == "docker" {
+			if err := mgr.DestroyRun(id); err != nil {
+				t.Errorf("清理 Docker 沙箱: %v", err)
+			}
+		}
 	}()
 	workspace := sb.Workspace()
 	agentRoot := ".agentflow/test"
 	if err := os.MkdirAll(filepath.Join(workspace, agentRoot), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	system := "Reply with exactly the single word pong. Do not use tools."
+	prompt := "Reply with exactly the single word pong."
+	system := prompt + " Do not use tools."
+	proof := ""
+	if os.Getenv("CLI_LIVE_FILE") == "1" {
+		proof = newAgentCLISessionID()
+		system = "Use your file or shell tool to create the requested file. Do not change any other files."
+		prompt = "Write exactly one line to ./" + liveProofFilename + " in the current directory. Then reply with exactly the single word pong. The line is\n" + proof
+	}
 	if err := os.WriteFile(filepath.Join(workspace, agentRoot, "agent-system.md"), []byte(system), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	resolved, _ := domain.ResolveSandboxDriver(driver, "linux")
-	ex := domain.ExecutorDefinition{Kind: kind, Binary: bin, Model: item.Model, Args: liveExecutorArgs(kind)}
+	resolved := sandboxDriver(sb)
+	ex := domain.ExecutorDefinition{Kind: kind, Binary: bin, Model: item.Model, Args: liveExecutorArgs(kind), Protocol: "stream-json"}
+	if kind == "codex" {
+		ex.Protocol = "jsonl"
+	}
 	command, err := providerForKind(kind).Prepare(providerInvocation{
 		Executor: ex,
 		Compiled: compiledConfig{AgentRoot: agentRoot, AgentID: "live", SystemPrompt: system},
-		Prompt:   "Reply with exactly the single word pong.",
+		Prompt:   prompt,
 		Driver:   resolved,
 	})
 	if err != nil {
 		t.Fatalf("准备命令: %v", err)
 	}
-	// Exec 自己绑定凭证。这里再绑一次会把已经包进 sh -c 的 DeepSeek
-	// 参数再次拆开，--patch 会变成 $0。
-	out, err := sb.Exec(ctx, command, nil)
-	out = redactLive(out)
+	// Keep the multi-provider config path out of the CLI's environment.
+	// The probe needs neither update checks nor a telemetry collector.
+	command.Telemetry = nil
+	command.environment = mergeEnvironmentMaps(command.environment, managedcli.AutoUpdateEnvironment(kind), map[string]string{"CLI_LIVE_CONFIG": ""})
+	if kind == "claude-code" {
+		command.environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+	}
+	// Parse only process.stdout. A prompt echo, diagnostic or failed result
+	// containing "pong" does not demonstrate a successful model reply.
+	observer := NewProtocolObserver(ex, nil)
+	out, err := sb.Exec(ctx, command, observer.Handle)
+	observer.Finalize(err == nil)
+	if err == nil {
+		err = observer.SOPResultError()
+	}
 	if err != nil {
-		shown := command.Argv
-		if bound, berr := bindCommand(t.Context(), sb, workspace, command, creds); berr == nil {
-			shown = bound.Argv
+		t.Fatalf("执行失败: %s\n%s", item.diagnostic(err.Error()), item.diagnostic(out))
+	}
+	if !strings.EqualFold(strings.TrimSpace(observer.VisibleOutput()), "pong") {
+		t.Fatalf("未收到 pong 回复\n%s", item.diagnostic(out))
+	}
+	if proof != "" {
+		if err := verifyLiveProof(workspace, proof); err != nil {
+			t.Fatalf("验证工作区文件失败: %v", err)
 		}
-		t.Fatalf("执行失败: %s\nargv=%q\n%s", redactLive(err.Error()), shown, clipLive(out))
+		t.Log("verified workspace file contents")
 	}
-	if !strings.Contains(strings.ToLower(out), "pong") {
-		t.Fatalf("回复里没有 pong\n%s", clipLive(out))
+	t.Log("received pong")
+}
+
+const liveProofFilename = "loopforge-live-proof.txt"
+
+func verifyLiveProof(workspace, proof string) error {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
 	}
-	t.Logf("ok %s", clipLive(out))
+	defer root.Close()
+	info, err := root.Lstat(liveProofFilename)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("expected a regular file")
+	}
+	file, err := root.Open(liveProofFilename)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	contents, err := io.ReadAll(io.LimitReader(file, int64(len(proof)+3)))
+	if err != nil {
+		return err
+	}
+	if text := string(contents); text != proof && text != proof+"\n" && text != proof+"\r\n" {
+		return errors.New("file does not match this invocation")
+	}
+	return nil
 }
 
 func liveRunCredentials(kind string, item liveCLIConfig) RunCredentials {
@@ -109,7 +179,7 @@ func liveRunCredentials(kind string, item liveCLIConfig) RunCredentials {
 	creds := RunCredentials{AgentCLI: map[string]ProviderCredential{}}
 	switch kind {
 	case "codebuddy":
-		creds.CodeBuddy = CodeBuddyCredential{APIKey: item.Key, InternetEnvironment: item.Environment}
+		creds.CodeBuddy = CodeBuddyCredential{APIKey: item.Key, BaseURL: item.BaseURL, InternetEnvironment: item.Environment}
 	case "codex":
 		creds.Codex = cred
 	case "claude-code":

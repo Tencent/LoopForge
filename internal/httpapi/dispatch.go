@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/application/delivery"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 )
 
 type dispatchRequest struct {
+	previewDraft                                      *domain.WorkflowDefinition
 	Language                                          string
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
 	WorkspaceRunID                                    string
@@ -26,7 +28,9 @@ type dispatchRequest struct {
 	ChatOrigin *domain.BotChatOrigin
 	// Clarification is what the user and the assistant settled in a
 	// conversation before dispatching.
-	Clarification string
+	Clarification       string
+	plannedRepositories *[]string
+	approval            *delivery.Approval
 }
 
 type botStartOriginKey struct{}
@@ -108,13 +112,22 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if workflowID == "" {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
 	}
-	if wf, ok := d.repo.Workflow(workflowID); ok {
-		if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {
-			return issueDispatchPlan{}, HTTPError{http.StatusForbidden, "不能运行其他项目的私有 LOOP"}
+	var wf domain.WorkflowDefinition
+	if draft := req.previewDraft; draft != nil {
+		if draft.ID != workflowID || draft.ProjectID != issue.ProjectID {
+			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "请重新规划当前项目的流程"}
 		}
-		if wf.Status == "archived" {
-			return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该 LOOP 已归档，请先恢复或选择其他流程"}
-		}
+		wf = *draft
+	} else if stored, ok := d.repo.Workflow(workflowID); ok {
+		wf = stored
+	} else {
+		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, fmt.Sprintf("LOOP %s 不存在或已被删除，请重新选择", workflowID)}
+	}
+	if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {
+		return issueDispatchPlan{}, HTTPError{http.StatusForbidden, "不能运行其他项目的私有 LOOP"}
+	}
+	if wf.Status == "archived" {
+		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该 LOOP 已归档，请先恢复或选择其他流程"}
 	}
 	if issue.SOPBindings != nil {
 		if binding, ok := domain.ResolveSOPBinding(issue, project, workflowID); ok && binding.AssigneeUserID > 0 {
@@ -134,15 +147,37 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if req.Rerun && !hasSameSOP {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
-	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-		repositoryIDs = []string{project.DefaultRepositoryID}
+	if req.plannedRepositories != nil {
+		scoped, err := delivery.ScopeRepositories(issue, d.repo.IssueRepositoryIDs(issue), *req.plannedRepositories)
+		if err != nil {
+			return issueDispatchPlan{}, err
+		}
+		issue = scoped
 	}
+	repositories, err := issueRunRepositories(d, issue, scheduled)
+	if err != nil {
+		return issueDispatchPlan{}, err
+	}
+	execution := domain.TelemetryContext{
+		Language:  req.Language,
+		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
+		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
+	}
+	return issueDispatchPlan{
+		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
+	}, nil
+}
+
+// issueRunRepositories is shared by dispatched LOOPs and explicit squad assignments.
+// Chat-only questions never call it or create a branch.
+func issueRunRepositories(d *deps, issue domain.Issue, scheduled bool) ([]domain.RepositoryContext, error) {
+	repositoryIDs := d.repo.IssueRepositoryIDs(issue)
 	var boundRepositories []domain.Repository
 	for _, id := range repositoryIDs {
 		repository, found := d.repo.Repository(id)
 		if !found || repository.ProjectID != issue.ProjectID {
-			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
+			return nil, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
 		}
 		boundRepositories = append(boundRepositories, repository)
 	}
@@ -151,7 +186,7 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		branchSelection.BaseBranch = ""
 	}
 	if err := normalizeIssueRepositoryBranches(&branchSelection, boundRepositories); err != nil {
-		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, err.Error()}
+		return nil, HTTPError{http.StatusBadRequest, err.Error()}
 	}
 	var repositories []domain.RepositoryContext
 	for _, repo := range boundRepositories {
@@ -168,15 +203,17 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		}
 		repositories = append(repositories, rc)
 	}
-	execution := domain.TelemetryContext{
-		Language:  req.Language,
-		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
-		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
-		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
+	references, err := issueReferenceRepositories(d.repo, issue, repositoryIDs)
+	if err != nil {
+		return nil, HTTPError{http.StatusBadRequest, err.Error()}
 	}
-	return issueDispatchPlan{
-		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
-	}, nil
+	for _, ref := range references {
+		rc := repositoryRunContext(ref)
+		rc.ReadOnly, rc.ReferenceOnly = true, true
+		rc.PipelineProjectID, rc.PipelineDefID, rc.PipelineURLPattern = 0, 0, ""
+		repositories = append(repositories, rc)
+	}
+	return repositories, nil
 }
 
 // maxDispatchClarificationBytes bounds the conversation clarification a
@@ -232,6 +269,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, err
 	}
+	if req.approval != nil && !req.approval.MatchesIssue(issue) {
+		return domain.Task{}, HTTPError{http.StatusConflict, "需求已变化，请重新规划"}
+	}
 	if issue.AssigneeUserID == 0 {
 		issue, err = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
 			if current.AssigneeUserID == 0 {
@@ -250,6 +290,12 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, err
 	}
+	if req.approval != nil {
+		wf, ok := d.repo.Workflow(plan.workflowID)
+		if !ok || !req.approval.MatchesExecution(wf, plan.repositories, plan.execution) {
+			return domain.Task{}, HTTPError{http.StatusConflict, "流程或执行范围已变化，请重新规划"}
+		}
+	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
 	scheduled := plan.execution.ScheduleJobID != ""
 	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
@@ -261,9 +307,13 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		if len(repositories) == 1 {
 			input += "\n\nRepository context (frozen): the repository is checked out in a first-level subdirectory; LOOP deliverables stay at the workspace root"
 		} else {
-			input += "\n\nRepository context (frozen, multi-repository): every repository below is checked out side by side; treat them as equals"
+			input += "\n\nRepository context (frozen, multi-repository): every repository below is checked out side by side; follow each repository’s access mode"
 		}
 		for _, rc := range repositories {
+			if rc.ReferenceOnly {
+				input += fmt.Sprintf("\n- reference only: %s at ./%s (branch %s). Read for context only. Do not modify, commit, push or open a merge request.", rc.Name, rc.WorkspaceDir, rc.BaseBranch)
+				continue
+			}
 			input += fmt.Sprintf("\n- repository: %s (%s)\n  - provider: %s\n  - base branch: %s\n  - clone URL: %s\n  - local directory: ./%s (code changes for this repository MUST be written inside this directory)", rc.Name, rc.GongfengProjectID, rc.Provider, rc.BaseBranch, domain.StripURLCredentials(rc.CloneURL), rc.WorkspaceDir)
 			input += fmt.Sprintf("\n  - merge request target branch: %s", rc.BaseBranch)
 			if rc.RequireExistingWorkBranch {
@@ -278,6 +328,14 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		input += "\n- LOOP deliverables (fix-plan.md and other reports not tied to one repository) go to the workspace root, never inside a repository directory\n- do not write to any host absolute path"
 	}
 	input = appendSOPHandoff(issue, project, workflowID, input)
+	// runs.input is TEXT. A requirement whose frozen input outgrows it used to
+	// reach MySQL and fail with a raw 1406 error after the task was reserved.
+	if runInputTooLong(input) {
+		return domain.Task{}, HTTPError{http.StatusBadRequest, locale.Language(req.Language).Text(
+			"需求内容超过单次运行可接受的 256 KiB，请精简需求描述后重试",
+			"This requirement is longer than the 256 KiB a single run can accept. Trim the description and try again.",
+		)}
+	}
 	taskID, dispatchMode := primaryTaskID(issue.ID, workflowID), "primary"
 	if scheduled {
 		dispatchMode = "scheduled"
@@ -311,20 +369,26 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
+	var previousStatus, previousTaskID string
 	if req.WorkspaceRunID == "" {
 		if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			previousStatus, previousTaskID = current.Status, current.LatestTaskID
 			current.LatestTaskID = stored.ID
 			current.Status = "in_progress"
 			return nil
 		}); err != nil {
-			task.Status = "failed"
-			_ = d.repo.PutTask(task)
+			if releaseErr := d.repo.ReleaseTaskReservation(stored.ID); releaseErr != nil {
+				return domain.Task{}, errors.Join(err, releaseErr)
+			}
 			return domain.Task{}, err
 		}
 	}
 	exec := plan.execution
 	exec.TaskID = taskID
 	exec.ClarificationInput = &clarification
+	if req.TriggerUserID > 0 && req.TriggerUserID == exec.ResponsibleUserID {
+		exec.KnowledgeUserID = req.TriggerUserID
+	}
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {
 		origin.IssueID, origin.RunID = issue.ID, ""
@@ -345,16 +409,19 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			}
 			return domain.Task{}, err
 		}
-		task.Status = "failed"
-		_ = d.repo.PutTask(task)
-		_, _ = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-			if current.LatestTaskID == task.ID {
-				current.Status = "blocked"
-			}
-			return nil
-		})
+		// No run exists, so the queued reservation and the status prepared for it
+		// must not survive a failed start. Keeping them left a failed task whose
+		// LOOP never ran, blocked the requirement, and made every later scheduled
+		// dispatch answer "该需求已经跑过 LOOP".
+		if releaseErr := d.repo.ReleaseTaskReservation(stored.ID); releaseErr != nil {
+			return domain.Task{}, errors.Join(err, releaseErr)
+		}
+		if restoreErr := restoreIssueAfterFailedDispatch(d, issue.ID, stored.ID, previousStatus, previousTaskID); restoreErr != nil {
+			return domain.Task{}, errors.Join(err, restoreErr)
+		}
 		return domain.Task{}, err
 	}
+	markIssueRunActive(d, issue.ID, stored.ID)
 	if exec.BotOriginID != "" {
 		origin.RunID = run.ID
 		if err := d.repo.RecordBotChatOrigin(*origin); err != nil {
@@ -443,4 +510,25 @@ func appendSOPHandoff(issue domain.Issue, project domain.Project, workflowID, in
 	}
 	input += "\nContinue from those deliverables; do not redo the previous LOOP."
 	return input
+}
+
+// restoreIssueAfterFailedDispatch undoes the status and latest-task write made
+// for a reservation whose run never started. PatchIssue re-reads the row under
+// the same lock as edits, and the task-id guard keeps a concurrent successful
+// dispatch (which already moved latestTaskId on) intact.
+func restoreIssueAfterFailedDispatch(d *deps, issueID, taskID, status, latestTaskID string) error {
+	_, err := d.repo.PatchIssue(issueID, func(current *domain.Issue) error {
+		if current.LatestTaskID != taskID {
+			return nil
+		}
+		current.LatestTaskID = latestTaskID
+		if current.Status == "in_progress" {
+			current.Status = status
+		}
+		return nil
+	})
+	if errors.Is(err, repo.ErrIssueNotFound) {
+		return nil
+	}
+	return err
 }

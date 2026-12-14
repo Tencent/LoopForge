@@ -16,6 +16,7 @@ import (
 
 	"agentflow/internal/domain"
 	flowruntime "agentflow/internal/runtime"
+	"agentflow/internal/workspaceview"
 )
 
 func TestClientEndpointsAndErrors(t *testing.T) {
@@ -136,48 +137,48 @@ func TestWorkspaceHelpersAndSearch(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, "src", "main.txt"), []byte("alpha\nNeedle value\n"+strings.Repeat("x", 250)+" NEEDLE\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(root, ".env"), []byte("secret"), 0o600)
 	_ = os.WriteFile(filepath.Join(root, "binary"), []byte{0, 1}, 0o644)
-	_ = os.WriteFile(filepath.Join(root, "large"), make([]byte, runnerWorkspaceFileLimit+1), 0o644)
-	if _, _, err := runnerResolveWorkspacePath(root, "/etc/passwd", false); err == nil {
+	_ = os.WriteFile(filepath.Join(root, "large"), make([]byte, workspaceview.FileLimit+1), 0o644)
+	if _, _, err := workspaceview.Resolve(root, "/etc/passwd", false); err == nil {
 		t.Fatal("absolute path accepted")
 	}
-	if _, _, err := runnerResolveWorkspacePath(root, ".env", false); err == nil {
+	if _, _, err := workspaceview.Resolve(root, ".env", false); err == nil {
 		t.Fatal("sensitive path accepted")
 	}
-	entries, truncated, err := runnerReadWorkspaceTree(root, "")
+	entries, truncated, err := workspaceview.Tree(t.Context(), root, "")
 	if err != nil || truncated || len(entries) != 4 {
 		t.Fatalf("tree=%+v truncated=%v err=%v", entries, truncated, err)
 	}
-	content, size, err := runnerReadWorkspaceFile(root, "src/main.txt")
+	content, size, err := workspaceview.File(root, "src/main.txt")
 	if err != nil || size == 0 || !strings.Contains(content, "Needle") {
 		t.Fatalf("file=%q size=%d err=%v", content, size, err)
 	}
-	if _, _, err := runnerReadWorkspaceFile(root, "binary"); err == nil {
+	if _, _, err := workspaceview.File(root, "binary"); err == nil {
 		t.Fatal("binary accepted")
 	}
-	if _, _, err := runnerReadWorkspaceFile(root, "large"); err == nil {
+	if _, _, err := workspaceview.File(root, "large"); err == nil {
 		t.Fatal("large accepted")
 	}
-	results, truncated, err := runnerSearchWorkspace(context.Background(), root, "needle")
+	results, truncated, err := workspaceview.Search(context.Background(), root, "needle")
 	if err != nil || truncated || len(results) != 2 || !strings.HasSuffix(results[1].Preview, "…") {
 		t.Fatalf("search=%+v truncated=%v err=%v", results, truncated, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := runnerSearchWorkspace(ctx, root, "needle"); !errors.Is(err, context.Canceled) {
+	if _, _, err := workspaceview.Search(ctx, root, "needle"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel err=%v", err)
 	}
 	for _, sensitive := range []string{".git/config", ".env.local", ".ssh/key", ".agentflow/runtime/x", "id_rsa"} {
-		if !runnerWorkspacePathSensitive(sensitive) {
+		if !workspaceview.Sensitive(sensitive) {
 			t.Fatalf("not sensitive: %s", sensitive)
 		}
 	}
-	if runnerWorkspacePathSensitive(".env.example") || runnerWorkspacePathSensitive("src/main.go") {
+	if workspaceview.Sensitive(".env.example") || workspaceview.Sensitive("src/main.go") {
 		t.Fatal("safe path marked sensitive")
 	}
-	if path, err := runnerWorkspaceLogicalPath("src/main.go"); err != nil || path != "src/main.go" {
+	if path, err := workspaceview.LogicalPath("src/main.go"); err != nil || path != "src/main.go" {
 		t.Fatalf("logical=%q err=%v", path, err)
 	}
-	if _, err := runnerWorkspaceLogicalPath("../x"); err == nil {
+	if _, err := workspaceview.LogicalPath("../x"); err == nil {
 		t.Fatal("logical traversal accepted")
 	}
 }
@@ -196,40 +197,40 @@ func TestWorkspaceGitViews(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("two\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(repoDir, "new.txt"), []byte("new\n"), 0o644)
 	repositories := []domain.RepositoryContext{{WorkspaceDir: "repo"}}
-	if got := runnerCollectWorkspaceGitRepositories(root, repositories); len(got) != 1 || got[0] != "repo" {
+	if got := workspaceview.Repositories(root, repositories); len(got) != 1 || got[0] != "repo" {
 		t.Fatalf("repositories=%v", got)
 	}
-	changes, warning := runnerCollectWorkspaceChanges(context.Background(), root, repositories)
+	changes, warning := workspaceview.Changes(context.Background(), root, repositories)
 	if warning != "" || len(changes) != 2 {
 		t.Fatalf("changes=%+v warning=%q", changes, warning)
 	}
-	diff, truncated, err := runnerReadWorkspaceDiff(context.Background(), root, repositories, "repo/a.txt")
+	diff, truncated, err := workspaceview.Diff(context.Background(), root, repositories, "repo/a.txt")
 	if err != nil || truncated || !strings.Contains(diff, "+two") {
 		t.Fatalf("diff=%q truncated=%v err=%v", diff, truncated, err)
 	}
-	base, truncated, err := runnerReadWorkspaceBaseFile(context.Background(), root, repositories, "repo/a.txt")
+	base, truncated, err := workspaceview.BaseFile(context.Background(), root, repositories, "repo/a.txt")
 	if err != nil || truncated || base != "one\n" {
 		t.Fatalf("base=%q truncated=%v err=%v", base, truncated, err)
 	}
-	log, err := runnerCollectWorkspaceLog(context.Background(), root, repositories, "repo")
-	if err != nil || len(log["commits"].([]runnerWorkspaceCommit)) != 1 {
+	log, err := workspaceview.Log(context.Background(), root, repositories, "repo")
+	if err != nil || len(log["commits"].([]workspaceview.Commit)) != 1 {
 		t.Fatalf("log=%+v err=%v", log, err)
 	}
-	files, err := runnerCollectWorkspaceCommitFiles(context.Background(), root, repositories, "repo", head)
+	files, err := workspaceview.CommitFiles(context.Background(), root, repositories, "repo", head)
 	if err != nil || len(files) != 1 || files[0].Path != "repo/a.txt" {
 		t.Fatalf("files=%+v err=%v", files, err)
 	}
-	blob, size, err := runnerReadWorkspaceGitBlob(context.Background(), root, repositories, "repo/a.txt", head)
+	blob, size, err := workspaceview.GitBlob(context.Background(), root, repositories, "repo/a.txt", head)
 	if err != nil || blob != "one\n" || size != 4 {
 		t.Fatalf("blob=%q size=%d err=%v", blob, size, err)
 	}
-	if _, ok := runnerSafeGitObjectID("abcdef"); ok {
+	if _, ok := workspaceview.ObjectID("abcdef"); ok {
 		t.Fatal("short object accepted")
 	}
-	if object, ok := runnerSafeGitObjectID(head); !ok || object != head {
+	if object, ok := workspaceview.ObjectID(head); !ok || object != head {
 		t.Fatal("valid object rejected")
 	}
-	if _, _, ok := runnerFindWorkspaceRepository(root, repositories, "missing"); ok {
+	if _, _, ok := workspaceview.FindRepository(root, repositories, "missing"); ok {
 		t.Fatal("missing repository found")
 	}
 }

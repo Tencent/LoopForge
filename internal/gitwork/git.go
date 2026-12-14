@@ -91,6 +91,9 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	cmd := exec.CommandContext(ctx, "git", append(commandArgs, args...)...)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
+	if email := ReflogEmail(args); email != "" {
+		cmd.Env = WithEnvValue(cmd.Env, "EMAIL", email)
+	}
 	if len(sshEnv) == 0 {
 		cmd.Env = WithEnvValue(cmd.Env, "GIT_CONFIG_GLOBAL", os.DevNull)
 		cmd.Env = WithEnvValue(cmd.Env, "GIT_CONFIG_NOSYSTEM", "1")
@@ -186,4 +189,21 @@ func TrackRemoteBranches(ctx context.Context, workspace string) error {
 		return fmt.Errorf("track remote heads: %w", err)
 	}
 	return nil
+}
+
+// ReflogEmail supplies an EMAIL fallback for ref updates during preparation.
+// Git otherwise tries to resolve the host name when global config is disabled,
+// even for a local clone. A configured user.email still has precedence. Never
+// change identity for a command that can create a commit or an annotated tag.
+func ReflogEmail(args []string) string {
+	for len(args) >= 2 && (args[0] == "-C" || args[0] == "-c") {
+		args = args[2:]
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "clone", "fetch", "checkout", "switch", "reset", "branch", "update-ref", "worktree":
+			return "loopforge@localhost.invalid"
+		}
+	}
+	return ""
 }

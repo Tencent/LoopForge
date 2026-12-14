@@ -24,8 +24,12 @@ before(async () => {
   await ensureProject();
   previousDefault = (await get('/api/runners/default')).runnerId || '';
 
-  const binary = join(dir, 'agentflow-runner');
-  const res = await fetch(`${cfg.base}/runners/agentflow-runner?os=linux&arch=amd64`, { signal: AbortSignal.timeout(120_000) });
+  // This binary runs on the test host, which may differ from the server.
+  const arch = process.arch === 'x64' ? 'amd64' : process.arch;
+  const os = process.platform === 'win32' ? 'windows' : process.platform;
+  const binary = join(dir, os === 'windows' ? 'agentflow-runner.exe' : 'agentflow-runner');
+  const target = new URLSearchParams({ os, arch });
+  const res = await fetch(`${cfg.base}/runners/agentflow-runner?${target}`, { signal: AbortSignal.timeout(120_000) });
   assert.equal(res.status, 200, 'runner binary download');
   writeFileSync(binary, Buffer.from(await res.arrayBuffer()));
   chmodSync(binary, 0o755);

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -1465,6 +1466,7 @@ func TestRunWaitsForGateAndCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, s, r.ID, "succeeded")
+	waitForSchedulerExit(t, e, r.ID)
 }
 
 func TestHumanGateFailureWaitsForApprove(t *testing.T) {
@@ -1497,6 +1499,52 @@ func TestHumanGateFailureWaitsForApprove(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, s, r.ID, "succeeded")
+}
+
+// TestHumanGateKeepsCJKOutputValidUTF8 covers the byte cuts on the way from a
+// failing gate to the approval prompt: the 2000-byte output tail and the
+// 300-byte gate.waiting summary both fall inside a 3-byte character here.
+// A half character in run_events.message fails the whole run write on strict
+// MySQL with Error 1366.
+func TestHumanGateKeepsCJKOutputValidUTF8(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	putGateTestAgent(t, s, "cjk-gate-agent", []domain.VerificationGate{{ID: "strict", Name: "strict", Mode: "command", Required: true, Commands: []string{"for i in $(seq 1000); do printf '评'; done; exit 1"}, OnFailure: "human", ExecutionScope: domain.ExecutionScopeRun}})
+	wf := domain.WorkflowDefinition{ID: "cjk-gate-lab", Name: "cjk gate lab", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
+		{ID: "check", Name: "check", Type: "agent", AgentID: "cjk-gate-agent", ExecutorID: "mock", OnFailure: "human", MaxAttempts: 1},
+	}}
+	if err := s.PutWorkflow(wf); err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, runtime.NewManager(filepath.Join(dir, "workspaces")))
+	r, err := e.Start(wf.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, r.ID, "waiting")
+	current, _ := s.Run(r.ID)
+	node := current.Nodes["check"]
+	if node.Status != "waiting_approval" || !strings.Contains(node.Error, "评评评") {
+		t.Fatalf("check status = %s error=%q", node.Status, node.Error)
+	}
+	if !utf8.ValidString(node.Error) || strings.ContainsRune(node.Error, utf8.RuneError) {
+		t.Fatalf("gate error kept a split character: %q", node.Error)
+	}
+	waiting := false
+	for _, ev := range current.Events {
+		if !utf8.ValidString(ev.Message) {
+			t.Fatalf("event %s message is not valid UTF-8: %q", ev.Type, ev.Message)
+		}
+		waiting = waiting || ev.Type == "gate.waiting" && strings.Contains(ev.Message, "评")
+	}
+	if !waiting {
+		t.Fatalf("gate.waiting event with the output summary missing: %+v", current.Events)
+	}
 }
 
 func TestSubmitReworkWithoutRejectToDegradesToFail(t *testing.T) {
@@ -1900,7 +1948,7 @@ func TestRetryCancelledRunFromNodeAfterImmediateCleanup(t *testing.T) {
 	}
 	waitFor(t, s, r.ID, "cancelled")
 	current = waitForWorkspaceCleanup(t, s, r.ID)
-	if err := e.Retry(r.ID, "", "", ""); err == nil || !strings.Contains(err.Error(), "workspace has been cleaned") {
+	if err := e.Retry(r.ID, "", "", ""); err == nil || !strings.Contains(err.Error(), "工作区已被清理") {
 		t.Fatalf("retry error = %v", err)
 	}
 	if err := e.Retry(r.ID, "fix", "从指定节点重跑", "确认上游方案后继续"); err != nil {
@@ -2374,7 +2422,7 @@ func TestPassRejectsAgentNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
-	if err := e.Pass(run.ID, "agent", "补充信息"); err == nil || !strings.Contains(err.Error(), "script") {
+	if err := e.Pass(run.ID, "agent", "补充信息"); err == nil || !strings.Contains(err.Error(), "脚本节点") {
 		t.Fatalf("Pass error = %v, want script-only", err)
 	}
 }
@@ -2393,7 +2441,7 @@ func TestPassRejectsActiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
-	if err := e.Pass(run.ID, "gate", ""); err == nil || !strings.Contains(err.Error(), "still active") {
+	if err := e.Pass(run.ID, "gate", ""); err == nil || !strings.Contains(err.Error(), "运行仍在进行中") {
 		t.Fatalf("Pass error = %v, want still active", err)
 	}
 }
@@ -2816,15 +2864,18 @@ func TestParallelProgressTelemetryCoalescesPerNode(t *testing.T) {
 	}
 }
 
-func waitFor(t *testing.T, s *repo.Store, id, want string) {
+func waitFor(t *testing.T, s *repo.Store, id, want string) domain.Run {
 	t.Helper()
 	// Parallel tests share the machine, so a command node can stay running
 	// well past the old five-second bound without being stuck.
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		r, _ := s.Run(id)
-		if r.Status == want {
-			return
+		r, ok := s.Run(id)
+		// execute publishes the outcome before finishing workspace cleanup.
+		// Its deferred lease release is the barrier for retries and TempDir
+		// teardown. Waiting runs can still have an active sibling.
+		if ok && r.Status == want && (!domain.TerminalRunStatus(want) || r.OwnerInstanceID == "") {
+			return r
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -2833,7 +2884,21 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	for nodeID, node := range r.Nodes {
 		details[nodeID] = node.Status + ": " + node.Error
 	}
-	t.Fatalf("run status = %s, want %s; nodes=%+v", r.Status, want, details)
+	t.Fatalf("run %s status = %s, want %s, owner=%q, generation=%d, nodes=%+v", id, r.Status, want, r.OwnerInstanceID, r.Generation, details)
+	return r
+}
+
+// WorkspaceCleanedAt marks a cleanup claim before the files are removed.
+// These tests own a TempDir and must wait until the scheduler is done using it.
+func waitForSchedulerExit(t *testing.T, e *Engine, id string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for e.isRunSchedulerActive(id) {
+		if time.Now().After(deadline) {
+			t.Fatalf("scheduler for %s has not stopped", id)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run {
@@ -2841,7 +2906,8 @@ func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run 
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, _ := s.Run(id)
-		if !r.WorkspaceCleanedAt.IsZero() {
+		// The timestamp claims the checkout before it is removed.
+		if !r.WorkspaceCleanedAt.IsZero() && r.OwnerInstanceID == "" {
 			return r
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -3222,7 +3288,7 @@ func TestCollectRepositoryPatchSkipsQuotedAgentflowModuleCache(t *testing.T) {
 	}
 }
 
-func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
+func TestCollectRepositoryPatchKeepsFrozenCheckoutAfterMerge(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	source, remote, work := filepath.Join(root, "source"), filepath.Join(root, "remote.git"), filepath.Join(root, "work")
@@ -3302,11 +3368,11 @@ func TestCollectRepositoryPatchUsesNearerUpstreamAfterMerge(t *testing.T) {
 		t.Fatalf("collectRepositoryPatch: %v", err)
 	}
 	text := string(patch)
-	if !strings.Contains(text, "fix.go") {
-		t.Fatalf("patch missing issue change:\n%s", text)
+	if !strings.Contains(text, "fix.go") || !strings.Contains(text, "upstream.go") {
+		t.Fatalf("inventory must include both files changed since checkout:\n%s", text)
 	}
 	if strings.Contains(text, "func Upstream") || strings.Contains(text, "padding") {
-		t.Fatalf("patch included already-merged integrate history:\n%s", text)
+		t.Fatalf("inventory leaked file contents:\n%s", text)
 	}
 }
 
@@ -4018,6 +4084,9 @@ func TestRecordHumanContextPersistsForRetryAndPrompt(t *testing.T) {
 	prompt := renderPromptSpec(wf, domain.WorkflowNode{ID: "check"}, "do work {{feedback}}", current)
 	if !strings.Contains(prompt, "人工补充上下文") || !strings.Contains(prompt, "TestCanonicalPayloadMarshal") {
 		t.Fatalf("prompt missing human context: %s", prompt)
+	}
+	if got := strings.Count(prompt, "TestCanonicalPayloadMarshal"); got != 1 || !strings.Contains(prompt, "人工确认重试本节点") {
+		t.Fatalf("prompt must carry the reason and the human context exactly once, got %d copies: %s", got, prompt)
 	}
 	if err := writeHumanContextFile(dir, current.HumanContext); err != nil {
 		t.Fatal(err)

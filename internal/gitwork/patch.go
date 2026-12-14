@@ -120,9 +120,10 @@ func resolveCommitSHA(ctx context.Context, workspace, ref string, gitArgs ...str
 	return sha, nil
 }
 
-// PatchInventory lists workspace changes against the nearest current
-// baseline (usually origin/integrate or origin/<base>). A run shares one git
-// workspace across nodes, so the next node reads the files there; the
+// PatchInventory lists all changes since the recorded checkout SHA, including
+// files brought in by later merges. Remote branch tips can move or point at
+// the worker's own commits, so they must not redefine the starting point.
+// A run shares one workspace across nodes. The next node reads files there; the
 // inventory is only a filename list for the prompt. Executor-local secrets
 // and LOOP deliverable markdown are excluded. Untracked source files are
 // intent-added so they appear in the list. No recorded baseline yields nil.
@@ -133,7 +134,10 @@ func PatchInventory(workspace string) ([]byte, error) {
 func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error) {
 	// Parallel branches finishing together inventory the same checkout;
 	// StageUntracked's git add -N would race on .git/index.lock.
-	unlock := lockPatchWorkspace(workspace)
+	unlock, err := lockPatchWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	inspection, err := openWorkspaceInspection(ctx, workspace)
 	if err != nil {
@@ -156,7 +160,6 @@ func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error
 	if !isObjectID(sha) {
 		return nil, fmt.Errorf("invalid repository baseline")
 	}
-	sha = inspection.nearestPatchBaseline(sha)
 	if err := inspection.stageUntracked(); err != nil {
 		return nil, err
 	}
@@ -193,64 +196,6 @@ func (w *workspaceInspection) diffAgainstBaseline(sha string, extra ...string) (
 		}
 	}
 	return out, nil
-}
-
-// nearestPatchBaseline picks the closest origin ref that is an ancestor of
-// HEAD, so a later merge of integrate/main does not turn the handoff patch
-// into "everything since LOOP checkout". The recorded checkout SHA is the
-// fallback when no nearer upstream exists. The current branch tip is skipped
-// so a pushed work branch does not collapse the patch to empty.
-func (w *workspaceInspection) nearestPatchBaseline(recorded string) string {
-	headOut, err := w.git(nil, "rev-parse", "HEAD")
-	if err != nil {
-		return recorded
-	}
-	head := strings.TrimSpace(string(headOut))
-	best := strings.TrimSpace(recorded)
-	bestCount, bestOK := w.revListCount(best, head)
-	if !bestOK {
-		bestCount = int(^uint(0) >> 1)
-	}
-	refs, err := w.git(nil, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/remotes/origin")
-	if err != nil {
-		return best
-	}
-	for _, line := range strings.Split(string(refs), "\n") {
-		sha, name, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || !isObjectID(sha) || sha == head {
-			continue
-		}
-		if strings.EqualFold(name, "origin/HEAD") {
-			continue
-		}
-		if _, err := w.git(nil, "merge-base", "--is-ancestor", sha, head); err != nil {
-			continue
-		}
-		n, ok := w.revListCount(sha, head)
-		if !ok {
-			continue
-		}
-		if n < bestCount {
-			best, bestCount = sha, n
-		}
-	}
-	if best == "" {
-		return recorded
-	}
-	return best
-}
-
-func (w *workspaceInspection) revListCount(from, to string) (int, bool) {
-	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
-	if !isObjectID(from) || !isObjectID(to) {
-		return 0, false
-	}
-	out, err := w.git(nil, "rev-list", "--count", from+".."+to)
-	if err != nil {
-		return 0, false
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	return n, err == nil
 }
 
 // PatchFileSummary is one file line of a repository-patch inventory.
@@ -387,17 +332,33 @@ func parseNumstatLine(line string) (path string, added, deleted int, binary, ok 
 	return path, added, deleted, false, true
 }
 
-var patchWorkspaceLocks sync.Map // cleaned absolute path -> *sync.Mutex
+var patchWorkspaceLocks sync.Map // absolute checkout path -> closed on release
 
-func lockPatchWorkspace(workspace string) func() {
+// Parallel nodes share the index. A canceled waiter must not acquire it later
+// and write intent-to-add entries after its task lease has ended.
+func lockPatchWorkspace(ctx context.Context, workspace string) (func(), error) {
 	key := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
-	value, _ := patchWorkspaceLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		current, busy := patchWorkspaceLocks.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				patchWorkspaceLocks.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-current.(chan struct{}):
+		}
+	}
 }
 
 func isObjectID(s string) bool {

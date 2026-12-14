@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -554,7 +555,9 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 				deadline := time.Now().Add(10 * time.Second)
 				for time.Now().Before(deadline) {
 					current, _ := s.Run(run.ID)
-					if current.Status == "succeeded" {
+					// Success commits before the scheduler reclaims the worktree.
+					// Wait for its lease release before TempDir tears down the parent.
+					if current.Status == "succeeded" && current.OwnerInstanceID == "" {
 						if len(current.Artifacts) == 0 {
 							t.Fatal("workspace delivery was not archived")
 						}
@@ -716,6 +719,43 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 	}
 }
 
+func TestGenericTemplateRevisionRestoreIsAdminOnlyAndRewritesTemplate(t *testing.T) {
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "example-admin")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "generic-admin-session-secret")
+	h, s := newGenericTemplateServer(t)
+	for _, login := range []string{"example-admin", "alice"} {
+		if err := s.PutUser(domain.User{LoginName: login, ChineseName: login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, _ := s.UserByLoginName("example-admin")
+	alice, _ := s.UserByLoginName("alice")
+	base := "/api/workflows/" + repo.GenericBackendDeliveryWorkflowID
+	original := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodGet, base, nil, http.StatusOK)
+	edited := original
+	edited.Description = "admin patched the platform template"
+	requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", edited, http.StatusOK)
+	revisions := requestJSONAuthed[[]domain.DefinitionRevision](t, h, admin, http.MethodGet, base+"/revisions", nil, http.StatusOK)
+	if len(revisions) == 0 {
+		t.Fatal("expected a revision of the template before the edit")
+	}
+	restorePath := base + "/revisions/" + revisions[0].ID + "/restore"
+	requestJSONAuthed[map[string]string](t, h, alice, http.MethodPost, restorePath, map[string]any{}, http.StatusConflict)
+	if workflowRowExists(t, s, repo.GenericBackendDeliveryWorkflowID) {
+		t.Fatal("a rejected restore must not write a workflows row")
+	}
+	restored := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPost, restorePath, map[string]any{}, http.StatusOK)
+	current := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodGet, base, nil, http.StatusOK)
+	if restored.Description != original.Description || current.Description != original.Description || restored.Revision != current.Revision {
+		t.Fatalf("restore returned %q r%d, template %q r%d, want %q", restored.Description, restored.Revision, current.Description, current.Revision, original.Description)
+	}
+	if workflowRowExists(t, s, repo.GenericBackendDeliveryWorkflowID) {
+		t.Fatal("restoring a generic template must stay in generic_templates")
+	}
+	restored.Description = "edited after restore"
+	requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", restored, http.StatusOK)
+}
+
 func TestPutGenericTemplateAgentRequiresExplicitModel(t *testing.T) {
 	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "example-admin")
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "generic-admin-session-secret")
@@ -851,5 +891,49 @@ func TestProductAndFrontendGenericTemplatesAreListed(t *testing.T) {
 		if !detail.Generic || detail.ID != id || len(detail.Nodes) == 0 {
 			t.Fatalf("template %q = %+v", id, detail)
 		}
+	}
+}
+
+// Editors replace the free-form tag list (the 新建 LOOP wizard with custom tags,
+// the designer's tag field). The adoption marker must survive those saves, or
+// the copied template roles stop following the responsible user's default CLI.
+func TestAdoptedCopyKeepsGenericSourceWhenTagsAreEdited(t *testing.T) {
+	h, _ := newGenericTemplateServer(t)
+	marker := "generic-source:" + repo.GenericBackendDeliveryWorkflowID
+	adopted := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPost,
+		"/api/workflows/"+repo.GenericBackendDeliveryWorkflowID+"/clone",
+		map[string]any{"id": "alpha-tagged", "name": "带标签副本", "projectId": "alpha"},
+		http.StatusCreated)
+	if !slices.Contains(adopted.Tags, marker) {
+		t.Fatalf("adoption must record its template: %v", adopted.Tags)
+	}
+	edited := adopted
+	edited.Tags = []string{"走查", "后端"}
+	saved := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", edited, http.StatusOK)
+	if !slices.Contains(saved.Tags, marker) {
+		t.Fatalf("user tags dropped the adoption marker: %v", saved.Tags)
+	}
+	want := []string{"走查", "后端", marker}
+	if len(saved.Tags) != len(want) {
+		t.Fatalf("tags = %v, want %v", saved.Tags, want)
+	}
+	for i := range want {
+		if saved.Tags[i] != want[i] {
+			t.Fatalf("tags = %v, want %v", saved.Tags, want)
+		}
+	}
+	// Clearing every tag keeps only the marker; a LOOP that was never adopted gets none.
+	saved.Tags = nil
+	cleared := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", saved, http.StatusOK)
+	if len(cleared.Tags) != 1 || cleared.Tags[0] != marker {
+		t.Fatalf("cleared tags = %v", cleared.Tags)
+	}
+	plain := requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
+		ID: "alpha-plain", Name: "plain", ProjectID: "alpha", SandboxProfileID: "test-native", Tags: []string{"x"},
+	}, http.StatusOK)
+	plain.Tags = []string{"y"}
+	plain = requestJSON[domain.WorkflowDefinition](t, h, http.MethodPut, "/api/workflows", plain, http.StatusOK)
+	if len(plain.Tags) != 1 || plain.Tags[0] != "y" {
+		t.Fatalf("plain LOOP tags = %v", plain.Tags)
 	}
 }

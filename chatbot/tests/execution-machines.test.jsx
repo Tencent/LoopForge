@@ -31,6 +31,22 @@ describe("personal execution machine selection", () => {
     writeMock.mockImplementation(async (_path, body) => body);
   });
 
+  test("coalesces repeated focus during startup and cancels both requests on exit", () => {
+    const slow = pending();
+    apiMock.mockImplementation(() => slow.promise);
+    const { unmount } = renderHook(() => useExecutionMachines(1, false, false, vi.fn(), bindMock));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(apiMock).toHaveBeenCalledTimes(2);
+    const signal = apiMock.mock.calls[0][1].signal;
+    expect(apiMock.mock.calls[1][1].signal).toBe(signal);
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
   test("loads only the current user's bound machines and binds the conversation without updating the personal default", async () => {
     const error = vi.fn();
     const { result } = renderHook(() =>
@@ -39,7 +55,7 @@ describe("personal execution machine selection", () => {
     await waitFor(() => expect(result.current.machinesReady).toBe(true));
     expect(result.current.machines).toEqual(machines);
     expect(result.current.defaultRunnerId).toBe("mac");
-    expect(apiMock).toHaveBeenCalledWith("/api/runners?mine=1");
+    expect(apiMock).toHaveBeenCalledWith("/api/runners?mine=1", { signal: expect.anything() });
     await act(() => result.current.selectMachine(""));
     expect(bindMock).toHaveBeenCalledWith("");
     expect(writeMock).not.toHaveBeenCalled();
@@ -143,7 +159,7 @@ describe("personal execution machine selection", () => {
     expect(result.current.machines).toEqual([owned]);
     expect(result.current.availableMachines).toEqual([owned]);
     expect(result.current.defaultRunnerId).toBe(owned.id);
-    expect(apiMock).toHaveBeenCalledWith("/api/runners/default?projectId=two&conversation=1");
+    expect(apiMock).toHaveBeenCalledWith("/api/runners/default?projectId=two&conversation=1", { signal: expect.anything() });
   });
 
   test("uses the personal default when a saved draft loses its shared machine", async () => {
@@ -180,7 +196,7 @@ describe("personal execution machine selection", () => {
     );
     await waitFor(() => expect(result.current.defaultRunnerId).toBe("chat"));
     expect(result.current.availableMachines).toEqual([chatRunner]);
-    expect(apiMock).toHaveBeenCalledWith("/api/runners/default?projectId=one&conversation=1");
+    expect(apiMock).toHaveBeenCalledWith("/api/runners/default?projectId=one&conversation=1", { signal: expect.anything() });
     await act(async () => expect(await result.current.selectMachine(oldRunner.id)).toBe(false));
     expect(bindMock).not.toHaveBeenCalled();
   });

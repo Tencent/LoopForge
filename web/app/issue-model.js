@@ -24,6 +24,9 @@ function issueDeletePath(id,force){
 function issueDeletionWarning(force,external){
   return `需求、评论和澄清记录将被删除。${force?'关联的任务、运行记录、日志、产物和执行工作区将一并清理。':''}删除后无法恢复。${external?'外部原单会保留，后续同步可能重新导入。':''}`;
 }
+function issueDeletionWarningEn(force,external){
+  return `The requirement, its comments and clarification records will be deleted.${force?' The related tasks, runs, logs, artifacts and execution workspaces will also be cleaned up.':''} This can't be undone.${external?' The external ticket is kept and may be re-imported by a later sync.':''}`;
+}
 function issueDeletionContextHTML(issue,{menu=false}={}){
   const block=issueDeletionBlock(issue);
   if(!block)return '';
@@ -53,6 +56,61 @@ function bindIssueDeletionContext(root){
   });
 }
 const issueStatuses=[['backlog','Backlog'],['todo','Todo'],['in_progress','In progress'],['in_review','In review'],['done','Done'],['closed','Closed'],['blocked','Blocked'],['cancelled','Cancelled']];
+// Read a snapshot without touching the drawer, shared caches or live streams.
+// A superseded request may complete even if a transport ignores cancellation.
+async function readIssueSnapshot(id, { signal, read, findLocal, findTask, findRun }) {
+  const path = '/api/issues/' + encodeURIComponent(id);
+  const detail = await read(path, { signal, timeoutMs: 15000 });
+  if (signal?.aborted) return null;
+  if (!detail?.issue || String(detail.issue.id) !== id) {
+    throw new Error(lfT('未找到该需求', 'Requirement not found'));
+  }
+  const server = detail.issue;
+  const local = findLocal(id);
+  const permissions = {
+    deletionAllowed: server.deletionAllowed,
+    deletionRequiresForce: server.deletionRequiresForce,
+    deletionBlock: server.deletionBlock,
+    closureAllowed: server.closureAllowed,
+    operations: server.operations
+  };
+  // Only a newer live update can take precedence over a fresh detail response.
+  const newer = Date.parse(local?.updatedAt) > Date.parse(server.updatedAt);
+  const issue = newer ? { ...server, ...local, ...permissions } : { ...local, ...server, ...permissions };
+  const task = findTask(issue);
+  const runId = task?.runId || findRun(issue, task)?.id;
+  const block = issue.deletionBlock;
+  const failed = [];
+  const related = async (name, url) => {
+    if (!url) return null;
+    try {
+      return await read(url, { signal, silent: true, timeoutMs: 7000 });
+    } catch (error) {
+      // A requirement projection may not exist yet on older installations.
+      if (!signal?.aborted && !(name === 'requirement' && error?.status === 404)) failed.push(name);
+      return null;
+    }
+  };
+  const [requirement, run, deletionTask] = await Promise.all([
+    related('requirement', path + '/requirement'),
+    related('run', runId && '/api/runs/' + encodeURIComponent(runId)),
+    related('task', block?.taskId && !block.runId && '/api/tasks/' + encodeURIComponent(block.taskId))
+  ]);
+  if (signal?.aborted) return null;
+  const linkedIssue = run?.executionContext?.issueId;
+  const validRun = run?.id && String(run.id) === String(runId) && (!linkedIssue || linkedIssue === id);
+  if (runId && !validRun && !failed.includes('run')) failed.push('run');
+  return {
+    permissions, failed,
+    data: {
+      issue, runUnavailable: failed.includes('run'), comments: detail.comments || [], run: validRun ? run : null, task, requirement,
+      deletionTask: deletionTask?.issueId === id && deletionTask.id === block?.taskId ? deletionTask : null,
+      images: detail.images || [], attachments: detail.attachments || []
+    }
+  };
+}
+
+function isConnectedTracker(issue){return ['jira','gitlab','github'].includes(issue.source)}
 function latestIssueTask(i){
   const tasks=(state.data.tasks||[]).filter(t=>t.issueId===i.id);
   if(tasks.length){
@@ -60,6 +118,38 @@ function latestIssueTask(i){
     return tasks[0];
   }
   return (state.data.tasks||[]).find(x=>x.id===i.latestTaskId)||null;
+}
+// 「重新运行」是按 LOOP 判定的：只有目标 LOOP 自己跑过，才谈得上重跑；
+// 同一条需求跑过的其他 LOOP（失败或成功）不能替它做这个决定。
+// 没有绑定 LOOP 时退回最新任务，保持原有行为。
+// 与服务端 IssueHasTaskForWorkflow 同一口径：旧 Task 可能没有 workflowId，
+// 服务端把它当作「这条需求已经跑过」处理；前端若按精确匹配漏掉它，会发 rerun:false
+// 被服务端 409「该需求的这条 LOOP 已经跑过」拒绝，抽屉又卡死。
+function issueTaskForWorkflow(i, workflowId){
+  const want=String(workflowId||'').trim();
+  if(!want)return latestIssueTask(i);
+  const tasks=(state.data.tasks||[]).filter(t=>{
+    if(t.issueId!==i.id)return false;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
+  if(!tasks.length)return null;
+  tasks.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)||String(b.id).localeCompare(String(a.id)));
+  return tasks[0];
+}
+// 重跑提示按「这条 LOOP 是否真的跑出过一条运行」判定，而不是只看最新一条任务：
+// 目标 LOOP 最新一条任务可能在引擎启动失败时落成 runId=""（internal/httpapi/dispatch.go
+// 的失败路径），而它之前有带 runId 的旧任务；若只看最新一条，会误报「尚未运行过」，
+// 还会丢掉「要从失败节点继续，请使用「重试」」的指引。口径与 issueTaskForWorkflow
+// 相同：空 workflowId 的旧任务按这条需求自己处理。
+function issueLaneRan(i, workflowId){
+  const want=String(workflowId||'').trim();
+  return (state.data.tasks||[]).some(t=>{
+    if(t.issueId!==i.id||!t.runId)return false;
+    if(!want)return true;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
 }
 function latestIssueRun(i, task){
   const runs=state.data.runs||[];
@@ -101,12 +191,6 @@ function inferSOPLane(wf){
 }
 function sopLaneLabel(lane){return ({product:'产品',frontend:'前端',backend:'后端',design:'设计',repair:'修复',other:'其他'})[lane]||'其他'}
 function laneStatusLabel(status){return ({not_started:'未开始',active:'进行中',waiting:'待确认',attention:'需要介入',succeeded:'已完成',closed:'已闭环'})[status]||status||'未开始'}
-function isRequirementWorkItem(issue){
-  const kind=String(issue?.kind||'').toLowerCase();
-  const source=String(issue?.source||'').toLowerCase();
-  if(source==='gongfeng'||kind==='issue')return false;
-  return kind==='requirement'||source==='tapd'||source==='local'||source==='';
-}
 function projectSOPBindings(project){
   const listed=(project?.sopBindings||[]).filter(b=>String(b.workflowId||'').trim());
   if(listed.length)return listed.slice().sort((a,b)=>(Number(a.order)||0)-(Number(b.order)||0));
@@ -148,12 +232,6 @@ function playbookNames(project,id){
     const wf=(state.data.workflows||[]).find(w=>w.id===b.workflowId);
     return wf?.name||b.workflowId;
   }).filter(Boolean);
-}
-function materializePlaybook(draft){
-  const bindings=projectSOPBindings(draft).map((b,i)=>({workflowId:b.workflowId,order:i+1,assigneeUserId:Number(b.assigneeUserId)||0}));
-  draft.sopBindings=bindings;
-  if(bindings.length)draft.workflowId=bindings[0].workflowId;
-  return bindings;
 }
 // 不使用 LOOP 的需求在对话里澄清和改代码；选一个 LOOP 触发后服务端会清掉这个标记。
 function issueWithoutSOP(issue){
@@ -259,12 +337,6 @@ function issueSOPQuickAdds(issue,boundIds){
     return {lane:lane.id,label:lane.label,workflowId,name:wf?.name||lane.label};
   }).filter(Boolean);
 }
-function playbookStepNames(book){
-  return (book?.bindings||[]).map(b=>{
-    const wf=(state.data.workflows||[]).find(w=>w.id===b.workflowId);
-    return wf?.name||b.workflowId;
-  }).filter(Boolean);
-}
 function issueLaneDots(issue){
   const lanes=clientIssueLanes(issue).filter(l=>!l.orphan);
   if(lanes.length<2)return '';
@@ -336,12 +408,13 @@ function issueActor(i){
   if(task&&['queued','dispatched','running'].includes(task.status))return{kind:'active',title:'正在启动',sub:task.status==='queued'?'排队中':'调度中'};
   if(issueRunHealth(i)==='attention')return{kind:'attention',title:'需要介入',sub:issueCurrentStage(i).hint||'运行失败或已中断'};
   if(bound)return{kind:'bound',title:bound.name,sub:'已绑定 Agent'};
-  if(issueWithoutSOP(i))return{kind:'idle',title:'尚未开始',sub:'在对话里澄清和改代码'};
+  if(issueWithoutSOP(i))return{kind:'idle',title:issueCurrentStage(i).label,sub:lfT('可在对话里处理','Continue in chat')};
   return{kind:'idle',title:'尚未执行',sub:'触发后由 LOOP 节点 Agent 接手'};
 }
 function issueOutcome(i){
   const health=issueRunHealth(i),stage=issueCurrentStage(i);
   if(issueManuallyClosed(i))return{key:'closed',short:'已关闭',title:'需求已关闭',body:'该需求已在 LoopForge 中手动关闭。如需继续修改或执行，请先重新打开。'};
+  if(issueExternalReopened(i))return{key:'closed',short:'已关闭',title:'需求已关闭',body:issueExecutionBlocked(i)};
   if(issueTrackerClosed(i)&&!issueMergedDelivery(i))return{key:'closed',short:'已关闭',title:gongfengIssueClosed(i)?'工蜂已关闭':'外部工作项已关闭',body:'请先在外部系统重新打开工作项，等待状态同步后再执行。'};
   if(deliveryLocked(i)){const label=deliveryLockedLabel(i);const short=label==='MR 已合入'?'已合入':label==='已合入基线'?'已合入基线':label==='关闭'?'关闭':'已交付';return{key:'closed',short,title:label,body:label==='MR 已合入'?'关联 MR 已合入默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='已合入基线'?'关联 MR 已合入集成分支，尚未进默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='关闭'?'需求已关闭。如需继续修改或执行，请用重新触发再开一条 LOOP。':'LOOP 已全部通过。如需继续修改，请用重新触发再开一条 LOOP。'};}
   if((i.status||'')==='done')return{key:'closed',short:stage.label==='交付闭环'?'已交付':'已完成',title:stage.label==='交付闭环'?'交付闭环':'需求已完成',body:stage.label==='交付闭环'?'LOOP 已全部通过。如需继续修改，请先重新打开后再触发新的 LOOP。':'需求已完成。'};
@@ -354,6 +427,7 @@ function issueOutcome(i){
   if(stage.key==='waiting')return{key:'waiting',short:'待确认',title:'等待确认',body:`「${stage.label}」需要批准后才会继续。`};
   if(health==='active')return{key:'active',short:'进行中',title:'进行中',body:`当前在「${stage.label}」。`};
   if(health==='closed')return{key:'closed',short:'已完成',title:'已完成',body:'全部节点已通过。结果不对可以重新触发整条，或点某个节点从那里重跑。'};
+  if(stage.key==='manual')return{key:'idle',short:stage.label,title:stage.label,body:stage.hint};
   if(issueWithoutSOP(i))return{key:'idle',short:'未开始',title:'尚未开始',body:'这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。'};
   return{key:'idle',short:'未开始',title:'尚未执行',body:'触发后会按 LOOP 执行。未绑定仓库时会先确认绑定。'};
 }
@@ -367,6 +441,15 @@ function gongfengIssueClosed(i){
 function deliveryLocked(i){return String(i?.deliveryState||'').toLowerCase()==='merged'}
 function issueManuallyClosed(i){return String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()!=='external'}
 function issueExternalState(i){return String(i?.externalRef?.externalState||'').trim().toLowerCase()}
+function issueExternalReopened(i){
+  // Trackers reopen into their own states (TAPD: progressing/new/status_N),
+  // so anything that is not closed counts, matching ReopenDeliveredIssue.
+  const s=issueExternalState(i);
+  return i?.closeSource==='external'&&!!i.externalRef&&!['closed','已关闭'].includes(s);
+}
+function issueCanReopen(i){
+  return issueExternalReopened(i)||(!issueTrackerClosed(i)&&(issueManuallyClosed(i)||deliveryLocked(i)));
+}
 function issueTrackerClosed(i){
   if(String(i?.status||'').toLowerCase()==='closed'&&String(i?.closeSource||'').toLowerCase()==='external')return true;
   if(gongfengIssueClosed(i))return true;
@@ -383,23 +466,50 @@ function issueExternallyDone(i){
 function deliveryMRLinked(i){return deliveryMRList(i).length>0}
 // 待处理 MR：已创建但还没合入的 MR（opened/reopened）。状态未知的历史 MR 不计入，避免数字虚高。
 function pendingDeliveryMRCount(i){return deliveryMRList(i).filter(m=>['opened','reopened'].includes(String(m.state||'').toLowerCase())).length}
+// 需求绑定的仓库，主仓库在前；一个都没绑时按项目默认仓库算。需求列表和详情概览共用。
+function issueBoundRepositories(i,project){
+  const ids=[...(i?.repositoryIds||[]),...(i?.referenceRepositoryIds||[])],main=i?.repositoryId;
+  const bound=(state.data.repositories||[]).filter(x=>ids.includes(x.id)||x.id===main||(!i.skipDefaultRepository&&!(ids.length||main)&&x.id===project?.defaultRepositoryId));
+  return [bound.find(x=>x.id===main),...bound.filter(x=>x.id!==main)].filter(Boolean);
+}
 // 多仓库交付每个仓库一个 MR；旧数据只有 deliveryMrUrl。
 function deliveryMRList(i){
-  const withRef=m=>{const hit=String(m.url).match(/^https?:\/\/[^/]+\/(.+?)(?:\/-)?\/merge_requests\/(\d+)/);return{...m,project:m.project||hit?.[1]||'',iid:m.iid||Number(hit?.[2])||0}};
+  // GitHub PR 的仓库键与后端一致写成 github:owner/repo（domain.ParseGongfengMRs）。
+  const withRef=m=>{
+    let url;
+    try{url=new URL(m.url)}catch{return {...m,project:m.project||'',iid:m.iid||0}}
+    if(!['http:','https:'].includes(url.protocol))return {...m,project:m.project||'',iid:m.iid||0};
+    const mr=url.pathname.match(/^\/(.+?)(?:\/-)?\/merge_requests\/(\d+)(?:\/|$)/);
+    const pr=url.pathname.match(/^\/(.+?)\/pull\/(\d+)(?:\/|$)/i);
+    const project=mr?.[1]||(pr&&url.hostname==='github.com'?`github:${pr[1]}`:'');
+    return {...m,project:m.project||project,iid:m.iid||Number(mr?.[2]||pr?.[2])||0};
+  };
   const list=(i?.deliveryMrs||[]).filter(m=>String(m?.url||'').trim());
   if(list.length)return list.map(withRef);
   const url=String(i?.deliveryMrUrl||'').trim();
   return url?[withRef({url,state:i?.deliveryMrState||''})]:[];
 }
 const deliveryMRStateText={merged:'已合入',integrated:'已合入基线',opened:'待合入',reopened:'待合入',closed:'已关闭'};
+// GitHub 的合并请求叫 PR、编号写 #3；工蜂叫 MR、编号写 !3。GitHub 仓库在平台里存成 github:owner/repo。
+// 只看 URL 路径，与 deliveryMRList 的解析一致：查询串里的 /pull/N 不算 PR。
+function deliveryMRIsPR(mr){
+  if(String(mr?.project||'').startsWith('github:'))return true;
+  let url;try{url=new URL(String(mr?.url||''))}catch{return false}
+  if(!['http:','https:'].includes(url.protocol)||/\/merge_requests\/\d+(?:\/|$)/.test(url.pathname))return false;
+  return /^\/.+?\/pull\/\d+(?:\/|$)/i.test(url.pathname);
+}
+function deliveryMRWord(mr){return deliveryMRIsPR(mr)?'PR':'MR'}
+function deliveryMRRef(mr){const iid=Number(mr?.iid)||0;return iid?`${deliveryMRIsPR(mr)?'#':'!'}${iid}`:''}
+// 仓库路径给人看时去掉平台内部的 github: 前缀。
+function repoPathLabel(project){return String(project||'').replace(/^github:/,'')}
 function deliveryMRButtons(issue,{cls='button ghost small'}={}){
   const list=deliveryMRList(issue);
   return list.map(mr=>{
-    const iid=mr.iid||String(mr.url).match(/merge_requests\/(\d+)/)?.[1]||'';
-    const repo=mr.repository||String(mr.project||'').split('/').pop();
-    const label=list.length>1?`打开 MR · ${repo||'仓库'}${iid?` !${iid}`:''}`:'打开 MR';
+    const ref=deliveryMRRef(mr),word=deliveryMRWord(mr);
+    const repo=mr.repository||repoPathLabel(mr.project).split('/').pop();
+    const label=list.length>1?`打开 ${word} · ${repo||'仓库'}${ref?` ${ref}`:''}`:`打开 ${word}`;
     const st=deliveryMRStateText[String(mr.state||'').toLowerCase()];
-    return `<a class="${cls}" href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer" title="${escapeHTML([mr.project,st].filter(Boolean).join(' · ')||mr.url)}">${escapeHTML(label)} ↗</a>`;
+    return `<a class="${cls}" href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer" title="${escapeHTML([repoPathLabel(mr.project),st].filter(Boolean).join(' · ')||mr.url)}">${escapeHTML(label)} ↗</a>`;
   }).join('');
 }
 function deliveryLockedLabel(i){
@@ -465,6 +575,7 @@ function deliveryBlockReason(i){
   return label==='交付闭环'?'工作项已交付闭环，请先重新打开后再触发 LOOP':`${label}，请先重新打开工作项再触发 LOOP`;
 }
 function issueExecutionBlocked(i){
+  if(issueExternalReopened(i))return lfT('外部状态已变化，工作项在平台仍为关闭状态。请确认后在平台重新打开，再触发 LOOP','The external status changed. This issue is still closed in LoopForge. Check its status and reopen it here before starting a LOOP.');
   if(issueTrackerClosed(i)&&!issueManuallyClosed(i))return'外部工作项已关闭，请先在外部系统重新打开';
   const blocked=deliveryBlockReason(i);
   if(blocked)return blocked;
@@ -497,9 +608,9 @@ function prerequisiteWaitHint(issue){
   const reason=issuePrerequisiteBlockReason(issue);
   return `<span class="muted" title="${escapeHTML(reason)}">${escapeHTML(issue.autoDispatch?lfT('前置完成后自动启动','Starts once prerequisites finish'):lfT('等待前置需求完成','Waiting for prerequisites'))}</span>`;
 }
-function closedTrackerHint(issue){const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
+function closedTrackerHint(issue){if(issueExternalReopened(issue))return `<span class="muted">${escapeHTML(issueExecutionBlocked(issue))}</span>`;const label=issue?.source==='gongfeng'?'工蜂':'外部工作项';return `<span class="muted" title="${label}已关闭，不能触发 LOOP">${label}已关闭，不能触发</span>`}
 function deliveredHint(issue){const label=deliveryLockedLabel(issue);return `<span class="muted" title="${escapeHTML(label)}，请在详情中重新打开后才可触发">${escapeHTML(label)}</span>`}
-function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(issueTrackerClosed(issue)||(!issueManuallyClosed(issue)&&!deliveryLocked(issue)))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
+function reopenDeliveredButton(issue,{cls='button primary small'}={}){if(!issueCanReopen(issue))return'';return `<button type="button" class="${cls}" data-reopen-issue="${escapeHTML(issue.id)}">重新打开</button>`}
 function canRetriggerIssue(issue,run){
   if(!issue||issueManuallyClosed(issue)||issueTrackerClosed(issue))return false;
   if(clarificationNeedsConfirm(issue))return false;
@@ -537,10 +648,13 @@ function issueActionButtons(i){
   }
   if(health==='active'||health==='attention')return `<button type="button" class="issue-act" data-view-run="${escapeHTML(run?.id||'')}">查看</button>${more}`;
   if(health==='closed')return `${run?`<button type="button" class="issue-act" data-view-run="${escapeHTML(run.id)}">查看</button>`:''}${more}`;
+  if(isConnectedTracker(i)&&issueWithoutSOP(i)&&!run&&!task&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(i,{run,task})){
+    return `<button type="button" class="issue-act primary" data-plan-row="${escapeHTML(i.id)}" title="${lfT('预览 LOOP 或组建小队','Preview a LOOP or assemble a squad')}">${lfT('规划交付','Plan')}</button>${more}`;
+  }
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
   const waitingFor=!run&&issuePrerequisiteBlockReason(i);
   if(waitingFor)return `<button type="button" class="issue-act" data-open-issue="${escapeHTML(i.id)}" data-dtab="overview" title="${escapeHTML(waitingFor)}">${lfT('查看前置','View prerequisites')}</button>${more}`;
-  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" title="${i.workflowId?'按已关联的 LOOP 从头执行；遇到人工确认会停下等你，失败后可在需求详情查看原因并重试':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
+  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" data-trigger-workflow="${escapeHTML(i.workflowId||'')}" title="${i.workflowId?'按已关联的 LOOP 从头执行；遇到人工确认会停下等你，失败后可在需求详情查看原因并重试':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
 }
 function setIssueRunFilter(value,toggle=true){
   const next=toggle&&state.issueRunFilter===value?'':(value||'');
@@ -602,13 +716,22 @@ function showIssueActionMenu(e,issueId){
   issueMenuTrigger.setAttribute('aria-expanded','true');
   issueMenuTrigger.setAttribute('aria-controls','issueActionPopover');
   const menu=ensureIssueMenuPopover();
-  const isClosed=issue.status==='done'||issueManuallyClosed(issue)||deliveryLocked(issue);
+  const isClosed=issue.status==='done'||issueCanReopen(issue);
+  const mayPlan=!isClosed&&typeof issuePlannerEntry==='function'&&issuePlannerEntry(issue,issueExecution(issue));
   menu.innerHTML=`
+    ${mayPlan?`<button type="button" class="issue-popover-item" data-action="plan">${huiIcon('sparkles','popover-icon')}${lfT('规划交付与组队','Plan & assemble')}</button>`:''}
+    ${mayPlan&&isConnectedTracker(issue)&&issueWithoutSOP(issue)?`<button type="button" class="issue-popover-item" data-action="discuss">${huiIcon('message-square','popover-icon')}${lfT('去对话','Discuss')}</button>`:''}
     ${issueManuallyClosed(issue)?'':`<button type="button" class="issue-popover-item" data-action="edit">${huiIcon('edit','popover-icon')}编辑需求</button>`}
-    ${issueTrackerClosed(issue)||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
+    ${(issueTrackerClosed(issue)&&!issueExternalReopened(issue))||(!isClosed&&!issueCanClose(issue))?'':!isClosed?`<button type="button" class="issue-popover-item danger" data-action="close">${huiIcon('close','popover-icon')}关闭需求</button>`:`<button type="button" class="issue-popover-item" data-action="reopen">${huiIcon('undo','popover-icon')}重新打开</button>`}
     ${issueDeleteControlHTML(issue,{menu:true})}
   `;
   window.AgentFlowHarnessIcons?.hydrate?.(menu);
+  menu.querySelector('[data-action="plan"]')?.addEventListener('click',ev=>{
+    ev.stopPropagation();hideIssueActionMenu();openIssuePlanner(issue);
+  });
+  menu.querySelector('[data-action="discuss"]')?.addEventListener('click',ev=>{
+    ev.stopPropagation();hideIssueActionMenu();openIssueInChatById(issue.id);
+  });
   const edit=menu.querySelector('[data-action="edit"]');
   if(edit)edit.onclick=ev=>{
     ev.stopPropagation();
@@ -656,6 +779,11 @@ function showIssueActionMenu(e,issueId){
 }
 function bindIssueRowActions(root=document){
   bindIssueTriggers(root);
+  root.querySelectorAll('[data-plan-row]').forEach(button=>button.onclick=e=>{
+    e.stopPropagation();
+    const issue=state.data.issues.find(i=>i.id===button.dataset.planRow);
+    if(issue)openIssuePlanner(issue);
+  });
   root.querySelectorAll('[data-issue-menu]').forEach(button=>button.onclick=e=>showIssueActionMenu(e,button.dataset.issueMenu));
   root.querySelectorAll('[data-edit-issue]').forEach(button=>button.onclick=e=>{e.stopPropagation();const id=button.dataset.editIssue;openIssue((state.data.issues||[]).find(i=>i.id===id)||(id?{id}:null))});
   root.querySelectorAll('[data-open-issue]').forEach(button=>button.onclick=e=>{e.stopPropagation();openIssueDetail(button.dataset.openIssue,button.dataset.dtab||'sop')});
@@ -717,6 +845,7 @@ function issueNestedWaitingStage(i){
 function issueCurrentStage(i){
   const {task,run,workflow}=issueExecution(i);
   if(issueManuallyClosed(i))return{key:'closed',label:'已关闭',hint:'需求已手动关闭，重新打开后才可再次触发 LOOP'};
+  if(issueExternalReopened(i))return{key:'closed',label:'已关闭',hint:issueExecutionBlocked(i)};
   if(issueTrackerClosed(i)&&!issueMergedDelivery(i))return{key:'closed',label:gongfengIssueClosed(i)?'工蜂已关闭':'已关闭',hint:'外部工作项已关闭'};
   if(deliveryLocked(i))return{key:'closed',label:deliveryLockedLabel(i),hint:'重新打开后才可再次触发 LOOP'};
   if(conversationWorkspaceIssue(i,run))return conversationIssueStage(i);
@@ -735,6 +864,10 @@ function issueCurrentStage(i){
     // counts as 需要介入 nor blocks triggering the LOOP.
     if(i.clarification?.status==='in_progress'&&(i.clarification.questions||[]).length){
       return{key:'clarifying',label:'待澄清',hint:'澄清问题等待回答，不影响直接触发 LOOP'};
+    }
+    // A manual status change does not start a task, conversation or LOOP.
+    if(!task&&!i.latestTaskId&&issueWithoutSOP(i)&&i.clarification?.status!=='ready'){
+      return{key:'manual',label:lfT('手动跟进','Manual'),hint:lfT('这条需求不使用 LOOP。可以手动更新需求状态，或在对话里处理。','No LOOP selected. Update the status manually or work in chat.')};
     }
     if(i.kind==='requirement'){
       const ready=i.clarification?.status==='ready';

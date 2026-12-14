@@ -150,6 +150,10 @@ func TestBoundSkillsAndMemoryJoinTheTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	req = build("workbench")
+	if strings.Contains(req.contextText, "用户偏好 Go") || strings.Contains(req.contextText, assistantMemoryTool) {
+		t.Fatal("private memory leaked into project")
+	}
+	req = build("")
 	if !strings.Contains(req.contextText, "## 你的记忆") || !strings.Contains(req.contextText, "用户偏好 Go") || !strings.Contains(req.contextText, assistantMemoryTool) {
 		t.Fatalf("memory missing from the turn:\n%s", req.contextText)
 	}
@@ -236,7 +240,7 @@ func TestBindableSkillsMatchBindingRule(t *testing.T) {
 	}
 }
 
-// Only Main Bot, and only with memory on, gets the tool that rewrites memory.
+// Only Main Bot, and only with memory on, gets the tool that suggests a memory.
 func TestMemoryToolSavesOnlyWhenEnabled(t *testing.T) {
 	h, user := workbenchFixture(t)
 	gateway := &agentToolGateway{deps: h.deps}
@@ -290,10 +294,84 @@ func TestMemoryToolSavesOnlyWhenEnabled(t *testing.T) {
 		t.Fatalf("save memory: %v %v", res, err)
 	}
 	prefs := h.repo.AssistantPreferences(user.ID)
-	if prefs.Memory != "提交信息用英文" || prefs.Instructions != "keep" || !prefs.MemoryEnabled {
+	library, err := h.repo.MemoryLibrary(context.Background(), user.ID, "")
+	if err != nil || len(library.Items) != 1 || library.Items[0].Content != "提交信息用英文" || library.Items[0].Confirmed || library.Items[0].Source != "assistant" {
+		t.Fatalf("missing pending suggestion %+v %v", library, err)
+	}
+	if prefs.Memory != "" || prefs.Instructions != "keep" || !prefs.MemoryEnabled {
 		t.Fatalf("memory save touched other settings: %+v", prefs)
 	}
 	if !slices.Contains(subagentBlockedTools, "mcp__agentflow_session__"+assistantMemoryTool) {
 		t.Fatal("subagents can rewrite Main Bot's memory")
+	}
+}
+
+func TestMemoryTurnBoundaries(t *testing.T) {
+	h, u := workbenchFixture(t)
+	ctx := context.Background()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := h.repo.PutAssistantPreferences(u.ID, domain.AssistantPreferences{MemoryEnabled: true, Memory: "legacy-private"})
+	check(err)
+	_, err = h.repo.SaveMemory(ctx, u.ID, "", domain.MemoryInput{Kind: "preference", Content: "private-confirmed", Confirmed: true})
+	check(err)
+	_, err = h.repo.SaveMemory(ctx, u.ID, "", domain.MemoryInput{ProjectID: "workbench", Kind: "convention", Content: "project-approved", Confirmed: true})
+	check(err)
+	gateway := &agentToolGateway{deps: h.deps}
+	personal := domain.AssistantSession{ID: "memory-personal", Title: "private source"}
+	check(h.repo.PutAssistantSession(u.ID, personal))
+	tool := &AgentToolSession{Mode: AgentToolAssistant, UserID: u.ID, ChatOwnerID: u.ID, ChatSessionID: personal.ID}
+	res, err := gateway.saveMemory(tool, json.RawMessage(`{"memory":"draft-suggestion"}`))
+	check(err)
+	if res["isError"] == true {
+		t.Fatalf("saving a suggestion: %v", res)
+	}
+	for _, other := range []*AgentToolSession{
+		{UserID: u.ID, Mode: AgentToolAssistant, ProjectID: "workbench"},
+		{UserID: u.ID, Mode: AgentToolAssistant, RunID: "run"},
+		{UserID: u.ID, Mode: AgentToolAssistant, SpaceID: "group"},
+		{UserID: u.ID, Mode: AgentToolAssistant, ChatOwnerID: u.ID + 1},
+		{UserID: u.ID, Mode: AgentToolAssistant, ctx: withAssistantSessionOrigin(ctx, domain.AssistantSourceScheduled, "test")},
+	} {
+		if gateway.memoryToolOffered(other) {
+			t.Fatalf("offered in another scope %+v", other)
+		}
+	}
+	for _, tt := range []struct {
+		label, project, space, origin string
+		private, team                 bool
+	}{
+		{"new private", "", "", "", true, false},
+		{"project", "workbench", "", "", false, true},
+		{"group", "", "group", "", false, false},
+		{"scheduled", "", "", domain.AssistantSourceScheduled, false, false},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			c, _ := workbenchContext(u, "POST", "/", bytes.NewBuffer(nil))
+			c.Request = c.Request.WithContext(withAssistantSessionOrigin(c.Request.Context(), tt.origin, ""))
+			req := assistantRequest{ProjectID: tt.project, SpaceID: tt.space, language: locale.Chinese, Messages: []assistantMessage{{Role: "user", Content: "hi"}}}
+			if err := h.prepareWorkbenchContext(c, &req, u); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(req.contextText, "private-confirmed") != tt.private || strings.Contains(req.contextText, "legacy-private") != tt.private || strings.Contains(req.contextText, "project-approved") != tt.team || req.usesProjectMemory != tt.team || strings.Contains(req.contextText, "draft-suggestion") {
+				t.Fatalf("unexpected context %s", req.contextText)
+			}
+		})
+	}
+	project := domain.AssistantSession{ID: "memory-project", ProjectID: "workbench", Messages: []domain.AssistantMessage{{Role: "user", Content: "example"}}}
+	check(h.repo.PutAssistantSession(u.ID, project))
+	check(h.repo.RestrictMemoryTranscript(u.ID, project.ID, project.ProjectID))
+	check(h.repo.PutAssistantSession(u.ID, project))
+	saved, ok := h.repo.AssistantSession(u.ID, project.ID)
+	if !ok || !saved.KnowledgeRestricted || len(saved.Messages) != 1 {
+		t.Fatalf("lost protection or transcript: %+v", saved)
+	}
+	c, _ := workbenchContext(domain.User{ID: u.ID + 10}, "GET", "/", bytes.NewBuffer(nil))
+	if _, _, _, err := h.conversationReadScope(c, project.ID, u.ID+10); err == nil {
+		t.Fatal("team transcript exposed by link")
 	}
 }

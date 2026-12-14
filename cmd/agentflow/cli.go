@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -52,4 +53,23 @@ func runCLI(ctx context.Context, action, provider string, timeout time.Duration,
 		return err
 	}
 	return encodeErr
+}
+
+// configureRuntimeCLIDir sets the install destination for a native single-host
+// service. Keep it outside workspaces, which can be archived and reclaimed.
+// An explicit empty value is an opt-out. Split roles must be configured with
+// the same mount. This does not start the separate managed CLI updater.
+func configureRuntimeCLIDir(role string) error {
+	const key = "AGENTFLOW_RUNTIME_CLI_DIR"
+	if _, explicit := os.LookupEnv(key); explicit || role != "all" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(home) || filepath.Dir(home) == home {
+		return fmt.Errorf("set %s to an absolute directory for the service user", key)
+	}
+	return os.Setenv(key, filepath.Join(home, ".agentflow", "runtime-cli"))
 }

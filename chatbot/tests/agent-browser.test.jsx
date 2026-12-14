@@ -49,6 +49,7 @@ const lastSocket = () => FakeSocket.instances.at(-1);
 let fetchMock;
 
 beforeEach(() => {
+  localStorage.removeItem("loopforge.browser.display.v1");
   FakeSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeSocket);
   fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => live }));
@@ -100,6 +101,52 @@ describe("agentBrowserTarget", () => {
 });
 
 describe("AgentBrowser", () => {
+  test("HTTP polling resets a restarted runner and ignores old command replies", async () => {
+    vi.stubGlobal("WebSocket", undefined);
+    const pending = [];
+    fetchMock.mockImplementation((_, init) => new Promise((resolve) => {
+      pending.push({
+        ...JSON.parse(init.body),
+        reply: (value) => resolve({ ok: true, status: 200, json: async () => value }),
+      });
+    }));
+    const { container } = render(<AgentBrowser runId="run-1" />);
+    const img = container.querySelector(".agent-browser-screen");
+    const respond = async (i, value) => act(async () => pending[i].reply({ ...live, ...value }));
+    await respond(0, { seq: 10, frame: "aA==" });
+    expect(pending[1]).toMatchObject({ operation: "frame", after: 10 });
+    fireEvent.keyDown(container.querySelector(".agent-browser-ime"), { key: "a", code: "KeyA" });
+    expect(pending[2]).toMatchObject({ operation: "input", after: 10 });
+    await respond(1, { seq: 12, frame: "iVBORw0KGgo=" });
+    await respond(2, { seq: 11, frame: "b2xk", url: "https://old.invalid/" });
+    expect(img.src).toContain("image/png");
+    expect(screen.getByLabelText("网址")).toHaveValue(live.url);
+    fireEvent.click(screen.getByLabelText("刷新"));
+    await respond(3, { seq: 1 });
+    expect(img).not.toHaveAttribute("src");
+    expect(pending[5]).toMatchObject({ operation: "frame", after: 0 });
+    await respond(5, { seq: 1, frame: "bmV3" });
+    await respond(4, { seq: 13, frame: "b2xk" });
+    expect(img.src).toContain("bmV3");
+    await respond(6, { available: false, seq: 0 });
+    expect(img).not.toHaveAttribute("src");
+  });
+
+  test("disconnection clears the displayed frame and queued socket image", () => {
+    const { container } = render(<AgentBrowser runId="run-1" />);
+    const img = container.querySelector(".agent-browser-screen");
+    const socket = lastSocket();
+    act(() => {
+      socket.open();
+      socket.state(live);
+      socket.onmessage({ data: new Blob(["one"]) });
+      socket.onmessage({ data: new Blob(["two"]) });
+      socket.close();
+    });
+    fireEvent.load(img);
+    expect(img).not.toHaveAttribute("src");
+  });
+
   test("streams the workspace browser and opens requested links", async () => {
     const handled = vi.fn();
     const { rerender, container } = render(
@@ -198,11 +245,40 @@ describe("AgentBrowser", () => {
     });
     const resizes = () => socket.sent.filter((m) => m.operation === "resize");
     fireEvent.wheel(stage, { deltaY: 120 });
-    expect(resizes()).toEqual([expect.objectContaining({ width: 1024, height: 2000 })]);
+    expect(resizes()).toEqual([expect.objectContaining({ width: 600, height: 1200, frameProfile: "auto" })]);
     expect(img.style.transform).toBe("");
     // Not again while the resize is on its way.
     fireEvent.wheel(stage, { deltaY: 120 });
     expect(resizes()).toHaveLength(1);
+  });
+
+  test("display controls change the existing stream and remember the choice", () => {
+    const { container } = render(<AgentBrowser runId="run-11" />);
+    const stage = container.querySelector(".agent-browser-stage");
+    stage.getBoundingClientRect = () => ({ width: 600, height: 900 });
+    const socket = lastSocket();
+    act(() => { socket.open(); socket.state(live); });
+    fireEvent.click(screen.getByRole("button", { name: "高清" }));
+    expect(socket.sent.at(-1)).toMatchObject({ operation: "resize", width: 600, height: 900, frameProfile: "sharp" });
+    fireEvent.click(screen.getByRole("button", { name: "桌面布局" }));
+    expect(socket.sent.at(-1)).toMatchObject({ width: 1024, height: 1536, frameProfile: "sharp" });
+    fireEvent.click(screen.getByRole("button", { name: "流畅" }));
+    expect(socket.sent.at(-1)).toMatchObject({ frameProfile: "fluid" });
+    expect(JSON.parse(localStorage.getItem("loopforge.browser.display.v1"))).toEqual({ desktop: true, profile: "fluid" });
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  test("older runners get a single desktop fallback for small panels", () => {
+    const { container } = render(<AgentBrowser runId="run-12" />);
+    container.querySelector(".agent-browser-stage").getBoundingClientRect = () => ({ width: 360, height: 440 });
+    const socket = lastSocket();
+    act(() => { socket.open(); socket.state({ ...live, frame: "iVBORw0KGgo=" }); });
+    expect(container.querySelector(".agent-browser-screen").src).toContain("data:image/png");
+    fireEvent.click(screen.getByRole("button", { name: "高清" }));
+    act(() => socket.error("窗口尺寸超出范围"));
+    expect(socket.sent.at(-1)).toMatchObject({ width: 1024, height: 1252 });
+    act(() => socket.error("窗口尺寸超出范围"));
+    expect(socket.sent.filter((m) => m.operation === "resize")).toHaveLength(2);
   });
 
   test("a panel whose size already fits leaves the viewport alone", () => {

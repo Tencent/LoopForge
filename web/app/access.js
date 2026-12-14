@@ -60,13 +60,24 @@ function gotoCredential(name,sshRemote){
     }
     if(performance.now()<focusAfter){requestAnimationFrame(focusCredential);return}
     const panel=document.querySelector('#personalSettingsContent #credentialPanel'),row=panel?.querySelector(`[data-credential-row="${name}"]`);
+    if(!panel&&typeof personalSettingsPending!=='undefined'&&personalSettingsPending){
+      personalSettingsPending.then(()=>requestAnimationFrame(focusCredential),()=>{});
+      return;
+    }
     if(!panel?.getClientRects().length)return;
+    if(typeof matchMedia==='function'&&matchMedia('(max-width:1000px)').matches)setSettingsSidebarExpanded(false);
     if(name==='executors'){
       const group=panel.querySelector('[data-credential-group="model"]');
-      if(matchMedia('(max-width:1000px)').matches)setSettingsSidebarExpanded(false);
       group?.scrollIntoView({block:'nearest',behavior:'instant'});
+      // The first-use choices are already visible. An open menu would cover
+      // the runner option and repeat every provider above it.
+      const starter=group?.querySelector('[data-credential-start]');
+      if(starter){starter.focus({preventScroll:true});return}
       const select=group?.querySelector('[data-credential-add-menu]');
-      if(select)window.HuiSelect?.enhance(select)?.open();
+      if(select){
+        const menu=window.HuiSelect?.enhance(select);
+        if(menu)menu.open();else select.focus();
+      }else group?.querySelector('.credential-row-main[role="button"]')?.focus();
       return;
     }
     // Missing credentials open the wizard on its fill-in step; configured ones expand in place.
@@ -480,7 +491,7 @@ function commandCatalog(){
   const projectName=id=>projects.get(id)?.name||(id?lfT('共享来源项目','Shared source project'):lfT('平台','Platform'));
   const currentOnly=$('#commandScopeFilter')?.value==='project'&&!!state.projectFilter;
   const ownProject=id=>currentOnly?id===state.projectFilter:!id||Boolean(projects.has(id)&&!projects.get(id).restricted);
-  const issues=(state.data.issues||[]).filter(i=>ownProject(i.projectId)).map(i=>({kind:'需求',title:i.title,id:i.id,key:issueKeyFor(i,projects.get(i.projectId)),project:projectName(i.projectId),meta:issueStatusText(i),match:q=>issueMatchesQuery(i,projects.get(i.projectId),q),action:()=>openCommandIssue(i)}));
+  const issues=(state.data.issues||[]).filter(i=>ownProject(i.projectId)).map(i=>({kind:'需求',title:i.title,id:i.id,key:issueKeyFor(i,projects.get(i.projectId)),project:projectName(i.projectId),meta:`${issuePriorityLabel(i.priority)} · ${issueStatusText(i)}`,match:q=>issueMatchesQuery(i,projects.get(i.projectId),q),action:()=>openCommandIssue(i)}));
   const runs=sopRuns(state.data.runs).filter(r=>ownProject(runProjectId(r))).map(r=>({kind:'运行',title:runIssueTitle(r),id:r.id,key:r.id,project:projectName(runProjectId(r)),meta:`${runDisplayStatus(r)} · ${r.workflowSnapshot?.name||r.workflowId}`,action:()=>commandInProject(runProjectId(r),()=>openRunFromId(r.id,{forceRuns:true}))}));
   const sops=(state.data.workflows||[])
     .filter(w=>catalogGeneric(w)||ownProject(w.projectId)||w.status!=='archived'&&catalogShared(w.projectId,w.shared))

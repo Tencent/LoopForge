@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -188,6 +190,17 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "单个技能文件总量超过 64MB 限制"})
 		return
 	}
+	// The path column is varchar(512); validating before the write keeps a
+	// too-deep focus folder from surfacing the raw storage error.
+	lang := locale.Request(c.Request)
+	for _, in := range inputs {
+		if utf8.RuneCountInString(in.Path) > domain.SkillFilePathMaxLength {
+			c.JSON(http.StatusBadRequest, gin.H{"error": lang.Text(
+				fmt.Sprintf("文件路径不能超过 %d 个字符", domain.SkillFilePathMaxLength),
+				fmt.Sprintf("File paths must be %d characters or fewer.", domain.SkillFilePathMaxLength))})
+			return
+		}
+	}
 
 	if err := h.repo.PutSkillFiles(skillID, inputs); err != nil {
 		respond(c, err)
@@ -205,6 +218,9 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 	skill, ok := h.repo.Skill(skillID)
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
+		return
+	}
+	if c.Request.Method == http.MethodGet && !skill.Shared && strings.TrimSpace(skill.ProjectID) != "" && !h.requireProjectReader(c, skill.ProjectID) {
 		return
 	}
 	if err := domain.ValidateRelativeFilePath(filePath); err != nil {

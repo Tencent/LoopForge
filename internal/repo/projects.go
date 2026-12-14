@@ -190,9 +190,9 @@ func projectIDConflict() error {
 }
 
 func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		var current projectRow
-		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
+	v.Key = domain.NormalizeProjectKey(v.Key, v.ID)
+	return r.withProjectKeyTx(v, func(tx *gorm.DB, current *projectRow) error {
+		err := r.locking(tx).Where("id = ?", v.ID).Take(current).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
@@ -277,6 +277,9 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 			}).Error; err != nil {
 				return err
 			}
+		}
+		if err := r.settleGrantedJoinRequests(tx, v, now); err != nil {
+			return err
 		}
 		if v.OwnerID > 0 {
 			// Backfill issue responsibility for issues that have no assignee.

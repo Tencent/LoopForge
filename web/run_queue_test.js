@@ -26,7 +26,7 @@ async function flush() { for (let i=0; i<12; i++) await Promise.resolve(); }
 async function main() {
   const statuses = load({}, [
     'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runIsGroupMode',
-    'runAwaitsConfirmation', 'runHasFailedStep', 'runLiveState', 'runMatchesFilter',
+    'runAwaitsConfirmation', 'runHasFailedStep', 'sopSettledStepFailures', 'runLiveState', 'runMatchesFilter',
     'runDisplayStatus', 'runDisplayStatusClass', 'runControlSignature', 'runControlToast',
   ]);
   assert.equal(statuses.runStatus('queued'), '排队中');
@@ -50,7 +50,9 @@ async function main() {
   assert.equal(statuses.runHasFailedStep(failedBesideGate), true);
   assert.equal(statuses.runLiveState(failedBesideGate), 'failedstep', 'a failure is never hidden by a sibling wait');
   assert.equal(statuses.runMatchesFilter(failedBesideGate,'waiting'), false, 'the failed run is not filed under waiting');
-  assert.equal(statuses.runMatchesFilter(failedBesideGate,'failedstep'), true, 'the failed run has its own live list');
+  assert.equal(statuses.runMatchesFilter(failedBesideGate,'failedstep'), true, 'the failed run has its own filter');
+  assert.equal(statuses.runMatchesFilter({...failedBesideGate,status:'failed'},'failedstep'), true);
+  assert.equal(statuses.runMatchesFilter({status:'failed',error:'runner unavailable'},'failedstep'), false);
   assert.equal(statuses.runMatchesFilter(failedBesideGate,'active'), false, 'it is not counted as running by itself');
   assert.equal(statuses.runDisplayStatusClass(failedBesideGate), 'failed');
   assert.equal(statuses.runDisplayStatus(failedBesideGate), '待确认 · 有节点失败');
@@ -68,7 +70,7 @@ async function main() {
   assert.equal(statuses.runHasFailedStep({...parkedBesideFailure,status:'failed'}), false, 'terminal failures have their own filter');
   assert.equal(statuses.runHasFailedStep({status:'running',pauseRequested:true,nodes:{build:{status:'failed'}}}), false);
   const host={dataset:{runId:'r',controlSignature:statuses.runControlSignature({status:'queued'})},querySelectorAll:()=>[],querySelector:()=>null};
-  const paint=load({$:()=>host,runControlSignature:statuses.runControlSignature,runPreviewDeclared:()=>false},['shouldPatchRunLive']);
+  const paint=load({$:()=>host,runControlSignature:statuses.runControlSignature,runPreviewDeclared:()=>false},['runChildLinks','shouldPatchRunLive']);
   assert.equal(paint.shouldPatchRunLive({id:'r',status:'queued'}),true);
   for (const status of ['running','failed','cancelled','waiting']) assert.equal(paint.shouldPatchRunLive({id:'r',status}),false,status);
   let redraw=0;
@@ -89,7 +91,7 @@ async function main() {
   view='runs';refresh.state.data.runs=[{status:'running'}];refresh.syncQueuedRunRefresh();assert.equal(timers.size,0);
 
   const calls=[],messages=[],run={id:'run/1',status:'waiting',pauseRequested:true,admissionState:'released',workspaceCleanedAt:'2026-11-25T00:00:00Z'};
-  const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
+  const control={state:{selectedRun:run.id,activeRun:run,data:{runs:[run],issues:[]},issueDetailData:{run}},api:async(path,opts)=>{calls.push([path,opts?.method||'GET']);return{id:run.id,status:'queued',pauseRequested:false,admissionState:'queued'};},toast:m=>messages.push(m),readHumanContext:()=>'',refreshIssues:async()=>{},refreshRuns:async()=>{},startLiveRun:id=>calls.push(['stream',id]),stopLiveRun:()=>{},watchFinishedRun:()=>{},renderRunDetail:()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
   load(control, [
     'cachedRun', 'queuedRunActionBlocked', 'patchCachedRun', 'paintRunControl',
     'normalizeRunStatus', 'runStatus', 'runFailurePhase', 'runIsGroupMode',
@@ -141,24 +143,37 @@ async function main() {
   resolveControl({id:'a',status:'queued'});await pending;
   assert.equal(race.state.runStream,streamB);assert.deepEqual(raceCalls,[]);assert.equal(race.state.activeRun.id,'b');assert.equal(race.state.data.runs[0].status,'queued');
 
-  for (const name of ['showRunDetail','selectRun']) {
-    const streams=[];
-    let evaluationClosed=false;
-    const context={
-      state:{selectedRun:'previous',data:{runs:[]}},
-      runEvalStream:{source:{close:()=>{evaluationClosed=true}}},
-      $:()=>({hidden:false,classList:{add:()=>{}},dataset:{},querySelector:()=>null}),
-      document:{querySelector:()=>({setAttribute:()=>{}})},
-      stopQueuedRunRefresh:()=>{},stopLiveRun:()=>{},stopPreviewPoll:()=>{},syncRunHash:()=>{},
-      api:async()=>({id:'r',status:'queued'}),shouldPatchRunLive:()=>false,
-      renderRunDetail:()=>{},renderRuns:()=>{},startLiveRun:id=>streams.push(id),toast:()=>{},
+  for (const [name, hash, reviewNode] of [
+    ['showRunDetail', '#/runs/r/review%20gate', 'review gate'],
+    ['showRunDetail', '#/runs/other/review', ''],
+    ['selectRun', '#/runs', undefined],
+  ]) {
+    const streams = [];
+    let evaluationClosed = false;
+    const context = {
+      state: { selectedRun: 'previous', data: { runs: [] } },
+      runEvalStream: { source: { close: () => { evaluationClosed = true; } } },
+      location: { hash },
+      $: () => ({ hidden: false, classList: { add: () => {} }, dataset: {}, querySelector: () => null }),
+      document: { querySelector: () => ({ setAttribute: () => {} }) },
+      stopQueuedRunRefresh: () => {},
+      stopLiveRun: () => {},
+      stopPreviewPoll: () => {},
+      syncRunHash: () => {},
+      api: async () => ({ id: 'r', status: 'queued' }),
+      shouldPatchRunLive: () => false,
+      renderRunDetail: () => {},
+      renderRuns: () => {},
+      startLiveRun: (id) => streams.push(id),
+      toast: () => {},
     };
-    load(context,['loadRunMachineMetadata','stopRunEvalStream','renderRunLoadState','loadSelectedRunDetail',name]);
+    load(context, ['routePart', 'runRouteId', 'loadRunMachineMetadata', 'stopRunEvalStream', 'renderRunLoadState', 'loadSelectedRunDetail', name]);
     context[name]('r');
     await flush();
-    assert.deepEqual(streams,['r'],name);
-    assert.equal(evaluationClosed,true,name);
-    assert.equal(context.runEvalStream,null,name);
+    assert.deepEqual(streams, ['r'], name);
+    assert.equal(context.state.runReviewNode, reviewNode, hash);
+    assert.equal(evaluationClosed, true, name);
+    assert.equal(context.runEvalStream, null, name);
   }
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
   const polling={state:liveState,api:async()=>({id:'r',status}),setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};

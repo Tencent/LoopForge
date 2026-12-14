@@ -8,13 +8,20 @@ import { WEB_ROOT, loadApp, settle } from '../lib/load-app.mjs';
 
 // The password endpoints answer a wrong password and the rate limit in English
 // only; the login page shows them in its own language.
-async function loginPage({ lang = 'zh', status, error, code, search = '' }) {
+async function loginPage({ lang = 'zh', status, error, code, search = '', setup }) {
   const html = (await readFile(path.join(WEB_ROOT, 'login.html'), 'utf8')).replace(/<script[^>]*><\/script>/g, '');
   const dom = new JSDOM(lang === 'en' ? html.replace('<html', '<html data-lang="en"') : html, { runScripts: 'outside-only', url: 'http://127.0.0.1/login.html' + search });
   const { window } = dom;
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
-  window.fetch = async (url) => (String(url).includes('/api/auth/setup') ? reply(200, { signupEnabled: true }) : reply(status, { error, code }));
+  window.fetch = async (url) => {
+    if (String(url).includes('/api/auth/setup')) {
+      // setup makes the first-run check fail: a 500 or a dead connection.
+      if (setup === 'network error') throw new Error('network down');
+      return setup === 'server error' ? reply(500, { error: '' }) : reply(200, { signupEnabled: true });
+    }
+    return reply(status, { error, code });
+  };
   for (const file of ['i18n-en.js', 'i18n.js', 'login.js']) {
     new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
   }
@@ -50,6 +57,25 @@ test('the rate limit is reported in the page language for sign-in and sign-up', 
   window = await loginPage({ status: 429, error: 'Too many attempts. Try again in a minute.' });
   assert.equal(await submit(window, { register: true }), '尝试次数过多，请一分钟后再试');
   window.close();
+});
+
+// A broken first-run check must say the service is unavailable and drop the
+// "ask the administrator" fallback. The pinned release image still answers
+// with the fallback, so the e2e spec accepts either; this covers the checkout
+// on its own, in both languages.
+test('a broken setup check says the service is unavailable in the page language', async () => {
+  for (const [lang, message] of [['zh', '服务暂时不可用，请稍后重试。'], ['en', 'Service temporarily unavailable. Please try again later.']]) {
+    for (const setup of ['server error', 'network error']) {
+      const window = await loginPage({ lang, setup });
+      for (let i = 0; i < 5; i += 1) await new Promise((resolve) => window.setTimeout(resolve, 0));
+      const { document } = window;
+      assert.equal(document.getElementById('loginError').textContent, message, `${lang} / ${setup}`);
+      assert.ok(document.getElementById('loginContact').hidden, `${lang} / ${setup}: contact fallback hidden`);
+      assert.ok(document.getElementById('loginSwitch').hidden, `${lang} / ${setup}: sign-up switch hidden`);
+      assert.ok(document.getElementById('setupNotice').hidden, `${lang} / ${setup}: setup notice hidden`);
+      window.close();
+    }
+  }
 });
 
 test('other server messages are still shown as returned', async () => {

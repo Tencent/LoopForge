@@ -14,14 +14,43 @@ import (
 
 const runnerPIDNoCrontab = "#!/bin/sh\nif [ \"${1:-}\" = -l ]; then echo \"no crontab for $(id -un)\" >&2; exit 1; fi\ncat > \"$TEST_CRON_FILE\"\nexit 0\n"
 
-// runnerProcessAlive reports whether pid is a live, non-zombie process.
+// Inspect the actual host, independently of the fake Linux uname supplied to
+// bind-cli.sh. Darwin has no procfs. A zombie still answers kill(pid, 0).
 func runnerProcessAlive(pid int) bool {
-	state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if _, err := os.Stat("/proc/self"); err == nil {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return false
+		}
+		// The parenthesized process name can include spaces and parentheses.
+		fields := strings.Fields(string(raw[strings.LastIndexByte(string(raw), ')')+1:]))
+		return len(fields) > 0 && fields[0] != "Z"
+	}
+	state, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "stat=").Output()
+	return err == nil && strings.TrimSpace(string(state)) != "" && !strings.HasPrefix(strings.TrimSpace(string(state)), "Z")
+}
+
+// Match only the expected executable or the wrapper run by a shell. Darwin
+// ps joins argv, so compare against the complete path including spaces.
+func runnerScriptProcess(pid int, script string, direct bool) bool {
+	if _, err := os.Stat("/proc/self"); err == nil {
+		raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		args := strings.Split(string(raw), "\x00")
+		if len(args) > 1 && args[0] == script {
+			return true
+		}
+		return !direct && len(args) > 2 && (filepath.Base(args[0]) == "bash" || filepath.Base(args[0]) == "sh") && args[1] == script
+	}
+	raw, err := exec.Command("ps", "-ww", "-p", strconv.Itoa(pid), "-o", "args=").Output()
 	if err != nil {
 		return false
 	}
-	fields := strings.Fields(string(state))
-	return len(fields) > 2 && fields[2] != "Z"
+	command := strings.TrimSpace(string(raw))
+	if command == script || strings.HasPrefix(command, script+" ") {
+		return true
+	}
+	shell, path, ok := strings.Cut(command, " ")
+	return !direct && ok && path == script && (filepath.Base(shell) == "bash" || filepath.Base(shell) == "sh")
 }
 
 func waitRunnerProcessGone(t *testing.T, pid int, what string) {
@@ -76,7 +105,7 @@ func TestBindCLIUninstallStopsTheRunnerNamedInServicePID(t *testing.T) {
 }
 
 // Running --service again stops the runner once before starting the new one.
-// The PID named in service.pid is left out of the /proc scan, so the old
+// The PID named in service.pid is left out of the process scan, so the old
 // wrapper is stopped only because the checked PID from the file is kept;
 // otherwise the reinstall leaves two runners behind. (Uninstall stops twice,
 // so it does not notice this on its own.)
@@ -144,7 +173,7 @@ func TestBindCLIRunnerScriptStartedDirectlyRecordsItsOwnPID(t *testing.T) {
 }
 
 // A process whose argv[0] is run-service.sh itself counts as the runner too,
-// so uninstall finds and stops it through /proc even though service.pid does
+// so uninstall finds and stops it through the process list even though service.pid does
 // not name it.
 func TestBindCLIUninstallStopsARunnerWhoseArgv0IsTheScript(t *testing.T) {
 	_, home, env := installBindCLIWithoutSystemd(t, runnerPIDNoCrontab)
@@ -157,12 +186,11 @@ func TestBindCLIUninstallStopsARunnerWhoseArgv0IsTheScript(t *testing.T) {
 	t.Cleanup(func() { _ = named.Process.Kill(); _, _ = named.Process.Wait() })
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", named.Process.Pid))
-		if strings.HasPrefix(string(cmdline), script+"\x00") {
+		if runnerScriptProcess(named.Process.Pid, script, true) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("argv[0] was not set to the script: %q", cmdline)
+			t.Fatalf("argv[0] was not set to the script for PID %d", named.Process.Pid)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -175,5 +203,45 @@ func TestBindCLIUninstallStopsARunnerWhoseArgv0IsTheScript(t *testing.T) {
 	case <-exited:
 	case <-time.After(5 * time.Second):
 		t.Fatal("uninstall left running a process whose argv[0] is run-service.sh")
+	}
+}
+
+// The subprocess mode lets these tests supply a real argv without ever
+// starting an actual runner or connecting to an external service.
+func TestMain(m *testing.M) {
+	if os.Getenv("LOOPFORGE_TEST_BOUND_BINARY") == os.Args[0] && filepath.Base(os.Args[0]) == "agentflow-runner" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestBindCLIUninstallRespectsOtherRunnerStates(t *testing.T) {
+	_, home, env := installBindCLIWithoutSystemd(t, runnerPIDNoCrontab)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(home, ".local", "bin", "agentflow-runner")
+	state := filepath.Join(home, ".agentflow-runner", "state.json")
+	start := func(stateFile string) int {
+		cmd := exec.Command(executable, "-server", "http://isolated.example", "-state", stateFile)
+		cmd.Args[0] = binary
+		cmd.Env = append(env, "LOOPFORGE_TEST_BOUND_BINARY="+binary)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+		return cmd.Process.Pid
+	}
+	bound := start(state)
+	other := start(state + ".other")
+	if !runnerProcessAlive(bound) || !runnerProcessAlive(other) {
+		t.Fatal("isolated helpers did not start")
+	}
+	uninstallBindCLI(t, env)
+	waitRunnerProcessGone(t, bound, "foreground runner with matching state")
+	if !runnerProcessAlive(other) {
+		t.Fatal("uninstall signaled a runner with a different state file")
 	}
 }

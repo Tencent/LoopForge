@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/evolution"
 	"agentflow/internal/repo"
 )
 
@@ -16,19 +17,37 @@ import (
 // cannot yet be isolated. Check the current definition, not just the historic
 // snapshot: an operator may have added a script or delivery step since then.
 func (e *Engine) ValidateEvolutionReplay(source domain.Run) error {
-	if len(normalizeRepositories(source.RepositoryContexts())) > 0 {
-		return fmt.Errorf("当前仅支持未绑定代码仓库的历史回放，Git / MR 流程暂不支持")
+	if err := e.gitReplaySource(source); err != nil {
+		return err
 	}
 	wf, ok := e.repo.Workflow(source.WorkflowID)
 	if !ok {
 		return fmt.Errorf("workflow not found")
 	}
+	if len(source.RepositoryContexts()) > 0 {
+		if wf.ProjectID != "" && !wf.Shared && !wf.Generic && wf.ProjectID != source.ExecutionContext.ProjectID {
+			return fmt.Errorf("原流程已不属于样本项目")
+		}
+		if !wf.Generic {
+			if err := e.repo.ValidateWorkflowAgentScopes(wf); err != nil {
+				return err
+			}
+		}
+	}
 	return e.validateEvolutionReplayDefinition(wf, nil, source.ExecutionContext)
 }
 
 func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, execCtx ...domain.TelemetryContext) error {
-	if len(normalizeRepositories(repositories)) > 0 {
-		return fmt.Errorf("当前仅支持未绑定代码仓库的历史回放，Git / MR 流程暂不支持")
+	if len(wf.ProjectCredentialIDs) > 0 {
+		return fmt.Errorf("进化回放不允许项目凭据")
+	}
+	if len(repositories) > 0 {
+		if len(execCtx) == 0 {
+			return fmt.Errorf("代码仓库回放缺少运行范围")
+		}
+		if err := e.gitReplayPolicy(wf, repositories, execCtx[0]); err != nil {
+			return err
+		}
 	}
 	isRemoteRunner := len(execCtx) > 0 && strings.EqualFold(strings.TrimSpace(execCtx[0].ExecutionMode), domain.ExecutionModeRunner)
 	for _, node := range wf.Nodes {
@@ -107,6 +126,10 @@ func (e *Engine) workflowSupportsIsolatedCommandGate(wf domain.WorkflowDefinitio
 // upstream randomness, human gates and tokens are not replayed. It returns the
 // reused node ids (empty for a full replay).
 func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.RepositoryContext, exec domain.TelemetryContext, startNodes map[string]bool) (domain.Run, []string, error) {
+	return e.startEvolutionReplay(source, repositories, exec, startNodes, nil)
+}
+
+func (e *Engine) startEvolutionReplay(source domain.Run, repositories []domain.RepositoryContext, exec domain.TelemetryContext, startNodes map[string]bool, flow *domain.FlowRollout) (domain.Run, []string, error) {
 	if err := e.ValidateEvolutionReplay(source); err != nil {
 		return domain.Run{}, nil, err
 	}
@@ -120,7 +143,36 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 	if !ok {
 		return domain.Run{}, nil, fmt.Errorf("workflow not found")
 	}
-	reuse := replayReusableNodes(wf, source, startNodes, len(repositories) > 0)
+	ctx := context.Background()
+	if flow != nil {
+		patch, _, err := e.FlowCandidate(ctx, *flow)
+		if err != nil {
+			return domain.Run{}, nil, err
+		}
+		if patch.ID != wf.ID || patch.Revision != wf.Revision || len(patch.Nodes) != len(wf.Nodes) {
+			return domain.Run{}, nil, fmt.Errorf("流程版本已改变")
+		}
+		for i, node := range wf.Nodes {
+			if patch.Nodes[i].ID != node.ID {
+				return domain.Run{}, nil, fmt.Errorf("流程节点已改变")
+			}
+			if !flow.ReplayingBaseline() {
+				wf.Nodes[i].NodePrompt = patch.Nodes[i].NodePrompt
+			}
+		}
+		source.Input = evolution.SanitizeReplayInput(source.Input)
+	}
+	var reuse map[string]bool
+	if len(source.RepositoryContexts()) > 0 || len(repositories) > 0 {
+		if err := e.prepareGitReplay(source, repositories, &wf, &exec); err != nil {
+			return domain.Run{}, nil, err
+		}
+		ctx = context.WithValue(ctx, trustedReplayKey{}, true)
+		source.Input = evolution.SanitizeReplayInput(source.Input)
+		// No source worktree, human context or prior artifact is inherited.
+	} else if flow == nil {
+		reuse = replayReusableNodes(wf, source, startNodes, false)
+	}
 	var seed func(*domain.Run)
 	if len(reuse) > 0 {
 		seed = func(r *domain.Run) {
@@ -129,7 +181,7 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 			}
 		}
 	}
-	run, err := e.startWorkflowDefinitionSeeded(context.Background(), wf, source.Input, repositories, exec, false, seed)
+	run, err := e.startWorkflowDefinitionSeeded(ctx, wf, source.Input, repositories, exec, false, seed)
 	if err != nil {
 		return domain.Run{}, nil, err
 	}
@@ -313,7 +365,7 @@ func (e *Engine) recordRunAssetPins(run domain.Run) {
 		}
 		return rule.Content
 	}
-	for _, node := range wf.Nodes {
+	for _, node := range wf.ExecutionRoles() {
 		if strings.TrimSpace(node.AgentID) == "" || node.Type == "script" || node.Type == "command" || node.Type == "approval" || node.Type == "sop" {
 			continue
 		}

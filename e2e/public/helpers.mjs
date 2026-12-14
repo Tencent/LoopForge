@@ -55,18 +55,39 @@ export async function openHome(page){
 
 // The first-run suite also tests the pinned release, which opens the
 // CodeBuddy wizard directly before the executor picker was introduced.
+export const modelSetup = frame => frame.locator('.credential-notice, .composer-toolbar .connect-model');
+export const starterCards = frame => frame.locator('.home-starter, .start-examples .example-row button');
+export async function openProjectTools(frame) {
+  const tab=frame.locator('#start-tab-1');
+  if(await tab.count()) await tab.click();
+}
+
 export async function openExecutorSetup(page){
   const {expect}=await import('@playwright/test');
-  const notice=chat(page).locator('.credential-notice');
+  const notice=modelSetup(chat(page));
   await expect(notice).toBeVisible();
   const english=(await page.locator('html').getAttribute('lang'))==='en';
   const addName=english?'Add executor':'新增执行器';
   const add=notice.getByRole('button',{name:addName,exact:true});
-  const chooser=await add.isVisible();
+  const connect=await notice.evaluate(el=>el.matches('button.connect-model'));
+  const chooser=connect||await add.isVisible();
   if(chooser){
-    await expect(notice).toContainText(english?'Add an executor to start chatting':'添加一个执行器即可开始对话');
-    await add.click();
-    await expect(page.getByRole('listbox',{name:addName,exact:true})).toBeVisible();
+    if(connect){
+      await expect(notice).toHaveAccessibleName(english?'Connect a model':'连接模型');
+      await expect(chat(page).locator('.home-welcome-lead')).toContainText(english?'draft':'草稿');
+      await notice.click();
+    }else{
+      await expect(notice).toContainText(english?'Add an executor to start chatting':'添加一个执行器即可开始对话');
+      await add.click();
+    }
+    const starter=page.locator('[data-credential-start]').first();
+    const menu=page.getByRole('listbox',{name:addName,exact:true});
+    await expect(starter.or(menu).first()).toBeVisible();
+    if(await starter.isVisible()){
+      await expect(starter).toBeFocused();
+      await page.getByRole('button',{name:english?'All executors':'查看全部执行器',exact:true}).click();
+      await expect(page.getByRole('listbox',{name:english?'All executors':'查看全部执行器',exact:true})).toBeVisible();
+    }else await expect(menu).toBeVisible();
   }else{
     await expect(notice).toContainText('CodeBuddy API Key');
     await notice.getByRole('button',{name:english?'Configure':'去配置',exact:true}).click();

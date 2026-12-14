@@ -762,3 +762,105 @@ func TestAssistantWorkspaceTurnRestoresIdleWorkspaceBeforeNativeExecution(t *tes
 		t.Fatal("restored workspace stayed marked reclaimed")
 	}
 }
+
+func TestWorkspaceOpenReusesTurnLeaseAfterInterruptedRestore(t *testing.T) {
+	h, _, session, gateway, ids := workspaceTurnFixture(t)
+	id := ids[0]
+	ctx := context.Background()
+	token, err := h.engine.BeginConversationWorkspaceUse(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.EnsureConversationWorkspace(ctx, id, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.EndConversationWorkspaceUse(ctx, id, token); err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.repo.RunHeader(id)
+	if err != nil || run.WorkspaceRoot == "" {
+		t.Fatalf("local workspace not bound: %v", err)
+	}
+	// A restore published the files and binding, then exited without recording
+	// its outcome. The current turn has since taken over the expired lease.
+	restoredAt := time.Now().UTC().Add(-20 * time.Minute)
+	if err := h.repo.DB.Table("runs").Where("id = ?", id).Update("workspace_cleaned_at", restoredAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err = h.repo.BeginWorkspaceRestore(id, restoredAt)
+	if err != nil || token == "" {
+		t.Fatalf("restore lease = %q, %v", token, err)
+	}
+	if err := h.repo.RestoreCheckpointWorkspaceBinding(id, token, run.WorkspaceHost, run.WorkspaceRoot, restoredAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.workspaceTurn.lease(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if meta, _ := h.repo.WorkspaceCheckpoint(id); meta.RestoreError != repo.WorkspaceRestoreInterrupted {
+		t.Fatalf("expected the previous restore to be marked interrupted, got %q", meta.RestoreError)
+	}
+	result, err := gateway.openConversationWorkspace(ctx, session, nil)
+	if err != nil || !strings.Contains(result, `"reused":true`) || !strings.Contains(result, "note.txt") {
+		t.Fatalf("could not reopen the workspace already held by the turn: %s, %v", result, err)
+	}
+}
+
+func TestWorkspaceOpenUsesStaleBindingWhileBackgroundSaveHoldsLease(t *testing.T) {
+	h, user, session, gateway, ids := workspaceTurnFixture(t)
+	id := ids[0]
+	ctx := context.Background()
+	token, err := h.engine.BeginConversationWorkspaceUse(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.EnsureConversationWorkspace(ctx, id, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.EndConversationWorkspaceUse(ctx, id, token); err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.repo.RunHeader(id)
+	if err != nil || run.WorkspaceRoot == "" {
+		t.Fatalf("local workspace not bound: %v", err)
+	}
+	// An interrupted restore left a failed record on a workspace whose files
+	// are still present, then the idle sweep handed it to a background save.
+	restoredAt := time.Now().UTC().Add(-20 * time.Minute)
+	if err := h.repo.DB.Table("runs").Where("id = ?", id).Update("workspace_cleaned_at", restoredAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err = h.repo.BeginWorkspaceRestore(id, restoredAt)
+	if err != nil || token == "" {
+		t.Fatalf("restore lease = %q, %v", token, err)
+	}
+	if err := h.repo.RestoreCheckpointWorkspaceBinding(id, token, run.WorkspaceHost, run.WorkspaceRoot, restoredAt); err != nil {
+		t.Fatal(err)
+	}
+	useToken, err := h.repo.BeginWorkspaceUse(id, time.Now().UTC())
+	if err != nil || useToken == "" {
+		t.Fatalf("use lease = %q, %v", useToken, err)
+	}
+	if _, err := h.repo.HandoffWorkspaceUseToSave(id, useToken, time.Now().UTC()); err != nil {
+		t.Fatalf("hand off to save: %v", err)
+	}
+	meta, _ := h.repo.WorkspaceCheckpoint(id)
+	if meta.RestoreStatus != "failed" || !strings.HasPrefix(meta.LeaseToken, "save:") {
+		t.Fatalf("precondition: status=%q lease=%q", meta.RestoreStatus, meta.LeaseToken)
+	}
+	// The conversation currently sits in the other workspace.
+	if err := h.repo.SetAssistantSessionWorkspaceRun(user.ID, session.ChatSessionID, session.ProjectID, ids[1], true); err != nil {
+		t.Fatal(err)
+	}
+	session.workspaceRunID = ids[1]
+	result, err := gateway.openConversationWorkspace(ctx, session, map[string]any{"workspaceRunId": id})
+	if err != nil {
+		t.Fatalf("opening a workspace whose files are still present failed: %v", err)
+	}
+	if !strings.Contains(result, "note.txt") || !strings.Contains(result, `"runId":"`+id+`"`) {
+		t.Fatalf("did not open the requested workspace: %s", result)
+	}
+	if session.workspaceRunID != id {
+		t.Fatalf("conversation stayed bound to %q", session.workspaceRunID)
+	}
+}

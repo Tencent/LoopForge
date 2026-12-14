@@ -20,39 +20,84 @@ import (
 // from the master migrations are all covered here, which removes any
 // dependency on schema_migrations marker IDs.
 func autoMigrateIncremental(db *gorm.DB) error {
+	if db.Dialector.Name() == "mysql" {
+		return withMySQLSchema(db, applyMissingSchema)
+	}
+	return applyMissingSchema(db, nil)
+}
+
+func widenRunText(db *gorm.DB) error {
+	if db.Dialector.Name() != "mysql" {
+		return nil
+	}
+	var cols []string
+	if err := db.Raw("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='runs' AND COLUMN_NAME IN ('input','human_context') AND DATA_TYPE='text'").Scan(&cols).Error; err != nil {
+		return err
+	}
+	if len(cols) == 0 {
+		return nil
+	}
+	var ddl []string
+	for _, col := range cols {
+		switch col {
+		case "input", "human_context":
+			ddl = append(ddl, "MODIFY COLUMN "+col+" MEDIUMTEXT NULL")
+		default:
+			return fmt.Errorf("unexpected run column %s", col)
+		}
+	}
+	return db.Exec("ALTER TABLE runs " + strings.Join(ddl, ", ")).Error
+}
+
+func applyMissingSchema(db *gorm.DB, inventory *schemaInventory) error {
+	for _, group := range schemaGroups() {
+		for _, model := range group.rows {
+			if err := addModelSchema(db, inventory, model); err != nil {
+				return fmt.Errorf("schema %s (%T): %w", group.owner, model, err)
+			}
+		}
+	}
+	return widenRunText(db)
+}
+
+func addModelSchema(db *gorm.DB, inventory *schemaInventory, model any) error {
 	m := db.Migrator()
-	for _, model := range allModels() {
-		if !m.HasTable(model) {
-			create := m
-			// Bot chat may contain supplementary Unicode (emoji).
-			// Do not inherit a legacy database utf8mb3 default for these tables.
-			if needsUTF8MB4Table(model) && db.Dialector.Name() == "mysql" {
-				create = db.Set("gorm:table_options", utf8mb4TableOptions(db)).Migrator()
-			}
-			if err := create.CreateTable(model); err != nil {
-				return fmt.Errorf("create table %T: %w", model, err)
-			}
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(model); err != nil {
+		return fmt.Errorf("parse schema %T: %w", model, err)
+	}
+	var columns, indexes map[string]bool
+	if inventory != nil {
+		columns, indexes = inventory.columns[stmt.Table], inventory.indexes[stmt.Table]
+	}
+	// Probe unknown table names individually to respect servers with
+	// case folding and avoid a false CREATE on restricted metadata.
+	if columns == nil && !m.HasTable(model) {
+		create := m
+		// Bot chat may contain supplementary Unicode (emoji).
+		// Do not inherit a legacy database utf8mb3 default for these tables.
+		if needsUTF8MB4Table(model) && db.Dialector.Name() == "mysql" {
+			create = db.Set("gorm:table_options", utf8mb4TableOptions(db)).Migrator()
+		}
+		if err := create.CreateTable(model); err != nil {
+			return fmt.Errorf("create table %T: %w", model, err)
+		}
+		return nil
+	}
+	for _, field := range stmt.Schema.Fields {
+		if field.DBName == "" {
 			continue
 		}
-		stmt := &gorm.Statement{DB: db}
-		if err := stmt.Parse(model); err != nil {
-			return fmt.Errorf("parse schema %T: %w", model, err)
-		}
-		for _, field := range stmt.Schema.Fields {
-			if field.DBName == "" {
-				continue
-			}
-			if !m.HasColumn(model, field.DBName) {
-				if err := m.AddColumn(model, field.DBName); err != nil {
-					return fmt.Errorf("add column %T.%s: %w", model, field.DBName, err)
-				}
+		if !columns[strings.ToLower(field.DBName)] && !m.HasColumn(model, field.DBName) {
+			if err := m.AddColumn(model, field.DBName); err != nil {
+				return fmt.Errorf("add column %T.%s: %w", model, field.DBName, err)
 			}
 		}
-		for _, index := range stmt.Schema.ParseIndexes() {
-			if !m.HasIndex(model, index.Name) {
-				if err := m.CreateIndex(model, index.Name); err != nil {
-					return fmt.Errorf("create index %T.%s: %w", model, index.Name, err)
-				}
+	}
+	for _, index := range stmt.Schema.ParseIndexes() {
+		if !indexes[strings.ToLower(index.Name)] && !m.HasIndex(model, index.Name) {
+			if err := m.CreateIndex(model, index.Name); err != nil {
+				return fmt.Errorf("create index %T.%s: %w", model, index.Name, err)
 			}
 		}
 	}

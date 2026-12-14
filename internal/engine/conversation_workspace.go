@@ -8,21 +8,16 @@ import (
 	"path/filepath"
 	"time"
 
+	"agentflow/internal/config"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
-const ConversationWorkspaceIdleTTL = time.Hour
+const ConversationWorkspaceIdleTTL = config.DefaultWorkspaceIdle
 
-func ConversationWorkspaceIdleTimeout() time.Duration {
-	if ttl := procwatch.DurationEnv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", ConversationWorkspaceIdleTTL); ttl > 0 {
-		return ttl
-	}
-	return ConversationWorkspaceIdleTTL
-}
+func ConversationWorkspaceIdleTimeout() time.Duration { return config.WorkspaceIdleTimeout() }
 
 type conversationWorkspaceTokenKey struct{}
 
@@ -86,45 +81,32 @@ func (e *Engine) conversationWorkspaceIdle(run domain.Run) bool {
 }
 
 func (e *Engine) sopWorkspaceTreeIdle(run domain.Run) bool {
-	if e.workspaceTerminals.HasRunScope(run.ID) || e.WorkspaceActive != nil && e.WorkspaceActive(run) {
+	busy, err := e.repo.WorkspaceTreeBusy(run, e.workspaceAttachmentCheck(run))
+	return err == nil && !busy
+}
+
+func (e *Engine) leasedCheckpointIdle(run domain.Run, token string) bool {
+	if token == "" || sharesWorkspace(run) {
 		return false
 	}
-	pending := []domain.Run{run}
-	seen := map[string]bool{run.ID: true}
-	for len(pending) > 0 {
-		current := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if current.Status == "running" || current.Status == "queued" || current.HasActiveNode() {
-			return false
-		}
-		tasks, err := e.repo.ActiveRunnerTasksForRun(current.ID)
-		if err != nil || len(tasks) > 0 {
-			return false
-		}
-		for _, id := range childRunIDs(current) {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			child, err := e.repo.RunWithNodes(id)
-			if err != nil {
-				return false
-			}
-			if child.ID != "" {
-				pending = append(pending, child)
-			}
-		}
-	}
-	return true
-}
-func (e *Engine) conversationGenerationRunning(run domain.Run) bool {
-	session, ok := e.repo.SharedAssistantSession(repo.RunAssistantSessionID(run.ID))
-	if !ok {
+	meta, ok, err := e.repo.ReadWorkspaceCheckpoint(run.ID)
+	if err != nil || !ok || meta.LeaseToken != token || meta.LeaseUntil == nil || !meta.LeaseUntil.After(time.Now()) {
 		return false
 	}
-	job, ok := e.repo.PeekAssistantGeneration(session.UserID, session.ID)
-	return ok && job.Status == "running"
+	busy, err := e.repo.LeasedCheckpointBusy(run, e.workspaceAttachmentCheck(run))
+	return err == nil && !busy
 }
+
+func (e *Engine) workspaceAttachmentCheck(run domain.Run) func(string) bool {
+	return func(id string) bool {
+		candidate := run
+		if id != run.ID {
+			candidate = domain.Run{ID: id}
+		}
+		return e.workspaceTerminals.HasRunScope(id) || e.WorkspaceActive != nil && e.WorkspaceActive(candidate)
+	}
+}
+
 func (e *Engine) EndConversationWorkspaceUse(ctx context.Context, id, token string) error {
 	now := time.Now().UTC()
 	err := e.saveConversationWorkspaceAfterUse(ctx, id, token)
@@ -424,7 +406,10 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim {
 		return true, false, nil, nil
 	}
-	meta, exists := e.repo.WorkspaceCheckpoint(run.ID)
+	meta, exists, readErr := e.repo.ReadWorkspaceCheckpoint(run.ID)
+	if readErr != nil {
+		return true, false, nil, readErr
+	}
 	if !exists && !run.IsWorkspace() && !sopIdleReclaim && run.Status != "succeeded" && run.Status != "cancelled" {
 		return false, false, nil, nil
 	}
@@ -432,12 +417,16 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return false, false, nil, nil
 	}
 	// Recent edits and save backoff take precedence over a maintenance lease.
-	idleSinceBeforeLease := run.UpdatedAt
-	if exists && meta.LastUsedAt.After(idleSinceBeforeLease) {
-		idleSinceBeforeLease = meta.LastUsedAt
+	idleSinceBeforeLease := meta.Window().IdleSince(run)
+	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) {
+		return true, false, nil, nil
 	}
-	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) ||
-		meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+	if meta.SaveRetryAt != nil && now.Before(*meta.SaveRetryAt) {
+		// Reconcile failures recorded before a restart without waiting for
+		// the next export attempt or shortening the checkpoint backoff.
+		if meta.Error != "" {
+			e.releaseIdleSOPAdmission(run, now)
+		}
 		return true, false, nil, nil
 	}
 	released := exists && meta.Released()
@@ -451,7 +440,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 			return true, false, nil, err
 		}
 	}
-	if !e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
+	if !e.conversationWorkspaceIdle(run) {
 		return true, false, nil, nil
 	}
 	cleanupHeld := now.Before(run.WorkspaceCleanupNotBefore)
@@ -462,11 +451,17 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if err != nil {
 		return true, false, nil, nil
 	}
-	meta, _ = e.repo.WorkspaceCheckpoint(run.ID)
-	idleSince := meta.LastUsedAt
-	if run.UpdatedAt.After(idleSince) {
-		idleSince = run.UpdatedAt
+	meta, exists, readErr = e.repo.ReadWorkspaceCheckpoint(run.ID)
+	if readErr != nil || !exists || token == "" || meta.LeaseToken != token {
+		if token != "" {
+			_ = e.repo.FinishWorkspaceCheckpointSave(run.ID, token, idleSinceBeforeLease, now, "")
+		}
+		if readErr != nil {
+			return true, false, nil, readErr
+		}
+		return true, false, nil, repo.ErrWorkspaceInUse
 	}
+	idleSince := meta.Window().IdleSince(run)
 	if idleSince.IsZero() {
 		idleSince = now
 	}
@@ -515,6 +510,9 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		captureErr := e.saveConversationWorkspace(ctx, run, token, previous)
 		if captureErr != nil {
 			saveError = captureErr.Error()
+			if readyToReclaim {
+				e.pruneBuildCachesAfterCheckpointFailure(run, token, now, ConversationWorkspaceIdleTimeout())
+			}
 			return true, false, nil, captureErr
 		}
 	}

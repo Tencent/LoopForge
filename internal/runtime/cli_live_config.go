@@ -9,9 +9,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agentflow/internal/domain"
 )
 
-var liveCLIOrder = []string{"codebuddy", "codex", "claude-code", "opencode", "cursor", "agy", "kimi", "pi", "dsh", "zcode"}
+var liveCLIOrder = append([]string{"codebuddy", "codex", "claude-code"}, AgentCLIKinds...)
 
 type liveCLIConfig struct {
 	Key         string `json:"key"`
@@ -26,7 +28,7 @@ func liveExecutorArgs(kind string) []string {
 	case "codebuddy":
 		return []string{"-p", "--output-format", "stream-json", "--include-partial-messages", "-y", "--setting-sources", "none"}
 	case "codex":
-		return []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check"}
+		return []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-c", "features.plugins=false"}
 	case "claude-code":
 		return []string{"-p", "--output-format", "stream-json", "--permission-mode", "dontAsk"}
 	default:
@@ -59,7 +61,11 @@ func loadLiveConfig(t *testing.T) map[string]liveCLIConfig {
 	return cfg
 }
 
-func redactLive(text string) string {
+func (item liveCLIConfig) diagnostic(text string) string {
+	// Gateways can issue opaque tokens without one of the vendor prefixes.
+	key, _ := domain.SplitClaudeCodeCredential(item.Key)
+	mask := projectCredentialRedactor(map[string]string{"key": key, "raw": strings.TrimSpace(item.Key)})
+	text = mask(text)
 	for _, prefix := range []string{"sk-", "crsr_", "ck_", "AQ."} {
 		for {
 			i := strings.Index(text, prefix)
@@ -77,13 +83,13 @@ func redactLive(text string) string {
 			text = text[:i] + "[redacted]" + text[end:]
 		}
 	}
-	return text
+	return clipLive(text)
 }
 
 func clipLive(text string) string {
 	text = strings.TrimSpace(text)
 	if len(text) > 700 {
-		return clipOnRuneBoundary(text, 700) + "…"
+		return domain.ClipUTF8(text, 700) + "…"
 	}
 	return text
 }

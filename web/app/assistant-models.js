@@ -256,22 +256,27 @@
     return host.modelPickerReady;
   }
   async function fetchCatalog(path = '/api/assistant/models') {
-    const resp = await fetch(path, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
-    if (!resp.ok) throw new Error(typeof lfT === 'function' ? lfT(`模型列表加载失败（${resp.status}）`, `Failed to load models (${resp.status})`) : `模型列表加载失败（${resp.status}）`);
-    return resp.json();
+    const read = async signal => {
+      const resp = await fetch(path, {signal, headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+      if (!resp.ok) throw new Error(typeof lfT === 'function' ? lfT(`模型列表加载失败（${resp.status}）`, `Failed to load models (${resp.status})`) : `模型列表加载失败（${resp.status}）`);
+      return resp.json();
+    };
+    return typeof readWithDeadline === 'function' ? readWithDeadline(null, 15000, read) : read();
   }
   // Share the in-flight request and retain the last catalog on a refresh failure.
   function load(options) {
     const refresh = !!(options && options.refresh);
     const path = refresh ? '/api/assistant/models?refresh=1' : '/api/assistant/models';
     if (!loading || refresh) {
-      loading = fetchCatalog(path).then(data => {
+      const pending = fetchCatalog(path).then(data => {
+        if(loading!==pending)return catalog;
         if (Array.isArray(data?.models)) {
           const models = data.models.filter(m => concreteModelId(m.id));
           catalog = {default: data.default || DEFAULT_MODEL, models, engines: data.engines || [], preferences: data.preferences};
         }
         return catalog;
-      }).catch(() => catalog).finally(() => { loading = null; });
+      }).catch(() => catalog).finally(() => { if(loading===pending)loading = null; });
+      loading=pending;
     }
     return loading;
   }

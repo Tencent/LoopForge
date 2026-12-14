@@ -21,8 +21,21 @@ async function main() {
   const calls = [];
   const pending = badgeContext(async (path, opts) => { calls.push([path, opts]); return [waitingRun, {id: 'r2', status: 'running'}]; });
   await pending.preloadApprovalBadge();
-  assert.equal(JSON.stringify(calls), JSON.stringify([['/api/runs', {silent: true}]]));
-  assert.equal(pending.state.data.runs.length, 2);
+  assert.equal(JSON.stringify(calls), JSON.stringify([['/api/approvals/badge', {silent: true}]]));
+  assert.equal(pending.state.data.runs.length, 0, 'partial badge rows never replace full run summaries');
+  assert.equal(pending.approvalItems().length, 1);
+  pending.state.data.runs=[];
+  assert.equal(pending.approvalItems().length,0,'a fresh empty list supersedes the badge preload');
+  const paused=badgeContext(async()=>[{id:'paused',status:'waiting',pauseRequested:true}]);
+  await paused.preloadApprovalBadge();
+  assert.equal(paused.badge.textContent,1,'waiting without a gate still counts');
+  let finish;
+  const race=badgeContext(()=>new Promise(resolve=>{finish=resolve}));
+  const loading=race.preloadApprovalBadge();
+  race.state.data.runs=[{id:'new',status:'running'}];
+  finish([waitingRun]); await loading;
+  assert.equal(race.approvalItems().length,0);
+  assert.equal(race.state.data.runs[0].id,'new');
   assert.equal(pending.badge.hidden, false);
   assert.equal(pending.badge.textContent, 1);
 

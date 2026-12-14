@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/domain"
@@ -84,16 +85,31 @@ func assistantPromptTitleMatches(session domain.AssistantSession, title string) 
 // take most of it. On failure the first-prompt title stays.
 const assistantTitleTimeout = 180 * time.Second
 
+// afterAssistantOutput ignores connection and workspace status updates.
+// A non-streaming provider may only deliver a final result.
+func afterAssistantOutput(start func()) func(string, any) {
+	once := sync.OnceFunc(start)
+	return func(kind string, value any) {
+		switch kind {
+		case "result":
+			once()
+		case "thought":
+			if event, ok := value.(assistantStreamEvent); ok {
+				switch event.Kind {
+				case "answer", "thinking", "draftDelta", "tool":
+					once()
+				}
+			}
+		}
+	}
+}
+
 // scheduleAssistantTitle summarizes the first prompt on the CLI of the
 // session's model. shared lists the models a CodeBuddy turn on the platform
 // key may use. There is no cross-CLI fallback: a failed summary keeps the
 // first-prompt title.
-func (h *assistantHandlers) scheduleAssistantTitle(ctx context.Context, ownerID int64, user domain.User, old domain.AssistantSession, sessionID string, messages []domain.AssistantMessage, model string, shared []string) {
+func (h *assistantHandlers) scheduleAssistantTitle(ctx context.Context, ownerID int64, user domain.User, sessionID, prompt, model string, shared []string) {
 	if h == nil || h.repo == nil {
-		return
-	}
-	prompt, ok := assistantTitlePrompt(old, messages)
-	if !ok {
 		return
 	}
 	done := inflightTasks.Add()

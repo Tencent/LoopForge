@@ -7,6 +7,7 @@ import {
   filterKnowledgeReadsForAttempt,
   formatTextForCopy,
   maskIncompleteStreamingCitation,
+  stripMarkdownCode,
 } from "../src/knowledge-citations.js";
 import { ArtifactPreview, RichContent } from "../src/RichContent.jsx";
 import KnowledgeSources from "../src/KnowledgeSources.jsx";
@@ -438,6 +439,28 @@ describe("knowledge citations & two-layer summary", () => {
     expect(supButtons).toEqual(["1", "1", "2"]);
     const copiedMulti = formatTextForCopy(multiText, dedupReads, [multiText]);
     expect(copiedMulti).toContain("同文档重复 [1]，多文档综合 [1][2]。");
+  });
+
+  test("copy and extraction agree on mixed fences, nested ticks and unmatched delimiters", () => {
+    const marker = "[[knowledge:ev_aaa_1]]";
+    const prose = "before ``" + marker + " ` `` after " + marker;
+    const code = ["   ~~~~ts", marker, "~~~", "~~~~ not a closing fence", marker, "~~~~~  "];
+    const full = [prose, ...code, "unmatched ` and ``x``"].join("\n");
+    expect(stripMarkdownCode(full)).toBe("before   after " + marker + "\nunmatched ` and  ");
+    const summary = { byCiteId: new Map([["ev_aaa_1", { citeIndex: 1 }]]) };
+    expect(formatTextForCopy(full, sampleReads, summary)).toBe(
+      ["before ``" + marker + " ` `` after [1]", ...code, "unmatched ` and ``x``"].join("\n"),
+    );
+  });
+
+  test("streaming masks partial citations only outside open code", () => {
+    const partial = "[[knowledge:ev";
+    for (const prefix of ["``x `", "~~~\n```\n", "   ````\n```\n"]) {
+      expect(maskIncompleteStreamingCitation(prefix + partial)).toBe(prefix + partial);
+    }
+    for (const prefix of ["``x ` `` ", "~~~~\n~~~\n~~~~\n", "    ~~~\n", "```a`\n"]) {
+      expect(maskIncompleteStreamingCitation(prefix + partial)).toBe(prefix);
+    }
   });
 
   test("ignores markers inside code blocks/inline code and formats clean copy text & streaming mask", () => {

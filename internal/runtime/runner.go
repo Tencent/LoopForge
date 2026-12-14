@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -13,7 +14,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 )
 
 var defaultSOPNodeStallTimeout = 30 * time.Minute
@@ -93,19 +93,8 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			return "", err
 		}
 	}
-	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options, SOP: true})
-	if err != nil {
-		return "", err
-	}
-	command = withBwrapManagedCLI(command, driver)
-	if cliLease != nil {
-		command = WithCommandEnvironment(command, managedcli.AutoUpdateEnvironment(command.Provider))
-	}
-	if strings.EqualFold(command.Provider, "codex") {
-		overlay := map[string]string{}
-		for key, value := range sandboxIsolationEnv(sb) {
-			overlay[key] = value
-		}
+	if provider.Kind() == "codex" {
+		options.codexIsolationEnv = mergeEnvironmentMaps(sandboxIsolationEnv(sb))
 		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
 			ceiling := filepath.Dir(sb.Workspace())
 			// A conversation CLI runs at <ConversationRoot>/ws, which the
@@ -114,9 +103,18 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 			if value := sandboxGitCeiling(sb); value != "" {
 				ceiling = value
 			}
-			overlay["GIT_CEILING_DIRECTORIES"] = ceiling
+			options.codexIsolationEnv["GIT_CEILING_DIRECTORIES"] = ceiling
 		}
-		command.Argv = withCodexIsolationEnv(command.Argv, overlay)
+		projectEnv, _ := ctx.Value(projectCredentialEnvKey{}).(map[string]string)
+		options.ProjectCredentialNames = slices.Sorted(maps.Keys(projectEnv))
+	}
+	command, err := provider.Prepare(providerInvocation{Executor: ex, Compiled: compiled, Prompt: prompt, PromptFile: promptRel, Driver: driver, Options: options, SOP: true})
+	if err != nil {
+		return "", err
+	}
+	command = withBwrapManagedCLI(command, driver)
+	if cliLease != nil {
+		command = WithCommandEnvironment(command, managedcli.AutoUpdateEnvironment(command.Provider))
 	}
 	if compiled.HookOutput != "" {
 		command.HookOutput = compiled.HookOutput
@@ -351,30 +349,12 @@ func appendTaskPromptToSystemFile(workspace, agentRel, prompt string) error {
 
 const maxExecutorOutputBytes = 32 << 10
 
-// clipOnRuneBoundary cuts s to at most n bytes without splitting a UTF-8
-// sequence. It backs off at most utf8.UTFMax-1 bytes, so malformed input
-// cannot shrink the result to nothing.
-func clipOnRuneBoundary(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	end := n
-	for i := 0; i < utf8.UTFMax-1 && end > 0 && !utf8.RuneStart(s[end]); i++ {
-		end--
-	}
-	if !utf8.RuneStart(s[end]) {
-		// Not valid UTF-8 here anyway; keep the byte cut.
-		end = n
-	}
-	return s[:end]
-}
-
 func clipExecutorOutput(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= maxExecutorOutputBytes {
 		return s
 	}
-	return clipOnRuneBoundary(s, maxExecutorOutputBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(s))
+	return domain.ClipUTF8(s, maxExecutorOutputBytes) + fmt.Sprintf("\n… [output truncated, %d bytes]", len(s))
 }
 
 var ErrMaxTurns = errors.New("executor reached max turns")
@@ -400,9 +380,7 @@ func executorReportedError(adapterResult, raw string) error {
 	if i := strings.IndexByte(msg, '\n'); i >= 0 {
 		msg = msg[:i]
 	}
-	if len(msg) > 240 {
-		msg = msg[:240]
-	}
+	msg = domain.ClipUTF8(msg, 240)
 	return fmt.Errorf("executor reported an error: %s", msg)
 }
 

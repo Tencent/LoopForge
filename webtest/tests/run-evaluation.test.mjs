@@ -224,7 +224,10 @@ test('the gate preview translates its yes and no values without a dictionary ent
   assert.equal(required(), '否');
   app.evaluate('window.lfT = (_zh, en) => en');
   assert.equal(required(), 'No');
-  assert.equal(app.window.LF_I18N_EN['否'], undefined); // A typed 「否」 must not be rewritten.
+  const english = await loadApp({ lang: 'en', dispatchReady: false });
+  t.after(english.close);
+  assert.equal(english.document.querySelectorAll('#lfEnglishDictionary').length, 1);
+  assert.equal(english.window.LF_I18N_EN['否'], undefined); // A typed 「否」 must not be rewritten.
 });
 
 test('a LOOP trace detection record is titled with the LOOP wording', async (t) => {

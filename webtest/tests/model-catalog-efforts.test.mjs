@@ -43,6 +43,7 @@ test('model effort edits save independently of ID and name, and automatic differ
   const model = catalog.querySelector('[data-catalog-row]');
   model.querySelector('details').open = true;
   input(app, model.querySelector('[data-catalog-effort="high"]'), false);
+  await settle(1);
   assert.equal(save().disabled, false, 'capability-only edits enable save');
   assert.equal(model.querySelector('[data-catalog-effort-summary]').textContent, 'low');
   save().click();
@@ -76,6 +77,7 @@ test('re-probing changes automatic capabilities and keeps explicit overrides', a
   catalog.querySelector('[data-catalog-act="probe"]').click();
   await settle();
   catalog.querySelector('[data-catalog-act="probe-apply"]').click();
+  await settle(1);
   const modes = [...catalog.querySelectorAll('[data-catalog-effort-mode]')];
   assert.deepEqual(modes.map(mode=>mode.value), ['auto','custom','custom']);
   assert.equal(catalog.querySelector('[data-catalog-effort-summary]').textContent, '自动 · high / xhigh');
@@ -123,12 +125,14 @@ test('IME Enter in a catalog display name does not save the half-typed name', as
   const {app,row,catalog} = await editor(t, [{id:'glm-5.3-flash'}]);
   const name = catalog.querySelector('[data-catalog-row] [data-catalog-field="name"]');
   input(app, name, '智谱 kuai');
+  await settle(1);
   assert.equal(row.querySelector('[data-credential-act="save"]').disabled, false);
   name.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', isComposing:true, bubbles:true, cancelable:true }));
   name.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', keyCode:229, bubbles:true, cancelable:true }));
   await settle();
   assert.equal(app.router.calls.some(call => call.method === 'PUT'), false, 'choosing a candidate with Enter keeps editing');
   input(app, name, '智谱快速');
+  await settle(1);
   name.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', bubbles:true, cancelable:true }));
   await settle();
   assert.deepEqual(app.router.calls.find(call => call.method === 'PUT').body.codexModels, [{id:'glm-5.3-flash',name:'智谱快速'}]);

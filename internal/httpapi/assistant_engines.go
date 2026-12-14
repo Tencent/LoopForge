@@ -59,6 +59,9 @@ type assistantEngineOption struct {
 	Configured bool   `json:"configured"`
 	Personal   bool   `json:"personal"`
 	Credential string `json:"credential"`
+	// Shared is set when the platform's shared key for this CLI stands in for
+	// a personal one.
+	Shared bool `json:"shared,omitempty"`
 	// Missing and installable are reported only for a cloud chat hosted by this platform.
 	ServerMissing     bool                             `json:"serverMissing,omitempty"`
 	ServerInstallable bool                             `json:"serverInstallable,omitempty"`
@@ -81,19 +84,22 @@ func assistantEngineCredentialField(engine string) string {
 }
 
 // assistantEngineOptions lists every CLI, configured or not, so the switch
-// also shows where to add a key. CodeBuddy counts as configured when the
-// platform sponsors chats without one.
-func assistantEngineOptions(user domain.User, sponsored bool) []assistantEngineOption {
+// also shows where to add a key. shared holds the CLIs whose key the platform
+// lends to this user (see assistantSharedEngineModels): such a CLI counts as
+// configured without a personal key.
+func assistantEngineOptions(user domain.User, shared map[string][]string) []assistantEngineOption {
 	engines := append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...)
 	out := make([]assistantEngineOption, 0, len(engines))
 	for _, engine := range engines {
 		key, _ := assistantEngineCredential(user, engine)
+		sponsored := key == "" && len(shared[engine]) > 0
 		out = append(out, assistantEngineOption{
 			ID:         engine,
 			Name:       assistantEngineLabel(engine),
-			Configured: key != "" || (engine == assistantEngineCodeBuddy && sponsored),
+			Configured: key != "" || len(shared[engine]) > 0,
 			Personal:   key != "",
 			Credential: assistantEngineCredentialField(engine),
+			Shared:     sponsored,
 		})
 	}
 	return out
@@ -263,7 +269,8 @@ func assistantEngineMissingKey(engine string) string {
 	return fmt.Sprintf("请先在个人配置中配置 %s API Key 后再使用 %s 模型", assistantEngineLabel(engine), assistantEngineLabel(engine))
 }
 
-// assistantTurnUser checks personal credentials or the chosen runner login.
+// assistantTurnUser checks personal credentials, the chosen runner login, or
+// the platform's shared key for the chosen CLI.
 func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, runnerLogin bool) (domain.User, string, string) {
 	engine, id := assistantModelEngine(model)
 	if engine != assistantEngineCodeBuddy {
@@ -273,10 +280,25 @@ func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, 
 		if !assistantValidEngineModel(id) {
 			return stored, "", "模型 ID 无效"
 		}
-		if key, _ := assistantEngineCredential(stored, engine); !runnerLogin && key == "" {
+		if runnerLogin {
+			return stored, engine + ":" + id, ""
+		}
+		user, shared, ok := h.assistantChatUserForEngine(stored, engine)
+		if !ok {
 			return stored, "", assistantEngineMissingKey(engine)
 		}
-		return stored, engine + ":" + id, ""
+		if len(shared) > 0 {
+			// Choosing only the CLI asks for the shared key's default model.
+			if id == assistantDefaultModel {
+				id = ""
+			}
+			forced, allowed := assistantSponsoredModelFor(shared, id)
+			if !allowed {
+				return stored, "", errAssistantSponsoredModel(assistantEngineLabel(engine), shared)
+			}
+			return user, engine + ":" + forced, ""
+		}
+		return user, engine + ":" + id, ""
 	}
 	user, shared, ok := h.assistantChatUser(stored)
 	if !ok {
@@ -294,7 +316,7 @@ func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, 
 		}
 		forced, allowed := assistantSponsoredModelFor(shared, id)
 		if !allowed {
-			return stored, "", errAssistantSponsoredModel(shared)
+			return stored, "", errAssistantSponsoredModel(assistantEngineLabel(engine), shared)
 		}
 		model = forced
 	}
@@ -432,16 +454,37 @@ func assistantModelsForEngine(ctx context.Context, user domain.User, engine stri
 	return models, pending
 }
 
-func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool) (models []assistantModel, cursorModelsPending bool) {
-	for _, engine := range assistantCLIEngines() {
+func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool, shared map[string][]string) (models []assistantModel, cursorModelsPending bool) {
+	// Bound gateway fan-out per request. Merge by CLI order, never by
+	// response time: callers can use the first model as their default.
+	engines := assistantCLIEngines()
+	lists := make([][]assistantModel, len(engines))
+	pending := make([]bool, len(engines))
+	slots := make(chan struct{}, 4)
+	var probes sync.WaitGroup
+	for i, engine := range engines {
 		key, _ := assistantEngineCredential(user, engine)
+		if key == "" && !runnerLogin[engine] && len(shared[engine]) > 0 {
+			for _, model := range assistantSharedPickerModels(engine, nil, shared[engine]) {
+				model.ID = engine + ":" + model.ID
+				models = append(models, model)
+			}
+			continue
+		}
 		if key == "" && !runnerLogin[engine] && len(assistantSavedModels(user, engine)) == 0 {
 			continue
 		}
-		listed, pending := assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
-		cursorModelsPending = cursorModelsPending || pending
+		slots <- struct{}{}
+		probes.Go(func() {
+			defer func() { <-slots }()
+			lists[i], pending[i] = assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
+		})
+	}
+	probes.Wait()
+	for i, listed := range lists {
+		cursorModelsPending = cursorModelsPending || pending[i]
 		for _, model := range listed {
-			model.ID = engine + ":" + model.ID
+			model.ID = engines[i] + ":" + model.ID
 			models = append(models, model)
 		}
 	}
@@ -484,7 +527,7 @@ const (
 )
 
 var (
-	assistantDiscoveryCache sync.Map // sha256(engine, baseURL, key) -> assistantDiscoveryEntry
+	assistantDiscoveryCache sync.Map // sha256(engine, protocol, baseURL, key) -> *assistantDiscoveryCall
 	// assistantEngineDiscover is a variable so tests can stub the network.
 	assistantEngineDiscover = discoverAssistantEngineModels
 )
@@ -508,14 +551,46 @@ func invalidateAssistantEngineDiscoveryCache(user domain.User) {
 	}
 }
 
+// A refresh deletes the call itself. The old owner's result can therefore
+// never overwrite a newer catalog, even if the older network request wins last.
+type assistantDiscoveryCall struct {
+	done chan struct{}
+	assistantDiscoveryEntry
+}
+
 func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) ([]assistantDiscoveredModel, bool) {
 	cacheKey := assistantDiscoveryKey(engine, protocol, apiKey, baseURL)
-	now := time.Now()
-	if cached, ok := assistantDiscoveryCache.Load(cacheKey); ok {
-		if entry := cached.(assistantDiscoveryEntry); now.Before(entry.expires) {
-			return entry.models, entry.enterpriseUnavailable
+	for ctx.Err() == nil {
+		call := &assistantDiscoveryCall{done: make(chan struct{})}
+		existing, loaded := assistantDiscoveryCache.LoadOrStore(cacheKey, call)
+		if loaded {
+			current := existing.(*assistantDiscoveryCall)
+			select {
+			case <-ctx.Done():
+				return nil, false
+			case <-current.done:
+			}
+			if time.Now().Before(current.expires) {
+				return current.models, current.enterpriseUnavailable
+			}
+			assistantDiscoveryCache.CompareAndDelete(cacheKey, current)
+			continue
 		}
+		defer close(call.done)
+		entry := probeAssistantEngineDiscovery(ctx, engine, protocol, apiKey, baseURL)
+		if ctx.Err() == nil {
+			call.assistantDiscoveryEntry = entry
+		} else {
+			// A canceled owner must not leave a shared outage entry.
+			assistantDiscoveryCache.CompareAndDelete(cacheKey, call)
+		}
+		return entry.models, entry.enterpriseUnavailable
 	}
+	return nil, false
+}
+
+func probeAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKey, baseURL string) assistantDiscoveryEntry {
+	now := time.Now()
 	probeCtx, cancel := context.WithTimeout(ctx, assistantDiscoveryTimeout)
 	defer cancel()
 	var models []assistantDiscoveredModel
@@ -533,11 +608,7 @@ func cachedAssistantEngineDiscovery(ctx context.Context, engine, protocol, apiKe
 	}
 	var unavailable codeBuddyEnterpriseCatalogUnavailable
 	enterpriseUnavailable := errors.As(err, &unavailable)
-	// A canceled request must not leave a shared outage entry for other turns.
-	if ctx.Err() == nil {
-		assistantDiscoveryCache.Store(cacheKey, assistantDiscoveryEntry{models: models, expires: now.Add(ttl), enterpriseUnavailable: enterpriseUnavailable})
-	}
-	return models, enterpriseUnavailable
+	return assistantDiscoveryEntry{models: models, expires: now.Add(ttl), enterpriseUnavailable: enterpriseUnavailable}
 }
 
 var (
@@ -894,13 +965,28 @@ func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, save
 		}
 	}
 	if _, shared, available := h.assistantChatUser(user); available {
-		if len(shared) == 0 || assistantModelUnspecified(req.Model) || slices.Contains(shared, req.Model) {
+		if len(shared) == 0 {
+			return req.Model
+		}
+		if strings.TrimSpace(req.Model) == "" || codeBuddyIsDefaultModel(req.Model) {
+			// The shared key only accepts its own model list. Leaving the
+			// request empty would fall through to the CLI's "default" model,
+			// which the shared key cannot use, so preselect the model the
+			// catalog advertises as the sponsor default.
+			return shared[0]
+		}
+		if slices.Contains(shared, req.Model) {
 			return req.Model
 		}
 	}
 	if assistantModelUnspecified(req.Model) {
-		model, _ := resolveFeatureModel(user, "")
-		return model
+		// A key of the caller's own comes first: their CodeBuddy key (above)
+		// or another CLI they configured. Only without one does a new
+		// conversation start on a CLI whose key the platform shares.
+		if model, err := resolveFeatureModel(user, ""); err == nil {
+			return model
+		}
+		return h.assistantSharedDefaultModel(user)
 	}
 	// With no legacy CodeBuddy credential, a new chat can use a bare ID
 	// explicitly saved for one CLI. Ambiguous selections need a prefix.
@@ -920,6 +1006,27 @@ func (h *assistantHandlers) assistantChatRequestModel(req assistantRequest, save
 		}
 	}
 	return assistantRequestModel(matched, req.Model)
+}
+
+// assistantSharedDefaultModel is the model a new conversation starts on when
+// the caller configured no key of their own: the shared CodeBuddy default
+// first, then the default of another CLI the platform shares.
+func (h *assistantHandlers) assistantSharedDefaultModel(user domain.User) string {
+	if h == nil || h.deps == nil {
+		return ""
+	}
+	shared := assistantSharedEngineModels(h.repo, user)
+	for _, engine := range domain.SharedModelProviders {
+		models := shared[engine]
+		if len(models) == 0 {
+			continue
+		}
+		if engine == domain.SharedModelProviderCodeBuddy {
+			return models[0]
+		}
+		return engine + ":" + models[0]
+	}
+	return ""
 }
 
 // assistantRequestModel maps a legacy executor field onto the model prefix

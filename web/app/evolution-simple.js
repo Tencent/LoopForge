@@ -41,11 +41,11 @@ function evoOpenQueue(kind,id){
   evoDrawerOpen(evoProductName(group?.asset.assetName||id,group?.asset.assetKind||kind,group?.asset.assetId||id),'后续改进与处理规则',body,'',{openerKey:`asset:${key}`,wide:true});
 }
 async function evoQueueAction(id,start,btn){
-  const context={pid:evo.projectId,detail:evo.modal},seq=kb.drawer.seq;
+  const context={pid:evo.projectId,detail:evo.modal},seq=evoDrawerState.seq;
   if(!await afConfirm({title:start?'开始排队改进':'取消排队',message:start?'将读取当前最新正文，重新生成修改稿并执行历史验证，不直接使用旧修改稿。':'这项尚未生成修改稿的改进将退出队列。'}))return;
-  if(context.pid!==evoProjectId()||!evoActive()||kb.drawer.seq!==seq)return;
+  if(context.pid!==evoProjectId()||!evoActive()||evoDrawerState.seq!==seq)return;
   btn.disabled=true;
-  try{const result=await api(`/api/evolution/queue/${encodeURIComponent(id)}/${start?'start':'reject'}`,{method:'POST',body:'{}'});toast(start?'已开始生成新的修改稿':'已取消排队','ok');if(kb.drawer.seq===seq)evoDrawerClose();await evoAfterChange(start?result.id:'',context)}catch(err){toast(err.message,'err');btn.disabled=false}
+  try{const result=await api(`/api/evolution/queue/${encodeURIComponent(id)}/${start?'start':'reject'}`,{method:'POST',body:'{}'});toast(start?'已开始生成新的修改稿':'已取消排队','ok');if(evoDrawerState.seq===seq)evoDrawerClose();await evoAfterChange(start?result.id:'',context)}catch(err){toast(err.message,'err');btn.disabled=false}
 }
 async function evoAdjustTraffic(id,btn){
   const context={pid:evo.projectId,detail:evo.modal},p=context.detail?.proposal,percent=Number($('#evoTrafficPercent')?.value);

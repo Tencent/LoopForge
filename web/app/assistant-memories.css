@@ -1,0 +1,54 @@
+#assistantView .lf-mem-legacy {
+  color:var(--hui-secondary);font:500 13px/1.55 var(--hui-sans);margin-bottom:14px;
+}
+#assistantView .lf-mem-legacy summary { cursor:pointer; padding:4px 0; }
+#assistantView .lf-mem-legacy textarea { min-height:72px; }
+.lf-memory {
+  min-width:0;display:grid;gap:12px;padding-top:16px;border-top:1px solid var(--hui-border-soft);
+  font:400 13px/1.6 var(--hui-sans);color:var(--hui-text);overflow-wrap:anywhere;
+}
+.lf-memory :is(.lf-mem-bar,.lf-mem-actions,.lf-mem-meta){
+  display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;min-width:0;
+}
+.lf-memory .lf-mem-bar {justify-content:space-between}
+.lf-memory .lf-mem-bar > .lf-mem-hint { flex:1 1 210px; }
+.lf-memory :is(p,ul) {margin:0;padding:0}
+.lf-memory .lf-mem-hint,.lf-memory .lf-mem-meta {font-size:12.5px;color:var(--hui-secondary)}
+.lf-memory button:not(.button) {
+  font:500 13px/1.45 var(--hui-sans);min-height:30px;padding:3px 0;
+  border:0;background:transparent;color:var(--hui-secondary);cursor:pointer;
+}
+.lf-memory button:not(.button):disabled {cursor:default;opacity:.65}
+.lf-memory button:not(.button):focus-visible,.lf-memory a:focus-visible {
+  outline:2px solid var(--hui-accent);outline-offset:3px;border-radius:4px;
+}
+.lf-memory button.lf-mem-add,.lf-memory button:not(.button):enabled:hover,.lf-memory a {color:var(--hui-accent)}
+.lf-memory button.lf-mem-danger,.lf-memory .lf-mem-error {color:var(--hui-danger,#b83336)}
+.lf-memory .lf-mem-scopes {display:inline-flex;gap:3px;padding:3px;background:var(--hui-canvas);border-radius:10px}
+.lf-memory .lf-mem-scopes button {border-radius:7px;padding:5px 14px}
+.lf-memory .lf-mem-scopes button[aria-pressed=true] {
+  color:var(--hui-text);background:var(--hui-surface);font-weight:600;
+  box-shadow:0 0 0 1px var(--hui-border-soft),0 1px 3px rgb(0 0 0/.06);
+}
+.lf-memory select.input {max-width:100%;width:auto;min-height:32px;font-size:13px}
+.lf-memory .lf-mem-bar>select.input {max-width:min(100%,300px)}
+.lf-memory .lf-mem-empty,.lf-memory .lf-mem-editor {
+  background:var(--hui-canvas);border:1px solid var(--hui-border-soft);border-radius:10px;
+  display:grid;gap:10px;padding:14px;color:var(--hui-secondary);min-width:0;
+}
+.lf-memory .lf-mem-editor textarea.input {
+  min-height:76px;line-height:1.6;resize:vertical;font-size:14px;max-width:100%;width:100%;box-sizing:border-box;
+}
+.lf-memory .lf-mem-shared {color:var(--hui-accent);font-weight:500}
+.lf-memory .lf-mem-actions .button {min-height:32px}
+.lf-memory ul {max-height:min(440px,58vh);overflow:auto;overscroll-behavior:contain;list-style:none}
+.lf-memory li {display:grid;gap:5px;padding:12px 4px;border-top:1px solid var(--hui-border-soft)}
+.lf-memory li p {font-size:14px;white-space:pre-wrap}
+.lf-memory .lf-mem-meta strong {color:var(--hui-text);font-weight:600}
+.lf-memory .lf-mem-meta b {color:var(--hui-accent);font-weight:500}
+.lf-memory .lf-mem-meta time {margin-left:auto;font-variant-numeric:tabular-nums}
+@media(max-width:560px) {
+  .lf-memory .lf-mem-bar>select.input {width:100%;max-width:none}
+  .lf-memory .lf-mem-meta time {margin-left:0}
+  .lf-memory .lf-mem-actions button:not(.button) {min-height:38px}
+}

@@ -96,10 +96,10 @@ func TestStatusBadgesShareOneImplementation(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"app/issues.js":    `class="hui-badge" data-tone=`,
-		"app/runs.js":      `class="hui-badge" data-size="sm" data-tone=`,
-		"app/bots.js":      `class="hui-badge" data-size="sm" data-tone=`,
-		"app/workbench.js": `class="hui-badge credential-status" data-size="sm" data-tone=`,
+		"app/issues.js":                     `class="hui-badge" data-tone=`,
+		"app/runs.js":                       `class="hui-badge" data-size="sm" data-tone=`,
+		"app/bots.js":                       `class="hui-badge" data-size="sm" data-tone=`,
+		"../chatbot/src/settings/Panel.tsx": `className="hui-badge credential-status"`,
 	} {
 		raw, err := os.ReadFile(path)
 		if err != nil {

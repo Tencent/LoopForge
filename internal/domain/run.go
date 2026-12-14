@@ -67,6 +67,18 @@ func (r Run) FailedBeforeAutoAssignment() bool {
 		r.ExecutionContext.ExecutionMode == ""
 }
 
+// AdmissionNoticeEventType selects the scheduling decision to show for the
+// current state. A successful archive or a new attempt clears the warning.
+func (r Run) AdmissionNoticeEventType() string {
+	if r.FailedBeforeAutoAssignment() {
+		return RunEventFailed
+	}
+	if r.AdmissionState == "released" && r.WorkspaceCleanedAt.IsZero() && (r.Status == "failed" || r.Status == "cancelled") {
+		return RunEventAdmissionReleased
+	}
+	return ""
+}
+
 // IsPersonalWorkspace identifies a workspace whose access is scoped to its owner.
 func (r Run) IsPersonalWorkspace() bool {
 	return r.IsWorkspace() && r.ExecutionContext.ProjectID == ""
@@ -124,6 +136,23 @@ func (r Run) RepositoryContexts() []RepositoryContext {
 	return nil
 }
 
+// TargetRepositoryContexts omits source-only checkouts when a workflow
+// fans out scripts, validates outputs or collects patches by repository.
+func (r Run) TargetRepositoryContexts() []RepositoryContext {
+	return RepositoryTargets(r.RepositoryContexts())
+}
+
+// RepositoryTargets also applies to Runner preparation replay without a Run.
+func RepositoryTargets(repositories []RepositoryContext) []RepositoryContext {
+	var targets []RepositoryContext
+	for _, rc := range repositories {
+		if !rc.ReferenceOnly {
+			targets = append(targets, rc)
+		}
+	}
+	return targets
+}
+
 // UsesConversationWorkspace includes a dispatched LOOP and its child runs.
 func (r Run) UsesConversationWorkspace() bool {
 	return r.ExecutionContext.ExecutionPinned && r.ExecutionContext.WorkspaceRunID != "" && !r.IsWorkspace()
@@ -160,6 +189,7 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	SquadDecision   *SquadDecision  `json:"squadDecision,omitempty"`
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`
@@ -300,9 +330,16 @@ type TelemetryEvent struct {
 }
 
 const (
+	// MaxRunTextBytes bounds the run input and human context stored on the
+	// run row. The requirement composer and the run modal set no maxlength, and
+	// a pasted Chinese specification easily exceeds the 65,535 bytes a TEXT
+	// column holds, which used to fail the whole dispatch with
+	// "Data too long for column 'input'".
+	MaxRunTextBytes            = 256 << 10
 	RunEventSandboxSelected    = "sandbox.selected"
 	RunEventFailed             = "run.failed"
 	RunEventUndeliveredChanges = "workspace.undelivered_changes"
+	RunEventAdmissionReleased  = "run.admission_released"
 )
 
 type RunEvent struct {

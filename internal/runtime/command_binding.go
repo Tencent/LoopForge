@@ -4,8 +4,10 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/observability"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -41,9 +43,12 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 	for key, value := range command.environment {
 		bound.environment[key] = value
 	}
+	clearGitBindingSources(bound.environment)
+	defer clearGitBindingSources(bound.environment)
 	// Known host credentials are cleared for every child by default. A provider
 	// receives them only by explicitly requesting a controlled binding.
 	bound.environment["CODEBUDDY_API_KEY"] = ""
+	bound.environment["CODEBUDDY_AUTH_TOKEN"] = ""
 	bound.environment["CODEBUDDY_BASE_URL"] = ""
 	bound.environment["CODEBUDDY_INTERNET_ENVIRONMENT"] = ""
 	bound.environment["AGENTFLOW_GIT_TOKEN"] = ""
@@ -60,9 +65,7 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 		}
 	}
 	if !gitBinding {
-		bound.environment["GIT_CONFIG_COUNT"] = "1"
-		bound.environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-		bound.environment["GIT_CONFIG_VALUE_0"] = ""
+		setGitCredentialHelper(bound.environment, "")
 		bound.environment["GIT_CONFIG_GLOBAL"] = os.DevNull
 		bound.environment["GIT_CONFIG_SYSTEM"] = os.DevNull
 	}
@@ -146,6 +149,9 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = BindMCPCallArgv(sandbox, bound.Argv)
 		case BindCodex:
+			if protocol := strings.TrimSpace(credentials.Codex.Protocol); protocol != "" && protocol != AgentCLIProtocolResponses {
+				return CommandSpec{}, fmt.Errorf("Codex 需要使用 OpenAI Responses 协议")
+			}
 			bound.environment["CODEX_API_KEY"] = strings.TrimSpace(credentials.Codex.APIKey)
 			if bound.environment["CODEX_API_KEY"] == "" {
 				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Codex API Key，请在个人配置中配置")
@@ -156,8 +162,11 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			bound.Argv = argv
 		case BindClaudeCode:
-			if !BindClaudeCodeCredential(bound.environment, credentials.ClaudeCode.APIKey, credentials.ClaudeCode.BaseURL) {
-				return CommandSpec{}, fmt.Errorf("需求责任人未配置 Claude Code API Key，请在个人配置中配置")
+			if protocol := strings.TrimSpace(credentials.ClaudeCode.Protocol); protocol != "" && protocol != AgentCLIProtocolMessages {
+				return CommandSpec{}, fmt.Errorf("Claude Code 需要使用 Anthropic Messages 协议")
+			}
+			if err := bindClaudeCodeCredential(bound.environment, credentials.ClaudeCode.APIKey, credentials.ClaudeCode.BaseURL); err != nil {
+				return CommandSpec{}, err
 			}
 		case BindAgentCLI:
 			var home AgentCLIHome
@@ -231,7 +240,10 @@ func CodexUserProviderArgv(argv []string, baseURL string) ([]string, error) {
 	if len(argv) < 2 {
 		return nil, fmt.Errorf("invalid Codex invocation")
 	}
-	baseURL = strings.TrimSpace(baseURL)
+	baseURL, err := providerBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
@@ -315,6 +327,26 @@ func privateHomePaths(sandbox Sandbox, workspace string, command CommandSpec) (h
 	return host, host
 }
 
+// Git before 2.31 ignores GIT_CONFIG_COUNT. Also pass the same reset and
+// helper in the legacy format Git uses to propagate -c to its subprocesses.
+// Both lists begin with a reset, so newer Git only runs the helper once.
+func setGitCredentialHelper(env map[string]string, helper string) {
+	env["GIT_CONFIG_COUNT"] = "1"
+	env["GIT_CONFIG_KEY_0"] = "credential.helper"
+	env["GIT_CONFIG_VALUE_0"] = ""
+	env["GIT_CONFIG_PARAMETERS"] = "'credential.helper='"
+	if helper == "" {
+		delete(env, "GIT_CONFIG_KEY_1")
+		delete(env, "GIT_CONFIG_VALUE_1")
+		return
+	}
+	env["GIT_CONFIG_COUNT"] = "2"
+	env["GIT_CONFIG_KEY_1"] = "credential.helper"
+	env["GIT_CONFIG_VALUE_1"] = helper
+	// Git's sq_dequote accepts '\'' for an apostrophe, not shellSingleQuote's '"'"'.
+	env["GIT_CONFIG_PARAMETERS"] += " 'credential.helper=" + strings.ReplaceAll(helper, "'", "'\\''") + "'"
+}
+
 // bindWorkspaceGitEnvironment installs the standard host-scoped helper.
 // It requests credentials through a live relay rather than writing tokens.
 func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace string, environment map[string]string, credentials RunCredentials) error {
@@ -333,9 +365,18 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 		}
 		return filepath.Join(runtimeHost, filepath.FromSlash(rel))
 	}
+	gateway := strings.TrimSpace(environment[SessionGatewayEnv])
+	hosts := workspaceGitHosts(credentials.GitHTTPHosts)
 	// The requester's identity is the lowest-precedence (system) default, so
 	// the agent can still set its own with git config --global or --local.
 	if identity := workspaceGitIdentity(credentials.GitUserName, credentials.GitUserEmail); identity != "" {
+		if gateway != "" && hosts != "" {
+			include, err := gitSystemConfigInclude(ctx, sandbox, workspace, environment, runtimePath("gitconfig-system"))
+			if err != nil {
+				return err
+			}
+			identity = include + identity
+		}
 		if err := writeManagedFile(workspace, filepath.Join(runtimeHost, "gitconfig-system"), []byte(identity), 0o600); err != nil {
 			return fmt.Errorf("write git identity: %w", err)
 		}
@@ -350,14 +391,10 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 		}
 		environment[key] = runtimePath(dir)
 	}
-	gateway := strings.TrimSpace(environment[SessionGatewayEnv])
-	hosts := workspaceGitHosts(credentials.GitHTTPHosts)
 	environment[GitHostsEnv] = hosts
-	environment["GIT_CONFIG_COUNT"] = "1"
-	environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-	environment["GIT_CONFIG_VALUE_0"] = ""
 	environment[workspaceGitBinsEnv] = ""
 	if gateway == "" || hosts == "" {
+		setGitCredentialHelper(environment, "")
 		delete(environment, SessionGatewayEnv)
 		environment[GitHostsEnv] = ""
 		return nil
@@ -369,13 +406,7 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	}
 	bin := filepath.Join(tools, "bin")
 	helper := filepath.Join(bin, "agentflow-helper")
-	// The empty helper entry drops every helper configured before it (system,
-	// global, repository), so a stored credential never answers instead.
-	environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-	environment["GIT_CONFIG_VALUE_0"] = ""
-	environment["GIT_CONFIG_KEY_1"] = "credential.helper"
-	environment["GIT_CONFIG_VALUE_1"] = "!" + shellSingleQuote(helper) + " git-credential"
-	environment["GIT_CONFIG_COUNT"] = "2"
+	setGitCredentialHelper(environment, "!"+shellSingleQuote(helper)+" git-credential")
 	bins := bin
 	if hasPlainHTTP {
 		environment[workspaceGitHTTPOriginEnv] = ""
@@ -432,6 +463,75 @@ func sandboxBasePath(sandbox Sandbox) string {
 		}
 	}
 	return os.Getenv("PATH")
+}
+
+// These keys belong to the binding pass. Remove them before releasing the
+// command environment to any child process.
+const (
+	gitBindingSystemSource   = "AGENTFLOW_BINDING_ORIGINAL_GIT_CONFIG_SYSTEM"
+	gitBindingNoSystemSource = "AGENTFLOW_BINDING_ORIGINAL_GIT_CONFIG_NOSYSTEM"
+)
+
+func clearGitBindingSources(env map[string]string) {
+	delete(env, gitBindingSystemSource)
+	delete(env, gitBindingNoSystemSource)
+}
+
+// Resolve the system file with Git inside the target (its installation prefix
+// may differ from the host). The probe reads names only and skips user and repo
+// config. Git returns no system entries when the file is missing or disabled.
+// managed is the file this include is written into. An environment bound
+// before already points there; resolve the system file it replaced instead.
+func gitSystemConfigInclude(ctx context.Context, sandbox Sandbox, workspace string, env map[string]string, managed string) (string, error) {
+	null := os.DevNull
+	if sandboxDriver(sandbox) == "docker" {
+		workspace, null = "/workspace", "/dev/null"
+	}
+	probe := CommandSpec{
+		Argv:        []string{"git", "--git-dir=" + null, "config", "--null", "--no-includes", "--show-scope", "--show-origin", "--name-only", "--list"},
+		environment: map[string]string{"GIT_CONFIG_GLOBAL": null, "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""},
+	}
+	rebind := env["GIT_CONFIG_SYSTEM"] == managed
+	for _, pair := range [][2]string{{"GIT_CONFIG_SYSTEM", gitBindingSystemSource}, {"GIT_CONFIG_NOSYSTEM", gitBindingNoSystemSource}} {
+		key, saved := pair[0], pair[1]
+		if !rebind {
+			if value, ok := env[key]; ok {
+				env[saved] = value
+			} else {
+				delete(env, saved)
+			}
+		}
+		if value, ok := env[saved]; ok {
+			probe.environment[key] = value
+		}
+	}
+	target := unwrapSandbox(sandbox)
+	if target == nil {
+		target = &localSandbox{workspace: workspace}
+	}
+	out, err := target.Exec(ctx, probe, nil)
+	if errors.Is(err, exec.ErrNotFound) || isDockerCLIMissing(err) {
+		return "", nil // A Codex task can still run other tools without Git.
+	}
+	if err != nil {
+		return "", fmt.Errorf("read Git system config origin: %w", err)
+	}
+	// Apple Git can emit built-in entries before the system scope.
+	fields := strings.Split(out, "\x00")
+	for len(fields) >= 3 {
+		scope, origin := fields[0], fields[1]
+		fields = fields[3:]
+		if path, ok := strings.CutPrefix(origin, "file:"); scope == "system" && ok {
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(workspace, path)
+			}
+			if filepath.Clean(path) == filepath.Clean(managed) {
+				return "", nil // never include the managed file in itself
+			}
+			return "[include]\n\tpath = " + strconv.Quote(filepath.ToSlash(path)) + "\n", nil
+		}
+	}
+	return "", nil
 }
 
 func workspaceGitIdentity(name, email string) string {

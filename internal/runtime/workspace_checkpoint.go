@@ -28,6 +28,7 @@ const WorkspaceCheckpointMaxBytes = 12 << 20
 const WorkspaceCheckpointArchiveMaxBytes = 512 << 20
 const WorkspaceCheckpointChunkBytes = 4 << 20
 const workspaceCheckpointExpandedMax = 2 << 30
+const workspaceCheckpointEntryMax = 100000
 const checkpointGitOutputMaxBytes = 16 << 20
 
 var checkpointGitIndexTimeout = 15 * time.Second
@@ -97,7 +98,7 @@ func CreateWorkspaceCheckpoint(root string) ([]byte, error) {
 
 func CreateWorkspaceCheckpointContext(ctx context.Context, root string) ([]byte, error) {
 	var buffer bytes.Buffer
-	err := CreateWorkspaceCheckpointToContext(ctx, root, &checkpointBoundedWriter{writer: &buffer, left: WorkspaceCheckpointMaxBytes})
+	err := CreateWorkspaceCheckpointToContext(ctx, root, &checkpointBoundedWriter{writer: &buffer, left: WorkspaceCheckpointMaxBytes, stage: "inline"})
 	if err != nil {
 		return nil, err
 	}
@@ -124,11 +125,11 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		return err
 	}
 	defer base.Close()
-	zipped, err := gzip.NewWriterLevel(&checkpointBoundedWriter{writer: destination, left: WorkspaceCheckpointArchiveMaxBytes}, gzip.BestSpeed)
+	zipped, err := gzip.NewWriterLevel(&checkpointBoundedWriter{writer: destination, left: WorkspaceCheckpointArchiveMaxBytes, stage: "compressed archive"}, gzip.BestSpeed)
 	if err != nil {
 		return err
 	}
-	writer := tar.NewWriter(&checkpointBoundedWriter{writer: zipped, left: workspaceCheckpointExpandedMax})
+	writer := tar.NewWriter(&checkpointBoundedWriter{writer: zipped, left: workspaceCheckpointExpandedMax, stage: "expanded tar"})
 	var expanded int64
 	entries := 0
 	tracker := &checkpointGitTracker{ctx: ctx, root: root, base: base}
@@ -145,8 +146,22 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		if path == "." {
 			return nil
 		}
+		// A plain checkout may have no excluded directories to trigger keeps.
+		// Validate its index before this capture can replace the last good one.
+		if entry.IsDir() && entry.Name() == ".git" {
+			if _, err := tracker.repoIndex(pathpkg.Dir(path)); err != nil {
+				return err
+			}
+		}
 		if checkpointExcluded(path) {
-			if checkpointRestoreExcluded(path) || !tracker.keeps(path, entry.IsDir()) {
+			keep := false
+			if !checkpointRestoreExcluded(path) {
+				keep, err = tracker.keeps(path, entry.IsDir())
+				if err != nil {
+					return err
+				}
+			}
+			if !keep {
 				if entry.IsDir() {
 					return fs.SkipDir
 				}
@@ -196,12 +211,12 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 			return err
 		}
 		entries++
-		if entries > 100000 {
-			return fmt.Errorf("workspace checkpoint exceeds file count limit")
+		if entries > workspaceCheckpointEntryMax {
+			return fmt.Errorf("workspace checkpoint exceeds file count limit (%d entries)", workspaceCheckpointEntryMax)
 		}
 		expanded += header.Size
 		if expanded > workspaceCheckpointExpandedMax {
-			return fmt.Errorf("workspace checkpoint exceeds expanded size limit")
+			return fmt.Errorf("workspace checkpoint exceeds expanded size limit (%d bytes)", workspaceCheckpointExpandedMax)
 		}
 		if err = writer.WriteHeader(header); err != nil {
 			return err
@@ -212,6 +227,9 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 		}
 		return nil
 	})
+	if err == nil {
+		err = tracker.verifyIndexes()
+	}
 	closeTar := writer.Close()
 	closeZip := zipped.Close()
 	if err != nil {
@@ -257,6 +275,7 @@ func checkpointEntryHeader(base *os.Root, path string, info fs.FileInfo) (*tar.H
 }
 
 type checkpointGitIndex struct {
+	info  fs.FileInfo
 	files map[string]bool
 	dirs  map[string]bool
 }
@@ -275,7 +294,7 @@ func (b *checkpointLimitedBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-// checkpointGitTracker lazily indexes Git-tracked files matching
+// checkpointGitTracker indexes Git-tracked files matching
 // checkpointExcludedNames per repository inside root, so tracked files (such
 // as committed web/*/node_modules assets) survive snapshots while untracked
 // dependency installs are still skipped.
@@ -287,23 +306,26 @@ type checkpointGitTracker struct {
 	indexes   map[string]*checkpointGitIndex
 }
 
-func (t *checkpointGitTracker) keeps(rel string, isDir bool) bool {
+func (t *checkpointGitTracker) keeps(rel string, isDir bool) (bool, error) {
 	repoRel, ok := t.findRepo(pathpkg.Dir(filepath.ToSlash(rel)))
 	if !ok {
-		return false
+		return false, nil
 	}
-	idx := t.repoIndex(repoRel)
-	if idx == nil || len(idx.files) == 0 {
-		return false
+	idx, err := t.repoIndex(repoRel)
+	if err != nil {
+		return false, err
+	}
+	if len(idx.files) == 0 {
+		return false, nil
 	}
 	repoFile := filepath.ToSlash(rel)
 	if repoRel != "." {
 		repoFile = strings.TrimPrefix(repoFile, repoRel+"/")
 	}
 	if isDir {
-		return idx.dirs[repoFile] || idx.files[repoFile]
+		return idx.dirs[repoFile] || idx.files[repoFile], nil
 	}
-	return idx.files[repoFile]
+	return idx.files[repoFile], nil
 }
 
 func (t *checkpointGitTracker) findRepo(startDir string) (string, bool) {
@@ -336,21 +358,26 @@ func (t *checkpointGitTracker) findRepo(startDir string) (string, bool) {
 	}
 }
 
-func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
+func (t *checkpointGitTracker) repoIndex(repoRel string) (*checkpointGitIndex, error) {
 	if t.indexes == nil {
 		t.indexes = map[string]*checkpointGitIndex{}
 	}
 	if idx, cached := t.indexes[repoRel]; cached {
-		return idx
+		return idx, nil
 	}
 	idx := &checkpointGitIndex{}
-	t.indexes[repoRel] = idx
-	if indexInfo, statErr := t.base.Lstat(filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))); statErr == nil {
+	indexPath := filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))
+	if indexInfo, statErr := t.base.Lstat(indexPath); statErr == nil {
 		if !indexInfo.Mode().IsRegular() {
-			return idx
+			return nil, fmt.Errorf("unsupported checkpoint file: %s", indexPath)
 		}
-	} else if !os.IsNotExist(statErr) {
-		return idx
+		idx.info = indexInfo
+	} else if os.IsNotExist(statErr) {
+		// A new repository without an index has no tracked files to retain.
+		t.indexes[repoRel] = idx
+		return idx, nil
+	} else {
+		return nil, fmt.Errorf("inspect checkpoint Git index %s: %w", repoRel, statErr)
 	}
 	repoAbs := t.root
 	if repoRel != "." {
@@ -362,44 +389,25 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 	}
 	cmdCtx, cancel := context.WithTimeout(parentCtx, checkpointGitIndexTimeout)
 	defer cancel()
-	// Pin git-dir/work-tree and disable executable repo config keys, matching
-	// gitwork.checkoutGit so scanning a sandbox-controlled repo stays safe.
-	cmd := exec.CommandContext(cmdCtx, "git",
-		"--git-dir="+filepath.Join(repoAbs, ".git"),
-		"--work-tree="+repoAbs,
-		"-c", "safe.directory=*",
-		"-c", "core.fsmonitor=",
-		"-c", "core.hooksPath="+os.DevNull,
-		"-c", "core.pager=cat",
-		"-c", "core.editor=true",
-		"-c", "core.askPass=",
-		"-c", "credential.helper=",
-		"ls-files", "-z", "--",
-	)
-	cmd.WaitDelay = time.Second
-	cmd.Dir = repoAbs
-	env := make([]string, 0, len(os.Environ())+7)
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		switch name {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
-			continue
+	cmd := workspaceIndexCommand(cmdCtx, repoAbs, "ls-files", "-z", "--")
+	// Git still has to read the index. Restrict its output to paths for which
+	// the walk needs a tracking decision, including matches at the repo root.
+	for _, name := range checkpointExcludedNames {
+		if !slices.Contains(checkpointRestoreExcludedNames, name) {
+			pattern := ":(glob)**/" + name
+			cmd.Args = append(cmd.Args, pattern, pattern+"/**")
 		}
-		env = append(env, entry)
 	}
-	cmd.Env = append(env,
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_PAGER=cat",
-		"GIT_ASKPASS=",
-		"SSH_ASKPASS=",
-	)
 	out := &checkpointLimitedBuffer{limit: checkpointGitOutputMaxBytes}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil || out.overflow || out.buf.Len() == 0 {
-		return idx
+	if err := cmd.Run(); err != nil {
+		if ctxErr := cmdCtx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		return nil, fmt.Errorf("read checkpoint Git index %s: %w", indexPath, err)
+	}
+	if out.overflow {
+		return nil, fmt.Errorf("tracked checkpoint files in %s exceed Git output limit", repoRel)
 	}
 	idx.files = map[string]bool{}
 	idx.dirs = map[string]bool{}
@@ -419,7 +427,27 @@ func (t *checkpointGitTracker) repoIndex(repoRel string) *checkpointGitIndex {
 			idx.dirs[dir] = true
 		}
 	}
-	return idx
+	t.indexes[repoRel] = idx
+	return idx, nil
+}
+
+// Git replaces its index on write. An archive containing one index and files
+// selected using another cannot faithfully restore staged and unstaged changes.
+func (t *checkpointGitTracker) verifyIndexes() error {
+	for repoRel, idx := range t.indexes {
+		path := filepath.FromSlash(pathpkg.Join(repoRel, ".git/index"))
+		now, err := t.base.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) && idx.info == nil {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("recheck checkpoint Git index %s: %w", path, err)
+		}
+		if idx.info == nil || !os.SameFile(idx.info, now) || idx.info.Size() != now.Size() || !idx.info.ModTime().Equal(now.ModTime()) {
+			return fmt.Errorf("Git index %s changed during checkpoint", path)
+		}
+	}
+	return nil
 }
 
 func ensureReplaceableWorkspaceTarget(root string) (bool, error) {
@@ -567,7 +595,7 @@ func unpackWorkspaceCheckpoint(base *os.Root, source io.Reader) ([]checkpointDir
 		if checkpointRestoreExcluded(path) || seen[path] {
 			return nil, fmt.Errorf("invalid checkpoint entry: %s", path)
 		}
-		if len(seen) >= 100000 {
+		if len(seen) >= workspaceCheckpointEntryMax {
 			return nil, fmt.Errorf("checkpoint exceeds file count limit")
 		}
 		seen[path] = true
@@ -663,15 +691,57 @@ func ValidateWorkspaceCheckpointFrom(source io.Reader) error {
 // Bound both compressed bytes in memory and the complete tar stream, including
 // headers/padding. An archive accepted by capture must fit the restore limit.
 type checkpointBoundedWriter struct {
-	writer io.Writer
-	left   int64
+	writer  io.Writer
+	left    int64
+	stage   string
+	written int64
 }
 
 func (w *checkpointBoundedWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > w.left {
-		return 0, fmt.Errorf("workspace checkpoint exceeds size limit; keep original workspace")
+		return 0, fmt.Errorf("workspace checkpoint exceeds size limit (%s, %d bytes), keeping original workspace", w.stage, w.left+w.written)
 	}
 	n, err := w.writer.Write(p)
 	w.left -= int64(n)
+	w.written += int64(n)
 	return n, err
+}
+
+func workspaceIndexCommand(ctx context.Context, repoAbs string, args ...string) *exec.Cmd {
+	// Pin git-dir/work-tree and disable executable repo config keys, matching
+	// gitwork.checkoutGit so scanning a sandbox-controlled repo stays safe.
+	prefix := []string{
+		"--git-dir=" + filepath.Join(repoAbs, ".git"),
+		"--work-tree=" + repoAbs,
+		"-c", "safe.directory=*",
+		"-c", "core.fsmonitor=",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.pager=cat",
+		"-c", "core.editor=true",
+		"-c", "core.askPass=",
+		"-c", "credential.helper=",
+	}
+	cmd := exec.CommandContext(ctx, "git", append(prefix, args...)...)
+	cmd.WaitDelay = time.Second
+	cmd.Dir = repoAbs
+	env := make([]string, 0, len(os.Environ())+7)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
+			continue
+		}
+		env = append(env, entry)
+	}
+	cmd.Env = append(env,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_PAGER=cat",
+		"GIT_ASKPASS=",
+		"SSH_ASKPASS=",
+	)
+	return cmd
 }

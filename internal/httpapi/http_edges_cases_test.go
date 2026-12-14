@@ -304,7 +304,7 @@ func TestBrowserStreamPublishReadAndDeniedExecute(t *testing.T) {
 	s := <-streams
 	frame := base64.StdEncoding.EncodeToString([]byte{0xff, 0xd8, 0xff})
 	payload, _ := json.Marshal(domain.BrowserState{Available: true, URL: "https://example.test", Seq: 1, Frame: frame})
-	available, err := s.publish(payload)
+	available, err := s.publish(payload, 0)
 	if err != nil || !available {
 		t.Fatalf("publish=%v %v", available, err)
 	}
@@ -316,7 +316,7 @@ func TestBrowserStreamPublishReadAndDeniedExecute(t *testing.T) {
 	if err != nil || kind != websocket.BinaryMessage || len(raw) != 3 {
 		t.Fatalf("frame kind=%d bytes=%d err=%v", kind, len(raw), err)
 	}
-	if available, err = s.publish(json.RawMessage(`not-json`)); err != nil || available {
+	if available, err = s.publish(json.RawMessage(`not-json`), 0); err != nil || available {
 		t.Fatalf("invalid publish=%v %v", available, err)
 	}
 	if err := s.send(browserStreamMessage{Type: "error", Error: "denied"}); err != nil {

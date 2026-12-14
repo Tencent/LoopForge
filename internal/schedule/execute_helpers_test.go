@@ -24,6 +24,11 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 		{ID: "has-task", Status: "todo"},
 		{ID: "merged", Status: "todo", DeliveryState: "merged"},
 		{ID: "gf-closed", Status: "todo", Source: "gongfeng", ExternalRef: &domain.ExternalRef{ExternalState: "closed"}},
+		// A synced pull keeps the local status, so GitHub/TAPD items closed
+		// outside can still read todo/in_progress; dispatch would reject them.
+		{ID: "gh-closed", Status: "in_progress", Source: "github", ExternalRef: &domain.ExternalRef{ExternalState: "closed"}},
+		{ID: "tapd-closed", Status: "todo", Source: "tapd", ExternalRef: &domain.ExternalRef{ExternalState: "已关闭"}},
+		{ID: "gh-open", Status: "todo", Source: "github", ExternalRef: &domain.ExternalRef{ExternalState: "open"}},
 		{ID: "done", Status: "done"},
 		{ID: "closed", Status: "closed"},
 		{ID: "cancelled", Status: "cancelled"},
@@ -37,7 +42,7 @@ func TestEligibleIssuesFiltersUndispatchable(t *testing.T) {
 		}
 		return ids
 	}
-	if ids := got(domain.ScheduleJob{WorkflowID: "wf"}); !slices.Equal(ids, []string{"ok", "own-wf"}) {
+	if ids := got(domain.ScheduleJob{WorkflowID: "wf"}); !slices.Equal(ids, []string{"ok", "gh-open", "own-wf"}) {
 		t.Fatalf("eligible = %v", ids)
 	}
 	if ids := got(domain.ScheduleJob{UseIssueWorkflow: true}); !slices.Equal(ids, []string{"own-wf"}) {
@@ -62,6 +67,7 @@ func TestIssueBlocked(t *testing.T) {
 		{domain.Issue{ID: "single-free", RepositoryID: "a"}, false},
 		{domain.Issue{ID: "multi-one-blocked", RepositoryIDs: []string{"a", "b"}}, true},
 		{domain.Issue{ID: "project-default", ProjectID: "p"}, true},
+		{domain.Issue{ID: "explicit-empty", ProjectID: "p", SkipDefaultRepository: true}, false},
 		{domain.Issue{ID: "no-repo", ProjectID: "missing"}, false},
 	}
 	for _, tc := range tests {

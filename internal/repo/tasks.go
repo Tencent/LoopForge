@@ -19,6 +19,12 @@ func (r *TasksRepo) Tasks() []domain.Task {
 	return out
 }
 
+// Dispatch and planning check one requirement repeatedly. Read just its
+// indexed rows, including legacy payloads without a workflow ID.
+func (r *TasksRepo) tasksForIssue(id string) []domain.Task {
+	return payloadList[domain.Task](r.DB, "tasks", "issue_id = ?", id)
+}
+
 func (r *TasksRepo) Task(id string) (domain.Task, bool) {
 	return payloadOne[domain.Task](r.DB, "tasks", id)
 }

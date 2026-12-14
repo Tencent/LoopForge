@@ -9,7 +9,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "npm run typecheck && vite build",
     "test": "vitest run",
     "coverage": "vitest run --coverage"
   },
@@ -29,10 +30,13 @@
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.3.0",
     "@testing-library/user-event": "14.6.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "4.7.0",
     "@vitest/coverage-v8": "4.1.12",
     "jsdom": "26.1.0",
     "prettier": "3.6.2",
+    "typescript": "^5.9.3",
     "vite": "6.4.5",
     "vitest": "4.1.12"
   }

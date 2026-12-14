@@ -59,9 +59,8 @@ type SkillSource struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// SkillFileRef describes one binary file of a skill. Path is relative to the
-// skill directory and validated by ValidateRelativeFilePath.
-type SkillFileRef struct {
+// AssetFileRef describes a relative file in a skill or stdio MCP source tree.
+type AssetFileRef struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256,omitempty"`
@@ -70,6 +69,10 @@ type SkillFileRef struct {
 	Mode      uint32    `json:"mode,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
+
+// Preserve the existing names used by API consumers.
+type SkillFileRef = AssetFileRef
+type MCPFileRef = AssetFileRef
 
 type MCPServerDefinition struct {
 	ID               string            `json:"id"`
@@ -99,12 +102,18 @@ type MCPServerDefinition struct {
 	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
-type MCPFileRef struct {
-	Path      string    `json:"path"`
-	Size      int64     `json:"size"`
-	SHA256    string    `json:"sha256,omitempty"`
-	Mode      uint32    `json:"mode,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+// VisibleToRole reports which MCP servers can be injected for a role invocation.
+func (server MCPServerDefinition) VisibleToRole(projectID string, userID int64) bool {
+	switch server.Scope {
+	case "":
+		return false
+	case "project":
+		return server.ProjectID == projectID
+	case "personal":
+		return server.OwnerUserID == userID && server.MarketID == ""
+	default:
+		return true
+	}
 }
 
 type AgentAssetBundle struct {
@@ -338,9 +347,11 @@ const (
 	SkillMaxFileCount = 500
 	// SkillTotalMaxBytes caps the combined size of all files per skill (64MB).
 	SkillTotalMaxBytes int64 = 64 << 20
-	MCPFileMaxBytes    int64 = 1 << 20
-	MCPMaxFileCount          = SkillMaxFileCount
-	MCPTotalMaxBytes         = SkillTotalMaxBytes
+	// SkillFilePathMaxLength caps one skill file path, matching the storage column.
+	SkillFilePathMaxLength       = 512
+	MCPFileMaxBytes        int64 = 1 << 20
+	MCPMaxFileCount              = SkillMaxFileCount
+	MCPTotalMaxBytes             = SkillTotalMaxBytes
 )
 
 // NormalizeSkillFileMode keeps only the unix permission bits and defaults to

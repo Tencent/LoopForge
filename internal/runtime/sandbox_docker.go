@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,49 +63,63 @@ func (s *dockerSandbox) Close(ctx context.Context) error {
 	if image == "" {
 		image = tempDockerImageName(s.id)
 	}
-	removeDockerSandbox(ctx, s.name, image)
+	err := removeDockerSandbox(ctx, s.name, image)
 	if gitTools != "" {
-		return os.RemoveAll(gitTools)
+		return errors.Join(err, os.RemoveAll(gitTools))
 	}
-	return nil
+	return err
 }
 
 // removeDockerSandbox drops a sandbox container. Per-run throwaway images
 // (agentflow-tmp-*) are removed with it; content-hashed cache images stay so
 // the next LOOP with the same Dockerfile does not rebuild from node:22.
-func removeDockerSandbox(ctx context.Context, container, image string) {
+func removeDockerSandbox(ctx context.Context, container, image string) error {
 	if !dockerAvailable() {
-		return
+		return nil
 	}
 	// Retry holds the engine state mutex across this call, so an unresponsive
 	// daemon must not be able to block it indefinitely. rm -f is a SIGKILL and
 	// the sweep retries every 20s, so giving up early costs nothing.
 	ctx, cancel := context.WithTimeout(ctx, dockerTeardownTimeout)
 	defer cancel()
+	var err error
 	if strings.TrimSpace(container) != "" {
-		_ = removeDockerWorkspaceContainers(ctx, container)
+		err = removeDockerWorkspaceContainers(ctx, container)
 	}
-	if ephemeralDockerImage(image) {
+	// A tag may already point to the replacement sandbox's image.
+	if _, selected := ctx.Value(selectedContainersKey{}).(map[string]string); !selected && ephemeralDockerImage(image) {
 		_ = exec.CommandContext(ctx, "docker", "rmi", "-f", image).Run()
 	}
+	return err
 }
 
 const (
-	dockerTeardownTimeout    = 60 * time.Second
+	dockerTeardownTimeout    = 8 * time.Second
 	legacyDockerScriptSuffix = "-scripts"
 )
 
+var errDockerWorkspaceNotReady = errors.New("docker workspace not ready")
+
 func removeDockerWorkspaceContainers(ctx context.Context, container string) error {
 	// Older runs can still own a script companion. Reclaim it with the workspace.
-	if err := removeDockerContainer(ctx, container+legacyDockerScriptSuffix); err != nil {
-		return err
-	}
-	removeDockerBrowser(ctx, container)
-	return removeDockerContainer(ctx, container)
+	return errors.Join(
+		removeDockerContainer(ctx, container+legacyDockerScriptSuffix),
+		removeDockerContainer(ctx, dockerBrowserContainerName(container)),
+		removeDockerContainer(ctx, container),
+	)
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {
-	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput()
+	if selected, ok := ctx.Value(selectedContainersKey{}).(map[string]string); ok {
+		name = selected[name]
+		if name == "" {
+			return nil
+		}
+	}
+	cmd := exec.CommandContext(ctx, "docker", "rm", "-f", name)
+	// A CLI helper may inherit the output stream and outlive the killed CLI.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
 	if err != nil && !dockerObjectGone(string(out), err) {
 		return fmt.Errorf("remove Docker container %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
@@ -196,6 +212,12 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		return "", err
 	}
 	command = prepareOpenCodeCommand(command, func() string { return s.openCodeVersion(ctx, command, cliPath) })
+	if len(command.codexShellNames) > 0 {
+		command.Argv, err = s.codexShellArgv(ctx, command)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+	}
 	if relay := command.gitSSHRelay; relay != nil {
 		stop, err := s.startGitSSHRelay(ctx, relay)
 		if err != nil {
@@ -212,12 +234,7 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	if command.Stdin != nil || isManagedClaude(command) {
 		args = append(args, "-i")
 	}
-	secretEnv := mergeEnvironmentMaps(command.projectCredentialEnv)
-	for _, name := range command.credentialEnvKeys {
-		if value, ok := command.environment[name]; ok {
-			secretEnv[name] = value
-		}
-	}
+	secretEnv := mergeEnvironmentMaps(command.projectCredentialEnv, dockerBoundSecrets(command))
 	for _, environment := range appendEnvironment(nil, s.dependencyCacheEnvironment(), s.profile.Environment, command.environment, secretEnv) {
 		name, _, _ := strings.Cut(environment, "=")
 		if _, secret := secretEnv[name]; secret {
@@ -257,6 +274,50 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	}
 	cmd.Stdin = command.Stdin
 	return runCommand(cmd, sink, command)
+}
+
+// dockerBoundSecrets keeps provider keys and explicitly marked credentials
+// off the Docker CLI command line. Runner bindings also enter through
+// command.environment, without the control plane's credentialEnvKeys.
+func dockerBoundSecrets(command CommandSpec) map[string]string {
+	secrets := make(map[string]string)
+	if gateway := command.environment[SessionGatewayEnv]; gateway != "" {
+		secrets[SessionGatewayEnv] = gateway // the relay URL carries a command-scoped bearer
+	}
+	for _, name := range command.credentialEnvKeys {
+		if value, ok := command.environment[name]; ok {
+			secrets[name] = value
+		}
+	}
+	for name, value := range command.environment {
+		if value != "" && sensitiveProcessEnvironmentKey(name) {
+			secrets[name] = value
+		}
+	}
+	return secrets
+}
+
+// docker exec inherits image variables as well as the explicit -e settings.
+// Inspect only names, then unset any aliases before starting the Codex process.
+func (s *dockerSandbox) codexShellArgv(ctx context.Context, command CommandSpec) ([]string, error) {
+	const names = `{{range .Config.Env}}{{println (index (split . "=") 0)}}{{end}}`
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", names, s.name).Output()
+	if err != nil {
+		return nil, fmt.Errorf("inspect Codex sandbox environment: %w", err)
+	}
+	candidates := strings.Split(string(out), "\n")
+	candidates = slices.AppendSeq(candidates, maps.Keys(s.profile.Environment))
+	candidates = slices.AppendSeq(candidates, maps.Keys(command.environment))
+	var unset []string
+	for _, name := range candidates {
+		if command.codexShellAlias(name) {
+			unset = append(unset, "-u", name)
+		}
+	}
+	if len(unset) == 0 {
+		return command.Argv, nil
+	}
+	return slices.Concat([]string{"env"}, unset, command.Argv), nil
 }
 
 // execNetworkIsolated runs a single command (such as an evolution-replay
@@ -314,6 +375,9 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	gateName := dockerGateContainerName(s.id)
 	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	if secrets := dockerBoundSecrets(command); len(secrets) > 0 {
+		cmd.Env = appendEnvironment(os.Environ(), secrets)
+	}
 	cmd.Stdin = command.Stdin
 	out, runErr := runCommand(cmd, sink, command)
 	if ctx.Err() != nil && gateName != "" {
@@ -361,10 +425,14 @@ func dockerNetworkIsolatedRunArgs(
 	if command.Stdin != nil {
 		args = append(args, "-i")
 	}
+	secrets := dockerBoundSecrets(command)
 	for _, envLine := range appendEnvironment(nil, profile.Environment, command.environment) {
 		name, _, _ := strings.Cut(envLine, "=")
 		if _, secret := command.projectCredentialEnv[name]; secret {
 			continue
+		}
+		if _, secret := secrets[name]; secret {
+			envLine = name
 		}
 		args = append(args, "-e", envLine)
 	}
@@ -551,6 +619,11 @@ func IsSandboxInterrupt(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return true
 	}
+	// An image that never starts may report the same daemon message as a
+	// running sandbox that disappeared. Only the latter can be resumed.
+	if errors.Is(err, errDockerWorkspaceNotReady) {
+		return false
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "context canceled") ||
 		strings.Contains(msg, "signal: killed") ||
@@ -603,7 +676,7 @@ func dockerInterruptExcerpt(out string) string {
 			continue
 		}
 		if len(line) > 300 {
-			return line[:300]
+			return domain.ClipUTF8(line, 300)
 		}
 		return line
 	}
@@ -837,6 +910,10 @@ var dockerImageLocks = struct {
 // Serialize cold pulls and builds of the same image. Waiters retain their
 // own cancellation and can retry if the first build fails.
 func lockDockerImage(ctx context.Context, image string) (func(), error) {
+	return lockDockerImageWithWait(ctx, image, nil)
+}
+
+func lockDockerImageWithWait(ctx context.Context, image string, onWait func()) (func(), error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -855,6 +932,10 @@ func lockDockerImage(ctx context.Context, image string) (func(), error) {
 			}, nil
 		}
 		dockerImageLocks.Unlock()
+		if onWait != nil {
+			onWait()
+			onWait = nil
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -1251,7 +1332,7 @@ func waitDockerWorkspaceReady(ctx context.Context, name string) error {
 			if lastErr == nil {
 				lastErr = fmt.Errorf("unexpected pwd output %q", strings.TrimSpace(string(lastOut)))
 			}
-			return fmt.Errorf("docker workspace not ready: %w: %s", lastErr, strings.TrimSpace(string(lastOut)))
+			return fmt.Errorf("%w: %w: %s", errDockerWorkspaceNotReady, lastErr, strings.TrimSpace(string(lastOut)))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -1302,27 +1383,40 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 	if dockerImageExists(ctx, image) {
 		return nil
 	}
-	unlock, err := lockDockerImage(ctx, image)
-	if err != nil {
+	report := DockerBuildProgressObserver(ctx)
+	var buildID string
+	unlock, err := lockDockerImageWithWait(ctx, image, func() {
+		if report != nil {
+			buildID = rand.Text()
+			report(domain.WorkspaceImageBuildProgress{ID: buildID, Step: "正在等待共享镜像构建"})
+		}
+	})
+	finish := func(err error) error {
+		if buildID != "" {
+			report(domain.WorkspaceImageBuildProgress{ID: buildID, Done: true, Failed: err != nil})
+		}
 		return err
+	}
+	if err != nil {
+		return finish(err)
 	}
 	defer unlock()
 	if dockerImageExists(ctx, image) {
-		return nil
+		return finish(nil)
 	}
 	// Retag an existing cache before using it so older engines sweeping legacy
 	// names cannot remove the reference this sandbox is about to create from.
 	// Keep the old tag available to engines and runners that still use it.
 	if dockerImageExists(ctx, legacyImage) && exec.CommandContext(ctx, "docker", "tag", legacyImage, image).Run() == nil {
-		return nil
+		return finish(nil)
 	}
 	contextDir, err := prepareDockerfileBuildContext(workspace, dockerfile)
 	if err != nil {
-		return err
+		return finish(err)
 	}
 	args := dockerBuildArgs(image, contextDir)
 	watch := dockerBuildWatch(dockerfile)
-	report := DockerBuildProgressObserver(ctx)
+
 	build := func(ctx context.Context) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "docker", args...)
 		if report != nil {
@@ -1330,9 +1424,10 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 		}
 		return cmd
 	}
-	var buildID string
 	if report != nil {
-		buildID = rand.Text()
+		if buildID == "" {
+			buildID = rand.Text()
+		}
 		step := "启动构建"
 		report(domain.WorkspaceImageBuildProgress{ID: buildID, Step: step})
 		watch.OnLine = func(line string) {
@@ -1343,9 +1438,7 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 		}
 	}
 	tail, err := procwatch.Run(ctx, build, watch)
-	if report != nil {
-		report(domain.WorkspaceImageBuildProgress{ID: buildID, Done: true, Failed: err != nil})
-	}
+	finish(err)
 	if err != nil {
 		// Only the tail: a build killed after minutes of apt output used to
 		// carry all of it in the error.

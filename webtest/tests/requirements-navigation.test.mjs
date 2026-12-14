@@ -302,6 +302,7 @@ test('an independent requirement title survives the draft and is sent with its o
     playbookId: '',
     repositoryId: '',
     repositoryIds: [],
+    skipDefaultRepository: true,
     baseBranch: '',
     assigneeUserId: 0,
     title: '发布复盘',
@@ -315,7 +316,7 @@ test('an independent requirement title survives the draft and is sent with its o
   assert.equal(app.evaluate('collectRequirementDraft().title'), '旧版草稿首行');
 });
 
-test('an empty project opens the first-delivery guide with its real preparation status', async t => {
+test('an empty project offers one create action and a collapsible guide with real preparation status', async t => {
   const shell = sampleBootstrap();
   shell.projects[0].workflowId = 'flow-1';
   const app = await loadApp({ hash: '/issues', routes: [
@@ -327,6 +328,11 @@ test('an empty project opens the first-delivery guide with its real preparation 
   const doc = app.document;
   const guide = doc.querySelector('#issueFirstDelivery');
   const entry = doc.querySelector('#firstDeliveryEntry');
+  assert.equal(guide.open, false);
+  assert.equal(entry.getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.querySelector('#issueBoard .issue-table-head'), null);
+  assert.equal(doc.querySelector('#issueBoard #newIssue'), doc.querySelector('#newIssue'));
+  entry.click();
   assert.equal(guide.open, true);
   assert.equal(entry.getAttribute('aria-expanded'), 'true');
   assert.equal(doc.querySelectorAll('.issue-first-delivery-steps li').length, 5);
@@ -387,4 +393,29 @@ test('the first-delivery guide only counts a default LOOP the new requirement wi
   app.evaluate("state.data.workflows=state.data.workflows.map(w=>({...w,status:'archived'}));renderIssues()");
   assert.equal(loop().className, 'is-todo');
   assert.match(loop().textContent, /还没有可运行的 LOOP/);
+});
+
+test('Jira requirements keep searchable external IDs and restore the single create action after filtering', async t => {
+  const shell = sampleBootstrap();
+  const jira = { ...shell.issues[0], id:'jira-1', title:'Check login', source:'jira', externalRef:{ source:'jira', externalId:'UX-917' } };
+  shell.issues.push(jira);
+  const app = await loadApp({ hash:'/issues', routes: [
+    { path:'/api/bootstrap', body:shell }, { path:'/api/issues', body:shell.issues },
+  ] });
+  t.after(app.close);
+  await settle();
+  const doc = app.document;
+  const create = doc.querySelector('#newIssue');
+  const board = doc.querySelector('#issueBoard');
+  app.evaluate("state.sourceFilter='jira'; state.issueQuery='ux-917'; renderIssues()");
+  assert.equal(board.querySelectorAll('.issue-table-row[data-id]').length,1);
+  assert.equal(board.querySelector('.issue-jira-key').textContent,'UX-917');
+  assert.equal(board.querySelector('.issue-title-cell [role="button"]').tabIndex,0);
+  app.evaluate("state.data.issues=[]; state.issueView='kanban'; renderIssues()");
+  assert.ok(board.querySelector('[data-issue-empty-action="clear"]'));
+  board.querySelector('[data-issue-empty-action="clear"]').click();
+  assert.equal(board.querySelector('#newIssue'),create);
+  app.evaluate('state.data.issues='+JSON.stringify(shell.issues)+'; renderIssues()');
+  assert.equal(doc.querySelector('.issue-heading-actions #newIssue'),create);
+  assert.equal(board.classList.contains('kanban-mode'),true);
 });

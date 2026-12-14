@@ -932,3 +932,89 @@ test('the sync-complete notice reports whether the requirement list was refreshe
   assert.match(notices(), /同步完成：已刷新外部工作项/);
   assert.doesNotMatch(notices(), /刷新失败/);
 });
+
+test('an example opens an editable paused schedule and never starts the job by itself', async t=>{
+  const app=await loadApp();t.after(app.close);
+  app.router.get('/api/schedule-jobs',[]);
+  app.router.post('/api/schedule-jobs',call=>({...call.body,id:'weekly'}));
+  await app.evaluate('refreshAISchedules()');
+  app.document.querySelector('[data-schedule-starter="1"]').click();
+  await settle(5);
+  const form=app.document.querySelector('#scheduleJobForm');
+  assert.equal(form.elements.cron.value,'0 17 * * 5');
+  assert.equal(form.elements.enabled.checked,false);
+  assert.equal(form.elements.enabled.closest('label').hidden,false);
+  assert.ok(form.elements.assistantPrompt.value.length>10);
+  form.dispatchEvent(new app.window.Event('submit',{bubbles:true,cancelable:true}));
+  await settle(4);
+  const call=app.router.calls.find(c=>c.method==='POST'&&c.path==='/api/schedule-jobs');
+  assert.equal(call.body.enabled,false);
+  assert.equal(app.router.calls.some(c=>c.path.endsWith('/run')),false);
+});
+
+test('list failures are retryable and a slow shared catalog does not block local schedules',async t=>{
+  const app=await loadApp();t.after(app.close);
+  app.router.get('/api/schedule-jobs',{status:503,body:{error:'offline'}});
+  await app.evaluate('refreshAISchedules()');
+  const box=app.document.querySelector('#scheduleLoadError');
+  assert.equal(box.hidden,false);
+  let finish;
+  app.router.get('/api/schedule-jobs',[{id:'local',name:'first job',projectId:'project-1',skipDispatch:true,enabled:false,intervalSec:3600}]);
+  app.router.get('/api/shared-schedule-tasks',()=>new Promise(resolve=>{finish=()=>resolve([])}));
+  box.querySelector('button').click();
+  await settle(4);
+  assert.equal(box.hidden,true);
+  assert.match(app.document.querySelector('#aiScheduleJobList').textContent,/first job/);
+  finish();
+  await settle(3);
+});
+
+test('weekday and time choices serialize to the scheduler without changing custom cron',async t=>{
+  const app=await loadApp();t.after(app.close);
+  await app.evaluate("openScheduleJobModal('assistant',{name:'weekly',cron:'0 17 * * 5',assistantPrompt:'inspect'})");
+  const form=app.document.querySelector('#scheduleJobForm');
+  const fields=form.elements;
+  assert.equal(fields.scheduleMode.value,'clock');
+  assert.equal(fields.clockTime.value,'17:00');
+  assert.equal(fields.clockDays.value,'5');
+  fields.clockDays.value='1-5';fields.clockTime.value='08:45';
+  fields.clockTime.dispatchEvent(new app.window.Event('change',{bubbles:true}));
+  assert.equal(fields.cron.value,'45 8 * * 1-5');
+  form.querySelector('[data-schedule-tab="cron"]').click();
+  assert.equal(fields.cron.hidden,false);
+  app.evaluate("fillScheduleJobForm({cron:'*/15 9-18 * * 1-5'})");
+  assert.equal(fields.scheduleMode.value,'cron');
+  assert.equal(fields.cron.value,'*/15 9-18 * * 1-5');
+  for(const mode of ['clock','interval','clock','cron']){
+    form.querySelector('[data-schedule-tab="'+mode+'"]').click();
+  }
+  assert.equal(fields.cron.value,'*/15 9-18 * * 1-5');
+});
+
+test('a late list response cannot silently enable a paused task on the next edit',async t=>{
+  const app=await loadApp();t.after(app.close);
+  const job={id:'daily',projectId:'project-1',name:'daily',skipDispatch:true,intervalSec:3600,enabled:true};
+  app.evaluate('state.data.scheduleJobs='+JSON.stringify([job]));
+  let finish;
+  app.router.get('/api/schedule-jobs',()=>new Promise(resolve=>{finish=()=>resolve([job])}));
+  app.router.post('/api/schedule-jobs/daily/enabled',{...job,enabled:false});
+  const pending=app.evaluate('refreshAISchedules()');
+  await settle(2);
+  await app.evaluate("toggleScheduleJobEnabled({dataset:{toggleSchedule:'daily'},checked:false})");
+  finish();await pending;
+  assert.equal(app.evaluate("scheduleSavedEnabled('daily')"),false);
+});
+
+test('a failed model catalog can recover without resetting the schedule form',async t=>{
+  const app=await loadApp();t.after(app.close);
+  app.router.get('/api/assistant/models',{status:503,body:{error:'offline'}});
+  await app.evaluate("openScheduleJobModal('assistant',{name:'draft',assistantPrompt:'inspect'})");
+  const notice=app.document.querySelector('#scheduleModelNotice');
+  assert.equal(notice.hidden,false);
+  assert.equal(notice.querySelector('a').hidden,true);
+  app.router.get('/api/assistant/models',{engines:[],models:[]});
+  notice.querySelector('button').click();
+  await settle(4);
+  assert.equal(notice.querySelector('a').hidden,false);
+  assert.equal(app.document.querySelector('#scheduleJobForm').elements.name.value,'draft');
+});

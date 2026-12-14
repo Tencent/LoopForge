@@ -74,87 +74,16 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.bindSOPDesignerTranscript(ownerID, &req); err != nil {
-		c.JSON(409, gin.H{"error": err.Error()})
+	turn := h.prepareAssistantTurn(c, &req, ownerID, stored, shared, backgroundTurn)
+	if turn == nil {
 		return
 	}
-	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
-	if !restoreAssistantActivities(req.Messages, old.Messages) {
-		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
-		return
-	}
-	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
-		return
-	}
-	req.Model = h.assistantChatRequestModel(req, old, stored)
-	cliEngine, _ := assistantModelEngine(req.Model)
-	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
-	runnerLogin := loginRunner.ID != ""
-	user, model, refusal := h.assistantTurnUser(stored, req.Model, runnerLogin)
-	if refusal != "" {
-		c.JSON(400, gin.H{"error": refusal})
-		return
-	}
-	req.Model = model
-	if err := h.validateAssistantTriggerHistory(ownerID, req); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	if shared {
-		if old.ID != "" {
-			if !sharedTranscriptPrefix(old.Messages, req.Messages) {
-				c.JSON(409, gin.H{"error": "共享会话已更新，请重新打开后发送"})
-				return
-			}
-			for i := len(old.Messages); i < len(req.Messages); i++ {
-				if req.Messages[i].Role != "user" {
-					c.JSON(400, gin.H{"error": "不能伪造共享回复"})
-					return
-				}
-				req.Messages[i].AuthorID = user.ID
-				req.Messages[i].AuthorName = user.LoginName
-				req.Messages[i].SpeakerName = ""
-				req.Messages[i].SpeakerAgentID = ""
-				req.Messages[i].Model = ""
-				req.Messages[i].Usage = nil
-			}
-		}
-	}
-	if err := h.authorizeWorkbenchTurn(c, &req, user.ID); err != nil {
-		c.JSON(403, gin.H{"error": err.Error()})
-		return
-	}
-	catalogEngine, _ := assistantModelEngine(req.Model)
-	var catalog assistantModelCatalog
-	if catalogEngine == assistantEngineCodeBuddy {
-		_, modelID := assistantModelEngine(req.Model)
-		catalog = h.turnCatalog(c.Request.Context(), user, modelID)
-	}
-	if !runnerLogin {
-		selected, err := assistantTurnCatalogModel(req.Model, catalog, user, req.RequireExactModel)
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		req.Model = selected
-	}
-	cliEngine, _ = assistantModelEngine(req.Model)
-	req.Executor = cliEngine
-	cliModel, err := h.resolveAssistantTurnModel(c.Request.Context(), user, req.Model, req.Effort, loginRunner)
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	executor := h.forkExecutor(c, old, user.ID)
-	if refusal := assistantEngineSwitchRefusal(assistantConversationEngine(req.Messages, executor), req.Model); refusal != "" {
-		c.JSON(409, gin.H{"error": refusal})
-		return
-	}
+	old, user := turn.session, turn.user
 	if err := h.buildWorkbenchContext(c, &req, user); err != nil {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	freshCLI := old.ID != "" && assistantConversationEngine(old.Messages, executor) != cliEngine
+	freshCLI := old.ID != "" && assistantConversationEngine(old.Messages, turn.previousExecutor) != req.Executor
 	if old.ID != "" {
 		if len(req.Messages) < len(old.Messages) {
 			c.JSON(409, gin.H{"error": "会话已更新，请重新打开后发送"})
@@ -224,17 +153,25 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	// Keep the authenticated identity, but disconnect model execution from the
 	// lifetime of the browser request. Only explicit cancellation stops a turn.
 	parent := context.WithValue(context.WithoutCancel(c.Request.Context()), assistantFreshCLIKey{}, freshCLI)
-	if runnerLogin && cliEngine == runtime.AgentCLIAntigravity {
+	if turn.runner.ID != "" && req.Executor == runtime.AgentCLIAntigravity {
 		parent = context.WithValue(parent, assistantRunnerTurnModelKey{}, assistantRunnerTurnModel{
-			runnerID: loginRunner.ID, model: req.Model, effort: req.Effort, resolved: cliModel,
+			runnerID: turn.runner.ID, model: req.Model, effort: req.Effort, resolved: turn.model,
 		})
 	}
-	_, sharedModels, _ := h.assistantChatUser(stored)
-	h.scheduleAssistantTitle(h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget), ownerID, user, old, req.SessionID, req.Messages, req.Model, sharedModels)
+	// Keep the prompt title while the primary CLI starts. The optional
+	// summary must not compete with a cold start or run on setup failure.
+	var titleOnOutput func(string, any)
+	if prompt, ok := assistantTitlePrompt(old, req.Messages); ok {
+		_, sharedModels, _ := h.assistantChatUser(stored)
+		titleCtx := h.helperExecutionContext(parent, ownerID, req.ProjectID, req.ExecutionTarget)
+		titleOnOutput = afterAssistantOutput(func() {
+			h.scheduleAssistantTitle(titleCtx, ownerID, user, req.SessionID, prompt, req.Model, sharedModels)
+		})
+	}
 	done := inflightTasks.Add()
 	go func() {
 		defer done()
-		h.executeGeneration(parent, req, g, current)
+		h.executeGenerationWithTitle(parent, req, g, current, titleOnOutput)
 	}()
 	c.JSON(http.StatusAccepted, gin.H{
 		"id": g.ID, "sessionId": g.SessionID, "status": g.Status,
@@ -258,9 +195,32 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
+	sessionID := c.Param("id")
+	if c.Request.Method == http.MethodPost {
+		// A stop is a write to the named turn. Skip the read path that can
+		// try to reap a stale turn before recording the cancellation.
+		if _, ok := h.repo.PeekAssistantGeneration(ownerID, sessionID); !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "生成不存在"})
+			return
+		}
+		generationID := c.Query("generationId")
+		if err := h.repo.CancelAssistantGeneration(ownerID, sessionID, generationID); err != nil {
+			if !respondCancellationBusy(c, err) {
+				c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			}
+			return
+		}
+		if value, ok := assistantLiveGenerations.Load(generationID); ok {
+			if stop := value.(*assistantLiveGeneration).cancel; stop != nil {
+				stop()
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
+	}
 	saved := c.Query("savedReply")
 	if c.Request.Method == "GET" && c.Query("stream") != "1" && saved != "" {
-		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
+		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, sessionID, saved); found {
 			c.Header("Cache-Control", "no-store")
 			c.JSON(200, struct {
 				domain.AssistantGeneration
@@ -269,22 +229,9 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 			return
 		}
 	}
-	g, ok := h.currentGeneration(ownerID, c.Param("id"))
+	g, ok := h.currentGeneration(ownerID, sessionID)
 	if !ok {
 		c.JSON(404, gin.H{"error": "生成不存在"})
-		return
-	}
-	if c.Request.Method == "POST" {
-		if err := h.repo.CancelAssistantGeneration(ownerID, g.SessionID, c.Query("generationId")); err != nil {
-			c.JSON(409, gin.H{"error": err.Error()})
-			return
-		}
-		if value, ok := assistantLiveGenerations.Load(g.ID); ok {
-			if stop := value.(*assistantLiveGeneration).cancel; stop != nil {
-				stop()
-			}
-		}
-		c.JSON(200, gin.H{"ok": true})
 		return
 	}
 	if c.Query("stream") == "1" {
@@ -343,6 +290,10 @@ func assistantGenerationInEnglish(g domain.AssistantGeneration) domain.Assistant
 }
 
 func (h *assistantHandlers) executeGeneration(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User) {
+	h.executeGenerationWithTitle(parent, req, g, actor, nil)
+}
+
+func (h *assistantHandlers) executeGenerationWithTitle(parent context.Context, req assistantRequest, g domain.AssistantGeneration, actor *auth.User, titleOnOutput func(string, any)) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	rec := newAssistantGenerationRecorder(g, cancel)
@@ -361,6 +312,9 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			value = publicAssistantEvent(event, diagUser)
 		}
 		rec.sink(kind, value)
+		if titleOnOutput != nil {
+			titleOnOutput(kind, value)
+		}
 	}
 	stopped := make(chan struct{})
 	done := make(chan struct{})

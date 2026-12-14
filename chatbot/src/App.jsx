@@ -10,17 +10,13 @@ import { useChat } from "./useChat";
 import NativeApprovalPanel from "./NativeApprovalPanel";
 import { useNativeApprovals } from "./useNativeApprovals";
 import { AgentBrowserLinks } from "./agent-browser-links.js";
-import ActivityTrace, { ReplyTimeline } from "./ActivityTrace";
+import { AssistantTurn, LiveMessage, MessageTime, UserTurn, replyText } from "./ChatTurns";
 import MessageInfo from "./MessageInfo";
 import MessageHistory from "./MessageHistory";
 import GenerationDiagnostics from "./GenerationDiagnostics";
-import { fullTime, messageSentAt, messageTimeLabel } from "./message-info.js";
 import {
   activityForReply,
-  finalReply,
   generationStored,
-  hasTextSegments,
-  streamingAnswerOpen,
 } from "./activity";
 import {
   api,
@@ -89,6 +85,7 @@ import { useLocalConversations } from "./useLocalConversations.js";
 import SessionContextMenu from "./SessionContextMenu";
 import { usePanelPresence } from "./usePanelPresence";
 import HomeWelcome from "./HomeWelcome";
+import StartExamples from "./StartExamples";
 import ModelPicker from "./ModelPicker";
 import ModelProviderIcon, { hasProviderLogo } from "./ModelProviderIcon";
 import PermissionPicker, { normalizeApprovalMode } from "./PermissionPicker";
@@ -101,6 +98,7 @@ import "../../web/app/knowledge-refs.js";
 import "../../web/app/knowledge-refs.css";
 import SandboxPicker from "./SandboxPicker";
 import ExecutionMachinePicker from "./ExecutionMachinePicker";
+import { executionLocked } from "./execution-target";
 import { shouldRevealTitle, titleRevealTiming } from "./title-reveal.js";
 import {
   THEME_KEY,
@@ -218,190 +216,9 @@ const readJSON = (key, fallback) => {
     return fallback;
   }
 };
-function MessageTime({ messages, index }) {
-  const date = messageSentAt(messages, index);
-  if (!date) return null;
-  return (
-    <time
-      className="message-time"
-      dateTime={date.toISOString()}
-      title={fullTime(date)}
-    >
-      {messageTimeLabel(date)}
-    </time>
-  );
-}
 function copiedReply(message, generation, live) {
-  const steps = activityForReply(message, generation, live);
-  const text = parseReply(message).message;
-  const reply = hasTextSegments(steps) ? finalReply(text, steps) : text;
-  if (message?.knowledgeReads?.length > 0) {
-    const narrationTexts = steps
-      .filter((s) => s.kind === "text" && s.text)
-      .map((s) => s.text);
-    return formatTextForCopy(reply, message.knowledgeReads, [
-      ...narrationTexts,
-      reply,
-    ]);
-  }
-  return reply;
+  return replyText(message, activityForReply(message, generation, live));
 }
-function ReplyHeading({ message, steps, deferredActivity, outcome }) {
-  return (
-    <div className="reply-heading">
-      <ActivityTrace
-        steps={steps}
-        startedAt={message.startedAt}
-        finishedAt={message.createdAt}
-        interrupted={!!message.unfinished}
-        deferredActivity={deferredActivity}
-        outcome={outcome}
-      />
-    </div>
-  );
-}
-function AssistantTurn({ message, steps, deferredActivity, assets, projectId, sessionId, local, readOnly, onCLIInstall }) {
-  const reply = parseReply(message);
-  const outcome = message.failure || message.unfinished === "AI 助手生成失败，请稍后重试" ? "failed"
-    : message.unfinished === "生成已停止" ? "cancelled"
-    : message.unfinished ? "interrupted"
-    : reply.stopped ? "cancelled"
-    : message.generationId && !local ? "completed" : "";
-  const answer = hasTextSegments(steps)
-    ? finalReply(reply.message, steps)
-    : message;
-  const answerText = typeof answer === "string" ? answer : visibleText(answer);
-  const hasReads =
-    Array.isArray(message.knowledgeReads) && message.knowledgeReads.length > 0;
-  const knowledgeSummary = useMemo(() => {
-    if (!hasReads) return null;
-    const narrationTexts = steps
-      .filter((s) => s.kind === "text" && s.text)
-      .map((s) => s.text);
-    return buildKnowledgeSummary(message.knowledgeReads, [
-      ...narrationTexts,
-      answerText,
-    ]);
-  }, [hasReads, message.knowledgeReads, steps, answerText]);
-  const [highlightedCite, setHighlightedCite] = useState(null);
-  const sourcesRef = useRef(null);
-  const highlightTimer = useRef(null);
-  useEffect(() => () => window.clearTimeout(highlightTimer.current), []);
-  const handleCitationClick = useCallback((citeIndex) => {
-    setHighlightedCite(citeIndex);
-    window.clearTimeout(highlightTimer.current);
-    highlightTimer.current = window.setTimeout(() => setHighlightedCite(null), 2000);
-  }, []);
-  return (
-    <>
-      {hasTextSegments(steps) ? (
-        <ReplyTimeline
-          steps={steps}
-          startedAt={message.startedAt}
-          finishedAt={message.createdAt}
-          deferredActivity={deferredActivity}
-          interrupted={!!message.unfinished}
-          outcome={outcome}
-          knowledgeReads={message.knowledgeReads}
-          knowledgeSummary={knowledgeSummary}
-          onCitationClick={handleCitationClick}
-        />
-      ) : (
-        <ReplyHeading message={message} steps={steps} deferredActivity={deferredActivity} outcome={outcome} />
-      )}
-      <div className="message-body">
-        <RichContent
-          message={answer}
-          assets={assets}
-          projectId={projectId}
-          knowledgeReads={message.knowledgeReads}
-          knowledgeSummary={knowledgeSummary}
-          onCitationClick={handleCitationClick}
-        />
-      </div>
-      <KnowledgeSources
-        knowledgeReads={message.knowledgeReads}
-        text={answerText}
-        summary={knowledgeSummary}
-        highlightedIndex={highlightedCite}
-        containerRef={sourcesRef}
-      />
-      {message.failure && message.generationId && !local ? (
-        <GenerationDiagnostics sessionId={sessionId} generationId={message.generationId} failure={message.failure} onCLIInstall={onCLIInstall} readOnly={readOnly} />
-      ) : message.unfinished ? (
-        <p className="reply-stopped">{uiText("本轮未完成 · ", "Reply unfinished · ")}{displayCLIInstallNotice(message.unfinished)}</p>
-      ) : reply.stopped ? (
-        <p className="reply-stopped">已停止，以上是停止前的内容。</p>
-      ) : null}
-    </>
-  );
-}
-function LiveMessage({ live, generation, finished = false, local = false, readOnly = false, hasKnowledgeRefs = false, approvals = [] }) {
-  const steps = live.activity || [];
-  const textual = hasTextSegments(steps);
-  const outcome = finished ? generation?.status : "";
-  // A streamed paragraph followed by tool calls stays in the process above;
-  // only the paragraph still being written shows as the answer.
-  const answer =
-    live.draftMessage ||
-    (textual
-      ? finished || streamingAnswerOpen(steps)
-        ? finalReply(live.answer, steps)
-        : ""
-      : live.answer);
-  return (
-    <div
-      className={`message assistant ${finished ? "interrupted" : "live"}`}
-      aria-live="polite"
-    >
-      {textual ? (
-        <ReplyTimeline
-          steps={steps}
-          startedAt={generation?.startedAt}
-          finishedAt={generation?.updatedAt}
-          live={!finished}
-          interrupted={finished}
-          outcome={outcome}
-          citationsEnabled={hasKnowledgeRefs}
-          streaming={!finished}
-          approvals={approvals}
-        />
-      ) : (
-        <div className="reply-heading">
-          <ActivityTrace
-            steps={steps}
-            startedAt={generation?.startedAt}
-            finishedAt={generation?.updatedAt}
-            live={!finished}
-            interrupted={finished}
-            outcome={outcome}
-            citationProps={{
-              citationsEnabled: hasKnowledgeRefs,
-              streaming: !finished,
-            }}
-            approvals={approvals}
-          />
-        </div>
-      )}
-      {answer ? (
-        <RichContent
-          message={answer}
-          citationsEnabled={hasKnowledgeRefs}
-          streaming={!finished}
-        />
-      ) : null}
-      {!finished && !local && !readOnly && generation?.id ? <GenerationDiagnostics sessionId={generation.sessionId} generationId={generation.id} compact /> : null}
-      {finished ? (
-        <p className="reply-stopped">
-          {generation?.status === "failed" && generation?.error
-            ? generation.error
-            : "已停止，以上是停止前的内容。"}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 function readIssueMention() {
   const params = new URLSearchParams(location.search);
   const issueId = params.get("mentionIssue") || "";
@@ -479,6 +296,8 @@ export default function App() {
   const [sidebar, setSidebar] = useState(
       () => sidebarViewport().matchMedia("(min-width:1001px)").matches,
     );
+  const sidebarOpenRef = useRef(sidebar);
+  useEffect(() => { sidebarOpenRef.current = sidebar; }, [sidebar]);
   const [panel, setPanel] = useState(false),
     [panelView, setPanelView] = useState("artifacts"),
     [artifactUnread, setArtifactUnread] = useState(0),
@@ -522,6 +341,7 @@ export default function App() {
     try { localStorage.setItem(environmentVisibilityKey, JSON.stringify(next)); } catch {}
   }
   function startNewChat() {
+    if (!sidebarViewport().matchMedia("(min-width:1001px)").matches) setSidebar(false);
     setSidebarTab("personal");
     setIssueDraft(null);
     setIssueMention(null);
@@ -553,6 +373,8 @@ export default function App() {
   const newDraftSlot = issueDraft && issueDraft.projectId === chat.projectId ? "issue:" + issueDraft.issueId : "new:" + chat.projectId;
   const draftKeyPrefix = `agentflow.native-chat.draft.${chat.user?.id || "guest"}.`;
   const draftKey = draftKeyPrefix + (chat.activeId || newDraftSlot);
+  const [restoredDraftKey, setRestoredDraftKey] = useState(null);
+  const draftPending = !chat.user || restoredDraftKey !== draftKey;
   const visibleDraft = useRef(null);
   visibleDraft.current = { key: draftKey, text, attachments, references };
   const approvalOwner = realChat.user?.isGuest ? "guest" : realChat.user?.id;
@@ -711,6 +533,8 @@ export default function App() {
     : "个人对话和已发送的附件仅自己可见。";
   const sessionLoading = !!chat.activeId && chat.session?.id !== chat.activeId;
   const composerLoading = sessionLoading || chat.replyStatePending;
+  const machinePending = !chat.local && !chat.user?.isGuest && !executionLocked(chat.session)
+    && chat.machinesReady === false;
   const hasComposerExecutor = !!chat.executor || chat.local;
   const cliInstalled = isCLIInstallNotice(chat.error);
   const needsExecutor = chat.ready && chat.user && !chat.user.isGuest && !chat.readOnly &&
@@ -846,6 +670,19 @@ export default function App() {
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
+    // Narrowing below the desktop breakpoint hides the sidebar; widening again
+    // restores what the desktop layout showed before (open after a narrow load).
+    let desktopOpen = null;
+    const onBreakpoint = () => {
+      apply();
+      if (!wide.matches) {
+        desktopOpen = sidebarOpenRef.current;
+        setSidebar(false);
+      } else {
+        setSidebar(desktopOpen ?? true);
+        desktopOpen = null;
+      }
+    };
     const onStorage = (event) => {
       if (
         !event.key ||
@@ -854,10 +691,10 @@ export default function App() {
       ) apply();
     };
     apply();
-    wide.addEventListener("change", apply);
+    wide.addEventListener("change", onBreakpoint);
     window.addEventListener("storage", onStorage);
     return () => {
-      wide.removeEventListener("change", apply);
+      wide.removeEventListener("change", onBreakpoint);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -883,22 +720,25 @@ export default function App() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
-  useEffect(() => {
-    if (!chat.user) return;
-    const value = readJSON(draftKey, {});
+  // Restore before paint. A ref alone changes immediately, while the composer
+  // still holds the previous account/project until the next React commit.
+  useLayoutEffect(() => {
+    const key = chat.user ? draftKey : null;
+    const value = key ? (readJSON(key, {}) || {}) : {};
     setText(value.text || "");
     setAttachments(value.attachments || []);
     setReferences(value.references || []);
     draftOrigin.current = value.copiedFrom || null;
-    draftReady.current = draftKey;
-  }, [draftKey, chat.user?.id]);
+    draftReady.current = key;
+    setRestoredDraftKey(key);
+  }, [draftKey, chat.user?.id, !!chat.user]);
   useEffect(() => {
-    if (!chat.user || draftReady.current !== draftKey) return;
+    if (draftPending || draftReady.current !== draftKey) return;
     persistDraft(draftKey, {
       text, attachments, references,
       ...(draftOrigin.current && { copiedFrom: draftOrigin.current }),
     });
-  }, [text, attachments, references, draftKey, chat.user?.id]);
+  }, [text, attachments, references, draftKey, draftPending]);
   // A requirement handed over by the workbench ("创建并去对话澄清") opens a
   // new conversation with the requirement already @-mentioned. It waits for
   // the new conversation's draft to load so the draft does not overwrite it.
@@ -911,6 +751,9 @@ export default function App() {
       if (event.data?.type === "agentflow-chat-resume-quick-access") {
         setQuickAccessOpen(true);
         return;
+      }
+      if (event.data?.type === "agentflow-run-review-updated") {
+        setRunsRefresh((n) => n + 1);
       }
       if (event.data?.type === "agentflow-chat-open-search") {
         setMenu(null);
@@ -1080,7 +923,10 @@ export default function App() {
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
   }, [chat.newChat]);
-  const closeMenu = () => setMenu(null),
+  const closeMenu = () => {
+      setMenu(null);
+      setSessionContext(null);
+    },
     closeDialog = () => {
       setDialog(null);
     };
@@ -1101,6 +947,15 @@ export default function App() {
     setPanel(true);
     setSelectedArtifact(a);
   }
+  function openRunNode(run, nodeId) {
+    openArtifact({
+      kind: "run",
+      id: run.id,
+      runId: run.id,
+      name: run.workflowSnapshot?.name || "LOOP 运行",
+      nodeId,
+    });
+  }
   function navigate(view, options = {}) {
     if (window.parent !== window)
       window.parent.postMessage(
@@ -1112,7 +967,7 @@ export default function App() {
     closeMenu();
   }
   async function submit() {
-    if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftReady.current !== draftKey ||
+    if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftPending || machinePending || draftReady.current !== draftKey ||
         (!chat.activeId && savingDraftApproval.current)) return;
     follow.current = true;
     const snapshot = draftSnapshot({ text, attachments, references });
@@ -1306,6 +1161,8 @@ export default function App() {
   const [collapsedTasks, setCollapsedTasks] = useState({});
   const [expandedTasks, setExpandedTasks] = useState({});
   const [scheduleJobs, setScheduleJobs] = useState([]);
+  const [scheduleLoad, setScheduleLoad] = useState("idle");
+  const [scheduleAttempt, setScheduleAttempt] = useState(0);
   const enabledPromptJobs = scheduleJobs.filter((job) => job.skipDispatch && job.enabled).length;
   const [runningScheduleId, setRunningScheduleId] = useState("");
 
@@ -1337,14 +1194,23 @@ export default function App() {
 
   const loadScheduleJobs = useCallback(() => {
     if (!chat.ready || chat.local) return;
+    const request = new AbortController();
     let alive = true;
-    api("/api/schedule-jobs")
+    const timeout = setTimeout(() => request.abort(), 12000);
+    setScheduleLoad("loading");
+    api("/api/schedule-jobs", { signal: request.signal })
       .then((list) => {
-        if (alive && Array.isArray(list)) setScheduleJobs(list);
+        if (!alive) return;
+        if (!Array.isArray(list)) throw new Error("Invalid schedule response");
+        setScheduleJobs(list);
+        setScheduleLoad("ready");
       })
-      .catch(() => {});
+      .catch(() => { if (alive) setScheduleLoad("error"); })
+      .finally(() => clearTimeout(timeout));
     return () => {
       alive = false;
+      clearTimeout(timeout);
+      request.abort();
     };
   }, [chat.ready, chat.local]);
 
@@ -1352,7 +1218,7 @@ export default function App() {
     if (!chat.ready || chat.local) return;
     if (sidebarTab !== "scheduled" && !isViewingScheduled) return;
     return loadScheduleJobs();
-  }, [chat.ready, chat.local, sidebarTab, isViewingScheduled, loadScheduleJobs]);
+  }, [chat.ready, chat.local, sidebarTab, isViewingScheduled, loadScheduleJobs, scheduleAttempt]);
 
   async function runScheduledJobNow(jobId) {
     if (!jobId || runningScheduleId) return;
@@ -1613,7 +1479,7 @@ export default function App() {
           }
           setSessionContext(null);
           chat.open(s.id);
-          if (innerWidth < 850) setSidebar(false);
+          if (!sidebarViewport().matchMedia("(min-width:1001px)").matches) setSidebar(false);
         }}
       >
         <span
@@ -1845,6 +1711,14 @@ export default function App() {
         <div className="header-actions">
           {chat.session ? (
             <>
+              {chat.session.runNodeReview && conversationRuns.some(({ id }) => id === chat.session.runId) ? (
+                <IconButton label="查看原 LOOP 节点" onClick={() => openRunNode(
+                  conversationRuns.find(({ id }) => id === chat.session.runId),
+                  chat.session.runNodeReview.nodeId,
+                )}>
+                  <HarnessIcon name="workflow" size={16} />
+                </IconButton>
+              ) : null}
               {conversationStarted ? <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} /> : null}
               {projectName ? (
                 <div className="menu-anchor conversation-project-anchor">
@@ -2110,6 +1984,14 @@ export default function App() {
                     + 新建
                   </button>
                 </div>
+                {scheduleLoad === "error" ? (
+                  <div role="alert" className="schedule-retry">
+                    {uiText("无法更新任务列表", "Could not refresh tasks")}
+                    <button type="button" onClick={() => setScheduleAttempt(value => value + 1)}>
+                      {uiText("重试", "Retry")}
+                    </button>
+                  </div>
+                ) : null}
                 {scheduledGroupMode === "task" ? (
                   scheduledTaskGroups.length ? (
                     scheduledTaskGroups.map((group) => {
@@ -2247,7 +2129,7 @@ export default function App() {
                   ) : (
                     <div className="empty-session-list">
                       <p className="end-label">
-                        {chat.ready ? "还没有定时任务会话" : "正在连接…"}
+                        {chat.user?.isGuest ? uiText("登录后查看历史会话","Sign in to see your conversations") : scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? uiText("还没有定时任务会话","No scheduled conversations yet") : uiText("正在连接…","Connecting…")}
                       </p>
                     </div>
                   )
@@ -2281,7 +2163,7 @@ export default function App() {
                     ) : (
                       <div className="empty-session-list">
                         <p className="end-label">
-                          {chat.ready ? "还没有定时任务会话" : "正在连接…"}
+                          {chat.user?.isGuest ? uiText("登录后查看历史会话","Sign in to see your conversations") : scheduleLoad === "error" ? null : chat.ready && scheduleLoad !== "loading" ? uiText("还没有定时任务会话","No scheduled conversations yet") : uiText("正在连接…","Connecting…")}
                         </p>
                       </div>
                     )}
@@ -2379,15 +2261,22 @@ export default function App() {
                 {!sidebarSections.pinnedSessions.length &&
                 !sidebarSections.groups.length ? (
                   <div className="empty-session-list">
-                    <p className="end-label">
-                      {chat.ready
+                    {chat.ready && !archived && !mineOnly ? (
+                      <div className="history-empty">
+                        <HarnessIcon name="chat" size={16} aria-hidden="true" />
+                        <span>{uiText("新对话会保存在这里", "New chats will appear here")}</span>
+                      </div>
+                    ) : <p className="end-label">
+                      {chat.user?.isGuest
+                        ? uiText("登录后查看历史会话","Sign in to see your conversations")
+                        : chat.ready
                         ? archived
                           ? "还没有归档会话"
                           : mineOnly
                             ? "还没有你参与的会话"
                             : "还没有会话"
                         : "正在连接…"}
-                    </p>
+                    </p>}
                   </div>
                 ) : null}
               </>
@@ -2395,7 +2284,7 @@ export default function App() {
           </div>
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
-              <span>{uiText(
+              <span>{scheduleLoad === "ready" && uiText(
                 `${enabledPromptJobs} 个任务启用中`,
                 `${enabledPromptJobs} ${enabledPromptJobs === 1 ? "task" : "tasks"} enabled`,
               )}</span>
@@ -2522,83 +2411,52 @@ export default function App() {
                       />
                     ) : null}
                     {message.role === "user" ? (
-                    <div className="message-body">
-                        <>
-                          <div className="message-author">
-                            <Avatar
-                              person={authorFor(
-                                message,
-                                chat.session,
-                                chat.users,
-                              )}
-                            />
-                            <span data-i18n-skip="">
-                              {
-                                authorFor(message, chat.session, chat.users)
-                                  .name
-                              }
-                            </span>
-                            <MessageTime messages={messages} index={index} />
-                          </div>
-                          <div className="user-bubble" data-i18n-skip="">{message.content}</div>
-                          {message.references?.length ? (
-                            <div className="message-references">
-                              {message.references.map((ref) => (
-                                <span
-                                  key={ref.type + ref.id}
-                                  data-i18n-skip=""
-                                  title={ref.type === "element" ? elementTitle(ref) : undefined}
-                                >
-                                  {ref.type === "element" ? (
-                                    <HarnessIcon name="crosshair" size={12} />
-                                  ) : (
-                                    "@"
-                                  )}
-                                  {ref.name || ref.id}
-                                </span>
-                              ))}
-                            </div>
+                      <UserTurn
+                        message={message}
+                        messages={messages}
+                        index={index}
+                        session={chat.session}
+                        users={chat.users}
+                      >
+                        <div className="user-actions">
+                          {!chat.readOnly ? (
+                            <>
+                              <IconButton
+                                label="编辑消息"
+                                disabled={chat.busy || !!chat.session?.messagesPartial}
+                                onClick={() =>
+                                  setDialog({
+                                    type: "edit",
+                                    index,
+                                    value: message.content,
+                                    fork: false,
+                                  })
+                                }
+                              >
+                                <HarnessIcon name="edit" size={14} />
+                              </IconButton>
+                              <IconButton
+                                label="从此处创建分支"
+                                disabled={chat.busy || !!chat.session?.messagesPartial}
+                                onClick={() =>
+                                  setDialog({
+                                    type: "edit",
+                                    index,
+                                    value: message.content,
+                                    fork: true,
+                                  })
+                                }
+                              >
+                                <HarnessIcon name="branch" size={14} />
+                              </IconButton>
+                            </>
                           ) : null}
-                          <div className="user-actions">
-                            {!chat.readOnly ? (
-                              <>
-                                <IconButton
-                                  label="编辑消息"
-                                  disabled={chat.busy || !!chat.session?.messagesPartial}
-                                  onClick={() =>
-                                    setDialog({
-                                      type: "edit",
-                                      index,
-                                      value: message.content,
-                                      fork: false,
-                                    })
-                                  }
-                                >
-                                  <HarnessIcon name="edit" size={14} />
-                                </IconButton>
-                                <IconButton
-                                  label="从此处创建分支"
-                                  disabled={chat.busy || !!chat.session?.messagesPartial}
-                                  onClick={() =>
-                                    setDialog({
-                                      type: "edit",
-                                      index,
-                                      value: message.content,
-                                      fork: true,
-                                    })
-                                  }
-                                >
-                                  <HarnessIcon name="branch" size={14} />
-                                </IconButton>
-                              </>
-                            ) : null}
-                            <CopyButton
-                              value={message.content}
-                              label="复制消息"
-                            />
-                          </div>
-                        </>
-                    </div>
+                          <CopyButton
+                            value={message.content}
+                            label="复制消息"
+                          />
+                        </div>
+                      </UserTurn>
                     ) : null}
                     {message.attachments?.length ? (
                       <div className="message-attachments">
@@ -2689,15 +2547,7 @@ export default function App() {
                 users={chat.users}
                 readOnly={chat.readOnly}
                 onChanged={() => setRunsRefresh((n) => n + 1)}
-                onOpenNode={(run, nodeId) =>
-                  openArtifact({
-                    kind: "run",
-                    id: run.id,
-                    runId: run.id,
-                    name: run.workflowSnapshot?.name || "LOOP 运行",
-                    nodeId,
-                  })
-                }
+                onOpenNode={openRunNode}
                 onAsk={(item) => {
                   setText(displayCopy(
                     `运行 ${item.runId} 的「${item.nodeName}」节点${item.kind === "failed" ? "失败了" : "在等待人工确认"}，帮我分析具体卡在哪里、原因是什么、需要谁做什么。`,
@@ -2709,13 +2559,13 @@ export default function App() {
               />
           </MessageHistory>
         ) : (
-          <HomeWelcome />
+          <HomeWelcome needsModel={needsExecutor} />
         )}
         <div className="composer-region">
           <div className="composer-column">
             {chat.error && !(chat.generation?.failure && chat.error === chat.generation.error) ? (
               <div className={cliInstalled ? "chat-error cli-install-success" : "chat-error"}>
-                <span role={cliInstalled ? "status" : "alert"}>{displayCLIInstallNotice(chat.error)}</span>
+                <span role={cliInstalled ? "status" : "alert"}>{displayCLIInstallNotice(chat.error, { firstUse: !chat.activeId })}</span>
                 <CredentialAction text={chat.error} />
                 <CLIInstallAction text={chat.error} onResult={chat.adoptCLIInstall} />
                 <IconButton label="关闭提示" onClick={() => chat.setError("")}>
@@ -2727,10 +2577,9 @@ export default function App() {
               <div className="runtime-cli-notice">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
                 <span role="status" data-i18n-skip="">
-                  {uiText(
-                    `${chat.missingServerCLI.name} 未安装在平台服务器上。${chat.missingServerCLI.serverInstallable ? "" : "请联系管理员安装。"}`,
-                    `${chat.missingServerCLI.name} is not installed on the platform server.${chat.missingServerCLI.serverInstallable ? "" : " Ask an administrator to install it."}`,
-                  )}
+                  {chat.missingServerCLI.serverInstallable
+                    ? uiText(`首次使用需要安装 ${chat.missingServerCLI.name}。草稿会为你保留。`, `Install ${chat.missingServerCLI.name} to get started. Your draft will be kept.`)
+                    : uiText(`请联系管理员在服务器上安装 ${chat.missingServerCLI.name}。`, `Ask your administrator to install ${chat.missingServerCLI.name} on the server.`)}
                 </span>
                 {chat.missingServerCLI.serverInstallable ? (
                   <CLIInstallAction
@@ -2741,7 +2590,7 @@ export default function App() {
                 ) : null}
               </div>
             ) : null}
-            {needsExecutor ? (
+            {needsExecutor && chat.activeId ? (
               <div className="credential-notice" role="status">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
                 <span>添加一个执行器即可开始对话</span>
@@ -2835,7 +2684,7 @@ export default function App() {
                             ? projectName
                             : chat.activeId
                               ? "绑定项目"
-                              : "选择项目"}
+                              : uiText("个人对话", "Personal chat")}
                         </span>
                         <HarnessIcon name="chevron-down" size={12} />
                       </button>
@@ -2868,7 +2717,7 @@ export default function App() {
                   onResume={chat.resumeQueue}
                   onSendNow={chat.sendNow}
                 />
-                <div className="composer">
+                <div className="composer" aria-busy={draftPending} inert={draftPending}>
                   {attachments.length || pendingAttachments.length ? (
                     <div className="composer-attachments">
                       {pendingAttachments.map((a) => (
@@ -2952,7 +2801,8 @@ export default function App() {
                     textareaProps={{
                       "aria-label": "消息",
                       rows: 2,
-                      placeholder: chat.activeId ? "告诉我接下来想做点什么" : "聊聊你的想法，或交给我一件事",
+                      disabled: draftPending,
+                      placeholder: draftPending ? uiText("正在恢复草稿…", "Restoring draft…") : chat.activeId ? "告诉我接下来想做点什么" : uiText("描述你想完成的任务，或从下方选一个示例…", "Describe a task, or try an example below…"),
                       onInput: (e) => {
                         e.target.style.height = "auto";
                         e.target.style.height = Math.min(e.target.scrollHeight, 220) + "px";
@@ -3058,6 +2908,7 @@ export default function App() {
                         onOpenChange={(open) => setMenu(open ? { type: "executor" } : null)}
                       />
                     ) : null}
+                    {!needsExecutor || chat.activeId ? <>
                     <ModelPicker
                       models={hasComposerExecutor ? chat.models : []}
                       disabled={composerLoading || !hasComposerExecutor}
@@ -3082,6 +2933,7 @@ export default function App() {
                       open={menu?.type === "effort"}
                       onOpenChange={(open) => setMenu(open ? { type: "effort" } : null)}
                     />
+                    </> : null}
                     <PermissionPicker
                       disabled={sessionLoading || isWorkflowDraftRequest}
                       value={isWorkflowDraftRequest ? "confirm" : approval}
@@ -3106,13 +2958,27 @@ export default function App() {
                         <HarnessIcon name="chat-stop" size={14} />
                       </button>
                     ) : null}
-                    {!chat.busy || text.trim() || attachments.length ? (
+                    {machinePending && chat.machineError ? (
+                      <button type="button" className="connect-model" title={chat.machineError}
+                        onClick={() => void chat.refreshMachines()}>
+                        <HarnessIcon name="refresh" size={16} />
+                        {uiText("重连执行环境", "Reconnect")}
+                      </button>
+                    ) : needsExecutor && !chat.activeId ? (
+                      <button type="button" className="connect-model" onClick={() => openCredentialSettings("executors")}>
+                        <HarnessIcon name="sparkles" size={16} />
+                        {uiText("连接模型", "Connect a model")}
+                      </button>
+                    ) : !chat.busy || text.trim() || attachments.length ? (
                       <button
                         className="send-button"
                         aria-label={chat.busy ? "排队发送" : "发送消息"}
-                        title={chat.busy ? "当前回复结束后自动发送" : undefined}
+                        title={machinePending ? uiText("正在连接执行环境…", "Connecting to the execution environment…") :
+                          chat.busy ? "当前回复结束后自动发送" : undefined}
+                        aria-busy={machinePending}
                         disabled={
                           !chat.ready ||
+                          machinePending ||
                           !!chat.session?.messagesPartial ||
                           !hasComposerExecutor ||
                           !!chat.missingServerCLI ||
@@ -3135,47 +3001,29 @@ export default function App() {
           </div>
         </div>
         {!chat.activeId && !chat.readOnly ? (
-          <section className="home-starters" aria-label="可以这样开始">
-            <div className="home-starter-grid">
-              {homeStarters.map((starter, index) => (
-                <button
-                  type="button"
-                  className={`home-starter home-starter-${starter.tone}`}
-                  data-starter={starter.id}
-                  key={starter.id || starter.title}
-                  style={{ "--card-index": index }}
-                  onClick={() => handleStarter(starter)}
-                >
-                  <span className="home-starter-top">
-                    <span className="home-starter-icon">
-                      <HarnessIcon name={starter.icon} size={21} />
+          <div className="home-starters">
+            <StartExamples onUse={useStarter} draftPending={draftPending}>
+              {homeStarters.map((starter) => {
+                const connected = starter.id === "quick-access" && chat.projectId &&
+                  (completedSetupProject === chat.projectId || (currentProject?.workflowId && currentProject?.defaultRepositoryId));
+                return (
+                  <button type="button" data-starter={starter.id} key={starter.id} disabled={draftPending}
+                    title={displayCopy(starter.description)} onClick={() => handleStarter(starter)}>
+                    <span className="tool-glyph"><HarnessIcon name={starter.icon} size={19} /></span>
+                    <span className="tool-caption">
+                      <strong>{connected ? uiText("查看项目配置", "Project setup") : displayCopy(starter.title)}</strong>
+                      <span>{starter.id === "quick-access"
+                        ? uiText("管理仓库、模型和默认流程", "Repositories, models and defaults")
+                        : starter.id === "environment"
+                          ? uiText("起草一条环境检查请求", "Draft an environment check")
+                          : uiText("起草一条流程推荐请求", "Draft a workflow request")}</span>
                     </span>
-                    <HarnessIcon
-                      name="chevron-right"
-                      className="home-starter-arrow"
-                      size={16}
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <strong>{starter.title}</strong>
-                  <span className="home-starter-description">
-                    {starter.description}
-                  </span>
-                  <span className="home-starter-action">
-                    {starter.id === "quick-access" && completedSetupProject && completedSetupProject === chat.projectId
-                      ? "本项目已完成接入 · 查看配置"
-                      : starter.id === "quick-access" && currentProject?.workflowId && currentProject?.defaultRepositoryId
-                        ? "已绑定仓库和流程 · 查看配置"
-                      : currentStarter?.id === starter.id
-                        ? "已填入 · 补充后发送"
-                        : !chat.projectId && starter.id !== "quick-access"
-                          ? "先选择项目"
-                          : starter.action}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
+                    <HarnessIcon name="chevron-right" size={14} />
+                  </button>
+                );
+              })}
+            </StartExamples>
+          </div>
         ) : null}
       </main>
       {artifactPresence.mounted ? (
@@ -3198,6 +3046,7 @@ export default function App() {
           onBrowserRequestHandled={browserRequestHandled}
           onAddElement={chat.readOnly ? null : addElementReference}
           onPrepareWorkflowDraft={canPrepareWorkflowDraft && !chat.busy && !uploading ? prepareWorkflowDraft : null}
+          onRunChanged={() => setRunsRefresh((n) => n + 1)}
           onClose={() => setPanel(false)}
         />
       ) : null}
@@ -3353,7 +3202,7 @@ export default function App() {
             </>
           ) : dialog.type === "advanced" ? (
             <>
-              <p className="muted">默认自动使用项目配置的环境，无需选择。以下设置只影响你的界面。</p>
+              <p className="muted">首次打开工作区时优先使用手动选择的环境，其次使用项目默认沙箱。两者都未设置时由 Agent 选择。</p>
               <label className="settings-row">
                 <span>显示运行环境选择</span>
                 <HarnessSelect
@@ -3363,7 +3212,7 @@ export default function App() {
                   options={[{ value: "hide", label: "隐藏（默认）" }, { value: "show", label: "显示" }]}
                 />
               </label>
-              <p className="muted">开启后，可在项目旁调整对话的运行环境。隐藏入口不会改变已选环境或已有工作区。</p>
+              <p className="muted">开启后，点击项目名右侧的「由 Agent 选择」或环境名称即可切换。新对话的入口在输入框上方，已有对话的入口在顶部。</p>
             </>
           ) : dialog.type === "settings" ? (
             <>
@@ -3413,6 +3262,7 @@ export default function App() {
         defaultModel={chat.model}
         sponsoredModel={chat.sponsoredModel}
         sponsoredModels={chat.sponsoredModels}
+        sharedEngines={chat.sharedEngines}
         onClose={closeQuickAccess}
         onOpenView={(view) => navigate(view)}
         onCredentialsSaved={chat.refreshCredentials}

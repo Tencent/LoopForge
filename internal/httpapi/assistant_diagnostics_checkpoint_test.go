@@ -125,10 +125,6 @@ func TestAssistantTickRunningGenerationThrottlesIdleHeartbeats(t *testing.T) {
 		return at
 	}
 
-	oldInterval := assistantGenerationHeartbeatInterval
-	assistantGenerationHeartbeatInterval = 30 * time.Millisecond
-	t.Cleanup(func() { assistantGenerationHeartbeatInterval = oldInterval })
-
 	rec := newAssistantGenerationRecorder(g)
 	defer rec.close()
 	var lastVersion uint64
@@ -140,8 +136,8 @@ func TestAssistantTickRunningGenerationThrottlesIdleHeartbeats(t *testing.T) {
 	}
 	firstLease := leaseAt()
 
-	// Immediate idle tick skips the DB write.
-	time.Sleep(5 * time.Millisecond)
+	// Keep the real heartbeat interval. The database read and scheduling can
+	// themselves take longer than a short test-only interval on busy workers.
 	snap, ver = rec.snapshotWithVersion()
 	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
 		t.Fatal(err)
@@ -175,7 +171,7 @@ func TestAssistantTickRunningGenerationThrottlesIdleHeartbeats(t *testing.T) {
 	}
 
 	// After the heartbeat interval, even an idle tick renews the lease.
-	time.Sleep(35 * time.Millisecond)
+	lastCheckpoint = lastCheckpoint.Add(-assistantGenerationHeartbeatInterval)
 	snap, ver = rec.snapshotWithVersion()
 	if err := h.tickRunningGeneration(snap, ver, &lastVersion, &lastCheckpoint, rec.diagnostics); err != nil {
 		t.Fatal(err)

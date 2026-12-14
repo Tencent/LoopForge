@@ -3,10 +3,13 @@ package httpapi
 import (
 	"agentflow/internal/domain"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const assistantActivityByteLimit = 512 << 10
@@ -22,6 +25,11 @@ type assistantActivityLog struct {
 	bytes        int
 	truncated    bool
 	complete     bool
+	// round and roundText mark where the current CLI run began: events from
+	// index round on, plus text appended to a text event that ended at
+	// roundText, belong to it. See startRound.
+	round     int
+	roundText string
 }
 
 func (l *assistantActivityLog) add(event assistantStreamEvent) {
@@ -87,6 +95,24 @@ func (l *assistantActivityLog) add(event assistantStreamEvent) {
 		event.Output = truncateRunes(event.Output, 8000)
 		event.Text = truncateRunes(event.Text, 32000)
 		event.Detail = truncateRunes(event.Detail, 4000)
+	}
+	if event.Kind == "tool" && event.ArgumentBytes > 0 {
+		// Checkpoints only need the latest count. Never append one history
+		// record per progress pulse or replace a verified tool detail.
+		for i := len(l.events) - 1; i >= 0; i-- {
+			step := &l.events[i]
+			if step.ID != event.ID || step.Parent != event.Parent {
+				continue
+			}
+			if step.Kind == "toolDone" {
+				return
+			}
+			if step.Kind == "tool" && step.Tool == event.Tool {
+				step.ArgumentBytes = max(step.ArgumentBytes, event.ArgumentBytes)
+				return
+			}
+		}
+		return
 	}
 	if event.Kind == "tool" && event.Tool == assistantDockerBuildTool && event.ID != "" {
 		for i := len(l.events) - 1; i >= 0; i-- {
@@ -223,14 +249,18 @@ func (l *assistantActivityLog) appendTextLocked(event assistantStreamEvent) {
 
 func (l *assistantActivityLog) dropTextLocked() {
 	kept := make([]domain.AssistantActivityEvent, 0, len(l.events))
-	used := 0
-	for _, event := range l.events {
+	used, round := 0, 0
+	for i, event := range l.events {
 		if event.Kind == "text" {
 			continue
 		}
 		kept = append(kept, event)
 		used += assistantActivityDetailBytes(event)
+		if i < l.round {
+			round++
+		}
 	}
+	l.round, l.roundText = round, ""
 	l.events = kept
 	l.bytes = used
 	l.tail.Reset()
@@ -254,13 +284,41 @@ func replyCompact(text string) string {
 	return strings.Join(strings.Fields(text), "")
 }
 
-// replyRicher keeps the copy that still has its spaces and line breaks when
-// two strings are the same once whitespace is ignored.
-func replyRicher(primary, alternate string) string {
-	if len(alternate) > len(primary) {
-		return alternate
+// When only whitespace differs, keep richer Markdown layout. A change to a
+// word boundary or a quoted value is an actual correction from the final reply.
+// A fence marker delimits a block. Compare the words and literals inside it individually.
+// Quoted literals are single-line: a lone apostrophe in a comment (# don't …) or
+// contraction inside a code block must not absorb the rest of the block up to the
+// next matching quote on a later line. The same holds for a lone backtick
+// (// split on the ` rune) inside a code block.
+var replyContentTokens = regexp.MustCompile("`{3,}" + `|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|` + "`[^`\n]*`" + `|[\pL\pN_]+`)
+
+// Some CLIs fold a newline and its indentation to a space in the final
+// rendering of a code literal. Preserve every other character, including
+// multiple spaces on the same line, when deciding whether it was reflowed.
+var replyLineBreak = regexp.MustCompile("[ \\t]*(?:\\r?\\n[ \\t]*)+")
+
+func replyCodeLinesFolded(streamed, final string) bool {
+	return strings.Contains(streamed, "`") && strings.Count(streamed, "\n") > strings.Count(final, "\n") &&
+		replyLineBreak.ReplaceAllString(streamed, " ") == replyLineBreak.ReplaceAllString(final, " ")
+}
+
+func replyRicher(streamed, final string) string {
+	if replyCodeLinesFolded(streamed, final) {
+		return streamed
 	}
-	return primary
+	if len(final) >= len(streamed) || !replySameContent(streamed, final) {
+		return final
+	}
+	return streamed
+}
+
+// replySameContent reports whether two texts differ only in layout
+// whitespace: the same words in the same order, and identical quoted or
+// code literals.
+func replySameContent(a, b string) bool {
+	return a == b || (replyCompact(a) == replyCompact(b) &&
+		slices.Equal(replyContentTokens.FindAllString(a, -1), replyContentTokens.FindAllString(b, -1)))
 }
 
 func replyParagraphs(text string) []string {
@@ -278,12 +336,12 @@ func replyParagraphs(text string) []string {
 func dropRepeatedReply(text string) string {
 	parts := replyParagraphs(text)
 	originalCount := len(parts)
-	for len(parts) >= 2 && replyCompact(parts[len(parts)-1]) == replyCompact(parts[len(parts)-2]) {
+	for len(parts) >= 2 && replySameContent(parts[len(parts)-1], parts[len(parts)-2]) {
 		parts = parts[:len(parts)-1]
 	}
 	if len(parts) >= 2 && len(parts)%2 == 0 {
 		mid := len(parts) / 2
-		if replyCompact(strings.Join(parts[:mid], "\n\n")) == replyCompact(strings.Join(parts[mid:], "\n\n")) {
+		if replySameContent(strings.Join(parts[:mid], "\n\n"), strings.Join(parts[mid:], "\n\n")) {
 			parts = parts[:mid]
 		}
 	}
@@ -305,6 +363,11 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 			continue
 		}
 		if text := strings.TrimSpace(event.Text); text != "" && !assistantCLINoticeText(text) {
+			// Some CLIs announce the next tool just before the last punctuation delta.
+			if len(parts) > 0 && strings.Trim(text, "。！？；，、：") == "" {
+				parts[len(parts)-1] += text
+				continue
+			}
 			parts = append(parts, strings.Trim(event.Text, "\r\n"))
 		}
 	}
@@ -326,6 +389,9 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 		if replyCompact(repeated) == compactJoined {
 			return replyRicher(joined, repeated)
 		}
+		if rest, ok := cutReplyParagraph(repeated, joined); ok && rest != "" && replyCodeLinesFolded(joined, repeated[:len(repeated)-len(rest)]) {
+			return joined + rest
+		}
 		return repeated
 	}
 	// The CLI result is usually only the last paragraph, sometimes with a
@@ -333,19 +399,80 @@ func assistantVisibleReply(final string, events []domain.AssistantActivityEvent)
 	// paragraph and append just the new tail.
 	last := parts[len(parts)-1]
 	if replyCompact(final) == replyCompact(last) {
-		if len(final) > len(last) && strings.HasSuffix(joined, last) {
-			return strings.TrimSuffix(joined, last) + final
-		}
-		return joined
+		return strings.TrimSuffix(joined, last) + replyRicher(last, final)
 	}
-	if strings.HasPrefix(final, last) {
-		suffix := trimAssistantReplyText(strings.TrimPrefix(final, last))
-		if suffix == "" || replyCompact(suffix) == replyCompact(last) {
+	if suffix, ok := strings.CutPrefix(final, last); ok {
+		if replyCompact(suffix) == replyCompact(last) {
 			return joined
 		}
-		return dropRepeatedReply(joined + "\n\n" + suffix)
+		// The stream may stop inside a number or word. The final reply
+		// already supplies the exact boundary before its remaining text.
+		return dropRepeatedReply(joined + suffix)
+	}
+	// A turn that switches phases (opening a workspace, falling back to the
+	// platform, a handoff) streams every phase, while the result of the last
+	// phase repeats all of that phase's paragraphs, sometimes glued together
+	// without the blank line. Match it against the trailing paragraphs,
+	// down to the last segment alone: one segment can hold several
+	// paragraphs that the result glues together.
+	for i := 1; i < len(parts); i++ {
+		rest, ok := cutReplyPhase(final, parts[i:])
+		if !ok {
+			continue
+		}
+		if rest == "" {
+			return joined
+		}
+		return dropRepeatedReply(joined + rest)
 	}
 	return dropRepeatedReply(joined + "\n\n" + final)
+}
+
+// A CLI may glue paragraphs together at a phase boundary, and its result can
+// differ from the streamed text in layout whitespace (a trailing space, a
+// doubled space between words). Such a paragraph is the same paragraph; a
+// changed word boundary or literal is not (see replySameContent).
+func cutReplyPhase(text string, parts []string) (string, bool) {
+	matched := false
+	for _, part := range parts {
+		for _, paragraph := range replyParagraphs(part) {
+			var ok bool
+			if text, ok = cutReplyParagraph(text, paragraph); !ok {
+				return "", false
+			}
+			matched = true
+		}
+	}
+	return text, matched
+}
+
+// cutReplyParagraph removes paragraph from the start of text, skipping
+// whitespace in text, and returns what follows when the consumed prefix has
+// the same content as paragraph.
+func cutReplyParagraph(text, paragraph string) (string, bool) {
+	want := replyCompact(paragraph)
+	if want == "" {
+		return "", false
+	}
+	end := len(text)
+	for i, r := range text {
+		if want == "" {
+			end = i
+			break
+		}
+		if unicode.IsSpace(r) {
+			continue
+		}
+		head, size := utf8.DecodeRuneInString(want)
+		if head != r {
+			return "", false
+		}
+		want = want[size:]
+	}
+	if want != "" || (!replySameContent(text[:end], paragraph) && !replyCodeLinesFolded(paragraph, text[:end])) {
+		return "", false
+	}
+	return text[end:], true
 }
 
 // stripAssistantCLINotices drops the CLI's "Tool ... does not exist" lines
@@ -385,6 +512,38 @@ func transcriptWorthKeeping(text string, events []domain.AssistantActivityEvent)
 	}
 	return false
 }
+
+// startRound marks the start of another CLI run in the same turn, such as
+// the continuation after a progress-only reply. Text the CLI streams next may
+// still be appended to the last text event.
+func (l *assistantActivityLog) startRound() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.round, l.roundText = len(l.events), ""
+	if n := len(l.events); n > 0 && l.events[n-1].Kind == "text" {
+		l.roundText = l.events[n-1].Text
+	}
+}
+
+// roundEvents returns what the current CLI run recorded. A continuation is
+// judged by its own text and tools: joined with the plan the previous run
+// ended with, its answer would read as more of that plan.
+func (l *assistantActivityLog) roundEvents() []domain.AssistantActivityEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	start := min(l.round, len(l.events))
+	var out []domain.AssistantActivityEvent
+	if start > 0 && l.roundText != "" {
+		if last := l.events[start-1]; last.Kind == "text" {
+			if rest, ok := strings.CutPrefix(last.Text, l.roundText); ok && strings.TrimSpace(rest) != "" {
+				last.Text = rest
+				out = append(out, last)
+			}
+		}
+	}
+	return append(out, l.events[start:]...)
+}
+
 func (l *assistantActivityLog) snapshot() []domain.AssistantActivityEvent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -431,4 +590,36 @@ func (l *assistantActivityLog) forUser(user domain.User) []domain.AssistantActiv
 		out[i] = publicAssistantEvent(out[i], user)
 	}
 	return out
+}
+
+// assistantProgressText is the part of a reply that tells whether the turn
+// stopped at a progress note. Most CLIs report only the text written after
+// their last tool call as the result, but Cursor joins every paragraph of the
+// turn, so a reply that opened with "我先…" before calling tools still starts
+// with that plan after the answer followed. Judge Main Bot's text after its
+// last tool call, as the other CLIs report it; without a tool call, the text
+// Main Bot wrote in events is judged, and without any such text the whole
+// reply is. events are those of the current CLI run: a continuation that
+// answers without tools must not be read together with the plan the previous
+// run ended with, which a streamed reply still carries.
+func assistantProgressText(message string, events []domain.AssistantActivityEvent) string {
+	last := -1
+	for i, event := range events {
+		if event.Kind == "tool" && event.Parent == "" {
+			last = i
+		}
+	}
+	var parts []string
+	for _, event := range events[last+1:] {
+		if event.Kind != "text" || event.Parent != "" {
+			continue
+		}
+		if text := strings.TrimSpace(event.Text); text != "" && !assistantCLINoticeText(text) {
+			parts = append(parts, text)
+		}
+	}
+	if len(parts) == 0 {
+		return message
+	}
+	return strings.Join(parts, "\n\n")
 }

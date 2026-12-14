@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +33,34 @@ func IsAgentCLIKind(kind string) bool {
 	return slices.ContainsFunc(AgentCLIExecutorKinds, func(k string) bool {
 		return strings.EqualFold(k, kind)
 	})
+}
+
+// Shared model credential engines: the CLIs whose API Key a platform
+// administrator may share with members who configured none of their own
+// (平台管理 → 共享模型 Key). The agent CLIs above are excluded because their
+// model configuration lives in a private HOME that only personal credentials
+// fill. The order is the switch order on that page.
+const (
+	SharedModelProviderCodeBuddy = "codebuddy"
+	SharedModelProviderCodex     = "codex"
+	SharedModelProviderClaude    = "claude-code"
+)
+
+var SharedModelProviders = []string{SharedModelProviderCodeBuddy, SharedModelProviderCodex, SharedModelProviderClaude}
+
+// NormalizeSharedModelProvider accepts the shared-credential engine names,
+// including the "claude" alias older personal settings used, and returns the
+// canonical one.
+func NormalizeSharedModelProvider(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", SharedModelProviderCodeBuddy:
+		return SharedModelProviderCodeBuddy, true
+	case SharedModelProviderCodex:
+		return SharedModelProviderCodex, true
+	case "claude", SharedModelProviderClaude:
+		return SharedModelProviderClaude, true
+	}
+	return "", false
 }
 
 // ValidateAgentEffort checks a role's reasoning-effort choice against the
@@ -99,6 +128,61 @@ type AgentDefinition struct {
 	ArtifactOutputs   []ArtifactContract       `json:"artifactOutputs,omitempty"`
 	Verification      []VerificationGate       `json:"verification"`
 	UpdatedAt         time.Time                `json:"updatedAt"`
+}
+
+// AgentContentChanges carries the fields expressly changed in a role draft.
+// An omitted binding list is kept, and an empty list clears the bindings.
+type AgentContentChanges struct {
+	Name        *string   `json:"name,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	Prompt      *string   `json:"prompt,omitempty"`
+	Rules       *[]string `json:"rules,omitempty"`
+	Skills      *[]string `json:"skills,omitempty"`
+	MCPServers  *[]string `json:"mcpServers,omitempty"`
+}
+
+func (c AgentContentChanges) Validate() error {
+	if c.Name == nil && c.Description == nil && c.Prompt == nil && c.Rules == nil && c.Skills == nil && c.MCPServers == nil {
+		return errors.New("role changes require a text field or a binding list")
+	}
+	if c.Name != nil && strings.TrimSpace(*c.Name) == "" {
+		return errors.New("role name cannot be empty")
+	}
+	for _, list := range []*[]string{c.Rules, c.Skills, c.MCPServers} {
+		if list == nil {
+			continue
+		}
+		seen := make(map[string]bool, len(*list))
+		for _, id := range *list {
+			key := strings.ToLower(id)
+			if id == "" || strings.TrimSpace(id) != id || seen[key] {
+				return fmt.Errorf("invalid or repeated asset ID %q", id)
+			}
+			seen[key] = true
+		}
+	}
+	return nil
+}
+
+func (c AgentContentChanges) Apply(v *AgentDefinition) {
+	if c.Name != nil {
+		v.Name = strings.TrimSpace(*c.Name)
+	}
+	if c.Description != nil {
+		v.Description = *c.Description
+	}
+	if c.Prompt != nil {
+		v.Prompt = *c.Prompt
+	}
+	if c.Rules != nil {
+		v.Rules = *c.Rules
+	}
+	if c.Skills != nil {
+		v.Skills = *c.Skills
+	}
+	if c.MCPServers != nil {
+		v.MCPServers = *c.MCPServers
+	}
 }
 
 // AgentHook is a role-scoped lifecycle script. The runtime compiles the common

@@ -93,6 +93,7 @@ describe("conversation hooks", () => {
       expect(postMessage).not.toHaveBeenCalledWith(visible, location.origin);
       await act(async () => auth.resolve());
       await waitFor(() => expect(postMessage).toHaveBeenCalledWith(visible, location.origin));
+      await waitFor(() => expect(result.current.sessions.map(row => row.id)).toEqual(["s1"]));
       expect(result.current.session).toBeNull();
       expect(result.current.ready).toBe(false);
       expect(postMessage).not.toHaveBeenCalledWith(ready, location.origin);
@@ -140,6 +141,31 @@ describe("conversation hooks", () => {
       await waitFor(() => expect(result.current.executor).toBe("codex"));
     } finally {
       releaseCatalog();
+      apiMock.mockImplementation(original);
+    }
+  });
+
+  test("starts catalogs after the initial preview settles, including a denied conversation", async () => {
+    const original = apiMock.getMockImplementation();
+    let rejectPreview;
+    const preview = new Promise((_, reject) => { rejectPreview = reject; });
+    const path = "/api/assistant/sessions/denied?view=recent";
+    const reads = [];
+    apiMock.mockImplementation((url, options) => {
+      reads.push(url);
+      return url === path ? preview : original(url, options);
+    });
+    try {
+      history.replaceState({}, "", "/?session=denied");
+      const { result } = renderHook(useChat);
+      await waitFor(() => expect(reads).toContain(path));
+      expect(reads).not.toContain("/api/projects");
+      await act(async () => rejectPreview(Object.assign(Error("无权读取会话"), { status: 403 })));
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(reads.filter(url => url === path)).toHaveLength(1);
+      expect(result.current.session).toBeNull();
+      expect(result.current.error).toBe("无权读取会话");
+    } finally {
       apiMock.mockImplementation(original);
     }
   });
@@ -407,6 +433,19 @@ describe("conversation hooks", () => {
     act(() => result.current.setExecutor("codebuddy"));
     expect(result.current.model).toBe("m1");
     localStorage.removeItem("loopforge.assistant.executor");
+  });
+
+  test("names a new chat after whole characters when an emoji sits at the cut", async () => {
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    // 35 characters, then an emoji: cutting at 36 UTF-16 units kept only its
+    // high surrogate, which the server stores as "�".
+    const text = `${"需".repeat(35)}😀 之后的内容`;
+    await act(() => result.current.send({ text }));
+    const created = writeMock.mock.calls.find(
+      ([path, , method]) => path === "/api/assistant/sessions/new-session" && method === "PUT",
+    );
+    expect(created?.[1].title).toBe(`${"需".repeat(35)}😀`);
   });
 
   test("restores the CLI and model saved by an earlier version", async () => {
@@ -1760,6 +1799,60 @@ describe("conversation hooks", () => {
       else delete window.parent;
     }
   });
+
+  test.each(["concurrent append", "lost receipt response", "replaced card"])(
+    "saving a platform receipt after a %s never executes the tool twice", async (scenario) => {
+      const { result } = renderHook(useChat);
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      act(() => result.current.open("s1"));
+      await waitFor(() => expect(result.current.session?.id).toBe("s1"));
+      const originalAPI = apiMock.getMockImplementation(), originalWrite = writeMock.getMockImplementation();
+      const path = "/api/assistant/sessions/s1";
+      const reply = { message: "请确认需求", drafts: [{ tool: "issues_save", body: { title: "周三验收" } }] };
+      let stored = { id: "s1", projectId: "p1", updatedAt: "v1", messages: [{ role: "assistant", content: JSON.stringify(reply) }] };
+      let toolCalls = 0, writes = 0;
+      apiMock.mockImplementation((url, options) => {
+        if (url.split("?")[0] === path) return Promise.resolve(structuredClone(stored));
+        if (url === "/mcp") {
+          toolCalls++;
+          if (scenario === "concurrent append") {
+            stored = { ...stored, updatedAt: "v2", messages: [...stored.messages, { role: "user", content: "另一标签页的补充" }] };
+          } else if (scenario === "replaced card") {
+            const different = { ...reply, drafts: [{ tool: "issues_save", body: { title: "另一个需求" } }] };
+            stored = { ...stored, updatedAt: "v2", messages: [{ role: "assistant", content: JSON.stringify(different) }] };
+          }
+        }
+        return originalAPI(url, options);
+      });
+      writeMock.mockImplementation(async (url, body, method) => {
+        if (url !== path || method !== "PUT") return originalWrite(url, body, method);
+        writes++;
+        if (body.updatedAt !== stored.updatedAt) throw Object.assign(Error("会话已更新"), { status: 409 });
+        stored = { ...body, updatedAt: "v3" };
+        if (scenario === "lost receipt response") throw TypeError("connection closed");
+        return structuredClone(stored);
+      });
+      try {
+        if (scenario === "replaced card") {
+          await act(() => expect(result.current.applyDraft(0, 0)).rejects.toThrow("草稿已更改"));
+          expect(JSON.parse(stored.messages[0].content).drafts[0].saved).toBeUndefined();
+        } else {
+          await act(() => result.current.applyDraft(0, 0));
+          expect(JSON.parse(stored.messages[0].content).drafts[0].savedResult).toEqual({ id: "saved" });
+          if (scenario === "concurrent append") {
+            expect(stored.messages[1].content).toBe("另一标签页的补充");
+            const continuation = writeMock.mock.calls.find(([url]) => url === "/api/assistant/generations");
+            expect(continuation[1].messages.slice(0, -1)).toEqual(stored.messages);
+          }
+        }
+        expect(toolCalls).toBe(1);
+        expect(writes).toBe(scenario === "concurrent append" ? 2 : 1);
+      } finally {
+        apiMock.mockImplementation(originalAPI);
+        writeMock.mockImplementation(originalWrite);
+      }
+    },
+  );
 
   test("a proposal card accepts before it runs, and a timed-out one never runs", async () => {
     const { result } = renderHook(() => useChat());

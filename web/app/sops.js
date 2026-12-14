@@ -1,3 +1,11 @@
+// generic-source:<template id> is provenance the server writes when a generic template is
+// adopted (domain.GenericSourceTagPrefix), not a user label: editors only show and replace
+// the user's tags and always carry the marker along.
+const GENERIC_SOURCE_TAG='generic-source:';
+function isGenericSourceTag(tag){return String(tag||'').startsWith(GENERIC_SOURCE_TAG)}
+function workflowGenericSource(w){const tag=(w?.tags||[]).find(isGenericSourceTag);return tag?String(tag).slice(GENERIC_SOURCE_TAG.length):''}
+function workflowUserTags(tags){return (tags||[]).filter(tag=>!isGenericSourceTag(tag))}
+function withGenericSourceTags(userTags,current){return [...workflowUserTags(userTags),...(current||[]).filter(isGenericSourceTag)]}
 function renderCatalogScopes(){
   const workflows=state.data?.workflows||[],agents=state.data?.agents||[];
   const owned=workflows.filter(w=>!catalogGeneric(w)&&catalogOwned(w.projectId));
@@ -108,7 +116,7 @@ function genericRequirementChips(w){
 function sopResourceRequirements(w){
   const project=(state.data?.projects||[]).find(p=>p.id===(w?.projectId||state.projectFilter))||(state.data?.projects||[]).find(p=>p.id===state.projectFilter);
   const driver=((state.data?.sandboxes||[]).find(sb=>sb.id===w?.sandboxProfileId)||{}).driver||(/docker/i.test(w?.sandboxProfileId||'')?'docker':'');
-  const usesRepo=(catalogGeneric(w)||(w?.tags||[]).some(t=>String(t).startsWith('generic-source:')))&&!!project?.defaultRepositoryId;
+  const usesRepo=(catalogGeneric(w)||!!workflowGenericSource(w))&&!!project?.defaultRepositoryId;
   const rows=[];
   if(usesRepo)rows.push({key:'run-repo',label:'GitHub 仓库（已绑定）',ok:true,hint:'使用项目已绑定的仓库。访问私有仓库或推送代码时需要在个人配置中配置 GitHub Token；未绑定仓库时可在任务工作区直接运行。'});
   if(w?.autoSelectSandbox)rows.push({key:'run-sandbox',label:'由 Agent 选择沙箱',ok:true,hint:'启动时按项目和任务选择运行沙箱。'});
@@ -118,7 +126,7 @@ function sopResourceRequirements(w){
 function sopRunRequirements(w){
   const nodes=w?.nodes||[],user=userById(state.currentUser?.id)||{};
   const resources=sopResourceRequirements(w);
-  if(catalogGeneric(w)||(w?.tags||[]).some(tag=>tag.startsWith('generic-source:')))return resources;
+  if(catalogGeneric(w)||workflowGenericSource(w))return resources;
   const rows=[];
   const executorIds=nodes.filter(n=>n.type==='agent'&&!isPreviewBuildNode(n.id)).map(node=>{
     const role=(state.data?.agents||[]).find(a=>a.id===node.agentId);
@@ -150,7 +158,11 @@ function sopRunRequirementChips(w){
 // --- 流程模板卡片 -------------------------------------------------------------
 // Each card exposes one primary action; the rest live in the ⋯ popover.
 const SOP_HEALTH_TONES={'运行中':{tone:'info',icon:'lamp'},'待确认':{tone:'warn',icon:'user-hold'},'有节点失败':{tone:'error',icon:'alert'},'已闭环':{tone:'success',icon:'check'},'有阻塞':{tone:'error',icon:'alert'},'未闭环':{tone:'error',icon:'alert'},'从未运行':{tone:'neutral',icon:'circle'}};
-function sopHealthTone(health){return SOP_HEALTH_TONES[health?.label]||{tone:'neutral',icon:'circle'}}
+// Health tones key on the localized label, so both languages' labels map here; without this
+// an English 有节点失败 card fell back to a neutral badge while its Chinese twin showed red.
+// The labels metricHealth emits: 有阻塞 / 未闭环 share one English "Failed".
+const SOP_HEALTH_EN={'Running':'运行中','Awaiting confirmation':'待确认','A step failed':'有节点失败','Completed':'已闭环','Failed':'有阻塞','Never run':'从未运行'};
+function sopHealthTone(health){return SOP_HEALTH_TONES[SOP_HEALTH_EN[health?.label]||health?.label]||{tone:'neutral',icon:'circle'}}
 function sopBadge(label,tone,icon,title){
   const mark=icon==='lamp'?'<span class="sop-lamp" aria-hidden="true"><i></i></span>':icon?huiIcon(icon):'';
   return `<span class="sop-badge tone-${tone}"${title?` title="${escapeHTML(title)}"`:''}>${mark}<span class="sop-badge-label">${escapeHTML(label)}</span></span>`;
@@ -170,13 +182,29 @@ function sopStatusBadge(w){
   return sopBadge('草稿','neutral','edit');
 }
 function sopCardHead(left,hint,right){return `<div class="sop-card-head"><div>${left}<span class="sop-card-hint">${escapeHTML(hint||'')}</span></div>${right}</div>`}
-function sopCardTitle(w){return `<div class="sop-card-title"><span class="sop-card-tile">${huiIcon('workflow')}</span><h3 title="${escapeHTML(w.name)}">${escapeHTML(w.name)}</h3></div>`}
+function sopCardTitle(w){const name=workflowDisplayName(w),skip=workflowNameIsBuiltin(w)?'':' data-i18n-skip';return `<div class="sop-card-title"><span class="sop-card-tile">${huiIcon('workflow')}</span><h3 title="${escapeHTML(name)}"${skip}>${escapeHTML(name)}</h3></div>`}
 function sopCardPrimary(attr,id,label,icon='',title=''){return `<button type="button" class="sop-card-primary" ${attr}="${escapeHTML(id)}" data-hover-ink-control${title?` title="${escapeHTML(title)}"`:''}>${icon?huiIcon(icon):''}${escapeHTML(label)}</button>`}
 function sopCardMoreButton(w){if(catalogGeneric(w)&&!issueProjectWritable(state.projectFilter))return '';return `<button type="button" class="sop-card-more" data-sop-menu="${escapeHTML(w.id)}" data-hover-ink-control aria-haspopup="menu" aria-expanded="false" aria-label="更多操作" title="更多操作">${huiIcon('more-horizontal')}</button>`}
+// The open runs whose steps failed: a failure is never hidden behind a sibling gate
+// or a sibling that keeps running. Cards, the health filter and the header share it.
 function sopRunCounts(runs){
   const counts={active:0,waiting:0,failing:0};
-  for(const run of runs){const key=runLiveState(run);if(key==='failedstep')counts.failing++;else if(key)counts[key]++}
+  for(const run of runs){const key=runLiveState(run);if(key==='failedstep')counts.failing++;else if(key==='active'||key==='waiting')counts[key]++}
   return counts;
+}
+// Settled runs whose steps failed: their LIVE state is empty, but they stay in the
+// 失败 count and show a Failed badge. A card that dropped them read 失败 2 /
+// 有节点失败 0 with no failing entry, so they are counted and labelled apart from
+// the open failures above. The run list's failedstep tab shows both.
+function sopSettledFailureCount(runs){
+  return runs.filter(run=>!runLiveState(run)&&sopSettledStepFailures(run)).length;
+}
+// 有节点失败 KPI and its title: open failures first, settled ones named separately.
+function sopFailingSummary(runs){
+  const open=sopRunCounts(runs).failing, settled=sopSettledFailureCount(runs), failing=open+settled;
+  const note=[open?lfT(`${open} 个未结束`,`${open} open`):'',settled?lfT(`${settled} 个已结束`,`${settled} settled`):''].filter(Boolean).join(' · ');
+  const title=settled?lfT(`含 ${settled} 个已结束但节点失败过的运行`,`Includes ${settled} settled runs whose steps failed`):'';
+  return {open,settled,failing,note,title};
 }
 function sopWaitingKpi(w,count){
   const label=lfT('待确认','Awaiting confirmation');
@@ -184,12 +212,12 @@ function sopWaitingKpi(w,count){
     ?`<button type="button" class="sop-kpi-link" data-sop-waiting="${escapeHTML(w.id)}" aria-label="${escapeHTML(lfT(`查看 ${w.name} 的 ${count} 条待确认运行`,`View ${count} runs awaiting confirmation for ${w.name}`))}"><b>${count}</b>${label}</button>`
     :`<span><b>0</b>${label}</span>`;
 }
-function sopFailingKpi(w,count){
+function sopFailingKpi(w,count,title=''){
   if(!count)return '';
-  return `<button type="button" class="sop-kpi-link is-bad" data-sop-failing="${escapeHTML(w.id)}" aria-label="${escapeHTML(lfT(`查看 ${w.name} 的 ${count} 条有节点失败的运行`,`View ${count} runs of ${w.name} with a failed step`))}"><b>${count}</b>${lfT('有节点失败','Step failed')}</button>`;
+  return `<button type="button" class="sop-kpi-link is-bad" data-sop-failing="${escapeHTML(w.id)}" ${title?` title="${escapeHTML(title)}"`:""} aria-label="${escapeHTML(lfT(`查看 ${w.name} 的 ${count} 条有节点失败的运行`,`View ${count} runs of ${w.name} with a failed step`))}"><b>${count}</b>${lfT('有节点失败','Step failed')}</button>`;
 }
-function sopRunKpis(w,m,{active,waiting,failing=0}){
-  return `<div class="sop-kpis sop-run-kpis${failing?' has-failing':''}"><span><b>${m.totalRuns||0}</b>${lfT('累计运行','All runs')}</span><span><b>${m.succeededRuns||0}</b>${lfT('成功','Succeeded')}</span><span${m.failedRuns>0?' class="is-bad"':''}><b>${m.failedRuns||0}</b>${lfT('失败','Failed')}</span><span><b>${active}</b>${lfT('执行中','Running')}</span>${sopWaitingKpi(w,waiting)}${sopFailingKpi(w,failing)}</div>`;
+function sopRunKpis(w,m,{active,waiting,failing=0,summary={}}){
+  return `<div class="sop-kpis sop-run-kpis${failing?' has-failing':''}"><span><b>${m.totalRuns||0}</b>${lfT('累计运行','All runs')}</span><span><b>${m.succeededRuns||0}</b>${lfT('成功','Succeeded')}</span><span${m.failedRuns>0?' class="is-bad"':''}><b>${m.failedRuns||0}</b>${lfT('失败','Failed')}</span><span><b>${active}</b>${lfT('执行中','Running')}</span>${sopWaitingKpi(w,waiting)}${sopFailingKpi(w,failing,summary.title||'')}</div>`;
 }
 function workflowStepGroups(w){
   const nodes=w?.nodes||[],pending=new Map(nodes.map(node=>[node.id,node]));
@@ -252,11 +280,18 @@ function workflowReadinessDetails(workflow,check){
   const statusByRequirement=new Map((check.requirementChecks||[]).map(row=>[requirementKey(row),row.status]));
   const requirements=genericRequirementRows(workflow).map(row=>({...row,status:statusByRequirement.get(requirementKey(row))||'pending'}));
   const configuredText=lfT('已配置','Configured'),missingText=lfT('未配置','Missing'),pendingText=lfT('待核验','To verify');
-  const credentialLabel=ex=>({
-    personal:lfT('个人凭据','Personal credentials'),
-    platform_shared:lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key'),
-    runner_login:lfT('Runner 本机登录','Runner account sign-in')
-  })[ex?.credentialSource]||'';
+  const sharedCLINames={codebuddy:'CodeBuddy',codex:'Codex','claude-code':'Claude Code'};
+  const credentialLabel=ex=>{
+    if(!ex?.credentialSource)return '';
+    if(ex.credentialSource==='platform_shared'){
+      const cliName=sharedCLINames[ex.kind]||ex.name||ex.kind||'';
+      return cliName?lfT(`平台共享 ${cliName} Key`,`Platform ${cliName} key`):'';
+    }
+    return ({
+      personal:lfT('个人凭据','Personal credentials'),
+      runner_login:lfT('Runner 本机登录','Runner account sign-in')
+    })[ex.credentialSource]||'';
+  };
   const settingsButton=(key,label)=>`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(key)}">${escapeHTML(label)}</button>`;
   const executors=(check.executors||[]).map(ex=>{
     const name=ex.name||ex.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
@@ -362,7 +397,7 @@ function sharedSOPCard(w,m={},counts={active:0,waiting:0,failing:0}){
   const meta=[maintainer,workflowVersionLabel(w),updated&&lfT(`更新于 ${updated}`,`Updated ${updated}`)].filter(Boolean).join(' · ');
   return `<article class="sop-card" data-sop="${escapeHTML(w.id)}" tabindex="0" role="button" data-i18n-skip-attrs="aria-label" aria-label="${sopDesignerLabel(w)}">${sopRunCardBody(w,m,counts)}<div class="sop-share-provenance" data-i18n-data>${escapeHTML(provenance)}</div><div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(meta)}">${escapeHTML(meta)}</span>${issueProjectWritable(state.projectFilter)?sopCardPrimary('data-clone-workflow',w.id,'复制到本项目','copy'):''}</div></article>`;
 }
-function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&(x.tags||[]).includes(`generic-source:${w.id}`))}
+function genericProjectCopy(w){return (state.data?.workflows||[]).find(x=>!catalogGeneric(x)&&x.status!=='archived'&&x.projectId===state.projectFilter&&workflowGenericSource(x)===w.id)}
 function genericVersionComparison(w,copy=genericProjectCopy(w)){
   const platform=`v${w.version||1}`;
   const labels=[lfT(`平台版 ${platform}`,`Platform ${platform}`)];
@@ -385,7 +420,7 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0,failing:0}){
   const label=writable
     ?lfT(`使用通用模板：${w.name}`,`Use built-in template: ${w.name}`)
     :lfT(`查看通用模板：${w.name}`,`View built-in template: ${w.name}`);
-  const tags=(w.tags||[]).filter(t=>!t.startsWith('generic-source:')).join(' · ')||'通用模板';
+  const tags=workflowUserTags(w.tags).join(' · ')||'通用模板';
   const versions=genericVersionComparison(w,copy);
   const maintainer=w.owner||lfT('平台维护','Platform maintained');
   const description=w.description||lfT('平台提供的通用流程模板','Built-in workflow template');
@@ -394,7 +429,7 @@ function genericSOPCard(w,m={},counts={active:0,waiting:0,failing:0}){
   return `<article class="sop-card generic" data-generic-id="${escapeHTML(w.id)}" tabindex="0" role="button" aria-label="${escapeHTML(label)}">${sopCardHead(sopStatusBadge(w),versions,'')}${sopCardTitle(w)}<p title="${escapeHTML(description)}" data-i18n-data>${escapeHTML(purpose)}</p>${sopStepPreview(w)}${sopRunRequirementChips(w)}${genericRequirementChips(w)}${kpis}<div class="sop-card-foot"><span class="sop-card-meta" title="${escapeHTML(`${maintainer} · ${tags}`)}"><span class="sop-card-tag">${escapeHTML(maintainer)}</span>${escapeHTML(tags)}</span>${primary}${sopCardMoreButton(w)}</div></article>`;
 }
 function sopCatalogCard(w,metrics,live){
-  const m=metrics.get(w.id)||{},counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
+  const m=metrics.get(w.id)||{},mine=live.filter(r=>r.workflowId===w.id),summary=sopFailingSummary(mine),counts={...sopRunCounts(mine),failing:summary.failing,summary};
   if(catalogGeneric(w))return genericSOPCard(w,m,counts);
   return catalogOwned(w.projectId)?projectSOPCard(w,m,counts):sharedSOPCard(w,m,counts);
 }
@@ -622,21 +657,7 @@ function restoreSOPCatalogFocus(root,focus){
 }
 function liveSOPCards(root){return [...root.querySelectorAll('.sop-card:not(.is-leaving)')]}
 function openSOPDesigner(id,missing='LOOP 不存在或已删除'){
-  const wf=(state.data.workflows||[]).find(x=>x.id===id);
-  if(!wf){toast(missing);return false}
-  if(state.workflow?.id!==id){
-    if(state.workflowDirty)return switchFlowWorkflow(id).then(switched=>{
-      if(switched)switchView('flow');
-      return switched;
-    });
-    state.workflow=clone(wf);
-    state.selectedNode=null;
-    if(typeof markWorkflowClean==='function')markWorkflowClean();
-    if(typeof flowHistory!=='undefined')flowHistory.clear();
-  }
-  switchView('flow');
-  if(!state.workflowDirty&&typeof syncWorkflowFromServer==='function')void syncWorkflowFromServer(id);
-  return true;
+  return openWorkflowInDesigner(id,missing);
 }
 function activateSOPCard(card){
   if(card.dataset.genericId)openGenericTemplateModal(card.dataset.genericId);
@@ -751,19 +772,27 @@ function renderSOPCatalog(){
   const metrics=new Map((state.data.workflowMetrics||[]).map(m=>[m.workflowId,m]));
   const live=liveRuns();
   const all=[...metrics.values()],totalRuns=all.reduce((n,m)=>n+(m.totalRuns||0),0),succeeded=all.reduce((n,m)=>n+(m.succeededRuns||0),0),failed=all.reduce((n,m)=>n+(m.failedRuns||0),0),tokens=all.reduce((n,m)=>n+(m.totalTokens||0),0);
-  const {active,waiting,failing}=sopRunCounts(live);
+  // The header, the cards and the health filter share one failing count: open runs
+  // whose steps failed plus settled runs whose steps failed.
+  const {open,settled,failing}=sopFailingSummary(live),{active,waiting}=sopRunCounts(live);
+  const failureHint=[
+    open&&lfT(`另有 ${open} 个未结束的运行有节点失败`,`${open} open ${open===1?'run has':'runs have'} a failed step`),
+    settled&&lfT(`${settled} 个已结束的运行有节点失败`,`${settled} ended ${settled===1?'run has':'runs have'} a failed step`),
+  ].filter(Boolean).join(lfT('，',', '));
   const scopeLabels={project:['项目','project'],shared:['共享','shared'],generic:['通用','built-in'],archived:['已归档','archived']};
   const [scopeZh,scopeEn]=scopeLabels[state.sopScope]||scopeLabels.project;
   const scopeCount=workflows.length;
   const scopeSummary=lfT(`${scopeCount} 条${scopeZh} LOOP`,`${scopeCount} ${scopeEn} ${scopeCount===1?'LOOP':'LOOPs'}`);
-  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>本项目运行</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>已闭环</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):'暂无运行'}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>失败运行</span><b>${failed}</b><small>${failing?lfT(`另有 ${failing} 个未结束的运行有节点失败`,`${failing} open ${failing===1?'run has':'runs have'} a failed step`):totalRuns?percent(failed*100/totalRuns):'0%'}</small></div><div class="overview-metric"><span>Token 消耗</span><b>${formatTokens(tokens)}</b><small>当前项目累计</small></div>`;
+  $('#sopOverview').innerHTML=`<div class="overview-metric primary"><span>${lfT('本项目运行','Runs in this project')}</span><b>${totalRuns}</b><small>${scopeSummary}</small></div><div class="overview-metric success"><span>${lfT('已完成','Completed')}</span><b>${succeeded}</b><small>${totalRuns?percent(succeeded*100/totalRuns):lfT('暂无运行','No runs yet')}</small></div><div class="overview-metric live"><span>${lfT('执行中','Running')}</span><b>${active}</b></div><div class="overview-metric"><span>${lfT('待确认','Awaiting confirmation')}</span><b>${waiting}</b>${waiting?`<button type="button" class="sop-status-link" data-project-waiting>${lfT('查看待确认运行','View runs awaiting confirmation')}</button>`:''}</div><div class="overview-metric danger${failed>0||failing>0?' is-bad':''}"><span>${lfT('失败运行','Failed runs')}</span><b>${failed}</b><small>${failureHint||(totalRuns?percent(failed*100/totalRuns):'0%')}</small></div><div class="overview-metric"><span>${lfT('Token 消耗','Token usage')}</span><b>${formatTokens(tokens)}</b><small>${lfT('当前项目累计','Project total')}</small></div>`;
   const waitingLink=$('#sopOverview [data-project-waiting]');
   if(waitingLink)waitingLink.onclick=()=>openScopedRunList('waiting');
   const filter=$('#sopHealthFilter')?.value||'all',sort=$('#sopSort')?.value||'recent';
   if(filter!=='all')workflows=workflows.filter(w=>{
-    const counts=sopRunCounts(live.filter(r=>r.workflowId===w.id));
-    if(['active','waiting','failing'].includes(filter))return counts[filter]>0;
-    return metricHealth(metrics.get(w.id),counts.active,counts.waiting,counts.failing).key===filter;
+    // Same rules as the header: open runs plus settled runs whose steps failed.
+    const mine=live.filter(r=>r.workflowId===w.id);
+    const counts=sopRunCounts(mine),summary=sopFailingSummary(mine);
+    if(['active','waiting','failing'].includes(filter))return(filter==='failing'?summary.failing:counts[filter])>0;
+    return metricHealth(metrics.get(w.id),counts.active,counts.waiting,summary.failing).key===filter;
   });
   workflows.sort((a,b)=>{const x=metrics.get(a.id)||{},y=metrics.get(b.id)||{};if(sort==='runs')return (y.totalRuns||0)-(x.totalRuns||0);if(sort==='closure')return (y.closureRate||0)-(x.closureRate||0);if(sort==='failures')return (y.failedRuns||0)-(x.failedRuns||0);return new Date(y.lastRunAt||0)-new Date(x.lastRunAt||0)});
   $('#sopStats').innerHTML=`<span class="issue-stat">${workflows.length} LOOPs</span><span class="issue-stat">${workflows.filter(w=>w.status==='published').length} 已发布</span><span class="issue-stat">${new Set(workflows.map(w=>w.owner).filter(Boolean)).size} 负责人</span>`;

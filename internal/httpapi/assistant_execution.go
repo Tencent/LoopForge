@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/opensandbox"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -86,6 +87,14 @@ func (h *assistantHandlers) canUseBoundExecutionTarget(target domain.AssistantEx
 
 // Ownerless runners can only reach this check after a server allocation.
 func (h *assistantHandlers) canUseBoundRunner(runner domain.Runner, projectID string, userID int64, requireShare bool) bool {
+	if opensandbox.IsAttached(runner.ID) {
+		cfg, err := opensandbox.FromEnv()
+		if err != nil || !cfg.CanAttach(projectID) || !cfg.AttachmentAllowed(runner.ID) || h.engine == nil {
+			return false
+		}
+		pool := h.engine.ProjectPool(projectID)
+		return runner.OwnerUserID == 0 && pool.Required && pool.Label == cfg.Label() && hasRunnerLabel(runner, pool.Label) && runner.SupportsNativeSandbox(domain.SandboxDriverNative)
+	}
 	if runner.OwnerUserID == 0 {
 		return true
 	}

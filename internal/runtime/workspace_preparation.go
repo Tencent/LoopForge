@@ -383,14 +383,13 @@ func EnsureWorkspacePreparation(ctx context.Context, sb Sandbox, wf domain.Workf
 			return execErr
 		}
 		if node.ExecutionScope == domain.ExecutionScopeRepositories {
-			if len(repositories) == 0 {
-				err = fmt.Errorf("重建步骤 %s 需要代码仓库", node.Name)
-			} else {
-				for i := range repositories {
-					err = execute(&repositories[i])
-					if err != nil {
-						break
-					}
+			targets := domain.RepositoryTargets(repositories)
+			if len(targets) == 0 {
+				err = fmt.Errorf("重建步骤 %s 需要开发仓库", node.Name)
+			}
+			for i := range targets {
+				if err = execute(&targets[i]); err != nil {
+					break
 				}
 			}
 		} else {
@@ -446,9 +445,7 @@ func RecordWorkspacePreparation(ctx context.Context, sb Sandbox, wf domain.Workf
 	if state.Environment != epoch {
 		state = WorkspacePreparationStatus{Steps: []WorkspacePreparationStep{}, Environment: epoch}
 	}
-	if len(output) > preparationOutputLimit {
-		output = output[:preparationOutputLimit]
-	}
+	output = domain.ClipUTF8(output, preparationOutputLimit)
 	step := WorkspacePreparationStep{NodeID: nodeID, Name: selected.Name, Status: "ready", Output: output, Fingerprint: preparationFingerprint(*selected, repositories, wf.SandboxSnapshot), FinishedAt: time.Now().UTC()}
 	replaced := false
 	for i := range state.Steps {

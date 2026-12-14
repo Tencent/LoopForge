@@ -630,8 +630,12 @@ describe("sending while a reply runs", () => {
       expect(generationPosts()).toHaveLength(1);
       expect(result.current.queueHeld).toBe(false);
       expect(result.current.queue.map((entry) => entry.text)).toEqual(["排队第二条"]);
-      await waitFor(() => expect(sources).toHaveLength(2), { timeout: 3500 });
-      expect(result.current.generation?.id).toBe("accepted");
+      // Opening the event stream precedes React committing the recovered
+      // generation. Both must settle before the next event is delivered.
+      await waitFor(() => {
+        expect(sources).toHaveLength(2);
+        expect(result.current.generation?.id).toBe("accepted");
+      }, { timeout: 3500 });
       expect(generationPosts()).toHaveLength(1);
       state.transcript = [...state.transcript, { role: "assistant", content: "回复第一条" }];
       replyFinished = true;

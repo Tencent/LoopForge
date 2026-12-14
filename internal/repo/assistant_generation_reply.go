@@ -1,8 +1,6 @@
 package repo
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -27,33 +25,22 @@ func (r *AssistantRepo) CommitAssistantTranscript(ownerID int64, generationID st
 func (r *AssistantRepo) commitGenerationTranscript(ownerID int64, generationID string, next domain.AssistantSession, allowStopped bool) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var row assistantSessionRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", next.ID, ownerID).Take(&row).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ? AND user_id = ?", next.ID, ownerID).Take(&row).Error; err != nil {
 			return err
 		}
 		var generation assistantGenerationRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("session_id = ? AND user_id = ?", next.ID, ownerID).Take(&generation).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("generation_id", "status", "cancel_requested").Where("session_id = ? AND user_id = ?", next.ID, ownerID).Take(&generation).Error; err != nil {
 			return err
 		}
 		if generation.GenerationID != generationID || generation.Status != "running" || (!allowStopped && generation.CancelRequested) {
 			return fmt.Errorf("会话生成已取消或被替代，不能保存旧回复")
-		}
-		old := decodeAssistantSession(row)
-		if len(next.Messages) < len(old.Messages) {
-			return fmt.Errorf("会话已更新，请重新打开")
-		}
-		for i, message := range old.Messages {
-			a, _ := json.Marshal(message)
-			b, _ := json.Marshal(next.Messages[i])
-			if !bytes.Equal(a, b) {
-				return fmt.Errorf("会话已更新，请重新打开")
-			}
 		}
 		scoped := *r
 		base := *r.deps
 		base.DB = tx
 		scoped.deps = &base
 		next.TitleEdited = false
-		return scoped.putAssistantSession(ownerID, next)
+		return scoped.saveAssistantSession(ownerID, next, true, nil)
 	})
 }
 
@@ -67,18 +54,28 @@ func (r *AssistantRepo) AppendUnfinishedAssistantReply(ownerID int64, sessionID,
 	}
 	appended := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		// Take the session first, just like BeginAssistantGeneration and the
+		// normal commit path. A late interruption must not deadlock a retry.
+		var row assistantSessionRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", sessionID, ownerID).Take(&row).Error; err != nil {
+			return err
+		}
 		var generation assistantGenerationRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("session_id = ? AND user_id = ?", sessionID, ownerID).Take(&generation).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("generation_id").Where("session_id = ? AND user_id = ?", sessionID, ownerID).Take(&generation).Error; err != nil {
 			return err
 		}
 		if generation.GenerationID != generationID {
 			return nil
 		}
-		var row assistantSessionRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", sessionID, ownerID).Take(&row).Error; err != nil {
+		if count, err := row.rowsOnlyCount(); err != nil {
+			return err
+		} else if count != nil && *count != messageCount {
+			return nil
+		}
+		session, err := decodeLockedAssistantTranscript(tx, row)
+		if err != nil {
 			return err
 		}
-		session := decodeAssistantSession(row)
 		if len(session.Messages) != messageCount || session.Messages[messageCount-1].Role != "user" {
 			return nil
 		}

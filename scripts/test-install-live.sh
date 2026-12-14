@@ -21,14 +21,8 @@ actors=(root nonroot without-compose)
 for actor in "${actors[@]}"; do
   fixture="$task_dir/$actor"
   mkdir -p "$fixture/scripts" "$fixture/migrations/seed" "$fixture/user-home"
-  cp scripts/{install.sh,configure.sh,docker-access.sh,ghcr-mirror.sh,install-address.py,install-compose.py,install-observability-schema.sh,install-schema-extensions.sh} "$fixture/scripts/"
-  cp migrations/001_run_obs_generated_columns.sql \
-    migrations/033_generic_sop_mr_node.sql \
-    migrations/038_generic_sop_host_credentials.sql \
-    migrations/042_run_artifacts_content_mediumtext.sql \
-    migrations/043_loop_terminology.sql \
-    migrations/044_product_delivery_review_rework.sql "$fixture/migrations/"
-  cp migrations/seed/*.sql "$fixture/migrations/seed/"
+  cp scripts/{install.sh,configure.sh,compose-upgrade.sh,check-upgrade.sh,upgrade-db.py,upgrade_mysql.py,docker-access.sh,ghcr-mirror.sh,offline-images.sh,install-address.py,install-compose.py,install-observability-schema.sh,install-schema-extensions.sh} "$fixture/scripts/"
+  cp -R migrations/. "$fixture/migrations/"
   cp compose.yaml "$fixture/"
   read -r http_port mysql_port < <(python3 - <<'PY'
 import socket

@@ -352,7 +352,8 @@ func TestRunnerWorkspaceImageBuildUpdatesConversationWhilePreparing(t *testing.T
 			t.Fatal(err)
 		}
 		events = activity.snapshot()
-		if len(events) != 2 || events[1].ID != events[0].ID || events[1].Kind != "toolDone" || events[1].Failed {
+		if len(events) != 3 || events[1].ID != events[0].ID || events[1].Kind != "toolDone" || events[1].Failed ||
+			events[2].Kind != "status" || events[2].Text != "镜像已就绪，正在启动工作区…" {
 			t.Fatalf("completed activity = %+v", events)
 		}
 	case <-ctx.Done():

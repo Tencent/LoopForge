@@ -104,13 +104,11 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
     url:credentialExtraError(credentialKind('codexApiKey'),'ftp://bad'),
     save:credentialSavePayload(credentialKind('codeBuddyApiKey'),{secret:' ck_x ',extra:'ioa'}),
     clear:credentialClearPayload(credentialKind('codexApiKey')),
-    badge:credentialBadgeHTML('err')
   })`);
   assert.equal(credential.pat, '');
   assert.match(credential.url, /http/);
   assert.equal(credential.save.codeBuddyApiKey, 'ck_x');
   assert.equal(credential.clear.codexApiKeyClear, true);
-  assert.match(credential.badge, /有错误/);
 
   app.evaluate(`
     state.data.users=[{...state.currentUser,id:1,gitHubCredentialConfigured:true,codeBuddyApiKeyConfigured:true}];
@@ -124,6 +122,7 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   secret.value = 'ck_replacement';
   secret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
   panel.querySelector('[data-credential-row="codeBuddyApiKey"] [data-credential-eye]').click();
+  await settle(1);
   assert.equal(secret.type, 'text');
   const save = panel.querySelector('[data-credential-row="codeBuddyApiKey"] [data-credential-act="save"]');
   assert.equal(save.disabled, false);
@@ -133,6 +132,7 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   const configuredRow = app.document.querySelector('[data-credential-row="codeBuddyApiKey"]');
   configuredRow.querySelector('.credential-row-main').click();
   configuredRow.querySelector('[data-credential-act="delete"]').click();
+  await settle(1);
   assert.equal(configuredRow.querySelector('[data-credential-pane="confirm"]').classList.contains('is-off'), false);
   configuredRow.querySelector('[data-credential-act="undelete"]').click();
   const gitRow = app.document.querySelector('[data-credential-row="gitToken"]');
@@ -140,10 +140,12 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   const gitSecret = gitRow.querySelector('input[name="secret"]');
   gitSecret.value = 'pat-without-scope';
   gitSecret.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await settle(1);
   gitRow.querySelector('[data-credential-act="save"]').click();
   await settle(6);
   assert.match(gitRow.querySelector('[data-git-verify-line]').textContent, /未保存/);
   gitRow.querySelector('[data-credential-act="delete"]').click();
+  await settle(1);
   gitRow.querySelector('[data-credential-act="confirm-delete"]').click();
   await settle(6);
   assert.ok(app.router.calls.some(c => c.method === 'DELETE' && c.path === '/api/users/1/git-http-credentials/github'));
