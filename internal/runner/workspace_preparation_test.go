@@ -141,7 +141,7 @@ func TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount(t *testing.T) {
 	if os.Getenv("AGENTFLOW_TEST_GIT_HELPERS_DOCKER") != "1" {
 		t.Skip("enable the disposable Docker Git helper test explicitly")
 	}
-	const image = "golang:1.26.11-bookworm"
+	const image = "golang:1.26.12-bookworm"
 	t.Setenv("AGENTFLOW_ISOLATED_IMAGE", image)
 	base, err := os.MkdirTemp(os.Getenv("AGENTFLOW_TEST_GIT_HELPERS_ROOT"), "runner-legacy-git-")
 	if err != nil {

@@ -46,7 +46,7 @@ go test ./internal/httpapi ./internal/engine -run 'TestIssueWorkspaceRepositoryS
 go test ./web -run TestIssueBaseBranchComposer -count=1
 go test ./internal/engine ./internal/runtime ./internal/runner -run 'TestReferenceRepositoryCheckoutAndTargets|TestRunnerReferenceRepository|TestPreparationReplaySkipsReferenceRepositories' -count=1
 node --test webtest/tests/issue-repository-scope.test.mjs
-AGENTFLOW_TEST_DOCKER=1 AGENTFLOW_ISOLATED_IMAGE=golang:1.26.11-bookworm \
+AGENTFLOW_TEST_DOCKER=1 AGENTFLOW_ISOLATED_IMAGE=golang:1.26.12-bookworm \
   AGENTFLOW_RUNNER_BINARY='/path/to/agentflow-runner-{os}-{arch}' \
   AGENTFLOW_GATE_MCP_BINARY='/path/to/agentflow-gate-mcp-linux-arm64' \
   go test ./internal/runner -run '^TestReferenceScopeInConnectedDockerRunner$' -count=1

@@ -54,7 +54,7 @@ func TestReferenceScopeInConnectedDockerRunner(t *testing.T) {
 	useTempDirOutsideTmp(t, os.Getenv("AGENTFLOW_DOCKER_TEST_ROOT"))
 	t.Setenv("AGENTFLOW_DOCKER_NETWORK", "none")
 	if os.Getenv("AGENTFLOW_ISOLATED_IMAGE") == "" {
-		t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "golang:1.26.11-bookworm")
+		t.Setenv("AGENTFLOW_ISOLATED_IMAGE", "golang:1.26.12-bookworm")
 	}
 	server, store, en := newDaemonTestServer(t)
 	root := t.TempDir()

@@ -58,7 +58,7 @@ func testSOPReusesConversationCheckout(t *testing.T, docker bool) {
 		sopSandbox = "conversation-sop-docker"
 		if err := st.PutSandbox(domain.SandboxProfile{ID: sopSandbox, Name: "LOOP Docker", ProjectID: projectID,
 			Driver: domain.SandboxDriverDocker, Dockerfile: &domain.SandboxDockerfile{
-				Content: "FROM golang:1.26.11-bookworm\nCOPY --chmod=0755 git /usr/local/bin/git\n",
+				Content: "FROM golang:1.26.12-bookworm\nCOPY --chmod=0755 git /usr/local/bin/git\n",
 				Files: map[string]string{"git": `#!/bin/sh
 mkdir -p /workspace/.agentflow
 printf '%s\t%s\n' "$PWD" "$*" >> /workspace/.agentflow/sop-git.log
