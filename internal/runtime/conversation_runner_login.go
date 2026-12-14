@@ -110,10 +110,17 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 	}
 	defer target.Close()
 	remove := func(dir *os.Root) error {
-		if err := dir.Remove(login.file); err != nil && !os.IsNotExist(err) {
-			return err
+		var removeErr error
+		files := []string{login.file}
+		if login.binding == BindAgentCLI {
+			files = append(files, antigravityUnifiedTokenFile)
 		}
-		return nil
+		for _, name := range files {
+			if err := dir.Remove(name); err != nil && !os.IsNotExist(err) {
+				removeErr = errors.Join(removeErr, err)
+			}
+		}
+		return removeErr
 	}
 	// A runner restart can interrupt cleanup. Remove any previous copy even
 	// when this invocation now uses a personal key.
@@ -136,9 +143,10 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		}
 	}
 	var data []byte
+	var stagedFile string
 	var keepAntigravity func([]byte) error
 	if login.binding == BindAgentCLI {
-		data, keepAntigravity, err = readAntigravityRunnerLogin()
+		data, stagedFile, keepAntigravity, err = readAntigravityRunnerLoginWithFile()
 	} else {
 		data, err = readRunnerLoginFile(configDir, login.file)
 	}
@@ -196,7 +204,18 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		// updates. Other edited files are never promoted to host credentials.
 		var keepErr error
 		if keepAntigravity != nil {
-			if refreshed, err := readRootLoginFile(dir, login.file); err == nil {
+			var refreshed []byte
+			if stagedFile != "" && stagedFile != login.file {
+				if candidate, err := readRootLoginFile(dir, stagedFile); err == nil && !bytes.Equal(candidate, data) {
+					refreshed = candidate
+				}
+			}
+			if refreshed == nil {
+				if candidate, err := readRootLoginFile(dir, login.file); err == nil {
+					refreshed = candidate
+				}
+			}
+			if refreshed != nil {
 				keepErr = keepAntigravity(refreshed)
 			}
 		} else {
@@ -209,6 +228,11 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 	}
 	if err := target.WriteFile(login.file, data, 0600); err != nil {
 		return cleanup, nil, fmt.Errorf("无法准备 %s 的本机登录态", login.label)
+	}
+	if login.binding == BindAgentCLI && stagedFile != "" && stagedFile != login.file {
+		if err := target.WriteFile(stagedFile, data, 0600); err != nil {
+			return cleanup, nil, fmt.Errorf("无法准备 %s 的本机登录态", login.label)
+		}
 	}
 	if login.binding == BindAgentCLI {
 		// The official CLI selects file storage in remote sessions. This also

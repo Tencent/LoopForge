@@ -18,7 +18,13 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const antigravityTokenFile = "antigravity-oauth-token"
+const (
+	antigravityTokenFile             = "antigravity-oauth-token"
+	antigravityUnifiedTokenFile      = "antigravity-unified-oauth-token"
+	antigravityKeyringService        = "gemini"
+	antigravityKeyringAccount        = "antigravity"
+	antigravityUnifiedKeyringAccount = "antigravity-unified"
+)
 
 var antigravityKeyringMu sync.Mutex
 
@@ -100,37 +106,80 @@ func antigravityUsesFileStorage() bool {
 }
 
 func readAntigravityRunnerLogin() ([]byte, func([]byte) error, error) {
+	data, _, keep, err := readAntigravityRunnerLoginWithFile()
+	return data, keep, err
+}
+
+func readAntigravityRunnerLoginWithFile() ([]byte, string, func([]byte) error, error) {
 	if antigravityUsesFileStorage() {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, nil, err
+			return nil, "", nil, err
 		}
 		dir := filepath.Join(home, ".gemini", "antigravity-cli")
-		original, err := readRunnerLoginFile(dir, antigravityTokenFile)
+		return readAntigravityFileLogin(dir)
+	}
+	return antigravityKeyringLoginWithFallback(readAntigravityKeyringAccount, writeAntigravityKeyringAccount)
+}
+
+func readAntigravityFileLogin(dir string) ([]byte, string, func([]byte) error, error) {
+	var lastErr error
+	for _, tokenFile := range []string{antigravityUnifiedTokenFile, antigravityTokenFile} {
+		original, err := readRunnerLoginFile(dir, tokenFile)
 		if err != nil {
-			return nil, nil, err
+			lastErr = err
+			continue
 		}
 		if _, err := parseAntigravityLogin(original); err != nil {
-			return nil, nil, err
+			lastErr = err
+			continue
 		}
-		return original, func(refreshed []byte) error {
+		fileName := tokenFile
+		return original, fileName, func(refreshed []byte) error {
 			if bytes.Equal(original, refreshed) {
 				return nil
 			}
 			if !sameAntigravityLogin(original, refreshed) {
 				return fmt.Errorf("refreshed Antigravity login belongs to a different account")
 			}
-			if current, err := readRunnerLoginFile(dir, antigravityTokenFile); err != nil || !bytes.Equal(current, original) {
+			if current, err := readRunnerLoginFile(dir, fileName); err != nil || !bytes.Equal(current, original) {
 				return nil
 			}
 			canonical, err := canonicalAntigravityRefresh(original, refreshed)
 			if err != nil || canonical == nil {
 				return err
 			}
-			return replaceRunnerLoginFile(dir, antigravityTokenFile, original, canonical)
+			return replaceRunnerLoginFile(dir, fileName, original, canonical)
 		}, nil
 	}
-	return antigravityKeyringLogin(readAntigravityKeyring, writeAntigravityKeyring)
+	if lastErr == nil {
+		lastErr = os.ErrNotExist
+	}
+	return nil, "", nil, lastErr
+}
+
+func antigravityKeyringLoginWithFallback(readAccount func(string) (string, error), writeAccount func(string, string) error) ([]byte, string, func([]byte) error, error) {
+	type candidate struct {
+		account  string
+		fileName string
+	}
+	candidates := []candidate{
+		{account: antigravityUnifiedKeyringAccount, fileName: antigravityUnifiedTokenFile},
+		{account: antigravityKeyringAccount, fileName: antigravityTokenFile},
+	}
+	var lastErr error
+	for _, c := range candidates {
+		account := c.account
+		data, keep, err := antigravityKeyringLogin(
+			func() (string, error) { return readAccount(account) },
+			func(value string) error { return writeAccount(account, value) },
+		)
+		if err == nil {
+			return data, c.fileName, keep, nil
+		}
+		lastErr = err
+	}
+	return nil, "", nil, lastErr
 }
 
 // The injectable store keeps tests away from the user's real OS credentials.
@@ -171,13 +220,17 @@ func antigravityKeyringLogin(read func() (string, error), write func(string) err
 }
 
 func readAntigravityKeyring() (string, error) {
+	return readAntigravityKeyringAccount(antigravityKeyringAccount)
+}
+
+func readAntigravityKeyringAccount(account string) (string, error) {
 	if goRuntime.GOOS != "darwin" {
-		return keyring.Get("gemini", "antigravity")
+		return keyring.Get(antigravityKeyringService, account)
 	}
 	// Match agy's go-keyring encoding while bounding a locked keychain prompt.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	data, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", "gemini", "-a", "antigravity", "-w").Output()
+	data, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", antigravityKeyringService, "-a", account, "-w").Output()
 	if err != nil {
 		return "", fmt.Errorf("cannot read Antigravity keychain item")
 	}
@@ -194,11 +247,15 @@ func readAntigravityKeyring() (string, error) {
 }
 
 func writeAntigravityKeyring(value string) error {
+	return writeAntigravityKeyringAccount(antigravityKeyringAccount, value)
+}
+
+func writeAntigravityKeyringAccount(account, value string) error {
 	if goRuntime.GOOS != "darwin" {
-		return keyring.Set("gemini", "antigravity", value)
+		return keyring.Set(antigravityKeyringService, account, value)
 	}
 	encoded := "go-keyring-base64:" + base64.StdEncoding.EncodeToString([]byte(value))
-	command := "add-generic-password -U -s gemini -a antigravity -w " + encoded + "\n"
+	command := "add-generic-password -U -s " + antigravityKeyringService + " -a " + account + " -w " + encoded + "\n"
 	if len(command) > 4000 {
 		return fmt.Errorf("Antigravity keychain item is too large")
 	}
