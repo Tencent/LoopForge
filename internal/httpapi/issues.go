@@ -312,8 +312,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
-		applyIssueRelationEdit(&v, req, existing, found)
-		if err := domain.ValidateIssueRelations(v, h.repo.ProjectIssues(v.ProjectID), locale.Request(c.Request)); err != nil {
+		projectIssues := h.repo.ProjectIssues(v.ProjectID)
+		applyIssueRelationEdit(&v, req, existing, found, projectIssues)
+		if err := domain.ValidateIssueRelations(v, projectIssues, locale.Request(c.Request)); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return
 		}
@@ -410,7 +411,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 					break
 				}
 			}
-			applyIssueRelationEdit(v, req, stored, found)
+			applyIssueRelationEdit(v, req, stored, found, projectIssues)
 			invalid = domain.ValidateIssueRelations(*v, projectIssues, locale.Request(c.Request))
 			return invalid
 		})

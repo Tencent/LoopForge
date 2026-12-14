@@ -93,8 +93,39 @@ func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMod
 		if err := tx.Where("issue_id = ?", id).Delete(&issueAttachmentRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", id).Delete(&issueRow{}).Error
+		var row issueRow
+		if err := tx.Select("project_id").Where("id = ?", id).Take(&row).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("id = ?", id).Delete(&issueRow{}).Error; err != nil {
+			return err
+		}
+		return r.dropDeletedIssueRelations(tx, row.ProjectID, id)
 	})
+}
+
+// dropDeletedIssueRelations clears the parent and prerequisite links other
+// requirements of the project still hold to the deleted one. Without it a
+// dependent requirement keeps pointing at a record that no longer exists, and
+// every later save of it is rejected as an unknown parent or prerequisite, so
+// its title, status and assignments can never be changed again.
+func (r *IssuesRepo) dropDeletedIssueRelations(tx *gorm.DB, projectID, deletedID string) error {
+	if projectID == "" || deletedID == "" {
+		return nil
+	}
+	others, err := projectIssues(r.locking(tx), projectID)
+	if err != nil {
+		return err
+	}
+	for _, other := range others {
+		if other.ID == deletedID || !domain.DropIssueRelations(&other, deletedID) {
+			continue
+		}
+		if err := tx.Table("issues").Where("id = ?", other.ID).Updates(issueValues(other)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // IssueDeletionBlock explains active work that prevents deleting a requirement.

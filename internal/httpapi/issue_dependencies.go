@@ -18,7 +18,7 @@ const (
 
 // applyIssueRelationEdit keeps the stored parent, prerequisites and automatic
 // start on an edit that omits them, and applies explicit values.
-func applyIssueRelationEdit(v *domain.Issue, req issueWriteRequest, existing domain.Issue, found bool) {
+func applyIssueRelationEdit(v *domain.Issue, req issueWriteRequest, existing domain.Issue, found bool, projectIssues []domain.Issue) {
 	switch {
 	case req.ParentID != nil:
 		v.ParentID = *req.ParentID
@@ -38,6 +38,32 @@ func applyIssueRelationEdit(v *domain.Issue, req issueWriteRequest, existing dom
 		v.AutoDispatch = existing.AutoDispatch
 	}
 	domain.NormalizeIssueRelations(v)
+	pruneStaleIssueRelations(v, req, projectIssues)
+}
+
+// pruneStaleIssueRelations drops parent and prerequisite links that were
+// carried over from the stored requirement but no longer resolve in its
+// project — the referenced requirement was deleted (or moved to another
+// project) after the link was made. Values the caller sent in this request are
+// left alone, so naming an unknown requirement still answers with a validation
+// error instead of silently saving a different graph.
+func pruneStaleIssueRelations(v *domain.Issue, req issueWriteRequest, projectIssues []domain.Issue) {
+	exists := make(map[string]bool, len(projectIssues))
+	for _, other := range projectIssues {
+		exists[other.ID] = true
+	}
+	if req.ParentID == nil && v.ParentID != "" && !exists[v.ParentID] {
+		v.ParentID = ""
+	}
+	if req.DependsOn == nil && len(v.DependsOn) > 0 {
+		kept := make([]string, 0, len(v.DependsOn))
+		for _, id := range v.DependsOn {
+			if exists[id] {
+				kept = append(kept, id)
+			}
+		}
+		v.DependsOn = kept
+	}
 }
 
 // startDependencyDispatcher schedules a requirement breakdown: every sweep
