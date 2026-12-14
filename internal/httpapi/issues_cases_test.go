@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/application/issuequery"
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
@@ -198,16 +199,16 @@ func TestIssuesMoreDirectHelpers(t *testing.T) {
 		{ID: "low", Number: 1, UpdatedAt: now},
 		{ID: "high", Number: 2, UpdatedAt: now},
 	}, issueListQuery{})
-	if fuzzyIssueTitleMatch("A-B C", "!!!") {
+	if (issuequery.Query{Q: "!!!"}).Compile().MatchesTitle("A-B C") {
 		t.Fatal("punctuation-only query matched")
 	}
-	if fuzzyIssueTitleMatch("Alpha Beta", "alpha missing") || !fuzzyIssueTitleMatch("Alpha-Beta", "alpha beta") {
+	if (issuequery.Query{Q: "alpha missing"}).Compile().MatchesTitle("Alpha Beta") || !(issuequery.Query{Q: "alpha beta"}).Compile().MatchesTitle("Alpha-Beta") {
 		t.Fatal("fuzzy matching branches are wrong")
 	}
-	if normalizeIssueTitleSearch(" A-中_1 ") != "a中1" {
+	if issuequery.NormalizeTitle(" A-中_1 ") != "a中1" {
 		t.Fatal("title normalization failed")
 	}
-	if !csvContainsFold("", "anything") || !csvContainsFold("TODO, done", "todo") || csvContainsFold("todo", "done") {
+	if !issuequery.ContainsFold("", "anything") || !issuequery.ContainsFold("TODO, done", "todo") || issuequery.ContainsFold("todo", "done") {
 		t.Fatal("csv matching failed")
 	}
 	if got, err := parseIssueListInt(" ", 17); err != nil || got != 17 {

@@ -205,7 +205,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if !run.WorkspaceCleanedAt.IsZero() {
 		// A checkpoint claim marks the workspace before its files are removed.
 		// Only its lease holder may release the slot while cleanup is in flight.
-		if meta, ok := e.repo.WorkspaceCheckpoint(run.ID); ok && meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
+		if meta, _, err := e.repo.ReadWorkspaceCheckpoint(run.ID); err != nil || meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
 			return
 		}
 		if runnerID != "" {
@@ -255,41 +255,9 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if !claimed {
 		return
 	}
-	reset := func(cleanupErr error) {
-		log.Printf("cleanup workspace %s: %v", run.ID, cleanupErr)
-		if resetErr := e.repo.ResetRunWorkspaceCleanup(run.ID); resetErr != nil {
-			log.Printf("reset workspace cleanup %s: %v", run.ID, resetErr)
-		}
-	}
-	if runnerID == "" && !sharesWorkspace(run) && e.foreignWorkspaceBind(run) {
-		if !checkpointClaimed {
-			reset(fmt.Errorf("workspace belongs to %s:%s", run.WorkspaceHost, run.WorkspaceRoot))
-			return
-		}
-		meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
-		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, Operation: domain.RunnerWorkspaceOperationReclaim, CheckpointLease: meta.LeaseToken})
-		if err == nil {
-			err = workspaceCheckpointResponseError(response)
-		}
-		// The Worker may have removed the checkout before the reply failed.
-		if err != nil && !e.workerWorkspaceMissing(context.Background(), run, meta.LeaseToken) {
-			reset(err)
-			return
-		}
-	} else {
-		retainCache := checkpointClaimed && run.Status != "succeeded" && run.Status != "cancelled"
-		if err := e.reclaimLocalRunWorkspace(run, retainCache); err != nil {
-			reset(err)
-			return
-		}
-		if runnerID != "" {
-			if err := e.queueRunnerRunCleanup(run); err != nil {
-				reset(err)
-				return
-			}
-		}
+	if err := e.reclaimClaimedWorkspace(run, checkpointClaimed); err != nil {
+		log.Printf("cleanup workspace %s: %v", run.ID, err)
+		return
 	}
 	if run.Status == "cancelled" {
 		e.cleanupCancelledRunBranches(run)
@@ -667,25 +635,26 @@ func (e *Engine) discardLocalSandbox(runID string) {
 }
 
 func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now time.Time) bool {
-	return e.reclaimRunContainer(ctx, runID, now, false)
+	return e.reclaimRunContainer(ctx, runID, now, nil)
 }
 
-// reclaimRunContainer tears down an idle local sandbox. adminRelease is set when
+// reclaimRunContainer tears down an idle local sandbox. expectedRevision is set when
 // a machine administrator explicitly releases the run from the resource console:
 // the revision, edit-window, lease and active-node guards still apply, but the
 // automatic terminal/waiting TTL that protects follow-up runs does not.
-func (e *Engine) reclaimRunContainer(ctx context.Context, runID string, now time.Time, adminRelease bool) bool {
+func (e *Engine) reclaimRunContainer(ctx context.Context, runID string, now time.Time, expectedRevision *int) bool {
 	// Retry and Approve take this lock before resuming a run.
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	run, err := e.repo.RunWithNodes(runID)
-	if err != nil || run.ID == "" || !runContainerReclaimable(run, now, adminRelease) || e.foreignWorkspaceBind(run) {
+	adminRelease := expectedRevision != nil
+	if ctx.Err() != nil || err != nil || run.ID == "" || adminRelease && (run.Revision != *expectedRevision || e.defaultExecutionRunner(run) != "") || !runContainerReclaimable(run, now, adminRelease) || e.foreignWorkspaceBind(run) {
 		return false
 	}
 	// Checkpoint errors and backoff govern file reclamation. An active lease
 	// or follow-up window also protects the environment from idle teardown; an
 	// explicit administrator release skips only the automatic idle windows.
-	if meta, managed := e.repo.WorkspaceCheckpoint(runID); managed &&
+	if meta, managed, err := e.repo.ReadWorkspaceCheckpoint(runID); err != nil || managed &&
 		(meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || !adminRelease && meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTimeout()))) {
 		return false
 	}
@@ -716,7 +685,7 @@ func runContainerIdle(run domain.Run, now time.Time) bool {
 // adminRelease keeps every protection except the automatic idle TTL, so a
 // machine administrator can reclaim a container right after a run ends.
 func runContainerReclaimable(run domain.Run, now time.Time, adminRelease bool) bool {
-	if !run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) || run.HasActiveNode() {
+	if !run.WorkspaceCleanedAt.IsZero() || now.Before(run.WorkspaceCleanupNotBefore) || now.Before(run.WorkspaceEditUntil) || run.HasActiveNode() {
 		return false
 	}
 	switch run.Status {

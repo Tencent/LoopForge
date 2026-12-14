@@ -475,7 +475,7 @@ func (r *RunsRepo) ReleaseIdleSOPAdmission(runID string, revision int, now time.
 			return err
 		}
 		run := runFromRow(row)
-		if row.Revision != revision || !isTopLevelSOP(run) || row.WorkspaceCleaned != nil ||
+		if row.Revision != revision || !isTopLevelSOP(run) || row.WorkspaceCleaned != nil || run.WorkspaceEditUntil.After(now) ||
 			(row.Status != "failed" && row.Status != "waiting" && row.Status != "cancelled") ||
 			row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
 			row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
@@ -492,7 +492,7 @@ func (r *RunsRepo) ReleaseIdleSOPAdmission(runID string, revision int, now time.
 		if !borrowed && (checkpoint.Error == "" || checkpoint.SaveRetryAt == nil) {
 			return nil
 		}
-		if row.Status != "cancelled" && !sopWorkspaceIdleAt(run, checkpoint, now, idleTimeout) {
+		if row.Status != "cancelled" && !checkpoint.Window().Idle(run, now, idleTimeout) {
 			return nil
 		}
 		active, err := r.hasActiveSOPTree(tx, run)

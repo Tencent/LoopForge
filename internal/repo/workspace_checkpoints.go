@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
+	"agentflow/internal/application/workspace"
+	"agentflow/internal/config"
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
@@ -61,9 +64,19 @@ const workspaceBackgroundSavePrefix = "save:"
 const workspaceUseTerm = 15 * time.Minute
 
 func (r *RunsRepo) WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool) {
+	item, ok, _ := r.ReadWorkspaceCheckpoint(runID)
+	return item, ok
+}
+
+// ReadWorkspaceCheckpoint distinguishes an absent checkpoint from storage
+// failure. Cleanup callers must never infer that a lease is absent on error.
+func (r *RunsRepo) ReadWorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool, error) {
 	var item WorkspaceCheckpoint
 	err := r.DB.Omit("archive").Where("run_id = ?", runID).Take(&item).Error
-	return item, err == nil
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return WorkspaceCheckpoint{}, false, nil
+	}
+	return item, err == nil, err
 }
 func (r *RunsRepo) WorkspaceCheckpointArchive(runID string) ([]byte, error) {
 	source, err := r.OpenWorkspaceCheckpointArchive(runID)
@@ -294,22 +307,12 @@ func (r *RunsRepo) ClearVerifiedWorkspaceCheckpointError(runID, token, sha strin
 	return nil
 }
 
-// WorkspaceArchiveReady reports whether the automatic idle window would let an
-// admin cleanup claim proceed at now. It mirrors claimWorkspaceCleanup so the
-// resource panel does not offer an action that the claim must refuse; the
-// claim still re-checks revision, lease, checkpoint and the active tree.
+func (m WorkspaceCheckpoint) Window() workspace.Window {
+	return workspace.Window{LastUsed: m.LastUsedAt, FollowUp: m.FollowUp, Released: m.Released(), Failed: m.Error != "" && m.SaveFailures > 0}
+}
+
 func WorkspaceArchiveReady(run domain.Run, meta WorkspaceCheckpoint, now time.Time) bool {
-	if run.Kind != domain.RunKindWorkspace && (run.Status == "failed" || run.Status == "waiting") {
-		if !isTopLevelSOP(run) || run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID {
-			return false
-		}
-		idleSince := run.UpdatedAt
-		if meta.LastUsedAt.After(idleSince) {
-			idleSince = meta.LastUsedAt
-		}
-		return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
-	}
-	return !(meta.FollowUp && !meta.Released() && now.Before(meta.LastUsedAt.Add(time.Hour)))
+	return meta.Window().CanArchive(run, now, config.WorkspaceIdleTimeout())
 }
 
 func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error) {
@@ -341,30 +344,21 @@ func (r *RunsRepo) claimWorkspaceCleanup(runID, token string, revision int, now 
 		if err = tx.Omit("archive").Where("run_id = ? AND lease_token = ? AND lease_until > ?", runID, token, now).Take(&checkpoint).Error; err != nil {
 			return err
 		}
+		run := runFromRow(row)
+		if !WorkspaceArchiveReady(run, checkpoint, now) {
+			return nil
+		}
 		if discard {
-			if checkpoint.Error == "" || checkpoint.SaveFailures < 1 || row.WorkspaceEditUntil != nil && row.WorkspaceEditUntil.After(now) {
+			window := checkpoint.Window()
+			if !window.Failed || !window.Idle(run, now, config.WorkspaceIdleTimeout()) {
 				return ErrWorkspaceInUse
 			}
 		} else if checkpoint.SavedAt == nil || checkpoint.SHA256 == "" || checkpoint.Error != "" {
 			return fmt.Errorf("工作区未成功保存，暂缓回收")
 		}
-		if row.Kind != domain.RunKindWorkspace && (row.Status == "failed" || row.Status == "waiting") {
-			run := runFromRow(row)
-			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now, time.Hour) {
-				return nil
-			}
-			active, err := r.hasActiveSOPTree(tx, run)
-			if err != nil || active {
-				return err
-			}
-		} else {
-			if checkpoint.FollowUp && !checkpoint.Released() && now.Before(checkpoint.LastUsedAt.Add(time.Hour)) {
-				return nil
-			}
-			var count int64
-			if err = tx.Model(&runNodeRow{}).Where("run_id = ? AND status IN ?", runID, []string{"running", "pending_input"}).Count(&count).Error; err != nil || count != 0 {
-				return err
-			}
+		active, err := r.hasActiveSOPTree(tx, run)
+		if err != nil || active {
+			return err
 		}
 		result := tx.Model(&runRow{}).Where("id = ? AND revision = ?", runID, revision).Updates(map[string]any{"workspace_cleaned_at": now, "sandbox_id": ""})
 		claimed = result.RowsAffected == 1
@@ -373,42 +367,45 @@ func (r *RunsRepo) claimWorkspaceCleanup(runID, token string, revision int, now 
 	return claimed, err
 }
 
-func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time, idleTimeout time.Duration) bool {
-	idleSince := run.UpdatedAt
-	if checkpoint.LastUsedAt.After(idleSince) {
-		idleSince = checkpoint.LastUsedAt
-	}
-	return !idleSince.IsZero() && !now.Before(idleSince.Add(idleTimeout))
-}
-
 // Recheck the node tree under the top-level row lock. Child activation takes
 // the same lock before it can commit a running status.
 func (r *RunsRepo) hasActiveSOPTree(tx *gorm.DB, root domain.Run) (bool, error) {
-	pending := []domain.Run{root}
+	if root.Status == "running" || root.Status == "queued" || root.HasActiveNode() {
+		return true, nil
+	}
+	// Walk a level at a time. Select only activity and links, never full node
+	// transcripts or invocation data. The visited set bounds stale cyclic links.
+	pending := []string{root.ID}
 	seen := map[string]bool{root.ID: true}
 	for len(pending) > 0 {
-		run := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if err := r.loadRunNodesFrom(tx, &run); err != nil {
-			return false, err
-		}
-		if run.Status == "running" || run.Status == "queued" || run.HasActiveNode() {
-			return true, nil
-		}
-		for _, node := range run.Nodes {
-			if node == nil || node.ChildRunID == "" || seen[node.ChildRunID] {
-				continue
+		level := pending
+		pending = nil
+		for ids := range slices.Chunk(level, 250) {
+			if busy, err := r.hasLiveTasks(tx, ids); err != nil || busy {
+				return busy, err
 			}
-			seen[node.ChildRunID] = true
-			var row runRow
-			err := tx.Select("id", "status").Where("id = ?", node.ChildRunID).Take(&row).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
+			if ids[0] != root.ID {
+				var active []string
+				if err := tx.Model(&runRow{}).Where("id IN ? AND status IN ?", ids, []string{"running", "queued"}).Limit(1).Pluck("id", &active).Error; err != nil {
+					return false, err
+				}
+				if len(active) > 0 {
+					return true, nil
+				}
 			}
-			if err != nil {
+			var nodes []struct{ Status, ChildID string }
+			if err := tx.Model(&runNodeRow{}).Select("status, "+r.sqlPayloadJSONText("childRunId")+" AS child_id").Where("run_id IN ?", ids).Find(&nodes).Error; err != nil {
 				return false, err
 			}
-			pending = append(pending, domain.Run{ID: row.ID, Status: row.Status})
+			for _, node := range nodes {
+				if node.Status == "running" || node.Status == "pending_input" {
+					return true, nil
+				}
+				if node.ChildID != "" && !seen[node.ChildID] {
+					seen[node.ChildID] = true
+					pending = append(pending, node.ChildID)
+				}
+			}
 		}
 	}
 	return false, nil
@@ -599,4 +596,10 @@ func (r *RunsRepo) ClaimWorkspaceDeletion(runID, token string, revision, generat
 		}
 		return tx.Model(&runRow{}).Where("id = ?", runID).Update("workspace_cleaned_at", now).Error
 	})
+}
+
+// ResetWorkspaceClaim cannot clear a later owner's cleanup marker if an old
+// Runner reports an error after the run has been resumed or re-assigned.
+func (r *RunsRepo) ResetWorkspaceClaim(id string, revision int) error {
+	return r.DB.Model(&runRow{}).Where("id = ? AND revision = ? AND status NOT IN ? AND workspace_cleaned_at IS NOT NULL", id, revision, []string{"running", "queued"}).Update("workspace_cleaned_at", nil).Error
 }

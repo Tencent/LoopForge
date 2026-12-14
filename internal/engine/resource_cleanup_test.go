@@ -75,10 +75,14 @@ func TestReclaimRunContainerAdminReleaseBypassesIdleTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = store.RunState(run.ID)
-	if e.reclaimRunContainer(t.Context(), run.ID, now, false) {
+	if e.reclaimRunContainer(t.Context(), run.ID, now, nil) {
 		t.Fatal("automatic reclaim accepted a run that is still inside its idle TTL")
 	}
-	if !e.reclaimRunContainer(t.Context(), run.ID, now, true) {
+	previous := run.Revision - 1
+	if e.reclaimRunContainer(t.Context(), run.ID, now, &previous) {
+		t.Fatal("operator release accepted stale revision")
+	}
+	if !e.reclaimRunContainer(t.Context(), run.ID, now, &run.Revision) {
 		t.Fatal("administrator release refused a just-finished run")
 	}
 
@@ -87,7 +91,7 @@ func TestReclaimRunContainerAdminReleaseBypassesIdleTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocked, _ = store.RunState(blocked.ID)
-	if e.reclaimRunContainer(t.Context(), blocked.ID, now, true) {
+	if e.reclaimRunContainer(t.Context(), blocked.ID, now, &blocked.Revision) {
 		t.Fatal("administrator release ignored the edit window")
 	}
 
@@ -96,7 +100,7 @@ func TestReclaimRunContainerAdminReleaseBypassesIdleTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	active, _ = store.RunState(active.ID)
-	if e.reclaimRunContainer(t.Context(), active.ID, now, true) {
+	if e.reclaimRunContainer(t.Context(), active.ID, now, &active.Revision) {
 		t.Fatal("administrator release accepted a running run")
 	}
 }

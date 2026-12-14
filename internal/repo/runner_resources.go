@@ -33,14 +33,14 @@ func (r *RunnersRepo) ResourceEvents(id string, owner int64) ([]RunnerResourceEv
 
 // Query active work only. No task payloads or credentials are exposed to clients.
 func (r *RunnersRepo) ResourceTasks(runner string) ([]domain.RunnerTask, error) {
-	var rows []runnerTaskRow
-	if err := r.DB.Select("id", "status", "payload").Where("runner_id = ? AND status IN ?", runner, []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).Find(&rows).Error; err != nil {
+	var rows []struct{ RunID, Status, Action string }
+	err := r.DB.Model(&runnerTaskRow{}).Select(r.taskRunIDExpr()+" AS run_id, status, "+r.taskActionExpr()+" AS action").Where("runner_id = ? AND status IN ?", runner, liveTaskStates()).Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
 	out := make([]domain.RunnerTask, 0, len(rows))
 	for _, row := range rows {
-		t := runnerTaskFromRow(row)
-		out = append(out, domain.RunnerTask{RunID: t.RunID, Status: t.Status, Action: t.Action})
+		out = append(out, domain.RunnerTask{RunID: row.RunID, Status: row.Status, Action: row.Action})
 	}
 	return out, nil
 }

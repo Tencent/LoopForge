@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"agentflow/internal/config"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -182,25 +185,29 @@ func (h *runnersHandlers) resourceStates(r domain.Runner, ids []string, admin bo
 		}
 		m := meta[id]
 		s := resourceState{Status: run.Status, Revision: run.Revision, Issue: ec.IssueNumber, User: ec.ResponsibleUserID, Task: activity[id], Saved: m.SavedAt, LastUsed: run.UpdatedAt}
-		if _, ok := projects[ec.ProjectID]; !ok {
+		if ec.ProjectID != "" {
 			projects[ec.ProjectID] = ec.ProjectID
-			if p, ok := h.repo.Project(ec.ProjectID); ok {
-				projects[ec.ProjectID] = p.Name
-			}
 		}
-		s.Project = projects[ec.ProjectID]
+		s.Project = ec.ProjectID
 		if m.LastUsedAt.After(s.LastUsed) {
 			s.LastUsed = m.LastUsedAt
 		}
 		if m.Error != "" {
 			s.Failure = archiveFailureKind(m.Error)
 		}
-		available := !run.WorkspaceEditUntil.After(now) && !run.WorkspaceCleanupNotBefore.After(now) && (m.LeaseUntil == nil || m.LeaseUntil.Before(now))
-		inactive := run.Status != "running" && run.Status != "queued"
-		s.Release = available && (inactive && s.Task == "" || r.ID != "" && s.Task == "queued")
-		s.Archive = admin && available && inactive && s.Task == "" && run.WorkspaceCleanedAt.IsZero() && ec.ParentRunID == "" && (ec.WorkspaceRunID == "" || ec.WorkspaceRunID == run.ID) && repo.WorkspaceArchiveReady(run, m, now)
-		s.Discard = s.Archive && m.Error != "" && m.SaveFailures > 0
+		actions := m.Window().Actions(run, now, config.WorkspaceIdleTimeout(), admin, m.LeaseUntil != nil && m.LeaseUntil.After(now), r.ID != "", s.Task)
+		s.Release, s.Archive, s.Discard = actions.Release, actions.Archive, actions.Discard
 		out[id] = s
+	}
+	names, err := h.repo.ProjectNames(slices.Collect(maps.Keys(projects)))
+	if err != nil {
+		return nil, nil, err
+	}
+	for id, state := range out {
+		if name := names[state.Project]; name != "" {
+			state.Project = name
+			out[id] = state
+		}
 	}
 	return out, tasks, nil
 }
@@ -242,7 +249,7 @@ func (h *runnersHandlers) resourceAction(c *gin.Context, r domain.Runner, user i
 	outcome := "completed"
 	if a.Action == "release" {
 		if r.ID == "" {
-			err = h.engine.ReleaseLocalContainers(ctx, a.RunID, a.IDs)
+			err = h.engine.ReleaseLocalContainers(ctx, a.RunID, a.Revision, a.IDs)
 		} else {
 			var success bool
 			err = h.resourceRPC(ctx, r, domain.ResourceQuery{Release: a.RunID, IDs: a.IDs}, &success)

@@ -8,21 +8,16 @@ import (
 	"path/filepath"
 	"time"
 
+	"agentflow/internal/config"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
-const ConversationWorkspaceIdleTTL = time.Hour
+const ConversationWorkspaceIdleTTL = config.DefaultWorkspaceIdle
 
-func ConversationWorkspaceIdleTimeout() time.Duration {
-	if ttl := procwatch.DurationEnv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", ConversationWorkspaceIdleTTL); ttl > 0 {
-		return ttl
-	}
-	return ConversationWorkspaceIdleTTL
-}
+func ConversationWorkspaceIdleTimeout() time.Duration { return config.WorkspaceIdleTimeout() }
 
 type conversationWorkspaceTokenKey struct{}
 
@@ -97,8 +92,8 @@ func (e *Engine) sopWorkspaceTreeIdle(run domain.Run) bool {
 		if current.Status == "running" || current.Status == "queued" || current.HasActiveNode() {
 			return false
 		}
-		tasks, err := e.repo.ActiveRunnerTasksForRun(current.ID)
-		if err != nil || len(tasks) > 0 {
+		busy, err := e.repo.HasActiveRunnerTasksForRun(current.ID)
+		if err != nil || busy {
 			return false
 		}
 		for _, id := range childRunIDs(current) {
@@ -424,7 +419,10 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim {
 		return true, false, nil, nil
 	}
-	meta, exists := e.repo.WorkspaceCheckpoint(run.ID)
+	meta, exists, readErr := e.repo.ReadWorkspaceCheckpoint(run.ID)
+	if readErr != nil {
+		return true, false, nil, readErr
+	}
 	if !exists && !run.IsWorkspace() && !sopIdleReclaim && run.Status != "succeeded" && run.Status != "cancelled" {
 		return false, false, nil, nil
 	}
@@ -432,10 +430,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return false, false, nil, nil
 	}
 	// Recent edits and save backoff take precedence over a maintenance lease.
-	idleSinceBeforeLease := run.UpdatedAt
-	if exists && meta.LastUsedAt.After(idleSinceBeforeLease) {
-		idleSinceBeforeLease = meta.LastUsedAt
-	}
+	idleSinceBeforeLease := meta.Window().IdleSince(run)
 	if sopIdleReclaim && (idleSinceBeforeLease.IsZero() || now.Before(idleSinceBeforeLease.Add(ConversationWorkspaceIdleTimeout())) || now.Before(run.WorkspaceCleanupNotBefore)) {
 		return true, false, nil, nil
 	}
@@ -469,11 +464,17 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if err != nil {
 		return true, false, nil, nil
 	}
-	meta, _ = e.repo.WorkspaceCheckpoint(run.ID)
-	idleSince := meta.LastUsedAt
-	if run.UpdatedAt.After(idleSince) {
-		idleSince = run.UpdatedAt
+	meta, exists, readErr = e.repo.ReadWorkspaceCheckpoint(run.ID)
+	if readErr != nil || !exists || token == "" || meta.LeaseToken != token {
+		if token != "" {
+			_ = e.repo.FinishWorkspaceCheckpointSave(run.ID, token, idleSinceBeforeLease, now, "")
+		}
+		if readErr != nil {
+			return true, false, nil, readErr
+		}
+		return true, false, nil, repo.ErrWorkspaceInUse
 	}
+	idleSince := meta.Window().IdleSince(run)
 	if idleSince.IsZero() {
 		idleSince = now
 	}

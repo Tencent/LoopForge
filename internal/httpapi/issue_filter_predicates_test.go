@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/application/issuequery"
 	"testing"
 	"time"
 
@@ -30,8 +31,8 @@ func TestIssueMatchesAssignee(t *testing.T) {
 		{"zero user id is not matched by 0", unassigned, "0", false},
 	}
 	for _, tc := range cases {
-		if got := issueMatchesAssignee(tc.item, tc.assignee); got != tc.want {
-			t.Errorf("%s: issueMatchesAssignee(%+v, %q) = %v, want %v", tc.name, tc.item, tc.assignee, got, tc.want)
+		if got := issuequery.MatchesAssignee(tc.item, tc.assignee); got != tc.want {
+			t.Errorf("%s: issuequery.MatchesAssignee(%+v, %q) = %v, want %v", tc.name, tc.item, tc.assignee, got, tc.want)
 		}
 	}
 }
@@ -55,11 +56,11 @@ func TestIssueMatchesQuery(t *testing.T) {
 		{"logout", false},
 	}
 	for _, tc := range cases {
-		if got := issueMatchesQuery(item, tc.needle); got != tc.want {
-			t.Errorf("issueMatchesQuery(%q) = %v, want %v", tc.needle, got, tc.want)
+		if got := (issuequery.Query{Q: tc.needle}).Compile().MatchesText(item); got != tc.want {
+			t.Errorf("matches text %q = %v, want %v", tc.needle, got, tc.want)
 		}
 	}
-	if issueMatchesQuery(domain.Issue{Title: "plain"}, "tapd-998") {
+	if (issuequery.Query{Q: "tapd-998"}).Compile().MatchesText(domain.Issue{Title: "plain"}) {
 		t.Fatal("issue without external ref must not match external id")
 	}
 }

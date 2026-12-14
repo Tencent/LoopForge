@@ -155,6 +155,7 @@ func runnerTaskPayloadBytes(v domain.RunnerTask) []byte {
 
 func runnerTaskRowValues(v domain.RunnerTask) map[string]any {
 	return map[string]any{
+		"run_id": v.RunID, "action": v.Action,
 		"id": v.ID, "runner_id": v.RunnerID, "provider": v.Provider, "status": v.Status,
 		"lease_owner": v.LeaseOwner, "lease_until": v.LeaseUntil, "desired_state": v.DesiredState,
 		"attempt": v.Attempt, "max_attempts": v.MaxAttempts, "payload": runnerTaskPayloadBytes(v),
@@ -1172,8 +1173,7 @@ func (r *RunnersRepo) ActiveRunnerTasksForRun(runID string) ([]domain.RunnerTask
 	}
 	var rows []runnerTaskRow
 	// Avoid materializing every other active invocation on each cancellation.
-	if err := r.DB.Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
-		Where(r.sqlPayloadJSONText("runId")+" = ?", runID).Find(&rows).Error; err != nil {
+	if err := r.activeTasksForRuns(r.DB, []string{runID}).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.RunnerTask, 0, len(rows))

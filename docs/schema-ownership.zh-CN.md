@@ -73,55 +73,56 @@
 | 67 | storage | run_workspace_checkpoint_chunks | 5 | [run_id archive_id sequence] |
 | 68 | integrations | mr_delivery_states | 11 | [mr_project mr_iid] |
 | 69 | catalog | definition_revisions | 8 | [id] |
-| 70 | runners | runners | 21 | [id] |
-| 71 | runners | runner_tasks | 12 | [id] |
-| 72 | runners | runner_task_events | 5 | [task_id seq] |
-| 73 | runners | user_runner_prefs | 3 | [user_id] |
-| 74 | runners | user_project_runner_prefs | 4 | [user_id project_id] |
-| 75 | runners | platform_runner_settings | 5 | [id] |
-| 76 | assistant | assistant_memories | 13 | [id] |
-| 77 | assistant | assistant_sessions | 10 | [id] |
-| 78 | assistant | assistant_messages | 4 | [session_id position] |
-| 79 | assistant | assistant_activity_chunks | 5 | [session_id trace_ref chunk_no] |
-| 80 | assistant | assistant_tasks | 10 | [id] |
-| 81 | assistant | assistant_generations | 10 | [session_id] |
-| 82 | assistant | assistant_session_reads | 4 | [user_id session_id] |
-| 83 | assistant | assistant_preferences | 13 | [user_id] |
-| 84 | assistant | assistant_diagnostics | 5 | [generation_id] |
-| 85 | platform | plugin_versions | 5 | [plugin_id version] |
-| 86 | platform | project_plugins | 3 | [project_id plugin_id] |
-| 87 | platform | plugin_changes | 8 | [sequence] |
-| 88 | collaboration | issue_squads | 6 | [project_id issue_id] |
-| 89 | collaboration | issue_squad_tasks | 20 | [id] |
-| 90 | collaboration | issue_squad_messages | 13 | [id] |
-| 91 | collaboration | chat_rooms | 7 | [id] |
-| 92 | collaboration | chat_messages | 8 | [id] |
-| 93 | collaboration | requirement_spaces | 6 | [id] |
-| 94 | collaboration | space_members | 4 | [space_id user_id] |
-| 95 | collaboration | space_artifacts | 7 | [id] |
-| 96 | collaboration | space_artifact_revisions | 5 | [artifact_id version] |
-| 97 | collaboration | space_threads | 5 | [id] |
-| 98 | platform | engine_instances | 6 | [instance_id] |
-| 99 | knowledge | knowledge_settings | 4 | [id] |
-| 100 | knowledge | knowledge_submissions | 8 | [id] |
-| 101 | knowledge | knowledge_connectors | 10 | [id] |
-| 102 | knowledge | knowledge_connector_usage_counts | 10 | [owner_user_id connector_id] |
-| 103 | knowledge | knowledge_document_usage_counts | 15 | [owner_user_id connector_id document_key] |
-| 104 | knowledge | knowledge_usage_events | 31 | [id] |
-| 105 | evolution | evo_policies | 6 | [asset_kind asset_id] |
-| 106 | evolution | evo_findings | 8 | [id] |
-| 107 | evolution | evo_proposals | 9 | [id] |
-| 108 | evolution | evo_asset_gates | 2 | [asset_kind asset_id] |
-| 109 | evolution | evo_queue | 9 | [id] |
-| 110 | evolution | evo_replays | 7 | [id] |
-| 111 | evolution | asset_versions | 8 | [asset_kind asset_id version] |
-| 112 | evolution | run_asset_pins | 6 | [run_id asset_kind asset_id] |
-| 113 | evolution | evo_signals | 6 | [id] |
-| 114 | evolution | evo_samples | 4 | [project_id run_id] |
-| 115 | evolution | evo_sop_policies | 4 | [project_id workflow_id] |
-| 116 | evolution | evo_benchmarks | 7 | [project_id workflow_id version] |
-| 117 | evolution | evo_flow_rollouts | 6 | [id] |
-| 118 | platform | platform_settings | 3 | [id] |
-| 119 | identity | platform_git_ssh_hosts | 3 | [host] |
-| 120 | identity | platform_git_https_hosts | 4 | [host] |
-| 121 | identity | platform_git_http_hosts | 2 | [host] |
+| 70 | runners | runner_resource_events | 8 | [id] |
+| 71 | runners | runners | 21 | [id] |
+| 72 | runners | runner_tasks | 14 | [id] |
+| 73 | runners | runner_task_events | 5 | [task_id seq] |
+| 74 | runners | user_runner_prefs | 3 | [user_id] |
+| 75 | runners | user_project_runner_prefs | 4 | [user_id project_id] |
+| 76 | runners | platform_runner_settings | 5 | [id] |
+| 77 | assistant | assistant_memories | 13 | [id] |
+| 78 | assistant | assistant_sessions | 10 | [id] |
+| 79 | assistant | assistant_messages | 4 | [session_id position] |
+| 80 | assistant | assistant_activity_chunks | 5 | [session_id trace_ref chunk_no] |
+| 81 | assistant | assistant_tasks | 10 | [id] |
+| 82 | assistant | assistant_generations | 10 | [session_id] |
+| 83 | assistant | assistant_session_reads | 4 | [user_id session_id] |
+| 84 | assistant | assistant_preferences | 13 | [user_id] |
+| 85 | assistant | assistant_diagnostics | 5 | [generation_id] |
+| 86 | platform | plugin_versions | 5 | [plugin_id version] |
+| 87 | platform | project_plugins | 3 | [project_id plugin_id] |
+| 88 | platform | plugin_changes | 8 | [sequence] |
+| 89 | collaboration | issue_squads | 6 | [project_id issue_id] |
+| 90 | collaboration | issue_squad_tasks | 20 | [id] |
+| 91 | collaboration | issue_squad_messages | 13 | [id] |
+| 92 | collaboration | chat_rooms | 7 | [id] |
+| 93 | collaboration | chat_messages | 8 | [id] |
+| 94 | collaboration | requirement_spaces | 6 | [id] |
+| 95 | collaboration | space_members | 4 | [space_id user_id] |
+| 96 | collaboration | space_artifacts | 7 | [id] |
+| 97 | collaboration | space_artifact_revisions | 5 | [artifact_id version] |
+| 98 | collaboration | space_threads | 5 | [id] |
+| 99 | platform | engine_instances | 6 | [instance_id] |
+| 100 | knowledge | knowledge_settings | 4 | [id] |
+| 101 | knowledge | knowledge_submissions | 8 | [id] |
+| 102 | knowledge | knowledge_connectors | 10 | [id] |
+| 103 | knowledge | knowledge_connector_usage_counts | 10 | [owner_user_id connector_id] |
+| 104 | knowledge | knowledge_document_usage_counts | 15 | [owner_user_id connector_id document_key] |
+| 105 | knowledge | knowledge_usage_events | 31 | [id] |
+| 106 | evolution | evo_policies | 6 | [asset_kind asset_id] |
+| 107 | evolution | evo_findings | 8 | [id] |
+| 108 | evolution | evo_proposals | 9 | [id] |
+| 109 | evolution | evo_asset_gates | 2 | [asset_kind asset_id] |
+| 110 | evolution | evo_queue | 9 | [id] |
+| 111 | evolution | evo_replays | 7 | [id] |
+| 112 | evolution | asset_versions | 8 | [asset_kind asset_id version] |
+| 113 | evolution | run_asset_pins | 6 | [run_id asset_kind asset_id] |
+| 114 | evolution | evo_signals | 6 | [id] |
+| 115 | evolution | evo_samples | 4 | [project_id run_id] |
+| 116 | evolution | evo_sop_policies | 4 | [project_id workflow_id] |
+| 117 | evolution | evo_benchmarks | 7 | [project_id workflow_id version] |
+| 118 | evolution | evo_flow_rollouts | 6 | [id] |
+| 119 | platform | platform_settings | 3 | [id] |
+| 120 | identity | platform_git_ssh_hosts | 3 | [host] |
+| 121 | identity | platform_git_https_hosts | 4 | [host] |
+| 122 | identity | platform_git_http_hosts | 2 | [host] |

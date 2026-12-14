@@ -77,3 +77,4 @@ schema 055_assistant_skills_memory.sql
 schema 056_issue_attachments.sql
 schema 056_notification_delivery_mentions.sql
 schema 059_runner_resource_events.sql
+schema 060_workspace_query_indexes.sql

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"agentflow/internal/application/issuequery"
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
@@ -941,13 +941,7 @@ func issueReferenceRepositories(store *repo.Store, issue domain.Issue, writable 
 	return refs, nil
 }
 
-type issueListQuery struct {
-	ProjectID string
-	Status    string
-	Source    string
-	Q         string
-	Assignee  string
-}
+type issueListQuery = issuequery.Query
 
 // Keep unpaginated arrays and fuzzy matching compatible. For ordinary
 // project pages authorize before loading any payloads or counting results.
@@ -965,8 +959,8 @@ func (h issuesHandlers) issuePage(c *gin.Context, q issueListQuery, offset, limi
 				}
 			}
 		}
-		if limit > 0 && q.Status == "" && q.Source == "" && q.Q == "" && q.Assignee == "" {
-			return h.repo.ProjectIssuePage(c.Request.Context(), q.ProjectID, offset, limit)
+		if limit > 0 {
+			return h.repo.SearchProjectIssues(c.Request.Context(), q, offset, limit)
 		}
 		items = filterIssues(h.repo.ProjectIssues(q.ProjectID), q)
 	} else {
@@ -991,24 +985,11 @@ func (h issuesHandlers) issuePage(c *gin.Context, q issueListQuery, offset, limi
 
 func filterIssues(items []domain.Issue, q issueListQuery) []domain.Issue {
 	out := make([]domain.Issue, 0, len(items))
-	needle := strings.ToLower(strings.TrimSpace(q.Q))
+	match := q.Compile()
 	for _, item := range items {
-		if q.ProjectID != "" && item.ProjectID != q.ProjectID {
-			continue
+		if match.Matches(item) {
+			out = append(out, item)
 		}
-		if !csvContainsFold(q.Status, item.Status) {
-			continue
-		}
-		if !csvContainsFold(q.Source, item.Source) {
-			continue
-		}
-		if q.Assignee != "" && !issueMatchesAssignee(item, q.Assignee) {
-			continue
-		}
-		if q.Q != "" && !issueMatchesQuery(item, needle) {
-			continue
-		}
-		out = append(out, item)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
@@ -1020,73 +1001,6 @@ func filterIssues(items []domain.Issue, q issueListQuery) []domain.Issue {
 		return out[i].ID > out[j].ID
 	})
 	return out
-}
-
-// issueMatchesAssignee reports whether item matches a non-empty assignee
-// filter: "unassigned" (case-insensitive) selects issues with no assignee,
-// otherwise the value matches the numeric user ID or the AssigneeID.
-func issueMatchesAssignee(item domain.Issue, assignee string) bool {
-	if strings.EqualFold(assignee, "unassigned") {
-		return item.AssigneeUserID == 0 && strings.TrimSpace(item.AssigneeID) == ""
-	}
-	if item.AssigneeUserID > 0 && strconv.FormatInt(item.AssigneeUserID, 10) == assignee {
-		return true
-	}
-	return strings.EqualFold(item.AssigneeID, assignee)
-}
-
-// issueMatchesQuery reports whether the lower-cased, trimmed needle appears in
-// the issue's searchable text or fuzzily matches its title.
-func issueMatchesQuery(item domain.Issue, needle string) bool {
-	hay := strings.ToLower(item.Title + " " + item.ID + " " + strconv.Itoa(item.Number) + " " + item.RequirementTAPDID())
-	if item.ExternalRef != nil {
-		hay += " " + strings.ToLower(item.ExternalRef.ExternalID)
-	}
-	return strings.Contains(hay, needle) || fuzzyIssueTitleMatch(item.Title, needle)
-}
-
-func fuzzyIssueTitleMatch(title, query string) bool {
-	normalizedTitle := normalizeIssueTitleSearch(title)
-	normalizedQuery := normalizeIssueTitleSearch(query)
-	if normalizedQuery != "" && strings.Contains(normalizedTitle, normalizedQuery) {
-		return true
-	}
-	tokens := strings.FieldsFunc(query, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-	})
-	if len(tokens) == 0 {
-		return false
-	}
-	for _, token := range tokens {
-		if normalized := normalizeIssueTitleSearch(token); normalized == "" || !strings.Contains(normalizedTitle, normalized) {
-			return false
-		}
-	}
-	return true
-}
-
-func normalizeIssueTitleSearch(value string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(value)) {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func csvContainsFold(csv, value string) bool {
-	csv = strings.TrimSpace(csv)
-	if csv == "" {
-		return true
-	}
-	value = strings.ToLower(strings.TrimSpace(value))
-	for _, part := range strings.Split(csv, ",") {
-		if strings.ToLower(strings.TrimSpace(part)) == value {
-			return true
-		}
-	}
-	return false
 }
 
 func parseIssueListInt(raw string, defaultVal int) (int, error) {

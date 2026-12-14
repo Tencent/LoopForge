@@ -43,11 +43,11 @@ func (r *RunsRepo) machineLoadSnapshots(keys []string) (map[string]domain.Runner
 	// from JSON. Never transfer task prompts, credentials or node outputs.
 	now := time.Now().UTC()
 	var tasks []activeTask
-	err = r.DB.Model(&runnerTaskRow{}).Select(r.sqlPayloadJSONText("runId")+" AS run_id, status, created_at").
-		Where("status IN ?", []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
+	err = r.DB.Model(&runnerTaskRow{}).Select(r.taskRunIDExpr()+" AS run_id, status, created_at").
+		Where("status IN ?", liveTaskStates()).
 		Where("(status = ? OR lease_until > ?)", domain.RunnerTaskQueued, now).
 		Where("(desired_state IS NULL OR desired_state <> ?)", domain.RunnerTaskDesiredCancel).
-		Where("COALESCE("+r.sqlPayloadJSONText("action")+", '') <> ?", domain.RunnerTaskActionCleanupRun).
+		Where(r.taskActionExpr()+" <> ?", domain.RunnerTaskActionCleanupRun).
 		Find(&tasks).Error
 	if err != nil {
 		return nil, err

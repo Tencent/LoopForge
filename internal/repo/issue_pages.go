@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"agentflow/internal/application/issuequery"
 	"agentflow/internal/domain"
 	"gorm.io/gorm"
 )
@@ -12,6 +13,14 @@ import (
 // not change the offset between the total and the requested page. Only this
 // page's payloads are decoded. The caller is responsible for project access.
 func (r *IssuesRepo) ProjectIssuePage(ctx context.Context, projectID string, offset, limit int) ([]domain.Issue, int, error) {
+	return r.SearchProjectIssues(ctx, issuequery.Query{ProjectID: projectID}, offset, limit)
+}
+
+// SearchProjectIssues takes a single consistent snapshot for matching, counting
+// and loading the requested records. A large attachment or audit history on an
+// off-page issue must not be transferred to the API process.
+func (r *IssuesRepo) SearchProjectIssues(ctx context.Context, filter issuequery.Query, offset, limit int) ([]domain.Issue, int, error) {
+	projectID := filter.ProjectID
 	if projectID == "" || offset < 0 || limit <= 0 {
 		return nil, 0, errors.New("invalid issue page")
 	}
@@ -26,10 +35,18 @@ func (r *IssuesRepo) ProjectIssuePage(ctx context.Context, projectID string, off
 			}
 			return q
 		}
+		if filter.Q != "" || filter.Source != "" || filter.Status != "" || filter.Assignee != "" {
+			ids, n, err := r.matchIssuePage(scope(), filter, offset, limit)
+			total = int64(n)
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			return scope().Select("id", "assignee_user_id", "payload").Where("id IN ?", ids).Order(issuePageOrder).Find(&rows).Error
+		}
 		if err := scope().Count(&total).Error; err != nil || int64(offset) >= total {
 			return err
 		}
-		return scope().Select("id", "assignee_user_id", "payload").Order("updated_at DESC, number DESC, id DESC").Limit(limit).Offset(offset).Find(&rows).Error
+		return scope().Select("id", "assignee_user_id", "payload").Order(issuePageOrder).Limit(limit).Offset(offset).Find(&rows).Error
 	})
 	if err != nil {
 		return nil, 0, err

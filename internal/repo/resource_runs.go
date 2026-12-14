@@ -11,7 +11,7 @@ func (r *RunsRepo) ResourceRuns(ids []string) (map[string]domain.Run, map[string
 	checkpoints := map[string]WorkspaceCheckpoint{}
 	for chunk := range slices.Chunk(ids, 250) {
 		var rows []runRow
-		if err := r.DB.Select("id", "kind", "revision", "status", "execution_context", "updated_at", "workspace_cleaned_at", "workspace_cleanup_not_before", "workspace_edit_until").Where("id IN ?", chunk).Find(&rows).Error; err != nil {
+		if err := r.DB.Select("id", "kind", "workflow_id", "revision", "status", "execution_context", "updated_at", "workspace_cleaned_at", "workspace_cleanup_not_before", "workspace_edit_until").Where("id IN ?", chunk).Find(&rows).Error; err != nil {
 			return nil, nil, err
 		}
 		for _, row := range rows {

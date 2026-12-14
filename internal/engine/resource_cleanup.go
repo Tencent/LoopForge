@@ -16,7 +16,7 @@ func (e *Engine) LocalResourceRoots() runtime.ResourceRoots {
 	return runtime.ResourceRoots{Roots: []string{e.sandboxes.Root()}}
 }
 
-func (e *Engine) ReleaseLocalContainers(ctx context.Context, id string, ids []string) error {
+func (e *Engine) ReleaseLocalContainers(ctx context.Context, id string, revision int, ids []string) error {
 	roots := e.LocalResourceRoots()
 	if _, err := roots.CheckGroup(ctx, id, ids); err != nil {
 		return repo.ErrWorkspaceInUse
@@ -24,7 +24,7 @@ func (e *Engine) ReleaseLocalContainers(ctx context.Context, id string, ids []st
 	// The resource console only calls this after an administrator picked the
 	// exact run/revision and confirmed the action, so the automatic idle TTL
 	// does not apply; revision, edit-window, lease and active-node guards stay.
-	if !e.reclaimRunContainer(ctx, id, time.Now().UTC(), true) {
+	if !e.reclaimRunContainer(ctx, id, time.Now().UTC(), &revision) {
 		return repo.ErrWorkspaceInUse
 	}
 	return nil
@@ -39,7 +39,7 @@ func (e *Engine) ReclaimResourceWorkspace(ctx context.Context, runner, id string
 		return err
 	}
 	now := time.Now().UTC()
-	if run.ID == "" || run.Revision != revision || run.ExecutionContext.ExecutionRunnerID != runner || e.defaultExecutionRunner(run) != runner ||
+	if ctx.Err() != nil || run.ID == "" || run.Revision != revision || run.ExecutionContext.ExecutionRunnerID != runner || e.defaultExecutionRunner(run) != runner ||
 		runner == "" && (e.foreignWorkspaceBind(run) || e.sandboxes == nil) ||
 		!run.WorkspaceCleanedAt.IsZero() || run.WorkspaceEditUntil.After(now) || run.WorkspaceCleanupNotBefore.After(now) ||
 		!e.conversationWorkspaceIdle(run) || e.conversationGenerationRunning(run) {
@@ -58,12 +58,10 @@ func (e *Engine) ReclaimResourceWorkspace(ctx context.Context, runner, id string
 	var failure string
 	defer func() { _ = e.repo.FinishWorkspaceCheckpointSave(id, token, last, time.Now().UTC(), failure) }()
 	meta, ok := e.repo.WorkspaceCheckpoint(id)
-	if !ok || meta.LeaseToken != token {
+	if token == "" || !ok || meta.LeaseToken != token || !repo.WorkspaceArchiveReady(run, meta, now) {
 		return repo.ErrWorkspaceInUse
 	}
-	if meta.LastUsedAt.After(last) {
-		last = meta.LastUsedAt
-	}
+	last = meta.Window().IdleSince(run)
 	if discard {
 		if meta.Error == "" || meta.SaveFailures == 0 || last.After(now.Add(-ConversationWorkspaceIdleTimeout())) {
 			return repo.ErrWorkspaceInUse
@@ -88,11 +86,7 @@ func (e *Engine) ReclaimResourceWorkspace(ctx context.Context, runner, id string
 	if !claimed {
 		return repo.ErrWorkspaceInUse
 	}
-	if err = e.reclaimLocalRunWorkspace(id, run.Status != "succeeded" && run.Status != "cancelled"); err == nil && runner != "" {
-		err = e.queueRunnerRunCleanup(run)
-	}
-	if err != nil {
-		_ = e.repo.ResetRunWorkspaceCleanup(id)
+	if err = e.reclaimClaimedWorkspace(run, true); err != nil {
 		return err
 	}
 	e.releaseCleanedRunAdmission(run, "")

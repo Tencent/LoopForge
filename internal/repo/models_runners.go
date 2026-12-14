@@ -30,10 +30,12 @@ type runnerRow struct {
 func (runnerRow) TableName() string { return "runners" }
 
 type runnerTaskRow struct {
+	RunID        *string    `gorm:"column:run_id;size:64;index:idx_runner_tasks_run_state,priority:1"`
+	Action       *string    `gorm:"column:action;size:64"`
 	ID           string     `gorm:"column:id;primaryKey;size:64"`
 	RunnerID     string     `gorm:"column:runner_id;index:idx_runner_tasks_runner;size:64"`
 	Provider     string     `gorm:"column:provider;index:idx_runner_tasks_dispatch,priority:2;size:64"`
-	Status       string     `gorm:"column:status;index:idx_runner_tasks_dispatch;index:idx_runner_tasks_lease;index:idx_runner_tasks_owner_status,priority:2;size:32"`
+	Status       string     `gorm:"column:status;index:idx_runner_tasks_run_state,priority:2;index:idx_runner_tasks_dispatch;index:idx_runner_tasks_lease;index:idx_runner_tasks_owner_status,priority:2;size:32"`
 	LeaseOwner   string     `gorm:"column:lease_owner;index:idx_runner_tasks_owner_status,priority:1;size:64"`
 	LeaseUntil   *time.Time `gorm:"column:lease_until;index:idx_runner_tasks_lease,priority:2"`
 	DesiredState string     `gorm:"column:desired_state;size:32"`
