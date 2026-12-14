@@ -162,7 +162,7 @@ func TestWorkspaceHandoffsRespectLeaseOwnerAndEditWindow(t *testing.T) {
 		}
 	}
 	until := now.Add(time.Minute)
-	if err := s.DB.Create(&WorkspaceCheckpoint{RunID: prefix + "busy", LeaseUntil: &until}).Error; err != nil {
+	if err := s.DB.Create(&WorkspaceCheckpoint{RunID: prefix + "busy", LastUsedAt: now, LeaseUntil: &until}).Error; err != nil {
 		t.Fatal(err)
 	}
 	check := func(peer string, when time.Time, want ...string) {
