@@ -8,10 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/application/squad"
 	"agentflow/internal/domain"
 )
-
-const squadQuestionTimeout = 2 * time.Minute
 
 // Ask is a text reply, distinct from an assignment. No sandbox selection,
 // workspace, repository, hook, MCP or persistent CLI session is permitted.
@@ -36,7 +35,7 @@ func (h *squadHandlers) ask(ctx context.Context, issue domain.Issue, s *domain.S
 }
 
 func (h *squadHandlers) answer(issueID string, t domain.SquadTask, name string, ec domain.TelemetryContext, defaults domain.AssistantDefaults, policy, input string) {
-	ctx, cancel := context.WithTimeout(context.Background(), squadQuestionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), squad.QuestionTimeout)
 	actor, _ := h.repo.User(ec.ResponsibleUserID)
 	raw, err := h.assistant.runSOPHelper(ctx, ec, defaults, redactSOPHelperText(policy, actor), func(user domain.User) string {
 		return redactSOPHelperText(input, user)
@@ -50,35 +49,10 @@ func (h *squadHandlers) answer(issueID string, t domain.SquadTask, name string, 
 	} else if strings.TrimSpace(raw) == "" {
 		reason = "模型没有返回文字，请重试"
 	}
-	output := domain.SquadExcerpt(strings.TrimSpace(raw), 3600)
+	output := h.safeResult(ec.ResponsibleUserID, strings.TrimSpace(raw), 3600)
 	saveCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
-	if err := h.recordAnswer(saveCtx, ec.ProjectID, issueID, t, name, output, reason); err != nil {
+	if err := h.teamService().RecordAnswer(saveCtx, ec.ProjectID, issueID, t, name, output, reason); err != nil {
 		log.Printf("squad reply persistence failed: task %s", t.ID)
 	}
-}
-
-// Another participant may write during the model call. Retry only the
-// compare-and-swap, never the model call or an obsolete attempt.
-func (h *squadHandlers) recordAnswer(ctx context.Context, projectID, issueID string, reserved domain.SquadTask, name, output, reason string) error {
-	for range 5 {
-		s, err := h.repo.IssueSquad(ctx, projectID, issueID)
-		if err != nil {
-			return err
-		}
-		t := s.Task(reserved.ID)
-		if t == nil || !t.Question || t.Status != "running" || t.AttemptID != reserved.AttemptID {
-			return nil
-		}
-		if reason != "" {
-			s.Fail(t, reason, time.Now().UTC())
-		} else {
-			s.Propose(t, name, output, []domain.SquadArtifact{}, time.Now().UTC())
-		}
-		err = h.repo.SaveIssueSquad(ctx, s)
-		if !errors.Is(err, domain.ErrSquadConflict) {
-			return err
-		}
-	}
-	return domain.ErrSquadConflict
 }

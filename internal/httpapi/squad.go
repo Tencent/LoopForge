@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"agentflow/internal/application/squad"
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
@@ -34,7 +34,7 @@ type squadAgent struct {
 
 type squadView struct {
 	*domain.Squad
-	Handoffs    map[string]squadHandoffPreview `json:"handoffs,omitempty"`
+	Handoffs    map[string]squad.Preview `json:"handoffs,omitempty"`
 	roleUpdates map[string]time.Time
 	HasMore     bool          `json:"hasMore"`
 	ActorID     int64         `json:"actorId"`
@@ -99,8 +99,6 @@ func squadStorageError(c *gin.Context, err error) {
 	respond(c, HTTPError{http.StatusInternalServerError, "暂时无法同步小队进展，请稍后刷新"})
 }
 
-const squadQuestionExpiry = squadQuestionTimeout + 30*time.Second
-
 func (h *squadHandlers) squad(c *gin.Context) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "private, no-store")
@@ -115,7 +113,7 @@ func (h *squadHandlers) squad(c *gin.Context) {
 		if authenticated {
 			actorID = user.ID
 		}
-		state, err := h.repo.IssueSquadPoll(ctx, c.Param("id"), actorID, time.Now().UTC().Add(-squadQuestionExpiry))
+		state, err := h.repo.IssueSquadPoll(ctx, c.Param("id"), actorID, time.Now().UTC().Add(-squad.QuestionExpiry))
 		if err != nil {
 			squadStorageError(c, err)
 			return
@@ -154,82 +152,45 @@ func (h *squadHandlers) squad(c *gin.Context) {
 		c.JSON(200, gin.H{"messages": messages, "hasMore": more})
 		return
 	}
-	s, err := h.repo.IssueSquad(ctx, project.ID, issue.ID)
+	service := h.teamService()
+	s, err := service.Store.Load(ctx, project.ID, issue.ID)
 	if err != nil {
 		squadStorageError(c, err)
 		return
 	}
-	view, members, err := h.directory(c, project, &s.Squad)
+	view, members, err := h.directory(c, project, s.Squad)
 	if err != nil {
 		squadStorageError(c, err)
 		return
 	}
+	access := squad.Access{Issue: issue, Project: project, Members: members, CanWrite: view.CanWrite, RoleUpdates: view.roleUpdates}
 	if c.Request.Method == http.MethodPost {
 		if !view.CanWrite {
 			respond(c, HTTPError{403, "请使用有项目编辑权限的个人账号参与小队"})
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var body struct {
-			domain.SquadAction
-			Plan          issueLoopRequest `json:"plan"`
-			HandoffDigest string           `json:"handoffDigest"`
-		}
+		var body squad.Command
 		if err := c.ShouldBindJSON(&body); err != nil || body.Revision == nil {
 			respond(c, HTTPError{400, "请提交完整操作及小队版本"})
 			return
 		}
-		if body.Action == "approve_next" {
-			if !slices.Contains(s.UserIDs, view.ActorID) {
-				respond(c, HTTPError{403, domain.ErrSquadMember.Error()})
-				return
-			}
-			preview, ok := view.previewHandoffs(issue, project, members)[body.TaskID]
-			if !ok || preview.Digest != body.HandoffDigest || preview.TaskID != body.NextTaskID {
-				respond(c, HTTPError{409, domain.ErrSquadConflict.Error()})
-				return
-			}
-		}
-		var taskID string
-		if body.Action == "assemble" {
-			taskID, err = h.assemble(c, issue, &s.Squad, members, body.SquadAction, body.Plan)
-		} else {
-			taskID, err = s.Apply(body.SquadAction, members, time.Now().UTC())
-		}
-		if err != nil {
-			code := 400
+		s, err = service.Submit(ctx, s, access, body, locale.Request(c.Request))
+		var rejection *squad.Rejection
+		if errors.As(err, &rejection) {
+			code := http.StatusBadRequest
 			if errors.Is(err, domain.ErrSquadMember) {
-				code = 403
+				code = http.StatusForbidden
 			}
 			if errors.Is(err, domain.ErrSquadConflict) {
-				code = 409
+				code = http.StatusConflict
 			}
 			respond(c, HTTPError{code, err.Error()})
 			return
 		}
-		if err = h.repo.SaveIssueSquad(ctx, s); err != nil {
-			squadStorageError(c, err)
-			return
-		}
-		if taskID != "" {
-			task := s.Task(taskID)
-			launchErr := h.launch(ctx, issue, &s.Squad, *task, view.ActorID)
-			// Save failure details or recover a persisted run even when the initiating
-			// client disconnected. Do not retry the launch itself.
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			if launchErr != nil {
-				reason := h.safeResult(view.ActorID, launchErr.Error(), 500)
-				s, err = h.failLaunch(ctx, s, taskID, task.AttemptID, reason)
-				if err != nil {
-					squadStorageError(c, err)
-					return
-				}
-			}
-		}
+	} else {
+		s, err = service.Refresh(ctx, s, members)
 	}
-	s, err = h.refresh(ctx, s, members)
 	if err != nil {
 		squadStorageError(c, err)
 		return
@@ -238,8 +199,8 @@ func (h *squadHandlers) squad(c *gin.Context) {
 		unchanged(project.ID, issue.ID, view.ActorID, view.CanWrite)
 		return
 	}
-	view.Squad, view.HasMore = &s.Squad, s.HasMore
-	view.Handoffs = view.previewHandoffs(issue, project, members)
+	view.Squad, view.HasMore = s.Squad, s.HasMore
+	view.Handoffs = access.Previews(s.Squad)
 	c.JSON(200, view)
 }
 
@@ -274,107 +235,4 @@ func (h *squadHandlers) launch(ctx context.Context, issue domain.Issue, s *domai
 func (h *squadHandlers) safeResult(actorID int64, text string, limit int) string {
 	user, _ := h.repo.User(actorID)
 	return domain.SquadExcerpt(redactSecretValues(redactAgentToolResult(text, user)), limit)
-}
-
-// Only the matching reservation can be failed. Concurrent group messages
-// may move the revision during startup; merge them instead of dropping them.
-func (h *squadHandlers) failLaunch(ctx context.Context, s *repo.SquadSnapshot, taskID, attempt, reason string) (*repo.SquadSnapshot, error) {
-	for range 4 {
-		t := s.Task(taskID)
-		if t == nil || t.Status != "running" || t.AttemptID != attempt || t.RunID != "" {
-			return s, nil
-		}
-		s.Fail(t, reason, time.Now().UTC())
-		err := h.repo.SaveIssueSquad(ctx, s)
-		if !errors.Is(err, domain.ErrSquadConflict) {
-			return s, err
-		}
-		s, err = h.repo.IssueSquad(ctx, s.ProjectID, s.IssueID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return nil, domain.ErrSquadConflict
-}
-
-// A worker may finish while nobody is viewing the group. Folding its durable
-// result into the timeline on the next read also works after an API restart.
-// Revision comparison prevents duplicate replies from simultaneous pollers.
-func (h *squadHandlers) refresh(ctx context.Context, s *repo.SquadSnapshot, m domain.SquadMembers) (*repo.SquadSnapshot, error) {
-	for range 4 {
-		changed := false
-		for i := range s.Tasks {
-			t := &s.Tasks[i]
-			if t.Status != "running" {
-				continue
-			}
-			if t.Question {
-				if time.Since(t.UpdatedAt) > squadQuestionExpiry {
-					s.Fail(t, "本次提问已中断，请重试或接手", time.Now().UTC())
-					changed = true
-				}
-				continue
-			}
-			run, err := h.repo.SquadRun(ctx, s.ProjectID, t.AttemptID, t.RunID)
-			if err != nil {
-				return nil, err
-			}
-			now := time.Now().UTC()
-			if run.ID == "" {
-				if now.Sub(t.UpdatedAt) > 10*time.Minute {
-					s.Fail(t, "执行记录不存在，请重试或接手", now)
-					changed = true
-				}
-				continue
-			}
-			if t.RunID == run.ID && t.RunStatus == run.Status {
-				continue
-			}
-			t.RunID, t.RunStatus, t.UpdatedAt = run.ID, run.Status, now
-			changed = true
-			node := run.Nodes["agent"]
-			switch run.Status {
-			case "succeeded":
-				output := ""
-				if node != nil {
-					output = h.safeResult(run.ExecutionContext.ResponsibleUserID, node.Output, 3600)
-				}
-				if output == "" {
-					output = "执行已完成，详情见本次运行。"
-				}
-				artifacts := []domain.SquadArtifact{}
-				for _, a := range run.Artifacts {
-					if run.ArtifactIsStale(a) {
-						continue
-					}
-					artifacts = append(artifacts, domain.SquadArtifact{ID: a.ID, Name: a.Name, Path: a.Path, Size: a.Size})
-				}
-				name := m.Agents[t.AgentID]
-				if name == "" {
-					name = t.AgentID
-				}
-				s.Propose(t, name, output, artifacts, now)
-			case "failed", "cancelled":
-				reason := "执行失败，请打开运行详情查看原因"
-				if run.Status == "cancelled" {
-					reason = "本次运行已取消"
-				} else if node != nil && node.Error != "" {
-					reason = h.safeResult(run.ExecutionContext.ResponsibleUserID, node.Error, 500)
-				}
-				s.Fail(t, reason, now)
-			}
-		}
-		if !changed {
-			return s, nil
-		}
-		err := h.repo.SaveIssueSquad(ctx, s)
-		if !errors.Is(err, domain.ErrSquadConflict) {
-			return s, err
-		}
-		s, err = h.repo.IssueSquad(ctx, s.ProjectID, s.IssueID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return nil, domain.ErrSquadConflict
 }
