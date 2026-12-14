@@ -10,18 +10,16 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
-const ConversationWorkspaceIdleTTL = time.Hour
+const ConversationWorkspaceIdleTTL = repo.DefaultWorkspaceIdleTimeout
 
+// ConversationWorkspaceIdleTimeout reads the same window the store uses when
+// it releases an idle run's slot or reclaims its checkout.
 func ConversationWorkspaceIdleTimeout() time.Duration {
-	if ttl := procwatch.DurationEnv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", ConversationWorkspaceIdleTTL); ttl > 0 {
-		return ttl
-	}
-	return ConversationWorkspaceIdleTTL
+	return repo.WorkspaceIdleTimeout()
 }
 
 type conversationWorkspaceTokenKey struct{}
