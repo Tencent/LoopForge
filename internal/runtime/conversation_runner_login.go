@@ -143,10 +143,9 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		}
 	}
 	var data []byte
-	var stagedFile string
 	var keepAntigravity func([]byte) error
 	if login.binding == BindAgentCLI {
-		data, stagedFile, keepAntigravity, err = readAntigravityRunnerLoginWithFile()
+		data, _, keepAntigravity, err = readAntigravityRunnerLoginWithFile()
 	} else {
 		data, err = readRunnerLoginFile(configDir, login.file)
 	}
@@ -205,13 +204,16 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		var keepErr error
 		if keepAntigravity != nil {
 			var refreshed []byte
-			if stagedFile != "" && stagedFile != login.file {
-				if candidate, err := readRootLoginFile(dir, stagedFile); err == nil && !bytes.Equal(candidate, data) {
-					refreshed = candidate
+			for _, name := range []string{antigravityUnifiedTokenFile, login.file} {
+				candidate, err := readRootLoginFile(dir, name)
+				if err != nil {
+					continue
 				}
-			}
-			if refreshed == nil {
-				if candidate, err := readRootLoginFile(dir, login.file); err == nil {
+				if !bytes.Equal(candidate, data) {
+					refreshed = candidate
+					break
+				}
+				if refreshed == nil {
 					refreshed = candidate
 				}
 			}
@@ -229,8 +231,8 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 	if err := target.WriteFile(login.file, data, 0600); err != nil {
 		return cleanup, nil, fmt.Errorf("无法准备 %s 的本机登录态", login.label)
 	}
-	if login.binding == BindAgentCLI && stagedFile != "" && stagedFile != login.file {
-		if err := target.WriteFile(stagedFile, data, 0600); err != nil {
+	if login.binding == BindAgentCLI {
+		if err := target.WriteFile(antigravityUnifiedTokenFile, data, 0600); err != nil {
 			return cleanup, nil, fmt.Errorf("无法准备 %s 的本机登录态", login.label)
 		}
 	}

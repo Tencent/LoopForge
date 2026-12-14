@@ -113,8 +113,11 @@ func TestAntigravityRunnerLoginLifecycle(t *testing.T) {
 		t.Fatal("previous API billing mode was retained")
 	}
 	copy := filepath.Join(root, "home", login.dir, login.file)
-	if info, err := os.Stat(copy); err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("login copy must be private")
+	unifiedCopy := filepath.Join(root, "home", login.dir, antigravityUnifiedTokenFile)
+	for _, p := range []string{copy, unifiedCopy} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("login copy %s must be private: %v", p, err)
+		}
 	}
 	if err := os.WriteFile(copy, []byte(agyRefreshedLogin), 0600); err != nil {
 		t.Fatal(err)
@@ -125,8 +128,10 @@ func TestAntigravityRunnerLoginLifecycle(t *testing.T) {
 	if raw, err := os.ReadFile(source); err != nil || !sameAgyFixtureJSON(raw, []byte(agyRefreshedLogin)) {
 		t.Fatal("refreshed login was not saved to its source")
 	}
-	if _, err := os.Stat(copy); !os.IsNotExist(err) {
-		t.Fatal("isolated credential copy survived cleanup")
+	for _, p := range []string{copy, unifiedCopy} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("isolated credential copy %s survived cleanup", p)
+		}
 	}
 	cleanup, _, err = prepareConversationRunnerLogin(root, login, true)
 	if err != nil {
