@@ -460,9 +460,10 @@ func (r *RunsRepo) ReleaseCleanedRunAdmission(runID, eventMessage string) (bool,
 	return released && err == nil, err
 }
 
-// ReleaseIdleBorrowedSOPAdmission frees a slot while leaving the conversation
-// checkout under its owner's lifecycle.
-func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, now time.Time) (bool, error) {
+// ReleaseIdleSOPAdmission frees execution capacity without claiming that the
+// workspace was cleaned. A borrowed checkout belongs to the conversation.
+// A failed checkpoint must leave the original files and retry state intact.
+func (r *RunsRepo) ReleaseIdleSOPAdmission(runID string, revision int, now time.Time, idleTimeout time.Duration) (bool, error) {
 	released := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, runID)
@@ -470,8 +471,9 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 			return err
 		}
 		run := runFromRow(row)
-		if row.Revision != revision || !isTopLevelSOP(run) || !run.UsesConversationWorkspace() ||
-			(row.Status != "failed" && row.Status != "waiting") || row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
+		if row.Revision != revision || !isTopLevelSOP(run) || row.WorkspaceCleaned != nil ||
+			(row.Status != "failed" && row.Status != "waiting" && row.Status != "cancelled") ||
+			row.AdmissionState == "unstarted" || row.AdmissionState == "released" ||
 			row.CleanupNotBefore != nil && now.Before(*row.CleanupNotBefore) {
 			return nil
 		}
@@ -479,15 +481,28 @@ func (r *RunsRepo) ReleaseIdleBorrowedSOPAdmission(runID string, revision int, n
 		if err := tx.Omit("archive").Where("run_id = ?", runID).Take(&checkpoint).Error; err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if !sopWorkspaceIdleAt(run, checkpoint, now) {
+		if checkpoint.LeaseUntil != nil && checkpoint.LeaseUntil.After(now) {
+			return nil
+		}
+		borrowed := run.UsesConversationWorkspace() && run.ExecutionContext.WorkspaceRunID != run.ID
+		if !borrowed && (checkpoint.Error == "" || checkpoint.SaveRetryAt == nil) {
+			return nil
+		}
+		if row.Status != "cancelled" && !sopWorkspaceIdleAt(run, checkpoint, now, idleTimeout) {
 			return nil
 		}
 		active, err := r.hasActiveSOPTree(tx, run)
 		if err != nil || active {
 			return err
 		}
+		if err := releaseRunAdmission(tx, runID, ""); err != nil {
+			return err
+		}
 		released = true
-		return releaseRunAdmission(tx, runID, "")
+		if borrowed {
+			return nil
+		}
+		return appendAdmissionRunEvent(tx, runID, "run.admission_released", "已释放运行名额，工作区快照保存失败，将继续重试", now)
 	}, r.admissionTxOptions()...)
 	return released && err == nil, err
 }

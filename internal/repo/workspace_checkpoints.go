@@ -310,7 +310,7 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 		}
 		if row.Kind != domain.RunKindWorkspace && (row.Status == "failed" || row.Status == "waiting") {
 			run := runFromRow(row)
-			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now) {
+			if !isTopLevelSOP(run) || (run.ExecutionContext.WorkspaceRunID != "" && run.ExecutionContext.WorkspaceRunID != run.ID) || !sopWorkspaceIdleAt(run, checkpoint, now, time.Hour) {
 				return nil
 			}
 			active, err := r.hasActiveSOPTree(tx, run)
@@ -333,12 +333,12 @@ func (r *RunsRepo) ClaimCheckpointWorkspaceCleanup(runID, token string, revision
 	return claimed, err
 }
 
-func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time) bool {
+func sopWorkspaceIdleAt(run domain.Run, checkpoint WorkspaceCheckpoint, now time.Time, idleTimeout time.Duration) bool {
 	idleSince := run.UpdatedAt
 	if checkpoint.LastUsedAt.After(idleSince) {
 		idleSince = checkpoint.LastUsedAt
 	}
-	return !idleSince.IsZero() && !now.Before(idleSince.Add(time.Hour))
+	return !idleSince.IsZero() && !now.Before(idleSince.Add(idleTimeout))
 }
 
 // Recheck the node tree under the top-level row lock. Child activation takes
