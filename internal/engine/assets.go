@@ -156,7 +156,7 @@ func (e *Engine) catalogRoleAssets(agent domain.AgentDefinition, projectID strin
 	}
 	for _, id := range agent.MCPServers {
 		if v, ok := e.repo.MCPServer(id); ok {
-			if !roleMCPServerVisible(v, projectID, userID) {
+			if !v.VisibleToRole(projectID, userID) {
 				continue
 			}
 			bundle.MCPServers = append(bundle.MCPServers, v)
@@ -299,23 +299,6 @@ func fallbackSOPKnowledgeCatalog(servers []domain.MCPServerDefinition) string {
 	return b.String()
 }
 
-// roleMCPServerVisible reports whether a catalog MCP server listed on a role
-// may be injected for this run: servers without a scope are skipped, project
-// servers must belong to the run's project, and personal servers must be the
-// caller's own and not installed from the market.
-func roleMCPServerVisible(server domain.MCPServerDefinition, projectID string, userID int64) bool {
-	switch server.Scope {
-	case "":
-		return false
-	case "project":
-		return server.ProjectID == projectID
-	case "personal":
-		return server.OwnerUserID == userID && server.MarketID == ""
-	default:
-		return true
-	}
-}
-
 // appendWorkflowGlobalRules injects project rules that were marked global and
 // bound to this LOOP. Every agent node of the workflow receives them, even when
 // the node's role does not list the rule. Script and approval nodes do not
@@ -357,6 +340,10 @@ func ruleTargetsWorkflow(rule domain.RuleDefinition, workflowID string) bool {
 }
 
 func workflowAgent(st *repo.Store, wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+	if wf.Squad != nil {
+		role, ok := st.Agent(id)
+		return role, ok && squadRoleAvailable(role, wf.ProjectID)
+	}
 	if domain.IsPreviewBuildAgent(id) {
 		return domain.PreviewBuildAgent(wf.Preview), true
 	}

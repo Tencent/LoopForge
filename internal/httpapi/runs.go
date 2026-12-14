@@ -168,6 +168,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
+			Squad         *domain.StartSquadRequest  `json:"squad,omitempty"`
 			WorkflowID    string                     `json:"workflowId"`
 			Input         string                     `json:"input"`
 			ProjectID     string                     `json:"projectId"`
@@ -188,6 +189,11 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
 		req.WorkflowID = strings.TrimSpace(req.WorkflowID)
+		scope := scheduledAssetsFrom(r.Context())
+		if req.Squad != nil && (preflight || req.Draft != nil || req.ProjectID == "" || req.WorkflowID != "" || scope.Version.ID != "") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "小队须在指定项目中独立发起"})
+			return
+		}
 		var project domain.Project
 		if req.ProjectID != "" {
 			var ok bool
@@ -202,7 +208,6 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if workflowFound && !workflow.Shared && !workflow.Generic {
 			workflowProject = workflow.ProjectID
 		}
-		scope := scheduledAssetsFrom(r.Context())
 		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", req.WorkflowID)
 		if scopedWorkflow {
 			if err := h.repo.ValidateSharedScheduleAssets(scope.Version); err != nil {
@@ -237,7 +242,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		var repositoryID string
 		if req.RepositoryID != nil {
 			repositoryID = strings.TrimSpace(*req.RepositoryID)
-		} else if workflow.Generic {
+		} else if req.Squad != nil || workflow.Generic {
 			repositoryID = strings.TrimSpace(project.DefaultRepositoryID)
 		}
 		if repositoryID != "" {
@@ -270,7 +275,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			c.JSON(http.StatusOK, check)
 			return
 		}
-		v, err := h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
+		var v domain.Run
+		var err error
+		if req.Squad != nil {
+			v, err = h.engine.StartSquad(r.Context(), *req.Squad, req.Input, repositories, executionContext)
+		} else {
+			v, err = h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
+		}
 		if err != nil {
 			if errors.Is(err, repo.ErrWorkspaceInUse) {
 				respond(c, HTTPError{http.StatusConflict, err.Error()})
@@ -320,6 +331,16 @@ func (h *runsHandlers) authorizePreflightDraft(c *gin.Context, draft *domain.Wor
 		return false
 	}
 	return true
+}
+
+// respondRunControl answers a run-control action. The engine already reports in
+// the run's own language; a run that no longer exists has no language of its
+// own, so its fixed "run not found" becomes the request language here.
+func respondRunControl(c *gin.Context, err error) {
+	if err != nil && err.Error() == "run not found" {
+		err = errors.New(locale.Request(c.Request).Text("运行不存在", "Run not found"))
+	}
+	respond(c, err)
 }
 
 func (h *runsHandlers) run(c *gin.Context) {
@@ -459,7 +480,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -467,7 +488,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.Reject(id, req, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/retry":
 		var req domain.HumanDecision
@@ -478,42 +499,43 @@ func (h *runsHandlers) run(c *gin.Context) {
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.RetryContext(c.Request.Context(), id, req.NodeID, req.Reason, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/decline-retry":
-		var req struct {
-			NodeID string `json:"nodeId"`
-		}
+		var req domain.HumanDecision
 		if decode(c, &req) {
 			if !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.DeclineRetry(id, req.NodeID))
+			respondRunControl(c, h.engine.DeclineRetry(id, req.NodeID, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/cancel":
-		respond(c, h.engine.Cancel(id))
+		err := h.engine.Cancel(id)
+		if !respondCancellationBusy(c, err) {
+			respond(c, err)
+		}
 	case "/api/runs/:id/pause":
-		respond(c, h.engine.Pause(id))
+		respondRunControl(c, h.engine.Pause(id))
 	case "/api/runs/:id/resume":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
 			if h.prepareRunActivationWorkspace(c, id) {
 				return
 			}
-			respond(c, h.engine.ResumePausedContext(c.Request.Context(), id, req.Context))
+			respondRunControl(c, h.engine.ResumePausedContext(c.Request.Context(), id, req.Context))
 		}
 	case "/api/runs/:id/refresh-sop":
-		respond(c, h.engine.RefreshRunSOP(id))
+		respondRunControl(c, h.engine.RefreshRunSOP(id))
 	case "/api/runs/:id/pass":
 		var req domain.HumanDecision
 		if decode(c, &req) {
-			if rejectBlockedIssueRun(h.deps, c, id) {
+			if rejectBlockedIssueRun(h.deps, c, id) || !h.requireRunNodeApprover(c, id, req.NodeID) {
 				return
 			}
-			respond(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			respondRunControl(c, h.engine.Pass(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	default:
 		c.Status(http.StatusNotFound)
@@ -606,7 +628,13 @@ func publicRun(run domain.Run, summary bool, languages ...locale.Language) domai
 		cp.FailureKind = n.RecoveryKind()
 		cp.RecoveryState = n.EffectiveRecoveryState()
 		cp.Error = gitwork.Redact(cp.Error)
+		if cp.SquadDecision != nil {
+			d := *cp.SquadDecision
+			d.Summary = gitwork.Redact(d.Summary)
+			cp.SquadDecision = &d
+		}
 		if summary {
+			cp.SquadDecision = nil
 			cp.Output = ""
 			cp.OutputTail = ""
 			cp.Error = clipRunText(cp.Error, 160)
@@ -657,7 +685,7 @@ func publicLiveRun(run domain.Run) domain.Run {
 	// events from it before the detail view's history cap is applied.
 	events := run.Events
 	run = publicRun(run, false)
-	if run.WorkflowSnapshot.CollaborationMode != "group" {
+	if run.WorkflowSnapshot.CollaborationMode != "group" && run.WorkflowSnapshot.Squad == nil {
 		run.Events = nil
 		for _, event := range events {
 			if event.Type == domain.RunEventSandboxSelected {

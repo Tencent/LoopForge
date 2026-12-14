@@ -3,7 +3,7 @@
 const flowViewport=(()=>{
   const MIN=.05,MAX=2,MIN_READABLE=.7,GRID=18,NODE_W=244,NODE_H=132,PAL_W=256,PAL_MINI=48,MINIMAP_KEY='agentflow.flowMinimap';
   const vp={x:40,y:40,zoom:1};
-  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,beforeAIDrawer=null;
+  let fittedId=null,autoCollapsed=false,animTimer=0,bound=false,onBlankClick=null,minimapRaf=0,drawerFitRaf=0,drawerFitToken=0,beforeAIDrawer=null;
   const byId=id=>document.getElementById(id);
   const canvas=()=>byId('canvas');
   const aiDrawerOpen=()=>byId('flowStageWrap')?.classList.contains('ai-open');
@@ -26,7 +26,13 @@ const flowViewport=(()=>{
   function toWorld(clientX,clientY){const r=rect();return {x:(clientX-r.left-vp.x)/vp.zoom,y:(clientY-r.top-vp.y)/vp.zoom}}
   function drawerWidth(){
     const wrap=byId('flowStageWrap');if(!wrap||!wrap.classList.contains('has-drawer'))return 0;
-    const open=aiDrawerOpen()?byId('aiOrchestrator'):wrap.querySelector('.fd-drawer.open');
+    // The assistant's width is its CSS value (min(368px, 55%) of the stage, see
+    // --fd-drawer-width). The element's own measurement reads zero while it is
+    // hidden or in its entry animation, and visible() would then claim the whole
+    // canvas is free, so a fit starts from the wrong frame; the CSS width is the
+    // right frame in both cases and also on stages narrower than 368px.
+    if(aiDrawerOpen())return Math.min(368,(canvas()?.clientWidth||0)*.55);
+    const open=wrap.querySelector('.fd-drawer.open');
     return open?open.offsetWidth:368;
   }
   // Visible canvas size, minus the drawer that overlays its right edge.
@@ -87,10 +93,10 @@ const flowViewport=(()=>{
   }
   function fitAfterDrawerChange(){
     cancelAnimationFrame(drawerFitRaf);
-    const palette=byId('flowPalette');
+    const palette=byId('flowPalette'),token=++drawerFitToken,workflowId=state.workflow?.id;
     const update=()=>{
       drawerFitRaf=0;
-      if(!autoFit)return;
+      if(!autoFit||token!==drawerFitToken||state.workflow?.id!==workflowId)return;
       fitFrame(autoFit);
       // The palette can change width when the drawer opens or closes.
       if(palette?.getAnimations?.().some(a=>a.transitionProperty==='width'&&a.playState==='running')){
@@ -108,6 +114,7 @@ const flowViewport=(()=>{
   function restoreAfterAIDrawer(){
     cancelAnimationFrame(drawerFitRaf);
     drawerFitRaf=0;
+    drawerFitToken++;
     if(beforeAIDrawer&&beforeAIDrawer.id===state.workflow?.id){
       autoFit=beforeAIDrawer.autoFit;
       Object.assign(vp,beforeAIDrawer.viewport);

@@ -449,7 +449,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 	}
 	timing := domain.ComputeRunTiming(run, events[run.ID], time.Now().UTC())
 	run.Timing = &timing
-	if run.WorkflowSnapshot.CollaborationMode == "group" {
+	if run.WorkflowSnapshot.CollaborationMode == "group" || run.WorkflowSnapshot.Squad != nil {
 		var rows []runEventRow
 		if err := r.DB.Where("run_id = ?", id).Order("seq DESC").Limit(80).Find(&rows).Error; err != nil {
 			return domain.Run{}, false
@@ -1285,6 +1285,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	// Nodes: upsert every node of the run.
 	for id, node := range run.Nodes {
 		if node == nil {
+			if run.WorkflowSnapshot.Squad != nil {
+				if err := tx.Table("run_nodes").Where("run_id = ? AND node_id = ?", run.ID, id).Delete(nil).Error; err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if err := upsert(tx, "run_nodes", map[string]any{
@@ -2344,18 +2349,27 @@ func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
 }
 
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
-	now := time.Now().UTC()
-	allowed := "status IN ('running', 'waiting')"
-	res := r.DB.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
-		"cancel_requested": cancelRequested,
-		"pause_requested":  pauseRequested,
-		"revision":         gorm.Expr("revision + 1"),
-		"updated_at":       now,
-	})
-	if res.Error != nil {
-		return domain.Run{}, fmt.Errorf("request run control: %w", res.Error)
+	var affected int64
+	write := func(db *gorm.DB) error {
+		res := db.Model(&runRow{}).Where("id = ? AND status IN ('running', 'waiting')", id).Updates(map[string]any{
+			"cancel_requested": cancelRequested,
+			"pause_requested":  pauseRequested,
+			"revision":         gorm.Expr("revision + 1"),
+			"updated_at":       time.Now().UTC(),
+		})
+		affected = res.RowsAffected
+		return res.Error
 	}
-	if res.RowsAffected == 0 {
+	var err error
+	if cancelRequested {
+		err = r.retryCancellationWrite(write)
+	} else {
+		err = write(r.DB)
+	}
+	if err != nil {
+		return domain.Run{}, fmt.Errorf("request run control: %w", err)
+	}
+	if affected == 0 {
 		if _, ok := takeRun(r.DB, id); !ok {
 			return domain.Run{}, fmt.Errorf("run not found")
 		}

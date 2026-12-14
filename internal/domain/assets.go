@@ -99,6 +99,20 @@ type MCPServerDefinition struct {
 	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
+// VisibleToRole reports which MCP servers can be injected for a role invocation.
+func (server MCPServerDefinition) VisibleToRole(projectID string, userID int64) bool {
+	switch server.Scope {
+	case "":
+		return false
+	case "project":
+		return server.ProjectID == projectID
+	case "personal":
+		return server.OwnerUserID == userID && server.MarketID == ""
+	default:
+		return true
+	}
+}
+
 type MCPFileRef struct {
 	Path      string    `json:"path"`
 	Size      int64     `json:"size"`

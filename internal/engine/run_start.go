@@ -67,6 +67,9 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 	if wf.Status == "archived" {
 		return domain.Run{}, apperr.New(apperr.Conflict, "该 LOOP 已归档，请先恢复或选择其他流程")
 	}
+	if wf.Squad != nil {
+		return domain.Run{}, fmt.Errorf("请通过小队入口指定本次运行的成员")
+	}
 	if executionContext.SharedScheduleID != "" {
 		version, err := e.repo.SharedScheduleVersion(executionContext.SharedScheduleID, executionContext.SharedScheduleVersion)
 		if err != nil {

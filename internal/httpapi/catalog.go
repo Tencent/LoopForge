@@ -396,9 +396,18 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodPut {
-		var v domain.AgentDefinition
-		if decode(c, &v) && v.ID != "" {
+		var req struct {
+			domain.AgentDefinition
+			UpdatedAt *time.Time      `json:"updatedAt"`
+			Changes   json.RawMessage `json:"changes"`
+		}
+		if decode(c, &req) && req.ID != "" {
+			v := req.AgentDefinition
 			v.ID, v.ProjectID = strings.TrimSpace(v.ID), strings.TrimSpace(v.ProjectID)
+			if len(req.Changes) > 0 && string(req.Changes) != "null" {
+				h.editAgentContent(c, v.ID, v.ProjectID, req.UpdatedAt, req.Changes)
+				return
+			}
 			if existing, ok := h.repo.Agent(v.ID); ok {
 				// A role without a project is platform-wide: every project can
 				// use it, so only administrators may change it, as for rules
@@ -436,7 +445,7 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
-			if !h.validateRoleRunnerBinding(c, v) {
+			if !h.validateRoleRunnerBinding(c, v, true) {
 				return
 			}
 			if err := domain.ValidateVerificationGates(v.Verification); err != nil {
@@ -460,13 +469,8 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				respond(c, err)
 				return
 			}
-			if hadExisting && existing.Prompt != v.Prompt {
-				source, note := catalogEditSource(c.Request.Context())
-				var uid int64
-				if user, ok := h.requestUser(c.Request, true); ok {
-					uid = user.ID
-				}
-				_, _, _ = h.repo.RecordAssetEdit(domain.EvoAssetAgent, v.ID, existing.Prompt, v.Prompt, source, note, uid)
+			if hadExisting {
+				h.recordAgentPromptEdit(c, existing, v)
 			}
 			stored, _ := h.repo.Agent(v.ID)
 			c.JSON(200, stored)
@@ -576,7 +580,7 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			return
 		}
 		restored.ID, restored.ProjectID = current.ID, current.ProjectID
-		if !h.validateRoleRunnerBinding(c, restored) {
+		if !h.validateRoleRunnerBinding(c, restored, true) {
 			return
 		}
 		if current.Shared && !restored.Shared {
@@ -792,7 +796,11 @@ func (h *catalogHandlers) rules(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
 		items := h.repo.Rules()
 		if projectID := strings.TrimSpace(c.Query("projectId")); projectID != "" {
-			items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
+			if c.Query("includeShared") == "true" {
+				items = filterProjectCatalog(items, projectID, func(item domain.RuleDefinition) (string, bool) { return item.ProjectID, item.Shared })
+			} else {
+				items = filterOwnedByProject(items, projectID, func(item domain.RuleDefinition) string { return item.ProjectID })
+			}
 		}
 		if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
 			visible := make([]domain.RuleDefinition, 0, len(items))
@@ -1425,7 +1433,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 					return
 				}
 			}
-			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v) {
+			if !h.validateWorkflowProjectCredentials(c, v) || !h.validateWorkflowRunnerBindings(c, v, true) {
 				return
 			}
 			if _, generic := h.repo.GenericTemplateByWorkflow(v.ID); generic {
@@ -1623,7 +1631,13 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		if workflowHasNotifications(restored) && !h.notifications.access(c, v.ProjectID, true) {
 			return
 		}
-		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored) {
+		if !h.validateWorkflowProjectCredentials(c, restored) || !h.validateWorkflowRunnerBindings(c, restored, true) {
+			return
+		}
+		// Older revisions predate the save-time check; restoring one must not
+		// bring back a graph whose every run fails at preparation.
+		if err := domain.ValidateWorkflowDAG(restored); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if v.Shared && !restored.Shared && h.blockSharedScheduleUnshare(c, "sop", id, locale.Request(c.Request).Text("该 LOOP 仍被共享任务引用，不能取消共享", "This LOOP is still referenced by a shared task and cannot be unshared.")) {
@@ -1786,6 +1800,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			v.AutoSelectSandbox, v.SandboxProfileID = false, profile.ID
 		} else if v.Generic && !v.AutoSelectSandbox {
 			v.SandboxProfileID = h.genericTemplateSandbox(v.SandboxProfileID, req.ProjectID)
+		}
+		// Copying an unrunnable graph would hand the author a LOOP whose every
+		// run fails at preparation; refuse it like save and publish do.
+		if err := domain.ValidateWorkflowDAG(v); err != nil {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
 		}
 		if v.Generic {
 			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID, locale.Request(c.Request))

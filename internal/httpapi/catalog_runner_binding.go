@@ -3,8 +3,6 @@ package httpapi
 import (
 	"cmp"
 	"net/http"
-	"reflect"
-	"slices"
 	"strings"
 
 	"agentflow/internal/auth"
@@ -42,11 +40,11 @@ func unsharedRunnerName(runner domain.Runner, found bool, user *auth.User, signe
 	return "。「" + cmp.Or(strings.TrimSpace(runner.Name), runner.ID) + "」还没有共享给这个项目"
 }
 
-func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf domain.WorkflowDefinition) bool {
+func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf domain.WorkflowDefinition, bindingChanged bool) bool {
 	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic {
 		wf.Generic = true
 	}
-	previous, found := h.repo.Workflow(wf.ID)
+	previous, _ := h.repo.Workflow(wf.ID)
 	// Older clients omit projectId on update; the save keeps the stored project.
 	if strings.TrimSpace(wf.ProjectID) == "" {
 		wf.ProjectID = previous.ProjectID
@@ -67,8 +65,8 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 		}
 	}
 	// An archived LOOP does not run; restoring it saves again and re-checks.
-	if h.engine != nil && !wf.Generic && wf.Status != "archived" && (!found || workflowRunnerRequirementChanged(previous, wf)) {
-		if err := h.engine.ValidateWorkflowRunnerBinding(wf); err != nil {
+	if h.engine != nil && !wf.Generic && wf.Status != "archived" {
+		if err := h.engine.ValidateWorkflowRunnerBindings(wf, previous, bindingChanged && previous.ID != ""); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return false
 		}
@@ -76,45 +74,24 @@ func (h *catalogHandlers) validateWorkflowRunnerBindings(c *gin.Context, wf doma
 	return true
 }
 
-// workflowRunnerRequirementChanged reports whether a LOOP save changes which
-// machine a step runs on or which CLI it needs there. A save that keeps both
-// is not blocked by a machine that has since stopped offering a CLI; the run
-// checks that at start.
-func workflowRunnerRequirementChanged(previous, wf domain.WorkflowDefinition) bool {
-	if previous.ProjectID != wf.ProjectID || previous.Status == "archived" || !slices.Equal(previous.Tags, wf.Tags) ||
-		!reflect.DeepEqual(previous.Preview, wf.Preview) || len(previous.Nodes) != len(wf.Nodes) {
-		return true
-	}
-	for i, node := range wf.Nodes {
-		old := previous.Nodes[i]
-		if old.ID != node.ID || old.Type != node.Type || old.AgentID != node.AgentID || old.ExecutorID != node.ExecutorID ||
-			old.SOPWorkflowID != node.SOPWorkflowID || strings.TrimSpace(old.ExecutionRunnerID) != strings.TrimSpace(node.ExecutionRunnerID) {
-			return true
-		}
-	}
-	return false
-}
-
-// roleRunnerRequirementChanged is workflowRunnerRequirementChanged for a
-// role's own machine and the CLI the role names.
-func roleRunnerRequirementChanged(previous, role domain.AgentDefinition) bool {
-	return previous.ProjectID != role.ProjectID || strings.TrimSpace(previous.ExecutionRunnerID) != strings.TrimSpace(role.ExecutionRunnerID) ||
-		previous.ExecutorID != role.ExecutorID || strings.TrimSpace(previous.Model) != strings.TrimSpace(role.Model) ||
-		strings.TrimSpace(previous.Effort) != strings.TrimSpace(role.Effort)
-}
-
 // validateRoleRunnerBinding checks the machine against the project and the
 // role's CLI.
-func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition) bool {
+func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.AgentDefinition, checkCLI bool) bool {
 	var stored string
-	previous, found := h.repo.Agent(role.ID)
-	if found && previous.ProjectID == role.ProjectID {
-		stored = previous.ExecutionRunnerID
+	if previous, found := h.repo.Agent(role.ID); found && previous.ProjectID == role.ProjectID {
+		stored = strings.TrimSpace(previous.ExecutionRunnerID)
+		// Keeping the stored machine and the CLI it asks for leaves the CLI
+		// check to the LOOP start; a changed machine or a changed CLI ask is
+		// checked below.
+		checkCLI = checkCLI && (stored != strings.TrimSpace(role.ExecutionRunnerID) || roleRunnerCLIChanged(previous, role))
 	}
 	if !h.requireRunnerBinding(c, role.ProjectID, role.ExecutionRunnerID, stored) {
 		return false
 	}
-	if h.engine == nil || (found && !roleRunnerRequirementChanged(previous, role)) {
+	// The role's CLI only matters when its machine binding or its CLI ask is
+	// new or changed; editing unrelated fields keeps saving after the machine
+	// drops the CLI.
+	if h.engine == nil || !checkCLI {
 		return true
 	}
 	if err := h.engine.ValidateRoleRunnerBinding(role); err != nil {
@@ -122,4 +99,13 @@ func (h *catalogHandlers) validateRoleRunnerBinding(c *gin.Context, role domain.
 		return false
 	}
 	return true
+}
+
+// roleRunnerCLIChanged reports whether a role save changes which CLI it asks
+// of its machine. The executor, the model and the effort decide that; prompts,
+// names and other edits leave the machine's CLI list out of it.
+func roleRunnerCLIChanged(previous, role domain.AgentDefinition) bool {
+	return strings.TrimSpace(previous.ExecutorID) != strings.TrimSpace(role.ExecutorID) ||
+		strings.TrimSpace(previous.Model) != strings.TrimSpace(role.Model) ||
+		strings.TrimSpace(previous.Effort) != strings.TrimSpace(role.Effort)
 }

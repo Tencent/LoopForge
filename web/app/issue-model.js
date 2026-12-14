@@ -473,8 +473,8 @@ function deliveryMRLinked(i){return deliveryMRList(i).length>0}
 function pendingDeliveryMRCount(i){return deliveryMRList(i).filter(m=>['opened','reopened'].includes(String(m.state||'').toLowerCase())).length}
 // 需求绑定的仓库，主仓库在前；一个都没绑时按项目默认仓库算。需求列表和详情概览共用。
 function issueBoundRepositories(i,project){
-  const ids=i?.repositoryIds||[],main=i?.repositoryId;
-  const bound=(state.data.repositories||[]).filter(x=>ids.includes(x.id)||x.id===main||(!(ids.length||main)&&x.id===project?.defaultRepositoryId));
+  const ids=[...(i?.repositoryIds||[]),...(i?.referenceRepositoryIds||[])],main=i?.repositoryId;
+  const bound=(state.data.repositories||[]).filter(x=>ids.includes(x.id)||x.id===main||(!i.skipDefaultRepository&&!(ids.length||main)&&x.id===project?.defaultRepositoryId));
   return [bound.find(x=>x.id===main),...bound.filter(x=>x.id!==main)].filter(Boolean);
 }
 // 多仓库交付每个仓库一个 MR；旧数据只有 deliveryMrUrl。

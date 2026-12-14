@@ -165,8 +165,33 @@ func (j ScheduleJob) DispatchLimit() int {
 	return j.MaxDispatch
 }
 
+// IssueStatusOptions are the issue lifecycle states the platform understands:
+// the UI status picker (web/app/issue-model.js issueStatuses), the LOOP claim
+// path, the scheduled trigger statuses below, analytics and issue history.
+// "open" is accepted as an alias and stored as "backlog".
+var IssueStatusOptions = []string{"backlog", "todo", "in_progress", "in_review", "blocked", "done", "closed", "cancelled"}
+
 // ScheduleIssueStatusOptions are the statuses a trigger job may scan.
 var ScheduleIssueStatusOptions = []string{"backlog", "todo", "in_progress", "in_review", "blocked"}
+
+// NormalizeIssueStatus returns the canonical spelling of an issue status, or
+// false when the platform does not know it. Legacy trackers and clients send
+// "open"; it maps to "backlog", which is also what an empty status means.
+func NormalizeIssueStatus(raw string) (string, bool) {
+	switch s := strings.ToLower(strings.TrimSpace(raw)); s {
+	case "":
+		return "", true
+	case "open":
+		return "backlog", true
+	default:
+		for _, known := range IssueStatusOptions {
+			if s == known {
+				return s, true
+			}
+		}
+		return s, false
+	}
+}
 
 // DefaultScheduleIssueStatuses is what new trigger jobs persist when the
 // Studio form or API omits a list.

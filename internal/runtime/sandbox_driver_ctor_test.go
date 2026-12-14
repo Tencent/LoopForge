@@ -83,3 +83,27 @@ func TestOpenRemoteSandboxRejectsUnknownDriver(t *testing.T) {
 		t.Fatalf("unknown driver should fail closed, got %v", err)
 	}
 }
+
+// "native" is the catalog value for host isolation. The constructor must
+// resolve it like Manager.open does; before the fix it answered
+// `unsupported sandbox driver "native"`.
+func TestCreateDriverSandboxNativeUsesHostIsolation(t *testing.T) {
+	if goruntime.GOOS != "linux" && goruntime.GOOS != "darwin" {
+		t.Skip("native isolation resolves only on macOS and Linux")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"bwrap", "sandbox-exec"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	sb, err := createDriverSandbox(context.Background(), "sandbox", "id", t.TempDir(), domain.SandboxProfile{Driver: domain.SandboxDriverNative, Environment: map[string]string{"K": "V"}}, SandboxRequirements{}, domain.DockerfileDefinition{})
+	if err != nil {
+		t.Fatalf("native sandbox: %v", err)
+	}
+	process, ok := sb.(*processSandbox)
+	if !ok || !NativeSandboxDriver(process.Driver()) {
+		t.Fatalf("native sandbox must open host isolation, got %#v", sb)
+	}
+}

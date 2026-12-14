@@ -55,6 +55,18 @@ func (r *IssuesRepo) mutateIssue(ctx context.Context, v domain.Issue, op issueMu
 		return ErrIssueNotFound
 	}
 	moving := exists && old.ProjectID != v.ProjectID && strings.TrimSpace(v.ProjectID) != ""
+	if !op.sync && !v.TrackerClosed() {
+		status, known := domain.NormalizeIssueStatus(v.Status)
+		if !known && (!exists || old.Status != v.Status) {
+			return apperr.New(apperr.Invalid, "invalid issue status "+status)
+		}
+		if known {
+			v.Status = status
+		}
+		if exists && v.Status == old.Status && old.Status != "" {
+			v.CloseSource = old.CloseSource
+		}
+	}
 	if op.sync && exists && strings.EqualFold(old.Source, "github") && old.Priority != "" {
 		v.Priority = old.Priority
 	}

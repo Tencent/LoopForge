@@ -177,6 +177,18 @@ func (s *Service) FindBranchMR(project, sourceBranch string) (domain.DeliveryMR,
 	}, true, nil
 }
 
+// FindBranchMRAsRun is FindBranchMR for the delivery of a run. A GitHub PR is
+// looked up with the repository's credential or, failing that, the run
+// requester's, because delivery must not depend on the project having an
+// Owner or a tracker MCP.
+func (s *Service) FindBranchMRAsRun(repo domain.Repository, sourceBranch string, runUserID int64) (domain.DeliveryMR, bool, error) {
+	project := strings.TrimSpace(repo.GongfengProjectID)
+	if strings.HasPrefix(project, "github:") {
+		return s.githubFindBranchAsRun(project, sourceBranch, runUserID)
+	}
+	return s.FindBranchMR(repo.GongfengProjectID, sourceBranch)
+}
+
 // FindBranchMRsInto lists every MR from the query's source branch into its
 // target branch with the head commit the host reports. Unlike FindBranchMR it
 // never answers with an MR into another branch, and it keeps all of them so a

@@ -120,13 +120,34 @@ func workflowStepLabel(wf domain.WorkflowDefinition, node domain.WorkflowNode) s
 // this one as a nested LOOP are checked when they start. Machines that never
 // reported their CLIs are checked again at start.
 func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) error {
+	return e.ValidateWorkflowRunnerBindings(wf, domain.WorkflowDefinition{}, false)
+}
+
+// ValidateWorkflowRunnerBindings is the save-time check for a project LOOP.
+// With known false it checks every step of the graph. With known true,
+// previous is the stored LOOP and only the steps this save changes are
+// checked: a step the save adds, a step whose machine binding the save adds or
+// moves, and a step of the saved LOOP itself whose CLI ask the save changes.
+// When the save moves the whole graph onto another machine (including the
+// first machine it gets), every step now runs there, so the whole graph is
+// checked as well. A save that keeps the machine and asks never blocks an edit
+// after the machine drops a CLI (the run checks it at start), while a changed
+// binding or a changed CLI ask is checked as fully as before.
+func (e *Engine) ValidateWorkflowRunnerBindings(wf, previous domain.WorkflowDefinition, known bool) error {
 	projectID := strings.TrimSpace(wf.ProjectID)
 	if projectID == "" {
 		return nil
 	}
 	// Saved LOOPs omit the preview step that runs add, so check it as a run would.
+	root := strings.TrimSpace(wf.ID)
 	if attached, err := domain.AttachPreviewBuild(wf); err == nil {
 		wf = attached
+	}
+	prev := previous
+	if !known || prev.ProjectID != projectID || strings.TrimSpace(prev.ID) == "" {
+		known = false
+	} else if attached, err := domain.AttachPreviewBuild(prev); err == nil {
+		prev = attached
 	}
 	binding, err := e.workflowRunnerBinding(wf, projectID)
 	if err != nil || binding.runnerID == "" {
@@ -136,16 +157,121 @@ func (e *Engine) ValidateWorkflowRunnerBinding(wf domain.WorkflowDefinition) err
 	if !ok || len(runner.Runtimes) == 0 {
 		return nil
 	}
-	noCLI := len(RunnerEnabledCLIs(runner)) == 0
-	return e.walkRunnerAgentSteps(wf, projectID, func(step string, ex domain.ExecutorDefinition, followsDefault bool) error {
-		if followsDefault {
-			if noCLI {
+	changed := map[string]string{}
+	if known {
+		// Moving the graph onto another machine (or giving it one for the first
+		// time) puts every step on that machine, so check the whole graph.
+		prevBinding, prevErr := e.workflowRunnerBinding(prev, projectID)
+		if prevErr != nil || prevBinding.runnerID != binding.runnerID {
+			known = false
+		} else {
+			before := e.storedWorkflowGraph(prev, projectID)
+			after := e.storedWorkflowGraph(wf, projectID)
+			for key, runnerID := range after {
+				// A key missing before is a step or nested LOOP this save adds.
+				if old, existed := before[key]; !existed || old != runnerID {
+					changed[key] = runnerID
+				}
+			}
+		}
+	}
+	view := e.storedGraph()
+	return e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		if node.Type != "agent" {
+			return nil
+		}
+		if known {
+			if _, rebound := changed[graphPathFrom(root, current.ID, node.ID)]; !rebound {
+				// The step keeps its machine. A save that also keeps the CLI it
+				// asks for is not blocked by a machine that has since dropped
+				// that CLI (the run checks it at start); a save that changes
+				// what the step asks of the machine is checked below. A step
+				// of a nested LOOP is read from the repository, so only the
+				// saved LOOP's own steps can change with this save.
+				if current.ID != wf.ID || e.nodeCLIUnchanged(prev, current, node) {
+					return nil
+				}
+			}
+		}
+		role, found := view.roles(current, node.AgentID)
+		if !found {
+			return nil
+		}
+		step := workflowStepLabel(current, node)
+		if usesSOPExecutorDefault(templateSOPRoleIDs(e.repo, current), current, node, role) {
+			if len(RunnerEnabledCLIs(runner)) == 0 {
 				return runnerWithoutCLIError(step, runner)
 			}
 			return nil
 		}
+		ex, err := resolveNodeExecutor(e.repo, node, role)
+		if err != nil {
+			return nil
+		}
 		return RunnerExecutorMismatch(runner, ex, step)
 	})
+}
+
+// graphPathFrom names one node of a LOOP graph for change detection. A
+// nested LOOP's steps are keyed by their LOOP and node IDs, so a step added
+// to a nested LOOP inside this graph is not mistaken for an unchanged one
+// when the parent's stored binding already counts that LOOP. The root's own
+// ID is dropped: re-creating a LOOP under a new ID still checks its steps.
+func graphPathFrom(root, wfID, nodeID string) string {
+	if wfID == root {
+		return nodeID
+	}
+	return wfID + "\x00" + nodeID
+}
+
+// storedWorkflowGraph maps each step of the graph to the machine it binds and
+// includes steps that bind none. The saved LOOP's own definition comes from
+// the save; nested LOOPs resolve from the repository, so a parent save compares
+// what it stores, not its own proposal.
+func (e *Engine) storedWorkflowGraph(wf domain.WorkflowDefinition, projectID string) map[string]string {
+	out := make(map[string]string)
+	root := strings.TrimSpace(wf.ID)
+	view := graphView{
+		roles: func(current domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
+			return workflowAgent(e.repo, current, id)
+		},
+		workflows: func(id string) (domain.WorkflowDefinition, bool) {
+			if root != "" && id == root {
+				return wf, true
+			}
+			return e.repo.Workflow(id)
+		},
+	}
+	_ = e.walkWorkflowGraph(wf, projectID, view, func(current domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		// Keep steps that bind no machine too: a key missing from the previous
+		// graph then tells a step this save adds apart from one it keeps.
+		out[graphPathFrom(root, current.ID, node.ID)] = nodeRunnerBinding(current, node, projectID, view)
+		return nil
+	})
+	return out
+}
+
+// previousStep finds the stored LOOP's version of one of its own nodes.
+func previousStep(previous, current domain.WorkflowDefinition, node domain.WorkflowNode) *domain.WorkflowNode {
+	if current.ID != previous.ID {
+		return nil
+	}
+	for i := range previous.Nodes {
+		if previous.Nodes[i].ID == node.ID {
+			return &previous.Nodes[i]
+		}
+	}
+	return nil
+}
+
+// nodeCLIUnchanged reports a step of the saved LOOP whose ask of its machine
+// did not change with this save: the type, the role and the executor it names
+// (a node override or the role's own) match the stored LOOP. The role itself
+// is read from the repository here, so a role edit of its own save is checked
+// there, not by this save.
+func (e *Engine) nodeCLIUnchanged(previous, current domain.WorkflowDefinition, node domain.WorkflowNode) bool {
+	old := previousStep(previous, current, node)
+	return old != nil && old.Type == node.Type && old.AgentID == node.AgentID && old.ExecutorID == node.ExecutorID
 }
 
 // walkRunnerAgentSteps visits each agent step of the run graph with the CLI it

@@ -178,6 +178,25 @@ func orphanSettleStatus(reason string) string {
 
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
 // lookup by work branch first, MR-bearing artifacts of the same project next.
+func repositoryForContext(rc domain.RepositoryContext) domain.Repository {
+	return domain.Repository{ID: rc.RepositoryID, Provider: rc.Provider, Name: rc.Name,
+		GongfengProjectID: rc.GongfengProjectID, WebURL: rc.WebURL, CloneURL: rc.CloneURL, DefaultBranch: rc.DefaultBranch}
+}
+
+// runRequesterID is whose Git credentials resolve the run's delivery MR when
+// the project binding has none: the requester, or the item's responsible user.
+func (e *Engine) runRequesterID(run domain.Run) int64 {
+	if id := run.ExecutionContext.ResponsibleUserID; id > 0 {
+		return id
+	}
+	if id := strings.TrimSpace(run.ExecutionContext.IssueID); id != "" && e.repo != nil {
+		if issue, ok := e.repo.Issue(id); ok && issue.AssigneeUserID > 0 {
+			return issue.AssigneeUserID
+		}
+	}
+	return 0
+}
+
 func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
@@ -189,9 +208,17 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 		}
 	}
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
-	if e.FindBranchMR != nil {
+	if e.FindBranchMRAsRun != nil || e.FindBranchMR != nil {
+		runUserID := e.runRequesterID(run)
 		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
-			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
+			var mr domain.DeliveryMR
+			var ok bool
+			var err error
+			if e.FindBranchMRAsRun != nil {
+				mr, ok, err = e.FindBranchMRAsRun(repositoryForContext(rc), rc.WorkBranch, runUserID)
+			} else {
+				mr, ok, err = e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
+			}
 			if err != nil {
 				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
 				return domain.DeliveryMR{}, false

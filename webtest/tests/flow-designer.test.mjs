@@ -103,6 +103,56 @@ test('draft configuration locates its gate and the AI drawer fits the workflow a
   assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]');
 });
 
+test('a review gate cannot send work back to a later step', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    state.workflow={...clone(state.data.workflows[0]),id:'review-flow',projectId:state.projectFilter,
+      nodes:['plan','review','build','deliver'].map((id,i)=>({id,name:id,type:'approval',position:{x:i*300,y:80}})),
+      edges:[{source:'plan',target:'review'},{source:'review',target:'build'},{source:'build',target:'deliver'}]};
+    state.selectedNode='review';state.flowWantReject=true;renderProperties();
+  `);
+  const options = [...app.document.querySelectorAll('#rejectTarget option')].map(o=>o.value);
+  assert.deepEqual(options, ['', 'plan']);
+  assert.equal(app.evaluate("flowConnectCheck(state.workflow.nodes[1],state.workflow.nodes[3],'reject').ok"), false);
+  assert.equal(app.evaluate("setRejectTo('review','deliver')"), false);
+  assert.equal(app.evaluate("setRejectTo('review','plan')"), true);
+});
+
+test('closing the assistant before its scheduled fit runs keeps the saved viewport', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    switchView('flow');
+    Object.defineProperties($('#canvas'), {clientWidth:{value:840}, clientHeight:{value:500}});
+    state.workflow={id:'unsaved-check',projectId:state.projectFilter,name:'Draft check',status:'draft',
+      nodes:[
+        {id:'plan',name:'Plan',type:'script',script:'true',position:{x:40,y:40}},
+        {id:'gate',name:'Review',type:'approval',position:{x:1100,y:80}},
+        {id:'deliver',name:'Deliver',type:'script',script:'true',position:{x:2200,y:40}}
+      ],edges:[
+        {id:'plan-review',source:'plan',target:'gate',when:'success'},
+        {id:'review-deliver',source:'gate',target:'deliver',when:'success'}
+      ]};
+    state.workflowDirty=false;state.selectedNode='gate';setFlowView('canvas');
+  `);
+  await settle(6);
+  // Hold the drawer-open fit on the next frame (a slow right panel or a busy
+  // main thread), close the panel and restore the viewport before it runs.
+  app.evaluate(`
+    (()=>{const raf=window.requestAnimationFrame;window.__pendingRaf=[];window.requestAnimationFrame=f=>{window.__pendingRaf.push(f);return 1};
+     Object.defineProperty($('#aiOrchestrator'),'offsetWidth',{value:368,configurable:true});
+     flowViewport._set({x:71,y:58,zoom:1.08});flowViewport.apply();
+     setAIOrchestratorOpen(true);
+     setAIOrchestratorOpen(false);
+     flowViewport._set({x:71,y:58,zoom:1.08});flowViewport.apply();
+     const pending=window.__pendingRaf.splice(0);window.requestAnimationFrame=raf;pending.forEach(f=>f(1));})();
+  `);
+  await settle(6);
+  assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]', 'a fit queued by the closed assistant must not move the restored viewport');
+});
+
 test('flow designer adds, duplicates, connects, rejects, renames, arranges, and removes nodes', async (t) => {
   const app = await loadApp();
   t.after(app.close);
