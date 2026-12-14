@@ -86,3 +86,51 @@ func TestSOPWorkspaceIdleAtHonorsConfiguredIdleTimeout(t *testing.T) {
 		t.Fatal("workspace used 1m ago is idle under a 2m timeout")
 	}
 }
+
+// A finished run kept for follow-up chat is reclaimed by the same window.
+func TestClaimCheckpointWorkspaceCleanupFollowUpHonorsConfiguredIdleTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		raw        string
+		early, due time.Duration
+	}{
+		{"2m", time.Minute, 2 * time.Minute},
+		{"4h", time.Hour, 4 * time.Hour},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_WORKSPACE_IDLE_TIMEOUT", tc.raw)
+			s, err := OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			now := time.Now().UTC().Truncate(time.Second)
+			r := domain.Run{ID: "follow-up", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}}
+			if err = s.PutRun(r); err != nil {
+				t.Fatal(err)
+			}
+			r, _ = s.RunState(r.ID)
+			token, err := s.BeginWorkspaceUse(r.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.MarkWorkspaceFollowUp(r.ID, token, now); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.FinishWorkspaceUse(r.ID, token, now, []byte("snapshot"), ""); err != nil {
+				t.Fatal(err)
+			}
+			if token, err = s.BeginWorkspaceCheckpointSave(r.ID, now.Add(tc.early)); err != nil {
+				t.Fatal(err)
+			}
+			if claimed, err := s.ClaimCheckpointWorkspaceCleanup(r.ID, token, r.Revision, now.Add(tc.early)); err != nil || claimed {
+				t.Fatalf("follow-up reclaimed after %v under %s = %v, %v", tc.early, tc.raw, claimed, err)
+			}
+			if err = s.RenewWorkspaceUse(r.ID, token, now.Add(tc.due)); err != nil {
+				t.Fatal(err)
+			}
+			if claimed, err := s.ClaimCheckpointWorkspaceCleanup(r.ID, token, r.Revision, now.Add(tc.due)); err != nil || !claimed {
+				t.Fatalf("follow-up kept after %v under %s = %v, %v", tc.due, tc.raw, claimed, err)
+			}
+		})
+	}
+}
