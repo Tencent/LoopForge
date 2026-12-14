@@ -21,6 +21,10 @@ const ctx = {
   percent: n => `${Math.round(n || 0)}%`,
   formatTimestamp: v => (v ? 'T' : ''),
   catalogGeneric: item => !!item?.generic,
+  // The real helpers live in app/projects.js, which this harness does not
+  // load; both are pure naming helpers with no dependencies of their own.
+  workflowDisplayName: wf => wf?.name || wf?.id || '',
+  workflowNameIsBuiltin: wf => Boolean(wf) && (wf.id === 'welcome-workflow' || wf.generic === true || (wf.projectId || '') === 'platform'),
   isPreviewBuildNode: id => id === "af-preview-build",
   workflowPreviewExecutor: wf => wf?.preview?.executorId || 'codebuddy',
   catalogOwned: projectId => !!ctx.state.projectFilter && projectId === ctx.state.projectFilter,
