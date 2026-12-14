@@ -133,3 +133,54 @@ func BenchmarkRunRecoveryDiscovery(b *testing.B) {
 		measure(b, s.RunRecoveryCandidates)
 	})
 }
+
+func TestWorkspaceHandoffsRespectLeaseOwnerAndEditWindow(t *testing.T) {
+	s := recoveryQueryStore(t)
+	now := time.Now().UTC()
+	prefix := fmt.Sprintf("lease-%d-", time.Now().UnixNano())
+	var ids []string
+	for _, suffix := range []string{"peer", "self", "expired", "edit", "busy", "waiting", "done", "chat"} {
+		id := prefix + suffix
+		ids = append(ids, id)
+		item := domain.Run{ID: id, Status: "running", OwnerInstanceID: "b", LeaseUntil: now.Add(time.Hour)}
+		switch suffix {
+		case "self":
+			item.OwnerInstanceID = "a"
+		case "expired":
+			item.LeaseUntil = now.Add(-time.Minute)
+		case "edit":
+			item.WorkspaceEditUntil = now.Add(time.Minute)
+		case "waiting":
+			item.Status = "waiting"
+		case "done":
+			item.Status = "succeeded"
+		case "chat":
+			item.Kind = domain.RunKindWorkspace
+		}
+		if err := s.DB.Table("runs").Create(runRowValues(item)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	until := now.Add(time.Minute)
+	if err := s.DB.Create(&WorkspaceCheckpoint{RunID: prefix + "busy", LeaseUntil: &until}).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(peer string, when time.Time, want ...string) {
+		t.Helper()
+		got, err := s.WorkspaceHandoffs(t.Context(), ids, peer, when)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range want {
+			want[i] = prefix + want[i]
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("peer=%q got %v, want %v", peer, got, want)
+		}
+	}
+	check("a", now, "peer")
+	check("a", now.Add(2*time.Minute), "peer", "busy", "edit")
+	check("", now, "peer", "self", "expired", "waiting")
+}

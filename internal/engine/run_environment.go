@@ -20,6 +20,7 @@ import (
 // execute concurrently and are counted in activeExecutions.
 type runEnvironment struct {
 	sandbox              runtime.Sandbox
+	workflow             bool // immutable, only LOOP handles participate in scheduler handoff
 	nodeMu               sync.Mutex
 	credentials          runtime.RunCredentials
 	credentialsMu        sync.RWMutex
@@ -172,14 +173,17 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 			e.observe(run.ID, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.orphans_reclaimed", Phase: "finish", Level: "warn", Message: reclaimed})
 		}
 	}()
-	e.runEnvMu.Lock()
-	defer e.runEnvMu.Unlock()
+	unlock, err := e.lockEnvironment(ctx, run.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 	// Credentials are resolved from the responsible user on every entry. The
 	// sandbox directory stays; only the in-memory handle is refreshed. A retry
 	// otherwise keeps the token captured at the first acquire, including an
 	// empty token from a run that had no responsible user yet.
 	credentials := e.resolveRunCredentials(current)
-	if existing := e.runEnvs[run.ID]; existing != nil {
+	if existing := e.environment(run.ID); existing != nil {
 		existing.setCredentials(credentials)
 		return existing, false, nil
 	}
@@ -198,9 +202,9 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 	}
 	env := &runEnvironment{
 		sandbox:     sandbox,
+		workflow:    !current.IsWorkspace() && !current.HistoricalGroup(),
 		credentials: credentials,
 	}
-	e.runEnvs[run.ID] = env
 	first, err := e.repo.BindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root())
 	if errors.Is(err, repo.ErrRunWorkspaceBound) && sharesWorkspace(current) {
 		// The owner may have restored its checkout on this worker. A child
@@ -217,10 +221,12 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 		reclaimed, err = reclaimOrphanedWorkload(ctx, sandbox)
 	}
 	if err != nil {
-		delete(e.runEnvs, run.ID)
 		_ = env.Close(context.Background())
 		return nil, false, err
 	}
+	e.runEnvMu.Lock()
+	e.runEnvs[run.ID] = env
+	e.runEnvMu.Unlock()
 	return env, first, nil
 }
 
@@ -344,6 +350,11 @@ func (e *Engine) releaseRunEnvironment(runID string, destroy bool) error {
 }
 
 func (e *Engine) closeRunEnvironment(ctx context.Context, runID string, removeWorkspace func(string) error) error {
+	unlock, err := e.lockEnvironment(ctx, runID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	e.runEnvMu.Lock()
 	env := e.runEnvs[runID]
 	delete(e.runEnvs, runID)
@@ -368,6 +379,8 @@ func (e *Engine) closeRunEnvironment(ctx context.Context, runID string, removeWo
 }
 
 func (e *Engine) detachRunEnvironment(runID string) {
+	unlock, _ := e.lockEnvironment(context.Background(), runID)
+	defer unlock()
 	e.runEnvMu.Lock()
 	env := e.runEnvs[runID]
 	delete(e.runEnvs, runID)

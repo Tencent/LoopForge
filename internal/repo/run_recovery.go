@@ -1,7 +1,10 @@
 package repo
 
 import (
+	"context"
+	"slices"
 	"sort"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -39,4 +42,28 @@ func (r *RunsRepo) RunRecoveryCandidates() ([]domain.Run, error) {
 	// Match Runs() ordering without filesorting JSON columns on MySQL.
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
 	return runs, nil
+}
+
+// WorkspaceHandoffs returns only the IDs whose process-local file locks may
+// be dropped. A nonempty peerOf requires a different live scheduler owner.
+// This does not transfer a database lease or authorize deleting anything.
+func (r *RunsRepo) WorkspaceHandoffs(ctx context.Context, ids []string, peerOf string, now time.Time) ([]string, error) {
+	var result []string
+	for batch := range slices.Chunk(ids, 250) {
+		query := r.DB.WithContext(ctx).Model(&runRow{}).
+			Where("id IN ? AND (kind IS NULL OR kind <> ?)", batch, domain.RunKindWorkspace).
+			Where("workspace_edit_until IS NULL OR workspace_edit_until <= ?", now).
+			Where("NOT EXISTS (SELECT 1 FROM run_workspace_checkpoints c WHERE c.run_id = runs.id AND c.lease_until > ?)", now)
+		if peerOf != "" {
+			query = query.Where("status = ? AND owner_instance_id <> '' AND owner_instance_id <> ? AND lease_until > ?", "running", peerOf, now)
+		} else {
+			query = query.Where("status NOT IN ?", []string{"succeeded", "cancelled"})
+		}
+		var found []string
+		if err := query.Pluck("id", &found).Error; err != nil {
+			return nil, err
+		}
+		result = append(result, found...)
+	}
+	return result, nil
 }

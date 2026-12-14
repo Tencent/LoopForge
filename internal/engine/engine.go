@@ -25,6 +25,7 @@ type Engine struct {
 	stateMu            sync.Mutex
 	running            map[string]context.CancelFunc
 	runEnvMu           sync.Mutex
+	envChanges         map[string]chan struct{}
 	runEnvs            map[string]*runEnvironment
 	workspaceTerminals runtime.TerminalPool
 
@@ -158,6 +159,7 @@ func (e *Engine) StartMaintenance(ctx context.Context) {
 	e.maintenanceOnce.Do(func() {
 		go e.reclaimSandboxes()
 		go e.sandboxSweep(ctx)
+		go e.handoffLoop(ctx)
 		go e.observationFlushLoop(ctx)
 	})
 }

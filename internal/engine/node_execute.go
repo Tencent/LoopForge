@@ -140,7 +140,10 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	}
 	defer func() {
 		cancel()
-		waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
+		drained := waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
+		if drained {
+			e.handoffEnvironment(runID)
+		}
 		stopHeartbeat()
 		_ = e.repo.ReleaseRunLease(runID, e.instanceID, generation)
 		e.mu.Lock()
