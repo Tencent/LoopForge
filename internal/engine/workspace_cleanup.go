@@ -591,7 +591,6 @@ func (e *Engine) reclaimSandboxes() {
 	containers, err := e.sandboxes.ReclaimDockerSandboxes(context.Background(), live)
 	if err != nil {
 		log.Printf("reclaim docker sandboxes: %v", err)
-		return
 	}
 	if containers > 0 {
 		log.Printf("reclaimed %d finished sandbox container(s)", containers)
@@ -685,7 +684,7 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 		(meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTimeout()))) {
 		return false
 	}
-	if e.workspaceTerminals.HasRunScope(runID) || e.WorkspaceActive != nil && e.WorkspaceActive(run) {
+	if !e.sopWorkspaceTreeIdle(run) || e.conversationGenerationRunning(run) {
 		return false
 	}
 	e.runEnvMu.Lock()
@@ -699,6 +698,7 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 	}
 	if err := e.releaseRunEnvironment(runID, false); err != nil {
 		log.Printf("release idle run sandbox %s: %v", runID, err)
+		return false
 	}
 	return true
 }

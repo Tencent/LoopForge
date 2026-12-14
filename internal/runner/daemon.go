@@ -188,6 +188,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
 	go d.rescanLoop(ctx, 5*time.Minute)
+	sweepDone := make(chan struct{})
+	go func() { defer close(sweepDone); d.sweepRunSandboxes(ctx) }()
 	heartbeatDone := make(chan struct{})
 	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
 	controlDone := make(chan struct{})
@@ -202,6 +204,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	<-controlDone
 	d.maintenance.jobs.Wait()
 	<-heartbeatDone
+	<-sweepDone
 	if d.dockerHelperSyncDone != nil {
 		<-d.dockerHelperSyncDone
 	}
@@ -453,7 +456,6 @@ func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
 			if d.dockerHelperSyncDone != nil {
 				helperSynced = d.refreshDockerRunnerHelper(ctx, helperSynced)
 			}
-			d.reapIdleRunSandboxes(ctx, runSandboxIdleTTL)
 		}
 	}
 }

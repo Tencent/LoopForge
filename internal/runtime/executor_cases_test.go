@@ -196,9 +196,9 @@ func TestCheckpointValidationStatusAndBounds(t *testing.T) {
 		t.Fatalf("file=%+v", response)
 	}
 	var target strings.Builder
-	writer := &checkpointBoundedWriter{writer: &target, left: 2}
-	if _, err := writer.Write([]byte("abc")); err == nil {
-		t.Fatal("oversized write accepted")
+	writer := &checkpointBoundedWriter{writer: &target, left: 2, stage: "compressed archive"}
+	if _, err := writer.Write([]byte("abc")); err == nil || !strings.Contains(err.Error(), "compressed archive, 2 bytes") {
+		t.Fatalf("missing checkpoint limit details: %v", err)
 	}
 	writer.left = 3
 	if n, err := writer.Write([]byte("abc")); err != nil || n != 3 || writer.left != 0 {

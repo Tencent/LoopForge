@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 )
 
 func TestQueuedTaskWithLegacyRequirementsKeepsCodexLoginRelay(t *testing.T) {
@@ -141,5 +142,81 @@ func TestIdleSharedRunSandboxIsReaped(t *testing.T) {
 	d.closeAllRunSandboxes(context.Background())
 	if len(d.runSandboxes) != 0 {
 		t.Fatalf("shutdown left %d shared sandboxes", len(d.runSandboxes))
+	}
+}
+
+func TestRunSandboxIdleTimeout(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"": 30 * time.Minute, "0": 30 * time.Minute, "-1s": 30 * time.Minute, "bad": 30 * time.Minute, "3m": 3 * time.Minute} {
+		t.Setenv("AGENTFLOW_RUNNER_SANDBOX_IDLE_TIMEOUT", raw)
+		if got := runSandboxIdleTimeout(); got != want {
+			t.Errorf("%q: got %s, want %s", raw, got, want)
+		}
+	}
+}
+
+type closingRunSandbox struct {
+	runtime.Sandbox
+	started, finish chan struct{}
+}
+
+func (s *closingRunSandbox) Close(context.Context) error {
+	close(s.started)
+	<-s.finish
+	return nil
+}
+
+func TestIdleReapSerializesSameNameReuse(t *testing.T) {
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+	task := domain.RunnerTask{ID: "task", RunID: "run-a", Workspace: "runs/run-a/workspace", Provider: "terminal", Sandbox: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "p", Driver: "local"}}}
+	req, resources := taskSandboxSpec(task)
+	key, _, _ := runSandboxKey(task, req, resources)
+	old := &closingRunSandbox{started: make(chan struct{}), finish: make(chan struct{})}
+	d.runSandboxes = map[string]*runSandbox{key: {runID: task.RunID, sandbox: old, lastUsed: time.Now().Add(-time.Hour)}}
+	done := make(chan struct{})
+	go func() { defer close(done); d.reapIdleRunSandboxes(t.Context(), time.Minute) }()
+	<-old.started
+	func() {
+		defer close(old.finish)
+		if sb, _ := d.acquireExistingTaskSandbox(task); sb != nil {
+			t.Fatal("status reader acquired a closing sandbox")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, _, err := d.acquireTaskSandbox(ctx, task); err != context.Canceled {
+			t.Fatalf("acquire during teardown: %v", err)
+		}
+	}()
+	<-done
+	sb, release, err := d.acquireTaskSandbox(t.Context(), task)
+	if err != nil || sb == nil || sb == old {
+		t.Fatalf("replacement: %v, %v", sb, err)
+	}
+	release()
+	d.closeAllRunSandboxes(t.Context())
+}
+
+type retryCloseSandbox struct {
+	runtime.Sandbox
+	attempts int
+}
+
+func (s *retryCloseSandbox) Close(context.Context) error {
+	s.attempts++
+	if s.attempts == 1 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestIdleSandboxCloseFailureRetried(t *testing.T) {
+	sb := &retryCloseSandbox{}
+	d := &Daemon{runSandboxes: map[string]*runSandbox{"key": {sandbox: sb, lastUsed: time.Now().Add(-time.Hour)}}}
+	d.reapIdleRunSandboxes(t.Context(), time.Minute)
+	if len(d.runSandboxes) != 1 || sb.attempts != 1 {
+		t.Fatal("lost failed teardown")
+	}
+	d.reapIdleRunSandboxes(t.Context(), time.Minute)
+	if len(d.runSandboxes) != 0 || sb.attempts != 2 {
+		t.Fatal("did not finish teardown on retry")
 	}
 }

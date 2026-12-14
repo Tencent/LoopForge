@@ -235,6 +235,16 @@ func TestIdleSandboxReclaimedWhileWorkspaceCheckpointRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	task := domain.RunnerTask{ID: "pending", RunID: id, Provider: "terminal", Status: domain.RunnerTaskQueued}
+	if err := e.repo.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.discardIdleRunContainers(t.Context(), now); n != 0 || sandbox.closed {
+		t.Fatal("discarded a sandbox with a queued Runner task")
+	}
+	if err := e.repo.CancelRunnerTask(task.ID, now); err != nil {
+		t.Fatal(err)
+	}
 	if n := e.discardIdleRunContainers(t.Context(), now); n != 1 || !sandbox.closed {
 		t.Fatalf("idle sandbox retained during checkpoint backoff: discarded=%d", n)
 	}

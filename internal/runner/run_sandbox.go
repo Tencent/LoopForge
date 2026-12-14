@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
 )
 
@@ -25,11 +27,13 @@ const runSandboxIdleTTL = 30 * time.Minute
 // sandbox definition, like the persistent per-run container of the cloud
 // path. cleanup_run, the idle reaper or daemon shutdown closes it.
 type runSandbox struct {
-	runID    string
-	mu       sync.Mutex
-	sandbox  runtime.Sandbox
-	active   int
-	lastUsed time.Time
+	runID         string
+	mu            sync.Mutex
+	sandbox       runtime.Sandbox
+	active        int
+	lastUsed      time.Time
+	closing       chan struct{}
+	cleanupFailed bool
 }
 
 func preparesBorrowedCheckout(inv *domain.RunnerInvocation) bool {
@@ -79,6 +83,19 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 		d.runSandboxes = map[string]*runSandbox{}
 	}
 	entry := d.runSandboxes[key]
+	// Docker teardown targets a stable name. Don't let a replacement start
+	// until the previous generation has finished removing that name.
+	for entry != nil && entry.closing != nil {
+		done := entry.closing
+		d.runSandboxMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-done:
+		}
+		d.runSandboxMu.Lock()
+		entry = d.runSandboxes[key]
+	}
 	if entry == nil {
 		entry = &runSandbox{runID: task.RunID}
 		d.runSandboxes[key] = entry
@@ -96,6 +113,14 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	}
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
+	if entry.cleanupFailed {
+		if err := entry.sandbox.Close(ctx); err != nil {
+			release()
+			return nil, nil, fmt.Errorf("retry sandbox teardown: %w", err)
+		}
+		entry.sandbox = nil
+		entry.cleanupFailed = false
+	}
 	if entry.sandbox == nil {
 		sandbox, err := runtime.OpenRemoteSandbox(ctx, id, d.taskWorkspace(task), task.Sandbox.Profile, requirements, resources)
 		if err != nil {
@@ -124,6 +149,30 @@ func (d *Daemon) touchRunSandboxes(runID string) {
 	}
 }
 
+func runSandboxIdleTimeout() time.Duration {
+	idle := procwatch.DurationEnv("AGENTFLOW_RUNNER_SANDBOX_IDLE_TIMEOUT", runSandboxIdleTTL)
+	if idle <= 0 {
+		return runSandboxIdleTTL
+	}
+	return idle
+}
+
+// Runtime discovery and helper updates may block on external programs.
+// Run the idle sweep independently so they cannot delay container teardown.
+func (d *Daemon) sweepRunSandboxes(ctx context.Context) {
+	idle := runSandboxIdleTimeout()
+	ticker := time.NewTicker(max(time.Second, min(idle, time.Minute)))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d.reapIdleRunSandboxes(ctx, idle)
+		}
+	}
+}
+
 // reapIdleRunSandboxes closes shared sandboxes unused for longer than idle.
 func (d *Daemon) reapIdleRunSandboxes(ctx context.Context, idle time.Duration) {
 	cutoff := time.Now().Add(-idle)
@@ -138,25 +187,39 @@ func (d *Daemon) closeAllRunSandboxes(ctx context.Context) {
 	d.closeSharedSandboxes(ctx, func(*runSandbox) bool { return true })
 }
 
-// closeSharedSandboxes closes and forgets the shared sandboxes matching
-// match, which is evaluated under runSandboxMu.
+// Failed closes remain eligible for the next sweep. Readers may not reuse a
+// partially torn down environment. The match callback runs under runSandboxMu.
 func (d *Daemon) closeSharedSandboxes(ctx context.Context, match func(*runSandbox) bool) {
 	d.runSandboxMu.Lock()
-	var entries []*runSandbox
+	entries := make(map[string]*runSandbox)
 	for key, entry := range d.runSandboxes {
-		if match(entry) {
-			entries = append(entries, entry)
-			delete(d.runSandboxes, key)
+		if entry.closing == nil && match(entry) {
+			entry.closing = make(chan struct{})
+			entries[key] = entry
 		}
 	}
 	d.runSandboxMu.Unlock()
-	for _, entry := range entries {
+	for key, entry := range entries {
 		entry.mu.Lock()
+		var err error
 		if entry.sandbox != nil {
-			_ = entry.sandbox.Close(ctx)
+			err = entry.sandbox.Close(ctx)
+			if err != nil {
+				log.Printf("close shared sandbox for %s: %v", entry.runID, err)
+			}
+		}
+		entry.cleanupFailed = err != nil
+		if err == nil {
 			entry.sandbox = nil
 		}
 		entry.mu.Unlock()
+		d.runSandboxMu.Lock()
+		if err == nil {
+			delete(d.runSandboxes, key)
+		}
+		close(entry.closing)
+		entry.closing = nil
+		d.runSandboxMu.Unlock()
 	}
 }
 
@@ -250,7 +313,7 @@ func (d *Daemon) acquireExistingTaskSandbox(task domain.RunnerTask) (runtime.San
 	}
 	d.runSandboxMu.Lock()
 	entry := d.runSandboxes[key]
-	if entry == nil {
+	if entry == nil || entry.closing != nil {
 		d.runSandboxMu.Unlock()
 		return nil, nil
 	}
@@ -259,6 +322,9 @@ func (d *Daemon) acquireExistingTaskSandbox(task domain.RunnerTask) (runtime.San
 	release := onceRelease(func() { d.runSandboxMu.Lock(); entry.active--; entry.lastUsed = time.Now(); d.runSandboxMu.Unlock() })
 	entry.mu.Lock()
 	sb := entry.sandbox
+	if entry.cleanupFailed {
+		sb = nil
+	}
 	entry.mu.Unlock()
 	if sb == nil {
 		release()

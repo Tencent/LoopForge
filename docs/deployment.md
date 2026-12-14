@@ -217,7 +217,38 @@ mounted with `pquota`. LoopForge logs and skips the quota when the storage
 driver or file system lacks quota support or when Docker uses the containerd
 image store. Other creation errors are reported normally.
 
-Image builds and browser sidecars run separately from the workspace container.
+The browser sidecar inherits the effective CPU, memory and PID caps **per
+container**. A workspace with a browser can consume up to twice each cap.
+The storage option applies to the workspace container alone. Image builds
+are independent. Configure limits on the machine running the containers.
+
+### Idle sandboxes and checkout retention
+
+Runner concurrency controls executing tasks. A run can keep a reusable
+sandbox between tasks, even while its next task is queued. The bundled
+Docker browser image starts its MCP endpoint with the sandbox and starts
+Chromium on the first browser tool or panel connection. Tool discovery
+alone leaves Chromium stopped. Update the sidecar image as well as the
+platform and Runner to get this behavior.
+
+Set `AGENTFLOW_RUNNER_SANDBOX_IDLE_TIMEOUT` on the executing Runner to
+control how long to keep unused shared environments. For example, `5m`
+reduces retention on a busy machine at the cost of more cold starts.
+The default is `30m`. Invalid or nonpositive values use the default.
+The Runner scans at least once per minute when idle. Active tasks hold
+their sandbox and panel interactions refresh the idle timer. Closing a
+sandbox ends its browser session and preserves the bind-mounted checkout.
+
+The workspace checkpoint timeout is independent. A failed checkpoint
+retains the checkout for recovery even after a slot or container is
+released. Check the failure reason and retry time before intervening.
+A streamed checkpoint accepts up to 512 MiB compressed, 2 GiB expanded
+including tar headers, and 100,000 entries. The inline transport has a
+12 MiB limit. For an oversized checkout, preserve unique edits and reports
+before moving reproducible build outputs outside the checkout. For a linked
+Git worktree, preserve the external Git metadata and make a self-contained
+checkout first. Verify successful export and reclamation before counting
+disk space as freed. Never mark a missing checkout as backed up.
 
 ### Slow networks: clone and image build limits
 
