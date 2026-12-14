@@ -26,7 +26,8 @@ func TestApplyGateResultDistinguishesTerminalDecisions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.decision, func(t *testing.T) {
-			err, action, rework := applyGateResult(&domain.GateResult{Decision: tt.decision, Reason: "reason"}, tt.rejectTarget)
+			node := domain.WorkflowNode{RejectTo: tt.rejectTarget}
+			err, action, rework := applyGateResult(&domain.GateResult{Decision: tt.decision, Reason: "reason"}, node)
 			if (err != nil) != tt.hasError || action != tt.action || rework != tt.rework {
 				t.Fatalf("err=%v action=%q rework=%v", err, action, rework)
 			}
@@ -36,12 +37,40 @@ func TestApplyGateResultDistinguishesTerminalDecisions(t *testing.T) {
 
 func TestApplyGateResultDegradesReworkWithoutTarget(t *testing.T) {
 	t.Parallel()
-	err, action, rework := applyGateResult(&domain.GateResult{Decision: "rework", Reason: "upstream must fix inputs"}, "")
+	err, action, rework := applyGateResult(&domain.GateResult{Decision: "rework", Reason: "upstream must fix inputs"}, domain.WorkflowNode{})
 	if err == nil || action != "fail" || rework {
 		t.Fatalf("rework without rejectTo must degrade to fail: err=%v action=%q rework=%v", err, action, rework)
 	}
 	if !strings.Contains(err.Error(), "no rework target") || !strings.Contains(err.Error(), "upstream must fix inputs") {
 		t.Fatalf("degraded error should explain the missing target and keep the agent reason: %v", err)
+	}
+}
+
+func TestApplyGateResultUsesChosenReworkTarget(t *testing.T) {
+	t.Parallel()
+	node := domain.WorkflowNode{RejectTo: "backend", ReworkTargets: []string{"frontend", "design"}}
+	err, action, rework := applyGateResult(&domain.GateResult{Decision: "rework", Target: "design", Reason: "contract gap", ActionRequired: "fix the API contract"}, node)
+	if err == nil || action != "reject" || !rework || !strings.Contains(err.Error(), "design") || !strings.Contains(err.Error(), "fix the API contract") {
+		t.Fatalf("chosen target must reject upstream: err=%v action=%q rework=%v", err, action, rework)
+	}
+	if err, action, rework = applyGateResult(&domain.GateResult{Decision: "rework", Reason: "who fixes it?"}, node); err == nil || action != "fail" || rework {
+		t.Fatalf("multiple targets without a choice must fail: err=%v action=%q rework=%v", err, action, rework)
+	}
+	if err, action, rework = applyGateResult(&domain.GateResult{Decision: "rework", Target: "spec", Reason: "wrong target"}, node); err == nil || action != "fail" || rework {
+		t.Fatalf("unknown target must fail: err=%v action=%q rework=%v", err, action, rework)
+	}
+}
+
+func TestReworkTargetListIncludesDefaultAndExtras(t *testing.T) {
+	t.Parallel()
+	wf := domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{
+		{ID: "backend", Name: "后端实现"},
+		{ID: "design", Name: "技术设计"},
+	}}
+	node := domain.WorkflowNode{RejectTo: "backend", ReworkTargets: []string{"design"}}
+	got := reworkTargetList(wf, node, locale.Chinese)
+	if !strings.Contains(got, "backend（后端实现）") || !strings.Contains(got, "design（技术设计）") {
+		t.Fatalf("rework target list = %q", got)
 	}
 }
 

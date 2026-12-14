@@ -216,7 +216,10 @@ func (n *NodeRun) Question() string {
 // GateResult is the structured terminal decision submitted by an Agent through
 // the invocation-scoped submit_gate_result MCP tool.
 type GateResult struct {
-	Decision       string        `json:"decision"` // pass, rework, fail, human
+	Decision string `json:"decision"` // pass, rework, fail, human
+	// Target is the upstream node a rework decision sends work back to. It
+	// must be declared in the node's reworkTargets (or match its rejectTo).
+	Target         string        `json:"target,omitempty"`
 	Reason         string        `json:"reason"`
 	ActionRequired string        `json:"actionRequired,omitempty"`
 	Summary        string        `json:"summary,omitempty"`

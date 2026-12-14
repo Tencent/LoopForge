@@ -1124,7 +1124,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			if requiresSubmit {
-				prompt = appendSubmitGateInstruction(lang, prompt, node.RejectTo, feedback == gateMissingRetryMarker)
+				prompt = appendSubmitGateInstruction(lang, prompt, reworkTargetList(wf, node, lang), feedback == gateMissingRetryMarker)
 				if labels := routeLabels(wf, node.ID); len(labels) > 0 {
 					prompt += fmt.Sprintf(lang.Text("\n\n本节点负责选择下游分支。提交 pass 或 human 时，可在 route 中提交一个或多个路由标签，可选值：%s。human 的 route 会在人工批准后生效；如果打回上游则会丢弃并重新计算。",
 						"\n\nThis node selects the downstream path. With pass or human, use one or more labels in route. Allowed labels: %s. A human route takes effect after approval. Rework discards it and recalculates the route."), strings.Join(labels, ", "))
@@ -1326,7 +1326,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					}
 				})
 				e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.received", Phase: "finish", Message: lang.Text("收到 Agent 节点终态：", "Agent node result received: ") + submitted.Decision, Attributes: map[string]any{"decision": submitted.Decision, "reason": submitted.Reason}})
-				err, failedAction, gateRejected = applyGateResult(submitted, node.RejectTo)
+				err, failedAction, gateRejected = applyGateResult(submitted, node)
 				if err != nil {
 					// A terminal decision short-circuits artifact validation and
 					// command gates below. Surface that explicitly so operators

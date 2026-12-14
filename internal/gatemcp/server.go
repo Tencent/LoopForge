@@ -21,6 +21,7 @@ const (
 	maxFindings      = 50
 	maxRouteLabels   = 50
 	maxRouteLabelLen = 128
+	maxTargetLen     = 128
 )
 
 type request struct {
@@ -38,6 +39,7 @@ type finding struct {
 
 type gateResult struct {
 	Decision       string          `json:"decision"`
+	Target         string          `json:"target,omitempty"`
 	Reason         string          `json:"reason"`
 	ActionRequired string          `json:"actionRequired"`
 	Summary        string          `json:"summary"`
@@ -51,6 +53,7 @@ var inputSchema = map[string]any{
 	"required":             []string{"decision", "reason"},
 	"properties": map[string]any{
 		"decision":       map[string]any{"type": "string", "enum": []string{"pass", "rework", "fail", "human"}},
+		"target":         map[string]any{"type": "string", "maxLength": maxTargetLen},
 		"reason":         map[string]any{"type": "string", "minLength": 1, "maxLength": maxTextLen},
 		"actionRequired": map[string]any{"type": "string", "maxLength": maxTextLen},
 		"summary":        map[string]any{"type": "string", "maxLength": maxTextLen},
@@ -118,7 +121,7 @@ func handleRequest(encoder *json.Encoder, req request, resultPath string) error 
 	case "tools/list":
 		return writeResponse(encoder, req.ID, map[string]any{"tools": []any{map[string]any{
 			"name":        "submit_gate_result",
-			"description": "Submit exactly one terminal node decision. reason explains why. route may accompany pass or human; with human it is held until approval. human also requires actionRequired to state exactly what a person must confirm.",
+			"description": "Submit exactly one terminal node decision. reason explains why. target selects the upstream node for a rework decision and must be one of the node's allowed rework targets. route may accompany pass or human; with human it is held until approval. human also requires actionRequired to state exactly what a person must confirm.",
 			"inputSchema": inputSchema,
 		}}}, "")
 	case "tools/call":
@@ -173,7 +176,7 @@ func decodeResult(raw json.RawMessage) (gateResult, string) {
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return gateResult{}, "arguments must be an object"
 	}
-	allowed := map[string]bool{"decision": true, "reason": true, "actionRequired": true, "summary": true, "findings": true, "route": true}
+	allowed := map[string]bool{"decision": true, "target": true, "reason": true, "actionRequired": true, "summary": true, "findings": true, "route": true}
 	var unknown []string
 	for key := range fields {
 		if !allowed[key] {
@@ -236,6 +239,13 @@ func normalizeResult(result *gateResult) string {
 	}
 	if len(result.Route) > 0 && result.Decision != "pass" && result.Decision != "human" {
 		return "route is only valid with pass or human decisions"
+	}
+	result.Target = strings.TrimSpace(result.Target)
+	if result.Target != "" && result.Decision != "rework" {
+		return "target is only valid with rework decisions"
+	}
+	if utf8.RuneCountInString(result.Target) > maxTargetLen {
+		return "target is too long"
 	}
 	result.Reason = strings.TrimSpace(result.Reason)
 	if result.Reason == "" {
