@@ -2823,7 +2823,11 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, _ := s.Run(id)
-		if r.Status == want {
+		// A successful status is committed before the scheduler finishes
+		// reclaiming the workspace. The owner releases its lease only after
+		// cleanup and its child goroutines have drained. Do not race TempDir
+		// teardown, database close, or a retry with that work.
+		if r.Status == want && (want != "succeeded" || r.OwnerInstanceID == "") {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
