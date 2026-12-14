@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"path"
 	"slices"
 	"strings"
@@ -40,6 +41,13 @@ func preparesBorrowedCheckout(inv *domain.RunnerInvocation) bool {
 
 func (d *Daemon) acquireExecutionTaskSandbox(ctx context.Context, task domain.RunnerTask) (runtime.Sandbox, func(), error) {
 	if task.Sandbox != nil {
+		// Docker sandboxes are lazy. Detect a missing CLI before spending a
+		// task slot cloning repositories for a command that cannot start.
+		if runnerTaskSandboxDriver(task) == domain.SandboxDriverDocker {
+			if _, err := exec.LookPath("docker"); err != nil {
+				return nil, nil, fmt.Errorf("Docker sandbox requires the docker CLI on the runner PATH: %w", err)
+			}
+		}
 		return d.acquireTaskSandbox(ctx, task)
 	}
 	if preparesBorrowedCheckout(task.Invocation) {
