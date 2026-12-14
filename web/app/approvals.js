@@ -13,11 +13,12 @@ function readHumanContext(fromEl){
   const root=fromEl?.closest?.('[data-human-context-root], .approval-callout, .ap-card, .issue-outcome, .node-inspector, .human-decision');
   return String(root?.querySelector?.('[data-human-context]')?.value||'').trim();
 }
+// The server composes reason + context into the node feedback (and caps the
+// context); sending them pre-merged would repeat the context in the prompt.
 function withHumanContext(payload){
   const context=String(payload?.context||'').trim();
   if(!context)return payload;
-  const reason=String(payload.reason||'').trim();
-  return {...payload, context, reason:reason?`${reason}\n\n人工补充上下文：\n${context}`:context};
+  return {...payload, context};
 }
 function reworkTarget(node,nodes,workflow){
   // Accept either the run or its workflow snapshot; a squad node without an
@@ -1006,7 +1007,10 @@ function bindApprovalBatch(){
 // The decision / paused panels are shared with the issue drawer and run detail, so
 // only the card shell changes here; #approvalsView CSS reorders their buttons.
 function approvalCardHTML(r){
-  const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId);
+  // /api/runs returns the workflow snapshot without nodes, so the list summary
+  // has no node name to read; fall back to the node record keyed by the
+  // waiting node id, which is the step id until the run detail supplies a name.
+  const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId)||(nodeId?{id:nodeId}:undefined);
   const task=(state.data.tasks||[]).find(t=>t.runId===r.id),issue=task&&(state.data.issues||[]).find(i=>i.id===task.issueId);
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;

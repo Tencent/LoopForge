@@ -14,6 +14,8 @@ const files = ['issue-model.js', 'flow-history.js', 'flow-viewport.js', 'flow-pa
 const fakeEl = (extra = {}) => ({
   value: '', innerHTML: '', textContent: '', hidden: false, dataset: {},
   classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+  setAttribute(name,value){this[name]=String(value)},
+  removeAttribute(name){delete this[name]},
   querySelectorAll: () => [],
   ...extra,
 });
@@ -57,6 +59,16 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
     workflowStages: wf => [wf.nodes],
     // Mirrors sops.js, which the LOOP switcher calls since #1320.
     workflowVersionLabel: w => (w.publishedRevision || w.status === 'published' ? `v${w.version || 1}` : ''),
+    // flow-palette.js searches roles by the nodes using them (#1814), which
+    // app.js defines next to agentOwnerLabels.
+    agentReferenceNodes: () => {
+      const map = new Map();
+      for (const w of [ctx.state.workflow, ...(ctx.state.data?.workflows || [])]) {
+        if (!w || ctx.catalogGeneric(w)) continue;
+        for (const n of w.nodes || []) if (n.agentId) map.set(n.agentId, [...(map.get(n.agentId) || []), n]);
+      }
+      return map;
+    },
     rememberOpenWorkflow: () => {},
     renderAll: () => {},
   };
@@ -235,9 +247,23 @@ test('the node library search filters roles and built-in items and shows an empt
   const q = fakeEl(), roles = fakeEl(), empty = fakeEl({ hidden: true }), count = fakeEl();
   const elements = { flowPaletteQ: q, flowPaletteRoles: roles, flowPaletteEmpty: empty, flowPaletteRoleCount: count, flowPalette: fakeEl() };
   const agents = [{ id: 'dev', name: '开发工程师', projectId: 'p1' }, { id: 'qa', name: '测试工程师', projectId: 'p1' }];
+  // The four basic items share one grid. A dedicated role group owns
+  // filters and paging. Model just those controls for the VM test.
+  const grid = [...control, ...collab];
+  grid.forEach((item,i) => {
+    item.dataset.add = ['script', 'sop', 'preview', 'approval'][i];
+    item.querySelector = () => fakeEl();
+  });
+  elements.flowPalette.querySelectorAll = selector => selector.includes('.fd-pal-item') ? grid : [];
+  elements.flowPalette.querySelector = selector => selector.includes('role') ? groups[0] : groups[1];
+  for (const suffix of ['Collapse','Title','Base','RoleLabel','Scopes','New','Find','Pages','Page']) {
+    elements['flowPalette'+suffix] = fakeEl({contains: () => false, querySelector: () => fakeEl()});
+  }
   const { ctx, run } = load({ elements, groups, agents });
+  ctx.lfT = ctx.window.lfT;
   ctx.state.workflow = graph();
 
+  run('flowPalette.render()'); // A newly selected workflow resets the search.
   q.value = '测试';
   run('flowPalette.render()');
   assert.match(roles.innerHTML, /data-agent-id="qa"/);
@@ -247,17 +273,30 @@ test('the node library search filters roles and built-in items and shows an empt
   assert.equal(groups[1].hidden, true, 'a group without matches is hidden');
   assert.equal(empty.hidden, true);
 
+  // A role's search text covers every node using it in the open LOOP (#1814),
+  // not only the nodes named in its owner label.
+  const relay = node('relay', { type: 'agent', agentId: 'qa', name: '节点甲' });
+  ctx.state.workflow = { ...graph(), nodes: [...graph().nodes, relay] };
+  q.value = '节点甲';
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="qa"/, 'search matches a node name using the role');
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="dev"/);
+  run('flowPalette.render()');
+  assert.match(roles.innerHTML, /data-agent-id="qa"/);
+  assert.doesNotMatch(roles.innerHTML, /data-agent-id="dev"/);
+  ctx.state.workflow = graph();
+
   q.value = '脚本';
   run('flowPalette.render()');
   assert.equal(roles.innerHTML, '');
   assert.equal(groups[0].hidden, true);
   assert.deepEqual(control.map(i => i.hidden), [false, true, true]);
-  assert.equal(groups[2].hidden, true);
+  assert.equal(collab[0].hidden, true);
 
   q.value = '不存在的节点';
   run('flowPalette.render()');
   assert.equal(empty.hidden, false);
-  assert.match(empty.textContent, /没有匹配「不存在的节点」/);
+  assert.match(empty.innerHTML, /没有匹配“不存在的节点”/);
 
   q.value = '';
   run('flowPalette.render()');

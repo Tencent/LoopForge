@@ -37,6 +37,10 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
     }
   }
   const request=++issueDetailRequest;
+  // A slower earlier response (or its failure) for another requirement — or an
+  // older load of the same one — cannot overwrite the drawer: only the latest
+  // request may write, and only while this issue is still the selected one.
+  const stale=()=>request!==issueDetailRequest||String(state.selectedIssue)!==issueId;
   issueDetailController?.abort();
   const controller=typeof AbortController==='undefined'?null:new AbortController();
   issueDetailController=controller;
@@ -96,7 +100,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
       attachIssueClarifyStream(issueId);
     }
   }catch(e){
-    if(request!==issueDetailRequest)return;
+    if(stale())return;
     const message=document.createElement('div');
     message.className='detail-empty';
     message.setAttribute('role','alert');
@@ -161,6 +165,9 @@ function clarifySubmittedHTML(reply){
 function clarifyQuestionCardsHTML(questions,saved){
   return (questions||[]).map((q,i)=>{
     const picked=saved?.questions?.[i];
+    // AI-written questions and options are data: data-i18n-skip keeps English
+    // mode from rewriting them, so collectIssueClarifyReply sends back exactly
+    // the text the agent offered and the user picked.
     const options=clarifyQuestionOptions(q).map((opt,j)=>`<button type="button" class="issue-clarify-option${picked?.selected?.[j]?' selected':''}" data-multi="${!!q.multiSelect}" data-i18n-skip>${escapeHTML(opt)}</button>`).join('');
     return `<div class="issue-clarify-question"><b data-i18n-skip>${i+1}. ${escapeHTML(q.question)}</b><div class="issue-clarify-options">${options}</div><input class="issue-clarify-other" data-question="${i}" placeholder="其他：自己填写" value="${escapeHTML(picked?.other||'')}"></div>`;
   }).join('');
@@ -655,6 +662,7 @@ async function closeIssueById(issueId){
   const ok=await afConfirm({
     title:lfT('手动关闭需求','Close requirement'),
     message:lfT(`确定手动关闭需求「${issue.title||issue.id}」？关闭后可在状态里筛「已关闭」。`,`Close requirement “${issue.title||issue.id}”? You can still view it under the Closed status filter.`),
+    messageData:true,
     confirmText:lfT('确认关闭','Close')
   });
   if(!ok)return;
@@ -822,7 +830,7 @@ function overviewPane(issue,data){
   const isRunning=(run&&['queued','running','waiting'].includes(run.status))||(task&&['queued','dispatched','running'].includes(task.status));
   let actions='';
   if(convo)actions=conversationSessionButton(issue,data)+deliveryMRButtons(issue)+reopenDeliveredButton(issue,{cls:'button ghost small'});
-  else if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  else if(issueCanReopen(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
   else if(out.key==='waiting'&&run&&waitingId&&!gongfengIssueClosed(issue))actions=pausedPanelApplies(run)?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],run.workflowSnapshot?.nodes?.find(n=>n.id===waitingId),run.workflowSnapshot?.nodes||[]);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(normalizeRunStatus(run?.status)==='cancelled')actions=triggerSOPButton(issue);
@@ -866,8 +874,10 @@ function overviewPane(issue,data){
   const allImages=[...legacyImages,...attachmentImages];
   const imagesHTML=allImages.map((img,idx)=>{
     const name=escapeHTML(img.name);
-    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="删除图片 ${name}">×</button>`:'';
-    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="预览图片 ${name}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
+    // The description container is translated by exact match only, so these
+    // labels carrying a file name have to translate the phrase themselves.
+    const del=img.isAttachment?`<button type="button" class="issue-att-del-chip" data-delete-issue-att="${escapeHTML(img.id)}" aria-label="${lfT(`删除图片 ${name}`,`Delete image ${name}`)}">×</button>`:'';
+    return `<li class="issue-desc-img-item"><button type="button" class="issue-desc-img-btn" data-preview-issue-img="${idx}" aria-label="${lfT(`预览图片 ${name}`,`Preview image ${name}`)}"><img src="${escapeHTML(img.url)}" alt="${name}" loading="lazy"></button>${del}</li>`;
   }).join('');
   const gallery=imagesHTML?`<ul class="issue-description-images" aria-label="需求图片">${imagesHTML}</ul>`:'';
 
@@ -887,7 +897,7 @@ function overviewPane(issue,data){
           <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
         </div>
         <div class="issue-proto-actions">
-          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+          <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
           <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
           <button type="button" class="button ghost small" data-delete-issue-att="${escapeHTML(active.id)}">删除</button>
         </div>
@@ -918,7 +928,7 @@ function overviewPane(issue,data){
   }).join('');
   const attachmentsBox=`<section class="issue-attachments-section" aria-label="需求附件">
     <div class="issue-att-sec-head">
-      <span>需求材料${attachments.length?`（${attachments.length}）`:''}</span>
+      <span>${lfT('需求材料','Attachments')}${attachments.length?lfT(`（${attachments.length}）`,` (${attachments.length})`):''}</span>
       <div class="issue-att-sec-btns">
         <input type="file" id="issueDrawerFileInput" multiple hidden>
         <button type="button" class="button ghost small" data-drawer-add-att>上传附件 / 图片</button>
@@ -1158,6 +1168,7 @@ function conversationRepoCards(issue,data){
 function conversationHeadState(issue){
   const st=issueCurrentStage(issue);
   if(issueManuallyClosed(issue))return{tone:'',label:'需求已关闭',hint:'需求已在 LoopForge 中手动关闭，需要继续时先重新打开'};
+  if(issueExternalReopened(issue))return{tone:'',label:st.label,hint:issueExecutionBlocked(issue)};
   if(issueTrackerClosed(issue)&&!issueMergedDelivery(issue))return{tone:'',label:st.label,hint:'外部工作项已关闭'};
   if(deliveryLocked(issue)){
     const merged=issueMergedDelivery(issue);
@@ -1199,7 +1210,7 @@ function sopPane(issue,data){
   const waitingId=run&&waitingNodeId(run);
   const nodes=run?.workflowSnapshot?.nodes||workflow?.nodes||[];
   let actions='';
-  if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  if(issueCanReopen(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
   else if(out.key==='waiting'&&waitingId&&!gongfengIssueClosed(issue))actions=pausedPanelApplies(run)?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],nodes.find(n=>n.id===waitingId),nodes);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(normalizeRunStatus(run?.status)==='cancelled')actions=triggerSOPButton(issue);
@@ -1255,7 +1266,7 @@ function issueAttachmentProtoPreviewHTML(issue,attachments){
         <span class="req-asset-size">${formatAttachmentSize(active.size)}</span>
       </div>
       <div class="issue-proto-actions">
-        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">放大预览</button>
+        <button type="button" class="button ghost small" data-expand-issue-att="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
         <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(active.name)}">下载</a>
       </div>
     </div>
@@ -1510,8 +1521,9 @@ async function deleteIssueById(issueId){
   if(!issueCanDelete(issue))return toast(issueDeletionBlock(issue).reason,'err');
   const force=issue.deletionRequiresForce===true;
   const title=force?'强制删除需求':'删除需求';
+  const titleEn=force?'Force delete requirement':'Delete requirement';
   const external=issue.source==='tapd'||issue.source==='gongfeng';
-  if(!await afConfirm({title,message:`确定${title}「${issue.title||issue.id}」？${issueDeletionWarning(force,external)}`,danger:true,confirmText:force?'确认强制删除':'确认删除'}))return;
+  if(!await afConfirm({title:lfT(title,titleEn),message:lfT(`确定${title}「${issue.title||issue.id}」？${issueDeletionWarning(force,external)}`,`${titleEn} "${issue.title||issue.id}"? ${issueDeletionWarningEn(force,external)}`),messageData:true,danger:true,confirmText:force?'确认强制删除':'确认删除'}))return;
   try{
     await api(issueDeletePath(issueId,force),{method:'DELETE'});
     state.data.issues=(state.data.issues||[]).filter(i=>i.id!==issueId);

@@ -2271,7 +2271,7 @@ function renderUserProfilePopover() {
             <span class="upp-name">访客身份</span>
             <span class="upp-badge-tag is-guest">未认证</span>
           </div>
-          <div class="upp-login-sub">Guest Session</div>
+          <div class="upp-login-sub">访客会话 · 未登录</div>
         </div>
       </div>
       <div class="upp-divider"></div>
@@ -2492,7 +2492,7 @@ function renderDashboard(){
   jumpBind(statsHost);jumpBind($('#dashboardView'));
   const row=(i)=>{
     const p=(state.data.projects||[]).find(x=>x.id===i.projectId),out=issueOutcome(i),stage=issueCurrentStage(i);
-    return `<div class="row-item ${out.key}" data-issue="${escapeHTML(i.id)}"><span class="dot ${out.key}"></span><div style="flex:1;min-width:0"><div class="strong ellipsis">${escapeHTML(i.title)}</div><div class="muted">${escapeHTML(issueKeyLabel(i))} · ${escapeHTML(stage.label)}</div></div><span class="status ${out.key}">${escapeHTML(out.short)}</span></div>`;
+    return `<div class="row-item ${out.key}" data-issue="${escapeHTML(i.id)}"><span class="dot ${out.key}"></span><div style="flex:1;min-width:0"><div class="strong ellipsis" data-i18n-data>${escapeHTML(i.title)}</div><div class="muted">${escapeHTML(issueKeyLabel(i))} · ${escapeHTML(stage.label)}</div></div><span class="status ${out.key}">${escapeHTML(out.short)}</span></div>`;
   };
   const bindIssueRows=host=>{host.querySelectorAll('[data-issue]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.issue))};
   $('#dashAttention').innerHTML=listBox(needMe.slice(0,8),'没有需要你处理的需求');

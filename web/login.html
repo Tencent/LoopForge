@@ -13,6 +13,7 @@
   <script src="/boot.js"></script>
   <script src="/i18n-en.js"></script>
   <script src="/i18n.js"></script>
+  <script src="/native-validation.js"></script>
   <script defer src="/login.js"></script>
 </head>
 <body class="login-page">
@@ -40,10 +41,11 @@
         <button type="button" role="radio" data-lang-value="zh" aria-checked="true">中</button>
         <button type="button" role="radio" data-lang-value="en" aria-checked="false">EN</button>
       </div>
-      <button id="loginTheme" type="button">切换主题</button>
-      <a href="https://github.com/Tencent/LoopForge">GitHub ↗</a>
+      <button id="loginTheme" type="button" class="login-theme-btn" aria-label="切换主题"><span class="login-theme-icon" aria-hidden="true"></span><span class="login-theme-label">切换主题</span></button>
+      <a href="https://github.com/Tencent/LoopForge" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </main>
+  <div id="validationNotice" class="validation-notice" role="alert" hidden></div>
   <script src="/app/sliding-tabs.js?v=20261121lang1"></script>
 </body>
 </html>

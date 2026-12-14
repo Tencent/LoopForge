@@ -97,10 +97,11 @@ async function refreshRunners(silent){
     state.minRunnerVersion=def?.minRunnerVersion||'';
     state.minPrivilegedSandboxRunnerVersion=def?.minPrivilegedSandboxRunnerVersion||'';
     renderRunnersView();
-  }catch(e){if(!silent)toast(e.message)}
+  }catch(e){if(!silent&&!state.currentUser?.isGuest)toast(e.message)}
 }
 // 接入命令携带一次性绑定码（10 分钟有效）：复制即用，无需先创建访问密钥。
 async function ensureRunnerBindCode(silent){
+  if(state.currentUser?.isGuest)return;
   const cached=state.runnerBindCode;
   if(cached&&new Date(cached.expiresAt).getTime()>Date.now()+60_000)return;
   try{
@@ -408,7 +409,7 @@ function renderRunnersView(){
   if(bindInstallURL)bindInstallURL.textContent=installerURL;
   if(bindServerURL)bindServerURL.textContent=origin;
   const tokenSpan=$('#bindToken');
-  if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
+  if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||(state.currentUser?.isGuest?'<登录后自动生成>':lfT('生成中…','Generating…'));
   const copyBtn=$('#copyBindCommand');
   const workspaceInput=$('#bindWorkspaceRoot');
   const workspaceArg=$('#bindWorkspaceArg');
@@ -721,7 +722,7 @@ async function editRunnerSharing(runner){
 }
 async function removeRunner(runnerId){
   const runner=(state.runners||[]).find(r=>r.id===runnerId);
-  if(!await afConfirm({title:lfT('移除执行机器','Remove runner'),message:lfT(`确定移除 ${runner?.name||runnerId}？之后如需再用这台机器，重新复制接入命令执行即可。`,`Remove ${runner?.name||runnerId}? To use this machine again later, copy and run the connect command again.`),confirmText:lfT('移除','Remove'),isDanger:true}))return;
+  if(!await afConfirm({title:lfT('移除执行机器','Remove runner'),message:lfT(`确定移除 ${runner?.name||runnerId}？之后如需再用这台机器，重新复制接入命令执行即可。`,`Remove ${runner?.name||runnerId}? To use this machine again later, copy and run the connect command again.`),messageData:true,confirmText:lfT('移除','Remove'),isDanger:true}))return;
   try{
     await api(`/api/runners/${encodeURIComponent(runnerId)}`,{method:'DELETE'});
     toast('已移除','ok');refreshRunners(true);

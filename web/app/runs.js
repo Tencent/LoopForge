@@ -113,7 +113,21 @@ async function startRun(){
     if($('#runModal').classList.contains('open'))syncRunModalPreflight();
   }
 }
-function stopLiveRun(){if(state.runStream){state.runStream.close();state.runStream=null}clearInterval(state.poll);state.poll=null}
+function stopLiveRun(){
+  if(state.runStream){state.runStream.close();state.runStream=null}
+  clearInterval(state.poll);state.poll=null;state.finishedPollRunId=null;
+}
+function runDetailIsOpen(id){
+  return state.selectedRun===id&&state.activeRun?.id===id&&activeViewName()==='runs'&&!$('#runsDetailSection')?.hidden;
+}
+function watchFinishedRun(id){
+  if(state.finishedPollRunId===id&&state.poll)return;
+  // The child-run recovery watcher already reads a failed parent on a backing-off
+  // cadence; a second every-4s finished poll here would defeat that backoff.
+  if(state.childRunWatch===id&&state.childRunWatchMode==='recovery')return;
+  stopLiveRun();
+  if(runDetailIsOpen(id))startPollingFallback(id,{finished:true});
+}
 function mergeSeqItems(prev, incoming, seqOf){
   const bySeq=new Map();
   for(const item of prev||[]){const seq=Number(seqOf(item)||0);if(seq)bySeq.set(seq,item)}
@@ -207,7 +221,7 @@ function startLiveRun(id){
       state.issueDetailData.run=run;
       if(state.issueDetailTab!=='clarify'||!issueClarifying(state.issueDetailData.issue?.id))renderIssueDetailTab();
     }
-    if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
+    if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){watchFinishedRun(id);refreshWorkflowMetrics();renderRuns()}
   });
   stream.onerror=()=>{stream.close();if(state.runStream!==stream)return;state.runStream=null;startPollingFallback(id)}
 }
@@ -245,11 +259,14 @@ async function refreshRunPagesDelta(id){
     if(target.runId===id&&target.nodeId===nodeId)patchRunObservations(active,host);
   }
 }
-function startPollingFallback(id){
+function startPollingFallback(id,{finished=false}={}){
   clearInterval(state.poll);
   let busy=false;
-  const relevant=()=>state.selectedRun===id||(state.drawerOpen&&state.issueDetailData?.run?.id===id);
-  const stop=()=>{clearInterval(timer);if(state.poll===timer)state.poll=null};
+  const relevant=()=>finished?runDetailIsOpen(id):state.selectedRun===id||(state.drawerOpen&&state.issueDetailData?.run?.id===id);
+  const stop=()=>{
+    clearInterval(timer);
+    if(state.poll===timer){state.poll=null;state.finishedPollRunId=null}
+  };
   const tick=async()=>{
     if(state.poll!==timer||busy)return;
     if(!relevant()){stop();return}
@@ -257,13 +274,33 @@ function startPollingFallback(id){
     try{
       const run=await api(`/api/runs/${encodeURIComponent(id)}`,{silent:true});
       if(state.poll!==timer||!relevant())return;
+      const current=state.activeRun;
+      if(finished&&current?.id===id){
+        if(Number(current.revision||0)>Number(run.revision||0))return;
+        if(current.revision===run.revision&&current.status===run.status&&current.updatedAt===run.updatedAt)return;
+      }
       patchCachedRun(id,run);
-      if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
+      if(state.selectedRun===id){
+        applyRunPayload(run,{list:false});
+        if(finished&&['queued','running','waiting'].includes(run.status)){startLiveRun(id);return}
+        await refreshRunPagesDelta(id);
+      }
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();
-      if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stop();renderRuns()}
-    }catch{}finally{busy=false}
+      if(!finished&&['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){
+        stop();
+        if(state.activeRun?.id===id&&state.selectedRun===id)watchFinishedRun(id);
+        renderRuns();
+      }
+    }catch(error){
+      if(finished&&error.status===404&&state.poll===timer&&relevant()){
+        state.data.runs=(state.data.runs||[]).filter(run=>run.id!==id);
+        showRunList();
+      }
+    }finally{busy=false}
   };
-  const timer=setInterval(tick,4000);state.poll=timer;tick();
+  const timer=setInterval(tick,4000);
+  state.poll=timer;state.finishedPollRunId=finished?id:null;
+  if(!finished)tick();
 }
 function sortRunsDescending(runs){
   if(!Array.isArray(runs))return [];
@@ -386,7 +423,7 @@ function runMatchesFilter(r,key){
   if(key==='active')return r.status==='running'&&!r.pauseRequested&&!runAwaitsConfirmation(r)&&!runHasFailedStep(r);
   if(key==='paused')return Boolean(r.pauseRequested||r.status==='paused');
   if(key==='waiting')return runAwaitsConfirmation(r)&&!runHasFailedStep(r);
-  if(key==='failedstep')return runHasFailedStep(r);
+  if(key==='failedstep')return runHasFailedStep(r)||sopSettledStepFailures(r);
   return normalizeRunStatus(r.status)===key;
 }
 function hydrateRunIcons(root){
@@ -409,7 +446,8 @@ function runStatusBadgeHTML(r){
   // the run's own status until the failure phase is known, so a failed step is not
   // demoted to a plain 待确认/running badge after its parallel sibling settles.
   const failed=runHasFailedStep(r)&&!(r?.status==='running'&&!runFailurePhase(r));
-  const [label,icon]=paused?['已暂停','pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?['已回收','folder']:['工作区在线','chat']):['待指令','chat']):failed?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?['待确认','user-hold']:({queued:['排队中','clock'],running:['运行中',''],waiting:['待确认','user-hold'],succeeded:['已完成','check'],failed:['失败','alert'],cancelled:['已取消','close']}[normalizeRunStatus(r?.status)])||[runStatus(r?.status),'circle'];
+  const plain={queued:'clock',running:'',waiting:'user-hold',succeeded:'check',failed:'alert',cancelled:'close'}[normalizeRunStatus(r?.status)];
+  const [label,icon]=paused?[runStatus('paused'),'pause']:runIdleCollaboration(r)?(r.kind==='workspace'?(runWorkspaceReclaimed(r)?[lfT('已回收','Reclaimed'),'folder']:[lfT('工作区在线','Workspace online'),'chat']):[lfT('待指令','Awaiting instruction'),'chat']):failed?[runDisplayStatus(r),'alert']:runAwaitsConfirmation(r)?[runStatus('waiting'),'user-hold']:plain!==undefined?[runStatus(r.status),plain]:[runStatus(r?.status),'circle'];
   const mark=icon?runIconSlot(icon,12,'hui-badge-glyph'):'<span class="hui-lamp" aria-hidden="true"><i></i></span>';
   return `<span class="hui-badge" data-size="sm" data-tone="${RUN_BADGE_TONES[runStatusTone(r)]}" data-status="${escapeHTML(runDisplayStatusClass(r))}" title="${escapeHTML(runDisplayStatus(r))}">${mark}${escapeHTML(label)}</span>`;
 }
@@ -457,6 +495,9 @@ function renderRuns(){
   }
   const selected=(state.data.workflows||[]).find(w=>w.id===state.runWorkflowFilter);
   if(selected&&!workflows.has(selected.id))workflows.set(selected.id,selected);
+  // The selected LOOP can drop out of the list (project switch, deletion); a
+  // filter the dropdown can no longer show must not keep hiding every run.
+  if(state.runWorkflowFilter&&!workflows.has(state.runWorkflowFilter))state.runWorkflowFilter='';
   renderRunOverview();
   $('#runWorkflowFilter').innerHTML='<option value="">全部 LOOP</option>'+[...workflows.values()].map(w=>`<option value="${escapeHTML(w.id)}" ${state.runWorkflowFilter===w.id?'selected':''} data-i18n-skip>${escapeHTML(w.name)}</option>`).join('');
   let base=projectRuns;
@@ -576,7 +617,7 @@ async function loadSelectedRunDetail(id,{background=false}={}){
     state.activeRun=detail;
     if(!alreadyLoaded&&typeof refreshChildRuns==='function')refreshChildRuns(detail,{force:true});
     if(shouldPatchRunLive(detail))patchRunLive(detail);else renderRunDetail(detail);
-    if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else stopLiveRun();
+    if(['queued','running','waiting'].includes(detail.status))startLiveRun(detail.id);else watchFinishedRun(detail.id);
   }catch(error){
     if(!isCurrent())return;
     if(!alreadyLoaded)renderRunLoadState(id,error.message||lfT('请重新加载。','Reload to try again.'));
@@ -601,7 +642,9 @@ function runHeaderDescription(input, title, expanded) {
   </details>`;
 }
 function normalizeRunStatus(status){return status==='canceled'?'cancelled':status}
-function runStatus(s){return ({queued:'排队中',running:'运行中',waiting:'待确认',paused:'已暂停',succeeded:'已完成',failed:'失败',cancelled:'已取消'}[normalizeRunStatus(s)]||s)}
+// Run status labels are shared by the list badge, the run header and the workspace tabs, so
+// they localize here once instead of repeating a Chinese-only map at each call site.
+function runStatus(s){return lfT(...({'queued':['排队中','Queued'],running:['运行中','Running'],waiting:['待确认','Awaiting confirmation'],paused:['已暂停','Paused'],succeeded:['已完成','Completed'],failed:['失败','Failed'],cancelled:['已取消','Cancelled']}[normalizeRunStatus(s)]||[s]))}
 function runFailurePhase(r){
   if(r?.status!=='running'||r.pauseRequested||r.cancelRequested)return '';
   const steps=Object.values(r.nodes||{});
@@ -620,7 +663,7 @@ async function syncRunControlState(runId){
   patchCachedRun(runId,run);
   if(!(state.data.runs||[]).some(r=>r.id===runId))state.data.runs=sortRunsDescending([run,...(state.data.runs||[])]);
   const relevant=state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId);
-  if(relevant){if(['queued','running','waiting'].includes(run.status))startLiveRun(runId);else stopLiveRun()}
+  if(relevant){if(['queued','running','waiting'].includes(run.status))startLiveRun(runId);else watchFinishedRun(runId)}
   paintRunControl(runId);
   if(state.selectedRun===runId){
     $('#runReviewFrame')?.contentWindow?.postMessage({type:'agentflow-run-review-refresh',runId},location.origin);
@@ -628,8 +671,8 @@ async function syncRunControlState(runId){
   return run;
 }
 function runDisplayStatus(r){
-  if(r?.pauseRequested||r?.status==='paused')return '已暂停';
-  if(r?.kind==='workspace')return '对话工作区';
+  if(r?.pauseRequested||r?.status==='paused')return runStatus('paused');
+  if(r?.kind==='workspace')return lfT('对话工作区','Conversation workspace');
   const failure=runFailurePhase(r);
   if(failure==='settling')return lfT('节点失败，正在收尾','A step failed. Finishing the run.');
   if((failure==='parallel'||r?.status==='waiting')&&runAwaitsConfirmation(r)&&runHasFailedStep(r))return lfT('待确认 · 有节点失败','Awaiting confirmation · a step failed');
@@ -1749,10 +1792,17 @@ function workspacePaneHTML(run){
 function runPreviewDeclared(run){
   return !!(run?.workflowSnapshot?.preview&&run.workflowSnapshot.preview.enabled);
 }
+function runChildLinks(run){
+  return JSON.stringify(Object.keys(run?.nodes||{}).sort().flatMap(id=>{
+    const child=run.nodes[id]?.childRunId;
+    return child?[[id,child]]:[];
+  }));
+}
 function shouldPatchRunLive(run){
   const host=$('#runDetail');
   if(!host||host.dataset.runId!==run?.id)return false;
   if(host.dataset.controlSignature!==runControlSignature(run))return false;
+  if((host.dataset.childLinks||'[]')!==runChildLinks(run))return false;
   if(run.workflowSnapshot?.squad&&host.dataset.squadHistory!==squadHistorySignature(run))return false;
   // 列表摘要没有节点。先画了空拓扑之后，完整运行到达时必须整页重画，不能只补状态。
   const want=(run?.workflowSnapshot?.nodes||[]).length;
@@ -3259,6 +3309,9 @@ function watchChildRuns(r){
   if(!ids.length||mode==='idle')return;
   state.childRunWatch=r.id;
   state.childRunWatchMode=mode;
+  // Entering recovery watch takes over parent reads from any finished-run
+  // poll started before this render, restoring the recovery backoff.
+  if(mode==='recovery'&&state.poll&&state.finishedPollRunId===r.id)stopLiveRun();
   let settleTicks=0;
   let parentSettleTicks=0;
   state.childRunTimer=setInterval(()=>{
@@ -3459,7 +3512,7 @@ function nodeArtifactCardHTML(artifact,final=false){
   return `<button type="button" class="node-artifact-card" data-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||name)}">
     <span class="artifact-file-icon${isHtml?' is-html':''}" aria-hidden="true">${escapeHTML(extension||'FILE')}</span>
     <span class="node-artifact-info"><b data-i18n-data>${escapeHTML(name)}</b>
-      <small data-i18n-data>${final?lfT('最终版','Final')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt)+' · ':''}${Math.max(1,Math.ceil((artifact.size||0)/1024))} KB</small>
+      <small data-i18n-data>${final?lfT('最终版','Final')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt)+' · ':''}${escapeHTML(artifactSizeText(artifact.size))}</small>
     </span>
     <span class="node-artifact-open" data-i18n-data>${isHtml?lfT('交互预览','Interactive preview'):lfT('预览','Preview')} ›</span>
   </button>`;
@@ -3567,7 +3620,7 @@ function renderRunDetail(r){
   const pickNodes=runIsGroupMode(r)?(graphNodes.length?graphNodes:nodes):nodes;if(!state.selectedRunNode||!pickNodes.some(n=>n.id===state.selectedRunNode)){state.selectedRunNode=pickNodes.find(n=>['running','waiting_approval','failed','cancelled'].includes(r.nodes?.[n.id]?.status))?.id||pickNodes.find(n=>r.nodes?.[n.id]?.status==='succeeded')?.id||pickNodes[0]?.id}const pg=runObservationTarget(r);const selected=pickNodes.find(n=>n.id===state.selectedRunNode)||nodes.find(n=>n.id===state.selectedRunNode),nr=runNodeForDisplay(r,r.nodes?.[selected?.id]),nodeArtifacts=(r.artifacts||[]).filter(a=>a.nodeId===selected?.id),logPage=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loaded?state.runLogs:null,telAdapter=state.runTelemetryAdapter||'live',telPage=state.runTelemetry?.runId===pg.runId&&state.runTelemetry.nodeId===pg.nodeId&&state.runTelemetry.adapter===telAdapter&&state.runTelemetry.loaded?state.runTelemetry:null,telemetry=compactTelemetry(telPage?.items||[]);
   /** 首次渲染与实时更新使用同一节点活动判断。 */
   const inspectorRunning=nodeInspectorIsRunning(r,selected?.id);
-  const issueRef=ctx.issue?escapeHTML(issueKeyFor(ctx.issue,ctx.project)):'独立运行';
+  const issueRef=ctx.issue?escapeHTML(issueKeyFor(ctx.issue,ctx.project)):lfT('独立运行','Standalone run');
   const alignPanelHTML=r.workflowId==='scheduled-baseline-align'?alignConflictPanelHTML(r):'';
   const logBusy=state.runLogs?.runId===pg.runId&&state.runLogs.nodeId===pg.nodeId&&state.runLogs.loading&&!logPage;
   const previewEnabled=runPreviewDeclared(r);
@@ -3749,6 +3802,7 @@ function renderRunDetail(r){
   host.querySelectorAll('[data-select-node-proto]').forEach(b=>b.onclick=()=>{state.runNodeProtoIndex=Number(b.dataset.selectNodeProto)||0;renderRunDetail(state.activeRun||r)});
   if(typeof evoDecorateRunDetail==='function')evoDecorateRunDetail(host,r);
   host.dataset.runId=r.id;host.dataset.nodeId=state.selectedRunNode||'';host.dataset.controlSignature=runControlSignature(r);
+  host.dataset.childLinks=runChildLinks(r);
   host.dataset.issueTitle=ctx.issue?.title||'';
   renderWorkspacePane(r);
   if(runDetailTab==='workspace'||runWorkspaceWasCleaned(r))loadRunWorkspace(r.id);
@@ -4302,12 +4356,7 @@ function openRunEvalTarget(target,id){
     if(typeof openAgentWizard==='function')openAgentWizard(agent);
     return;
   }
-  const workflow=(state.data.workflows||[]).find(workflow=>workflow.id===id);
-  if(!workflow)return toast('暂时无法打开回写后的 LOOP，请刷新后再试。','err');
-  state.workflow=clone(workflow);
-  state.selectedNode=null;
-  switchView('flow');
-  renderAll();
+  return openWorkflowInDesigner(id,'暂时无法打开回写后的 LOOP，请刷新后再试。');
 }
 
 let artifactPreviewRequest;
@@ -4477,7 +4526,6 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
     const label=a.name||a.path||`原型 ${i+1}`;
     return `<button type="button" class="button quiet small${i===idx?' is-active':''}" ${selectAttr}="${i}">${escapeHTML(label)}</button>`;
   }).join('')}</div>`:'';
-  const sizeKB=Math.max(1,Math.ceil((active.size||0)/1024));
   const extraClass=opts.className?` ${opts.className}`:'';
   return `<section class="issue-proto-section${extraClass}" aria-label="HTML 原型交付物">
     <div class="issue-proto-head">
@@ -4485,10 +4533,10 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
         <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
         <b title="${escapeHTML(active.path||active.name||'')}">${escapeHTML(active.name||active.path||'HTML 原型')}</b>
         ${nodeName?`<span class="req-asset-size">${escapeHTML(nodeName)}</span>`:''}
-        <span class="req-asset-size">attempt ${active.attempt||1} · ${sizeKB} KB</span>
+        <span class="req-asset-size">attempt ${active.attempt||1} · ${escapeHTML(artifactSizeText(active.size))}</span>
       </div>
       <div class="issue-proto-actions">
-        <button type="button" class="button ghost small" data-artifact="${escapeHTML(active.id)}">放大预览</button>
+        <button type="button" class="button ghost small" data-artifact="${escapeHTML(active.id)}">${lfT('放大预览','Enlarge preview')}</button>
         <a class="button ghost small" href="${escapeHTML(downloadUrl)}" download="${escapeHTML(artifactDownloadName(active))}">下载</a>
       </div>
     </div>
@@ -4510,6 +4558,14 @@ function downloadArtifactFile(url,artifact){
   a.click();
   a.remove();
 }
+// Artifact sizes are shown in the unit that fits them: a 13-byte file reads
+// "13 B", not the "1 KB" a whole-KB rounding produced.
+function artifactSizeText(bytes){
+  const n=Number(bytes)||0;
+  if(n<1024)return `${n} B`;
+  if(n<1024*1024)return `${(n/1024).toFixed(1)} KB`;
+  return `${(n/(1024*1024)).toFixed(1)} MB`;
+}
 async function previewArtifact(run,artifactId,opener){
   const artifact=(run.artifacts||[]).find(a=>a.id===artifactId);
   if(!artifact)return;
@@ -4523,8 +4579,7 @@ async function previewArtifact(run,artifactId,opener){
   });
   try{
     const renderDownloadOnly=reason=>{
-      const sizeKB=Math.max(1,Math.ceil((artifact.size||0)/1024));
-      const size=sizeKB>=1024?`${(sizeKB/1024).toFixed(1)} MB`:`${sizeKB} KB`;
+      const size=artifactSizeText(artifact.size);
       host.innerHTML=`
         <div class="artifact-preview-toolbar">
           <div class="artifact-toolbar-left">
@@ -4573,15 +4628,15 @@ async function previewArtifact(run,artifactId,opener){
       const footerHTML=isMd&&artReads.length?artifactKnowledgeFooterHTML(artReads,artSummary):'';
       const modeSwitchHTML=canPreview?`
         <div class="artifact-view-mode">
-          <button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">${isHtml?'交互预览':'📖 渲染预览'}</button>
+          <button type="button" class="artifact-mode-btn ${viewMode==='preview'?'active':''}" data-mode="preview">${isHtml?lfT('交互预览','Interactive preview'):'📖 渲染预览'}</button>
           <button type="button" class="artifact-mode-btn ${viewMode==='source'?'active':''}" data-mode="source">${isHtml?'源码':'📄 源码'}</button>
         </div>
       `:'';
       const vpSwitchHTML=isHtml&&viewMode==='preview'?`
-        <div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="预览视口">
-          <button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">桌面</button>
-          <button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">平板</button>
-          <button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">手机</button>
+        <div class="req-proto-vp-group artifact-proto-vp" role="group" aria-label="${lfT('预览视口','Preview viewport')}">
+          <button type="button" class="button quiet small${viewport==='desktop'?' is-active':''}" data-vp="desktop">${lfT('桌面','Desktop')}</button>
+          <button type="button" class="button quiet small${viewport==='tablet'?' is-active':''}" data-vp="tablet">${lfT('平板','Tablet')}</button>
+          <button type="button" class="button quiet small${viewport==='mobile'?' is-active':''}" data-vp="mobile">${lfT('手机','Mobile')}</button>
         </div>
       `:'';
       const bodyHTML=isHtml&&viewMode==='preview'
@@ -4596,7 +4651,7 @@ async function previewArtifact(run,artifactId,opener){
             ${vpSwitchHTML}
             <div class="artifact-evidence-badges">
               <span>SHA-256: <code>${escapeHTML((artifact.sha256||'—').slice(0, 16))}…</code></span>
-              <span>${Math.max(1, Math.ceil((artifact.size||0)/1024))} KB</span>
+              <span>${escapeHTML(artifactSizeText(artifact.size))}</span>
             </div>
           </div>
           <div class="artifact-toolbar-right">

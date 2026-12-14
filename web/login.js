@@ -1,11 +1,22 @@
+function updateThemeLabel(){
+  const button=document.getElementById('loginTheme');
+  const dark=document.documentElement.dataset.theme==='dark';
+  const label=dark?t('切换到浅色','Use light theme'):t('切换到深色','Use dark theme');
+  button.setAttribute('aria-label',label);
+  button.title=label;
+  button.querySelector('.login-theme-icon').textContent=dark?'☀':'☾';
+  button.lastElementChild.textContent=label;
+}
 document.getElementById('loginTheme').onclick = () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
   document.documentElement.dataset.theme = next;
+  updateThemeLabel();
   localStorage.setItem('agentflow.theme.v3', next);
 };
 
 const $ = id => document.getElementById(id);
 const t = window.lfT || ((zh) => zh);
+updateThemeLabel();
 $('loginStory').textContent = t('从一个想法，到一次交付。', 'From idea to delivery.');
 $('loginIntro').textContent = t('说说你想做什么。和 AI 一起拆解需求、编写代码，在每个关键步骤确认结果。', 'Describe your idea. Plan it with AI, write code together and review each milestone.');
 $('loginForm').elements.login.placeholder = t('输入用户名', 'Username');
@@ -65,9 +76,10 @@ fetch('/api/auth/setup', {signal:AbortSignal.timeout(10000)})
   .then(state => {
     $('loginSubmit').disabled = false;
     if (!state) {
-      // Keep registration unavailable and render the administrator contact.
+      // A failed setup request gives no information about signup policy.
       render();
-      $('loginError').textContent = t('暂时无法读取注册状态。可继续登录，或刷新页面重试。', 'Could not check registration. Sign in or refresh to retry.');
+      $('loginContact').hidden = true;
+      $('loginError').textContent = t('服务暂时不可用，请稍后重试。', 'Service temporarily unavailable. Please try again later.');
       showDisabledNotice();
       return;
     }

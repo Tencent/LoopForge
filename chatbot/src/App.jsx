@@ -296,6 +296,8 @@ export default function App() {
   const [sidebar, setSidebar] = useState(
       () => sidebarViewport().matchMedia("(min-width:1001px)").matches,
     );
+  const sidebarOpenRef = useRef(sidebar);
+  useEffect(() => { sidebarOpenRef.current = sidebar; }, [sidebar]);
   const [panel, setPanel] = useState(false),
     [panelView, setPanelView] = useState("artifacts"),
     [artifactUnread, setArtifactUnread] = useState(0),
@@ -668,9 +670,18 @@ export default function App() {
   useEffect(() => {
     const wide = sidebarViewport().matchMedia("(min-width:1001px)");
     const apply = () => setSidebarWidth(readSidebarWidth());
+    // Narrowing below the desktop breakpoint hides the sidebar; widening again
+    // restores what the desktop layout showed before (open after a narrow load).
+    let desktopOpen = null;
     const onBreakpoint = () => {
       apply();
-      setSidebar(wide.matches);
+      if (!wide.matches) {
+        desktopOpen = sidebarOpenRef.current;
+        setSidebar(false);
+      } else {
+        setSidebar(desktopOpen ?? true);
+        desktopOpen = null;
+      }
     };
     const onStorage = (event) => {
       if (
@@ -2256,7 +2267,9 @@ export default function App() {
                         <span>{uiText("新对话会保存在这里", "New chats will appear here")}</span>
                       </div>
                     ) : <p className="end-label">
-                      {chat.ready
+                      {chat.user?.isGuest
+                        ? "登录后查看历史会话"
+                        : chat.ready
                         ? archived
                           ? "还没有归档会话"
                           : mineOnly

@@ -93,3 +93,27 @@ func TestMergedDeliveryBlocksUntilReopened(t *testing.T) {
 		t.Fatal("explicitly reopened delivery must be triggerable")
 	}
 }
+
+func TestTrackerReopenedIntoItsOwnStateUnblocksLocally(t *testing.T) {
+	// TAPD reopens into progressing / new / status_N, none of which is "open".
+	for _, state := range []string{"progressing", "new", "status_4"} {
+		issue := Issue{Source: "tapd", Status: "closed", CloseSource: "external", ExternalRef: &ExternalRef{ExternalState: state}}
+		if issue.TrackerClosed() {
+			t.Fatalf("%s must count as reopened: %+v", state, issue)
+		}
+		if reason := issue.ExecutionBlockedReason(); !strings.Contains(reason, "重新打开") || strings.Contains(reason, "外部系统") {
+			t.Fatalf("%s reopen hint = %q", state, reason)
+		}
+	}
+	for _, state := range []string{"done", "rejected"} {
+		issue := Issue{Source: "tapd", Status: "closed", CloseSource: "external", ExternalRef: &ExternalRef{ExternalState: state}}
+		reason := issue.ExecutionBlockedReason()
+		if !strings.Contains(reason, "平台") || strings.Contains(reason, "已重新打开") {
+			t.Fatalf("unexpected external state hint for %s: %s", state, reason)
+		}
+	}
+	closed := Issue{Source: "tapd", Status: "closed", CloseSource: "external", ExternalRef: &ExternalRef{ExternalState: "closed"}}
+	if reason := closed.ExecutionBlockedReason(); !strings.Contains(reason, "外部系统") {
+		t.Fatalf("a closed tracker must still ask to reopen externally, got %q", reason)
+	}
+}

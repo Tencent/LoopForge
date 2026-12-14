@@ -7,6 +7,7 @@ window.__AGENTFLOW_APP_DOMAIN__ = document.querySelector('meta[name="agentflow-a
 // Go serialises an unset time as 0001-01-01; treat that like no time at all.
 const knownTime = v => { const d = v ? new Date(v) : null; return d && d.getFullYear() > 1970 ? d : null; };
 const clone = v => v==null ? v : JSON.parse(JSON.stringify(v));
+// 原生表单校验文案的中文接管在 /native-validation.js（login.html 等独立页面也加载同一份）。
 const state = {
   data:null, currentUser:null, authRequired:false, currentView:'', analytics:null, workflow:null, workflowSaved:null, workflowDirty:false, selectedNode:null, connectFrom:null, connectCursor:null, activeRun:null,
   selectedAgent:null, selectedRun:null, selectedRunNode:null, runFilter:'all', runQuery:'', runWorkflowFilter:'',
@@ -325,7 +326,7 @@ function bindConfirmModal(modal){
 function afConfirm(options){
   const opt=typeof options==='string'?{message:options}:(options||{});
   return afOpenDialog(()=>{
-    const danger=!!opt.danger;
+    const danger=!!(opt.danger||opt.isDanger);
     $('#confirmTitle').textContent=opt.title||(danger?'危险操作确认':'操作确认');
     // messageData: the message quotes user data (a name), so English mode only takes whole-message dictionary hits.
     const message=$('#confirmMessage');
@@ -792,10 +793,10 @@ function resourceIdProblem(id){
 }
 function uid(prefix){return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`}
 const PRODUCTION_SOPS=new Set(['issue-fix-production','requirement-development-production']);
-function catalogOwned(projectId){return !!state.projectFilter&&projectId===state.projectFilter}
+function catalogOwned(projectId,activeProject=state.projectFilter){return !!activeProject&&projectId===activeProject}
 function catalogForeign(projectId){return !!projectId&&projectId!==state.projectFilter}
-function catalogShared(projectId,shared){return !projectId||(!!shared&&projectId!==state.projectFilter)}
-function catalogVisible(projectId,shared){return catalogOwned(projectId)||catalogShared(projectId,shared)}
+function catalogShared(projectId,shared,activeProject=state.projectFilter){return !projectId||(!!shared&&projectId!==activeProject)}
+function catalogVisible(projectId,shared,activeProject=state.projectFilter){return catalogOwned(projectId,activeProject)||catalogShared(projectId,shared,activeProject)}
 // Generic templates are platform-provided and project independent: every
 // project sees them, but they are read-only blueprints until adopted.
 function isPlatformAdmin(){return !!(state.currentUser&&!state.currentUser.isGuest&&state.currentUser.isPlatformAdmin)}
@@ -1026,8 +1027,9 @@ function preferredWorkflow(){
   const usable=catalogWorkflows().filter(w=>w.status!=='archived'), mine=usable.filter(w=>catalogOwned(w.projectId));
   return mine.find(w=>w.id==='issue-fix-production')||mine[0]||usable.find(w=>w.id==='issue-fix-production')||usable[0]||null;
 }
+function workflowKeptForProject(projectId=state.projectFilter){return !!(state.workflow&&!catalogGeneric(state.workflow)&&catalogVisible(state.workflow.projectId,state.workflow.shared,projectId))}
 function syncWorkflowToProject(){
-  if(state.workflow&&!catalogGeneric(state.workflow)&&catalogVisible(state.workflow.projectId,state.workflow.shared))return;
+  if(workflowKeptForProject())return;
   state.workflow=clone(preferredWorkflow());
   state.workflowSaved=clone(state.workflow);
   state.workflowDirty=false;
@@ -1035,7 +1037,12 @@ function syncWorkflowToProject(){
 }
 function isStaleRun(r){if(r?.status!=='running')return false;const t=new Date(r.updatedAt||r.createdAt||0).getTime();return !t||(Date.now()-t)>4*60*1000}
 function isGhostRun(r){if(!['failed','cancelled'].includes(r?.status))return false;return Object.values(r?.nodes||{}).some(n=>n?.status==='running'||n?.status==='pending_input')}
-function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.status==='waiting'||(r.status==='running'&&!isStaleRun(r))||isGhostRun(r)))}
+// An ended run belongs under failed steps only when a node actually failed.
+function sopSettledStepFailures(r){
+  return ['failed','cancelled'].includes(normalizeRunStatus(r?.status)) &&
+    Object.values(r?.nodes||{}).some(n=>n?.status==='failed');
+}
+function liveRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(r=>r.status==='waiting'||(r.status==='running'&&!isStaleRun(r))||isGhostRun(r)||sopSettledStepFailures(r)))}
 function staleRuns(){return scopedRuns(sopRuns(state.data?.runs).filter(isStaleRun))}
 async function refreshDashboard(){
   try{
@@ -1688,16 +1695,17 @@ function bind(){
     }
     if(e.key==='Escape'){
       if(flowDesignerEscape(e))return;
-      if(state.drawerOpen)return closeIssueDrawer();
       if($('#requirementModal')?.classList.contains('open')){
         if(!$('#reqRepoPopover')?.hidden){toggleReqRepoPopover(false);return}
-        closeRequirementComposer();return
+        closeRequirementComposer({confirmDiscard:true});return
       }
       const open=[...$$('.modal.open')].pop();
+      if(open?.id==='reqAssetPreviewModal')return closeReqAssetPreview();
       if(open?.id==='scheduleModal')return closeScheduleJobModal();
       if(open?.id==='agentModal')return closeAgentWizard();
       if(open?.id==='issueModal')return cancelIssueEdit();
       if(open)return open.classList.remove('open');
+      if(state.drawerOpen)return closeIssueDrawer();
       const panel=$('#flowSettingsPanel');
       if(panel&&!panel.hidden){panel.hidden=true;$('#flowSettingsToggle')?.classList.remove('active');return}
       if($('#flowView')?.classList.contains('active')&&closeNodeDrawer())return;
@@ -2430,26 +2438,27 @@ function rememberOpenWorkflow(){
   if(location.hash!==next)history.replaceState(null,'',next);
 }
 // Switches the active project like the project switcher does. Resolves false
-// when the user keeps unsaved asset edits instead.
+// when the user keeps unsaved asset or LOOP edits.
 async function selectProject(projectId){
   const select=$('#projectSwitcher');
-  if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
+  if(projectId!==state.projectFilter&&state.workflowDirty&&!workflowKeptForProject(projectId)){
+    const discard=await afConfirm({title:lfT('放弃修改并切换项目？','Discard changes and switch project?'),message:lfT('当前流程有未保存修改，切换项目后将丢弃这些修改。','The current LOOP has unsaved changes that will be discarded when you switch projects.'),danger:true,confirmText:lfT('放弃修改并切换','Discard and switch'),cancelText:lfT('继续编辑','Keep editing')});
+    if(!discard){renderProjectSwitcher();return false}
+  }
+
   // The project details page follows the top-bar project, so its title and danger zone never point at a different project than the switcher.
   const paDetail=state.projectAdminDetailId,followProjectDetail=!!paDetail&&paDetail!=='new'&&paDetail!==projectId;
   if(followProjectDetail&&!await confirmDiscardProjectDraft()){if(select)select.value=state.projectFilter||'';return false}
-  const workflow=state.workflow;
-  const losesDraft=projectId!==state.projectFilter&&state.workflowDirty&&workflow&&
-    (catalogGeneric(workflow)||workflow.projectId&&workflow.projectId!==projectId&&!workflow.shared);
-  if(losesDraft&&!await afConfirm({title:'放弃修改并切换项目？',message:'当前流程有未保存修改。切换项目后将丢弃这些修改。',danger:true,confirmText:'放弃修改并切换',cancelText:'继续编辑'})){
-    if(select)select.value=state.projectFilter||'';
-    return false;
-  }
+  // Agreeing to leave the asset clears its dirty flag, so ask only after the other drafts allow navigation.
+  if(!await confirmAssetLeave()){if(select)select.value=state.projectFilter||'';return false}
   if(select)select.value=projectId;
   const frame=$('#chatNextFrame');
   if(frame?.contentWindow)frame.contentWindow.postMessage({type:'agentflow-project-context',projectId},location.origin);
   closeScheduleJobModal();
-  if(state.projectFilter!==projectId&&state.drawerOpen)closeIssueDrawer();
+  const previousProject=state.projectFilter;
+  if(previousProject!==projectId&&state.drawerOpen)closeIssueDrawer();
   state.projectFilter=projectId;state.selectedIssue=null;
+
   if(followProjectDetail){
     const tab=state.projectAdminTab;
     resetProjectAdminDetail();
@@ -2459,6 +2468,12 @@ async function selectProject(projectId){
     // project) must survive the switch, or applyHashRoute never switches to
     // that view afterwards.
     if(activeViewName()==='projects'&&parseProjectAdminRoute(location.hash)?.id){const next=projectAdminHash(state.projectAdminDetailId||'',state.projectAdminTab);if(location.hash!==next)history.replaceState(history.state,'',next)}
+  }
+  // 切换项目时清空需求列表的搜索与筛选：上一项目的关键字/状态/责任人/来源
+  // 对另一项目的需求没有意义，留着会让列表看似「空了」或只显示一部分。
+  if(previousProject!==projectId){
+    state.issueQuery='';state.issueStatusFilter='';state.issueRunFilter='';state.issueAssigneeFilter='';state.sourceFilter='';
+    ['#issueSearch','#issueStatusFilter','#issueRunFilter','#issueAssigneeFilter','#sourceFilter'].forEach(sel=>{const el=$(sel);if(el)el.value=''});
   }
   if(state.currentView==='workspace'){
     if(routePart(1)==='squad'&&routePart(2))history.replaceState(history.state,'','#/workspace/squad');
@@ -2687,9 +2702,7 @@ function switchView(name){
   if(name==='platform')renderPlatformAdminPanel();
   if(name==='projects'){
     renderProjectAdmin();
-    if(!staying)refreshIssues().then(()=>{
-      if(activeViewName()==='projects'&&!state.projectAdminDetailId)renderProjectList();
-    });
+    if(!staying)void refreshProjectAdminStats();
   }
   if(name==='projectCredentials')loadProjectCredentialsPage();
   if(assetViews.includes(name)){

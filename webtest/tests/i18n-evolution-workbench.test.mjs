@@ -257,6 +257,20 @@ test('English LOOP detail, canary table and change tab leave no Chinese product 
   assert.equal(trendCopy.querySelector('#evoSopChartEmpty').textContent, 'Not enough past runs to draw a trend yet');
 });
 
+test('server-generated LOOP run notes translate whole instead of leaving Chinese behind', async () => {
+  const window = await englishPage();
+  // The manual/chatbot edit note and the sleeping note are formatted in Go with
+  // a name, count or date in the middle; the failure note ends with a reason.
+  assert.equal(window.lfTranslate('手动修改「代码审查」 · 等待新运行验证'), 'Manual edit “代码审查” · waiting for a new run to verify');
+  assert.equal(window.lfTranslate('Chatbot 已调整「部署角色」 · 等待新运行验证'), 'Adjusted in chat “部署角色” · waiting for a new run to verify');
+  assert.equal(window.lfTranslate('休眠中（连续 3 次无收益，预计 01-02 15:04 UTC 恢复）'), 'Sleeping (no gain in 3 runs in a row; expected to resume 01-02 15:04 UTC)');
+  assert.equal(window.lfTranslate('休眠中（连续 1 次无收益，预计 01-02 15:04 UTC 恢复）'), 'Sleeping (no gain in 1 run in a row; expected to resume 01-02 15:04 UTC)');
+  assert.equal(window.lfTranslate('上次优化失败 · 优化生成或回放未通过'), "Last optimization failed · Generating or replaying the optimization didn't pass");
+  // User-typed asset names stay exactly as written.
+  assert.equal(window.lfTranslate('手动修改「E2E 角色」 · 等待新运行验证'), 'Manual edit “E2E 角色” · waiting for a new run to verify');
+  window.close();
+});
+
 test('the repository default label translates whole instead of leaving 仓库 behind', async () => {
   const window = await englishPage();
   assert.equal(window.lfTranslate('设为项目默认仓库'), 'Set as project default repository');

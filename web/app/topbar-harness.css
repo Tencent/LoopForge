@@ -41,6 +41,12 @@ html[data-theme] .topbar {
   background: color-mix(in srgb, var(--text) 4%, var(--bg-soft)) !important;
   color: var(--muted) !important;
 }
+/* The hint and shortcut badges are text: --hui-muted keeps them at 4.5:1 in both
+   themes, where the tertiary tone (--muted-2) drops to 2.8:1 light / 3.5:1 dark. */
+.topbar .command-trigger:not(:hover),
+.topbar .command-trigger kbd {
+  color: var(--hui-muted, var(--muted)) !important;
+}
 
 /* Theme button: 32px borderless ghost icon button, no switch animation. */
 .topbar .theme-toggle {
@@ -65,6 +71,27 @@ html[data-theme] .topbar {
 
 /* Hover feedback is background/border only (harness-motion.css adds a shadow elsewhere). */
 .topbar :is(.button, .icon-button, .theme-toggle, .command-trigger, .ai-launch):hover { box-shadow: none !important; }
+.topbar #runButton {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hui-accent);
+  border-radius: 7px;
+  background: var(--hui-accent);
+  color: var(--hui-on-accent);
+  font: 500 13px/1 var(--hui-sans);
+  letter-spacing: 0;
+  gap: 6px;
+}
+.topbar #runButton:hover:not(:disabled) {
+  border-color: var(--hui-accent-hover);
+  background: var(--hui-accent-hover);
+  color: var(--hui-on-accent);
+}
+.topbar #runButton:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--topbar-accent) 70%, transparent);
+  outline-offset: 2px;
+}
 .topbar :is(.command-trigger, .theme-toggle, .hui-select-trigger):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--topbar-accent) 70%, transparent);
   outline-offset: 2px;
@@ -116,6 +143,27 @@ html[data-theme] .topbar {
 .topbar .hui-select-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar .hui-select-chevron { flex: none; margin-left: auto; color: var(--muted-2); transition: transform .2s var(--topbar-ease); }
 .topbar .hui-select-trigger[aria-expanded="true"] .hui-select-chevron { transform: rotate(180deg); }
+
+.topbar .user-badge {
+  border-radius: 999px;
+  border-color: var(--line);
+  background: var(--bg-soft);
+}
+.topbar .user-badge:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-soft));
+}
+.topbar .ai-launch {
+  border-radius: 9px;
+  border-color: color-mix(in srgb, var(--topbar-accent) 24%, var(--line));
+  background: color-mix(in srgb, var(--topbar-accent) 8%, var(--panel));
+  color: var(--topbar-accent);
+  font-weight: 600;
+}
+.topbar .ai-launch:hover {
+  border-color: color-mix(in srgb, var(--topbar-accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--topbar-accent) 14%, var(--panel));
+}
 
 @media (max-width: 1140px) {
   .topbar .hui-select-trigger { min-width: 110px; max-width: 155px; }
