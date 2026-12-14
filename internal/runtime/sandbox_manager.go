@@ -195,7 +195,10 @@ func (m *Manager) DiscardIdleRunContainer(ctx context.Context, runID string) boo
 		return false
 	}
 	defer unlockFile(lock)
-	m.DiscardRunContainer(ctx, runID)
+	if err := removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id)); err != nil {
+		log.Printf("discard idle Docker sandbox %s: %v", id, err)
+		return false
+	}
 	return true
 }
 
@@ -251,6 +254,7 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 		return 0, err
 	}
 	var removed int
+	var firstErr error
 	for container, workspace := range staleSandboxContainers(found, liveRunIDs) {
 		// The flock is held for as long as a sandbox is open, including by
 		// another process on this host. Reclaiming then would docker rm a
@@ -258,10 +262,15 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 		if m.workspaceInUse(workspace) {
 			continue
 		}
-		removeDockerSandbox(ctx, container, tempDockerImageName(workspace))
+		if err := removeDockerSandbox(ctx, container, tempDockerImageName(workspace)); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		removed++
 	}
-	return removed, nil
+	return removed, firstErr
 }
 
 // DockerImageCached reports whether the manager can start from a local tag.

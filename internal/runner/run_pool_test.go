@@ -72,7 +72,7 @@ func TestPoolRunnerSandboxWaitsForRetirement(t *testing.T) {
 func TestPoolRunnerSandboxIdleTimeout(t *testing.T) {
 	for raw, want := range map[string]time.Duration{"": 30 * time.Minute, "invalid": 30 * time.Minute, "0": 30 * time.Minute, "2s": 30 * time.Minute, "15m": 15 * time.Minute} {
 		t.Setenv("AGENTFLOW_RUNNER_SANDBOX_IDLE_TIMEOUT", raw)
-		if got := runnerSandboxIdleTimeout(); got != want {
+		if got := runSandboxIdleTimeout(); got != want {
 			t.Fatalf("%q got %v want %v", raw, got, want)
 		}
 	}

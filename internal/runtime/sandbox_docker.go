@@ -61,31 +61,33 @@ func (s *dockerSandbox) Close(ctx context.Context) error {
 	if image == "" {
 		image = tempDockerImageName(s.id)
 	}
-	removeDockerSandbox(ctx, s.name, image)
+	err := removeDockerSandbox(ctx, s.name, image)
 	if gitTools != "" {
-		return os.RemoveAll(gitTools)
+		return errors.Join(err, os.RemoveAll(gitTools))
 	}
-	return nil
+	return err
 }
 
 // removeDockerSandbox drops a sandbox container. Per-run throwaway images
 // (agentflow-tmp-*) are removed with it; content-hashed cache images stay so
 // the next LOOP with the same Dockerfile does not rebuild from node:22.
-func removeDockerSandbox(ctx context.Context, container, image string) {
+func removeDockerSandbox(ctx context.Context, container, image string) error {
 	if !dockerAvailable() {
-		return
+		return nil
 	}
 	// Retry holds the engine state mutex across this call, so an unresponsive
 	// daemon must not be able to block it indefinitely. rm -f is a SIGKILL and
 	// the sweep retries every 20s, so giving up early costs nothing.
 	ctx, cancel := context.WithTimeout(ctx, dockerTeardownTimeout)
 	defer cancel()
+	var err error
 	if strings.TrimSpace(container) != "" {
-		_ = removeDockerWorkspaceContainers(ctx, container)
+		err = removeDockerWorkspaceContainers(ctx, container)
 	}
 	if ephemeralDockerImage(image) {
 		_ = exec.CommandContext(ctx, "docker", "rmi", "-f", image).Run()
 	}
+	return err
 }
 
 const (
@@ -95,11 +97,11 @@ const (
 
 func removeDockerWorkspaceContainers(ctx context.Context, container string) error {
 	// Older runs can still own a script companion. Reclaim it with the workspace.
-	if err := removeDockerContainer(ctx, container+legacyDockerScriptSuffix); err != nil {
-		return err
-	}
-	removeDockerBrowser(ctx, container)
-	return removeDockerContainer(ctx, container)
+	return errors.Join(
+		removeDockerContainer(ctx, container+legacyDockerScriptSuffix),
+		removeDockerContainer(ctx, dockerBrowserContainerName(container)),
+		removeDockerContainer(ctx, container),
+	)
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {

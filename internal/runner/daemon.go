@@ -200,6 +200,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	go runtime.MaintainRepositoryCaches(ctx)
 	go d.rescanLoop(ctx, 5*time.Minute)
+	sweepDone := make(chan struct{})
+	go func() { defer close(sweepDone); d.sweepRunSandboxes(ctx) }()
 	heartbeatDone := make(chan struct{})
 	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
 	controlDone := make(chan struct{})
@@ -214,6 +216,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	<-controlDone
 	d.maintenance.jobs.Wait()
 	<-heartbeatDone
+	<-sweepDone
 	if d.dockerHelperSyncDone != nil {
 		<-d.dockerHelperSyncDone
 	}
@@ -456,16 +459,7 @@ func (d *Daemon) availableProviders() []string {
 	return providers
 }
 
-func runnerSandboxIdleTimeout() time.Duration {
-	ttl := procwatch.DurationEnv("AGENTFLOW_RUNNER_SANDBOX_IDLE_TIMEOUT", runSandboxIdleTTL)
-	if ttl < time.Minute {
-		return runSandboxIdleTTL
-	}
-	return ttl
-}
-
 func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
-	idleTimeout := runnerSandboxIdleTimeout()
 	helperSynced := false
 	if d.dockerHelperSyncDone != nil {
 		helperSynced = d.refreshDockerRunnerHelper(ctx, false)
@@ -482,7 +476,6 @@ func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
 			if d.dockerHelperSyncDone != nil {
 				helperSynced = d.refreshDockerRunnerHelper(ctx, helperSynced)
 			}
-			d.reapIdleRunSandboxes(ctx, idleTimeout)
 		}
 	}
 }

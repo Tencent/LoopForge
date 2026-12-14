@@ -168,3 +168,43 @@ func TestWorkspacePreparationReusableSimple(t *testing.T) {
 		t.Fatal("wrong environment reusable")
 	}
 }
+
+func TestIdleDockerTeardownReportsPartialFailureAndKeepsCheckout(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "calls")
+	t.Setenv("DOCKER_TEST_CALLS", logPath)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+echo "$*" >> "$DOCKER_TEST_CALLS"
+case "$*" in
+  "rm -f agentflow-run-a-scripts") echo "No such container" >&2; exit 1;;
+  "rm -f agentflow-run-a-browser") if [ "$BUSY_BROWSER" = yes ]; then echo busy >&2; exit 1; fi;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(t.TempDir())
+	root := m.RunWorkspace("run-a")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "uncommitted.txt")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BUSY_BROWSER", "yes")
+	if m.DiscardIdleRunContainer(t.Context(), "run-a") {
+		t.Fatal("failed browser removal counted as successful")
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(data), "rm -f agentflow-run-a\n") {
+		t.Fatalf("did not try main container: %s %v", data, err)
+	}
+	t.Setenv("BUSY_BROWSER", "no")
+	if !m.DiscardIdleRunContainer(t.Context(), "run-a") {
+		t.Fatal("retry should tolerate missing companions")
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "keep" {
+		t.Fatalf("checkout changed: %s, %v", b, err)
+	}
+}
