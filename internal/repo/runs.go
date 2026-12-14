@@ -559,12 +559,12 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 
 // LiveSandboxRunIDs protects existing workspaces and those being restored
 // before the restoration can clear the cleanup marker.
-func (r *RunsRepo) LiveSandboxRunIDs() []string {
+// Errors are different from an empty set. Callers must skip destructive
+// sweeps when the database cannot tell them which workspaces are in use.
+func (r *RunsRepo) LiveSandboxRunIDs() ([]string, error) {
 	var ids []string
-	if err := r.liveSandboxRuns().Pluck("id", &ids).Error; err != nil {
-		return nil
-	}
-	return ids
+	err := r.liveSandboxRuns().Pluck("id", &ids).Error
+	return ids, err
 }
 
 func (r *RunsRepo) liveSandboxRuns() *gorm.DB {
@@ -614,21 +614,6 @@ func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []
 		return nil
 	}
 	return ids
-}
-
-// TerminalWorkspaceCleanupRuns returns every successful and cancelled run for
-// immediate cleanup or cleanup reconciliation.
-func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
-	var rows []runRow
-	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
-	if err != nil {
-		return nil
-	}
-	result := make([]domain.Run, 0, len(rows))
-	for _, row := range rows {
-		result = append(result, runFromRow(row))
-	}
-	return result
 }
 
 func isTopLevelSOP(run domain.Run) bool {
@@ -1510,6 +1495,15 @@ func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl t
 		return ErrRunLeaseLost
 	}
 	return nil
+}
+
+// ReleaseStoppedRunLease is a no-op after a scheduler handoff or takeover.
+// Checking owner, generation and status in one UPDATE also protects a new
+// worker when the first caller receives an ambiguous commit error.
+func (r *RunsRepo) ReleaseStoppedRunLease(runID, instanceID string, generation int) error {
+	return r.DB.Model(&runRow{}).
+		Where("id = ? AND owner_instance_id = ? AND execution_generation = ? AND status <> ?", runID, instanceID, generation, "running").
+		Updates(map[string]any{"owner_instance_id": "", "lease_until": nil}).Error
 }
 
 func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) error {

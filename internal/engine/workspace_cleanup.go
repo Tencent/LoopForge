@@ -117,16 +117,22 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 		}
 		e.cleanupWorkspace(run, now)
 	}
-	for _, run := range e.repo.TerminalWorkspaceCleanupRuns() {
-		visit(run)
-	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
+	for _, id := range e.repo.PendingWorkspaceCleanupIDs() {
 		visit(domain.Run{ID: id})
+	}
+	for _, run := range e.repo.FailedRunnerCleanupRuns() {
+		visit(run)
 	}
 	for _, run := range e.repo.IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTimeout())) {
 		visit(run)
 	}
 	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
+		visit(run)
+	}
+	// Recheck a page of older claims for missing Runner tasks and leftover
+	// caches. Newly finished runs, unreleased slots and failed cleanup tasks
+	// above take priority regardless of the size of the historical backlog.
+	for _, run := range e.nextCleanupAuditPage() {
 		visit(run)
 	}
 }
@@ -152,6 +158,18 @@ func (e *Engine) recoverBuiltPreviewArchives() {
 	}
 }
 
+func (e *Engine) nextCleanupAuditPage() []domain.Run {
+	e.cleanupAuditMu.Lock()
+	defer e.cleanupAuditMu.Unlock()
+	page, next, err := e.repo.CleanupAuditPage(e.cleanupAuditAfter)
+	if err != nil {
+		log.Printf("workspace cleanup audit: %v", err)
+		return nil
+	}
+	e.cleanupAuditAfter = next
+	return page
+}
+
 // recoverMissingPreviewFinalizers covers the crash window after a run is
 // persisted as succeeded but before BeginFinalization wrote the preview row
 // and cleanup hold. Sweep must run this before terminal workspace cleanup.
@@ -159,10 +177,7 @@ func (e *Engine) recoverMissingPreviewFinalizers() {
 	if e.preview == nil {
 		return
 	}
-	for _, run := range e.repo.TerminalWorkspaceCleanupRuns() {
-		if run.Status != "succeeded" || !run.WorkspaceCleanedAt.IsZero() {
-			continue
-		}
+	for _, run := range e.repo.UnclaimedSuccessfulRuns() {
 		if !run.WorkflowSnapshot.Preview.Static() {
 			continue
 		}
@@ -401,34 +416,6 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 	}
 }
 
-func (e *Engine) liveSandboxRunIDs() []string {
-	ids := e.repo.LiveSandboxRunIDs()
-	seen := map[string]bool{}
-	for _, id := range ids {
-		seen[id] = true
-	}
-	// A not-yet-reclaimed managed workspace, including one with a failed save,
-	// stays protected from the lower-level orphan directory/container sweeps.
-	for _, session := range e.repo.ListSharedAssistantSessions() {
-		if seen[session.RunID] {
-			continue
-		}
-		if run, ok := e.repo.RunState(session.RunID); ok && run.WorkspaceCleanedAt.IsZero() {
-			ids = append(ids, run.ID)
-			seen[run.ID] = true
-		}
-	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
-		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
-				ids = append(ids, id)
-				seen[id] = true
-			}
-		}
-	}
-	return ids
-}
-
 // SupersedeIssueRuns releases the sandbox containers of an issue's earlier
 // settled runs once a new dispatch has replaced them.
 //
@@ -568,7 +555,13 @@ func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
 }
 
 func (e *Engine) reclaimSandboxes() {
-	live := e.liveSandboxRunIDs()
+	// This one projection includes every unclaimed workspace (including
+	// shared conversations and failed checkpoint saves) and active restores.
+	live, err := e.repo.LiveSandboxRunIDs()
+	if err != nil {
+		log.Printf("keep workspace files, dependency caches and containers: live run lookup failed: %v", err)
+		return
+	}
 	if err := e.sandboxes.ReclaimDependencyCaches(live, time.Now()); err != nil {
 		log.Printf("reclaim sandbox dependency caches: %v", err)
 	}

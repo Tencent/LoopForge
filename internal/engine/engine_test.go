@@ -2837,7 +2837,7 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 	for nodeID, node := range r.Nodes {
 		details[nodeID] = node.Status + ": " + node.Error
 	}
-	t.Fatalf("run status = %s, want %s; nodes=%+v", r.Status, want, details)
+	t.Fatalf("run status = %s, want %s; owner=%q generation=%d nodes=%+v", r.Status, want, r.OwnerInstanceID, r.Generation, details)
 }
 
 func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run {
@@ -2845,7 +2845,8 @@ func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run 
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, _ := s.Run(id)
-		if !r.WorkspaceCleanedAt.IsZero() {
+		// The timestamp claims the checkout before it is removed.
+		if !r.WorkspaceCleanedAt.IsZero() && r.OwnerInstanceID == "" {
 			return r
 		}
 		time.Sleep(25 * time.Millisecond)

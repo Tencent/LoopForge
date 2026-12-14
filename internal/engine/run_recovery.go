@@ -86,6 +86,9 @@ func (e *Engine) acquireLease(r domain.Run) (domain.Run, error) {
 	if !ok {
 		return domain.Run{}, fmt.Errorf("run not found")
 	}
+	if current.OwnerInstanceID != instanceID {
+		return domain.Run{}, repo.ErrRunLeaseLost
+	}
 	return current, nil
 }
 

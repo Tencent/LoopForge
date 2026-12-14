@@ -171,7 +171,11 @@ func TestConversationWorkspacePreservesOnSaveFailureAndWhileActive(t *testing.T)
 		t.Fatal("unsaved files reclaimed or error lost")
 	}
 	protected := false
-	for _, runID := range e.liveSandboxRunIDs() {
+	live, err := e.repo.LiveSandboxRunIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runID := range live {
 		protected = protected || runID == id
 	}
 	if !protected {

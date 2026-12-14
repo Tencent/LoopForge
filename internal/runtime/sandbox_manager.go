@@ -302,13 +302,25 @@ func (m *Manager) ReclaimExcept(liveRunIDs []string) (int, error) {
 		keep["persist-"+id] = struct{}{}
 	}
 	return m.removeMatching(func(name string) bool {
-		for prefix := range keep {
-			if name == prefix || strings.HasPrefix(name, prefix+"-") {
-				return false
+		return !protectedWorkspace(keep, name)
+	})
+}
+
+// Workspaces may append a hyphen and a generated suffix. Only the exact
+// name and prefixes ending at a separator can be live. Check those against
+// the set instead of visiting every live run for every directory.
+func protectedWorkspace(keep map[string]struct{}, name string) bool {
+	if _, ok := keep[name]; ok {
+		return true
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] == '-' {
+			if _, ok := keep[name[:i]]; ok {
+				return true
 			}
 		}
-		return true
-	})
+	}
+	return false
 }
 
 func (m *Manager) removeMatching(match func(name string) bool) (int, error) {

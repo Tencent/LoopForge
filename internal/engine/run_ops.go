@@ -12,6 +12,18 @@ import (
 	"time"
 )
 
+// A rejected control or a snapshot-only update never hands its lease to
+// a scheduler. Drop that specific lease while stateMu is still held. A
+// successful transition to running is protected by the database predicate.
+func (e *Engine) releaseStoppedControlLease(acquired domain.Run) {
+	if acquired.Status == "running" {
+		return
+	}
+	if err := e.repo.ReleaseStoppedRunLease(acquired.ID, acquired.OwnerInstanceID, acquired.Generation); err != nil {
+		log.Printf("release control lease for %s: %v", acquired.ID, err)
+	}
+}
+
 func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevision bool) error {
 	if r.Status == "running" {
 		r.CancelRequested = false
@@ -168,6 +180,7 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 		if err != nil {
 			return err
 		}
+		defer e.releaseStoppedControlLease(r)
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
@@ -256,6 +269,7 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 		if err != nil {
 			return err
 		}
+		defer e.releaseStoppedControlLease(r)
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
@@ -339,6 +353,7 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 		if err != nil {
 			return err
 		}
+		defer e.releaseStoppedControlLease(r)
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
@@ -531,6 +546,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		if err != nil {
 			return err
 		}
+		defer e.releaseStoppedControlLease(r)
 	}
 	if err := checkNodeExpectation(r, expected); err != nil {
 		return err
@@ -856,6 +872,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 			if err != nil {
 				return err
 			}
+			defer e.releaseStoppedControlLease(r)
 		}
 		message := "人工确认直接继续运行"
 		if r.IsWorkspace() && r.Status == "waiting" {
@@ -874,6 +891,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		if err != nil {
 			return err
 		}
+		defer e.releaseStoppedControlLease(r)
 	}
 	sort.Strings(paused)
 	nodes := make(map[string]domain.WorkflowNode, len(r.WorkflowSnapshot.Nodes))
@@ -943,6 +961,7 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 		if err != nil {
 			return err
 		}
+		defer e.releaseStoppedControlLease(r)
 	}
 	latest, ok := latestWorkflowDefinition(e.repo, r.WorkflowID)
 	if !ok {

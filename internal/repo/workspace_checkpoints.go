@@ -400,11 +400,6 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 		}).Error
 	})
 }
-func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
-	var ids []string
-	r.DB.Model(&WorkspaceCheckpoint{}).Pluck("run_id", &ids)
-	return ids
-}
 
 func (r *RunsRepo) SaveWorkspaceCheckpoint(runID, token string, now time.Time, archive []byte) error {
 	if len(archive) == 0 || len(archive) > workspaceCheckpointInlineBytes {

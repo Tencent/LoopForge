@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -142,7 +143,11 @@ func TestCompletedConversationSavesBeforeReclamationEvenWhenNotArchived(t *testi
 		t.Fatal("completed LOOP workspace was not reclaimed")
 	}
 	kept := false
-	for _, id := range e.liveSandboxRunIDs() {
+	live, err := e.repo.LiveSandboxRunIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range live {
 		if id == r.ID {
 			kept = true
 		}
@@ -160,5 +165,30 @@ func TestCompletedConversationSavesBeforeReclamationEvenWhenNotArchived(t *testi
 	got, _ = s.RunState(r.ID)
 	if got.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("archived workspace was never reclaimed")
+	}
+}
+
+func TestWorkspaceSweepPreservesFilesOnLiveSetFailure(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := runtime.NewManager(t.TempDir())
+	e := New(s, m)
+	path := m.RunWorkspace("run-keep-on-outage")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err = s.LiveSandboxRunIDs(); err == nil {
+		t.Fatal("failed read was treated as an empty set")
+	}
+	e.reclaimSandboxes()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("workspace lost on database outage: %v", err)
+	}
+	// The directory is reclaimable as soon as a real empty set is supplied.
+	if n, err := m.ReclaimExcept(nil); err != nil || n != 1 {
+		t.Fatalf("control reclaim returned %d, %v", n, err)
 	}
 }
