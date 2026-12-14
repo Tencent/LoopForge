@@ -226,3 +226,33 @@ func issueWaitCycle(start string, byID map[string]Issue) []string {
 	}
 	return nil
 }
+
+// DropIssueRelations removes every link pointing at one requirement so deleting
+// it cannot leave other requirements waiting for, or parented under, a record
+// that no longer exists. Prerequisites are filtered out of DependsOn; a child
+// of the deleted requirement keeps its other fields and becomes top-level.
+// ok reports whether the issue changed and needs writing back.
+func DropIssueRelations(issue *Issue, deletedID string) bool {
+	if issue == nil || deletedID == "" || issue.ID == deletedID {
+		return false
+	}
+	changed := false
+	if strings.TrimSpace(issue.ParentID) == deletedID {
+		issue.ParentID = ""
+		changed = true
+	}
+	if len(issue.DependsOn) > 0 {
+		kept := make([]string, 0, len(issue.DependsOn))
+		for _, id := range issue.DependsOn {
+			if strings.TrimSpace(id) == deletedID {
+				changed = true
+				continue
+			}
+			kept = append(kept, id)
+		}
+		if changed {
+			issue.DependsOn = kept
+		}
+	}
+	return changed
+}

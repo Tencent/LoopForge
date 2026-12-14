@@ -116,6 +116,38 @@ function latestIssueTask(i){
   }
   return (state.data.tasks||[]).find(x=>x.id===i.latestTaskId)||null;
 }
+// 「重新运行」是按 LOOP 判定的：只有目标 LOOP 自己跑过，才谈得上重跑；
+// 同一条需求跑过的其他 LOOP（失败或成功）不能替它做这个决定。
+// 没有绑定 LOOP 时退回最新任务，保持原有行为。
+// 与服务端 IssueHasTaskForWorkflow 同一口径：旧 Task 可能没有 workflowId，
+// 服务端把它当作「这条需求已经跑过」处理；前端若按精确匹配漏掉它，会发 rerun:false
+// 被服务端 409「该需求的这条 LOOP 已经跑过」拒绝，抽屉又卡死。
+function issueTaskForWorkflow(i, workflowId){
+  const want=String(workflowId||'').trim();
+  if(!want)return latestIssueTask(i);
+  const tasks=(state.data.tasks||[]).filter(t=>{
+    if(t.issueId!==i.id)return false;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
+  if(!tasks.length)return null;
+  tasks.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)||String(b.id).localeCompare(String(a.id)));
+  return tasks[0];
+}
+// 重跑提示按「这条 LOOP 是否真的跑出过一条运行」判定，而不是只看最新一条任务：
+// 目标 LOOP 最新一条任务可能在引擎启动失败时落成 runId=""（internal/httpapi/dispatch.go
+// 的失败路径），而它之前有带 runId 的旧任务；若只看最新一条，会误报「尚未运行过」，
+// 还会丢掉「要从失败节点继续，请使用「重试」」的指引。口径与 issueTaskForWorkflow
+// 相同：空 workflowId 的旧任务按这条需求自己处理。
+function issueLaneRan(i, workflowId){
+  const want=String(workflowId||'').trim();
+  return (state.data.tasks||[]).some(t=>{
+    if(t.issueId!==i.id||!t.runId)return false;
+    if(!want)return true;
+    const taskWF=String(t.workflowId||'').trim();
+    return taskWF===''||taskWF===want;
+  });
+}
 function latestIssueRun(i, task){
   const runs=state.data.runs||[];
   if(task){
@@ -439,23 +471,50 @@ function issueExternallyDone(i){
 function deliveryMRLinked(i){return deliveryMRList(i).length>0}
 // 待处理 MR：已创建但还没合入的 MR（opened/reopened）。状态未知的历史 MR 不计入，避免数字虚高。
 function pendingDeliveryMRCount(i){return deliveryMRList(i).filter(m=>['opened','reopened'].includes(String(m.state||'').toLowerCase())).length}
+// 需求绑定的仓库，主仓库在前；一个都没绑时按项目默认仓库算。需求列表和详情概览共用。
+function issueBoundRepositories(i,project){
+  const ids=i?.repositoryIds||[],main=i?.repositoryId;
+  const bound=(state.data.repositories||[]).filter(x=>ids.includes(x.id)||x.id===main||(!(ids.length||main)&&x.id===project?.defaultRepositoryId));
+  return [bound.find(x=>x.id===main),...bound.filter(x=>x.id!==main)].filter(Boolean);
+}
 // 多仓库交付每个仓库一个 MR；旧数据只有 deliveryMrUrl。
 function deliveryMRList(i){
-  const withRef=m=>{const hit=String(m.url).match(/^https?:\/\/[^/]+\/(.+?)(?:\/-)?\/merge_requests\/(\d+)/);return{...m,project:m.project||hit?.[1]||'',iid:m.iid||Number(hit?.[2])||0}};
+  // GitHub PR 的仓库键与后端一致写成 github:owner/repo（domain.ParseGongfengMRs）。
+  const withRef=m=>{
+    let url;
+    try{url=new URL(m.url)}catch{return {...m,project:m.project||'',iid:m.iid||0}}
+    if(!['http:','https:'].includes(url.protocol))return {...m,project:m.project||'',iid:m.iid||0};
+    const mr=url.pathname.match(/^\/(.+?)(?:\/-)?\/merge_requests\/(\d+)(?:\/|$)/);
+    const pr=url.pathname.match(/^\/(.+?)\/pull\/(\d+)(?:\/|$)/i);
+    const project=mr?.[1]||(pr&&url.hostname==='github.com'?`github:${pr[1]}`:'');
+    return {...m,project:m.project||project,iid:m.iid||Number(mr?.[2]||pr?.[2])||0};
+  };
   const list=(i?.deliveryMrs||[]).filter(m=>String(m?.url||'').trim());
   if(list.length)return list.map(withRef);
   const url=String(i?.deliveryMrUrl||'').trim();
   return url?[withRef({url,state:i?.deliveryMrState||''})]:[];
 }
 const deliveryMRStateText={merged:'已合入',integrated:'已合入基线',opened:'待合入',reopened:'待合入',closed:'已关闭'};
+// GitHub 的合并请求叫 PR、编号写 #3；工蜂叫 MR、编号写 !3。GitHub 仓库在平台里存成 github:owner/repo。
+// 只看 URL 路径，与 deliveryMRList 的解析一致：查询串里的 /pull/N 不算 PR。
+function deliveryMRIsPR(mr){
+  if(String(mr?.project||'').startsWith('github:'))return true;
+  let url;try{url=new URL(String(mr?.url||''))}catch{return false}
+  if(!['http:','https:'].includes(url.protocol)||/\/merge_requests\/\d+(?:\/|$)/.test(url.pathname))return false;
+  return /^\/.+?\/pull\/\d+(?:\/|$)/i.test(url.pathname);
+}
+function deliveryMRWord(mr){return deliveryMRIsPR(mr)?'PR':'MR'}
+function deliveryMRRef(mr){const iid=Number(mr?.iid)||0;return iid?`${deliveryMRIsPR(mr)?'#':'!'}${iid}`:''}
+// 仓库路径给人看时去掉平台内部的 github: 前缀。
+function repoPathLabel(project){return String(project||'').replace(/^github:/,'')}
 function deliveryMRButtons(issue,{cls='button ghost small'}={}){
   const list=deliveryMRList(issue);
   return list.map(mr=>{
-    const iid=mr.iid||String(mr.url).match(/merge_requests\/(\d+)/)?.[1]||'';
-    const repo=mr.repository||String(mr.project||'').split('/').pop();
-    const label=list.length>1?`打开 MR · ${repo||'仓库'}${iid?` !${iid}`:''}`:'打开 MR';
+    const ref=deliveryMRRef(mr),word=deliveryMRWord(mr);
+    const repo=mr.repository||repoPathLabel(mr.project).split('/').pop();
+    const label=list.length>1?`打开 ${word} · ${repo||'仓库'}${ref?` ${ref}`:''}`:`打开 ${word}`;
     const st=deliveryMRStateText[String(mr.state||'').toLowerCase()];
-    return `<a class="${cls}" href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer" title="${escapeHTML([mr.project,st].filter(Boolean).join(' · ')||mr.url)}">${escapeHTML(label)} ↗</a>`;
+    return `<a class="${cls}" href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer" title="${escapeHTML([repoPathLabel(mr.project),st].filter(Boolean).join(' · ')||mr.url)}">${escapeHTML(label)} ↗</a>`;
   }).join('');
 }
 function deliveryLockedLabel(i){
@@ -599,7 +658,7 @@ function issueActionButtons(i){
   if(issueWithoutSOP(i))return `<button type="button" class="issue-act primary" data-chat-issue="${escapeHTML(i.id)}" title="这条需求不使用 LOOP，在对话里澄清和改代码">去对话</button>${more}`;
   const waitingFor=!run&&issuePrerequisiteBlockReason(i);
   if(waitingFor)return `<button type="button" class="issue-act" data-open-issue="${escapeHTML(i.id)}" data-dtab="overview" title="${escapeHTML(waitingFor)}">${lfT('查看前置','View prerequisites')}</button>${more}`;
-  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" title="${i.workflowId?'按已关联的 LOOP 从头执行；遇到人工确认会停下等你，失败后可在需求详情查看原因并重试':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
+  return `<button type="button" class="issue-act primary" data-trigger-issue="${escapeHTML(i.id)}" data-trigger-workflow="${escapeHTML(i.workflowId||'')}" title="${i.workflowId?'按已关联的 LOOP 从头执行；遇到人工确认会停下等你，失败后可在需求详情查看原因并重试':'尚未绑定 LOOP，触发时会先确认绑定'}">触发</button>${more}`;
 }
 function setIssueRunFilter(value,toggle=true){
   const next=toggle&&state.issueRunFilter===value?'':(value||'');

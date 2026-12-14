@@ -257,3 +257,65 @@ func TestIssueDeletionStatesHistory(t *testing.T) {
 		})
 	}
 }
+
+// Deleting a requirement must also drop the links other requirements still
+// hold to it; otherwise those requirements can never be saved again.
+func TestDeleteIssueDropsDanglingRelations(t *testing.T) {
+	for _, driver := range []string{"sqlite", "mysql"} {
+		t.Run(driver, func(t *testing.T) {
+			var s *Store
+			var err error
+			if driver == "mysql" {
+				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("MySQL DSN not set")
+				}
+				s, err = Open(dsn)
+			} else {
+				s, err = OpenTest()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			const project = "delete-relations"
+			if err := s.PutProject(domain.Project{ID: project, Name: "Relations", OwnerID: 1}); err != nil {
+				t.Fatal(err)
+			}
+			prereq := domain.Issue{ID: "rel-prereq", ProjectID: project, Title: "prereq", Status: "todo", Source: "local"}
+			parent := domain.Issue{ID: "rel-parent", ProjectID: project, Title: "parent", Status: "todo", Source: "local"}
+			dependent := domain.Issue{ID: "rel-dependent", ProjectID: project, Title: "dependent", Status: "todo", Source: "local", ParentID: parent.ID, DependsOn: []string{prereq.ID, "rel-other"}}
+			other := domain.Issue{ID: "rel-other", ProjectID: project, Title: "other", Status: "todo", Source: "local"}
+			for _, issue := range []domain.Issue{prereq, parent, other, dependent} {
+				if err := s.PutIssue(issue); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				for _, id := range []string{"rel-prereq", "rel-parent", "rel-dependent", "rel-other"} {
+					s.DB.Where("id = ?", id).Delete(&issueRow{})
+				}
+			})
+			if err := s.DeleteIssueAfterRunCleanup(prereq.ID, IssueDeleteNormal); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DeleteIssueAfterRunCleanup(parent.ID, IssueDeleteNormal); err != nil {
+				t.Fatal(err)
+			}
+			stored, ok := s.Issue(dependent.ID)
+			if !ok {
+				t.Fatal("dependent requirement disappeared")
+			}
+			if stored.ParentID != "" {
+				t.Fatalf("parent link to the deleted requirement survived: %q", stored.ParentID)
+			}
+			if len(stored.DependsOn) != 1 || stored.DependsOn[0] != other.ID {
+				t.Fatalf("prerequisites after deletion = %v, want only %q", stored.DependsOn, other.ID)
+			}
+			stored.Title = "dependent renamed"
+			if err := s.PutIssue(stored); err != nil {
+				t.Fatalf("saving a requirement whose relations were dropped must work: %v", err)
+			}
+		})
+	}
+}

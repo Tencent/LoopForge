@@ -27,10 +27,14 @@ func (r *ProjectsRepo) withProjectKeyTx(save func(*gorm.DB) error) error {
 		defer projectKeyWrites.Unlock()
 		return r.DB.Transaction(save)
 	}
-	return r.DB.Connection(func(conn *gorm.DB) error {
+	return serializedMySQLWrite(r.DB, "project-keys", save)
+}
+
+func serializedMySQLWrite(db *gorm.DB, scope string, save func(*gorm.DB) error) error {
+	return db.Connection(func(conn *gorm.DB) error {
 		var got sql.NullInt64
-		const key = "SHA2(CONCAT('lf:project-keys:', DATABASE()),256)"
-		if err := conn.Raw("SELECT GET_LOCK(" + key + ", 5)").Scan(&got).Error; err != nil {
+		const key = "SHA2(CONCAT('lf:', DATABASE(),':', ?),256)"
+		if err := conn.Raw("SELECT GET_LOCK("+key+", 5)", scope).Scan(&got).Error; err != nil {
 			return err
 		}
 		if !got.Valid || got.Int64 != 1 {
@@ -41,7 +45,7 @@ func (r *ProjectsRepo) withProjectKeyTx(save func(*gorm.DB) error) error {
 			defer cancel()
 			// Connection's cleanup must not inherit the cancelled request.
 			if db, ok := conn.Statement.ConnPool.(*sql.Conn); ok {
-				if _, err := db.ExecContext(ctx, "DO RELEASE_LOCK("+key+")"); err != nil {
+				if _, err := db.ExecContext(ctx, "DO RELEASE_LOCK("+key+")", scope); err != nil {
 					_ = db.Raw(func(any) error { return driver.ErrBadConn })
 				}
 			}

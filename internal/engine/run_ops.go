@@ -47,6 +47,11 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 	if err != nil {
 		return err
 	}
+	// A run that is running again (approval, retry, pass, resume) pulls its
+	// requirement and task back to running through markRunRelationsRunning.
+	if r.Status == "running" {
+		markRunRelationsRunning(e.repo, r)
+	}
 	e.publish(runID)
 	if current, ok := e.repo.RunState(runID); ok && current.Status == "queued" {
 		e.PromoteQueuedRunsAsync()
@@ -398,6 +403,11 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	}
 	markLegacyRoutingReplays(&r, reset)
 	overlayLatestNodeBindings(e.repo, &r, reset)
+	// The web folds the supplementary context into the reason, so the raw
+	// reason of a rejection can outrun run_events.message (a MySQL TEXT
+	// column) and fail the whole write. The bounded note the retry event
+	// already uses keeps every copy within limits.
+	note := recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
 	var stale []string
 	interrupted := map[string]bool{}
 	for id := range reset {
@@ -420,14 +430,14 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 			nr.FinishedAt = time.Time{}
 			if id == target {
 				nr.ReworkCount++
-				nr.Feedback = recordHumanContext(&r, req.NodeID, req.Reason, req.Context)
+				nr.Feedback = note
 			} else {
 				nr.Feedback = ""
 			}
 		}
 	}
-	e.event(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
-	appendControlTelemetry(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, req.Reason))
+	e.event(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, note))
+	appendControlTelemetry(&r, req.NodeID, "gate.rejected", fmt.Sprintf("打回到 %s：%s", target, note))
 	r.Status = "running"
 	e.cancelLiveChildRuns(stale)
 	if err := e.persistControlDecision(runID, r, len(expected) > 0); err != nil {
@@ -1176,16 +1186,21 @@ func isScriptNode(node domain.WorkflowNode) bool {
 	return node.Type == "script" || node.Type == "command"
 }
 
+// markRunRelationsRunning brings a run's requirement and task back to running.
+// The requirement keeps pointing at its newest lane: a lane that merely
+// resumes must not take the link back from a newer one dispatched since.
 func markRunRelationsRunning(st *repo.Store, r domain.Run) {
 	if issueID := r.ExecutionContext.IssueID; issueID != "" {
 		if issue, found := st.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" {
-			issue.Status = "in_progress"
-			issue.UpdatedAt = time.Now().UTC()
-			_ = st.PutIssue(issue)
+			if issue.Status != "in_progress" || issue.LatestTaskID == "" {
+				issue.Status = "in_progress"
+				issue.UpdatedAt = time.Now().UTC()
+				_ = st.PutIssue(issue)
+			}
 		}
 	}
 	if taskID := r.ExecutionContext.TaskID; taskID != "" {
-		if task, found := st.Task(taskID); found {
+		if task, found := st.Task(taskID); found && task.Status != "running" {
 			task.Status = "running"
 			task.UpdatedAt = time.Now().UTC()
 			_ = st.PutTask(task)

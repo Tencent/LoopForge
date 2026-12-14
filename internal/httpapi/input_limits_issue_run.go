@@ -10,10 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// The issues.title column is VARCHAR(512) and runs.input is TEXT (65,535
-// bytes). Values over those limits used to reach MySQL, which answered with
-// its raw 1406 "Data too long" error carrying table and column names. Reject
-// overlong values at the API boundary with a stable, localized message.
+// Mirror domain limits before dispatch or resolving potentially expensive resources.
 const (
 	issueTitleMaxRunes = domain.MaxIssueTitleLength
 	runInputMaxBytes   = domain.MaxRunInputBytes
@@ -43,8 +40,8 @@ func validRunInputLength(c *gin.Context, input string) bool {
 		return true
 	}
 	c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text(
-		"运行输入最多 64 KB，请精简后重试",
-		"Run input must be 64 KB or less.",
+		"运行输入最多 256 KiB，请精简后重试",
+		"Run input must be 256 KiB or less.",
 	)})
 	return false
 }

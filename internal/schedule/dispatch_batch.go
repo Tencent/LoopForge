@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/locale"
 )
 
@@ -25,7 +26,7 @@ func (s *Service) dispatchBatch(job *domain.ScheduleJob, issues []domain.Issue, 
 	job.LastDispatched = 0
 	lang := locale.Language(job.Language)
 	var failures batchFailure
-	var labels []string
+	var labels, stale []string
 	var single string
 	record := func(issue domain.Issue, status, code, reason string) {
 		if exec == nil {
@@ -71,6 +72,19 @@ func (s *Service) dispatchBatch(job *domain.ScheduleJob, issues []domain.Issue, 
 		reason := domain.NotificationText(strings.Join(strings.Fields(err.Error()), " "), 512)
 		code := "dispatch_error"
 		switch {
+		case errors.Is(err, engine.ErrExecutionDisabled):
+			code = "disabled"
+		case runID == "" && (strings.Contains(reason, "workflow not found") || strings.Contains(reason, "LOOP 不存在或已删除") || (strings.HasPrefix(reason, "LOOP ") && strings.Contains(reason, "不存在或已被删除"))):
+			if job.UseIssueWorkflow && strings.TrimSpace(issue.WorkflowID) != "" && issue.WorkflowID != job.WorkflowID {
+				record(issue, "skipped", "missing_workflow", reason)
+				if len(stale) < 5 {
+					stale = append(stale, domain.NotificationText(issue.Title+" ("+issue.ID+")", 256))
+				}
+				continue
+			}
+			record(issue, "failed", "missing_default_workflow", reason)
+			deferRemaining(len(issues) - i - 1)
+			return fmt.Errorf("%s %q: %w", lang.Text("定时任务的默认 LOOP 已删除，请重新选择", "The scheduled default LOOP is missing. Select another workflow."), job.WorkflowID, err)
 		case errors.Is(err, context.Canceled):
 			code = "canceled"
 		case errors.Is(err, context.DeadlineExceeded):
@@ -91,10 +105,13 @@ func (s *Service) dispatchBatch(job *domain.ScheduleJob, issues []domain.Issue, 
 		if len(labels) < 5 {
 			labels = append(labels, issue.ID+" · "+reason)
 		}
-		if code == "canceled" {
+		if code == "canceled" || code == "disabled" {
 			deferRemaining(len(issues) - i - 1)
 			break
 		}
+	}
+	if len(failures.causes) == 0 && job.LastDispatched == 0 && len(stale) > 0 {
+		return errors.New(lang.Text("以下需求绑定的 LOOP 已删除，请重新选择后重试。", "Select a new LOOP for these requirements. ") + strings.Join(stale, ", "))
 	}
 	if len(failures.causes) == 0 {
 		return nil

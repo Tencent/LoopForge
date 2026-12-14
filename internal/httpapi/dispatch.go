@@ -111,13 +111,15 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if workflowID == "" {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
 	}
-	if wf, ok := d.repo.Workflow(workflowID); ok {
-		if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {
-			return issueDispatchPlan{}, HTTPError{http.StatusForbidden, "不能运行其他项目的私有 LOOP"}
-		}
-		if wf.Status == "archived" {
-			return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该 LOOP 已归档，请先恢复或选择其他流程"}
-		}
+	wf, ok := d.repo.Workflow(workflowID)
+	if !ok {
+		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, fmt.Sprintf("LOOP %s 不存在或已被删除，请重新选择", workflowID)}
+	}
+	if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {
+		return issueDispatchPlan{}, HTTPError{http.StatusForbidden, "不能运行其他项目的私有 LOOP"}
+	}
+	if wf.Status == "archived" {
+		return issueDispatchPlan{}, HTTPError{http.StatusConflict, "该 LOOP 已归档，请先恢复或选择其他流程"}
 	}
 	if issue.SOPBindings != nil {
 		if binding, ok := domain.ResolveSOPBinding(issue, project, workflowID); ok && binding.AssigneeUserID > 0 {
@@ -322,8 +324,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	// reach MySQL and fail with a raw 1406 error after the task was reserved.
 	if runInputTooLong(input) {
 		return domain.Task{}, HTTPError{http.StatusBadRequest, locale.Language(req.Language).Text(
-			"需求内容超过单次运行可接受的 64 KB，请精简需求描述后重试",
-			"This requirement is longer than the 64 KB a single run can accept. Trim the description and try again.",
+			"需求内容超过单次运行可接受的 256 KiB，请精简需求描述后重试",
+			"This requirement is longer than the 256 KiB a single run can accept. Trim the description and try again.",
 		)}
 	}
 	taskID, dispatchMode := primaryTaskID(issue.ID, workflowID), "primary"
@@ -359,14 +361,17 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
+	var previousStatus, previousTaskID string
 	if req.WorkspaceRunID == "" {
 		if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			previousStatus, previousTaskID = current.Status, current.LatestTaskID
 			current.LatestTaskID = stored.ID
 			current.Status = "in_progress"
 			return nil
 		}); err != nil {
-			task.Status = "failed"
-			_ = d.repo.PutTask(task)
+			if releaseErr := d.repo.ReleaseTaskReservation(stored.ID); releaseErr != nil {
+				return domain.Task{}, errors.Join(err, releaseErr)
+			}
 			return domain.Task{}, err
 		}
 	}
@@ -393,16 +398,19 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			}
 			return domain.Task{}, err
 		}
-		task.Status = "failed"
-		_ = d.repo.PutTask(task)
-		_, _ = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
-			if current.LatestTaskID == task.ID {
-				current.Status = "blocked"
-			}
-			return nil
-		})
+		// No run exists, so the queued reservation and the status prepared for it
+		// must not survive a failed start. Keeping them left a failed task whose
+		// LOOP never ran, blocked the requirement, and made every later scheduled
+		// dispatch answer "该需求已经跑过 LOOP".
+		if releaseErr := d.repo.ReleaseTaskReservation(stored.ID); releaseErr != nil {
+			return domain.Task{}, errors.Join(err, releaseErr)
+		}
+		if restoreErr := restoreIssueAfterFailedDispatch(d, issue.ID, stored.ID, previousStatus, previousTaskID); restoreErr != nil {
+			return domain.Task{}, errors.Join(err, restoreErr)
+		}
 		return domain.Task{}, err
 	}
+	markIssueRunActive(d, issue.ID, stored.ID)
 	if exec.BotOriginID != "" {
 		origin.RunID = run.ID
 		if err := d.repo.RecordBotChatOrigin(*origin); err != nil {
@@ -491,4 +499,25 @@ func appendSOPHandoff(issue domain.Issue, project domain.Project, workflowID, in
 	}
 	input += "\nContinue from those deliverables; do not redo the previous LOOP."
 	return input
+}
+
+// restoreIssueAfterFailedDispatch undoes the status and latest-task write made
+// for a reservation whose run never started. PatchIssue re-reads the row under
+// the same lock as edits, and the task-id guard keeps a concurrent successful
+// dispatch (which already moved latestTaskId on) intact.
+func restoreIssueAfterFailedDispatch(d *deps, issueID, taskID, status, latestTaskID string) error {
+	_, err := d.repo.PatchIssue(issueID, func(current *domain.Issue) error {
+		if current.LatestTaskID != taskID {
+			return nil
+		}
+		current.LatestTaskID = latestTaskID
+		if current.Status == "in_progress" {
+			current.Status = status
+		}
+		return nil
+	})
+	if errors.Is(err, repo.ErrIssueNotFound) {
+		return nil
+	}
+	return err
 }

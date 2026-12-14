@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"sort"
@@ -247,33 +248,7 @@ func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
 }
 
 func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
-	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
-	if err != nil {
-		return err
-	}
-	if existingOnly {
-		result := r.DB.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v))
-		if result.Error == nil && result.RowsAffected == 0 {
-			return ErrIssueNotFound
-		}
-		return result.Error
-	}
-	return r.writeIssue(v)
-}
-
-func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
-	old, ok := r.Issue(v.ID)
-	if existingOnly && !ok {
-		return v, ErrIssueNotFound
-	}
-	if !ok && v.Number == 0 {
-		number, err := nextIssueNumber(r.DB, v.ProjectID)
-		if err != nil {
-			return v, err
-		}
-		v.Number = number
-	}
-	return r.prepareIssueFields(v, old, ok, fromSync), nil
+	return r.mutateIssue(context.Background(), v, issueMutation{sync: fromSync, existingOnly: existingOnly})
 }
 
 func nextIssueNumber(db *gorm.DB, projectID string) (int, error) {

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,5 +107,124 @@ func TestRequirementBreakdownBlocksAndStartsDependents(t *testing.T) {
 	cleared := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": orders.ID, "parentId": "", "dependsOn": []string{}, "autoDispatch": false}, http.StatusOK)
 	if cleared.ParentID != "" || len(cleared.DependsOn) != 0 || cleared.AutoDispatch {
 		t.Fatalf("explicit empty relations must clear them: %+v", cleared)
+	}
+}
+
+// A requirement deleted after others started waiting for it or hanging under
+// it must not leave those requirements unsaveable.
+func TestDeletedRequirementDropsDanglingRelations(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutWorkflow(domain.WorkflowDefinition{ID: "rel-flow", Name: "Rel", Version: 1, SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval", MaxAttempts: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutProject(domain.Project{ID: "relations", Name: "Relations", OwnerID: 1, WorkflowID: "rel-flow"}); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	h := New(st, e, tracker.NewService(), "", "")
+	create := func(body map[string]any) domain.Issue {
+		body["projectId"], body["kind"] = "relations", "requirement"
+		return requestJSON[domain.Issue](t, h, http.MethodPost, "/api/issues", body, http.StatusOK)
+	}
+	prereq := create(map[string]any{"title": "前置"})
+	parent := create(map[string]any{"title": "父需求"})
+	dependent := create(map[string]any{"title": "依赖方", "parentId": parent.ID, "dependsOn": []string{prereq.ID}})
+
+	for _, id := range []string{prereq.ID, parent.ID} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/issues/"+id, nil))
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("delete %s: status %d, body %s", id, rec.Code, rec.Body.String())
+		}
+	}
+
+	edited := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": dependent.ID, "title": "依赖方 v2"}, http.StatusOK)
+	if edited.ParentID != "" || len(edited.DependsOn) != 0 {
+		t.Fatalf("links to deleted requirements survived: %+v", edited)
+	}
+	if dispatched := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": dependent.ID, "status": "done"}, http.StatusOK); dispatched.Status != "done" {
+		t.Fatalf("status edit failed: %+v", dispatched)
+	}
+
+	// Naming an unknown requirement in the request is still an error.
+	unknown := requestJSON[map[string]string](t, h, http.MethodPut, "/api/issues", map[string]any{"id": dependent.ID, "parentId": "issue-missing"}, http.StatusBadRequest)
+	if !strings.Contains(unknown["error"], "父需求不存在") {
+		t.Fatalf("explicit unknown parent = %v", unknown)
+	}
+}
+
+// A requirement stored before this fix still points at a deleted one, so the
+// edit that omits relations has to prune them too.
+func TestEditPrunesStoredDanglingRelations(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutProject(domain.Project{ID: "stale", Name: "Stale", OwnerID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	h := New(st, e, tracker.NewService(), "", "")
+	issue := domain.Issue{ID: "stale-dependent", ProjectID: "stale", Title: "旧数据", Status: "todo", Source: "local", ParentID: "gone-parent", DependsOn: []string{"gone-prereq", "kept-prereq"}}
+	kept := domain.Issue{ID: "kept-prereq", ProjectID: "stale", Title: "仍存在", Status: "todo", Source: "local"}
+	for _, item := range []domain.Issue{issue, kept} {
+		if err := st.PutIssue(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edited := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": "旧数据 v2"}, http.StatusOK)
+	if edited.ParentID != "" {
+		t.Fatalf("stale parent kept: %q", edited.ParentID)
+	}
+	if !slices.Equal(edited.DependsOn, []string{kept.ID}) {
+		t.Fatalf("stale prerequisites = %v, want only %q", edited.DependsOn, kept.ID)
+	}
+}
+
+// The board and the detail drawer resend the whole requirement, so an edit of
+// stored dangling data echoes the stale links back. Those must be pruned the
+// same way, while a link the request newly names still fails validation.
+func TestEditPrunesEchoedStaleRelations(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.PutProject(domain.Project{ID: "echo", Name: "Echo", OwnerID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.New(st, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	h := New(st, e, tracker.NewService(), "", "")
+	issue := domain.Issue{ID: "echo-dependent", ProjectID: "echo", Title: "旧数据", Status: "backlog", Source: "local", ParentID: "gone-parent", DependsOn: []string{"gone-prereq", "kept-prereq"}}
+	kept := domain.Issue{ID: "kept-prereq", ProjectID: "echo", Title: "仍存在", Status: "todo", Source: "local"}
+	for _, item := range []domain.Issue{issue, kept} {
+		if err := st.PutIssue(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A new unknown link next to the echoed stale ones is still rejected.
+	bad := requestJSON[map[string]string](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": issue.Title, "parentId": issue.ParentID, "dependsOn": []string{"gone-prereq", "kept-prereq", "issue-missing"}}, http.StatusBadRequest)
+	if !strings.Contains(bad["error"], "前置需求不存在") || !strings.Contains(bad["error"], "issue-missing") {
+		t.Fatalf("newly named unknown prerequisite = %v", bad)
+	}
+	badParent := requestJSON[map[string]string](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": issue.Title, "parentId": "issue-missing", "dependsOn": issue.DependsOn}, http.StatusBadRequest)
+	if !strings.Contains(badParent["error"], "父需求不存在") {
+		t.Fatalf("newly named unknown parent = %v", badParent)
+	}
+
+	// The board drag: the whole stored record with only the status changed.
+	moved := requestJSON[domain.Issue](t, h, http.MethodPut, "/api/issues", map[string]any{"id": issue.ID, "title": issue.Title, "status": "in_progress", "parentId": issue.ParentID, "dependsOn": issue.DependsOn}, http.StatusOK)
+	if moved.Status != "in_progress" || moved.ParentID != "" || !slices.Equal(moved.DependsOn, []string{kept.ID}) {
+		t.Fatalf("echoed stale links were not pruned: %+v", moved)
+	}
+	stored, ok := st.Issue(issue.ID)
+	if !ok || stored.ParentID != "" || !slices.Equal(stored.DependsOn, []string{kept.ID}) {
+		t.Fatalf("stored relations after echo save = %+v", stored)
 	}
 }

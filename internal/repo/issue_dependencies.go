@@ -80,20 +80,9 @@ func (r *IssuesRepo) CreateIndependentIssue(ctx context.Context, v domain.Issue,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	v = r.prepareIssueFields(v, domain.Issue{}, false, false)
-	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := r.locking(tx).Select("id").Where("id = ?", v.ProjectID).Take(&projectRow{}).Error; err != nil {
-			return err
-		}
-		if v.Number == 0 {
-			next, err := nextIssueNumber(tx, v.ProjectID)
-			if err != nil {
-				return err
-			}
-			v.Number = next
-		}
-		return createIssueWithAssets(tx, v, images, attachments)
-	})
+	return r.mutateIssue(ctx, v, issueMutation{requireProject: true, insertOnly: true, write: func(tx *gorm.DB, item domain.Issue) error {
+		return createIssueWithAssets(tx, item, images, attachments)
+	}})
 }
 
 // PutIssueWithRelations saves issue, with images and attachments when it is
@@ -104,31 +93,13 @@ func (r *IssuesRepo) CreateIndependentIssue(ctx context.Context, v domain.Issue,
 func (r *IssuesRepo) PutIssueWithRelations(issue domain.Issue, images []IssueImage, attachments []IssueAttachment, relate func(*domain.Issue, []domain.Issue) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	old, found := r.Issue(issue.ID)
-	issue = r.prepareIssueFields(issue, old, found, false)
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.locking(tx).Select("id").Where("id = ?", issue.ProjectID).Take(&projectRow{}).Error; err != nil {
-			return err
+	op := issueMutation{requireProject: true, relate: relate}
+	if len(images) > 0 || len(attachments) > 0 {
+		op.write = func(tx *gorm.DB, item domain.Issue) error {
+			return createIssueWithAssets(tx, item, images, attachments)
 		}
-		if !found && issue.Number == 0 {
-			number, err := nextIssueNumber(tx, issue.ProjectID)
-			if err != nil {
-				return err
-			}
-			issue.Number = number
-		}
-		current, err := r.issueRelationGraph(tx, issue.ProjectID)
-		if err != nil {
-			return err
-		}
-		if err := relate(&issue, current); err != nil {
-			return err
-		}
-		if len(images) == 0 && len(attachments) == 0 {
-			return upsert(tx, "issues", issueValues(issue))
-		}
-		return createIssueWithAssets(tx, issue, images, attachments)
-	})
+	}
+	return r.mutateIssue(context.Background(), issue, op)
 }
 
 // UnmetIssuePrerequisites lists the unfinished requirements issue still

@@ -29,10 +29,10 @@ func TestIssueTitleLengthLimits(t *testing.T) {
 
 func TestRunInputLengthLimits(t *testing.T) {
 	if runInputTooLong(strings.Repeat("x", runInputMaxBytes)) {
-		t.Fatal("65,535-byte input rejected")
+		t.Fatal("262,144-byte input rejected")
 	}
 	if !runInputTooLong(strings.Repeat("x", runInputMaxBytes+1)) {
-		t.Fatal("65,536-byte input accepted")
+		t.Fatal("262,145-byte input accepted")
 	}
 }
 
@@ -86,7 +86,7 @@ func TestOverlongRunInputIsRejectedBeforeTheDatabase(t *testing.T) {
 	if strings.Contains(body, "1406") || strings.Contains(body, "Data too long") {
 		t.Fatalf("raw database error leaked: %s", body)
 	}
-	if !strings.Contains(body, "64 KB") {
+	if !strings.Contains(body, "256 KiB") {
 		t.Fatalf("limit not explained: %s", body)
 	}
 }
@@ -117,7 +117,7 @@ func TestOverlongDispatchedIssueInputIsRejectedBeforeTheDatabase(t *testing.T) {
 	if cvBHTTPStatusRound2(err) != http.StatusBadRequest {
 		t.Fatalf("overlong dispatch = %v want 400", err)
 	}
-	if !strings.Contains(err.Error(), "64 KB") || strings.Contains(err.Error(), "1406") {
+	if !strings.Contains(err.Error(), "256 KiB") || strings.Contains(err.Error(), "1406") {
 		t.Fatalf("dispatch error = %q", err)
 	}
 }

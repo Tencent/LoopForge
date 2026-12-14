@@ -1570,6 +1570,8 @@ Object.assign(window.LF_I18N_EN, {
   "对话处理": "Handled in chat",
   "在对话里澄清和改代码": "Clarify and change code in chat",
   "这条需求不使用 LOOP，在对话里澄清需求、直接改代码；定时任务不会自动认领它。": "This requirement uses no LOOP: clarify and change code in chat; scheduled jobs won't pick it up.",
+  "打开 MR": "Open MR",
+  "交付 MR": "Delivery MR",
 });
 // Approvals ("Needs review") gate brief: section labels. The wait reason, the
 // stuck-at line, toasts and dialog copy are generated per language in
@@ -1887,6 +1889,7 @@ Object.assign(window.LF_I18N_EN, {
   "工作区根目录（可选）": "Workspace root (optional)",
   "安装时设为初始目录。接入后可在执行机器卡片上更改新工作区的默认目录。": "Sets the initial directory at installation. Open the connected machine’s card to change the default for new workspaces.",
   "请输入执行机器上的绝对路径。": "Enter an absolute path on the execution machine.",
+  "移到其他项目": "Moved to another project",
 });
 
 // 进化页（RSI 工作台）静态文案：首页、偏好/预算/结果验收弹窗、LOOP 详情与灰度表格。
@@ -2572,6 +2575,10 @@ Object.assign(window.LF_I18N_EN, {
   "运行时指定仓库": "Repository chosen at run time"
 });
 
+// 账号密码长度按字节计（bcrypt 最多 72 字节），服务端报错原样展示。
+Object.assign(window.LF_I18N_EN, {
+  "密码需 6–72 个字节（一个汉字占 3 个字节）": "Passwords must be 6–72 bytes (a Chinese character takes 3 bytes)",
+});
 Object.assign(window.LF_I18N_EN,{
   "在流程编辑页左侧「流程步骤」面板添加「预览构建」节点并连线，运行时将自动构建静态站点并归档。": "In the LOOP editor, add a “Preview” step from the left “Steps” panel and connect it where needed to build and archive a static site automatically.",
   "预览构建失败": "Preview build failed",

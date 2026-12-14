@@ -876,6 +876,32 @@ function fillIssueRelations(projectId,issue={}){
   f.elements.autoDispatch.checked=!!issue.autoDispatch;
 }
 function selectedIssueDependencies(){return [...document.querySelectorAll('#issueDependsOnChecks input[type="checkbox"]:checked')].map(input=>input.value)}
+// The relation controls as the editor opened them. A save sends a relation
+// field only when it differs from this snapshot, so an editor that did not
+// touch the links cannot overwrite a link saved after it read the issue:
+// the omitted field keeps whatever the server holds under its save lock.
+let issueRelationsBaseline=null;
+function snapshotIssueRelations(){
+  const f=$('#issueForm');
+  if(!f?.elements.parentId&&!$('#issueDependsOnChecks')&&!f?.elements.autoDispatch)return null;
+  return{
+    parentId:String(f.elements.parentId?.value||''),
+    deps:selectedIssueDependencies().sort().join('\n'),
+    autoDispatch:!!f.elements.autoDispatch?.checked
+  };
+}
+function issueRelationPayload(f){
+  const base=issueRelationsBaseline;
+  const parentId=f.elements.parentId?String(f.elements.parentId.value):'';
+  const deps=$('#issueDependsOnChecks')?selectedIssueDependencies().sort().join('\n'):'';
+  const autoDispatch=f.elements.autoDispatch?!!f.elements.autoDispatch.checked:false;
+  if(!base)return{parentId,dependsOn:deps?deps.split('\n'):[],autoDispatch};
+  const out={parentId:undefined,dependsOn:undefined,autoDispatch:undefined};
+  if(parentId!==base.parentId)out.parentId=parentId;
+  if(deps!==base.deps)out.dependsOn=deps?deps.split('\n'):[];
+  if(autoDispatch!==base.autoDispatch)out.autoDispatch=autoDispatch;
+  return out;
+}
 function fillIssueAssignees(projectId,value=''){
   const f=$('#issueForm'),picker=$('#issueAssigneePicker');if(!f||!picker)return;
   const project=(state.data.projects||[]).find(p=>p.id===projectId),selected=Number(value)||Number(state.currentUser?.id)||Number(project?.ownerId)||0;
@@ -903,6 +929,13 @@ function cancelIssueEdit(){
   $('#issueModal').classList.remove('open');
   returnFromIssueEdit();
 }
+// The editor lists the LOOPs of the project the requirement is saved to:
+// another project's private LOOP cannot run it (the server refuses it too).
+function fillIssueWorkflowOptions(projectId,noLoop){
+  const select=$('#issueForm').elements.workflowId;
+  const defaultWorkflow=noLoop?lfT('不使用 LOOP','No LOOP'):lfT('使用来源默认流程',"Use source's default LOOP");
+  select.innerHTML=`<option value="">${escapeHTML(defaultWorkflow)}</option>`+runnableWorkflowOptions(projectId).map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(workflowDisplayName(w))}</option>`).join('');
+}
 function openIssue(issue=null){
   if(issue&&issueManuallyClosed(issue))return toast(lfT('请先重新打开需求再编辑','Reopen the requirement before editing'),'warn');
   state.issueEditReturn=null;
@@ -910,8 +943,9 @@ function openIssue(issue=null){
   const f=$('#issueForm'),projects=state.data.projects||[];
   const v=issue||{id:'',projectId:state.projectFilter||projects[0]?.id||'',title:'',description:'',priority:'medium',status:'backlog',workflowId:'',repositoryId:'',repositoryIds:[],baseBranch:''};
   f.elements.projectId.innerHTML=projects.map(p=>`<option value="${escapeHTML(p.id)}" data-i18n-skip>${escapeHTML(projectDisplayName(p))}</option>`).join('');
-  const defaultWorkflow=issueWithoutSOP(v)?lfT('不使用 LOOP','No LOOP'):lfT('使用来源默认流程',"Use source's default LOOP");
-  f.elements.workflowId.innerHTML=`<option value="">${escapeHTML(defaultWorkflow)}</option>`+runnableWorkflowOptions().map(w=>`<option value="${escapeHTML(w.id)}" data-i18n-skip>${escapeHTML(workflowDisplayName(w))}</option>`).join('');
+  // A requirement delivered without a LOOP runs no default flow, so the empty
+  // choice says so; picking a LOOP here switches it to LOOP delivery.
+  fillIssueWorkflowOptions(v.projectId,issueWithoutSOP(v));
   ['id','projectId','title','description','priority','status','workflowId','baseBranch','tapdId'].forEach(k=>f.elements[k].value=v[k]||'');
   f.elements.baseBranch.value=storedIssueWorkBranch(v);
   f.elements.automationIgnored.checked=v.automationState==='ignored';
@@ -919,13 +953,16 @@ function openIssue(issue=null){
   fillIssueAssignees(v.projectId,v.assigneeUserId||'');
   fillIssueRunners(v.projectId,v.executionRunnerId||'');
   fillIssueRelations(v.projectId,v);
+  // Snapshot after the controls render: the baseline the editor opened with,
+  // kept as-is across a project switch so a move still clears the links.
+  issueRelationsBaseline=v.id?snapshotIssueRelations():null;
   f.elements.workflowId.disabled=false;
   if(!f.elements.workflowId.value)f.elements.workflowId.value=defaultSOPForIssue(v);
   let workflowTouched=Boolean(v.workflowId);
   f.elements.workflowId.onchange=()=>{workflowTouched=true};
   delete f.elements.baseBranch.dataset.repositoryIds;
   renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),v.repositoryBranches||{[v.repositoryId]:storedIssueWorkBranch(v)});
-  f.elements.projectId.onchange=()=>{fillIssueRepositories(f.elements.projectId.value);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(f.elements.projectId.value,{id:v.id});renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
+  f.elements.projectId.onchange=()=>{const projectId=f.elements.projectId.value,picked=f.elements.workflowId.value;fillIssueWorkflowOptions(projectId,issueWithoutSOP(v));if(workflowTouched&&picked&&[...f.elements.workflowId.options].some(o=>o.value===picked))f.elements.workflowId.value=picked;else f.elements.workflowId.value=defaultSOPForIssue({...v,projectId});fillIssueRepositories(projectId);fillIssueAssignees(f.elements.projectId.value,'');fillIssueRunners(f.elements.projectId.value,'');fillIssueRelations(projectId,{id:v.id});renderIssueRepositoryBranchInputs(f.elements.baseBranch,$('#issueBaseBranchHint'),$('#issueRepositoryBranches'),selectedIssueRepositoryIds(),{})};
   $('#issueModalTitle').textContent=issue?`${issueKeyFor(v,projects.find(p=>p.id===v.projectId))} ${v.title}`:'新建工作项';
   const task=(state.data.tasks||[]).find(t=>t.id===v.latestTaskId);
   let stateHtml=task?`最近任务 ${escapeHTML(task.id)} · ${taskStatusLabel(task.status)} · Run ${escapeHTML(task.runId)}`:'';
@@ -950,7 +987,7 @@ function openIssue(issue=null){
     box.querySelectorAll('input[name="syncTarget"]').forEach(el=>{
       el.checked=isNew&&el.value==='local';
       el.required=isNew;
-      el.onchange=()=>{showManualBinding();if(!workflowTouched)f.elements.workflowId.value=defaultSOPForIssue({source:el.value,kind:el.value==='gongfeng'?'issue':'requirement'})};
+      el.onchange=()=>{showManualBinding();if(!workflowTouched)f.elements.workflowId.value=defaultSOPForIssue({source:el.value,kind:el.value==='gongfeng'?'issue':'requirement',projectId:f.elements.projectId.value})};
     });
   }
   showManualBinding();
@@ -1163,11 +1200,11 @@ function issueFromForm(){
   const syncTarget=document.querySelector('#issueForm [name="syncTarget"]:checked')?.value||'';
   const source=old.source||(id?'local':syncTarget);
   const selectedWorkflow=f.elements.workflowId.value;
-  const workflowId=selectedWorkflow||defaultSOPForIssue({...old,source});
+  const workflowId=selectedWorkflow||defaultSOPForIssue({...old,source,projectId:f.elements.projectId.value});
   const sopMode=selectedWorkflow&&issueWithoutSOP(old)?'sop':old.sopMode;
   const repositoryIds=selectedIssueRepositoryIds(),status=f.elements.status.value;
   const closeSource=status==='closed'?(old.status==='closed'?old.closeSource||'manual':'manual'):'';
-  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,referenceRepositoryIds:selectedIssueRepositoryIds('reference'),skipDefaultRepository:!repositoryIds.length,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,parentId:f.elements.parentId?f.elements.parentId.value:old.parentId||'',dependsOn:$('#issueDependsOnChecks')?selectedIssueDependencies():old.dependsOn||[],autoDispatch:f.elements.autoDispatch?f.elements.autoDispatch.checked:!!old.autoDispatch};
+  return {...old,id,projectId:f.elements.projectId.value,title:f.elements.title.value.trim(),description:f.elements.description.value,priority:f.elements.priority.value,status,closeSource,automationState:f.elements.automationIgnored.checked?'ignored':'eligible',source,workflowId,sopMode,repositoryId:repositoryIds[0]||'',repositoryIds,referenceRepositoryIds:selectedIssueRepositoryIds('reference'),skipDefaultRepository:!repositoryIds.length,baseBranch:f.elements.baseBranch.value.trim(),repositoryBranches:selectedIssueRepositoryBranches(f.elements.baseBranch,$('#issueRepositoryBranches')),executionRunnerId:f.elements.executionRunnerId?.value||'',assigneeUserId,tapdId:source==='local'?f.elements.tapdId.value.trim():'',externalRef:trackerRefOf(old)||old.externalRef||undefined,...issueRelationPayload(f)};
 }
 
 // ParseGongfengRepoURL 与后端 domain.ParseGongfengRepoURL 保持一致：把粘贴的
@@ -1343,6 +1380,23 @@ async function persistIssue(issue){
   rememberIssue(saved, id);
   return saved;
 }
+function legacyIssueDispatchConfirmation(task){
+  if(!task||String(task.workflowId||'').trim())return null;
+  const active=['queued','dispatched','running'].includes(task.status);
+  return {
+    title:lfT('启动所选 LOOP','Start the selected LOOP'),
+    message:active
+      ?lfT('此需求有一条进行中的旧任务，未记录 LOOP。仍要启动所选 LOOP 吗？','An older task is still in progress and its LOOP was not recorded. Start the selected LOOP?')
+      :lfT('此需求的旧任务未记录 LOOP。要启动所选 LOOP 吗？','An older task does not identify its LOOP. Start the selected LOOP?'),
+    confirmText:lfT('确认启动','Start LOOP'),
+  };
+}
+// 提示文案按调用点分支给出：重跑/重新打开的主提示不能被旧任务提示整体替换，
+// 否则会把「将重新打开需求」「已完成步骤会重新执行」等告示吞掉；旧任务提示改为追加在末尾。
+function dispatchConfirmationMessage(primary,legacy){
+  if(legacy&&primary)return `${primary} ${legacy.message}`;
+  return legacy?legacy.message:(primary||'');
+}
 async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
@@ -1367,7 +1421,7 @@ async function dispatchIssue(){
   try{
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
-    if(issueWithoutSOP(draft))return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
+    if(issueWithoutSOP(draft)&&!String(draft.workflowId||'').trim())return toast(lfT('这条需求不使用 LOOP，请先选择要运行的 LOOP','Choose a LOOP for this requirement before starting a run.'));
     const uploadIssueId=issueEditAttachmentsState.issueId,failedBefore=issueAttachmentUploadFailures(uploadIssueId);
     const onWait=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
     if(!await settleIssueAttachmentUploads(uploadIssueId,failedBefore,onWait))return;
@@ -1375,10 +1429,10 @@ async function dispatchIssue(){
     const issue=await persistIssue(draft);
     form.elements.id.value=issue.id;
     const workflowId=issue.workflowId||defaultSOPForIssue(issue);
-    const rerun=(state.data.tasks||[]).some(task=>task.issueId===issue.id&&task.workflowId===workflowId);
+    const laneTask=issueTaskForWorkflow(issue,workflowId),rerun=!!laneTask;
     const message=rerun?lfT('需求已保存，确认后将从头开始一条新运行。','The requirement is saved. Confirm to start a new run from the first step.'):
       lfT('需求已保存，确认后启动运行。','The requirement is saved. Confirm to start the run.');
-    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message}))return;
+    if(!await confirmIssueDispatch(issue,{workflowId,rerun,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
     if(await dispatchIssueById(issue.id,rerun,workflowId,{failedBefore,onWait}))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
@@ -1454,7 +1508,7 @@ function defaultSOPForIssue(issue){
   const projectId=issue?.projectId||state.projectFilter;
   const project=(state.data.projects||[]).find(p=>p.id===projectId);
   const projectSOP=(project?.workflowId||'').trim();
-  const runnable=runnableWorkflowOptions();
+  const runnable=runnableWorkflowOptions(projectId);
   const inRunnable=id=>id&&runnable.some(w=>w.id===id);
   const knownSOP=id=>id&&(state.data.workflows||[]).some(w=>w.id===id);
   const projectFix=projectId?`${projectId}-issue-fix`:'';
@@ -1473,7 +1527,7 @@ function defaultSOPForIssue(issue){
   if(projectSOP&&knownSOP(projectSOP))return projectSOP;
   return inRunnable('requirement-development-production')?'requirement-development-production':(runnable[0]?.id||'requirement-development-production');
 }
-function bindIssueTriggers(root=document){root.querySelectorAll('[data-trigger-issue]').forEach(button=>{button.onclick=e=>{e.stopPropagation();e.preventDefault();triggerIssue(button.dataset.triggerIssue)}})}
+function bindIssueTriggers(root=document){root.querySelectorAll('[data-trigger-issue]').forEach(button=>{button.onclick=e=>{e.stopPropagation();e.preventDefault();triggerIssue(button.dataset.triggerIssue,button.dataset.triggerWorkflow)}})}
 async function resumeRun(runId,fromEl){
   if(!runId)return toast('没有可继续的运行');
   const issue=(state.data.issues||[]).find(i=>i.id===issueIdForRun(runId));
@@ -1504,11 +1558,22 @@ async function triggerIssue(issueId,workflowId){
   if(issueWithoutSOP(issue)&&!String(workflowId||'').trim()){openIssueDetail(issueId,'sop');return toast('这条需求不使用 LOOP，请先选择要运行的 LOOP')}
   const failedBefore=issueAttachmentUploadFailures(issue.id);
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
-  const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
+  const laneTask=issueTaskForWorkflow(issue,targetWorkflow);
   const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
+  // 目标 LOOP 没跑过、但它跑过别的 LOOP 时，服务端同样会新建一条运行，确认框要说明这一点。
+  // 只统计其它 LOOP 的任务：同一 LOOP 更早的任务不是「别的 LOOP」，空 workflowId 的
+  // 旧任务由 legacyIssueDispatchConfirmation 说明。
+  const otherLane=(state.data.tasks||[]).some(t=>{
+    const taskWF=String(t.workflowId||'').trim();
+    return t.issueId===issue.id&&taskWF&&taskWF!==targetWorkflow;
+  });
+  // 重跑提示按「这条 LOOP 是否跑出过运行」判定：最新一条任务可能因引擎启动失败
+  // 落成 runId=""，此时它之前带 runId 的旧任务仍说明这条 LOOP 跑过。
+  const ran=issueLaneRan(issue,targetWorkflow);
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
-    laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
-  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;
+    ran?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):
+    otherLane?lfT('这条 LOOP 尚未运行过，确认后会启动一条新的运行。','This LOOP has not run yet. Confirm to start a new run.'):'';
+  if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
   try{
     await dispatchIssueById(issue.id,!!laneTask,targetWorkflow,{failedBefore});
   }catch(err){toast(err.message)}
@@ -1607,12 +1672,12 @@ async function retriggerIssue(issueId,workflowId){
     return toast('请先确认澄清结论再重新触发');
   }
   const wf=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
-  const ran=!!(state.data.tasks||[]).some(t=>t.issueId===issue.id&&t.workflowId===wf);
+  const laneTask=issueTaskForWorkflow(issue,wf),ran=!!laneTask;
   const reopen=deliveryLocked(issue);
   const message=reopen?lfT('将重新打开需求，并从头启动一条新的 LOOP 运行。','Reopen the requirement and start a new LOOP run from the first step.'):
     lfT('已完成的步骤会重新执行，原运行记录会保留。','Completed steps run again. Existing run history is retained.');
   const failedBefore=issueAttachmentUploadFailures(issue.id);
-  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message}))return;
+  if(!await confirmIssueDispatch(issue,{workflowId:wf,rerun:ran,reopen,message:dispatchConfirmationMessage(message,legacyIssueDispatchConfirmation(laneTask))}))return;
   try{
     let target=issue;
     if(reopen)target=await reopenDeliveredIssueSilent(target.id);

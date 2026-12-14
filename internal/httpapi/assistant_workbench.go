@@ -891,9 +891,7 @@ func saveWorkbenchImage(userID int64, name, mime string, data []byte, projectIDs
 		return domain.AssistantAttachment{}, err
 	}
 	id := hex.EncodeToString(token)
-	if len(name) > 240 {
-		name = name[:240]
-	}
+	name = domain.ClipUTF8(name, 240)
 	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: mime, Size: int64(len(data))}}
 	if len(projectIDs) > 0 {
 		record.ProjectID = projectIDs[0]
@@ -1431,9 +1429,7 @@ func (h *assistantHandlers) uploadAttachment(c *gin.Context) {
 		return
 	}
 	id := hex.EncodeToString(token)
-	if len(name) > 240 {
-		name = name[:240]
-	}
+	name = domain.ClipUTF8(name, 240)
 	record := workbenchAttachmentRecord{AssistantAttachment: domain.AssistantAttachment{ID: id, Name: name, MimeType: http.DetectContentType(data), Size: int64(len(data))}, ProjectID: project}
 	if err = objectstore.SaveAttachment(c.Request.Context(), workbenchAttachmentDir(u.ID), u.ID, record, data); err != nil {
 		c.JSON(500, gin.H{"error": "保存附件失败"})

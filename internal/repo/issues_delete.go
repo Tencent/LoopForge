@@ -78,7 +78,22 @@ func (r *IssuesRepo) DeleteIssue(id string) error {
 func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMode) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	live, ok := r.Issue(id)
+	if !ok {
+		return ErrIssueNotFound
+	}
 	cleanup := func(tx *gorm.DB) error {
+		var project projectRow
+		if err := r.locking(tx).Select("id").Where("id = ?", live.ProjectID).Take(&project).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		current, found, err := lockedIssue(r.locking(tx), id)
+		if err != nil {
+			return err
+		}
+		if !found || current.ProjectID != live.ProjectID {
+			return ErrIssueNotFound
+		}
 		ids, err := r.issueDeletionRuns(tx, id, mode)
 		if err != nil {
 			return err
@@ -104,7 +119,10 @@ func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMod
 		if err := tx.Where("issue_id = ?", id).Delete(&trackerPushRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", id).Delete(&issueRow{}).Error
+		if err := tx.Where("id = ?", id).Delete(&issueRow{}).Error; err != nil {
+			return err
+		}
+		return r.unlinkIssue(tx, current.ProjectID, id)
 	}
 	return RetryDeadlock(func() error { return r.DB.Transaction(cleanup) })
 }

@@ -192,7 +192,13 @@ test("a requirement saved without a LOOP says so instead of naming the LOOP it d
     ).fields.find(([label]) => label === "LOOP")?.[1];
   assert.equal(sopOf({ sopMode: "none", workflowId: "wf" }), "不使用 LOOP");
   assert.equal(sopOf({ workflowId: "wf" }), "后端交付 LOOP");
-  assert.equal(sopOf({}), undefined);
+  assert.equal(sopOf({}), "不使用 LOOP");
+  assert.equal(sopOf({ workflowId: " " }), "不使用 LOOP");
+  for (const body of [
+    { id: "existing" }, { kind: "issue" }, { source: "gongfeng" },
+    { sopMode: "sop" }, { playbookId: "chosen" },
+    { sopBindings: [{ workflowId: "wf" }] },
+  ]) assert.equal(sopOf(body), undefined);
 });
 
 test("a requirement card shows the title it saves, not a name the model added", () => {
@@ -328,5 +334,24 @@ test("a run card names the LOOP and the node from the conversation's loaded run"
   assert.deepEqual(
     fields({ tool: "runs_reject", path: { id: "run-other" }, body: { nodeId: "accept" } }),
     { 项目: "unitkit", 目标: "run-other", 节点: "accept" },
+  );
+});
+test("a requirement save card shows the priority it will store", () => {
+  const priorityOf = (priority) =>
+    operationSummary(
+      { tool: "issues_save", body: { id: "i1", title: "登录", priority } },
+      { projectId: "p" },
+    ).fields.find(([label]) => label === "优先级")?.[1];
+  assert.equal(priorityOf("high"), "高");
+  assert.equal(priorityOf("URGENT"), "紧急");
+  // A value the platform does not know is shown as written, not hidden.
+  assert.equal(priorityOf("P1"), "P1");
+  assert.equal(priorityOf(undefined), undefined);
+  assert.equal(
+    operationSummary(
+      { tool: "projects_save", body: { id: "p", name: "P", priority: "high" } },
+      { projectId: "p" },
+    ).fields.find(([label]) => label === "优先级"),
+    undefined,
   );
 });

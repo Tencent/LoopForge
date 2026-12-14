@@ -26,6 +26,29 @@ func autoMigrateIncremental(db *gorm.DB) error {
 	return applyMissingSchema(db, nil)
 }
 
+func widenRunText(db *gorm.DB) error {
+	if db.Dialector.Name() != "mysql" {
+		return nil
+	}
+	var cols []string
+	if err := db.Raw("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='runs' AND COLUMN_NAME IN ('input','human_context') AND DATA_TYPE='text'").Scan(&cols).Error; err != nil {
+		return err
+	}
+	if len(cols) == 0 {
+		return nil
+	}
+	var ddl []string
+	for _, col := range cols {
+		switch col {
+		case "input", "human_context":
+			ddl = append(ddl, "MODIFY COLUMN "+col+" MEDIUMTEXT NULL")
+		default:
+			return fmt.Errorf("unexpected run column %s", col)
+		}
+	}
+	return db.Exec("ALTER TABLE runs " + strings.Join(ddl, ", ")).Error
+}
+
 func applyMissingSchema(db *gorm.DB, inventory *schemaInventory) error {
 	for _, group := range schemaGroups() {
 		for _, model := range group.rows {
@@ -34,7 +57,7 @@ func applyMissingSchema(db *gorm.DB, inventory *schemaInventory) error {
 			}
 		}
 	}
-	return nil
+	return widenRunText(db)
 }
 
 func addModelSchema(db *gorm.DB, inventory *schemaInventory, model any) error {

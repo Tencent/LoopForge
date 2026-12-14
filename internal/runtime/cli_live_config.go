@@ -89,7 +89,7 @@ func (item liveCLIConfig) diagnostic(text string) string {
 func clipLive(text string) string {
 	text = strings.TrimSpace(text)
 	if len(text) > 700 {
-		return clipOnRuneBoundary(text, 700) + "…"
+		return domain.ClipUTF8(text, 700) + "…"
 	}
 	return text
 }

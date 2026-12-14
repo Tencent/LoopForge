@@ -11,7 +11,7 @@ import (
 // code points, while legacy TEXT fields have a byte limit.
 const (
 	MaxIssueTitleLength = 512
-	MaxRunInputBytes    = 65535
+	MaxRunInputBytes    = MaxRunTextBytes
 )
 
 func HasVisibleText(value string) bool {

@@ -58,12 +58,33 @@ func (w englishErrorWriter) Write(p []byte) (int, error) {
 
 var missingCredentialMessage = regexp.MustCompile(`^请先在个人配置中配置 (.+?) API Key 后再使用 .+ 模型$`)
 
+// The LOOP scope errors carry the LOOP and playbook names as user data, so no
+// dictionary key can match them; translate them by shape instead, keeping the
+// names as written. Only the built-in 默认流程 playbook name is translated.
+var loopNotInProjectMessage = regexp.MustCompile(`^LOOP「(.+?)」不属于当前项目且未共享$`)
+var playbookLoopNotInProjectMessage = regexp.MustCompile(`^流程「(.+?)」里的 LOOP「(.+?)」不属于当前项目且未共享，请在项目设置里调整该流程，或为需求直接选择 LOOP$`)
+
+func englishPlaybookName(name string) string {
+	if name == "默认流程" {
+		if text, ok := locale.EnglishMessage(name); ok {
+			return text
+		}
+	}
+	return name
+}
+
 func englishErrorMessage(message string, status int) string {
 	if message != "" && !locale.ContainsHan(message) {
 		return message
 	}
 	if match := missingCredentialMessage.FindStringSubmatch(message); match != nil {
 		return "Configure your " + match[1] + " API Key in personal settings to use this model."
+	}
+	if match := playbookLoopNotInProjectMessage.FindStringSubmatch(message); match != nil {
+		return "LOOP \"" + match[2] + "\" in the flow \"" + englishPlaybookName(match[1]) + "\" isn't in this project and isn't shared. Adjust the flow in project settings, or choose a LOOP for the requirement"
+	}
+	if match := loopNotInProjectMessage.FindStringSubmatch(message); match != nil {
+		return "LOOP \"" + match[1] + "\" isn't in this project and isn't shared"
 	}
 	if translated, ok := locale.EnglishMessage(message); ok {
 		return translated
