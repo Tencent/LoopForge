@@ -14,7 +14,7 @@ Open **Execution machines → Resources** on a machine card. Platform administra
 
 Select eligible groups after filtering, or use a row action. Confirmation applies to the entire checkout group. The server rechecks the target and revision for each request. Partial batch completion is reported individually in history.
 
-1. **Release containers** keeps workspace files. Browser state and changes made only to container layers are lost. A queued node can recreate its sandbox. The Runner checks the current container IDs and workspace fences before releasing a group. Local workspaces follow the engine’s idle protection periods.
+1. **Release containers** keeps workspace files. Browser state and changes made only to container layers are lost. A queued node can recreate its sandbox. The Runner checks the current container IDs and workspace fences before releasing a group. For a local workspace the server still enforces the revision, edit window, checkpoint lease and active-node guards, but an explicit administrator release does not wait out the automatic idle period (30 minutes after a finished run, 2 hours for a waiting one); those idle periods only gate the background sweep.
 2. **Archive & clean** is for administrators. A manual retry bypasses automatic checkpoint retry backoff, retains the normal idle, lease, revision and active workflow protections, and queues durable cleanup on a remote Runner only after successful checkpointing. If the archive is too large, files remain in place.
 3. **Discard files** requires an administrator, an existing failed archive, an idle checkout and a second confirmation by typing the Run ID. It permanently removes unarchived changes. There is no bulk discard action. An earlier checkpoint may contain an older version.
 

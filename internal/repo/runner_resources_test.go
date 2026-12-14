@@ -49,6 +49,35 @@ func TestFailedArchiveCleanupClaim(t *testing.T) {
 	}
 }
 
+func TestWorkspaceArchiveReadyMirrorsClaimIdleWindows(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	run := func(kind, status string, updated time.Time, parent string) domain.Run {
+		return domain.Run{Kind: kind, Status: status, WorkflowID: "wf", UpdatedAt: updated,
+			ExecutionContext: domain.TelemetryContext{ParentRunID: parent}}
+	}
+	for _, tc := range []struct {
+		name string
+		run  domain.Run
+		meta WorkspaceCheckpoint
+		want bool
+	}{
+		{"sop failed recent", run("workflow", "failed", now.Add(-30*time.Minute), ""), WorkspaceCheckpoint{LastUsedAt: now.Add(-2 * time.Hour)}, false},
+		{"sop failed recent last use", run("workflow", "failed", now.Add(-2*time.Hour), ""), WorkspaceCheckpoint{LastUsedAt: now.Add(-30 * time.Minute)}, false},
+		{"sop failed idle hour", run("workflow", "failed", now.Add(-2*time.Hour), ""), WorkspaceCheckpoint{LastUsedAt: now.Add(-2 * time.Hour)}, true},
+		{"sop waiting idle hour", run("workflow", "waiting", now.Add(-2*time.Hour), ""), WorkspaceCheckpoint{LastUsedAt: now.Add(-time.Hour)}, true},
+		{"child run never archivable", run("workflow", "failed", now.Add(-2*time.Hour), "run-parent"), WorkspaceCheckpoint{}, false},
+		{"workspace run follows up", run(domain.RunKindWorkspace, "failed", now.Add(-2*time.Hour), ""), WorkspaceCheckpoint{FollowUp: true, LastUsedAt: now.Add(-30 * time.Minute)}, false},
+		{"workspace run follow up expired", run(domain.RunKindWorkspace, "failed", now.Add(-2*time.Hour), ""), WorkspaceCheckpoint{FollowUp: true, LastUsedAt: now.Add(-2 * time.Hour)}, true},
+		{"succeeded recent", run("workflow", "succeeded", now, ""), WorkspaceCheckpoint{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WorkspaceArchiveReady(tc.run, tc.meta, now); got != tc.want {
+				t.Fatalf("WorkspaceArchiveReady = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunnerResourceHistoryRecordsActualCleanup(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

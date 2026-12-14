@@ -198,7 +198,7 @@ func (h *runnersHandlers) resourceStates(r domain.Runner, ids []string, admin bo
 		available := !run.WorkspaceEditUntil.After(now) && !run.WorkspaceCleanupNotBefore.After(now) && (m.LeaseUntil == nil || m.LeaseUntil.Before(now))
 		inactive := run.Status != "running" && run.Status != "queued"
 		s.Release = available && (inactive && s.Task == "" || r.ID != "" && s.Task == "queued")
-		s.Archive = admin && available && inactive && s.Task == "" && run.WorkspaceCleanedAt.IsZero() && ec.ParentRunID == "" && (ec.WorkspaceRunID == "" || ec.WorkspaceRunID == run.ID)
+		s.Archive = admin && available && inactive && s.Task == "" && run.WorkspaceCleanedAt.IsZero() && ec.ParentRunID == "" && (ec.WorkspaceRunID == "" || ec.WorkspaceRunID == run.ID) && repo.WorkspaceArchiveReady(run, m, now)
 		s.Discard = s.Archive && m.Error != "" && m.SaveFailures > 0
 		out[id] = s
 	}

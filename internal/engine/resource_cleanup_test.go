@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -54,5 +55,48 @@ func TestResourceCleanupRetry(t *testing.T) {
 	}
 	if task, ok := store.RunnerTask("rt-cleanup-" + run.ID); !ok || task.Action != domain.RunnerTaskActionCleanupRun || task.RunnerID != r.ID {
 		t.Fatal("missing cleanup")
+	}
+}
+
+// A run that just finished is protected from the automatic idle sweep, but the
+// resource console's explicit administrator release must still reclaim it:
+// revision, edit-window, lease and active-node guards remain in force.
+func TestReclaimRunContainerAdminReleaseBypassesIdleTTL(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	e := New(store, runtime.NewManager(t.TempDir()))
+	now := time.Now().UTC()
+
+	run := domain.Run{ID: "run-local-release", Status: "succeeded"}
+	if err = store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	run, _ = store.RunState(run.ID)
+	if e.reclaimRunContainer(t.Context(), run.ID, now, false) {
+		t.Fatal("automatic reclaim accepted a run that is still inside its idle TTL")
+	}
+	if !e.reclaimRunContainer(t.Context(), run.ID, now, true) {
+		t.Fatal("administrator release refused a just-finished run")
+	}
+
+	blocked := domain.Run{ID: "run-local-release-blocked", Status: "succeeded", WorkspaceCleanupNotBefore: now.Add(time.Hour)}
+	if err = store.PutRun(blocked); err != nil {
+		t.Fatal(err)
+	}
+	blocked, _ = store.RunState(blocked.ID)
+	if e.reclaimRunContainer(t.Context(), blocked.ID, now, true) {
+		t.Fatal("administrator release ignored the edit window")
+	}
+
+	active := domain.Run{ID: "run-local-release-active", Status: "running"}
+	if err = store.PutRun(active); err != nil {
+		t.Fatal(err)
+	}
+	active, _ = store.RunState(active.ID)
+	if e.reclaimRunContainer(t.Context(), active.ID, now, true) {
+		t.Fatal("administrator release accepted a running run")
 	}
 }
