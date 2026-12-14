@@ -1,6 +1,6 @@
 # LoopForge 开源分支的架构与改造范围
 
-更新于 2026 年 12 月 13 日。开源起点为 Tencent/LoopForge 的 `0bc5e434`，本轮工作分支为 `codex/opensource-workbench-20261212`。本地重写版与远端实验版仅用于对比。第一次改造的[工作台计划](opensource-workbench-plan.zh-CN.md)和第二轮[运行时计划](opensource-runtime-plan.zh-CN.md)分别列出了验收与回退条件。
+更新于 2026 年 12 月 14 日。开源起点为 Tencent/LoopForge 的 `0bc5e434`，本轮工作分支为 `codex/opensource-workbench-20261212`。本地重写版与远端实验版仅用于对比。第一次改造的[工作台计划](opensource-workbench-plan.zh-CN.md)和第二轮[运行时计划](opensource-runtime-plan.zh-CN.md)分别列出了验收与回退条件。
 
 ## 当前判断
 
@@ -124,8 +124,12 @@ flowchart TB
 |平台服务|Gin 处理会话与输入，应用模块做用例编排，领域规则检查状态与权限，Repo 通过 GORM 读写。旧 HTTP 处理器仍包含部分业务决策。|新能力通过窄接口注入。服务端插件登记、页面扩展与 MCP 工具已有独立入口。高权限连接器使用编译期注册，不加载任意代码。|
 |数据库|[模型归属表](schema-ownership.zh-CN.md)由 GORM 实际表名和主键生成，自动检查重复注册。仓库、执行环境、流程、修订、能力和调度已拆分访问代码。项目可见性先进入仓库查询，再核对反序列化数据。|仍有历史 JSON 和冗余列。新表用明确的主键与索引。拆旧字段按添加、兼容读写、分批回填、核对数量和摘要、切读、观察、最后删除的顺序实施。旧程序退役前保留旧列。[升级路径](upgrade-runtime.zh-CN.md)区分单机和多实例。|
 |外部系统|[连接目录](../internal/integrations/catalog.go)在本地读取授权与绑定。[工单注册表](../internal/tracker/issue_connector.go)同时供导入、定时拉取、澄清评论和回写调用。|Git、合并请求、附件、沙箱是不同协议。共用项目、权限和能力发现，凭据与执行逻辑各自隔离。一个 GitLab 工单令牌不自动授权代码访问。设定绑定不等于远端探测成功。|
-|执行|[资源目录](../internal/engine/execution_resources.go)依据项目权限展示机器归属、运行驱动和在线状态。平台主机或回连 Runner 承载任务，Docker 和原生驱动决定工作区隔离。|[OpenSandbox](opensandbox-kubernetes.zh-CN.md)可以管理专用池或接入已授权的存量沙箱。外部资源保留其所有者的生命周期。K8s 由 OpenSandbox 管理。当前池容量固定，尚无按任务创建 Pod 和弹性扩缩的策略。|
+|执行|[资源目录](../internal/engine/execution_resources.go)依据项目权限展示机器归属、运行驱动和在线状态。平台主机或回连 Runner 承载任务，Docker 和原生驱动决定工作区隔离。|[OpenSandbox](opensandbox-kubernetes.zh-CN.md)可以管理专用池或接入已授权的存量沙箱。外部资源保留其所有者的生命周期。K8s 由 OpenSandbox 管理。默认固定容量，可配置托管池上限，负载增加时保留一台备用 Runner，空闲多余实例到期退出。|
 |小队|[PM 协调器](squad-coordinator.zh-CN.md)根据任务依赖和当前版本产生交接建议。规划器可结合项目资产、记忆、历史表现和 RSI 发现，生成 LOOP 和角色分工。|成员确认才可推进。一次交接一项。对话内容本身不能改变审批或执行状态。复盘建议有候选、验证和发布边界。|
+
+## 流程试用和发布
+
+`internal/application/rollout` 负责校验评测版本、成对回放、确认试用、自动或人工发布和退化回退。HTTP 层检查操作者和项目写权限，调度端使用同一服务。引擎基于已发布的资产重建候选，存储层按流程版本抢占启动权。授权变更、重复请求或启动回执不明时不会再付费启动。对照组与试用组各至少完成 5 次，试用按 20% 分流，样本不足时继续观察。超过验证窗口、退化或样本身份无法核实会停止试用。
 
 ## 技术取舍与验收
 

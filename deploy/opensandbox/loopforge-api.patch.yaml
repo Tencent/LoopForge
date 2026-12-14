@@ -30,6 +30,8 @@ spec:
               value: engineering-prod
             - name: AGENTFLOW_OPENSANDBOX_IMAGE
               value: registry.example.com/loopforge/runner:v1
+            # Optional AGENTFLOW_OPENSANDBOX_MAX_SIZE keeps one idle
+            # spare under load, up to this ceiling. Omit for fixed size.
             - name: AGENTFLOW_OPENSANDBOX_SIZE
               value: "1"
             - name: AGENTFLOW_OPENSANDBOX_CPU

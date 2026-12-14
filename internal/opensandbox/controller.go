@@ -42,7 +42,7 @@ func (c *Controller) Run(ctx context.Context) {
 		log.Printf("OpenSandbox pool=%s external attachments only", c.cfg.pool)
 		return
 	}
-	log.Printf("OpenSandbox pool=%s target=%d ttl=%s", c.cfg.pool, c.cfg.size, c.cfg.ttl)
+	log.Printf("OpenSandbox pool=%s size=%d ceiling=%d ttl=%s", c.cfg.pool, c.cfg.size, max(c.cfg.size, c.cfg.maxSize), c.cfg.ttl)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -58,6 +58,24 @@ func (c *Controller) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// target keeps a single spare for new assignments once a managed pool is
+// saturated. Count occupied Runners once, regardless of their queue lengths.
+// Pinned tasks stay on their original machine. Draining (SIZE=0) wins over
+// the ceiling and never provisions capacity, even with outstanding work.
+func (c *Config) target(live []sandbox, online map[string]bool, loads map[string]int64) int {
+	if c.size == 0 || c.maxSize <= c.size {
+		return c.size
+	}
+	busy := 0
+	for _, s := range live {
+		id := s.Metadata[runnerKey]
+		if s.Status.State == "Running" && online[id] && loads[id] > 0 {
+			busy++
+		}
+	}
+	return min(c.maxSize, max(c.size, busy+1))
 }
 
 // Reconcile is invoked serially. Observe before issuing a POST, including
@@ -100,6 +118,7 @@ func (c *Controller) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		target := c.cfg.target(live, online, loads)
 		// Stable selection avoids rotating replicas on every reordered list.
 		slices.SortFunc(live, func(a, b sandbox) int {
 			// Busy machines already consume target capacity. Count them first
@@ -135,7 +154,7 @@ func (c *Controller) Reconcile(ctx context.Context) error {
 			}
 			// Never withdraw a lease from a Runner with a backlog or active task.
 			kept++
-			if kept > c.cfg.size && loads[id] == 0 {
+			if kept > target && loads[id] == 0 {
 				continue
 			}
 			if s.ExpiresAt.Sub(now) <= c.cfg.ttl/2 {
@@ -147,7 +166,7 @@ func (c *Controller) Reconcile(ctx context.Context) error {
 		if len(problems) > 0 {
 			return errors.Join(problems...)
 		}
-		if len(live) >= c.cfg.size || now.Before(c.nextCreate) {
+		if len(live) >= target || now.Before(c.nextCreate) {
 			return nil
 		}
 		// At most one new Pod per pass, even on repeated provision failures.

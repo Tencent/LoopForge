@@ -32,7 +32,7 @@ type Config struct {
 	projects                                               []string
 	attachOnly                                             bool
 	endpoint, key, pool, server, label, image, cpu, memory string
-	size                                                   int
+	size, maxSize                                          int
 	ttl                                                    time.Duration
 }
 
@@ -90,7 +90,7 @@ func FromEnv() (*Config, error) {
 		return nil, err
 	}
 	if len(c.attached) > 0 && c.image == "" {
-		if get("SIZE") != "" && get("SIZE") != "0" {
+		if (get("SIZE") != "" && get("SIZE") != "0") || get("MAX_SIZE") != "" {
 			return nil, errors.New("OpenSandbox requires IMAGE for a managed pool")
 		}
 		c.attachOnly = true
@@ -99,6 +99,11 @@ func FromEnv() (*Config, error) {
 	var err error
 	if c.size, err = strconv.Atoi(get("SIZE")); err != nil || c.size < 0 || c.size > 32 {
 		return nil, errors.New("OpenSandbox SIZE must be 0..32")
+	}
+	if v := get("MAX_SIZE"); v != "" {
+		if c.maxSize, err = strconv.Atoi(v); err != nil || c.maxSize < c.size || c.maxSize > 32 || c.maxSize < 0 {
+			return nil, errors.New("OpenSandbox MAX_SIZE must be between SIZE and 32")
+		}
 	}
 	if v := get("TTL"); v != "" {
 		if c.ttl, err = time.ParseDuration(v); err != nil || c.ttl < 20*time.Minute || c.ttl > 24*time.Hour {

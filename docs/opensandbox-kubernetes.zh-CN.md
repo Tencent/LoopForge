@@ -2,7 +2,7 @@
 
 LoopForge 的 API 实例负责通过 [OpenSandbox Lifecycle API](https://github.com/opensandbox-group/OpenSandbox/blob/main/specs/sandbox-lifecycle.yml) 维持指定数量的 Runner。OpenSandbox Server 在云上 K8s 创建沙箱。沙箱内的 Runner 主动通过 HTTPS / WebSocket 回连 LoopForge，继续使用现有的任务租约、审批、产物和会话路由。LoopForge 无需 kubeconfig，沙箱也无需开放入站端口。
 
-这是固定容量的执行池，一个沙箱可连续服务多个任务，单机并发固定为 1。只让同一信任域的项目共享池。对于需要每个任务独立 Pod、持久工作盘或自动扩容的场景，暂不采用本配置。
+默认使用固定容量，也可按负载增加备用 Runner。一个沙箱可连续服务多个任务，单机并发固定为 1。只让同一信任域的项目共享池。对于需要每个任务独立 Pod、持久工作盘或从零唤醒的场景，暂不采用本配置。
 
 ## 私有证书
 
@@ -37,6 +37,8 @@ bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --ro-bind / / --t
 参考 [API Deployment 补丁](../deploy/opensandbox/loopforge-api.patch.yaml) 替换容器名、域名、服务凭据引用、项目 ID 和镜像。通过已有密钥系统提供 Secret。不要把实际密钥写进 YAML、日志或命令行。所有同库 API 实例使用相同配置。Worker 只配置前三项云端路由变量，无需 OpenSandbox 密钥。不同集群或数据库须使用独立 POOL 名称和专用标签。
 
 - 未设置 AGENTFLOW_OPENSANDBOX_ENDPOINT 时控制器关闭。启用时必须逐项指定项目 ID，不接受通配符 *，并设置 AGENTFLOW_LOCAL_EXECUTION=false。现有个人执行机和显式绑定规则见[云端执行池](cloud-pool.zh-CN.md)。
+- 可选的 `AGENTFLOW_OPENSANDBOX_MAX_SIZE` 介于 SIZE 和 32 之间。不填时维持固定容量。若 SIZE 为 1、MAX_SIZE 为 3，第一台在线 Runner 正忙时补到 2 台，两台正忙时补到 3 台。控制器每轮最多请求一台，创建中的实例占用上限。已有任务与其工作区保持绑定，新任务才能使用新增容量。多余空闲实例停止续租，按服务端到期时间退出。已有外部沙箱不会参与扩容或续租。SIZE 设为 0 时始终停止创建。
+- 若需额外容量，先确认平台配额和费用。此设置仅调整 OpenSandbox 托管实例的目标数，不增减 Kubernetes 节点。待审批期间如需长期保留工作目录，请启用持久工作区或检查点，并核对保存和恢复行为。
 - SIZE 为 0 至 32。初次使用建议 1。CPU 默认 1，支持 500m 等格式。MEMORY 默认 2Gi。TTL 默认 1h，范围 20m 至 24h，表示续租周期上限，健康实例可多次续租。
 - 每 30 秒盘点一次，同库 API 通过 MySQL 命名锁串行调整，每轮最多创建一个沙箱。新 Runner 需在 10 分钟内用签名票据注册。服务端固定 ID、标签和并发数，拒绝重复注册。会话每次心跳延长 5 分钟。进程重启后，若同一个 Pod 的状态文件仍存在、服务地址相符且会话未过期，Runner 会恢复原会话。若 Pod 已重建、状态文件丢失或会话过期，必须等待控制器配置新实例。注销会清除凭据并保留已用注册 ID。受管 Runner 只领取明确指向本机的任务。控制面 API Key 与平台共享引导密钥均不下发。
 - 续租时检查在线状态和排队、运行中的任务。未注册的沙箱由平台 TTL 兜底回收。会话已过期的实例即使还有队列也不会无限续租，需核对失去工作区的任务。部署时应保留空闲数据库连接供持锁期间的状态查询使用。清单不完整、所有权不符或数据库不可用时中止本轮。控制器不发送删除请求。超过 TTL 的控制面故障会造成工作区丢失，须确保关键产物已持久化。监控 OpenSandbox 日志、Pod 配额、到期余量及 Runner 心跳。

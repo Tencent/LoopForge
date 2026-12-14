@@ -17,7 +17,7 @@ import (
 func testConfig(t *testing.T) *Config {
 	t.Helper()
 	for k, v := range map[string]string{
-		"BWRAP_PROC": "", "CA_FILE": "", "ENDPOINT": "https://cloud.invalid/v1", "API_KEY": strings.Repeat("x", 32), "SERVER": "", "RUNNER_SERVER": "https://lf.invalid", "POOL": "test-a", "IMAGE": "lf/runner:test", "SIZE": "1", "TTL": "1h", "CPU": "", "MEMORY": "",
+		"MAX_SIZE": "", "BWRAP_PROC": "", "CA_FILE": "", "ENDPOINT": "https://cloud.invalid/v1", "API_KEY": strings.Repeat("x", 32), "SERVER": "", "RUNNER_SERVER": "https://lf.invalid", "POOL": "test-a", "IMAGE": "lf/runner:test", "SIZE": "1", "TTL": "1h", "CPU": "", "MEMORY": "",
 	} {
 		t.Setenv("AGENTFLOW_OPENSANDBOX_"+k, v)
 	}
