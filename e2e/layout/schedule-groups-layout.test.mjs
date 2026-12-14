@@ -7,6 +7,8 @@ import { chromium } from '@playwright/test';
 test('AI schedule group names and counts fit narrow cards with visible keyboard focus', async (t) => {
   const context = vm.createContext({
     window: { addEventListener() {} },
+    // sync-schedule.js labels timings through the page's lfT i18n helper.
+    lfT: zh => zh,
     escapeHTML: value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
     knownTime: () => null,
   });
