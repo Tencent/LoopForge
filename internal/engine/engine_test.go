@@ -1465,6 +1465,7 @@ func TestRunWaitsForGateAndCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, s, r.ID, "succeeded")
+	waitForSchedulerExit(t, e, r.ID)
 }
 
 func TestHumanGateFailureWaitsForApprove(t *testing.T) {
@@ -2834,6 +2835,19 @@ func waitFor(t *testing.T, s *repo.Store, id, want string) {
 		details[nodeID] = node.Status + ": " + node.Error
 	}
 	t.Fatalf("run status = %s, want %s; nodes=%+v", r.Status, want, details)
+}
+
+// WorkspaceCleanedAt marks a cleanup claim before the files are removed.
+// These tests own a TempDir and must wait until the scheduler is done using it.
+func waitForSchedulerExit(t *testing.T, e *Engine, id string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for e.isRunSchedulerActive(id) {
+		if time.Now().After(deadline) {
+			t.Fatalf("scheduler for %s has not stopped", id)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func waitForWorkspaceCleanup(t *testing.T, s *repo.Store, id string) domain.Run {

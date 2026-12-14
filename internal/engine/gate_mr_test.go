@@ -245,6 +245,7 @@ func TestMRGateRunsInTheNodeLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, s, r.ID, "succeeded")
+	waitForSchedulerExit(t, e, r.ID)
 	current, _ := s.Run(r.ID)
 	passed := false
 	for _, event := range current.Telemetry {

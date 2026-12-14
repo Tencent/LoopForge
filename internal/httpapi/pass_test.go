@@ -78,6 +78,15 @@ func TestPassFailedScriptContinuesDownstreamHTTP(t *testing.T) {
 		t.Fatalf("pass response = %+v", resp)
 	}
 	final := waitRunStatus(t, s, run.ID, "succeeded")
+	// The terminal status is persisted before workspace cleanup. Keep the
+	// test store and TempDir alive until the scheduler releases the checkout.
+	deadline := time.Now().Add(8 * time.Second)
+	for e.ActiveRunCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("workspace cleanup did not finish after pass")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	if final.Nodes["hard"].Status != "succeeded" || final.Nodes["next"].Status != "succeeded" {
 		t.Fatalf("nodes after pass: hard=%+v next=%+v", final.Nodes["hard"], final.Nodes["next"])
 	}
