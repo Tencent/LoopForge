@@ -55,6 +55,17 @@ test('artifact sizes use the unit that fits instead of rounding every file up to
   assert.equal(app.evaluate('artifactSizeText(5 * 1024 * 1024)'), '5.0 MB');
 });
 
+test('artifact rows and the prototype header use the same size unit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const row = app.evaluate('nodeArtifactCardHTML({id:"a1",name:"result.md",size:13})');
+  assert.match(row, /13 B/);
+  assert.doesNotMatch(row, /1 KB/);
+  const proto = app.evaluate(`runHtmlPrototypePreviewHTML({id:"r1",workflowSnapshot:{}}, [{id:"h1",name:"page.html",kind:"html",size:13}], 0)`);
+  assert.match(proto, /13 B/);
+  assert.doesNotMatch(proto, /1 KB/);
+});
+
 // The approvals list is built from /api/runs, whose workflow snapshot carries no
 // nodes; a paused run therefore fell back to the generic "确认" label instead of
 // the step it actually stopped at.
@@ -84,6 +95,27 @@ test('a paused run names the step it stopped at, not the generic approval label'
   const meta = card.querySelector('.ap-meta').textContent.replace(/\s+/g, ' ');
   assert.match(meta, /暂停于「slow」/);
   assert.doesNotMatch(meta, /暂停于「确认」/);
+});
+
+test('English mode still translates built-in and generic LOOP names', async (t) => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  const welcome = { id: 'welcome-workflow', name: '平台验收 · 脚本与审批', projectId: 'platform', nodes: [], edges: [] };
+  const cardHTML = app.evaluate(`sopCardTitle(${JSON.stringify(welcome)})`);
+  const { dom: cardDom, host: card } = await translatedInEnglish(cardHTML);
+  t.after(() => cardDom.window.close());
+  assert.equal(card.querySelector('h3').textContent, 'Platform check · script & approval');
+  app.evaluate(`state.workflow=${JSON.stringify(welcome)}; renderFlowHeader();`);
+  const header = app.document.getElementById('flowCommandTitle');
+  assert.equal(header.hasAttribute('data-i18n-skip'), false);
+  assert.equal(header.textContent, 'Platform check · script & approval');
+
+  // Generic templates are platform copy too, not a name a user typed.
+  const generic = { id: 'generic-frontend-delivery', name: '通用前端交付 LOOP', generic: true, nodes: [], edges: [] };
+  const genericHTML = app.evaluate(`sopCardTitle(${JSON.stringify(generic)})`);
+  const { dom: genericDom, host: genericCard } = await translatedInEnglish(genericHTML);
+  t.after(() => genericDom.window.close());
+  assert.equal(genericCard.querySelector('h3').textContent, 'Generic frontend delivery LOOP');
 });
 
 // Names people typed are data: English mode must show them as typed. The LOOP

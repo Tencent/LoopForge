@@ -3281,7 +3281,7 @@ function nodeArtifactCardHTML(artifact,final=false){
   return `<button type="button" class="node-artifact-card" data-artifact="${escapeHTML(artifact.id)}" title="${escapeHTML(artifact.path||name)}">
     <span class="artifact-file-icon${isHtml?' is-html':''}" aria-hidden="true">${escapeHTML(extension||'FILE')}</span>
     <span class="node-artifact-info"><b data-i18n-data>${escapeHTML(name)}</b>
-      <small data-i18n-data>${final?lfT('最终版','Final')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt)+' · ':''}${Math.max(1,Math.ceil((artifact.size||0)/1024))} KB</small>
+      <small data-i18n-data>${final?lfT('最终版','Final')+' · ':''}${artifact.attempt?lfT('第 '+artifact.attempt+' 次执行','Attempt '+artifact.attempt)+' · ':''}${escapeHTML(artifactSizeText(artifact.size))}</small>
     </span>
     <span class="node-artifact-open" data-i18n-data>${isHtml?lfT('交互预览','Interactive preview'):lfT('预览','Preview')} ›</span>
   </button>`;
@@ -4094,7 +4094,6 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
     const label=a.name||a.path||`原型 ${i+1}`;
     return `<button type="button" class="button quiet small${i===idx?' is-active':''}" ${selectAttr}="${i}">${escapeHTML(label)}</button>`;
   }).join('')}</div>`:'';
-  const sizeKB=Math.max(1,Math.ceil((active.size||0)/1024));
   const extraClass=opts.className?` ${opts.className}`:'';
   return `<section class="issue-proto-section${extraClass}" aria-label="HTML 原型交付物">
     <div class="issue-proto-head">
@@ -4102,7 +4101,7 @@ function runHtmlPrototypePreviewHTML(run,artifacts,activeIdx,opts={}){
         <span class="req-asset-kind-pill" data-kind="html">HTML 原型</span>
         <b title="${escapeHTML(active.path||active.name||'')}">${escapeHTML(active.name||active.path||'HTML 原型')}</b>
         ${nodeName?`<span class="req-asset-size">${escapeHTML(nodeName)}</span>`:''}
-        <span class="req-asset-size">attempt ${active.attempt||1} · ${sizeKB} KB</span>
+        <span class="req-asset-size">attempt ${active.attempt||1} · ${escapeHTML(artifactSizeText(active.size))}</span>
       </div>
       <div class="issue-proto-actions">
         <button type="button" class="button ghost small" data-artifact="${escapeHTML(active.id)}">放大预览</button>
@@ -4148,8 +4147,7 @@ async function previewArtifact(run,artifactId,opener){
   });
   try{
     const renderDownloadOnly=reason=>{
-      const sizeKB=Math.max(1,Math.ceil((artifact.size||0)/1024));
-      const size=sizeKB>=1024?`${(sizeKB/1024).toFixed(1)} MB`:`${sizeKB} KB`;
+      const size=artifactSizeText(artifact.size);
       host.innerHTML=`
         <div class="artifact-preview-toolbar">
           <div class="artifact-toolbar-left">

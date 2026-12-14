@@ -768,6 +768,12 @@ function workflowDisplayName(workflow){
   const name=workflow.name||workflow.id;
   return workflow.id==='welcome-workflow'&&name==='平台验收 · 脚本与审批'?lfT(name,'Platform check · script & approval'):name;
 }
+// Platform-provided names (the welcome LOOP and the generic templates) are UI
+// copy and still follow the interface language; only names people typed are
+// shown exactly as entered in English mode.
+function workflowNameIsBuiltin(workflow){
+  return Boolean(workflow)&&(workflow.id==='welcome-workflow'||workflow.generic===true||(workflow.projectId||'')==='platform');
+}
 function workflowStepDisplayName(workflow,node){
   const name=node?.name||node?.id||'';
   if(workflow?.id!=='welcome-workflow')return name;
