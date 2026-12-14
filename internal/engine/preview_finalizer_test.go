@@ -122,6 +122,17 @@ func TestReadyPreviewReleasesWorkspaceCleanup(t *testing.T) {
 	if cleaned.WorkspaceCleanedAt.IsZero() {
 		t.Fatal("ready preview should release workspace cleanup")
 	}
+	// WorkspaceCleanedAt records the claim. The finalizer that won the claim
+	// may still be touching the directory. Join it before verifying removal
+	// and before testing.T or the store tear down the shared resources.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := engine.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("workspace still present after preview cleanup: %v", err)
+	}
 }
 
 func TestBeginFinalizationSkipsNonFrontendWorkspace(t *testing.T) {

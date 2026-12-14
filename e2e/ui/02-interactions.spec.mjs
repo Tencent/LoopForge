@@ -84,9 +84,13 @@ test('requirement composer: create, find and dispatch a requirement from its dra
   await page.goto(`/?projectId=${encodeURIComponent(cfg.projectId)}#/runs/${encodeURIComponent(runId)}`);
   const runHeader = page.locator('.run-header-main');
   await expect(runHeader.getByRole('heading', { level: 2 })).toHaveText(title);
-  await expect(runHeader.locator('.run-header-copy')).toHaveText(description);
-  await runHeader.getByText('展开全文', { exact: true }).click();
-  await expect(runHeader.getByText('收起全文', { exact: true })).toBeVisible();
+  const info = page.locator('#runDetail .run-info');
+  await info.getByText('运行信息', { exact: true }).click();
+  await expect(info.locator('.run-header-copy')).toHaveText(description);
+  await info.getByText('展开全文', { exact: true }).click();
+  await expect(info.getByText('收起全文', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(info.locator('.run-info-panel')).toBeHidden();
   expect(errors).toEqual([]);
 });
 
