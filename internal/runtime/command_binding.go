@@ -60,9 +60,7 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 		}
 	}
 	if !gitBinding {
-		bound.environment["GIT_CONFIG_COUNT"] = "1"
-		bound.environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-		bound.environment["GIT_CONFIG_VALUE_0"] = ""
+		setGitCredentialHelper(bound.environment, "")
 		bound.environment["GIT_CONFIG_GLOBAL"] = os.DevNull
 		bound.environment["GIT_CONFIG_SYSTEM"] = os.DevNull
 	}
@@ -315,6 +313,26 @@ func privateHomePaths(sandbox Sandbox, workspace string, command CommandSpec) (h
 	return host, host
 }
 
+// Git before 2.31 ignores GIT_CONFIG_COUNT. Also pass the same reset and
+// helper in the legacy format Git uses to propagate -c to its subprocesses.
+// Both lists begin with a reset, so newer Git only runs the helper once.
+func setGitCredentialHelper(env map[string]string, helper string) {
+	env["GIT_CONFIG_COUNT"] = "1"
+	env["GIT_CONFIG_KEY_0"] = "credential.helper"
+	env["GIT_CONFIG_VALUE_0"] = ""
+	env["GIT_CONFIG_PARAMETERS"] = "'credential.helper='"
+	if helper == "" {
+		delete(env, "GIT_CONFIG_KEY_1")
+		delete(env, "GIT_CONFIG_VALUE_1")
+		return
+	}
+	env["GIT_CONFIG_COUNT"] = "2"
+	env["GIT_CONFIG_KEY_1"] = "credential.helper"
+	env["GIT_CONFIG_VALUE_1"] = helper
+	// Git's sq_dequote accepts '\'' for an apostrophe, not shellSingleQuote's '"'"'.
+	env["GIT_CONFIG_PARAMETERS"] += " 'credential.helper=" + strings.ReplaceAll(helper, "'", "'\\''") + "'"
+}
+
 // bindWorkspaceGitEnvironment installs the standard host-scoped helper.
 // It requests credentials through a live relay rather than writing tokens.
 func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace string, environment map[string]string, credentials RunCredentials) error {
@@ -353,11 +371,9 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	gateway := strings.TrimSpace(environment[SessionGatewayEnv])
 	hosts := workspaceGitHosts(credentials.GitHTTPHosts)
 	environment[GitHostsEnv] = hosts
-	environment["GIT_CONFIG_COUNT"] = "1"
-	environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-	environment["GIT_CONFIG_VALUE_0"] = ""
 	environment[workspaceGitBinsEnv] = ""
 	if gateway == "" || hosts == "" {
+		setGitCredentialHelper(environment, "")
 		delete(environment, SessionGatewayEnv)
 		environment[GitHostsEnv] = ""
 		return nil
@@ -369,13 +385,7 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	}
 	bin := filepath.Join(tools, "bin")
 	helper := filepath.Join(bin, "agentflow-helper")
-	// The empty helper entry drops every helper configured before it (system,
-	// global, repository), so a stored credential never answers instead.
-	environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-	environment["GIT_CONFIG_VALUE_0"] = ""
-	environment["GIT_CONFIG_KEY_1"] = "credential.helper"
-	environment["GIT_CONFIG_VALUE_1"] = "!" + shellSingleQuote(helper) + " git-credential"
-	environment["GIT_CONFIG_COUNT"] = "2"
+	setGitCredentialHelper(environment, "!"+shellSingleQuote(helper)+" git-credential")
 	bins := bin
 	if hasPlainHTTP {
 		environment[workspaceGitHTTPOriginEnv] = ""
