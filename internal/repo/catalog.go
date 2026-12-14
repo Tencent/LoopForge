@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
@@ -100,10 +101,32 @@ func (r *CatalogRepo) Agent(id string) (domain.AgentDefinition, bool) {
 	return payloadOne[domain.AgentDefinition](r.DB, "agents", id)
 }
 
+// catalogName trims a catalog asset name and rejects the forms that render as
+// an unnamed row: blank text and embedded control characters. Handlers check
+// the same input, but the repo is also reached by sharing transitions, the
+// generic template clone and the OpenTest seed, which must not store either.
+func catalogName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("name is required")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", errors.New("name must not contain control characters")
+		}
+	}
+	return name, nil
+}
+
 func (r *CatalogRepo) PutAgent(v domain.AgentDefinition) error {
-	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.Name) == "" {
+	if strings.TrimSpace(v.ID) == "" {
 		return errors.New("agent id and name are required")
 	}
+	name, err := catalogName(v.Name)
+	if err != nil {
+		return fmt.Errorf("agent name: %w", err)
+	}
+	v.Name = name
 	if v.Loop.Enabled {
 		if v.Loop.MaxIterations < 1 || v.Loop.MaxIterations > 12 {
 			return errors.New("agent loop maxIterations must be between 1 and 12")
@@ -183,6 +206,11 @@ func (r *CatalogRepo) Rule(id string) (domain.RuleDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutRule(v domain.RuleDefinition) error {
+	name, err := catalogName(v.Name)
+	if err != nil {
+		return fmt.Errorf("rule name: %w", err)
+	}
+	v.Name = name
 	v.UpdatedAt = time.Now().UTC()
 	return upsert(r.DB, "rules", map[string]any{
 		"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt),
@@ -205,6 +233,11 @@ func (r *CatalogRepo) Skill(id string) (domain.SkillDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutSkill(v domain.SkillDefinition) error {
+	name, err := catalogName(v.Name)
+	if err != nil {
+		return fmt.Errorf("skill name: %w", err)
+	}
+	v.Name = name
 	v.UpdatedAt = time.Now().UTC()
 	return upsert(r.DB, "skills", map[string]any{
 		"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt),

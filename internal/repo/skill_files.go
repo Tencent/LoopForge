@@ -103,6 +103,11 @@ var ErrSkillChanged = errors.New("skill changed")
 // CreateSkill stores an optional initial body as SKILL.md in the file table.
 func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
 	v.FileRefs = nil
+	name, err := catalogName(v.Name)
+	if err != nil {
+		return fmt.Errorf("skill name: %w", err)
+	}
+	v.Name = name
 	if v.Content == "" {
 		v.UpdatedAt = time.Now().UTC()
 		return insertSkill(r.DB, v)
@@ -126,9 +131,14 @@ func insertSkill(tx *gorm.DB, v domain.SkillDefinition) error {
 // half-replaced files. Creation requires a new id. Updates require the
 // authorized snapshot to still match the stored project and revision.
 func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFileInput, create bool) error {
-	if v.ID == "" || v.Name == "" {
+	if v.ID == "" {
 		return errors.New("skill id and name are required")
 	}
+	name, err := catalogName(v.Name)
+	if err != nil {
+		return fmt.Errorf("skill name: %w", err)
+	}
+	v.Name = name
 	if len(files) == 0 {
 		return errors.New("no skill files to store")
 	}
