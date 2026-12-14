@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -466,8 +467,8 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
-			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
+		if notice := run.AdmissionNoticeEventType(); notice != "" {
+			if err := r.loadRunViewEvent(&run, notice, "seq DESC"); err != nil {
 				return domain.Run{}, false
 			}
 		}
@@ -477,7 +478,23 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 			}
 		}
 	}
+	run.Events = r.VisibleAdmissionEvents(run)
 	return run, true
+}
+
+// VisibleAdmissionEvents hides a settled archive warning in detail and live
+// views while preserving the release decision in the event history.
+func (r *RunsRepo) VisibleAdmissionEvents(run domain.Run) []domain.RunEvent {
+	isRelease := func(event domain.RunEvent) bool { return event.Type == domain.RunEventAdmissionReleased }
+	if !slices.ContainsFunc(run.Events, isRelease) {
+		return run.Events
+	}
+	if run.AdmissionNoticeEventType() == domain.RunEventAdmissionReleased {
+		if checkpoint, ok := r.WorkspaceCheckpoint(run.ID); ok && checkpoint.Error != "" {
+			return run.Events
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(run.Events), isRelease)
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
@@ -571,6 +588,22 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 		return nil
 	}
 	return ids
+}
+
+// CancelledRunIDsAwaitingEvent lists the cancelled runs whose workspace
+// cleanup was claimed at or after since and that have an awaiting event with
+// no closing event after it. The cancelled-status index bounds the runs read;
+// each run's events are reached through the (run_id, seq) primary key.
+func (r *RunsRepo) CancelledRunIDsAwaitingEvent(since time.Time, awaiting string, closing ...string) ([]string, error) {
+	later := r.DB.Table("run_events AS closing").Select("1").
+		Where("closing.run_id = awaiting.run_id AND closing.seq > awaiting.seq AND closing.type IN ?", closing)
+	open := r.DB.Table("run_events AS awaiting").Select("1").
+		Where("awaiting.run_id = runs.id AND awaiting.type = ?", awaiting).
+		Where("NOT EXISTS (?)", later)
+	var ids []string
+	err := r.DB.Model(&runRow{}).Where("runs.status = ? AND runs.workspace_cleaned_at >= ?", "cancelled", since.UTC()).
+		Where("EXISTS (?)", open).Order("runs.workspace_cleaned_at").Pluck("runs.id", &ids).Error
+	return ids, err
 }
 
 // LiveSandboxRunIDs protects existing workspaces and those being restored

@@ -77,6 +77,9 @@ func TestSOPDesignerConversationIsPrivateAndServerOwned(t *testing.T) {
 	if !strings.Contains(system, "AI 编排助手") || strings.Contains(system, "workbench_workspace_open") {
 		t.Fatalf("designer turn did not use its own system prompt: %s", system)
 	}
+	if !strings.Contains(system, `"executionScope":"repositories"`) {
+		t.Fatalf("designer prompt does not say where repository scripts run: %s", system)
+	}
 	for _, want := range []string{"workbench-dev：开发工程师", `"id":"sop-a"`, "参考的已有 LOOP「参考流程」", "加一个评审节点"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("designer prompt lacks %q:\n%s", want, prompt)

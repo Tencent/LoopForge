@@ -2372,6 +2372,7 @@ const code = require('node:fs').readFileSync('` + appBundlePath(t) + `', 'utf8')
 const escapeHTML = value => String(value??'').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const isScriptWorkflowNode = node => node?.type==='script'||node?.type==='command';
 const lfT = zh => zh;
+const pausedPanelApplies = () => false;
 const cachedRun = () => null;
 const state = {authRequired:false, currentUser:null, data:{projects:[], issues:[]}};
 eval(code.slice(code.indexOf('function turnsExhausted('), code.indexOf('function failedNodeId(')));

@@ -92,6 +92,7 @@ func (p Planner) Plan(ctx context.Context, issue domain.Issue, in Request, req D
 	if err != nil {
 		return block(err.Error())
 	}
+	req.PreviewDraft = result.Draft
 	repositories, execution, err := p.Resolution.Resolve(req, scoped, uid)
 	if err != nil {
 		return block(err.Error())

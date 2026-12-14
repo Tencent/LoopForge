@@ -579,3 +579,62 @@ func TestOpenSandboxConversationDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectDefaultConversationSandbox(t *testing.T) {
+	h, user, s := chatSandboxFixture(t)
+	projects := &projectsHandlers{deps: h.deps}
+	save := func(field string, want int, expected string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"id":"workbench","name":"Workbench","ownerId":%d%s}`, user.ID, field)
+		c, rec := workbenchContext(user, "PUT", "/api/projects", bytes.NewBufferString(body))
+		projects.projects(c)
+		if rec.Code != want {
+			t.Fatalf("save %s: got %d: %s", field, rec.Code, rec.Body.String())
+		}
+		p, ok := h.repo.Project(s.ProjectID)
+		if !ok || p.DefaultSandboxProfileID != expected {
+			t.Fatalf("default after %s: %q", field, p.DefaultSandboxProfileID)
+		}
+	}
+	save(`,"defaultSandboxProfileId":"private"`, 400, "")
+	save(`,"defaultSandboxProfileId":"missing"`, 400, "")
+	save(`,"defaultSandboxProfileId":"business"`, 200, "business")
+	save("", 200, "business")
+	c, rec := workbenchContext(user, "DELETE", "/api/sandboxes?id=business", new(bytes.Buffer))
+	(&catalogHandlers{deps: h.deps}).sandboxes(c)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete in-use default: %d %s", rec.Code, rec.Body.String())
+	}
+	gateway := agentToolGateway{deps: h.deps}
+	if !strings.Contains(gateway.workspaceOpenDescriptorFor(s).Description, "项目默认沙箱 business") {
+		t.Fatal("missing default in workspace tool")
+	}
+	open := func(id, want string) string {
+		t.Helper()
+		bound, err := gateway.bindConversationWorkspace(context.Background(), s, workspaceOpenChoice{SandboxID: id})
+		if err != nil || bound.Run.WorkflowSnapshot.SandboxProfileID != want {
+			t.Fatalf("agent choice %q: got %q, want %q, %v", id, bound.Run.WorkflowSnapshot.SandboxProfileID, want, err)
+		}
+		return bound.Run.ID
+	}
+	first := open("shared", "business")
+	save(`,"defaultSandboxProfileId":"shared"`, 200, "shared")
+	if open("", "business") != first {
+		t.Fatal("existing workspace changed")
+	}
+	s.ChatSessionID = "pinned"
+	s.workspaceRunID = ""
+	s.SandboxProfileID = "business"
+	if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{ID: s.ChatSessionID, ProjectID: s.ProjectID, SandboxProfileID: s.SandboxProfileID}); err != nil {
+		t.Fatal(err)
+	}
+	open("shared", "business")
+	s.ChatSessionID = "fresh"
+	s.workspaceRunID = ""
+	s.SandboxProfileID = ""
+	if err := h.repo.PutAssistantSession(user.ID, domain.AssistantSession{ID: s.ChatSessionID, ProjectID: s.ProjectID}); err != nil {
+		t.Fatal(err)
+	}
+	open("", "shared")
+	save(`,"defaultSandboxProfileId":""`, 200, "")
+}

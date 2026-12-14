@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -78,6 +79,16 @@ func (r *RunsRepo) ReadWorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, b
 	}
 	return item, err == nil, err
 }
+
+func (r *RunsRepo) OwnsWorkspaceLease(ctx context.Context, runID, token string) (bool, error) {
+	var item WorkspaceCheckpoint
+	err := r.DB.WithContext(ctx).Select("run_id").Where("run_id = ? AND lease_token = ?", runID, token).Take(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (r *RunsRepo) WorkspaceCheckpointArchive(runID string) ([]byte, error) {
 	source, err := r.OpenWorkspaceCheckpointArchive(runID)
 	if err != nil {

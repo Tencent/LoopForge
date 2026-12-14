@@ -333,9 +333,7 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 		return
 	}
 	server := input.Server
-	if !validateNameLength(c, server.Name) {
-		return
-	}
+
 	baseID := strings.TrimSpace(server.ID)
 	server.MarketID = ""
 	server.Scope = strings.TrimSpace(input.Scope)
@@ -363,6 +361,9 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 		ownerKey = fmt.Sprintf("%d", user.ID)
 	} else {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择项目级或个人级"})
+		return
+	}
+	if !validateNameLength(c, server.Name) {
 		return
 	}
 	if baseID == "" {

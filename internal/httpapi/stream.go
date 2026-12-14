@@ -87,6 +87,7 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 				logDelta = logDelta[len(logDelta)-80:]
 			}
 			run = publicLiveRun(run)
+			run.Events = h.repo.VisibleAdmissionEvents(run)
 			raw, _ := json.Marshal(map[string]any{"run": run, "telemetryDelta": delta, "logDelta": logDelta})
 			_, _ = fmt.Fprintf(w, "id: %d\nevent: run\ndata: %s\n\n", run.Revision, raw)
 			c.Writer.Flush()

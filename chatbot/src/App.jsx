@@ -3389,7 +3389,7 @@ export default function App() {
             </>
           ) : dialog.type === "advanced" ? (
             <>
-              <p className="muted">默认自动使用项目配置的环境，无需选择。以下设置只影响你的界面。</p>
+              <p className="muted">首次打开工作区时优先使用手动选择的环境，其次使用项目默认沙箱。两者都未设置时由 Agent 选择。</p>
               <label className="settings-row">
                 <span>显示运行环境选择</span>
                 <HarnessSelect
@@ -3399,7 +3399,7 @@ export default function App() {
                   options={[{ value: "hide", label: "隐藏（默认）" }, { value: "show", label: "显示" }]}
                 />
               </label>
-              <p className="muted">开启后，可在项目旁调整对话的运行环境。隐藏入口不会改变已选环境或已有工作区。</p>
+              <p className="muted">开启后，点击项目名右侧的「由 Agent 选择」或环境名称即可切换。新对话的入口在输入框上方，已有对话的入口在顶部。</p>
             </>
           ) : dialog.type === "settings" ? (
             <>

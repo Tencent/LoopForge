@@ -17,6 +17,32 @@ import (
 	"agentflow/internal/gitwork"
 )
 
+func TestGitCredentialHelperLegacyParameters(t *testing.T) {
+	// Removing the indexed variables reproduces what Git 2.30 sees. A stale
+	// global helper must not answer even when no credential is bound.
+	dir := t.TempDir()
+	global := filepath.Join(dir, ".gitconfig")
+	if err := os.WriteFile(global, []byte("[credential]\n\thelper = stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	helper := "!" + shellSingleQuote("/dir with spaces/it's a helper") + " git-credential"
+	env := map[string]string{"GIT_CONFIG_PARAMETERS": "'credential.helper=old'"}
+	for _, value := range []string{helper, ""} {
+		setGitCredentialHelper(env, value)
+		cmd := exec.Command("git", "-c", "probe.extra=ok", "config", "--get-all", "credential.helper")
+		cmd.Dir = dir
+		cmd.Env = []string{"HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_PARAMETERS=" + env["GIT_CONFIG_PARAMETERS"]}
+		out, err := cmd.CombinedOutput()
+		want := "stale\n\n"
+		if value != "" {
+			want += value + "\n"
+		}
+		if err != nil || string(out) != want {
+			t.Fatalf("legacy helper sequence = %q, %v; want %q", out, err, want)
+		}
+	}
+}
+
 // A conversation workspace CLI does its own git: Git's credential helper and
 // the gh wrapper fetch the token of the exact host from the session gateway,
 // no token sits in the environment or the workspace, and the requester's

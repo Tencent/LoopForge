@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -80,8 +81,16 @@ func (e *Engine) ReleaseWorkspace(runID string) {
 	e.cleanupRunWorkspace(runID)
 }
 
-func (e *Engine) sandboxSweep(ctx context.Context) {
-	ticker := time.NewTicker(20 * time.Second)
+func (e *Engine) sandboxSweep(ctx context.Context, interval time.Duration) {
+	// Archiving can block on a workspace or a remote worker. Keep the
+	// container-only sweep running while those files wait for a checkpoint.
+	var idle sync.WaitGroup
+	if e.executes() && e.sandboxes != nil {
+		idle.Go(func() { e.sweepIdleRunContainers(ctx, interval) })
+	}
+	defer idle.Wait()
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -96,6 +105,7 @@ func (e *Engine) sandboxSweep(ctx context.Context) {
 				e.preview.Reconcile()
 			}
 			e.reconcileTerminalWorkspaceCleanup()
+			e.kickCancelledBranchRetries(time.Now().UTC())
 			e.reclaimSandboxes()
 		}
 	}
@@ -197,6 +207,52 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 	e.cleanupWorkspace(run, time.Now().UTC())
 }
 
+// The checkpoint lease still protects the retained checkout. Trim only
+// disposable caches when this run would otherwise be eligible for removal.
+func (e *Engine) pruneBuildCachesAfterCheckpointFailure(run domain.Run, token string, now time.Time, idleTimeout time.Duration) {
+	if e.sandboxes == nil || run.IsWorkspace() || run.Status != "succeeded" && run.Status != "cancelled" ||
+		e.defaultExecutionRunner(run) != "" || e.foreignWorkspaceBind(run) {
+		return
+	}
+	// The durable checkpoint lease and checkout lock protect the files.
+	// Do not hold the process-wide scheduler lock across filesystem I/O.
+	current, err := e.repo.RunWithNodes(run.ID)
+	// Terminal bookkeeping can change Revision while the checkpoint is
+	// streaming. Re-read the run and require the same execution and owner.
+	if err != nil || current.ID == "" || current.Generation != run.Generation || current.Status != run.Status ||
+		!current.WorkspaceCleanedAt.IsZero() || e.defaultExecutionRunner(current) != "" || e.foreignWorkspaceBind(current) ||
+		now.Before(current.WorkspaceCleanupNotBefore) || !e.leasedCheckpointIdle(current, token) {
+		return
+	}
+	meta, ok := e.repo.WorkspaceCheckpoint(run.ID)
+	if !ok || meta.LeaseToken != token || meta.LeaseUntil == nil || !meta.LeaseUntil.After(time.Now().UTC()) ||
+		meta.FollowUp && !meta.Released() && now.Before(meta.LastUsedAt.Add(idleTimeout)) {
+		return
+	}
+	checkouts := []string{}
+	for _, rc := range current.RepositoryContexts() {
+		if rc.WorkspaceDir != "" {
+			checkouts = append(checkouts, rc.WorkspaceDir)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	e.runEnvMu.Lock()
+	env := e.runEnvs[run.ID]
+	e.runEnvMu.Unlock()
+	if env == nil {
+		err = e.sandboxes.PruneRunBuildCaches(ctx, run.ID, checkouts)
+	} else if env.nodeMu.TryLock() {
+		defer env.nodeMu.Unlock()
+		if !env.preparing.Load() && env.activeExecutions.Load() == 0 {
+			err = runtime.PruneWorkspaceBuildCaches(ctx, env.Workspace(), checkouts)
+		}
+	}
+	if err != nil {
+		log.Printf("prune retained workspace caches %s: %v", run.ID, err)
+	}
+}
+
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "running" || run.Status == "queued" {
 		return
@@ -270,13 +326,34 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
+// cleanupCancelledRunBranches deletes the remote work branches a cancelled run
+// leaves without an MR/PR. A branch whose review state the code host could
+// not report this time is kept and checked again by the background sweep; see
+// cancelled_branch_retry.go.
 func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
-	if len(domain.ResolveRunDeliveryMRs(run, nil)) > 0 {
-		return
+	run, pass := e.deleteCancelledRunBranches(run, false)
+	e.settleCancelledBranchRetry(run, pass, time.Now().UTC())
+}
+
+// deleteCancelledRunBranches returns the stored run and what the pass left.
+// A retry skips the local branch of a shared checkout: it runs long after the
+// cancel, when that checkout belongs to the runs still using it.
+func (e *Engine) deleteCancelledRunBranches(run domain.Run, retry bool) (domain.Run, cancelledBranchPass) {
+	var pass cancelledBranchPass
+	// The terminal sweep passes a row-and-nodes snapshot without artifacts;
+	// MR links live in the MR-bearing artifacts' bodies.
+	if stored, ok := e.repo.RunProgress(run.ID); ok {
+		run = stored
+	}
+	if len(domain.ResolveRunDeliveryMRs(e.withMRArtifactBodies(run), nil)) > 0 {
+		if retry {
+			pass.outcomes = append(pass.outcomes, "运行产物里已有 MR/PR 链接，工作分支保留")
+		}
+		return run, pass
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	shared := sharesWorkspace(run)
+	shared := sharesWorkspace(run) && !retry
 	ownerRoot := ""
 	if shared {
 		if e.sandboxes != nil {
@@ -294,6 +371,31 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 		if !rc.CreateNewWorkBranch && !strings.HasPrefix(branch, domain.DefaultWorkBranchPrefix) {
 			continue
 		}
+		remote := repositoryCheckoutRemote(rc)
+		if remote == "" {
+			continue
+		}
+		label := strings.TrimSpace(rc.Name)
+		if label == "" {
+			label = rc.RepositoryID
+		}
+		mr, hasReview, err := e.workBranchReview(ctx, run, rc, branch)
+		if err != nil {
+			// An unknown review state is not "no review": deleting the branch
+			// would close a review that cannot be reopened without it.
+			if errors.Is(err, domain.ErrMRLookupUnavailable) {
+				e.noteCancelledBranchKept(run.ID, label, branch, fmt.Sprintf("无法确认它是否已有 MR/PR（%v）", err))
+			} else {
+				pass.failures = append(pass.failures, cancelledBranchLookupFailure{repository: label, branch: branch, err: err})
+			}
+			continue
+		}
+		if hasReview {
+			if retry {
+				pass.outcomes = append(pass.outcomes, fmt.Sprintf("工作分支 %s（%s）已有 MR/PR %s，已保留", branch, label, mr.URL))
+			}
+			continue
+		}
 		if shared && ownerRoot != "" {
 			dir := ownerRoot
 			if sub := strings.TrimSpace(rc.WorkspaceDir); sub != "" {
@@ -307,17 +409,73 @@ func (e *Engine) cleanupCancelledRunBranches(run domain.Run) {
 				}
 			}
 		}
-		remote := repositoryCheckoutRemote(rc)
-		if remote == "" {
-			continue
-		}
-		gitCtx := e.gitContextForRepository(ctx, run.ExecutionContext.ResponsibleUserID, rc, remote)
-		if deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch); err != nil {
+		gitCtx := e.gitContextForRepository(ctx, e.runRequesterID(run), rc, remote)
+		deleted, err := gitwork.DeleteRemoteWorkBranch(gitCtx, remote, branch)
+		switch {
+		case err != nil:
 			log.Printf("cleanup cancelled remote branch %s on %s: %v", branch, rc.Name, err)
-		} else if deleted {
+			if retry {
+				pass.outcomes = append(pass.outcomes, fmt.Sprintf("确认工作分支 %s（%s）没有 MR/PR，但删除失败：%v", branch, label, err))
+			}
+		case deleted:
 			log.Printf("cleaned cancelled remote branch %s on %s", branch, rc.Name)
+			if retry {
+				pass.outcomes = append(pass.outcomes, fmt.Sprintf("已确认工作分支 %s（%s）没有 MR/PR，已删除", branch, label))
+			}
+		case retry:
+			pass.outcomes = append(pass.outcomes, fmt.Sprintf("工作分支 %s（%s）已不在远端", branch, label))
 		}
 	}
+	return run, pass
+}
+
+// workBranchReview asks the code host whether branch already backs an MR/PR.
+// Deleting such a branch closes the review, and an MR opened by a custom node,
+// a person, or an agent cancelled before writing its artifact is not quoted by
+// any artifact. It reads as the run did (its project and the responsible
+// user's token), so a project Owner without a token does not hide the PR.
+func (e *Engine) workBranchReview(ctx context.Context, run domain.Run, rc domain.RepositoryContext, branch string) (domain.DeliveryMR, bool, error) {
+	project := strings.TrimSpace(rc.GongfengProjectID)
+	if project == "" {
+		// A filesystem-only bare remote has no hosting service. For a network
+		// remote, a missing project binding cannot establish the absence of a PR.
+		remote := repositoryCheckoutRemote(rc)
+		if filepath.IsAbs(remote) || strings.HasPrefix(remote, "file://") {
+			return domain.DeliveryMR{}, false, nil
+		}
+		return domain.DeliveryMR{}, false, domain.ErrMRLookupUnavailable
+	}
+	var (
+		mr    domain.DeliveryMR
+		found bool
+		err   error
+	)
+	if e.FindRunBranchMR == nil && e.FindBranchMR == nil && e.FindBranchMRAsRun == nil {
+		return domain.DeliveryMR{}, false, domain.ErrMRLookupUnavailable
+	}
+	query := domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: branch, ResponsibleUserID: e.runRequesterID(run)}
+	if strings.HasPrefix(project, "github:") && query.ResponsibleUserID > 0 {
+		if credential, ok := e.repo.GitHTTPCredentialForHost(ctx, query.ResponsibleUserID, "github.com"); ok {
+			query.GitToken = credential.Token
+		}
+	}
+	if e.FindRunBranchMR != nil {
+		mr, found, err = e.FindRunBranchMR(query)
+	} else {
+		if e.FindBranchMRAsRun != nil {
+			mr, found, err = e.FindBranchMRAsRun(repositoryForContext(rc), branch, e.runRequesterID(run))
+		} else {
+			mr, found, err = e.FindBranchMR(project, branch)
+		}
+	}
+	if err != nil {
+		log.Printf("keep cancelled run %s branch %s on %s: MR lookup failed: %v", run.ID, branch, rc.Name, err)
+		return domain.DeliveryMR{}, false, err
+	}
+	if found {
+		log.Printf("keep cancelled run %s branch %s on %s: it backs %s", run.ID, branch, rc.Name, mr.URL)
+	}
+	return mr, found, nil
 }
 
 func (e *Engine) gitContextForRepository(ctx context.Context, userID int64, repository domain.RepositoryContext, remote string) context.Context {
@@ -559,9 +717,6 @@ func (e *Engine) reclaimSandboxes() {
 	if containers > 0 {
 		log.Printf("reclaimed %d finished sandbox container(s)", containers)
 	}
-	if idle := e.discardIdleRunContainers(context.Background(), time.Now().UTC()); idle > 0 {
-		log.Printf("discarded %d idle run environment(s)", idle)
-	}
 	liveDockerfiles, err := e.repo.LiveSandboxDockerfiles()
 	if err != nil {
 		log.Printf("skip cached docker image cleanup: load run Dockerfiles: %v", err)
@@ -578,6 +733,21 @@ func (e *Engine) reclaimSandboxes() {
 	}
 	if images > 0 {
 		log.Printf("reclaimed %d unused docker image cache tag(s)", images)
+	}
+}
+
+func (e *Engine) sweepIdleRunContainers(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if n := e.discardIdleRunContainers(ctx, time.Now().UTC()); n > 0 {
+			log.Printf("discarded %d idle run environment(s)", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

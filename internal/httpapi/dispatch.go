@@ -17,6 +17,7 @@ import (
 )
 
 type dispatchRequest struct {
+	previewDraft                                      *domain.WorkflowDefinition
 	Language                                          string
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
 	WorkspaceRunID                                    string
@@ -111,8 +112,15 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if workflowID == "" {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
 	}
-	wf, ok := d.repo.Workflow(workflowID)
-	if !ok {
+	var wf domain.WorkflowDefinition
+	if draft := req.previewDraft; draft != nil {
+		if draft.ID != workflowID || draft.ProjectID != issue.ProjectID {
+			return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "请重新规划当前项目的流程"}
+		}
+		wf = *draft
+	} else if stored, ok := d.repo.Workflow(workflowID); ok {
+		wf = stored
+	} else {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, fmt.Sprintf("LOOP %s 不存在或已被删除，请重新选择", workflowID)}
 	}
 	if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {

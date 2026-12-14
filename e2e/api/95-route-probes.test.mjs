@@ -46,13 +46,11 @@ const MISSING = 'missing-route-probe';
 // TRACE is not RESTful); a route registered for any other method is covered by
 // the methods it does send.
 const SENDABLE = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
-// Handlers answer HEAD like GET and PATCH like PUT at their 404 edges, so one
-// probe stands for the group; OPTIONS answers CORS preflight without routing.
-const METHOD_GROUP = { HEAD: 'GET', PATCH: 'PUT' };
-// A request may be routed to an Any() route but not answered by it (getDefault
-// only serves GET/POST/...); that is still the route being served, so every
-// method of an Any() path is sent and the best answer counts.
-const ANY_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT', 'TRACE'];
+// Handlers answer HEAD like GET, so one probe stands for the pair; OPTIONS
+// answers CORS preflight without routing. Every other method is sent as its own
+// request: route coverage counts each registered method, so a route that its
+// handlers answer through a different method is still uncovered.
+const METHOD_GROUP = { HEAD: 'GET' };
 
 // A wildcard route is reached with the value its handler accepts, else with a
 // plain missing segment (the handler answers its own validation error).
@@ -77,21 +75,33 @@ function served(body) {
   return !/404 page not found/i.test(body) || /missing-route-probe/.test(body);
 }
 
+// Collection writes (POST/PUT on a path without parameters, e.g. PUT
+// /api/skills) are the handlers most likely to turn an empty body away. They
+// get a second body that names the probe id, so the request reaches the
+// handler's own validation instead of stopping at "id is required".
+const bodyFor = (attempt, method, p) => {
+  if (method === 'GET' || method === 'HEAD' || method === 'DELETE') return undefined;
+  if (p.includes(':') || p.includes('*')) return '{}';
+  return attempt === 0 ? '{}' : JSON.stringify({ id: MISSING, host: MISSING, platform: 'gitlab', projectId: MISSING });
+};
+
 // probe sends one request and returns its status; a rate-limited answer is
 // retried after the platform's Retry-After.
 async function probe(method, p, attempt = 0) {
   const headers = { Accept: 'application/json' };
   if (cfg.token && !DIRECT.has(p)) headers.Authorization = `Bearer ${cfg.token}`;
+  const body = bodyFor(attempt, method, p);
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(cfg.base + concrete(p), {
     method,
     headers,
-    body: method === 'GET' || method === 'HEAD' ? undefined : '{}',
+    body,
     redirect: 'manual',
     signal: AbortSignal.timeout(60_000),
     ...(DIRECT.has(p) ? { proxy: undefined } : {}),
   });
-  const body = await res.text();
-  if (res.status !== 429 || attempt >= 5) return { status: res.status, body };
+  const text = await res.text();
+  if (res.status !== 429 || attempt >= 5) return { status: res.status, body: text };
   const wait = Number(res.headers.get('retry-after')) || 1;
   await new Promise(r => setTimeout(r, wait * 1000));
   return probe(method, p, attempt + 1);
@@ -108,17 +118,13 @@ test('every registered route is answered rather than falling through to 404', as
   const fallthrough = [];
   for (const [p, methods] of byPath) {
     if (RELEASE_ONLY.has(p)) continue;
-    const any = ANY_METHODS.some(m => methods.includes(m));
     const answers = new Map();
     for (const method of new Set(methods)) {
       if (!SENDABLE.has(method)) continue;
       const gm = METHOD_GROUP[method] || method;
-      const key = `${any ? method : gm} ${p}`;
+      const key = `${gm} ${p}`;
       if (answers.has(key)) continue;
-      const res = await probe(gm, p);
-      answers.set(key, res);
-      // The route is served as soon as a handler answers one of its methods.
-      if (served(res.body)) break;
+      answers.set(key, await probe(gm, p));
       await new Promise(r => setTimeout(r, 5));
     }
     if (![...answers.values()].some(res => served(res.body))) fallthrough.push(`${methods.join(', ')} ${p} (404: not served by any handler)`);

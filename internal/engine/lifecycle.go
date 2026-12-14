@@ -197,7 +197,7 @@ func (e *Engine) runRequesterID(run domain.Run) int64 {
 	return 0
 }
 
-func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
+func (e *Engine) withMRArtifactBodies(run domain.Run) domain.Run {
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
 		if artifact.Content != "" || domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {
@@ -207,6 +207,10 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 			run.Artifacts[i] = stored
 		}
 	}
+	return run
+}
+func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
+	run = e.withMRArtifactBodies(run)
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
 	if e.FindBranchMRAsRun != nil || e.FindBranchMR != nil {
 		runUserID := e.runRequesterID(run)

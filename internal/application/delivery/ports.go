@@ -36,6 +36,8 @@ type Catalog interface {
 // Dispatch carries server-derived execution identity and the fields of a
 // dispatch that must agree with a confirmed preview.
 type Dispatch struct {
+	// Only the planner supplies an in-memory, unpersisted candidate.
+	PreviewDraft   *domain.WorkflowDefinition `json:"-"`
 	Language       string
 	TriggerUserID  int64
 	WorkspaceRunID string

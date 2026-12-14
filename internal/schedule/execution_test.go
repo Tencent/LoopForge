@@ -46,10 +46,9 @@ func TestExecutionsRecordEachRunWithTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail = true
-	// A single requirement that cannot start is recorded in LastError and the
-	// round continues; it no longer aborts every later requirement.
+	// The scheduler returns the aggregate dispatch failure after recording the trace.
 	second, err := svc.RunJob(job.ID)
-	if err != nil || second.LastStatus != "failed" || !strings.Contains(second.LastError, "engine down") {
+	if err == nil || !strings.Contains(err.Error(), "engine down") || second.LastStatus != "failed" || !strings.Contains(second.LastError, "engine down") {
 		t.Fatalf("second run = %+v, %v", second, err)
 	}
 	if second.LastTraceID == "" || second.LastTraceID == first.LastTraceID {

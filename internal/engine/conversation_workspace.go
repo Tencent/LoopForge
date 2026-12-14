@@ -510,6 +510,9 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		captureErr := e.saveConversationWorkspace(ctx, run, token, previous)
 		if captureErr != nil {
 			saveError = captureErr.Error()
+			if readyToReclaim {
+				e.pruneBuildCachesAfterCheckpointFailure(run, token, now, ConversationWorkspaceIdleTimeout())
+			}
 			return true, false, nil, captureErr
 		}
 	}

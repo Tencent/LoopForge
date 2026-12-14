@@ -36,6 +36,10 @@ type Engine struct {
 	// workspaceFacts are the latest facts an execution machine reported
 	// per run, read where the engine used to inspect its own workspace copy.
 	workspaceFacts map[string]domain.RunnerWorkspaceFacts
+	// cancelledBranches holds the cancelled runs whose work branch review
+	// lookup is retried by the sweep.
+	cancelledBranches cancelledBranchRetries
+
 	cloudPool      CloudRunnerPool
 	execLocks      keyedLocks
 	nodeExecMu     sync.Mutex
@@ -67,9 +71,16 @@ type Engine struct {
 	// binding has none (GitHub). Nil falls back to FindBranchMR.
 	FindBranchMRAsRun func(repository domain.Repository, sourceBranch string, runUserID int64) (domain.DeliveryMR, bool, error)
 
+	FindRunBranchMR func(domain.BranchMRQuery) (domain.DeliveryMR, bool, error)
 	// FindBranchMRsInto lists the MRs from a work branch into one target
 	// branch with their head commits, for mode=mr gates. Nil cannot verify.
 	FindBranchMRsInto func(domain.BranchMRQuery) ([]domain.DeliveryMR, error)
+
+	// PersonalCLIModel returns the first model the user's CLI of kind lists
+	// (its saved models, or those its gateway reports), unprefixed. A LOOP
+	// role that inherits a CLI which cannot run without a model uses it when
+	// the user saved no default model. Nil leaves the model unset.
+	PersonalCLIModel func(user domain.User, kind string) string
 
 	// knowledgeExecutor resolves user-owned Connectors and builds L0 catalogs.
 	knowledge *knowledge.Executor
@@ -163,7 +174,7 @@ func (e *Engine) StartMaintenance(ctx context.Context) {
 	}
 	e.maintenanceOnce.Do(func() {
 		go e.reclaimSandboxes()
-		go e.sandboxSweep(ctx)
+		go e.sandboxSweep(ctx, 20*time.Second)
 		go e.handoffLoop(ctx)
 		go e.observationFlushLoop(ctx)
 	})

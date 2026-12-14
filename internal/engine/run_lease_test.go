@@ -926,7 +926,7 @@ func TestRejectedRetryReleasesOnlyNewLease(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := e.Retry(run.ID, "missing", "", ""); err == nil || err.Error() != "retry node not found" {
+			if err := e.Retry(run.ID, "missing", "", ""); err == nil || err.Error() != "找不到要重试的节点" {
 				t.Fatalf("expected retry validation failure, got %v", err)
 			}
 			got, ok := s.RunState(run.ID)

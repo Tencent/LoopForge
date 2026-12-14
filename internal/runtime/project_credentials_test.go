@@ -73,6 +73,7 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 	for _, policyArgs := range [][]string{
 		{"-c", `shell_environment_policy.filters={PATH = "include"}`},
 		{`--config=shell_environment_policy.include_only=["PATH"]`},
+		{"-c", `shell_environment_policy.include_only=["PATH"]`},
 	} {
 		withPolicy := append([]string{"codex", "exec"}, policyArgs...)
 		withPolicy = append(withPolicy, "-c", codexCoreShellEnvironment, "prompt")
@@ -80,6 +81,12 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 		got, err := sandboxCommandEnvironment(ctx, command, nil)
 		if err != nil || !slices.Equal(got.Argv, withPolicy) {
 			t.Fatalf("executor's explicit shell policy was replaced: %q, %v", got.Argv, err)
+		}
+		// Exec must keep the same promise when it applies the whole command.
+		withExecutorPolicy := CommandSpec{Provider: "codex", Argv: withPolicy}
+		applied, err := sandboxCommandEnvironment(ctx, withExecutorPolicy, nil)
+		if err != nil || !slices.Equal(applied.Argv, withPolicy) {
+			t.Fatalf("executor's explicit shell policy was replaced by Exec: %q, %v", applied.Argv, err)
 		}
 	}
 
@@ -102,18 +109,14 @@ func TestCodexGitShellEnvironment(t *testing.T) {
 			GitHostsEnv:                  "http://git.example.invalid=other",
 			workspaceGitBinsEnv:          dockerGitToolsMount + "/" + workspaceGitHTTPBin + ":" + dockerGitToolsMount + "/bin",
 			workspaceGitHTTPSystemGitEnv: "",
-			"GIT_CONFIG_COUNT":           "2",
-			"GIT_CONFIG_KEY_0":           "credential.helper",
-			"GIT_CONFIG_VALUE_0":         "",
-			"GIT_CONFIG_KEY_1":           "credential.helper",
-			"GIT_CONFIG_VALUE_1":         helper,
 			"GIT_TERMINAL_PROMPT":        "0",
 			"GIT_CONFIG_KEY_9":           "unbound-config",
 			"CODEX_API_KEY":              "fixture-model-credential",
 			"AGENTFLOW_GIT_TOKEN":        "fixture-raw-git-token",
 		},
 	}
-	const gitNames = `"AGENTFLOW_GIT_HOSTS","AGENTFLOW_GIT_HTTP_SYSTEM_GIT","AGENTFLOW_SESSION_GATEWAY","AGENTFLOW_WORKSPACE_GIT_BINS","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_KEY_1","GIT_CONFIG_VALUE_0","GIT_CONFIG_VALUE_1","GIT_EXEC_PATH","GIT_TERMINAL_PROMPT"`
+	setGitCredentialHelper(command.environment, helper)
+	const gitNames = `"AGENTFLOW_GIT_HOSTS","AGENTFLOW_GIT_HTTP_SYSTEM_GIT","AGENTFLOW_SESSION_GATEWAY","AGENTFLOW_WORKSPACE_GIT_BINS","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_KEY_1","GIT_CONFIG_PARAMETERS","GIT_CONFIG_VALUE_0","GIT_CONFIG_VALUE_1","GIT_EXEC_PATH","GIT_TERMINAL_PROMPT"`
 	const coreBeforePath = `"HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH"`
 	const coreAfterPath = `"SHELL","TEMP","TMP","TMPDIR","USER"`
 	for _, tc := range []struct {
@@ -360,5 +363,67 @@ func assertProjectCredentialProcess(t *testing.T, ctx context.Context, sandbox S
 	plain := CommandSpec{Provider: "script", Argv: []string{"sh", "-c", `test -z "${PROJECT_TEST_TOKEN+x}" && printf clean`}}
 	if got, err := sandbox.Exec(ctx, plain, nil); err != nil || strings.TrimSpace(got) != "clean" {
 		t.Fatalf("an unbound command inherited project credentials: %v", err)
+	}
+}
+
+func TestCodexLOOPProjectCredentialShellPolicy(t *testing.T) {
+	agent := domain.AgentDefinition{ID: "probe", Name: "Probe"}
+	executor := domain.ExecutorDefinition{Kind: "codex", Binary: "codex", Args: []string{"exec"}}
+	const fixtureValue = "project-credential-fixture-value"
+	ctx := WithProjectCredentialEnv(t.Context(), map[string]string{"PORTAL_PASSWORD": fixtureValue, "PORTAL_USER": "fixture-user"})
+	sandbox := &capturingSandbox{workspace: t.TempDir(), driver: "docker", environment: map[string]string{
+		"ZDOTDIR": "/private/zdot", "CODEBUDDY_API_KEY": "unused-key", "*": "invalid-filter",
+	}}
+	options := InvocationOptions{ResumeSessionID: "existing-session", DisableBrowser: true}
+	runner := NewExecutorRunner()
+	if _, err := runner.Run(ctx, sandbox, "local-probe", executor, agent, domain.AgentAssetBundle{}, "inspect", options, nil); err != nil {
+		t.Fatal(err)
+	}
+	options.ProjectCredentialNames = []string{"PORTAL_PASSWORD", "PORTAL_USER"}
+	remote, err := runner.PrepareRemote(t.TempDir(), RemoteInvocation{
+		InvocationID: "remote-probe", Executor: executor, Agent: agent, Prompt: "inspect", Driver: "docker", Options: options,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		isolation bool
+	}{{"controller", sandbox.argv, true}, {"runner", remote.Command.Argv, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			resume := slices.Index(tc.args, "resume")
+			if resume < 0 || !slices.Equal(tc.args[resume:], []string{"resume", "existing-session", "inspect"}) {
+				t.Fatal("unexpected resume command")
+			}
+			before := tc.args[:resume]
+			if !containsArgPair(before, "-c", `shell_environment_policy.inherit="all"`) ||
+				!containsArgPair(before, "-c", "shell_environment_policy.ignore_default_excludes=true") {
+				t.Fatal("missing project shell policy before resume")
+			}
+			allowed := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "PORTAL_PASSWORD", "PORTAL_USER", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
+			if tc.isolation {
+				allowed = append(allowed, "ZDOTDIR")
+			}
+			names, _ := json.Marshal(allowed)
+			if !containsArgPair(before, "-c", "shell_environment_policy.include_only="+string(names)) {
+				t.Fatalf("expected only core, selected project variables and isolation settings")
+			}
+			for _, secret := range []string{fixtureValue, "fixture-user", "unused-key"} {
+				if strings.Contains(strings.Join(tc.args, " "), secret) {
+					t.Fatal("credential value found in Codex arguments")
+				}
+			}
+		})
+	}
+	got := remote.Command.codexParentEnvironment([]string{"PORTAL_USER=selected", "portal_user=ambient", "CODEX_API_KEY=provider"})
+	if !slices.Equal(got, []string{"PORTAL_USER=selected", "CODEX_API_KEY=provider"}) {
+		t.Fatal("Codex process must retain its provider credential and only the selected spelling of a project variable")
+	}
+
+	for _, invalid := range []string{"*", "CODEX_API_KEY"} {
+		if _, _, err := codexShellEnvironmentArgs(nil, []string{invalid}); err == nil {
+			t.Fatalf("accepted invalid project credential name %q", invalid)
+		}
 	}
 }

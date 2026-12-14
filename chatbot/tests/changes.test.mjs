@@ -11,6 +11,9 @@ import {
   statusLabel,
 } from "../src/changes.js";
 
+test("keeps same-named patches and renames in their own repositories", () => {
+  const patches = parseUnifiedDiff([
+    "
 const PATCH = [
   "diff --git a/web/app/approvals.js b/web/app/approvals.js",
   "index 1111111..2222222 100644",

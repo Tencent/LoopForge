@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/text/cases"
@@ -125,15 +126,23 @@ func prepareCodexSOPProfile(cmd *exec.Cmd, workspace, profile string, trust bool
 }
 
 func readCodexProfileTOML(home *os.Root, name string) (map[string]any, error) {
-	raw, err := home.ReadFile(name)
+	file, err := home.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read Codex %s: %w", name, err)
 	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("Codex %s must be a regular file", name)
+	}
 	var cfg map[string]any
-	if err := toml.Unmarshal(raw, &cfg); err != nil {
+	if err := toml.NewDecoder(file).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse Codex %s: %w", name, err)
 	}
 	return cfg, nil

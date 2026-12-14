@@ -54,7 +54,7 @@ func (r planningResolution) LoadForDispatch(id string, lang locale.Language) (do
 
 func (r planningResolution) Resolve(req delivery.Dispatch, issue domain.Issue, uid int64) ([]domain.RepositoryContext, domain.TelemetryContext, error) {
 	plan, err := planIssueDispatch(r.deps, dispatchRequest{
-		IssueID: issue.ID, WorkflowID: req.WorkflowID, TriggerUserID: req.TriggerUserID,
+		IssueID: issue.ID, WorkflowID: req.WorkflowID, TriggerUserID: req.TriggerUserID, previewDraft: req.PreviewDraft,
 		Language: req.Language, WorkspaceRunID: req.WorkspaceRunID,
 	}, issue, uid)
 	return plan.repositories, plan.execution, err

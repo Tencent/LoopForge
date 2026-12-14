@@ -9,7 +9,7 @@ import {
 } from "./execution-target";
 import "./sandbox-picker.css";
 
-type Project = { id: string };
+type Project = { id: string; defaultSandboxProfileId?: string };
 type Option = {
   value: string;
   label: string;
@@ -74,8 +74,11 @@ export function conversationSandboxOptions(
         SANDBOX_KINDS.indexOf(sandboxKind(a)) -
         SANDBOX_KINDS.indexOf(sandboxKind(b)),
     );
+  const preferred = project?.defaultSandboxProfileId;
+  const profile = available.find((s) => s.id === preferred);
+  const label = profile ? sandboxDisplayName(profile) : uiText("环境不可用", "Unavailable");
   const options: Option[] = [
-    { value: "", label: "由 Agent 选择" },
+    { value: "", label: preferred ? uiText("项目默认 · " + label, "Project default · " + label) : uiText("由 Agent 选择", "Let the agent choose") },
     ...available.map((s) => ({
       value: s.id,
       label: sandboxDisplayName(s),
@@ -145,7 +148,9 @@ export default function SandboxPicker({
               "当前执行池仅支持轻量隔离",
               "This pool supports native isolation only",
             )
-          : "按 AI 助手设置里倾向的沙箱和任务需要自动选择",
+          : project?.defaultSandboxProfileId
+            ? uiText("首次打开时使用项目默认环境", "Start in the project's default environment")
+            : uiText("根据助手偏好和任务自动选择", "Choose based on the task and assistant preferences"),
       icon: o.value ? "terminal" : "folder",
     }));
   return (

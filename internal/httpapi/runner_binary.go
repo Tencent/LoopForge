@@ -49,6 +49,10 @@ func serveRunnerBinary(c *gin.Context) {
 		serveRunnerArtifact(c, path)
 		return
 	}
+	if path := sidecarBinary(targetOS, targetArch, "agentflow-runner"); path != "" {
+		serveRunnerArtifact(c, path)
+		return
+	}
 
 	runnerBinaryMu.Lock()
 	defer runnerBinaryMu.Unlock()
@@ -131,6 +135,30 @@ func sanitizePlatformParam(v string) string {
 		}
 	}
 	return v
+}
+
+// sidecarBinary resolves a distribution binary shipped next to the server
+// executable, the same convention the runtime uses to materialize the gate
+// helper. Bundles place a per-platform copy beside the server; a plain name is
+// only valid for the host's own platform.
+func sidecarBinary(targetOS, targetArch, name string) string {
+	executable, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return sidecarBinaryIn(filepath.Dir(executable), targetOS, targetArch, name)
+}
+
+func sidecarBinaryIn(dir, targetOS, targetArch, name string) string {
+	if path := filepath.Join(dir, name+"-"+targetOS+"-"+targetArch); fileExecutable(path) {
+		return path
+	}
+	if targetOS == runtime.GOOS && targetArch == runtime.GOARCH {
+		if path := filepath.Join(dir, name); fileExecutable(path) {
+			return path
+		}
+	}
+	return ""
 }
 
 func runnerSourceRoot() string {

@@ -20,12 +20,22 @@ const ctx = {
   api:async(url,init)=>{const body=JSON.parse(init.body);requests.push({url,body});return body;},
 };
 vm.createContext(ctx);
-for(const name of ["canManageProjectSettings","workflowDisplayName","projectDefaultSOPField","applyProjectDefaultSOP","buildProjectPayload","validateProjectPayload","storeSavedProject","persistProject","saveProjectAdmin"]){
+for(const name of ["canManageProjectSettings","workflowDisplayName","projectDefaultSandboxField","projectDefaultSOPField","applyProjectDefaultSOP","buildProjectPayload","validateProjectPayload","storeSavedProject","persistProject","saveProjectAdmin"]){
   const start=source.search(new RegExp("^(?:async )?function "+name+"\\(","m"));
   assert.ok(start>=0,name);
   const rest=source.slice(start),next=/\n(?:async )?function \w+\(/.exec(rest);
   vm.runInContext(next?rest.slice(0,next.index):rest,ctx);
 }
+ctx.state.data.sandboxes=[
+  {id:"own",projectId:"pay",name:"Pay & Web"},
+  {id:"shared",projectId:"other",shared:true},
+  {id:"private",projectId:"other"},
+];
+const environments=ctx.projectDefaultSandboxField({...project,defaultSandboxProfileId:"own"});
+assert.match(environments,/value="own" selected>Pay &amp; Web/);
+assert.match(environments,/value="shared"/);
+assert.ok(!environments.includes("private"));
+assert.equal(ctx.buildProjectPayload({...project,color:"#536dfe",defaultSandboxProfileId:"own"},{defaultSandboxProfileId:""}).defaultSandboxProfileId,"");
 const html=ctx.projectDefaultSOPField(project);
 assert.match(html,/select name="workflowId"/);
 assert.match(html,/已失效：deleted-sop/);
@@ -46,10 +56,11 @@ for(const p of [
 }
 
 (async()=>{
-  const fields={id:"pay",key:"PAY",name:"Payments",description:"",color:"#536dfe",ownerId:"1",defaultRepositoryId:"",workflowId:"new-sop"};
+  const fields={defaultSandboxProfileId:"own",id:"pay",key:"PAY",name:"Payments",description:"",color:"#536dfe",ownerId:"1",defaultRepositoryId:"",workflowId:"new-sop"};
   const form={elements:Object.fromEntries(Object.entries(fields).map(([k,value])=>[k,{value}]))};
   await ctx.saveProjectAdmin({preventDefault(){},currentTarget:form});
   assert.equal(requests.length,1,notices.join("; "));
+  assert.equal(requests[0].body.defaultSandboxProfileId,"own");
   assert.equal(requests[0].body.workflowId,"new-sop","saving must replace the old project default");
   assert.equal(ctx.state.data.projects[0].workflowId,"new-sop");
   console.log("project default LOOP passed");

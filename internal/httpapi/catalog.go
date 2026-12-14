@@ -426,9 +426,7 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色", "Role ") + err.Error()})
 				return
 			}
-			if !validateNameLength(c, v.Name) {
-				return
-			}
+
 			if v.ProjectID == "" {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": lang.Text("角色需要 projectId", "Role requires projectId.")})
 				return
@@ -438,6 +436,9 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			if !h.requireProjectWriter(c, v.ProjectID) {
+				return
+			}
+			if !validateNameLength(c, v.Name) {
 				return
 			}
 			if err := validateCatalogAgentExecutor(&v); err != nil {
@@ -1109,6 +1110,13 @@ func (h *catalogHandlers) sandboxes(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
+		id := strings.TrimSpace(c.Query("id"))
+		if profile, ok := h.repo.Sandbox(id); id != "" && ok && profile.ProjectID != "" {
+			if project, found := h.repo.Project(profile.ProjectID); found && project.DefaultSandboxProfileID == profile.ID {
+				c.JSON(http.StatusConflict, gin.H{"error": "请先在项目配置中更换或清空默认对话沙箱"})
+				return
+			}
+		}
 		h.deleteCatalogAsset(c, "沙箱", "sandbox not found", func(id string) (bool, bool) {
 			item, ok := h.repo.Sandbox(id)
 			return item.Shared, ok

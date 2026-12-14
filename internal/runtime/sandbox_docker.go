@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -95,6 +97,8 @@ const (
 	dockerTeardownTimeout    = 8 * time.Second
 	legacyDockerScriptSuffix = "-scripts"
 )
+
+var errDockerWorkspaceNotReady = errors.New("docker workspace not ready")
 
 func removeDockerWorkspaceContainers(ctx context.Context, container string) error {
 	// Older runs can still own a script companion. Reclaim it with the workspace.
@@ -208,6 +212,12 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		return "", err
 	}
 	command = prepareOpenCodeCommand(command, func() string { return s.openCodeVersion(ctx, command, cliPath) })
+	if len(command.codexShellNames) > 0 {
+		command.Argv, err = s.codexShellArgv(ctx, command)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+	}
 	if relay := command.gitSSHRelay; relay != nil {
 		stop, err := s.startGitSSHRelay(ctx, relay)
 		if err != nil {
@@ -271,6 +281,9 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 // command.environment, without the control plane's credentialEnvKeys.
 func dockerBoundSecrets(command CommandSpec) map[string]string {
 	secrets := make(map[string]string)
+	if gateway := command.environment[SessionGatewayEnv]; gateway != "" {
+		secrets[SessionGatewayEnv] = gateway // the relay URL carries a command-scoped bearer
+	}
 	for _, name := range command.credentialEnvKeys {
 		if value, ok := command.environment[name]; ok {
 			secrets[name] = value
@@ -282,6 +295,29 @@ func dockerBoundSecrets(command CommandSpec) map[string]string {
 		}
 	}
 	return secrets
+}
+
+// docker exec inherits image variables as well as the explicit -e settings.
+// Inspect only names, then unset any aliases before starting the Codex process.
+func (s *dockerSandbox) codexShellArgv(ctx context.Context, command CommandSpec) ([]string, error) {
+	const names = `{{range .Config.Env}}{{println (index (split . "=") 0)}}{{end}}`
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", names, s.name).Output()
+	if err != nil {
+		return nil, fmt.Errorf("inspect Codex sandbox environment: %w", err)
+	}
+	candidates := strings.Split(string(out), "\n")
+	candidates = slices.AppendSeq(candidates, maps.Keys(s.profile.Environment))
+	candidates = slices.AppendSeq(candidates, maps.Keys(command.environment))
+	var unset []string
+	for _, name := range candidates {
+		if command.codexShellAlias(name) {
+			unset = append(unset, "-u", name)
+		}
+	}
+	if len(unset) == 0 {
+		return command.Argv, nil
+	}
+	return slices.Concat([]string{"env"}, unset, command.Argv), nil
 }
 
 // execNetworkIsolated runs a single command (such as an evolution-replay
@@ -582,6 +618,11 @@ func IsSandboxInterrupt(err error) bool {
 	}
 	if errors.Is(err, context.Canceled) {
 		return true
+	}
+	// An image that never starts may report the same daemon message as a
+	// running sandbox that disappeared. Only the latter can be resumed.
+	if errors.Is(err, errDockerWorkspaceNotReady) {
+		return false
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "context canceled") ||
@@ -1291,7 +1332,7 @@ func waitDockerWorkspaceReady(ctx context.Context, name string) error {
 			if lastErr == nil {
 				lastErr = fmt.Errorf("unexpected pwd output %q", strings.TrimSpace(string(lastOut)))
 			}
-			return fmt.Errorf("docker workspace not ready: %w: %s", lastErr, strings.TrimSpace(string(lastOut)))
+			return fmt.Errorf("%w: %w: %s", errDockerWorkspaceNotReady, lastErr, strings.TrimSpace(string(lastOut)))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

@@ -167,6 +167,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 			return runnerControls.requestWorkspace(ctx, e.RunExecutionRunner(run), request)
 		}
 		e.ConfigureKnowledge(knowledgeExec)
+		e.PersonalCLIModel = personalCLIModel
 	}
 	api := &Server{
 		deps:            d,
@@ -212,6 +213,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	if syncSvc != nil {
 		e.MergeIntoBranch = syncSvc.EnsureAndMergeBranchMR
 		e.FindBranchMR = syncSvc.FindBranchMR
+		e.FindRunBranchMR = syncSvc.FindRunBranchMR
 		e.FindBranchMRAsRun = syncSvc.FindBranchMRAsRun
 		e.FindBranchMRsInto = syncSvc.FindBranchMRsInto
 	}

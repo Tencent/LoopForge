@@ -29,7 +29,9 @@ func (e *Engine) foreignWorkspaceBind(r domain.Run) bool {
 	if boundRoot == "" {
 		return false
 	}
-	return boundRoot != e.sandboxes.Root() || host != e.workspaceHost
+	// Legacy platform checkouts had a root and an empty host.
+	host = strings.TrimSpace(host)
+	return boundRoot != e.sandboxes.Root() || host != "" && host != e.workspaceHost
 }
 
 // workspaceBlocked reports whether a foreign bind must still be honoured: the

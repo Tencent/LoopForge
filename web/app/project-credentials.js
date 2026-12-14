@@ -520,7 +520,10 @@ async function renderWorkflowProjectCredentials(workflow) {
     const missing = [...selected].filter(id => !available.some(item => item.id === id));
     list.innerHTML = [...available, ...missing.map(id => ({ id, disabled: true }))].map(item => `
       <label class="project-credential-choice"><input type="checkbox" value="${escapeHTML(item.id)}" ${selected.has(item.id) ? 'checked' : ''} ${item.disabled && !selected.has(item.id) ? 'disabled' : ''}>
-        <span>${item.name ? `<span data-i18n-skip>${escapeHTML(item.name)}</span>` : '凭据已不可用'}${item.disabled ? ' · 已停用或删除' : ''}</span>
+        <span class="project-credential-choice-detail">
+          <span>${item.name ? `<span data-i18n-skip>${escapeHTML(item.name)}</span>` : '凭据已不可用'}${item.disabled ? ' · 已停用或删除' : ''}</span>
+          ${item.variables?.length ? `<span class="project-credential-variables">${item.variables.map(name => `<code data-i18n-skip>${escapeHTML(name)}</code>`).join('')}</span>` : ''}
+        </span>
       </label>`).join('') || '<p>当前项目没有可用的凭据。</p>';
     list.onchange = event => {
       const input = event.target;

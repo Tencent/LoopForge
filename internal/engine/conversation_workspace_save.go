@@ -41,53 +41,57 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 		defer cancel()
 		defer e.conversationSaves.Delete(saveToken)
 		watchDone := make(chan struct{})
+		superseded := false
 		go func() {
 			defer close(watchDone)
-			ticker := time.NewTicker(100 * time.Millisecond)
+			ticker := time.NewTicker(250 * time.Millisecond)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-saveCtx.Done():
 					return
 				case <-ticker.C:
-					meta, exists := e.repo.WorkspaceCheckpoint(id)
-					if !exists || meta.LeaseToken != saveToken {
+					owns, err := e.repo.OwnsWorkspaceLease(saveCtx, id, saveToken)
+					if err == nil && !owns {
+						superseded = true
 						cancel()
 						return
 					}
 				}
 			}
 		}()
-		for {
-			err = e.saveConversationWorkspaceAfterUse(saveCtx, id, saveToken)
-			meta, exists := e.repo.WorkspaceCheckpoint(id)
-			if !exists || meta.LeaseToken != saveToken {
-				err = nil // superseded: never publish an error or clear the new lease
+		var saveErr error
+		const maxAttempts = 3
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			if saveErr = saveCtx.Err(); saveErr != nil {
 				break
 			}
-			if errors.Is(err, repo.ErrWorkspaceInUse) && saveCtx.Err() == nil {
-				// A preceding export may still be releasing its runner gate.
-				select {
-				case <-saveCtx.Done():
-				case <-time.After(100 * time.Millisecond):
-				}
-				continue
+			saveErr = e.saveConversationWorkspaceAfterUse(saveCtx, id, saveToken)
+			if !errors.Is(saveErr, errCheckpointExportBusy) || attempt == maxAttempts {
+				break
 			}
-			message := ""
-			if err != nil {
-				message = err.Error()
+			// A preceding export may still be releasing its runner gate.
+			select {
+			case <-saveCtx.Done():
+			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
 			}
-			finishErr := e.repo.FinishWorkspaceUse(id, saveToken, usedAt, nil, message)
-			if errors.Is(finishErr, repo.ErrWorkspaceInUse) {
-				err = nil
-			} else {
-				err = errors.Join(err, finishErr)
-			}
-			break
 		}
 		cancel()
 		<-watchDone
-		done <- err
+		if superseded {
+			done <- nil
+			return
+		}
+		message := ""
+		if saveErr != nil {
+			message = saveErr.Error()
+		}
+		finishErr := e.repo.FinishWorkspaceUse(id, saveToken, usedAt, nil, message)
+		if errors.Is(finishErr, repo.ErrWorkspaceInUse) {
+			done <- nil // the new lease owns the outcome
+			return
+		}
+		done <- errors.Join(saveErr, finishErr)
 	}()
 	return done, nil
 }

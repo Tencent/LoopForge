@@ -218,9 +218,12 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	if request.Operation == domain.RunnerWorkspaceOperationPreviewService {
 		return d.workspacePreviewService(ctx, root, request)
 	}
+	if request.Operation == domain.RunnerWorkspaceOperationReclaim {
+		return d.reclaimRunnerWorkspace(ctx, root, request)
+	}
 
 	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && request.Sandbox != nil && len(request.Repositories) == 0 {
-		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
+		if discovered := gitwork.UnboundWorkspaceRepositories(ctx, root); len(discovered) > 0 {
 			task, err := d.workspaceSandboxTask(root, request)
 			if err != nil {
 				return runnerWorkspaceError(err)
@@ -422,6 +425,51 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	default:
 		return domain.RunnerWorkspaceResponse{Error: "unsupported workspace operation", Status: http.StatusBadRequest}
 	}
+}
+
+// reclaimRunnerWorkspace deletes a finished run's checkout and sandboxes on
+// this machine after the platform saved its snapshot and reserved the cleanup
+// lease, so a failed run neither keeps disk nor blocks its own retry as a
+// foreign workspace bind.
+func (d *Daemon) reclaimRunnerWorkspace(ctx context.Context, root string, request domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+	// The request root is runs/<owner> (per-node) or its workspace/ (shared);
+	// the parent runs/<owner> holds every checkout and sandbox of the run.
+	ownerID := requestGateKey(request)
+	ownerDir := root
+	if request.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
+		ownerDir = filepath.Dir(root)
+	}
+	if filepath.Base(ownerDir) != ownerID || filepath.Base(filepath.Dir(ownerDir)) != "runs" {
+		return runnerWorkspaceError(fmt.Errorf("unexpected run directory %s", ownerDir))
+	}
+	if strings.TrimSpace(request.CheckpointLease) == "" {
+		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: "workspace cleanup not reserved"}
+	}
+	if d.workspaceTerminals.HasRunScope(request.RunID) {
+		return workspaceTerminalActiveResponse("workspace terminal is still active")
+	}
+	gate := d.requestGate(request)
+	if !gate.TryLock() {
+		return workspaceBusyResponse("workspace is still in use")
+	}
+	d.closeRunSandboxes(ctx, request.RunID)
+	if _, statErr := os.Lstat(ownerDir); statErr == nil {
+		if sandbox := request.Sandbox; sandbox != nil && strings.EqualFold(sandbox.Profile.Driver, "docker") {
+			if err := cleanupDockerWorkspace(ctx, ownerDir); err != nil {
+				gate.Unlock()
+				return runnerWorkspaceError(err)
+			}
+		}
+		if err := runtime.RemoveWorkspaceTree(ownerDir); err != nil {
+			gate.Unlock()
+			return runnerWorkspaceError(err)
+		}
+	} else if !os.IsNotExist(statErr) {
+		gate.Unlock()
+		return runnerWorkspaceError(statErr)
+	}
+	gate.Unlock()
+	return runnerWorkspacePayload(map[string]bool{"reclaimed": true})
 }
 
 func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (string, error) {
@@ -814,10 +862,7 @@ func runnerReadWorkspaceDiff(ctx context.Context, root string, repositories []do
 		}
 		// Browsing must never take .git/index.lock: a concurrent preparation
 		// or commit would otherwise fail with "index.lock: File exists".
-		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}
-		if rel != "" {
-			args = append(args, filepath.FromSlash(rel))
-		}
+		args := gitwork.WorkspaceDiffArgs(repository.label, rel)
 		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, args...)
 		if err != nil {
 			return "", false, fmt.Errorf("read git diff: %w", err)
