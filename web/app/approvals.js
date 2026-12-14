@@ -900,7 +900,10 @@ function bindApprovalBatch(){
 // The decision / paused panels are shared with the issue drawer and run detail, so
 // only the card shell changes here; #approvalsView CSS reorders their buttons.
 function approvalCardHTML(r){
-  const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId);
+  // /api/runs returns the workflow snapshot without nodes, so the list summary
+  // has no node name to read; fall back to the node record keyed by the
+  // waiting node id, which is the step id until the run detail supplies a name.
+  const nodeId=waitingNodeId(r),node=r.workflowSnapshot?.nodes?.find(n=>n.id===nodeId)||(nodeId?{id:nodeId}:undefined);
   const task=(state.data.tasks||[]).find(t=>t.runId===r.id),issue=task&&(state.data.issues||[]).find(i=>i.id===task.issueId);
   const alignRun=r.workflowId==='scheduled-baseline-align'||r.workflowSnapshot?.id==='scheduled-baseline-align';
   const repoName=r.repository?.name;

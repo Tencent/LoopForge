@@ -4127,6 +4127,14 @@ function downloadArtifactFile(url,artifact){
   a.click();
   a.remove();
 }
+// Artifact sizes are shown in the unit that fits them: a 13-byte file reads
+// "13 B", not the "1 KB" a whole-KB rounding produced.
+function artifactSizeText(bytes){
+  const n=Number(bytes)||0;
+  if(n<1024)return `${n} B`;
+  if(n<1024*1024)return `${(n/1024).toFixed(1)} KB`;
+  return `${(n/(1024*1024)).toFixed(1)} MB`;
+}
 async function previewArtifact(run,artifactId,opener){
   const artifact=(run.artifacts||[]).find(a=>a.id===artifactId);
   if(!artifact)return;
@@ -4213,7 +4221,7 @@ async function previewArtifact(run,artifactId,opener){
             ${vpSwitchHTML}
             <div class="artifact-evidence-badges">
               <span>SHA-256: <code>${escapeHTML((artifact.sha256||'—').slice(0, 16))}…</code></span>
-              <span>${Math.max(1, Math.ceil((artifact.size||0)/1024))} KB</span>
+              <span>${escapeHTML(artifactSizeText(artifact.size))}</span>
             </div>
           </div>
           <div class="artifact-toolbar-right">

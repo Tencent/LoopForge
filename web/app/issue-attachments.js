@@ -171,7 +171,10 @@ function ensureReqAssetPreviewModal() {
   return modal;
 }
 
-let reqAssetPreviewEscBound = false;
+// Escape is handled once, in app.js's document keydown, which closes the
+// topmost modal before the issue drawer. A listener here would run after it
+// (or, as a sibling on document, could not stop it) and take the drawer down
+// with the preview.
 function closeReqAssetPreview() {
   const modal = document.getElementById('reqAssetPreviewModal');
   if (!modal) return;
@@ -186,15 +189,6 @@ function closeReqAssetPreview() {
 async function openReqAssetPreview(item) {
   if (!item) return;
   const modal = ensureReqAssetPreviewModal();
-  if (!reqAssetPreviewEscBound) {
-    reqAssetPreviewEscBound = true;
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.getElementById('reqAssetPreviewModal')?.classList.contains('open')) {
-        e.stopPropagation();
-        closeReqAssetPreview();
-      }
-    });
-  }
   const kind = item.kind || 'file';
   modal.querySelector('#reqAssetPreviewBadge').textContent = reqAttachmentBadgeText(item.name, kind);
   modal.querySelector('#reqAssetPreviewBadge').dataset.kind = kind;

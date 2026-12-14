@@ -1584,16 +1584,19 @@ function bind(){
     }
     if(e.key==='Escape'){
       if(flowDesignerEscape(e))return;
-      if(state.drawerOpen)return closeIssueDrawer();
+      // The topmost layer closes first: a modal opened from the issue drawer
+      // (an attachment preview, for example) must not take the drawer with it.
       if($('#requirementModal')?.classList.contains('open')){
         if(!$('#reqRepoPopover')?.hidden){toggleReqRepoPopover(false);return}
         closeRequirementComposer();return
       }
       const open=[...$$('.modal.open')].pop();
+      if(open?.id==='reqAssetPreviewModal')return closeReqAssetPreview();
       if(open?.id==='scheduleModal')return closeScheduleJobModal();
       if(open?.id==='agentModal')return closeAgentWizard();
       if(open?.id==='issueModal')return cancelIssueEdit();
       if(open)return open.classList.remove('open');
+      if(state.drawerOpen)return closeIssueDrawer();
       const panel=$('#flowSettingsPanel');
       if(panel&&!panel.hidden){panel.hidden=true;$('#flowSettingsToggle')?.classList.remove('active');return}
       if($('#flowView')?.classList.contains('active')&&closeNodeDrawer())return;
