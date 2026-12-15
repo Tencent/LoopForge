@@ -145,3 +145,138 @@ func TestPersonalRunnerRechecksLimitAfterLongPoll(t *testing.T) {
 		t.Fatalf("claim after shrink: claimed=%v capacity=%d err=%v", claimed, d.claimCapacity(), err)
 	}
 }
+
+func TestRestoredRunnerWaitsForLimitAfterFailedHeartbeat(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []struct {
+		name, response string
+		want           int
+	}{
+		{"personal", `{"ok":true,"runLimit":1}`, 1},
+		{"legacy", `{"ok":true}`, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var heartbeats atomic.Int32
+			claims := make(chan ClaimRequest, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/runners/heartbeat":
+					var report HeartbeatRequest
+					if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+						t.Error(err)
+					}
+					n := heartbeats.Add(1)
+					if n <= 2 && report.MaxConcurrency != nil {
+						t.Errorf("reported unconfirmed concurrency %d", *report.MaxConcurrency)
+					}
+					if n == 1 {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					fmt.Fprint(w, tc.response)
+				case runnerTaskClaimPath:
+					var req ClaimRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Error(err)
+					}
+					if heartbeats.Load() < 2 {
+						t.Error("claimed before the first successful heartbeat")
+					}
+					claims <- req
+					<-ctx.Done()
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer server.Close()
+			d, err := New(Config{
+				ServerURL: server.URL, BootstrapToken: "fixture", StatePath: filepath.Join(t.TempDir(), "state.json"),
+				DefaultWorkspaceRoot: t.TempDir(), DisableAutoUpdate: true, MaxConcurrency: 4, HeartbeatInterval: time.Hour,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.saveState(daemonState{RunnerID: "restored", SessionToken: "saved-session", ServerURL: server.URL}); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- d.Run(ctx) }()
+			select {
+			case req := <-claims:
+				if req.Capacity != tc.want {
+					t.Errorf("first capacity = %d, want %d", req.Capacity, tc.want)
+				}
+			case <-ctx.Done():
+				t.Error("no claim after heartbeat recovery")
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestEmptyHeartbeatDoesNotConfirmLegacyProtocol(t *testing.T) {
+	for _, body := range []string{"", "null"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, body)
+		}))
+		_, err := NewClient(server.URL).Heartbeat(t.Context(), HeartbeatRequest{})
+		server.Close()
+		if err == nil {
+			t.Errorf("accepted empty heartbeat %q", body)
+		}
+	}
+}
+
+func TestRunnerRollbackWhileWaitingForTask(t *testing.T) {
+	// One active task fills the local fallback. A preflight started while the
+	// server allowed unlimited work must not lease a second task after rollback.
+	d := &Daemon{cfg: Config{MaxConcurrency: 1, DisableAutoUpdate: true}, running: 1}
+	var beats atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runners/heartbeat":
+			switch beats.Add(1) {
+			case 1, 4:
+				fmt.Fprint(w, `{"ok":true,"runLimit":0}`)
+			case 2:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			default:
+				fmt.Fprint(w, `{"ok":true}`)
+			}
+		case runnerTaskClaimPath:
+			var req ClaimRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Preflight {
+				t.Error("attempted to claim after rollback")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			for range 3 {
+				d.heartbeat(r.Context())
+			}
+			fmt.Fprint(w, `{"taskAvailable":true}`)
+		}
+	}))
+	defer server.Close()
+	d.client = NewClient(server.URL)
+	d.heartbeat(t.Context())
+	d.heartbeat(t.Context()) // a failed request must preserve the known limit
+	if d.taskConcurrency() != 0 {
+		t.Fatal("lost personal limit after 503")
+	}
+	d.heartbeat(t.Context()) // a single older instance during a rolling deployment
+	if d.taskConcurrency() != 0 {
+		t.Fatal("one legacy response cleared the personal limit")
+	}
+	if _, claimed, err := d.claimTask(t.Context(), []string{mockProviderKind}, d.claimCapacity()); err != nil || claimed {
+		t.Fatalf("claim after rollback: claimed=%v, err=%v", claimed, err)
+	}
+	if d.taskConcurrency() != 1 || d.claimCapacity() != 0 {
+		t.Fatalf("rollback left concurrency=%d, capacity=%d", d.taskConcurrency(), d.claimCapacity())
+	}
+}

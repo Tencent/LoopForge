@@ -184,11 +184,16 @@ type HeartbeatResponse struct {
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {
-	var out HeartbeatResponse
+	var out *HeartbeatResponse
 	if err := c.do(ctx, http.MethodPost, "/runners/heartbeat", req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	// An empty or null body cannot confirm that the server uses the old
+	// protocol. A legacy heartbeat still returns a JSON object.
+	if out == nil {
+		return nil, errors.New("empty runner heartbeat response")
+	}
+	return out, nil
 }
 
 func (c *Client) privilegedSandboxSetting(ctx context.Context) (bool, error) {
