@@ -47,10 +47,12 @@ test('a finished LOOP the requirement no longer binds does not override the curr
     // The detail drawer reads the server snapshot lanes; the same rule applies.
     state.data.runs=[failedOld,bound('waiting',{code:{status:'succeeded'},accept:{status:'waiting_approval'}})];
     state.data.tasks=[{id:'t-new',issueId:'i1',workflowId:mix.id,runId:'run-new',status:'running',createdAt:'2026-11-29T18:12:28Z'}];
+    state.drawerOpen=true;
     state.issueDetailData={issue,run:state.data.runs[1],requirement:{issue:{id:'i1'},overall:{status:'waiting'},lanes:[
       {workflowId:mix.id,label:mix.name,started:true,status:'waiting',latestRunId:'run-new',stages:[]},
       {workflowId:oldWf.id,label:oldWf.name,started:true,status:'attention',orphan:true,latestRunId:'run-old',stages:[]}]}};
     const drawer=pick();
+    state.drawerOpen=false;
     state.issueDetailData=null;
     return {waiting,running,done,failed,liveOrphan,notRunYet,drawer};
   })()`));
