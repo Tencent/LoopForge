@@ -3481,6 +3481,55 @@ paths:
                 $ref: "#/components/schemas/OpenObject"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/runners/settings/sharing:
+    post:
+      operationId: saveRunnerSharing
+      summary: Preview or confirm sharing your machine with one project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [scope, projectId, runnerId]
+              properties:
+                scope: {type: string, enum: [owner, members, project]}
+                projectId: {type: string, description: Only this project is changed}
+                runnerId: {type: string, description: Machine owned by the caller}
+                memberIds:
+                  type: array
+                  description: Required only for members. Select other project writers.
+                  items: {type: integer, format: int64, minimum: 1}
+                apply: {type: boolean, default: false, description: Confirm only after reviewing the preview}
+                previewId: {type: string, description: Required with apply=true within ten minutes}
+      responses:
+        "200": {description: Before and after settings with changed, applied, warnings and previewId for pending changes}
+        "403": {description: Caller lacks access}
+        "409": {description: Stale or missing preview or unavailable machine}
+  /api/runners/settings/default:
+    post:
+      operationId: saveRunnerDefault
+      summary: Preview or confirm your own runner preference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [scope, mode]
+              properties:
+                scope: {type: string, enum: [personal, project]}
+                projectId: {type: string, description: Required only for a project preference}
+                runnerId: {type: string, description: Required only for mode runner}
+                mode: {type: string, enum: [runner, clear, auto, platform], description: Auto and platform require a project}
+                apply: {type: boolean, default: false, description: Confirm only after reviewing the preview}
+                previewId: {type: string, description: Required with apply=true within ten minutes}
+      responses:
+        "200": {description: Before and after settings with changed, applied, warnings and previewId for pending changes}
+        "403": {description: Caller lacks access}
+        "409": {description: Stale or missing preview or unavailable machine}
   /api/runners/{runnerId}/shared-projects:
     put:
       tags: [Runners]

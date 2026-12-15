@@ -53,7 +53,7 @@ var assistantRiskyToolPattern = regexp.MustCompile(`(_delete|_publish|_dispatch|
 // 派发/启动类）。assisted 模式下这类工具在网关被拦截转为草稿。
 func assistantRiskyToolName(tool string) bool {
 	tool = strings.TrimSpace(tool)
-	if tool == "sync_start" {
+	if tool == "sync_start" || tool == "runner_default_save" || tool == "runner_sharing_save" {
 		return true
 	}
 	return assistantRiskyToolPattern.MatchString(tool)
@@ -141,7 +141,7 @@ func assistantGlobalSaveTool(tool string) bool {
 // assistantProjectScopedSaveTool 报告该写入工具的请求体是否带项目归属。
 func assistantProjectScopedSaveTool(tool string) bool {
 	tool = strings.TrimSpace(tool)
-	return tool != "assistant_tasks_save" && (strings.HasSuffix(tool, "_save") || tool == "workflows_clone")
+	return tool != "runner_default_save" && tool != "runner_sharing_save" && tool != "assistant_tasks_save" && (strings.HasSuffix(tool, "_save") || tool == "workflows_clone")
 }
 
 // scopeAssistantSaveProjectID 处理保存请求体的 projectId：平台级资源去掉
