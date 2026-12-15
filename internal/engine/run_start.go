@@ -186,6 +186,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	if !workspace {
+		if err := e.checkRunnerApprovers(wf, executionContext, nil); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
 			return domain.Run{}, err
@@ -370,7 +375,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 		}
 		executionContext.ExecutionRunnerID = defaults.Runner.ID
 		if executionContext.ProjectID != "" && defaults.Runner.OwnerUserID > 0 && defaults.Runner.OwnerUserID == executionContext.ResponsibleUserID &&
-			!defaults.Runner.SharedWithProject(executionContext.ProjectID) {
+			!e.repo.CanUseRunner(defaults.Runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
 			executionContext.PrivateRunnerOwnerID = defaults.Runner.OwnerUserID
 		}
 		executionContext.WorkspaceRunID = ""

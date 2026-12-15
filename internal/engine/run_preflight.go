@@ -87,7 +87,7 @@ func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.T
 		if runner.OwnerUserID > 0 && !canUse(runner, ec.ProjectID, ec.ResponsibleUserID) {
 			return "", apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
 		}
-		if runner.OwnerUserID > 0 && runner.OwnerUserID == ec.ResponsibleUserID && ec.ProjectID != "" && !runner.SharedWithProject(ec.ProjectID) {
+		if runner.OwnerUserID > 0 && runner.OwnerUserID == ec.ResponsibleUserID && ec.ProjectID != "" && !e.repo.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID) {
 			ec.PrivateRunnerOwnerID = runner.OwnerUserID
 		}
 		if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
@@ -178,6 +178,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
+	if err := e.checkRunnerApprovers(wf, ec, &out.Warnings); err != nil {
+		return out, err
+	}
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
 	}

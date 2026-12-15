@@ -170,6 +170,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			visible = append(visible, run)
 		}
+		h.markRunnerControls(c, visible)
 		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
 		return
 	}
@@ -343,6 +344,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}
+			v.RunnerControlDenied = !h.runnerActorAllowed(v, h.requestRunnerActor(c))
 			c.JSON(200, publicRun(v, false, locale.Request(c.Request)))
 			return
 		}

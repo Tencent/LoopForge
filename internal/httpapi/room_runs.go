@@ -377,7 +377,7 @@ func (h *roomsHandlers) decide(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "这一步已经不在等待审批了"})
 		return
 	}
-	if !h.allowPrivateRunnerControl(c, run) || rejectBlockedIssueRun(h.deps, c, req.RunID) || !h.requireNodeApprover(c, run, req.NodeID) {
+	if !h.allowRunnerControl(c, run) || rejectBlockedIssueRun(h.deps, c, req.RunID) || !h.requireNodeApprover(c, run, req.NodeID) {
 		return
 	}
 	nodeName := req.NodeID

@@ -213,8 +213,8 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 	if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
 		return lang.Text("运行已不存在，答案未提交。", "The run no longer exists. The answer was not submitted.")
 	}
-	if owner := run.ExecutionContext.PrivateRunnerOwnerID; owner != 0 && owner != user.ID {
-		return lang.Text(privateRunnerControlDenied, "Only the owner can continue this LOOP on a private runner.")
+	if !h.runnerActorAllowed(run, user.ID) {
+		return lang.Text(runnerControlDenied, "You cannot continue this LOOP on its runner.")
 	}
 	if stale := botNodeQuestionStale(run, d, lang); stale != "" {
 		return stale

@@ -313,6 +313,11 @@ explicit platform or auto-assign preference still takes precedence. Project
 bindings, the automatic pool, scheduled starts and runs assigned by someone
 else still require sharing. Only the owner can continue an owner-only run.
 The runner list exposes `canUseForOwnRuns` separately from `canUseInProject`.
+This applies to manual room dispatches as well. Workspace writes, terminal
+access, restoration and continuation also require a current machine grant.
+Project administration alone does not authorize a personal machine. A
+mandatory approval without an eligible approver blocks the start. Conditional
+approval conflicts appear as preflight warnings.
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 

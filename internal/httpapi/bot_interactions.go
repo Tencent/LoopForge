@@ -279,8 +279,8 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
 		return "运行已不存在，无法执行此操作。", nil
 	}
-	if owner := run.ExecutionContext.PrivateRunnerOwnerID; owner != 0 && owner != user.ID && item.Action != "decline" {
-		return privateRunnerControlDenied, nil
+	if item.Action != "decline" && !h.runnerActorAllowed(run, user.ID) {
+		return runnerControlDenied, nil
 	}
 	if item.Action != "decline" {
 		if issue, found := h.repo.Issue(run.ExecutionContext.IssueID); found && issue.ExecutionBlockedReason() != "" {
