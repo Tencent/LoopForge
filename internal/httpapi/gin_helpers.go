@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/engine"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -46,7 +47,7 @@ func respond(c *gin.Context, err error) {
 		c.JSON(appErrStatus(ae.Kind), body)
 		return
 	}
-	if errors.Is(err, engine.ErrExecutionDisabled) {
+	if errors.Is(err, engine.ErrExecutionDisabled) || errors.Is(err, repo.ErrRunnerProjectDenied) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}

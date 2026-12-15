@@ -318,6 +318,14 @@ The optional migration `058_runner_project_members.sql` adds a nullable JSON
 column. AutoMigrate also adds it. Upgrade all platform instances together
 before configuring subsets. No runner daemon upgrade is needed.
 
+A retry, approval, workspace edit or restore checks the current operator.
+Queued tasks are rechecked at lease and start. Revocation does not terminate a
+running process. A scheduled trigger uses the account that saved it and a
+manual trigger uses the caller. Dependency starts use the account that saved
+the requirement. Existing triggers without this information cannot borrow a
+member grant until saved again. Execution credentials stay with the assigned
+user. Both identities need machine access.
+
 ## Workers and runners
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.

@@ -51,10 +51,7 @@ func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContex
 		return false, nil
 	}
 	if runner != nil {
-		if actor := ec.DelegatedByUserID; actor > 0 && (!project.HasWritableMember(actor) || !runner.GrantsRunnerUse(project.ID, actor)) {
-			return false, nil
-		}
-		return runner.ID == ec.ExecutionRunnerID && runnerSharedByWritableOwner(*runner, project, ec.ResponsibleUserID), nil
+		return runner.ID == ec.ExecutionRunnerID && runnerAllowsDispatch(*runner, project, ec), nil
 	}
 	if ec.ExecutionRunnerID == "" {
 		return true, nil
@@ -76,10 +73,8 @@ func runnerSharedByWritableOwner(runner domain.Runner, project domain.Project, u
 // A dispatcher cannot gain access to a machine by assigning a workflow
 // to an allowed member. Recheck both the initiator and execution identity.
 func (r *RunnersRepo) CanRunOnSharedRunner(runner domain.Runner, ec domain.TelemetryContext) bool {
-	if ec.DelegatedByUserID > 0 && !r.CanUseRunner(runner, ec.ProjectID, ec.DelegatedByUserID) {
-		return false
-	}
-	return r.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID)
+	project, writable := r.writableRunnerProject(ec.ProjectID, ec.ResponsibleUserID)
+	return writable && runnerAllowsDispatch(runner, project, ec)
 }
 
 func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userID int64) bool {

@@ -713,7 +713,11 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		if !ok {
 			return fmt.Errorf("claimed task %s disappeared", taskID)
 		}
-		claimed = runnerTaskFromRow(row)
+		task := runnerTaskFromRow(row)
+		if denied, err := r.rejectRevokedTask(tx, task, runnerID, now); err != nil || denied {
+			return err
+		}
+		claimed = task
 		found = true
 		return nil
 	})
@@ -725,12 +729,20 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 
 // StartRunnerTask moves a leased task into running.
 func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	var denied bool
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, ok := r.takeRunnerTaskForLease(tx, id, runnerID)
 		if !ok {
 			return ErrRunnerTaskLeaseLost
 		}
 		task := runnerTaskFromRow(row)
+		if task.Status == domain.RunnerTaskLeased {
+			var err error
+			denied, err = r.rejectRevokedTask(tx, task, runnerID, now)
+			if denied || err != nil {
+				return err
+			}
+		}
 		task.Status = domain.RunnerTaskRunning
 		if task.StartedAt == nil {
 			started := now
@@ -741,6 +753,10 @@ func (r *RunnersRepo) StartRunnerTask(id, runnerID string, now time.Time) error 
 			"status": task.Status, "payload": runnerTaskPayloadBytes(task), "updated_at": now,
 		}).Error
 	})
+	if err == nil && denied {
+		return ErrRunnerTaskLeaseLost
+	}
+	return err
 }
 
 // takeRunnerTaskForLease loads a task that must currently be leased by runnerID.

@@ -72,7 +72,7 @@ func (e *Engine) autoAssignCandidates(ec domain.TelemetryContext, includeOffline
 	candidates := e.platformAutoCandidates(ec.ProjectID, includeOffline)
 	for _, view := range e.repo.RunnersForUser(ec.ResponsibleUserID, ec.ProjectID) {
 		runner := view.Runner
-		if !view.CanUseInProject || (ec.DelegatedByUserID > 0 && !e.repo.CanUseRunner(runner, ec.ProjectID, ec.DelegatedByUserID)) {
+		if !view.CanUseInProject || !e.repo.CanRunOnSharedRunner(runner, ec) {
 			continue
 		}
 		if includeOffline {
@@ -105,6 +105,11 @@ func autoAssignRunnerCapabilities(runner domain.Runner, wf domain.WorkflowDefini
 }
 
 func (e *Engine) planAutoAssignCandidate(candidate *autoAssignCandidate, wf domain.WorkflowDefinition, ec domain.TelemetryContext, repositories []domain.RepositoryContext) error {
+	if candidate.shared {
+		if err := e.checkRunnerApprovers(wf, candidate.bind(ec), nil); err != nil {
+			return err
+		}
+	}
 	if err := autoAssignRunnerCapabilities(candidate.runner, wf, ec, repositories); err != nil {
 		return err
 	}

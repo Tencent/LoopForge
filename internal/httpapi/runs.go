@@ -119,6 +119,13 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	c.JSON(200, metrics)
 }
 
+func manualRunnerActor(r *http.Request, userID int64) int64 {
+	if assistantSessionOriginFrom(r.Context()).Source == domain.AssistantSourceScheduled || scheduledAssetsFrom(r.Context()).Version.ID != "" {
+		return 0
+	}
+	return userID
+}
+
 func (h *runsHandlers) runs(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
@@ -163,6 +170,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			visible = append(visible, run)
 		}
+		h.markRunnerControls(c, visible)
 		c.JSON(200, runSummaries(visible, locale.Request(c.Request)))
 		return
 	}
@@ -211,9 +219,13 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if !h.requireProjectWriter(c, req.ProjectID, workflowProject) {
 			return
 		}
-		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
+		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID, UnattributedDispatch: true}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
+			executionContext.UnattributedDispatch = false
+			if manualRunnerActor(r, current.ID) == 0 {
+				executionContext.RunnerTriggerUserID = current.ID
+			}
 			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
 		}
 		if executionContext.ResponsibleUserID == 0 {
@@ -335,6 +347,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}
+			v.RunnerControlDenied = !h.runnerActorAllowed(v, h.requestRunnerActor(c))
 			c.JSON(200, publicRun(v, false, locale.Request(c.Request)))
 			return
 		}
