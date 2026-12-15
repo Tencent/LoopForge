@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
@@ -282,8 +283,11 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	}
 	// Preparing the workspace restores a reclaimed snapshot and starts the
 	// sandbox, so an unusable environment fails here instead of after handoff.
-	treeCtx := context.WithValue(ctx, mainBotWorkspaceKey{}, run.ID)
-	tree, err := h.callMainBotWorkspace(treeCtx, s, "workbench_workspace_tree", map[string]any{})
+	tree, err := "", h.awaitWorkspaceRestore(ctx, run.ID)
+	if err == nil {
+		treeCtx := context.WithValue(ctx, mainBotWorkspaceKey{}, run.ID)
+		tree, err = h.callMainBotWorkspace(treeCtx, s, "workbench_workspace_tree", map[string]any{})
+	}
 	if err != nil {
 		// Reusing the bound workspace switched nothing, so there is no binding
 		// to restore: keep it for the next attempt.
@@ -318,6 +322,54 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	out["notice"] = notice.String()
 	raw, _ := json.Marshal(out)
 	return string(raw), nil
+}
+
+// workspaceOpenRestoreWait stays below the shortest MCP tool-call timeout of
+// the supported CLIs (ZCode gives up after 30 seconds).
+var workspaceOpenRestoreWait = 20 * time.Second
+
+var errWorkspaceStillRestoring = errors.New("工作区正在后台从快照恢复，恢复不会因本次调用结束而中断；稍后再次调用 workbench_workspace_open 会接着等待同一次恢复，不会从头开始")
+
+// awaitWorkspaceRestore restores a reclaimed workspace through the durable
+// background restore used by the run page, so a CLI that abandons a slow tool
+// call neither cancels the transfer nor makes the next call start over.
+func (h *agentToolGateway) awaitWorkspaceRestore(ctx context.Context, runID string) error {
+	if h.engine == nil {
+		return nil
+	}
+	state, err := h.engine.WorkspaceRestoreStatus(runID)
+	if err != nil || state.Status == "ready" {
+		return nil
+	}
+	state, err = h.engine.StartWorkspaceRestore(runID)
+	if errors.Is(err, repo.ErrWorkspaceInUse) {
+		// Held by a live use such as this turn's own lease: preparation reports
+		// or performs the restore under that lease.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, workspaceOpenRestoreWait)
+	defer cancel()
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		switch state.Status {
+		case "ready":
+			return nil
+		case "failed":
+			return fmt.Errorf("工作区快照恢复失败：%s", state.Error)
+		}
+		select {
+		case <-ctx.Done():
+			return errWorkspaceStillRestoring
+		case <-ticker.C:
+		}
+		if state, err = h.engine.WorkspaceRestoreStatus(runID); err != nil {
+			return err
+		}
+	}
 }
 
 func (h *agentToolGateway) resolveWorkspaceRunTarget(conv domain.AssistantSession, projectID, targetID string) (domain.Run, error) {

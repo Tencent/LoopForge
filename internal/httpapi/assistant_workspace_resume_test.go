@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -601,6 +602,115 @@ func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
 		t.Fatalf("expected restored runner tree and handoff: restored=%v raw=%s", restored.Load(), raw)
 	}
 	if got, err := os.ReadFile(filepath.Join(runnerDir, sop.ID, "service.go")); err != nil || string(got) != "package main\n" {
+		t.Fatalf("restored runner file = %q err=%v", got, err)
+	}
+}
+
+// A CLI abandons a slow tool call (ZCode after 30 seconds). The snapshot
+// transfer must keep going, and opening again must wait for that transfer
+// instead of starting a new one.
+func TestWorkspaceOpenAbandonedCallKeepsRestoring(t *testing.T) {
+	h, owner, _ := chatSandboxFixture(t)
+	en := engine.New(h.repo, runtime.NewManager(t.TempDir()))
+	h.deps.engine = en
+	var hub *runnerControlHub
+	gateway := &agentToolGateway{deps: h.deps}
+	gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls })
+
+	if err := h.repo.PutRunner(domain.Runner{ID: "runner-slow", Name: "慢速执行器", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationWorkspace}); err != nil {
+		t.Fatal(err)
+	}
+	dockerSnap := &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "business", Driver: domain.SandboxDriverDocker}}
+	sop := domain.Run{
+		ID:                 "sop-slow-restore",
+		Status:             "succeeded",
+		WorkspaceCleanedAt: time.Now().UTC().Add(-time.Hour),
+		ExecutionContext: domain.TelemetryContext{
+			ProjectID: "workbench", IssueID: "iss-slow", ExecutionMode: "runner", ExecutionRunnerID: "runner-slow",
+			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		},
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf-slow", SandboxProfileID: "business", SandboxSnapshot: dockerSnap},
+		Nodes:            map[string]*domain.NodeRun{},
+	}
+	if err := h.repo.PutRun(sop); err != nil {
+		t.Fatal(err)
+	}
+	seedSavedSOPCheckpoint(t, h.repo, sop.ID, map[string]string{"wanted.txt": "keep me\n"})
+
+	runnerDir := t.TempDir()
+	release := make(chan struct{})
+	var restores atomic.Int32
+	var restored atomic.Bool
+	fakeRunnerConnection(t, hub, "runner-slow", func(req domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+		target := filepath.Join(runnerDir, req.RunID)
+		switch req.Operation {
+		case domain.RunnerWorkspaceOperationCheckpointStatus:
+			if !restored.Load() {
+				return domain.RunnerWorkspaceResponse{Status: 404, Code: domain.WorkspaceErrorMissing, Error: "missing"}
+			}
+			return domain.RunnerWorkspaceResponse{Status: 200}
+		case domain.RunnerWorkspaceOperationRestore:
+			restores.Add(1)
+			<-release
+			if err := runtime.RestoreWorkspaceCheckpoint(target, req.Checkpoint); err != nil {
+				return domain.RunnerWorkspaceResponse{Status: 500, Error: err.Error()}
+			}
+			restored.Store(true)
+			return domain.RunnerWorkspaceResponse{Status: 200}
+		case domain.RunnerWorkspaceOperationTree:
+			if !restored.Load() {
+				return domain.RunnerWorkspaceResponse{Status: 404, Code: domain.WorkspaceErrorMissing, Error: "not restored yet"}
+			}
+			return domain.RunnerWorkspaceResponse{Payload: json.RawMessage(`{"entries":[{"path":"wanted.txt","name":"wanted.txt","type":"file","size":8}],"truncated":false}`)}
+		case domain.RunnerWorkspaceOperationCheckpointExport:
+			return domain.RunnerWorkspaceResponse{Status: 400, Error: "unsupported"}
+		case domain.RunnerWorkspaceOperationCheckpoint:
+			data, err := runtime.CreateWorkspaceCheckpoint(target)
+			if err != nil {
+				return domain.RunnerWorkspaceResponse{Status: 500, Error: err.Error()}
+			}
+			payload, _ := json.Marshal(map[string]any{"checkpoint": data})
+			return domain.RunnerWorkspaceResponse{Status: 200, Payload: payload}
+		}
+		return domain.RunnerWorkspaceResponse{Status: 409, Error: "unexpected runner op: " + req.Operation}
+	})
+
+	target := domain.AssistantExecutionTarget{Pool: "runner", RunnerID: "runner-slow"}
+	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: "chat-slow", ProjectID: "workbench", ExecutionTarget: &target}); err != nil {
+		t.Fatal(err)
+	}
+	turn := newAssistantWorkspaceTurn(en, nil)
+	s := &AgentToolSession{
+		Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner,
+		ChatSessionID: "chat-slow", ChatOwnerID: owner.ID, ExecutionRunnerID: "runner-slow", workspaceTurn: turn,
+	}
+	t.Cleanup(func() {
+		_ = turn.close(context.Background())
+		waitWorkspaceCheckpointSettled(t, h.repo, sop.ID)
+	})
+
+	abandoned, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	_, err := gateway.openConversationWorkspace(abandoned, s, map[string]any{"workspaceRunId": sop.ID})
+	cancel()
+	if !errors.Is(err, errWorkspaceStillRestoring) {
+		t.Fatalf("abandoned open error = %v", err)
+	}
+	if state, _ := en.WorkspaceRestoreStatus(sop.ID); state.Status != "restoring" {
+		t.Fatalf("restore stopped with the abandoned call: %+v", state)
+	}
+
+	close(release)
+	raw, err := gateway.openConversationWorkspace(context.Background(), s, map[string]any{"workspaceRunId": sop.ID})
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	if !strings.Contains(raw, "wanted.txt") || !strings.Contains(raw, `"handoff":true`) {
+		t.Fatalf("expected restored tree and handoff: %s", raw)
+	}
+	if n := restores.Load(); n != 1 {
+		t.Fatalf("snapshot transferred %d times, want 1", n)
+	}
+	if got, err := os.ReadFile(filepath.Join(runnerDir, sop.ID, "wanted.txt")); err != nil || string(got) != "keep me\n" {
 		t.Fatalf("restored runner file = %q err=%v", got, err)
 	}
 }
