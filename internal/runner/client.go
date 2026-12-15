@@ -141,6 +141,7 @@ type RegisterRequest struct {
 type RegisterResponse struct {
 	RunnerID          string    `json:"runnerId"`
 	SessionToken      string    `json:"sessionToken"`
+	RunLimit          *int      `json:"runLimit,omitempty"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 	HeartbeatInterval int       `json:"heartbeatInterval"`
 	LeaseTTL          int       `json:"leaseTTL"`
@@ -175,16 +176,11 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 	return &out, nil
 }
 
-type HeartbeatRequest struct {
-	Status                 string                 `json:"status"`
-	RunningTasks           int                    `json:"runningTasks"`
-	Version                string                 `json:"version,omitempty"`
-	Runtimes               []domain.RunnerRuntime `json:"runtimes,omitempty"`
-	NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-}
+type HeartbeatRequest = domain.RunnerHeartbeat
 
 type HeartbeatResponse struct {
 	ExpiresAt time.Time `json:"expiresAt"`
+	RunLimit  *int      `json:"runLimit,omitempty"`
 }
 
 func (c *Client) Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error) {

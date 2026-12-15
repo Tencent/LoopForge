@@ -43,6 +43,7 @@ type Daemon struct {
 	state                daemonState
 	runtimes             []domain.RunnerRuntime
 	running              int32
+	runLimit             atomic.Pointer[int] // nil for platform runners and older servers
 	registerMu           sync.Mutex
 	controlMu            sync.RWMutex
 	controls             map[string]chan string
@@ -73,7 +74,7 @@ type Config struct {
 	StatePath      string
 	Name           string
 	Labels         []string
-	MaxConcurrency int
+	MaxConcurrency int // fallback when the server supplies no personal run limit
 	// DefaultWorkspaceRoot is where per-task workspaces are created when a
 	// task does not carry its own absolute workspace path.
 	DefaultWorkspaceRoot string
@@ -188,8 +189,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
 	go d.rescanLoop(ctx, 5*time.Minute)
-	heartbeatDone := make(chan struct{})
-	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
+	heartbeatDone := d.startHeartbeats(ctx)
+	if d.runLimit.Load() == nil {
+		log.Printf("runner task concurrency=%d (local setting)", d.cfg.MaxConcurrency)
+	}
 	controlDone := make(chan struct{})
 	go func() { defer close(controlDone); d.controlLoop(ctx) }()
 	err := d.claimLoop(claimCtx)
@@ -372,6 +375,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		return fmt.Errorf("register: %w", err)
 	}
 	d.client.SetSession(resp.SessionToken)
+	d.applyRunLimit(resp.RunLimit)
 	if err := d.saveState(daemonState{RunnerID: resp.RunnerID, ServerURL: d.cfg.ServerURL, SessionToken: resp.SessionToken, ExpiresAt: resp.ExpiresAt}); err != nil {
 		log.Printf("warning: persist runner state: %v", err)
 	}
@@ -460,42 +464,92 @@ func (d *Daemon) rescanLoop(ctx context.Context, interval time.Duration) {
 
 // ---------- heartbeat ----------
 
-func (d *Daemon) heartbeatLoop(ctx context.Context) {
-	ticker := time.NewTicker(d.cfg.HeartbeatInterval)
-	defer ticker.Stop()
-	// A restart reuses the persisted session without registering again. Publish
-	// presence immediately so the machine does not remain offline for a full
-	// heartbeat interval while the worker resumes its runs.
-	for ctx.Err() == nil {
-		req := HeartbeatRequest{
-			Status:                 "idle",
-			RunningTasks:           int(atomic.LoadInt32(&d.running)),
-			Version:                runnerVersion,
-			Runtimes:               d.currentRuntimes(),
-			NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
-		}
-		if req.RunningTasks > 0 {
-			req.Status = "busy"
-		}
-		hbCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		response, err := d.client.Heartbeat(hbCtx, req)
-		cancel()
-		if err == ErrUnauthorized {
-			if regErr := d.reregister(ctx); regErr != nil {
-				log.Printf("re-register failed: %v", regErr)
+func (d *Daemon) startHeartbeats(ctx context.Context) <-chan struct{} {
+	// Restarts reuse a saved session. Refresh presence and the limit before
+	// the first claim, even when the service still has -concurrency 1.
+	d.heartbeat(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(d.cfg.HeartbeatInterval)
+		defer ticker.Stop()
+		for ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			case <-d.heartbeatWake:
 			}
-		} else if err != nil {
-			log.Printf("heartbeat: %v", err)
-		} else if response != nil {
-			d.refreshSessionExpiry(response.ExpiresAt)
+			d.heartbeat(ctx)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		case <-d.heartbeatWake:
+	}()
+	return done
+}
+
+func (d *Daemon) wakeHeartbeat() {
+	select {
+	case d.heartbeatWake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) heartbeat(ctx context.Context) {
+	concurrency := d.taskConcurrency()
+	req := HeartbeatRequest{
+		Status:                 "idle",
+		RunningTasks:           int(atomic.LoadInt32(&d.running)),
+		MaxConcurrency:         &concurrency,
+		Version:                runnerVersion,
+		Runtimes:               d.currentRuntimes(),
+		NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
+	}
+	if req.RunningTasks > 0 {
+		req.Status = "busy"
+	}
+	hbCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	response, err := d.client.Heartbeat(hbCtx, req)
+	if err == ErrUnauthorized {
+		if regErr := d.reregister(ctx); regErr != nil {
+			log.Printf("re-register failed: %v", regErr)
+		}
+	} else if err != nil {
+		log.Printf("heartbeat: %v", err)
+	} else if response != nil {
+		d.refreshSessionExpiry(response.ExpiresAt)
+		if response.RunLimit != nil {
+			d.applyRunLimit(response.RunLimit)
+			if d.taskConcurrency() != concurrency {
+				d.wakeHeartbeat() // report the applied limit without waiting a full interval
+			}
 		}
 	}
+}
+
+func (d *Daemon) applyRunLimit(limit *int) {
+	if limit != nil && *limit < 0 {
+		return
+	}
+	prev := d.runLimit.Swap(limit)
+	if limit != nil && (prev == nil || *prev != *limit) {
+		log.Printf("personal runner task concurrency=%d (workspace limit, 0=unlimited)", *limit)
+	}
+}
+
+func (d *Daemon) taskConcurrency() int {
+	if limit := d.runLimit.Load(); limit != nil {
+		return *limit
+	}
+	return d.cfg.MaxConcurrency
+}
+
+func (d *Daemon) claimCapacity() int {
+	limit := d.taskConcurrency()
+	if limit == 0 {
+		// Unlimited: each request leases just one task. No slot pool to size.
+		return 1
+	}
+	return limit - int(atomic.LoadInt32(&d.running))
 }
 
 // ---------- claim loop ----------
@@ -519,7 +573,7 @@ func (d *Daemon) claimLoop(ctx context.Context) error {
 			}
 			continue
 		}
-		capacity := d.cfg.MaxConcurrency - int(atomic.LoadInt32(&d.running))
+		capacity := d.claimCapacity()
 		if capacity <= 0 {
 			select {
 			case <-ctx.Done():
@@ -566,7 +620,10 @@ func (d *Daemon) claimLoop(ctx context.Context) error {
 // non-blocking: if another runner takes that task, wait for a fresh signal
 // before claiming a different task.
 func (d *Daemon) claimTaskUncoordinated(ctx context.Context, providers []string, capacity int) (*domain.RunnerTask, bool, error) {
-	if !d.cfg.DisableAutoUpdate {
+	// A personal machine can lose capacity during a long poll. Wait without
+	// leasing even when updates are disabled, then recheck before claiming.
+	preflight := !d.cfg.DisableAutoUpdate || d.runLimit.Load() != nil
+	if preflight {
 		waitCtx, cancel := context.WithTimeout(ctx, d.cfg.LongPollTimeout+15*time.Second)
 		ready, legacyTask, err := d.client.WaitForTask(waitCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity})
 		cancel()
@@ -577,7 +634,9 @@ func (d *Daemon) claimTaskUncoordinated(ctx context.Context, providers []string,
 			atomic.AddInt32(&d.running, 1)
 			return legacyTask, true, nil
 		}
-		d.checkUpdatesBeforeClaim(ctx)
+		if !d.cfg.DisableAutoUpdate {
+			d.checkUpdatesBeforeClaim(ctx)
+		}
 		if d.updateReady.Load() {
 			return nil, false, ErrUpdateReady
 		}
@@ -587,9 +646,15 @@ func (d *Daemon) claimTaskUncoordinated(ctx context.Context, providers []string,
 	if d.updateReady.Load() {
 		return nil, false, ErrUpdateReady
 	}
+	if d.runLimit.Load() != nil {
+		capacity = d.claimCapacity()
+		if capacity <= 0 {
+			return nil, false, nil
+		}
+	}
 	claimCtx, cancel := context.WithTimeout(ctx, d.cfg.LongPollTimeout+15*time.Second)
 	defer cancel()
-	task, found, err := d.client.Claim(claimCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity, NoWait: !d.cfg.DisableAutoUpdate})
+	task, found, err := d.client.Claim(claimCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity, NoWait: preflight})
 	if found && task != nil && err == nil {
 		atomic.AddInt32(&d.running, 1)
 	}
@@ -1639,7 +1704,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionCodeBuddyEnterprise
+var runnerVersion = domain.RunnerVersionRunLimitConcurrency
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

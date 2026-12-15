@@ -191,6 +191,10 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 
 const RunnerVersionCodeBuddyEnterprise = "0.13.6"
 
+// RunnerVersionRunLimitConcurrency follows the personal machine's LOOP limit
+// when claiming tasks, including on a restart with an existing session.
+const RunnerVersionRunLimitConcurrency = "0.13.7"
+
 // CheckCodeBuddyEndpoint prevents older runners from treating an enterprise
 // endpoint as a generic gateway.
 func (r Runner) CheckCodeBuddyEndpoint(environment, baseURL string) error {
@@ -316,6 +320,17 @@ const RunnerVersionExistingWorkBranch = "0.7.0"
 // branch out instead.
 const RunnerVersionCreateNewWorkBranch = "0.9.1"
 
+// RunnerHeartbeat reports the applied task limit separately from the owner's
+// setting. Older daemons omit MaxConcurrency. Zero means unlimited.
+type RunnerHeartbeat struct {
+	Status                 string          `json:"status"`
+	RunningTasks           int             `json:"runningTasks"`
+	MaxConcurrency         *int            `json:"maxConcurrency,omitempty"`
+	Version                string          `json:"version,omitempty"`
+	Runtimes               []RunnerRuntime `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool            `json:"nativeSandboxAvailable"`
+}
+
 type Runner struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
@@ -327,8 +342,8 @@ type Runner struct {
 	// NativeSandboxAvailable is reported by the daemon. Older Runners leave it
 	// false so the platform does not choose native automatically for them.
 	NativeSandboxAvailable bool `json:"nativeSandboxAvailable"`
-	// RunLimit caps concurrently admitted top-level LOOP runs on a personal
-	// machine, counted like the project limit. 0 means unlimited.
+	// RunLimit caps both admitted top-level LOOPs and concurrent tasks on a
+	// personal machine. Each is counted separately. 0 means unlimited.
 	RunLimit   int             `json:"runLimit"`
 	Status     string          `json:"status"`
 	Runtimes   []RunnerRuntime `json:"runtimes,omitempty"`
