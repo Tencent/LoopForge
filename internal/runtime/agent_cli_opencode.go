@@ -38,7 +38,9 @@ func openCodeVersionOverride() (int, error) {
 // The command keeps the V1 variant flag so older runners can still launch it.
 // The executing machine rewrites argv and the generated configuration once it
 // knows which binary will run, and that lookup now happens on every run.
-func prepareOpenCodeCommand(command CommandSpec, version func() string) (CommandSpec, error) {
+// configHome is the host-side HOME, which only differs from environment["HOME"]
+// when the command runs in Docker; empty means HOME already is a host path.
+func prepareOpenCodeCommand(command CommandSpec, configHome string, version func() string) (CommandSpec, error) {
 	if command.Provider != AgentCLIOpenCode || len(command.Argv) < 2 || command.Argv[1] != "run" {
 		return command, nil
 	}
@@ -71,7 +73,7 @@ func prepareOpenCodeCommand(command CommandSpec, version func() string) (Command
 		command.Argv = slices.Insert(slices.Clone(command.Argv), 2, "--standalone")
 		command.environment = mergeEnvironmentMaps(command.environment, map[string]string{openCodeApprovalVersionEnv: "2"})
 	}
-	return openCodeV2Config(command), nil
+	return openCodeV2Config(command, configHome)
 }
 
 func openCodeV2VariantArgv(command CommandSpec) []string {
@@ -102,7 +104,7 @@ func PrepareHostOpenCodeCommand(ctx context.Context, workspace string, command C
 }
 
 func prepareNativeOpenCodeCommand(ctx context.Context, sandbox *processSandbox, workspace string, command CommandSpec, profile map[string]string) (CommandSpec, error) {
-	return prepareOpenCodeCommand(command, func() string {
+	return prepareOpenCodeCommand(command, "", func() string {
 		binary := command.Argv[0]
 		if !filepath.IsAbs(binary) {
 			switch {

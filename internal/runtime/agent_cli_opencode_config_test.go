@@ -201,7 +201,7 @@ func TestPrepareOpenCodeCommandConvertsDocumentsForV2(t *testing.T) {
 		AgentCLI:    AgentCLIOptions{Model: "m", Effort: "high"},
 		environment: map[string]string{"HOME": home, openCodeConfigContentEnv: v1Inline},
 	}
-	got, err := prepareOpenCodeCommand(command, func() string { return "2.4.4" })
+	got, err := prepareOpenCodeCommand(command, "", func() string { return "2.4.4" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestPrepareOpenCodeCommandLeavesV1Alone(t *testing.T) {
 		AgentCLI:    AgentCLIOptions{Model: "m", Effort: "high"},
 		environment: map[string]string{"HOME": home},
 	}
-	got, err := prepareOpenCodeCommand(command, func() string { return "1.19.6" })
+	got, err := prepareOpenCodeCommand(command, "", func() string { return "1.19.6" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,12 +258,12 @@ func TestPrepareOpenCodeCommandStopsApprovalWhenVersionUnknown(t *testing.T) {
 		Argv:        []string{"opencode", "run", "--format", "json", "--thinking", "-m", "agentflow/m", "hello"},
 		environment: map[string]string{openCodeApprovalVersionEnv: "1"},
 	}
-	if _, err := prepareOpenCodeCommand(command, func() string { return "" }); err == nil {
+	if _, err := prepareOpenCodeCommand(command, "", func() string { return "" }); err == nil {
 		t.Fatal("unknown version ran with an approval hook")
 	}
 	withoutApproval := command
 	withoutApproval.environment = map[string]string{}
-	if _, err := prepareOpenCodeCommand(withoutApproval, func() string { return "" }); err != nil {
+	if _, err := prepareOpenCodeCommand(withoutApproval, "", func() string { return "" }); err != nil {
 		t.Fatalf("plain run blocked: %v", err)
 	}
 }
@@ -280,7 +280,7 @@ func TestPrepareOpenCodeCommandHonorsVersionOverride(t *testing.T) {
 	}
 
 	t.Setenv(openCodeVersionOverrideEnv, "2")
-	got, err := prepareOpenCodeCommand(command, func() string { return "" })
+	got, err := prepareOpenCodeCommand(command, "", func() string { return "" })
 	if err != nil {
 		t.Fatalf("override did not replace a failed probe: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestPrepareOpenCodeCommandHonorsVersionOverride(t *testing.T) {
 	}
 
 	t.Setenv(openCodeVersionOverrideEnv, "1")
-	kept, err := prepareOpenCodeCommand(command, func() string { return "2.4.4" })
+	kept, err := prepareOpenCodeCommand(command, "", func() string { return "2.4.4" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,8 +298,72 @@ func TestPrepareOpenCodeCommandHonorsVersionOverride(t *testing.T) {
 	}
 
 	t.Setenv(openCodeVersionOverrideEnv, "3")
-	if _, err := prepareOpenCodeCommand(command, func() string { return "2.4.4" }); err == nil {
+	if _, err := prepareOpenCodeCommand(command, "", func() string { return "2.4.4" }); err == nil {
 		t.Fatal("invalid override accepted")
+	}
+}
+
+// Docker rewrites HOME to the container path while the file itself stays on
+// the host below the workspace, so the conversion has to read the host home it
+// was handed instead of HOME.
+func TestPrepareOpenCodeCommandConvertsHostConfigForDocker(t *testing.T) {
+	hostHome := t.TempDir()
+	path := filepath.Join(hostHome, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v1File := encodeOpenCodeDocument(t, map[string]any{
+		"permission": map[string]any{"bash": "deny", "webfetch": "deny"},
+		"mcp":        map[string]any{"s": map[string]any{"type": "remote", "url": "http://127.0.0.1/mcp", "enabled": true}},
+	})
+	if err := os.WriteFile(path, v1File, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	containerHome := "/workspace/.agentflow/private-home/opencode-agent"
+	command := CommandSpec{
+		Provider:    AgentCLIOpenCode,
+		Argv:        []string{"opencode", "run", "--format", "json", "--thinking", "-m", "agentflow/m", "hello"},
+		AgentCLI:    AgentCLIOptions{Model: "m"},
+		environment: map[string]string{"HOME": containerHome},
+	}
+	got, err := prepareOpenCodeCommand(command, hostHome, func() string { return "2.4.4" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := decodeOpenCodeDocument(t, mustReadFile(t, path))
+	if _, exists := document["permission"]; exists {
+		t.Fatal("1.x permission survived in the host document")
+	}
+	servers, _ := document["mcp"].(map[string]any)
+	if _, ok := servers["servers"]; !ok {
+		t.Fatalf("mcp document not converted: %v", document["mcp"])
+	}
+	for _, raw := range document["permissions"].([]any) {
+		if raw.(map[string]any)["effect"] != "deny" {
+			t.Fatalf("deny widened: %v", raw)
+		}
+	}
+	if got.environment["HOME"] != containerHome {
+		t.Fatalf("HOME rewritten to %q", got.environment["HOME"])
+	}
+}
+
+// A document that exists but cannot be read stops the run: 2.x would fall back
+// to allowing everything instead of honouring the deny rules.
+func TestPrepareOpenCodeCommandStopsWhenConfigUnreadable(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := CommandSpec{
+		Provider:    AgentCLIOpenCode,
+		Argv:        []string{"opencode", "run", "--format", "json", "--thinking", "-m", "agentflow/m", "hello"},
+		AgentCLI:    AgentCLIOptions{Model: "m"},
+		environment: map[string]string{"HOME": home},
+	}
+	if _, err := prepareOpenCodeCommand(command, "", func() string { return "2.4.4" }); err == nil {
+		t.Fatal("unreadable configuration started a 2.x run")
 	}
 }
 

@@ -87,7 +87,7 @@ printf 'opencode v2.4.4\n'
 	command.WorkingDir = "/conversation/ws"
 	command.environment = map[string]string{"PATH": "/selected/bin", agentCLIKeyEnv: "fixture-key"}
 	var err error
-	command, err = prepareOpenCodeCommand(command, func() string { return sandbox.openCodeVersion(t.Context(), command, "/fallback/bin") })
+	command, err = prepareOpenCodeCommand(command, "", func() string { return sandbox.openCodeVersion(t.Context(), command, "/fallback/bin") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestOpenCodeV2ConversationKeepsApprovalEvenWithoutVariant(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			command, err = prepareOpenCodeCommand(original, func() string { return version })
+			command, err = prepareOpenCodeCommand(original, "", func() string { return version })
 			if err != nil {
 				t.Fatal(err)
 			}
