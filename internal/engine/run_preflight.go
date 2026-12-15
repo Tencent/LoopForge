@@ -87,7 +87,7 @@ func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.T
 		if runner.OwnerUserID > 0 && !canUse(runner, ec.ProjectID, ec.ResponsibleUserID) {
 			return "", apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
 		}
-		if runner.OwnerUserID > 0 && ec.ProjectID != "" && !runner.SharedWithProject(ec.ProjectID) {
+		if runner.OwnerUserID > 0 && runner.OwnerUserID == ec.ResponsibleUserID && ec.ProjectID != "" && !runner.SharedWithProject(ec.ProjectID) {
 			ec.PrivateRunnerOwnerID = runner.OwnerUserID
 		}
 		if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {

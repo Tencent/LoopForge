@@ -160,10 +160,10 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
 		}
+		executionContext.PrivateRunnerOwnerID = parent.ExecutionContext.PrivateRunnerOwnerID
 		if executionContext.Language == "" {
 			executionContext.Language = parent.ExecutionContext.Language
 		}
-		executionContext.PrivateRunnerOwnerID = parent.ExecutionContext.PrivateRunnerOwnerID
 		if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
 		}
@@ -369,7 +369,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 			return true
 		}
 		executionContext.ExecutionRunnerID = defaults.Runner.ID
-		if executionContext.ProjectID != "" && defaults.Runner.OwnerUserID > 0 &&
+		if executionContext.ProjectID != "" && defaults.Runner.OwnerUserID > 0 && defaults.Runner.OwnerUserID == executionContext.ResponsibleUserID &&
 			!defaults.Runner.SharedWithProject(executionContext.ProjectID) {
 			executionContext.PrivateRunnerOwnerID = defaults.Runner.OwnerUserID
 		}

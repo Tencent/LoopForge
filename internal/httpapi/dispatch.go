@@ -21,13 +21,13 @@ type dispatchRequest struct {
 	WorkspaceRunID                                    string
 	Rerun                                             bool
 	TriggerUserID                                     int64
-	manualRunnerUserID                                int64
 	// ChatOrigin is the IM conversation the start was requested in; the
 	// run's progress goes back there.
 	ChatOrigin *domain.BotChatOrigin
 	// Clarification is what the user and the assistant settled in a
 	// conversation before dispatching.
-	Clarification string
+	Clarification      string
+	manualRunnerUserID int64
 }
 
 type botStartOriginKey struct{}
@@ -170,11 +170,11 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		repositories = append(repositories, rc)
 	}
 	execution := domain.TelemetryContext{
-		ManualRunnerUserID: req.manualRunnerUserID,
-		Language:           req.Language,
-		ProjectID:          issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
+		Language:  req.Language,
+		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: issue.RequirementTAPDID(), ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
-		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
+		IssueRunnerID:      strings.TrimSpace(issue.ExecutionRunnerID),
+		ManualRunnerUserID: req.manualRunnerUserID,
 	}
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,

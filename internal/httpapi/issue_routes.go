@@ -356,11 +356,11 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		triggerUserID = current.ID
 	}
 	req := dispatchRequest{
+		Language: string(locale.Request(c.Request)),
+		IssueID:  issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		Clarification:      request.Clarification,
+		WorkspaceRunID:     dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 		manualRunnerUserID: manualRunnerActor(c.Request, triggerUserID),
-		Language:           string(locale.Request(c.Request)),
-		IssueID:            issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
-		Clarification:  request.Clarification,
-		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
 		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen, locale.Language(req.Language))

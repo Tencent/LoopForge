@@ -177,7 +177,10 @@ func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string, al
 		return domain.Runner{}, pref.SelectionMode
 	}
 	runner, ok := r.Runner(pref.DefaultRunnerID)
-	if !ok || !(allowOwned && runner.OwnerUserID == userID || runnerSharedByWritableOwner(runner, project)) {
+	if allowOwned && ok && runner.OwnerUserID == userID {
+		return runner, ""
+	}
+	if !ok || !runnerSharedByWritableOwner(runner, project) {
 		return domain.Runner{}, ""
 	}
 	return runner, ""
@@ -272,7 +275,10 @@ func (r *RunnersRepo) SetProjectRunnerPreference(userID int64, projectID, runner
 		if err != nil {
 			return err
 		}
-		if (row.OwnerUserID == nil || *row.OwnerUserID != userID) && !runnerSharedByWritableOwner(runnerFromRow(row), project) {
+		if row.OwnerUserID != nil && *row.OwnerUserID == userID {
+			return upsert(tx, "user_project_runner_prefs", values)
+		}
+		if !runnerSharedByWritableOwner(runnerFromRow(row), project) {
 			return ErrRunnerProjectDenied
 		}
 		return upsert(tx, "user_project_runner_prefs", values)
