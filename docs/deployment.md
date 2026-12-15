@@ -307,6 +307,13 @@ Use `-admin` only when granting platform administration. Running the command aga
 
 ## Workers and runners
 
+For manual LOOPs, a project writer can use their own machine without sharing it.
+Choose a personal default or set a default for yourself in the project. An
+explicit platform or auto-assign preference still takes precedence. Project
+bindings, the automatic pool, scheduled starts and runs assigned by someone
+else still require sharing. Only the owner can continue an owner-only run.
+The runner list exposes `canUseForOwnRuns` separately from `canUseInProject`.
+
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.
 
 Personal runners are connected from the execution-machine page with a short-lived binding code. The installer is served at `/runners/install.sh`. `AGENTFLOW_RUNNER_BINARY` can point to binaries with `{os}` and `{arch}` substitutions. Container images bundle Linux/macOS amd64/arm64 runner and gate binaries. Native source installations can build on demand with Go.

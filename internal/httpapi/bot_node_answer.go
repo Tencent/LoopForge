@@ -216,6 +216,9 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 	if stale := botNodeQuestionStale(run, d, lang); stale != "" {
 		return stale
 	}
+	if owner := run.ExecutionContext.PrivateRunnerOwnerID; owner != 0 && owner != user.ID {
+		return lang.Text(privateRunnerControlDenied, "Only the owner can continue this LOOP on a private runner.")
+	}
 	nr := run.Nodes[d.NodeID]
 	if nr.Question() == "" {
 		return lang.Text("「"+d.SourceName+"」在等待人工确认，没有需要回答的问题。请用卡片按钮或到平台处理。", d.SourceName+" is waiting for approval. Use the approval card or open the run in LoopForge.")

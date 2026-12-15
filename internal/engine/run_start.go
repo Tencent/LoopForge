@@ -163,6 +163,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if executionContext.Language == "" {
 			executionContext.Language = parent.ExecutionContext.Language
 		}
+		executionContext.PrivateRunnerOwnerID = parent.ExecutionContext.PrivateRunnerOwnerID
 		if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
 		}
@@ -344,12 +345,21 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	return r, nil
 }
 
+func ownManualRun(ec domain.TelemetryContext) bool {
+	return ec.ManualRunnerUserID > 0 && ec.ManualRunnerUserID == ec.ResponsibleUserID &&
+		ec.ScheduleJobID == "" && ec.SharedScheduleID == "" && ec.ParentRunID == "" && !ec.IsEvolutionReplay()
+}
+
 func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryContext, allowAuto bool) bool {
 	if executionContext.ParentRunID != "" && executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return false
 	}
 	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned && !executionContext.WorkflowRunnerPinned {
-		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
+		resolve := e.repo.ResolveRunnerDefaults
+		if ownManualRun(*executionContext) {
+			resolve = e.repo.ResolveManualRunnerDefaults
+		}
+		defaults := resolve(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {
 			executionContext.ExecutionPool = domain.ExecutionPoolProjectAuto
@@ -359,6 +369,10 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 			return true
 		}
 		executionContext.ExecutionRunnerID = defaults.Runner.ID
+		if executionContext.ProjectID != "" && defaults.Runner.OwnerUserID > 0 &&
+			!defaults.Runner.SharedWithProject(executionContext.ProjectID) {
+			executionContext.PrivateRunnerOwnerID = defaults.Runner.OwnerUserID
+		}
 		executionContext.WorkspaceRunID = ""
 	}
 	if executionContext.ExecutionRunnerID == "" && !executionContext.ExecutionPinned {

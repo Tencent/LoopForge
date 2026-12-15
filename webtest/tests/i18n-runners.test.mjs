@@ -89,6 +89,15 @@ test('English 执行机器 page renders whole English phrases, not mixed fragmen
   }
 });
 
+test('an unshared owned machine offers a manual default without joining the shared pool', async t => {
+  const app=await runnersPage('en',{runnerId:'',personalRunnerId:'',projectRunnerId:''});
+  t.after(app.close);
+  app.evaluate("state.runners[0].canUseInProject=false;state.runners[0].canUseForOwnRuns=true;state.runners[0].sharedProjectIds=[];renderRunnersView()");
+  const btn=app.document.querySelector('[data-set-project-default="runner-mac"]');
+  assert.ok(btn);
+  assert.match(btn.closest('.runner-card').textContent,/Only for your manual runs/);
+});
+
 test('English 执行机器 dialogs: share, remove and the auth help are English', async (t) => {
   const app = await runnersPage('en', { runnerId: 'runner-mac', personalRunnerId: 'runner-mac' });
   t.after(app.close);

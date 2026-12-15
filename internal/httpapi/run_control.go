@@ -55,8 +55,25 @@ func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
 	}
 	return gin.H{"runId": run.ID, "projectId": run.ExecutionContext.ProjectID, "mode": mode, "status": run.Status, "pauseRequested": run.PauseRequested, "waitingReason": reason, "allowedActions": actions, "acceptance": run.WorkflowSnapshot.GroupCompletion, "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"}
 }
+
+const privateRunnerControlDenied = "只有执行机器所有者可以继续在未共享的机器上运行此 LOOP"
+
+func (d deps) allowPrivateRunnerControl(c *gin.Context, run domain.Run) bool {
+	if owner := run.ExecutionContext.PrivateRunnerOwnerID; owner != 0 {
+		user, ok := d.requestUser(c.Request, true)
+		if !ok || user == nil || manualRunnerActor(c.Request, user.ID) != owner {
+			c.JSON(403, gin.H{"error": privateRunnerControlDenied})
+			return false
+		}
+	}
+	return true
+}
+
 func (h *runsHandlers) rejectNonSOPControl(c *gin.Context, id string) bool {
 	run, ok := h.repo.RunState(id)
+	if ok && c.FullPath() != "/api/runs/:id/pause" && c.FullPath() != "/api/runs/:id/decline-retry" && !h.allowPrivateRunnerControl(c, run) {
+		return true
+	}
 	if !ok || (!run.IsWorkspace() && !run.HistoricalGroup()) {
 		return false
 	}

@@ -119,6 +119,13 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	c.JSON(200, metrics)
 }
 
+func manualRunnerActor(r *http.Request, userID int64) int64 {
+	if assistantSessionOriginFrom(r.Context()).Source == domain.AssistantSourceScheduled || scheduledAssetsFrom(r.Context()).Version.ID != "" {
+		return 0
+	}
+	return userID
+}
+
 func (h *runsHandlers) runs(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
@@ -213,6 +220,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		}
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
 		if current, ok := h.requestUser(r, true); ok {
+			executionContext.ManualRunnerUserID = manualRunnerActor(r, current.ID)
 			executionContext.ResponsibleUserID = current.ID
 			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
 		}
