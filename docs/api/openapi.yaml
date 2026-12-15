@@ -3486,7 +3486,7 @@ paths:
       operationId: discoverRunners
       summary: List usable project runners or personal machines and the effective LOOP default
       parameters:
-        - {name: projectId, in: query, schema: {type: string}, description: Omit for owned machines only. A project restricts results to machines shared with that project.}
+        - {name: projectId, in: query, schema: {type: string}, description: Omit for owned machines only. A project includes shared machines and supported owner-only manual defaults.}
       responses:
         "200":
           description: Runner load and capability snapshot. A zero runLimit means unlimited. Availability can change before dispatch.
@@ -3507,6 +3507,10 @@ paths:
                         id: {type: string}
                         name: {type: string}
                         owned: {type: boolean}
+                        sharingScope: {type: string, enum: [owner, members, project]}
+                        canUseForOwnRuns: {type: boolean, description: Owner can use this machine for manual starts}
+                        canUseInProject: {type: boolean, description: Eligible for an explicit binding by this caller}
+                        canAutoAssign: {type: boolean, description: Sharing policy permits automatic assignment. Availability and compatibility are checked separately.}
                         os: {type: string}
                         arch: {type: string}
                         status: {type: string}

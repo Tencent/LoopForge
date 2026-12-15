@@ -10,6 +10,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Manual defaults are optional on servers that only support shared project machines.
+type manualRunnerDefaults interface {
+	ResolveManualRunnerDefaults(int64, string) repo.RunnerDefaults
+}
+
 // runnerDiscovery is intentionally narrower than the machine management API.
 // Only shared machines may be bound to a requirement, including the caller's own.
 func (h *runnersHandlers) runnerDiscovery(c *gin.Context) {
@@ -27,9 +32,16 @@ func (h *runnersHandlers) runnerDiscovery(c *gin.Context) {
 			return
 		}
 	}
+	manual, supportsOwn := any(h.repo).(manualRunnerDefaults)
+	resolve := h.repo.ResolveRunnerDefaults
+	if supportsOwn {
+		resolve = manual.ResolveManualRunnerDefaults
+	}
 	list := h.repo.RunnersForUser(user.ID, projectID)
 	if projectID != "" {
-		list = slices.DeleteFunc(list, func(m repo.RunnerProjectView) bool { return !m.CanUseInProject })
+		list = slices.DeleteFunc(list, func(m repo.RunnerProjectView) bool {
+			return !m.CanUseInProject && !(supportsOwn && m.OwnerUserID == user.ID)
+		})
 	}
 	ids := make([]string, 0, len(list))
 	for _, m := range list {
@@ -45,7 +57,7 @@ func (h *runnersHandlers) runnerDiscovery(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	defaults := h.repo.ResolveRunnerDefaults(user.ID, projectID)
+	defaults := resolve(user.ID, projectID)
 	mode := defaults.ProjectRunnerMode
 	if mode == "" {
 		mode = domain.RunnerSelectionModePlatform
@@ -60,7 +72,16 @@ func (h *runnersHandlers) runnerDiscovery(c *gin.Context) {
 		for _, rt := range m.Runtimes {
 			runtimes = append(runtimes, gin.H{"provider": rt.Provider, "status": rt.Status, "version": rt.Version})
 		}
-		items = append(items, gin.H{"id": m.ID, "name": m.Name, "owned": m.OwnerUserID == user.ID, "os": m.OS, "arch": m.Arch, "runnerVersion": m.RunnerVersion,
+		scope := "owner"
+		if m.CanUseInProject {
+			scope = "members"
+			if m.SharedWithProject(projectID) {
+				scope = "project"
+			}
+		}
+		items = append(items, gin.H{"id": m.ID, "name": m.Name, "owned": m.OwnerUserID == user.ID,
+			"sharingScope": scope, "canUseForOwnRuns": m.OwnerUserID == user.ID && (projectID == "" || supportsOwn || m.CanUseInProject),
+			"canUseInProject": m.CanUseInProject, "canAutoAssign": m.CanUseInProject, "os": m.OS, "arch": m.Arch, "runnerVersion": m.RunnerVersion,
 			"status": m.Status, "lastSeenAt": m.LastSeenAt, "runLimit": m.RunLimit, "maxConcurrency": m.MaxConcurrency, "load": loads[m.ID],
 			"nativeSandboxAvailable": m.NativeSandboxAvailable, "supportsDockerLimits": m.SupportsDockerSandboxLimits(),
 			"allowPrivilegedSandbox": m.AllowPrivilegedSandbox, "runtimes": runtimes})

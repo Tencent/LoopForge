@@ -53,10 +53,36 @@ func TestRunnerDiscoveryOverMCP(t *testing.T) {
 	}
 	got := list(project.ID, 200)
 	all := got["runners"].([]any)
-	if len(all) != 1 || got["defaultRunnerId"] != "mac" || got["defaultMode"] != "runner" {
+	_, supportsOwn := any(f.s).(manualRunnerDefaults)
+	want := 1
+	if supportsOwn {
+		want = 2
+	}
+	if len(all) != want || got["defaultRunnerId"] != "mac" || got["defaultMode"] != "runner" {
 		t.Fatalf("selection=%v", got)
 	}
-	machine := all[0].(map[string]any)
+	var machine map[string]any
+	for _, row := range all {
+		item := row.(map[string]any)
+		if item["id"] == "mac" {
+			machine = item
+			continue
+		}
+		if item["id"] != "private" || item["sharingScope"] != "owner" || item["canUseForOwnRuns"] != true || item["canUseInProject"] != false || item["canAutoAssign"] != false {
+			t.Fatal(item)
+		}
+	}
+	if machine["sharingScope"] != "project" || machine["canUseInProject"] != true || machine["canAutoAssign"] != true {
+		t.Fatal(machine)
+	}
+	if supportsOwn {
+		if err := f.s.SetProjectDefaultRunner(f.user.ID, project.ID, "private"); err != nil {
+			t.Fatal(err)
+		}
+		if result := list(project.ID, 200); result["defaultRunnerId"] != "private" || result["defaultMode"] != "runner" {
+			t.Fatal(result)
+		}
+	}
 	if machine["id"] != "mac" || machine["nativeSandboxAvailable"] != true || machine["load"].(map[string]any)["runningRuns"] != float64(1) || machine["runLimit"] != float64(3) {
 		t.Fatalf("runner=%v", machine)
 	}
