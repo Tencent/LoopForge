@@ -185,6 +185,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	if !workspace && executionContext.DelegatedByUserID > 0 {
+		if err := e.checkRunnerShare(executionContext); err != nil {
+			return domain.Run{}, err
+		}
+	}
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
 			return domain.Run{}, err

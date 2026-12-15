@@ -174,6 +174,9 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
 		IssueRunnerID: strings.TrimSpace(issue.ExecutionRunnerID),
 	}
+	if req.TriggerUserID > 0 && req.TriggerUserID != runUserID {
+		execution.DelegatedByUserID = req.TriggerUserID
+	}
 	return issueDispatchPlan{
 		project: project, workflowID: workflowID, repositories: repositories, execution: execution,
 	}, nil

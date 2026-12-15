@@ -358,7 +358,8 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 		return
 	}
 	var input struct {
-		ProjectIDs []string `json:"projectIds"`
+		ProjectIDs     []string           `json:"projectIds"`
+		ProjectMembers map[string][]int64 `json:"projectMembers"`
 	}
 	if !decode(c, &input) {
 		return
@@ -368,9 +369,13 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
-	if err := h.repo.SetRunnerSharedProjects(id, user.ID, input.ProjectIDs); err != nil {
+	if err := h.repo.SetRunnerSharing(id, user.ID, input.ProjectIDs, input.ProjectMembers); err != nil {
+		if errors.Is(err, repo.ErrRunnerSharingOutdated) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, repo.ErrRunnerProjectDenied) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "只能共享给你有写权限的项目"})
+			c.JSON(http.StatusForbidden, gin.H{"error": "只能共享给你有写权限的项目及其中有写权限的成员，请检查共享范围和成员名单"})
 			return
 		}
 		runnerPreferenceError(c, err)

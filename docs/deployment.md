@@ -305,6 +305,19 @@ unset account_password
 
 Use `-admin` only when granting platform administration. Running the command again rotates that account's password. `-disable` and `-enable` change only whether an existing account can sign in. Password hashes use bcrypt. Browser sessions use signed HttpOnly, SameSite cookies and expire after seven days. No named person receives an implicit administrator role; additional administrators can be managed through the existing platform administration UI.
 
+### Sharing a runner with selected project members
+
+In **Execution machines → Shared projects**, select a project and choose
+**All writers** or **Selected members**. Only the machine owner can manage
+sharing. The owner and selected users must have write access to the project.
+Viewers are excluded. Sharing does not grant access to the owner's model login.
+
+Only the owner receives `sharedProjectMembers` in the project or personal
+runner list. Existing whole-project grants continue to use `sharedProjectIds`.
+The optional migration `058_runner_project_members.sql` adds a nullable JSON
+column. AutoMigrate also adds it. Upgrade all platform instances together
+before configuring subsets. No runner daemon upgrade is needed.
+
 ## Workers and runners
 
 The upstream process roles remain `-role api`, `-role worker` and `-role all`. API and worker instances must share the MySQL database and configuration appropriate to their deployment. Set `AGENTFLOW_CONTROL_TOKEN`, `AGENTFLOW_CONTROL_URL` and `AGENTFLOW_WORKER_URL` when separating control and execution. Set `AGENTFLOW_PLATFORM_MCP_URL` to the actual platform URL reachable from execution containers.

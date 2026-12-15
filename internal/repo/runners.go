@@ -359,6 +359,12 @@ func runnerFromRow(row runnerRow) domain.Runner {
 	if len(row.SharedProjectIDs) > 0 {
 		_ = json.Unmarshal(row.SharedProjectIDs, &v.SharedProjectIDs)
 	}
+	if len(row.SharedProjectMembers) > 0 {
+		var grants map[string][]int64
+		if json.Unmarshal(row.SharedProjectMembers, &grants) == nil {
+			v.ProjectMemberGrants = grants
+		}
+	}
 	if len(row.LoginModels) > 0 {
 		_ = json.Unmarshal(row.LoginModels, &v.LoginModels)
 	}

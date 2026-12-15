@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	ErrRunnerShareForbidden = errors.New("只有机器绑定人可以管理共享项目")
-	ErrRunnerProjectDenied  = errors.New("执行机器未向该项目共享，或你没有该项目的执行权限")
+	ErrRunnerSharingOutdated = errors.New("该机器已设置成员范围，请刷新页面后再编辑共享")
+	ErrRunnerShareForbidden  = errors.New("只有机器绑定人可以管理共享项目")
+	ErrRunnerProjectDenied   = errors.New("执行机器未向该项目共享，或你没有该项目的执行权限")
 )
 
 func (r *RunnersRepo) lockRunner(tx *gorm.DB, id string) (runnerRow, error) {
@@ -50,7 +51,10 @@ func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContex
 		return false, nil
 	}
 	if runner != nil {
-		return runner.ID == ec.ExecutionRunnerID && runnerSharedByWritableOwner(*runner, project), nil
+		if actor := ec.DelegatedByUserID; actor > 0 && (!project.HasWritableMember(actor) || !runner.GrantsRunnerUse(project.ID, actor)) {
+			return false, nil
+		}
+		return runner.ID == ec.ExecutionRunnerID && runnerSharedByWritableOwner(*runner, project, ec.ResponsibleUserID), nil
 	}
 	if ec.ExecutionRunnerID == "" {
 		return true, nil
@@ -65,8 +69,17 @@ func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContex
 	return (row.OwnerUserID == nil || *row.OwnerUserID == 0) && row.Status == domain.RunnerStatusOnline, err
 }
 
-func runnerSharedByWritableOwner(runner domain.Runner, project domain.Project) bool {
-	return runner.SharedWithProject(project.ID) && project.HasWritableMember(runner.OwnerUserID)
+func runnerSharedByWritableOwner(runner domain.Runner, project domain.Project, userID int64) bool {
+	return runner.GrantsRunnerUse(project.ID, userID) && project.HasWritableMember(runner.OwnerUserID)
+}
+
+// A dispatcher cannot gain access to a machine by assigning a workflow
+// to an allowed member. Recheck both the initiator and execution identity.
+func (r *RunnersRepo) CanRunOnSharedRunner(runner domain.Runner, ec domain.TelemetryContext) bool {
+	if ec.DelegatedByUserID > 0 && !r.CanUseRunner(runner, ec.ProjectID, ec.DelegatedByUserID) {
+		return false
+	}
+	return r.CanUseRunner(runner, ec.ProjectID, ec.ResponsibleUserID)
 }
 
 func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userID int64) bool {
@@ -74,7 +87,7 @@ func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userI
 		return userID > 0 && runner.OwnerUserID == userID
 	}
 	project, writable := r.writableRunnerProject(projectID, userID)
-	return writable && runnerSharedByWritableOwner(runner, project)
+	return writable && runnerSharedByWritableOwner(runner, project, userID)
 }
 
 // CanUseConversationRunner lets a machine owner use it for their own turns
@@ -82,7 +95,7 @@ func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userI
 func (r *RunnersRepo) CanUseConversationRunner(runner domain.Runner, projectID string, userID int64) bool {
 	project, writable := r.writableRunnerProject(projectID, userID)
 	owned := userID > 0 && runner.OwnerUserID == userID
-	shared := writable && runnerSharedByWritableOwner(runner, project)
+	shared := writable && runnerSharedByWritableOwner(runner, project, userID)
 	return canUseRunnerInConversation(projectID, owned, shared, writable)
 }
 
@@ -92,6 +105,7 @@ func canUseRunnerInConversation(projectID string, owned, shared, writable bool) 
 
 type RunnerProjectView struct {
 	domain.Runner
+	SharedProjectMembers map[string][]int64 `json:"sharedProjectMembers,omitempty"`
 	CanUseInProject      bool               `json:"canUseInProject,omitempty"`
 	CanUseInConversation bool               `json:"canUseInConversation"`
 	SupportsConversation bool               `json:"supportsConversation"`
@@ -104,10 +118,15 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 	out := make([]RunnerProjectView, 0, len(items))
 	for _, runner := range items {
 		owned := userID > 0 && runner.OwnerUserID == userID
-		shared := writable && runnerSharedByWritableOwner(runner, project)
+		shared := writable && runnerSharedByWritableOwner(runner, project, userID)
 		if owned || shared {
+			var grants map[string][]int64
+			if owned {
+				grants = runner.ProjectMemberGrants
+			}
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
+				SharedProjectMembers: grants,
 				CanUseInProject:      shared,
 				CanUseInConversation: canUseRunnerInConversation(projectID, owned, shared, writable),
 				SupportsConversation: runner.SupportsConversationCLI(),
@@ -120,12 +139,27 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 // SetRunnerSharedProjects replaces the grant list and clears preferences for
 // revoked projects in the same transaction.
 func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error {
+	return r.SetRunnerSharing(id, userID, projectIDs, nil)
+}
+
+// SetRunnerSharing replaces whole-project and member-scoped grants together.
+// An empty member list is never interpreted as sharing with everybody.
+func (r *RunnersRepo) SetRunnerSharing(id string, userID int64, projectIDs []string, memberIDs map[string][]int64) error {
 	projectIDs = append([]string(nil), projectIDs...)
 	for i, id := range projectIDs {
 		projectIDs[i] = strings.TrimSpace(id)
 	}
 	slices.Sort(projectIDs)
 	projectIDs = slices.Compact(projectIDs)
+	grants := make(map[string][]int64, len(memberIDs))
+	for projectID, ids := range memberIDs {
+		if projectID == "" || strings.TrimSpace(projectID) != projectID || slices.Contains(projectIDs, projectID) || len(ids) == 0 {
+			return ErrRunnerProjectDenied
+		}
+		sorted := slices.Clone(ids)
+		slices.Sort(sorted)
+		grants[projectID] = slices.Compact(sorted)
+	}
 	for _, projectID := range projectIDs {
 		if _, writable := r.writableRunnerProject(projectID, userID); !writable {
 			return ErrRunnerProjectDenied
@@ -139,15 +173,33 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 		if userID <= 0 || row.OwnerUserID == nil || *row.OwnerUserID != userID {
 			return ErrRunnerShareForbidden
 		}
+		if memberIDs == nil && len(runnerFromRow(row).ProjectMemberGrants) > 0 && len(projectIDs) > 0 {
+			return ErrRunnerSharingOutdated
+		}
+		for projectID, ids := range grants {
+			project, err := r.projects.projectWithMembersInTx(tx, projectID)
+			if err != nil || !writableRunnerProject(project, projectID, userID) {
+				return ErrRunnerProjectDenied
+			}
+			for _, id := range ids {
+				if id == userID || !project.HasWritableMember(id) {
+					return ErrRunnerProjectDenied
+				}
+			}
+		}
 		if err := tx.Model(&runnerRow{}).Where("id = ?", id).Updates(map[string]any{
-			"shared_project_ids": jsonBytes(projectIDs),
-			"updated_at":         time.Now().UTC(),
+			"shared_project_ids":     jsonBytes(projectIDs),
+			"shared_project_members": jsonBytes(grants),
+			"updated_at":             time.Now().UTC(),
 		}).Error; err != nil {
 			return err
 		}
 		revoked := tx.Where("default_runner_id = ?", id)
 		if len(projectIDs) > 0 {
 			revoked = revoked.Where("project_id NOT IN ?", projectIDs)
+		}
+		for projectID, ids := range grants {
+			revoked = revoked.Where("NOT (project_id = ? AND user_id IN ?)", projectID, append(slices.Clone(ids), userID))
 		}
 		return revoked.Delete(&userProjectRunnerPrefRow{}).Error
 	})
@@ -174,7 +226,7 @@ func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string) (d
 		return domain.Runner{}, pref.SelectionMode
 	}
 	runner, ok := r.Runner(pref.DefaultRunnerID)
-	if !ok || !runnerSharedByWritableOwner(runner, project) {
+	if !ok || !runnerSharedByWritableOwner(runner, project, userID) {
 		return domain.Runner{}, ""
 	}
 	return runner, ""
@@ -261,7 +313,7 @@ func (r *RunnersRepo) SetProjectRunnerPreference(userID int64, projectID, runner
 		if err != nil {
 			return err
 		}
-		if !runnerSharedByWritableOwner(runnerFromRow(row), project) {
+		if !runnerSharedByWritableOwner(runnerFromRow(row), project, userID) {
 			return ErrRunnerProjectDenied
 		}
 		return upsert(tx, "user_project_runner_prefs", values)

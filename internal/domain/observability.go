@@ -33,6 +33,9 @@ type TelemetryContext struct {
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
 	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
+	// DelegatedByUserID records the authenticated dispatcher when a LOOP
+	// binding selected a different responsible user.
+	DelegatedByUserID int64 `json:"delegatedByUserId,omitempty"`
 	// ClarificationInput records which conclusion was included when dispatch froze the run input.
 	ClarificationInput *ClarificationInput `json:"clarificationInput,omitempty"`
 	// KnowledgeRefs optionally pins the running user's connector bindings for
