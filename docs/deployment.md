@@ -305,7 +305,7 @@ unset account_password
 
 Use `-admin` only when granting platform administration. Running the command again rotates that account's password. `-disable` and `-enable` change only whether an existing account can sign in. Password hashes use bcrypt. Browser sessions use signed HttpOnly, SameSite cookies and expire after seven days. No named person receives an implicit administrator role; additional administrators can be managed through the existing platform administration UI.
 
-### Sharing a runner with selected project members
+## Sharing a runner with selected project members
 
 In **Execution machines → Shared projects**, select a project and choose
 **All writers** or **Selected members**. Only the machine owner can manage

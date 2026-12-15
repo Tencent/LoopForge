@@ -105,11 +105,11 @@ func canUseRunnerInConversation(projectID string, owned, shared, writable bool) 
 
 type RunnerProjectView struct {
 	domain.Runner
-	SharedProjectMembers map[string][]int64 `json:"sharedProjectMembers,omitempty"`
 	CanUseInProject      bool               `json:"canUseInProject,omitempty"`
 	CanUseInConversation bool               `json:"canUseInConversation"`
 	SupportsConversation bool               `json:"supportsConversation"`
 	Load                 *domain.RunnerLoad `json:"load,omitempty"`
+	SharedProjectMembers map[string][]int64 `json:"sharedProjectMembers,omitempty"`
 }
 
 func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerProjectView {
@@ -126,10 +126,10 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 			}
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
-				SharedProjectMembers: grants,
 				CanUseInProject:      shared,
 				CanUseInConversation: canUseRunnerInConversation(projectID, owned, shared, writable),
 				SupportsConversation: runner.SupportsConversationCLI(),
+				SharedProjectMembers: grants,
 			})
 		}
 	}
