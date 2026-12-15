@@ -1367,22 +1367,7 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 }
 
 func configureRepositoryGitIdentity(ctx context.Context, workspace, name, email string) error {
-	name = strings.TrimSpace(name)
-	email = strings.TrimSpace(email)
-	if name == "" || email == "" {
-		return nil
-	}
-	for _, item := range []struct {
-		key, value string
-	}{
-		{key: "user.name", value: name},
-		{key: "user.email", value: email},
-	} {
-		if _, err := gitwork.C(ctx, workspace, "config", "--local", item.key, item.value); err != nil {
-			return fmt.Errorf("configure git %s: %w", item.key, err)
-		}
-	}
-	return nil
+	return gitwork.EnsureLocalIdentity(ctx, workspace, name, email)
 }
 
 func runnerTaskSandboxDriver(task domain.RunnerTask) string {
