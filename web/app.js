@@ -590,8 +590,8 @@ function renderMarkdown(md, options={}){
   return out.join('');
 }
 
-function renderRequirementMarkdown(text){
-  return renderMarkdown(text,{images:true,copyCode:false});
+function renderRequirementMarkdown(text,options={}){
+  return renderMarkdown(text,{images:true,copyCode:false,...options});
 }
 
 function parseInlineMarkdown(text, allowImages=false){
