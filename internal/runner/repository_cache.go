@@ -19,7 +19,7 @@ func cloneFromRepositoryCache(ctx context.Context, workspace string, repo *domai
 	}
 	err := gitwork.CloneFromRepositoryCache(ctx, root, repo.RepositoryID, strings.TrimSpace(repo.CloneURL), repo.Ref, workspace, options, watch)
 	if err != nil {
-		if procwatch.Stopped(err) || ctx.Err() != nil {
+		if procwatch.Stopped(err) || ctx.Err() != nil || gitwork.IsAuthError(err) {
 			return false, err
 		}
 		log.Printf("runner checkout: repository cache of %s unavailable, cloning from origin: %s", repo.RepositoryID, cloneOutput([]byte(err.Error()), repo.GitToken))

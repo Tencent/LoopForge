@@ -227,3 +227,120 @@ exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
 		}
 	})
 }
+
+func TestRepositoryCacheRetriesTransientErrors(t *testing.T) {
+	prev := repositoryCacheRetryDelays
+	repositoryCacheRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { repositoryCacheRetryDelays = prev })
+
+	ctx := context.Background()
+	root, origin := t.TempDir(), t.TempDir()
+	cacheTestGit(t, origin, "init", "-q", "-b", "main")
+	cacheTestCommit(t, origin, "a.txt")
+	remote := "file://" + origin
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	next := cacheTestCommit(t, origin, "b.txt")
+
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	stateDir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  *" fetch --progress "*)
+    count_file="$LOOPFORGE_TEST_STATE/fetch_count"
+    n=$(cat "$count_file" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$count_file"
+    if [ "$n" -eq 1 ]; then
+      echo "fatal: unable to access 'https://git.example.com/repo.git/': Recv failure: Connection reset by peer" >&2
+      exit 128
+    fi
+    ;;
+  *" ls-remote --symref "*)
+    count_file="$LOOPFORGE_TEST_STATE/ls_count"
+    n=$(cat "$count_file" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$count_file"
+    if [ "$n" -eq 1 ]; then
+      echo "fatal: unable to access 'https://git.example.com/repo.git/': Could not resolve host: git.example.com" >&2
+      exit 128
+    fi
+    ;;
+esac
+exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOOPFORGE_TEST_STATE", stateDir)
+	t.Setenv("LOOPFORGE_TEST_REAL_GIT", gitBin)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	workspace := t.TempDir()
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", workspace, CloneOptions{}, procwatch.Options{}); err != nil {
+		t.Fatalf("expected transient fetch/ls-remote errors to succeed on retry, got: %v", err)
+	}
+	if head := cacheTestGit(t, workspace, "rev-parse", "HEAD"); head != next {
+		t.Fatalf("workspace HEAD = %s, want %s", head, next)
+	}
+	if got, _ := os.ReadFile(filepath.Join(stateDir, "fetch_count")); strings.TrimSpace(string(got)) != "2" {
+		t.Fatalf("fetch attempts = %q, want 2", strings.TrimSpace(string(got)))
+	}
+	if got, _ := os.ReadFile(filepath.Join(stateDir, "ls_count")); strings.TrimSpace(string(got)) != "2" {
+		t.Fatalf("ls-remote attempts = %q, want 2", strings.TrimSpace(string(got)))
+	}
+}
+
+func TestRepositoryCacheDoesNotRetryAuthErrors(t *testing.T) {
+	prev := repositoryCacheRetryDelays
+	repositoryCacheRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { repositoryCacheRetryDelays = prev })
+
+	ctx := context.Background()
+	root, origin := t.TempDir(), t.TempDir()
+	cacheTestGit(t, origin, "init", "-q", "-b", "main")
+	cacheTestCommit(t, origin, "a.txt")
+	remote := "file://" + origin
+	if err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	stateDir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  *" fetch --progress "*)
+    count_file="$LOOPFORGE_TEST_STATE/fetch_count"
+    n=$(cat "$count_file" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$count_file"
+    echo "fatal: could not read Username for 'https://git.example.com': terminal prompts disabled" >&2
+    exit 128
+    ;;
+esac
+exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOOPFORGE_TEST_STATE", stateDir)
+	t.Setenv("LOOPFORGE_TEST_REAL_GIT", gitBin)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{})
+	if err == nil || !IsAuthError(err) {
+		t.Fatalf("expected auth error, got %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(stateDir, "fetch_count")); strings.TrimSpace(string(got)) != "1" {
+		t.Fatalf("auth error should not be retried: attempts = %q, want 1", strings.TrimSpace(string(got)))
+	}
+}
