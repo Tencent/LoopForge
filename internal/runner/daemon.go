@@ -639,45 +639,38 @@ func (d *Daemon) claimLoop(ctx context.Context) error {
 	}
 }
 
-// Wait for real work before checking artifacts. The follow-up claim is
-// non-blocking: if another runner takes that task, wait for a fresh signal
-// before claiming a different task.
+// Request preflight even with updates disabled. A heartbeat can introduce a
+// personal limit while a poll started with the local fallback is in flight.
 func (d *Daemon) claimTaskUncoordinated(ctx context.Context, providers []string, capacity int) (*domain.RunnerTask, bool, error) {
-	// A personal machine can lose capacity during a long poll. Wait without
-	// leasing even when updates are disabled, then recheck before claiming.
-	preflight := !d.cfg.DisableAutoUpdate || d.runLimit.Load() != nil
-	if preflight {
-		waitCtx, cancel := context.WithTimeout(ctx, d.cfg.LongPollTimeout+15*time.Second)
-		ready, legacyTask, err := d.client.WaitForTask(waitCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity})
-		cancel()
-		if err != nil || !ready {
-			return nil, false, err
-		}
-		if legacyTask != nil {
-			atomic.AddInt32(&d.running, 1)
-			return legacyTask, true, nil
-		}
-		if !d.cfg.DisableAutoUpdate {
-			d.checkUpdatesBeforeClaim(ctx)
-		}
-		if d.updateReady.Load() {
-			return nil, false, ErrUpdateReady
-		}
+	waitCtx, cancel := context.WithTimeout(ctx, d.cfg.LongPollTimeout+15*time.Second)
+	ready, legacyTask, err := d.client.WaitForTask(waitCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity})
+	cancel()
+	if err != nil || !ready {
+		return nil, false, err
 	}
+	if legacyTask != nil {
+		// Servers that ignore preflight already granted this lease.
+		atomic.AddInt32(&d.running, 1)
+		return legacyTask, true, nil
+	}
+	if !d.cfg.DisableAutoUpdate {
+		d.checkUpdatesBeforeClaim(ctx)
+	}
+
 	d.updateMu.RLock()
 	defer d.updateMu.RUnlock()
 	if d.updateReady.Load() {
 		return nil, false, ErrUpdateReady
 	}
-	// A rollback can clear runLimit while preflight is waiting. Recheck
-	// against the current source, including the local fallback.
+	// Recheck after the wait and any update checks. If another runner took
+	// the task, return to preflight instead of waiting with this capacity.
 	capacity = d.claimCapacity()
 	if capacity <= 0 {
 		return nil, false, nil
 	}
 	claimCtx, cancel := context.WithTimeout(ctx, d.cfg.LongPollTimeout+15*time.Second)
 	defer cancel()
-	task, found, err := d.client.Claim(claimCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity, NoWait: preflight})
+	task, found, err := d.client.Claim(claimCtx, ClaimRequest{AvailableRuntimes: providers, Capacity: capacity, NoWait: true})
 	if found && task != nil && err == nil {
 		atomic.AddInt32(&d.running, 1)
 	}

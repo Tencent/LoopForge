@@ -146,6 +146,76 @@ func TestPersonalRunnerRechecksLimitAfterLongPoll(t *testing.T) {
 	}
 }
 
+func TestRunnerUpgradeWhileWaitingForTask(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rollback bool
+	}{
+		{"upgrade", false},
+		{"upgrade after rollback", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &Daemon{cfg: Config{MaxConcurrency: 4, DisableAutoUpdate: true}, running: 1}
+			var upgraded atomic.Bool
+			var leases atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/runners/heartbeat":
+					if upgraded.Load() {
+						fmt.Fprint(w, `{"ok":true,"runLimit":1}`)
+					} else {
+						fmt.Fprint(w, `{"ok":true}`)
+					}
+				case runnerTaskClaimPath:
+					var req ClaimRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					// The first poll starts with three free local slots. Switch
+					// protocols before making the second task available.
+					if !upgraded.Swap(true) {
+						if !req.Preflight || req.NoWait || req.Capacity != 3 {
+							t.Errorf("initial poll = %+v", req)
+						}
+						d.heartbeat(r.Context())
+					}
+					if req.Preflight {
+						fmt.Fprint(w, `{"taskAvailable":true}`)
+						return
+					}
+					leases.Add(1)
+					if !req.NoWait || req.Capacity != 1 {
+						t.Errorf("lease request = %+v", req)
+					}
+					fmt.Fprint(w, `{"task":{"id":"second"}}`)
+				default:
+					t.Errorf("unexpected request %s with updates disabled", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			d.client = NewClient(server.URL)
+			if tc.rollback {
+				unlimited := 0
+				d.applyRunLimit(&unlimited)
+			}
+			d.heartbeat(t.Context())
+			claim := func() (*domain.RunnerTask, bool, error) {
+				return d.claimTask(t.Context(), []string{mockProviderKind}, d.claimCapacity())
+			}
+			if task, found, err := claim(); err != nil || found || task != nil || leases.Load() != 0 || d.claimCapacity() != 0 {
+				t.Fatalf("claim at new limit: found=%v leases=%d capacity=%d err=%v", found, leases.Load(), d.claimCapacity(), err)
+			}
+			atomic.AddInt32(&d.running, -1) // first task finished
+			if task, found, err := claim(); err != nil || !found || task == nil || task.ID != "second" || leases.Load() != 1 {
+				t.Fatalf("claim after release: found=%v leases=%d err=%v", found, leases.Load(), err)
+			}
+		})
+	}
+}
+
 func TestRestoredRunnerWaitsForLimitAfterFailedHeartbeat(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
