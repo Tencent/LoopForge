@@ -211,6 +211,11 @@ type RepositoryContext struct {
 	WebURL            string `json:"webUrl,omitempty"`
 	CloneURL          string `json:"cloneUrl,omitempty"`
 	BaseBranch        string `json:"baseBranch"`
+	// BaseCommit is the exact Git commit SHA checked out as the run's baseline
+	// when workspace preparation completed. Evolution replays check out this
+	// commit when available so candidate comparisons are not skewed by newer
+	// commits pushed to BaseBranch.
+	BaseCommit        string `json:"baseCommit,omitempty"`
 	WorkBranch        string `json:"workBranch,omitempty"`
 	// RequireExistingWorkBranch resumes the named remote branch and forbids
 	// creating a replacement when that branch is missing.
