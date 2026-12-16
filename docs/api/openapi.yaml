@@ -3481,6 +3481,50 @@ paths:
                 $ref: "#/components/schemas/OpenObject"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/runners/discovery:
+    get:
+      operationId: discoverRunners
+      summary: List usable project runners or personal machines and the effective LOOP default
+      parameters:
+        - {name: projectId, in: query, schema: {type: string}, description: Omit for owned machines only. A project includes shared machines and supported owner-only manual defaults.}
+      responses:
+        "200":
+          description: Runner load and capability snapshot. A zero runLimit means unlimited. Availability can change before dispatch.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projectId: {type: string}
+                  defaultRunnerId: {type: string}
+                  defaultMode: {type: string, enum: [runner, auto, platform]}
+                  platform: {type: object, description: Platform service and cloud pool availability and load}
+                  runners:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        owned: {type: boolean}
+                        sharingScope: {type: string, enum: [owner, members, project]}
+                        canUseForOwnRuns: {type: boolean, description: Owner can use this machine for manual starts}
+                        canUseInProject: {type: boolean, description: Eligible for an explicit binding by this caller}
+                        canAutoAssign: {type: boolean, description: Sharing policy permits automatic assignment. Availability and compatibility are checked separately.}
+                        os: {type: string}
+                        arch: {type: string}
+                        status: {type: string}
+                        runnerVersion: {type: string}
+                        runLimit: {type: integer}
+                        maxConcurrency: {type: integer}
+                        load: {type: object, description: "occupiedRuns, runningRuns and queuedRuns"}
+                        nativeSandboxAvailable: {type: boolean}
+                        supportsDockerLimits: {type: boolean, description: Runner version supports CPU and memory limits. This does not test the Docker daemon.}
+                        allowPrivilegedSandbox: {type: boolean, description: Machine policy only. Runner compatibility is checked at preflight.}
+                        lastSeenAt: {type: [string, "null"], format: date-time}
+                        runtimes: {type: array, items: {type: object}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /api/runners/{runnerId}/name:
     parameters:
       - {name: runnerId, in: path, required: true, schema: {type: string}}
@@ -6078,6 +6122,9 @@ components:
           type: string
           enum: ["", none, sop]
           description: none delivers the requirement without a LOOP (clarified and changed in conversations; scheduled LOOPs never claim it) and clears workflowId. sop removes that opt-out, so workflowId or the project default applies again and scheduled LOOPs may claim it (an automationState sent in the same save still wins). Empty or omitted keeps the stored mode on edits.
+        executionRunnerId:
+          type: string
+          description: Project-shared machine ID from runners_list. Overrides step and role bindings. Omit on edit to keep or send an empty string to clear.
         repositoryId:
           type: string
         baseBranch:
@@ -6316,6 +6363,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentHook"
+        executionRunnerId: {type: string, description: Project-shared runner for steps using this role. See runners_list.}
         executorId:
           type: string
         model:
@@ -6467,6 +6515,7 @@ components:
           enum: [agent, script, command, approval, sop]
         agentId:
           type: string
+        executionRunnerId: {type: string, description: Project-shared runner for this step. See runners_list.}
         executorId:
           type: string
         scriptLanguage:
