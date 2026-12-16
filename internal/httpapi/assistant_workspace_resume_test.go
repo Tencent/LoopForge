@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ func TestWorkspaceOpenParseWorkspaceRunID(t *testing.T) {
 		{"new": true},
 		{"goal": "x"},
 		{"workspaceRunId": 123},
+		{"retryRestore": "true"},
 	} {
 		if _, err := parseWorkspaceOpenChoice(bad); err == nil {
 			t.Fatalf("expected error for %v", bad)
@@ -506,7 +508,18 @@ func TestBorrowedSOPWorkspaceEditsSurviveReclaimAndNodeRetry(t *testing.T) {
 	}
 }
 
-func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
+type slowRestoreFixture struct {
+	gateway *agentToolGateway
+	session *AgentToolSession
+	runID   string
+	dir     string
+	started chan struct{}
+	release func()
+	calls   atomic.Int32
+}
+
+func newSlowRestoreFixture(t *testing.T, failFirst bool) *slowRestoreFixture {
+	t.Helper()
 	h, owner, _ := chatSandboxFixture(t)
 	en := engine.New(h.repo, runtime.NewManager(t.TempDir()))
 	h.deps.engine = en
@@ -538,6 +551,11 @@ func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
 	seedSavedSOPCheckpoint(t, h.repo, sop.ID, map[string]string{"service.go": "package main\n"})
 
 	runnerDir := t.TempDir()
+	release := make(chan struct{})
+	f := &slowRestoreFixture{
+		gateway: gateway, runID: sop.ID, dir: filepath.Join(runnerDir, sop.ID),
+		started: make(chan struct{}), release: sync.OnceFunc(func() { close(release) }),
+	}
 	var restored atomic.Bool
 	fakeRunnerConnection(t, hub, "runner-same", func(req domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
 		target := filepath.Join(runnerDir, req.RunID)
@@ -550,6 +568,13 @@ func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
 		case domain.RunnerWorkspaceOperationRestore:
 			if len(req.Checkpoint) == 0 {
 				return domain.RunnerWorkspaceResponse{Status: 400, Error: "missing checkpoint bytes"}
+			}
+			if f.calls.Add(1) == 1 {
+				close(f.started)
+				<-release
+				if failFirst {
+					return domain.RunnerWorkspaceResponse{Status: 500, Error: "disk full on runner"}
+				}
 			}
 			if err := runtime.RestoreWorkspaceCheckpoint(target, req.Checkpoint); err != nil {
 				return domain.RunnerWorkspaceResponse{Status: 500, Error: err.Error()}
@@ -590,127 +615,164 @@ func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
 		workspaceTurn:     turn,
 	}
 	t.Cleanup(func() {
+		f.release()
 		_ = turn.close(context.Background())
 		waitWorkspaceCheckpointSettled(t, h.repo, sop.ID)
 	})
+	f.session = s
+	return f
+}
 
-	raw, err := gateway.openConversationWorkspace(context.Background(), s, map[string]any{"workspaceRunId": sop.ID})
+func TestWorkspaceOpenSameRunnerBorrowedSOPRestores(t *testing.T) {
+	f := newSlowRestoreFixture(t, false)
+	f.release()
+	raw, err := f.open(t.Context())
 	if err != nil {
 		t.Fatalf("open same-runner LOOP failed: %v", err)
 	}
-	if !restored.Load() || !strings.Contains(raw, "service.go") || !strings.Contains(raw, `"handoff":true`) {
-		t.Fatalf("expected restored runner tree and handoff: restored=%v raw=%s", restored.Load(), raw)
+	if f.calls.Load() != 1 || !strings.Contains(raw, "service.go") || !strings.Contains(raw, `"handoff":true`) {
+		t.Fatalf("expected restored runner tree and handoff: calls=%d raw=%s", f.calls.Load(), raw)
 	}
-	if got, err := os.ReadFile(filepath.Join(runnerDir, sop.ID, "service.go")); err != nil || string(got) != "package main\n" {
+	checkWorkspaceRestoreNotice(t, raw, true)
+	again, err := f.open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorkspaceRestoreNotice(t, again, false)
+	if got, err := os.ReadFile(filepath.Join(f.dir, "service.go")); err != nil || string(got) != "package main\n" {
 		t.Fatalf("restored runner file = %q err=%v", got, err)
 	}
 }
 
-// A CLI abandons a slow tool call (ZCode after 30 seconds). The snapshot
-// transfer must keep going, and opening again must wait for that transfer
-// instead of starting a new one.
-func TestWorkspaceOpenAbandonedCallKeepsRestoring(t *testing.T) {
-	h, owner, _ := chatSandboxFixture(t)
-	en := engine.New(h.repo, runtime.NewManager(t.TempDir()))
-	h.deps.engine = en
-	var hub *runnerControlHub
-	gateway := &agentToolGateway{deps: h.deps}
-	gateway.api = newWithNotifications(h.repo, en, tracker.NewService(), "", "", notification.New(h.repo), nil, func(_ *assistantHandlers, runs *runsHandlers) { hub = runs.runnerControls })
-
-	if err := h.repo.PutRunner(domain.Runner{ID: "runner-slow", Name: "慢速执行器", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationWorkspace}); err != nil {
+func checkWorkspaceRestoreNotice(t *testing.T, raw string, want bool) {
+	t.Helper()
+	var response struct {
+		Files struct {
+			Restored bool   `json:"workspaceRestored"`
+			Notice   string `json:"workspaceNotice"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(raw), &response); err != nil {
 		t.Fatal(err)
 	}
-	dockerSnap := &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "business", Driver: domain.SandboxDriverDocker}}
-	sop := domain.Run{
-		ID:                 "sop-slow-restore",
-		Status:             "succeeded",
-		WorkspaceCleanedAt: time.Now().UTC().Add(-time.Hour),
-		ExecutionContext: domain.TelemetryContext{
-			ProjectID: "workbench", IssueID: "iss-slow", ExecutionMode: "runner", ExecutionRunnerID: "runner-slow",
-			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
-		},
-		WorkflowSnapshot: domain.WorkflowDefinition{ID: "wf-slow", SandboxProfileID: "business", SandboxSnapshot: dockerSnap},
-		Nodes:            map[string]*domain.NodeRun{},
+	if response.Files.Restored != want || strings.Contains(response.Files.Notice, "快照") != want {
+		t.Fatalf("expected snapshot notice=%t, got %s", want, raw)
 	}
-	if err := h.repo.PutRun(sop); err != nil {
-		t.Fatal(err)
-	}
-	seedSavedSOPCheckpoint(t, h.repo, sop.ID, map[string]string{"wanted.txt": "keep me\n"})
+}
 
-	runnerDir := t.TempDir()
-	release := make(chan struct{})
-	var restores atomic.Int32
-	var restored atomic.Bool
-	fakeRunnerConnection(t, hub, "runner-slow", func(req domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
-		target := filepath.Join(runnerDir, req.RunID)
-		switch req.Operation {
-		case domain.RunnerWorkspaceOperationCheckpointStatus:
-			if !restored.Load() {
-				return domain.RunnerWorkspaceResponse{Status: 404, Code: domain.WorkspaceErrorMissing, Error: "missing"}
-			}
-			return domain.RunnerWorkspaceResponse{Status: 200}
-		case domain.RunnerWorkspaceOperationRestore:
-			restores.Add(1)
-			<-release
-			if err := runtime.RestoreWorkspaceCheckpoint(target, req.Checkpoint); err != nil {
-				return domain.RunnerWorkspaceResponse{Status: 500, Error: err.Error()}
-			}
-			restored.Store(true)
-			return domain.RunnerWorkspaceResponse{Status: 200}
-		case domain.RunnerWorkspaceOperationTree:
-			if !restored.Load() {
-				return domain.RunnerWorkspaceResponse{Status: 404, Code: domain.WorkspaceErrorMissing, Error: "not restored yet"}
-			}
-			return domain.RunnerWorkspaceResponse{Payload: json.RawMessage(`{"entries":[{"path":"wanted.txt","name":"wanted.txt","type":"file","size":8}],"truncated":false}`)}
-		case domain.RunnerWorkspaceOperationCheckpointExport:
-			return domain.RunnerWorkspaceResponse{Status: 400, Error: "unsupported"}
-		case domain.RunnerWorkspaceOperationCheckpoint:
-			data, err := runtime.CreateWorkspaceCheckpoint(target)
-			if err != nil {
-				return domain.RunnerWorkspaceResponse{Status: 500, Error: err.Error()}
-			}
-			payload, _ := json.Marshal(map[string]any{"checkpoint": data})
-			return domain.RunnerWorkspaceResponse{Status: 200, Payload: payload}
-		}
-		return domain.RunnerWorkspaceResponse{Status: 409, Error: "unexpected runner op: " + req.Operation}
-	})
+func (f *slowRestoreFixture) open(ctx context.Context) (string, error) {
+	return f.gateway.openConversationWorkspace(ctx, f.session, map[string]any{"workspaceRunId": f.runID})
+}
 
-	target := domain.AssistantExecutionTarget{Pool: "runner", RunnerID: "runner-slow"}
-	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: "chat-slow", ProjectID: "workbench", ExecutionTarget: &target}); err != nil {
-		t.Fatal(err)
+// Cancel only after the runner has received the snapshot. The optional callback
+// lets another caller enter open while the first one still owns the binding.
+func (f *slowRestoreFixture) abandon(t *testing.T, overlap func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.open(ctx)
+		done <- err
+	}()
+	select {
+	case <-f.started:
+	case err := <-done:
+		t.Fatalf("open returned before restore: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner never received the snapshot")
 	}
-	turn := newAssistantWorkspaceTurn(en, nil)
-	s := &AgentToolSession{
-		Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner,
-		ChatSessionID: "chat-slow", ChatOwnerID: owner.ID, ExecutionRunnerID: "runner-slow", workspaceTurn: turn,
+	if overlap != nil {
+		overlap()
 	}
-	t.Cleanup(func() {
-		_ = turn.close(context.Background())
-		waitWorkspaceCheckpointSettled(t, h.repo, sop.ID)
-	})
-
-	abandoned, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	_, err := gateway.openConversationWorkspace(abandoned, s, map[string]any{"workspaceRunId": sop.ID})
 	cancel()
-	if !errors.Is(err, errWorkspaceStillRestoring) {
+	if err := <-done; !errors.Is(err, errWorkspaceStillRestoring) {
 		t.Fatalf("abandoned open error = %v", err)
 	}
-	if state, _ := en.WorkspaceRestoreStatus(sop.ID); state.Status != "restoring" {
+	if state, _ := f.gateway.engine.WorkspaceRestoreStatus(f.runID); state.Status != "restoring" {
 		t.Fatalf("restore stopped with the abandoned call: %+v", state)
 	}
+}
 
-	close(release)
-	raw, err := gateway.openConversationWorkspace(context.Background(), s, map[string]any{"workspaceRunId": sop.ID})
+func TestWorkspaceOpenAbandonedCallKeepsRestoring(t *testing.T) {
+	f := newSlowRestoreFixture(t, false)
+	f.abandon(t, nil)
+	f.release()
+	// Complete between calls, after the engine has cleared WorkspaceCleanedAt.
+	waitWorkspaceCheckpointSettled(t, f.gateway.repo, f.runID)
+	raw, err := f.open(t.Context())
 	if err != nil {
 		t.Fatalf("reopen failed: %v", err)
 	}
-	if !strings.Contains(raw, "wanted.txt") || !strings.Contains(raw, `"handoff":true`) {
+	checkWorkspaceRestoreNotice(t, raw, true)
+	if !strings.Contains(raw, "service.go") || !strings.Contains(raw, `"handoff":true`) {
 		t.Fatalf("expected restored tree and handoff: %s", raw)
 	}
-	if n := restores.Load(); n != 1 {
+	if n := f.calls.Load(); n != 1 {
 		t.Fatalf("snapshot transferred %d times, want 1", n)
 	}
-	if got, err := os.ReadFile(filepath.Join(runnerDir, sop.ID, "wanted.txt")); err != nil || string(got) != "keep me\n" {
+	if got, err := os.ReadFile(filepath.Join(f.dir, "service.go")); err != nil || string(got) != "package main\n" {
 		t.Fatalf("restored runner file = %q err=%v", got, err)
+	}
+}
+
+func TestWorkspaceOpenReportsFailedRestoreBeforeRetry(t *testing.T) {
+	f := newSlowRestoreFixture(t, true)
+	f.abandon(t, nil)
+	f.release()
+	waitWorkspaceCheckpointSettled(t, f.gateway.repo, f.runID)
+	if _, err := f.open(t.Context()); err == nil || !strings.Contains(err.Error(), "disk full on runner") || !strings.Contains(err.Error(), "retryRestore") {
+		t.Fatalf("missing original failure or retry instructions: %v", err)
+	}
+	if f.calls.Load() != 1 {
+		t.Fatal("reopening silently retried a failed transfer")
+	}
+	raw, err := f.gateway.openConversationWorkspace(t.Context(), f.session, map[string]any{"workspaceRunId": f.runID, "retryRestore": true})
+	if err != nil || f.calls.Load() != 2 || !strings.Contains(raw, `"handoff":true`) {
+		t.Fatalf("explicit retry: calls=%d response=%s error=%v", f.calls.Load(), raw, err)
+	}
+	checkWorkspaceRestoreNotice(t, raw, true)
+}
+
+// Signal when the second caller starts waiting, without relying on a sleep.
+type workspaceWaitContext struct {
+	context.Context
+	onWait func()
+}
+
+func (ctx workspaceWaitContext) Done() <-chan struct{} {
+	ctx.onWait()
+	return ctx.Context.Done()
+}
+
+func TestWorkspaceOpenOverlappingCallsKeepBinding(t *testing.T) {
+	f := newSlowRestoreFixture(t, false)
+	waiting := make(chan struct{})
+	ctx := workspaceWaitContext{t.Context(), sync.OnceFunc(func() { close(waiting) })}
+	done := make(chan struct{})
+	var raw string
+	var err error
+	f.abandon(t, func() {
+		go func() {
+			defer close(done)
+			raw, err = f.open(ctx)
+		}()
+		select {
+		case <-waiting:
+		case <-done:
+			t.Fatalf("second open returned before restoration: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("second open never waited")
+		}
+	})
+	f.release()
+	<-done
+	if err != nil || !strings.Contains(raw, "service.go") || !strings.Contains(raw, `"handoff":true`) || f.calls.Load() != 1 {
+		t.Fatalf("second open: calls=%d response=%s error=%v", f.calls.Load(), raw, err)
+	}
+	checkWorkspaceRestoreNotice(t, raw, true)
+	stored, _ := f.gateway.repo.AssistantSession(f.session.ChatOwnerID, f.session.ChatSessionID)
+	if stored.WorkspaceRunID != f.runID || f.session.conversationWorkspace() != f.runID {
+		t.Fatal("canceled open removed the second caller's binding")
 	}
 }
