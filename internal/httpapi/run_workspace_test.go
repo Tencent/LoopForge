@@ -181,6 +181,26 @@ func TestRunWorkspaceReportsCleanedWorkspace(t *testing.T) {
 	if info.Available || !strings.Contains(info.Reason, "已回收") {
 		t.Fatalf("unexpected workspace info: %+v", info)
 	}
+
+	// Reclaimed responses must not be cached: the workspace can be restored
+	// later, and browsers treat an uncached-marked 410 as fresh indefinitely.
+	for _, path := range []string{
+		"/api/runs/run-cleaned/workspace",
+		"/api/runs/run-cleaned/workspace/diff?base=recorded",
+		"/api/runs/run-cleaned/workspace/file?path=README.md",
+		"/api/runs/run-missing/workspace/diff?base=recorded",
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s: status %d, Cache-Control = %q, want no-store", path, rec.Code, got)
+		}
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/runs/run-cleaned/workspace/diff?base=recorded", nil))
+	if rec.Code != http.StatusGone {
+		t.Fatalf("reclaimed diff status = %d, want 410", rec.Code)
+	}
 }
 
 func TestRunWorkspaceReportsRemoteRunnerBoundary(t *testing.T) {
