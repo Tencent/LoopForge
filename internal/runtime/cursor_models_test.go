@@ -183,6 +183,10 @@ func TestCursorCredentialResolvesSavedFamily(t *testing.T) {
 		if env["CURSOR_API_KEY"] != key {
 			t.Fatal("expected the Cursor API key to be passed through unchanged")
 		}
+		// A runner service has no access to the macOS login keychain.
+		if env["AGENT_CLI_CREDENTIAL_STORE"] != "memory" {
+			t.Fatalf("Cursor credential store = %q, want memory", env["AGENT_CLI_CREDENTIAL_STORE"])
+		}
 		if argv[len(argv)-1] != "p" {
 			t.Fatalf("prompt moved: %q", argv)
 		}
