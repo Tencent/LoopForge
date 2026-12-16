@@ -151,6 +151,10 @@ curl -N -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \
   "$AGENTFLOW_URL/api/runs/run-1/stream?after=0&logsAfter=0"
 ```
 
+### 通过 MCP 审查已提交的代码
+
+调用 `runs_review_diff` 时传入 `{"path":{"id":"run-example"},"query":{"repositoryId":"repo-example","maxBytes":"65536"}}`。省略仓库 ID 时按运行记录的仓库顺序返回各自的变更，共享同一个字节预算。若 `truncated` 为真，可指定单个仓库重查。比较范围是工作区记录的基线至当前提交，不含未提交文件。请留意 `problem`，缺少基线或无法读取仓库时不能认定没有改动。查询不会自动恢复或接管工作区。
+
 ## 日志、遥测与下载
 
 ### 游标分页
