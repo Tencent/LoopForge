@@ -73,6 +73,27 @@ func TestWorkflowRunPreflightIsReadOnly(t *testing.T) {
 	req["repositoryId"] = repository.ID
 	manual := requestJSON[engine.SOPRunPreflight](t, handler, http.MethodPost, "/api/runs/preflight", req, http.StatusOK)
 	issueCheck := requestJSON[engine.SOPRunPreflight](t, handler, http.MethodPost, "/api/issues/"+issue.ID+"/dispatch-preflight", nil, http.StatusOK)
+	for tool, args := range map[string]any{
+		"issues_dispatch_preflight": map[string]any{"path": map[string]string{"id": issue.ID}},
+		"runs_preflight":            map[string]any{"body": req},
+	} {
+		var rpc struct {
+			Result struct {
+				Content struct {
+					Status int                    `json:"status"`
+					Data   engine.SOPRunPreflight `json:"data"`
+				} `json:"structuredContent"`
+			} `json:"result"`
+		}
+		call, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+		request := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(call))
+		request.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, request)
+		if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil || rpc.Result.Content.Status != 200 || rpc.Result.Content.Data.WorkflowID != workflow.ID || rpc.Result.Content.Data.Blocker != "" {
+			t.Fatalf("%s preflight: %s", tool, rec.Body.String())
+		}
+	}
 	for _, check := range []engine.SOPRunPreflight{manual, issueCheck} {
 		if check.Blocker != "" || check.WorkflowID != workflow.ID || check.ResponsibleUser == "" || len(check.Repositories) != 1 || check.Repositories[0] != repository.Name || len(check.Warnings) == 0 {
 			t.Fatalf("wrong readiness for selected repository: %+v", check)

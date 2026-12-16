@@ -3583,7 +3583,7 @@ paths:
     post:
       tags: [Runs]
       operationId: preflightRun
-      description: Inspect a saved workflow in the chosen project using the same repository selection as startRun. This check creates no run and reports locally verifiable conditions.
+      description: Inspect a workflow or an authorized draft without creating a run. Check blocker and warnings even on HTTP 200.
       requestBody:
         required: true
         content:
@@ -3598,6 +3598,10 @@ paths:
                   type: string
                 repositoryId:
                   type: string
+                draft:
+                  type: object
+                  additionalProperties: true
+                  description: Optional in-memory workflow definition checked without saving it.
       responses:
         "200":
           $ref: "#/components/responses/SOPRunPreflight"
