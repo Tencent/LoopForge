@@ -366,3 +366,20 @@ func TestSafeGitRefAndNodeFormattingHelpers(t *testing.T) {
 		t.Fatal("gate command joining")
 	}
 }
+
+func TestJoinGateCommandsKeepsFailFastForMultilineScript(t *testing.T) {
+	script := "actual=$(cat <<'EOF'\n  keep leading spaces\nEOF\n)\n[ \"$actual\" = \"  keep leading spaces\" ]"
+	joined := joinGateCommands([]string{script}, nil)
+	if !strings.HasPrefix(joined, "set -e\n") {
+		t.Fatalf("multiline script must keep fail-fast: %q", joined)
+	}
+	if !strings.Contains(joined, "\n  keep leading spaces\n") {
+		t.Fatalf("heredoc indentation was altered: %q", joined)
+	}
+	if got := joinGateCommands([]string{"echo one"}, nil); got != "echo one" {
+		t.Fatalf("single-line command changed: %q", got)
+	}
+	if got := joinGateCommands([]string{"set -eu\necho one"}, nil); got != "set -eu\necho one" {
+		t.Fatalf("existing errexit prefix must not be doubled: %q", got)
+	}
+}

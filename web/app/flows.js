@@ -1170,11 +1170,20 @@ function gateFailureSelect(g,noScope){
   if(noScope)return failure;
   return `<label>检查范围</label><select data-gk="executionScope"><option value="run" ${scope==='run'?'selected':''}>Run工作区（校验产物等场景）</option><option value="repositories" ${scope==='repositories'?'selected':''}>每个代码仓库</option></select><label>失败后怎么走</label><select data-gk="onFailure"><option value="loop" ${v==='loop'?'selected':''}>本节点自修正</option><option value="reject" ${v==='reject'?'selected':''}>打回上游</option><option value="fail" ${v==='fail'?'selected':''}>本节点失败</option><option value="human" ${v==='human'?'selected':''}>转人工确认</option></select><p class="prop-hint">范围必须显式选择。Run 工作区适合报告和产物；每个代码仓库适合测试和 Git 检查。保存后按所选范围执行，不会再根据命令是否以 git 开头自动切换目录。</p>`;
 }
+// A gate editor edits one complete shell script. Keep it as a single command
+// string so the engine runs it as one `sh` invocation and interior whitespace
+// and blank lines (heredoc bodies, multi-line blocks) are preserved. Trimming
+// each line here used to corrupt heredoc content (issue #1893). An empty or
+// whitespace-only editor clears the gate.
+function gateCommandsFromScript(script){
+  const value=String(script??'');
+  return value.trim()===''?[]:[value];
+}
 function applyGateField(gate,el){
   if(el.dataset.gk==='name')gate.name=el.value;
   else if(el.dataset.gk==='onFailure')gate.onFailure=el.value;
   else if(el.dataset.gk==='executionScope')gate.executionScope=el.value;
-  else gate.commands=el.value.split('\n').map(s=>s.trim()).filter(Boolean);
+  else gate.commands=gateCommandsFromScript(el.value);
 }
 function renderAgentGateEditors(d){
   const host=$('#agentGatePanel');if(!host)return;
@@ -1202,7 +1211,7 @@ function renderAgentGateEditors(d){
         language:'shell',
         value:(gate.commands||[]).join('\n'),
         onSave:(newVal)=>{
-          gate.commands=newVal.split('\n').map(s=>s.trim()).filter(Boolean);
+          gate.commands=gateCommandsFromScript(newVal);
           renderAgentGateEditors(d);
           renderAgentSummary();
           dirty();
