@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"agentflow/internal/domain"
 )
 
 // Checkpoints exclude execution credentials and reproducible dependency caches.
@@ -95,9 +97,9 @@ func CreateWorkspaceCheckpoint(root string) ([]byte, error) {
 	return CreateWorkspaceCheckpointContext(context.Background(), root)
 }
 
-func CreateWorkspaceCheckpointContext(ctx context.Context, root string) ([]byte, error) {
+func CreateWorkspaceCheckpointContext(ctx context.Context, root string, repos ...domain.RepositoryContext) ([]byte, error) {
 	var buffer bytes.Buffer
-	err := CreateWorkspaceCheckpointToContext(ctx, root, &checkpointBoundedWriter{writer: &buffer, left: WorkspaceCheckpointMaxBytes})
+	err := CreateWorkspaceCheckpointToContext(ctx, root, &checkpointBoundedWriter{writer: &buffer, left: WorkspaceCheckpointMaxBytes}, repos...)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +110,7 @@ func CreateWorkspaceCheckpointTo(root string, destination io.Writer) error {
 	return CreateWorkspaceCheckpointToContext(context.Background(), root, destination)
 }
 
-func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destination io.Writer) error {
+func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destination io.Writer, repos ...domain.RepositoryContext) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -132,7 +134,7 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 	var expanded int64
 	entries := 0
 	tracker := &checkpointGitTracker{ctx: ctx, root: root, base: base}
-	err = fs.WalkDir(base.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) (err error) {
+	err = fs.WalkDir(workspaceCheckpointFS(base, repos), ".", func(path string, entry fs.DirEntry, walkErr error) (err error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}

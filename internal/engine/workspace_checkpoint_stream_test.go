@@ -182,3 +182,26 @@ func TestConversationWorkspaceMaintenanceDoesNotLeaseRecentlyUsedFiles(t *testin
 		t.Fatal(err)
 	}
 }
+
+func TestCheckpointRepositoriesOnlyForCompletedStandaloneRuns(t *testing.T) {
+	repo := domain.RepositoryContext{
+		RepositoryID: "app", Name: "App", CloneURL: "https://git.example.test/app.git",
+		WorkspaceDir: "app", DefaultBranch: "main", IntegrateBranch: "team/integration", WorkBranch: "team/work",
+	}
+	run := domain.Run{Status: "succeeded", Repository: repo}
+	scope := checkpointRepositories(run)
+	if len(scope) != 1 || scope[0].WorkspaceDir != "app" || scope[0].BaseBranch != "main" ||
+		scope[0].WorkBranch != repo.WorkBranch || scope[0].IntegrateBranch != repo.IntegrateBranch || scope[0].CloneURL != "" {
+		t.Fatalf("unexpected checkpoint scope: %+v", scope)
+	}
+	for _, other := range []domain.Run{
+		{Status: "failed", Repository: repo},
+		{Status: "waiting", Repository: repo},
+		{Status: "succeeded", Kind: domain.RunKindWorkspace, Repository: repo},
+		{Status: "succeeded", Repository: repo, ExecutionContext: domain.TelemetryContext{ExecutionPinned: true, WorkspaceRunID: "owner"}},
+	} {
+		if got := checkpointRepositories(other); len(got) != 0 {
+			t.Fatalf("should keep all workspace refs: %+v", got)
+		}
+	}
+}
