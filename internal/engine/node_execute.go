@@ -986,7 +986,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				outputContracts = append(append([]domain.ArtifactContract{}, outputContracts...), domain.ArtifactContract{Name: "__loopforge_route", Path: routeFile})
 			}
 			rawOutput, runErr := executeForTargets(current, node.ExecutionScope, func(target executionTarget) (string, error) {
-				bound := bindExecutionTarget(command, target)
+				// Scripts learn their run identity the way CLIs do under telemetry,
+				// so a node can name its run in what it prints, for example the
+				// dev preview address /devpreview/{runID}/{port}/.
+				bound := "export AGENTFLOW_RUN_ID=" + shellSingleQuote(runID) + "\nexport AGENTFLOW_NODE_ID=" + shellSingleQuote(node.ID) + "\n" + bindExecutionTarget(command, target)
 				targetSink := executionTargetSink(sink, target)
 				scriptAssets := e.resolveRunScriptMCPAssets(current)
 				if execMachine := e.defaultExecutionRunner(current); execMachine != "" {
