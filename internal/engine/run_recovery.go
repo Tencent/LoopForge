@@ -121,8 +121,8 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 	// Promotion is per bucket; a failing bucket still returns the others and
 	// must not stop interrupted-run recovery below.
 	e.promoteQueuedRuns()
-	// This scan repeats every few seconds; artifact bodies are not needed here.
-	for _, listed := range e.repo.Runs() {
+	// This scan repeats every few seconds; inspect only active/waiting LOOPs.
+	for _, listed := range e.repo.RecoverableRuns() {
 		if listed.IsWorkspace() || listed.HistoricalGroup() {
 			continue
 		}

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -170,12 +172,24 @@ func (e *Engine) pollRun(runID string, stop <-chan struct{}, revision int) {
 	}
 }
 
+const defaultRunClaimInterval = 2 * time.Second
+
+func runClaimInterval() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("AGENTFLOW_RUN_CLAIM_INTERVAL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed >= 100*time.Millisecond && parsed <= 5*time.Minute {
+			return parsed
+		}
+	}
+	return defaultRunClaimInterval
+}
+
 func (e *Engine) StartClaimLoop(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	interval := runClaimInterval()
 	go func() {
-		ticker := time.NewTicker(2 * time.Second)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		e.ResumeInterruptedRuns()
 		for {

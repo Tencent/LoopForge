@@ -349,7 +349,7 @@ type runRow struct {
 	Kind               string     `gorm:"column:kind;size:32"`
 	ID                 string     `gorm:"column:id;primaryKey;size:64"`
 	WorkflowID         string     `gorm:"column:workflow_id;index:idx_runs_workflow_updated;size:64"`
-	Status             string     `gorm:"column:status;index:idx_runs_status;index:idx_runs_quota_bucket,priority:2;size:32"`
+	Status             string     `gorm:"column:status;index:idx_runs_status;index:idx_runs_status_cleaned,priority:1;index:idx_runs_quota_bucket,priority:2;size:32"`
 	QuotaBucket        *string    `gorm:"column:quota_bucket;size:128;index:idx_runs_quota_bucket,priority:1"`
 	QuotaProjectID     *string    `gorm:"column:quota_project_id;size:64"`
 	QuotaParentRunID   *string    `gorm:"column:quota_parent_run_id;size:64"`
@@ -377,7 +377,7 @@ type runRow struct {
 	WorkspaceRoot      string     `gorm:"column:workspace_root;size:1024"`
 	WorkspaceEditorID  int64      `gorm:"column:workspace_editor_id"`
 	WorkspaceEditUntil *time.Time `gorm:"column:workspace_edit_until"`
-	WorkspaceCleaned   *time.Time `gorm:"column:workspace_cleaned_at"`
+	WorkspaceCleaned   *time.Time `gorm:"column:workspace_cleaned_at;index:idx_runs_status_cleaned,priority:2"`
 	CleanupNotBefore   *time.Time `gorm:"column:workspace_cleanup_not_before"`
 	Created            *time.Time `gorm:"column:created_at"`
 	Updated            *time.Time `gorm:"column:updated_at"`
