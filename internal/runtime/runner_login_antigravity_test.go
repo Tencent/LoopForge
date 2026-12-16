@@ -345,14 +345,23 @@ func TestAntigravityUnifiedKeyringFallbackAndWriteback(t *testing.T) {
 }
 
 func TestAntigravityUnifiedFileLoginLifecycle(t *testing.T) {
+	if antigravityUnifiedTokenFile != "antigravity-oauth-token-unified" {
+		t.Fatalf("unexpected unified token filename: %q", antigravityUnifiedTokenFile)
+	}
 	setAgyIdentityFixture(t, "owner@example.test")
 	host := t.TempDir()
 	t.Setenv("HOME", host)
 	t.Setenv("SSH_CONNECTION", "test-remote-session")
-	source := filepath.Join(host, ".gemini", "antigravity-cli", antigravityUnifiedTokenFile)
-	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+	configDir := filepath.Join(host, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	const legacyOldLogin = `{"token":{"access_token":"stale-access","refresh_token":"stale-refresh","expiry":"2026-11-01T00:00:00Z"},"auth_method":"consumer","id_token_email":"old@example.test"}`
+	legacySource := filepath.Join(configDir, "antigravity-oauth-token")
+	if err := os.WriteFile(legacySource, []byte(legacyOldLogin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(configDir, "antigravity-oauth-token-unified")
 	if err := os.WriteFile(source, []byte(agyOriginalLogin), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -363,11 +372,14 @@ func TestAntigravityUnifiedFileLoginLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unifiedCopy := filepath.Join(root, "home", login.dir, antigravityUnifiedTokenFile)
-	legacyCopy := filepath.Join(root, "home", login.dir, antigravityTokenFile)
+	unifiedCopy := filepath.Join(root, "home", login.dir, "antigravity-oauth-token-unified")
+	legacyCopy := filepath.Join(root, "home", login.dir, "antigravity-oauth-token")
 	for _, p := range []string{unifiedCopy, legacyCopy} {
 		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0600 {
 			t.Fatalf("expected private staged file %s: %v", p, err)
+		}
+		if raw, err := os.ReadFile(p); err != nil || !sameAgyFixtureJSON(raw, []byte(agyOriginalLogin)) {
+			t.Fatalf("staged file %s did not prefer unified login: %v", p, err)
 		}
 	}
 	if err := os.WriteFile(unifiedCopy, []byte(agyRefreshedLogin), 0600); err != nil {
@@ -378,6 +390,9 @@ func TestAntigravityUnifiedFileLoginLifecycle(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(source); err != nil || !sameAgyFixtureJSON(raw, []byte(agyRefreshedLogin)) {
 		t.Fatal("refreshed unified file login was not saved to source")
+	}
+	if raw, err := os.ReadFile(legacySource); err != nil || !sameAgyFixtureJSON(raw, []byte(legacyOldLogin)) {
+		t.Fatal("legacy file should remain untouched when unified login is active")
 	}
 	for _, p := range []string{unifiedCopy, legacyCopy} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {

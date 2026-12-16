@@ -20,7 +20,7 @@ import (
 
 const (
 	antigravityTokenFile             = "antigravity-oauth-token"
-	antigravityUnifiedTokenFile      = "antigravity-unified-oauth-token"
+	antigravityUnifiedTokenFile      = "antigravity-oauth-token-unified"
 	antigravityKeyringService        = "gemini"
 	antigravityKeyringAccount        = "antigravity"
 	antigravityUnifiedKeyringAccount = "antigravity-unified"
