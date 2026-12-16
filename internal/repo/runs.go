@@ -119,6 +119,81 @@ func (r *RunsRepo) Runs() []domain.Run {
 	return out
 }
 
+// RecoverableRuns returns non-workspace runs in live states ("running" or
+// "waiting") for the engine recovery loop without scanning settled history or
+// hydrating artifacts. Node statuses are batch-loaded only for align-only
+// waiting runs that inspect waiting_approval nodes.
+func (r *RunsRepo) RecoverableRuns() []domain.Run {
+	var rows []runRow
+	if err := r.DB.Where("status IN ? AND (kind IS NULL OR kind <> ?)", []string{"running", "waiting"}, domain.RunKindWorkspace).Find(&rows).Error; err != nil {
+		return []domain.Run{}
+	}
+	out := make([]domain.Run, 0, len(rows))
+	var waitingAlignIDs []string
+	waitingIndex := make(map[string]int)
+	for _, row := range rows {
+		run := runFromRow(row)
+		if run.HistoricalGroup() {
+			continue
+		}
+		if run.Status == "waiting" && !run.CancelRequested && isAlignOnlyHeader(run) {
+			waitingIndex[run.ID] = len(out)
+			waitingAlignIDs = append(waitingAlignIDs, run.ID)
+		}
+		out = append(out, run)
+	}
+	if len(waitingAlignIDs) > 0 {
+		for start := 0; start < len(waitingAlignIDs); start += 500 {
+			batch := waitingAlignIDs[start:min(start+500, len(waitingAlignIDs))]
+			var nodeRows []runNodeRow
+			if err := r.DB.Select("run_id, node_id, status").Where("run_id IN ?", batch).Find(&nodeRows).Error; err != nil {
+				continue
+			}
+			for _, nr := range nodeRows {
+				idx, ok := waitingIndex[nr.RunID]
+				if !ok {
+					continue
+				}
+				if out[idx].Nodes == nil {
+					out[idx].Nodes = map[string]*domain.NodeRun{}
+				}
+				out[idx].Nodes[nr.NodeID] = &domain.NodeRun{NodeID: nr.NodeID, Status: nr.Status}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}
+
+func isAlignOnlyHeader(run domain.Run) bool {
+	if run.WorkflowID == domain.BaselineAlignWorkflowID || run.WorkflowSnapshot.ID == domain.BaselineAlignWorkflowID {
+		return true
+	}
+	if run.Repository.AlignOnly {
+		return true
+	}
+	for _, rc := range run.Repositories {
+		if rc.AlignOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// ActiveWorkflowRuns returns lightweight headers for runs of workflowID in
+// "running" or "waiting" states without hydrating nodes or artifacts.
+func (r *RunsRepo) ActiveWorkflowRuns(workflowID string) []domain.Run {
+	var rows []runRow
+	if err := r.DB.Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Find(&rows).Error; err != nil {
+		return []domain.Run{}
+	}
+	out := make([]domain.Run, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, runFromRow(row))
+	}
+	return out
+}
+
 // RunSummaries returns list-safe Run data. The database removes large node
 // output and workflow snapshots before transfer instead of loading them just to
 // discard them in the HTTP layer.
@@ -616,11 +691,11 @@ func (r *RunsRepo) IdleSandboxRunIDs(terminalBefore, waitingBefore time.Time) []
 	return ids
 }
 
-// TerminalWorkspaceCleanupRuns returns every successful and cancelled run for
-// immediate cleanup or cleanup reconciliation.
+// TerminalWorkspaceCleanupRuns returns uncleaned successful and cancelled runs
+// for immediate cleanup or preview finalization recovery.
 func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 	var rows []runRow
-	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
+	err := r.DB.Where("status IN ? AND workspace_cleaned_at IS NULL", []string{"succeeded", "cancelled"}).Find(&rows).Error
 	if err != nil {
 		return nil
 	}
@@ -629,6 +704,29 @@ func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 		result = append(result, runFromRow(row))
 	}
 	return result
+}
+
+// FailedRunnerCleanupRunIDs returns run IDs whose durable Runner workspace
+// cleanup task failed or was canceled so a later sweep can reset and retry it
+// without scanning already-cleaned historical runs.
+func (r *RunsRepo) FailedRunnerCleanupRunIDs() []string {
+	var rows []runnerTaskRow
+	if err := r.DB.Select("id", "payload").
+		Where("status IN ? AND id LIKE ?", []string{domain.RunnerTaskFailed, domain.RunnerTaskCanceled}, "rt-cleanup-%").
+		Find(&rows).Error; err != nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(rows))
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		task := runnerTaskFromRow(row)
+		runID := strings.TrimSpace(task.RunID)
+		if task.Action == domain.RunnerTaskActionCleanupRun && runID != "" && !seen[runID] {
+			seen[runID] = true
+			ids = append(ids, runID)
+		}
+	}
+	return ids
 }
 
 func isTopLevelSOP(run domain.Run) bool {
