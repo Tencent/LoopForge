@@ -86,6 +86,18 @@ func assistantGenerationFailure(ctx context.Context, err error) (int, string) {
 	return status, failure.Message
 }
 
+// assistantCheckpointFailure is the user-facing side of a failed generation
+// checkpoint. The workspace is already on disk, so the turn is recoverable by
+// retrying; the raw database error stays in the diagnostic report.
+func assistantCheckpointFailure(lang locale.Language) domain.AssistantFailure {
+	return domain.AssistantFailure{
+		Code:       "CHECKPOINT_FAILED",
+		Phase:      "server",
+		Message:    lang.Text("平台暂时无法保存本轮进度，生成已停止", "The platform could not save this turn's progress, so it stopped safely."),
+		Suggestion: lang.Text("工作区内容已保留，稍后直接重试即可；若反复出现，请管理员检查平台到数据库的连接。", "The workspace is preserved; retry in a moment. If this repeats, ask an administrator to check the platform's database connection."),
+	}
+}
+
 func classifyAssistantFailure(ctx context.Context, err error) domain.AssistantFailure {
 	lang := locale.FromContext(ctx)
 	f := domain.AssistantFailure{
