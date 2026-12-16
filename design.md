@@ -59,7 +59,7 @@
 - 模型目录每行可展开「思考强度」，选择自动或自定义可选档位；自定义全部取消表示仅使用模型默认强度。获取模型时保留服务提供的档位，缺失时沿用已有 CLI 目录能力；用户自定义优先，Cursor 的档位与模型 ID 映射独立保留。相同 ID 补充的能力信息也需要保存。
 - 主题入口在左下角头像卡片（`#userProfilePopover`）的「外观」行：「浅色 / 深色 / 跟随系统」三段开关（`.upp-theme-seg`，`role="radiogroup"`），访客与登录卡片都显示，选项文案与 chatbot 设置一致，偏好写入共享键 `agentflow.theme.v3`。三段前分别是 Harness `sun`、`moon`、`monitor` 图标，悬停、聚焦或点击时播放一次动效；选中滑块由 SlidingTabs 驱动，卡片展开时立即对准当前选项。切换时页面颜色约 280ms 渐变，减少动态效果时直接切换。
 - 导航位置入口紧跟头像卡片（`#userProfilePopover`）的「外观」行下方，为「导航」行：「左侧 / 顶部」两段开关（`.upp-nav-layout-seg`，`role="radiogroup"`），访客与登录卡片都显示，偏好写入 `agentflow.navLayout.v1`（默认 `left`）。两段前分别是 Harness `panel-left`、`layout` 图标，选中滑块由 SlidingTabs 驱动。切到「顶部」时隐藏左侧 56px 图标栏（`#platformRail`），将 `.rail-nav` 与 `.rail-bottom`（设置入口、用户头像与个人卡片）合并至 `.topbar` 同一行左右两端，AI 工作台下同步保留 `.topbar` 显示；头像卡片改为右上角向下展开，窄屏（≤1200px）主导航折叠为纯图标并保留向下 Tooltip。
-- 顶栏 `#themeToggle` 只在宽度 ≤1000px（图标栏隐藏）时显示，作为浅色、深色一键切换的兜底；宽屏下仅隐藏，DOM 节点保留给 AI 助手按钮定位。
+- 移动端与窄屏（宽度 ≤1000px）自动以顶部合并形态将主导航与用户头像展示在 `.topbar`（不改写用户保存的桌面端 `agentflow.navLayout.v1` 偏好，回到宽屏自动还原）；同时隐藏顶栏 `#themeToggle` 与 `#langToggle`（保留 DOM 节点供 AI 助手按钮与脚本定位），明暗主题（「外观」）与中英文（「语言」，`.upp-lang-seg`）统一收进头像菜单 `#userProfilePopover`（宽屏下 `.upp-lang` 隐藏，窄屏下 `.upp-nav-layout` 隐藏）。≤600px 手机端进一步压缩顶栏按钮与项目选择器宽度，并将头像卡片撑满视口宽度（左右留白 8px）。
 
 ### 顶栏标题
 

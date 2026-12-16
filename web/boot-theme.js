@@ -13,6 +13,7 @@
     var savedLayout=localStorage.getItem('agentflow.navLayout.v1');
     if(savedLayout==='left'||savedLayout==='top')navLayout=savedLayout;
   }catch(e){theme='light';navLayout='left'}
+  var effectiveLayout=(typeof matchMedia==='function'&&matchMedia('(max-width: 1000px)').matches)?'top':navLayout;
   document.documentElement.dataset.theme=theme;
-  document.documentElement.dataset.navLayout=navLayout;
+  document.documentElement.dataset.navLayout=effectiveLayout;
 })();

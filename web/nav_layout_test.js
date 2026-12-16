@@ -57,6 +57,7 @@ function makeElement(tag, { id = '', className = '', dataset = {}, attrs = {} } 
       const visit = node => {
         for (const child of node.children) {
           if (selector === '[data-nav-layout]' && 'navLayout' in child.dataset) out.push(child);
+          if (selector === '[data-upp-lang]' && 'uppLang' in child.dataset) out.push(child);
           visit(child);
         }
       };
@@ -68,9 +69,10 @@ function makeElement(tag, { id = '', className = '', dataset = {}, attrs = {} } 
   return el;
 }
 
-function loadNavLayoutHarness(savedValue) {
+function loadNavLayoutHarness(savedValue, { compact = false, lang = 'zh' } = {}) {
   const storage = new Map();
   if (savedValue !== undefined) storage.set('agentflow.navLayout.v1', savedValue);
+  let isCompact = compact;
 
   const rail = makeElement('aside', { id: 'platformRail', className: 'platform-rail' });
   const railNav = makeElement('nav', { className: 'rail-nav' });
@@ -81,7 +83,11 @@ function loadNavLayoutHarness(savedValue) {
   const leftBtn = makeElement('button', { dataset: { navLayout: 'left' } });
   const topBtn = makeElement('button', { dataset: { navLayout: 'top' } });
   seg.append(leftBtn, topBtn);
-  profileWrap.append(userBadge, seg);
+  const langSeg = makeElement('div', { className: 'upp-lang-seg' });
+  const zhBtn = makeElement('button', { dataset: { uppLang: 'zh' } });
+  const enBtn = makeElement('button', { dataset: { uppLang: 'en' } });
+  langSeg.append(zhBtn, enBtn);
+  profileWrap.append(userBadge, seg, langSeg);
   railBottom.append(profileWrap);
   rail.append(railNav, railBottom);
 
@@ -90,7 +96,7 @@ function loadNavLayoutHarness(savedValue) {
   topbar.append(searchBtn);
 
   const body = makeElement('body');
-  const docEl = makeElement('html');
+  const docEl = makeElement('html', { dataset: { lang } });
 
   const flowsSrc = fs.readFileSync(path.join(__dirname, 'app/flows.js'), 'utf8');
   const start = flowsSrc.indexOf("const NAV_LAYOUT_STORAGE_KEY='agentflow.navLayout.v1';");
@@ -110,19 +116,24 @@ function loadNavLayoutHarness(savedValue) {
       getItem: k => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => { storage.set(k, String(v)); },
     },
+    matchMedia: query => ({ matches: query === '(max-width: 1000px)' ? isCompact : false }),
     document: {
       documentElement: docEl,
       body,
       getElementById: id => byId[id] || null,
       querySelector: sel => ({ '.topbar': topbar, '.rail-nav': railNav, '.rail-bottom': railBottom }[sel] || null),
-      querySelectorAll: sel => (sel === '.upp-nav-layout-seg' ? [seg] : []),
+      querySelectorAll: sel => ({ '.upp-nav-layout-seg': [seg], '.upp-lang-seg': [langSeg] }[sel] || []),
     },
     window: {},
     requestAnimationFrame: fn => fn(),
   };
   vm.createContext(ctx);
   vm.runInContext(snippet, ctx);
-  return { ctx, storage, rail, railNav, railBottom, topbar, searchBtn, body, docEl, profileWrap, userBadge, leftBtn, topBtn };
+  return {
+    ctx, storage, rail, railNav, railBottom, topbar, searchBtn, body, docEl,
+    profileWrap, userBadge, leftBtn, topBtn, zhBtn, enBtn,
+    setCompact(next) { isCompact = next; },
+  };
 }
 
 test('readNavLayout defaults to left and accepts only left or top', () => {
@@ -157,6 +168,38 @@ test('applyNavLayout moves rail containers into topbar and restores them to plat
   assert.equal(h.topBtn.classList.contains('active'), false);
 });
 
+test('compact mobile viewport auto-merges nav into topbar without overwriting saved left preference', () => {
+  const h = loadNavLayoutHarness('left', { compact: true });
+  h.ctx.applyNavLayout(h.ctx.readNavLayout(), { persist: false });
+  assert.equal(h.storage.get('agentflow.navLayout.v1'), 'left');
+  assert.equal(h.docEl.dataset.navLayout, 'top');
+  assert.equal(h.body.classList.contains('nav-layout-top'), true);
+  assert.equal(h.topbar.children[0], h.railNav);
+  assert.equal(h.topbar.children[2], h.railBottom);
+  assert.equal(h.leftBtn.classList.contains('active'), true);
+
+  h.setCompact(false);
+  h.ctx.applyNavLayout(h.ctx.readNavLayout(), { persist: false });
+  assert.equal(h.docEl.dataset.navLayout, 'left');
+  assert.equal(h.body.classList.contains('nav-layout-top'), false);
+  assert.deepEqual(h.rail.children, [h.railNav, h.railBottom]);
+});
+
+test('renderLangSegment activates the current document language radio option', () => {
+  const zh = loadNavLayoutHarness('left', { lang: 'zh' });
+  zh.ctx.renderLangSegment();
+  assert.equal(zh.zhBtn.classList.contains('active'), true);
+  assert.equal(zh.zhBtn.getAttribute('aria-checked'), 'true');
+  assert.equal(zh.enBtn.classList.contains('active'), false);
+  assert.equal(zh.enBtn.getAttribute('aria-checked'), 'false');
+
+  const en = loadNavLayoutHarness('left', { lang: 'en' });
+  en.ctx.renderLangSegment();
+  assert.equal(en.enBtn.classList.contains('active'), true);
+  assert.equal(en.enBtn.getAttribute('aria-checked'), 'true');
+  assert.equal(en.zhBtn.classList.contains('active'), false);
+});
+
 test('setNavLayout closes open profile popover when switching layout', () => {
   const h = loadNavLayoutHarness('left');
   h.ctx.applyNavLayout('left', { persist: false });
@@ -167,23 +210,25 @@ test('setNavLayout closes open profile popover when switching layout', () => {
   assert.equal(h.storage.get('agentflow.navLayout.v1'), 'top');
 });
 
-test('boot-theme.js restores dataset.navLayout before first paint', () => {
+test('boot-theme.js restores dataset.navLayout before first paint and forces top on compact viewports', () => {
   const bootSrc = fs.readFileSync(path.join(__dirname, 'boot-theme.js'), 'utf8');
-  const runBoot = savedLayout => {
+  const runBoot = (savedLayout, compact = false) => {
     const docEl = { dataset: {} };
     const ctx = {
       localStorage: {
         getItem: k => (k === 'agentflow.navLayout.v1' ? savedLayout : null),
       },
-      matchMedia: () => ({ matches: false }),
+      matchMedia: query => ({ matches: query === '(max-width: 1000px)' ? compact : false }),
       document: { documentElement: docEl },
     };
     vm.runInNewContext(bootSrc, ctx);
     return docEl.dataset;
   };
-  assert.equal(runBoot(null).navLayout, 'left');
-  assert.equal(runBoot('bogus').navLayout, 'left');
-  assert.equal(runBoot('top').navLayout, 'top');
+  assert.equal(runBoot(null, false).navLayout, 'left');
+  assert.equal(runBoot('bogus', false).navLayout, 'left');
+  assert.equal(runBoot('top', false).navLayout, 'top');
+  assert.equal(runBoot('left', true).navLayout, 'top');
+  assert.equal(runBoot(null, true).navLayout, 'top');
 });
 
 test('static invariants for index.html, navigation.css, platform.css, and topbar-harness.css', () => {
@@ -197,6 +242,11 @@ test('static invariants for index.html, navigation.css, platform.css, and topbar
   const sidebarIdx = html.indexOf('class="platform-sidebar"');
   assert.ok(railIdx > 0 && railIdx < sidebarIdx, '#platformRail must stay before .platform-sidebar in index.html');
   assert.ok(html.indexOf('class="rail-bottom"') < html.indexOf('id="railSettingsEntry"'));
+
+  // Mobile media query must tuck both #themeToggle and #langToggle into the profile menu.
+  assert.ok(navCSS.includes('.topbar #themeToggle,\n  .topbar #langToggle {\n    display: none !important;'));
+  assert.ok(navCSS.includes('.upp-lang {\n    display: none;'));
+  assert.ok(navCSS.includes('.upp-nav-layout {\n    display: none;'));
 
   // Never declare --hui-* outside harness-ui.css.
   assert.equal(/--hui-[a-z0-9-]+\s*:/.test(navCSS), false, 'navigation.css must not declare --hui-* tokens');
