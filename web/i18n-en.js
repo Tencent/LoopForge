@@ -835,6 +835,8 @@ Object.assign(window.LF_I18N_EN,{
   "默认执行器":"Default executor",
   "操作确认方式":"Approval mode",
   "绑定已登录 Claude Code、Codex 或 Antigravity 的机器，选「账号登录」即可用订阅额度运行对话和 LOOP，无需 API Key。":"Connect a machine where you are signed in to Claude Code, Codex, or Antigravity. Select Account login to use your subscription for chats and LOOPs without an API key.",
+  "执行机器（可选）":"Runner (optional)",
+  "指定后，整条 LOOP 和子 LOOP 都在这台机器上运行。":"Runs the entire LOOP and its nested LOOPs on this machine.",
   "配置执行机器":"Configure runners",
   "Claude Code、Codex 和 Antigravity 可用账号登录":"Account login for Claude Code, Codex and Antigravity",
 });

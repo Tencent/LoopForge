@@ -27,7 +27,7 @@ var (
 // Paths are workspace-relative and slash-separated.
 type nodeOutputs interface {
 	readFile(rel string) ([]byte, error)
-	repositoryPatch(dir string) ([]byte, error)
+	repositoryPatch(repo domain.RepositoryContext) ([]byte, error)
 }
 
 type workspaceOutputs string
@@ -152,9 +152,9 @@ func recoverNodeOutputs(outputs nodeOutputs, workspace, hostLocalPath string, no
 	return recoverMisplacedArtifacts(workspace, hostLocalPath, node)
 }
 
-func (w workspaceOutputs) repositoryPatch(dir string) ([]byte, error) {
+func (w workspaceOutputs) repositoryPatch(repo domain.RepositoryContext) ([]byte, error) {
 	workspace := string(w)
-	return collectRepositoryPatch(workspace, repositoryWorkspacePath(workspace, domain.RepositoryContext{WorkspaceDir: dir}))
+	return collectRepositoryPatch(workspace, repo)
 }
 
 // reportedOutputs holds what the execution machine reported for the current
@@ -318,10 +318,10 @@ func (r *reportedOutputs) readFile(rel string) ([]byte, error) {
 	}
 }
 
-func (r *reportedOutputs) repositoryPatch(dir string) ([]byte, error) {
+func (r *reportedOutputs) repositoryPatch(repo domain.RepositoryContext) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if patch := r.patches[dir]; patch != "" {
+	if patch := r.patches[repo.WorkspaceDir]; patch != "" {
 		return []byte(patch), nil
 	}
 	return nil, nil

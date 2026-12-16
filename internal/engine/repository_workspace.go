@@ -291,8 +291,8 @@ func prepareRepository(ctx context.Context, workspace string, repository domain.
 			return fmt.Errorf("set origin url: %w", err)
 		}
 	}
-	if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
-		return err
+	if _, err := gitC(ctx, workspace, "remote", "set-branches", "origin", baseBranch); err != nil {
+		return fmt.Errorf("track base branch: %w", err)
 	}
 	// Clone and the authorized object cache already fetched this branch. The
 	// seed/fallback path may have cloned a different branch, so fetch the exact
@@ -463,20 +463,15 @@ func resumeRepository(ctx context.Context, workspace string, repository domain.R
 		}
 	}
 	if _, err := gitC(ctx, workspace, "remote", "get-url", "origin"); err == nil {
-		if _, err := gitC(ctx, workspace, "fetch", "--prune", "origin", baseBranch); err != nil {
-			if _, fallbackErr := gitC(ctx, workspace, "fetch", "--prune", "origin"); fallbackErr != nil && gitwork.UsesSSH(ctx) {
-				return fmt.Errorf("git fetch: %w", fallbackErr)
-			}
+		// Legacy checkouts may still track every origin branch. A missing
+		// base must never trigger an unqualified fetch of the whole remote.
+		if err := gitwork.FetchBranch(ctx, workspace, baseBranch); err != nil && gitwork.UsesSSH(ctx) {
+			return fmt.Errorf("git fetch base branch %s: %w", baseBranch, err)
 		}
 		if repository.WorkBranch != "" {
 			shallow, err := gitwork.IsShallowRepository(ctx, workspace)
 			if err != nil {
 				return err
-			}
-			if shallow {
-				if err := gitwork.TrackRemoteBranches(ctx, workspace); err != nil {
-					return err
-				}
 			}
 			_, branchExists := gitRevParse(ctx, workspace, "refs/heads/"+strings.TrimSpace(repository.WorkBranch))
 			if err := fetchRepositoryWorkBranch(ctx, workspace, repository, shallow && !branchExists); err != nil {
@@ -522,11 +517,6 @@ func checkoutContinuedWorkBranch(ctx context.Context, workspace, branch string) 
 	if strings.TrimSpace(current) != branch {
 		args := []string{"checkout", branch}
 		if _, ok := gitRevParse(ctx, workspace, "refs/heads/"+branch); !ok {
-			// The main-branch clone has a narrow fetch refspec. Register this
-			// existing head so Git recognizes it when setting up tracking.
-			if _, err := gitC(ctx, workspace, "config", "--add", "remote.origin.fetch", "+refs/heads/"+branch+":"+remoteRef); err != nil {
-				return fmt.Errorf("configure existing work branch tracking: %w", err)
-			}
 			args = []string{"checkout", "-b", branch, "--track", remoteRef}
 		}
 		if _, err := gitC(ctx, workspace, args...); err != nil {
@@ -561,8 +551,11 @@ func checkoutNewWorkBranch(ctx context.Context, workspace, workBranch string) er
 
 func fetchRepositoryWorkBranch(ctx context.Context, workspace string, repository domain.RepositoryContext, shallowClone bool) error {
 	branch := strings.TrimSpace(repository.WorkBranch)
-	if repository.CreateNewWorkBranch || branch == "" {
+	if branch == "" {
 		return nil
+	}
+	if repository.CreateNewWorkBranch {
+		return gitwork.TrackWorkBranch(ctx, workspace, branch)
 	}
 	if repository.RequireExistingWorkBranch {
 		if err := gitwork.FetchBranchHistory(ctx, workspace, branch); err != nil {
@@ -575,7 +568,7 @@ func fetchRepositoryWorkBranch(ctx context.Context, workspace string, repository
 	} else {
 		_ = gitwork.FetchBranch(ctx, workspace, branch)
 	}
-	return nil
+	return gitwork.TrackWorkBranch(ctx, workspace, branch)
 }
 
 func gitRevParse(ctx context.Context, workspace, ref string) (string, bool) {

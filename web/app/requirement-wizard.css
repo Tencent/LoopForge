@@ -265,7 +265,8 @@
 
 /* ---------- 表单通用 ---------- */
 #requirementModal .req-field { min-width: 0; }
-#requirementModal .req-workflow-preview { margin-top:8px; color:var(--hui-secondary); font-size:12px; }
+#requirementModal #reqExecutionRunnerHint { display:block; margin-top:6px; font-size:12px; color:var(--hui-muted); }
+#requirementModal .req-workflow-preview { color:var(--hui-secondary); font-size:12px; }
 #requirementModal .req-workflow-preview > summary { width:fit-content; cursor:pointer; }
 #requirementModal .req-workflow-preview h3 { margin:10px 0 4px; font-size:12px; color:var(--hui-text); }
 #requirementModal .req-workflow-preview :is(ol, ul) { margin:4px 0; padding-inline-start:20px; }

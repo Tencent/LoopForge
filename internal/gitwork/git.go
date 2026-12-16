@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/procwatch"
 )
 
@@ -179,11 +180,31 @@ func FetchBranchHistory(ctx context.Context, workspace, branch string, options .
 	return FetchBranch(ctx, workspace, branch, options...)
 }
 
-// TrackRemoteBranches lets push -u create the remote-tracking ref for a work
-// branch even when the clone fetched only the base branch.
-func TrackRemoteBranches(ctx context.Context, workspace string) error {
-	if _, err := C(ctx, workspace, "remote", "set-branches", "origin", "*"); err != nil {
-		return fmt.Errorf("track remote heads: %w", err)
+// TrackWorkBranch lets push -u create the work branch's tracking ref without
+// turning the base-only clone into a fetch of every branch. An exact fetch
+// refspec for an unpublished branch breaks "git fetch origin" until the first
+// push, so allow the work name as a prefix only while it is unpublished.
+func TrackWorkBranch(ctx context.Context, workspace, branch string) error {
+	branch = strings.TrimSpace(branch)
+	if !domain.ValidGitBranchName(branch) {
+		return fmt.Errorf("invalid work branch %q", branch)
+	}
+	specs, err := C(ctx, workspace, "config", "--get-all", "remote.origin.fetch")
+	if err != nil {
+		return fmt.Errorf("read remote tracking branches: %w", err)
+	}
+	for _, spec := range strings.Fields(specs) {
+		for _, name := range []string{"*", branch, branch + "*"} {
+			if strings.TrimPrefix(spec, "+") == "refs/heads/"+name+":refs/remotes/origin/"+name {
+				return nil
+			}
+		}
+	}
+	if _, exists := RevParse(ctx, workspace, "refs/remotes/origin/"+branch); !exists {
+		branch += "*"
+	}
+	if _, err := C(ctx, workspace, "remote", "set-branches", "--add", "origin", branch); err != nil {
+		return fmt.Errorf("track work branch: %w", err)
 	}
 	return nil
 }

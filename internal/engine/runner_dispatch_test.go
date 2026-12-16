@@ -124,6 +124,9 @@ func TestBindRunnerRepositoriesCarriesShallowCloneDecision(t *testing.T) {
 			if len(invocation.Repositories) != 1 || invocation.Repositories[0].ShallowClone != tt.shallow {
 				t.Fatalf("runner repository should use shallow = %t: %+v", tt.shallow, invocation.Repositories)
 			}
+			if invocation.Repositories[0].IntegrateBranch != repository.IntegrateBranch || invocation.Repository == nil || invocation.Repository.IntegrateBranch != repository.IntegrateBranch {
+				t.Fatal("runner missing the configured integration baseline")
+			}
 			if invocation.Repository == nil || invocation.Repository.ShallowClone != tt.shallow {
 				t.Fatalf("legacy binding should use shallow = %t: %+v", tt.shallow, invocation.Repository)
 			}

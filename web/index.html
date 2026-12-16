@@ -1077,14 +1077,19 @@
                 <button type="button" class="req-choice" role="radio" aria-checked="false" data-req-delivery="none"><span class="req-choice-ind" aria-hidden="true"></span><span class="req-choice-body"><b>不使用 LOOP</b><span>只建单，在对话里澄清、直接改代码</span></span></button>
               </div>
             </div>
-            <div id="reqWorkflowField" class="req-field req-wide">
+            <div id="reqWorkflowField" class="req-field">
               <label class="req-f-label" for="reqWorkflow"><svg class="agent-icon harness-icon" data-icon="workflow" width="13" height="13" aria-hidden="true"></svg>LOOP 流程</label>
               <select id="reqWorkflow" class="select"></select>
-              <details class="req-workflow-preview" id="reqWorkflowPreview" hidden>
-                <summary>查看步骤、产物和运行条件</summary>
-                <div data-req-workflow-content></div>
-              </details>
             </div>
+            <div id="reqExecutionRunnerField" class="req-field">
+              <label class="req-f-label" for="reqExecutionRunner"><svg class="agent-icon harness-icon" data-icon="server" width="13" height="13" aria-hidden="true"></svg>执行机器（可选）</label>
+              <select id="reqExecutionRunner" name="executionRunnerId" class="select" aria-describedby="reqExecutionRunnerHint"></select>
+              <small id="reqExecutionRunnerHint">指定后，整条 LOOP 和子 LOOP 都在这台机器上运行。</small>
+            </div>
+            <details class="req-workflow-preview req-wide" id="reqWorkflowPreview" hidden>
+              <summary>查看步骤、产物和运行条件</summary>
+              <div data-req-workflow-content></div>
+            </details>
             <div class="req-field req-wide">
               <div class="req-f-label" id="reqTargetLabel">建到哪里</div>
               <div id="reqTarget" class="req-dest" role="radiogroup" aria-labelledby="reqTargetLabel">

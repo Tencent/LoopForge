@@ -80,7 +80,7 @@ func checkoutRepositoryForPreparation(ctx context.Context, workspace string, rep
 			// An interrupted fresh clone can have a base checkout without the
 			// generated branch. Finish it if it is still at the base.
 			if base, _ := gitwork.RevParse(repoCtx, workspace, "refs/remotes/origin/"+ref); head == base {
-				return checkoutGeneratedRepositoryBranch(repoCtx, workspace, branch, true)
+				return checkoutGeneratedRepositoryBranch(repoCtx, workspace, branch)
 			}
 		}
 	}

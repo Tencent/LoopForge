@@ -261,7 +261,7 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			return workspaceBusyResponse("workspace is still in use")
 		}
 		defer gate.Unlock()
-		archive, err := runtime.CreateWorkspaceCheckpointContext(ctx, root)
+		archive, err := runtime.CreateWorkspaceCheckpointContext(ctx, root, request.Repositories...)
 		if err != nil {
 			return runnerWorkspaceError(err)
 		}
