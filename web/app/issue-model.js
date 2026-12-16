@@ -170,10 +170,16 @@ function effectiveIssueSOPBindings(issue){
   const wf=String(issue?.workflowId||'').trim();
   return wf?[{id:'sop-default',workflowId:wf,order:1,assigneeUserId:issue.assigneeUserId||0}]:[];
 }
+// The drawer's requirement snapshot is refreshed only while the drawer is open.
+// After it closes the list must read the live runs, or a gate approved
+// elsewhere keeps the requirement waiting until the page reloads.
+function openIssueRequirement(issue){
+  const snap=state.issueDetailData?.requirement;
+  return state.drawerOpen&&snap?.issue?.id===issue?.id?snap:null;
+}
 function clientIssueLanes(issue){
-  if(state.issueDetailData?.requirement?.issue?.id===issue.id&&Array.isArray(state.issueDetailData.requirement.lanes)){
-    return state.issueDetailData.requirement.lanes;
-  }
+  const snap=openIssueRequirement(issue);
+  if(Array.isArray(snap?.lanes))return snap.lanes;
   const bindings=effectiveIssueSOPBindings(issue);
   const tasks=(state.data.tasks||[]).filter(t=>t.issueId===issue.id);
   const runs=(state.data.runs||[]).filter(r=>r.executionContext?.issueId===issue.id&&!r.executionContext?.parentRunId);
@@ -697,19 +703,24 @@ function issueLaneStage(i){
 // only shows its LOOP node as "running", the waiting_approval lives in the
 // child run, which the server snapshot already reports (overall.status).
 function issueNestedWaitingStage(i){
-  const snap=state.issueDetailData?.requirement;
-  if(snap?.issue?.id!==i.id||snap.overall?.status!=='waiting')return null;
-  const findWait=stages=>{
+  const snap=openIssueRequirement(i);
+  if(snap?.overall?.status!=='waiting')return null;
+  // The snapshot lags the run list by one refresh; a listed run decides.
+  const stillWaiting=(runId,nodeId)=>{
+    const run=runId&&(state.data.runs||[]).find(r=>r.id===runId);
+    return !run||run.nodes?.[nodeId]?.status==='waiting_approval';
+  };
+  const findWait=(stages,runId)=>{
     for(const st of stages||[]){
-      if(st.status==='waiting_approval')return st;
-      const deep=findWait(st.children);
+      if(st.status==='waiting_approval'&&stillWaiting(runId,st.nodeId))return st;
+      const deep=findWait(st.children,st.childRunId);
       if(deep)return deep;
     }
     return null;
   };
   for(const lane of snap.lanes||[]){
     if(!lane.started||lane.status!=='waiting')continue;
-    const hit=findWait(lane.stages);
+    const hit=findWait(lane.stages,lane.latestRunId);
     if(hit)return{key:'waiting',label:hit.name&&hit.name!==hit.nodeId?hit.name:'待确认',hint:'等待人工判断'};
   }
   return null;
