@@ -72,7 +72,7 @@ func (e *Engine) autoAssignCandidates(ec domain.TelemetryContext, includeOffline
 	candidates := e.platformAutoCandidates(ec.ProjectID, includeOffline)
 	for _, view := range e.repo.RunnersForUser(ec.ResponsibleUserID, ec.ProjectID) {
 		runner := view.Runner
-		if !view.CanUseInProject {
+		if !view.CanUseInProject || !e.repo.CanRunOnSharedRunner(runner, ec) {
 			continue
 		}
 		if includeOffline {
@@ -105,6 +105,11 @@ func autoAssignRunnerCapabilities(runner domain.Runner, wf domain.WorkflowDefini
 }
 
 func (e *Engine) planAutoAssignCandidate(candidate *autoAssignCandidate, wf domain.WorkflowDefinition, ec domain.TelemetryContext, repositories []domain.RepositoryContext) error {
+	if candidate.shared {
+		if err := e.checkRunnerApprovers(wf, candidate.bind(ec), nil); err != nil {
+			return err
+		}
+	}
 	if err := autoAssignRunnerCapabilities(candidate.runner, wf, ec, repositories); err != nil {
 		return err
 	}
@@ -262,7 +267,7 @@ func (e *Engine) autoAssignPlan(run domain.Run, target string, runner *domain.Ru
 	message := "已自动分配至" + domain.PlatformRunnerName
 	if runner == nil {
 		candidates = e.platformAutoCandidates(ec.ProjectID, false)
-	} else if runner.DefaultSelectionBlocker() == "" && e.repo.CanUseRunner(*runner, ec.ProjectID, ec.ResponsibleUserID) {
+	} else if runner.DefaultSelectionBlocker() == "" && e.repo.CanRunOnSharedRunner(*runner, ec) {
 		candidates = []autoAssignCandidate{{runner: *runner, shared: true}}
 		message = "已自动分配至执行机器 " + cmp.Or(runner.Name, runner.ID)
 	}
@@ -326,7 +331,7 @@ func (e *Engine) validateAutoAssignBinding(run domain.Run) error {
 		return fmt.Errorf("无法重连原执行环境：执行机器 %s 暂不可用", id)
 	}
 	if run.ConcurrencyExempt {
-		if !e.repo.CanUseRunner(runner, run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID) {
+		if !e.repo.CanRunOnSharedRunner(runner, run.ExecutionContext) {
 			return repo.ErrRunnerProjectDenied
 		}
 	} else if runner.OwnerUserID != 0 {

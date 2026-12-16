@@ -171,6 +171,14 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
+	if ec.ExecutionRunnerID != "" {
+		if err := e.checkRunnerShare(ec); err != nil {
+			return out, err
+		}
+	}
+	if err := e.checkRunnerApprovers(wf, ec, &out.Warnings); err != nil {
+		return out, err
+	}
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
 	}

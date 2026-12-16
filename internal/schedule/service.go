@@ -243,7 +243,12 @@ func (s *Service) RunNow(id string) (domain.ScheduleJob, error) {
 // waits briefly for the new conversation to be recorded so the caller can jump
 // straight to the live session without polling.
 func (s *Service) StartNow(id string) (domain.ScheduleJob, error) {
+	return s.StartNowAs(id, 0)
+}
+
+func (s *Service) StartNowAs(id string, actor int64) (domain.ScheduleJob, error) {
 	job, err := s.claim(id)
+	job.RunnerTriggeredBy = actor
 	if err != nil {
 		return job, err
 	}

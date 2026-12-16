@@ -17,12 +17,16 @@ import (
 )
 
 func (h *runsHandlers) workspaceEditActor(c *gin.Context) (domain.Run, int64, bool) {
+	return h.workspaceEditActorFor(c, false)
+}
+
+func (h *runsHandlers) workspaceEditActorFor(c *gin.Context, cleanup bool) (domain.Run, int64, bool) {
 	run, ok := h.repo.RunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return run, 0, false
 	}
-	userID, status, message := h.workspaceEditAccess(c.Request, run)
+	userID, status, message := h.workspaceEditAccessFor(c.Request, run, cleanup)
 	if status != 0 {
 		c.JSON(status, gin.H{"error": message})
 		return run, 0, false
@@ -34,9 +38,16 @@ func (h *runsHandlers) workspaceEditActor(c *gin.Context) (domain.Run, int64, bo
 // workspace, including restoring its snapshot. Editing also needs the
 // coordination checks in workspaceEditAccess.
 func (h *runsHandlers) workspaceOwnerAccess(r *http.Request, run domain.Run) (int64, int, string) {
+	return h.workspaceOwnerAccessFor(r, run, false)
+}
+
+func (h *runsHandlers) workspaceOwnerAccessFor(r *http.Request, run domain.Run, cleanup bool) (int64, int, string) {
 	user, ok := h.requestUser(r, true)
 	if !ok {
 		return 0, http.StatusUnauthorized, "请先登录"
+	}
+	if !cleanup && !h.runnerActorAllowed(run, manualRunnerActor(r, user.ID)) {
+		return 0, http.StatusForbidden, runnerControlDenied
 	}
 	// Conversation tools inherit project access from their authenticated entry
 	// point; the separate task-panel editor policy does not apply to them.
@@ -50,7 +61,10 @@ func (h *runsHandlers) workspaceOwnerAccess(r *http.Request, run domain.Run) (in
 }
 
 func (h *runsHandlers) workspaceEditAccess(r *http.Request, run domain.Run) (int64, int, string) {
-	userID, status, message := h.workspaceOwnerAccess(r, run)
+	return h.workspaceEditAccessFor(r, run, false)
+}
+func (h *runsHandlers) workspaceEditAccessFor(r *http.Request, run domain.Run, cleanup bool) (int64, int, string) {
+	userID, status, message := h.workspaceOwnerAccessFor(r, run, cleanup)
 	if status != 0 {
 		return userID, status, message
 	}
@@ -75,7 +89,7 @@ func (h *runsHandlers) workspaceTakeover(c *gin.Context) {
 	c.JSON(200, gin.H{"editorId": user, "expiresAt": time.Now().UTC().Add(15 * time.Minute)})
 }
 func (h *runsHandlers) workspaceRelease(c *gin.Context) {
-	run, user, ok := h.workspaceEditActor(c)
+	run, user, ok := h.workspaceEditActorFor(c, true)
 	if !ok {
 		return
 	}
@@ -186,13 +200,22 @@ func (h *runsHandlers) workspaceWritable(c *gin.Context, run domain.Run) bool {
 }
 
 func (h *runsHandlers) workspaceTerminal(c *gin.Context) {
-	run, user, ok := h.workspaceEditActor(c)
-	if !ok {
-		return
-	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	var req domain.WorkspaceTerminalRequest
 	if !decode(c, &req) {
+		return
+	}
+	cleanup := req.Operation == "close" || req.Operation == "close-all"
+	run, user, ok := h.workspaceEditActorFor(c, cleanup)
+	if !ok {
+		return
+	}
+	if cleanup {
+		if err := h.cleanupTerminals(c.Request.Context(), run, user, req); err != nil {
+			c.JSON(409, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{"ok": true})
 		return
 	}
 	runnerID := h.engine.RunExecutionRunner(run)
@@ -288,23 +311,39 @@ func (h *runsHandlers) workspaceTerminal(c *gin.Context) {
 	c.JSON(200, result)
 }
 func (h *runsHandlers) closeWorkspaceTerminals(ctx context.Context, run domain.Run, user int64) error {
-	h.terminals.CloseScope(fmt.Sprintf("%s:%d", run.ID, user))
-	if runnerID := h.engine.RunExecutionRunner(run); runnerID != "" {
+	return h.cleanupTerminals(ctx, run, user, domain.WorkspaceTerminalRequest{Operation: "close-all"})
+}
+
+func (h *runsHandlers) cleanupTerminals(ctx context.Context, run domain.Run, user int64, req domain.WorkspaceTerminalRequest) error {
+	if user <= 0 || (req.Operation != "close" && req.Operation != "close-all") {
+		return errors.New("无效的终端关闭请求")
+	}
+	req = domain.WorkspaceTerminalRequest{Operation: req.Operation, ID: req.ID}
+	request := domain.RunnerWorkspaceRequest{RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationTerminal, Terminal: &req, TerminalOwner: user}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var response domain.RunnerWorkspaceResponse
+	var err error
+	switch runnerID := h.engine.RunExecutionRunner(run); {
+	case runnerID != "":
 		if h.runnerControls == nil {
 			return fmt.Errorf("执行端未连接，暂不能结束编辑")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		req := domain.WorkspaceTerminalRequest{Operation: "close-all"}
-		response, err := h.runnerControls.requestWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationTerminal, Terminal: &req, TerminalOwner: user})
-		if err != nil {
-			return err
+		response, err = h.runnerControls.requestWorkspace(ctx, runnerID, request)
+	case h.engine.WorkspaceRemoteHost(run):
+		response, err = h.engine.ForwardPreparedWorkspaceRequest(ctx, run, request)
+	default:
+		scope := fmt.Sprintf("%s:%d", run.ID, user)
+		if req.Operation == "close-all" {
+			h.terminals.CloseScope(scope)
+			return nil
 		}
-		if response.Error != "" {
-			return fmt.Errorf("%s", response.Error)
-		}
+		_, err = h.terminals.HandleSandbox(ctx, nil, scope, req, nil)
 	}
-	return nil
+	if err == nil && response.Error != "" {
+		err = errors.New(response.Error)
+	}
+	return err
 }
 
 func (h *runsHandlers) withWorkspaceWriter(c *gin.Context, runID string, user int64, fn func(domain.Run) error) error {

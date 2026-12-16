@@ -510,9 +510,10 @@ function renderRunnersView(){
       shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r),
       runnerPrivilegedSandboxHTML(r,!shared)
     ].filter(Boolean).join('');
+    const shareCount=(r.sharedProjectIds?.length||0)+Object.keys(r.sharedProjectMembers||{}).length;
     const toolButtons=[
       shared?'':`<button class="button ghost small" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${huiIcon('folder')}<span>${lfT('工作区目录','Workspace root')}</span></button>`,
-      shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</span></button>`,
+      shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects')}${shareCount?lfT(`（${shareCount}）`,` (${shareCount})`):''}</span></button>`,
       shared||r.status==='online'?'':`<button class="button danger-outline small" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">${huiIcon('trash')}<span>移除</span></button>`
     ].filter(Boolean).join('');
     const defaultButtons=[
@@ -668,13 +669,35 @@ async function editRunnerWorkspaceRoot(runnerId){
     runnerWorkspaceRootPending.delete(runnerId);
   }
 }
+function runnerShareRow(project,runner,whole){
+  const id=project.id,selected=runner.sharedProjectMembers?.[id];
+  const members=new Set([Number(project.ownerId)]);
+  for(const m of project.members||[]){
+    if(String(m.role||'').trim().toLowerCase()!=='viewer')members.add(Number(m.userId));
+  }
+  const people=[...members].filter(uid=>uid>0&&uid!==Number(runner.ownerUserId));
+  const users=state.data.users||[];
+  const choices=people.map(uid=>{
+    const u=users.find(user=>Number(user.id)===uid);
+    const name=[u?.loginName,u?.chineseName].filter(Boolean).join(' · ')||`ID ${uid}`;
+    return `<label><input type="checkbox" data-member="${uid}" ${selected?.includes(uid)?'checked':''}><span data-i18n-data>${escapeHTML(name)}</span></label>`;
+  }).join('');
+  return `<div class="runner-grant">
+    <label><input type="checkbox" data-share-project value="${escapeHTML(id)}" ${whole||selected?'checked':''}><span data-i18n-data>${escapeHTML(project.name||id)}</span></label>
+    <select aria-label="${escapeHTML(project.name||id)}">
+      <option value="all">${lfT('全部可写成员','All writers')}</option>
+      <option value="members" ${selected?'selected':''}>${lfT('指定成员','Selected members')}</option>
+    </select>
+    <div class="runner-grant-members">${choices||lfT('没有其他可写成员','No other writers')}</div>
+  </div>`;
+}
 async function editRunnerSharing(runner){
   const projects=(state.data.projects||[]).filter(runnerProjectWritable);
   const shared=new Set(runner.sharedProjectIds||[]);
-  const projectIds=await afOpenDialog(modal=>{
+  const changes=await afOpenDialog(modal=>{
     $('#confirmTitle').innerHTML=`${lfT('共享','Share')} <span data-i18n-data>${escapeHTML(runner.name||runner.id)}</span>`;
     $('#confirmMessage').textContent=projects.length
-      ?lfT('所选项目的可写成员可以在这台机器上运行代码，执行时使用各自的凭据。','Members with write access to the selected projects can run code on this machine, each with their own credentials.')
+      ?lfT('选择可使用这台机器的项目和成员。仅可授权有写权限的成员，每人使用自己的凭据。','Choose projects and members. Only writers can use this machine, each with their own credentials.')
       :lfT('加入项目并获得写权限后，即可共享这台机器。','Join a project with write access to share this machine with it.');
     const ok=$('#confirmOkBtn');
     ok.textContent='保存';
@@ -684,16 +707,40 @@ async function editRunnerSharing(runner){
     const fields=document.createElement('fieldset');
     fields.className='runner-share-projects';
     fields.setAttribute('aria-label',lfT('共享项目','Shared projects'));
-    fields.innerHTML=projects.map(p=>`<label><input type="checkbox" value="${escapeHTML(p.id)}" ${shared.has(p.id)?'checked':''}> <span data-i18n-data>${escapeHTML(p.name||p.id)}</span></label>`).join('');
+    fields.innerHTML=projects.map(p=>runnerShareRow(p,runner,shared.has(p.id))).join('');
+    const collect=()=>{
+      const projectIds=[],projectMembers=Object.create(null);
+      let invalid=false;
+      for(const row of fields.querySelectorAll('.runner-grant')){
+        const box=row.querySelector('[data-share-project]'),select=row.querySelector('select');
+        select.hidden=!box.checked;
+        const limited=box.checked&&select.value==='members';
+        row.querySelector('.runner-grant-members').hidden=!limited;
+        if(!box.checked)continue;
+        if(limited){
+          const ids=[...row.querySelectorAll('[data-member]:checked')].map(input=>Number(input.dataset.member));
+          if(!ids.length)invalid=true;
+          projectMembers[box.value]=ids;
+        }else projectIds.push(box.value);
+      }
+      ok.disabled=invalid;
+      const body={projectIds};
+      if(Object.keys(projectMembers).length||runner.sharedProjectMembers)body.projectMembers=projectMembers;
+      return invalid?null:body;
+    };
+    fields.onchange=collect;
+    collect();
     if(projects.length)modal.querySelector('.confirm-modal-footer').before(fields);
     return {focus:fields.querySelector('input')||ok,value:accepted=>{
+      const body=accepted?collect():null;
       fields.remove();
-      return accepted?[...fields.querySelectorAll('input:checked')].map(input=>input.value):null;
+      ok.disabled=false;
+      return body;
     }};
   });
-  if(!projectIds)return;
+  if(!changes)return;
   try{
-    await api(`/api/runners/${encodeURIComponent(runner.id)}/shared-projects`,{method:'PUT',body:JSON.stringify({projectIds})});
+    await api(`/api/runners/${encodeURIComponent(runner.id)}/shared-projects`,{method:'PUT',body:JSON.stringify(changes)});
     toast(lfT('已更新共享项目','Shared projects updated'),'ok');
     await refreshRunners(true);
   }catch(err){toast(err.message,'err')}
@@ -904,7 +951,7 @@ function showRunnerModels(runner,runtime){
           const updated=await api(`/api/runners/${encodeURIComponent(runner.id)}/models`,{
             method:'PUT',body:JSON.stringify({provider,models})
           });
-          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...updated,canUseInProject:item.canUseInProject}:item);
+          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...item,...updated}:item);
           $('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-environments-changed'},location.origin);
         }else{
           await saveCredential(kind.key,{models});

@@ -71,6 +71,8 @@ type Issue struct {
 	// AutoDispatch starts the bound LOOP once every prerequisite (DependsOn
 	// and, for a parent, its children) has completed.
 	AutoDispatch bool `json:"autoDispatch,omitempty"`
+	// AutoDispatchUserID is set by the server on edits, never from a binding.
+	AutoDispatchUserID int64 `json:"autoDispatchUserId,omitempty"`
 	// ConversationSessionID is the conversation that identified and created
 	// this requirement while changing code directly, without a LOOP.
 	ConversationSessionID string    `json:"conversationSessionId,omitempty"`
