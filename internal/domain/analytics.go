@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -10,12 +11,21 @@ type AnalyticsFilter struct {
 	Origin string // empty/all, internal, external
 	// ProjectIDs is a server-resolved scope; nil means unrestricted, empty means no projects.
 	ProjectIDs []string `json:"-"`
-	ProjectID  string
+	// PersonalOwnerID is server-resolved for cross-project personal analytics
+	// (ProjectID == ""): >0 includes only that user's own project-less personal
+	// conversations and workspaces; <0 excludes all project-less personal data;
+	// 0 preserves legacy direct-repo behavior.
+	PersonalOwnerID int64 `json:"-"`
+	ProjectID       string
 	WorkflowID string
 	From       time.Time
 	To         time.Time
-	// Scope "overview" skips delivery scans and detailed breakdowns for faster dashboards.
+	// Scope "overview" skips delivery scans and detailed breakdowns. "dashboard"
+	// also includes compact delivery and intervention cohorts without write paths.
 	Scope string
+	// IncludeDashboard adds compact panel aggregates and dated token attribution
+	// to overview/full responses, preserving their legacy time buckets and indexes.
+	IncludeDashboard bool
 	// UserID keeps runs whose responsible executor or linked issue assignee matches.
 	UserID string
 	// IssueSource keeps only runs/deliveries whose issue comes from a source: local, gongfeng, tapd.
@@ -27,6 +37,9 @@ type AnalyticsFilter struct {
 	// TimeZone is the IANA zone used by business-domain delivery trend buckets
 	// and by the analytics weekday × hour heatmap (default Asia/Shanghai).
 	TimeZone string
+	// IncludeEvolutionReplays keeps asset-evolution replay runs. Business
+	// lists and analytics leave it false so replays never skew metrics.
+	IncludeEvolutionReplays bool
 }
 
 type AnalyticsSummary struct {
@@ -56,8 +69,8 @@ type AnalyticsSummary struct {
 	GeneratedAt       time.Time `json:"generatedAt"`
 
 	// Conversation* cover conversations that changed code directly in a
-	// conversation workspace, without an SOP. Their tokens are part of
-	// TotalTokens/TotalCost*, but the workspaces are not SOP runs and stay out
+	// conversation workspace, without a LOOP. Their tokens are part of
+	// TotalTokens/TotalCost*, but the workspaces are not LOOP runs and stay out
 	// of TotalRuns and every run status or duration metric.
 	ConversationWorkspaces int `json:"conversationWorkspaces"`
 	// ConversationLinkedWorkspaces have a requirement linked.
@@ -65,11 +78,12 @@ type AnalyticsSummary struct {
 	ConversationIssues           int `json:"conversationIssues"`
 	// Of ConversationIssues, those with a submitted MR and those whose MR
 	// merged to the default branch. Unlike Delivery, also set in overview scope.
-	ConversationIssuesWithMR    int     `json:"conversationIssuesWithMr"`
-	ConversationIssuesDelivered int     `json:"conversationIssuesDelivered"`
-	ConversationTokens          int64   `json:"conversationTokens"`
-	ConversationCostUSD         float64 `json:"conversationCostUsd"`
-	ConversationCostCNY         float64 `json:"conversationCostCny"`
+	ConversationIssuesWithMR          int     `json:"conversationIssuesWithMr"`
+	ConversationIssuesDelivered       int     `json:"conversationIssuesDelivered"`
+	ConversationTokens                int64   `json:"conversationTokens"`
+	ConversationCostUSD               float64 `json:"conversationCostUsd"`
+	ConversationCostCNY               float64 `json:"conversationCostCny"`
+	ConversationCostUnknownWorkspaces int     `json:"conversationCostUnknownWorkspaces"`
 
 	CostCurrency       string  `json:"costCurrency"`
 	USDToCNY           float64 `json:"usdToCny"`
@@ -89,7 +103,7 @@ type AnalyticsSummary struct {
 	// CancelRate = cancelled ÷ 全部终态执行 × 100。
 	CancelRate float64 `json:"cancelRate"`
 
-	// 执行耗时 = Σ(SOP 节点 FinishedAt−StartedAt)，不含审批/排队/恢复等待；
+	// 执行耗时 = Σ(LOOP 节点 FinishedAt−StartedAt)，不含审批/排队/恢复等待；
 	// AverageDurationMs 系列仍为端到端墙钟（Run 创建 → 最后结束），作为参考列保留。
 	ExecutionAverageDurationMs int64 `json:"executionAverageDurationMs"`
 	ExecutionP50DurationMs     int64 `json:"executionP50DurationMs"`
@@ -149,13 +163,14 @@ type AnalyticsTrendPoint struct {
 	MergedMRs int `json:"mergedMrs"`
 
 	// Conversation* is the share of Tokens/Cost* used by conversation
-	// workspaces in this bucket; they are not SOP runs, and their
+	// workspaces in this bucket; they are not LOOP runs, and their
 	// requirements are not part of Issues.
-	ConversationWorkspaces int     `json:"conversationWorkspaces,omitempty"`
-	ConversationIssues     int     `json:"conversationIssues,omitempty"`
-	ConversationTokens     int64   `json:"conversationTokens,omitempty"`
-	ConversationCostUSD    float64 `json:"conversationCostUsd,omitempty"`
-	ConversationCostCNY    float64 `json:"conversationCostCny,omitempty"`
+	ConversationWorkspaces            int     `json:"conversationWorkspaces,omitempty"`
+	ConversationIssues                int     `json:"conversationIssues,omitempty"`
+	ConversationTokens                int64   `json:"conversationTokens,omitempty"`
+	ConversationCostUSD               float64 `json:"conversationCostUsd,omitempty"`
+	ConversationCostCNY               float64 `json:"conversationCostCny,omitempty"`
+	ConversationCostUnknownWorkspaces int     `json:"conversationCostUnknownWorkspaces,omitempty"`
 }
 
 // AnalyticsWeekHourCell is one non-empty weekday × hour bucket in the requested time zone.
@@ -226,6 +241,9 @@ type AnalyticsBreakdown struct {
 	RetryRate    float64 `json:"retryRate,omitempty"`
 	FailedNodes  int     `json:"failedNodes,omitempty"`
 	ReworkNodes  int     `json:"reworkNodes,omitempty"`
+	// NodeStatuses includes scheduled nodes before their first attempt.
+	NodeStatuses map[string]int `json:"nodeStatuses,omitempty"`
+	StartedNodes int            `json:"startedNodes"`
 
 	// 模型与编排画像。
 	Model     string            `json:"model,omitempty"`
@@ -251,19 +269,26 @@ type AnalyticsCoverage struct {
 }
 
 type AnalyticsDelivery struct {
-	IssueID      string `json:"issueId"`
-	ExternalID   string `json:"externalId,omitempty"`
-	ExternalIID  int    `json:"externalIid,omitempty"`
-	Title        string `json:"title"`
-	Source       string `json:"source"`
-	IssueURL     string `json:"issueUrl,omitempty"`
-	WorkflowID   string `json:"workflowId"`
-	WorkflowName string `json:"workflowName"`
-	RunID        string `json:"runId"`
-	RunStatus    string `json:"runStatus"`
-	SOPSucceeded bool   `json:"sopSucceeded"`
+	IssueID string `json:"issueId"`
+	// ProjectID and IssueNumber let the dashboard show a platform requirement
+	// by the same <project key>-<number> key as the requirement list instead
+	// of its internal ID.
+	ProjectID        string `json:"projectId,omitempty"`
+	IssueNumber      int    `json:"issueNumber,omitempty"`
+	ExternalID       string `json:"externalId,omitempty"`
+	ExternalIID      int    `json:"externalIid,omitempty"`
+	Title            string `json:"title"`
+	Source           string `json:"source"`
+	IssueURL         string `json:"issueUrl,omitempty"`
+	WorkflowID       string `json:"workflowId"`
+	WorkflowName     string `json:"workflowName"`
+	RunID            string `json:"runId"`
+	RunStatus        string `json:"runStatus"`
+	AwaitingApproval bool   `json:"awaitingApproval,omitempty"`
+	Paused           bool   `json:"paused,omitempty"`
+	SOPSucceeded     bool   `json:"sopSucceeded"`
 	// DirectDelivery marks a requirement delivered only from conversation
-	// workspaces, without an SOP run: it counts as delivered once its MR merges.
+	// workspaces, without a LOOP run: it counts as delivered once its MR merges.
 	DirectDelivery bool    `json:"directDelivery,omitempty"`
 	DurationMs     int64   `json:"durationMs"`
 	Tokens         int64   `json:"tokens"`
@@ -305,7 +330,7 @@ type AnalyticsDelivery struct {
 	LastRunAt  time.Time `json:"lastRunAt,omitempty"`
 	// UserID 为该需求的责任人（取最近一次执行的 ResponsibleUserID）。
 	UserID string `json:"userId,omitempty"`
-	// Category 来自 SOP 的受控统计标签 metricCategory。
+	// Category 来自 LOOP 的受控统计标签 metricCategory。
 	Category string `json:"category,omitempty"`
 	// CostKnown 为 false 表示成本未识别，前端展示"未识别"而非 ¥0。
 	CostKnown bool `json:"costKnown"`
@@ -333,7 +358,7 @@ type AnalyticsPhaseEvidence struct {
 type AnalyticsDeliverySummary struct {
 	Issues       int `json:"issues"`
 	SOPSucceeded int `json:"sopSucceeded"`
-	// DirectIssues were worked on only in conversations, without an SOP run;
+	// DirectIssues were worked on only in conversations, without a LOOP run;
 	// DirectWithMR of them have submitted an MR, DirectDelivered are delivered.
 	DirectIssues       int     `json:"directIssues"`
 	DirectWithMR       int     `json:"directWithMr"`
@@ -362,7 +387,7 @@ type AnalyticsDeliverySummary struct {
 	CostUnknownIssues int `json:"costUnknownIssues"`
 }
 
-// AnalyticsWorkflowVersion 对比同一 SOP 不同版本的执行效果。
+// AnalyticsWorkflowVersion 对比同一 LOOP 不同版本的执行效果。
 type AnalyticsWorkflowVersion struct {
 	CostUnknownRuns int    `json:"costUnknownRuns"`
 	WorkflowID      string `json:"workflowId"`
@@ -371,7 +396,7 @@ type AnalyticsWorkflowVersion struct {
 	Runs            int    `json:"runs"`
 	Succeeded       int    `json:"succeeded"`
 	Failed          int    `json:"failed"`
-	// 样本量不足（runs < 5）时置 true，前端标注"样本不足"。
+	// InsufficientSample uses the outcomes in the success-rate denominator.
 	InsufficientSample bool    `json:"insufficientSample"`
 	SuccessRate        float64 `json:"successRate"`
 	AverageDurationMs  int64   `json:"averageDurationMs"`
@@ -452,6 +477,9 @@ type AnalyticsRunTrace struct {
 	RunID               string    `json:"runId"`
 	TraceID             string    `json:"traceId"`
 	Status              string    `json:"status"`
+	AwaitingApproval    bool      `json:"awaitingApproval,omitempty"`
+	ApprovalSteps       []string  `json:"approvalSteps,omitempty"`
+	Paused              bool      `json:"paused,omitempty"`
 	DurationMs          int64     `json:"durationMs"`
 	Tokens              int64     `json:"tokens"`
 	CostUSD             float64   `json:"costUsd"`
@@ -468,7 +496,7 @@ type AnalyticsRunTrace struct {
 }
 
 // AnalyticsActivity counts persisted conversations, created requirements and
-// top-level requirement SOP executions independently of token/run coverage.
+// top-level requirement LOOP executions independently of token/run coverage.
 type AnalyticsActivity struct {
 	Sessions              int `json:"sessions"`
 	CollaborativeSessions int `json:"collaborativeSessions"`
@@ -497,7 +525,17 @@ type AnalyticsActivityPoint struct {
 	AnalyticsActivity
 }
 
+// AnalyticsTokenUsagePoint reconciles execution tokens by UTC day, responsible
+// member and observed model. An empty model denotes tokens without attribution.
+type AnalyticsTokenUsagePoint struct {
+	Date   string `json:"date"`
+	UserID string `json:"userId"`
+	Model  string `json:"model"`
+	Tokens int64  `json:"tokens"`
+}
+
 type AnalyticsSnapshot struct {
+	Dashboard     *AnalyticsDashboard      `json:"dashboard,omitempty"`
 	Activity      AnalyticsActivity        `json:"activity"`
 	ActivityTrend []AnalyticsActivityPoint `json:"activityTrend"`
 	DataErrors    []string                 `json:"dataErrors,omitempty"`
@@ -515,11 +553,13 @@ type AnalyticsSnapshot struct {
 	Delivery      AnalyticsDeliverySummary `json:"delivery"`
 	MRMerges      []AnalyticsMRMerge       `json:"mrMerges"`
 
+	TokenUsage []AnalyticsTokenUsagePoint `json:"tokenUsage,omitempty"`
+
 	// IssueSources 为需求类型分布（local/gongfeng/tapd）。
 	IssueSources []AnalyticsBreakdown `json:"issueSources,omitempty"`
-	// Categories 按 SOP 受控标签 metricCategory 拆解。
+	// Categories 按 LOOP 受控标签 metricCategory 拆解。
 	Categories []AnalyticsBreakdown `json:"categories,omitempty"`
-	// WorkflowVersions 为 SOP 版本对比。
+	// WorkflowVersions 为 LOOP 版本对比。
 	WorkflowVersions []AnalyticsWorkflowVersion `json:"workflowVersions,omitempty"`
 	// UserUsage 为每用户每日 Token/成本/运行数。
 	UserUsage []AnalyticsUserUsage `json:"userUsage,omitempty"`
@@ -541,4 +581,40 @@ func (f AnalyticsFilter) MatchesProject(id string) bool {
 		return true
 	}
 	return slices.Contains(f.ProjectIDs, id)
+}
+
+// MatchesPersonalSession reports whether an assistant session belongs to the
+// filter's project scope or the caller's own project-less personal scope.
+func (f AnalyticsFilter) MatchesPersonalSession(projectID string, ownerUserID int64) bool {
+	if strings.TrimSpace(projectID) != "" {
+		return f.MatchesProject(projectID)
+	}
+	if strings.TrimSpace(f.ProjectID) != "" {
+		return false
+	}
+	if f.PersonalOwnerID > 0 {
+		return ownerUserID == f.PersonalOwnerID
+	}
+	if f.PersonalOwnerID < 0 {
+		return false
+	}
+	return f.MatchesProject("")
+}
+
+// MatchesPersonalRun reports whether a run belongs to the filter's project
+// scope or the caller's own project-less personal conversation workspace.
+func (f AnalyticsFilter) MatchesPersonalRun(projectID string, isWorkspace bool, responsibleUserID int64) bool {
+	if strings.TrimSpace(projectID) != "" {
+		return f.MatchesProject(projectID)
+	}
+	if strings.TrimSpace(f.ProjectID) != "" {
+		return false
+	}
+	if f.PersonalOwnerID > 0 {
+		return isWorkspace && responsibleUserID == f.PersonalOwnerID
+	}
+	if f.PersonalOwnerID < 0 {
+		return false
+	}
+	return f.MatchesProject("")
 }

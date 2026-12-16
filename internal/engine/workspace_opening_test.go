@@ -16,8 +16,9 @@ import (
 
 func TestWorkspaceOpeningPersistsProgressLogsAndFrozenDockerfileWarning(t *testing.T) {
 	e, store := newRecoveryEngine(t)
-	frozen := domain.DockerfileDefinition{ID: "opening-dockerfile", Name: "Opening test", Content: "FROM old\n"}
-	if err := store.PutDockerfile(domain.DockerfileDefinition{ID: frozen.ID, Name: frozen.Name, Content: "FROM new\n"}); err != nil {
+	// A sandbox profile owns its recipe, frozen under the profile ID.
+	frozen := domain.DockerfileDefinition{ID: "opening-sandbox", Name: "Opening test", Content: "FROM old\n"}
+	if err := store.PutSandbox(domain.SandboxProfile{ID: frozen.ID, Name: frozen.Name, Driver: domain.SandboxDriverDocker, Dockerfile: &domain.SandboxDockerfile{Content: "FROM new\n"}}); err != nil {
 		t.Fatal(err)
 	}
 	run := domain.Run{ID: "opening-run", Kind: domain.RunKindWorkspace, Status: "waiting", WorkflowSnapshot: domain.WorkflowDefinition{SandboxSnapshot: &domain.RunnerSandboxSpec{Dockerfile: &frozen}}, Nodes: map[string]*domain.NodeRun{}}

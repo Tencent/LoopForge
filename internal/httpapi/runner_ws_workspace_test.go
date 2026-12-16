@@ -80,6 +80,27 @@ func requestAsync(hub *runnerControlHub, runnerID string, request domain.RunnerW
 	return done
 }
 
+func TestLegacyRunnerFileRequestWaitsForCapacity(t *testing.T) {
+	hub := quietRunnerHub()
+	conn := testRunnerConn("older-runner")
+	registerTestConn(hub, conn)
+	defer conn.close()
+	request := domain.RunnerWorkspaceRequest{
+		RunID: "run-a", Operation: domain.RunnerWorkspaceOperationWrite,
+		Path: "note.txt", Content: "example contents", ExpectedSHA256: "missing",
+	}
+	result := requestAsync(hub, conn.runnerID, request)
+	answerOnce(t, hub, conn, domain.RunnerWorkspaceResponse{Status: http.StatusTooManyRequests, Error: "too many workspace requests"})
+	retry := answerOnce(t, hub, conn, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: json.RawMessage(`{"sha256":"saved"}`)})
+	if retry.Operation != request.Operation || retry.Path != request.Path || retry.Content != request.Content || retry.ExpectedSHA256 != request.ExpectedSHA256 {
+		t.Fatalf("file request changed on retry: %+v", retry)
+	}
+	got := <-result
+	if got.err != nil || got.response.Status != http.StatusOK {
+		t.Fatalf("legacy file request after capacity freed: %+v, %v", got.response, got.err)
+	}
+}
+
 // A runner that is simply offline fails immediately instead of stalling the
 // caller for the reconnect window.
 func TestRunnerWorkspaceOfflineRunnerFailsFast(t *testing.T) {
@@ -88,6 +109,16 @@ func TestRunnerWorkspaceOfflineRunnerFailsFast(t *testing.T) {
 	_, err := hub.requestWorkspace(context.Background(), "runner-a", domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationTree})
 	if !errors.Is(err, errRunnerWorkspaceUnavailable) || time.Since(started) > 500*time.Millisecond {
 		t.Fatalf("err=%v after %s", err, time.Since(started))
+	}
+}
+
+func TestRunnerWorkspaceDeadlineWhileWaitingForConnectionReportsUnavailable(t *testing.T) {
+	hub := newRunnerControlHub()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := hub.requestWorkspace(ctx, "runner-a", domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationInfo})
+	if !errors.Is(err, errRunnerWorkspaceUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting for a runner connection returned %v", err)
 	}
 }
 
@@ -520,7 +551,7 @@ func TestRunnerWorkspaceHandoverDrainIsBounded(t *testing.T) {
 }
 
 func TestRunnerWorkspaceCancellationReachesExecutorOnlyForOneShotRequests(t *testing.T) {
-	for _, operation := range []string{domain.RunnerWorkspaceOperationCheckpointExport, domain.RunnerWorkspaceOperationPrepare, domain.RunnerWorkspaceOperationConversationCLI} {
+	for _, operation := range []string{domain.RunnerWorkspaceOperationCheckpointExport, domain.RunnerWorkspaceOperationPrepare, domain.RunnerWorkspaceOperationWrite, domain.RunnerWorkspaceOperationConversationCLI} {
 		t.Run(operation, func(t *testing.T) {
 			hub := quietRunnerHub()
 			conn := testRunnerConn("runner-cancel")

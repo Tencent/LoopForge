@@ -87,6 +87,32 @@ func TestProviderCredentialBindingIsolation(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeBearerCredentialBinding(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "host-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "host-token")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-login")
+	workspace := t.TempDir()
+	sandbox := &localSandbox{workspace: workspace}
+	command := CommandSpec{
+		Argv:     []string{"sh", "-c", `test "$ANTHROPIC_AUTH_TOKEN" = fixture-gateway-token && test -z "$ANTHROPIC_API_KEY" && test -z "$CLAUDE_CODE_OAUTH_TOKEN"`},
+		Provider: "claude-code", CredentialBindings: []CredentialBinding{BindClaudeCode},
+	}
+	creds := RunCredentials{ClaudeCode: ProviderCredential{APIKey: " bEaReR  fixture-gateway-token ", BaseURL: "https://gateway.example/anthropic"}}
+	bound, err := bindCommand(t.Context(), sandbox, workspace, command, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.environment["ANTHROPIC_BASE_URL"] != creds.ClaudeCode.BaseURL {
+		t.Fatal("Claude gateway endpoint was lost")
+	}
+	if _, err := sandbox.Exec(t.Context(), bound, nil); err != nil {
+		t.Fatalf("subprocess did not receive exactly the personal Bearer token: %v", err)
+	}
+	if strings.Contains(compactCommand([]string{"docker", "exec", "-e", "ANTHROPIC_AUTH_TOKEN=fixture-gateway-token"}), "fixture-gateway-token") {
+		t.Fatal("process telemetry exposed the Bearer token")
+	}
+}
+
 func TestClaudeCodeEndpointOnlyDisablesToolSearchForDeepSeek(t *testing.T) {
 	for _, tt := range []struct {
 		baseURL, wantURL, wantToolSearch, wantDisableBetas string

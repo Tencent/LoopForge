@@ -23,8 +23,7 @@ func TestWorkspaceOpeningDockerBuildReportsOutputBeforeTimeout(t *testing.T) {
 	var updates []domain.WorkspaceOpening
 	ctx := workspaceprep.WithSink(context.Background(), func(p domain.WorkspaceOpening) { updates = append(updates, p) })
 	err := workspaceprep.Do(ctx, "build", "正在构建镜像", func(ctx context.Context) error {
-		_, err := ensureDockerImage(ctx, t.TempDir(), domain.DockerfileDefinition{ID: "opening-test", Content: "FROM debian:bookworm\nRUN apt-get update\n"})
-		return err
+		return ensureDockerImage(ctx, t.TempDir(), domain.DockerfileDefinition{ID: "opening-test", Content: "FROM debian:bookworm\nRUN apt-get update\n"}, "agentflow-cache-opening-test", legacyDockerImagePrefix+"opening-test")
 	})
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "downloading packages") {
 		t.Fatalf("lost deadline/build tail: %v", err)

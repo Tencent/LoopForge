@@ -164,7 +164,7 @@ func TestWorkspaceOpeningBorrowedSOPFailurePreservesPreviousBinding(t *testing.T
 				args = map[string]any{}
 			}
 			if _, err := gateway.openConversationWorkspace(context.Background(), s, args); err == nil {
-				t.Fatal("opening a reclaimed SOP without a snapshot should fail")
+				t.Fatal("opening a reclaimed LOOP without a snapshot should fail")
 			} else if restored := strings.Contains(err.Error(), "已恢复原绑定"); restored == alreadyBound {
 				t.Fatalf("error misreported the binding after failure: %v", err)
 			}
@@ -173,10 +173,10 @@ func TestWorkspaceOpeningBorrowedSOPFailurePreservesPreviousBinding(t *testing.T
 				t.Fatalf("failed attachment changed the previous binding: memory=%q stored=%q want=%q", s.workspaceRunID, stored.WorkspaceRunID, wantBinding)
 			}
 			if current, _ := h.repo.RunState(sop.ID); current.Status != sop.Status {
-				t.Fatalf("opening failure changed the borrowed SOP status: %q", current.Status)
+				t.Fatalf("opening failure changed the borrowed LOOP status: %q", current.Status)
 			}
 			// Once the snapshot becomes available, the same explicit attachment
-			// or parameterless retry must recover the original SOP and its files.
+			// or parameterless retry must recover the original LOOP and its files.
 			seedSavedSOPCheckpoint(t, h.repo, sop.ID, map[string]string{"retained.txt": "unpublished work\n"})
 			t.Cleanup(func() { waitWorkspaceCheckpointSettled(t, h.repo, sop.ID) })
 			raw, err := gateway.openConversationWorkspace(context.Background(), s, args)
@@ -185,7 +185,7 @@ func TestWorkspaceOpeningBorrowedSOPFailurePreservesPreviousBinding(t *testing.T
 			}
 			stored, _ = h.repo.AssistantSession(owner.ID, s.ChatSessionID)
 			if s.workspaceRunID != sop.ID || stored.WorkspaceRunID != sop.ID || !strings.Contains(raw, "retained.txt") {
-				t.Fatalf("retry did not recover the same SOP and files: memory=%q stored=%q result=%s", s.workspaceRunID, stored.WorkspaceRunID, raw)
+				t.Fatalf("retry did not recover the same LOOP and files: memory=%q stored=%q result=%s", s.workspaceRunID, stored.WorkspaceRunID, raw)
 			}
 		})
 	}

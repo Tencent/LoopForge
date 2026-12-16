@@ -20,14 +20,15 @@ import (
 )
 
 func TestAssistantCLIReportsTerminalFailuresWithoutResult(t *testing.T) {
+	const rejectedCodeBuddyKey = "CodeBuddy 拒绝了你的 API Key"
 	for _, tc := range []struct {
 		name, output, want string
 	}{
 		{"max turns in assistant text", `{"type":"assistant","message":{"content":[{"type":"text","text":"Max turns (30) exceeded"}]}}`, "执行轮数上限"},
 		{"max turns result", `{"type":"result","is_error":true,"result":"Max turns (30) exceeded"}`, "执行轮数上限"},
-		{"auth event", `{"type":"error","error":"Unauthorized: test-private-key"}`, "凭据无效或已过期"},
-		{"structured auth event", `{"type":"error","error":{"message":"Invalid API key: test-private-key"}}`, "凭据无效或已过期"},
-		{"auth result", `{"type":"result","is_error":true,"result":"Unauthorized: test-private-key"}`, "凭据无效或已过期"},
+		{"auth event", `{"type":"error","error":"Unauthorized: test-private-key"}`, rejectedCodeBuddyKey},
+		{"structured auth event", `{"type":"error","error":{"message":"Invalid API key: test-private-key"}}`, rejectedCodeBuddyKey},
+		{"auth result", `{"type":"result","is_error":true,"result":"Unauthorized: test-private-key"}`, rejectedCodeBuddyKey},
 		{"missing result", `{"type":"assistant","message":{"content":[{"type":"text","text":"正在检查代码"}]}}`, "未返回完整回答"},
 		{"other event", `{"type":"error","error":"upstream unavailable: test-private-key"}`, "模型服务暂时不可用"},
 	} {
@@ -126,6 +127,25 @@ func TestAssistantClaudeRecoversReplyFromEmptySuccessfulResult(t *testing.T) {
 				t.Fatalf("got reply=%q err=%q, want reply=%q err=%q", got, gotErr, tc.want, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestAssistantWorkspaceCodeBuddyKeepsParentReplyAfterChildResult(t *testing.T) {
+	reply, _, err := runAssistantCLI(t.Context(), assistantCLIRequest{
+		Executor: "codebuddy", Prompt: "test", SessionRoot: t.TempDir(),
+		Workspace: true, Native: true, RemoteBinary: true,
+		Execute: func(_ context.Context, _ string, _ runtime.CommandSpec, _ runtime.RunCredentials, sink runtime.EventSink) (string, error) {
+			for _, line := range []string{
+				`{"type":"result","result":"parent reply"}`,
+				`{"type":"result","parent_tool_use_id":"child","result":"child result","is_error":true}`,
+			} {
+				sink(domain.TelemetryEvent{Name: "process.stdout", Message: line})
+			}
+			return "", nil
+		},
+	}, domain.User{ID: 1, CodeBuddyAPIKey: "test"}, nil)
+	if err != nil || reply != "parent reply" {
+		t.Fatalf("got reply = %q, error = %v", reply, err)
 	}
 }
 
