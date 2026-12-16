@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -25,12 +26,18 @@ type DeliveryMR struct {
 	HeadSHA string `json:"-"`
 }
 
+// ErrMRHostUnsupported reports that the repository's hosting platform has no
+// automatic MR lookup available (for example, no supported Git HTTP credential
+// is configured for its host).
+var ErrMRHostUnsupported = errors.New("hosting platform does not support automatic MR verification")
+
 // BranchMRQuery asks the host for the MRs from one work branch into one target
 // branch, in a run's execution context: ProjectID is the run's project and
 // GitToken the credential the run pushed with.
 type BranchMRQuery struct {
 	ProjectID     string
 	RemoteProject string
+	RepositoryURL string
 	SourceBranch  string
 	TargetBranch  string
 	GitToken      string

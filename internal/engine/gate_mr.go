@@ -59,14 +59,25 @@ func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(doma
 			continue
 		}
 		project := strings.TrimSpace(rc.GongfengProjectID)
-		if e.FindBranchMRsInto == nil || project == "" {
+		repoURL := ""
+		if project == "" && rc.Provider == domain.RepositoryProviderHTTPS {
+			repoURL = strings.TrimSpace(rc.CloneURL)
+			if repoURL == "" {
+				repoURL = strings.TrimSpace(rc.WebURL)
+			}
+		}
+		if e.FindBranchMRsInto == nil || (project == "" && repoURL == "") {
 			problems = append(problems, fmt.Sprintf("%s：托管平台不支持自动核验 MR，请人工确认已创建 %s → %s 的 MR", label, work, base))
 			unverifiable = true
 			continue
 		}
-		mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: work, TargetBranch: base, GitToken: gitToken, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID})
+		mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, RepositoryURL: repoURL, SourceBranch: work, TargetBranch: base, GitToken: gitToken, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID})
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s：查询 %s → %s 的 MR 失败：%v", label, work, base, err))
+			if errors.Is(err, domain.ErrMRHostUnsupported) {
+				problems = append(problems, fmt.Sprintf("%s：托管平台不支持自动核验 MR，请人工确认已创建 %s → %s 的 MR", label, work, base))
+			} else {
+				problems = append(problems, fmt.Sprintf("%s：查询 %s → %s 的 MR 失败：%v", label, work, base, err))
+			}
 			unverifiable = true
 			continue
 		}

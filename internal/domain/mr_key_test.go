@@ -82,3 +82,42 @@ func TestExternalMRProject(t *testing.T) {
 		}
 	}
 }
+
+func TestParseHTTPSRepositoryURL(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in, host, path string
+	}{
+		{"https://git.example.org/wecode/echos-ios.git", "git.example.org", "wecode/echos-ios"},
+		{"https://git.example.org/wecode/echos-ios/", "git.example.org", "wecode/echos-ios"},
+		{"https://Git.Example.org:443/group/sub/app.git", "git.example.org", "group/sub/app"},
+		{"https://gitlab.example.org:8443/group/sub/app.git", "gitlab.example.org:8443", "group/sub/app"},
+		{"https://[FD00:0:0::2]:8443/group/app.git", "[fd00::2]:8443", "group/app"},
+		{"https://[fd00::2]:443/group/app", "[fd00::2]", "group/app"},
+		{"https://github.com/acme/web.git", "github.com", "acme/web"},
+		{"https://ghe.example.com/team/svc", "ghe.example.com", "team/svc"},
+	}
+	for _, tc := range cases {
+		host, path, ok := ParseHTTPSRepositoryURL(tc.in)
+		if !ok || host != tc.host || path != tc.path {
+			t.Errorf("ParseHTTPSRepositoryURL(%q) = %q %q %v, want %q %q true", tc.in, host, path, ok, tc.host, tc.path)
+		}
+	}
+	for _, in := range []string{
+		"",
+		"http://git.example.org/group/app.git",
+		"git@git.example.org:group/app.git",
+		"ssh://git@git.example.org/group/app.git",
+		"https://user:tok@git.example.org/group/app.git",
+		"https://git.example.org/onlyone.git",
+		"https://git.example.org/group/../app.git",
+		"https://git.example.org/group/./app.git",
+		"https://git.example.org/group%2Fapp/repo.git",
+		"https://git.example.org/group/app.git?ref=main",
+		"https://git.example.org/group/app.git#readme",
+	} {
+		if host, path, ok := ParseHTTPSRepositoryURL(in); ok {
+			t.Errorf("ParseHTTPSRepositoryURL(%q) unexpectedly accepted as %q %q", in, host, path)
+		}
+	}
+}
