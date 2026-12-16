@@ -19,6 +19,8 @@ const MODEL_BRANDS: [RegExp, string][] = [
   [/^(?:composer|auto$)/u, 'cursor'],
 ]
 const MONOGRAM = ['#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#10b981', '#06b6d4', '#eab308']
+const MONO_BRANDS = new Set(['bytedance', 'claude', 'codebuddy', 'codex', 'cursor', 'deepseek', 'moonshot', 'openai', 'opencode', 'xai'])
+const DARK_VARIANT: Record<string, string> = { kimi: 'kimi-dark' }
 
 export function modelBrand(model: Pick<Model, 'id' | 'name' | 'family'> | undefined): string {
   if (!model) return ''
@@ -31,7 +33,19 @@ export function modelBrand(model: Pick<Model, 'id' | 'name' | 'family'> | undefi
 }
 
 export function BrandMark({ name, label, size = 16 }: { name: string; label: string; size?: number }) {
-  if (name) return <img className="lf-brand" src={logoUrl(name)} width={size} height={size} alt="" aria-hidden draggable={false} />
+  if (name) {
+    const dark = DARK_VARIANT[name]
+    if (dark) {
+      return (
+        <>
+          <img className="lf-brand is-light" src={logoUrl(name)} width={size} height={size} alt="" aria-hidden draggable={false} />
+          <img className="lf-brand is-dark" src={logoUrl(dark)} width={size} height={size} alt="" aria-hidden draggable={false} />
+        </>
+      )
+    }
+    const cls = MONO_BRANDS.has(name) ? 'lf-brand is-mono' : 'lf-brand'
+    return <img className={cls} src={logoUrl(name)} width={size} height={size} alt="" aria-hidden draggable={false} />
+  }
   const letter = (label.trim()[0] ?? '?').toUpperCase()
   const tint = MONOGRAM[[...label].reduce((sum, char) => sum + char.charCodeAt(0), 0) % MONOGRAM.length]
   return <span className="lf-brand lf-monogram" style={{ width: size, height: size, background: tint, fontSize: Math.round(size * 0.6) }} aria-hidden>{letter}</span>

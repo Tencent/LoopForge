@@ -1,6 +1,10 @@
 export const SESSION_CSS = String.raw`
 .lf.lf-inline { display: inline-flex; align-items: center; min-width: 0; }
 .lf-brand { display: inline-block; flex: none; object-fit: contain; border-radius: 4px; }
+.lf-brand.is-dark { display: none; }
+body[data-ds-dark-theme] .lf-brand.is-mono { filter: invert(1); }
+body[data-ds-dark-theme] .lf-brand.is-light { display: none; }
+body[data-ds-dark-theme] .lf-brand.is-dark { display: inline-block; }
 .lf-monogram { display: inline-grid; place-items: center; color: #fff; font-weight: 700; line-height: 1; border-radius: 5px; }
 
 /* —— machine › project —— */
