@@ -267,6 +267,7 @@ func (e *Engine) requeueIntegrationConflict(id, targetBranch string, files []str
 				stale = append(stale, nr.ChildRunID)
 				nr.Status = "pending"
 				nr.RouteDecision, nr.SkipReason = nil, ""
+				nr.HumanOverride = nil
 				nr.Error = ""
 				nr.Output = ""
 				nr.ChildRunID = ""

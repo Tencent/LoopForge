@@ -240,7 +240,10 @@ type AnalyticsBreakdown struct {
 	RetriedNodes int     `json:"retriedNodes,omitempty"`
 	RetryRate    float64 `json:"retryRate,omitempty"`
 	FailedNodes  int     `json:"failedNodes,omitempty"`
-	ReworkNodes  int     `json:"reworkNodes,omitempty"`
+	// OverriddenNodes failed and were then approved or passed by a human;
+	// they count toward Failed, not Succeeded, in the node success rate.
+	OverriddenNodes int `json:"overriddenNodes,omitempty"`
+	ReworkNodes     int `json:"reworkNodes,omitempty"`
 	// NodeStatuses includes scheduled nodes before their first attempt.
 	NodeStatuses map[string]int `json:"nodeStatuses,omitempty"`
 	StartedNodes int            `json:"startedNodes"`

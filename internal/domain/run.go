@@ -186,6 +186,7 @@ type NodeRun struct {
 	RouteDecision   *RouteDecision  `json:"routeDecision,omitempty"`
 	SkipReason      string          `json:"skipReason,omitempty"`
 	ChildRunID      string          `json:"childRunId,omitempty"`
+	HumanOverride   *HumanOverride  `json:"humanOverride,omitempty"`
 	StartedAt       time.Time       `json:"startedAt,omitzero"`
 	FinishedAt      time.Time       `json:"finishedAt,omitzero"`
 
@@ -212,6 +213,28 @@ func (n *NodeRun) Question() string {
 	}
 	return strings.TrimSpace(n.GateResult.ActionRequired)
 }
+
+// HumanOverride records that a human let a failed node continue downstream:
+// an approval at a failure gate, or a manual pass of a failed script. The
+// node's Status reads "succeeded" so the graph proceeds; this keeps the
+// overridden failure visible to run views and analytics.
+type HumanOverride struct {
+	Kind   string    `json:"kind"`             // approve | pass
+	Reason string    `json:"reason,omitempty"` // the failure that was overridden
+	At     time.Time `json:"at"`
+}
+
+// Overridden reports whether the node reads "succeeded" only because a human
+// let a failure through. Metrics count such nodes apart from real successes.
+func (n *NodeRun) Overridden() bool {
+	return n != nil && n.Status == "succeeded" && n.HumanOverride != nil
+}
+
+// Override kinds.
+const (
+	HumanOverrideApprove = "approve"
+	HumanOverridePass    = "pass"
+)
 
 // GateResult is the structured terminal decision submitted by an Agent through
 // the invocation-scoped submit_gate_result MCP tool.

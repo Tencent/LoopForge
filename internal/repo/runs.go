@@ -832,8 +832,8 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 	summary := domain.NodeRun{
 		NodeID: nodeID, Status: status, Attempt: attempt,
 		ReworkCount: node.ReworkCount, Provider: node.Provider, Model: node.Model, RecoveryState: node.RecoveryState,
-		ChildRunID: node.ChildRunID,
-		Usage:      node.Usage, ToolCalls: node.ToolCalls,
+		ChildRunID: node.ChildRunID, HumanOverride: node.HumanOverride,
+		Usage: node.Usage, ToolCalls: node.ToolCalls,
 		StartedAt: node.StartedAt, FinishedAt: node.FinishedAt,
 	}
 	if len(node.Error) > 160 {
@@ -1674,7 +1674,7 @@ func (r *RunsRepo) WorkflowMetricsFor(projectID string) []domain.WorkflowMetrics
 		}
 		for i := range m.NodeMetrics {
 			nm := &m.NodeMetrics[i]
-			completed := nm.Succeeded + nm.Failed
+			completed := nm.Succeeded + nm.Failed + nm.Overridden
 			if completed > 0 {
 				nm.SuccessRate = float64(nm.Succeeded) * 100 / float64(completed)
 				nm.AverageDuration = nodeDurations[id][nm.NodeID] / int64(completed)
@@ -1724,12 +1724,14 @@ func accumulateNodeMetrics(m *domain.WorkflowMetrics, run domain.Run, def domain
 		if node.Attempt > 0 {
 			nm.Executions += node.Attempt
 		}
-		switch node.Status {
-		case "succeeded":
+		switch {
+		case node.Overridden():
+			nm.Overridden++
+		case node.Status == "succeeded":
 			nm.Succeeded++
-		case "failed":
+		case node.Status == "failed":
 			nm.Failed++
-		case "waiting_approval":
+		case node.Status == "waiting_approval":
 			nm.Waiting++
 		}
 		nm.Reworks += node.ReworkCount
